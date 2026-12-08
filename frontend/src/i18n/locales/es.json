@@ -10353,7 +10353,8 @@
       "notEnoughSpaceNoAmount": "No hay espacio suficiente en la unidad para {{volumes}} (libres {{free}}; reserva de seguridad incluida).",
       "freed": "libera {{size}}",
       "conditional": "(solo con datos nuevos)",
-      "conditionalNote": "Los pasos «solo con datos nuevos» se ejecutan solo si la actualización trae datos cartográficos nuevos; las cifras son una estimación máxima."
+      "conditionalNote": "Los pasos «solo con datos nuevos» se ejecutan solo si la actualización trae datos cartográficos nuevos; las cifras son una estimación máxima.",
+      "rejected": "No es posible así: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: tarda unos {{duration}}. Mientras tanto no se ejecuta ningún otro trabajo de geodatos; un reinicio del servidor durante la importación o el enriquecimiento hace que ese paso empiece de nuevo.",
@@ -10397,7 +10398,14 @@
       "add": "Añadir",
       "save": "Guardar",
       "added": "Zona añadida; se aplica en segundo plano.",
-      "saved": "Cambio guardado."
+      "saved": "Cambio guardado.",
+      "addedMany_one": "{{count}} zona añadida; se aplica en segundo plano.",
+      "addedMany_other": "{{count}} zonas añadidas; se aplican en segundo plano.",
+      "addFailed": "No se pudo añadir {{label}}: {{reason}}",
+      "addedBefore": "Ya añadidas: {{labels}}.",
+      "selectVisible": "Seleccionar todas las mostradas",
+      "clearSelection": "Quitar selección",
+      "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos."
     },
     "categoryGroups": {
       "pois": "Lugares",

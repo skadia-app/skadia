@@ -10353,7 +10353,8 @@
       "notEnoughSpaceNoAmount": "Spazio insufficiente sul disco per {{volumes}} (liberi {{free}}; riserva di sicurezza inclusa).",
       "freed": "libera {{size}}",
       "conditional": "(solo con nuovi dati)",
-      "conditionalNote": "I passaggi «solo con nuovi dati» vengono eseguiti solo se l'aggiornamento porta nuovi dati cartografici; i valori sono una stima massima."
+      "conditionalNote": "I passaggi «solo con nuovi dati» vengono eseguiti solo se l'aggiornamento porta nuovi dati cartografici; i valori sono una stima massima.",
+      "rejected": "Non è possibile così: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dura circa {{duration}}. Nel frattempo non viene eseguito nessun altro lavoro sui geodati; un riavvio del server durante l'importazione o l'arricchimento fa ricominciare quel passaggio.",
@@ -10397,7 +10398,14 @@
       "add": "Aggiungi",
       "save": "Salva",
       "added": "Zona aggiunta; viene applicata in background.",
-      "saved": "Modifica salvata."
+      "saved": "Modifica salvata.",
+      "addedMany_one": "{{count}} zona aggiunta; viene applicata in background.",
+      "addedMany_other": "{{count}} zone aggiunte; vengono applicate in background.",
+      "addFailed": "Impossibile aggiungere {{label}}: {{reason}}",
+      "addedBefore": "Già aggiunte: {{labels}}.",
+      "selectVisible": "Seleziona tutte quelle mostrate",
+      "clearSelection": "Annulla selezione",
+      "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici."
     },
     "categoryGroups": {
       "pois": "Luoghi",

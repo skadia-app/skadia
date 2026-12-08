@@ -5,7 +5,15 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle } from 'lucide-react'
 import type { GeoPlan } from '@/api/geodata'
-import { formatApproxDuration, formatBytes, planStepLabel, planWarningText, volumeList } from './geodataLabels'
+import { geodataApiErrorCode } from '@/api/geodata'
+import {
+  formatApproxDuration,
+  formatBytes,
+  geodataApiErrorText,
+  planStepLabel,
+  planWarningText,
+  volumeList,
+} from './geodataLabels'
 
 export interface PlanSummary {
   downloadBytes: number
@@ -71,7 +79,8 @@ export function summarizePlan(plan: GeoPlan): PlanSummary {
 interface PlanPreviewProps {
   plan: GeoPlan | undefined
   loading?: boolean
-  error?: boolean
+  /** The plan request failed: a rejected change names its reason. */
+  error?: unknown
   /** Label of an area id (existing area or catalogue region). */
   areaLabel: (id: string) => string
   /** Set together with `onIgnoreDiskChange` to offer "Trotzdem starten" when the plan does not fit. */
@@ -93,7 +102,9 @@ export default function PlanPreview({
   if (error) {
     return (
       <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-        {t('geodata.plan.loadError')}
+        {geodataApiErrorCode(error)
+          ? t('geodata.plan.rejected', { reason: geodataApiErrorText(error) })
+          : t('geodata.plan.loadError')}
       </p>
     )
   }

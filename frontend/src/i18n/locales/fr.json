@@ -10353,7 +10353,8 @@
       "notEnoughSpaceNoAmount": "Pas assez d'espace sur le disque pour {{volumes}} (libre {{free}} ; réserve de sécurité comprise).",
       "freed": "libère {{size}}",
       "conditional": "(seulement si nouvelles données)",
-      "conditionalNote": "Les étapes « seulement si nouvelles données » ne s'exécutent que si la mise à jour apporte de nouvelles données cartographiques ; les chiffres sont une estimation haute."
+      "conditionalNote": "Les étapes « seulement si nouvelles données » ne s'exécutent que si la mise à jour apporte de nouvelles données cartographiques ; les chiffres sont une estimation haute.",
+      "rejected": "Impossible ainsi : {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}} : dure environ {{duration}}. Aucun autre travail sur les géodonnées ne s'exécute pendant ce temps ; un redémarrage du serveur pendant l'import ou l'enrichissement fait recommencer cette étape.",
@@ -10397,7 +10398,14 @@
       "add": "Ajouter",
       "save": "Enregistrer",
       "added": "Zone ajoutée ; elle est appliquée en arrière-plan.",
-      "saved": "Modification enregistrée."
+      "saved": "Modification enregistrée.",
+      "addedMany_one": "{{count}} zone ajoutée ; elle est appliquée en arrière-plan.",
+      "addedMany_other": "{{count}} zones ajoutées ; elles sont appliquées en arrière-plan.",
+      "addFailed": "{{label}} n'a pas pu être ajoutée : {{reason}}",
+      "addedBefore": "Déjà ajoutées : {{labels}}.",
+      "selectVisible": "Tout sélectionner (affichées)",
+      "clearSelection": "Effacer la sélection",
+      "autoUpdateNeedsMapData": "Les mises à jour automatiques n'existent qu'avec des données cartographiques."
     },
     "categoryGroups": {
       "pois": "Lieux",
