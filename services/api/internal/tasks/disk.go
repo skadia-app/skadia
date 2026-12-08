@@ -238,9 +238,29 @@ func (c *DiskChecker) Check(_ context.Context, need DiskNeed) DiskCheck {
 	return res
 }
 
-// lowSpace reports whether any file system of volumes (and of the database,
-// when it shares the osm volume) has less than half the reserve free.
-func (c *DiskChecker) lowSpace(volumes []string) (bool, string) {
+// DiskLowError is the cancel cause of the disk guard: errors.Is matches
+// ErrCauseDiskLow, and FreeBytes reports the space that was left on the file
+// system that fell below the limit.
+type DiskLowError struct {
+	Volume string // a volume on the file system
+	Free   int64  // bytes free when the guard stopped the run
+	Limit  int64  // half the reserve
+}
+
+func (e *DiskLowError) Error() string {
+	return fmt.Sprintf("%s: volume %s: %d bytes free, below %d", ErrCauseDiskLow, e.Volume, e.Free, e.Limit)
+}
+
+// Unwrap makes errors.Is(err, ErrCauseDiskLow) hold.
+func (e *DiskLowError) Unwrap() error { return ErrCauseDiskLow }
+
+// FreeBytes returns the bytes free when the guard stopped the run.
+func (e *DiskLowError) FreeBytes() int64 { return e.Free }
+
+// lowSpace returns a *DiskLowError when any file system of volumes (and of
+// the database, when it shares the osm volume) has less than half the
+// reserve free; nil otherwise.
+func (c *DiskChecker) lowSpace(volumes []string) *DiskLowError {
 	vols := slices.Clone(volumes)
 	if effectiveDatabaseOnDataVolume(c.settings) && !slices.Contains(vols, VolumeOSM) {
 		if _, ok := c.dirs[VolumeOSM]; ok {
@@ -256,8 +276,8 @@ func (c *DiskChecker) lowSpace(volumes []string) (bool, string) {
 		}
 		seen = append(seen, info)
 		if info.Free < limit {
-			return true, fmt.Sprintf("volume %s: %d bytes free, below %d", v, info.Free, limit)
+			return &DiskLowError{Volume: v, Free: info.Free, Limit: limit}
 		}
 	}
-	return false, ""
+	return nil
 }
