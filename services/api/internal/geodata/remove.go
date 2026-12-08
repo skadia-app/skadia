@@ -182,9 +182,10 @@ var (
 	patchTempPatterns = []string{".osm-patch-*"}
 	// osmTempPatterns (OSM data directory): the diff downloads, the patch
 	// output, the filter's temporary output, the parts of a rectangle's
-	// extract (directories) and its temporary output.
+	// extract (directories), its temporary output and the merged input of
+	// the earlier segment build.
 	osmTempPatterns = append(slices.Clone(patchTempPatterns), "*-patched.osm.pbf", "*-filtered.osm.pbf.tmp",
-		extractWorkPrefix+"*", "*"+SourceFileSuffix+".tmp")
+		extractWorkPrefix+"*", "*"+SourceFileSuffix+".tmp", segmentMergedName)
 	// demTempPatterns (DEM_DATA_DIR/glo30_tiles): the per-call conversion
 	// directories of the elevation download.
 	demTempPatterns = []string{"download-*"}
@@ -195,8 +196,9 @@ var (
 	// downloaded.
 	segmentDownloadTempPatterns = []string{"*.rd5.tmp"}
 	// segmentBuildTempPatterns (segment directory): the work directories of
-	// the local segment build (clipped and merged map data, builder output).
-	segmentBuildTempPatterns = []string{osm.SegmentBuildWorkPrefix + "*"}
+	// the local segment build (clipped and merged map data, builder output),
+	// and the one of the earlier segment build.
+	segmentBuildTempPatterns = []string{osm.SegmentBuildWorkPrefix + "*", segmentWorkDir}
 	// segmentTempPatterns: everything of the segment directory above.
 	segmentTempPatterns = slices.Concat(segmentDownloadTempPatterns, segmentBuildTempPatterns)
 	// tileTempPatterns (routing tile directory): tiles being written (by the

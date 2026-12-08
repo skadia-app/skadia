@@ -134,7 +134,7 @@ func TestListIntermediate(t *testing.T) {
 	osmFile("orphan-latest-filtered.osm.pbf.tmp", 4) // of the unused source: source
 	osmFile("used-latest.osm.pbf.part", 30)          // download
 	osmFile("used-latest-patched.osm.pbf", 20)       // update output
-	osmFile("brouter-merged.osm.pbf", 60)            // no longer written: not listed
+	osmFile("brouter-merged.osm.pbf", 60)            // leftover of the earlier segment build
 	osmFile("import-ready.osm.pbf", 1)               // not listed
 	writeGridFile(t, filepath.Join(d.OSM, extractWorkPrefix+"area-0000abcd", "p1.pbf"), 7)
 	writeGridFile(t, filepath.Join(d.OSM, ".osm-patch-123", "diff.osc.gz"), 3)
@@ -145,7 +145,8 @@ func TestListIntermediate(t *testing.T) {
 	writeGridFile(t, filepath.Join(d.BRouter, "E10_N45.rd5"), 1) // a cell: not listed
 	writeGridFile(t, filepath.Join(d.BRouter, "E10_N45.rd5.tmp"), 9)
 	writeGridFile(t, filepath.Join(d.BRouter, osm.SegmentBuildWorkPrefix+"E10_N45-123", "output", "x.rd5"), 11)
-	writeGridFile(t, filepath.Join(d.BRouter, "brouter-tmp", "x.rd5"), 1)             // no longer written: not listed
+	writeGridFile(t, filepath.Join(d.BRouter, segmentWorkDir, "x.rd5"), 1) // leftover of the earlier segment build
+	writeGridFile(t, filepath.Join(d.BRouter, osm.SegmentBuildWorkPrefix+"E10_N45-123", "merged.osm.pbf"), 6)
 	writeGridFile(t, filepath.Join(d.Coverage, coverage.LayerForest, "47_11.bin"), 1) // a cell: not listed
 	writeGridFile(t, filepath.Join(d.Coverage, coverage.LayerForest, ".47_11.bin.123.tmp"), 6)
 	writeGridFile(t, filepath.Join(d.Coverage, "_traffic_roads", ".47_11.bin.456.tmp"), 8)
@@ -175,7 +176,7 @@ func TestListIntermediate(t *testing.T) {
 		IntermediateExtract:            {extractWorkPrefix + "area-0000abcd", "area-0000abcd-latest.osm.pbf", "area-0000abcd-latest.osm.pbf.tmp"},
 		IntermediatePart:               {"E10_N45.rd5.tmp", "download-42", "used-latest.osm.pbf.part"},
 		IntermediatePatched:            {".osm-patch-123", "used-latest-patched.osm.pbf"},
-		IntermediateSegmentBuild:       {osm.SegmentBuildWorkPrefix + "E10_N45-123"},
+		IntermediateSegmentBuild:       {"brouter-merged.osm.pbf", segmentWorkDir, osm.SegmentBuildWorkPrefix + "E10_N45-123"},
 		IntermediateLandmarkCheckpoint: {"landmark_checkpoint_S0_L03.bin", "lm_ckpt_123.tmp"},
 		IntermediateTileTemp:           {".47_11.bin.123.tmp", ".47_11.bin.456.tmp", "tile_47_11.bin.tmp"},
 		IntermediateDEMSource:          {"B.TIF", "Copernicus_DSM_COG_10_N47_00_E011_00_DEM.tif"},
@@ -204,7 +205,7 @@ func TestListIntermediate(t *testing.T) {
 		IntermediateExtract:            {Count: 3, Bytes: 62},
 		IntermediatePart:               {Count: 3, Bytes: 41},
 		IntermediatePatched:            {Count: 2, Bytes: 23},
-		IntermediateSegmentBuild:       {Count: 1, Bytes: 11},
+		IntermediateSegmentBuild:       {Count: 3, Bytes: 78},
 		IntermediateLandmarkCheckpoint: {Count: 2, Bytes: 36},
 		IntermediateTileTemp:           {Count: 3, Bytes: 27},
 		IntermediateDEMSource:          {Count: 2, Bytes: 301, Deletable: true},
