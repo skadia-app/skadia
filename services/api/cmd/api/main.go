@@ -1390,42 +1390,37 @@ func main() {
 	importSvc.Close()
 	h.StopPendingTimers()
 
-	// Phase 1: The task engine stops claiming, marks its running scheduled
-	// jobs and cancels its local jobs with the cause "shutdown" (they start
-	// again after the restart); then all background jobs are cancelled and
-	// awaited. 20s timeout — docker-compose stop_grace_period is 30s, leaves
-	// 10s buffer.
-	taskEngine.BeginShutdown(context.Background())
-	drained := shutdown.Shutdown(20 * time.Second)
-	if !drained {
-		slog.Warn("shutdown: background jobs did not finish, killing stale DB queries")
-		// Active DB queries from orphaned goroutines would block locks indefinitely.
-		// Kill them so PostgreSQL can release row-locks before SIGKILL arrives.
-		// Only this process's sessions: other instances and command-line runs
-		// that share the database user keep their queries.
-		db.Pool.Exec(context.Background(), `
-			SELECT pg_cancel_backend(pid)
-			FROM pg_stat_activity
-			WHERE usename = current_user
-			  AND application_name = $1
-			  AND pid != pg_backend_pid()
-			  AND state = 'active'
-			  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName())
-	}
-	// Stop the heartbeat; the worker row is deleted only when everything
-	// drained, otherwise its lease expires once the process is gone.
-	taskEngine.FinishShutdown(context.Background(), drained)
+	// Phases 1 and 2: HTTP listener, then the task engine and the
+	// background jobs (see stopServing).
+	stopServing(servingShutdown{
+		stopHTTP:     srv.Shutdown,
+		beginClosing: taskEngine.BeginShutdown,
+		drainJobs:    shutdown.Shutdown,
+		cancelQueries: func() {
+			// Active DB queries from orphaned goroutines would block locks
+			// indefinitely. Kill them so PostgreSQL can release row-locks
+			// before SIGKILL arrives. Only this process's sessions: other
+			// instances and command-line runs that share the database user
+			// keep their queries.
+			db.Pool.Exec(context.Background(), `
+				SELECT pg_cancel_backend(pid)
+				FROM pg_stat_activity
+				WHERE usename = current_user
+				  AND application_name = $1
+				  AND pid != pg_backend_pid()
+				  AND state = 'active'
+				  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName())
+		},
+		finishClosing: taskEngine.FinishShutdown,
+	})
 
-	// Phase 2: Cancel main context (tickers, probes, scheduler)
+	// Phase 3: Cancel main context (tickers, probes, scheduler)
 	cancel()
 
-	// Phase 3: Stop accepting new HTTP requests, finish in-flight requests.
+	// Phase 4: Stop the internal metrics listener.
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("server forced to shutdown", "error", err)
-	}
 	if metricsSrv != nil {
 		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
 			slog.Error("metrics server forced to shutdown", "error", err)
@@ -1436,6 +1431,49 @@ func main() {
 	demSvc.Close()
 
 	slog.Info("server stopped")
+}
+
+// servingShutdown are the steps of an orderly stop of the HTTP listener and
+// the background work, in the order stopServing calls them.
+type servingShutdown struct {
+	stopHTTP      func(context.Context) error
+	beginClosing  func(context.Context)
+	drainJobs     func(time.Duration) bool
+	cancelQueries func()
+	finishClosing func(ctx context.Context, drained bool)
+}
+
+// Time budget of an orderly stop: docker-compose stop_grace_period is 30s.
+const (
+	shutdownHTTPTimeout = 5 * time.Second
+	shutdownJobsTimeout = 20 * time.Second
+)
+
+// stopServing stops the HTTP listener first and finishes in-flight requests,
+// so that no handler starts a job once the task engine closes. Then the
+// engine stops claiming, marks its running scheduled jobs and cancels its
+// local jobs with the cause "shutdown" (they start again after the restart),
+// and all background jobs are cancelled and awaited. Jobs that do not end in
+// time get their queries cancelled. Last the heartbeat stops; the worker row
+// is deleted only when everything drained, otherwise its lease expires once
+// the process is gone. A job stamped with this worker after the row was
+// deleted would look abandoned to the other instances while this process
+// still writes it, hence the listener goes first.
+func stopServing(s servingShutdown) (drained bool) {
+	httpCtx, httpCancel := context.WithTimeout(context.Background(), shutdownHTTPTimeout)
+	if err := s.stopHTTP(httpCtx); err != nil {
+		slog.Error("server forced to shutdown", "error", err)
+	}
+	httpCancel()
+
+	s.beginClosing(context.Background())
+	drained = s.drainJobs(shutdownJobsTimeout)
+	if !drained {
+		slog.Warn("shutdown: background jobs did not finish, killing stale DB queries")
+		s.cancelQueries()
+	}
+	s.finishClosing(context.Background(), drained)
+	return drained
 }
 
 func mountMetricsRoute(r chi.Router, handler http.Handler) {
