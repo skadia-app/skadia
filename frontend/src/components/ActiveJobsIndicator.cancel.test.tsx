@@ -75,4 +75,39 @@ describe('jobs popover cancel', () => {
       expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Abbruch angefordert' })),
     )
   })
+
+  it('keeps a cancel error until dismissed', async () => {
+    mocks.cancelTaskRun.mockRejectedValueOnce(
+      new ApiError(409, '{"error":"not_cancellable"}', { error: 'not_cancellable' }),
+    )
+    render(<JobRow job={job()} isAdmin />)
+    await userEvent.click(screen.getByRole('button', { name: 'Job abbrechen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'error', title: 'Dieser Lauf kann nicht abgebrochen werden.', duration: 0 }),
+      ),
+    )
+    // The admin may try again after a failure.
+    expect(screen.getByRole('button', { name: 'Job abbrechen' })).toBeEnabled()
+  })
+
+  it('sends one request and then shows the requested cancel', async () => {
+    let resolve: () => void = () => {}
+    mocks.cancelTaskRun.mockImplementationOnce(() => new Promise<void>(r => (resolve = r)))
+    render(<JobRow job={job()} isAdmin />)
+    const button = screen.getByRole('button', { name: 'Job abbrechen' })
+    await userEvent.click(button)
+    expect(button).toBeDisabled()
+    await userEvent.click(button)
+    expect(mocks.cancelTaskRun).toHaveBeenCalledTimes(1)
+    resolve()
+    expect(await screen.findByText('Abbruch angefordert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Job abbrechen' })).not.toBeInTheDocument()
+  })
+
+  it('shows a cancel the server already knows about', () => {
+    render(<JobRow job={job({ cancel_requested: true })} isAdmin />)
+    expect(screen.getByText('Abbruch angefordert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Job abbrechen' })).not.toBeInTheDocument()
+  })
 })

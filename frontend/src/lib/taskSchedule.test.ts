@@ -141,9 +141,18 @@ describe('zonedLocalToInstant', () => {
     expect(zonedLocalToInstant('2026-10-25', '02:30', 'Europe/Berlin').toISOString()).toBe('2026-10-25T00:30:00.000Z')
   })
 
-  it('moves a skipped time past the gap', () => {
-    // 2026-03-29 02:30 does not exist in Berlin.
-    expect(zonedLocalToInstant('2026-03-29', '02:30', 'Europe/Berlin').toISOString()).toBe('2026-03-29T01:30:00.000Z')
+  it('moves a skipped time to the end of the gap', () => {
+    // 2026-03-29 02:30 does not exist in Berlin; the gap ends at 03:00 CEST.
+    expect(zonedLocalToInstant('2026-03-29', '02:30', 'Europe/Berlin').toISOString()).toBe('2026-03-29T01:00:00.000Z')
+    // US gap 2026-03-08 02:00-03:00 in New York ends at 03:00 EDT (07:00Z).
+    expect(zonedLocalToInstant('2026-03-08', '02:15', 'America/New_York').toISOString()).toBe(
+      '2026-03-08T07:00:00.000Z',
+    )
+  })
+
+  it('resolves a regular time with the offset of that day', () => {
+    expect(zonedLocalToInstant('2026-07-01', '03:00', 'Europe/Berlin').toISOString()).toBe('2026-07-01T01:00:00.000Z')
+    expect(zonedLocalToInstant('2026-12-01', '03:00', 'Europe/Berlin').toISOString()).toBe('2026-12-01T02:00:00.000Z')
   })
 })
 
@@ -163,6 +172,25 @@ describe('nextMatchingDay', () => {
     expect(nextMatchingDay('monthly', 1, 5, 'UTC', now)).toBe('2027-01-05')
     expect(nextMatchingDay('monthly', 1, 31, 'UTC', now)).toBe('2026-12-31')
     expect(nextMatchingDay('monthly', 1, 31, 'UTC', new Date('2027-02-03T00:00:00Z'))).toBe('2027-02-28')
+  })
+
+  it('skips today once the time has passed', () => {
+    // now is 10:00 UTC on Tuesday 2026-12-08.
+    expect(nextMatchingDay('daily', 1, 1, 'UTC', now, '09:00')).toBe('2026-12-09')
+    expect(nextMatchingDay('daily', 1, 1, 'UTC', now, '11:00')).toBe('2026-12-08')
+    expect(nextMatchingDay('weekly', 2, 1, 'UTC', now, '10:00')).toBe('2026-12-15')
+    expect(nextMatchingDay('weekly', 2, 1, 'UTC', now, '23:00')).toBe('2026-12-08')
+    expect(nextMatchingDay('monthly', 1, 8, 'UTC', now, '03:00')).toBe('2027-01-08')
+    expect(nextMatchingDay('monthly', 1, 8, 'UTC', now, '12:00')).toBe('2026-12-08')
+  })
+
+  it('takes today and the time from the schedule zone near midnight', () => {
+    // 23:30 UTC on Tuesday is already 00:30 on Wednesday in Berlin.
+    const late = new Date('2026-12-08T23:30:00Z')
+    expect(nextMatchingDay('daily', 1, 1, 'Europe/Berlin', late)).toBe('2026-12-09')
+    expect(nextMatchingDay('weekly', 3, 1, 'Europe/Berlin', late, '00:15')).toBe('2026-12-16')
+    expect(nextMatchingDay('weekly', 3, 1, 'Europe/Berlin', late, '03:00')).toBe('2026-12-09')
+    expect(nextMatchingDay('weekly', 2, 1, 'UTC', late, '23:45')).toBe('2026-12-08')
   })
 })
 
