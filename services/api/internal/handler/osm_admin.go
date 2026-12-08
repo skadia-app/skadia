@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-var validRegionID = regexp.MustCompile(`^[a-z0-9_-]+$`)
 var geoSearchCache = geosearch.NewCache(10 * time.Minute)
 var geoSearchLimiter = geosearch.NewLimiter(60, time.Hour, time.Now)
 
