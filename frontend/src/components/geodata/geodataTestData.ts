@@ -17,6 +17,7 @@ export const BACKEND_PLAN_WARNINGS: { code: string; params: Record<string, unkno
   { code: 'categories_unknown', params: { area: 'region-b' } },
   { code: 'outside_coverage', params: { area: 'region-b' } },
   { code: 'source_missing', params: { area: 'region-b', source: 'region-c' } },
+  { code: 'source_gone', params: { area: 'region-b', source: 'region-c' } },
   { code: 'approximate_border', params: { area: 'region-b', a: 'AT', b: 'IT' } },
   { code: 'inside_area', params: { area: 'new-1', inside: 'region-c' } },
 ]
@@ -34,6 +35,7 @@ export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
   'insufficient_disk',
   'source_too_old',
   'source_missing',
+  'source_gone',
   'no_data',
   'failed_before_adoption',
   'categories_unknown',

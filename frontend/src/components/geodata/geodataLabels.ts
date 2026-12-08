@@ -124,6 +124,7 @@ export const REGION_NAME_KEY_IDS: readonly string[] = [
   'canary-islands',
   'comores',
   'guernsey-jersey',
+  'ile-de-clipperton',
   'isle-of-man',
   'kosovo',
   // several ISO codes
@@ -444,6 +445,8 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
         a: typeof params.a === 'string' ? countryName(params.a) : '',
         b: typeof params.b === 'string' ? countryName(params.b) : '',
       })
+    case 'source_gone':
+      return i18n.t('geodata.planWarnings.source_gone', { area, source })
     case 'source_missing':
       return source
         ? i18n.t('geodata.planWarnings.source_missing', { area, source })
