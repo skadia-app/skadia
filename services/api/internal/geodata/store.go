@@ -1,0 +1,1039 @@
+package geodata
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ---------------------------------------------------------------------------
+// Row types (geo_areas, geo_sources, geo_artifacts)
+// ---------------------------------------------------------------------------
+
+// Area kinds (geo_areas.kind).
+const (
+	AreaKindCatalog = "catalog" // a catalogue region; id = region id, one source: itself
+	AreaKindBBox    = "bbox"    // a rectangle (stage 1c)
+)
+
+// Op is a requested operation on an area (geo_areas.requested_ops).
+type Op string
+
+const (
+	OpReimport           Op = "reimport"              // import again although nothing changed
+	OpRebuild            Op = "rebuild"               // rebuild coverage and routing tiles
+	OpRedownload         Op = "redownload"            // download the source files again
+	OpRedownloadIfTooOld Op = "redownload_if_too_old" // download when the source is too old to patch
+	OpDelete             Op = "delete"                // remove the area (§ removal)
+	OpRemoveOSM          Op = "remove_osm"            // remove the area's OSM data, keep the area
+)
+
+// AllOps lists every op in a stable order (the order stored lists use).
+var AllOps = []Op{OpReimport, OpRebuild, OpRedownload, OpRedownloadIfTooOld, OpDelete, OpRemoveOSM}
+
+// Error and status codes stored in last_error.code (and geo_sources.error,
+// geo_artifacts.error) that more than one part of the package reads.
+const (
+	CodeInterrupted          = "interrupted"            // the worker went away while it applied the area
+	CodeCancelled            = "cancelled"              // an admin cancelled the run
+	CodeTimeout              = "timeout"                // the area exceeded its time limit
+	CodeDiskLow              = "disk_low"               // the disk guard stopped the run
+	CodeInsufficientDisk     = "insufficient_disk"      // the plan did not fit before the area started
+	CodeSourceTooOld         = "source_too_old"         // the source is too old to patch
+	CodeSourceMissing        = "source_missing"         // the import found no local source file
+	CodeNoData               = "no_data"                // an import that produced no rows (state attention)
+	CodeFailedBeforeAdoption = "failed_before_adoption" // adopted region whose last import had failed
+)
+
+// NeedsDecision reports whether an area with this last_error code waits for
+// an admin action instead of being retried automatically.
+func NeedsDecision(code string) bool {
+	switch code {
+	case CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout:
+		return true
+	}
+	return false
+}
+
+// ErrorInfo is a structured error: {code, params, message, step, at}.
+type ErrorInfo struct {
+	Code    string         `json:"code"`
+	Params  map[string]any `json:"params,omitempty"`
+	Message string         `json:"message,omitempty"`
+	Step    string         `json:"step,omitempty"`
+	At      *time.Time     `json:"at,omitempty"`
+}
+
+// ImportedSource is what the last import of an area read from one source.
+type ImportedSource struct {
+	Sequence        *int64     `json:"sequence"`
+	SourceTimestamp *time.Time `json:"source_timestamp"`
+}
+
+// StepStats are the figures of one executed step: its duration, the bytes it
+// added per volume and to the OSM tables, the sampled database peak, and the
+// size of its input (source bytes for the OSM steps, cells for the grid
+// steps) so that plans can derive per-megabyte and per-cell rates.
+type StepStats struct {
+	Seconds     float64          `json:"seconds"`
+	VolumeBytes map[string]int64 `json:"volume_bytes,omitempty"`
+	DBBytes     int64            `json:"db_bytes,omitempty"`
+	DBPeakBytes int64            `json:"db_peak_bytes,omitempty"`
+	SourceBytes int64            `json:"source_bytes,omitempty"`
+	Cells       int              `json:"cells,omitempty"`
+}
+
+// Attempt records how far one piece of work on an area has come. It is
+// bound to the revision, refresh flag and ops captured when the area
+// started; it is continued only while all three are unchanged.
+type Attempt struct {
+	Rev         int64                `json:"rev,omitempty"`
+	RefreshAt   *time.Time           `json:"refresh_at,omitempty"`
+	Ops         []Op                 `json:"ops,omitempty"`
+	Done        []string             `json:"done,omitempty"`
+	StepStarted map[string]time.Time `json:"step_started,omitempty"`
+	DEMAdded    bool                 `json:"dem_added,omitempty"`
+	Stats       map[string]StepStats `json:"stats,omitempty"`
+}
+
+// Begun reports whether the attempt holds work in progress.
+func (a Attempt) Begun() bool { return a.Rev != 0 }
+
+// Matches reports whether the attempt belongs to the work named by rev,
+// refreshAt and ops (ops compared as sets, times as instants).
+func (a Attempt) Matches(rev int64, refreshAt *time.Time, ops []Op) bool {
+	if !a.Begun() || a.Rev != rev {
+		return false
+	}
+	if (a.RefreshAt == nil) != (refreshAt == nil) {
+		return false
+	}
+	if a.RefreshAt != nil && !a.RefreshAt.Equal(*refreshAt) {
+		return false
+	}
+	return slices.Equal(SortOps(a.Ops), SortOps(ops))
+}
+
+// IsDone reports whether step executed successfully in this attempt.
+func (a Attempt) IsDone(step string) bool { return slices.Contains(a.Done, step) }
+
+// Area is a geo_areas row.
+type Area struct {
+	ID                 string
+	Kind               string
+	Label              string
+	BBox               BBox
+	Features           []Feature
+	Categories         []string // stored list; empty = all (EffectiveCategories)
+	SourceIDs          []string
+	AutoUpdate         bool
+	DesiredRev         int64
+	AppliedRev         int64
+	RefreshRequestedAt *time.Time
+	RequestedOps       []Op
+	ManualRequestedAt  *time.Time
+	ManualIgnoreDisk   bool
+	Attempt            Attempt
+	OSMGeneration      int64
+	EnrichedGeneration int64
+	OSMSourceTimestamp *time.Time
+	OSMImportedSources map[string]ImportedSource
+	DerivedGeneration  map[Feature]int64
+	WorkingJobID       *string
+	WorkingStep        *string
+	NextAttemptAt      *time.Time
+	LastError          *ErrorInfo
+	LastRunStats       map[string]StepStats
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// Pending reports whether work is waiting for the area.
+func (a Area) Pending() bool { return a.DesiredRev > a.AppliedRev || a.RefreshRequestedAt != nil }
+
+// HasFeature reports whether the area wants f.
+func (a Area) HasFeature(f Feature) bool { return slices.Contains(a.Features, f) }
+
+// HasOp reports whether op is requested.
+func (a Area) HasOp(op Op) bool { return slices.Contains(a.RequestedOps, op) }
+
+// EffectiveCategories returns the expanded category list of the area.
+func (a Area) EffectiveCategories() []string { return EffectiveCategories(a.Categories) }
+
+// SortOps returns the distinct known ops of ops in the order of AllOps.
+func SortOps(ops []Op) []Op {
+	out := make([]Op, 0, len(ops))
+	for _, op := range AllOps {
+		if slices.Contains(ops, op) {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
+// Source states (geo_sources.state).
+const (
+	SourceKnown   = "known"   // not on disk; size remembered for plans
+	SourcePresent = "present" // on disk at the recorded sequence and timestamp
+	SourceFailed  = "failed"
+)
+
+// Source is a geo_sources row: one catalogue source file.
+type Source struct {
+	ID                string
+	PBFURL            string
+	ReplicationURL    *string
+	State             string
+	SizeBytes         *int64
+	SizeCheckedAt     *time.Time
+	Sequence          *int64
+	SourceTimestamp   *time.Time
+	FetchedAt         *time.Time
+	PatchedAt         *time.Time
+	DownloadValidator *string
+	Error             *ErrorInfo
+	UpdatedAt         time.Time
+}
+
+// Artifact states and origins (geo_artifacts).
+const (
+	ArtifactPresent = "present"
+	ArtifactEmpty   = "empty" // confirmed to have no output; never inferred from a missing file
+	ArtifactFailed  = "failed"
+
+	OriginDownload = "download"
+	OriginBuild    = "build"
+	OriginAdopted  = "adopted"
+)
+
+// Artifact is a geo_artifacts row: the state of one cell of a grid.
+type Artifact struct {
+	Kind         CellKind
+	Cell         string
+	State        string
+	Origin       *string
+	InputVersion *string
+	BuiltAt      *time.Time
+	SizeBytes    *int64
+	Error        *ErrorInfo
+	UpdatedAt    time.Time
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+var (
+	ErrNotFound        = errors.New("geodata: area not found")
+	ErrAreaExists      = errors.New("geodata: area exists")
+	ErrAreaWorking     = errors.New("geodata: a run is applying the area")
+	ErrAreaDeleting    = errors.New("geodata: the area is being deleted")
+	ErrConfirmRequired = errors.New("geodata: removing the map data needs confirmation")
+	ErrNothingPending  = errors.New("geodata: no work is pending for the area")
+	ErrNoOSMData       = errors.New("geodata: the area has no map data feature")
+	ErrNothingToBuild  = errors.New("geodata: the area has no derived data feature")
+	ErrInvalidArea     = errors.New("geodata: invalid area")
+)
+
+// AreaIDPattern is the pattern of area and source ids; ids are single path
+// segments.
+var AreaIDPattern = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// maxIDLen and maxLabelLen bound stored ids and labels.
+const (
+	maxIDLen    = 100
+	maxLabelLen = 200
+)
+
+// ValidID reports whether id is a valid area or source id.
+func ValidID(id string) bool { return len(id) <= maxIDLen && AreaIDPattern.MatchString(id) }
+
+func validLabel(l string) error {
+	l = strings.TrimSpace(l)
+	if l == "" || len(l) > maxLabelLen {
+		return fmt.Errorf("%w: label must have 1 to %d characters", ErrInvalidArea, maxLabelLen)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Areas: reading
+// ---------------------------------------------------------------------------
+
+const areaCols = `a.id, a.kind, a.label, a.min_lon, a.min_lat, a.max_lon, a.max_lat, a.features, a.categories,
+	a.source_ids, a.auto_update, a.desired_rev, a.applied_rev, a.refresh_requested_at, a.requested_ops,
+	a.manual_requested_at, a.manual_ignore_disk, a.attempt, a.osm_generation, a.enriched_generation,
+	a.osm_source_timestamp, a.osm_imported_sources, a.derived_generation, a.working_job_id::text,
+	a.working_step, a.next_attempt_at, a.last_error, a.last_run_stats, a.created_at, a.updated_at`
+
+func scanArea(row pgx.Row) (Area, error) {
+	var (
+		a                                          Area
+		features, ops                              []string
+		attempt, imported, derived, lastErr, stats []byte
+	)
+	err := row.Scan(&a.ID, &a.Kind, &a.Label, &a.BBox.MinLon, &a.BBox.MinLat, &a.BBox.MaxLon, &a.BBox.MaxLat,
+		&features, &a.Categories, &a.SourceIDs, &a.AutoUpdate, &a.DesiredRev, &a.AppliedRev,
+		&a.RefreshRequestedAt, &ops, &a.ManualRequestedAt, &a.ManualIgnoreDisk, &attempt,
+		&a.OSMGeneration, &a.EnrichedGeneration, &a.OSMSourceTimestamp, &imported, &derived,
+		&a.WorkingJobID, &a.WorkingStep, &a.NextAttemptAt, &lastErr, &stats, &a.CreatedAt, &a.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Area{}, ErrNotFound
+	}
+	if err != nil {
+		return Area{}, err
+	}
+	for _, f := range features {
+		a.Features = append(a.Features, Feature(f))
+	}
+	for _, op := range ops {
+		a.RequestedOps = append(a.RequestedOps, Op(op))
+	}
+	if err := unmarshalJSON(attempt, &a.Attempt); err != nil {
+		return Area{}, fmt.Errorf("area %s attempt: %w", a.ID, err)
+	}
+	if err := unmarshalJSON(imported, &a.OSMImportedSources); err != nil {
+		return Area{}, fmt.Errorf("area %s osm_imported_sources: %w", a.ID, err)
+	}
+	if err := unmarshalJSON(derived, &a.DerivedGeneration); err != nil {
+		return Area{}, fmt.Errorf("area %s derived_generation: %w", a.ID, err)
+	}
+	if len(lastErr) > 0 && string(lastErr) != "null" {
+		a.LastError = &ErrorInfo{}
+		if err := json.Unmarshal(lastErr, a.LastError); err != nil {
+			return Area{}, fmt.Errorf("area %s last_error: %w", a.ID, err)
+		}
+	}
+	if err := unmarshalJSON(stats, &a.LastRunStats); err != nil {
+		return Area{}, fmt.Errorf("area %s last_run_stats: %w", a.ID, err)
+	}
+	if a.Categories == nil {
+		a.Categories = []string{}
+	}
+	if a.SourceIDs == nil {
+		a.SourceIDs = []string{}
+	}
+	return a, nil
+}
+
+func unmarshalJSON(raw []byte, v any) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	return json.Unmarshal(raw, v)
+}
+
+// GetArea returns one area; ErrNotFound when it does not exist.
+func GetArea(ctx context.Context, q Querier, id string) (Area, error) {
+	return scanArea(q.QueryRow(ctx, `SELECT `+areaCols+` FROM geo_areas a WHERE a.id = $1`, id))
+}
+
+// GetAreaForUpdate returns one area and locks its row until the end of the
+// transaction q belongs to.
+func GetAreaForUpdate(ctx context.Context, q Querier, id string) (Area, error) {
+	return scanArea(q.QueryRow(ctx, `SELECT `+areaCols+` FROM geo_areas a WHERE a.id = $1 FOR UPDATE`, id))
+}
+
+// ListAreas returns every area ordered by id.
+func ListAreas(ctx context.Context, q Querier) ([]Area, error) {
+	rows, err := q.Query(ctx, `SELECT `+areaCols+` FROM geo_areas a ORDER BY a.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list areas: %w", err)
+	}
+	defer rows.Close()
+	var out []Area
+	for rows.Next() {
+		a, err := scanArea(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AreaWorking reports whether a running job is applying the area
+// (working_job_id names a background job that is still running).
+func AreaWorking(ctx context.Context, q Querier, a Area) (bool, error) {
+	if a.WorkingJobID == nil {
+		return false, nil
+	}
+	var running bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM background_jobs WHERE id = $1::uuid AND status = 'running')`,
+		*a.WorkingJobID).Scan(&running)
+	if err != nil {
+		return false, fmt.Errorf("check working job of area %s: %w", a.ID, err)
+	}
+	return running, nil
+}
+
+// ---------------------------------------------------------------------------
+// Areas: writing
+// ---------------------------------------------------------------------------
+
+func marshalJSON(v any, empty string) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if string(b) == "null" {
+		return []byte(empty), nil
+	}
+	return b, nil
+}
+
+func opStrings(ops []Op) []string {
+	out := make([]string, len(ops))
+	for i, op := range ops {
+		out[i] = string(op)
+	}
+	return out
+}
+
+// InsertAreaRow inserts a complete area row as given (adoption and tests).
+// It validates the id, kind, label, bbox and features; it does not set the
+// manual marker or touch geo_sources. CreatedAt and UpdatedAt are set by the
+// database. ErrAreaExists when the id is taken.
+func InsertAreaRow(ctx context.Context, q Querier, a Area) error {
+	if !ValidID(a.ID) {
+		return fmt.Errorf("%w: id %q", ErrInvalidArea, a.ID)
+	}
+	if a.Kind != AreaKindCatalog && a.Kind != AreaKindBBox {
+		return fmt.Errorf("%w: kind %q", ErrInvalidArea, a.Kind)
+	}
+	if err := validLabel(a.Label); err != nil {
+		return err
+	}
+	if err := a.BBox.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidArea, err)
+	}
+	if err := CheckRequirements(a.Features); err != nil {
+		return err
+	}
+	attempt, err := marshalJSON(a.Attempt, "{}")
+	if err != nil {
+		return err
+	}
+	imported, err := marshalJSON(a.OSMImportedSources, "{}")
+	if err != nil {
+		return err
+	}
+	derived, err := marshalJSON(a.DerivedGeneration, "{}")
+	if err != nil {
+		return err
+	}
+	stats, err := marshalJSON(a.LastRunStats, "{}")
+	if err != nil {
+		return err
+	}
+	var lastErr []byte
+	if a.LastError != nil {
+		if lastErr, err = json.Marshal(a.LastError); err != nil {
+			return err
+		}
+	}
+	categories := a.Categories
+	if categories == nil {
+		categories = []string{}
+	}
+	sourceIDs := a.SourceIDs
+	if sourceIDs == nil {
+		sourceIDs = []string{}
+	}
+	tag, err := q.Exec(ctx, `
+		INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features, categories,
+		                       source_ids, auto_update, desired_rev, applied_rev, refresh_requested_at,
+		                       requested_ops, manual_requested_at, manual_ignore_disk, attempt,
+		                       osm_generation, enriched_generation, osm_source_timestamp,
+		                       osm_imported_sources, derived_generation, working_job_id, working_step,
+		                       next_attempt_at, last_error, last_run_stats)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+		        $19, $20, $21, $22, $23, $24::uuid, $25, $26, $27, $28)
+		ON CONFLICT (id) DO NOTHING`,
+		a.ID, a.Kind, strings.TrimSpace(a.Label), a.BBox.MinLon, a.BBox.MinLat, a.BBox.MaxLon, a.BBox.MaxLat,
+		FeatureStrings(SortFeatures(a.Features)), categories, sourceIDs, a.AutoUpdate, a.DesiredRev, a.AppliedRev,
+		a.RefreshRequestedAt, opStrings(SortOps(a.RequestedOps)), a.ManualRequestedAt, a.ManualIgnoreDisk, attempt,
+		a.OSMGeneration, a.EnrichedGeneration, a.OSMSourceTimestamp, imported, derived, a.WorkingJobID,
+		a.WorkingStep, a.NextAttemptAt, lastErr, stats)
+	if err != nil {
+		return fmt.Errorf("insert area %s: %w", a.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAreaExists
+	}
+	return nil
+}
+
+// ActionOptions are the options of an admin action on an area.
+type ActionOptions struct {
+	// IgnoreDisk is the request's ignore_disk_check: stored as
+	// manual_ignore_disk when the action sets the manual marker.
+	IgnoreDisk bool
+}
+
+// NewArea is an area an admin adds.
+type NewArea struct {
+	ID         string
+	Kind       string // AreaKindCatalog in stage 1b
+	Label      string
+	BBox       BBox
+	Features   []Feature // validated by the caller (ValidateFeatures with the server's capabilities)
+	Categories []string  // requested list; normalized here (empty = all)
+	AutoUpdate bool
+	// Sources are the source files of the area; a catalogue area has one,
+	// itself. A missing geo_sources row is created in state 'known'.
+	Sources []NewSource
+}
+
+// NewSource names a source file and where it is downloaded from.
+type NewSource struct {
+	ID     string
+	PBFURL string
+}
+
+// CreateArea adds an area: desired_rev 1, nothing applied, and the manual
+// marker (adding is an admin action that leaves work pending). Missing
+// geo_sources rows are created. ErrAreaExists when the id is taken.
+func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
+	cats, err := NormalizeCategories(n.Categories)
+	if err != nil {
+		return Area{}, err
+	}
+	if len(n.Features) == 0 {
+		return Area{}, &FeatureError{Code: CodeNoFeature}
+	}
+	sourceIDs := make([]string, 0, len(n.Sources))
+	for _, s := range n.Sources {
+		if !ValidID(s.ID) || s.PBFURL == "" {
+			return Area{}, fmt.Errorf("%w: source %q", ErrInvalidArea, s.ID)
+		}
+		if !slices.Contains(sourceIDs, s.ID) {
+			sourceIDs = append(sourceIDs, s.ID)
+		}
+	}
+	var out Area
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+			return err
+		}
+		a := Area{
+			ID: n.ID, Kind: n.Kind, Label: n.Label, BBox: n.BBox, Features: n.Features, Categories: cats,
+			SourceIDs: sourceIDs, AutoUpdate: n.AutoUpdate, DesiredRev: 1, AppliedRev: 0,
+			ManualRequestedAt: &now, ManualIgnoreDisk: opts.IgnoreDisk,
+		}
+		if err := InsertAreaRow(ctx, tx, a); err != nil {
+			return err
+		}
+		for _, s := range n.Sources {
+			if err := EnsureSource(ctx, tx, s.ID, s.PBFURL); err != nil {
+				return err
+			}
+		}
+		var err error
+		out, err = GetArea(ctx, tx, n.ID)
+		return err
+	})
+	return out, err
+}
+
+// AreaPatch is an admin edit of an area; nil fields stay unchanged.
+type AreaPatch struct {
+	Features   []Feature // nil = unchanged; validated by the caller
+	Categories *[]string // requested list; empty = all
+	AutoUpdate *bool
+	Label      *string
+	// ConfirmRemoveOSM confirms that removing osm_data deletes the area's
+	// map data; without it such a patch fails with ErrConfirmRequired.
+	ConfirmRemoveOSM bool
+}
+
+// actionResult is the change an admin action makes to a locked area.
+type actionResult struct {
+	bump       bool // desired_rev + 1
+	addOps     []Op
+	removeOps  []Op
+	refresh    bool // refresh_requested_at = now()
+	clearError bool // last_error = NULL, next_attempt_at = NULL
+	// work marks an action that asks for work (everything except label and
+	// auto_update): only such an action sets the manual marker, and only
+	// when work is pending afterwards.
+	work bool
+}
+
+// applyAction locks the area, lets fn decide the change, writes it and
+// returns the area as stored.
+func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
+	fn func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error)) (Area, error) {
+	var out Area
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		a, err := GetAreaForUpdate(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+			return err
+		}
+		res, err := fn(ctx, tx, &a)
+		if err != nil {
+			return err
+		}
+		if res.bump {
+			a.DesiredRev++
+		}
+		ops := slices.Clone(a.RequestedOps)
+		ops = append(ops, res.addOps...)
+		ops = slices.DeleteFunc(ops, func(op Op) bool { return slices.Contains(res.removeOps, op) })
+		a.RequestedOps = SortOps(ops)
+		if res.refresh {
+			a.RefreshRequestedAt = &now
+		}
+		if res.clearError {
+			a.LastError = nil
+			a.NextAttemptAt = nil
+		}
+		if res.work && a.Pending() {
+			a.ManualRequestedAt = &now
+			a.ManualIgnoreDisk = opts.IgnoreDisk
+		}
+		var lastErr []byte
+		if a.LastError != nil {
+			if lastErr, err = json.Marshal(a.LastError); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE geo_areas
+			   SET label = $2, features = $3, categories = $4, auto_update = $5, desired_rev = $6,
+			       refresh_requested_at = $7, requested_ops = $8, manual_requested_at = $9,
+			       manual_ignore_disk = $10, last_error = $11, next_attempt_at = $12, updated_at = now()
+			 WHERE id = $1`,
+			a.ID, a.Label, FeatureStrings(SortFeatures(a.Features)), a.Categories, a.AutoUpdate, a.DesiredRev,
+			a.RefreshRequestedAt, opStrings(a.RequestedOps), a.ManualRequestedAt, a.ManualIgnoreDisk,
+			lastErr, a.NextAttemptAt); err != nil {
+			return fmt.Errorf("update area %s: %w", a.ID, err)
+		}
+		out, err = GetArea(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// notDeleting refuses actions on an area that waits for its removal.
+func notDeleting(a *Area) error {
+	if a.HasOp(OpDelete) {
+		return ErrAreaDeleting
+	}
+	return nil
+}
+
+// PatchArea edits an area. A change of features or of the effective
+// categories bumps the revision; removing osm_data also adds remove_osm
+// (and needs ConfirmRemoveOSM); selecting osm_data again takes a waiting
+// remove_osm back. Label and auto_update never bump and never set the
+// manual marker.
+func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
+	var cats []string
+	if p.Categories != nil {
+		var err error
+		if cats, err = NormalizeCategories(*p.Categories); err != nil {
+			return Area{}, err
+		}
+	}
+	if p.Label != nil {
+		if err := validLabel(*p.Label); err != nil {
+			return Area{}, err
+		}
+	}
+	if p.Features != nil {
+		if len(p.Features) == 0 {
+			return Area{}, &FeatureError{Code: CodeNoFeature}
+		}
+		if err := CheckRequirements(p.Features); err != nil {
+			return Area{}, err
+		}
+	}
+	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		var res actionResult
+		if p.Label != nil {
+			a.Label = strings.TrimSpace(*p.Label)
+		}
+		if p.AutoUpdate != nil {
+			a.AutoUpdate = *p.AutoUpdate
+		}
+		if p.Features != nil && !SameFeatures(a.Features, p.Features) {
+			had, wants := a.HasFeature(FeatureOSMData), slices.Contains(p.Features, FeatureOSMData)
+			if had && !wants {
+				if !p.ConfirmRemoveOSM {
+					return actionResult{}, ErrConfirmRequired
+				}
+				res.addOps = append(res.addOps, OpRemoveOSM)
+			}
+			if wants && !had {
+				res.removeOps = append(res.removeOps, OpRemoveOSM)
+			}
+			a.Features = SortFeatures(p.Features)
+			res.bump, res.work = true, true
+		}
+		if p.Categories != nil {
+			if !SameCategories(a.Categories, cats) {
+				res.bump, res.work = true, true
+			}
+			a.Categories = cats
+		}
+		return res, nil
+	})
+}
+
+// RequestRefresh is the row action "Aktualisieren": it flags the area for
+// a refresh now, whatever auto_update says, and sets the manual marker.
+func RequestRefresh(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		if !a.HasFeature(FeatureOSMData) {
+			return actionResult{}, ErrNoOSMData
+		}
+		return actionResult{refresh: true, work: true}, nil
+	})
+}
+
+// RequestRedownload is "Neu laden": it adds redownload and flags a refresh.
+func RequestRedownload(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		if !a.HasFeature(FeatureOSMData) {
+			return actionResult{}, ErrNoOSMData
+		}
+		return actionResult{addOps: []Op{OpRedownload}, refresh: true, work: true}, nil
+	})
+}
+
+// RequestRebuild is "Abgeleitete Daten neu bauen": it adds rebuild and
+// bumps the revision. ErrNothingToBuild for an area without coverage or
+// routing tiles.
+func RequestRebuild(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		if !a.HasFeature(FeatureCoverage) && !a.HasFeature(FeatureRoutingBadRouter) {
+			return actionResult{}, ErrNothingToBuild
+		}
+		return actionResult{addOps: []Op{OpRebuild}, bump: true, work: true}, nil
+	})
+}
+
+// RequestReimport is "Neu importieren": it adds reimport and bumps the
+// revision.
+func RequestReimport(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		if !a.HasFeature(FeatureOSMData) {
+			return actionResult{}, ErrNoOSMData
+		}
+		return actionResult{addOps: []Op{OpReimport}, bump: true, work: true}, nil
+	})
+}
+
+// RequestDelete asks for the removal of the area: it adds delete and bumps
+// the revision. ErrAreaWorking while a run is applying the area.
+func RequestDelete(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
+		working, err := AreaWorking(ctx, tx, *a)
+		if err != nil {
+			return actionResult{}, err
+		}
+		if working {
+			return actionResult{}, ErrAreaWorking
+		}
+		if a.HasOp(OpDelete) {
+			// Asked again: only the marker is renewed.
+			return actionResult{work: true}, nil
+		}
+		return actionResult{addOps: []Op{OpDelete}, bump: true, work: true}, nil
+	})
+}
+
+// Retry is "Erneut versuchen", offered only while work is pending: it
+// clears last_error and next_attempt_at, keeps the attempt (which is
+// continued) and sets the manual marker. ErrNothingPending otherwise.
+func Retry(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+		if !a.Pending() {
+			return actionResult{}, ErrNothingPending
+		}
+		return actionResult{clearError: true, work: true}, nil
+	})
+}
+
+// BumpRevision increments desired_rev of an area and returns the new
+// value. Low-level: callers that act for an admin use the Request*
+// functions, which also set the manual marker.
+func BumpRevision(ctx context.Context, q Querier, id string) (int64, error) {
+	var rev int64
+	err := q.QueryRow(ctx, `UPDATE geo_areas SET desired_rev = desired_rev + 1, updated_at = now()
+		WHERE id = $1 RETURNING desired_rev`, id).Scan(&rev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("bump revision of area %s: %w", id, err)
+	}
+	return rev, nil
+}
+
+// AddOps adds ops to requested_ops (kept sorted, without repeats) without
+// touching the revision or the manual marker. Low-level, see BumpRevision.
+func AddOps(ctx context.Context, q Querier, id string, ops ...Op) error {
+	for _, op := range ops {
+		if !slices.Contains(AllOps, op) {
+			return fmt.Errorf("%w: op %q", ErrInvalidArea, op)
+		}
+	}
+	tag, err := q.Exec(ctx, `
+		UPDATE geo_areas a
+		   SET requested_ops = ARRAY(SELECT o FROM unnest($2::text[]) WITH ORDINALITY AS t(o, n)
+		                              WHERE o = ANY(a.requested_ops || $3::text[]) ORDER BY n),
+		       updated_at = now()
+		 WHERE a.id = $1`, id, opStrings(AllOps), opStrings(ops))
+	if err != nil {
+		return fmt.Errorf("add ops to area %s: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+
+const sourceCols = `s.id, s.pbf_url, s.replication_url, s.state, s.size_bytes, s.size_checked_at, s.sequence,
+	s.source_timestamp, s.fetched_at, s.patched_at, s.download_validator, s.error, s.updated_at`
+
+func scanSource(row pgx.Row) (Source, error) {
+	var (
+		s      Source
+		errRaw []byte
+	)
+	err := row.Scan(&s.ID, &s.PBFURL, &s.ReplicationURL, &s.State, &s.SizeBytes, &s.SizeCheckedAt, &s.Sequence,
+		&s.SourceTimestamp, &s.FetchedAt, &s.PatchedAt, &s.DownloadValidator, &errRaw, &s.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Source{}, ErrNotFound
+	}
+	if err != nil {
+		return Source{}, err
+	}
+	if len(errRaw) > 0 && string(errRaw) != "null" {
+		s.Error = &ErrorInfo{}
+		if err := json.Unmarshal(errRaw, s.Error); err != nil {
+			return Source{}, fmt.Errorf("source %s error: %w", s.ID, err)
+		}
+	}
+	return s, nil
+}
+
+// GetSource returns one source; ErrNotFound when it does not exist.
+func GetSource(ctx context.Context, q Querier, id string) (Source, error) {
+	return scanSource(q.QueryRow(ctx, `SELECT `+sourceCols+` FROM geo_sources s WHERE s.id = $1`, id))
+}
+
+// ListSources returns the sources with the given ids (all sources for nil),
+// ordered by id.
+func ListSources(ctx context.Context, q Querier, ids []string) ([]Source, error) {
+	rows, err := q.Query(ctx, `SELECT `+sourceCols+` FROM geo_sources s
+		WHERE $1::text[] IS NULL OR s.id = ANY($1) ORDER BY s.id`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list sources: %w", err)
+	}
+	defer rows.Close()
+	var out []Source
+	for rows.Next() {
+		s, err := scanSource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// EnsureSource creates a source row in state 'known' unless one exists.
+func EnsureSource(ctx context.Context, q Querier, id, pbfURL string) error {
+	if !ValidID(id) {
+		return fmt.Errorf("%w: source %q", ErrInvalidArea, id)
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO geo_sources (id, pbf_url, state) VALUES ($1, $2, 'known')
+		ON CONFLICT (id) DO NOTHING`, id, pbfURL); err != nil {
+		return fmt.Errorf("ensure source %s: %w", id, err)
+	}
+	return nil
+}
+
+// UpsertSource writes every column of a source row (UpdatedAt is set by the
+// database).
+func UpsertSource(ctx context.Context, q Querier, s Source) error {
+	if !ValidID(s.ID) {
+		return fmt.Errorf("%w: source %q", ErrInvalidArea, s.ID)
+	}
+	var errRaw []byte
+	if s.Error != nil {
+		var err error
+		if errRaw, err = json.Marshal(s.Error); err != nil {
+			return err
+		}
+	}
+	if _, err := q.Exec(ctx, `
+		INSERT INTO geo_sources (id, pbf_url, replication_url, state, size_bytes, size_checked_at, sequence,
+		                         source_timestamp, fetched_at, patched_at, download_validator, error, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+		ON CONFLICT (id) DO UPDATE SET
+		    pbf_url = EXCLUDED.pbf_url, replication_url = EXCLUDED.replication_url, state = EXCLUDED.state,
+		    size_bytes = EXCLUDED.size_bytes, size_checked_at = EXCLUDED.size_checked_at,
+		    sequence = EXCLUDED.sequence, source_timestamp = EXCLUDED.source_timestamp,
+		    fetched_at = EXCLUDED.fetched_at, patched_at = EXCLUDED.patched_at,
+		    download_validator = EXCLUDED.download_validator, error = EXCLUDED.error, updated_at = now()`,
+		s.ID, s.PBFURL, s.ReplicationURL, s.State, s.SizeBytes, s.SizeCheckedAt, s.Sequence,
+		s.SourceTimestamp, s.FetchedAt, s.PatchedAt, s.DownloadValidator, errRaw); err != nil {
+		return fmt.Errorf("upsert source %s: %w", s.ID, err)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Artifacts
+// ---------------------------------------------------------------------------
+
+const artifactCols = `t.kind, t.cell, t.state, t.origin, t.input_version, t.built_at, t.size_bytes, t.error, t.updated_at`
+
+func scanArtifact(row pgx.Row) (Artifact, error) {
+	var (
+		t      Artifact
+		kind   string
+		errRaw []byte
+	)
+	if err := row.Scan(&kind, &t.Cell, &t.State, &t.Origin, &t.InputVersion, &t.BuiltAt, &t.SizeBytes, &errRaw, &t.UpdatedAt); err != nil {
+		return Artifact{}, err
+	}
+	t.Kind = CellKind(kind)
+	if len(errRaw) > 0 && string(errRaw) != "null" {
+		t.Error = &ErrorInfo{}
+		if err := json.Unmarshal(errRaw, t.Error); err != nil {
+			return Artifact{}, fmt.Errorf("artifact %s/%s error: %w", kind, t.Cell, err)
+		}
+	}
+	return t, nil
+}
+
+// ListArtifacts returns the rows of kind for the given cell ids (every row
+// of the kind for nil), keyed by cell id.
+func ListArtifacts(ctx context.Context, q Querier, kind CellKind, cells []string) (map[string]Artifact, error) {
+	rows, err := q.Query(ctx, `SELECT `+artifactCols+` FROM geo_artifacts t
+		WHERE t.kind = $1 AND ($2::text[] IS NULL OR t.cell = ANY($2))`, string(kind), cells)
+	if err != nil {
+		return nil, fmt.Errorf("list %s artifacts: %w", kind, err)
+	}
+	defer rows.Close()
+	out := map[string]Artifact{}
+	for rows.Next() {
+		t, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[t.Cell] = t
+	}
+	return out, rows.Err()
+}
+
+// UpsertArtifacts writes artifact rows (UpdatedAt is set by the database).
+// Every cell id is checked against its kind's pattern.
+func UpsertArtifacts(ctx context.Context, q Querier, arts []Artifact) error {
+	if len(arts) == 0 {
+		return nil
+	}
+	kinds := make([]string, len(arts))
+	cells := make([]string, len(arts))
+	states := make([]string, len(arts))
+	origins := make([]*string, len(arts))
+	inputs := make([]*string, len(arts))
+	built := make([]*time.Time, len(arts))
+	sizes := make([]*int64, len(arts))
+	errs := make([]*string, len(arts))
+	for i, t := range arts {
+		if _, err := ParseCell(t.Kind, t.Cell); err != nil {
+			return err
+		}
+		switch t.State {
+		case ArtifactPresent, ArtifactEmpty, ArtifactFailed:
+		default:
+			return fmt.Errorf("artifact %s/%s: unknown state %q", t.Kind, t.Cell, t.State)
+		}
+		kinds[i], cells[i], states[i] = string(t.Kind), t.Cell, t.State
+		origins[i], inputs[i], built[i], sizes[i] = t.Origin, t.InputVersion, t.BuiltAt, t.SizeBytes
+		if t.Error != nil {
+			b, err := json.Marshal(t.Error)
+			if err != nil {
+				return err
+			}
+			s := string(b)
+			errs[i] = &s
+		}
+	}
+	if _, err := q.Exec(ctx, `
+		INSERT INTO geo_artifacts (kind, cell, state, origin, input_version, built_at, size_bytes, error, updated_at)
+		SELECT k, c, s, o, iv, b, sz, e::jsonb, now()
+		  FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::bigint[], $8::text[])
+		       AS u(k, c, s, o, iv, b, sz, e)
+		ON CONFLICT (kind, cell) DO UPDATE SET
+		    state = EXCLUDED.state, origin = EXCLUDED.origin, input_version = EXCLUDED.input_version,
+		    built_at = EXCLUDED.built_at, size_bytes = EXCLUDED.size_bytes, error = EXCLUDED.error,
+		    updated_at = now()`,
+		kinds, cells, states, origins, inputs, built, sizes, errs); err != nil {
+		return fmt.Errorf("upsert artifacts: %w", err)
+	}
+	return nil
+}
+
+// CellCounts are the states of the desired cells of one kind.
+type CellCounts struct {
+	Present int `json:"cells_present"`
+	Empty   int `json:"cells_empty"`
+	Failed  int `json:"cells_failed"`
+	Total   int `json:"cells_total"`
+}
+
+// CountCells counts the states of cells (ids of one kind); cells without a
+// row count only towards Total.
+func CountCells(ctx context.Context, q Querier, kind CellKind, cells []string) (CellCounts, error) {
+	c := CellCounts{Total: len(cells)}
+	if len(cells) == 0 {
+		return c, nil
+	}
+	err := q.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE state = 'present'), count(*) FILTER (WHERE state = 'empty'),
+		       count(*) FILTER (WHERE state = 'failed')
+		  FROM geo_artifacts WHERE kind = $1 AND cell = ANY($2)`, string(kind), cells).
+		Scan(&c.Present, &c.Empty, &c.Failed)
+	if err != nil {
+		return CellCounts{}, fmt.Errorf("count %s cells: %w", kind, err)
+	}
+	return c, nil
+}
