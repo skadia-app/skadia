@@ -1,0 +1,281 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+//go:fix inline
+func ptrTime(t time.Time) *time.Time { return new(t) }
+
+func intervalSchedule(sec int) scheduleRow {
+	return scheduleRow{ID: "s", TaskKey: "t", Scope: ScopeSystem, Enabled: true,
+		Timing: Timing{Kind: KindInterval, IntervalSeconds: sec}}
+}
+
+func TestPlanCompletionRetryThenFinalFailure(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Minute, 5 * time.Minute}}
+	s := intervalSchedule(3600)
+	fail := outcome{kind: outcomeFailed, text: "boom"}
+
+	u := planCompletion(s, def, fail, runInfo{event: []byte(`{"a":1}`)}, now)
+	if u.retryAttempt != 1 || !u.next.Equal(now.Add(time.Minute)) || *u.nextTrigger != TriggerRetry || u.notify {
+		t.Fatalf("first failure = %+v", u)
+	}
+	if string(u.pendingEvent) != `{"a":1}` {
+		t.Fatalf("retry must inherit the event, got %s", u.pendingEvent)
+	}
+	if u.consecutiveFailures != 0 {
+		t.Fatalf("retry counts no consecutive failure")
+	}
+	s.RetryAttempt = 1
+	u = planCompletion(s, def, fail, runInfo{}, now)
+	if u.retryAttempt != 2 || !u.next.Equal(now.Add(5*time.Minute)) {
+		t.Fatalf("second failure = %+v", u)
+	}
+	s.RetryAttempt = 2
+	u = planCompletion(s, def, fail, runInfo{}, now)
+	if u.retryAttempt != 0 || u.consecutiveFailures != 1 || !u.notify || u.nextTrigger != nil ||
+		!u.next.Equal(now.Add(time.Hour)) || *u.lastStatus != "failed" || *u.lastError != "boom" {
+		t.Fatalf("final failure = %+v", u)
+	}
+}
+
+func TestPlanCompletionInterruptedRetryOnlyWhenAllowed(t *testing.T) {
+	now := time.Now()
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Minute}}
+	s := intervalSchedule(600)
+	u := planCompletion(s, def, outcome{kind: outcomeFailed, code: CodeInterrupted}, runInfo{}, now)
+	if u.retryAttempt != 0 || u.consecutiveFailures != 1 {
+		t.Fatalf("interrupted without RetryInterrupted must be final: %+v", u)
+	}
+	def.RetryInterrupted = true
+	u = planCompletion(s, def, outcome{kind: outcomeFailed, code: CodeInterrupted}, runInfo{}, now)
+	if u.retryAttempt != 1 {
+		t.Fatalf("interrupted with RetryInterrupted must retry: %+v", u)
+	}
+	u = planCompletion(s, def, outcome{kind: outcomeFailed, code: CodeCancelled}, runInfo{}, now)
+	if u.retryAttempt != 0 || u.notify {
+		t.Fatalf("an admin cancel neither retries nor notifies: %+v", u)
+	}
+}
+
+func TestPlanCompletionSkipAndSuccess(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t"}
+	s := intervalSchedule(600)
+	s.ConsecutiveFailures, s.RetryAttempt = 3, 1
+	u := planCompletion(s, def, outcome{kind: outcomeSkipped, skip: &SkippedError{RetryAfter: 10 * time.Minute, Reason: "lock busy"}}, runInfo{}, now)
+	if !u.next.Equal(now.Add(10*time.Minute)) || u.consecutiveFailures != 0 || u.retryAttempt != 0 || *u.lastStatus != "skipped" {
+		t.Fatalf("skip = %+v", u)
+	}
+	u = planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now)
+	if !u.next.Equal(now.Add(10*time.Minute)) || *u.lastStatus != "completed" || u.lastError != nil {
+		t.Fatalf("success = %+v", u)
+	}
+}
+
+func TestPlanCompletionRerunWinsAfterFailure(t *testing.T) {
+	now := time.Now()
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Hour}}
+	s := intervalSchedule(600)
+	s.RerunRequested, s.IgnoreWindowOnce = true, true
+	u := planCompletion(s, def, outcome{kind: outcomeFailed, text: "x"}, runInfo{}, now)
+	if !u.next.Equal(now) || *u.nextTrigger != TriggerManual || u.rerunRequested || *u.lastStatus != "failed" {
+		t.Fatalf("rerun after failure = %+v", u)
+	}
+	s.IgnoreWindowOnce = false
+	u = planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now)
+	if *u.nextTrigger != TriggerTask || u.ignoreWindowOnce {
+		t.Fatalf("automatic rerun = %+v", u)
+	}
+}
+
+func TestPlanCompletionOnceLifeCycle(t *testing.T) {
+	now := time.Now()
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Minute}}
+	s := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindOnce, RunAt: new(now.Add(-time.Minute))}}
+	u := planCompletion(s, def, outcome{kind: outcomeFailed, text: "x"}, runInfo{}, now)
+	if !u.enabled || u.next == nil {
+		t.Fatalf("once with a retry pending stays enabled: %+v", u)
+	}
+	s.RetryAttempt = 1
+	u = planCompletion(s, def, outcome{kind: outcomeFailed, text: "x"}, runInfo{}, now)
+	if u.enabled || u.next != nil {
+		t.Fatalf("once after final failure is disabled: %+v", u)
+	}
+	s.RetryAttempt = 0
+	u = planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now)
+	if u.enabled || u.next != nil {
+		t.Fatalf("once after success is disabled: %+v", u)
+	}
+	s.RerunRequested = true
+	u = planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now)
+	if !u.enabled || u.next == nil {
+		t.Fatalf("once with a rerun requested stays enabled: %+v", u)
+	}
+}
+
+func TestPlanCompletionShutdown(t *testing.T) {
+	now := time.Now()
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Minute}}
+	s := intervalSchedule(600)
+	s.ConsecutiveFailures, s.RetryAttempt = 2, 1
+	s.LastStatus = new("failed")
+	s.PendingEvent = []byte(`{"b":2}`)
+	u := planCompletion(s, def, outcome{kind: outcomeShutdown}, runInfo{triggeredBy: TriggerManual, event: []byte(`{"a":1}`)}, now)
+	if !u.next.Equal(now) || *u.nextTrigger != TriggerManual || !u.ignoreWindowOnce {
+		t.Fatalf("manual run after shutdown = %+v", u)
+	}
+	if u.consecutiveFailures != 2 || u.retryAttempt != 1 || *u.lastStatus != "failed" || u.notify {
+		t.Fatalf("shutdown must not touch failure bookkeeping: %+v", u)
+	}
+	var ev map[string]int
+	_ = json.Unmarshal(u.pendingEvent, &ev)
+	if ev["a"] != 1 || ev["b"] != 2 {
+		t.Fatalf("events merged = %s", u.pendingEvent)
+	}
+	u = planCompletion(s, def, outcome{kind: outcomeShutdown}, runInfo{triggeredBy: TriggerSchedule}, now)
+	if *u.nextTrigger != TriggerStart || u.ignoreWindowOnce {
+		t.Fatalf("scheduled run after shutdown = %+v", u)
+	}
+	s.RerunRequested, s.IgnoreWindowOnce = true, true
+	u = planCompletion(s, def, outcome{kind: outcomeShutdown}, runInfo{triggeredBy: TriggerSchedule}, now)
+	if *u.nextTrigger != TriggerManual || u.rerunRequested {
+		t.Fatalf("waiting manual request after shutdown = %+v", u)
+	}
+}
+
+func TestPlanCompletionDisabledLeavesNoNext(t *testing.T) {
+	s := intervalSchedule(600)
+	s.Enabled = false
+	s.RerunRequested = true
+	u := planCompletion(s, &Definition{Key: "t"}, outcome{kind: outcomeSuccess}, runInfo{}, time.Now())
+	if u.next != nil || u.rerunRequested {
+		t.Fatalf("disabled schedule = %+v", u)
+	}
+}
+
+func TestPlanCompletionEventNext(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", EventMinInterval: time.Hour}
+	s := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindEvent, EventKey: "e"}, LastRunAt: new(now.Add(-5 * time.Minute))}
+	if u := planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now); u.next != nil {
+		t.Fatalf("idle event schedule = %+v", u)
+	}
+	s.PendingEvent = []byte(`{}`)
+	u := planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now)
+	if !u.next.Equal(now.Add(55 * time.Minute)) {
+		t.Fatalf("event next = %s", u.next)
+	}
+}
+
+func TestClassify(t *testing.T) {
+	bg := context.Background()
+	if o := classify(nil, false, bg); o.kind != outcomeSuccess {
+		t.Fatal("nil error is success")
+	}
+	if o := classify(&SkippedError{Reason: "x"}, false, bg); o.kind != outcomeSkipped {
+		t.Fatal("skip")
+	}
+	if o := classify(errors.New("x"), true, bg); o.code != CodePanic {
+		t.Fatal("panic")
+	}
+	for cause, want := range map[error]string{
+		ErrCauseCancelled: CodeCancelled, ErrCauseTimeout: CodeTimeout, ErrCauseDiskLow: CodeDiskLow,
+		ErrCauseOwnershipLost: CodeInterrupted,
+	} {
+		ctx, cancel := context.WithCancelCause(bg)
+		cancel(cause)
+		if o := classify(ctx.Err(), false, ctx); o.kind != outcomeFailed || o.code != want {
+			t.Errorf("cause %v -> %+v", cause, o)
+		}
+	}
+	ctx, cancel := context.WithCancelCause(bg)
+	cancel(ErrCauseShutdown)
+	if o := classify(ctx.Err(), false, ctx); o.kind != outcomeShutdown {
+		t.Fatal("shutdown")
+	}
+	// A run that finished despite a cancellation is a success.
+	if o := classify(nil, false, ctx); o.kind != outcomeSuccess {
+		t.Fatal("nil after cancel")
+	}
+}
+
+func TestSafeRunRecoversPanic(t *testing.T) {
+	def := &Definition{Key: "p", Run: func(context.Context, RunContext) error { panic("kaputt") }}
+	err, panicked := safeRun(context.Background(), def, RunContext{})
+	if !panicked || err == nil || !strings.Contains(err.Error(), "kaputt") {
+		t.Fatalf("safeRun = %v, %v", err, panicked)
+	}
+}
+
+func TestBeginUnitLimits(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	j := &localJob{engineRun: true, maxRuntime: time.Hour}
+	j.beginUnit("", 0, now)
+	if j.overLimit(now.Add(59*time.Minute)) || !j.overLimit(now.Add(61*time.Minute)) {
+		t.Fatal("0 = MaxRuntime")
+	}
+	j.beginUnit("region", 10*time.Minute, now.Add(61*time.Minute))
+	if j.overLimit(now.Add(70*time.Minute)) || !j.overLimit(now.Add(72*time.Minute)) {
+		t.Fatal("BeginUnit restarts the clock with its own limit")
+	}
+	j.beginUnit("huge", NoLimit, now)
+	if j.overLimit(now.Add(1000 * time.Hour)) {
+		t.Fatal("NoLimit never times out")
+	}
+}
+
+func TestRegisterValidation(t *testing.T) {
+	c := NewCatalog()
+	run := func(context.Context, RunContext) error { return nil }
+	c.Register(Definition{Key: "a.b", Run: run, MaxRuntime: time.Minute})
+	mustPanic := func(name string, d Definition) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: expected panic", name)
+			}
+		}()
+		c.Register(d)
+	}
+	mustPanic("duplicate", Definition{Key: "a.b", Run: run, MaxRuntime: time.Minute})
+	mustPanic("no runtime", Definition{Key: "a.c", Run: run})
+	mustPanic("bad volume", Definition{Key: "a.d", Run: run, MaxRuntime: time.Minute, NeedsVolumes: []string{"tmp"}})
+	mustPanic("instance without every", Definition{Key: "a.e", Run: run, Locality: Instance})
+	mustPanic("bad builtin timing", Definition{Key: "a.f", Run: run, MaxRuntime: time.Minute,
+		Builtin: &BuiltinSchedule{Key: "a.f", Timing: Timing{Kind: KindInterval, IntervalSeconds: 5}}})
+	d, ok := c.Lookup("a.b")
+	if !ok || d.JobType != "a.b" || d.Scope != ScopeSystem {
+		t.Fatalf("defaults = %+v", d)
+	}
+}
+
+func TestParseWorkerModeAndVolumes(t *testing.T) {
+	if r, err := ParseWorkerMode(""); !r || err != nil {
+		t.Fatal("default all")
+	}
+	if r, err := ParseWorkerMode("none"); r || err != nil {
+		t.Fatal("none")
+	}
+	if _, err := ParseWorkerMode("some"); err == nil {
+		t.Fatal("invalid mode")
+	}
+	v, err := ParseVolumes("")
+	if err != nil || len(v) != len(AllVolumes) {
+		t.Fatal("default all volumes")
+	}
+	v, err = ParseVolumes(" osm, DEM ,osm")
+	if err != nil || len(v) != 2 || v[0] != "osm" || v[1] != "dem" {
+		t.Fatalf("volumes = %v %v", v, err)
+	}
+	if _, err := ParseVolumes("osm,tiles"); err == nil {
+		t.Fatal("unknown volume")
+	}
+}
