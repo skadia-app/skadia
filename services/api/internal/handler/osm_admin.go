@@ -32,6 +32,10 @@ var validRegionID = regexp.MustCompile(`^[a-z0-9_-]+$`)
 var geoSearchCache = geosearch.NewCache(10 * time.Minute)
 var geoSearchLimiter = geosearch.NewLimiter(60, time.Hour, time.Now)
 
+// ClearGeoSearchCache drops the cached place search results; called when the
+// map data changed (an area's OSM rows were imported, updated or removed).
+func ClearGeoSearchCache() { geoSearchCache.Clear() }
+
 type adminJobI18n struct {
 	MessageCode string         `json:"message_code,omitempty"`
 	StatusCode  string         `json:"status_code,omitempty"`
@@ -193,7 +197,7 @@ func (h *Handler) GetOSMRegionStatus(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Pool.Query(r.Context(), `
 		SELECT region_id, label, continent, imported_at, pbf_date,
 		       pbf_size_bytes, import_duration_s, categories, status,
-		       data_date, update_interval, replication_url, last_updated_at
+		       data_date, replication_url, last_updated_at
 		FROM osm_import_regions ORDER BY continent, label`)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
@@ -212,7 +216,6 @@ func (h *Handler) GetOSMRegionStatus(w http.ResponseWriter, r *http.Request) {
 		Categories      []string `json:"categories"`
 		Status          string   `json:"status"`
 		DataDate        *string  `json:"data_date"`
-		UpdateInterval  string   `json:"update_interval"`
 		ReplicationURL  *string  `json:"replication_url"`
 		LastUpdatedAt   *string  `json:"last_updated_at"`
 	}
@@ -224,7 +227,7 @@ func (h *Handler) GetOSMRegionStatus(w http.ResponseWriter, r *http.Request) {
 		var lastUpdatedAt *time.Time
 		if err := rows.Scan(&reg.RegionID, &reg.Label, &reg.Continent, &importedAt,
 			&reg.PBFDate, &reg.PBFSizeBytes, &reg.ImportDurationS, &reg.Categories, &reg.Status,
-			&dataDate, &reg.UpdateInterval, &reg.ReplicationURL, &lastUpdatedAt); err != nil {
+			&dataDate, &reg.ReplicationURL, &lastUpdatedAt); err != nil {
 			slog.Warn("osm regions: scan failed", "error", err)
 			continue
 		}

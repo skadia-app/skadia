@@ -63,20 +63,27 @@ type Handler struct {
 	PhotoEmbedPublisher       event.PhotoEmbedPublisher
 	EventConn                 event.EventConn
 
-	ShadowFS           shadowfs.ShadowFS            // nil when not yet initialized
-	ShadowFSConfig     *shadowfs.ShadowFSConfig     // nil when shadow FS is not configured
-	WatcherManager     *shadowfs.WatcherManager     // nil when per-user hotfolder is not configured
-	Config             *HandlerConfig               // Handler configuration
-	ImportService      *importer.Service            // shared post-processing pipeline
-	AIBrokerHTTPClient *http.Client                 // optional test override; production uses SSRF-protected client
-	GraphManager       *routing.GraphManager        // nil when routing graph is not configured
-	MartinBaseURL      string                       // tile server base URL for the tile proxy; empty = http://martin:3000
-	martinCatalog      martinCatalogCache           // cached Martin /catalog tile source allowlist
-	CoverageBaseDir    string                       // base directory for FCOV coverage files
-	CoverageReader     *coverage.DiskCoverageReader // nil when coverage binaries are not available
-	PNGCache           *coverage.PNGCache           // LRU cache for rendered PNG tiles
+	ShadowFS           shadowfs.ShadowFS        // nil when not yet initialized
+	ShadowFSConfig     *shadowfs.ShadowFSConfig // nil when shadow FS is not configured
+	WatcherManager     *shadowfs.WatcherManager // nil when per-user hotfolder is not configured
+	Config             *HandlerConfig           // Handler configuration
+	ImportService      *importer.Service        // shared post-processing pipeline
+	AIBrokerHTTPClient *http.Client             // optional test override; production uses SSRF-protected client
+	GraphManager       *routing.GraphManager    // nil when routing graph is not configured
+	MartinBaseURL      string                   // tile server base URL for the tile proxy; empty = http://martin:3000
+	martinCatalog      martinCatalogCache       // cached Martin /catalog tile source allowlist
+	CoverageBaseDir    string                   // base directory for FCOV coverage files
+	// CoverageReader is the process's handle on the coverage grids; nil only
+	// when the deployment profile has no coverage. Check coverageLoaded
+	// before relying on it: the grids may appear only after startup.
+	CoverageReader *coverage.Reloadable
+	PNGCache       *coverage.PNGCache // LRU cache for rendered PNG tiles
 
 	DEMSvc dem.Servicer // lazy mmap'd HGT service; nil when not configured
+
+	// Geodata serves the geodata areas (admin API and the user list); nil
+	// answers 503 on those routes.
+	Geodata *GeodataHandler
 
 	PMC          *pmc.Service         // TSS/PMC recomputation service
 	BestEfforts  *bestefforts.Service // best effort computation service

@@ -29,6 +29,16 @@ func NewCache(ttl time.Duration) *Cache {
 	}
 }
 
+// Clear drops every cached result (the map data changed).
+func (c *Cache) Clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = map[string]cacheEntry{}
+}
+
 func (c *Cache) get(key string) ([]Result, bool) {
 	if c == nil || c.ttl <= 0 {
 		return nil, false

@@ -308,9 +308,3 @@ func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {
 	l.resumable = h.IsResumableJob
 	l.resume = h.ResumeJob
 }
-
-// registerGeodataTasks registers the geodata tasks whose bodies live in the
-// handler (the scheduled OSM update).
-func registerGeodataTasks(register func(tasks.Definition), h *handler.Handler, st tasks.SettingsSource) {
-	register(h.OSMUpdateTaskDefinition(st))
-}
