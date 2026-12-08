@@ -326,6 +326,12 @@ func (s EffectiveStreamSources) DerivesGrade() bool {
 // stored rows apply unchanged.
 func (s EffectiveStreamSources) Derives() bool { return s.DerivesGrade() }
 
+// WindowDegenerate reports a window that ends at or before its start; the
+// effective loads then read the stream unwindowed.
+func (s EffectiveStreamSources) WindowDegenerate() bool {
+	return s.EndedAt != nil && !s.EndedAt.After(s.StartedAt)
+}
+
 // DerivedFields lists the stream fields the effective layer replaces or
 // drops: distance, speed, grade and the device grade-adjusted speed when
 // the distance is derived; the grade alone for elevation-model altitude;

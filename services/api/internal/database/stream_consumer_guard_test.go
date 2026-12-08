@@ -61,8 +61,8 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/backfill/activity_enrichments.go:enrichOneCandidate":                       {consumerNA, "surface and track analysis read geometry only"},
 	"internal/bestefforts/service.go:recalcAllLoadedActivities":                          {consumerEffective, "best efforts are derived results; batch-loaded sources"},
 	"internal/database/activities_db.go:CountStreamChannels":                             {consumerNA, "counts sensor channels"},
-	"internal/database/activities_db.go:GetStreamPointsLightweight":                      {consumerRaw, "raw lightweight loader; the effective variant delegates here for file-only activities"},
-	"internal/database/activities_db.go:GetStreams":                                      {consumerRaw, "raw API-response loader; the effective variant delegates here for file-only activities"},
+	"internal/database/activities_db.go:GetStreamPointsLightweight":                      {consumerRaw, "raw lightweight loader: every stored row"},
+	"internal/database/activities_db.go:GetStreams":                                      {consumerRaw, "raw API-response loader: every stored row"},
 	"internal/database/activities_db.go:deleteStreams":                                   {consumerRaw, "writer, covered by the streams_rev guard"},
 	"internal/database/activities_db.go:getStreamPoints":                                 {consumerRaw, "raw point loader behind GetStreamPoints and GetStreamPointsTx"},
 	"internal/database/activities_extended.go:GetActivityStreams":                        {consumerRaw, "HR-zone fallback only"},
@@ -75,10 +75,13 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/dive_db.go:GetDivePo2Stats":                                       {consumerNA, "dive pO2 and depth only"},
 	"internal/database/effective_details.go:effectiveDetailWindowSQL":                    {consumerEffective, "device laps, splits and segment laps adjusted to the effective values on read"},
 	"internal/database/effective_session.go:EffectiveSessionGradeStats":                  {consumerEffective, "session grade statistics from the effective per-point grade"},
-	"internal/database/effective_streams.go:GetEffectiveGPSStream":                       {consumerEffective, "effective loader; file-only activities delegate to the raw GPS loader"},
+	"internal/database/effective_streams.go:effectiveAllSQL":                             {consumerEffective, "unwindowed fallback of the effective loads when the activity window holds none of the rows (stored values, stale)"},
+	"internal/database/effective_streams.go:effectiveGPSRawAllSQL":                       {consumerEffective, "unwindowed fallback of the file-only effective GPS load (stored values, stale)"},
+	"internal/database/effective_streams.go:effectiveGPSRawWindowSQL":                    {consumerEffective, "file-only effective GPS load: window rows with a position"},
+	"internal/database/effective_streams.go:effectiveWindowSQL":                          {consumerEffective, "window suffix of every effective stream load"},
+	"internal/database/effective_streams.go:pmcFileSQL":                                  {consumerEffective, "unwindowed fallback of the file-only training-load load (stored values, stale)"},
+	"internal/database/effective_streams.go:pmcFileWindowSQL":                            {consumerEffective, "file-only training-load load: window rows"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPoints":                    {consumerEffective, "effective loader"},
-	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight":         {consumerEffective, "effective loader; file-only activities delegate to the raw lightweight loader"},
-	"internal/database/effective_streams.go:GetEffectiveStreams":                         {consumerEffective, "effective loader; file-only activities delegate to the raw loader"},
 	"internal/database/effective_laps_probe.go:loadProbeWindowTimes":                     {consumerNA, "calibration probe: row times only, to count the rows device laps leave out"},
 	"internal/database/effective_streams_probe.go:ProbeEffectiveStream":                  {consumerEffective, "calibration probe: counts stored rows outside the window and runs the derived load for given sources"},
 	"internal/database/enrichment_db.go:GetStreamPointNearTime":                          {consumerNA, "time, lat, lng only"},
@@ -100,7 +103,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/enrichment/stage1.go:RunStage1":                                            {consumerNA, "surface analysis reads geometry only"},
 	"internal/enrichment/stream_enrich.go:GetEnrichmentStream":                           {consumerRaw, "exported raw loader for geometry-only callers"},
 	"internal/enrichment/stream_enrich.go:RunStreamEnrichment":                           {consumerEffective, "stops, ascents and intervals use the effective stream; the lift module stays on the raw stream"},
-	"internal/enrichment/stream_enrich.go:effectiveEnrichmentStream":                     {consumerEffective, "effective stream for stops, ascents and intervals; raw when the effective values are the stored ones"},
+	"internal/enrichment/stream_enrich.go:effectiveEnrichmentStream":                     {consumerEffective, "effective stream for stops, ascents and intervals; the window rows of the stored stream when the effective values are the stored ones"},
 	"internal/enrichment/stream_enrich.go:getEnrichmentStream":                           {consumerRaw, "raw enrichment loader"},
 	"internal/enrichment/weather_streams.go:MidpointGPS":                                 {consumerNA, "lat, lng only"},
 	"internal/enrichment/weather_streams.go:SummitPoint":                                 {consumerNA, "lat, lng, altitude only"},
@@ -244,6 +247,32 @@ func collectStreamConsumers(t *testing.T, root string) map[string]string {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		// Package-level SQL texts are keyed by their const or var name.
+		for _, decl := range file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || (gd.Tok != token.CONST && gd.Tok != token.VAR) {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs := spec.(*ast.ValueSpec)
+				for i, v := range vs.Values {
+					if i >= len(vs.Names) {
+						break
+					}
+					key := rel + ":" + vs.Names[i].Name
+					ast.Inspect(v, func(n ast.Node) bool {
+						if x, ok := n.(*ast.BasicLit); ok && x.Kind == token.STRING {
+							if s, err := strconv.Unquote(x.Value); err == nil && activityStreamsReadRe.MatchString(s) {
+								if _, seen := sites[key]; !seen {
+									sites[key] = rel + ":" + strconv.Itoa(fset.Position(x.Pos()).Line)
+								}
+							}
+						}
+						return true
+					})
+				}
+			}
+		}
 		for _, decl := range file.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok || fd.Body == nil {

@@ -155,27 +155,94 @@ func (e *vtEnv) esLoad(id string) esLoads {
 	return l
 }
 
-// assertRaw checks that every effective loader returned exactly the raw
-// loader's result.
-func (l esLoads) assertRaw(t *testing.T, wantStale bool) {
+// assertStored checks that every effective loader returned the stored rows
+// want (in the layer's order) with their stored values, no derived field
+// and the given staleness.
+func (l esLoads) assertStored(t *testing.T, want []model.StreamPoint, wantStale bool) {
 	t.Helper()
-	if !reflect.DeepEqual(l.streams, l.rawStr) {
-		t.Error("GetEffectiveStreams differs from GetStreams")
+	same := func(a, b any) bool {
+		return reflect.ValueOf(a).Len() == 0 && reflect.ValueOf(b).Len() == 0 || reflect.DeepEqual(a, b)
 	}
-	if !reflect.DeepEqual(l.points, l.rawPts) || !reflect.DeepEqual(l.pointsF, l.rawPts) {
-		t.Error("GetEffectiveStreamPoints[For] differs from GetStreamPoints")
+	if !same(l.points, want) || !same(l.pointsF, want) {
+		t.Errorf("GetEffectiveStreamPoints[For]: %d/%d rows, want the %d stored rows", len(l.points), len(l.pointsF), len(want))
 	}
-	if !reflect.DeepEqual(l.light, l.rawLight) {
-		t.Error("GetEffectiveStreamPointsLightweight differs from GetStreamPointsLightweight")
+	if len(l.streams) != len(want) {
+		t.Errorf("GetEffectiveStreams: %d rows, want %d", len(l.streams), len(want))
+	} else {
+		for i, s := range l.streams {
+			p := want[i]
+			if !s.Time.Equal(p.Time) || !reflect.DeepEqual(s.HeartRate, p.HeartRate) || !reflect.DeepEqual(s.DistanceM, p.DistanceM) ||
+				!reflect.DeepEqual(s.SpeedMS, p.SpeedMS) || !reflect.DeepEqual(s.GradePct, p.GradePct) ||
+				!reflect.DeepEqual(s.GapSpeedMS, p.GapSpeedMS) || !reflect.DeepEqual(s.Lat, p.Lat) {
+				t.Errorf("GetEffectiveStreams row %d differs from the stored row", i)
+				break
+			}
+		}
 	}
-	if !reflect.DeepEqual(l.gps, l.rawGPS) {
-		t.Error("GetEffectiveGPSStream differs from GetActivityGPSStream")
+	wantLight := make([]model.StreamPointLight, len(want))
+	var wantGPS []GPSStreamPoint
+	for i, p := range want {
+		wantLight[i] = model.StreamPointLight{Time: p.Time, DistanceM: p.DistanceM, AltitudeM: p.AltitudeM, PowerW: p.PowerW, GpsAccuracyM: p.GpsAccuracyM}
+		if p.Lat != nil && p.Lng != nil {
+			wantGPS = append(wantGPS, GPSStreamPoint{Time: p.Time, Lat: *p.Lat, Lng: *p.Lng, SpeedMs: p.SpeedMS,
+				HeartRate: esIntPtr(p.HeartRate), PowerW: esIntPtr(p.PowerW), AltitudeM: p.AltitudeM})
+		}
+	}
+	if !same(l.light, wantLight) {
+		t.Errorf("GetEffectiveStreamPointsLightweight: %d rows, want the %d stored rows", len(l.light), len(wantLight))
+	}
+	if !same(l.gps, wantGPS) {
+		t.Errorf("GetEffectiveGPSStream: %d rows, want the %d stored rows with a position", len(l.gps), len(wantGPS))
 	}
 	for _, m := range []EffectiveStreamMeta{l.sMeta, l.pMeta, l.fMeta, l.gMeta} {
 		if m.DerivedFields != nil || m.Stale != wantStale {
 			t.Errorf("meta %+v, want no derived fields, stale %t", m, wantStale)
 		}
 	}
+}
+
+// assertWindowed checks that every effective loader returned the stored
+// rows inside the activity window (open end when ended_at is NULL), while
+// the raw loaders returned every stored row.
+func (l esLoads) assertWindowed(t *testing.T, wantStale bool) {
+	t.Helper()
+	end := time.Unix(1<<40, 0)
+	if l.sources.EndedAt != nil {
+		end = *l.sources.EndedAt
+	}
+	l.assertStored(t, esWindowSorted(l.rawPts, l.sources.StartedAt, end), wantStale)
+	l.assertRawLoadsComplete(t)
+}
+
+// assertUnwindowed checks that every effective loader returned every stored
+// row, stale.
+func (l esLoads) assertUnwindowed(t *testing.T) {
+	t.Helper()
+	l.assertStored(t, esWindowSorted(l.rawPts, time.Time{}, time.Unix(1<<40, 0)), true)
+	l.assertRawLoadsComplete(t)
+}
+
+// assertRawLoadsComplete checks that the raw loaders return the same row
+// count as GetStreamPoints (every stored row).
+func (l esLoads) assertRawLoadsComplete(t *testing.T) {
+	t.Helper()
+	n := len(l.rawPts)
+	withPos := 0
+	for _, p := range l.rawPts {
+		if p.Lat != nil && p.Lng != nil {
+			withPos++
+		}
+	}
+	if len(l.rawStr) != n || len(l.rawLight) != n || len(l.rawGPS) != withPos {
+		t.Errorf("raw loads %d/%d/%d rows, want %d/%d/%d", len(l.rawStr), len(l.rawLight), len(l.rawGPS), n, n, withPos)
+	}
+}
+
+func esIntPtr(v *int16) *int {
+	if v == nil {
+		return nil
+	}
+	return new(int(*v))
 }
 
 // esWindowSorted returns the stored rows inside [start, end] in the
@@ -329,7 +396,7 @@ func (l esLoads) assertDerived(t *testing.T, wantDist, wantMax *float64, relTol 
 
 // --- tests -------------------------------------------------------------------
 
-func TestEffectiveStreams_FileOnlyEqualsRaw(t *testing.T) {
+func TestEffectiveStreams_FileOnlyWindowed(t *testing.T) {
 	e := newVTEnv(t)
 	ref := vtReference(t, vtDefaultHike())
 	id := e.esActivity(esFixture{extras: true})
@@ -341,14 +408,86 @@ func TestEffectiveStreams_FileOnlyEqualsRaw(t *testing.T) {
 	if l.sources.Derives() {
 		t.Fatalf("sources derive: %+v", l.sources)
 	}
-	l.assertRaw(t, false)
+	// Rows partly outside the window: the window rows, not stale.
+	if want := esWindowSorted(l.rawPts, l.sources.StartedAt, *l.sources.EndedAt); len(want) != len(l.rawPts)-5 {
+		t.Fatalf("fixture: %d of %d rows inside the window, want all but 5", len(want), len(l.rawPts))
+	}
+	l.assertWindowed(t, false)
+
+	// The three rows of one second come in device-distance order.
+	at := vtStart.Add(esSameSecond * time.Second)
+	var marks []int16
+	for _, p := range l.points {
+		if p.Time.Equal(at) {
+			marks = append(marks, *p.HeartRate)
+		}
+	}
+	if !slices.Equal(marks, []int16{1, 2, 3}) {
+		t.Fatalf("same-second order %v, want [1 2 3]", marks)
+	}
 
 	// An activity without any stream.
 	empty := e.activity(vtAct{noStream: true})
-	e.esLoad(empty).assertRaw(t, false)
+	e.esLoad(empty).assertStored(t, nil, false)
 
-	// An unknown id behaves like the raw loaders.
-	e.esLoad(uuid.NewString()).assertRaw(t, false)
+	// An unknown id loads nothing.
+	e.esLoad(uuid.NewString()).assertStored(t, nil, false)
+
+	// An activity without positions: no GPS rows, not stale.
+	h := vtDefaultHike()
+	h.NoGPS = true
+	noGPS := e.esActivity(esFixture{hike: h})
+	e.apply(noGPS, TotalsOptions{File: vtPlausible(ref)})
+	if l := e.esLoad(noGPS); len(l.gps) != 0 || l.gMeta.Stale {
+		t.Fatalf("activity without positions: %d GPS rows, meta %+v", len(l.gps), l.gMeta)
+	}
+}
+
+// A window that holds none of the activity's rows loads them unwindowed,
+// with the stored values, stale; for a file-only and a derived activity.
+func TestEffectiveStreams_WindowWithoutRowsLoadsUnwindowed(t *testing.T) {
+	e := newVTEnv(t)
+	ref := vtReference(t, vtDefaultHike())
+	for _, c := range []struct {
+		name   string
+		file   *FileTotals
+		window string // SQL SET clause of activities
+	}{
+		{"file, zero-length window", vtPlausible(ref), `ended_at = started_at`},
+		{"file, window ends before its start", vtPlausible(ref), `ended_at = started_at - interval '1 hour'`},
+		{"file, valid window after the rows", vtPlausible(ref), `started_at = started_at + interval '10 days', ended_at = ended_at + interval '10 days'`},
+		{"gps, zero-length window", vtImpossibleDistance(ref), `ended_at = started_at`},
+		{"gps, valid window after the rows", vtImpossibleDistance(ref), `started_at = started_at + interval '10 days', ended_at = ended_at + interval '10 days'`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			id := e.esActivity(esFixture{extras: true})
+			e.apply(id, TotalsOptions{File: c.file})
+			e.exec(`UPDATE activities SET `+c.window+` WHERE id = $1`, id)
+			l := e.esLoad(id)
+			l.assertUnwindowed(t)
+			pmc, meta, err := e.db.GetEffectiveStreamPointsPMC(e.ctx, l.sources)
+			if err != nil || len(pmc) != len(l.rawPts) || !meta.Stale || meta.DerivedFields != nil {
+				t.Fatalf("training load: %v, %d rows (want %d), meta %+v", err, len(pmc), len(l.rawPts), meta)
+			}
+		})
+	}
+}
+
+func TestEffectiveStreams_FileOnlyOpenWindowEnd(t *testing.T) {
+	e := newVTEnv(t)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.esActivity(esFixture{extras: true})
+	e.apply(id, TotalsOptions{File: vtPlausible(ref)})
+	e.exec(`UPDATE activities SET ended_at = NULL WHERE id = $1`, id)
+	l := e.esLoad(id)
+	if l.sources.EndedAt != nil || l.sources.Derives() {
+		t.Fatalf("sources %+v", l.sources)
+	}
+	// Rows before the start are left out, rows after the old end are kept.
+	if len(l.points) != len(l.rawPts)-3 {
+		t.Fatalf("%d rows, want %d", len(l.points), len(l.rawPts)-3)
+	}
+	l.assertWindowed(t, false)
 }
 
 func TestEffectiveStreams_GPSDecision(t *testing.T) {
@@ -483,7 +622,7 @@ func TestEffectiveStreams_FallbackAndStale(t *testing.T) {
 		// the mirror goes back to device.
 		e.exec(`UPDATE activity_value_decisions SET reason_code = 'source_unavailable' WHERE activity_id = $1 AND metric = 'distance'`, id)
 		e.exec(`UPDATE activities SET distance_source = 'device' WHERE id = $1`, id)
-		e.esLoad(id).assertRaw(t, false)
+		e.esLoad(id).assertWindowed(t, false)
 	})
 
 	t.Run("computed mirror without an applicable decision", func(t *testing.T) {
@@ -493,11 +632,11 @@ func TestEffectiveStreams_FallbackAndStale(t *testing.T) {
 		if !l.sources.MirrorStale || l.sources.DistanceSource != "file" {
 			t.Fatalf("sources %+v", l.sources)
 		}
-		l.assertRaw(t, true)
+		l.assertWindowed(t, true)
 
 		id2 := e.esActivity(esFixture{})
 		e.exec(`UPDATE activities SET distance_source = 'computed' WHERE id = $1`, id2)
-		e.esLoad(id2).assertRaw(t, true)
+		e.esLoad(id2).assertWindowed(t, true)
 	})
 
 	stale := func(t *testing.T, id string, ref esLoads) {

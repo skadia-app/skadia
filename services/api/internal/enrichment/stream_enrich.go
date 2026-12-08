@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -65,8 +66,9 @@ func GetEnrichmentStream(ctx context.Context, db *database.DB, activityID string
 }
 
 // effectiveEnrichmentStream returns the stream the stops, ascents and
-// intervals modules read: raw, the stored rows, when the activity's
-// effective per-point values are the stored ones; otherwise the effective
+// intervals modules read: the rows of raw (the stored rows, ordered by time)
+// inside the activity window when the activity's effective per-point values
+// are the stored ones (windowEnrichmentStream); otherwise the effective
 // stream (database.GetEffectiveStreamPointsFor: windowed rows with the
 // effective distance and speed).
 func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID string, raw []EnrichmentStreamPoint) ([]EnrichmentStreamPoint, error) {
@@ -75,8 +77,11 @@ func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID 
 		return nil, fmt.Errorf("effective enrichment stream: %w", err)
 	}
 	src, ok := srcs[activityID]
-	if !ok || !src.Derives() {
+	if !ok {
 		return raw, nil
+	}
+	if !src.Derives() {
+		return windowEnrichmentStream(raw, src), nil
 	}
 	pts, meta, err := db.GetEffectiveStreamPointsFor(ctx, src)
 	if err != nil {
@@ -86,6 +91,29 @@ func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID 
 		slog.Debug("stream enrichment: effective stream is stale", "activity_id", activityID)
 	}
 	return enrichmentPointsFromStream(pts), nil
+}
+
+// windowEnrichmentStream returns the rows of raw (ordered by time) inside
+// the window [StartedAt, EndedAt] of src (open end when EndedAt is nil), a
+// subslice of raw, like the effective stream loads. A window that ends at or
+// before its start, or holds none of the rows, returns raw unchanged.
+func windowEnrichmentStream(raw []EnrichmentStreamPoint, src model.EffectiveStreamSources) []EnrichmentStreamPoint {
+	if src.WindowDegenerate() {
+		slog.Debug("stream enrichment: degenerate activity window, stored rows used", "activity_id", src.ActivityID)
+		return raw
+	}
+	lo := sort.Search(len(raw), func(i int) bool { return !raw[i].Time.Before(src.StartedAt) })
+	hi := len(raw)
+	if src.EndedAt != nil {
+		hi = sort.Search(len(raw), func(i int) bool { return raw[i].Time.After(*src.EndedAt) })
+	}
+	if lo >= hi {
+		if len(raw) > 0 {
+			slog.Debug("stream enrichment: no stream row inside the activity window, stored rows used", "activity_id", src.ActivityID)
+		}
+		return raw
+	}
+	return raw[lo:hi]
 }
 
 // enrichmentPointsFromStream converts stream points to enrichment points
