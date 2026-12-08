@@ -95,4 +95,4 @@ echo "→ $COUNT file(s) imported. Running ANALYZE on dem.raster_tiles..."
 psql "$DB_URL" -c "ANALYZE dem.raster_tiles;" -q
 
 echo "→ Done. Imported $COUNT GeoTIFF file(s) from source '$SOURCE' into dem.raster_tiles."
-echo "   Next: POST /api/v1/dem/import to trigger the background analyze job via the API."
+echo "   Next: POST /api/v1/admin/dem/import (admin) to trigger the background analyze job via the API."
