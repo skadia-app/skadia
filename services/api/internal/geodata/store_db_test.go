@@ -573,3 +573,97 @@ func TestStore_SourcesAndArtifacts(t *testing.T) {
 		t.Fatal("invalid state accepted")
 	}
 }
+
+func TestStore_ArtifactCleanupAndVersions(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+
+	origin := OriginBuild
+	if err := UpsertArtifacts(ctx, tx, []Artifact{
+		{Kind: KindRoutingTile, Cell: "88_170", State: ArtifactPresent, Origin: &origin},
+		{Kind: KindRoutingTile, Cell: "88_171", State: ArtifactEmpty, Origin: &origin},
+		{Kind: KindCoverageTile, Cell: "88_170", State: ArtifactPresent, Origin: &origin},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SetInputVersions(ctx, tx, KindRoutingTile, map[string]string{"88_170": "v-a", "88_171": "v-b"}); err != nil {
+		t.Fatalf("SetInputVersions: %v", err)
+	}
+	if err := SetInputVersions(ctx, tx, KindRoutingTile, map[string]string{"88_172": "v-c"}); err == nil {
+		t.Fatal("version for a cell without row accepted")
+	}
+	if err := SetInputVersions(ctx, tx, KindRoutingTile, map[string]string{"88_170": ""}); err == nil {
+		t.Fatal("empty version accepted")
+	}
+	if err := SetInputVersions(ctx, tx, KindRoutingTile, map[string]string{"../88_170": "v"}); err == nil {
+		t.Fatal("invalid cell id accepted")
+	}
+	arts, err := ListArtifacts(ctx, tx, KindRoutingTile, []string{"88_170", "88_171"})
+	if err != nil || arts["88_170"].InputVersion == nil || *arts["88_170"].InputVersion != "v-a" ||
+		arts["88_171"].InputVersion == nil || *arts["88_171"].InputVersion != "v-b" {
+		t.Fatalf("versions after SetInputVersions = %+v, %v", arts, err)
+	}
+
+	n, err := RequestCleanup(ctx, tx, KindRoutingTile, []string{"88_170", "88_172"})
+	if err != nil || n != 1 {
+		t.Fatalf("RequestCleanup = %d, %v; want 1", n, err)
+	}
+	if _, err := RequestCleanup(ctx, tx, KindRoutingTile, []string{"*"}); err == nil {
+		t.Fatal("wildcard cell accepted")
+	}
+	arts, _ = ListArtifacts(ctx, tx, KindRoutingTile, []string{"88_170"})
+	first := arts["88_170"].CleanupRequestedAt
+	if first == nil {
+		t.Fatal("cleanup_requested_at not set")
+	}
+	// A second request keeps the time of the first.
+	if _, err := RequestCleanup(ctx, tx, KindRoutingTile, []string{"88_170"}); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := ListAllArtifacts(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []Artifact
+	for _, a := range all {
+		if a.Cell == "88_170" || a.Cell == "88_171" {
+			mine = append(mine, a)
+		}
+	}
+	if len(mine) != 3 || mine[0].Kind != KindCoverageTile || mine[1].Cell != "88_170" || mine[2].Cell != "88_171" ||
+		mine[1].CleanupRequestedAt == nil || !mine[1].CleanupRequestedAt.Equal(*first) || mine[0].CleanupRequestedAt != nil {
+		t.Fatalf("ListAllArtifacts rows = %+v", mine)
+	}
+
+	// Upserting the row again keeps the request; clearing takes it back.
+	if err := UpsertArtifacts(ctx, tx, []Artifact{{Kind: KindRoutingTile, Cell: "88_170", State: ArtifactPresent, Origin: &origin}}); err != nil {
+		t.Fatal(err)
+	}
+	arts, _ = ListArtifacts(ctx, tx, KindRoutingTile, []string{"88_170"})
+	if arts["88_170"].CleanupRequestedAt == nil {
+		t.Fatal("upsert cleared the cleanup request")
+	}
+	if err := ClearCleanupRequest(ctx, tx, KindRoutingTile, []string{"88_170"}); err != nil {
+		t.Fatal(err)
+	}
+	arts, _ = ListArtifacts(ctx, tx, KindRoutingTile, []string{"88_170"})
+	if arts["88_170"].CleanupRequestedAt != nil {
+		t.Fatal("cleanup request not cleared")
+	}
+
+	if ok, err := DeleteArtifactRow(ctx, tx, KindRoutingTile, "88_170"); err != nil || !ok {
+		t.Fatalf("DeleteArtifactRow = %v, %v", ok, err)
+	}
+	if ok, err := DeleteArtifactRow(ctx, tx, KindRoutingTile, "88_170"); err != nil || ok {
+		t.Fatalf("DeleteArtifactRow of a missing row = %v, %v", ok, err)
+	}
+	if _, err := DeleteArtifactRow(ctx, tx, KindRoutingTile, "../88_170"); err == nil {
+		t.Fatal("invalid cell id accepted")
+	}
+	arts, _ = ListArtifacts(ctx, tx, KindCoverageTile, []string{"88_170"})
+	if len(arts) != 1 {
+		t.Fatal("deleting a routing tile row removed the coverage row")
+	}
+}

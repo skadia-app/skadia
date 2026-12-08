@@ -31,6 +31,7 @@ type Op string
 const (
 	OpReimport           Op = "reimport"              // import again although nothing changed
 	OpRebuild            Op = "rebuild"               // rebuild coverage and routing tiles
+	OpRebuildOutdated    Op = "rebuild_outdated"      // rebuild only the cells whose inputs changed
 	OpRedownload         Op = "redownload"            // download the source files again
 	OpRedownloadIfTooOld Op = "redownload_if_too_old" // download when the source is too old to patch
 	OpDelete             Op = "delete"                // remove the area (§ removal)
@@ -38,7 +39,7 @@ const (
 )
 
 // AllOps lists every op in a stable order (the order stored lists use).
-var AllOps = []Op{OpReimport, OpRebuild, OpRedownload, OpRedownloadIfTooOld, OpDelete, OpRemoveOSM}
+var AllOps = []Op{OpReimport, OpRebuild, OpRebuildOutdated, OpRedownload, OpRedownloadIfTooOld, OpDelete, OpRemoveOSM}
 
 // Error and status codes stored in last_error.code (and geo_sources.error,
 // geo_artifacts.error) that more than one part of the package reads.
@@ -270,6 +271,9 @@ type Artifact struct {
 	SizeBytes    *int64
 	Error        *ErrorInfo
 	UpdatedAt    time.Time
+	// CleanupRequestedAt is set when an admin asked to delete the cell; the
+	// reconcile run deletes it or clears the flag.
+	CleanupRequestedAt *time.Time
 }
 
 // ---------------------------------------------------------------------------
@@ -1198,7 +1202,7 @@ func UpsertSource(ctx context.Context, q Querier, s Source) error {
 // Artifacts
 // ---------------------------------------------------------------------------
 
-const artifactCols = `t.kind, t.cell, t.state, t.origin, t.input_version, t.built_at, t.size_bytes, t.error, t.updated_at`
+const artifactCols = `t.kind, t.cell, t.state, t.origin, t.input_version, t.built_at, t.size_bytes, t.error, t.updated_at, t.cleanup_requested_at`
 
 func scanArtifact(row pgx.Row) (Artifact, error) {
 	var (
@@ -1206,7 +1210,7 @@ func scanArtifact(row pgx.Row) (Artifact, error) {
 		kind   string
 		errRaw []byte
 	)
-	if err := row.Scan(&kind, &t.Cell, &t.State, &t.Origin, &t.InputVersion, &t.BuiltAt, &t.SizeBytes, &errRaw, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&kind, &t.Cell, &t.State, &t.Origin, &t.InputVersion, &t.BuiltAt, &t.SizeBytes, &errRaw, &t.UpdatedAt, &t.CleanupRequestedAt); err != nil {
 		return Artifact{}, err
 	}
 	t.Kind = CellKind(kind)
@@ -1237,6 +1241,141 @@ func ListArtifacts(ctx context.Context, q Querier, kind CellKind, cells []string
 		out[t.Cell] = t
 	}
 	return out, rows.Err()
+}
+
+// ListAllArtifacts returns every geo_artifacts row, ordered by kind and cell.
+func ListAllArtifacts(ctx context.Context, q Querier) ([]Artifact, error) {
+	rows, err := q.Query(ctx, `SELECT `+artifactCols+` FROM geo_artifacts t ORDER BY t.kind, t.cell`)
+	if err != nil {
+		return nil, fmt.Errorf("list artifacts: %w", err)
+	}
+	defer rows.Close()
+	var out []Artifact
+	for rows.Next() {
+		t, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// checkCells validates cell ids against kind's pattern.
+func checkCells(kind CellKind, cells []string) error {
+	for _, c := range cells {
+		if _, err := ParseCell(kind, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RequestCleanup sets cleanup_requested_at on the rows of kind for cells
+// (an existing request keeps its time) and returns how many rows it marked.
+// It checks only the ids; whether a cell may be deleted is the caller's
+// decision, and the cleanup phase checks it again.
+func RequestCleanup(ctx context.Context, q Querier, kind CellKind, cells []string) (int, error) {
+	if len(cells) == 0 {
+		return 0, nil
+	}
+	if err := checkCells(kind, cells); err != nil {
+		return 0, err
+	}
+	tag, err := q.Exec(ctx, `
+		UPDATE geo_artifacts SET cleanup_requested_at = COALESCE(cleanup_requested_at, now()), updated_at = now()
+		 WHERE kind = $1 AND cell = ANY($2::text[])`, string(kind), cells)
+	if err != nil {
+		return 0, fmt.Errorf("request cleanup of %s cells: %w", kind, err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// ClearCleanupRequest takes back the cleanup request of the rows of kind for
+// cells (a cell that became desired again is kept).
+func ClearCleanupRequest(ctx context.Context, q Querier, kind CellKind, cells []string) error {
+	if len(cells) == 0 {
+		return nil
+	}
+	if err := checkCells(kind, cells); err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, `
+		UPDATE geo_artifacts SET cleanup_requested_at = NULL, updated_at = now()
+		 WHERE kind = $1 AND cell = ANY($2::text[]) AND cleanup_requested_at IS NOT NULL`,
+		string(kind), cells); err != nil {
+		return fmt.Errorf("clear cleanup request of %s cells: %w", kind, err)
+	}
+	return nil
+}
+
+// DeleteArtifactRow removes the row of one cell (after its files were
+// deleted). A missing row is not an error; the result says whether a row
+// was removed.
+func DeleteArtifactRow(ctx context.Context, q Querier, kind CellKind, cell string) (bool, error) {
+	if _, err := ParseCell(kind, cell); err != nil {
+		return false, err
+	}
+	tag, err := q.Exec(ctx, `DELETE FROM geo_artifacts WHERE kind = $1 AND cell = $2`, string(kind), cell)
+	if err != nil {
+		return false, fmt.Errorf("delete artifact %s/%s: %w", kind, cell, err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// SetInputVersions stores the input version of each cell of kind (cell id →
+// version) on its existing row, after the step that built or downloaded the
+// cell wrote the row. A cell without a row or an empty version is an error:
+// the version describes a file (or a confirmed empty cell) that exists.
+func SetInputVersions(ctx context.Context, q Querier, kind CellKind, versions map[string]string) error {
+	if len(versions) == 0 {
+		return nil
+	}
+	cells := make([]string, 0, len(versions))
+	for c := range versions {
+		cells = append(cells, c)
+	}
+	slices.Sort(cells)
+	vals := make([]string, len(cells))
+	for i, c := range cells {
+		if _, err := ParseCell(kind, c); err != nil {
+			return err
+		}
+		if versions[c] == "" {
+			return fmt.Errorf("artifact %s/%s: empty input version", kind, c)
+		}
+		vals[i] = versions[c]
+	}
+	rows, err := q.Query(ctx, `
+		UPDATE geo_artifacts t SET input_version = u.v, updated_at = now()
+		  FROM unnest($2::text[], $3::text[]) AS u(c, v)
+		 WHERE t.kind = $1 AND t.cell = u.c
+		RETURNING t.cell`, string(kind), cells, vals)
+	if err != nil {
+		return fmt.Errorf("set %s input versions: %w", kind, err)
+	}
+	defer rows.Close()
+	seen := make(map[string]bool, len(cells))
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return fmt.Errorf("set %s input versions: %w", kind, err)
+		}
+		seen[c] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("set %s input versions: %w", kind, err)
+	}
+	var missing []string
+	for _, c := range cells {
+		if !seen[c] {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("set %s input versions: no row for %s", kind, strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // UpsertArtifacts writes artifact rows (UpdatedAt is set by the database).
