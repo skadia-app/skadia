@@ -153,23 +153,30 @@ func (env *resumeTestEnv) jobState(t *testing.T, jobID string) (status, errText 
 	return
 }
 
-// startResumeEngine installs a scheduler engine as the default, with the
-// handler's resume hooks, registered as a worker but without its loops.
+// startResumeEngine installs a scheduler engine with the handler's resume
+// hooks as the default.
 func startResumeEngine(t *testing.T, env *resumeTestEnv) *tasks.Engine {
 	t.Helper()
+	return startTestEngine(t, env.pool, tasks.NewCatalog(), tasks.Hooks{Resumable: env.h.IsResumableJob, Resume: env.h.ResumeJob})
+}
+
+// startTestEngine installs a scheduler engine as the default, registered as
+// a worker but without its loops (tests drive it directly).
+func startTestEngine(t *testing.T, pool *pgxpool.Pool, cat *tasks.Catalog, hooks tasks.Hooks) *tasks.Engine {
+	t.Helper()
 	mgr := shutdown.NewManager()
-	workerID := "test-resume-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
-	e, err := tasks.New(env.pool, tasks.Config{
+	workerID := "test-handler-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	e, err := tasks.New(pool, tasks.Config{
 		WorkerID:    workerID,
 		Hostname:    "test-host",
 		RunsTasks:   true,
 		Volumes:     tasks.AllVolumes,
 		DatabaseURL: testdb.RequireSafeDSN(t),
-		Catalog:     tasks.NewCatalog(),
+		Catalog:     cat,
 		Spawner:     mgr,
 		Metrics:     observability.NewTaskMetrics(prometheus.NewRegistry()),
 		Timing:      tasks.EngineTiming{Reaper: time.Hour, Heartbeat: time.Hour, Claim: time.Hour, StatementTO: 10 * time.Second},
-	}, tasks.Hooks{Resumable: env.h.IsResumableJob, Resume: env.h.ResumeJob})
+	}, hooks)
 	if err != nil {
 		t.Fatalf("tasks.New: %v", err)
 	}
@@ -183,7 +190,7 @@ func startResumeEngine(t *testing.T, env *resumeTestEnv) *tasks.Engine {
 		drained := mgr.Shutdown(5 * time.Second)
 		e.FinishShutdown(context.Background(), drained)
 		tasks.SetDefault(prev)
-		_, _ = env.pool.Exec(context.Background(), `DELETE FROM task_workers WHERE worker_id = $1`, workerID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM task_workers WHERE worker_id = $1`, workerID)
 	})
 	return e
 }
