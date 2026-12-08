@@ -2,6 +2,20 @@
 // definitions, schedules stored in task_schedules, runs recorded as
 // background_jobs rows, and the loops that claim, supervise, complete and reap
 // them across several API instances.
+//
+// Two rules that are easy to miss:
+//
+//   - A run an admin cancelled (error "cancelled") is never retried, even
+//     when its task has a Retry list, and notifies nobody: the cancellation
+//     must not come back by itself. The schedule continues with its regular
+//     next time.
+//   - Running rows without a worker id (written by command-line subcommands
+//     or other processes that run without a worker identity) are never
+//     reaped, but they still hold their resource class and their per-user
+//     unique index. A crashed command-line run therefore blocks its job type
+//     (a geodata job blocks every geodata job) until its row is ended by
+//     hand; the admin cancel refuses such rows because no worker could
+//     deliver the cancellation.
 package tasks
 
 import (
