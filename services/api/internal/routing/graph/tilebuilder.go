@@ -154,6 +154,10 @@ type TileBuildOptions struct {
 	// ids); a listed tile without OSM data is not built. Applied together
 	// with FilterBBox when both are set.
 	Cells []uint32
+	// Skipped, when set, is called once before the build with the tiles of
+	// Cells that have no OSM data and are therefore not built. A file of such
+	// a tile from an earlier build is not touched here; the caller decides.
+	Skipped func(tileIDs []uint32)
 	// Force rebuilds existing tiles. The old file stays in place until the
 	// new one replaces it by rename, so a stopped build keeps it.
 	Force bool
@@ -162,6 +166,23 @@ type TileBuildOptions struct {
 	KeepNewerThan time.Time
 	// Progress is called per tile step. May be nil.
 	Progress func(tileID uint32, step string, pct int)
+}
+
+// AbsentCells returns the ids of cells that are not in discovered, in the
+// order of cells, without duplicates.
+func AbsentCells(discovered, cells []uint32) []uint32 {
+	have := make(map[uint32]bool, len(discovered))
+	for _, id := range discovered {
+		have[id] = true
+	}
+	var out []uint32
+	for _, id := range cells {
+		if !have[id] {
+			have[id] = true // report each id once
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // keepExistingTile decides whether the existing file of a tile stays.
@@ -236,6 +257,9 @@ func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string
 	slog.Info("discovered tiles", "count", len(tileIDs))
 
 	total := len(tileIDs)
+	if opts.Skipped != nil && opts.Cells != nil {
+		opts.Skipped(AbsentCells(tileIDs, opts.Cells))
+	}
 	tileIDs = selectTiles(tileIDs, opts)
 	if len(tileIDs) != total {
 		slog.Info("tile build: filtered", "total", total, "filtered", len(tileIDs))

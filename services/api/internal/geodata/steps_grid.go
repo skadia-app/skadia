@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -256,6 +257,56 @@ func (s *steps) recordCells(ctx context.Context, kind CellKind, ids []string) (i
 	return bytes, ids, nil
 }
 
+// skippedTiles collects the tiles a builder reports as skipped because they
+// have no data. It is safe for the builder to call it from any goroutine.
+type skippedTiles struct {
+	mu  sync.Mutex
+	ids []uint32
+}
+
+func (k *skippedTiles) add(ids []uint32) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.ids = append(k.ids, ids...)
+}
+
+// removeSkipped deletes the files an earlier build left for the cells of
+// ids whose tile the builder skipped for lack of data, so that recordCells
+// finds them absent and records them empty instead of treating a stale file
+// as current. A skipped tile was not written by this run. Deletion uses the
+// path checks of the cleanup (deleteCellFiles).
+func (s *steps) removeSkipped(kind CellKind, ids []string, skipped *skippedTiles) error {
+	skipped.mu.Lock()
+	tiles := slices.Clone(skipped.ids)
+	skipped.mu.Unlock()
+	if len(tiles) == 0 {
+		return nil
+	}
+	dir, ok := s.cfg.Dirs.KindDir(kind)
+	if !ok || dir == "" {
+		return nil
+	}
+	tileOf, err := tileIDs(kind, ids)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i, t := range tileOf {
+		if !slices.Contains(tiles, t) {
+			continue
+		}
+		c, err := ParseCell(kind, ids[i])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if _, err := deleteCellFiles(dir, c); err != nil {
+			errs = append(errs, fmt.Errorf("remove stale %s %s: %w", kind, ids[i], err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // storeVersions stores the input versions of cells just recorded: what they
 // were built from. It runs after the cells' rows were written (a row that
 // turns present loses its version in RecordInventory) and, for routing
@@ -407,8 +458,9 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 	ll := box.LatLon()
 	before := s.cellBytes(KindCoverageTile, ids)
 	prog := newStepProgress(in.Reporter)
+	var skipped skippedTiles
 	err = s.cfg.BuildCoverage(ctx, coverage.BuildCoverageOptions{
-		BaseDir: s.cfg.Dirs.Coverage, BBox: &ll, Cells: tiles, Workers: s.cfg.CoverageWorkers,
+		BaseDir: s.cfg.Dirs.Coverage, BBox: &ll, Cells: tiles, Skipped: skipped.add, Workers: s.cfg.CoverageWorkers,
 		KeepNewerThan: in.Attempt.StepStarted[string(StepCoverageBuild)],
 	}, prog.report)
 	// A stop is checked also after a build that returned nil: a builder
@@ -419,6 +471,9 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 	}
 	if err != nil {
 		return StepResult{}, &StepError{Code: CodeCoverageFailed, Message: err.Error(), Err: err}
+	}
+	if err := s.removeSkipped(KindCoverageTile, ids, &skipped); err != nil {
+		return StepResult{}, err
 	}
 	after, recorded, err := s.recordCells(ctx, KindCoverageTile, ids)
 	if err != nil {
@@ -486,9 +541,10 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	before := s.cellBytes(KindRoutingTile, ids)
 	prog := newStepProgress(in.Reporter)
 	began := time.Now()
+	var skipped skippedTiles
 	err = s.cfg.Tiles.RebuildTilesOpts(ctx, s.cfg.Pool, routing.RebuildOptions{
 		TileDir: s.cfg.Dirs.Routing, CacheBytes: s.cfg.TileCacheBytes, HGTDirs: hgtDirs,
-		Workers: s.cfg.TileWorkers, Cells: tiles,
+		Workers: s.cfg.TileWorkers, Cells: tiles, Skipped: skipped.add,
 		Force:           true,
 		KeepNewerThan:   in.Attempt.StepStarted[string(StepRoutingTiles)],
 		RequireCoverage: true,
@@ -513,6 +569,9 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 		// reporting them makes the run's landmark phase run.
 		res := StepResult{Wrote: s.tilesWrittenSince(ids, began)}
 		return res, &StepError{Code: CodeRoutingTilesFailed, Message: err.Error(), Err: err}
+	}
+	if err := s.removeSkipped(KindRoutingTile, ids, &skipped); err != nil {
+		return StepResult{}, err
 	}
 	after, recorded, err := s.recordCells(ctx, KindRoutingTile, ids)
 	if err != nil {
