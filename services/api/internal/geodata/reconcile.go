@@ -1,0 +1,1152 @@
+package geodata
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// ReconcileKey is the task key and built-in schedule key of
+// geodata.reconcile.
+const ReconcileKey = "geodata.reconcile"
+
+// retryDelay is how long an area that failed waits for its next automatic
+// attempt.
+const retryDelay = 24 * time.Hour
+
+// recordTimeout bounds the statements that record an area after its run was
+// stopped (they run on a context that is not cancelled).
+const recordTimeout = 10 * time.Second
+
+// decisionCodes are the last_error codes that wait for an admin action
+// instead of an automatic retry (NeedsDecision).
+var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout}
+
+// Planner estimates the work an area has to do (the plan preview restricted
+// to one area as it stands): the run checks the need of the whole area
+// before its first step and the need of each planned step before it starts.
+type Planner interface {
+	PlanArea(ctx context.Context, a Area) (AreaPlan, error)
+}
+
+// TimeLimiter returns the time limit of one area (tasks.NoLimit = none).
+type TimeLimiter interface {
+	TimeLimit(ctx context.Context, a Area) (time.Duration, error)
+}
+
+// InventoryScanner updates the geo_artifacts rows of the given kinds inside
+// the area's bbox from the files on disk (finalize).
+type InventoryScanner interface {
+	ScanArea(ctx context.Context, a Area, kinds []CellKind) error
+}
+
+// ReconcileConfig wires a Reconciler. DB and Steps are required.
+type ReconcileConfig struct {
+	DB    DB
+	Steps StepRunner
+	// Planner provides the disk estimates; nil skips the checks before the
+	// area and its steps (the disk guard still applies).
+	Planner Planner
+	// TimeLimiter provides the time limit per area; nil uses the task's
+	// MaxRuntime.
+	TimeLimiter TimeLimiter
+	// Inventory is the finalize scan; nil skips it.
+	Inventory InventoryScanner
+	// CheckDisk defaults to tasks.CheckDisk.
+	CheckDisk func(ctx context.Context, need tasks.DiskNeed) tasks.DiskCheck
+	// WindowOpen defaults to tasks.WindowOpen.
+	WindowOpen func() bool
+	// RequestRun requests a further run of geodata.reconcile; defaults to
+	// tasks.RequestRun of the built-in schedule.
+	RequestRun func(ctx context.Context, mode tasks.RequestMode) error
+	// VersionChanged is called after a run bumped geodata.version; defaults
+	// to capabilities.InvalidateCache.
+	VersionChanged func(ctx context.Context, version int64)
+}
+
+// NewReconcileConfig returns the configuration of the apply run that uses the
+// work preview of env as its disk and time estimate (AreaEstimator) and scans
+// the data directories of env.Volumes after each area (AreaInventory). The
+// disk check is env.CheckDisk; the other hooks keep their defaults. env.DB
+// defaults to db.
+func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.SettingsSource) ReconcileConfig {
+	if env.DB == nil {
+		env.DB = db
+	}
+	est := AreaEstimator{Env: env, Settings: settings}
+	return ReconcileConfig{
+		DB: db, Steps: steps, Planner: est, TimeLimiter: est,
+		Inventory: AreaInventory{DB: db, Dirs: env.Volumes.Dirs},
+		CheckDisk: env.CheckDisk,
+	}
+}
+
+var (
+	_ Planner          = AreaEstimator{}
+	_ TimeLimiter      = AreaEstimator{}
+	_ InventoryScanner = AreaInventory{}
+)
+
+// Reconciler applies areas: the run of geodata.reconcile.
+type Reconciler struct {
+	cfg ReconcileConfig
+}
+
+// NewReconciler returns a reconciler; missing hooks get their defaults.
+func NewReconciler(cfg ReconcileConfig) *Reconciler {
+	if cfg.CheckDisk == nil {
+		cfg.CheckDisk = tasks.CheckDisk
+	}
+	if cfg.WindowOpen == nil {
+		cfg.WindowOpen = tasks.WindowOpen
+	}
+	if cfg.RequestRun == nil {
+		cfg.RequestRun = requestReconcile
+	}
+	if cfg.VersionChanged == nil {
+		cfg.VersionChanged = func(context.Context, int64) { capabilities.InvalidateCache() }
+	}
+	return &Reconciler{cfg: cfg}
+}
+
+// requestReconcile requests a run of geodata.reconcile through its built-in
+// schedule (tasks.RequestRun): the default RequestRun hook.
+func requestReconcile(ctx context.Context, mode tasks.RequestMode) error {
+	_, err := tasks.RequestRun(ctx, ReconcileKey, mode)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Eligibility and order
+// ---------------------------------------------------------------------------
+
+// Eligible reports whether the area is applied by a run at now: work is
+// pending and an admin asked for it (one attempt, whatever happened before)
+// or it is neither waiting for its next attempt nor for a decision.
+func Eligible(a Area, now time.Time) bool {
+	if !a.Pending() {
+		return false
+	}
+	if a.ManualRequestedAt != nil {
+		return true
+	}
+	if a.NextAttemptAt != nil && a.NextAttemptAt.After(now) {
+		return false
+	}
+	return a.LastError == nil || !NeedsDecision(a.LastError.Code)
+}
+
+// removing reports whether the area waits for a removal.
+func (a Area) removing() bool { return a.HasOp(OpDelete) || a.HasOp(OpRemoveOSM) }
+
+// orderAreas sorts areas in the order a run applies them: removals first
+// (space is freed before it is needed), then areas an admin asked for in
+// the order of the requests, then the others by id.
+func orderAreas(as []Area) {
+	rank := func(a Area) int {
+		switch {
+		case a.removing():
+			return 0
+		case a.ManualRequestedAt != nil:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(as, func(x, y Area) int {
+		if c := cmp.Compare(rank(x), rank(y)); c != 0 {
+			return c
+		}
+		if rank(x) == 1 {
+			if c := x.ManualRequestedAt.Compare(*y.ManualRequestedAt); c != 0 {
+				return c
+			}
+		}
+		return cmp.Compare(x.ID, y.ID)
+	})
+}
+
+func reconcileNow(ctx context.Context, q Querier) (time.Time, error) {
+	var now time.Time
+	err := q.QueryRow(ctx, `SELECT now()`).Scan(&now)
+	return now, err
+}
+
+// ---------------------------------------------------------------------------
+// Run start and the run-now hook
+// ---------------------------------------------------------------------------
+
+// ReleaseStaleAreas handles areas whose working_job_id names a job that is
+// no longer running. A job that ended as an orderly shutdown only loses the
+// mark; any other left its area interrupted: such an area is not applied
+// automatically again until an admin acts on it. The manual marker of an
+// interrupted area is cleared when it predates the job (that job's attempt
+// used it), so the area cannot run into the same end again by itself.
+func ReleaseStaleAreas(ctx context.Context, q Querier) (int64, error) {
+	tag, err := q.Exec(ctx, `
+		WITH stale AS (
+			SELECT a.id, a.working_step, j.error IS NOT DISTINCT FROM 'shutdown' AS shutdown, j.started_at
+			  FROM geo_areas a
+			  LEFT JOIN background_jobs j ON j.id = a.working_job_id
+			 WHERE a.working_job_id IS NOT NULL
+			   AND j.status IS DISTINCT FROM 'running'
+			   FOR UPDATE OF a
+		)
+		UPDATE geo_areas a
+		   SET last_error = CASE WHEN s.shutdown THEN a.last_error
+		                         ELSE jsonb_strip_nulls(jsonb_build_object('code', $1::text, 'step', s.working_step, 'at', now())) END,
+		       next_attempt_at = CASE WHEN s.shutdown THEN a.next_attempt_at ELSE NULL END,
+		       manual_requested_at = CASE WHEN NOT s.shutdown AND (s.started_at IS NULL OR a.manual_requested_at <= s.started_at)
+		                                  THEN NULL ELSE a.manual_requested_at END,
+		       manual_ignore_disk = CASE WHEN NOT s.shutdown AND (s.started_at IS NULL OR a.manual_requested_at <= s.started_at)
+		                                 THEN false ELSE a.manual_ignore_disk END,
+		       working_job_id = NULL, working_step = NULL, updated_at = now()
+		  FROM stale s
+		 WHERE a.id = s.id`, CodeInterrupted)
+	if err != nil {
+		return 0, fmt.Errorf("release stale areas: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// MarkPendingManual is the run-now hook of geodata.reconcile: it sets the
+// manual marker on every area that has work pending, is not blocked by a
+// code that needs a decision, is not being applied and has no marker yet,
+// so that "run now" applies all waiting areas, also outside the maintenance
+// window. An existing marker and its disk override are kept; the hook never
+// sets the override.
+func MarkPendingManual(ctx context.Context, q Querier) (int64, error) {
+	tag, err := q.Exec(ctx, `
+		UPDATE geo_areas a
+		   SET manual_requested_at = now(), updated_at = now()
+		 WHERE a.manual_requested_at IS NULL
+		   AND (a.desired_rev > a.applied_rev OR a.refresh_requested_at IS NOT NULL)
+		   AND COALESCE(a.last_error->>'code', '') <> ALL($1::text[])
+		   AND NOT EXISTS (SELECT 1 FROM background_jobs j WHERE j.id = a.working_job_id AND j.status = 'running')`,
+		decisionCodes)
+	if err != nil {
+		return 0, fmt.Errorf("mark pending areas: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// AreaVolumes returns the volumes the features of all existing areas write
+// to (the VolumesFn of geodata.reconcile).
+func AreaVolumes(ctx context.Context, q Querier) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT DISTINCT f FROM geo_areas, unnest(features) AS f`)
+	if err != nil {
+		return nil, fmt.Errorf("area volumes: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("area volumes: %w", err)
+	}
+	var fs []Feature
+	for _, k := range keys {
+		if f := Feature(k); f.Valid() {
+			fs = append(fs, f)
+		}
+	}
+	return VolumesFor(fs), nil
+}
+
+// ---------------------------------------------------------------------------
+// Run
+// ---------------------------------------------------------------------------
+
+// areaOutcome is how the work on one area ended.
+type areaOutcome int
+
+const (
+	outcomeSkipped    areaOutcome = iota // not started (no longer eligible, window closed)
+	outcomeApplied                       // finalize succeeded (or the area was deleted)
+	outcomeFailed                        // a step failed; counts against the run
+	outcomeNoRoom                        // insufficient_disk again: recorded, not counted
+	outcomeStopped                       // the run context ended
+	outcomeWindowWait                    // left for the maintenance window
+)
+
+// Run applies all eligible areas one after another (geodata.reconcile).
+func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
+	rep := rc.Reporter
+	if rep == nil {
+		rep = reconcileNopReporter{}
+	}
+	db := r.cfg.DB
+	if n, err := ReleaseStaleAreas(ctx, db); err != nil {
+		return err
+	} else if n > 0 {
+		slog.Info("geodata: released areas of ended runs", "areas", n)
+	}
+	areas, err := ListAreas(ctx, db)
+	if err != nil {
+		return err
+	}
+	now, err := reconcileNow(ctx, db)
+	if err != nil {
+		return err
+	}
+	var queue []Area
+	for _, a := range areas {
+		if Eligible(a, now) {
+			queue = append(queue, a)
+		}
+	}
+	orderAreas(queue)
+	rep.SetTotal(int64(len(queue)))
+
+	attempted := map[string]Work{}
+	failed, applied := 0, 0
+	var runErr error
+	for i, a := range queue {
+		if ctx.Err() != nil {
+			break
+		}
+		out, work, err := r.applyArea(ctx, rc, rep, a.ID)
+		if work != nil {
+			attempted[a.ID] = *work
+		}
+		rep.SetProgress(int64(i + 1))
+		switch out {
+		case outcomeApplied:
+			applied++
+		case outcomeFailed:
+			failed++
+		}
+		if err != nil {
+			runErr = err
+			break
+		}
+		if out == outcomeStopped {
+			break
+		}
+	}
+
+	stopCause := error(nil)
+	if ctx.Err() != nil {
+		stopCause = context.Cause(ctx)
+		if stopCause == nil {
+			stopCause = ctx.Err()
+		}
+	}
+	// Areas left behind get a further run: those the window kept back, those
+	// an admin changed during the run, those a timed-out area kept from
+	// starting. A cancelled run, the disk guard and a lost or stopping worker
+	// request nothing.
+	if runErr == nil && (stopCause == nil || errors.Is(stopCause, tasks.ErrCauseTimeout)) {
+		r.requestForLeftovers(ctx, attempted)
+	}
+	switch {
+	case runErr != nil:
+		return runErr
+	case stopCause != nil:
+		return stopCause
+	case failed > 0:
+		return fmt.Errorf("geodata: %d of %d areas failed", failed, failed+applied)
+	}
+	return nil
+}
+
+// requestForLeftovers requests a run when eligible areas remain that this
+// run did not apply as they stand now: in manual mode when one of them
+// carries the manual marker, so that it does not wait for the window.
+func (r *Reconciler) requestForLeftovers(ctx context.Context, attempted map[string]Work) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	areas, err := ListAreas(rctx, r.cfg.DB)
+	if err != nil {
+		slog.Warn("geodata: reading areas for a follow-up run failed", "error", err)
+		return
+	}
+	now, err := reconcileNow(rctx, r.cfg.DB)
+	if err != nil {
+		slog.Warn("geodata: reading areas for a follow-up run failed", "error", err)
+		return
+	}
+	left, manual := 0, false
+	for _, a := range areas {
+		if !Eligible(a, now) {
+			continue
+		}
+		if w, ok := attempted[a.ID]; ok && sameWork(w, Work{Rev: a.DesiredRev, RefreshAt: a.RefreshRequestedAt, Ops: a.RequestedOps}) {
+			// Attempted on exactly this work (e.g. it did not fit the disk):
+			// it waits for the next trigger.
+			continue
+		}
+		left++
+		manual = manual || a.ManualRequestedAt != nil
+	}
+	if left == 0 {
+		return
+	}
+	mode := tasks.Automatic
+	if manual {
+		mode = tasks.Manual
+	}
+	slog.Info("geodata: areas left for a follow-up run", "areas", left, "manual", manual)
+	if err := r.cfg.RequestRun(rctx, mode); err != nil {
+		slog.Warn("geodata: follow-up run request failed", "error", err)
+	}
+}
+
+func sameWork(a, b Work) bool {
+	return a.Rev == b.Rev && equalTimePtr(a.RefreshAt, b.RefreshAt) && slices.Equal(SortOps(a.Ops), SortOps(b.Ops))
+}
+
+// ---------------------------------------------------------------------------
+// One area
+// ---------------------------------------------------------------------------
+
+// areaRun is the state of the work on one area within a run.
+type areaRun struct {
+	jobID      string
+	area       Area
+	work       Work
+	attempt    Attempt
+	manualAt   *time.Time
+	ignoreDisk bool
+	limit      time.Duration
+	prevCode   string // last_error code when the area started
+	step       *StepID
+	wrote      bool
+	failure    *ErrorInfo
+	broken     map[StepID]bool // failed, or skipped because a prerequisite failed
+	kinds      []CellKind      // grid kinds of the steps executed in this pass
+}
+
+// errAreaLost reports that the area is no longer marked as applied by this
+// run (another worker took over after this one lost its lease).
+var errAreaLost = errors.New("geodata: the area is no longer applied by this run")
+
+// claimArea locks the area, checks it is still eligible and not left for
+// the window, captures the work and marks the area as applied by jobID.
+func (r *Reconciler) claimArea(ctx context.Context, jobID, id string, windowOpen bool) (*areaRun, areaOutcome, error) {
+	var run *areaRun
+	out := outcomeSkipped
+	err := pgx.BeginFunc(ctx, r.cfg.DB, func(tx pgx.Tx) error {
+		a, err := GetAreaForUpdate(ctx, tx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		now, err := reconcileNow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !Eligible(a, now) {
+			return nil
+		}
+		if a.WorkingJobID != nil && *a.WorkingJobID != jobID {
+			if working, err := AreaWorking(ctx, tx, a); err != nil || working {
+				return err
+			}
+		}
+		if !windowOpen && a.ManualRequestedAt == nil {
+			out = outcomeWindowWait
+			return nil
+		}
+		w := Work{Rev: a.DesiredRev, RefreshAt: a.RefreshRequestedAt, Ops: SortOps(a.RequestedOps)}
+		attempt, continued := continueOrBegin(a.Attempt, w)
+		raw, err := marshalJSON(attempt, "{}")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE geo_areas SET working_job_id = $2::uuid, working_step = NULL, attempt = $3, updated_at = now()
+			 WHERE id = $1`, id, jobID, raw); err != nil {
+			return fmt.Errorf("mark area %s: %w", id, err)
+		}
+		a.WorkingJobID, a.WorkingStep, a.Attempt = &jobID, nil, attempt
+		run = &areaRun{
+			jobID: jobID, area: a, work: w, attempt: attempt, manualAt: a.ManualRequestedAt,
+			ignoreDisk: a.ManualIgnoreDisk, broken: map[StepID]bool{},
+		}
+		if a.LastError != nil {
+			run.prevCode = a.LastError.Code
+		}
+		slog.Info("geodata: applying area", "area", id, "rev", w.Rev, "ops", w.Ops,
+			"refresh", w.RefreshAt != nil, "continued", continued, "manual", a.ManualRequestedAt != nil)
+		return nil
+	})
+	return run, out, err
+}
+
+// applyArea applies one area. It returns the work it captured (nil when the
+// area was not started) and an error only for failures that stop the run
+// (database errors outside an area's steps, a lost area).
+func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string) (areaOutcome, *Work, error) {
+	run, out, err := r.claimArea(ctx, rc.JobID, id, r.cfg.WindowOpen())
+	if err != nil {
+		if ctx.Err() != nil {
+			return outcomeStopped, nil, nil
+		}
+		return outcomeSkipped, nil, err
+	}
+	if run == nil {
+		if out == outcomeWindowWait {
+			slog.Info("geodata: maintenance window closed, area left for the next opening", "area", id)
+		}
+		return out, nil, nil
+	}
+	work := run.work
+
+	run.limit = 0
+	if r.cfg.TimeLimiter != nil {
+		if l, err := r.cfg.TimeLimiter.TimeLimit(ctx, run.area); err != nil {
+			slog.Warn("geodata: time limit of the area unknown, using the task's limit", "area", id, "error", err)
+		} else {
+			run.limit = l
+		}
+	}
+	rep.BeginUnit(id, run.limit)
+
+	out, err = r.work(ctx, rep, run)
+	if errors.Is(err, errAreaLost) {
+		slog.Warn("geodata: area taken over by another run", "area", id)
+		return outcomeStopped, &work, err
+	}
+	if ctx.Err() != nil {
+		return r.recordStop(ctx, run), &work, nil
+	}
+	if err != nil {
+		// A database error while recording the area: it fails with the
+		// error, the run goes on with the next area.
+		step := StepID("")
+		if run.step != nil {
+			step = *run.step
+		}
+		run.failure = nil
+		run.fail(step, err)
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		defer cancel()
+		if rerr := r.recordFailure(rctx, run, *run.failure); rerr != nil {
+			return outcomeFailed, &work, errors.Join(err, rerr)
+		}
+		r.bumpVersion(rctx, run.wrote)
+		return outcomeFailed, &work, nil
+	}
+	return out, &work, nil
+}
+
+// work runs the removal and the steps of an area and finalizes it. A stop
+// from outside returns at once (the caller records it).
+func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun) (areaOutcome, error) {
+	if run.work.HasOp(OpDelete) || run.work.HasOp(OpRemoveOSM) {
+		if err := r.removal(ctx, rep, run); err != nil || ctx.Err() != nil {
+			return outcomeStopped, err
+		}
+		if run.failure != nil {
+			return r.finalize(ctx, run)
+		}
+		if run.work.HasOp(OpDelete) {
+			return r.deleteArea(ctx, run)
+		}
+	}
+
+	var plan AreaPlan
+	if r.cfg.Planner != nil && !run.ignoreDisk {
+		// The plan decides the steps on the attempt as it stands now (the
+		// removal steps of this pass are done).
+		a := run.area
+		a.Attempt = cloneAttempt(run.attempt)
+		p, err := r.cfg.Planner.PlanArea(ctx, a)
+		if err != nil {
+			if ctx.Err() != nil {
+				return outcomeStopped, nil
+			}
+			run.fail("", &StepError{Code: CodeStepFailed, Message: "plan: " + err.Error()})
+			return r.finalize(ctx, run)
+		}
+		plan = p
+		if check := r.cfg.CheckDisk(ctx, plan.DiskNeed()); !check.OK {
+			run.fail("", insufficientDisk(check))
+			return r.finalize(ctx, run)
+		}
+	}
+
+	for _, step := range ApplySteps {
+		if ctx.Err() != nil {
+			return outcomeStopped, nil
+		}
+		if run.prerequisiteBroken(step) {
+			run.broken[step] = true
+			continue
+		}
+		state, err := r.workState(ctx, run)
+		if err != nil {
+			if ctx.Err() != nil {
+				return outcomeStopped, nil
+			}
+			return outcomeFailed, err
+		}
+		if !HasWork(step, state) {
+			continue
+		}
+		if ps, ok := plan.Step(step); ok && !run.ignoreDisk && r.cfg.Planner != nil && !emptyNeed(ps.DiskNeed()) {
+			if check := r.cfg.CheckDisk(ctx, ps.DiskNeed()); !check.OK {
+				run.fail(step, insufficientDisk(check))
+				continue
+			}
+		}
+		if err := r.execute(ctx, rep, run, step); err != nil || ctx.Err() != nil {
+			return outcomeStopped, err
+		}
+	}
+	if ctx.Err() != nil {
+		return outcomeStopped, nil
+	}
+	return r.finalize(ctx, run)
+}
+
+// removal runs the removal steps with the disk guard paused. After both
+// succeeded for a remove_osm op the area's OSM bookkeeping is reset.
+func (r *Reconciler) removal(ctx context.Context, rep tasks.Reporter, run *areaRun) error {
+	rep.PauseDiskGuard(true)
+	defer rep.PauseDiskGuard(false)
+	for _, step := range RemovalSteps {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if run.prerequisiteBroken(step) {
+			run.broken[step] = true
+			continue
+		}
+		if !HasWork(step, WorkState{Area: run.area, Work: run.work, Attempt: run.attempt}) {
+			continue
+		}
+		if err := r.execute(ctx, rep, run, step); err != nil || ctx.Err() != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteArea removes the area row after its removal steps succeeded.
+func (r *Reconciler) deleteArea(ctx context.Context, run *areaRun) (areaOutcome, error) {
+	tag, err := r.cfg.DB.Exec(ctx, `DELETE FROM geo_areas WHERE id = $1 AND working_job_id = $2::uuid`, run.area.ID, run.jobID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return outcomeStopped, nil
+		}
+		return outcomeFailed, fmt.Errorf("delete area %s: %w", run.area.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return outcomeStopped, errAreaLost
+	}
+	slog.Info("geodata: area deleted", "area", run.area.ID)
+	r.bumpVersion(ctx, true)
+	return outcomeApplied, nil
+}
+
+func emptyNeed(n tasks.DiskNeed) bool {
+	if n.DatabasePersistent > 0 || n.DatabaseTransient > 0 {
+		return false
+	}
+	for _, v := range n.Volumes {
+		if v.Persistent > 0 || v.Transient > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func insufficientDisk(check tasks.DiskCheck) *StepError {
+	params := map[string]any{"missing": check.Missing}
+	if len(check.Errors) > 0 {
+		params["errors"] = check.Errors
+	}
+	return &StepError{Code: CodeInsufficientDisk, Params: params}
+}
+
+// prerequisiteBroken reports whether a step this one depends on failed in
+// this pass.
+func (run *areaRun) prerequisiteBroken(step StepID) bool {
+	for _, p := range stepPrerequisites[step] {
+		if run.broken[p] {
+			return true
+		}
+	}
+	return false
+}
+
+// fail records a failing step; the first failure is the one stored.
+func (run *areaRun) fail(step StepID, err error) {
+	if step != "" {
+		run.broken[step] = true
+	}
+	if run.failure != nil {
+		return
+	}
+	info := errorInfo(step, err)
+	run.failure = &info
+}
+
+func errorInfo(step StepID, err error) ErrorInfo {
+	now := time.Now().UTC()
+	info := ErrorInfo{Code: CodeStepFailed, Step: string(step), At: &now}
+	if se, ok := errors.AsType[*StepError](err); ok {
+		info.Code, info.Params, info.Message = se.Code, se.Params, se.Message
+		if info.Message == "" && se.Err != nil {
+			info.Message = se.Err.Error()
+		}
+	} else if err != nil {
+		info.Message = err.Error()
+	}
+	if len(info.Message) > 2000 {
+		info.Message = info.Message[:2000]
+	}
+	return info
+}
+
+// workState reads what the has-work rules need.
+func (r *Reconciler) workState(ctx context.Context, run *areaRun) (WorkState, error) {
+	s := WorkState{Area: run.area, Work: run.work, Attempt: run.attempt, CellsComplete: map[CellKind]bool{}}
+	a := run.area
+	if len(a.SourceIDs) > 0 {
+		src, err := ListSources(ctx, r.cfg.DB, a.SourceIDs)
+		if err != nil {
+			return s, err
+		}
+		s.Sources = src
+	}
+	if a.HasFeature(FeatureOSMData) {
+		var cats []string
+		err := r.cfg.DB.QueryRow(ctx, `SELECT categories FROM osm_import_regions WHERE region_id = $1`, a.ID).Scan(&cats)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return s, fmt.Errorf("import record of area %s: %w", a.ID, err)
+		default:
+			if cats == nil {
+				cats = []string{}
+			}
+			s.ImportedCategories = cats
+		}
+	}
+	for _, f := range []Feature{FeatureElevation, FeatureRoutingBRouter} {
+		kind, _ := f.CellKind()
+		if !a.HasFeature(f) {
+			continue
+		}
+		c, err := CountCells(ctx, r.cfg.DB, kind, CellIDsFor(kind, a.BBox))
+		if err != nil {
+			return s, err
+		}
+		s.CellsComplete[kind] = c.Present+c.Empty >= c.Total
+	}
+	return s, nil
+}
+
+// execute runs one step and records its outcome. It returns an error only
+// when the outcome could not be recorded (errAreaLost or a database error
+// on a context that is still alive).
+func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaRun, step StepID) error {
+	now, err := reconcileNow(ctx, r.cfg.DB)
+	if err != nil {
+		return r.recordErr(ctx, err)
+	}
+	run.attempt.stepBegins(step, now)
+	run.step = &step
+	if err := r.saveAttempt(ctx, run); err != nil {
+		return r.recordErr(ctx, err)
+	}
+	rep.SetPhase(string(step))
+	run.kinds = append(run.kinds, step.CellKinds()...)
+
+	started := time.Now()
+	res, stepErr := r.cfg.Steps.RunStep(ctx, step, StepInput{
+		JobID: run.jobID, Area: run.area, Work: run.work, Attempt: cloneAttempt(run.attempt),
+		Reporter: rep, IgnoreDisk: run.ignoreDisk,
+	})
+	elapsed := time.Since(started)
+	run.wrote = run.wrote || res.Wrote
+	if res.CellsAdded > 0 {
+		run.attempt.DEMAdded = true
+	}
+	if stepErr != nil {
+		if ctx.Err() != nil {
+			// Stopped from outside: recorded by the caller.
+			return nil
+		}
+		slog.Warn("geodata: step failed", "area", run.area.ID, "step", step, "error", stepErr)
+		run.fail(step, stepErr)
+		return nil
+	}
+	if res.NoWork {
+		delete(run.attempt.StepStarted, string(step))
+		if len(run.attempt.StepStarted) == 0 {
+			run.attempt.StepStarted = nil
+		}
+		return r.recordErr(ctx, r.saveAttempt(ctx, run))
+	}
+	stats := res.Stats
+	if stats.Seconds == 0 {
+		stats.Seconds = elapsed.Seconds()
+	}
+	// The work of the step is done: its bookkeeping is written also when the
+	// run is being stopped, so that the attempt never lists a step whose
+	// results the area does not record.
+	beforeAttempt, beforeArea := cloneAttempt(run.attempt), run.area
+	if step == StepOSMImport {
+		run.attempt.NoData = res.NoData
+	}
+	run.attempt.stepDone(step, stats)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := r.recordStep(rctx, run, step); err != nil {
+		run.attempt, run.area = beforeAttempt, beforeArea
+		run.step = &step
+		return err
+	}
+	return nil
+}
+
+// recordErr drops a recording error caused by the run's own stop: the stop
+// is recorded afterwards on a context that is not cancelled.
+func (r *Reconciler) recordErr(ctx context.Context, err error) error {
+	if err == nil || (ctx.Err() != nil && !errors.Is(err, errAreaLost)) {
+		return nil
+	}
+	return err
+}
+
+// saveAttempt writes the attempt and the step in progress.
+func (r *Reconciler) saveAttempt(ctx context.Context, run *areaRun) error {
+	raw, err := marshalJSON(run.attempt, "{}")
+	if err != nil {
+		return err
+	}
+	var stepArg *string
+	if run.step != nil {
+		s := string(*run.step)
+		stepArg = &s
+	}
+	tag, err := r.cfg.DB.Exec(ctx, `
+		UPDATE geo_areas SET attempt = $3, working_step = $4, updated_at = now()
+		 WHERE id = $1 AND working_job_id = $2::uuid`, run.area.ID, run.jobID, raw, stepArg)
+	if err != nil {
+		return fmt.Errorf("record attempt of area %s: %w", run.area.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errAreaLost
+	}
+	return nil
+}
+
+// recordStep writes the bookkeeping of a step that succeeded together with
+// the attempt, in one transaction.
+func (r *Reconciler) recordStep(ctx context.Context, run *areaRun, step StepID) error {
+	a := &run.area
+	return pgx.BeginFunc(ctx, r.cfg.DB, func(tx pgx.Tx) error {
+		switch step {
+		case StepOSMImport:
+			src, err := ListSources(ctx, tx, a.SourceIDs)
+			if err != nil {
+				return err
+			}
+			imported := map[string]ImportedSource{}
+			var oldest *time.Time
+			for _, s := range src {
+				imported[s.ID] = ImportedSource{Sequence: s.Sequence, SourceTimestamp: s.SourceTimestamp}
+				if s.SourceTimestamp != nil && (oldest == nil || s.SourceTimestamp.Before(*oldest)) {
+					oldest = s.SourceTimestamp
+				}
+			}
+			raw, err := marshalJSON(imported, "{}")
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `
+				UPDATE geo_areas SET osm_generation = osm_generation + 1, osm_imported_sources = $3,
+				       osm_source_timestamp = $4, updated_at = now()
+				 WHERE id = $1 AND working_job_id = $2::uuid RETURNING osm_generation`,
+				a.ID, run.jobID, raw, oldest).Scan(&a.OSMGeneration); err != nil {
+				return lostOr(err, "record import of area %s", a.ID)
+			}
+			a.OSMImportedSources, a.OSMSourceTimestamp = imported, oldest
+		case StepOSMEnrich:
+			if err := tx.QueryRow(ctx, `
+				UPDATE geo_areas SET enriched_generation = osm_generation, updated_at = now()
+				 WHERE id = $1 AND working_job_id = $2::uuid RETURNING enriched_generation`,
+				a.ID, run.jobID).Scan(&a.EnrichedGeneration); err != nil {
+				return lostOr(err, "record enrichment of area %s", a.ID)
+			}
+		case StepCoverageBuild, StepRoutingTiles:
+			f := FeatureCoverage
+			if step == StepRoutingTiles {
+				f = FeatureRoutingBadRouter
+			}
+			var gen int64
+			if err := tx.QueryRow(ctx, `
+				UPDATE geo_areas SET derived_generation = derived_generation || jsonb_build_object($3::text, osm_generation),
+				       updated_at = now()
+				 WHERE id = $1 AND working_job_id = $2::uuid RETURNING osm_generation`,
+				a.ID, run.jobID, string(f)).Scan(&gen); err != nil {
+				return lostOr(err, "record %s of area %s", step, a.ID)
+			}
+			derived := maps.Clone(a.DerivedGeneration)
+			if derived == nil {
+				derived = map[Feature]int64{}
+			}
+			derived[f] = gen
+			a.DerivedGeneration = derived
+		case StepSourceRemove:
+			if run.work.HasOp(OpRemoveOSM) && !run.work.HasOp(OpDelete) {
+				tag, err := tx.Exec(ctx, `
+					UPDATE geo_areas SET osm_generation = 0, enriched_generation = 0, osm_imported_sources = '{}',
+					       osm_source_timestamp = NULL, derived_generation = '{}', updated_at = now()
+					 WHERE id = $1 AND working_job_id = $2::uuid`, a.ID, run.jobID)
+				if err != nil {
+					return fmt.Errorf("reset map data of area %s: %w", a.ID, err)
+				}
+				if tag.RowsAffected() == 0 {
+					return errAreaLost
+				}
+				a.OSMGeneration, a.EnrichedGeneration = 0, 0
+				a.OSMImportedSources, a.OSMSourceTimestamp, a.DerivedGeneration = map[string]ImportedSource{}, nil, map[Feature]int64{}
+			}
+		}
+		run.step = nil
+		raw, err := marshalJSON(run.attempt, "{}")
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE geo_areas SET attempt = $3, working_step = NULL, updated_at = now()
+			 WHERE id = $1 AND working_job_id = $2::uuid`, a.ID, run.jobID, raw)
+		if err != nil {
+			return fmt.Errorf("record attempt of area %s: %w", a.ID, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return errAreaLost
+		}
+		return nil
+	})
+}
+
+func lostOr(err error, format string, args ...any) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errAreaLost
+	}
+	return fmt.Errorf(format+": %w", append(args, err)...)
+}
+
+// finalize ends the work on an area that was not stopped from outside
+// (§ step 8): the inventory scan of the kinds touched, then either the
+// success bookkeeping or the failure, and in every case the release of the
+// manual marker the attempt used.
+func (r *Reconciler) finalize(ctx context.Context, run *areaRun) (areaOutcome, error) {
+	a := run.area
+	if r.cfg.Inventory != nil && len(run.kinds) > 0 {
+		kinds := sortedCellKinds(run.kinds)
+		if err := r.cfg.Inventory.ScanArea(ctx, a, kinds); err != nil {
+			if ctx.Err() != nil {
+				return outcomeStopped, nil
+			}
+			slog.Warn("geodata: inventory scan after the area failed", "area", a.ID, "error", err)
+		}
+	}
+	if run.failure != nil {
+		out := outcomeFailed
+		if run.failure.Code == CodeInsufficientDisk && run.prevCode == CodeInsufficientDisk {
+			out = outcomeNoRoom
+		}
+		if err := r.recordFailure(ctx, run, *run.failure); err != nil {
+			if ctx.Err() != nil {
+				return outcomeStopped, nil
+			}
+			return out, err
+		}
+		r.bumpVersion(ctx, run.wrote)
+		return out, nil
+	}
+
+	var lastErr []byte
+	if run.attempt.NoData {
+		now := time.Now().UTC()
+		var err error
+		if lastErr, err = marshalJSON(ErrorInfo{Code: CodeNoData, Step: string(StepOSMImport), At: &now}, "null"); err != nil {
+			return outcomeFailed, err
+		}
+	}
+	stats, err := marshalJSON(run.attempt.Stats, "{}")
+	if err != nil {
+		return outcomeFailed, err
+	}
+	// The marker is released when it is the one the attempt captured, and
+	// also when no work is pending any more: a marker without pending work
+	// would lift the window and the disk check for a later refresh.
+	tag, err := r.cfg.DB.Exec(ctx, `
+		UPDATE geo_areas a
+		   SET applied_rev = $3,
+		       requested_ops = ARRAY(SELECT o FROM unnest(a.requested_ops) WITH ORDINALITY AS t(o, n)
+		                              WHERE o <> ALL($4::text[]) ORDER BY n),
+		       refresh_requested_at = CASE WHEN a.refresh_requested_at = $5 THEN NULL ELSE a.refresh_requested_at END,
+		       last_error = $6::jsonb,
+		       next_attempt_at = NULL,
+		       attempt = '{}',
+		       last_run_stats = a.last_run_stats || $7::jsonb,
+		       manual_requested_at = CASE WHEN a.manual_requested_at IS NOT DISTINCT FROM $8 OR NOT (
+		                                       a.desired_rev > $3 OR
+		                                       (a.refresh_requested_at IS NOT NULL AND a.refresh_requested_at IS DISTINCT FROM $5))
+		                                  THEN NULL ELSE a.manual_requested_at END,
+		       manual_ignore_disk = CASE WHEN a.manual_requested_at IS NOT DISTINCT FROM $8 OR NOT (
+		                                      a.desired_rev > $3 OR
+		                                      (a.refresh_requested_at IS NOT NULL AND a.refresh_requested_at IS DISTINCT FROM $5))
+		                                 THEN false ELSE a.manual_ignore_disk END,
+		       working_job_id = NULL, working_step = NULL, updated_at = now()
+		 WHERE a.id = $1 AND a.working_job_id = $2::uuid`,
+		a.ID, run.jobID, run.work.Rev, opStrings(run.work.Ops), run.work.RefreshAt, lastErr, stats, run.manualAt)
+	if err != nil {
+		if ctx.Err() != nil {
+			return outcomeStopped, nil
+		}
+		return outcomeFailed, fmt.Errorf("finalize area %s: %w", a.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return outcomeStopped, errAreaLost
+	}
+	slog.Info("geodata: area applied", "area", a.ID, "rev", run.work.Rev, "steps", run.attempt.Done)
+	r.bumpVersion(ctx, run.wrote)
+	return outcomeApplied, nil
+}
+
+// recordFailure stores a failure of the area: last_error, the next attempt
+// (none for codes that need a decision and for insufficient_disk, which is
+// checked again at every automatic attempt), the attempt (kept), and the
+// release of the manual marker the attempt used.
+func (r *Reconciler) recordFailure(ctx context.Context, run *areaRun, info ErrorInfo) error {
+	raw, err := marshalJSON(info, "null")
+	if err != nil {
+		return err
+	}
+	attempt, err := marshalJSON(run.attempt, "{}")
+	if err != nil {
+		return err
+	}
+	retry := !NeedsDecision(info.Code) && info.Code != CodeInsufficientDisk
+	tag, err := r.cfg.DB.Exec(ctx, `
+		UPDATE geo_areas a
+		   SET last_error = $3::jsonb,
+		       next_attempt_at = CASE WHEN $4 THEN now() + make_interval(secs => $5) END,
+		       attempt = $6,
+		       manual_requested_at = CASE WHEN a.manual_requested_at IS NOT DISTINCT FROM $7 THEN NULL
+		                                  ELSE a.manual_requested_at END,
+		       manual_ignore_disk = CASE WHEN a.manual_requested_at IS NOT DISTINCT FROM $7 THEN false
+		                                 ELSE a.manual_ignore_disk END,
+		       working_job_id = NULL, working_step = NULL, updated_at = now()
+		 WHERE a.id = $1 AND a.working_job_id = $2::uuid`,
+		run.area.ID, run.jobID, raw, retry, retryDelay.Seconds(), attempt, run.manualAt)
+	if err != nil {
+		return fmt.Errorf("record failure of area %s: %w", run.area.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errAreaLost
+	}
+	slog.Warn("geodata: area failed", "area", run.area.ID, "code", info.Code, "step", info.Step, "message", info.Message)
+	return nil
+}
+
+// recordStop records an area whose run was stopped from outside, on a
+// context that is not cancelled (§ stop-cause table).
+func (r *Reconciler) recordStop(ctx context.Context, run *areaRun) areaOutcome {
+	cause := context.Cause(ctx)
+	if errors.Is(cause, tasks.ErrCauseOwnershipLost) {
+		// The run row is no longer this worker's: nothing is written; the
+		// next run start marks the area interrupted.
+		slog.Warn("geodata: run lost its ownership while applying an area", "area", run.area.ID)
+		return outcomeStopped
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	step := ""
+	if run.step != nil {
+		step = string(*run.step)
+	}
+	now := time.Now().UTC()
+	var info *ErrorInfo
+	switch {
+	case errors.Is(cause, tasks.ErrCauseCancelled):
+		info = &ErrorInfo{Code: CodeCancelled, Step: step, At: &now}
+	case errors.Is(cause, tasks.ErrCauseTimeout):
+		info = &ErrorInfo{Code: CodeTimeout, Step: step, At: &now}
+		if run.limit > 0 {
+			info.Params = map[string]any{"limit_seconds": int64(run.limit.Seconds())}
+		}
+	case errors.Is(cause, tasks.ErrCauseDiskLow):
+		info = &ErrorInfo{Code: CodeDiskLow, Step: step, At: &now}
+	}
+	if info == nil {
+		// Orderly shutdown (or a stop without a known cause): only the mark
+		// of the run is cleared; the attempt and the manual marker stay and
+		// the run the engine starts after the restart continues the area.
+		attempt, err := marshalJSON(run.attempt, "{}")
+		if err == nil {
+			_, err = r.cfg.DB.Exec(rctx, `
+				UPDATE geo_areas SET attempt = $3, working_job_id = NULL, working_step = NULL, updated_at = now()
+				 WHERE id = $1 AND working_job_id = $2::uuid`, run.area.ID, run.jobID, attempt)
+		}
+		if err != nil {
+			slog.Warn("geodata: recording the stopped area failed; the next run start releases it", "area", run.area.ID, "error", err)
+		}
+		r.bumpVersion(rctx, run.wrote)
+		return outcomeStopped
+	}
+	if err := r.recordFailure(rctx, run, *info); err != nil {
+		slog.Warn("geodata: recording the stopped area failed", "area", run.area.ID, "error", err)
+	}
+	r.bumpVersion(rctx, run.wrote)
+	return outcomeStopped
+}
+
+// bumpVersion bumps geodata.version after an area changed OSM tables or
+// geodata files, so that every instance reloads its readers.
+func (r *Reconciler) bumpVersion(ctx context.Context, wrote bool) {
+	if !wrote {
+		return
+	}
+	if ctx.Err() != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		defer cancel()
+	}
+	v, err := BumpVersion(ctx, r.cfg.DB)
+	if err != nil {
+		slog.Warn("geodata: bumping the geodata version failed", "error", err)
+		return
+	}
+	r.cfg.VersionChanged(ctx, v)
+}
+
+// sortedCellKinds returns the distinct known kinds of ks in the order of
+// AllCellKinds.
+func sortedCellKinds(ks []CellKind) []CellKind {
+	var out []CellKind
+	for _, k := range AllCellKinds {
+		if slices.Contains(ks, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// reconcileNopReporter is used when a run context carries no reporter (tests, tools).
+type reconcileNopReporter struct{}
+
+func (reconcileNopReporter) SetPhase(string)                   {}
+func (reconcileNopReporter) SetTotal(int64)                    {}
+func (reconcileNopReporter) SetProgress(int64)                 {}
+func (reconcileNopReporter) SetMessage(string, map[string]any) {}
+func (reconcileNopReporter) BeginUnit(string, time.Duration)   {}
+func (reconcileNopReporter) PauseDiskGuard(bool)               {}

@@ -426,3 +426,38 @@ func RecordInventory(ctx context.Context, q Querier, inv Inventory, origin strin
 	}
 	return nil
 }
+
+// AreaInventory is the apply run's InventoryScanner: it scans the desired
+// cells of the area's bbox for the given kinds and records them. Cells new to
+// geo_artifacts get origin download (elevation, segments) or build (coverage,
+// routing tiles); existing rows keep theirs.
+type AreaInventory struct {
+	DB   Querier
+	Dirs Dirs
+}
+
+// ScanArea implements InventoryScanner.
+func (s AreaInventory) ScanArea(ctx context.Context, a Area, kinds []CellKind) error {
+	bbox := a.BBox
+	byOrigin := map[string][]CellKind{}
+	for _, k := range kinds {
+		origin := OriginBuild
+		if k == KindDEMCell || k == KindBRouterSegment {
+			origin = OriginDownload
+		}
+		byOrigin[origin] = append(byOrigin[origin], k)
+	}
+	for _, origin := range []string{OriginDownload, OriginBuild} {
+		if len(byOrigin[origin]) == 0 {
+			continue
+		}
+		inv, err := ScanInventory(s.Dirs, ScanScope{Kinds: byOrigin[origin], BBox: &bbox})
+		if err != nil {
+			return fmt.Errorf("inventory of area %s: %w", a.ID, err)
+		}
+		if err := RecordInventory(ctx, s.DB, inv, origin); err != nil {
+			return fmt.Errorf("inventory of area %s: %w", a.ID, err)
+		}
+	}
+	return nil
+}

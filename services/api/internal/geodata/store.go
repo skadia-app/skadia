@@ -100,7 +100,11 @@ type Attempt struct {
 	Done        []string             `json:"done,omitempty"`
 	StepStarted map[string]time.Time `json:"step_started,omitempty"`
 	DEMAdded    bool                 `json:"dem_added,omitempty"`
-	Stats       map[string]StepStats `json:"stats,omitempty"`
+	// NoData records that the import of this attempt produced no rows, so
+	// that the successful finalize keeps last_error no_data also when a
+	// later step failed in between.
+	NoData bool                 `json:"no_data,omitempty"`
+	Stats  map[string]StepStats `json:"stats,omitempty"`
 }
 
 // Begun reports whether the attempt holds work in progress.

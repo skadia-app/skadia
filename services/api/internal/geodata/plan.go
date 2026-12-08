@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -34,19 +35,6 @@ const (
 	WarnDiskCheckFailed   = "disk_check_failed"  // {errors}: a volume could not be probed
 )
 
-// Step names the plan reports, as the apply run names its steps.
-const (
-	planStepSourceFetch     = "source_fetch"
-	planStepOSMImport       = "osm_import"
-	planStepOSMEnrich       = "osm_enrich"
-	planStepDEMDownload     = "dem_download"
-	planStepBRouterSegments = "brouter_segments"
-	planStepCoverageBuild   = "coverage_build"
-	planStepRoutingTiles    = "routing_tiles"
-	planStepOSMRemove       = "osm_remove"
-	planStepSourceRemove    = "source_remove"
-)
-
 // PlanVolume is the space one step needs on one volume.
 type PlanVolume struct {
 	Name       string `json:"name"`
@@ -56,7 +44,7 @@ type PlanVolume struct {
 
 // PlanStep is one step the apply run would execute for an area.
 type PlanStep struct {
-	Step               string       `json:"step"`
+	Step               StepID       `json:"step"`
 	Cells              int          `json:"cells,omitempty"`
 	DownloadBytes      int64        `json:"download_bytes,omitempty"`
 	Volumes            []PlanVolume `json:"volumes"`
@@ -121,8 +109,17 @@ func (p AreaPlan) DiskNeed() tasks.DiskNeed {
 }
 
 // HasStep reports whether the plan contains step.
-func (p AreaPlan) HasStep(step string) bool {
+func (p AreaPlan) HasStep(step StepID) bool {
 	return slices.ContainsFunc(p.Steps, func(s PlanStep) bool { return s.Step == step })
+}
+
+// Step returns the planned step id.
+func (p AreaPlan) Step(id StepID) (PlanStep, bool) {
+	i := slices.IndexFunc(p.Steps, func(s PlanStep) bool { return s.Step == id })
+	if i < 0 {
+		return PlanStep{}, false
+	}
+	return p.Steps[i], true
 }
 
 // PlanFileSystem is the need of the plan on one file system.
@@ -283,8 +280,8 @@ const maxPatchDiffs = 90
 
 // rates are this installation's medians.
 type rates struct {
-	secPerMB      map[string]float64 // source_fetch, osm_import, osm_enrich
-	secPerCell    map[string]float64 // the four cell steps
+	secPerMB      map[StepID]float64 // source_fetch, osm_import, osm_enrich
+	secPerCell    map[StepID]float64 // the four cell steps
 	bytesPerCell  map[CellKind]float64
 	dbPerByte     float64 // first-import database growth per source byte
 	dbPeakPerByte float64
@@ -303,18 +300,19 @@ func median(v []float64) (float64, bool) {
 	return (s[n/2-1] + s[n/2]) / 2, true
 }
 
-var cellStepKind = map[string]CellKind{
-	planStepDEMDownload: KindDEMCell, planStepBRouterSegments: KindBRouterSegment,
-	planStepCoverageBuild: KindCoverageTile, planStepRoutingTiles: KindRoutingTile,
+var cellStepKind = map[StepID]CellKind{
+	StepDEMDownload: KindDEMCell, StepBRouterSegments: KindBRouterSegment,
+	StepCoverageBuild: KindCoverageTile, StepRoutingTiles: KindRoutingTile,
 }
 
 func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
-	r := rates{secPerMB: map[string]float64{}, secPerCell: map[string]float64{}, bytesPerCell: map[CellKind]float64{}}
-	perMB := map[string][]float64{}
-	perCell := map[string][]float64{}
+	r := rates{secPerMB: map[StepID]float64{}, secPerCell: map[StepID]float64{}, bytesPerCell: map[CellKind]float64{}}
+	perMB := map[StepID][]float64{}
+	perCell := map[StepID][]float64{}
 	var dbF, peakF []float64
 	for _, a := range areas {
-		for step, st := range a.LastRunStats {
+		for key, st := range a.LastRunStats {
+			step := StepID(key)
 			if _, ok := cellStepKind[step]; ok {
 				if st.Cells > 0 {
 					perCell[step] = append(perCell[step], st.Seconds/float64(st.Cells))
@@ -325,7 +323,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 				continue
 			}
 			perMB[step] = append(perMB[step], st.Seconds/(float64(st.SourceBytes)/mb))
-			if step == planStepOSMImport {
+			if step == StepOSMImport {
 				if st.DBBytes > 0 {
 					dbF = append(dbF, float64(st.DBBytes)/float64(st.SourceBytes))
 				}
@@ -346,7 +344,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 
 	// Before the first run of this version the import duration recorded by
 	// the pipeline, scaled by the source size, stands for the import step.
-	if _, ok := r.secPerMB[planStepOSMImport]; !ok {
+	if _, ok := r.secPerMB[StepOSMImport]; !ok {
 		var v float64
 		err := q.QueryRow(ctx, `
 			SELECT COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY import_duration_s / (pbf_size_bytes / 1048576.0)), 0)
@@ -356,7 +354,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 			return rates{}, fmt.Errorf("plan: import durations: %w", err)
 		}
 		if v > 0 {
-			r.secPerMB[planStepOSMImport] = v
+			r.secPerMB[StepOSMImport] = v
 		}
 	}
 	rows, err := q.Query(ctx, `
@@ -532,7 +530,7 @@ func (b *stepBuilder) add(s PlanStep) {
 }
 
 // sourceSeconds returns the duration of an OSM step from its rate.
-func (b *stepBuilder) sourceSeconds(step string, bytes int64) (float64, bool) {
+func (b *stepBuilder) sourceSeconds(step StepID, bytes int64) (float64, bool) {
 	rate, ok := b.r.secPerMB[step]
 	if !ok {
 		return 0, false
@@ -540,7 +538,7 @@ func (b *stepBuilder) sourceSeconds(step string, bytes int64) (float64, bool) {
 	return rate * float64(bytes) / mb, true
 }
 
-func (b *stepBuilder) cellStep(step string, kind CellKind, cells, newCells int, persistentStart, transientStart int64) {
+func (b *stepBuilder) cellStep(step StepID, kind CellKind, cells, newCells int, persistentStart, transientStart int64) {
 	if cells <= 0 {
 		return
 	}
@@ -571,193 +569,227 @@ func kindVolume(kind CellKind) string {
 	return ""
 }
 
-// planSteps decides the steps the apply run would execute for a, by the
-// rules of the run: a step that found no work is left out, a step done in an
-// attempt that is continued is not repeated, and an area without a pending
-// revision (a refresh only) runs the OSM steps alone.
+// planWorkState returns the state the apply run would decide the area's steps
+// on when it started the area now: the work it would capture, the attempt it
+// would continue or begin, and the area's sources, import record and grids.
+func planWorkState(a Area, in areaInputs) WorkState {
+	w := Work{Rev: a.DesiredRev, RefreshAt: a.RefreshRequestedAt, Ops: SortOps(a.RequestedOps)}
+	attempt, _ := continueOrBegin(a.Attempt, w)
+	s := WorkState{Area: a, Work: w, Attempt: attempt, ImportedCategories: in.importedCats,
+		CellsComplete: map[CellKind]bool{}}
+	for _, id := range a.SourceIDs {
+		if src, ok := in.sources[id]; ok {
+			s.Sources = append(s.Sources, src)
+		}
+	}
+	for kind, c := range in.cells {
+		s.CellsComplete[kind] = c.Present+c.Empty >= c.Total
+	}
+	return s
+}
+
+// advance applies the expected outcome of a planned step to the state the
+// later steps are decided on, as the apply run records it after the step
+// succeeded. A fetched source is new to the import, so the import follows.
+func advance(s *WorkState, step StepID) {
+	a := &s.Area
+	switch step {
+	case StepSourceFetch:
+		imported := maps.Clone(a.OSMImportedSources)
+		for _, id := range a.SourceIDs {
+			delete(imported, id)
+		}
+		a.OSMImportedSources = imported
+	case StepOSMImport:
+		a.OSMGeneration++
+	case StepOSMEnrich:
+		a.EnrichedGeneration = a.OSMGeneration
+	case StepDEMDownload:
+		s.CellsComplete = maps.Clone(s.CellsComplete)
+		s.CellsComplete[KindDEMCell] = true
+		s.Attempt.DEMAdded = true
+	case StepBRouterSegments:
+		s.CellsComplete = maps.Clone(s.CellsComplete)
+		s.CellsComplete[KindBRouterSegment] = true
+	case StepCoverageBuild, StepRoutingTiles:
+		f := FeatureCoverage
+		if step == StepRoutingTiles {
+			f = FeatureRoutingBadRouter
+		}
+		derived := maps.Clone(a.DerivedGeneration)
+		if derived == nil {
+			derived = map[Feature]int64{}
+		}
+		derived[f] = a.OSMGeneration
+		a.DerivedGeneration = derived
+	case StepSourceRemove:
+		if s.Work.HasOp(OpRemoveOSM) && !s.Work.HasOp(OpDelete) {
+			a.OSMGeneration, a.EnrichedGeneration = 0, 0
+			a.OSMImportedSources, a.DerivedGeneration = map[string]ImportedSource{}, map[Feature]int64{}
+		}
+	}
+}
+
+// planSteps returns the steps the apply run would execute for a, with their
+// estimates. Which steps run is decided by HasWork, the rules of the run, on
+// a state that each planned step advances as the run would record it: a step
+// without work is left out, a step done in an attempt that is continued is
+// not repeated, and an area without a pending revision (a refresh only) runs
+// the OSM steps alone.
 func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanWarning) {
 	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}}
-	var warns []PlanWarning
 	if !a.Pending() {
 		return b.finish(a, in), nil
 	}
-	cont := a.Attempt.Matches(a.DesiredRev, a.RefreshRequestedAt, a.RequestedOps)
-	done := func(step string) bool { return cont && a.Attempt.IsDone(step) }
+	var warns []PlanWarning
+	s := planWorkState(a, in)
 
-	if a.HasOp(OpDelete) || a.HasOp(OpRemoveOSM) {
-		warns = append(warns, b.removalSteps(a, in, others)...)
-		if a.HasOp(OpDelete) {
+	if s.Work.HasOp(OpDelete) || s.Work.HasOp(OpRemoveOSM) {
+		for _, step := range RemovalSteps {
+			if !HasWork(step, s) {
+				continue
+			}
+			warns = append(warns, b.removalStep(step, a, in, others)...)
+			advance(&s, step)
+		}
+		if s.Work.HasOp(OpDelete) {
 			return b.finish(a, in), warns
 		}
 	}
 
-	wantOSM := a.HasFeature(FeatureOSMData)
 	var sourceBytes int64
 	for _, id := range a.SourceIDs {
 		sourceBytes += in.sizes[id].bytes
 	}
-
-	// 1 source_fetch
-	fetchRuns := false
-	if wantOSM && !done(planStepSourceFetch) {
-		s := PlanStep{Step: planStepSourceFetch, sizeMeasured: true, dbMeasured: true}
-		var vol PlanVolume
-		secMeasured := true
-		for _, id := range a.SourceIDs {
-			src, ok := in.sources[id]
-			size := in.sizes[id]
-			present := ok && src.State == SourcePresent
-			var download, patch bool
-			switch {
-			case !present:
-				download = true
-			case a.RefreshRequestedAt == nil:
-			case a.HasOp(OpRedownload):
-				download = true
-			case in.tooOld[id]:
-				download = true
-				if !a.HasOp(OpRedownloadIfTooOld) {
-					warns = append(warns, PlanWarning{Code: WarnRedownloadNeeded,
-						Params: map[string]any{"area": a.ID, "source": id, "download_bytes": size.bytes}})
-				}
-			default:
-				patch = true
-			}
-			if !download && !patch {
-				continue
-			}
-			fetchRuns = true
-			if !size.measured {
-				s.sizeMeasured = false
-			}
-			if download {
-				s.DownloadBytes += size.bytes
-				if present && src.SizeBytes != nil {
-					// The new file replaces the present one: the growth stays,
-					// the new file exists beside the old one until the rename.
-					vol.Persistent += size.bytes - *src.SizeBytes
-					vol.Transient = max(vol.Transient, size.bytes)
-				} else {
-					vol.Persistent += size.bytes
-				}
-			} else {
-				vol.Transient = max(vol.Transient, size.bytes) // patch output
-			}
-			if sec, ok := b.sourceSeconds(planStepSourceFetch, size.bytes); ok {
-				s.Seconds += sec
-			} else {
-				secMeasured = false
-			}
-		}
-		if fetchRuns {
-			vol.Name = tasks.VolumeOSM
-			s.Volumes = []PlanVolume{vol}
-			s.secondsMeasured = secMeasured
-			b.add(s)
-		}
-	}
-
-	// 2 osm_import
-	gen := a.OSMGeneration
-	if wantOSM && !done(planStepOSMImport) {
-		runs := a.OSMGeneration == 0 || fetchRuns || a.HasOp(OpReimport) || sourcesChanged(a, in) ||
-			(a.DesiredRev > a.AppliedRev && (in.importedCats == nil ||
-				!SameCategories(a.EffectiveCategories(), in.importedCats)))
-		if runs {
-			gen++
-			s := PlanStep{Step: planStepOSMImport, sizeMeasured: true,
-				Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Transient: sourceBytes}}} // filtered copy
-			for _, id := range a.SourceIDs {
-				if !in.sizes[id].measured {
-					s.sizeMeasured = false
-				}
-			}
-			persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPerSourceByte)
-			s.dbMeasured = r.dbPerByte > 0 && r.dbPeakPerByte > 0
-			if s.dbMeasured {
-				persistentF, peakF = r.dbPerByte, r.dbPeakPerByte
-			}
-			if a.OSMGeneration == 0 {
-				s.DatabasePersistent = int64(persistentF * float64(sourceBytes))
-			}
-			s.DatabaseTransient = int64(peakF * float64(sourceBytes))
-			s.Seconds, s.secondsMeasured = b.sourceSeconds(planStepOSMImport, sourceBytes)
-			b.add(s)
-		}
-	}
-
-	// 3 osm_enrich
-	if !done(planStepOSMEnrich) && a.EnrichedGeneration < gen {
-		s := PlanStep{Step: planStepOSMEnrich, sizeMeasured: true, dbMeasured: true}
-		s.Seconds, s.secondsMeasured = b.sourceSeconds(planStepOSMEnrich, sourceBytes)
-		b.add(s)
-	}
-
-	// A refresh without a pending revision runs the OSM steps only.
-	if a.DesiredRev <= a.AppliedRev {
-		return b.finish(a, in), warns
-	}
-
 	missing := func(kind CellKind) int {
 		c := in.cells[kind]
 		return max(c.Total-c.Present-c.Empty, 0)
 	}
 	notPresent := func(kind CellKind) int { return max(in.cells[kind].Total-in.cells[kind].Present, 0) }
 
-	// 4 dem_download
-	demAdds := false
-	if a.HasFeature(FeatureElevation) && !done(planStepDEMDownload) && missing(KindDEMCell) > 0 {
-		n := missing(KindDEMCell)
-		b.cellStep(planStepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
-		demAdds = true
-	}
-	// 5 brouter_segments
-	if a.HasFeature(FeatureRoutingBRouter) && !done(planStepBRouterSegments) && missing(KindBRouterSegment) > 0 {
-		n := missing(KindBRouterSegment)
-		b.cellStep(planStepBRouterSegments, KindBRouterSegment, n, n, startSegmentBytes, 0)
-	}
-	// 6 coverage_build
-	if a.HasFeature(FeatureCoverage) && !done(planStepCoverageBuild) &&
-		(a.DerivedGeneration[FeatureCoverage] < gen || a.HasOp(OpRebuild)) {
-		b.cellStep(planStepCoverageBuild, KindCoverageTile, in.cells[KindCoverageTile].Total,
-			notPresent(KindCoverageTile), startCoverageCellBytes, 0)
-	}
-	// 7 routing_tiles
-	if a.HasFeature(FeatureRoutingBadRouter) && !done(planStepRoutingTiles) &&
-		(a.DerivedGeneration[FeatureRoutingBadRouter] < gen || demAdds || (cont && a.Attempt.DEMAdded) ||
-			a.HasOp(OpRebuild)) {
-		b.cellStep(planStepRoutingTiles, KindRoutingTile, in.cells[KindRoutingTile].Total,
-			notPresent(KindRoutingTile), startRoutingTileBytes, 0)
+	for _, step := range ApplySteps {
+		if !HasWork(step, s) {
+			continue
+		}
+		switch step {
+		case StepSourceFetch:
+			warns = append(warns, b.fetchStep(s, in)...)
+		case StepOSMImport:
+			b.importStep(s.Area, in, sourceBytes)
+		case StepOSMEnrich:
+			st := PlanStep{Step: StepOSMEnrich, sizeMeasured: true, dbMeasured: true}
+			st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMEnrich, sourceBytes)
+			b.add(st)
+		case StepDEMDownload:
+			n := missing(KindDEMCell)
+			b.cellStep(StepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
+		case StepBRouterSegments:
+			n := missing(KindBRouterSegment)
+			b.cellStep(StepBRouterSegments, KindBRouterSegment, n, n, startSegmentBytes, 0)
+		case StepCoverageBuild:
+			b.cellStep(StepCoverageBuild, KindCoverageTile, in.cells[KindCoverageTile].Total,
+				notPresent(KindCoverageTile), startCoverageCellBytes, 0)
+		case StepRoutingTiles:
+			b.cellStep(StepRoutingTiles, KindRoutingTile, in.cells[KindRoutingTile].Total,
+				notPresent(KindRoutingTile), startRoutingTileBytes, 0)
+		}
+		advance(&s, step)
 	}
 	return b.finish(a, in), warns
 }
 
-// sourcesChanged reports whether a source's sequence or timestamp differs
-// from what the area's last import read.
-func sourcesChanged(a Area, in areaInputs) bool {
+// fetchStep estimates source_fetch: per source a download (not on disk, a
+// redownload op, or too old to patch on a refresh) or a patch (a refresh).
+func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
+	var warns []PlanWarning
+	a := s.Area
+	st := PlanStep{Step: StepSourceFetch, sizeMeasured: true, dbMeasured: true}
+	var vol PlanVolume
+	secMeasured := true
 	for _, id := range a.SourceIDs {
-		s, ok := in.sources[id]
-		if !ok {
+		src, ok := in.sources[id]
+		size := in.sizes[id]
+		present := ok && src.State == SourcePresent
+		var download, patch bool
+		switch {
+		case !present:
+			download = true
+		case s.Work.HasOp(OpRedownload):
+			download = true
+		case s.Work.RefreshAt == nil:
+		case in.tooOld[id]:
+			download = true
+			if !s.Work.HasOp(OpRedownloadIfTooOld) {
+				warns = append(warns, PlanWarning{Code: WarnRedownloadNeeded,
+					Params: map[string]any{"area": a.ID, "source": id, "download_bytes": size.bytes}})
+			}
+		default:
+			patch = true
+		}
+		if !download && !patch {
 			continue
 		}
-		imp, ok := a.OSMImportedSources[id]
-		if !ok || !eqInt64(imp.Sequence, s.Sequence) || !eqTime(imp.SourceTimestamp, s.SourceTimestamp) {
-			return true
+		if !size.measured {
+			st.sizeMeasured = false
+		}
+		if download {
+			st.DownloadBytes += size.bytes
+			if present && src.SizeBytes != nil {
+				// The new file replaces the present one: the growth stays,
+				// the new file exists beside the old one until the rename.
+				vol.Persistent += size.bytes - *src.SizeBytes
+				vol.Transient = max(vol.Transient, size.bytes)
+			} else {
+				vol.Persistent += size.bytes
+			}
+		} else {
+			vol.Transient = max(vol.Transient, size.bytes) // patch output
+		}
+		if sec, ok := b.sourceSeconds(StepSourceFetch, size.bytes); ok {
+			st.Seconds += sec
+		} else {
+			secMeasured = false
 		}
 	}
-	return false
+	vol.Name = tasks.VolumeOSM
+	st.Volumes = []PlanVolume{vol}
+	st.secondsMeasured = secMeasured
+	b.add(st)
+	return warns
 }
 
-func eqInt64(a, b *int64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+// importStep estimates osm_import: the filtered copy of the sources on the
+// osm volume, the tables' growth on a first import and their peak on any.
+func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
+	st := PlanStep{Step: StepOSMImport, sizeMeasured: true,
+		Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Transient: sourceBytes}}}
+	for _, id := range a.SourceIDs {
+		if !in.sizes[id].measured {
+			st.sizeMeasured = false
+		}
+	}
+	persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPerSourceByte)
+	st.dbMeasured = b.r.dbPerByte > 0 && b.r.dbPeakPerByte > 0
+	if st.dbMeasured {
+		persistentF, peakF = b.r.dbPerByte, b.r.dbPeakPerByte
+	}
+	if a.OSMGeneration == 0 {
+		st.DatabasePersistent = int64(persistentF * float64(sourceBytes))
+	}
+	st.DatabaseTransient = int64(peakF * float64(sourceBytes))
+	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMImport, sourceBytes)
+	b.add(st)
+}
 
-func eqTime(a, b *time.Time) bool { return (a == nil) == (b == nil) && (a == nil || a.Equal(*b)) }
-
-// removalSteps plans osm_remove and source_remove: the source files no
+// removalStep estimates osm_remove and source_remove: the source files no
 // other area lists are freed.
-func (b *stepBuilder) removalSteps(a Area, in areaInputs, others []Area) []PlanWarning {
+func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []Area) []PlanWarning {
+	st := PlanStep{Step: step, sizeMeasured: true, dbMeasured: true, removal: true}
+	if step != StepSourceRemove {
+		b.add(st)
+		return nil
+	}
 	var warns []PlanWarning
-	b.add(PlanStep{Step: planStepOSMRemove, sizeMeasured: true, dbMeasured: true, removal: true})
-	s := PlanStep{Step: planStepSourceRemove, sizeMeasured: true, dbMeasured: true, removal: true}
 	for _, id := range a.SourceIDs {
 		var users []string
 		for _, o := range others {
@@ -771,10 +803,10 @@ func (b *stepBuilder) removalSteps(a Area, in areaInputs, others []Area) []PlanW
 			continue
 		}
 		if src, ok := in.sources[id]; ok && src.State == SourcePresent && src.SizeBytes != nil {
-			s.FreedBytes += *src.SizeBytes
+			st.FreedBytes += *src.SizeBytes
 		}
 	}
-	b.add(s)
+	b.add(st)
 	return warns
 }
 

@@ -3,6 +3,7 @@ package geodata
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -99,8 +100,8 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	other := adoptedArea(FeatureOSMData)
 	other.ID, other.SourceIDs = "testland-stats", []string{}
 	other.LastRunStats = map[string]StepStats{
-		planStepOSMImport: {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb},
-		planStepOSMEnrich: {Seconds: 100, SourceBytes: 100 * mb},
+		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb},
+		string(StepOSMEnrich): {Seconds: 100, SourceBytes: 100 * mb},
 	}
 	if err := InsertAreaRow(ctx, tx, other); err != nil {
 		t.Fatal(err)
@@ -111,7 +112,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	ap := p.Areas[0]
-	imp := findStep(t, ap, planStepOSMImport)
+	imp := findStep(t, ap, StepOSMImport)
 	if imp.Basis != BasisMeasured || imp.DatabaseTransient != 7*4500*mb || imp.DatabasePersistent != 0 {
 		t.Fatalf("import = %+v", imp)
 	}
@@ -130,5 +131,42 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	stored, err := PlanArea(ctx, env, mustArea(t, tx, "germany"))
 	if err != nil || len(stored.Steps) != 0 {
 		t.Fatalf("stored plan = %+v %v", stored, err)
+	}
+}
+
+func TestPlanDB_ApplyRunAdapters(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	d := inventoryTestDirs(t)
+	writeGridFile(t, filepath.Join(d.DEM, "glo30", "N47E009.hgt"), 100)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_47_9.bin"), 30)
+	a := Area{ID: "wire", BBox: BBox{MinLon: 9.47, MinLat: 47.05, MaxLon: 9.64, MaxLat: 47.27}}
+
+	cfg := NewReconcileConfig(tx, StepSet{}, planTestEnv(nil, d, nil, okCheck), nil)
+	if err := cfg.Inventory.ScanArea(ctx, a, []CellKind{KindDEMCell, KindRoutingTile, KindRoutingLandmarks}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[CellKind]string{KindDEMCell: OriginDownload, KindRoutingTile: OriginBuild} {
+		cell := "N47E009"
+		if kind == KindRoutingTile {
+			cell = "47_9"
+		}
+		var origin string
+		if err := tx.QueryRow(ctx, `SELECT origin FROM geo_artifacts WHERE kind = $1 AND cell = $2 AND state = 'present'`,
+			string(kind), cell).Scan(&origin); err != nil || origin != want {
+			t.Fatalf("%s origin = %q %v, want %s", kind, origin, err, want)
+		}
+	}
+
+	// The estimator plans on the run's database and bounds the area by the
+	// preview's duration.
+	a = newPlanArea(FeatureOSMData)
+	p, err := cfg.Planner.PlanArea(ctx, a)
+	if err != nil || !p.HasStep(StepSourceFetch) || !p.HasStep(StepOSMImport) {
+		t.Fatalf("plan = %+v %v", p, err)
+	}
+	limit, err := cfg.TimeLimiter.TimeLimit(ctx, a)
+	if err != nil || limit != TimeLimit(nil, p) {
+		t.Fatalf("limit = %v %v, want %v", limit, err, TimeLimit(nil, p))
 	}
 }
