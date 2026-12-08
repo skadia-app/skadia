@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -292,6 +293,102 @@ func TestPlanDB_NoOSMDataDoesNotProbe(t *testing.T) {
 	for _, w := range p.Warnings {
 		if w.Code == WarnLongRun || w.Code == WarnSizeUnknown {
 			t.Fatalf("warnings = %+v", p.Warnings)
+		}
+	}
+}
+
+// insertPlanArea stores an adopted area with its own id, bbox and sources.
+func insertPlanArea(t *testing.T, tx pgx.Tx, id string, box BBox, sources []string, features ...Feature) {
+	t.Helper()
+	a := adoptedArea(features...)
+	a.ID, a.BBox, a.SourceIDs = id, box, sources
+	a.OSMImportedSources = nil
+	if err := InsertAreaRow(context.Background(), tx, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanDB_RemovalCountsSharedSourceOnce(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	if err := UpsertSource(ctx, tx, Source{ID: "pl-shared", PBFURL: "https://example.invalid/s.pbf", State: SourcePresent,
+		SizeBytes: ptr(int64(50 * mb))}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"pl-a", "pl-b", "pl-c"} {
+		insertPlanArea(t, tx, id, planTestBox, []string{"pl-shared"}, FeatureOSMData)
+	}
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+	freed := func(p Plan) int64 {
+		var n int64
+		for _, ap := range p.Areas {
+			for _, st := range ap.Steps {
+				n += st.FreedBytes
+			}
+		}
+		return n
+	}
+	hasShared := func(p Plan) bool {
+		return slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool { return w.Code == WarnSourceShared })
+	}
+
+	// pl-c stays: the file stays, nothing is freed.
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeRemove, ID: "pl-a"}, {Op: ChangeRemove, ID: "pl-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed(p) != 0 || !hasShared(p) {
+		t.Fatalf("freed %d, warnings %+v", freed(p), p.Warnings)
+	}
+
+	// pl-c waits for its removal already: it is no user any more, and the
+	// file counts once although two removed areas list it.
+	if err := AddOps(ctx, tx, "pl-c", OpDelete); err != nil {
+		t.Fatal(err)
+	}
+	p, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeRemove, ID: "pl-a"}, {Op: ChangeRemove, ID: "pl-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed(p) != 50*mb || hasShared(p) {
+		t.Fatalf("freed %d, warnings %+v", freed(p), p.Warnings)
+	}
+}
+
+func TestPlanDB_SharedCellsWarns(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	neighbour := BBox{MinLon: 10.2, MinLat: 47.3, MaxLon: 10.8, MaxLat: 47.7} // shares cell 47_10
+	insertPlanArea(t, tx, "sc-a", planTestBox, []string{}, FeatureOSMData, FeatureCoverage)
+	insertPlanArea(t, tx, "sc-b", neighbour, []string{}, FeatureOSMData, FeatureCoverage)
+	insertPlanArea(t, tx, "sc-c", neighbour, []string{}, FeatureOSMData) // no coverage: not affected
+	far := BBox{MinLon: 20.2, MinLat: 47.3, MaxLon: 20.8, MaxLat: 47.7}
+	insertPlanArea(t, tx, "sc-d", far, []string{}, FeatureOSMData, FeatureCoverage)
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeRebuild, ID: "sc-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []PlanWarning
+	for _, w := range p.Warnings {
+		if w.Code == WarnSharedCells {
+			got = append(got, w)
+		}
+	}
+	if len(got) != 1 || got[0].Params["area"] != "sc-a" || got[0].Params["kind"] != string(KindCoverageTile) ||
+		!slices.Equal(got[0].Params["areas"].([]string), []string{"sc-b"}) {
+		t.Fatalf("shared_cells = %+v", got)
+	}
+
+	// A neighbour that is removed in the same preview shares nothing.
+	p, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeRebuild, ID: "sc-a"}, {Op: ChangeRemove, ID: "sc-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range p.Warnings {
+		if w.Code == WarnSharedCells {
+			t.Fatalf("removed neighbour shares cells: %+v", w)
 		}
 	}
 }
