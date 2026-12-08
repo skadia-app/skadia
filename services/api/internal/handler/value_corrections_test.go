@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
@@ -255,30 +257,47 @@ func TestValueCorrections_ResetDistanceMigrated(t *testing.T) {
 	}
 }
 
-// correct-elevation rewrites the altitude from the elevation model and stores
-// the dem decision with its totals and mirror; reset-elevation stores the
-// file decision before the re-parse, so the reprocess restores the recorded
+// correct-elevation requests the elevation model transition (202); the
+// value_transition job rewrites the altitude from the model and stores the
+// dem decision with its totals and mirror, silently. A second request
+// answers 200 with the value check. reset-elevation stores the file
+// decision before the re-parse, so the reprocess restores the recorded
 // altitude instead of re-applying the model.
 func TestValueCorrections_CorrectAndResetElevation(t *testing.T) {
 	e, fs := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	id, fileID := e.activity(rvtFIT(t, rvtRound(total)))
 	const demElev = 830.0
 
-	// Without coverage nothing is corrected and nothing is decided.
-	status, msg := e.runJob("elevation_correction", id, func(jobID string) { e.h.runElevationCorrectionJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("correct-elevation without coverage: job %s (%s), want completed", status, msg)
-	}
-	if r, _ := e.row(id, valuecheck.MetricElevation); r.Source != nil {
-		t.Fatalf("correct-elevation without coverage stored decision %s", rvtStr(r.Source))
-	}
-
 	rvtDEMTile(t, e, demElev)
-	status, msg = e.runJob("elevation_correction", id, func(jobID string) { e.h.runElevationCorrectionJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("correct-elevation job %s (%s), want completed", status, msg)
+	rec := e.postCorrectElevation(id)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("correct-elevation: status %d (%s), want 202", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["job_id"] == "" || body["status"] != "started" {
+		t.Fatalf("correct-elevation: body %s, want job_id and status started", rec.Body.String())
+	}
+	if st, ok := e.vtrState(id, valuecheck.MetricElevation); !ok || st.State != database.ValueTransitionPending || st.Target != valuecheck.SourceDEM {
+		t.Fatalf("transition %+v (exists %t), want pending dem", st, ok)
+	}
+	jobID, err := e.vtrRun(vtrTTL)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if jobID != body["job_id"] {
+		t.Fatalf("ran job %s, the request started %s", jobID, body["job_id"])
+	}
+	if status, processed, failed := e.vtrJob(jobID); status != "completed" || processed != 1 || failed != 0 {
+		t.Fatalf("job %s processed %d failed %d, want completed 1/0", status, processed, failed)
+	}
+	if _, ok := e.vtrState(id, valuecheck.MetricElevation); ok {
+		t.Fatal("applied transition kept its row")
+	}
+	if n := e.vtrCount(`SELECT count(*) FROM notifications WHERE user_id = $1`, e.userID); n != 0 {
+		t.Fatalf("notifications after a successful run = %d, want 0", n)
 	}
 	if alt := e.firstAltitude(id); alt != demElev {
 		t.Fatalf("stored altitude %.2f, want DEM %.2f", alt, demElev)
@@ -303,6 +322,19 @@ func TestValueCorrections_CorrectAndResetElevation(t *testing.T) {
 	}
 	demGain := *r.Applied
 
+	// Already DEM: 200 with the value check, no transition, no job.
+	rec = e.postCorrectElevation(id)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("correct-elevation on DEM altitude: status %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	var vc database.ActivityValueCheck
+	if err := json.Unmarshal(rec.Body.Bytes(), &vc); err != nil {
+		t.Fatalf("decode value check: %v (%s)", err, rec.Body.String())
+	}
+	if _, ok := e.vtrState(id, valuecheck.MetricElevation); ok || e.vtrRunningJobs() != 0 {
+		t.Fatalf("correct-elevation on DEM altitude queued work")
+	}
+
 	// A reprocess keeps DEM: totals and mirror.
 	e.reprocess(id, "streams", "metrics")
 	if c := e.cols(id); !rvtNear(c.GainM, demGain, 1e-6) || rvtStr(c.ElevationSource) != "dem" {
@@ -311,7 +343,7 @@ func TestValueCorrections_CorrectAndResetElevation(t *testing.T) {
 
 	// reset-elevation: the tile is still there, yet the recorded altitude
 	// comes back because the file decision is stored before the re-parse.
-	status, msg = e.runJob("elevation_reset", id, func(jobID string) { e.h.runElevationResetJob(jobID, id, e.userID) })
+	status, msg := e.runJob("elevation_reset", id, func(jobID string) { e.h.runElevationResetJob(jobID, id, e.userID) })
 	if status != "completed" {
 		t.Fatalf("reset-elevation job %s (%s), want completed", status, msg)
 	}
@@ -408,11 +440,21 @@ func (e *rvtEnv) postCorrection(id, path string) *httptest.ResponseRecorder {
 	r.Post("/api/v1/activities/{id}/correct-distance", e.h.CorrectActivityDistance)
 	r.Post("/api/v1/activities/{id}/reset-distance", e.h.ResetActivityDistance)
 	r.Post("/api/v1/activities/{id}/reset-elevation", e.h.ResetActivityElevation)
+	r.Post("/api/v1/activities/{id}/correct-elevation", e.h.CorrectActivityElevation)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+id+"/"+path, nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
+}
+
+// postCorrectElevation sends correct-elevation once the capability cache
+// sees the current tiles.
+func (e *rvtEnv) postCorrectElevation(id string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	capabilities.InvalidateCache()
+	e.t.Cleanup(capabilities.InvalidateCache)
+	return e.postCorrection(id, "correct-elevation")
 }
 
 func (e *rvtEnv) jobCount(id string) int {

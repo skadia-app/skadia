@@ -82,6 +82,10 @@ const (
 	// the elevation model corrected no point; the dem decision falls back
 	// to the file value (reason dem_unavailable).
 	DEMStreamUncorrected
+	// DEMStreamRestored: the caller stored the recorded altitude in this
+	// transaction (the switch-back from dem); the altitude is not DEM
+	// altitude, whatever the stored decision says.
+	DEMStreamRestored
 )
 
 // Review states of activity_value_decisions.review_state ("" = NULL).
@@ -124,9 +128,18 @@ type TotalsOptions struct {
 	// UserDecision sets or clears the user's decision for one metric.
 	UserDecision *UserDecision
 	// DEMStream reports a stream rewrite of the caller in the same
-	// transaction; it matters only while the elevation decision is dem and
-	// needs the check (not SkipCheck).
+	// transaction; it matters only while the elevation decision is dem or
+	// the call sets it, and needs the check (not SkipCheck). A user
+	// decision dem requires DEMStreamApplied (the elevation model rewrite
+	// ran in this transaction) or DEMStreamUncorrected (the stored altitude
+	// is the recorded one: the decision is stored with the dem_unavailable
+	// fallback).
 	DEMStream DEMStreamState
+	// AltitudeRewritten: the caller rewrote the stored altitude in this
+	// transaction. The effective stream changed even when no governed
+	// column did, so the call reports an effective change and enqueues the
+	// stream-only recompute (unless DerivedFollows).
+	AltitudeRewritten bool
 	// Bulk marks a call from a batch run over many activities; it is
 	// carried into TotalsChange.Bulk.
 	Bulk bool
@@ -161,9 +174,11 @@ type UserDecision struct {
 // AfterTotalsChange after the transaction commits.
 type TotalsChange struct {
 	ActivityID, UserID, ParentID string
-	// EffectiveChanged: a governed column of the activity changed.
+	// EffectiveChanged: a governed column of the activity changed, or the
+	// caller rewrote the stored altitude (TotalsOptions.AltitudeRewritten).
 	EffectiveChanged bool
-	// Metrics lists the metrics whose governed columns changed.
+	// Metrics lists the metrics whose governed columns changed (for
+	// elevation including the elevation_source mirror).
 	Metrics []valuecheck.Metric
 	// Bulk: the change comes from a batch run (TotalsOptions.Bulk).
 	// Follow-up steps of AfterTotalsChange must not send push or e-mail
@@ -284,12 +299,13 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 		}
 	}
 	ch.Metrics = changedMetrics(st.Columns, plan.Columns)
-	ch.EffectiveChanged = len(ch.Metrics) > 0
+	ch.EffectiveChanged = len(ch.Metrics) > 0 || opt.AltitudeRewritten
 	ch.Decisions = decisionCounts(st, plan)
 	// Every governed metric feeds derived results (distance and speeds
-	// everything, moving time the load, elevation the grades), so any
-	// effective change enqueues the recompute, in tx: the pending work
-	// commits or rolls back with the change.
+	// everything, moving time the load, elevation the grades), and so does
+	// a rewritten altitude, so any effective change enqueues the
+	// recompute, in tx: the pending work commits or rolls back with the
+	// change.
 	if ch.EffectiveChanged && !opt.DerivedFollows {
 		if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, p.Act.UserID, opt.Bulk); err != nil {
 			return ch, err
@@ -655,13 +671,15 @@ func (st *totalsState) checkFile() valuecheck.FileValues {
 // altitudeIsDEM reports whether the stored altitude is DEM altitude: the
 // stored elevation decision is dem (the altitude stays DEM until the
 // switch-back re-reads the file, even when the user now chooses another
-// source), or the user is setting dem (the DEM rewrite ran before). A
-// stream rewrite that could not re-apply the elevation model stored the
-// recorded altitude: DEMStreamUncorrected now, the dem_unavailable
-// fallback of the stored row later, until a rewrite applies DEM again.
+// source), or the user is setting dem together with the elevation model
+// rewrite (DEMStreamApplied). A stream rewrite that could not re-apply the
+// elevation model stored the recorded altitude: DEMStreamUncorrected now,
+// the dem_unavailable fallback of the stored row later, until a rewrite
+// applies DEM again. DEMStreamRestored: the caller stored the recorded
+// altitude.
 func (st *totalsState) altitudeIsDEM() bool {
 	if ud := st.UserDecision; ud != nil && ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM {
-		return true
+		return st.DEMStream == DEMStreamApplied
 	}
 	d := st.Decisions[valuecheck.MetricElevation]
 	if d == nil || d.Source != valuecheck.SourceDEM {
@@ -670,7 +688,7 @@ func (st *totalsState) altitudeIsDEM() bool {
 	switch st.DEMStream {
 	case DEMStreamApplied:
 		return true
-	case DEMStreamUncorrected:
+	case DEMStreamUncorrected, DEMStreamRestored:
 		return false
 	}
 	return st.Rows[valuecheck.MetricElevation].ReasonCode != valueReasonDEMUnavailable
@@ -787,6 +805,21 @@ func applyUserDecision(st totalsState, res *valuecheck.Result, ud *UserDecision,
 		return fmt.Errorf("%w: a source activity goes with source group only", ErrInvalidValueDecision)
 	}
 	d := &valueDecision{Source: ud.Source, Origin: valuecheck.OriginUser, SourceActivityID: ud.SourceActivityID}
+	if ud.Metric == valuecheck.MetricElevation && ud.Source == valuecheck.SourceDEM {
+		// dem is the one source that changes stored rows: the decision is
+		// valid only together with the elevation model rewrite.
+		switch st.DEMStream {
+		case DEMStreamApplied:
+		case DEMStreamUncorrected:
+			// The stored altitude is the recorded one: the decision is
+			// stored with the dem_unavailable fallback (planMetric) until
+			// a rewrite applies the elevation model.
+			decisions[ud.Metric] = d
+			return nil
+		default:
+			return fmt.Errorf("%w: dem needs the elevation model rewrite in the same transaction", ErrInvalidValueDecision)
+		}
+	}
 	if res == nil && ud.Source != valuecheck.SourceFile {
 		return fmt.Errorf("%w: source %q needs the check (SkipCheck)", ErrInvalidValueDecision, ud.Source)
 	}
@@ -1091,7 +1124,8 @@ func changedMetrics(old, col totalsColumns) []valuecheck.Metric {
 	if !floatPtrEqual(old.DistanceM, col.DistanceM) || !floatPtrEqual(old.AvgSpeedMS, col.AvgSpeedMS) || !floatPtrEqual(old.MaxSpeedMS, col.MaxSpeedMS) {
 		out = append(out, valuecheck.MetricDistance)
 	}
-	if !floatPtrEqual(old.ElevationGainM, col.ElevationGainM) || !floatPtrEqual(old.ElevationLossM, col.ElevationLossM) {
+	if !floatPtrEqual(old.ElevationGainM, col.ElevationGainM) || !floatPtrEqual(old.ElevationLossM, col.ElevationLossM) ||
+		old.ElevationSource != col.ElevationSource {
 		out = append(out, valuecheck.MetricElevation)
 	}
 	if !floatPtrEqual(old.MovingTimeS, col.MovingTimeS) {

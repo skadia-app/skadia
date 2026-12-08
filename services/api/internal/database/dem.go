@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -150,69 +151,211 @@ type DEMRewriteStats struct {
 	Source       string // source of the last correction, "none" without one
 }
 
-// CorrectActivityElevationFromDEM queries PostGIS DEM elevations for all GPS-bearing
-// stream points of an activity, writes the corrected altitudes back and makes
-// the elevation from the corrected altitude the effective elevation: the
-// user's elevation decision becomes dem (ApplyActivityTotalsTx), which also
-// writes the elevation_source mirror. Reading, correcting, writing and the
-// decision run in one transaction under the activity's stream lock
-// (concurrent locked stream writers are neither overwritten nor duplicated);
-// when the decision is refused (ErrValueSourceUnavailable: the check offers
-// no elevation from the corrected altitude) nothing is stored. Only altitude
-// values change in the stream (selectedDEMPolicy); every other stream column
-// and developer_fields are written back as read. Nothing is written when no
-// point was corrected.
+// Errors of ApplyDEMElevation. Each leaves the stored stream and the
+// decisions unchanged; ApplyDEMElevation returns the rewrite statistics
+// with them.
+var (
+	// ErrDEMNoGPS: the stored stream has no row with a position.
+	ErrDEMNoGPS = errors.New("elevation model: the activity has no GPS positions")
+	// ErrDEMCoverageIncomplete: the elevation model has no value for at
+	// least one GPS row (no usable tile, NODATA). Without any tile every
+	// row is uncovered.
+	ErrDEMCoverageIncomplete = errors.New("elevation model: coverage incomplete")
+	// ErrDEMNothingCorrected: every covered row deviates more than the
+	// policy allows from its stored altitude.
+	ErrDEMNothingCorrected = errors.New("elevation model: no point corrected")
+)
+
+// DEMApplyError is the error of ApplyDEMElevation for a rewrite that ran
+// and was not stored (ErrDEMNoGPS, ErrDEMCoverageIncomplete,
+// ErrDEMNothingCorrected; errors.Is matches them). It carries the facts
+// the outcome was measured on, read in the rewrite's transaction.
+type DEMApplyError struct {
+	Err   error
+	Stats DEMRewriteStats
+	// StreamsRev is activities.streams_rev of the read stream.
+	StreamsRev int64
+	// DEMTiles is the DEMTileFingerprint of the sampled tiles.
+	DEMTiles string
+}
+
+func (e *DEMApplyError) Error() string { return e.Err.Error() }
+
+func (e *DEMApplyError) Unwrap() error { return e.Err }
+
+// CoveragePct is the share of the GPS rows the elevation model had a value
+// for, rounded like DEMCoverage.Pct (0–100, a partial result within
+// 0.1–99.9); 0 without GPS rows.
+func (s DEMRewriteStats) CoveragePct() float64 {
+	return demCoverageResult(s.GPSPoints-s.Uncovered, s.GPSPoints, s.GPSPoints).Pct
+}
+
+// ApplyDEMElevation makes the elevation model the effective elevation
+// source of an activity: in one transaction under the activity's stream
+// lock it runs guard (nil: none; the transition worker passes
+// LockValueTransitionTx, which is the next lock of the order), reads the
+// stored stream, rewrites its altitude with selectedDEMPolicy, stores the
+// stream and applies the user's elevation decision dem with the elevation
+// from the rewritten altitude (ApplyActivityTotalsTx with DEMStreamApplied
+// and AltitudeRewritten). AfterTotalsChange runs after the commit.
 //
-// Returns the number of stream points whose altitude was corrected and the DEM source
-// identifier of the last successfully queried raster tile.
-func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID string) (corrected int, source string, err error) {
+// Nothing is written when guard fails, when the stream has no GPS row
+// (ErrDEMNoGPS), when a GPS row has no model value (ErrDEMCoverageIncomplete:
+// a partial rewrite would mix model and recorded altitude), when no point
+// was corrected (ErrDEMNothingCorrected; these three as a *DEMApplyError
+// with the facts they were measured on), for a multisport parent
+// (ErrValueCheckNotApplicable) or when the check offers no elevation from
+// the rewritten altitude (ErrValueSourceUnavailable, e.g. indoor). The
+// returned statistics describe the rewrite also with these errors.
+func (db *DB) ApplyDEMElevation(ctx context.Context, activityID string, guard func(pgx.Tx) error) (DEMRewriteStats, TotalsChange, error) {
+	stats := DEMRewriteStats{Source: "none"}
 	var ch TotalsChange
-	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		ch = TotalsChange{}
-		stats, err := db.correctStreamsFromDEMTx(ctx, tx, activityID)
-		corrected, source = stats.Corrected, stats.Source
-		if err != nil || stats.Corrected == 0 {
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		stats, ch = DEMRewriteStats{Source: "none"}, TotalsChange{}
+		if guard != nil {
+			if err := guard(tx); err != nil {
+				return err
+			}
+		}
+		var parent bool
+		if err := tx.QueryRow(ctx, `SELECT `+multisportParentSQL+` FROM activities a WHERE a.id = $1`,
+			activityID).Scan(&parent); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrActivityNotFound
+			}
+			return fmt.Errorf("load activity: %w", err)
+		}
+		if parent {
+			return ErrValueCheckNotApplicable
+		}
+		streams, err := db.GetStreamPointsTx(ctx, tx, activityID)
+		if err != nil {
+			return err
+		}
+		s, err := applyDEMCorrection(ctx, tx, streams, selectedDEMPolicy)
+		if err != nil {
+			return err
+		}
+		stats = s
+		var refused error
+		switch {
+		case stats.GPSPoints == 0:
+			refused = ErrDEMNoGPS
+		case stats.Uncovered > 0:
+			refused = ErrDEMCoverageIncomplete
+		case stats.Corrected == 0:
+			refused = ErrDEMNothingCorrected
+		}
+		if refused != nil {
+			return demApplyRefused(ctx, tx, activityID, refused, stats)
+		}
+		if err := db.ReplaceStreamsTx(ctx, tx, activityID, streams); err != nil {
 			return err
 		}
 		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{
-			UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM},
-			DEMStream:    DEMStreamApplied,
+			UserDecision:      &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM},
+			DEMStream:         DEMStreamApplied,
+			AltitudeRewritten: true,
 		})
 		return err
 	})
 	if err != nil {
-		return 0, "none", fmt.Errorf("DEM elevation correction: %w", err)
+		return stats, TotalsChange{}, fmt.Errorf("apply elevation model: %w", err)
 	}
 	if err := db.AfterTotalsChange(ctx, ch); err != nil {
-		return corrected, source, fmt.Errorf("DEM elevation correction: %w", err)
+		return stats, ch, fmt.Errorf("apply elevation model: %w", err)
 	}
-	return corrected, source, nil
+	return stats, ch, nil
 }
 
-// correctStreamsFromDEMTx reads the activity's stream points in tx, applies
-// the DEM correction with selectedDEMPolicy and writes them back when a
-// point was corrected. The caller holds the activity's stream lock in tx.
-// The returned statistics are zero (Source "none") when nothing was written.
-func (db *DB) correctStreamsFromDEMTx(ctx context.Context, tx pgx.Tx, activityID string) (DEMRewriteStats, error) {
-	none := DEMRewriteStats{Source: "none"}
-	streams, err := db.GetStreamPointsTx(ctx, tx, activityID)
+// demApplyRefused returns the DEMApplyError of a rewrite that is not
+// stored, with the facts read in tx.
+func demApplyRefused(ctx context.Context, tx pgx.Tx, activityID string, refused error, stats DEMRewriteStats) error {
+	e := &DEMApplyError{Err: refused, Stats: stats}
+	if err := tx.QueryRow(ctx, `SELECT streams_rev FROM activities WHERE id = $1`, activityID).Scan(&e.StreamsRev); err != nil {
+		return fmt.Errorf("read streams_rev: %w", err)
+	}
+	tiles, err := DEMTileFingerprint(ctx, tx)
 	if err != nil {
-		return none, err
+		return err
 	}
-	if len(streams) == 0 {
-		return none, nil
-	}
-	stats, err := applyDEMCorrection(ctx, tx, streams, selectedDEMPolicy)
+	e.DEMTiles = tiles
+	return e
+}
+
+// RecordDEMFallbackDecision stores the user's elevation decision dem for an
+// activity whose stored altitude is the recorded one and could not be
+// rewritten (a restore without elevation model coverage): under the stream
+// lock, ApplyActivityTotalsTx with DEMStreamUncorrected, so the decision is
+// stored with the dem_unavailable fallback and the file value applies. The
+// next stream rewrite of a reprocess re-applies the elevation model.
+func (db *DB) RecordDEMFallbackDecision(ctx context.Context, activityID string) error {
+	_, err := db.ApplyActivityTotals(ctx, activityID, TotalsOptions{
+		UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM},
+		DEMStream:    DEMStreamUncorrected,
+	})
 	if err != nil {
-		return none, err
+		return fmt.Errorf("record elevation model fallback: %w", err)
 	}
-	if stats.Corrected == 0 {
-		return stats, nil
+	return nil
+}
+
+// StoredAltitudeIsDEMTx reports whether the stored altitude of an activity
+// is elevation model altitude: its elevation decision is dem and does not
+// carry the dem_unavailable fallback. The caller holds the activity's
+// stream lock when the answer must stay valid for its transaction.
+func StoredAltitudeIsDEMTx(ctx context.Context, q Querier, activityID string) (bool, error) {
+	var dem bool
+	err := q.QueryRow(ctx, `
+		SELECT source = $3 AND reason_code IS DISTINCT FROM $4
+		FROM activity_value_decisions
+		WHERE activity_id = $1 AND metric = $2 AND source IS NOT NULL`,
+		activityID, string(valuecheck.MetricElevation), string(valuecheck.SourceDEM), valueReasonDEMUnavailable).Scan(&dem)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	if err := db.ReplaceStreamsTx(ctx, tx, activityID, streams); err != nil {
-		return none, err
+	if err != nil {
+		return false, fmt.Errorf("read elevation decision: %w", err)
 	}
-	return stats, nil
+	return dem, nil
+}
+
+// RequestDEMApply records the user's request to make the elevation model
+// the effective elevation of an activity, under its stream lock: when the
+// stored altitude is already elevation model altitude it cancels a pending
+// or failed elevation transition (the request is fulfilled) and returns
+// alreadyDEM; otherwise it enqueues the transition to dem. After a commit
+// without alreadyDEM the caller starts the user's job
+// (InsertValueTransitionJob) and wakes the lease runner.
+// ErrValueCheckNotApplicable for a multisport parent.
+func (db *DB) RequestDEMApply(ctx context.Context, activityID, userID string) (alreadyDEM bool, err error) {
+	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		alreadyDEM = false
+		var parent bool
+		if err := tx.QueryRow(ctx, `SELECT `+multisportParentSQL+` FROM activities a WHERE a.id = $1`,
+			activityID).Scan(&parent); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrActivityNotFound
+			}
+			return fmt.Errorf("load activity: %w", err)
+		}
+		if parent {
+			return ErrValueCheckNotApplicable
+		}
+		dem, err := StoredAltitudeIsDEMTx(ctx, tx, activityID)
+		if err != nil {
+			return err
+		}
+		if dem {
+			alreadyDEM = true
+			return CancelValueTransitionTx(ctx, tx, activityID, valuecheck.MetricElevation)
+		}
+		return EnqueueValueTransitionTx(ctx, tx, activityID, userID, valuecheck.MetricElevation, valuecheck.SourceDEM)
+	})
+	if err != nil {
+		return false, fmt.Errorf("request elevation model: %w", err)
+	}
+	return alreadyDEM, nil
 }
 
 // applyDEMCorrection replaces the altitude of GPS-bearing stream points with

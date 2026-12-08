@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -44,7 +46,100 @@ type transitionKey struct {
 type valueTransitionTarget func(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult
 
 // valueTransitionTargets maps the transitions to their worker targets.
-var valueTransitionTargets = map[transitionKey]valueTransitionTarget{}
+var valueTransitionTargets = map[transitionKey]valueTransitionTarget{
+	{metric: valuecheck.MetricElevation, target: valuecheck.SourceDEM}: runDEMApplyTransition,
+}
+
+// failed_code values of the elevation model transition.
+const (
+	valueTransitionCodeCapability  = "capability_unavailable"
+	valueTransitionCodeNoGPS       = "no_gps"
+	valueTransitionCodeCoverage    = "coverage_partial"
+	valueTransitionCodeDEMRejected = "dem_rejected"
+	valueTransitionCodeSourceGone  = "source_unavailable"
+	valueTransitionCodeNotApplies  = "not_applicable"
+)
+
+// startValueTransitionJob starts the user's value_transition job after a
+// transition was committed and wakes the lease runner; a running job drains
+// the new row (it re-checks the queue when it completes). It returns the
+// started or running job's id.
+func (h *Handler) startValueTransitionJob(ctx context.Context, userID string) (string, error) {
+	// A running job that completes between the insert and the lookup
+	// returns no id; the second attempt then starts the next job.
+	for range 2 {
+		jobID, started, err := h.DB.InsertValueTransitionJob(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		if started {
+			h.wakeLeaseJobs()
+		}
+		if jobID != "" {
+			return jobID, nil
+		}
+	}
+	return "", nil
+}
+
+// runDEMApplyTransition makes the elevation model the effective elevation
+// source (database.ApplyDEMElevation under the transition's row lock). The
+// capability dem_correction must be available; a stored altitude that is
+// already elevation model altitude completes the transition without a
+// rewrite. A failure the same stored stream and tiles would repeat is
+// permanent and stores its facts (streams_rev, tile fingerprint, coverage).
+func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
+	if reason := h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyDEMCorrection); reason != "" {
+		return database.TransitionResult{
+			FailedCode: valueTransitionCodeCapability,
+			Err:        fmt.Errorf("elevation model not available: %s", reason),
+			Permanent:  true,
+		}
+	}
+	dem, err := database.StoredAltitudeIsDEMTx(ctx, h.DB.Pool, item.ActivityID)
+	if err != nil {
+		return database.TransitionResult{Err: err}
+	}
+	if dem {
+		return database.TransitionResult{}
+	}
+	_, ch, err := h.DB.ApplyDEMElevation(ctx, item.ActivityID, func(tx pgx.Tx) error {
+		return database.LockValueTransitionTx(ctx, tx, item)
+	})
+	var refused *database.DEMApplyError
+	switch {
+	case err == nil:
+	case ch.ActivityID != "":
+		// Committed; only a follow-up step (AfterTotalsChange) failed.
+		slog.Error("value_transition: follow-up after the elevation model failed", "activity_id", item.ActivityID, "error", err)
+	case errors.Is(err, database.ErrValueTransitionSuperseded):
+		return database.TransitionResult{Err: err, Superseded: true}
+	case errors.Is(err, database.ErrActivityNotFound):
+		// Deleted meanwhile: its transition rows are gone with it.
+		return database.TransitionResult{}
+	case errors.As(err, &refused):
+		res := database.TransitionResult{Err: err, Permanent: true, StreamsRev: &refused.StreamsRev, DEMTiles: refused.DEMTiles}
+		switch {
+		case errors.Is(err, database.ErrDEMCoverageIncomplete):
+			res.FailedCode = valueTransitionCodeCoverage
+			pct := refused.Stats.CoveragePct()
+			res.CoveragePct = &pct
+		case errors.Is(err, database.ErrDEMNothingCorrected):
+			res.FailedCode = valueTransitionCodeDEMRejected
+		default:
+			res.FailedCode = valueTransitionCodeNoGPS
+		}
+		return res
+	case errors.Is(err, database.ErrValueSourceUnavailable):
+		return database.TransitionResult{FailedCode: valueTransitionCodeSourceGone, Err: err, Permanent: true}
+	case errors.Is(err, database.ErrValueCheckNotApplicable):
+		return database.TransitionResult{FailedCode: valueTransitionCodeNotApplies, Err: err, Permanent: true}
+	default:
+		return database.TransitionResult{Err: err}
+	}
+	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
+	return database.TransitionResult{}
+}
 
 // runValueTransition runs the item's target; an item without one fails
 // permanently.

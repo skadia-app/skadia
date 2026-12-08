@@ -10,8 +10,6 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -430,18 +428,21 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 }
 
-// CorrectActivityElevation applies DEM-based elevation correction to an existing
-// activity in the background.
+// CorrectActivityElevation makes the elevation model the effective
+// elevation source of an activity. The request is a value transition
+// (database.RequestDEMApply, under the activity's stream lock) carried out
+// by the user's value_transition job: it rewrites the altitude of every GPS
+// row from the elevation model and stores the user's elevation decision dem
+// with the elevation from the rewritten altitude, or records why it could
+// not (failed transition state of the value check, e.g. incomplete
+// coverage).
 //
 // POST /api/v1/activities/{id}/correct-elevation
 //
-// Response: 202 Accepted  { "job_id": "<uuid>", "status": "started" }
-//
-// The job queries dem.get_elevation() from the PostGIS DEM raster for every
-// GPS-bearing stream point, updates altitude_m in activity_streams where the
-// DEM value deviates by less than 50 m from the recorded value, and stores
-// the user's elevation decision dem, which makes the elevation from the
-// corrected altitude effective (totals and elevation_source mirror).
+// Response: 202 Accepted { "job_id": "<uuid>", "status": "started" }; 200
+// with the activity's value_check when the stored altitude already is
+// elevation model altitude (a pending or failed elevation transition is
+// cancelled); 422 for a multisport parent.
 func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -450,50 +451,25 @@ func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Reques
 	if !h.requireFeatureAvailable(w, r, capabilities.KeyDEMCorrection) {
 		return
 	}
-
-	activityID := chi.URLParam(r, "id")
-
-	// Ownership check.
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
-	if err != nil || activity == nil || activity.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	_, activityID, ok := h.requireActivity(w, r, userID)
+	if !ok {
 		return
 	}
-
-	h.startResetJob(w, r, userID, activityID, activity.Title, "elevation_correction", 1, h.runElevationCorrectionJob)
-}
-
-func (h *Handler) runElevationCorrectionJob(jobID, activityID, userID string) {
-	ctx := context.Background()
-
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("elevation correction job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		}
-	}()
-
-	slog.Info("elevation correction: starting", "job_id", jobID, "activity_id", activityID)
-
-	corrected, source, err := h.DB.CorrectActivityElevationFromDEM(ctx, activityID)
+	alreadyDEM, err := h.DB.RequestDEMApply(r.Context(), activityID, userID)
 	if err != nil {
-		slog.Error("elevation correction: DEM correction failed", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, valueDecisionJobError(err))
+		h.writeValueDecisionError(w, r, activityID, err)
 		return
 	}
-
-	if corrected == 0 {
-		slog.Info("elevation correction: no points corrected (no DEM data or no GPS)", "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	if alreadyDEM {
+		h.writeValueCheckState(w, r, activityID, valuecheck.MetricElevation)
 		return
 	}
-
-	h.refreshActivityMetaCompanion(ctx, userID, activityID)
-
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-	slog.Info("elevation correction: complete", "job_id", jobID, "activity_id", activityID,
-		"corrected", corrected, "source", source)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	jobID, err := h.startValueTransitionJob(r.Context(), userID)
+	if err != nil {
+		// The transition is committed; the runner's sweep starts the job.
+		slog.Error("correct elevation: start value transition job failed", "activity_id", activityID, "error", err)
+	}
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
 }
 
 // runVacuumAnalyzeDEM führt VACUUM ANALYZE über ein psql-Subprocess aus,

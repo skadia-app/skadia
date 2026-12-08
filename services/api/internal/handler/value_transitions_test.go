@@ -18,12 +18,24 @@ import (
 
 const vtrTTL = time.Minute
 
-// vtrSetTarget installs a worker target for the test.
+// vtrSetTarget installs a worker target for the test (nil: none) and
+// restores the previous one when the test ends.
 func vtrSetTarget(t *testing.T, m valuecheck.Metric, target valuecheck.Source, fn valueTransitionTarget) {
 	t.Helper()
 	k := transitionKey{metric: m, target: target}
-	valueTransitionTargets[k] = fn
-	t.Cleanup(func() { delete(valueTransitionTargets, k) })
+	prev, had := valueTransitionTargets[k]
+	if fn == nil {
+		delete(valueTransitionTargets, k)
+	} else {
+		valueTransitionTargets[k] = fn
+	}
+	t.Cleanup(func() {
+		if had {
+			valueTransitionTargets[k] = prev
+		} else {
+			delete(valueTransitionTargets, k)
+		}
+	})
 }
 
 func (e *rvtEnv) vtrCleanupJobs() {
@@ -117,6 +129,7 @@ func (e *rvtEnv) vtrState(id string, m valuecheck.Metric) (database.ValueTransit
 func TestValueTransitionJob_UnsupportedTarget(t *testing.T) {
 	e := newRVTEnv(t)
 	e.vtrCleanupJobs()
+	vtrSetTarget(t, valuecheck.MetricElevation, valuecheck.SourceDEM, nil)
 	id := e.vtrRequest(valuecheck.MetricElevation, valuecheck.SourceDEM)
 
 	jobID, err := e.vtrRun(vtrTTL)
