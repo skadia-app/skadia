@@ -74,6 +74,8 @@ type FSStat struct {
 	Dev uint64
 	// Free is the number of bytes available to the process.
 	Free int64
+	// Total is the size of the file system in bytes.
+	Total int64
 	// Counters are the statfs block and inode counters (blocks, free
 	// blocks, available blocks, files, free files, block size). Subvolumes
 	// and bind mounts of one file system have distinct devices but report
@@ -81,9 +83,9 @@ type FSStat struct {
 	Counters [6]uint64
 }
 
-// sameFS reports whether a and b are the same file system: the same device,
+// SameFS reports whether a and b are the same file system: the same device,
 // or identical non-zero statfs counters.
-func sameFS(a, b FSStat) bool {
+func SameFS(a, b FSStat) bool {
 	return a.Dev == b.Dev || (a.Counters != [6]uint64{} && a.Counters == b.Counters)
 }
 
@@ -91,7 +93,10 @@ func sameFS(a, b FSStat) bool {
 // bytes available to the process.
 type FSProbe func(dir string) (FSStat, error)
 
-func statfsProbe(dir string) (FSStat, error) {
+// StatFS is the default FSProbe: stat and statfs of the directory. Block
+// counts are in units of the fragment size (f_frsize); file systems that do
+// not report one fall back to the block size.
+func StatFS(dir string) (FSStat, error) {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return FSStat{}, err
@@ -105,11 +110,18 @@ func statfsProbe(dir string) (FSStat, error) {
 		return FSStat{}, err
 	}
 	//nolint:unconvert // field widths differ per platform
+	unit := uint64(fs.Frsize)
+	if unit == 0 {
+		//nolint:unconvert // field widths differ per platform
+		unit = uint64(fs.Bsize)
+	}
+	//nolint:unconvert // field widths differ per platform
 	return FSStat{
-		Dev:  uint64(st.Dev),
-		Free: int64(fs.Bavail) * int64(fs.Bsize),
+		Dev:   uint64(st.Dev),
+		Free:  int64(uint64(fs.Bavail) * unit),
+		Total: int64(uint64(fs.Blocks) * unit),
 		Counters: [6]uint64{uint64(fs.Blocks), uint64(fs.Bfree), uint64(fs.Bavail),
-			uint64(fs.Files), uint64(fs.Ffree), uint64(fs.Bsize)},
+			uint64(fs.Files), uint64(fs.Ffree), unit},
 	}, nil
 }
 
@@ -125,13 +137,13 @@ type DiskChecker struct {
 // their configured directories; probe nil uses statfs.
 func NewDiskChecker(dirs map[string]string, src SettingsSource, probe FSProbe) *DiskChecker {
 	if probe == nil {
-		probe = statfsProbe
+		probe = StatFS
 	}
 	return &DiskChecker{dirs: dirs, probe: probe, settings: src}
 }
 
-// nearestExisting walks up from dir to the nearest existing ancestor.
-func nearestExisting(dir string) string {
+// NearestExisting walks up from dir to the nearest existing ancestor.
+func NearestExisting(dir string) string {
 	d := filepath.Clean(dir)
 	for {
 		if _, err := os.Stat(d); err == nil {
@@ -150,7 +162,7 @@ func (c *DiskChecker) probeVolume(volume string) (FSStat, error) {
 	if !ok || dir == "" {
 		return FSStat{}, fmt.Errorf("volume %q has no configured directory", volume)
 	}
-	st, err := c.probe(nearestExisting(dir))
+	st, err := c.probe(NearestExisting(dir))
 	if err != nil {
 		return FSStat{}, fmt.Errorf("volume %q: %w", volume, err)
 	}
@@ -169,7 +181,7 @@ type diskGroup struct {
 // + reserve, with margins, the database figures joining the group of the osm
 // volume when tasks.database_on_data_volume is true. Volumes on one file
 // system form one group even when they are different subvolumes or bind
-// mounts of it (sameFS), so its free space is not counted twice.
+// mounts of it (SameFS), so its free space is not counted twice.
 func (c *DiskChecker) Check(_ context.Context, need DiskNeed) DiskCheck {
 	res := DiskCheck{OK: true}
 	reserve := effectiveReserveBytes(c.settings)
@@ -177,7 +189,7 @@ func (c *DiskChecker) Check(_ context.Context, need DiskNeed) DiskCheck {
 	add := func(label string, info FSStat, persistent, transient int64) {
 		var g *diskGroup
 		for _, cand := range groups {
-			if sameFS(cand.fs, info) {
+			if SameFS(cand.fs, info) {
 				g = cand
 				break
 			}
@@ -239,7 +251,7 @@ func (c *DiskChecker) lowSpace(volumes []string) (bool, string) {
 	var seen []FSStat
 	for _, v := range vols {
 		info, err := c.probeVolume(v)
-		if err != nil || slices.ContainsFunc(seen, func(s FSStat) bool { return sameFS(s, info) }) {
+		if err != nil || slices.ContainsFunc(seen, func(s FSStat) bool { return SameFS(s, info) }) {
 			continue
 		}
 		seen = append(seen, info)
