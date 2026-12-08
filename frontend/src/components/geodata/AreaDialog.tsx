@@ -32,17 +32,19 @@ import {
   updateGeoArea,
   withRequirements,
 } from '@/api/geodata'
+import CatalogRegionList from './CatalogRegionList'
 import PlanPreview from './PlanPreview'
 import {
   type CategoryGroup,
+  areaName,
   categoryGroup,
   categoryImpacts,
   categoryLabel,
   categoryUseLabel,
   featureHelp,
   featureLabel,
-  formatBytes,
   geodataApiErrorText,
+  regionName,
 } from './geodataLabels'
 
 /** Delay between the last change in the dialog and the plan request. */
@@ -50,8 +52,6 @@ export const PLAN_DEBOUNCE_MS = 500
 
 const CATEGORY_GROUPS: CategoryGroup[] = ['pois', 'ways', 'areas']
 
-const inputClass =
-  'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
 const presetClass =
   'px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
 
@@ -121,8 +121,6 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const titleId = useId()
-  const searchId = useId()
-  const continentId = useId()
   const autoId = useId()
   const allCatsId = useId()
 
@@ -130,8 +128,6 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
   const [regionIds, setRegionIds] = useState<string[]>([])
-  const [search, setSearch] = useState('')
-  const [continent, setContinent] = useState('')
   const [features, setFeatures] = useState<GeoFeature[]>(() =>
     area ? sortFeatures(area.features) : presets[0].features,
   )
@@ -150,23 +146,10 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     enabled: mode === 'add',
   })
 
-  const continents = useMemo(
-    () => [...new Set((catalog ?? []).map(c => c.continent))].sort((a, b) => a.localeCompare(b)),
-    [catalog],
-  )
-  const visibleRegions = useMemo(() => {
-    const q = search.trim().toLocaleLowerCase()
-    return (catalog ?? [])
-      .filter(c => !continent || c.continent === continent)
-      .filter(c => !q || c.label.toLocaleLowerCase().includes(q) || c.id.includes(q))
-      .sort((a, b) => a.label.localeCompare(b.label))
-  }, [catalog, continent, search])
-  const selectedRegions: GeoCatalogEntry[] = (catalog ?? []).filter(c => regionIds.includes(c.id))
-  const selectableVisible = visibleRegions.filter(r => !r.installed)
-
-  function toggleRegion(id: string, checked: boolean) {
-    setRegionIds(prev => (checked ? [...prev.filter(x => x !== id), id] : prev.filter(x => x !== id)))
-  }
+  const catalogEntry = (id: string) => catalog?.find(c => c.id === id)
+  const selectedRegions: GeoCatalogEntry[] = regionIds
+    .map(catalogEntry)
+    .filter((c): c is GeoCatalogEntry => c !== undefined)
 
   const listedFeatures = sortFeatures([...offered, ...(area?.features ?? [])])
   const hasOSM = features.includes('osm_data')
@@ -223,7 +206,10 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   // would fail the same way on submit.
   const planRefused = planNeeded && planQuery.isError && planRejected(planQuery.error)
 
-  const regionLabel = (id: string) => catalog?.find(c => c.id === id)?.label ?? id
+  const regionLabel = (id: string) => {
+    const entry = catalogEntry(id)
+    return entry ? regionName(entry) : regionName({ id })
+  }
   const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
 
   const invalidateAreas = () => {
@@ -313,7 +299,10 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     saveMutation.mutate()
   }
 
-  const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? regionLabel(id)
+  const areaLabel = (id: string) => {
+    const existing = areas.find(a => a.id === id)
+    return existing ? areaName(existing, catalogEntry(existing.region_id ?? '')) : regionLabel(id)
+  }
   const selectedCats = explicitCategories ?? [...allCategories]
   const impacts = explicitCategories ? categoryImpacts(selectedCats, features, allCategories) : []
   const canSubmit =
@@ -331,7 +320,9 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
       <div className="flex max-h-[85vh] flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
           <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {mode === 'add' ? t('geodata.dialog.addTitle') : t('geodata.dialog.editTitle', { label: area?.label })}
+            {mode === 'add'
+              ? t('geodata.dialog.addTitle')
+              : t('geodata.dialog.editTitle', { label: area ? areaName(area) : '' })}
           </h2>
           <button
             type="button"
@@ -349,101 +340,15 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
               <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-2">
                 {t('geodata.dialog.region')}
               </legend>
-              <div className="flex flex-wrap gap-2">
-                <label htmlFor={searchId} className="sr-only">
-                  {t('geodata.dialog.search')}
-                </label>
-                <input
-                  id={searchId}
-                  type="search"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder={t('geodata.dialog.searchPlaceholder')}
-                  className={`${inputClass} flex-1 min-w-40`}
-                />
-                <label htmlFor={continentId} className="sr-only">
-                  {t('geodata.dialog.continent')}
-                </label>
-                <select
-                  id={continentId}
-                  value={continent}
-                  onChange={e => setContinent(e.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">{t('geodata.dialog.allContinents')}</option>
-                  {continents.map(c => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="max-h-48 overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-800">
-                {catalogLoading ? (
-                  <p className="p-3 text-xs text-neutral-500">{t('geodata.dialog.catalogLoading')}</p>
-                ) : visibleRegions.length === 0 ? (
-                  <p className="p-3 text-xs text-neutral-500">{t('geodata.dialog.noRegions')}</p>
-                ) : (
-                  <ul>
-                    {visibleRegions.map(r => (
-                      <li key={r.id}>
-                        <label
-                          className={`flex items-center justify-between gap-3 px-3 py-1.5 text-sm ${
-                            r.installed
-                              ? 'text-neutral-400 dark:text-neutral-500'
-                              : 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/60'
-                          } ${regionIds.includes(r.id) ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              value={r.id}
-                              checked={regionIds.includes(r.id)}
-                              disabled={r.installed}
-                              onChange={e => toggleRegion(r.id, e.target.checked)}
-                            />
-                            {r.label}
-                            {r.installed && (
-                              <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                                {t('geodata.dialog.installed')}
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
-                            {formatBytes(r.size_mb * 1024 * 1024)}
-                          </span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <button
-                  type="button"
-                  className="underline underline-offset-2 text-neutral-600 dark:text-neutral-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  disabled={selectableVisible.every(r => regionIds.includes(r.id))}
-                  onClick={() =>
-                    setRegionIds(prev => [
-                      ...prev,
-                      ...selectableVisible.map(r => r.id).filter(id => !prev.includes(id)),
-                    ])
-                  }
-                >
-                  {t('geodata.dialog.selectVisible')}
-                </button>
-                <button
-                  type="button"
-                  className="underline underline-offset-2 text-neutral-600 dark:text-neutral-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  disabled={regionIds.length === 0}
-                  onClick={() => setRegionIds([])}
-                >
-                  {t('geodata.dialog.clearSelection')}
-                </button>
-              </div>
+              <CatalogRegionList
+                catalog={catalog}
+                loading={catalogLoading}
+                selected={regionIds}
+                onChange={setRegionIds}
+              />
               {selectedRegions.length > 0 && (
                 <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                  {t('geodata.dialog.selected', { label: listFormat.format(selectedRegions.map(r => r.label)) })}
+                  {t('geodata.dialog.selected', { label: listFormat.format(selectedRegions.map(r => regionName(r))) })}
                 </p>
               )}
             </fieldset>
@@ -649,7 +554,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
 
       {confirmRemoveOSM && area && (
         <ConfirmModal
-          title={t('geodata.removeOSM.title', { label: area.label })}
+          title={t('geodata.removeOSM.title', { label: areaName(area) })}
           message={t('geodata.removeOSM.message')}
           confirmLabel={t('geodata.removeOSM.confirm')}
           isPending={saveMutation.isPending}
