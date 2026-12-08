@@ -436,6 +436,10 @@ type AreaInventory struct {
 	Dirs Dirs
 }
 
+// NewInventoryScanner returns the InventoryScanner over the data directories
+// d that records into db.
+func NewInventoryScanner(db Querier, d Dirs) AreaInventory { return AreaInventory{DB: db, Dirs: d} }
+
 // ScanArea implements InventoryScanner.
 func (s AreaInventory) ScanArea(ctx context.Context, a Area, kinds []CellKind) error {
 	bbox := a.BBox
