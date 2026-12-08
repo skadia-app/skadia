@@ -1239,6 +1239,27 @@ func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any)
 			  AND NOT alc.rejected_by_user
 		)`)
 	}
+	if filters.ValueReview == "open" {
+		// Decisions and hints share the table; hidden hints carry a NULL
+		// review state and never match. While a split in one step is
+		// pending (its elevation transition carries a split and has not
+		// failed), the elevation row is the interim fallback of that split,
+		// not an open review.
+		conds = append(conds, `EXISTS (
+			SELECT 1
+			FROM activity_value_decisions d
+			WHERE d.activity_id = activities.id
+			  AND d.review_state = 'open'
+			  AND NOT (d.metric = 'elevation' AND EXISTS (
+				SELECT 1
+				FROM activity_value_transitions t
+				WHERE t.activity_id = d.activity_id
+				  AND t.metric = 'elevation'
+				  AND t.split_at IS NOT NULL
+				  AND t.failed_code IS NULL
+			  ))
+		)`)
+	}
 	if len(filters.IncludeTags) > 0 {
 		idx++
 		conds = append(conds, fmt.Sprintf("id IN (SELECT activity_id FROM activity_tags WHERE tag_id = ANY($%d))", idx))

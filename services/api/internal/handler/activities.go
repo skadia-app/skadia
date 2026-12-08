@@ -169,6 +169,13 @@ func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 		}
 		filters.LiftReview = v
 	}
+	if v := r.URL.Query().Get("value_review"); v != "" {
+		if v != "open" {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid value_review filter", r.URL.Path)
+			return
+		}
+		filters.ValueReview = v
+	}
 	if v := r.URL.Query().Get("include_tags"); v != "" {
 		filters.IncludeTags = strings.Split(v, ",")
 	}
