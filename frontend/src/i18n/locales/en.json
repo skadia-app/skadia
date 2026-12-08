@@ -10344,10 +10344,12 @@
         "retry": "Try again",
         "reapplyDem": "Apply elevation model again",
         "openEditor": "Open in editor",
-        "refreshStatus": "Refresh status"
+        "refreshStatus": "Refresh status",
+        "openPart2": "Open part 2"
       },
       "liftIncluded": "Values include the lift section; the figures above subtract {{lift}}.",
-      "started": "{{metric}} is being changed in the background."
+      "started": "{{metric}} is being changed in the background.",
+      "lossLine": "Descent: {{from}} → {{to}}"
     },
     "reason": {
       "dist_lower_bound": "The imported distance ({{file_value}}) is shorter than the straight line along the recording ({{lower_bound_m}}).",
@@ -10447,7 +10449,11 @@
         "hints_other": "{{count}} activities will get a hint",
         "removals_one": "{{count}} activity will be reset to the imported value",
         "removals_other": "{{count}} activities will be reset to the imported value"
-      }
+      },
+      "noChanges": "Nothing changes for the existing activities.",
+      "applyFailed": "The rule could not be applied to the existing activities.",
+      "saveFailed": "The device rule could not be saved.",
+      "close": "Close"
     },
     "deviceRules": {
       "title": "Value check for this device",

@@ -10344,10 +10344,12 @@
         "retry": "Réessayer",
         "reapplyDem": "Réappliquer le modèle d'élévation",
         "openEditor": "Ouvrir dans l'éditeur",
-        "refreshStatus": "Actualiser l'état"
+        "refreshStatus": "Actualiser l'état",
+        "openPart2": "Ouvrir la partie 2"
       },
       "liftIncluded": "Les valeurs incluent le tronçon de remontée ; les indicateurs ci-dessus en déduisent {{lift}}.",
-      "started": "{{metric}} : changement en cours en arrière-plan."
+      "started": "{{metric}} : changement en cours en arrière-plan.",
+      "lossLine": "Descente : {{from}} → {{to}}"
     },
     "reason": {
       "dist_lower_bound": "La distance importée ({{file_value}}) est plus courte que la ligne droite le long de l'enregistrement ({{lower_bound_m}}).",
@@ -10447,7 +10449,11 @@
         "hints_other": "{{count}} activités recevront une suggestion",
         "removals_one": "{{count}} activité sera rétablie à la valeur importée",
         "removals_other": "{{count}} activités seront rétablies à la valeur importée"
-      }
+      },
+      "noChanges": "Rien ne change pour les activités existantes.",
+      "applyFailed": "La règle n'a pas pu être appliquée aux activités existantes.",
+      "saveFailed": "La règle d'appareil n'a pas pu être enregistrée.",
+      "close": "Fermer"
     },
     "deviceRules": {
       "title": "Vérification des valeurs pour cet appareil",

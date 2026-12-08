@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity } from '@/api/types'
+import type { ValueCheck, ValueMetricState, ValueSource } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 import { StatsGrid } from './StatsGrid'
 
@@ -86,5 +87,82 @@ describe('StatsGrid unit preferences', () => {
     expect(screen.getByText('4.1 ft')).toBeInTheDocument()
     expect(screen.queryByText('25 m')).not.toBeInTheDocument()
     expect(screen.queryByText('1.25 m')).not.toBeInTheDocument()
+  })
+})
+
+function metricState(source: ValueSource, value: number): ValueMetricState {
+  return {
+    effective_source: source,
+    effective_value: value,
+    file_value: value,
+    file_origin: 'device_session',
+    candidates: [],
+    suggested: null,
+    verdict: 'plausible',
+    reason_code: null,
+    decision: source === 'file' ? null : { source, origin: 'user' },
+    fallback: false,
+    review_state: null,
+    acknowledged_at: null,
+    version: 1,
+    transition: null,
+    split_pending: false,
+  }
+}
+
+function valueCheck(sources: {
+  distance?: ValueSource
+  elevation?: ValueSource
+  moving_time?: ValueSource
+}): ValueCheck {
+  return {
+    stale: false,
+    derived_fields: [],
+    recompute_pending: false,
+    algorithm_version: 1,
+    distance: metricState(sources.distance ?? 'file', 1609.344),
+    elevation: metricState(sources.elevation ?? 'file', 100),
+    moving_time: metricState(sources.moving_time ?? 'file', 3000),
+  }
+}
+
+describe('StatsGrid value sources', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+
+  it('shows no badge for imported values or without a value check', () => {
+    const { rerender } = render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} />)
+    expect(screen.queryByText('computed')).not.toBeInTheDocument()
+    expect(screen.queryByText('DEM')).not.toBeInTheDocument()
+    rerender(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={null} />)
+    expect(screen.queryByText('computed')).not.toBeInTheDocument()
+  })
+
+  it('marks distance, ascent, descent and moving time from another source as computed', () => {
+    render(
+      <StatsGrid
+        activity={activity({ moving_time_s: 3000 })}
+        valueCheck={valueCheck({ distance: 'gps', elevation: 'recording', moving_time: 'recording' })}
+      />,
+    )
+    const badges = screen.getAllByText('computed')
+    expect(badges).toHaveLength(4)
+    expect(badges.map(b => b.getAttribute('title'))).toEqual([
+      'GPS recording',
+      'Computed from the recording',
+      'Recorded altitude',
+      'Recorded altitude',
+    ])
+  })
+
+  it('takes the DEM badge from the value check, not the legacy column', () => {
+    const { rerender } = render(
+      <StatsGrid activity={activity({ elevation_source: 'dem' })} valueCheck={valueCheck({})} />,
+    )
+    expect(screen.queryByText('DEM')).not.toBeInTheDocument()
+    rerender(<StatsGrid activity={activity()} valueCheck={valueCheck({ elevation: 'dem' })} />)
+    expect(screen.getByText('DEM')).toBeInTheDocument()
+    expect(screen.queryByText('computed')).not.toBeInTheDocument()
   })
 })

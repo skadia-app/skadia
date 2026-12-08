@@ -10344,10 +10344,12 @@
         "retry": "Riprova",
         "reapplyDem": "Riapplica il modello altimetrico",
         "openEditor": "Apri nell'editor",
-        "refreshStatus": "Aggiorna stato"
+        "refreshStatus": "Aggiorna stato",
+        "openPart2": "Apri la parte 2"
       },
       "liftIncluded": "I valori includono il tratto in impianto; gli indicatori sopra ne sottraggono {{lift}}.",
-      "started": "{{metric}}: modifica in corso in background."
+      "started": "{{metric}}: modifica in corso in background.",
+      "lossLine": "Discesa: {{from}} → {{to}}"
     },
     "reason": {
       "dist_lower_bound": "La distanza importata ({{file_value}}) è più corta della linea retta lungo la registrazione ({{lower_bound_m}}).",
@@ -10447,7 +10449,11 @@
         "hints_other": "{{count}} attività riceveranno una segnalazione",
         "removals_one": "{{count}} attività verrà riportata al valore importato",
         "removals_other": "{{count}} attività verranno riportate al valore importato"
-      }
+      },
+      "noChanges": "Per le attività esistenti non cambia nulla.",
+      "applyFailed": "Non è stato possibile applicare la regola alle attività esistenti.",
+      "saveFailed": "Non è stato possibile salvare la regola del dispositivo.",
+      "close": "Chiudi"
     },
     "deviceRules": {
       "title": "Controllo dei valori per questo dispositivo",

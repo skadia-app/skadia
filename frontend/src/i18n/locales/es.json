@@ -10344,10 +10344,12 @@
         "retry": "Reintentar",
         "reapplyDem": "Volver a aplicar el modelo de elevación",
         "openEditor": "Abrir en el editor",
-        "refreshStatus": "Actualizar estado"
+        "refreshStatus": "Actualizar estado",
+        "openPart2": "Abrir la parte 2"
       },
       "liftIncluded": "Los valores incluyen el tramo en remonte; los indicadores de arriba descuentan {{lift}}.",
-      "started": "{{metric}}: cambio en curso en segundo plano."
+      "started": "{{metric}}: cambio en curso en segundo plano.",
+      "lossLine": "Descenso: {{from}} → {{to}}"
     },
     "reason": {
       "dist_lower_bound": "La distancia importada ({{file_value}}) es menor que la línea recta a lo largo de la grabación ({{lower_bound_m}}).",
@@ -10447,7 +10449,11 @@
         "hints_other": "{{count}} actividades recibirán un aviso",
         "removals_one": "{{count}} actividad volverá al valor importado",
         "removals_other": "{{count}} actividades volverán al valor importado"
-      }
+      },
+      "noChanges": "Nada cambia en las actividades existentes.",
+      "applyFailed": "No se pudo aplicar la regla a las actividades existentes.",
+      "saveFailed": "No se pudo guardar la regla del dispositivo.",
+      "close": "Cerrar"
     },
     "deviceRules": {
       "title": "Comprobación de valores para este dispositivo",
