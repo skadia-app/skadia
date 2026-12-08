@@ -16,10 +16,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/observability"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // --- fakes -----------------------------------------------------------------
@@ -234,9 +238,31 @@ func TestUpdateRegionFailedImportMarksRegionFailed(t *testing.T) {
 // osmScheduleTestLock serializes tests that change the built-in schedule row.
 const osmScheduleTestLock = "skadia.test.osm_update_schedule"
 
+// osmScheduleTestEngine builds an engine on the test database whose
+// catalogue holds the scheduled OSM update; it is never started.
+func osmScheduleTestEngine(t *testing.T, pool *pgxpool.Pool, h *Handler) *tasks.Engine {
+	t.Helper()
+	cat := tasks.NewCatalog()
+	st := settings.NewStoreForTest(map[string]string{})
+	cat.Register(h.OSMUpdateTaskDefinition(st))
+	e, err := tasks.New(pool, tasks.Config{
+		WorkerID:    "osm-schedule-test-" + strings.ReplaceAll(uuid.NewString()[:8], "-", ""),
+		Hostname:    "test-host",
+		DatabaseURL: testdb.RequireSafeDSN(t),
+		Catalog:     cat,
+		Settings:    st,
+		Metrics:     observability.NewTaskMetrics(prometheus.NewRegistry()),
+	}, tasks.Hooks{})
+	if err != nil {
+		t.Fatalf("tasks.New: %v", err)
+	}
+	return e
+}
+
 func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 	pool := testdb.Open(t)
 	h := osmUpdateTestHandler(t, pool)
+	h.OSMSchedules = osmScheduleTestEngine(t, pool, h)
 	ctx := context.Background()
 
 	lockConn, err := pool.Acquire(ctx)
@@ -266,6 +292,14 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 			t.Errorf("restore schedule: %v", err)
 		}
 	})
+	// Start from a known calendar timing without a pending request.
+	if _, err := pool.Exec(ctx, `
+		UPDATE task_schedules SET kind = 'calendar', cal_frequency = 'weekly', cal_every = 1, cal_anchor = NULL,
+		       cal_weekday = 1, cal_day = NULL, cal_time = '03:00', timezone = 'UTC', enabled = true,
+		       next_run_at = NULL, next_trigger = NULL
+		WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
+		t.Fatalf("reset schedule: %v", err)
+	}
 
 	get := func() osmScheduleBody {
 		t.Helper()
@@ -309,12 +343,16 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 		return r
 	}
 
+	// A new timing gets its next run at once (no wait for a repair pass).
 	if code := post(`{"interval":"weekly","weekday":3,"day":1,"hour":4}`); code != http.StatusOK {
 		t.Fatalf("POST weekly = %d", code)
 	}
 	r := read()
-	if !r.Enabled || r.Frequency == nil || *r.Frequency != "weekly" || *r.Weekday != 3 || r.Hour != 4 || r.NextRun != nil {
+	if !r.Enabled || r.Frequency == nil || *r.Frequency != "weekly" || *r.Weekday != 3 || r.Hour != 4 || r.NextRun == nil {
 		t.Fatalf("after weekly: %+v", r)
+	}
+	if r.NextRun.UTC().Weekday() != time.Wednesday || r.NextRun.UTC().Hour() != 4 {
+		t.Fatalf("next run %v, want a Wednesday 04:00 UTC", r.NextRun)
 	}
 	if got := get(); got != (osmScheduleBody{Interval: "weekly", Weekday: 3, Day: 1, Hour: 4}) {
 		t.Fatalf("GET after weekly = %+v", got)
@@ -324,41 +362,69 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 	// through this API resets it to every month without anchor.
 	if _, err := pool.Exec(ctx, `
 		UPDATE task_schedules SET cal_frequency = 'monthly', cal_day = 15, cal_every = 2, cal_anchor = DATE '2026-01-01',
-		       next_run_at = now() + interval '1 day'
+		       next_run_at = now() + interval '40 days'
 		WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
 		t.Fatalf("set every 2 months: %v", err)
 	}
-	if got := get(); got.Interval != "monthly" || got.Day != 15 {
+	if got := get(); got.Interval != "monthly" || got.Day != 15 || got.Custom {
 		t.Fatalf("GET of every-2-months = %+v, want monthly day 15", got)
 	}
 	if code := post(`{"interval":"monthly","weekday":3,"day":15,"hour":4}`); code != http.StatusOK {
 		t.Fatalf("POST monthly = %d", code)
 	}
 	r = read()
-	if r.Every != 1 || r.Anchor != nil || r.NextRun != nil {
-		t.Fatalf("after monthly write: every=%d anchor=%v next_run_at=%v; want 1, nil, nil (rhythm changed)", r.Every, r.Anchor, r.NextRun)
+	if r.Every != 1 || r.Anchor != nil || r.NextRun == nil || r.NextRun.UTC().Day() != 15 ||
+		time.Until(*r.NextRun) > 32*24*time.Hour {
+		t.Fatalf("after monthly write: every=%d anchor=%v next_run_at=%v; want 1, nil, the next 15th", r.Every, r.Anchor, r.NextRun)
 	}
 
-	// Same timing again keeps the computed next run.
-	if _, err := pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = now() + interval '1 day' WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
+	// Same timing again keeps the scheduled next run.
+	kept := time.Now().Add(24 * time.Hour).Truncate(time.Microsecond)
+	if _, err := pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = $2 WHERE builtin_key = $1`, osmUpdateScheduleKey, kept); err != nil {
 		t.Fatalf("set next run: %v", err)
 	}
 	if code := post(`{"interval":"monthly","weekday":3,"day":15,"hour":4}`); code != http.StatusOK {
 		t.Fatalf("POST same = %d", code)
 	}
-	if r = read(); r.NextRun == nil {
-		t.Fatal("unchanged timing cleared next_run_at")
+	if r = read(); r.NextRun == nil || !r.NextRun.Equal(kept) {
+		t.Fatalf("unchanged timing moved next_run_at to %v, want %v", r.NextRun, kept)
 	}
 
-	// manual disables the schedule.
-	if code := post(`{"interval":"manual","weekday":2,"day":15,"hour":5}`); code != http.StatusOK {
+	// manual disables the schedule; the monthly rhythm keeps its day and the
+	// new hour.
+	if code := post(`{"interval":"manual","weekday":2,"day":20,"hour":5}`); code != http.StatusOK {
 		t.Fatalf("POST manual = %d", code)
 	}
 	if r = read(); r.Enabled || r.NextRun != nil {
 		t.Fatalf("after manual: %+v", r)
 	}
-	if got := get(); got.Interval != "manual" || got.Weekday != 2 || got.Hour != 5 {
+	if got := get(); got.Interval != "manual" || got.Day != 20 || got.Hour != 5 || got.Custom {
 		t.Fatalf("GET after manual = %+v", got)
+	}
+
+	// Timings set under the scheduled jobs that the contract cannot express
+	// read as the closest of weekly and monthly, marked custom.
+	for _, tc := range []struct {
+		name, set string
+		want      string
+	}{
+		{"daily", `kind = 'calendar', cal_frequency = 'daily', interval_seconds = NULL`, "weekly"},
+		{"interval of 3 days", `kind = 'interval', interval_seconds = 3 * 86400`, "weekly"},
+		{"interval of 30 days", `kind = 'interval', interval_seconds = 30 * 86400`, "monthly"},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE task_schedules SET enabled = true, `+tc.set+` WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
+			t.Fatalf("%s: set: %v", tc.name, err)
+		}
+		if got := get(); got.Interval != tc.want || !got.Custom {
+			t.Fatalf("%s: GET = %+v, want %s custom", tc.name, got, tc.want)
+		}
+	}
+	// A write replaces such a timing with the calendar rhythm.
+	if code := post(`{"interval":"weekly","weekday":5,"day":1,"hour":2}`); code != http.StatusOK {
+		t.Fatalf("POST weekly over interval = %d", code)
+	}
+	if got := get(); got != (osmScheduleBody{Interval: "weekly", Weekday: 5, Day: 1, Hour: 2}) {
+		t.Fatalf("GET after replacing the interval = %+v", got)
 	}
 
 	if code := post(`{"interval":"weekly","weekday":9,"day":1,"hour":4}`); code != http.StatusBadRequest {
@@ -366,6 +432,20 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 	}
 	if code := post(`{"interval":"daily","weekday":1,"day":1,"hour":4}`); code != http.StatusBadRequest {
 		t.Fatalf("POST daily = %d, want 400", code)
+	}
+}
+
+func TestOSMScheduleWithoutEngine(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	prev := tasks.Default()
+	tasks.SetDefault(nil)
+	t.Cleanup(func() { tasks.SetDefault(prev) })
+	rec := httptest.NewRecorder()
+	h.SetOSMSchedule(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-schedule",
+		strings.NewReader(`{"interval":"weekly","weekday":1,"day":1,"hour":3}`)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503 without an engine", rec.Code)
 	}
 }
 
