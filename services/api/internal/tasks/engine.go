@@ -251,6 +251,9 @@ func New(pool *pgxpool.Pool, cfg Config, hooks Hooks) (*Engine, error) {
 	if cfg.WorkerID == "" {
 		cfg.WorkerID = uuid.NewString()
 	}
+	if len(database.WorkerApplicationName(cfg.WorkerID)) > 63 {
+		return nil, fmt.Errorf("tasks: worker id %q too long for application_name", cfg.WorkerID)
+	}
 	if cfg.Hostname == "" {
 		cfg.Hostname, _ = os.Hostname()
 	}
@@ -303,8 +306,9 @@ func (e *Engine) WorkerID() string { return e.cfg.WorkerID }
 // ApplicationName is the PostgreSQL application_name of this worker's sessions.
 func (e *Engine) ApplicationName() string { return ApplicationName(e.cfg.WorkerID) }
 
-// ApplicationName returns "skadia-api:<workerID>".
-func ApplicationName(workerID string) string { return "skadia-api:" + workerID }
+// ApplicationName returns the application_name of the worker's sessions
+// (database.WorkerApplicationName).
+func ApplicationName(workerID string) string { return database.WorkerApplicationName(workerID) }
 
 // RunsTasks reports whether this instance claims cluster tasks.
 func (e *Engine) RunsTasks() bool { return e.cfg.RunsTasks }

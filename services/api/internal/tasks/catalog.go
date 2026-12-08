@@ -13,6 +13,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // Locality says where a task runs.
@@ -40,7 +42,7 @@ const (
 )
 
 // SystemUserID is the background_jobs.user_id of system-scope runs.
-const SystemUserID = "system"
+const SystemUserID = database.SystemJobUserID
 
 // Resource classes (§4.6).
 const (
