@@ -46,6 +46,12 @@ type OSMPipeline interface {
 	RunPerRegionErr(ctx context.Context, reg osm.Region, config osm.PipelineConfig, reporter osm.PhaseReporter) error
 	RunEnrichmentAndSplittingErr(ctx context.Context, regionFilter string, opts osm.EnrichmentOptions, reporter osm.PhaseReporter) error
 	ClearRegionData(ctx context.Context, regionID string) error
+	// DropStagingSchema drops the staging schema a killed import of the
+	// region left behind.
+	DropStagingSchema(ctx context.Context, regionID string) error
+	// DropStagingSchemas drops every staging schema (no import runs) and
+	// returns their names.
+	DropStagingSchemas(ctx context.Context) ([]string, error)
 }
 
 var _ OSMPipeline = (*osm.Pipeline)(nil)
@@ -172,9 +178,25 @@ func DatabaseSizeFunc(q Querier) func(ctx context.Context) (int64, error) {
 // steps holds the configuration of the real steps.
 type steps struct{ cfg StepsConfig }
 
+// Steps are the real steps of applying an area: a StepSet of ApplySteps and
+// RemovalSteps that also clears up after killed runs (RunPreparer).
+type Steps struct {
+	StepSet
+	s *steps
+}
+
+var _ RunPreparer = (*Steps)(nil)
+
+// PrepareRun implements RunPreparer: it drops the staging schemas of killed
+// imports and removes the temporary files killed steps left on the
+// volumes. Failures are logged; the run goes on.
+func (x *Steps) PrepareRun(ctx context.Context, started time.Time) {
+	x.s.prepareRun(ctx, started)
+}
+
 // NewSteps returns the real steps of applying an area (ApplySteps and
 // RemovalSteps) for NewReconcileConfig.
-func NewSteps(cfg StepsConfig) StepSet {
+func NewSteps(cfg StepsConfig) *Steps {
 	if cfg.TileCacheBytes <= 0 {
 		cfg.TileCacheBytes = defaultTileCacheBytes
 	}
@@ -200,7 +222,7 @@ func NewSteps(cfg StepsConfig) StepSet {
 		}
 	}
 	s := &steps{cfg: cfg}
-	return StepSet{
+	return &Steps{s: s, StepSet: StepSet{
 		StepSourceFetch:     s.sourceFetch,
 		StepOSMImport:       s.osmImport,
 		StepOSMEnrich:       s.osmEnrich,
@@ -210,7 +232,7 @@ func NewSteps(cfg StepsConfig) StepSet {
 		StepRoutingTiles:    s.routingTiles,
 		StepOSMRemove:       s.osmRemove,
 		StepSourceRemove:    s.sourceRemove,
-	}
+	}}
 }
 
 // ---------------------------------------------------------------------------

@@ -1187,3 +1187,27 @@ func TestReconcile_DiskLowRecordsTheFreeBytes(t *testing.T) {
 		t.Fatalf("last_error = %+v", a.LastError)
 	}
 }
+
+// preparingSteps is a StepRunner that also prepares runs.
+type preparingSteps struct {
+	StepSet
+	started *[]time.Time
+}
+
+func (p preparingSteps) PrepareRun(_ context.Context, started time.Time) {
+	*p.started = append(*p.started, started)
+}
+
+func TestReconcile_RunStartPreparesTheSteps(t *testing.T) {
+	h := newRecHarness(t)
+	var calls []time.Time
+	before := time.Now()
+	r := NewReconciler(ReconcileConfig{DB: h.tx, Steps: preparingSteps{StepSet: h.steps(), started: &calls},
+		RequestRun: func(context.Context, tasks.RequestMode) error { return nil }})
+	if err := r.Run(context.Background(), tasks.RunContext{JobID: h.jobID, UserID: tasks.SystemUserID}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(calls) != 1 || calls[0].Before(before) || calls[0].After(time.Now()) {
+		t.Fatalf("PrepareRun calls %v", calls)
+	}
+}

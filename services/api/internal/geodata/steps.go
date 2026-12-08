@@ -156,6 +156,16 @@ type StepRunner interface {
 	RunStep(ctx context.Context, step StepID, in StepInput) (StepResult, error)
 }
 
+// RunPreparer is implemented by a StepRunner that clears up after runs that
+// were killed. The reconciler calls PrepareRun once at the start of every
+// run, after the areas of ended runs were released. The run holds the
+// geodata resource, so no step of another run (and no other geodata job) is
+// active: whatever temporary state a step leaves while it works is stale.
+// started is the start of the run; only what is older is removed.
+type RunPreparer interface {
+	PrepareRun(ctx context.Context, started time.Time)
+}
+
 // StepFunc is one step function.
 type StepFunc func(ctx context.Context, in StepInput) (StepResult, error)
 

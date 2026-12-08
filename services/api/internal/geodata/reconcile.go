@@ -290,6 +290,7 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		rep = reconcileNopReporter{}
 	}
 	db := r.cfg.DB
+	started := time.Now()
 	if n, err := ReleaseStaleAreas(ctx, db); err != nil {
 		return err
 	} else if n > 0 {
@@ -298,6 +299,9 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		// without bumping (killed, lost its ownership, outlived the
 		// shutdown grace): every instance reloads its readers.
 		r.bumpVersion(ctx, true)
+	}
+	if p, ok := r.cfg.Steps.(RunPreparer); ok {
+		p.PrepareRun(ctx, started)
 	}
 	areas, err := ListAreas(ctx, db)
 	if err != nil {
