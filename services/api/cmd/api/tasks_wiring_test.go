@@ -69,7 +69,7 @@ func TestRegisterMaintenanceTasks_KeysAndSchedules(t *testing.T) {
 		"maintenance.osm_required_indexes":     {tasks.Cluster, daily("04:00"), true, 0},
 		"maintenance.job_retention":            {tasks.Cluster, daily("04:30"), false, 0},
 		"maintenance.shadowfs_reconcile":       {tasks.Cluster, daily("05:00"), true, 0},
-		"maintenance.readiness_reconcile":      {tasks.Cluster, interval(6 * time.Hour), false, 0},
+		"maintenance.readiness_reconcile":      {tasks.Cluster, interval(6 * time.Hour), true, 0},
 		"maintenance.device_orphan_cleanup": {tasks.Cluster,
 			tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Weekday: 7, Time: "05:30"}, false, 0},
 		"maintenance.idempotency_keys":  {tasks.Cluster, interval(time.Hour), false, 0},
