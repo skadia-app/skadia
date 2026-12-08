@@ -5151,8 +5151,6 @@
     "map": {
       "title": "Impostazioni mappa",
       "description": "Impostazioni per Heatmap e vista mappa.",
-      "adminHintPrefix": "Le opzioni admin (DEM, mappe offline, regioni OSM, gestione layer) ora sono in",
-      "adminHintLink": "Settings → Admin → Mappe & Tiles",
       "defaultStyle": "Stile mappa predefinito",
       "defaultStyleDescription": "Usato alla prima apertura. Durante la sessione viene salvato l'ultimo stile usato.",
       "missingCapability": "{{name}} (capacità mancante: {{capability}})",
@@ -10523,6 +10521,19 @@
         "imported_one": "{{count}} segmento di impianto importato",
         "imported_other": "{{count}} segmenti di impianti importati"
       }
+    },
+    "available": {
+      "title": "Zone disponibili su questo server",
+      "description": "Il server fornisce geodati per queste zone: le analisi delle tue attività e la pianificazione dei percorsi li usano.",
+      "area": "Zona",
+      "analysis": "Analisi",
+      "routing": "Pianificazione percorsi",
+      "asOf": "Aggiornato al",
+      "available": "disponibile",
+      "unavailable": "non disponibile",
+      "empty": "Su questo server non è ancora configurata nessuna zona.",
+      "loadError": "Non è stato possibile caricare le zone.",
+      "adminHint": "Gestisci le zone e i geodati di questo server in <a>Admin › Dati</a>."
     }
   }
 }

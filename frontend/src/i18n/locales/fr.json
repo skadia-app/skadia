@@ -5151,8 +5151,6 @@
     "map": {
       "title": "Paramètres de carte",
       "description": "Paramètres de la Heatmap et de la vue carte.",
-      "adminHintPrefix": "Les options admin (DEM, cartes hors ligne, régions OSM, gestion des layers) sont maintenant sous",
-      "adminHintLink": "Settings → Admin → Cartes & Tiles",
       "defaultStyle": "Style de carte par défaut",
       "defaultStyleDescription": "Utilisé à la première ouverture. Pendant la session, le dernier style utilisé est mémorisé.",
       "missingCapability": "{{name}} (capacité manquante : {{capability}})",
@@ -10523,6 +10521,19 @@
         "imported_one": "{{count}} segment de remontée importé",
         "imported_other": "{{count}} segments de remontées importés"
       }
+    },
+    "available": {
+      "title": "Zones disponibles sur ce serveur",
+      "description": "Le serveur fournit des géodonnées pour ces zones : les analyses de tes activités et la planification d'itinéraires les utilisent.",
+      "area": "Zone",
+      "analysis": "Analyse",
+      "routing": "Planification d'itinéraires",
+      "asOf": "État",
+      "available": "disponible",
+      "unavailable": "non disponible",
+      "empty": "Aucune zone n'est encore configurée sur ce serveur.",
+      "loadError": "Les zones n'ont pas pu être chargées.",
+      "adminHint": "Gère les zones et les géodonnées de ce serveur sous <a>Admin › Données</a>."
     }
   }
 }

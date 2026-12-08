@@ -5151,8 +5151,6 @@
     "map": {
       "title": "Karteneinstellungen",
       "description": "Einstellungen für die Heatmap und Kartenansicht.",
-      "adminHintPrefix": "Admin-Optionen (DEM, Offline-Karten, OSM-Regionen, Layer-Verwaltung) jetzt unter",
-      "adminHintLink": "Settings → Admin → Karten & Tiles",
       "defaultStyle": "Standard-Kartenstil",
       "defaultStyleDescription": "Wird beim ersten Öffnen verwendet. Während der Sitzung wird der zuletzt verwendete Stil gespeichert.",
       "missingCapability": "{{name}} (Fähigkeit fehlt: {{capability}})",
@@ -10523,6 +10521,19 @@
         "imported_one": "{{count}} Lift-Segment importiert",
         "imported_other": "{{count}} Lift-Segmente importiert"
       }
+    },
+    "available": {
+      "title": "Verfügbare Gebiete auf diesem Server",
+      "description": "Für diese Gebiete hält der Server Geodaten bereit: Auswertungen deiner Aktivitäten und die Routenplanung nutzen sie.",
+      "area": "Gebiet",
+      "analysis": "Auswertung",
+      "routing": "Routenplanung",
+      "asOf": "Stand",
+      "available": "verfügbar",
+      "unavailable": "nicht verfügbar",
+      "empty": "Auf diesem Server sind noch keine Gebiete eingerichtet.",
+      "loadError": "Die Gebiete konnten nicht geladen werden.",
+      "adminHint": "Gebiete und Geodaten dieses Servers verwaltest du unter <a>Admin › Daten</a>."
     }
   }
 }

@@ -5151,8 +5151,6 @@
     "map": {
       "title": "Ajustes del mapa",
       "description": "Ajustes para Heatmap y vista de mapa.",
-      "adminHintPrefix": "Las opciones admin (DEM, mapas offline, regiones OSM, gestión de layers) ahora están en",
-      "adminHintLink": "Settings → Admin → Mapas & Tiles",
       "defaultStyle": "Estilo de mapa predeterminado",
       "defaultStyleDescription": "Se usa al abrir por primera vez. Durante la sesión se guarda el último estilo usado.",
       "missingCapability": "{{name}} (falta capacidad: {{capability}})",
@@ -10523,6 +10521,19 @@
         "imported_one": "{{count}} segmento de remonte importado",
         "imported_other": "{{count}} segmentos de remontes importados"
       }
+    },
+    "available": {
+      "title": "Zonas disponibles en este servidor",
+      "description": "El servidor ofrece geodatos para estas zonas: los análisis de tus actividades y la planificación de rutas los usan.",
+      "area": "Zona",
+      "analysis": "Análisis",
+      "routing": "Planificación de rutas",
+      "asOf": "Actualizado",
+      "available": "disponible",
+      "unavailable": "no disponible",
+      "empty": "Todavía no hay zonas configuradas en este servidor.",
+      "loadError": "No se pudieron cargar las zonas.",
+      "adminHint": "Gestiona las zonas y los geodatos de este servidor en <a>Admin › Datos</a>."
     }
   }
 }
