@@ -1138,7 +1138,6 @@ func main() {
 	authHandler := auth.NewHandler(db, cfg, settingsStore, authMailer, authRL, ctx)
 	authHandler.ShadowFS = store
 	authHandler.ArtifactStore = artifactStore
-	authHandler.StartGDPRArtifactMaintenance(ctx)
 
 	// Wire settings store and mailer into main handler (needed for admin settings endpoints).
 	h.Settings = settingsStore
@@ -1160,9 +1159,13 @@ func main() {
 	}
 
 	// Maintenance runs as scheduled jobs of the task engine (one run per due
-	// time across all instances).
+	// time across all instances; local temp files per instance).
 	maintenance := maintenanceDeps{
-		importLogCleanup:  runImportLogStaleCleanup(db),
+		importLogCleanup: runImportLogStaleCleanup(db),
+		gdprArtifacts:    authHandler.RunGDPRArtifactMaintenance,
+		localTransferFiles: func(ctx context.Context) error {
+			return authHandler.RunLocalTransferFileCleanup(ctx, taskEngine.WorkerID())
+		},
 		tokenCleanup:      db.CleanupExpiredTokens,
 		purgeDeletedUsers: runPurgeDeletedUsers(db, store.DeleteAllForUser),
 		// The purge deletes files of a local store: only a worker that

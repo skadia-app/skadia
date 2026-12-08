@@ -16,6 +16,8 @@ func noopBody(context.Context) error { return nil }
 func fullMaintenanceDeps() maintenanceDeps {
 	return maintenanceDeps{
 		importLogCleanup:    noopBody,
+		gdprArtifacts:       noopBody,
+		localTransferFiles:  noopBody,
 		tokenCleanup:        noopBody,
 		purgeDeletedUsers:   noopBody,
 		purgeNeedsLibrary:   true,
@@ -59,6 +61,8 @@ func TestRegisterMaintenanceTasks_KeysAndSchedules(t *testing.T) {
 	}
 	wants := map[string]want{
 		"maintenance.import_log_stale_cleanup": {tasks.Cluster, interval(10 * time.Minute), false, 0},
+		"maintenance.gdpr_artifacts":           {tasks.Cluster, interval(5 * time.Minute), false, 0},
+		"maintenance.local_transfer_files":     {tasks.Instance, tasks.Timing{}, false, 5 * time.Minute},
 		"maintenance.token_cleanup":            {tasks.Cluster, daily("03:30"), true, 0},
 		"maintenance.purge_deleted_users":      {tasks.Cluster, daily("03:40"), true, 0},
 		"maintenance.osm_required_indexes":     {tasks.Cluster, daily("04:00"), true, 0},
@@ -211,7 +215,7 @@ func TestRegisterMaintenanceTasks_ConfigSwitches(t *testing.T) {
 
 func TestValidateMaintenanceDeps(t *testing.T) {
 	d := fullMaintenanceDeps()
-	d.tokenCleanup = nil
+	d.gdprArtifacts = nil
 	if err := validateMaintenanceDeps(d); err == nil {
 		t.Error("missing body accepted")
 	}
