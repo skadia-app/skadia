@@ -120,3 +120,39 @@ func TestGeodataDefaultsValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestGeodataDerivedSettingsValidation(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		def     string
+		offered *[]string
+		bad     []string
+	}{
+		{GeodataDerivedRebuildKey, DerivedRebuildManual, &OfferedDerivedRebuild, []string{"", "weekly", "Manual", " manual"}},
+		{GeodataBRouterModeKey, BRouterModeDownload, &OfferedBRouterModes, []string{"", "local", "Build", "download "}},
+	} {
+		kd, ok := KeysByKey[tc.key]
+		if !ok || kd.Group != "geodata" || kd.Default != tc.def {
+			t.Fatalf("%s missing, in the wrong group or with the wrong default: %+v", tc.key, kd)
+		}
+		for _, v := range *tc.offered {
+			if err := kd.Validate(v); err != nil {
+				t.Errorf("%s: offered %q refused: %v", tc.key, v, err)
+			}
+		}
+		for _, v := range tc.bad {
+			if err := kd.Validate(v); err == nil {
+				t.Errorf("%s: accepted %q", tc.key, v)
+			}
+		}
+		// A value this version no longer offers is refused.
+		saved := *tc.offered
+		*tc.offered = []string{tc.def}
+		for _, v := range saved {
+			if err := kd.Validate(v); (err == nil) != (v == tc.def) {
+				t.Errorf("%s: restricted offer, %q: err = %v", tc.key, v, err)
+			}
+		}
+		*tc.offered = saved
+	}
+}
