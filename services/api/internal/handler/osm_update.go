@@ -231,7 +231,11 @@ func (h *Handler) updateRegion(ctx context.Context, region osmUpdateRegion, prog
 			"PBF zu alt für inkrementelles Update — bitte neu herunterladen")
 	}
 	if err != nil {
-		slog.Error("osm update: patch failed", "region", region.RegionID, "error", err)
+		if ctx.Err() != nil {
+			slog.Info("osm update: patch stopped", "region", region.RegionID, "cause", context.Cause(ctx))
+		} else {
+			slog.Error("osm update: patch failed", "region", region.RegionID, "error", err)
+		}
 		return fail(regionPatchFailed, "admin.osm.update.patch_failed",
 			map[string]any{"region_id": region.RegionID, "error": err.Error()}, err.Error())
 	}
