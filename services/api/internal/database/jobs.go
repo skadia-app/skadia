@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +31,11 @@ type BackgroundJob struct {
 	StatusCode      string         `json:"status_code,omitempty"`
 	EntityKey       string         `json:"entity_key,omitempty"`
 	Params          map[string]any `json:"params,omitempty"`
-	Metadata        []byte         `json:"-"`
+	// TaskKey is set on rows written by the scheduler (runs of a task).
+	TaskKey *string `json:"task_key,omitempty"`
+	// Cancellable tells clients that the job honours a cancel request.
+	Cancellable bool   `json:"cancellable"`
+	Metadata    []byte `json:"-"`
 }
 
 type backgroundJobI18nMetadata struct {
@@ -271,6 +277,17 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 		return nil // Job completion itself succeeded, notification is best-effort
 	}
 
+	// System jobs belong to no user: failures go to the admins, successes
+	// notify nobody.
+	if userID == SystemJobUserID {
+		if failed {
+			if err := NotifyAdminsOfSystemJobFailure(ctx, db.Pool, jobType, entityName, errorText); err != nil {
+				slog.Warn("notify admins of system job failure", "job_id", jobID, "job_type", jobType, "error", err)
+			}
+		}
+		return nil
+	}
+
 	title := jobCompletionTitle(jobType, entityName, failed)
 	payload, err := jobCompletionNotificationData(jobType, entityName, failed)
 	if err != nil {
@@ -319,14 +336,67 @@ func jobCompletionNotificationData(jobType string, entityName *string, failed bo
 	})
 }
 
+// SystemJobFailureNotifyWindow is the period within which an admin gets at
+// most one failure notification per system job type.
+const SystemJobFailureNotifyWindow = 24 * time.Hour
+
+// NotifyAdminsOfSystemJobFailure creates one job_error notification per
+// active admin (users.is_admin AND deleted_at IS NULL) for a failed system
+// job, skipping admins who already got one for the same job type within
+// SystemJobFailureNotifyWindow. Nothing is sent for a job that was cancelled
+// or stopped by an orderly shutdown (errMsg "cancelled" or "shutdown").
+// q may be a transaction, so the scheduler can notify inside its completion
+// transaction.
+func NotifyAdminsOfSystemJobFailure(ctx context.Context, q Querier, jobType string, entityName *string, errMsg string) error {
+	if errMsg == "cancelled" || errMsg == "shutdown" {
+		return nil
+	}
+	rows, err := q.Query(ctx, `SELECT id::text FROM users WHERE is_admin AND deleted_at IS NULL ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("list admins: %w", err)
+	}
+	adminIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list admins: %w", err)
+	}
+	if len(adminIDs) == 0 {
+		return nil
+	}
+	title := jobCompletionTitle(jobType, entityName, true)
+	payload, err := jobCompletionNotificationData(jobType, entityName, true)
+	if err != nil {
+		return fmt.Errorf("marshal notification data: %w", err)
+	}
+	for _, adminID := range adminIDs {
+		recent, err := hasRecentJobFailureNotification(ctx, q, adminID, jobType, SystemJobFailureNotifyWindow)
+		if err != nil {
+			return err
+		}
+		if recent {
+			continue
+		}
+		if _, err := q.Exec(ctx,
+			"INSERT INTO notifications (user_id, category, title, body, data) VALUES ($1, 'job_error', $2, '', $3)",
+			adminID, title, payload,
+		); err != nil {
+			return fmt.Errorf("insert admin notification: %w", err)
+		}
+	}
+	return nil
+}
+
 // HasRecentJobFailureNotification reports whether a job_error notification for
 // the given user and jobType was already created within window.
 func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobType string, window time.Duration) (bool, error) {
+	return hasRecentJobFailureNotification(ctx, db.Pool, userID, jobType, window)
+}
+
+func hasRecentJobFailureNotification(ctx context.Context, q Querier, userID, jobType string, window time.Duration) (bool, error) {
 	if window <= 0 {
 		return false, nil
 	}
 	var exists bool
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1
 			FROM notifications
@@ -340,24 +410,36 @@ func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobTy
 	return exists, err
 }
 
+// SystemJobUserID is the user_id of jobs that belong to the installation
+// rather than to a user (scheduled system runs, OSM updates, cluster-wide
+// recomputes). It is not a users.id.
+const SystemJobUserID = "system"
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
-// completed or failed jobs for one user. Completed internal fusion_queue_compute
+// completed or failed jobs for one user. With includeSystem (admins) the
+// installation's system jobs (user_id = 'system') are included.
+// hiddenTaskKeys names the tasks whose runs stay out of the list unless they
+// failed; the scheduler's catalogue owns that list. Completed internal fusion_queue_compute
 // cache refreshes are capped to the single most recent completion within 30s so
 // SSE clients still observe completion for query invalidation without flooding
 // the Jobs popover; shutdown-cancelled and restart-interrupted
 // fusion_queue_compute rows are omitted from the 5-minute failure display.
-func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
+func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, includeSystem bool, hiddenTaskKeys []string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
 		WITH ranked AS (
 			SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
 			       progress_current, progress_total, started_at, finished_at, error,
 			       COALESCE(metadata, '{}'::jsonb) AS metadata,
+			       task_key, cancellable,
 			       ROW_NUMBER() OVER (
 			           PARTITION BY job_type, status
 			           ORDER BY finished_at DESC NULLS LAST, started_at DESC, id DESC
 			       ) AS status_rank
 			FROM background_jobs
-			WHERE user_id = $1
+			WHERE (user_id = $1 OR ($2::boolean AND user_id = $3))
+			  AND (task_key IS NULL
+			       OR status = 'failed'
+			       OR NOT (task_key = ANY(COALESCE($4::text[], '{}'::text[]))))
 			  AND (
 			        status = 'running'
 			        OR (status = 'failed'
@@ -372,7 +454,8 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			      )
 		)
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
-		       progress_current, progress_total, started_at, finished_at, error, metadata
+		       progress_current, progress_total, started_at, finished_at, error, metadata,
+		       task_key, cancellable
 		FROM ranked
 		WHERE status != 'completed'
 		   OR job_type != 'fusion_queue_compute'
@@ -382,7 +465,7 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,
 			started_at DESC,
 			id ASC
-	`, userID)
+	`, userID, includeSystem, SystemJobUserID, hiddenTaskKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +478,7 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
 			&j.Status, &j.Phase,
 			&j.ProgressCurrent, &j.ProgressTotal, &j.StartedAt, &j.FinishedAt, &j.Error,
-			&j.Metadata,
+			&j.Metadata, &j.TaskKey, &j.Cancellable,
 		); err != nil {
 			return nil, err
 		}
@@ -439,10 +522,11 @@ func (db *DB) ListStaleRunningJobs(ctx context.Context) ([]BackgroundJob, error)
 	return jobs, rows.Err()
 }
 
-// FailBackgroundJob marks a single job as failed.
+// FailBackgroundJob marks a single running job as failed. A job that already
+// reached a terminal state is left unchanged.
 func (db *DB) FailBackgroundJob(ctx context.Context, jobID string) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE background_jobs SET status = 'failed', finished_at = NOW() WHERE id = $1`,
+		`UPDATE background_jobs SET status = 'failed', finished_at = NOW() WHERE id = $1 AND status = 'running'`,
 		jobID,
 	)
 	return err
