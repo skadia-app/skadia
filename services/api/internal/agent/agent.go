@@ -211,11 +211,14 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 		toolCalls := res.toolCalls
 		finishReason := res.finishReason
-		if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "" || finishReason == "stop") {
+		// Calls returned in a step that offered no callable tools (last
+		// round, after answer_without_tools, or nothing offered) are not run.
+		ignoreCalls := passToolsForHistory || len(activeTools) == 0
+		if len(toolCalls) > 0 && !ignoreCalls && (finishReason == "" || finishReason == "stop") {
 			finishReason = "tool_calls"
 		}
-		if finishReason != "tool_calls" || len(toolCalls) == 0 || passToolsForHistory {
-			if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "length" || finishReason == "content_filter") {
+		if finishReason != "tool_calls" || len(toolCalls) == 0 || ignoreCalls {
+			if len(toolCalls) > 0 && !ignoreCalls && (finishReason == "length" || finishReason == "content_filter") {
 				cause := ErrTruncatedMaxTokens
 				if finishReason == "content_filter" {
 					cause = ErrContentFiltered
@@ -229,6 +232,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			}
 			hasStreamedContent = hasStreamedContent || res.streamed
 			stopReason = StopReasonCompleted
+			// The tool-free last round is only reached when the step before
+			// still called tools, so the answer may be cut short even if the
+			// model would have stopped there; the note errs on that side.
 			if !toolsAllowed {
 				stopReason = StopReasonHopLimit
 			}
