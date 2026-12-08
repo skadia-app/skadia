@@ -79,12 +79,81 @@ func (db *DB) ValueFileUnknown(ctx context.Context, activityID string, m valuech
 	return unknown, nil
 }
 
-// ApplyDEMCorrectionToStreamsTx replaces the altitude of the GPS points of
-// streams with the elevation model where it has a value, under policy
-// (SelectedDEMPolicy for the selectable dem source), before the caller
-// writes the streams in tx. It returns what the rewrite did.
-func (db *DB) ApplyDEMCorrectionToStreamsTx(ctx context.Context, tx pgx.Tx, streams []model.StreamPoint, policy DEMRewritePolicy) (DEMRewriteStats, error) {
-	return applyDEMCorrection(ctx, tx, streams, policy)
+// ReapplyDEMToParsedStreamsTx prepares freshly parsed stream points of an
+// existing activity for storage while its elevation decision may be dem:
+// every writer that stores parsed (recorded) altitude over the stored
+// stream calls it in tx, under the activity's stream lock, before it
+// writes streams.
+//
+// Without a dem decision streams stay as they are (DEMStreamUnchanged).
+// With one (also one carrying the dem_unavailable fallback) the elevation
+// model is applied with selectedDEMPolicy. Only a complete rewrite is kept
+// (DEMStreamApplied): when a GPS row has no model value or no point was
+// corrected, every row gets its parsed altitude back, including the rows
+// without a position, and the result is DEMStreamUncorrected, so a
+// partially covered rewrite that mixes model and recorded altitude is
+// never stored. The caller passes the state as TotalsOptions.DEMStream
+// (with AltitudeRewritten when it is not DEMStreamUnchanged) to the totals
+// call that follows the write in the same transaction, so the stored
+// altitude and the decision commit together. streams is changed in place.
+//
+// With a dem decision the activity's decision rows are locked before the
+// function returns, so the lock order of ApplyActivityTotalsTx (stream lock
+// → decision rows → activity row) holds although the stream write that
+// follows updates the activity row (streams_rev) before the totals call.
+func (db *DB) ReapplyDEMToParsedStreamsTx(ctx context.Context, tx pgx.Tx, activityID string, streams []model.StreamPoint) (DEMStreamState, DEMRewriteStats, error) {
+	stats := DEMRewriteStats{Source: "none"}
+	src, err := ElevationDecisionSourceTx(ctx, tx, activityID)
+	if err != nil {
+		return DEMStreamUnchanged, stats, err
+	}
+	if src != valuecheck.SourceDEM {
+		return DEMStreamUnchanged, stats, nil
+	}
+	// Every writer that changes the decision source holds the stream lock
+	// the caller holds, so the source read above stays valid.
+	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+		return DEMStreamUnchanged, stats, err
+	}
+	// applyDEMCorrection replaces AltitudeM pointers and never writes
+	// through them, so the saved pointers keep the parsed values.
+	parsed := make([]*float64, len(streams))
+	for i := range streams {
+		parsed[i] = streams[i].AltitudeM
+	}
+	stats, err = applyDEMCorrection(ctx, tx, streams, selectedDEMPolicy)
+	if err != nil {
+		return DEMStreamUnchanged, stats, fmt.Errorf("re-apply elevation model: %w", err)
+	}
+	if stats.Uncovered > 0 || stats.Corrected == 0 {
+		for i := range streams {
+			streams[i].AltitudeM = parsed[i]
+		}
+		return DEMStreamUncorrected, stats, nil
+	}
+	return DEMStreamApplied, stats, nil
+}
+
+// KeepRecordedAltitudeForParsedStreamsTx is ReapplyDEMToParsedStreamsTx
+// for a writer that stores the parsed (recorded) altitude without trying
+// the elevation model: the fallback of a writer whose totals call after
+// the elevation model rewrite failed. Without a dem decision it returns
+// DEMStreamUnchanged; with one it locks the decision rows (the lock order of
+// ReapplyDEMToParsedStreamsTx) and returns DEMStreamUncorrected, which the
+// caller passes to the totals call after its write, so the decision gets
+// the dem_unavailable fallback together with the recorded altitude.
+func (db *DB) KeepRecordedAltitudeForParsedStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) (DEMStreamState, error) {
+	src, err := ElevationDecisionSourceTx(ctx, tx, activityID)
+	if err != nil {
+		return DEMStreamUnchanged, err
+	}
+	if src != valuecheck.SourceDEM {
+		return DEMStreamUnchanged, nil
+	}
+	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+		return DEMStreamUnchanged, err
+	}
+	return DEMStreamUncorrected, nil
 }
 
 // applyParserMetricsTx writes the parser metrics of a reprocessed file and
