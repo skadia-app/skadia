@@ -10624,14 +10624,16 @@
       "sources": "Archivos cartográficos",
       "database": "Datos cartográficos en la base de datos",
       "countSize_one": "{{count}} · {{size}}",
-      "countSize_other": "{{count}} · {{size}}"
+      "countSize_other": "{{count}} · {{size}}",
+      "extracts": "Recortes de las zonas rectangulares"
     },
     "sections": {
       "statistics": "Estadísticas",
       "services": "Servicios",
       "defaults": "Estándar del servidor",
       "elevation": "Detalles de los datos de altitud",
-      "expert": "Acciones para expertos"
+      "expert": "Acciones para expertos",
+      "unassigned": "Datos sin zona"
     },
     "defaults": {
       "description": "Preselección para zonas nuevas («Todo (estándar del servidor)» en el diálogo).",
@@ -10710,6 +10712,83 @@
       "title": "Incorporando los geodatos existentes",
       "message": "Hasta que los geodatos existentes se hayan incorporado a zonas, no se pueden añadir ni cambiar zonas. La incorporación la inicia una instancia que ejecuta tareas y tiene montados todos los volúmenes de geodatos (osm, dem, routing, coverage, brouter). Si tarda, comprueba que haya una instancia así en ejecución."
     },
-    "someFeaturesNotOffered": "No disponible en este servidor: {{features}}. La función del servidor necesaria no está configurada."
+    "someFeaturesNotOffered": "No disponible en este servidor: {{features}}. La función del servidor necesaria no está configurada.",
+    "cleanup": {
+      "cellsHeading": "Celdas sin zona",
+      "cellsIntro": "Ninguna zona necesita estos datos. Puedes crear una zona sobre ellos o eliminarlos.",
+      "noCells": "Todas las celdas pertenecen a una zona.",
+      "bbox": "longitud de {{w}}° a {{e}}°, latitud de {{s}}° a {{n}}°",
+      "cellsMore_one": "{{cells}} y {{count}} más",
+      "cellsMore_other": "{{cells}} y {{count}} más",
+      "groupSummary_one": "{{count}} celda · {{size}}",
+      "groupSummary_other": "{{count}} celdas · {{size}}",
+      "adopted": "presentes antes de la introducción de las zonas",
+      "tooLarge": "Demasiado grande para una zona: el diálogo abre un recorte reducido.",
+      "createArea": "Crear zona aquí …",
+      "delete": "Eliminar …",
+      "deleteGroupLabel_one": "Eliminar {{kind}}: {{count}} celda",
+      "deleteGroupLabel_other": "Eliminar {{kind}}: {{count}} celdas",
+      "intermediateHeading": "Archivos intermedios",
+      "noIntermediate": "No hay archivos intermedios.",
+      "filesSummary_one": "{{count}} archivo · {{size}}",
+      "filesSummary_other": "{{count}} archivos · {{size}}",
+      "deleteIntermediateLabel": "Eliminar {{label}}",
+      "intermediate": {
+        "source": {
+          "label": "Archivos cartográficos sin zona",
+          "purpose": "Archivos cartográficos descargados que ya no usa ninguna zona. Una zona nueva de la misma región los reutilizaría."
+        },
+        "filtered": {
+          "label": "Archivos cartográficos filtrados",
+          "purpose": "Copias de los archivos cartográficos preparadas para la importación. Una importación posterior las vuelve a crear si hace falta."
+        },
+        "extract": {
+          "label": "Recortes de las zonas rectangulares",
+          "purpose": "Datos de las zonas rectangulares recortados de los archivos cartográficos. Se eliminan junto con su zona."
+        },
+        "part": {
+          "label": "Descargas incompletas",
+          "purpose": "Descargas en curso o interrumpidas. La próxima ejecución limpia las interrumpidas."
+        },
+        "patched": {
+          "label": "Estados intermedios de actualizaciones",
+          "purpose": "Se crean al actualizar un archivo cartográfico. La próxima ejecución limpia los restos."
+        },
+        "segment_build": {
+          "label": "Archivos de la construcción de segmentos",
+          "purpose": "Se crean cuando este servidor construye él mismo los segmentos de enrutamiento. La próxima ejecución limpia los restos."
+        },
+        "landmark_checkpoint": {
+          "label": "Puntos de reanudación de los puntos de referencia",
+          "purpose": "Permiten que un cálculo interrumpido de los puntos de referencia continúe. La próxima ejecución limpia los restos."
+        },
+        "tile_temp": {
+          "label": "Teselas de enrutamiento sin terminar",
+          "purpose": "Teselas de enrutamiento cuya construcción se interrumpió. La próxima ejecución las limpia."
+        },
+        "dem_source": {
+          "label": "Archivos fuente de los datos de altitud",
+          "purpose": "A partir de estos archivos se importaron los datos de altitud a la base de datos. Sin ellos no se pueden volver a importar más adelante a la base de datos."
+        }
+      },
+      "cellsTitle": "¿Eliminar {{kind}}?",
+      "cellsMessage_one": "{{count}} celda ({{size}}) se elimina en la próxima ejecución. Ninguna zona la necesita; una zona que la necesite más adelante la descargará o la construirá de nuevo.",
+      "cellsMessage_other": "{{count}} celdas ({{size}}) se eliminan en la próxima ejecución. Ninguna zona las necesita; una zona que las necesite más adelante las descargará o las construirá de nuevo.",
+      "cellList": "Celdas",
+      "elevationWarning": "La corrección de altitud usa los datos de altitud en todas partes, no solo en las zonas. Las actividades en este recorte ya no podrán corregirse con estos datos.",
+      "intermediateTitle": "¿Eliminar {{label}}?",
+      "intermediateMessage_one": "{{count}} archivo ({{size}}) se elimina en la próxima ejecución.",
+      "intermediateMessage_other": "{{count}} archivos ({{size}}) se eliminan en la próxima ejecución.",
+      "demSourceWarning": "Después, los datos de altitud no podrán volver a importarse a la base de datos sin descargar de nuevo los archivos fuente.",
+      "confirm": "Eliminar",
+      "requested": "Eliminación solicitada. Se realiza en la próxima ejecución.",
+      "errors": {
+        "invalid_cell": "La celda {{cell}} no es válida.",
+        "wrong_kind": "La celda {{cell}} pertenece a otro tipo de datos.",
+        "no_row": "La celda {{cell}} ya no existe. La lista se vuelve a cargar.",
+        "desired": "Ahora una zona necesita la celda {{cell}}, así que no se elimina. La lista se vuelve a cargar.",
+        "confirm_required": "La eliminación debe confirmarse."
+      }
+    }
   }
 }
