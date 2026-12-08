@@ -311,8 +311,10 @@ func pickCountry(matches []countryBoundaryMatch) *CountryBoundary {
 
 func countryBefore(a CountryBoundary, aID *int64, b CountryBoundary, bID *int64) bool {
 	// A real boundary wins over a catalogue shape, also when it carries no
-	// code: shapes are simplified and reach across the border, so where both
-	// contain a point the real boundary is the better answer.
+	// code (the point then gets no code rather than the shape's). Shapes are
+	// simplified and buffered extract polygons that reach across borders, so
+	// where both contain a point the real relation, tagged or not, is the
+	// more reliable statement about that spot.
 	if as, bs := isCountryShape(aID), isCountryShape(bID); as != bs {
 		return !as
 	}
@@ -335,9 +337,12 @@ func countryBefore(a CountryBoundary, aID *int64, b CountryBoundary, bID *int64)
 
 // Lookups with the country boundary index (osm/country_boundary_index.go).
 //
-// Both lookups select their candidate country rows exactly like the lookups
-// without the index (admin_level = 2 and an overlapping bounding box, found
-// through the GiST index on osm_boundaries.geom) and in the same order. For
+// Both lookups select their candidate country rows like the lookups without
+// the index (admin_level = 2 and an overlapping bounding box) and return them
+// in the same order. The point lookup takes the box of a row with an index
+// row from that index row (the Box2D of the same row version), which keeps
+// every row that can contain the point; the track lookup uses the GiST index
+// on osm_boundaries.geom. For
 // each candidate the index decides only when its index row belongs to the
 // candidate's visible row version (osm.CountryBoundaryIndexRowCurrentSQL)
 // and the row is not exact_only; every other candidate gets the original test on the whole
@@ -557,23 +562,42 @@ func countryAtPointsMatches(ctx context.Context, q countryQuerier, cols osmBound
 	}
 	if cols.countryIndex {
 		res, ok, err := tryCountryIndex(ctx, q, func(clusterID string) string {
+			// The cells are probed once per point for every boundary (pc),
+			// not once per point and candidate row. A candidate with an index
+			// row is matched by the box stored there (the Box2D of the same
+			// row version; a point inside the boundary lies inside it), so
+			// its geometry is read only for exact tests. With several copies
+			// of a country (one per import region), reading each copy's box
+			// from its geometry for every point dominated the cost.
 			return `
+				WITH pt AS MATERIALIZED (
+					SELECT p.key, p.geom, ST_X(p.geom) AS x, ST_Y(p.geom) AS y, row_number() OVER () AS pt_id
+					FROM (` + points + `) p
+				), pc AS (
+					SELECT pt.pt_id, c.boundary_id, bool_or(c.inside) AS inside
+					FROM pt
+					JOIN public.osm_country_boundary_cells c ON c.geom && pt.geom AND ST_Intersects(c.geom, pt.geom)
+					GROUP BY pt.pt_id, c.boundary_id
+				)
 				SELECT ` + countryLookupColumns + `
 				FROM (
 					SELECT pt.key, ` + countryCandidateColumns(cols) + `,
 					       CASE
 					           WHEN s.boundary_id IS NULL OR s.exact_only THEN ST_Contains(b.geom, pt.geom)
-					           ELSE CASE (SELECT bool_or(c.inside) FROM public.osm_country_boundary_cells c
-					                      WHERE c.boundary_id = s.boundary_id
-					                        AND c.geom && pt.geom AND ST_Intersects(c.geom, pt.geom))
+					           ELSE CASE pc.inside
 					                    WHEN true THEN true
 					                    WHEN false THEN ST_Contains(b.geom, pt.geom)
 					                    ELSE false
 					                END
 					       END AS hit
-					FROM (` + points + `) pt
-					JOIN public.osm_boundaries b ON b.admin_level = 2 AND b.geom && pt.geom
-					` + countryIndexRowJoin(clusterID) + `
+					FROM pt
+					JOIN (public.osm_boundaries b` + countryIndexRowJoin(clusterID) + `)
+					  ON b.admin_level = 2
+					 AND CASE WHEN s.min_lon IS NOT NULL
+					          THEN pt.x BETWEEN s.min_lon AND s.max_lon AND pt.y BETWEEN s.min_lat AND s.max_lat
+					          ELSE b.geom && pt.geom
+					     END
+					LEFT JOIN pc ON pc.pt_id = pt.pt_id AND pc.boundary_id = s.boundary_id
 					OFFSET 0
 				) x
 				WHERE x.hit OR NOT x.indexed OR x.retry_due
@@ -690,9 +714,10 @@ func trackCountryCodes(ctx context.Context, q countryQuerier, cols osmBoundaryCo
 
 // shapesOutsideRealBoundaries returns the catalogue shapes (shapeIDs) the
 // part of the activity's track outside the real boundaries (realIDs) still
-// intersects. A real boundary wins over a shape: the simplified shapes reach
-// across the border, so a track inside a real country that only runs
-// through a neighbour's shape must not list the neighbour. Rows with the
+// intersects. A real boundary, tagged with a code or not, wins over a shape
+// (see countryBefore): the simplified, buffered shapes reach across the
+// border, so a track inside a real country that only runs through a
+// neighbour's shape must not list the neighbour. Rows with the
 // same osm_id are copies of one boundary imported from several regions; one
 // copy per id is subtracted.
 func shapesOutsideRealBoundaries(ctx context.Context, q countryQuerier, activityID string, shapeIDs, realIDs []int64) ([]int64, error) {

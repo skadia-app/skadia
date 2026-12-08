@@ -54,13 +54,27 @@ var regionToISO = map[string]string{
 	"new-zealand": "NZ",
 }
 
+// regionISOFromAncestor marks the regionToISO entries whose code is the
+// one of a country ancestor (see init).
+var regionISOFromAncestor = map[string]bool{}
+
 // mappedRegions lists the keys of regionToISO, sorted. Summits imported
 // from any other source_region (rectangle areas, multi-country entries) get
 // their country from the country boundaries at their position.
 var mappedRegions []string
 
-// The catalogue extends regionToISO for every entry with exactly one ISO
-// code; the hand-written entries above win.
+// The catalogue extends regionToISO: every entry with exactly one ISO code
+// maps to it, and every other entry below a country (subdivisions, and
+// groupings such as us-pacific) maps to the code of its nearest country
+// ancestor when that has exactly one. A subdivision lies inside its country;
+// its extract can reach a little across the border (the extracts are
+// buffered), the same approximation the country files have (see above).
+// Only rectangles, entries with several or no codes above any country and a
+// NULL source_region take the boundary lookup. The hand-written entries win.
+// The ancestor codes are recorded in regionISOFromAncestor: the code
+// fallback of untagged boundary rows (countryCodeFromRegion) does not use
+// them, because a neighbour's box covers a large share of a small
+// subdivision's box, so the main-country test cannot tell them apart.
 func init() {
 	for _, r := range osm.Regions {
 		if _, ok := regionToISO[r.ID]; ok {
@@ -70,11 +84,42 @@ func init() {
 			regionToISO[r.ID] = code
 		}
 	}
+	for _, r := range osm.Regions {
+		if _, ok := regionToISO[r.ID]; ok || len(r.ISO) == 1 {
+			continue
+		}
+		if code, ok := countryAncestorISO(r); ok {
+			regionToISO[r.ID] = code
+			regionISOFromAncestor[r.ID] = true
+		}
+	}
 	mappedRegions = make([]string, 0, len(regionToISO))
 	for region := range regionToISO {
 		mappedRegions = append(mappedRegions, region)
 	}
 	slices.Sort(mappedRegions)
+}
+
+// countryAncestorISO returns the code of r's nearest ancestor of class
+// country when that ancestor has exactly one code (the hand-written table
+// first, for the entries it overrides).
+func countryAncestorISO(r osm.Region) (string, bool) {
+	seen := map[string]bool{r.ID: true}
+	for id := r.Parent; id != "" && !seen[id]; {
+		seen[id] = true
+		p, ok := osm.RegionByID(id)
+		if !ok {
+			return "", false
+		}
+		if p.Class == osm.ClassCountry {
+			if code, ok := regionToISO[p.ID]; ok {
+				return code, true
+			}
+			return osm.RegionISO(p.ID)
+		}
+		id = p.Parent
+	}
+	return "", false
 }
 
 // SummitVisit represents a single visited summit with aggregated visit data.
