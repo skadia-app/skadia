@@ -22,10 +22,12 @@ import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
+  areaName,
   featureLabel,
   formatBytes,
   formatDateTime,
   geodataApiErrorText,
+  regionName,
 } from '@/components/geodata/geodataLabels'
 import {
   GEODATA_AREAS_KEY,
@@ -363,7 +365,11 @@ export default function AdminDataSubTab() {
     setPending({ area, action, plan, planFailed, planError, ignoreDisk: false })
   }
 
-  const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? id
+  const areaLabel = (id: string) => {
+    const area = areas.find(a => a.id === id)
+    // Ids that are no area name a source (a catalogue entry).
+    return area ? areaName(area) : regionName({ id })
+  }
 
   // ── The decision dialog of a pending action ──
   function renderPending(p: PendingAction) {
@@ -373,7 +379,7 @@ export default function AdminDataSubTab() {
     const blocked = p.plan !== undefined && !p.plan.ok && !p.ignoreDisk
     const title = asksRedownload
       ? t('geodata.confirm.tooOldTitle')
-      : t(`geodata.confirm.titles.${p.action}`, { label: p.area.label })
+      : t(`geodata.confirm.titles.${p.action}`, { label: areaName(p.area) })
     return (
       <ModalShell onClose={() => setPending(null)} maxWidth="max-w-lg" ariaLabel={title}>
         <div className="space-y-4">
@@ -381,8 +387,8 @@ export default function AdminDataSubTab() {
           {asksRedownload && (
             <p className="text-sm text-neutral-700 dark:text-neutral-300">
               {size
-                ? t('geodata.confirm.tooOldMessage', { size: formatBytes(size), label: p.area.label })
-                : t('geodata.confirm.tooOldMessageNoSize', { label: p.area.label })}
+                ? t('geodata.confirm.tooOldMessage', { size: formatBytes(size), label: areaName(p.area) })
+                : t('geodata.confirm.tooOldMessageNoSize', { label: areaName(p.area) })}
             </p>
           )}
           {p.action === 'all_categories' && (
@@ -440,7 +446,7 @@ export default function AdminDataSubTab() {
     const parts = [t('geodata.delete.message')]
     for (const src of area.sources) {
       const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
-      if (user) parts.push(t('geodata.delete.sourceShared', { label: user.label }))
+      if (user) parts.push(t('geodata.delete.sourceShared', { label: areaName(user) }))
       else if (src.state === 'present' && src.size_bytes) {
         parts.push(t('geodata.delete.sourceFreed', { size: formatBytes(src.size_bytes) }))
       }
@@ -586,7 +592,7 @@ export default function AdminDataSubTab() {
       {pending && renderPending(pending)}
       {cancelling?.working_job_id && (
         <ConfirmModal
-          title={t('geodata.cancelRun.title', { label: cancelling.label })}
+          title={t('geodata.cancelRun.title', { label: areaName(cancelling) })}
           message={t('geodata.cancelRun.message')}
           confirmLabel={t('geodata.cancelRun.confirm')}
           isPending={cancelMutation.isPending}
@@ -596,7 +602,7 @@ export default function AdminDataSubTab() {
       )}
       {deleting && (
         <ConfirmModal
-          title={t('geodata.delete.title', { label: deleting.label })}
+          title={t('geodata.delete.title', { label: areaName(deleting) })}
           message={deleteMessage(deleting)}
           confirmLabel={t('geodata.delete.confirm')}
           isPending={deleteMutation.isPending}

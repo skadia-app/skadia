@@ -19,6 +19,7 @@ import {
   SOURCE_AGE_HINT_DAYS,
   ageInDays,
   areaErrorText,
+  areaName,
   featureLabel,
   featureShortLabel,
   formatAge,
@@ -64,7 +65,12 @@ export interface AreaTableProps {
 }
 
 /** Codes after which no work is pending, so "Erneut versuchen" would find nothing. */
-const NO_RETRY_CODES = new Set<string>([GEO_ERROR_CODES.noData, GEO_ERROR_CODES.failedBeforeAdoption])
+const NO_RETRY_CODES = new Set<string>([
+  GEO_ERROR_CODES.noData,
+  GEO_ERROR_CODES.failedBeforeAdoption,
+  // The area must be recreated; a retry fails the same way.
+  GEO_ERROR_CODES.sourcesInvalid,
+])
 
 interface PrimaryAction {
   action: AreaRowAction
@@ -72,7 +78,7 @@ interface PrimaryAction {
 }
 
 /** Steps whose failure concerns the map data itself. */
-const OSM_STEPS = new Set<string>(['source_fetch', 'osm_import', 'osm_enrich'])
+const OSM_STEPS = new Set<string>(['source_fetch', 'osm_extract', 'osm_import', 'osm_enrich'])
 
 function primaryAction(area: GeoArea): PrimaryAction | null {
   const t = i18n.t.bind(i18n)
@@ -214,7 +220,7 @@ function RowMenu({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild disabled={disabled}>
-        <button type="button" className={buttonClass} aria-label={t('geodata.actions.more', { label: area.label })}>
+        <button type="button" className={buttonClass} aria-label={t('geodata.actions.more', { label: areaName(area) })}>
           <MoreHorizontal size={14} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
@@ -398,7 +404,7 @@ function AreaRow({
   return (
     <tr className="border-t border-neutral-200 dark:border-neutral-800" data-state={area.state}>
       <th scope="row" className={`${tdClass} font-medium text-left`}>
-        {area.label}
+        {areaName(area)}
       </th>
       <td className={tdClass}>
         <div>{features.map(featureShortLabel).join(' · ')}</div>
@@ -472,7 +478,7 @@ function useStateAnnouncement(areas: readonly GeoArea[]): string {
     if (changed.length === 0) return
     setMessage(
       changed
-        .map(a => t('geodata.stateAnnouncement', { label: a.label, state: t(`geodata.stateNames.${a.state}`) }))
+        .map(a => t('geodata.stateAnnouncement', { label: areaName(a), state: t(`geodata.stateNames.${a.state}`) }))
         .join(' '),
     )
   }, [areas, t])
