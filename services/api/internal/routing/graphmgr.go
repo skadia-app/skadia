@@ -254,8 +254,15 @@ type RebuildOptions struct {
 	CacheBytes int64
 	HGTDirs    []string
 	Workers    int
-	// FilterBBox [minLon, minLat, maxLon, maxLat]; zero = all tiles.
+	// FilterBBox [minLon, minLat, maxLon, maxLat]; zero = all tiles. The
+	// filter is inclusive: it selects the tiles touching the box.
 	FilterBBox [4]float64
+	// Cells, when non-nil, limits the build to exactly these tiles
+	// (graph.TileBuildOptions.Cells).
+	Cells []uint32
+	// SkipLandmarks leaves out the landmark preprocessing after the build
+	// (the caller runs RebuildLandmarks once after all its builds).
+	SkipLandmarks bool
 	// Force rebuilds existing tiles (each replaced by rename when done).
 	Force bool
 	// KeepNewerThan keeps tiles written at or after this time, also with
@@ -268,8 +275,11 @@ type RebuildOptions struct {
 }
 
 // RebuildTilesOpts builds the tiles, runs the landmark preprocessing over all
-// tiles and reloads this process's tile reader (creating it when these are
-// the first tiles). Returns ErrRebuildInProgress when a rebuild runs.
+// tiles unless SkipLandmarks is set, and reloads this process's tile reader
+// (creating it when these are the first tiles). Returns ErrRebuildInProgress
+// when a rebuild runs. A landmark failure does not fail the build here; a
+// caller that has to record it skips the landmarks and calls
+// RebuildLandmarks.
 func (m *GraphManager) RebuildTilesOpts(ctx context.Context, pool *pgxpool.Pool, opts RebuildOptions) error {
 	if opts.RequireCoverage && !m.coverageLoaded() {
 		return ErrCoverageNotLoaded
@@ -290,7 +300,7 @@ func (m *GraphManager) RebuildTilesOpts(ctx context.Context, pool *pgxpool.Pool,
 	}
 
 	results, err := graph.BuildAllTilesOpts(ctx, pool, opts.TileDir, opts.HGTDirs, adapter, graph.TileBuildOptions{
-		Workers: opts.Workers, FilterBBox: opts.FilterBBox, Force: opts.Force,
+		Workers: opts.Workers, FilterBBox: opts.FilterBBox, Cells: opts.Cells, Force: opts.Force,
 		KeepNewerThan: opts.KeepNewerThan, Progress: progressFn,
 	})
 	if err != nil {
@@ -298,24 +308,67 @@ func (m *GraphManager) RebuildTilesOpts(ctx context.Context, pool *pgxpool.Pool,
 	}
 	slog.Info("tile build complete", "tiles_built", len(results))
 
-	// === Landmark Preprocessing (Unified CSR, best-effort) ===
-	slog.Info("starting landmark preprocessing (unified CSR)")
-
-	meta, landmarkErr := RunUnifiedLandmarkPreprocessing(ctx, opts.TileDir,
-		pool, // pass DB pool for crossing queries
-		func(step string, current, total int) {
+	if !opts.SkipLandmarks {
+		// Best effort: the tiles are complete without landmark sections.
+		if _, err := m.runLandmarks(ctx, pool, opts.TileDir, func(step string, _, _ int) {
 			if progressFn != nil {
 				progressFn(math.MaxUint32, fmt.Sprintf("landmarks: %s", step), 0)
 			}
-		})
-	if landmarkErr != nil {
-		slog.Warn("landmark preprocessing failed (non-fatal)", "error", landmarkErr)
-	} else {
-		slog.Info("landmark preprocessing complete", "landmarks", meta.LandmarkCount)
+		}); err != nil {
+			slog.Warn("landmark preprocessing failed (non-fatal)", "error", err)
+		}
 	}
 
 	if _, err := m.Reload(opts.TileDir, opts.CacheBytes); err != nil {
 		return fmt.Errorf("reload tiles after build: %w", err)
 	}
 	return nil
+}
+
+// LandmarkOptions configures RebuildLandmarks.
+type LandmarkOptions struct {
+	TileDir    string
+	CacheBytes int64
+	// Fresh removes the checkpoints a stopped earlier preprocessing left in
+	// the tile directory before starting, so that none of its results is
+	// reused (the tiles changed since).
+	Fresh bool
+	// Progress is called per preprocessing step. May be nil.
+	Progress func(step string, current, total int)
+}
+
+// RebuildLandmarks runs the landmark preprocessing over all tiles of the
+// directory and reloads this process's tile reader, also after a failure
+// (the preprocessing rewrites the tile files as it goes). It returns the
+// number of landmarks. Returns ErrRebuildInProgress while a tile build or
+// another landmark run is active.
+func (m *GraphManager) RebuildLandmarks(ctx context.Context, pool *pgxpool.Pool, opts LandmarkOptions) (int, error) {
+	if !m.mu.TryLock() {
+		return 0, ErrRebuildInProgress
+	}
+	defer m.mu.Unlock()
+	if opts.Fresh {
+		cleanupCheckpoints(opts.TileDir)
+	}
+	n, err := m.runLandmarks(ctx, pool, opts.TileDir, opts.Progress)
+	if _, rerr := m.Reload(opts.TileDir, opts.CacheBytes); rerr != nil {
+		err = errors.Join(err, fmt.Errorf("reload tiles after landmarks: %w", rerr))
+	}
+	return n, err
+}
+
+// runLandmarks runs the unified landmark preprocessing; the caller holds mu.
+func (m *GraphManager) runLandmarks(ctx context.Context, pool *pgxpool.Pool, tileDir string,
+	progress func(step string, current, total int)) (int, error) {
+	slog.Info("starting landmark preprocessing (unified CSR)")
+	meta, err := RunUnifiedLandmarkPreprocessing(ctx, tileDir, pool, progress)
+	if err != nil {
+		return 0, fmt.Errorf("landmark preprocessing: %w", err)
+	}
+	n := 0
+	if meta != nil {
+		n = int(meta.LandmarkCount)
+	}
+	slog.Info("landmark preprocessing complete", "landmarks", n)
+	return n, nil
 }
