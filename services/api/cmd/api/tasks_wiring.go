@@ -1,0 +1,290 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// newTaskWorkerID returns the id of this server process in task_workers. It
+// is created once per process start and used for both the stamped database
+// pool and the engine.
+func newTaskWorkerID() string { return uuid.NewString() }
+
+// taskEngineConfig builds the engine configuration of the server process
+// from the environment (SKADIA_TASK_WORKER, SKADIA_TASK_VOLUMES) and the
+// configured data directories.
+func taskEngineConfig(cfg *config.Config, workerID string, st tasks.SettingsSource) (tasks.Config, error) {
+	runsTasks, err := tasks.ParseWorkerMode(cfg.TaskWorker)
+	if err != nil {
+		return tasks.Config{}, err
+	}
+	volumes, err := tasks.ParseVolumes(cfg.TaskVolumes)
+	if err != nil {
+		return tasks.Config{}, err
+	}
+	return tasks.Config{
+		WorkerID:             workerID,
+		RunsTasks:            runsTasks,
+		Volumes:              volumes,
+		VolumeDirs:           taskVolumeDirs(cfg),
+		DatabaseURL:          cfg.DatabaseURL,
+		Settings:             st,
+		CapabilityConfigured: capabilityConfiguredFunc(cfg),
+	}, nil
+}
+
+// taskVolumeDirs resolves the shared data volumes to the directories this
+// process uses for them (disk checks and the disk guard).
+func taskVolumeDirs(cfg *config.Config) map[string]string {
+	dirs := map[string]string{}
+	set := func(volume, dir string) {
+		if dir != "" {
+			dirs[volume] = dir
+		}
+	}
+	set(tasks.VolumeOSM, cfg.OSMDataDir)
+	set(tasks.VolumeDEM, cfg.DEMDataDir)
+	set(tasks.VolumeBRouter, cfg.BRouterSegmentsDir)
+	if cfg.RoutingGraphPath != "" {
+		base := filepath.Dir(cfg.RoutingGraphPath)
+		set(tasks.VolumeRouting, filepath.Join(base, "tiles"))
+		set(tasks.VolumeCoverage, filepath.Join(base, "coverage"))
+	}
+	set(tasks.VolumeLibrary, cfg.LibraryBasePath)
+	return dirs
+}
+
+// capabilityConfiguredFunc reports whether a build capability is configured
+// on this worker. "Configured" depends only on the deployment profile and the
+// storage settings, so it is computed once without runtime probes (which
+// would block a claim transaction on network calls).
+func capabilityConfiguredFunc(cfg *config.Config) func(string) bool {
+	caps := capabilities.BuildFromRuntime(capabilities.DetectInput{
+		DeploymentProfile:    cfg.DeploymentProfile,
+		DeploymentProfileSrc: cfg.DeploymentProfileSource,
+		StorageMode:          cfg.StorageMode,
+		StorageBackend:       cfg.StorageBackend,
+		ImportAllowedDirs:    cfg.ImportAllowedDirs,
+	}, capabilities.RuntimeProbeState{})
+	return func(key string) bool {
+		state, ok := caps.Features[key]
+		return ok && state.Configured
+	}
+}
+
+// legacyResumeHooks forwards the reaper's resume hooks to the functions
+// installed once the handler exists. The engine is built right after the
+// migrations (its worker row must exist before any job row is written), the
+// handler much later; the reaper calls the hooks only after Engine.Start,
+// which runs after install.
+type legacyResumeHooks struct {
+	resumable func(tasks.LegacyJob) bool
+	resume    func(tasks.LegacyJob)
+}
+
+func (l *legacyResumeHooks) hooks() tasks.Hooks {
+	return tasks.Hooks{
+		NotifySystemFailure: tasks.NotifyAdminsOfSystemFailure,
+		Resumable: func(j tasks.LegacyJob) bool {
+			return l.resumable != nil && l.resumable(j)
+		},
+		Resume: func(j tasks.LegacyJob) {
+			if l.resume != nil {
+				l.resume(j)
+			}
+		},
+	}
+}
+
+// Builtin schedule helpers.
+
+func intervalTiming(d time.Duration) tasks.Timing {
+	return tasks.Timing{Kind: tasks.KindInterval, IntervalSeconds: int(d / time.Second)}
+}
+
+func dailyTiming(hhmm string) tasks.Timing {
+	return tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqDaily, Time: hhmm}
+}
+
+func weeklyTiming(isoWeekday int, hhmm string) tasks.Timing {
+	return tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Weekday: isoWeekday, Time: hhmm}
+}
+
+// isoSunday is Sunday in the ISO numbering of task_schedules.cal_weekday.
+const isoSunday = 7
+
+// lightMaintenanceMaxRuntime is the time limit of light maintenance runs.
+const lightMaintenanceMaxRuntime = 15 * time.Minute
+
+// osmIndexRetry is the wait after a skipped or failed index maintenance run.
+const osmIndexRetry = 10 * time.Minute
+
+// maintenanceDeps are the bodies and switches of the maintenance tasks.
+// A nil body of an optional task leaves the task unregistered.
+type maintenanceDeps struct {
+	importLogCleanup   func(context.Context) error
+	gdprArtifacts      func(context.Context) error
+	localTransferFiles func(context.Context) error
+	tokenCleanup       func(context.Context) error
+	purgeDeletedUsers  func(context.Context) error
+	// purgeNeedsLibrary: the purge deletes files of a local store, so only a
+	// worker that mounts the library volume may run it.
+	purgeNeedsLibrary bool
+	// osmIndexes returns *tasks.SkippedError when the run could not start
+	// (lock busy, import running, schema not current).
+	osmIndexes          func(context.Context) error
+	osmIndexMaintenance bool // SKADIA_OSM_INDEX_MAINTENANCE
+	jobRetention        func(context.Context) error
+	jobRetentionEnabled bool                        // false when both retention values are 0
+	shadowfsReconcile   func(context.Context) error // nil without LibraryBasePath
+	readinessReconcile  func(context.Context) error // nil without NATS
+	readinessInterval   time.Duration
+	deviceOrphanCleanup func(context.Context) error
+	idempotencyKeys     func(context.Context) error
+	agentRateLimits     func(context.Context) error
+}
+
+// maintenance task keys.
+const (
+	taskImportLogStaleCleanup = "maintenance.import_log_stale_cleanup"
+	taskGDPRArtifacts         = "maintenance.gdpr_artifacts"
+	taskLocalTransferFiles    = "maintenance.local_transfer_files"
+	taskTokenCleanup          = "maintenance.token_cleanup"
+	taskPurgeDeletedUsers     = "maintenance.purge_deleted_users"
+	taskOSMRequiredIndexes    = "maintenance.osm_required_indexes"
+	taskJobRetention          = "maintenance.job_retention"
+	taskShadowfsReconcile     = "maintenance.shadowfs_reconcile"
+	taskReadinessReconcile    = "maintenance.readiness_reconcile"
+	taskDeviceOrphanCleanup   = "maintenance.device_orphan_cleanup"
+	taskIdempotencyKeys       = "maintenance.idempotency_keys"
+	taskAgentRateLimits       = "maintenance.agent_rate_limits"
+)
+
+// Reasons shown for maintenance tasks switched off by configuration.
+const (
+	reasonOSMIndexMaintenanceOff = "SKADIA_OSM_INDEX_MAINTENANCE=off"
+	reasonJobRetentionDisabled   = "BACKGROUND_JOB_RETENTION_DAYS=0 and BACKGROUND_JOB_REPORT_RETENTION_DAYS=0"
+)
+
+// runOnly adapts a plain body to tasks.Definition.Run.
+func runOnly(fn func(context.Context) error) func(context.Context, tasks.RunContext) error {
+	return func(ctx context.Context, _ tasks.RunContext) error { return fn(ctx) }
+}
+
+// lightClusterTask is a hidden, cluster-wide maintenance task with the
+// light-maintenance time limit and a built-in schedule under its own key.
+func lightClusterTask(key string, timing tasks.Timing, runAtStart bool, body func(context.Context) error) tasks.Definition {
+	return tasks.Definition{
+		Key:        key,
+		Scope:      tasks.ScopeSystem,
+		Locality:   tasks.Cluster,
+		MaxRuntime: lightMaintenanceMaxRuntime,
+		Hidden:     true,
+		Run:        runOnly(body),
+		Builtin:    &tasks.BuiltinSchedule{Key: key, Timing: timing, RunAtStart: runAtStart},
+	}
+}
+
+// registerMaintenanceTasks registers the maintenance tasks that replace the
+// former background loops of the server process.
+func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps) {
+	register(lightClusterTask(taskImportLogStaleCleanup, intervalTiming(10*time.Minute), false, d.importLogCleanup))
+	register(lightClusterTask(taskGDPRArtifacts, intervalTiming(5*time.Minute), false, d.gdprArtifacts))
+
+	// Local export and import files live in each instance's temp dir: every
+	// instance cleans up its own.
+	register(tasks.Definition{
+		Key:           taskLocalTransferFiles,
+		Scope:         tasks.ScopeSystem,
+		Locality:      tasks.Instance,
+		Hidden:        true,
+		InstanceEvery: 5 * time.Minute,
+		Run:           runOnly(d.localTransferFiles),
+	})
+
+	register(lightClusterTask(taskTokenCleanup, dailyTiming("03:30"), true, d.tokenCleanup))
+
+	purge := lightClusterTask(taskPurgeDeletedUsers, dailyTiming("03:40"), true, d.purgeDeletedUsers)
+	if d.purgeNeedsLibrary {
+		purge.NeedsVolumes = []string{tasks.VolumeLibrary}
+	}
+	register(purge)
+
+	indexes := lightClusterTask(taskOSMRequiredIndexes, dailyTiming("04:00"), true, d.osmIndexes)
+	indexes.BuildCapabilities = []string{capabilities.KeyOSMImport}
+	indexes.Retry = []time.Duration{osmIndexRetry}
+	if !d.osmIndexMaintenance {
+		indexes.Enabled = func() (bool, string) { return false, reasonOSMIndexMaintenanceOff }
+	}
+	register(indexes)
+
+	retention := lightClusterTask(taskJobRetention, dailyTiming("04:30"), false, d.jobRetention)
+	if !d.jobRetentionEnabled {
+		retention.Enabled = func() (bool, string) { return false, reasonJobRetentionDisabled }
+	}
+	register(retention)
+
+	if d.shadowfsReconcile != nil {
+		reconcile := lightClusterTask(taskShadowfsReconcile, dailyTiming("05:00"), true, d.shadowfsReconcile)
+		reconcile.NeedsVolumes = []string{tasks.VolumeLibrary}
+		register(reconcile)
+	}
+
+	if d.readinessReconcile != nil {
+		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), false, d.readinessReconcile)
+		readiness.Builtin.TimingFromConfig = true
+		register(readiness)
+	}
+
+	register(lightClusterTask(taskDeviceOrphanCleanup, weeklyTiming(isoSunday, "05:30"), false, d.deviceOrphanCleanup))
+	register(lightClusterTask(taskIdempotencyKeys, intervalTiming(time.Hour), false, d.idempotencyKeys))
+	register(lightClusterTask(taskAgentRateLimits, intervalTiming(time.Hour), false, d.agentRateLimits))
+}
+
+// validateMaintenanceDeps reports a missing body of an always-registered task
+// (a wiring error).
+func validateMaintenanceDeps(d maintenanceDeps) error {
+	for name, fn := range map[string]func(context.Context) error{
+		taskImportLogStaleCleanup: d.importLogCleanup,
+		taskGDPRArtifacts:         d.gdprArtifacts,
+		taskLocalTransferFiles:    d.localTransferFiles,
+		taskTokenCleanup:          d.tokenCleanup,
+		taskPurgeDeletedUsers:     d.purgeDeletedUsers,
+		taskOSMRequiredIndexes:    d.osmIndexes,
+		taskJobRetention:          d.jobRetention,
+		taskDeviceOrphanCleanup:   d.deviceOrphanCleanup,
+		taskIdempotencyKeys:       d.idempotencyKeys,
+		taskAgentRateLimits:       d.agentRateLimits,
+	} {
+		if fn == nil {
+			return fmt.Errorf("maintenance task %s has no body", name)
+		}
+	}
+	if d.readinessReconcile != nil && d.readinessInterval < time.Minute {
+		return fmt.Errorf("maintenance task %s: interval %s below one minute", taskReadinessReconcile, d.readinessInterval)
+	}
+	return nil
+}
+
+// installLegacyResumeHooks connects the reaper's resume hooks to the
+// handler: resumable orphaned jobs are taken over and restarted through
+// their resume functions, every other orphan ends as interrupted.
+func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {
+	l.resumable = h.IsResumableJob
+	l.resume = h.ResumeJob
+}
+
+// registerGeodataTasks registers the geodata tasks whose bodies live in the
+// handler (the scheduled OSM update).
+func registerGeodataTasks(register func(tasks.Definition), h *handler.Handler, st tasks.SettingsSource) {
+	register(h.OSMUpdateTaskDefinition(st))
+}
