@@ -16,6 +16,7 @@ import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanPreview from '@/components/geodata/PlanPreview'
 import StorageSummary from '@/components/geodata/StorageSummary'
 import UnassignedDataPanel from '@/components/geodata/UnassignedDataPanel'
+import DerivedSettingsEditor from '@/components/geodata/DerivedSettingsEditor'
 import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
 import { ExpertActionsPanel } from '@/components/geodata/ExpertActionsPanel'
 import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
@@ -173,7 +174,8 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
         type="button"
         className={primaryButtonClass}
         disabled={draft === null || save.isPending || value.features.length === 0}
-        onClick={() => save.mutate(value)}
+        // Only this editor's fields: the derived-data settings save on their own.
+        onClick={() => save.mutate({ features: value.features, auto_update: value.auto_update })}
       >
         {t('common.save')}
       </button>
@@ -652,6 +654,7 @@ export default function AdminDataSubTab() {
           <Collapsible title={t('geodata.sections.defaults')}>
             <DefaultsEditor offered={offered} defaults={defaults} />
             <MaxBBoxEditor />
+            <DerivedSettingsEditor defaults={defaults} />
           </Collapsible>
         )}
         {storage && (

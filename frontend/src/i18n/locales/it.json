@@ -10789,6 +10789,24 @@
         "desired": "Ora una zona ha bisogno della cella {{cell}}, che quindi non viene eliminata. L'elenco viene ricaricato.",
         "confirm_required": "L'eliminazione deve essere confermata."
       }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Ricostruisci i dati derivati",
+      "rebuildHint": "Quando vengono ricostruiti i dati di routing e ambientali obsoleti. Modifica l'orario dell'esecuzione mensile in Attività.",
+      "rebuild": {
+        "manual": "Solo manualmente",
+        "monthly": "Mensilmente",
+        "with_updates": "A ogni aggiornamento dei dati cartografici"
+      },
+      "modeLabel": "Segmenti di routing",
+      "mode": {
+        "download": "Scarica",
+        "build": "Costruisci su questo server"
+      },
+      "notOffered": "{{label}} (non più offerto)",
+      "buildWarning": "I segmenti scaricati vengono sostituiti da segmenti costruiti qui. Questi contengono solo i dati cartografici delle zone di questo server; i percorsi oltre i loro confini possono mancare.",
+      "saved": "Impostazioni dei dati derivati salvate",
+      "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"
     }
   }
 }
