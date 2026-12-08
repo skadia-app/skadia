@@ -347,27 +347,31 @@ func withoutParallelGather(ctx context.Context, tx pgx.Tx, fn func() error) (err
 // order the check expects. pointCount (activity_tracks.point_count, 0 when
 // unknown) sizes the slice (streamCapacityHint). The statement is not
 // prepared on the connection, so it is always planned for its activity
-// instead of switching to a generic plan over every chunk.
+// instead of switching to a generic plan over every chunk; a valid stored
+// stream time range bounds the chunks it plans (loadActivityStreamRows).
 func loadValueCheckStream(ctx context.Context, q Querier, activityID string, pointCount int) ([]model.StreamPoint, error) {
-	rows, err := q.Query(ctx, `SELECT time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC, distance_m ASC NULLS LAST`,
-		pgx.QueryExecModeCacheDescribe, activityID)
+	var out []model.StreamPoint
+	alloc := func() {
+		out = nil
+		if n := streamCapacityHint(pointCount, -1); n > 0 {
+			out = make([]model.StreamPoint, 0, n)
+		}
+	}
+	alloc()
+	err := loadActivityStreamRows(ctx, q, activityID,
+		`SELECT time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m FROM activity_streams WHERE activity_id = $1`,
+		` ORDER BY time ASC, distance_m ASC NULLS LAST`,
+		[]any{pgx.QueryExecModeCacheDescribe}, alloc,
+		func(rows pgx.Rows) error {
+			var p model.StreamPoint
+			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMS, &p.DistanceM, &p.GpsAccuracyM); err != nil {
+				return fmt.Errorf("value check stream scan: %w", err)
+			}
+			out = append(out, p)
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("value check stream query: %w", err)
-	}
-	defer rows.Close()
-	var out []model.StreamPoint
-	if n := streamCapacityHint(pointCount, -1); n > 0 {
-		out = make([]model.StreamPoint, 0, n)
-	}
-	for rows.Next() {
-		var p model.StreamPoint
-		if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMS, &p.DistanceM, &p.GpsAccuracyM); err != nil {
-			return nil, fmt.Errorf("value check stream scan: %w", err)
-		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("value check stream rows: %w", err)
 	}
 	return out, nil
 }

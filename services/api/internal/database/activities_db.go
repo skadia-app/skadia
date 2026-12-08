@@ -496,7 +496,10 @@ func (db *DB) InsertStreamsTx(ctx context.Context, tx pgx.Tx, activityID string,
 	if err := copyStreams(ctx, tx, activityID, streams); err != nil {
 		return err
 	}
-	return bumpStreamsRevTx(ctx, tx, activityID)
+	// copyStreams stores a subset of these times (it may consolidate rows),
+	// so their span bounds the rows written.
+	lo, hi := streamTimeSpan(streams, func(p *model.StreamPoint) time.Time { return p.Time })
+	return bumpStreamsRevWidenTx(ctx, tx, activityID, lo, hi)
 }
 
 func copyStreams(ctx context.Context, q streamCopier, activityID string, streams []model.StreamPoint) error {
@@ -680,7 +683,7 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 		); err != nil {
 			return err
 		}
-		return bumpStreamsRevTx(ctx, tx, activityID)
+		return bumpStreamsRevKeepTimesTx(ctx, tx, activityID)
 	})
 	if err != nil {
 		return fmt.Errorf("update stream speeds: %w", err)
@@ -2059,25 +2062,23 @@ func (db *DB) GetStreamPointsTx(ctx context.Context, tx pgx.Tx, activityID strin
 	return getStreamPoints(ctx, tx, activityID)
 }
 
+// getStreamPoints reads every stored row of the activity, bounded by its
+// stored stream time range when that is valid (loadActivityStreamRows).
 func getStreamPoints(ctx context.Context, q Querier, activityID string) ([]model.StreamPoint, error) {
-	rows, err := q.Query(ctx, `SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`,
-		activityID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get stream points: %w", err)
-	}
-	defer rows.Close()
-
 	var streams []model.StreamPoint
-	for rows.Next() {
-		var s model.StreamPoint
-		if err := rows.Scan(streamPointScanDest(&s)...); err != nil {
-			return nil, fmt.Errorf("scan stream point: %w", err)
-		}
-		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
-		streams = append(streams, s)
-	}
-	if err := rows.Err(); err != nil {
+	err := loadActivityStreamRows(ctx, q, activityID,
+		`SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1`, ` ORDER BY time ASC`,
+		nil, func() { streams = nil },
+		func(rows pgx.Rows) error {
+			var s model.StreamPoint
+			if err := rows.Scan(streamPointScanDest(&s)...); err != nil {
+				return fmt.Errorf("scan stream point: %w", err)
+			}
+			s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
+			streams = append(streams, s)
+			return nil
+		})
+	if err != nil {
 		return nil, fmt.Errorf("get stream points: %w", err)
 	}
 	return streams, nil
@@ -2416,14 +2417,21 @@ func (db *DB) DeleteStreamsTx(ctx context.Context, tx pgx.Tx, activityID string)
 }
 
 func deleteStreams(ctx context.Context, q Querier, activityID string) error {
+	// Lock the activity row before the delete: a concurrent writer's
+	// streams_rev bump then waits for this transaction, so it cannot commit
+	// rows this DELETE does not see and have them hidden by the empty stream
+	// time range recorded below (see stream_time_range.go).
+	if _, err := q.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, activityID); err != nil {
+		return fmt.Errorf("lock activity for stream delete: %w", err)
+	}
 	tag, err := q.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = $1`, activityID)
 	if err != nil {
 		return fmt.Errorf("delete streams: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return nil
+		return markStreamTimeRangeEmptyTx(ctx, q, activityID)
 	}
-	return bumpStreamsRevTx(ctx, q, activityID)
+	return bumpStreamsRevAllDeletedTx(ctx, q, activityID)
 }
 
 // DeleteTrack removes the track geometry for an activity.

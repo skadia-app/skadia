@@ -24,6 +24,10 @@ type valueSchema struct {
 	CheckCache     bool // activity_value_check_cache
 	AutoCorrection bool // user_enrichment_settings.enable_value_auto_correction
 	StreamsRev     bool // activities.streams_rev
+	// StreamTimeRange: activities.stream_time_min/max/rev. Without them the
+	// stream loads read as if no valid range were stored and run without a
+	// time bound (same rows, slower planning); not part of complete().
+	StreamTimeRange bool
 }
 
 func (s valueSchema) complete() bool {
@@ -63,8 +67,12 @@ func detectValueSchema(ctx context.Context, q database.Querier) (valueSchema, er
 		       EXISTS (SELECT 1 FROM information_schema.columns
 		               WHERE table_schema = current_schema()
 		                 AND table_name = 'activities'
-		                 AND column_name = 'streams_rev')`).Scan(
-		&s.Decisions, &s.DeviceRules, &s.CheckCache, &s.AutoCorrection, &s.StreamsRev)
+		                 AND column_name = 'streams_rev'),
+		       EXISTS (SELECT 1 FROM information_schema.columns
+		               WHERE table_schema = current_schema()
+		                 AND table_name = 'activities'
+		                 AND column_name = 'stream_time_rev')`).Scan(
+		&s.Decisions, &s.DeviceRules, &s.CheckCache, &s.AutoCorrection, &s.StreamsRev, &s.StreamTimeRange)
 	if err != nil {
 		return s, fmt.Errorf("detect value schema: %w", err)
 	}
@@ -94,7 +102,8 @@ func (t schemaTx) emptyRead(sql string) bool {
 	return (!t.s.Decisions && strings.Contains(sql, "activity_value_decisions")) ||
 		(!t.s.DeviceRules && strings.Contains(sql, "device_value_rules")) ||
 		(!t.s.CheckCache && strings.Contains(sql, "activity_value_check_cache")) ||
-		(!t.s.AutoCorrection && strings.Contains(sql, "enable_value_auto_correction"))
+		(!t.s.AutoCorrection && strings.Contains(sql, "enable_value_auto_correction")) ||
+		(!t.s.StreamTimeRange && strings.Contains(sql, "stream_time_rev"))
 }
 
 // rewrite replaces the stream revision of a database without it by 0.
