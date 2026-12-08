@@ -88,6 +88,8 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'feature_not_offered',
   'unknown_category',
   'duplicate_category',
+  'bbox_invalid',
+  'no_source',
 ]
 
 export const ALL_CATEGORIES = [

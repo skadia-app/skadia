@@ -81,6 +81,8 @@ interface PlanPreviewProps {
   loading?: boolean
   /** The plan request failed: a rejected change names its reason. */
   error?: unknown
+  /** Text of a rejected change; defaults to the geodata API error text. */
+  errorText?: (err: unknown) => string
   /** Label of an area id (existing area or catalogue region). */
   areaLabel: (id: string) => string
   /** Set together with `onIgnoreDiskChange` to offer "Trotzdem starten" when the plan does not fit. */
@@ -92,6 +94,7 @@ export default function PlanPreview({
   plan,
   loading,
   error,
+  errorText = geodataApiErrorText,
   areaLabel,
   ignoreDisk,
   onIgnoreDiskChange,
@@ -103,7 +106,7 @@ export default function PlanPreview({
     return (
       <p role="alert" className="text-xs text-red-600 dark:text-red-400">
         {geodataApiErrorCode(error)
-          ? t('geodata.plan.rejected', { reason: geodataApiErrorText(error) })
+          ? t('geodata.plan.rejected', { reason: errorText(error) })
           : t('geodata.plan.loadError')}
       </p>
     )

@@ -1,5 +1,5 @@
 // "Region hinzufügen" and, prefilled, "Funktionen ändern": region choice
-// (several regions at once when adding),
+// (several catalogue regions at once, or a rectangle drawn on a map),
 // features with presets and requirements, automatic updates, categories as
 // an expert option, and the plan of the change ("Was passiert").
 import { useId, useMemo, useState } from 'react'
@@ -10,13 +10,17 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { useDebounce } from '@/lib/useDebounce'
 import { useToast } from '@/lib/toast'
+import { i18n } from '@/i18n/i18n'
 import {
   GEODATA_AREAS_KEY,
   GEODATA_CATALOG_KEY,
   GEODATA_PLAN_KEY,
   GEODATA_STORAGE_KEY,
   type CreateGeoAreaRequest,
+  type CreateGeoBBoxAreaRequest,
+  GEO_BBOX_API_ERRORS,
   type GeoArea,
+  type GeoBBox,
   type GeoCatalogEntry,
   type GeoDefaults,
   type GeoFeature,
@@ -25,13 +29,17 @@ import {
   createGeoArea,
   dependentsOf,
   geodataApiErrorCode,
+  geodataApiErrorDetails,
   geodataApiStatus,
   fetchGeodataCatalog,
+  maxBBoxSqDegFrom,
   planGeodataChanges,
   sortFeatures,
   updateGeoArea,
   withRequirements,
 } from '@/api/geodata'
+import { getAdminSettings } from '@/api/adminSettings'
+import BBoxPicker, { BBOX_MAX_LAT, BBOX_MAX_LON, BBOX_MIN_SIDE_DEG, bboxAreaSqDeg, validateBBox } from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
 import PlanPreview from './PlanPreview'
 import {
@@ -46,6 +54,42 @@ import {
   geodataApiErrorText,
   regionName,
 } from './geodataLabels'
+
+/** Query key of the admin settings (shared with the settings pages). */
+const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
+
+/** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
+const NEW_RECTANGLE_PLAN_ID = 'new-1'
+
+type AddTab = 'catalog' | 'bbox'
+
+const inputClass =
+  'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
+
+/**
+ * Text of an error of the geodata admin API; a refused rectangle names the
+ * broken rule with the picker's texts.
+ */
+export function rectangleAwareErrorText(err: unknown, bbox: GeoBBox | null, locale: string): string {
+  if (geodataApiErrorCode(err) !== GEO_BBOX_API_ERRORS.bboxInvalid) return geodataApiErrorText(err)
+  const details = geodataApiErrorDetails(err) ?? {}
+  const fmt = (n: number, digits = 2) => new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(n)
+  const max = typeof details.max_sq_deg === 'number' ? details.max_sq_deg : null
+  switch (details.rule) {
+    case 'range':
+      return i18n.t('geodata.bboxPicker.errors.range', { lon: fmt(BBOX_MAX_LON), lat: fmt(BBOX_MAX_LAT) })
+    case 'side':
+      return i18n.t('geodata.bboxPicker.errors.side', { min: fmt(BBOX_MIN_SIDE_DEG) })
+    case 'area':
+      if (bbox && max !== null) {
+        return i18n.t('geodata.bboxPicker.errors.area', { area: fmt(bboxAreaSqDeg(bbox), 1), max: fmt(max, 1) })
+      }
+      break
+    default:
+      break
+  }
+  return geodataApiErrorText(err)
+}
 
 /** Delay between the last change in the dialog and the plan request. */
 export const PLAN_DEBOUNCE_MS = 500
@@ -121,13 +165,19 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const titleId = useId()
+  const tabsId = useId()
+  const nameId = useId()
+  const nameHintId = useId()
   const autoId = useId()
   const allCatsId = useId()
 
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
+  const [tab, setTab] = useState<AddTab>('catalog')
   const [regionIds, setRegionIds] = useState<string[]>([])
+  const [bbox, setBBox] = useState<GeoBBox | null>(null)
+  const [rectLabel, setRectLabel] = useState('')
   const [features, setFeatures] = useState<GeoFeature[]>(() =>
     area ? sortFeatures(area.features) : presets[0].features,
   )
@@ -145,6 +195,14 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     queryFn: fetchGeodataCatalog,
     enabled: mode === 'add',
   })
+
+  const { data: adminSettings } = useQuery({
+    queryKey: ADMIN_SETTINGS_KEY,
+    queryFn: getAdminSettings,
+    enabled: mode === 'add',
+    staleTime: 60_000,
+  })
+  const maxSqDeg = maxBBoxSqDegFrom(adminSettings)
 
   const catalogEntry = (id: string) => catalog?.find(c => c.id === id)
   const selectedRegions: GeoCatalogEntry[] = regionIds
@@ -168,6 +226,18 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     ...(hasOSM ? { auto_update: autoUpdate } : {}),
     ...(allSelected ? {} : { categories: categoriesValue }),
   })
+  const rectName = rectLabel.trim()
+  const rectangleReady =
+    mode === 'add' && tab === 'bbox' && bbox !== null && validateBBox(bbox, maxSqDeg) === null && rectName !== ''
+  const rectangleBody = (): CreateGeoBBoxAreaRequest => ({
+    kind: 'bbox',
+    label: rectName,
+    bbox: bbox as GeoBBox,
+    features,
+    ...(hasOSM ? { auto_update: autoUpdate } : {}),
+    ...(allSelected ? {} : { categories: categoriesValue }),
+  })
+  const addReady = tab === 'catalog' ? regionIds.length > 0 : rectangleReady
   const patchBody: UpdateGeoAreaRequest = {}
   if (mode === 'edit' && area) {
     if (!sameSet(features, area.features)) patchBody.features = features
@@ -177,14 +247,15 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     }
     if (hasOSM && autoUpdate !== area.auto_update) patchBody.auto_update = autoUpdate
   }
-  const hasChanges = mode === 'add' ? regionIds.length > 0 : Object.keys(patchBody).length > 0
+  const hasChanges = mode === 'add' ? addReady : Object.keys(patchBody).length > 0
   // Only feature and category changes cause work; automatic updates alone need no plan.
-  const planNeeded =
-    mode === 'add' ? regionIds.length > 0 : patchBody.features !== undefined || patchBody.categories !== undefined
+  const planNeeded = mode === 'add' ? addReady : patchBody.features !== undefined || patchBody.categories !== undefined
   const changes: GeoPlanChange[] = !planNeeded
     ? []
     : mode === 'add'
-      ? regionIds.map(id => ({ op: 'add', id, area: createBodyFor(id) }))
+      ? tab === 'bbox'
+        ? [{ op: 'add', area: rectangleBody() }]
+        : regionIds.map(id => ({ op: 'add', id, area: createBodyFor(id) }))
       : area
         ? [{ op: 'update', id: area.id, area: patchBody }]
         : []
@@ -221,6 +292,11 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const saveMutation = useMutation({
     mutationFn: async (): Promise<number> => {
       const override = plan && !plan.ok && ignoreDisk ? { ignore_disk_check: true } : {}
+      if (mode === 'add' && tab === 'bbox') {
+        if (!rectangleReady) throw new Error('no rectangle')
+        await createGeoArea({ ...rectangleBody(), ...override })
+        return 1
+      }
       if (mode === 'add') {
         if (regionIds.length === 0) throw new Error('no region')
         // One request per region, in order; the first refusal stops the rest.
@@ -255,7 +331,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     onError: err => {
       setConfirmRemoveOSM(false)
       if (!(err instanceof AddRegionError)) {
-        setSubmitError(geodataApiErrorText(err))
+        setSubmitError(errorText(err))
         return
       }
       const reason = geodataApiErrorText(err.reason)
@@ -299,7 +375,9 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     saveMutation.mutate()
   }
 
+  const errorText = (err: unknown) => rectangleAwareErrorText(err, bbox, i18n.language || 'de')
   const areaLabel = (id: string) => {
+    if (mode === 'add' && tab === 'bbox' && id === NEW_RECTANGLE_PLAN_ID) return rectName
     const existing = areas.find(a => a.id === id)
     return existing ? areaName(existing, catalogEntry(existing.region_id ?? '')) : regionLabel(id)
   }
@@ -308,7 +386,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const canSubmit =
     hasChanges &&
     features.length > 0 &&
-    (mode === 'edit' || regionIds.length > 0) &&
+    (mode === 'edit' || addReady) &&
     !(hasOSM && explicitCategories !== null && explicitCategories.length === 0) &&
     !planBlocks &&
     !planPending &&
@@ -336,22 +414,92 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
 
         <div className="space-y-5 overflow-y-auto pr-1">
           {mode === 'add' && (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-2">
-                {t('geodata.dialog.region')}
-              </legend>
-              <CatalogRegionList
-                catalog={catalog}
-                loading={catalogLoading}
-                selected={regionIds}
-                onChange={setRegionIds}
-              />
-              {selectedRegions.length > 0 && (
-                <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                  {t('geodata.dialog.selected', { label: listFormat.format(selectedRegions.map(r => regionName(r))) })}
-                </p>
+            <div className="space-y-3">
+              <div
+                role="tablist"
+                aria-label={t('geodata.dialog.tabsLabel')}
+                className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800"
+              >
+                {(['catalog', 'bbox'] as const).map(key => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    id={`${tabsId}-tab-${key}`}
+                    aria-selected={tab === key}
+                    aria-controls={`${tabsId}-panel-${key}`}
+                    onClick={() => setTab(key)}
+                    className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium cursor-pointer ${
+                      tab === key
+                        ? 'border-accent-DEFAULT text-neutral-900 dark:text-neutral-100'
+                        : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                    }`}
+                  >
+                    {key === 'catalog' ? t('geodata.dialog.tabCatalog') : t('geodata.dialog.tabBBox')}
+                  </button>
+                ))}
+              </div>
+              {tab === 'catalog' ? (
+                <fieldset
+                  id={`${tabsId}-panel-catalog`}
+                  role="tabpanel"
+                  aria-labelledby={`${tabsId}-tab-catalog`}
+                  className="space-y-2"
+                >
+                  <legend className="sr-only">{t('geodata.dialog.region')}</legend>
+                  <CatalogRegionList
+                    catalog={catalog}
+                    loading={catalogLoading}
+                    selected={regionIds}
+                    onChange={setRegionIds}
+                  />
+                  {selectedRegions.length > 0 && (
+                    <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                      {t('geodata.dialog.selected', {
+                        label: listFormat.format(selectedRegions.map(r => regionName(r))),
+                      })}
+                    </p>
+                  )}
+                </fieldset>
+              ) : (
+                <div
+                  id={`${tabsId}-panel-bbox`}
+                  role="tabpanel"
+                  aria-labelledby={`${tabsId}-tab-bbox`}
+                  className="space-y-3"
+                >
+                  <BBoxPicker
+                    value={bbox}
+                    onChange={setBBox}
+                    areas={areas.map(a => ({ id: a.id, label: areaLabel(a.id), bbox: a.bbox }))}
+                    maxSqDeg={maxSqDeg}
+                  />
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={nameId}
+                      className="block text-sm font-medium text-neutral-800 dark:text-neutral-200"
+                    >
+                      {t('geodata.dialog.rectName')}
+                    </label>
+                    <input
+                      id={nameId}
+                      type="text"
+                      value={rectLabel}
+                      onChange={e => setRectLabel(e.target.value)}
+                      aria-describedby={nameHintId}
+                      placeholder={t('geodata.dialog.rectNamePlaceholder')}
+                      className={`${inputClass} w-full`}
+                    />
+                    <p id={nameHintId} className="text-xs text-neutral-500 dark:text-neutral-400">
+                      {t('geodata.dialog.rectNameHint')}
+                    </p>
+                  </div>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('geodata.dialog.rectOverlapNote')}
+                  </p>
+                </div>
               )}
-            </fieldset>
+            </div>
           )}
 
           <fieldset className="space-y-2">
@@ -515,13 +663,18 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                 plan={plan}
                 loading={planPending}
                 error={planQuery.isError ? planQuery.error : undefined}
+                errorText={errorText}
                 areaLabel={areaLabel}
                 ignoreDisk={ignoreDisk}
                 onIgnoreDiskChange={setIgnoreDisk}
               />
             ) : (
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                {mode === 'add' ? t('geodata.dialog.chooseRegion') : t('geodata.plan.noWork')}
+                {mode === 'add'
+                  ? tab === 'bbox'
+                    ? t('geodata.dialog.chooseSection')
+                    : t('geodata.dialog.chooseRegion')
+                  : t('geodata.plan.noWork')}
               </p>
             )}
           </section>
