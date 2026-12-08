@@ -1,0 +1,172 @@
+package geodata
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func testVersionArea(id string, gen int64, b BBox, fs ...Feature) Area {
+	return Area{ID: id, OSMGeneration: gen, BBox: b, Features: append([]Feature{FeatureOSMData}, fs...),
+		DerivedGeneration: map[Feature]int64{}}
+}
+
+// mustVersion computes the version of one cell; kinds used here read no
+// database (nil Querier).
+func mustVersion(t *testing.T, env VersionEnv, kind CellKind, cell string, areas []Area) string {
+	t.Helper()
+	got, err := InputVersions(context.Background(), nil, env, kind, []string{cell}, areas)
+	if err != nil {
+		t.Fatalf("InputVersions(%s %s): %v", kind, cell, err)
+	}
+	v, ok := got[cell]
+	if !ok || len(v) != 64 {
+		t.Fatalf("InputVersions(%s %s) = %v", kind, cell, got)
+	}
+	return v
+}
+
+func TestInputAreas(t *testing.T) {
+	inside := testVersionArea("in", 1, BBox{MinLon: 10.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8})
+	neighbour := testVersionArea("nb", 1, BBox{MinLon: 11.2, MinLat: 48.2, MaxLon: 11.8, MaxLat: 48.8})
+	touching := testVersionArea("touch", 1, BBox{MinLon: 12, MinLat: 47, MaxLon: 12.5, MaxLat: 47.5})
+	far := testVersionArea("far", 1, BBox{MinLon: 13.2, MinLat: 47.2, MaxLon: 13.8, MaxLat: 47.8})
+	never := testVersionArea("never", 0, BBox{MinLon: 10.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8})
+	noOSM := Area{ID: "no-osm", OSMGeneration: 3, Features: []Feature{FeatureElevation},
+		BBox: BBox{MinLon: 10.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8}}
+	areas := []Area{far, touching, never, noOSM, neighbour, inside}
+
+	ids := func(as []Area) []string {
+		out := make([]string, len(as))
+		for i, a := range as {
+			out[i] = a.ID
+		}
+		return out
+	}
+	tile := Cell{Kind: KindRoutingTile, Lat: 47, Lon: 10}
+	if got := ids(InputAreas(tile, areas)); len(got) != 2 || got[0] != "in" || got[1] != "nb" {
+		t.Fatalf("tile input areas = %v, want [in nb]", got)
+	}
+	seg := Cell{Kind: KindBRouterSegment, Lat: 45, Lon: 5}
+	nearSeg := testVersionArea("near", 1, BBox{MinLon: 10.05, MinLat: 46, MaxLon: 10.5, MaxLat: 46.5})
+	beyond := testVersionArea("beyond", 1, BBox{MinLon: 10.2, MinLat: 46, MaxLon: 10.5, MaxLat: 46.5})
+	if got := ids(InputAreas(seg, []Area{beyond, nearSeg})); len(got) != 1 || got[0] != "near" {
+		t.Fatalf("segment input areas = %v, want [near]", got)
+	}
+	if got := InputAreas(Cell{Kind: KindDEMCell, Lat: 47, Lon: 10}, areas); got != nil {
+		t.Fatalf("dem input areas = %v", got)
+	}
+}
+
+func TestInputVersions_Coverage(t *testing.T) {
+	env := VersionEnv{}
+	b := BBox{MinLon: 10.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8}
+	nbBox := BBox{MinLon: 11.2, MinLat: 47.2, MaxLon: 11.8, MaxLat: 47.8}
+	farBox := BBox{MinLon: 13.2, MinLat: 47.2, MaxLon: 13.8, MaxLat: 47.8}
+	base := []Area{testVersionArea("a", 2, b, FeatureCoverage), testVersionArea("nb", 1, nbBox), testVersionArea("far", 1, farBox)}
+	v0 := mustVersion(t, env, KindCoverageTile, "47_10", base)
+	if v := mustVersion(t, env, KindCoverageTile, "47_10", base); v != v0 {
+		t.Fatal("version not stable")
+	}
+	// Order of the areas does not matter.
+	if v := mustVersion(t, env, KindCoverageTile, "47_10", []Area{base[2], base[1], base[0]}); v != v0 {
+		t.Fatal("version depends on area order")
+	}
+
+	changed := func(name string, areas []Area, want bool) {
+		t.Helper()
+		if got := mustVersion(t, env, KindCoverageTile, "47_10", areas) != v0; got != want {
+			t.Fatalf("%s: version changed = %v, want %v", name, got, want)
+		}
+	}
+	changed("own import", []Area{testVersionArea("a", 3, b, FeatureCoverage), base[1], base[2]}, true)
+	changed("neighbour import", []Area{base[0], testVersionArea("nb", 2, nbBox), base[2]}, true)
+	changed("far import", []Area{base[0], base[1], testVersionArea("far", 2, farBox)}, false)
+	changed("neighbour removed", []Area{base[0], base[2]}, true)
+	changed("new area without import", append(base, testVersionArea("new", 0, b)), false)
+	changed("derived generation", []Area{func() Area { a := base[0]; a.DerivedGeneration = map[Feature]int64{FeatureCoverage: 2}; return a }(), base[1], base[2]}, false)
+
+	old := BuildVersion[KindCoverageTile]
+	BuildVersion[KindCoverageTile] = old + 1
+	t.Cleanup(func() { BuildVersion[KindCoverageTile] = old })
+	changed("build version", base, true)
+}
+
+func TestInputVersions_DEMAndSegmentDownload(t *testing.T) {
+	v := mustVersion(t, VersionEnv{}, KindDEMCell, "N47E010", nil)
+	if w := mustVersion(t, VersionEnv{}, KindDEMCell, "N47E010", []Area{testVersionArea("a", 4, BBox{MinLon: 10, MinLat: 47, MaxLon: 11, MaxLat: 48})}); w != v {
+		t.Fatal("dem version depends on areas")
+	}
+	got, err := InputVersions(context.Background(), nil, VersionEnv{Mode: BRouterModeDownload}, KindBRouterSegment, []string{"E10_N45"}, nil)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("download mode segment versions = %v, %v; want none", got, err)
+	}
+	if _, err := InputVersions(context.Background(), nil, VersionEnv{}, KindCoverageTile, []string{"../47_10"}, nil); err == nil {
+		t.Fatal("invalid cell accepted")
+	}
+}
+
+func writeVersionFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInputVersions_SegmentBuild(t *testing.T) {
+	base := t.TempDir()
+	env := VersionEnv{
+		Dirs:        Dirs{DEM: filepath.Join(base, "dem")},
+		ProfilesDir: filepath.Join(base, "profiles"),
+		BRouterJar:  filepath.Join(base, "brouter.jar"),
+		Mode:        BRouterModeBuild,
+	}
+	for _, f := range segmentProfileFiles {
+		writeVersionFile(t, filepath.Join(env.ProfilesDir, f), f+" v1")
+	}
+	writeVersionFile(t, env.BRouterJar, "jar v1")
+	writeVersionFile(t, filepath.Join(env.Dirs.DEM, "glo30", "N47E012.hgt"), "hgt")
+
+	seq := int64(100)
+	ts := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	area := testVersionArea("a", 2, BBox{MinLon: 12.2, MinLat: 47.2, MaxLon: 12.8, MaxLat: 47.8})
+	area.OSMImportedSources = map[string]ImportedSource{"a": {Sequence: &seq, SourceTimestamp: &ts}}
+	areas := []Area{area}
+	v0 := mustVersion(t, env, KindBRouterSegment, "E10_N45", areas)
+
+	changed := func(name string, want bool) {
+		t.Helper()
+		v := mustVersion(t, env, KindBRouterSegment, "E10_N45", areas)
+		if (v != v0) != want {
+			t.Fatalf("%s: version changed = %v, want %v", name, v != v0, want)
+		}
+		v0 = v
+	}
+	writeVersionFile(t, filepath.Join(env.ProfilesDir, "custom.brf"), "uploaded")
+	changed("unrelated profile added", false)
+	writeVersionFile(t, filepath.Join(env.ProfilesDir, "trekking.brf"), "trekking v2")
+	changed("build profile changed", true)
+	writeVersionFile(t, filepath.Join(env.ProfilesDir, "lookups.dat"), "lookups v2")
+	changed("lookup table changed", true)
+	writeVersionFile(t, env.BRouterJar, "jar v2 longer")
+	changed("jar changed", true)
+	writeVersionFile(t, filepath.Join(env.Dirs.DEM, "sonny-05", "N49E014.hgt"), "fine")
+	changed("higher-resolution elevation added", true)
+	writeVersionFile(t, filepath.Join(env.Dirs.DEM, "sonny-1", "N48E013.hgt"), "unread")
+	changed("elevation in a directory the build does not read", false)
+	writeVersionFile(t, filepath.Join(env.Dirs.DEM, "glo30", "N50E012.hgt"), "outside")
+	changed("elevation outside the cell", false)
+	seq2 := int64(101)
+	areas[0].OSMImportedSources = map[string]ImportedSource{"a": {Sequence: &seq2, SourceTimestamp: &ts}}
+	changed("source state", true)
+	areas[0].OSMGeneration = 3
+	changed("generation", true)
+	if v := mustVersion(t, env, KindBRouterSegment, "E15_N45", areas); v == v0 {
+		t.Fatal("another cell has the same version")
+	}
+}
