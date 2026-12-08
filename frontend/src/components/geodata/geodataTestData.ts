@@ -15,6 +15,10 @@ export const BACKEND_PLAN_WARNINGS: { code: string; params: Record<string, unkno
   { code: 'disk_check_failed', params: { errors: ['statfs /data/osm: permission denied'] } },
   { code: 'shared_cells', params: { area: 'region-b', kind: 'coverage_cell', areas: ['region-c'] } },
   { code: 'categories_unknown', params: { area: 'region-b' } },
+  { code: 'outside_coverage', params: { area: 'region-b' } },
+  { code: 'source_missing', params: { area: 'region-b', source: 'region-c' } },
+  { code: 'approximate_border', params: { area: 'region-b', a: 'AT', b: 'IT' } },
+  { code: 'inside_area', params: { area: 'region-c' } },
 ]
 
 /**
@@ -33,6 +37,7 @@ export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
   'no_data',
   'failed_before_adoption',
   'categories_unknown',
+  'sources_invalid',
   'step_failed',
   'step_unavailable',
   'volume_not_configured',
@@ -87,6 +92,8 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'feature_not_offered',
   'unknown_category',
   'duplicate_category',
+  'bbox_invalid',
+  'no_source',
 ]
 
 export const ALL_CATEGORIES = [
@@ -213,31 +220,61 @@ export function makePlan(overrides: Partial<GeoPlan> = {}): GeoPlan {
   }
 }
 
+/** Catalogue entry with the given fields; a country in Europe by default. */
+export function catalogEntry(overrides: Partial<GeoCatalogEntry> & { id: string }): GeoCatalogEntry {
+  return {
+    label: overrides.id,
+    name: overrides.id,
+    continent: 'europe',
+    parent: 'europe',
+    class: 'country',
+    iso: [],
+    bbox: { min_lon: 10, min_lat: 46, max_lon: 11, max_lat: 47 },
+    size_mb: 0,
+    installed: false,
+    source_missing: false,
+    ...overrides,
+  }
+}
+
+/**
+ * Synthetic catalogue: countries in two continents, a country with a
+ * subdivision that has its own subdivision, a top-level country, a
+ * territory, a collection and a continent, and an entry no longer available.
+ */
 export const CATALOG: GeoCatalogEntry[] = [
-  {
+  catalogEntry({
     id: 'region-a',
     label: 'Region A',
-    continent: 'Europe',
+    name: 'Region A',
     bbox: { min_lon: 9.5, min_lat: 46.3, max_lon: 17.2, max_lat: 49.1 },
     size_mb: 690,
     installed: true,
-  },
-  {
+  }),
+  catalogEntry({
     id: 'region-b',
     label: 'Region B',
-    continent: 'Europe',
+    name: 'Region B',
     bbox: { min_lon: 13.3, min_lat: 45.4, max_lon: 16.6, max_lat: 46.9 },
     size_mb: 380,
-    installed: false,
-  },
-  {
+  }),
+  catalogEntry({
     id: 'region-c',
     label: 'Region C',
-    continent: 'Asia',
+    name: 'Region C',
+    continent: 'asia',
+    parent: 'asia',
     bbox: { min_lon: 80, min_lat: 26, max_lon: 88, max_lat: 31 },
     size_mb: 120,
-    installed: false,
-  },
+  }),
+  catalogEntry({ id: 'region-b-north', name: 'Region B North', parent: 'region-b', class: 'subdivision' }),
+  catalogEntry({ id: 'region-b-north-coast', name: 'Region B Coast', parent: 'region-b-north', class: 'subdivision' }),
+  catalogEntry({ id: 'russia', name: 'Russian Federation', continent: 'russia', parent: '', iso: ['RU'] }),
+  catalogEntry({ id: 'azores', name: 'Azores', class: 'territory' }),
+  catalogEntry({ id: 'alps', name: 'Alps', class: 'collection' }),
+  catalogEntry({ id: 'europe', name: 'Europe', parent: '', class: 'continent', size_mb: 28000 }),
+  catalogEntry({ id: 'asia', name: 'Asia', continent: 'asia', parent: '', class: 'continent' }),
+  catalogEntry({ id: 'san-marino', name: 'San Marino', iso: ['SM'], source_missing: true }),
 ]
 
 /** Capabilities with the given features configured and available. */

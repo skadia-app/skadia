@@ -4,7 +4,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle } from 'lucide-react'
-import type { GeoPlan } from '@/api/geodata'
+import type { GeoPlan, GeoPlanSource } from '@/api/geodata'
 import { geodataApiErrorCode } from '@/api/geodata'
 import {
   formatApproxDuration,
@@ -12,6 +12,7 @@ import {
   geodataApiErrorText,
   planStepLabel,
   planWarningText,
+  regionName,
   volumeList,
 } from './geodataLabels'
 
@@ -81,8 +82,12 @@ interface PlanPreviewProps {
   loading?: boolean
   /** The plan request failed: a rejected change names its reason. */
   error?: unknown
+  /** Text of a rejected change; defaults to the geodata API error text. */
+  errorText?: (err: unknown) => string
   /** Label of an area id (existing area or catalogue region). */
   areaLabel: (id: string) => string
+  /** Name of a source of a planned area; defaults to the catalogue name by id. */
+  sourceName?: (source: GeoPlanSource) => string
   /** Set together with `onIgnoreDiskChange` to offer "Trotzdem starten" when the plan does not fit. */
   ignoreDisk?: boolean
   onIgnoreDiskChange?: (value: boolean) => void
@@ -92,18 +97,20 @@ export default function PlanPreview({
   plan,
   loading,
   error,
+  errorText = geodataApiErrorText,
   areaLabel,
+  sourceName = src => regionName({ id: src.id, label: src.label }),
   ignoreDisk,
   onIgnoreDiskChange,
 }: PlanPreviewProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const overrideId = useId()
 
   if (error) {
     return (
       <p role="alert" className="text-xs text-red-600 dark:text-red-400">
         {geodataApiErrorCode(error)
-          ? t('geodata.plan.rejected', { reason: geodataApiErrorText(error) })
+          ? t('geodata.plan.rejected', { reason: errorText(error) })
           : t('geodata.plan.loadError')}
       </p>
     )
@@ -134,6 +141,17 @@ export default function PlanPreview({
   if (s.seconds != null) parts.push(t('geodata.plan.duration', { duration: formatApproxDuration(s.seconds) }))
 
   const multipleAreas = plan.areas.filter(a => a.steps.length > 0).length > 1
+  const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
+  const sourceText = (src: GeoPlanSource) =>
+    t('geodata.plan.sourceItem', {
+      name: sourceName(src),
+      detail:
+        src.state === 'present'
+          ? t('geodata.plan.sourcePresent')
+          : (src.download_bytes ?? 0) > 0
+            ? formatBytes(src.download_bytes)
+            : t('geodata.plan.sourceSizeUnknown'),
+    })
 
   return (
     <div className="space-y-2 text-sm" aria-busy={loading || undefined}>
@@ -164,6 +182,11 @@ export default function PlanPreview({
                     </li>
                   ))}
                 </ol>
+                {(area.sources ?? []).length > 0 && (
+                  <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                    {t('geodata.plan.sources', { sources: listFormat.format((area.sources ?? []).map(sourceText)) })}
+                  </p>
+                )}
               </div>
             ))}
         </>

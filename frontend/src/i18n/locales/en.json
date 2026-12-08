@@ -10247,6 +10247,7 @@
     },
     "steps": {
       "source_fetch": "Load map file",
+      "osm_extract": "Create the section",
       "osm_import": "Import map data",
       "osm_enrich": "Enrich",
       "dem_download": "Elevation data",
@@ -10260,6 +10261,7 @@
     },
     "planSteps": {
       "source_fetch": "Load map file",
+      "osm_extract": "Create the section",
       "osm_import": "Import map data",
       "osm_enrich": "Enrich",
       "dem_download_one": "Elevation data ({{count}} cell)",
@@ -10333,7 +10335,8 @@
       "step_failedNoStep": "A step failed. Check the server log for details.",
       "step_unavailableNoStep": "A step is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
       "osm_import_failed": "Importing the map data failed. Check the server log for details.",
-      "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”."
+      "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”.",
+      "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again."
     },
     "plan": {
       "title": "What happens",
@@ -10355,7 +10358,11 @@
       "freed": "frees {{size}}",
       "conditional": "(only with new data)",
       "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate.",
-      "rejected": "Not possible like this: {{reason}}"
+      "rejected": "Not possible like this: {{reason}}",
+      "sourceSizeUnknown": "size unknown",
+      "sourcePresent": "present",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Sources: {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
@@ -10366,7 +10373,12 @@
       "source_shared": "{{area}}: the map file is kept because {{areas}} uses it.",
       "size_unknown": "The size of the map file {{source}} is unknown; download and disk space are calculated without it.",
       "disk_check_failed": "The free space could not be checked on every drive.",
-      "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again."
+      "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again.",
+      "inside_area": "The section lies entirely within {{area}}; this is only useful for other functions.",
+      "approximate_border": "The border between {{a}} and {{b}} is only approximate. Add one of the countries as a whole region to make it exact.",
+      "source_missingNoSource": "{{area}}: a region of this area no longer exists; its map file can no longer be downloaded. Add the area again.",
+      "source_missing": "{{area}}: the region {{source}} no longer exists; its map file can no longer be downloaded. Add the area again.",
+      "outside_coverage": "Parts of the section lie outside the available map data (open sea is the usual case)."
     },
     "presets": {
       "all": "Everything (server standard)",
@@ -10386,6 +10398,14 @@
       "installed": "already present",
       "selected": "Selected: {{label}}",
       "chooseRegion": "Choose a region.",
+      "chooseSection": "Draw a section and give it a name.",
+      "rectOverlapNote": "If the section overlaps other areas, the map data of the overlap is stored twice.",
+      "rectNameHint": "The name is visible to all users of this server.",
+      "rectNamePlaceholder": "e.g. Dolomites",
+      "rectName": "Name",
+      "tabBBox": "Draw a section",
+      "tabCatalog": "Choose a country",
+      "tabsLabel": "Kind of area",
       "features": "Functions",
       "requiredBy": "Needed by: {{features}}",
       "notOffered": "Not offered on this server",
@@ -10406,6 +10426,11 @@
       "addedBefore": "Already added: {{labels}}.",
       "selectVisible": "Select all shown",
       "clearSelection": "Clear selection",
+      "showSubdivisions": "Show subregions of {{name}}",
+      "largeGroupNote": "These regions overlap countries; their map files are large.",
+      "largeGroup": "Large collections",
+      "searchResults": "Search results",
+      "groupOther": "Other",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data."
     },
     "bboxPicker": {
@@ -10433,6 +10458,45 @@
         "side": "Each side must be at least {{min}}° long.",
         "area": "The section covers {{area}} square degrees; at most {{max}} are allowed."
       }
+    },
+    "regions": {
+      "africa": "Africa",
+      "antarctica": "Antarctica",
+      "asia": "Asia",
+      "australia-oceania": "Australia and Oceania",
+      "central-america": "Central America",
+      "europe": "Europe",
+      "north-america": "North America",
+      "russia": "Russia",
+      "south-america": "South America",
+      "alps": "Alps",
+      "britain-and-ireland": "Britain and Ireland",
+      "central-asia": "Central Asia",
+      "dach": "Germany, Austria, Switzerland",
+      "east-africa": "East Africa",
+      "great-britain": "Great Britain",
+      "north-africa": "North Africa",
+      "southeast-asia": "Southeast Asia",
+      "us-midwest": "USA – Midwest",
+      "us-northeast": "USA – Northeast",
+      "us-pacific": "USA – Pacific",
+      "us-south": "USA – South",
+      "us-west": "USA – West",
+      "american-oceania": "American Oceania",
+      "azores": "Azores",
+      "canary-islands": "Canary Islands",
+      "comores": "Comoros",
+      "guernsey-jersey": "Guernsey and Jersey",
+      "isle-of-man": "Isle of Man",
+      "kosovo": "Kosovo",
+      "gcc-states": "Gulf States",
+      "haiti-and-domrep": "Haiti and Dominican Republic",
+      "israel-and-palestine": "Israel and Palestine",
+      "malaysia-singapore-brunei": "Malaysia, Singapore and Brunei",
+      "senegal-and-gambia": "Senegal and Gambia",
+      "ireland": "Ireland and Northern Ireland",
+      "north-macedonia": "North Macedonia",
+      "south-africa": "South Africa and Lesotho"
     },
     "categoryGroups": {
       "pois": "Places",
@@ -10525,6 +10589,8 @@
       "unknown_category": "Unknown category.",
       "duplicate_category": "A category is given twice.",
       "unknown_region": "This region is not in the catalogue.",
+      "no_source": "There is no map file for this section: it lies outside every country of the catalogue.",
+      "bbox_invalid": "The section is not valid.",
       "unexpected": "Unexpected error. Please try again.",
       "adoption_pending": "The existing geodata is still being taken over. Areas can be added or changed only after that.",
       "geodata_unavailable": "Geodata management is not available on this server.",

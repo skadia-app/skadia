@@ -1,6 +1,7 @@
 // Admin API of the geodata areas: catalogue, areas, plan preview, actions,
 // storage and the server standard for new areas. All routes live under
 // /api/v1/admin/geodata and require an admin session.
+import type { SettingsResponse } from './adminSettings'
 import { ApiError, apiClient } from './client'
 
 // ── Features, ops and states ─────────────────────────────────────────────────
@@ -49,6 +50,7 @@ export type GeoSourceState = 'known' | 'present' | 'failed'
 /** Step of applying an area, as stored in `last_error.step` and `continues_at`. */
 export type GeoStep =
   | 'source_fetch'
+  | 'osm_extract'
   | 'osm_import'
   | 'osm_enrich'
   | 'dem_download'
@@ -71,7 +73,23 @@ export const GEO_ERROR_CODES = {
   noData: 'no_data',
   failedBeforeAdoption: 'failed_before_adoption',
   categoriesUnknown: 'categories_unknown',
+  /** The area's sources do not fit its kind; the admin recreates the area. */
+  sourcesInvalid: 'sources_invalid',
 } as const
+
+/** Codes of the geodata admin API for a rectangle the server refuses (422). */
+export const GEO_BBOX_API_ERRORS = {
+  /** `details: {rule: "range"|"side"|"area", max_sq_deg?}`. */
+  bboxInvalid: 'bbox_invalid',
+  /** No catalogue source intersects the rectangle. */
+  noSource: 'no_source',
+} as const
+
+/** Class of a catalogue entry. */
+export type GeoRegionClass = 'country' | 'territory' | 'subdivision' | 'collection' | 'continent'
+
+/** Largest rectangle in square degrees when the setting cannot be read. */
+export const DEFAULT_MAX_BBOX_SQ_DEG = 25
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -84,12 +102,24 @@ export interface GeoBBox {
 
 export interface GeoCatalogEntry {
   id: string
+  /** German override for the former region list, else the upstream name; the server's default area label. */
   label: string
+  /** Upstream name (English). */
+  name: string
+  /** Id of the top-level ancestor (a continent, or `russia` / `antarctica`). */
   continent: string
+  /** Id of the parent entry; empty for a top-level entry. */
+  parent: string
+  class: GeoRegionClass
+  /** ISO 3166-1 alpha-2 codes; several for entries that cover more than one country. */
+  iso: string[]
   bbox: GeoBBox
+  /** Size hint of the download in MB; 0 = unknown. */
   size_mb: number
   /** An area with this id exists. */
   installed: boolean
+  /** The entry no longer exists upstream: it cannot be added. */
+  source_missing: boolean
 }
 
 /** Structured error of an area: `{code, params, message, step, at}`. */
@@ -134,10 +164,23 @@ export interface GeoAreaUpdate {
   period_seconds?: number | null
 }
 
-export interface GeoArea {
-  id: string
+/**
+ * Fields that name an area in the user's language: a catalogue area shows the
+ * localized catalogue name while its label is the catalogue default.
+ */
+export interface GeoAreaNaming {
   kind: GeoAreaKind
   label: string
+  /** Catalogue id of a catalogue area; absent for rectangles. */
+  region_id?: string | null
+  /** The label equals the catalogue default (not renamed by an admin). Absent counts as true. */
+  label_default?: boolean | null
+  /** ISO codes of the catalogue entry, when the server reports them. */
+  iso?: string[] | null
+}
+
+export interface GeoArea extends GeoAreaNaming {
+  id: string
   bbox: GeoBBox
   features: GeoFeature[]
   /** Stored list; empty = every category of this version. */
@@ -167,7 +210,8 @@ export type GeoPlanOp = 'add' | 'update' | 'remove' | 'refresh' | 'redownload' |
 
 /**
  * Hypothetical change for a plan: `add` carries the create body in `area`
- * (its `region_id` names the new area), `update` the patch body for `id`,
+ * (a catalogue add names the new area by `region_id` and `id`; a rectangle add
+ * has no id, its plan entry is `new-<n>`), `update` the patch body for `id`,
  * the other ops only `id` (`retry`: the area as stored, with its pending work).
  */
 export interface GeoPlanChange {
@@ -199,9 +243,23 @@ export interface GeoPlanStep {
   conditional?: boolean
 }
 
+/** A map file a planned area reads (rectangles: the chosen catalogue sources). */
+export interface GeoPlanSource {
+  /** Catalogue id. */
+  id: string
+  /** Server-side default label of the catalogue entry. */
+  label: string
+  state: GeoSourceState
+  /** Bytes this plan downloads for the source; 0 or absent when it is present or the size is unknown. */
+  download_bytes?: number | null
+}
+
 export interface GeoPlanArea {
+  /** Area id, catalogue id of a new catalogue area, or `new-<n>` for the n-th new rectangle. */
   id: string
   steps: GeoPlanStep[]
+  /** Sources of the area (rectangle adds). */
+  sources?: GeoPlanSource[] | null
   /** Estimated duration of the area; the figure the time limit and `long_run` use. */
   seconds: number
   basis: GeoPlanBasis
@@ -259,14 +317,27 @@ export interface GeoDefaults {
   auto_update: boolean
 }
 
-export interface CreateGeoAreaRequest {
-  kind: 'catalog'
-  region_id: string
+interface CreateGeoAreaCommon {
   features: GeoFeature[]
   categories?: string[]
   auto_update?: boolean
   ignore_disk_check?: boolean
 }
+
+export interface CreateGeoCatalogAreaRequest extends CreateGeoAreaCommon {
+  kind: 'catalog'
+  region_id: string
+}
+
+/** A rectangle; the server chooses its sources (422 `bbox_invalid` / `no_source`). */
+export interface CreateGeoBBoxAreaRequest extends CreateGeoAreaCommon {
+  kind: 'bbox'
+  /** Name shown to every user of this server. */
+  label: string
+  bbox: GeoBBox
+}
+
+export type CreateGeoAreaRequest = CreateGeoCatalogAreaRequest | CreateGeoBBoxAreaRequest
 
 export interface UpdateGeoAreaRequest {
   features?: GeoFeature[]
@@ -340,9 +411,7 @@ export interface GeoCellsBox {
 }
 
 /** An area as `GET /geodata/areas` shows it to every signed-in user. */
-export interface AvailableGeoArea {
-  label: string
-  kind: GeoAreaKind
+export interface AvailableGeoArea extends GeoAreaNaming {
   /** Features whose data is in place; they stay listed while a refresh or re-import runs. */
   features: GeoFeature[]
   source_timestamp: string | null
@@ -391,11 +460,28 @@ export async function retryMapEnrichment(): Promise<ExpertJobResponse> {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/**
+ * Largest rectangle in square degrees from the admin settings
+ * (`geodata.max_bbox_sq_deg`); the default when absent or not a positive number.
+ */
+export function maxBBoxSqDegFrom(settings: SettingsResponse | undefined): number {
+  const raw = settings?.geodata?.max_bbox_sq_deg?.value
+  const n = raw == null ? Number.NaN : Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_BBOX_SQ_DEG
+}
+
 /** Error code of a failed geodata call (`error` or `code` of the JSON body). */
 export function geodataApiErrorCode(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null
   const code = err.json?.error ?? err.json?.code
   return typeof code === 'string' ? code : null
+}
+
+/** `details` object of a failed geodata call (machine error body), if any. */
+export function geodataApiErrorDetails(err: unknown): Record<string, unknown> | null {
+  if (!(err instanceof ApiError)) return null
+  const details = err.json?.details
+  return details && typeof details === 'object' && !Array.isArray(details) ? (details as Record<string, unknown>) : null
 }
 
 /** HTTP status of a failed geodata call. */

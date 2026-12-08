@@ -10247,6 +10247,7 @@
     },
     "steps": {
       "source_fetch": "Kartendatei laden",
+      "osm_extract": "Ausschnitt erstellen",
       "osm_import": "Kartendaten importieren",
       "osm_enrich": "Anreichern",
       "dem_download": "Höhendaten",
@@ -10260,6 +10261,7 @@
     },
     "planSteps": {
       "source_fetch": "Kartendatei laden",
+      "osm_extract": "Ausschnitt erstellen",
       "osm_import": "Kartendaten importieren",
       "osm_enrich": "Anreichern",
       "dem_download_one": "Höhendaten ({{count}} Zelle)",
@@ -10333,7 +10335,8 @@
       "step_failedNoStep": "Ein Schritt ist fehlgeschlagen. Details stehen im Server-Log.",
       "step_unavailableNoStep": "Ein Schritt ist auf diesem Server nicht verfügbar, weil diese Instanz ohne die nötige Funktion läuft. Führe das Update auf einer Instanz aus, die sie bietet.",
       "osm_import_failed": "Import der Kartendaten fehlgeschlagen. Details stehen im Server-Log.",
-      "categories_unknown": "Keine der gewählten Kategorien gibt es in dieser Version. Wähle unter „Funktionen ändern“ die Kategorien neu."
+      "categories_unknown": "Keine der gewählten Kategorien gibt es in dieser Version. Wähle unter „Funktionen ändern“ die Kategorien neu.",
+      "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an."
     },
     "plan": {
       "title": "Was passiert",
@@ -10355,7 +10358,11 @@
       "freed": "gibt {{size}} frei",
       "conditional": "(nur wenn neue Daten)",
       "conditionalNote": "Schritte „nur wenn neue Daten“ laufen nur, wenn das Update neue Kartendaten bringt; die Angaben sind eine obere Schätzung.",
-      "rejected": "So nicht möglich: {{reason}}"
+      "rejected": "So nicht möglich: {{reason}}",
+      "sourceSizeUnknown": "Größe unbekannt",
+      "sourcePresent": "vorhanden",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Quellen: {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dauert ca. {{duration}}. Währenddessen läuft keine andere Geodaten-Arbeit; ein Neustart des Servers während Import oder Anreichern lässt diesen Schritt neu beginnen.",
@@ -10366,7 +10373,12 @@
       "source_shared": "{{area}}: Die Kartendatei bleibt erhalten, weil {{areas}} sie nutzt.",
       "size_unknown": "Die Größe der Kartendatei {{source}} ist unbekannt; Download und Speicherplatz sind ohne sie gerechnet.",
       "disk_check_failed": "Der freie Speicherplatz konnte nicht auf jedem Laufwerk geprüft werden.",
-      "categories_unknown": "{{area}}: Keine der gewählten Kategorien gibt es in dieser Version; der Import schlägt fehl, bis du die Kategorien neu wählst."
+      "categories_unknown": "{{area}}: Keine der gewählten Kategorien gibt es in dieser Version; der Import schlägt fehl, bis du die Kategorien neu wählst.",
+      "inside_area": "Der Ausschnitt liegt vollständig in {{area}}; das lohnt sich nur für andere Funktionen.",
+      "approximate_border": "Die Ländergrenze zwischen {{a}} und {{b}} ist nur näherungsweise bekannt. Füge eines der Länder als ganze Region hinzu, um sie genau zu machen.",
+      "source_missingNoSource": "{{area}}: Eine Region dieses Gebiets gibt es nicht mehr; ihre Kartendatei kann nicht mehr geladen werden. Lege das Gebiet neu an.",
+      "source_missing": "{{area}}: Die Region {{source}} gibt es nicht mehr; ihre Kartendatei kann nicht mehr geladen werden. Lege das Gebiet neu an.",
+      "outside_coverage": "Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten (offenes Meer ist der Normalfall)."
     },
     "presets": {
       "all": "Alles (Server-Standard)",
@@ -10386,6 +10398,14 @@
       "installed": "bereits vorhanden",
       "selected": "Ausgewählt: {{label}}",
       "chooseRegion": "Wähle eine Region.",
+      "chooseSection": "Zeichne einen Ausschnitt und gib ihm einen Namen.",
+      "rectOverlapNote": "Überschneidet sich der Ausschnitt mit anderen Gebieten, werden die Kartendaten der Überschneidung doppelt gespeichert.",
+      "rectNameHint": "Der Name ist für alle Nutzer dieses Servers sichtbar.",
+      "rectNamePlaceholder": "z. B. Dolomiten",
+      "rectName": "Name",
+      "tabBBox": "Ausschnitt zeichnen",
+      "tabCatalog": "Land wählen",
+      "tabsLabel": "Art des Gebiets",
       "features": "Funktionen",
       "requiredBy": "Wird gebraucht von: {{features}}",
       "notOffered": "Auf diesem Server nicht angeboten",
@@ -10406,6 +10426,11 @@
       "addedBefore": "Bereits hinzugefügt: {{labels}}.",
       "selectVisible": "Alle angezeigten auswählen",
       "clearSelection": "Auswahl aufheben",
+      "showSubdivisions": "Teilregionen von {{name}} anzeigen",
+      "largeGroupNote": "Diese Regionen überschneiden sich mit Ländern; ihre Kartendateien sind groß.",
+      "largeGroup": "Große Zusammenstellungen",
+      "searchResults": "Suchergebnisse",
+      "groupOther": "Weitere",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten."
     },
     "bboxPicker": {
@@ -10433,6 +10458,45 @@
         "side": "Jede Seite muss mindestens {{min}}° lang sein.",
         "area": "Der Ausschnitt ist {{area}} Quadratgrad groß, erlaubt sind höchstens {{max}}."
       }
+    },
+    "regions": {
+      "africa": "Afrika",
+      "antarctica": "Antarktis",
+      "asia": "Asien",
+      "australia-oceania": "Australien und Ozeanien",
+      "central-america": "Mittelamerika",
+      "europe": "Europa",
+      "north-america": "Nordamerika",
+      "russia": "Russland",
+      "south-america": "Südamerika",
+      "alps": "Alpen",
+      "britain-and-ireland": "Großbritannien und Irland",
+      "central-asia": "Zentralasien",
+      "dach": "Deutschland, Österreich, Schweiz",
+      "east-africa": "Ostafrika",
+      "great-britain": "Großbritannien",
+      "north-africa": "Nordafrika",
+      "southeast-asia": "Südostasien",
+      "us-midwest": "USA – Mittlerer Westen",
+      "us-northeast": "USA – Nordosten",
+      "us-pacific": "USA – Pazifik",
+      "us-south": "USA – Süden",
+      "us-west": "USA – Westen",
+      "american-oceania": "Amerikanisch-Ozeanien",
+      "azores": "Azoren",
+      "canary-islands": "Kanarische Inseln",
+      "comores": "Komoren",
+      "guernsey-jersey": "Guernsey und Jersey",
+      "isle-of-man": "Isle of Man",
+      "kosovo": "Kosovo",
+      "gcc-states": "Golfstaaten",
+      "haiti-and-domrep": "Haiti und Dominikanische Republik",
+      "israel-and-palestine": "Israel und Palästina",
+      "malaysia-singapore-brunei": "Malaysia, Singapur und Brunei",
+      "senegal-and-gambia": "Senegal und Gambia",
+      "ireland": "Irland und Nordirland",
+      "north-macedonia": "Nordmazedonien",
+      "south-africa": "Südafrika und Lesotho"
     },
     "categoryGroups": {
       "pois": "Orte",
@@ -10525,6 +10589,8 @@
       "unknown_category": "Unbekannte Kategorie.",
       "duplicate_category": "Eine Kategorie ist doppelt angegeben.",
       "unknown_region": "Diese Region gibt es im Katalog nicht.",
+      "no_source": "Für diesen Ausschnitt gibt es keine Kartendatei: er liegt außerhalb aller Länder des Katalogs.",
+      "bbox_invalid": "Der Ausschnitt ist ungültig.",
       "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut.",
       "adoption_pending": "Die vorhandenen Geodaten werden noch übernommen. Gebiete lassen sich erst danach hinzufügen oder ändern.",
       "geodata_unavailable": "Die Geodaten-Verwaltung ist auf diesem Server nicht verfügbar.",
