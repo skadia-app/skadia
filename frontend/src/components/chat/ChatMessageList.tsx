@@ -19,7 +19,7 @@ export interface LoadedToolsDiagnostics {
 // Agent-internal tools; they are not data tools and are hidden from the list.
 const HELPER_TOOLS = new Set(['load_tools', 'answer_without_tools'])
 const KNOWN_MODES = new Set(['full', 'index', 'domains'])
-const KNOWN_ORIGINS = new Set(['core', 'previous_turn', 'load_tools'])
+const KNOWN_ORIGINS = new Set(['core', 'core_fill', 'previous_turn', 'load_tools'])
 const KNOWN_REASONS = new Set(['budget', 'profile_setting', 'no_context_window'])
 const DOES_NOT_FIT_REASONS = new Set(['profile_setting_does_not_fit', 'full_did_not_fit'])
 

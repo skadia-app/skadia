@@ -7496,6 +7496,7 @@
       },
       "origin": {
         "core": "Immer dabei",
+        "core_fill": "Vorab geladen",
         "previous_turn": "Aus der vorigen Antwort",
         "load_tools": "Nachgeladen"
       },

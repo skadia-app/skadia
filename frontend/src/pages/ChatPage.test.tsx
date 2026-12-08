@@ -207,9 +207,9 @@ describe('ChatPage', () => {
         sseResponse([
           {
             type: 'chat.tools_loaded',
-            tools: ['load_tools', 'resolve_entity', 'find_gear'],
+            tools: ['load_tools', 'resolve_entity', 'find_gear', 'query_segments'],
             mode: 'index',
-            preselected_from: { resolve_entity: 'core', find_gear: 'previous_turn' },
+            preselected_from: { resolve_entity: 'core', find_gear: 'previous_turn', query_segments: 'core_fill' },
             evicted: ['query_records'],
             reason: 'budget',
           },
@@ -222,12 +222,13 @@ describe('ChatPage', () => {
     renderPage()
     await sendMessage('Welche Ausruestung nutze ich?')
 
-    const summary = await screen.findByRole('button', { name: /Tools: 2 geladen/i })
+    const summary = await screen.findByRole('button', { name: /Tools: 3 geladen/i })
     expect(screen.queryByText('Verdrängt')).not.toBeInTheDocument()
     fireEvent.click(summary)
     expect(screen.getByText('Verzeichnis, bei Bedarf nachgeladen')).toBeInTheDocument()
     expect(screen.getByText(/Immer dabei/)).toBeInTheDocument()
     expect(screen.getByText(/Aus der vorigen Antwort/)).toBeInTheDocument()
+    expect(screen.getByText(/Vorab geladen/)).toBeInTheDocument()
     expect(screen.getByText('Kontextbudget')).toBeInTheDocument()
     expect(screen.getByText('query_records')).toBeInTheDocument()
     expect(screen.queryByText(/load_tools/)).not.toBeInTheDocument()

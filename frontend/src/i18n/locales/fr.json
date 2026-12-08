@@ -7496,6 +7496,7 @@
       },
       "origin": {
         "core": "Toujours inclus",
+        "core_fill": "Préchargé",
         "previous_turn": "Issu de la réponse précédente",
         "load_tools": "Chargé à la demande"
       },
