@@ -358,6 +358,10 @@ var startSecondsPerCell = map[StepID]float64{
 	StepRoutingTiles:    120, // one routing tile built from the OSM tables
 }
 
+// minCellsForMedian is the number of present cells of a kind from which
+// their median size replaces the start value.
+const minCellsForMedian = 5
+
 // sourceRefreshAfter is the age after which a remembered remote size is asked
 // again.
 const sourceRefreshAfter = 7 * 24 * time.Hour
@@ -461,9 +465,13 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 			r.secPerMB[StepOSMImport] = v
 		}
 	}
+	// Cell sizes vary by a factor of ten with terrain and road density: the
+	// median stands only on enough cells, so that one large cell (an
+	// adopted alpine tile, say) does not decide the estimate of every area.
 	rows, err := q.Query(ctx, `
 		SELECT kind, percentile_cont(0.5) WITHIN GROUP (ORDER BY size_bytes)
-		  FROM geo_artifacts WHERE state = 'present' AND size_bytes > 0 GROUP BY kind`)
+		  FROM geo_artifacts WHERE state = 'present' AND size_bytes > 0
+		 GROUP BY kind HAVING count(*) >= $1`, minCellsForMedian)
 	if err != nil {
 		return rates{}, fmt.Errorf("plan: cell sizes: %w", err)
 	}
