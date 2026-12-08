@@ -3,6 +3,7 @@ package dem
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -25,6 +26,9 @@ type cellEntry struct {
 	once sync.Once
 	grid *HGTGrid // nil when err != nil
 	err  error
+	// done is set after once ran; grid and err are readable without once
+	// only when done is true.
+	done atomic.Bool
 }
 
 // openerFn is the function type used to open an HGT grid by cell name.
@@ -228,6 +232,25 @@ func (s *Service) Close() {
 	})
 }
 
+// ForgetMissing drops the cached failures of cells that could not be opened
+// (no HGT file, or a file that failed to open), so the next lookup tries
+// again. Called after new cells were downloaded. Opened grids stay mapped;
+// lookups in flight keep the entry they already hold. Returns the number of
+// cells forgotten.
+func (s *Service) ForgetMissing() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for name, e := range s.cells {
+		if e.done.Load() && e.err != nil {
+			delete(s.cells, name)
+			s.corrupt = slices.DeleteFunc(s.corrupt, func(c string) bool { return c == name })
+			n++
+		}
+	}
+	return n
+}
+
 // gridFor returns the HGTGrid for the cell covering (lat, lon), opening it
 // lazily on first access. Concurrent callers for the same cell block on
 // sync.Once until the first caller completes — only one mmap-open occurs.
@@ -255,6 +278,7 @@ func (s *Service) gridFor(lat, lon float64) (*HGTGrid, error) {
 		}
 		e.grid = g
 		e.err = err
+		e.done.Store(true)
 	})
 
 	if e.err != nil {

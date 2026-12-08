@@ -23,6 +23,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
 // Pipeline orchestrates OSM data import.
@@ -36,6 +38,95 @@ type Pipeline struct {
 type PipelineConfig struct {
 	Categories   []string
 	BuildBRouter bool
+	// LocalPBFOnly imports the source file that is already on disk and never
+	// downloads: the 7-day cache rule and the free-space check are skipped,
+	// and a missing file fails with CodeSourceMissing. Used when a scheduled
+	// job fetched the file itself.
+	LocalPBFOnly bool
+	// SkipDiskCheck skips the free-space check before a download (the
+	// caller checked the space already, or the admin chose to start anyway).
+	SkipDiskCheck bool
+	// SourcePath overrides the source file path; "" means
+	// <DataDir>/<region id>-latest.osm.pbf.
+	SourcePath string
+}
+
+// CodeSourceMissing is the failure code of RunPerRegion with LocalPBFOnly
+// when the source file does not exist.
+const CodeSourceMissing = "osm.import.source_missing"
+
+// PhaseReporter is the progress part of ProgressReporter. Functions that
+// return their outcome as an error take it instead of a ProgressReporter.
+type PhaseReporter interface {
+	SetPhase(phase string)
+	SetProgress(current int64)
+	SetTotal(total int64)
+}
+
+// PipelineError is a pipeline failure with its structured code (the codes
+// reportPipelineFailure sends, e.g. "osm.import.osm2pgsql_failed") and
+// parameters.
+type PipelineError struct {
+	Code   string
+	Params map[string]any
+	// Message is the legacy free-text message.
+	Message string
+	Err     error
+}
+
+func (e *PipelineError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Err != nil {
+		return e.Code + ": " + e.Err.Error()
+	}
+	return e.Code
+}
+
+func (e *PipelineError) Unwrap() error { return e.Err }
+
+// capturingReporter adapts a PhaseReporter to ProgressReporter and records
+// the failure instead of reporting it.
+type capturingReporter struct {
+	PhaseReporter
+	failed  bool
+	code    string
+	params  map[string]any
+	message string
+}
+
+func (r *capturingReporter) Fail(msg string) { r.failed = true; r.message = msg }
+func (r *capturingReporter) Complete()       {}
+func (r *capturingReporter) SetMessageCode(code string, params map[string]any) {
+	r.code = code
+	r.params = params
+}
+
+func (r *capturingReporter) err(ctx context.Context) error {
+	if !r.failed {
+		return nil
+	}
+	pe := &PipelineError{Code: r.code, Params: r.params, Message: r.message}
+	if ctx.Err() != nil {
+		pe.Err = context.Cause(ctx)
+	}
+	return pe
+}
+
+// RunPerRegionErr runs RunPerRegion and returns its outcome: nil on success,
+// a *PipelineError on failure. When ctx was cancelled, the error also wraps
+// the context's cause, so errors.Is(err, context.Canceled) and the stop
+// causes of the scheduler work. It never calls Complete or Fail.
+func (p *Pipeline) RunPerRegionErr(ctx context.Context, reg Region, config PipelineConfig, reporter PhaseReporter) error {
+	cr := &capturingReporter{PhaseReporter: reporter}
+	if ok := p.RunPerRegion(ctx, reg, config, cr); ok {
+		return nil
+	}
+	if err := cr.err(ctx); err != nil {
+		return err
+	}
+	return &PipelineError{Code: "osm.import.failed", Message: "osm import failed"}
 }
 
 // ProgressReporter abstracts job tracking from pipeline logic.
@@ -255,7 +346,7 @@ var categoryEnvVars = map[string][]string{
 //
 // Run has no production caller. It replaces the public tables with osm2pgsql
 // in create mode, so it holds the required-index maintenance lock for its
-// whole run (like scripts/import-osm.sh): the background maintenance must
+// whole run: the background maintenance must
 // not build indexes on tables osm2pgsql is about to drop.
 func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineConfig, reporter ProgressReporter) bool {
 	categories := config.Categories
@@ -773,6 +864,30 @@ func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineCon
 // Kann als separater Background-Job nach dem Import laufen.
 func (p *Pipeline) RunEnrichmentAndSplitting(ctx context.Context,
 	regionFilter string, reporter ProgressReporter) {
+	if err := p.RunEnrichmentAndSplittingErr(ctx, regionFilter, EnrichmentOptions{}, reporter); err != nil {
+		var pe *PipelineError
+		if errors.As(err, &pe) {
+			reportPipelineFailure(reporter, pe.Code, pe.Params, pe.Message)
+		} else {
+			reporter.Fail(err.Error())
+		}
+		return
+	}
+	reporter.Complete()
+}
+
+// EnrichmentOptions tunes RunEnrichmentAndSplittingErr.
+type EnrichmentOptions struct {
+	// NoGlobalFallback: a region filter that selects no ways is an error
+	// (code "osm.enrichment.empty_extent"), never an enrichment of all ways.
+	NoGlobalFallback bool
+}
+
+// RunEnrichmentAndSplittingErr runs the spatial enrichment for regionFilter
+// and returns its outcome (*PipelineError on failure) instead of calling
+// reporter.Complete or Fail.
+func (p *Pipeline) RunEnrichmentAndSplittingErr(ctx context.Context, regionFilter string,
+	opts EnrichmentOptions, reporter PhaseReporter) error {
 	reporter.SetPhase("enrichment")
 	reporter.SetProgress(0)
 	slog.Info("osm enrichment: starting spatial enrichment")
@@ -780,17 +895,24 @@ func (p *Pipeline) RunEnrichmentAndSplitting(ctx context.Context,
 	// Coverage Layer: subdivided polygon tables no longer needed — Go in-memory rasterization
 	// replaces SQL-based polygon joins (forest, landuse, water, protected, urbanization, river, noise).
 
-	if err := RunSpatialEnrichment(ctx, p.Pool, regionFilter, func(current, total int64) {
-		if current == 0 && total > 0 {
-			reporter.SetTotal(total)
-		}
-		reporter.SetProgress(current)
-	}); err != nil {
+	if err := RunSpatialEnrichmentOpts(ctx, p.Pool, regionFilter,
+		SpatialEnrichmentOptions{NoGlobalFallback: opts.NoGlobalFallback}, func(current, total int64) {
+			if current == 0 && total > 0 {
+				reporter.SetTotal(total)
+			}
+			reporter.SetProgress(current)
+		}); err != nil {
 		slog.Error("osm enrichment: spatial enrichment failed", "error", err)
-		reportPipelineFailure(reporter, "osm.enrichment.spatial_failed", map[string]any{
-			"error": err.Error(),
-		}, "Spatial Enrichment fehlgeschlagen: "+err.Error())
-		return
+		code := "osm.enrichment.spatial_failed"
+		if errors.Is(err, ErrEmptyEnrichmentExtent) {
+			code = "osm.enrichment.empty_extent"
+		}
+		return &PipelineError{
+			Code:    code,
+			Params:  map[string]any{"error": err.Error()},
+			Message: "Spatial Enrichment fehlgeschlagen: " + err.Error(),
+			Err:     err,
+		}
 	}
 
 	// SplitAtIntersections removed: osm_ways_noded is no longer consumed.
@@ -799,8 +921,8 @@ func (p *Pipeline) RunEnrichmentAndSplitting(ctx context.Context,
 	// coordinate-hashing for intersection detection. pgr_createTopology
 	// was already non-fatal (removed in pgRouting 4.0+).
 
-	reporter.Complete()
 	slog.Info("osm enrichment: completed")
+	return nil
 }
 
 // RunTopologyOnly was removed: pgr_createTopology was removed in pgRouting 4.0.1,
@@ -1659,10 +1781,23 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	reporter.SetProgress(0)
 
 	pbfPath := filepath.Join(p.DataDir, reg.ID+"-latest.osm.pbf")
+	if config.SourcePath != "" {
+		pbfPath = config.SourcePath
+	}
 	const maxPBFAge = 7 * 24 * time.Hour
 
 	skipDownload := false
-	if info, statErr := os.Stat(pbfPath); statErr == nil {
+	if config.LocalPBFOnly {
+		if _, statErr := os.Stat(pbfPath); statErr != nil {
+			slog.Error("osm import: source file missing", "region", reg.ID, "path", pbfPath, "error", statErr)
+			reportPipelineFailure(reporter, CodeSourceMissing, map[string]any{
+				"region_id": reg.ID,
+				"file":      filepath.Base(pbfPath),
+			}, fmt.Sprintf("Quelldatei fehlt: %s", filepath.Base(pbfPath)))
+			return false
+		}
+		skipDownload = true
+	} else if info, statErr := os.Stat(pbfPath); statErr == nil {
 		age := time.Since(info.ModTime())
 		if age < maxPBFAge {
 			slog.Info("osm import: reusing existing PBF",
@@ -1674,7 +1809,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	if !skipDownload {
 		// Disk-Space-Check: mindestens 8x PBF-Größe frei
 		var stat syscall.Statfs_t
-		if sysErr := syscall.Statfs(p.DataDir, &stat); sysErr == nil {
+		if sysErr := syscall.Statfs(p.DataDir, &stat); sysErr == nil && !config.SkipDiskCheck {
 			freeBytes := stat.Bavail * uint64(stat.Bsize)
 			requiredBytes := uint64(reg.SizeMB) * 1024 * 1024 * 8
 			if freeBytes < requiredBytes {
@@ -1811,7 +1946,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 
 	args = append(args, importPBF)
 
-	cmd := exec.CommandContext(ctx, "osm2pgsql", args...)
+	cmd := extproc.Command(ctx, "osm2pgsql", args...)
 	cmd.Env = envVars
 
 	stderr, _ := cmd.StderrPipe()

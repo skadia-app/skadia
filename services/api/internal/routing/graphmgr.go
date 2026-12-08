@@ -2,12 +2,15 @@ package routing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/paulmach/orb"
@@ -55,19 +58,34 @@ func (a *coverageAdapter) SampleWay(geom orb.LineString) graph.CoverageData {
 	}
 }
 
+// ErrCoverageNotLoaded is returned by RebuildTilesOpts with RequireCoverage
+// when no coverage grids are loaded: tiles built now would carry zero
+// landscape weights.
+var ErrCoverageNotLoaded = errors.New("routing: coverage grids not loaded")
+
+// ErrRebuildInProgress is returned when another rebuild runs in this process.
+var ErrRebuildInProgress = errors.New("rebuild already in progress")
+
 // GraphManager manages the tiled routing graph.
 // All routing goes through UnifiedRouter backed by TiledGraphReader.
+//
+// The tiled reader and the tile manager are swapped atomically: Reload may
+// create them while requests read them.
 type GraphManager struct {
 	mu       sync.Mutex // serializes rebuilds
-	routerMu sync.Mutex
+	routerMu sync.Mutex // guards unifiedRouter
+	reloadMu sync.Mutex // serializes InitTiledReader and Reload
 
 	// Tile management (for status display and rebuild rescan).
-	tileMgr *TileManager
+	tileMgr atomic.Pointer[TileManager]
 
 	// Unified routing via GraphReader interface.
-	tiledReader   *TiledGraphReader
+	tiledReader   atomic.Pointer[TiledGraphReader]
 	unifiedRouter *UnifiedRouter
 
+	// CoverageReader feeds landscape weights into tile builds. A reader with
+	// a Loaded() bool method (coverage.Reloadable) counts as absent while it
+	// is not loaded.
 	CoverageReader coverage.CoverageReader
 
 	// DEMSvc is injected at boot and forwarded to every UnifiedRouter instance
@@ -75,10 +93,41 @@ type GraphManager struct {
 	DEMSvc dem.Servicer
 }
 
+// coverageLoaded reports whether CoverageReader can deliver weights.
+func (m *GraphManager) coverageLoaded() bool {
+	if m.CoverageReader == nil {
+		return false
+	}
+	if l, ok := m.CoverageReader.(interface{ Loaded() bool }); ok {
+		return l.Loaded()
+	}
+	return true
+}
+
+func routerConcurrency(m *GraphManager) (maxConcurrent, isoConcurrency int) {
+	maxConcurrent = 8
+	if os.Getenv("ROUTING_BIDIRECTIONAL") == "true" {
+		maxConcurrent = m.MaxConcurrentRoutes()
+	}
+	isoConcurrency = 2
+	if v := os.Getenv("SKADIA_ISO_CONCURRENCY"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			isoConcurrency = n
+		}
+	}
+	return maxConcurrent, isoConcurrency
+}
+
 // InitTiledReader initializes a TiledGraphReader and UnifiedRouter.
 // Returns (true, nil) if tiles were found, (false, nil) if dir is absent/empty,
 // or (false, err) on real errors.
 func (m *GraphManager) InitTiledReader(tileDir string, cacheBytes int64) (bool, error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	return m.initTiledReaderLocked(tileDir, cacheBytes)
+}
+
+func (m *GraphManager) initTiledReaderLocked(tileDir string, cacheBytes int64) (bool, error) {
 	if _, err := os.Stat(tileDir); os.IsNotExist(err) {
 		return false, nil
 	}
@@ -86,29 +135,51 @@ func (m *GraphManager) InitTiledReader(tileDir string, cacheBytes int64) (bool, 
 	if !reader.HasTiles() {
 		return false, nil
 	}
-	m.tiledReader = reader
-	maxConcurrent := 8
-	if os.Getenv("ROUTING_BIDIRECTIONAL") == "true" {
-		maxConcurrent = m.MaxConcurrentRoutes()
-	}
-	isoConcurrency := 2
-	if v := os.Getenv("SKADIA_ISO_CONCURRENCY"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			isoConcurrency = n
-		}
-	}
-	m.unifiedRouter = NewUnifiedRouter(reader, maxConcurrent, isoConcurrency, m.DEMSvc)
+	m.tiledReader.Store(reader)
+	maxConcurrent, isoConcurrency := routerConcurrency(m)
+	router := NewUnifiedRouter(reader, maxConcurrent, isoConcurrency, m.DEMSvc)
+	m.routerMu.Lock()
+	m.unifiedRouter = router
+	m.routerMu.Unlock()
 
 	// Initialize TileManager for status display (tile_count, tile_cached).
 	mgr, err := NewTileManager(tileDir, cacheBytes)
 	if err == nil && mgr.TileCount() > 0 {
-		m.tileMgr = mgr
+		m.tileMgr.Store(mgr)
 	}
 
 	slog.Info("unified tiled reader initialized",
 		"tile_dir", tileDir,
 		"cache_bytes", cacheBytes,
 	)
+	return true, nil
+}
+
+// Reload makes this process serve the tiles on disk now: it creates the tiled
+// reader when tiles appeared after startup, and otherwise rescans the tile
+// index, flushes the tile cache and recreates the router lazily. Called after
+// a tile build here and when another instance changed the tiles. Returns
+// whether tiles are loaded.
+func (m *GraphManager) Reload(tileDir string, cacheBytes int64) (bool, error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+
+	reader := m.tiledReader.Load()
+	if reader == nil {
+		return m.initTiledReaderLocked(tileDir, cacheBytes)
+	}
+	if tm := m.tileMgr.Load(); tm != nil {
+		if err := tm.Rescan(); err != nil {
+			return true, fmt.Errorf("rescan tiles: %w", err)
+		}
+	} else if mgr, err := NewTileManager(tileDir, cacheBytes); err == nil && mgr.TileCount() > 0 {
+		m.tileMgr.Store(mgr)
+	}
+	// Flush the unified reader cache so rebuilt tiles are served fresh.
+	reader.Flush()
+	m.routerMu.Lock()
+	m.unifiedRouter = nil // force lazy re-creation
+	m.routerMu.Unlock()
 	return true, nil
 }
 
@@ -123,18 +194,9 @@ func (m *GraphManager) UnifiedRouter() *UnifiedRouter {
 	}
 	// Lazy recreate: tiledReader is still valid after Flush, only the
 	// unifiedRouter pointer was cleared to force recreation with fresh tiles.
-	if m.tiledReader != nil {
-		maxC := 8
-		if os.Getenv("ROUTING_BIDIRECTIONAL") == "true" {
-			maxC = m.MaxConcurrentRoutes()
-		}
-		isoConcurrency := 2
-		if v := os.Getenv("SKADIA_ISO_CONCURRENCY"); v != "" {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 {
-				isoConcurrency = n
-			}
-		}
-		m.unifiedRouter = NewUnifiedRouter(m.tiledReader, maxC, isoConcurrency, m.DEMSvc)
+	if reader := m.tiledReader.Load(); reader != nil {
+		maxC, isoConcurrency := routerConcurrency(m)
+		m.unifiedRouter = NewUnifiedRouter(reader, maxC, isoConcurrency, m.DEMSvc)
 		slog.Info("unified router lazily recreated after tile rebuild")
 	}
 	return m.unifiedRouter
@@ -143,39 +205,40 @@ func (m *GraphManager) UnifiedRouter() *UnifiedRouter {
 // TileManager returns the underlying TileManager, or nil if tile mode
 // is not active. Used by the status handler for tile_count/tile_cached.
 func (m *GraphManager) TileManager() *TileManager {
-	return m.tileMgr
+	return m.tileMgr.Load()
 }
 
 // Reader returns the GraphReader for surface enrichment (and other non-routing
 // consumers that need tile-level graph access). Returns nil if no tiles loaded.
 func (m *GraphManager) Reader() GraphReader {
-	if m.tiledReader == nil {
-		return nil
+	if r := m.tiledReader.Load(); r != nil {
+		return r
 	}
-	return m.tiledReader
+	return nil
 }
 
 // SetCacheBudget adjusts the tile cache budget at runtime.
 func (m *GraphManager) SetCacheBudget(newBytes int64) {
-	if m.tiledReader != nil {
-		m.tiledReader.SetCacheBudget(newBytes)
+	if r := m.tiledReader.Load(); r != nil {
+		r.SetCacheBudget(newBytes)
 	}
 }
 
 // CacheStats returns cache statistics.
 func (m *GraphManager) CacheStats() (hits, misses, evictions, usedBytes, budgetBytes int64) {
-	if m.tiledReader != nil {
-		return m.tiledReader.CacheStats()
+	if r := m.tiledReader.Load(); r != nil {
+		return r.CacheStats()
 	}
 	return 0, 0, 0, 0, 0
 }
 
 // MaxConcurrentRoutes returns the recommended concurrent route limit based on cache budget.
 func (m *GraphManager) MaxConcurrentRoutes() int {
-	if m.tiledReader == nil {
+	r := m.tiledReader.Load()
+	if r == nil {
 		return 8
 	}
-	_, _, _, _, budget := m.tiledReader.CacheStats()
+	_, _, _, _, budget := r.CacheStats()
 	if budget <= 1_500_000_000 {
 		return 2
 	}
@@ -185,28 +248,63 @@ func (m *GraphManager) MaxConcurrentRoutes() int {
 	return 4
 }
 
+// RebuildOptions configures RebuildTilesOpts.
+type RebuildOptions struct {
+	TileDir    string
+	CacheBytes int64
+	HGTDirs    []string
+	Workers    int
+	// FilterBBox [minLon, minLat, maxLon, maxLat]; zero = all tiles.
+	FilterBBox [4]float64
+	// Force rebuilds existing tiles (each replaced by rename when done).
+	Force bool
+	// KeepNewerThan keeps tiles written at or after this time, also with
+	// Force (a continued build). Zero = off.
+	KeepNewerThan time.Time
+	// RequireCoverage refuses to build (ErrCoverageNotLoaded) when no
+	// coverage grids are loaded, instead of building with zero weights.
+	RequireCoverage bool
+	Progress        func(tileID uint32, step string, pct int)
+}
+
 // RebuildTiles builds all tiles from PostGIS data and (re-)initializes
 // tile mode. Returns an error if a rebuild is already in progress.
 func (m *GraphManager) RebuildTiles(ctx context.Context, pool *pgxpool.Pool,
 	tileDir string, cacheSize int64, hgtDirs []string, workers int,
 	filterBBox [4]float64, force bool,
 	progressFn func(tileID uint32, step string, pct int)) error {
+	return m.RebuildTilesOpts(ctx, pool, RebuildOptions{
+		TileDir: tileDir, CacheBytes: cacheSize, HGTDirs: hgtDirs, Workers: workers,
+		FilterBBox: filterBBox, Force: force, Progress: progressFn,
+	})
+}
 
+// RebuildTilesOpts builds the tiles, runs the landmark preprocessing over all
+// tiles and reloads this process's tile reader (creating it when these are
+// the first tiles). Returns ErrRebuildInProgress when a rebuild runs.
+func (m *GraphManager) RebuildTilesOpts(ctx context.Context, pool *pgxpool.Pool, opts RebuildOptions) error {
+	if opts.RequireCoverage && !m.coverageLoaded() {
+		return ErrCoverageNotLoaded
+	}
 	if !m.mu.TryLock() {
-		return fmt.Errorf("rebuild already in progress")
+		return ErrRebuildInProgress
 	}
 	defer m.mu.Unlock()
+	progressFn := opts.Progress
 
 	// A07: Use DiskCoverageReader for coverage data (from build-coverage binaries).
 	var adapter graph.CoverageReader
-	if m.CoverageReader != nil {
+	if m.coverageLoaded() {
 		adapter = &coverageAdapter{reader: m.CoverageReader}
 	} else {
 		slog.Warn("coverage reader not initialized: tile build will use zero coverage values. Run build-coverage for full enrichment.")
 		adapter = &nullCoverageAdapter{}
 	}
 
-	results, err := graph.BuildAllTiles(ctx, pool, tileDir, hgtDirs, adapter, workers, filterBBox, force, progressFn)
+	results, err := graph.BuildAllTilesOpts(ctx, pool, opts.TileDir, opts.HGTDirs, adapter, graph.TileBuildOptions{
+		Workers: opts.Workers, FilterBBox: opts.FilterBBox, Force: opts.Force,
+		KeepNewerThan: opts.KeepNewerThan, Progress: progressFn,
+	})
 	if err != nil {
 		return err
 	}
@@ -215,7 +313,7 @@ func (m *GraphManager) RebuildTiles(ctx context.Context, pool *pgxpool.Pool,
 	// === Landmark Preprocessing (Unified CSR, best-effort) ===
 	slog.Info("starting landmark preprocessing (unified CSR)")
 
-	meta, landmarkErr := RunUnifiedLandmarkPreprocessing(ctx, tileDir,
+	meta, landmarkErr := RunUnifiedLandmarkPreprocessing(ctx, opts.TileDir,
 		pool, // pass DB pool for crossing queries
 		func(step string, current, total int) {
 			if progressFn != nil {
@@ -228,22 +326,8 @@ func (m *GraphManager) RebuildTiles(ctx context.Context, pool *pgxpool.Pool,
 		slog.Info("landmark preprocessing complete", "landmarks", meta.LandmarkCount)
 	}
 
-	// Re-initialize TileManager for status display.
-	if m.tileMgr != nil {
-		if err := m.tileMgr.Rescan(); err != nil {
-			return fmt.Errorf("rescan tiles after build: %w", err)
-		}
-	} else {
-		mgr, err := NewTileManager(tileDir, cacheSize)
-		if err == nil && mgr.TileCount() > 0 {
-			m.tileMgr = mgr
-		}
-	}
-
-	// Flush the unified reader cache so rebuilt tiles are served fresh.
-	if m.tiledReader != nil {
-		m.tiledReader.Flush()
-		m.unifiedRouter = nil // force lazy re-creation
+	if _, err := m.Reload(opts.TileDir, opts.CacheBytes); err != nil {
+		return fmt.Errorf("reload tiles after build: %w", err)
 	}
 	return nil
 }

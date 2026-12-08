@@ -155,6 +155,43 @@ func BuildAllTiles(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	hgtDirs []string, coverageReader CoverageReader, workers int,
 	filterBBox [4]float64, force bool,
 	progressFn func(tileID uint32, step string, pct int)) ([]TileBuildResult, error) {
+	return BuildAllTilesOpts(ctx, pool, outputDir, hgtDirs, coverageReader, TileBuildOptions{
+		Workers: workers, FilterBBox: filterBBox, Force: force, Progress: progressFn,
+	})
+}
+
+// TileBuildOptions configures BuildAllTilesOpts.
+type TileBuildOptions struct {
+	// Workers is the degree of parallelism (<= 0: default).
+	Workers int
+	// FilterBBox [minLon, minLat, maxLon, maxLat] limits the build to tiles
+	// touching it (inclusive); zero = all tiles.
+	FilterBBox [4]float64
+	// Force rebuilds existing tiles. The old file stays in place until the
+	// new one replaces it by rename, so a stopped build keeps it.
+	Force bool
+	// KeepNewerThan skips a tile whose file was written at or after this time,
+	// also with Force (a stopped build that is continued). Zero = off.
+	KeepNewerThan time.Time
+	// Progress is called per tile step. May be nil.
+	Progress func(tileID uint32, step string, pct int)
+}
+
+// keepExistingTile decides whether the existing file of a tile stays.
+func keepExistingTile(info os.FileInfo, opts TileBuildOptions) bool {
+	if info.Size() == 0 {
+		return false
+	}
+	if !opts.KeepNewerThan.IsZero() && !info.ModTime().Before(opts.KeepNewerThan) {
+		return true
+	}
+	return !opts.Force
+}
+
+// BuildAllTilesOpts is BuildAllTiles with options.
+func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string,
+	hgtDirs []string, coverageReader CoverageReader, opts TileBuildOptions) ([]TileBuildResult, error) {
+	workers, filterBBox, progressFn := opts.Workers, opts.FilterBBox, opts.Progress
 
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", outputDir, err)
@@ -212,15 +249,15 @@ func BuildAllTiles(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	for i, tileID := range tileIDs {
 		tilePath := TileFilePath(outputDir, tileID)
 
-		if info, err := os.Stat(tilePath); err == nil && info.Size() > 0 {
-			if !force {
-				slog.Info("tile already exists, skipping", "tile_id", tileID, "path", tilePath)
-				if progressFn != nil {
-					progressFn(tileID, fmt.Sprintf("tile %d/%d", i+1, len(tileIDs)), 100)
-				}
-				continue
+		// The writer replaces a tile by rename: an existing file is never
+		// deleted before its rebuild, so routing keeps the old tile until the
+		// new one is complete, and a stopped build leaves it in place.
+		if info, err := os.Stat(tilePath); err == nil && keepExistingTile(info, opts) {
+			slog.Info("tile already exists, skipping", "tile_id", tileID, "path", tilePath)
+			if progressFn != nil {
+				progressFn(tileID, fmt.Sprintf("tile %d/%d", i+1, len(tileIDs)), 100)
 			}
-			os.Remove(tilePath)
+			continue
 		}
 
 		g.Go(func() error {
