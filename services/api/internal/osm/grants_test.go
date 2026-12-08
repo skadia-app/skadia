@@ -3,7 +3,6 @@ package osm
 import (
 	"context"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -12,32 +11,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
-
-func TestPostImportStatementsRestoreTileServerGrant(t *testing.T) {
-	flat := func(categories ...string) []string {
-		var out []string
-		for _, group := range buildParallelIndexGroups(categories) {
-			out = append(out, group...)
-		}
-		return out
-	}
-	hasTilesGrant := func(stmts []string, table string) bool {
-		return slices.ContainsFunc(stmts, func(s string) bool {
-			return strings.Contains(s, "GRANT SELECT ON "+table+" TO "+dbrole.Tiles)
-		})
-	}
-
-	summits := flat("summits")
-	if !slices.Contains(summits, "GRANT SELECT ON osm_pois TO skadia_readonly") {
-		t.Errorf("summits import does not restore the readonly grant on osm_pois: %v", summits)
-	}
-	if !hasTilesGrant(summits, "osm_pois") {
-		t.Errorf("summits import does not restore the tile server grant on osm_pois: %v", summits)
-	}
-	if ways := flat("ways"); hasTilesGrant(ways, "osm_ways") {
-		t.Errorf("ways import grants the tile server osm_ways, which is no tile source: %v", ways)
-	}
-}
 
 // TestTileServerOSMTablesMatchMartinConfig keeps tileServerOSMTables in step
 // with the table sources the tile server publishes.

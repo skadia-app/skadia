@@ -251,36 +251,3 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 	}
 	return written, nil
 }
-
-// DownloadResult holds the outcome counts of a segment download run.
-type DownloadResult struct {
-	Downloaded int
-	Skipped    int
-	Failed     int
-	Total      int
-}
-
-// DownloadBRouterSegments downloads rd5 segment files from brouter.de.
-//
-// Deprecated: wrapper with counters for the legacy handler; use
-// DownloadSegments for per-cell outcomes. Cells the server does not have are
-// counted as Failed here.
-func DownloadBRouterSegments(ctx context.Context, tiles []string, outputDir string,
-	progressFn func(downloaded, total int)) (DownloadResult, error) {
-	outcomes, err := DownloadSegments(ctx, tiles, outputDir, SegmentDownloadOptions{Progress: progressFn})
-	if err != nil {
-		return DownloadResult{}, err
-	}
-	res := DownloadResult{Total: len(tiles)}
-	for _, o := range outcomes {
-		switch o.Outcome {
-		case CellDownloaded:
-			res.Downloaded++
-		case CellSkipped:
-			res.Skipped++
-		default:
-			res.Failed++
-		}
-	}
-	return res, nil
-}

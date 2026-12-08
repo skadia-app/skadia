@@ -141,12 +141,6 @@ func TestDownloadSegmentsPerCellOutcomes(t *testing.T) {
 			t.Errorf("%s exists", name)
 		}
 	}
-
-	// The legacy wrapper counts no-data cells as failed.
-	res, err := DownloadBRouterSegments(context.Background(), nil, dir, nil)
-	if err != nil || res.Total != 0 {
-		t.Fatalf("empty legacy run: %+v %v", res, err)
-	}
 }
 
 func TestDownloadSegmentsTooSmallWithoutLength(t *testing.T) {

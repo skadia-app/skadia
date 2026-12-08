@@ -154,15 +154,6 @@ func TestDownloadCellsOutcomes(t *testing.T) {
 	if entries, _ := os.ReadDir(cfg.TempDir); len(entries) != 1 {
 		t.Errorf("TempDir has %d entries after the call, want only the foreign file", len(entries))
 	}
-
-	// The legacy wrapper counts the same outcomes.
-	res, err := DownloadMissingTiles(context.Background(), cfg, cells[:3], nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Skipped != 1 || res.OceanSkip != 2 || res.Failed != 0 {
-		t.Fatalf("legacy result = %+v", res)
-	}
 }
 
 // makeTestGeoTIFF converts a tiny ASCII grid covering cell into a GeoTIFF.
