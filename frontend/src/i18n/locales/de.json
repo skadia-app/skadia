@@ -1268,7 +1268,8 @@
       "osmDelete": "OSM-Region löschen",
       "maintenance": "Systemwartung",
       "geodataReconcile": "Geodaten-Gebiete anwenden",
-      "geodataRefresh": "Geodaten aktualisieren"
+      "geodataRefresh": "Geodaten aktualisieren",
+      "geodataRebuildDerived": "Abgeleitete Daten neu bauen"
     },
     "status": {
       "running": "Läuft",
@@ -10083,6 +10084,10 @@
             "always": "immer vollständig neu laden"
           }
         }
+      },
+      "geodata_rebuild_derived": {
+        "label": "Abgeleitete Daten monatlich neu bauen",
+        "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau, wenn unter Daten „Monatlich“ eingestellt ist; angewendet werden sie von „Gebiete anwenden“."
       }
     },
     "errors": {
@@ -10259,7 +10264,10 @@
       "finalize": "Abschluss",
       "osm_remove": "Kartendaten entfernen",
       "source_remove": "Kartendatei löschen",
-      "unknown": "unbekannter Schritt"
+      "unknown": "unbekannter Schritt",
+      "routing_landmarks": "Landmarken berechnen",
+      "cleanup": "Zellen löschen",
+      "cleanup_intermediate": "Zwischendateien löschen"
     },
     "planSteps": {
       "source_fetch": "Kartendatei laden",
@@ -10340,7 +10348,9 @@
       "osm_import_failed": "Import der Kartendaten fehlgeschlagen. Details stehen im Server-Log.",
       "categories_unknown": "Keine der gewählten Kategorien gibt es in dieser Version. Wähle unter „Funktionen ändern“ die Kategorien neu.",
       "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an.",
-      "source_gone": "Die Region wird nicht mehr angeboten: Die vorhandene Kartendatei bleibt, kann aber nicht mehr aktualisiert werden. Ersetze das Gebiet durch ein Rechteck oder eine andere Region."
+      "source_gone": "Die Region wird nicht mehr angeboten: Die vorhandene Kartendatei bleibt, kann aber nicht mehr aktualisiert werden. Ersetze das Gebiet durch ein Rechteck oder eine andere Region.",
+      "routing_landmarks_failed": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort."
     },
     "plan": {
       "title": "Was passiert",
@@ -10782,7 +10792,10 @@
         "no_row": "Die Zelle {{cell}} ist nicht mehr vorhanden. Die Liste wird neu geladen.",
         "desired": "Die Zelle {{cell}} braucht inzwischen ein Gebiet und wird nicht gelöscht. Die Liste wird neu geladen.",
         "confirm_required": "Das Löschen muss bestätigt werden."
-      }
+      },
+      "skipped_desired": "Nicht gelöscht, weil ein Gebiet diese Zellen inzwischen braucht: {{cells}}",
+      "files_kept": "Diese Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}. Fehler: {{error}}",
+      "intermediate_kept": "Die Zwischendateien ({{kind}}) konnten nicht vollständig gelöscht werden; der nächste Lauf versucht es erneut. Fehler: {{error}}"
     },
     "derivedSettings": {
       "rebuildLabel": "Abgeleitete Daten neu bauen",

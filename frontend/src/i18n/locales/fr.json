@@ -1268,7 +1268,8 @@
       "osmDelete": "Supprimer la région OSM",
       "maintenance": "Maintenance système",
       "geodataReconcile": "Appliquer les zones de géodonnées",
-      "geodataRefresh": "Mettre à jour les géodonnées"
+      "geodataRefresh": "Mettre à jour les géodonnées",
+      "geodataRebuildDerived": "Reconstruire les données dérivées"
     },
     "status": {
       "running": "En cours",
@@ -10083,6 +10084,10 @@
             "always": "toujours retélécharger en entier"
           }
         }
+      },
+      "geodata_rebuild_derived": {
+        "label": "Reconstruire les données dérivées chaque mois",
+        "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes, lorsque Données est réglé sur « Mensuellement » ; « Appliquer les zones » s’en charge."
       }
     },
     "errors": {
@@ -10259,7 +10264,10 @@
       "finalize": "Finalisation",
       "osm_remove": "Supprimer les données cartographiques",
       "source_remove": "Supprimer le fichier cartographique",
-      "unknown": "étape inconnue"
+      "unknown": "étape inconnue",
+      "routing_landmarks": "Calculer les points de repère",
+      "cleanup": "Supprimer les cellules",
+      "cleanup_intermediate": "Supprimer les fichiers intermédiaires"
     },
     "planSteps": {
       "source_fetch": "Charger le fichier cartographique",
@@ -10340,7 +10348,9 @@
       "osm_import_failed": "Échec de l'import des données cartographiques. Les détails figurent dans le journal du serveur.",
       "categories_unknown": "Aucune des catégories choisies n'existe dans cette version. Choisis de nouveau les catégories sous « Modifier les fonctions ».",
       "sources_invalid": "Les fichiers cartographiques de cette zone ne correspondent pas à son type ; elle n'est donc plus appliquée. Supprime la zone et ajoute-la de nouveau.",
-      "source_gone": "La région n'est plus proposée : le fichier cartographique présent est conservé, mais ne peut plus être mis à jour. Remplace la zone par un rectangle ou une autre région."
+      "source_gone": "La région n'est plus proposée : le fichier cartographique présent est conservé, mais ne peut plus être mis à jour. Remplace la zone par un rectangle ou une autre région.",
+      "routing_landmarks_failed": "Le calcul des points de repère a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "routing_landmarks_stopped": "Le calcul des points de repère a été interrompu. La prochaine exécution le poursuit."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10782,7 +10792,10 @@
         "no_row": "La cellule {{cell}} n'existe plus. La liste est rechargée.",
         "desired": "Une zone a désormais besoin de la cellule {{cell}} ; elle n'est pas supprimée. La liste est rechargée.",
         "confirm_required": "La suppression doit être confirmée."
-      }
+      },
+      "skipped_desired": "Non supprimées, car une zone a désormais besoin de ces cellules : {{cells}}",
+      "files_kept": "Ces cellules n’ont pas pu être supprimées ; la prochaine exécution réessaie : {{cells}}. Erreur : {{error}}",
+      "intermediate_kept": "Les fichiers intermédiaires ({{kind}}) n’ont pas pu être entièrement supprimés ; la prochaine exécution réessaie. Erreur : {{error}}"
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruire les données dérivées",

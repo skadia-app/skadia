@@ -60,6 +60,53 @@ func TestInputAreas(t *testing.T) {
 	}
 }
 
+// An area whose removal is pending keeps feeding the cells around it until
+// the removal ran: its rows are still in the tables, so a neighbour built in
+// between reads them. Only the reset generation (or the deleted area) takes
+// it out, which makes that neighbour outdated.
+func TestInputAreas_PendingRemovalStaysUntilRemoved(t *testing.T) {
+	env := VersionEnv{}
+	b := BBox{MinLon: 10.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8}
+	nbBox := BBox{MinLon: 11.2, MinLat: 47.2, MaxLon: 11.8, MaxLat: 47.8}
+	nb := testVersionArea("nb", 1, nbBox, FeatureCoverage)
+	gone := testVersionArea("gone", 2, b)
+	before := mustVersion(t, env, KindCoverageTile, "47_11", []Area{nb, gone})
+
+	// remove_osm takes osm_data out of the features at once.
+	removing := gone
+	removing.Features = []Feature{FeatureElevation}
+	removing.RequestedOps = []Op{OpRemoveOSM}
+	tile := Cell{Kind: KindCoverageTile, Lat: 47, Lon: 11}
+	if got := InputAreas(tile, []Area{nb, removing}); len(got) != 2 {
+		t.Fatalf("input areas while the removal is pending = %v", got)
+	}
+	if v := mustVersion(t, env, KindCoverageTile, "47_11", []Area{nb, removing}); v != before {
+		t.Fatal("a pending removal changed the neighbour's version before the rows left the tables")
+	}
+	deleting := gone
+	deleting.RequestedOps = []Op{OpDelete}
+	if v := mustVersion(t, env, KindCoverageTile, "47_11", []Area{nb, deleting}); v != before {
+		t.Fatal("a pending delete changed the neighbour's version before the rows left the tables")
+	}
+
+	// The removal step resets the generation: the neighbour is outdated.
+	removed := removing
+	removed.RequestedOps = nil
+	removed.OSMGeneration = 0
+	if got := InputAreas(tile, []Area{nb, removed}); len(got) != 1 || got[0].ID != "nb" {
+		t.Fatalf("input areas after the removal = %v", got)
+	}
+	if v := mustVersion(t, env, KindCoverageTile, "47_11", []Area{nb, removed}); v == before {
+		t.Fatal("the removal left the neighbour's version unchanged")
+	}
+	// Without map data and without a pending removal an area feeds nothing.
+	stray := removing
+	stray.RequestedOps = nil
+	if got := InputAreas(tile, []Area{nb, stray}); len(got) != 1 {
+		t.Fatalf("input areas with an area without map data = %v", got)
+	}
+}
+
 func TestInputVersions_Coverage(t *testing.T) {
 	env := VersionEnv{}
 	b := BBox{MinLon: 10.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8}

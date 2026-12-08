@@ -65,7 +65,7 @@ func (s *steps) landmarks(ctx context.Context, rep tasks.Reporter, wrote map[Cel
 		return false, nil
 	}
 	cells := []string{LandmarksCell}
-	st, err := CellsToBuild(ctx, db, s.versionEnv(), KindRoutingLandmarks, cells, nil)
+	st, err := CellsToBuild(ctx, db, s.versionEnv(Policy{}), KindRoutingLandmarks, cells, nil)
 	if err != nil {
 		return false, err
 	}
@@ -78,7 +78,7 @@ func (s *steps) landmarks(ctx context.Context, rep tasks.Reporter, wrote map[Cel
 	if !need {
 		return false, nil
 	}
-	vers, err := InputVersions(ctx, db, s.versionEnv(), KindRoutingLandmarks, cells, nil)
+	vers, err := InputVersions(ctx, db, s.versionEnv(Policy{}), KindRoutingLandmarks, cells, nil)
 	if err != nil {
 		return false, err
 	}

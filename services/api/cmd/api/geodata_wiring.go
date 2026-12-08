@@ -113,6 +113,9 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		OSMRemoved:     d.db.RefreshCountryBoundaryIndexInBackground,
 		DatabaseSize:   geodata.DatabaseSizeFunc(pool),
 		TileCacheBytes: d.tileCacheBytes,
+		// The segment mode is the run's policy (geodata.brouter_mode); the
+		// builder's jar is osm.BRouterJarPath.
+		Segments: geodata.SegmentStepConfig{ProfilesDir: d.cfg.BRouterProfilesDir},
 	}
 	// Interface fields stay nil (not a typed nil) when the part is missing:
 	// the steps refuse their work then.
@@ -122,8 +125,14 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	if d.graphMgr != nil {
 		stepsCfg.Tiles = d.graphMgr
 	}
-	versions := geodata.VersionEnv{Dirs: dirs, ProfilesDir: d.cfg.BRouterProfilesDir, BRouterJar: geodataBRouterJar}
+	steps := geodata.NewSteps(stepsCfg)
+	// One version environment for the steps, the run, the work preview and
+	// the monthly rebuild: they compare stored cells with the same inputs.
+	versions := steps.VersionEnv()
 	policy := geodata.PolicyReader(d.settings, configured)
+	// One inventory pass for the run start and the storage view (its
+	// throttle is per process).
+	inventory := geodata.NewInventoryPass(pool, dirs)
 	env := geodata.PlanEnv{
 		DB:          pool,
 		Volumes:     volumes,
@@ -132,10 +141,18 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		Versions:    versions,
 		Policy:      policy,
 	}
-	rc := geodata.NewReconcileConfig(pool, geodata.NewSteps(stepsCfg), env, d.settings)
+	rc := geodata.NewReconcileConfig(pool, steps, env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
+	rc.InventoryPass = inventory
+	// After the areas: the landmark data once over all tiles, then the
+	// deletions admins asked for.
+	var landmarks geodata.LandmarkBuilder
+	if d.graphMgr != nil {
+		landmarks = d.graphMgr
+	}
+	cleanup := &geodata.Cleanup{DB: pool, Dirs: dirs, Reload: reloader.Reload}
+	rc.Phases = []geodata.RunPhase{steps.LandmarksPhase(landmarks), cleanup.Phase}
 	gate := geodata.NewAdoptionGate(pool)
-	inventory := geodata.NewInventoryPass(pool, dirs)
 
 	return geodataRuntime{
 		reloader:   reloader,
@@ -161,11 +178,6 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
 	}
 }
-
-// geodataBRouterJar is the segment builder of the API image (the jar the
-// local segment build runs); its hash is part of a built segment's input
-// version.
-const geodataBRouterJar = "/brouter/brouter.jar"
 
 // geodataAdopted reports whether the existing installation was adopted
 // into areas, for the geodata API. The gate answers from memory once it saw

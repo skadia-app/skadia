@@ -85,10 +85,10 @@ func inputBox(c Cell) (BBox, bool) {
 }
 
 // InputAreas returns the areas whose map data a cell of kind is built from:
-// areas with osm_data and at least one import whose bbox intersects the
-// cell's input box (the cell and its eight neighbours for coverage and
-// routing tiles, the cell plus SegmentSourceBuffer for segments), sorted by
-// id. Elevation cells and landmarks have none.
+// areas whose map data is in the tables (mapDataInTables) and whose bbox
+// intersects the cell's input box (the cell and its eight neighbours for
+// coverage and routing tiles, the cell plus SegmentSourceBuffer for
+// segments), sorted by id. Elevation cells and landmarks have none.
 func InputAreas(c Cell, areas []Area) []Area {
 	box, ok := inputBox(c)
 	if !ok {
@@ -96,12 +96,26 @@ func InputAreas(c Cell, areas []Area) []Area {
 	}
 	var out []Area
 	for _, a := range areas {
-		if a.HasFeature(FeatureOSMData) && a.OSMGeneration > 0 && a.BBox.Intersects(box) {
+		if mapDataInTables(a) && a.BBox.Intersects(box) {
 			out = append(out, a)
 		}
 	}
 	slices.SortFunc(out, func(x, y Area) int { return strings.Compare(x.ID, y.ID) })
 	return out
+}
+
+// mapDataInTables reports whether the area's map data is in the tables: it
+// was imported (osm_generation > 0) and the area has osm_data, or its
+// removal (remove_osm, delete) is pending. A pending removal has already
+// taken osm_data out of the features, but the rows stay until the removal
+// step ran, which resets the generation (or deletes the area). Until then a
+// neighbour built meanwhile reads them, so its version must name the area:
+// otherwise it would look current after the rows are gone.
+func mapDataInTables(a Area) bool {
+	if a.OSMGeneration == 0 {
+		return false
+	}
+	return a.HasFeature(FeatureOSMData) || a.HasOp(OpRemoveOSM) || a.HasOp(OpDelete)
 }
 
 // Version documents. Hashed as JSON; field order is fixed by the structs and

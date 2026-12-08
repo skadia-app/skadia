@@ -1,6 +1,7 @@
 package geodata
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -196,18 +197,29 @@ func TestCleanup_IntermediateFilesMatchOnlyTheirPattern(t *testing.T) {
 	writeFile(t, filepath.Join(d.DEM, demTempSubdir, "download-1", "x.tif"), "per-call")
 	writeFile(t, filepath.Join(d.DEM, "glo30", "N47E011.hgt"), "cell")
 
-	got, err := IntermediateFiles(t.Context(), nil, d, string(IntermediateFiltered))
-	if err != nil || !slices.Equal(got, []string{filepath.Join(d.OSM, "alpha-latest-filtered.osm.pbf")}) {
+	// alpha is the source of an area: its filtered copy and the filter's
+	// temporary output are filtered files, not files of an unused source.
+	areas := []Area{{ID: "alpha", Kind: AreaKindCatalog, SourceIDs: []string{"alpha"}}}
+	got, err := IntermediateFiles(d, areas, string(IntermediateFiltered))
+	if err != nil || !slices.Equal(got, []string{filepath.Join(d.OSM, "alpha-latest-filtered.osm.pbf"),
+		filepath.Join(d.OSM, "alpha-latest-filtered.osm.pbf.tmp")}) {
 		t.Fatalf("filtered = %v, %v", got, err)
 	}
-	got, err = IntermediateFiles(t.Context(), nil, d, string(IntermediateDEMSource))
+	// Without the area all three files belong to the unused source alpha.
+	got, err = IntermediateFiles(d, nil, string(IntermediateSource))
+	if err != nil || len(got) != 3 {
+		t.Fatalf("source = %v, %v", got, err)
+	}
+	got, err = IntermediateFiles(d, areas, string(IntermediateDEMSource))
 	if err != nil || !slices.Equal(got, []string{filepath.Join(d.DEM, demTempSubdir, "Copernicus_DSM_COG_10_N47_00_E011_00_DEM.tif")}) {
 		t.Fatalf("dem_source = %v, %v", got, err)
 	}
-	if _, err := IntermediateFiles(t.Context(), nil, d, "../osm"); err == nil {
-		t.Fatal("unknown kind must be refused")
+	for _, k := range []string{"../osm", string(IntermediatePart)} {
+		if _, err := IntermediateFiles(d, areas, k); !errors.Is(err, ErrUnknownIntermediate) {
+			t.Fatalf("kind %q must be refused: %v", k, err)
+		}
 	}
-	if got, err := IntermediateFiles(t.Context(), nil, Dirs{}, string(IntermediateFiltered)); err != nil || got != nil {
+	if got, err := IntermediateFiles(Dirs{}, areas, string(IntermediateFiltered)); err != nil || got != nil {
 		t.Fatalf("unconfigured = %v, %v", got, err)
 	}
 }
