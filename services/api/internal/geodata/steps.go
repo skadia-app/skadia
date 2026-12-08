@@ -69,9 +69,9 @@ func (s StepID) CellKinds() []CellKind {
 	case StepCoverageBuild:
 		return []CellKind{KindCoverageTile}
 	case StepRoutingTiles:
-		// The landmark data the tile build prepares is not recorded as an
-		// artifact yet (no step writes its row, the scan skips the kind), so
-		// the step does not claim the kind.
+		// The landmark data (routing_landmarks/global) is recorded by the
+		// landmark phase of the run, after the tile builds of all areas,
+		// not by this step.
 		return []CellKind{KindRoutingTile}
 	}
 	return nil
