@@ -64,7 +64,7 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 		t.Fatalf("fetch = %+v", fetch)
 	}
 	imp := findStep(t, p, StepOSMImport)
-	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 500*mb || imp.Basis != BasisDefault ||
+	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 1300*mb || imp.Basis != BasisDefault ||
 		imp.Volumes[0].Transient != 100*mb {
 		t.Fatalf("import = %+v", imp)
 	}
@@ -118,10 +118,17 @@ func TestPlan_MeasuredRates(t *testing.T) {
 	if !p.DiskNeed().DatabaseMeasured {
 		t.Fatal("database need not measured")
 	}
-	// One step without a figure: the start value wins when it is larger.
+	// One step without a figure: the larger of the measured sum (350 s) and
+	// the start value for the whole area (100 MB at 3 s, a plan with grid
+	// steps).
 	r.secPerCell = nil
 	p, _ = planSteps(a, planTestInputs(false), r, nil)
-	if p.Basis != BasisDefault || p.Seconds != 1000 {
+	if p.Basis != BasisDefault || p.Seconds != 350 {
+		t.Fatalf("partial duration = %v %s", p.Seconds, p.Basis)
+	}
+	r.secPerMB = map[StepID]float64{StepOSMImport: 0.5, StepOSMEnrich: 0.1}
+	p, _ = planSteps(a, planTestInputs(false), r, nil)
+	if p.Basis != BasisDefault || p.Seconds != StartSecondsPerSourceMB*100 {
 		t.Fatalf("partial duration = %v %s", p.Seconds, p.Basis)
 	}
 }
@@ -177,8 +184,12 @@ func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
 	if fetch.DownloadBytes != 0 || fetch.Volumes[0].Transient != 100*mb || fetch.Volumes[0].Persistent != 0 {
 		t.Fatalf("patch = %+v", fetch)
 	}
-	if imp := findStep(t, p, StepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 500*mb {
+	if imp := findStep(t, p, StepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 1300*mb {
 		t.Fatalf("reimport database = %+v", imp)
+	}
+	// Map data alone: the lower start value per source megabyte.
+	if p.Basis != BasisDefault || p.Seconds != StartSecondsPerSourceMBMapOnly*100 {
+		t.Fatalf("refresh duration = %v %s", p.Seconds, p.Basis)
 	}
 	// The import and what follows it run only when the patch finds news.
 	for _, st := range p.Steps {
@@ -418,8 +429,8 @@ func TestTimeLimit(t *testing.T) {
 	if got := TimeLimit(nil, small); got != 24*time.Hour {
 		t.Fatalf("default lower bound = %v", got)
 	}
-	large := AreaPlan{Seconds: 4500 * StartSecondsPerSourceMB} // 4.5 GB at the start value
-	if got := TimeLimit(nil, large); got != 3*45000*time.Second {
+	large := AreaPlan{Seconds: 28000 * StartSecondsPerSourceMB} // a 28 GB continent file at the start value
+	if got := TimeLimit(nil, large); got != 3*84000*time.Second {
 		t.Fatalf("three times the estimate = %v", got)
 	}
 	set := timeLimitSettings{tasks.SettingGeodataMaxRuntimeH: "48"}
