@@ -162,6 +162,8 @@ export default function AdminMapTilesSubTab() {
   const [schedDay, setSchedDay] = useState<number>(1)
   const [schedHour, setSchedHour] = useState<number>(3)
   const [schedLoaded, setSchedLoaded] = useState(false)
+  // The timing was set in the scheduled jobs view and has no exact form here.
+  const [schedCustom, setSchedCustom] = useState(false)
 
   const { data: schedData } = useQuery<OSMSchedule>({
     queryKey: ['osm-schedule'],
@@ -175,6 +177,7 @@ export default function AdminMapTilesSubTab() {
       setSchedWeekday(schedData.weekday)
       setSchedDay(schedData.day)
       setSchedHour(schedData.hour)
+      setSchedCustom(schedData.custom === true)
       setSchedLoaded(true)
     }
   }, [schedData, schedLoaded])
@@ -207,6 +210,8 @@ export default function AdminMapTilesSubTab() {
   }
 
   function saveSchedule(schedule: OSMSchedule) {
+    // Saving here replaces a timing from the scheduled jobs view.
+    setSchedCustom(false)
     setOSMSchedule(schedule).catch(() => {
       addToast({ type: 'error', title: t('settings.adminMapTiles.scheduleSaveError'), duration: 0 })
     })
@@ -496,7 +501,12 @@ export default function AdminMapTilesSubTab() {
                 </div>
               )}
             </div>
-            {schedInterval !== 'manual' && (
+            {schedCustom && (
+              <p className="text-sm text-amber-700 dark:text-amber-400">
+                {t('settings.adminMapTiles.schedule.customHint')}
+              </p>
+            )}
+            {schedInterval !== 'manual' && !schedCustom && (
               <p className="text-sm text-neutral-500">
                 {t('settings.adminMapTiles.schedule.nextUpdate', {
                   date: computeNextUpdate(schedInterval, schedWeekday, schedDay, schedHour),

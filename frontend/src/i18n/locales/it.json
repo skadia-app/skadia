@@ -1737,6 +1737,7 @@
         "dayOfMonth": "Giorno del mese",
         "time": "Ora",
         "nextUpdate": "Prossimo aggiornamento: {{date}}",
+        "customHint": "La pianificazione è stata impostata in Admin › Attività e qui non può essere mostrata esattamente. La selezione mostra il valore più vicino; una modifica qui sostituisce la pianificazione.",
         "futureHint": "Gli aggiornamenti automatici saranno attivati in una versione futura. Al momento questa impostazione salva solo la pianificazione.",
         "options": {
           "manual": "Disattivato (manuale)",
