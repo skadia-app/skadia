@@ -84,6 +84,10 @@ type Handler struct {
 	// Geodata serves the geodata areas (admin API and the user list); nil
 	// answers 503 on those routes.
 	Geodata *GeodataHandler
+	// GeodataReloader reloads this process's geodata readers after an
+	// expert job changed geodata; nil reloads nothing here (the version
+	// bump still reaches every instance).
+	GeodataReloader GeodataReloader
 
 	PMC          *pmc.Service         // TSS/PMC recomputation service
 	BestEfforts  *bestefforts.Service // best effort computation service
