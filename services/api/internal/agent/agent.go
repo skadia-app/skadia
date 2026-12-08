@@ -304,8 +304,8 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	if !hasStreamedContent && hops > 0 {
 		messages = append(messages, conversationMessage{
 			Role: "user",
-			Content: "Du hast Tool-Ergebnisse erhalten aber noch keine Antwort gegeben. " +
-				"Fasse die Ergebnisse jetzt knapp und sachlich zusammen. Wenn keine Daten gefunden wurden, sag das kurz.",
+			Content: "You received tool results but have not answered yet. " +
+				"Summarize the results now, briefly and factually, in the language of the user's last message. If no data was found, say so briefly.",
 			IsSummaryPrompt: true,
 		})
 		var summaryTools []llmwire.ToolDefinition
@@ -466,7 +466,7 @@ func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.
 		return messages
 	}
 	const minKeepRunes = 200
-	const suffix = "...[gekürzt]"
+	const suffix = "...[truncated]"
 	out := append([]conversationMessage(nil), messages...)
 	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
 		longest := -1
