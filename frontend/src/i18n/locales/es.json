@@ -1268,7 +1268,8 @@
       "osmDelete": "Eliminar región OSM",
       "maintenance": "Mantenimiento del sistema",
       "geodataReconcile": "Aplicar las zonas de geodatos",
-      "geodataRefresh": "Actualizar los geodatos"
+      "geodataRefresh": "Actualizar los geodatos",
+      "geodataRebuildDerived": "Reconstruir datos derivados"
     },
     "status": {
       "running": "En ejecución",
@@ -10083,6 +10084,10 @@
             "always": "descargar siempre entero"
           }
         }
+      },
+      "geodata_rebuild_derived": {
+        "label": "Reconstruir datos derivados cada mes",
+        "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno obsoletos cuando en Datos está ajustado «Mensualmente»; «Aplicar zonas» lo lleva a cabo."
       }
     },
     "errors": {
@@ -10259,7 +10264,10 @@
       "finalize": "Finalización",
       "osm_remove": "Eliminar los datos cartográficos",
       "source_remove": "Borrar el archivo cartográfico",
-      "unknown": "paso desconocido"
+      "unknown": "paso desconocido",
+      "routing_landmarks": "Calcular puntos de referencia",
+      "cleanup": "Borrar celdas",
+      "cleanup_intermediate": "Borrar archivos intermedios"
     },
     "planSteps": {
       "source_fetch": "Cargar el archivo cartográfico",
@@ -10340,7 +10348,9 @@
       "osm_import_failed": "Error al importar los datos cartográficos. Los detalles están en el registro del servidor.",
       "categories_unknown": "Ninguna de las categorías elegidas existe en esta versión. Vuelve a elegir las categorías en «Cambiar funciones».",
       "sources_invalid": "Los archivos cartográficos de esta zona no corresponden a su tipo, por lo que ya no se aplica. Elimina la zona y vuelve a añadirla.",
-      "source_gone": "La región ya no se ofrece: el archivo cartográfico presente se conserva, pero ya no se puede actualizar. Sustituye la zona por un rectángulo u otra región."
+      "source_gone": "La región ya no se ofrece: el archivo cartográfico presente se conserva, pero ya no se puede actualizar. Sustituye la zona por un rectángulo u otra región.",
+      "routing_landmarks_failed": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
+      "routing_landmarks_stopped": "Se interrumpió el cálculo de los puntos de referencia. La próxima ejecución lo continúa."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -10782,7 +10792,10 @@
         "no_row": "La celda {{cell}} ya no existe. La lista se vuelve a cargar.",
         "desired": "Ahora una zona necesita la celda {{cell}}, así que no se elimina. La lista se vuelve a cargar.",
         "confirm_required": "La eliminación debe confirmarse."
-      }
+      },
+      "skipped_desired": "No se borraron porque ahora una zona necesita estas celdas: {{cells}}",
+      "files_kept": "No se pudieron borrar estas celdas; la próxima ejecución lo vuelve a intentar: {{cells}}. Error: {{error}}",
+      "intermediate_kept": "No se pudieron borrar por completo los archivos intermedios ({{kind}}); la próxima ejecución lo vuelve a intentar. Error: {{error}}"
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruir datos derivados",

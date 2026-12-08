@@ -60,6 +60,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   'geodata.osm_update': 'geodataOsmUpdate',
   'geodata.reconcile': 'geodataReconcile',
   'geodata.refresh': 'geodataRefresh',
+  'geodata.rebuild_derived': 'geodataRebuildDerived',
   'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
 }
 
