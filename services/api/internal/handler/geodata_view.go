@@ -273,7 +273,8 @@ func (g *GeodataHandler) outdatedCells(ctx context.Context, areas, all []geodata
 	if len(areas) == 0 {
 		return out
 	}
-	env := g.versionEnv(g.policyReader()())
+	// One reading of the builder files for every area of the view.
+	env := g.versionEnv(g.policyReader()()).Snapshot()
 	for _, a := range areas {
 		st, err := geodata.AreaCellStatus(ctx, g.DB, env, a, all)
 		if err != nil {

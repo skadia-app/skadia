@@ -1655,6 +1655,7 @@ func startSecondsPerSourceMB(p AreaPlan) float64 {
 // and TimeLimit uses its duration.
 func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
 	env = env.withProbeBudget()
+	env.Versions = env.Versions.Snapshot()
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {
 		return AreaPlan{}, err
@@ -1740,6 +1741,8 @@ func sharedCellWarnings(a Area, ap AreaPlan, others []Area) []PlanWarning {
 // created).
 func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, error) {
 	env = env.withProbeBudget()
+	// One reading of the builder files for every area of the preview.
+	env.Versions = env.Versions.Snapshot()
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {
 		return Plan{}, err

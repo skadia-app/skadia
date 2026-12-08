@@ -352,6 +352,8 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		}
 	}
 	policy := r.cfg.Policy()
+	// The builder files (profiles, jar) are read once per run.
+	versions := r.cfg.Versions.Snapshot()
 	areas, err := ListAreas(ctx, db)
 	if err != nil {
 		return err
@@ -377,7 +379,7 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		if ctx.Err() != nil {
 			break
 		}
-		out, work, err := r.applyArea(ctx, rc, rep, a.ID, policy, wrote)
+		out, work, err := r.applyArea(ctx, rc, rep, a.ID, policy, versions, wrote)
 		if work != nil {
 			attempted[a.ID] = *work
 		}
@@ -521,6 +523,7 @@ type areaRun struct {
 	kinds      []CellKind        // grid kinds of the steps executed in this pass
 	runWrote   map[CellKind]bool // grid kinds written in this run (shared by its areas; nil: not tracked)
 	policy     Policy            // derived data policy of the run
+	versions   VersionEnv        // version environment of the run (Snapshot)
 }
 
 // errAreaLost reports that the area is no longer marked as applied by this
@@ -586,7 +589,7 @@ func (r *Reconciler) claimArea(ctx context.Context, jobID, id string, windowOpen
 // area was not started) and an error only for failures that stop the run
 // (database errors outside an area's steps, a lost area).
 func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string,
-	policy Policy, wrote map[CellKind]bool) (areaOutcome, *Work, error) {
+	policy Policy, versions VersionEnv, wrote map[CellKind]bool) (areaOutcome, *Work, error) {
 	run, out, err := r.claimArea(ctx, rc.JobID, id, r.cfg.WindowOpen())
 	if err != nil {
 		if ctx.Err() != nil {
@@ -602,7 +605,7 @@ func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tas
 	}
 	work := run.work
 	run.runWrote = wrote
-	run.policy = policy
+	run.policy, run.versions = policy, versions
 
 	// The estimate is computed once: it bounds the area in time and, after
 	// the removal steps, is checked against the disk. It is decided on the
@@ -878,7 +881,7 @@ func (r *Reconciler) stepCellStatus(ctx context.Context, run *areaRun, step Step
 	if i := slices.IndexFunc(areas, func(x Area) bool { return x.ID == a.ID }); i >= 0 {
 		areas[i] = a
 	}
-	env := run.policy.VersionEnv(r.cfg.Versions)
+	env := run.policy.VersionEnv(run.versions)
 	out := make(map[CellKind]CellStatus, len(kinds))
 	for _, kind := range kinds {
 		st, err := CellsToBuild(ctx, r.cfg.DB, env, kind, CellIDsFor(kind, a.BBox), areas)

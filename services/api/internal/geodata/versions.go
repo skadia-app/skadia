@@ -46,6 +46,27 @@ type VersionEnv struct {
 	ProfilesDir string // BROUTER_PROFILES_DIR: lookups.dat and the build profiles
 	BRouterJar  string // the segment builder's jar
 	Mode        string // BRouterModeDownload | BRouterModeBuild
+
+	// builder holds the hashes of the profiles and the jar once they were
+	// read (Snapshot); nil reads them at every use.
+	builder *builderMemo
+}
+
+// builderMemo holds the segment builder's file hashes of one snapshot.
+type builderMemo struct {
+	once  sync.Once
+	files []versionFile
+	err   error
+}
+
+// Snapshot returns env that reads the segment builder's files (profiles and
+// jar) at most once: every version computed from it, and from the copies
+// Policy.VersionEnv derives, sees them as they were at the first use. One
+// request or one run takes a snapshot; a long-lived env must not, or it
+// would miss later changes of the files.
+func (e VersionEnv) Snapshot() VersionEnv {
+	e.builder = &builderMemo{}
+	return e
 }
 
 func (e VersionEnv) buildsSegments() bool { return e.Mode == BRouterModeBuild }
@@ -295,6 +316,14 @@ func hashFile(path string) (string, error) {
 // segmentBuilderFiles returns the content hashes of the profile files the
 // segment build reads and of the builder jar.
 func segmentBuilderFiles(env VersionEnv) ([]versionFile, error) {
+	if m := env.builder; m != nil {
+		m.once.Do(func() { m.files, m.err = readSegmentBuilderFiles(env) })
+		return slices.Clone(m.files), m.err
+	}
+	return readSegmentBuilderFiles(env)
+}
+
+func readSegmentBuilderFiles(env VersionEnv) ([]versionFile, error) {
 	var out []versionFile
 	for _, name := range segmentProfileFiles {
 		path := ""

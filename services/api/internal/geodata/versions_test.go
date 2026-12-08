@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -215,5 +216,35 @@ func TestInputVersions_SegmentBuild(t *testing.T) {
 	changed("generation", true)
 	if v := mustVersion(t, env, KindBRouterSegment, "E15_N45", areas); v == v0 {
 		t.Fatal("another cell has the same version")
+	}
+}
+
+// A snapshot reads the builder files once; its copies share the reading. An
+// env without snapshot sees a changed profile at once.
+func TestVersionEnv_SnapshotReadsBuilderFilesOnce(t *testing.T) {
+	dir := t.TempDir()
+	profile := filepath.Join(dir, "all.brf")
+	if err := os.WriteFile(profile, []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := VersionEnv{ProfilesDir: dir, Mode: BRouterModeBuild}
+	snap := env.Snapshot()
+	first, err := segmentBuilderFiles(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, []byte("version 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	derived := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}.VersionEnv(snap)
+	for _, e := range []VersionEnv{snap, derived} {
+		got, err := segmentBuilderFiles(e)
+		if err != nil || !slices.Equal(got, first) {
+			t.Fatalf("snapshot read again: %v %v, want %v", got, err, first)
+		}
+	}
+	fresh, err := segmentBuilderFiles(env)
+	if err != nil || slices.Equal(fresh, first) {
+		t.Fatalf("without snapshot: %v %v, want a changed hash", fresh, err)
 	}
 }
