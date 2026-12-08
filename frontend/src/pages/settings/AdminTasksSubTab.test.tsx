@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import type { TaskDefinition, TaskRun, TaskSchedule, TaskSettings, TaskWorker } from '@/api/tasks'
+import { getTaskLabel } from '@/lib/taskLabels'
 import AdminTasksSubTab from './AdminTasksSubTab'
 
 const mocks = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   cancelTaskRun: vi.fn(),
   runTaskScheduleNow: vi.fn(),
   fetchTaskRuns: vi.fn(),
+  putTaskSettings: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -27,7 +29,7 @@ vi.mock('@/api/tasks', async importOriginal => ({
   fetchTaskRuns: mocks.fetchTaskRuns,
   fetchTaskWorkers: vi.fn(async () => mocks.workers),
   fetchTaskSettings: vi.fn(async () => mocks.settings),
-  putTaskSettings: vi.fn(async (s: unknown) => s),
+  putTaskSettings: mocks.putTaskSettings,
   cancelTaskRun: mocks.cancelTaskRun,
   runTaskScheduleNow: mocks.runTaskScheduleNow,
   previewTaskSchedule: vi.fn(async () => ({ next_runs: [] })),
@@ -152,6 +154,8 @@ describe('AdminTasksSubTab', () => {
     mocks.fetchTaskRuns.mockImplementation(async () => mocks.runs)
     mocks.cancelTaskRun.mockReset()
     mocks.runTaskScheduleNow.mockReset()
+    mocks.putTaskSettings.mockReset()
+    mocks.putTaskSettings.mockImplementation(async (s: unknown) => s)
     mocks.addToast.mockReset()
   })
 
@@ -303,6 +307,228 @@ describe('AdminTasksSubTab', () => {
           title: 'Lauf konnte nicht angefordert werden',
           message: 'Diese Aufgabe wurde gerade erst gestartet. Bitte versuche es später erneut.',
         }),
+      ),
+    )
+  })
+
+  it('blocks run-now for a schedule or task that is switched off and explains why', async () => {
+    mocks.tasks = [
+      def({}),
+      def({
+        key: 'maintenance.osm_required_indexes',
+        resource: '',
+        requests: [],
+        enabled: false,
+        disabled_reason: 'SKADIA_OSM_INDEX_MAINTENANCE=off',
+        disabled_reason_code: 'osm_index_maintenance_off',
+      }),
+    ]
+    mocks.schedules = [sched({ enabled: false }), sched({ id: 'idx', task_key: 'maintenance.osm_required_indexes' })]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' })).toBeDisabled()
+    const idxName = getTaskLabel('maintenance.osm_required_indexes')
+    expect(screen.getByRole('button', { name: `Jetzt ausführen: ${idxName}` })).toBeDisabled()
+    expect(
+      screen.getByText('Durch die Serverkonfiguration ausgeschaltet (Pflege der Kartendaten-Indizes ist aus).', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('SKADIA_OSM_INDEX_MAINTENANCE=off').tagName).toBe('CODE')
+  })
+
+  it('falls back to a generic note for an unknown disabled reason code', async () => {
+    mocks.tasks = [def({ enabled: false, disabled_reason: 'SOME_SETTING=0' })]
+    mocks.schedules = [sched({})]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(
+      await screen.findByText('Durch die Serverkonfiguration ausgeschaltet.', { exact: false }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('SOME_SETTING=0')).toBeInTheDocument()
+  })
+
+  it('drops the run-now hint once the run has started', async () => {
+    mocks.runTaskScheduleNow.mockImplementationOnce(async () => {
+      mocks.schedules = [sched({ running_job_id: 'run-5', next_run_at: null })]
+      return { status: 'requested' }
+    })
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' }))
+    expect(await screen.findByText('Läuft gerade')).toBeInTheDocument()
+    expect(screen.queryByText('Lauf angefordert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the run-now hint while the run has not started', async () => {
+    mocks.runTaskScheduleNow.mockResolvedValueOnce({ status: 'requested' })
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' }))
+    expect(await screen.findByText('Lauf angefordert')).toBeInTheDocument()
+  })
+
+  it('shows skipped runs and schedules with their reason', async () => {
+    mocks.schedules = [sched({ last_status: 'skipped', last_error: 'import_running' })]
+    mocks.runs = [
+      run({
+        id: 'r-skip',
+        status: 'completed',
+        finished_at: '2026-12-08T10:01:00Z',
+        skipped: true,
+        skip_reason: 'lock_busy',
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect((await screen.findAllByText('Übersprungen')).length).toBe(2)
+    expect(screen.getByText('Gerade läuft ein Import von Kartendaten.')).toBeInTheDocument()
+    expect(screen.getByText('Eine andere Instanz räumt gerade auf.')).toBeInTheDocument()
+    expect(screen.queryByText('Unbekannt')).not.toBeInTheDocument()
+  })
+
+  it('takes the failure text from the schedule when the run is not loaded', async () => {
+    mocks.schedules = [
+      sched({
+        last_status: 'failed',
+        last_error: 'raw failure text',
+        last_job_id: 'run-old',
+        last_message_code: 'disk_low',
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByText('Gestoppt, weil der Speicherplatz knapp wurde')).toBeInTheDocument()
+    expect(screen.queryByText('raw failure text')).not.toBeInTheDocument()
+  })
+
+  it('groups schedules of tasks this server does not know and blocks their actions', async () => {
+    mocks.schedules = [sched({}), sched({ id: 'gone', task_key: 'maintenance.gone_away' })]
+    render(<AdminTasksSubTab />, { wrapper })
+    const group = await screen.findByRole('button', { name: /Systemwartung \(1\)/ })
+    await userEvent.click(group)
+    expect(screen.getByRole('rowheader', { name: /maintenance\.gone_away/ })).toBeInTheDocument()
+    expect(screen.getByText(/Auf diesem Server nicht verfügbar/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Jetzt ausführen: maintenance.gone_away' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Bearbeiten: maintenance.gone_away' })).toBeDisabled()
+  })
+
+  it('lists instance tasks read-only in the maintenance group', async () => {
+    mocks.tasks = [
+      def({}),
+      def({
+        key: 'maintenance.local_transfer_files',
+        locality: 'instance',
+        resource: '',
+        requests: [],
+        hidden: true,
+        instance_every_s: 300,
+      }),
+    ]
+    mocks.schedules = [sched({})]
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: /Systemwartung \(1\)/ }))
+    const name = getTaskLabel('maintenance.local_transfer_files')
+    const row = screen.getByRole('rowheader', { name: new RegExp(name) }).closest('tr') as HTMLElement
+    expect(within(row).getByText('auf jeder Instanz alle 5 Minuten')).toBeInTheDocument()
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('requests hidden runs when the maintenance toggle is set', async () => {
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Systemwartung einblenden' }))
+    await waitFor(() =>
+      expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ include_hidden: true })),
+    )
+    expect(screen.getByText('Läufe, neueste zuerst; 50 pro Seite.')).toBeInTheDocument()
+  })
+
+  it('shows a requested cancel and does not offer it again', async () => {
+    mocks.runs = [run({ id: 'r1', cancel_requested: true })]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByText('Abbruch angefordert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Lauf abbrechen/ })).toBeDisabled()
+  })
+
+  it('saves the settings with the full body', async () => {
+    render(<AdminTasksSubTab />, { wrapper })
+    const disk = await screen.findByLabelText('Mindest-Speicherreserve (GB)')
+    await userEvent.clear(disk)
+    await userEvent.type(disk, '20')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putTaskSettings).toHaveBeenCalledWith({ ...baseSettings, 'tasks.min_free_disk_gb': 20 }),
+    )
+  })
+
+  it('refuses a fractional disk reserve', async () => {
+    render(<AdminTasksSubTab />, { wrapper })
+    const disk = await screen.findByLabelText('Mindest-Speicherreserve (GB)')
+    await userEvent.clear(disk)
+    await userEvent.type(disk, '1.5')
+    expect(screen.getByText('Bitte eine ganze Zahl ab 0 eingeben.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+  })
+
+  it('shows and rejects equal window times also while the window is off', async () => {
+    mocks.settings = {
+      ...baseSettings,
+      'tasks.maintenance_window': { enabled: false, start: '02:00', end: '02:00' },
+    }
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByText('Beginn und Ende dürfen nicht gleich sein.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Beginn')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+  })
+
+  it('keeps unsaved edits when the settings are refetched with other data', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <AdminTasksSubTab />
+      </QueryClientProvider>,
+    )
+    const disk = await screen.findByLabelText('Mindest-Speicherreserve (GB)')
+    await userEvent.clear(disk)
+    await userEvent.type(disk, '30')
+    await act(async () => {
+      qc.setQueryData(['admin-task-settings'], { ...baseSettings, 'tasks.geodata_max_runtime_hours': 48 })
+      // Query observers notify on the next macrotask.
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(screen.getByLabelText('Mindest-Speicherreserve (GB)')).toHaveValue(30)
+  })
+
+  it('takes refetched settings while there are no edits', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <AdminTasksSubTab />
+      </QueryClientProvider>,
+    )
+    await screen.findByLabelText('Mindest-Speicherreserve (GB)')
+    await act(async () => {
+      qc.setQueryData(['admin-task-settings'], { ...baseSettings, 'tasks.min_free_disk_gb': 42 })
+      // Query observers notify on the next macrotask.
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(screen.getByLabelText('Mindest-Speicherreserve (GB)')).toHaveValue(42)
+  })
+
+  it('lists a running calendar schedule as affected when the window is switched on', async () => {
+    mocks.schedules = [
+      sched({
+        next_run_at: null,
+        running_job_id: 'run-1',
+        timing: { kind: 'calendar', frequency: 'weekly', every: 1, weekday: 1, time: '12:00', timezone: 'UTC' },
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('switch', { name: 'Wartungsfenster' }))
+    expect(await screen.findByText(/außerhalb des Wartungsfensters/)).toBeInTheDocument()
+  })
+
+  it('never shows the raw server message for an unknown error code', async () => {
+    mocks.runTaskScheduleNow.mockRejectedValueOnce(new ApiError(500, 'Internal Error', undefined))
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Unerwarteter Fehler. Bitte versuche es erneut.', duration: 0 }),
       ),
     )
   })

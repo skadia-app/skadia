@@ -1342,7 +1342,6 @@
     "segmentFallback": "Segment",
     "phaseProgress": "Phase {{current}} / {{total}} - {{elapsed}}",
     "progressWithElapsed": "{{progress}} - {{elapsed}}",
-    "cancelImport": "Import abbrechen",
     "runningJobs": "Laufende Jobs",
     "panelTitle": "Jobs",
     "sectionRunning": "Laufend",
@@ -10065,7 +10064,9 @@
       "maintenanceGroup": "Systemwartung ({{count}})",
       "maintenanceAllOk": "alle in Ordnung",
       "maintenanceFailed_one": "{{count}} fehlgeschlagen",
-      "maintenanceFailed_other": "{{count}} fehlgeschlagen"
+      "maintenanceFailed_other": "{{count}} fehlgeschlagen",
+      "unavailable": "Auf diesem Server nicht verfügbar. Der Zeitplan bleibt erhalten, läuft aber nicht.",
+      "instanceNoHistory": "Läuft auf jeder Instanz für sich; ohne Einträge im Verlauf."
     },
     "status": {
       "running": "Läuft",
@@ -10073,7 +10074,8 @@
       "failed": "Fehlgeschlagen",
       "queued": "Wartet",
       "pending": "Wartet",
-      "unknown": "Unbekannt"
+      "unknown": "Unbekannt",
+      "skipped": "Übersprungen"
     },
     "actions": {
       "runNow": "Jetzt ausführen",
@@ -10087,12 +10089,11 @@
     "runNow": {
       "requested": "Lauf angefordert",
       "queued": "Läuft gerade – folgt danach",
-      "failed": "Lauf konnte nicht angefordert werden",
-      "disabled": "Der Zeitplan ist deaktiviert."
+      "failed": "Lauf konnte nicht angefordert werden"
     },
     "history": {
       "title": "Verlauf",
-      "description": "Die letzten {{count}} Läufe, neueste zuerst.",
+      "description": "Läufe, neueste zuerst; {{count}} pro Seite.",
       "showMaintenance": "Systemwartung einblenden",
       "emptyList": "Noch keine Läufe.",
       "columns": {
@@ -10140,7 +10141,8 @@
       "monthly_other": "alle {{count}} Monate am {{day}}. {{time}} {{zone}}",
       "once": "einmalig {{datetime}} {{zone}}",
       "event": "bei Ereignis",
-      "since": "{{schedule}} ab {{date}}"
+      "since": "{{schedule}} ab {{date}}",
+      "perInstance": "auf jeder Instanz {{interval}}"
     },
     "window": {
       "note": "Arbeit beginnt im Wartungsfenster ab {{time}} ({{zone}})",
@@ -10157,7 +10159,7 @@
       "windowInvalid": "Beginn und Ende dürfen nicht gleich sein.",
       "minFreeDisk": "Mindest-Speicherreserve (GB)",
       "minFreeDiskHint": "Freier Speicher, der pro Dateisystem nach einem Lauf bleiben muss.",
-      "minFreeDiskInvalid": "Bitte eine Zahl ab 0 eingeben.",
+      "minFreeDiskInvalid": "Bitte eine ganze Zahl ab 0 eingeben.",
       "dbOnDataVolume": "Datenbank liegt auf dem Datenlaufwerk",
       "dbOnDataVolumeHint": "Wenn aktiv, zählt das erwartete Wachstum der Datenbank gegen den freien Speicher des Kartenlaufwerks.",
       "geodataLimit": "Zeitlimit für Kartenarbeit (Stunden)",
@@ -10308,11 +10310,38 @@
     },
     "errors": {
       "disabled": "Der Zeitplan ist deaktiviert.",
+      "task_disabled": "Diese Aufgabe ist durch die Serverkonfiguration ausgeschaltet.",
       "required": "Diese Aufgabe ist für den Betrieb nötig und kann nicht deaktiviert werden.",
       "timing_locked": "Der Zeitplan dieser Aufgabe wird von der Serverkonfiguration vorgegeben.",
       "rate_limited": "Diese Aufgabe wurde gerade erst gestartet. Bitte versuche es später erneut.",
       "invalid_timing": "Der Zeitplan ist ungültig.",
-      "unknown_task": "Diese Aufgabe kennt der Server nicht."
+      "unknown_task": "Diese Aufgabe kennt der Server nicht.",
+      "invalid_params": "Die Optionen sind für diese Aufgabe ungültig.",
+      "invalid_request": "Die Anfrage ist ungültig.",
+      "invalid_settings": "Die Einstellungen sind ungültig. Prüfe vor allem Beginn und Ende des Wartungsfensters.",
+      "not_found": "Der Zeitplan oder Lauf existiert nicht mehr.",
+      "retired": "Diese Aufgabe gibt es in dieser Version nicht mehr.",
+      "builtin": "Eingebaute Zeitpläne lassen sich nicht löschen.",
+      "user_scope": "Zeitpläne von Nutzern lassen sich hier nur deaktivieren.",
+      "not_running": "Der Lauf ist bereits beendet.",
+      "not_cancellable": "Dieser Lauf kann nicht abgebrochen werden.",
+      "run_now_refused": "Die Aufgabe kann gerade nicht gestartet werden.",
+      "run_at_in_past": "Der Zeitpunkt liegt in der Vergangenheit. Wähle einen späteren.",
+      "engine_unavailable": "Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.",
+      "body_too_large": "Die Anfrage ist zu groß.",
+      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut."
+    },
+    "skipReasons": {
+      "locked": "Eine andere Instanz führt diese Arbeit gerade aus.",
+      "import_running": "Gerade läuft ein Import von Kartendaten.",
+      "schema_outdated": "Die Kartendatenbank hat noch einen älteren Stand.",
+      "lock_busy": "Eine andere Instanz räumt gerade auf.",
+      "unknown": "Nichts zu tun."
+    },
+    "disabledReasons": {
+      "osm_index_maintenance_off": "Durch die Serverkonfiguration ausgeschaltet (Pflege der Kartendaten-Indizes ist aus).",
+      "job_retention_off": "Durch die Serverkonfiguration ausgeschaltet (beide Aufbewahrungsfristen sind 0).",
+      "unknown": "Durch die Serverkonfiguration ausgeschaltet."
     }
   }
 }

@@ -1,6 +1,12 @@
 // Localized labels and formatting for the admin tasks view.
 import { i18n } from '@/i18n/i18n'
-import { taskApiErrorCode, type ScheduleTiming, type TaskRun } from '@/api/tasks'
+import {
+  taskApiErrorCode,
+  type ScheduleTiming,
+  type TaskDefinition,
+  type TaskRun,
+  type TaskSchedule,
+} from '@/api/tasks'
 
 /** i18n prefix of a task: dots in the key become underscores. */
 export function taskCatalogPrefix(taskKey: string): string {
@@ -40,10 +46,36 @@ export function getTriggeredByLabel(triggeredBy: string | null | undefined): str
   return TRIGGERS.has(value) ? i18n.t(`tasks.triggeredBy.${value}`) : i18n.t('tasks.triggeredBy.unknown')
 }
 
-const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'queued', 'pending'])
+const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'skipped', 'queued', 'pending'])
 
 export function getRunStatusLabel(status: string | null | undefined): string {
   return status && RUN_STATUSES.has(status) ? i18n.t(`tasks.status.${status}`) : i18n.t('tasks.status.unknown')
+}
+
+/** Display status of a run: a completed run that skipped its work shows as `skipped`. */
+export function runDisplayStatus(run: Pick<TaskRun, 'status' | 'skipped'>): string {
+  return run.status === 'completed' && run.skipped ? 'skipped' : run.status
+}
+
+/** Localized reason of a skipped run, a generic text for unknown reasons. */
+export function getSkipReasonText(reason: string | null | undefined): string {
+  const key = reason ? `tasks.skipReasons.${reason}` : ''
+  return key && i18n.exists(key) ? i18n.t(key) : i18n.t('tasks.skipReasons.unknown')
+}
+
+/**
+ * Why the server configuration switches a task off: the localized text for
+ * its stable code, else a generic text; the raw configuration is returned
+ * separately as a technical detail.
+ */
+export function getDisabledReason(task: Pick<TaskDefinition, 'disabled_reason' | 'disabled_reason_code'>): {
+  text: string
+  detail: string | null
+} {
+  const code = task.disabled_reason_code
+  const key = code ? `tasks.disabledReasons.${code}` : ''
+  const text = key && i18n.exists(key) ? i18n.t(key) : i18n.t('tasks.disabledReasons.unknown')
+  return { text, detail: task.disabled_reason || null }
 }
 
 function messageFromCode(code: string, params?: Record<string, unknown> | null): string | null {
@@ -71,21 +103,46 @@ export function getFailureText(
   return messageFromCode(error) ?? error
 }
 
+/**
+ * Failure text of a schedule's last run: the schedule's own message code
+ * first (always present, unlike the run in the loaded history pages), then
+ * the run, then the stored error.
+ */
+export function getScheduleFailureText(
+  schedule: Pick<TaskSchedule, 'last_message_code' | 'last_params' | 'last_error'>,
+  lastRun?: Pick<TaskRun, 'message_code' | 'params' | 'error'> | null,
+): string | null {
+  if (schedule.last_message_code) {
+    const fromCode = messageFromCode(schedule.last_message_code, schedule.last_params)
+    if (fromCode) return fromCode
+  }
+  return getFailureText(lastRun, schedule.last_error)
+}
+
 function locale(): string {
   return i18n.language || 'de'
 }
 
-/** Date and time in the viewer's zone. */
-export function formatRunTime(iso: string | null | undefined): string {
+export interface FormatRunTimeOptions {
+  /** Append the viewer's zone, for times shown next to a schedule's own zone. */
+  withZone?: boolean
+  now?: Date
+}
+
+/** Date and time in the viewer's zone; the year only when it is not the current one. */
+export function formatRunTime(iso: string | null | undefined, options: FormatRunTimeOptions = {}): string {
   if (!iso) return i18n.t('tasks.empty')
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return i18n.t('tasks.empty')
+  const now = options.now ?? new Date()
   return new Intl.DateTimeFormat(locale(), {
     weekday: 'short',
     day: '2-digit',
     month: '2-digit',
+    year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
     hour: '2-digit',
     minute: '2-digit',
+    timeZoneName: options.withZone ? 'short' : undefined,
   }).format(d)
 }
 
@@ -110,9 +167,13 @@ export function weekdayName(isoWeekday: number, style: 'short' | 'long' = 'short
   return new Intl.DateTimeFormat(locale(), { weekday: style, timeZone: 'UTC' }).format(d)
 }
 
-/** Human description of a timing, in the schedule's own zone. */
-export function describeTiming(timing: ScheduleTiming): string {
-  const zone = timing.timezone || 'UTC'
+/**
+ * Human description of a timing, in the schedule's own zone. `fallbackZone`
+ * (the `tasks.timezone` setting) stands in for a timing without a zone, as
+ * in the editor.
+ */
+export function describeTiming(timing: ScheduleTiming, fallbackZone = 'UTC'): string {
+  const zone = timing.timezone || fallbackZone
   switch (timing.kind) {
     case 'interval': {
       const secs = timing.interval_seconds ?? 0
@@ -166,9 +227,35 @@ export function formatDateOnly(date: string): string {
   }).format(new Date(Date.UTC(y, m - 1, d)))
 }
 
-/** Localized text for an error of the admin task API, else the error's own message. */
-export function getTaskApiErrorText(err: unknown): string | undefined {
+/**
+ * Localized text for an error of the admin task API. The server's own
+ * message is English and never shown; codes without a text get a generic one.
+ */
+export function getTaskApiErrorText(err: unknown): string {
   const code = taskApiErrorCode(err)
   if (code && i18n.exists(`tasks.errors.${code}`)) return i18n.t(`tasks.errors.${code}`)
-  return err instanceof Error ? err.message : undefined
+  return i18n.t('tasks.errors.unexpected')
+}
+
+export interface CancelErrorToast {
+  type: 'info' | 'error'
+  title: string
+  message?: string
+  /** 0 keeps an error until the admin dismisses it. */
+  duration?: number
+}
+
+/**
+ * Toast for a failed cancel request: a run that already ended is only
+ * information; every other failure is an error that stays until dismissed.
+ */
+export function getCancelErrorToast(err: unknown): CancelErrorToast {
+  const code = taskApiErrorCode(err)
+  if (code === 'not_running') return { type: 'info', title: i18n.t('tasks.cancel.notRunning') }
+  return {
+    type: 'error',
+    title: code === 'not_cancellable' ? i18n.t('tasks.cancel.notCancellable') : i18n.t('tasks.cancel.failed'),
+    message: code === 'not_cancellable' ? undefined : getTaskApiErrorText(err),
+    duration: 0,
+  }
 }

@@ -1214,8 +1214,8 @@
   },
   "jobs": {
     "type": {
-      "unknown": "Tâche en arrière-plan",
-      "unknownCode": "Tâche en arrière-plan",
+      "unknown": "Job en arrière-plan",
+      "unknownCode": "Job en arrière-plan",
       "osmImport": "Import OSM",
       "osmEnrichment": "Enrichissement OSM",
       "osmUpdate": "Mettre à jour la région OSM",
@@ -1342,12 +1342,11 @@
     "segmentFallback": "Segment",
     "phaseProgress": "Phase {{current}} / {{total}} - {{elapsed}}",
     "progressWithElapsed": "{{progress}} - {{elapsed}}",
-    "cancelImport": "Annuler l'import",
-    "runningJobs": "Tâches en cours",
+    "runningJobs": "Jobs en cours",
     "panelTitle": "Jobs",
     "sectionRunning": "En cours",
     "sectionRecent": "Terminés récemment",
-    "noneRunning": "Aucune tâche en cours",
+    "noneRunning": "Aucun job en cours",
     "enrichment": {
       "doneWithErrors": "Terminé ({{count}} erreurs)",
       "activityTitle": "Enrichment {{id}}",
@@ -1373,7 +1372,7 @@
         "error": "Erreur"
       }
     },
-    "cancelJob": "Annuler la tâche"
+    "cancelJob": "Annuler le job"
   },
   "notifications": {
     "panelTitle": "Notifications",
@@ -10065,7 +10064,9 @@
       "maintenanceGroup": "Maintenance système ({{count}})",
       "maintenanceAllOk": "tout est en ordre",
       "maintenanceFailed_one": "{{count}} en échec",
-      "maintenanceFailed_other": "{{count}} en échec"
+      "maintenanceFailed_other": "{{count}} en échec",
+      "unavailable": "Non disponible sur ce serveur. La planification est conservée mais ne s'exécute pas.",
+      "instanceNoHistory": "S'exécute sur chaque instance séparément ; sans entrée dans l'historique."
     },
     "status": {
       "running": "En cours",
@@ -10073,7 +10074,8 @@
       "failed": "Échouée",
       "queued": "En attente",
       "pending": "En attente",
-      "unknown": "Inconnu"
+      "unknown": "Inconnu",
+      "skipped": "Ignorée"
     },
     "actions": {
       "runNow": "Exécuter maintenant",
@@ -10087,12 +10089,11 @@
     "runNow": {
       "requested": "Exécution demandée",
       "queued": "En cours – sera relancée ensuite",
-      "failed": "Impossible de demander l'exécution",
-      "disabled": "La planification est désactivée."
+      "failed": "Impossible de demander l'exécution"
     },
     "history": {
       "title": "Historique",
-      "description": "Les {{count}} dernières exécutions, les plus récentes en premier.",
+      "description": "Exécutions, les plus récentes en premier ; {{count}} par page.",
       "showMaintenance": "Afficher la maintenance système",
       "emptyList": "Aucune exécution pour l'instant.",
       "columns": {
@@ -10140,7 +10141,8 @@
       "monthly_other": "tous les {{count}} mois le {{day}} {{time}} {{zone}}",
       "once": "une fois {{datetime}} {{zone}}",
       "event": "sur événement",
-      "since": "{{schedule}} à partir du {{date}}"
+      "since": "{{schedule}} à partir du {{date}}",
+      "perInstance": "sur chaque instance {{interval}}"
     },
     "window": {
       "note": "Le travail commence dans la fenêtre de maintenance à partir de {{time}} ({{zone}})",
@@ -10157,7 +10159,7 @@
       "windowInvalid": "Le début et la fin doivent être différents.",
       "minFreeDisk": "Réserve d'espace minimale (Go)",
       "minFreeDiskHint": "Espace libre qui doit rester sur chaque système de fichiers après une exécution.",
-      "minFreeDiskInvalid": "Saisis un nombre supérieur ou égal à 0.",
+      "minFreeDiskInvalid": "Saisis un nombre entier à partir de 0.",
       "dbOnDataVolume": "La base de données se trouve sur le volume de données",
       "dbOnDataVolumeHint": "Si activé, la croissance prévue de la base de données est comptée dans l'espace libre du volume cartographique.",
       "geodataLimit": "Limite de durée du travail cartographique (heures)",
@@ -10281,8 +10283,8 @@
         "description": "Crée les index de base de données manquants pour les données OSM."
       },
       "maintenance_job_retention": {
-        "label": "Supprimer les anciennes tâches",
-        "description": "Supprime les tâches d'arrière-plan terminées après la durée de conservation."
+        "label": "Supprimer les anciens jobs",
+        "description": "Supprime les jobs d'arrière-plan terminés après la durée de conservation."
       },
       "maintenance_shadowfs_reconcile": {
         "label": "Synchroniser les dossiers de la bibliothèque",
@@ -10308,11 +10310,38 @@
     },
     "errors": {
       "disabled": "La planification est désactivée.",
+      "task_disabled": "Cette tâche est désactivée par la configuration du serveur.",
       "required": "Cette tâche est nécessaire au fonctionnement et ne peut pas être désactivée.",
       "timing_locked": "La planification de cette tâche est définie par la configuration du serveur.",
       "rate_limited": "Cette tâche vient d'être lancée. Réessaie plus tard.",
       "invalid_timing": "La planification n'est pas valide.",
-      "unknown_task": "Le serveur ne connaît pas cette tâche."
+      "unknown_task": "Le serveur ne connaît pas cette tâche.",
+      "invalid_params": "Les options ne sont pas valides pour cette tâche.",
+      "invalid_request": "La requête n'est pas valide.",
+      "invalid_settings": "Les paramètres ne sont pas valides. Vérifie d'abord le début et la fin de la fenêtre de maintenance.",
+      "not_found": "La planification ou l'exécution n'existe plus.",
+      "retired": "Cette tâche n'existe plus dans cette version.",
+      "builtin": "Les planifications intégrées ne peuvent pas être supprimées.",
+      "user_scope": "Les planifications des utilisateurs peuvent seulement être désactivées ici.",
+      "not_running": "L'exécution est déjà terminée.",
+      "not_cancellable": "Cette exécution ne peut pas être annulée.",
+      "run_now_refused": "La tâche ne peut pas être lancée pour le moment.",
+      "run_at_in_past": "Cette heure est déjà passée. Choisis-en une plus tardive.",
+      "engine_unavailable": "Aucun job d'arrière-plan ne tourne sur ce serveur pour le moment. Réessaie plus tard.",
+      "body_too_large": "La requête est trop volumineuse.",
+      "unexpected": "Erreur inattendue. Réessaie."
+    },
+    "skipReasons": {
+      "locked": "Une autre instance effectue ce travail en ce moment.",
+      "import_running": "Un import de données cartographiques est en cours.",
+      "schema_outdated": "La base de données cartographiques est encore dans une version antérieure.",
+      "lock_busy": "Une autre instance fait le nettoyage en ce moment.",
+      "unknown": "Rien à faire."
+    },
+    "disabledReasons": {
+      "osm_index_maintenance_off": "Désactivée par la configuration du serveur (l'entretien des index des données cartographiques est coupé).",
+      "job_retention_off": "Désactivée par la configuration du serveur (les deux durées de conservation valent 0).",
+      "unknown": "Désactivée par la configuration du serveur."
     }
   }
 }

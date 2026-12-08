@@ -123,6 +123,8 @@ export interface ActiveJob {
   params?: Record<string, unknown>
   /** Set when an admin may cancel the job (engine runs and converted legacy jobs). */
   cancellable?: boolean
+  /** An admin asked to cancel; the job stops at its owner's next heartbeat. */
+  cancel_requested?: boolean
   /** Task key of an engine run; absent for legacy jobs. */
   task_key?: string
 }
