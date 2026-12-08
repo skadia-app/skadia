@@ -110,13 +110,32 @@ type ReconcileConfig struct {
 // phases. An error fails the run; the following phases still run.
 type RunPhase func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) (wroteAny bool, err error)
 
-// phaseRun is the state of runPhases that its phases find in their
-// context (phaseRunOf); nil outside a reconcile run (a phase called
-// directly).
+// phaseRun is what the reconcile run tells its phases: runPhases puts it in
+// the context the phases get (phaseRunOf). Outside a run (a phase called
+// directly) there is none; the methods of a nil *phaseRun answer for an
+// automatic run inside the maintenance window without a forced rebuild.
 type phaseRun struct {
+	// automatic: the schedule or the engine started the run, not an admin
+	// (tasks.RunContext.AdminRequested). Admin actions on areas request
+	// admin runs too, at any time of day.
+	automatic bool
+	// windowOpen: the maintenance window was open when the phases started.
+	windowOpen bool
+	// forcedTiles: an area of the run carried the admin's forced rebuild
+	// (op rebuild) and the run wrote routing tiles.
+	forcedTiles bool
+
 	final bool       // runPhases runs the phases LastPhase put off
 	last  []RunPhase // the phases LastPhase put off
 }
+
+// maintenance reports whether the run is an automatic one inside the
+// maintenance window: the time for heavy work nobody asked for right now.
+func (p *phaseRun) maintenance() bool { return p == nil || (p.automatic && p.windowOpen) }
+
+// forced reports whether the run carried an admin's forced rebuild of
+// routing tiles.
+func (p *phaseRun) forced() bool { return p != nil && p.forcedTiles }
 
 type phaseRunKey struct{}
 
@@ -436,7 +455,12 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 
 	var phaseErr error
 	if runErr == nil && ctx.Err() == nil {
-		phaseErr = r.runPhases(ctx, rep, wrote, &phaseRun{})
+		pr := &phaseRun{
+			automatic:   !rc.AdminRequested(),
+			windowOpen:  r.cfg.WindowOpen(),
+			forcedTiles: wrote[KindRoutingTile] && forcedTileRebuild(queue, attempted),
+		}
+		phaseErr = r.runPhases(ctx, rep, wrote, pr)
 	}
 
 	stopCause := error(nil)
@@ -462,6 +486,17 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		return errors.Join(fmt.Errorf("geodata: %d of %d areas failed", failed, failed+applied), phaseErr)
 	}
 	return phaseErr
+}
+
+// forcedTileRebuild reports whether an area of queue with routing tiles was
+// attempted with the admin's forced rebuild (op rebuild).
+func forcedTileRebuild(queue []Area, attempted map[string]Work) bool {
+	for _, a := range queue {
+		if w, ok := attempted[a.ID]; ok && w.HasOp(OpRebuild) && a.HasFeature(FeatureRoutingBadRouter) {
+			return true
+		}
+	}
+	return false
 }
 
 // runPhases runs the run phases in order, those of LastPhase after the
