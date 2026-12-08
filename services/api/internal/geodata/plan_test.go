@@ -1,0 +1,334 @@
+package geodata
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+func stepNames(p AreaPlan) []string {
+	var out []string
+	for _, s := range p.Steps {
+		out = append(out, s.Step)
+	}
+	return out
+}
+
+func findStep(t *testing.T, p AreaPlan, step string) PlanStep {
+	t.Helper()
+	for _, s := range p.Steps {
+		if s.Step == step {
+			return s
+		}
+	}
+	t.Fatalf("step %s missing in %v", step, stepNames(p))
+	return PlanStep{}
+}
+
+var planTestBox = BBox{MinLon: 9.5, MinLat: 47.2, MaxLon: 10.5, MaxLat: 47.8} // 2 cells per 1° kind
+
+// planTestInputs: one source of 100 MB not on disk, no cells present.
+func planTestInputs(present bool) areaInputs {
+	in := areaInputs{sources: map[string]Source{}, sizes: map[string]planSize{"tl": {bytes: 100 * mb, measured: true}},
+		tooOld: map[string]bool{}, cells: map[CellKind]CellCounts{
+			KindDEMCell: {Total: 2}, KindBRouterSegment: {Total: 1}, KindRoutingTile: {Total: 2}, KindCoverageTile: {Total: 2},
+		}}
+	if present {
+		in.sources["tl"] = Source{ID: "tl", State: SourcePresent, SizeBytes: ptr(int64(100 * mb)),
+			Sequence: ptr(int64(10)), SourceTimestamp: ptr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}
+		in.importedCats = []string{}
+	}
+	return in
+}
+
+func newPlanArea(features ...Feature) Area {
+	return Area{ID: "tl", Kind: AreaKindCatalog, Label: "Testland", BBox: planTestBox, Features: features,
+		Categories: []string{}, SourceIDs: []string{"tl"}, DesiredRev: 1}
+}
+
+func TestPlan_AddAllFeatures(t *testing.T) {
+	a := newPlanArea(AllFeatures...)
+	p, warns := planSteps(a, planTestInputs(false), rates{}, nil)
+	want := []string{planStepSourceFetch, planStepOSMImport, planStepOSMEnrich, planStepDEMDownload,
+		planStepBRouterSegments, planStepCoverageBuild, planStepRoutingTiles}
+	if !slices.Equal(stepNames(p), want) || len(warns) != 0 {
+		t.Fatalf("steps = %v warns %v", stepNames(p), warns)
+	}
+	fetch := findStep(t, p, planStepSourceFetch)
+	if fetch.DownloadBytes != 100*mb || fetch.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: 100 * mb}) {
+		t.Fatalf("fetch = %+v", fetch)
+	}
+	imp := findStep(t, p, planStepOSMImport)
+	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 500*mb || imp.Basis != BasisDefault ||
+		imp.Volumes[0].Transient != 100*mb {
+		t.Fatalf("import = %+v", imp)
+	}
+	dem := findStep(t, p, planStepDEMDownload)
+	if dem.Cells != 2 || dem.Volumes[0] != (PlanVolume{Name: tasks.VolumeDEM, Persistent: 2 * startDEMCellBytes,
+		Transient: startDEMCellTransientBytes}) {
+		t.Fatalf("dem = %+v", dem)
+	}
+	seg := findStep(t, p, planStepBRouterSegments)
+	if seg.Volumes[0].Name != tasks.VolumeBRouter || seg.Volumes[0].Persistent != startSegmentBytes {
+		t.Fatalf("segments = %+v", seg)
+	}
+	// No measured durations: the start value for the whole area.
+	if p.Basis != BasisDefault || p.Seconds != StartSecondsPerSourceMB*100 {
+		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
+	}
+	need := p.DiskNeed()
+	if need.DatabasePersistent != 500*mb || need.DatabaseMeasured || len(need.Volumes) != 6 {
+		t.Fatalf("need = %+v", need)
+	}
+}
+
+func TestPlan_MeasuredRates(t *testing.T) {
+	a := newPlanArea(FeatureOSMData, FeatureElevation)
+	r := rates{
+		secPerMB:     map[string]float64{planStepSourceFetch: 1, planStepOSMImport: 2, planStepOSMEnrich: 0.5},
+		secPerCell:   map[string]float64{planStepDEMDownload: 30},
+		bytesPerCell: map[CellKind]float64{KindDEMCell: 20 * mb},
+		dbPerByte:    4, dbPeakPerByte: 6,
+	}
+	p, _ := planSteps(a, planTestInputs(false), r, nil)
+	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {
+		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
+	}
+	imp := findStep(t, p, planStepOSMImport)
+	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 600*mb {
+		t.Fatalf("import = %+v", imp)
+	}
+	if dem := findStep(t, p, planStepDEMDownload); dem.Volumes[0].Persistent != 40*mb || dem.Basis != BasisMeasured {
+		t.Fatalf("dem = %+v", dem)
+	}
+	if !p.DiskNeed().DatabaseMeasured {
+		t.Fatal("database need not measured")
+	}
+	// One step without a figure: the start value wins when it is larger.
+	r.secPerCell = nil
+	p, _ = planSteps(a, planTestInputs(false), r, nil)
+	if p.Basis != BasisDefault || p.Seconds != 1000 {
+		t.Fatalf("partial duration = %v %s", p.Seconds, p.Basis)
+	}
+}
+
+func adoptedArea(features ...Feature) Area {
+	a := newPlanArea(features...)
+	a.AppliedRev, a.OSMGeneration, a.EnrichedGeneration = 1, 1, 1
+	a.OSMImportedSources = map[string]ImportedSource{"tl": {Sequence: ptr(int64(10)),
+		SourceTimestamp: ptr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}}
+	a.DerivedGeneration = map[Feature]int64{FeatureCoverage: 1, FeatureRoutingBadRouter: 1}
+	return a
+}
+
+func TestPlan_NothingPending(t *testing.T) {
+	p, _ := planSteps(adoptedArea(AllFeatures...), planTestInputs(true), rates{}, nil)
+	if len(p.Steps) != 0 || p.Seconds != 0 {
+		t.Fatalf("adopted area plans %v", stepNames(p))
+	}
+}
+
+func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
+	a := adoptedArea(AllFeatures...)
+	a.RefreshRequestedAt = ptr(time.Now())
+	p, warns := planSteps(a, planTestInputs(true), rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepSourceFetch, planStepOSMImport, planStepOSMEnrich}) || len(warns) != 0 {
+		t.Fatalf("refresh steps = %v %v", stepNames(p), warns)
+	}
+	fetch := findStep(t, p, planStepSourceFetch)
+	if fetch.DownloadBytes != 0 || fetch.Volumes[0].Transient != 100*mb || fetch.Volumes[0].Persistent != 0 {
+		t.Fatalf("patch = %+v", fetch)
+	}
+	if imp := findStep(t, p, planStepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 500*mb {
+		t.Fatalf("reimport database = %+v", imp)
+	}
+
+	// Too old to patch: planned as a download, flagged unless the op allows it.
+	in := planTestInputs(true)
+	in.tooOld["tl"] = true
+	p, warns = planSteps(a, in, rates{}, nil)
+	fetch = findStep(t, p, planStepSourceFetch)
+	if fetch.DownloadBytes != 100*mb || fetch.Volumes[0].Transient != 100*mb || len(warns) != 1 ||
+		warns[0].Code != WarnRedownloadNeeded {
+		t.Fatalf("too old: %+v %v", fetch, warns)
+	}
+	a.RequestedOps = []Op{OpRedownloadIfTooOld}
+	if _, warns = planSteps(a, in, rates{}, nil); len(warns) != 0 {
+		t.Fatalf("with redownload_if_too_old: %v", warns)
+	}
+}
+
+func TestPlan_ChangesOfAnAdoptedArea(t *testing.T) {
+	in := planTestInputs(true)
+	in.cells[KindDEMCell] = CellCounts{Present: 1, Empty: 1, Total: 2}
+	in.cells[KindRoutingTile] = CellCounts{Present: 1, Total: 2}
+
+	// Rebuild: the derived steps only; missing cells grow, present ones are replaced.
+	a := adoptedArea(AllFeatures...)
+	a.DesiredRev, a.RequestedOps = 2, []Op{OpRebuild}
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepBRouterSegments, planStepCoverageBuild, planStepRoutingTiles}) {
+		t.Fatalf("rebuild steps = %v", stepNames(p))
+	}
+	if rt := findStep(t, p, planStepRoutingTiles); rt.Cells != 2 || rt.Volumes[0].Persistent != startRoutingTileBytes {
+		t.Fatalf("tiles = %+v", rt)
+	}
+
+	// Category change: import and everything derived from it.
+	a = adoptedArea(FeatureOSMData, FeatureCoverage)
+	a.DesiredRev, a.Categories = 2, []string{"summits"}
+	p, _ = planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepOSMImport, planStepOSMEnrich, planStepCoverageBuild}) {
+		t.Fatalf("category steps = %v", stepNames(p))
+	}
+
+	// Feature added: only its own step.
+	a = adoptedArea(FeatureOSMData, FeatureRoutingBRouter)
+	a.DesiredRev = 2
+	p, _ = planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepBRouterSegments}) {
+		t.Fatalf("feature steps = %v", stepNames(p))
+	}
+
+	// A source patched by another run: import again.
+	in2 := planTestInputs(true)
+	s := in2.sources["tl"]
+	s.Sequence = ptr(int64(11))
+	in2.sources["tl"] = s
+	a = adoptedArea(FeatureOSMData)
+	a.DesiredRev = 2
+	p, _ = planSteps(a, in2, rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepOSMImport, planStepOSMEnrich}) {
+		t.Fatalf("changed source steps = %v", stepNames(p))
+	}
+}
+
+func TestPlan_ContinuedAttemptSkipsDoneSteps(t *testing.T) {
+	a := newPlanArea(FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	a.Attempt = Attempt{Rev: 1, Done: []string{planStepSourceFetch, planStepOSMImport, planStepDEMDownload}, DEMAdded: true}
+	a.OSMGeneration = 1
+	in := planTestInputs(true)
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepOSMEnrich, planStepCoverageBuild, planStepRoutingTiles}) {
+		t.Fatalf("continued steps = %v", stepNames(p))
+	}
+	// A new revision starts a new attempt from step 1.
+	a.DesiredRev = 2
+	p, _ = planSteps(a, in, rates{}, nil)
+	if !p.HasStep(planStepDEMDownload) {
+		t.Fatalf("new attempt steps = %v", stepNames(p))
+	}
+}
+
+func TestPlan_Removal(t *testing.T) {
+	a := adoptedArea(AllFeatures...)
+	a.DesiredRev, a.RequestedOps = 2, []Op{OpDelete}
+	p, warns := planSteps(a, planTestInputs(true), rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepOSMRemove, planStepSourceRemove}) || len(warns) != 0 {
+		t.Fatalf("delete steps = %v %v", stepNames(p), warns)
+	}
+	if fr := findStep(t, p, planStepSourceRemove); fr.FreedBytes != 100*mb {
+		t.Fatalf("freed = %d", fr.FreedBytes)
+	}
+	if p.Seconds != 0 || p.Basis != BasisMeasured {
+		t.Fatalf("removal duration = %v %s", p.Seconds, p.Basis)
+	}
+	other := Area{ID: "other", SourceIDs: []string{"tl"}}
+	p, warns = planSteps(a, planTestInputs(true), rates{}, []Area{a, other})
+	if len(warns) != 1 || warns[0].Code != WarnSourceShared || findStep(t, p, planStepSourceRemove).FreedBytes != 0 {
+		t.Fatalf("shared source: %v", warns)
+	}
+
+	// remove_osm: removal first, then the remaining features.
+	b := adoptedArea(FeatureElevation)
+	b.DesiredRev, b.RequestedOps = 2, []Op{OpRemoveOSM}
+	in := planTestInputs(true)
+	p, _ = planSteps(b, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []string{planStepOSMRemove, planStepSourceRemove, planStepDEMDownload}) {
+		t.Fatalf("remove_osm steps = %v", stepNames(p))
+	}
+}
+
+func TestPlan_ApplyChanges(t *testing.T) {
+	areas := []Area{adoptedArea(FeatureOSMData, FeatureCoverage)}
+	now := time.Now()
+	hypo, order, err := applyChanges(areas, []PlanChange{
+		{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "liechtenstein", Features: []string{"osm_data", "elevation"}}},
+		{Op: ChangeUpdate, ID: "tl", Area: &PlanAreaInput{Features: []string{"elevation"}}},
+		{Op: ChangeRefresh, ID: "liechtenstein"},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []string{"liechtenstein", "tl"}) {
+		t.Fatalf("order = %v", order)
+	}
+	li := hypo["liechtenstein"]
+	if li.DesiredRev != 1 || li.AppliedRev != 0 || li.RefreshRequestedAt == nil || li.Label != "Liechtenstein" {
+		t.Fatalf("added = %+v", li)
+	}
+	tl := hypo["tl"]
+	if tl.DesiredRev != 2 || !slices.Equal(tl.RequestedOps, []Op{OpRemoveOSM}) {
+		t.Fatalf("updated = %+v", tl)
+	}
+	if areas[0].DesiredRev != 1 {
+		t.Fatal("stored area changed")
+	}
+	for _, bad := range [][]PlanChange{
+		{{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "tl", Features: []string{"osm_data"}}}},
+		{{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "nowhere-land", Features: []string{"osm_data"}}}},
+		{{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "malta", Features: []string{"coverage"}}}},
+		{{Op: ChangeRebuild, ID: "missing"}},
+		{{Op: "explode", ID: "tl"}},
+	} {
+		if _, _, err := applyChanges(areas, bad, now); err == nil {
+			t.Errorf("change %+v accepted", bad[0])
+		}
+	}
+}
+
+func TestPlan_FileSystems(t *testing.T) {
+	fss := []FileSystem{
+		{Volumes: []string{tasks.VolumeOSM, tasks.DatabaseVolumeLabel, tasks.VolumeDEM}, FreeBytes: 1000},
+		{Volumes: []string{tasks.VolumeRouting}, FreeBytes: 50},
+	}
+	need := tasks.DiskNeed{Volumes: []tasks.VolumeNeed{
+		{Volume: tasks.VolumeOSM, Persistent: 100, Transient: 30},
+		{Volume: tasks.VolumeDEM, Persistent: 10, Transient: 40},
+		{Volume: tasks.VolumeRouting, Persistent: 70},
+	}, DatabasePersistent: 200, DatabaseTransient: 300}
+	check := tasks.DiskCheck{Missing: []tasks.DiskShortfall{{Volumes: []string{tasks.VolumeRouting}, Bytes: 20}}}
+	got := planFileSystems(fss, need, check)
+	if got[0].NeedBytes != 100+10+200+300 || !got[0].OK || got[1].NeedBytes != 70 || got[1].OK {
+		t.Fatalf("file systems = %+v", got)
+	}
+}
+
+// timeLimitSettings is a SettingsSource with fixed values.
+type timeLimitSettings map[string]string
+
+func (s timeLimitSettings) Get(key string) settings.CachedSetting {
+	return settings.CachedSetting{Value: s[key]}
+}
+
+func TestTimeLimit(t *testing.T) {
+	small := AreaPlan{Seconds: 3600}
+	if got := TimeLimit(nil, small); got != 24*time.Hour {
+		t.Fatalf("default lower bound = %v", got)
+	}
+	large := AreaPlan{Seconds: 4500 * StartSecondsPerSourceMB} // 4.5 GB at the start value
+	if got := TimeLimit(nil, large); got != 3*45000*time.Second {
+		t.Fatalf("three times the estimate = %v", got)
+	}
+	set := timeLimitSettings{tasks.SettingGeodataMaxRuntimeH: "48"}
+	if got := TimeLimit(set, small); got != 48*time.Hour {
+		t.Fatalf("setting = %v", got)
+	}
+	set[tasks.SettingGeodataMaxRuntimeH] = "0"
+	if got := TimeLimit(set, large); got != tasks.NoLimit {
+		t.Fatalf("off = %v", got)
+	}
+}
