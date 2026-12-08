@@ -79,6 +79,10 @@ const (
 	// DefaultMaxBBoxSqDeg is the default of the setting
 	// geodata.max_bbox_sq_deg: the largest rectangle in square degrees.
 	DefaultMaxBBoxSqDeg = 25.0
+	// MaxBBoxSqDegLimit is the largest value of the setting
+	// geodata.max_bbox_sq_deg (20° × 20°): beyond it the source choice and
+	// the extract of one rectangle would handle hundreds of catalogue files.
+	MaxBBoxSqDegLimit = 400.0
 	// MinRectangleSide is the shortest side of a rectangle in degrees.
 	MinRectangleSide = 0.05
 	// MaxRectangleLat bounds the latitudes of a rectangle (the map
