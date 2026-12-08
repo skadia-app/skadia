@@ -115,8 +115,13 @@ func TestRegisterMaintenanceTasks_KeysAndSchedules(t *testing.T) {
 			}
 			continue
 		}
-		if def.MaxRuntime != 15*time.Minute {
-			t.Errorf("%s: max runtime %v, want 15m", key, def.MaxRuntime)
+		wantMax := 15 * time.Minute
+		switch key {
+		case "maintenance.purge_deleted_users", "maintenance.shadowfs_reconcile":
+			wantMax = 6 * time.Hour
+		}
+		if def.MaxRuntime != wantMax {
+			t.Errorf("%s: max runtime %v, want %v", key, def.MaxRuntime, wantMax)
 		}
 		if def.Builtin == nil {
 			t.Fatalf("%s: no built-in schedule", key)
@@ -145,6 +150,36 @@ func TestRegisterMaintenanceTasks_KeysAndSchedules(t *testing.T) {
 				t.Errorf("%s: disabled (%s) with every switch on", key, reason)
 			}
 		}
+	}
+}
+
+// unitRecorder records the units a run begins.
+type unitRecorder struct {
+	tasks.Reporter
+	limits []time.Duration
+}
+
+func (u *unitRecorder) BeginUnit(_ string, limit time.Duration) { u.limits = append(u.limits, limit) }
+
+func TestRegisterMaintenanceTasks_OSMIndexesRunWithoutLimit(t *testing.T) {
+	var bodyLimits []time.Duration
+	rec := &unitRecorder{}
+	d := fullMaintenanceDeps()
+	d.osmIndexes = func(context.Context) error {
+		bodyLimits = slices.Clone(rec.limits)
+		return nil
+	}
+	cat := buildMaintenanceCatalog(t, d)
+	def, _ := cat.Lookup("maintenance.osm_required_indexes")
+	if err := def.Run(context.Background(), tasks.RunContext{Reporter: rec}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !slices.Equal(bodyLimits, []time.Duration{tasks.NoLimit}) {
+		t.Fatalf("units begun before the index build = %v, want one without limit", bodyLimits)
+	}
+	// Without a reporter (never the case for a cluster run) the body still runs.
+	if err := def.Run(context.Background(), tasks.RunContext{}); err != nil {
+		t.Fatalf("run without reporter: %v", err)
 	}
 }
 
