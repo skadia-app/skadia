@@ -20,6 +20,13 @@ func chooseCodes(ws []PlanWarning) []string {
 	return out
 }
 
+// hasSubdivisions reports whether the catalogue has a subdivision below id.
+func hasSubdivisions(id string) bool {
+	return slices.ContainsFunc(osm.Regions, func(r osm.Region) bool {
+		return r.Parent == id && r.Class == osm.ClassSubdivision
+	})
+}
+
 func TestChooseSourcesDB(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
@@ -49,6 +56,25 @@ func TestChooseSourcesDB(t *testing.T) {
 		// san-marino no longer exists upstream: skipped, and no warning,
 		// because italy covers its part of the rectangle.
 		{"source missing covered", BBox{MinLon: 12.40, MinLat: 43.90, MaxLon: 12.50, MaxLat: 43.98}, []string{"italy"}, nil},
+		// Rule 2 counts the other countries' sources as coverage. germany's
+		// buffer reaches into Luxembourg by a strip outside saarland
+		// (4.5 % of germany's part), which luxembourg covers.
+		{"LU/DE border", BBox{MinLon: 6.33, MinLat: 49.48, MaxLon: 6.42, MaxLat: 49.54}, []string{"luxembourg", "saarland"}, nil},
+		// france's buffer strip in Germany lies in saarland.
+		{"FR/DE border", BBox{MinLon: 6.38, MinLat: 49.47, MaxLon: 6.45, MaxLat: 49.52},
+			[]string{"lorraine", "saarland"}, []string{WarnApproximateBorder}},
+		// Both countries come from subdivisions, each covered by the
+		// other's: france is switched first (larger), then germany, and
+		// france stays covered under germany's subdivisions.
+		{"FR/DE border, two German subdivisions", BBox{MinLon: 7.22, MinLat: 49.03, MaxLon: 7.52, MaxLat: 49.23},
+			[]string{"lorraine", "rheinland-pfalz", "saarland"}, []string{WarnApproximateBorder}},
+		// The French part is covered by two French subdivisions and andorra.
+		{"AD/FR border", BBox{MinLon: 1.65, MinLat: 42.55, MaxLon: 1.75, MaxLat: 42.61},
+			[]string{"andorra", "languedoc-roussillon", "midi-pyrenees"}, nil},
+		// belgium is a country file, but the catalogue has no subdivisions
+		// of Belgium; germany comes from its subdivision.
+		{"BE/LU/DE border", BBox{MinLon: 5.70, MinLat: 49.95, MaxLon: 6.20, MaxLat: 50.20},
+			[]string{"belgium", "luxembourg", "rheinland-pfalz"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := ChooseSources(ctx, tx, tc.box)
@@ -62,6 +88,11 @@ func TestChooseSourcesDB(t *testing.T) {
 				r, _ := osm.RegionByID(id)
 				if r.Class == osm.ClassCollection || r.Class == osm.ClassContinent {
 					t.Fatalf("source %s is a %s", id, r.Class)
+				}
+				// Border rectangles never take the file of a country the
+				// catalogue subdivides: small sources cover them.
+				if strings.Contains(tc.name, " border") && hasSubdivisions(id) {
+					t.Fatalf("source %s is the file of a subdivided country", id)
 				}
 			}
 			if err := ValidateAreaSources(Area{ID: "area-00000000", Kind: AreaKindBBox, SourceIDs: c.Sources}); err != nil {
