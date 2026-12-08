@@ -95,6 +95,9 @@ func TestInventory_ScanBBoxAndMissingDirs(t *testing.T) {
 	d := inventoryTestDirs(t)
 	writeGridFile(t, filepath.Join(d.DEM, "glo30", "N47E009.hgt"), 100)
 	writeGridFile(t, filepath.Join(d.DEM, "glo30", "N47E010.hgt"), 100) // outside the box
+	if err := os.MkdirAll(d.Routing, 0o755); err != nil {               // exists, holds no tile
+		t.Fatal(err)
+	}
 	box := BBox{MinLon: 9.47, MinLat: 47.05, MaxLon: 9.64, MaxLat: 47.27}
 	inv, err := ScanInventory(d, ScanScope{Kinds: []CellKind{KindDEMCell, KindRoutingTile}, BBox: &box})
 	if err != nil {
@@ -110,6 +113,23 @@ func TestInventory_ScanBBoxAndMissingDirs(t *testing.T) {
 	inv, err = ScanInventory(Dirs{}, ScanScope{})
 	if err != nil || len(inv.Kinds) != 0 {
 		t.Fatalf("empty dirs: %v %v", inv.Kinds, err)
+	}
+	// Configured directories that do not exist (a mount that is missing) are
+	// left out instead of counting as "no cells"; so is a coverage base that
+	// holds no layer directory.
+	if err := os.MkdirAll(d.Coverage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.Routing = filepath.Join(t.TempDir(), "not-mounted")
+	inv, err = ScanInventory(d, ScanScope{BBox: &box})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(inv.Kinds, []CellKind{KindDEMCell}) {
+		t.Fatalf("kinds = %v, want only the existing dem directory", inv.Kinds)
+	}
+	if _, ok := inv.Scanned[KindRoutingTile]; ok {
+		t.Fatal("a missing directory counts as scanned")
 	}
 }
 
