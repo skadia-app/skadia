@@ -32,6 +32,7 @@ const (
 // Sources of a loaded tool, reported in chat.tools_loaded.
 const (
 	ToolSourceCore         = "core"
+	ToolSourceCoreFill     = "core_fill"
 	ToolSourcePreviousTurn = "previous_turn"
 	ToolSourceLoadTools    = "load_tools"
 )
@@ -144,6 +145,9 @@ type exposureState struct {
 
 	loadCalls          int
 	answerWithoutTools bool
+	// skillTokens are the estimated tokens of skill texts returned by
+	// load_tools in this turn; they stay in the request like P.
+	skillTokens int
 }
 
 func exposureReserveTokens(window int) int {
@@ -242,7 +246,7 @@ func (s *exposureState) modeFits(mode string, forceFirstTool bool) bool {
 
 // currentTokens is F + P for the current offer (system prompt and tools).
 func (s *exposureState) currentTokens() int {
-	return estimatedRequestTokens([]conversationMessage{s.systemMessage()}, s.activeDefs(), 0)
+	return estimatedRequestTokens([]conversationMessage{s.systemMessage()}, s.activeDefs(), 0) + s.skillTokens
 }
 
 func (s *exposureState) fits() bool {
@@ -257,6 +261,19 @@ func (s *exposureState) maxLoaded() int {
 		return s.profile.MaxTools
 	}
 	return 6
+}
+
+// groupLimit is the tool count allowed while loading names: max_tools, but
+// at least the basic kit plus the group, so a tool whose Requires alone
+// exceed max_tools can still be loaded when the token budget allows it.
+func (s *exposureState) groupLimit(names []string) int {
+	needed := slices.Clone(names)
+	for _, name := range s.loaded {
+		if s.source[name] == ToolSourceCore && !slices.Contains(needed, name) {
+			needed = append(needed, name)
+		}
+	}
+	return max(s.maxLoaded(), len(needed))
 }
 
 // initKit loads the basic kit: resolve_entity in every mode; in full mode
@@ -376,7 +393,7 @@ func (s *exposureState) preselect(p preselection) {
 			break
 		}
 		if info, ok := s.catalog.lookup(name); ok && !info.Write {
-			s.tryAddGroup(s.group(name), ToolSourceCore)
+			s.tryAddGroup(s.group(name), ToolSourceCoreFill)
 		}
 	}
 }
@@ -790,11 +807,24 @@ func (s *exposureState) loadTools(rawArgs string) loadToolsResult {
 		}
 		result.Areas = append(result.Areas, entry)
 	}
+	// Tools loaded by this call are protected until it ends, so a later
+	// group of the same call cannot evict them; groups that no longer fit
+	// are reported as not loaded. Area tools come reads first.
+	callProtected := []string{}
+	defer func() {
+		for _, name := range callProtected {
+			delete(s.protected, name)
+		}
+	}()
 	for _, names := range requests {
 		if s.loadGroup(names) {
 			for _, name := range names {
 				if !slices.Contains(result.Loaded, name) {
 					result.Loaded = append(result.Loaded, name)
+				}
+				if !s.protected[name] {
+					s.protected[name] = true
+					callProtected = append(callProtected, name)
 				}
 			}
 			continue
@@ -818,8 +848,10 @@ func (s *exposureState) loadTools(rawArgs string) loadToolsResult {
 			continue
 		}
 		text := strings.Join(texts, "\n\n")
-		if s.window <= 0 || s.currentTokens()+(len(text)+2)/3+s.responseTokens()+exposureReserveTokens(s.window) <= s.window {
+		tokens := (len(text) + 2) / 3
+		if s.window <= 0 || s.currentTokens()+tokens+s.responseTokens()+exposureReserveTokens(s.window) <= s.window {
 			result.Areas[idx].Skill = text
+			s.skillTokens += tokens
 		} else {
 			result.Areas[idx].Skill = "omitted_for_budget"
 		}
@@ -861,7 +893,8 @@ func (s *exposureState) loadGroup(names []string) bool {
 			}
 		}
 	}()
-	for len(s.loaded) > s.maxLoaded() || !s.fits() {
+	limit := s.groupLimit(names)
+	for len(s.loaded) > limit || !s.fits() {
 		if _, ok := s.evictOne(); !ok {
 			// Restore the offer: nothing is evicted for a load that fails.
 			s.loaded, s.source, s.lastUsed, s.evicted = snapshotLoaded, snapshotSource, snapshotLastUsed, snapshotEvicted
@@ -900,6 +933,8 @@ func (s *exposureState) switchToIndex() {
 	s.source = map[string]string{}
 	s.lastUsed = map[string]int{}
 	s.initKit(false)
+	// The turn started in full mode, where every tool is part of the offer,
+	// so tools called so far keep the core source.
 	for _, name := range called {
 		s.add(name, ToolSourceCore)
 		s.protected[name] = true

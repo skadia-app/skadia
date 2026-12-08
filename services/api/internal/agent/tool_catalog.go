@@ -68,12 +68,3 @@ func (c ToolCatalog) lookup(name string) (ToolInfo, bool) {
 	}
 	return ToolInfo{}, false
 }
-
-func (c ToolCatalog) areaDescription(area string) string {
-	for _, entry := range c.Areas {
-		if entry.Name == area {
-			return entry.Description
-		}
-	}
-	return ""
-}
