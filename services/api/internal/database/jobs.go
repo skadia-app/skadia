@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -275,6 +277,17 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 		return nil // Job completion itself succeeded, notification is best-effort
 	}
 
+	// System jobs belong to no user: failures go to the admins, successes
+	// notify nobody.
+	if userID == SystemJobUserID {
+		if failed {
+			if err := NotifyAdminsOfSystemJobFailure(ctx, db.Pool, jobType, entityName, errorText); err != nil {
+				slog.Warn("notify admins of system job failure", "job_id", jobID, "job_type", jobType, "error", err)
+			}
+		}
+		return nil
+	}
+
 	title := jobCompletionTitle(jobType, entityName, failed)
 	payload, err := jobCompletionNotificationData(jobType, entityName, failed)
 	if err != nil {
@@ -323,14 +336,67 @@ func jobCompletionNotificationData(jobType string, entityName *string, failed bo
 	})
 }
 
+// SystemJobFailureNotifyWindow is the period within which an admin gets at
+// most one failure notification per system job type.
+const SystemJobFailureNotifyWindow = 24 * time.Hour
+
+// NotifyAdminsOfSystemJobFailure creates one job_error notification per
+// active admin (users.is_admin AND deleted_at IS NULL) for a failed system
+// job, skipping admins who already got one for the same job type within
+// SystemJobFailureNotifyWindow. Nothing is sent for a job that was cancelled
+// or stopped by an orderly shutdown (errMsg "cancelled" or "shutdown").
+// q may be a transaction, so the scheduler can notify inside its completion
+// transaction.
+func NotifyAdminsOfSystemJobFailure(ctx context.Context, q Querier, jobType string, entityName *string, errMsg string) error {
+	if errMsg == "cancelled" || errMsg == "shutdown" {
+		return nil
+	}
+	rows, err := q.Query(ctx, `SELECT id::text FROM users WHERE is_admin AND deleted_at IS NULL ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("list admins: %w", err)
+	}
+	adminIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list admins: %w", err)
+	}
+	if len(adminIDs) == 0 {
+		return nil
+	}
+	title := jobCompletionTitle(jobType, entityName, true)
+	payload, err := jobCompletionNotificationData(jobType, entityName, true)
+	if err != nil {
+		return fmt.Errorf("marshal notification data: %w", err)
+	}
+	for _, adminID := range adminIDs {
+		recent, err := hasRecentJobFailureNotification(ctx, q, adminID, jobType, SystemJobFailureNotifyWindow)
+		if err != nil {
+			return err
+		}
+		if recent {
+			continue
+		}
+		if _, err := q.Exec(ctx,
+			"INSERT INTO notifications (user_id, category, title, body, data) VALUES ($1, 'job_error', $2, '', $3)",
+			adminID, title, payload,
+		); err != nil {
+			return fmt.Errorf("insert admin notification: %w", err)
+		}
+	}
+	return nil
+}
+
 // HasRecentJobFailureNotification reports whether a job_error notification for
 // the given user and jobType was already created within window.
 func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobType string, window time.Duration) (bool, error) {
+	return hasRecentJobFailureNotification(ctx, db.Pool, userID, jobType, window)
+}
+
+func hasRecentJobFailureNotification(ctx context.Context, q Querier, userID, jobType string, window time.Duration) (bool, error) {
 	if window <= 0 {
 		return false, nil
 	}
 	var exists bool
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1
 			FROM notifications
