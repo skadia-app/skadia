@@ -193,6 +193,11 @@ var (
 	coverageTempPatterns = []string{".*.tmp"}
 	// segmentTempPatterns (segment directory): segments being downloaded.
 	segmentTempPatterns = []string{"*.rd5.tmp"}
+	// routingTempPatterns (routing tile directory): tiles being written (by
+	// the build and by the landmark preprocessing) and landmark checkpoints
+	// being written. Complete checkpoints (landmark_checkpoint_*.bin) stay:
+	// the landmark phase decides whether a later preprocessing reuses them.
+	routingTempPatterns = []string{"tile_*.bin.tmp", "lm_ckpt_*.tmp"}
 )
 
 // demTempSubdir is the GeoTIFF directory of the elevation download inside
@@ -221,6 +226,9 @@ func (s *steps) prepareRun(ctx context.Context, started time.Time) {
 	}
 	if d.BRouter != "" {
 		freed += removeStaleTemps(d.BRouter, segmentTempPatterns, started)
+	}
+	if d.Routing != "" {
+		freed += removeStaleTemps(d.Routing, routingTempPatterns, started)
 	}
 	if d.Coverage != "" {
 		// Every layer directory, the internal inputs beside the layers
