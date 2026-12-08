@@ -1,0 +1,428 @@
+package geodata
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// Dirs are the data directories of the geodata sources and grids. An empty
+// field means the directory is not configured on this process; its kinds are
+// then neither scanned nor written.
+type Dirs struct {
+	OSM      string // OSM_DATA_DIR: source files <id>-latest.osm.pbf
+	DEM      string // DEM_DATA_DIR: elevation cells under glo30/
+	BRouter  string // BROUTER_SEGMENTS_DIR: 5° segments <E10_N45>.rd5
+	Routing  string // routing tiles tile_<lat>_<lon>.bin
+	Coverage string // coverage grids, one directory per layer
+}
+
+// DirsFromVolumes maps the tasks volume directories (tasks.Config.VolumeDirs)
+// to Dirs.
+func DirsFromVolumes(v map[string]string) Dirs {
+	return Dirs{
+		OSM:      v[tasks.VolumeOSM],
+		DEM:      v[tasks.VolumeDEM],
+		BRouter:  v[tasks.VolumeBRouter],
+		Routing:  v[tasks.VolumeRouting],
+		Coverage: v[tasks.VolumeCoverage],
+	}
+}
+
+// Volumes returns the configured directories keyed by tasks volume name.
+func (d Dirs) Volumes() map[string]string {
+	out := map[string]string{}
+	for v, dir := range map[string]string{
+		tasks.VolumeOSM: d.OSM, tasks.VolumeDEM: d.DEM, tasks.VolumeBRouter: d.BRouter,
+		tasks.VolumeRouting: d.Routing, tasks.VolumeCoverage: d.Coverage,
+	} {
+		if dir != "" {
+			out[v] = dir
+		}
+	}
+	return out
+}
+
+// demGridSubdir is the directory of the downloaded elevation cells inside
+// DEM_DATA_DIR (dem.DefaultGLO30). Higher-resolution directories beside it
+// are never written by the geodata tasks and are not part of the inventory.
+const demGridSubdir = "glo30"
+
+// KindDir returns the directory holding the files of kind; false when it is
+// not configured or the kind has no files of its own (routing_landmarks).
+// For coverage it is the base directory that holds one directory per layer.
+func (d Dirs) KindDir(kind CellKind) (string, bool) {
+	var dir string
+	switch kind {
+	case KindDEMCell:
+		if d.DEM != "" {
+			dir = filepath.Join(d.DEM, demGridSubdir)
+		}
+	case KindBRouterSegment:
+		dir = d.BRouter
+	case KindRoutingTile:
+		dir = d.Routing
+	case KindCoverageTile:
+		dir = d.Coverage
+	}
+	return dir, dir != ""
+}
+
+// SourceFileSuffix is the file name suffix of a source file.
+const SourceFileSuffix = "-latest.osm.pbf"
+
+// SourcePath returns <OSM_DATA_DIR>/<id>-latest.osm.pbf. The id is validated
+// and the result verified to lie inside the directory.
+func (d Dirs) SourcePath(id string) (string, error) {
+	if d.OSM == "" {
+		return "", errors.New("geodata: OSM data directory not configured")
+	}
+	if !ValidID(id) {
+		return "", fmt.Errorf("%w: source %q", ErrInvalidArea, id)
+	}
+	base := filepath.Clean(d.OSM)
+	p := filepath.Join(base, id+SourceFileSuffix)
+	rel, err := filepath.Rel(base, p)
+	if err != nil || rel != filepath.Base(p) || strings.HasPrefix(rel, "..") {
+		return "", fmt.Errorf("%w: source path of %q leaves the data directory", ErrInvalidArea, id)
+	}
+	return p, nil
+}
+
+// CoverageLayers are the layers a coverage cell must have to count as
+// present: the landscape layers the map and the route suggestions read. The
+// internal traffic inputs are written beside them and count towards the
+// cell's size only.
+var CoverageLayers = []string{
+	coverage.LayerForest, coverage.LayerWater, coverage.LayerRiverProximity, coverage.LayerLanduse,
+	coverage.LayerProtected, coverage.LayerUrbanization, coverage.LayerTraffic, coverage.LayerNoise,
+}
+
+// InventoryCell is one cell found on disk.
+type InventoryCell struct {
+	SizeBytes int64     // all files of the cell (coverage: every layer directory)
+	ModTime   time.Time // newest file of the cell
+}
+
+// Inventory is the result of a scan: per kind, the present cells by id, and
+// the cells the scan looked at (nil: every cell of the kind).
+type Inventory struct {
+	Cells   map[CellKind]map[string]InventoryCell
+	Scanned map[CellKind][]string // nil entry for a kind scanned in full
+	Kinds   []CellKind            // kinds whose directory was scanned
+}
+
+// Present reports whether the scan found the cell.
+func (inv Inventory) Present(kind CellKind, cell string) bool {
+	_, ok := inv.Cells[kind][cell]
+	return ok
+}
+
+// Count returns how many of cells the scan found.
+func (inv Inventory) Count(kind CellKind, cells []string) int {
+	n := 0
+	for _, c := range cells {
+		if inv.Present(kind, c) {
+			n++
+		}
+	}
+	return n
+}
+
+// ScanScope restricts an inventory scan.
+type ScanScope struct {
+	Kinds []CellKind // nil: every kind with files
+	BBox  *BBox      // nil: every cell on disk; else the desired cells of the box
+}
+
+// ScanInventory looks for the files of the geodata grids. A cell is present
+// when its file exists and is not empty (coverage: when every layer of
+// CoverageLayers has it). With a bbox only the desired cells of the box are
+// looked at; without one the directories are listed. A directory that does
+// not exist yields no cells; other read errors fail the scan, so that a
+// missing mount is never taken for missing cells.
+func ScanInventory(d Dirs, scope ScanScope) (Inventory, error) {
+	kinds := scope.Kinds
+	if kinds == nil {
+		kinds = AllCellKinds
+	}
+	inv := Inventory{Cells: map[CellKind]map[string]InventoryCell{}, Scanned: map[CellKind][]string{}}
+	for _, kind := range kinds {
+		dir, ok := d.KindDir(kind)
+		if !ok {
+			continue
+		}
+		var (
+			cells map[string]InventoryCell
+			err   error
+		)
+		if scope.BBox != nil {
+			ids := CellIDsFor(kind, *scope.BBox)
+			inv.Scanned[kind] = ids
+			cells, err = statCells(kind, dir, ids)
+		} else {
+			inv.Scanned[kind] = nil
+			cells, err = listCells(kind, dir)
+		}
+		if err != nil {
+			return Inventory{}, err
+		}
+		inv.Cells[kind] = cells
+		inv.Kinds = append(inv.Kinds, kind)
+	}
+	return inv, nil
+}
+
+// statFile returns the size and time of a non-empty regular file; ok false
+// when it does not exist or is empty.
+func statFile(path string) (int64, time.Time, bool, error) {
+	fi, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, time.Time{}, false, nil
+	}
+	if err != nil {
+		return 0, time.Time{}, false, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return 0, time.Time{}, false, nil
+	}
+	return fi.Size(), fi.ModTime(), true, nil
+}
+
+// coverageLayerDirs lists the layer directories under the coverage base: the
+// required layers first, then every other directory (internal inputs).
+func coverageLayerDirs(base string) ([]string, error) {
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read coverage directory: %w", err)
+	}
+	out := slices.Clone(CoverageLayers)
+	for _, e := range entries {
+		if e.IsDir() && !slices.Contains(out, e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
+// statCoverageCell returns the cell when every required layer has its file.
+func statCoverageCell(base string, layers []string, file string) (InventoryCell, bool, error) {
+	var c InventoryCell
+	for i, layer := range layers {
+		size, mod, ok, err := statFile(filepath.Join(base, layer, file))
+		if err != nil {
+			return InventoryCell{}, false, fmt.Errorf("coverage layer %s: %w", layer, err)
+		}
+		if !ok {
+			if i < len(CoverageLayers) {
+				return InventoryCell{}, false, nil
+			}
+			continue
+		}
+		c.SizeBytes += size
+		if mod.After(c.ModTime) {
+			c.ModTime = mod
+		}
+	}
+	return c, true, nil
+}
+
+func statCells(kind CellKind, dir string, ids []string) (map[string]InventoryCell, error) {
+	out := map[string]InventoryCell{}
+	var layers []string
+	if kind == KindCoverageTile {
+		var err error
+		if layers, err = coverageLayerDirs(dir); err != nil || layers == nil {
+			return out, err
+		}
+	}
+	for _, id := range ids {
+		cell, err := ParseCell(kind, id)
+		if err != nil {
+			return nil, err
+		}
+		name, ok := cell.FileName()
+		if !ok {
+			continue
+		}
+		if kind == KindCoverageTile {
+			c, ok, err := statCoverageCell(dir, layers, name)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out[id] = c
+			}
+			continue
+		}
+		size, mod, ok, err := statFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, fmt.Errorf("%s %s: %w", kind, id, err)
+		}
+		if ok {
+			out[id] = InventoryCell{SizeBytes: size, ModTime: mod}
+		}
+	}
+	return out, nil
+}
+
+// cellIDFromFileName parses a file name of kind back to a cell id; false for
+// files that are not cells (temp files, side files, other names).
+func cellIDFromFileName(kind CellKind, name string) (string, bool) {
+	var stem string
+	switch kind {
+	case KindDEMCell:
+		stem = strings.TrimSuffix(name, ".hgt")
+		if stem == name {
+			return "", false
+		}
+	case KindRoutingTile:
+		s, ok := strings.CutPrefix(name, "tile_")
+		if !ok {
+			return "", false
+		}
+		stem = strings.TrimSuffix(s, ".bin")
+		if stem == s {
+			return "", false
+		}
+	case KindCoverageTile:
+		stem = strings.TrimSuffix(name, ".bin")
+		if stem == name {
+			return "", false
+		}
+	case KindBRouterSegment:
+		stem = strings.TrimSuffix(name, ".rd5")
+		if stem == name {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	c, err := ParseCell(kind, stem)
+	if err != nil {
+		return "", false
+	}
+	return c.ID(), true
+}
+
+func listCells(kind CellKind, dir string) (map[string]InventoryCell, error) {
+	if kind == KindCoverageTile {
+		// A cell is a candidate when the first required layer has it.
+		entries, err := os.ReadDir(filepath.Join(dir, CoverageLayers[0]))
+		if errors.Is(err, fs.ErrNotExist) {
+			return map[string]InventoryCell{}, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read coverage directory: %w", err)
+		}
+		var ids []string
+		for _, e := range entries {
+			if id, ok := cellIDFromFileName(kind, e.Name()); ok {
+				ids = append(ids, id)
+			}
+		}
+		return statCells(kind, dir, ids)
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]InventoryCell{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s directory: %w", kind, err)
+	}
+	var ids []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if id, ok := cellIDFromFileName(kind, e.Name()); ok {
+			ids = append(ids, id)
+		}
+	}
+	return statCells(kind, dir, ids)
+}
+
+// Artifacts converts the scan into present artifact rows with the given
+// origin, ordered by kind and cell. BuiltAt is the file time.
+func (inv Inventory) Artifacts(origin string) []Artifact {
+	var out []Artifact
+	for _, kind := range AllCellKinds {
+		cells := inv.Cells[kind]
+		ids := make([]string, 0, len(cells))
+		for id := range cells {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			c := cells[id]
+			size, built, o := c.SizeBytes, c.ModTime, origin
+			out = append(out, Artifact{Kind: kind, Cell: id, State: ArtifactPresent, Origin: &o, BuiltAt: &built, SizeBytes: &size})
+		}
+	}
+	return out
+}
+
+// RecordInventory writes a scan to geo_artifacts: every cell found becomes
+// (or stays) present with its size and file time; an existing row keeps its
+// origin, a new row gets origin. A present row of a scanned cell whose file
+// is gone is deleted (the cell is then "never built" again). Rows in state
+// empty or failed of cells that were not found are left alone: empty is
+// never inferred from a missing file, and the scan does not create it.
+func RecordInventory(ctx context.Context, q Querier, inv Inventory, origin string) error {
+	arts := inv.Artifacts(origin)
+	if len(arts) > 0 {
+		kinds := make([]string, len(arts))
+		cells := make([]string, len(arts))
+		sizes := make([]int64, len(arts))
+		built := make([]time.Time, len(arts))
+		for i, t := range arts {
+			if _, err := ParseCell(t.Kind, t.Cell); err != nil {
+				return err
+			}
+			kinds[i], cells[i], sizes[i], built[i] = string(t.Kind), t.Cell, *t.SizeBytes, *t.BuiltAt
+		}
+		if _, err := q.Exec(ctx, `
+			INSERT INTO geo_artifacts (kind, cell, state, origin, built_at, size_bytes, error, updated_at)
+			SELECT k, c, 'present', $5, b, sz, NULL, now()
+			  FROM unnest($1::text[], $2::text[], $3::bigint[], $4::timestamptz[]) AS u(k, c, sz, b)
+			ON CONFLICT (kind, cell) DO UPDATE SET
+			    state = 'present', origin = COALESCE(geo_artifacts.origin, EXCLUDED.origin),
+			    built_at = EXCLUDED.built_at, size_bytes = EXCLUDED.size_bytes, error = NULL, updated_at = now()
+			 WHERE geo_artifacts.state IS DISTINCT FROM 'present'
+			    OR geo_artifacts.size_bytes IS DISTINCT FROM EXCLUDED.size_bytes
+			    OR geo_artifacts.built_at IS DISTINCT FROM EXCLUDED.built_at`,
+			kinds, cells, sizes, built, origin); err != nil {
+			return fmt.Errorf("record inventory: %w", err)
+		}
+	}
+	for _, kind := range inv.Kinds {
+		found := make([]string, 0, len(inv.Cells[kind]))
+		for id := range inv.Cells[kind] {
+			found = append(found, id)
+		}
+		scanned, inScope := inv.Scanned[kind]
+		if !inScope {
+			continue
+		}
+		if _, err := q.Exec(ctx, `
+			DELETE FROM geo_artifacts
+			 WHERE kind = $1 AND state = 'present' AND NOT (cell = ANY($2::text[]))
+			   AND ($3::text[] IS NULL OR cell = ANY($3::text[]))`,
+			string(kind), found, scanned); err != nil {
+			return fmt.Errorf("record inventory: drop missing %s cells: %w", kind, err)
+		}
+	}
+	return nil
+}
