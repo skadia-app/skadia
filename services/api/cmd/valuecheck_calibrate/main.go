@@ -19,6 +19,10 @@
 //	# the adjusted device-lap distance sum with the planned applied value:
 //	go run ./cmd/valuecheck_calibrate -plan -effective
 //
+//	# per activity: how much of the stored GPS stream the elevation model
+//	# covers (database.DEMCoverage) and how long the check took:
+//	go run ./cmd/valuecheck_calibrate -dem-coverage -workers 1
+//
 // Writes NOTHING to the DB: the connection sets default_transaction_read_only,
 // every activity is read inside a READ ONLY transaction, the loaders run on a
 // transaction wrapper that refuses writes, and the tool checks the setting on
@@ -56,7 +60,9 @@ type config struct {
 	plan bool
 	// effective (with plan): report the effective stream consistency.
 	effective bool
-	schema    valueSchema
+	// demCoverage: report the elevation model coverage per activity.
+	demCoverage bool
+	schema      valueSchema
 }
 
 func main() {
@@ -70,13 +76,14 @@ func main() {
 	jsonl := flag.String("jsonl", "", "write one JSON line per checked activity (labels + full result) to this file")
 	plan := flag.Bool("plan", false, "report the planned decision per metric (stored decisions, device rules and the auto-correction setting applied)")
 	effective := flag.Bool("effective", false, "with -plan: derive the effective stream of each activity with a non-file distance or dem elevation and compare it with the planned totals")
+	demCoverage := flag.Bool("dem-coverage", false, "report per activity how much of the stored gps stream the elevation model covers, with the time of the check (use -workers 1 for timings)")
 	flag.Parse()
 
 	if *dbURL == "" {
 		fmt.Fprintln(os.Stderr, "need -db-url or DATABASE_URL")
 		os.Exit(2)
 	}
-	cfg := config{userID: *user, limit: *limit, workers: max(1, *workers), allSports: *noGPSFilter, jsonlPath: *jsonl, plan: *plan, effective: *effective}
+	cfg := config{userID: *user, limit: *limit, workers: max(1, *workers), allSports: *noGPSFilter, jsonlPath: *jsonl, plan: *plan, effective: *effective, demCoverage: *demCoverage}
 	switch inc := valuecheck.LiftInclusion(*liftInc); inc {
 	case valuecheck.LiftsUnknown, valuecheck.LiftsIncluded, valuecheck.LiftsExcluded:
 		cfg.lifts = inc
@@ -133,6 +140,16 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 		fmt.Fprintf(os.Stderr, "value schema incomplete, read as empty: %s\n", strings.Join(cfg.schema.missing(), ", "))
 	}
 
+	// DEMCoverage reads through the querier it is given; the DB value only
+	// carries the method.
+	db := &database.DB{Pool: pool, ReadonlyPool: pool}
+	var demTiles string
+	if cfg.demCoverage {
+		if demTiles, err = database.DEMTileFingerprint(ctx, pool); err != nil {
+			return err
+		}
+	}
+
 	ids, err := candidateIDs(ctx, pool, cfg)
 	if err != nil {
 		return err
@@ -144,6 +161,7 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 		rec  record
 		res  valuecheck.Result
 		plan *planOutcome
+		cov  *demCoverageLine
 		err  error
 	}
 	jobs := make(chan string)
@@ -152,13 +170,18 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	for range cfg.workers {
 		wg.Go(func() {
 			for id := range jobs {
+				var o outcome
 				if cfg.plan {
 					po, err := planOne(ctx, pool, id, cfg)
-					results <- outcome{id: id, rec: po.rec, res: po.res, plan: &po, err: err}
-					continue
+					o = outcome{id: id, rec: po.rec, res: po.res, plan: &po, err: err}
+				} else {
+					rec, res, err := checkOne(ctx, pool, id, cfg)
+					o = outcome{id: id, rec: rec, res: res, err: err}
 				}
-				rec, res, err := checkOne(ctx, pool, id, cfg)
-				results <- outcome{id: id, rec: rec, res: res, err: err}
+				if o.err == nil && cfg.demCoverage {
+					o.cov, o.err = probeDEMCoverage(ctx, pool, db, id, cfg.schema)
+				}
+				results <- o
 			}
 		})
 	}
@@ -184,11 +207,15 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	detail := len(cfg.ids) > 0
 	t := newTally()
 	pt := newPlanTally()
+	var ct demCoverageTally
 	var effLines []*effectiveLine
 	var done, failed atomic.Int64
 	start := time.Now()
 	for o := range results {
 		n := done.Add(1)
+		if o.cov != nil {
+			ct.add(o.cov)
+		}
 		if o.err != nil {
 			failed.Add(1)
 			fmt.Fprintf(os.Stderr, "check error: %v\n", o.err)
@@ -206,6 +233,7 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 					effLines = append(effLines, o.plan.effective)
 				}
 			}
+			line.DEMCoverage = o.cov
 			if jw != nil {
 				if err := jw.Encode(line); err != nil {
 					return fmt.Errorf("write jsonl: %w", err)
@@ -215,6 +243,9 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 				fmt.Print(formatResult(o.id, o.res))
 				if o.plan != nil {
 					fmt.Print(formatPlan(o.plan))
+				}
+				if o.cov != nil {
+					fmt.Print(formatDEMCoverage(o.cov))
 				}
 			}
 		}
@@ -231,6 +262,9 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	}
 	if cfg.effective {
 		writeEffectiveReport(os.Stdout, effLines)
+	}
+	if cfg.demCoverage {
+		ct.write(os.Stdout, demTiles)
 	}
 	if failed.Load() > 0 {
 		fmt.Printf("\nfailed activities: %d\n", failed.Load())
@@ -400,4 +434,6 @@ type activityLine struct {
 	Plan  map[valuecheck.Metric]planLine `json:"plan,omitempty"`
 	// Effective is set by -effective.
 	Effective *effectiveLine `json:"effective,omitempty"`
+	// DEMCoverage is set by -dem-coverage.
+	DEMCoverage *demCoverageLine `json:"dem_coverage,omitempty"`
 }
