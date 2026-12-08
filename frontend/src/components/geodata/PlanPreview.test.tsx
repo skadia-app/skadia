@@ -37,7 +37,7 @@ describe('PlanPreview', () => {
     plan.warnings = [
       { code: 'outside_coverage', params: { area: 'new-1' } },
       { code: 'approximate_border', params: { area: 'new-1', a: 'AT', b: 'IT' } },
-      { code: 'inside_area', params: { area: 'region-b' } },
+      { code: 'inside_area', params: { area: 'new-1', inside: 'region-b' } },
     ]
     render(
       <PlanPreview
