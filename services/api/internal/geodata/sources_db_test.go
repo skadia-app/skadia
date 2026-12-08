@@ -44,8 +44,9 @@ func TestChooseSourcesDB(t *testing.T) {
 		{"coast", BBox{MinLon: 4.0, MinLat: 52.9, MaxLon: 5.0, MaxLat: 53.5}, []string{"netherlands"}, []string{WarnOutsideCoverage}},
 		{"two countries from subdivisions", BBox{MinLon: 10.5, MinLat: 46.6, MaxLon: 12.5, MaxLat: 47.5},
 			[]string{"austria", "bayern", "nord-est"}, []string{WarnApproximateBorder}},
-		// san-marino no longer exists upstream: skipped with a warning.
-		{"source missing", BBox{MinLon: 12.40, MinLat: 43.90, MaxLon: 12.50, MaxLat: 43.98}, []string{"italy"}, []string{WarnSourceMissing}},
+		// san-marino no longer exists upstream: skipped, and no warning,
+		// because italy covers its part of the rectangle.
+		{"source missing covered", BBox{MinLon: 12.40, MinLat: 43.90, MaxLon: 12.50, MaxLat: 43.98}, []string{"italy"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := ChooseSources(ctx, tx, tc.box)
