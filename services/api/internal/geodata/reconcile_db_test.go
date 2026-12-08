@@ -309,7 +309,7 @@ func TestReconcile_NewAreaRunsEveryStepAndFinalizes(t *testing.T) {
 	if len(h.rep.units) != 1 || h.rep.units[0] != "rc-new" || h.rep.limits[0] != 30*time.Hour {
 		t.Fatalf("units %v limits %v", h.rep.units, h.rep.limits)
 	}
-	if len(h.scans) != 1 || !slices.Equal(h.scans[0], []CellKind{KindDEMCell, KindBRouterSegment, KindRoutingTile, KindCoverageTile, KindRoutingLandmarks}) {
+	if len(h.scans) != 1 || !slices.Equal(h.scans[0], []CellKind{KindDEMCell, KindBRouterSegment, KindRoutingTile, KindCoverageTile}) {
 		t.Fatalf("inventory scans = %v", h.scans)
 	}
 	if len(h.requests) != 0 {
