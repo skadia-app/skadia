@@ -288,13 +288,13 @@ func TestCreateRectangleAreaDB(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
 	tyrol := BBox{MinLon: 10.8, MinLat: 46.6, MaxLon: 12.4, MaxLat: 47.3}
-	a, choice, err := CreateRectangleArea(ctx, tx, NewRectangle{Label: " Tirol ", BBox: tyrol,
+	a, warns, err := CreateRectangleArea(ctx, tx, NewRectangle{Label: " Tirol ", BBox: tyrol,
 		Features: []Feature{FeatureOSMData}, AutoUpdate: true}, 25, ActionOptions{IgnoreDisk: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !rectangleIDPattern.MatchString(a.ID) || a.Kind != AreaKindBBox || a.Label != "Tirol" || a.BBox != tyrol ||
-		!slices.Equal(a.SourceIDs, []string{"austria", "nord-est"}) || !slices.Equal(choice.Sources, a.SourceIDs) ||
+		!slices.Equal(a.SourceIDs, []string{"austria", "nord-est"}) || len(warns) != 0 ||
 		a.DesiredRev != 1 || a.ManualRequestedAt == nil || !a.ManualIgnoreDisk {
 		t.Fatalf("area = %+v", a)
 	}

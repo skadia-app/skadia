@@ -1908,20 +1908,27 @@ func (e PlanEnv) rectangleAdds(ctx context.Context, changes []PlanChange) (map[i
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, w := range choice.Warnings {
-			params := maps.Clone(w.Params)
-			if params == nil {
-				params = map[string]any{}
-			}
-			params["area"] = id
-			warns = append(warns, PlanWarning{Code: w.Code, Params: params})
-		}
+		warns = append(warns, warningsOfArea(id, choice.Warnings)...)
 		out[i] = Area{
 			ID: id, Kind: AreaKindBBox, Label: c.Area.Label, BBox: b, Features: fs, Categories: cats,
 			SourceIDs: choice.Sources, AutoUpdate: true, DesiredRev: 1,
 		}
 	}
 	return out, warns, nil
+}
+
+// warningsOfArea returns copies of the warnings with param area set to id.
+func warningsOfArea(id string, ws []PlanWarning) []PlanWarning {
+	out := make([]PlanWarning, 0, len(ws))
+	for _, w := range ws {
+		params := maps.Clone(w.Params)
+		if params == nil {
+			params = map[string]any{}
+		}
+		params["area"] = id
+		out = append(out, PlanWarning{Code: w.Code, Params: params})
+	}
+	return out
 }
 
 func (e PlanEnv) maxBBoxSqDeg() float64 {
