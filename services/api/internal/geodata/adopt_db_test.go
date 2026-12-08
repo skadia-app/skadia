@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
 // adoptTestTx returns a transaction that is rolled back when the test ends,
@@ -336,9 +337,12 @@ func TestAdopt_WriteKeepsExistingRows(t *testing.T) {
 		s.Sequence == nil || *s.Sequence != 4758 || s.PatchedAt == nil {
 		t.Fatalf("source with a file on disk not upgraded: %+v %v", s, err)
 	}
-	// Without a file the existing row stays as it was.
+	// Without a file the existing row keeps its state; its URLs follow the
+	// catalogue.
+	ad, _ := osm.RegionByID("andorra")
 	s, err = GetSource(ctx, tx, "andorra")
-	if err != nil || s.State != SourceKnown || s.PBFURL != "https://example.invalid/ad.osm.pbf" || s.Sequence != nil {
+	if err != nil || s.State != SourceKnown || s.PBFURL != ad.URL || s.Sequence != nil ||
+		s.ReplicationURL == nil || *s.ReplicationURL != ad.UpdatesURL {
 		t.Fatalf("existing source without a file overwritten: %+v %v", s, err)
 	}
 }

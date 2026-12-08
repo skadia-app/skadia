@@ -88,7 +88,8 @@ type ReconcileConfig struct {
 // NewReconcileConfig returns the configuration of the apply run with the
 // three estimate and inventory hooks over the work preview: NewDiskPlanner(env),
 // NewTimeLimiter(settings) and NewInventoryScanner(db, env.Volumes.Dirs). The
-// disk check is env.CheckDisk; the other hooks keep their defaults. env.DB
+// disk check is env.CheckDisk and the source URLs follow the catalogue at
+// every run start (RefreshSourceURLs); the other hooks keep their defaults. env.DB
 // defaults to db.
 func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.SettingsSource) ReconcileConfig {
 	if env.DB == nil {
@@ -97,8 +98,9 @@ func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.Set
 	return ReconcileConfig{
 		DB: db, Steps: steps,
 		DiskPlanner: NewDiskPlanner(env), TimeLimiter: NewTimeLimiter(settings),
-		Inventory: NewInventoryScanner(db, env.Volumes.Dirs),
-		CheckDisk: env.CheckDisk,
+		Inventory:         NewInventoryScanner(db, env.Volumes.Dirs),
+		CheckDisk:         env.CheckDisk,
+		RefreshSourceURLs: RefreshSourceURLs,
 	}
 }
 

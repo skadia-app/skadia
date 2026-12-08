@@ -2,11 +2,11 @@ package geodata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -31,44 +31,15 @@ func extractTempPath(path string) string { return path + ".tmp" }
 // extractWorkDir is the directory of the parts of the extract of area id.
 func extractWorkDir(osmDir, id string) string { return filepath.Join(osmDir, extractWorkPrefix+id) }
 
-// sourceClasses are the catalogue classes a rectangle may take sources of.
-var sourceClasses = []osm.RegionClass{osm.ClassCountry, osm.ClassTerritory, osm.ClassSubdivision}
-
-// sourcesInvalid checks the stored sources of an area against its kind: a
-// catalogue area has exactly one source, itself; a rectangle has one or
-// more distinct catalogue sources of class country, territory or
-// subdivision. A row that breaks this waits for an admin (CodeSourcesInvalid)
-// instead of failing every day.
+// sourcesInvalid is ValidateAreaSources as a step error: a row that breaks
+// the source rules waits for an admin (CodeSourcesInvalid) instead of
+// failing every day.
 func sourcesInvalid(a Area) error {
-	bad := func(reason string) error {
-		return &StepError{Code: CodeSourcesInvalid, Params: map[string]any{"sources": slices.Clone(a.SourceIDs)},
-			Message: fmt.Sprintf("area %s (%s): %s", a.ID, a.Kind, reason)}
+	err := ValidateAreaSources(a)
+	if ae, ok := errors.AsType[*AreaError](err); ok {
+		return &StepError{Code: ae.Code, Params: ae.Params, Message: ae.Message}
 	}
-	switch a.Kind {
-	case AreaKindCatalog:
-		if len(a.SourceIDs) != 1 || a.SourceIDs[0] != a.ID {
-			return bad("a catalogue area has exactly one source, itself")
-		}
-	case AreaKindBBox:
-		if len(a.SourceIDs) == 0 {
-			return bad("a rectangle has no source")
-		}
-		for i, id := range a.SourceIDs {
-			if slices.Contains(a.SourceIDs[:i], id) {
-				return bad("source " + id + " is listed twice")
-			}
-			r, ok := osm.RegionByID(id)
-			if !ok {
-				return bad("source " + id + " is not in the catalogue")
-			}
-			if !slices.Contains(sourceClasses, r.Class) {
-				return bad("source " + id + " is a " + string(r.Class))
-			}
-		}
-	default:
-		return bad("unknown kind")
-	}
-	return nil
+	return err
 }
 
 // osmExtract cuts the rectangle out of each source and merges the parts into

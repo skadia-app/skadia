@@ -284,11 +284,15 @@ func TestSteps_DeleteRemovesRowsAreaAndUnsharedSourceFile(t *testing.T) {
 	h := e.h
 	h.addArea("st-del", FeatureOSMData)
 	// Two areas sharing one source file: deleting one keeps the file.
+	// (CreateArea refuses a catalogue area with another area's source, so
+	// the rows are written as they are.)
+	if err := EnsureSource(context.Background(), h.tx, "st-shared", "https://example.invalid/st-shared.osm.pbf"); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"st-shared-a", "st-shared-b"} {
-		n := newTestArea(id, FeatureOSMData)
-		n.BBox = recBBox
-		n.Sources = []NewSource{{ID: "st-shared", PBFURL: "https://example.invalid/st-shared.osm.pbf"}}
-		if _, err := CreateArea(context.Background(), h.tx, n, ActionOptions{}); err != nil {
+		if err := InsertAreaRow(context.Background(), h.tx, Area{ID: id, Kind: AreaKindCatalog, Label: "Testland " + id,
+			BBox: recBBox, Features: []Feature{FeatureOSMData}, SourceIDs: []string{"st-shared"},
+			AutoUpdate: true, DesiredRev: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}

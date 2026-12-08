@@ -1,6 +1,7 @@
 package geodata
 
 import (
+	"context"
 	"errors"
 	"math"
 	"slices"
@@ -545,5 +546,82 @@ func TestPlan_DatabaseFactorsAreFloored(t *testing.T) {
 	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb})
 	if s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || s.dbMeasured {
 		t.Fatalf("peak not measured: %+v", s)
+	}
+}
+
+type fakeReplication struct{ cur int64 }
+
+func (f fakeReplication) CurrentSequence(context.Context, string) (int64, error) { return f.cur, nil }
+
+// A replication server behind the stored sequence serves another feed: the
+// source is too old to patch.
+func TestPlan_TooOldWhenServerIsBehind(t *testing.T) {
+	url := "https://example.invalid/updates"
+	s := Source{ID: "tl", ReplicationURL: &url, Sequence: ptr(int64(5000)), State: SourcePresent}
+	for cur, want := range map[int64]bool{4990: true, 5000: false, 5090: false, 5091: true} {
+		e := PlanEnv{Replication: fakeReplication{cur: cur}}
+		if got := e.tooOldToPatch(context.Background(), s); got != want {
+			t.Errorf("server at %d: too old = %v", cur, got)
+		}
+	}
+}
+
+func TestExtractEstimate(t *testing.T) {
+	// austria's catalogue bbox; a rectangle covering a quarter of it.
+	at := RegionBBoxOf("austria")
+	if at == (BBox{}) {
+		t.Fatal("austria not in the catalogue")
+	}
+	q := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: (at.MinLon + at.MaxLon) / 2, MaxLat: (at.MinLat + at.MaxLat) / 2}
+	sizes := map[string]planSize{"austria": {bytes: 800 * mb}}
+	if got := extractEstimate(q, []string{"austria"}, sizes); got < 200*mb-1024 || got > 200*mb {
+		t.Fatalf("quarter = %d MB", got/mb)
+	}
+	// At least 10 MB.
+	small := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: at.MinLon + 0.05, MaxLat: at.MinLat + 0.05}
+	if got := extractEstimate(small, []string{"austria"}, sizes); got != minExtractBytes {
+		t.Fatalf("small = %d", got)
+	}
+	// A source the catalogue does not know counts whole.
+	if got := extractEstimate(q, []string{"testland"}, map[string]planSize{"testland": {bytes: 50 * mb}}); got != 50*mb {
+		t.Fatalf("unknown = %d MB", got/mb)
+	}
+}
+
+// osm_extract books the rectangle's own file and, transient, the parts
+// before the merge; a file on disk is replaced.
+func TestPlan_ExtractStep(t *testing.T) {
+	a := Area{ID: "area-0000abcd", Kind: AreaKindBBox, SourceIDs: []string{"austria", "nord-est"}}
+	in := areaInputs{sizes: map[string]planSize{"austria": {bytes: 700 * mb}, "nord-est": {bytes: 380 * mb}},
+		extract: extractFile{bytes: 60 * mb}}
+	b := &stepBuilder{r: rates{secPerMB: map[StepID]float64{StepOSMExtract: 0.1}}}
+	b.extractStep(a, in)
+	st, ok := b.plan.Step(StepOSMExtract)
+	if !ok || st.Volumes[0].Name != "osm" || st.Volumes[0].Persistent != 60*mb || st.Volumes[0].Transient != 60*mb ||
+		st.Seconds != 0.1*1080 || st.Basis != BasisDefault {
+		t.Fatalf("new extract = %+v", st)
+	}
+	in.extract.present = 50 * mb
+	b = &stepBuilder{}
+	b.extractStep(a, in)
+	st, _ = b.plan.Step(StepOSMExtract)
+	if st.Volumes[0].Persistent != 10*mb || st.Volumes[0].Transient != 120*mb || st.secondsMeasured {
+		t.Fatalf("replaced extract = %+v", st)
+	}
+	// The import of a rectangle reads its own file; a fresh filtered copy
+	// is reused only when nothing was extracted.
+	in.extract.filtered = filteredCopy{exists: true, fresh: true}
+	b = &stepBuilder{}
+	b.importStep(a, in, in.importBytes(a))
+	imp, _ := b.plan.Step(StepOSMImport)
+	if imp.Volumes[0].Persistent != 0 || imp.Volumes[0].Transient != 0 || imp.DatabaseTransient != startDBPeakPerSourceByte*60*mb {
+		t.Fatalf("import without extract = %+v", imp)
+	}
+	b = &stepBuilder{}
+	b.extractStep(a, in)
+	b.importStep(a, in, in.importBytes(a))
+	imp, _ = b.plan.Step(StepOSMImport)
+	if imp.Volumes[0].Transient != int64(startFilteredPerSourceByte*60*mb) {
+		t.Fatalf("import after extract = %+v", imp)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
 // ---------------------------------------------------------------------------
@@ -446,6 +448,11 @@ func InsertAreaRow(ctx context.Context, q Querier, a Area) error {
 	if a.Kind != AreaKindCatalog && a.Kind != AreaKindBBox {
 		return fmt.Errorf("%w: kind %q", ErrInvalidArea, a.Kind)
 	}
+	// Rectangle ids and catalogue ids are disjoint (their files share the
+	// OSM data directory and the name pattern).
+	if (a.Kind == AreaKindBBox) != strings.HasPrefix(a.ID, RectangleIDPrefix) {
+		return fmt.Errorf("%w: id %q does not fit kind %s", ErrInvalidArea, a.ID, a.Kind)
+	}
 	if err := validLabel(a.Label); err != nil {
 		return err
 	}
@@ -519,7 +526,7 @@ type ActionOptions struct {
 // NewArea is an area an admin adds.
 type NewArea struct {
 	ID         string
-	Kind       string // AreaKindCatalog in stage 1b
+	Kind       string // AreaKindCatalog or AreaKindBBox (NewRectangleID, CreateRectangleArea)
 	Label      string
 	BBox       BBox
 	Features   []Feature // validated by the caller (ValidateFeatures with the server's capabilities)
@@ -538,7 +545,9 @@ type NewSource struct {
 
 // CreateArea adds an area: desired_rev 1, nothing applied, and the manual
 // marker (adding is an admin action that leaves work pending). Missing
-// geo_sources rows are created. ErrAreaExists when the id is taken.
+// geo_sources rows are created. The sources must fit the kind
+// (ValidateAreaSources, every source an offered catalogue entry; else an
+// *AreaError CodeSourcesInvalid). ErrAreaExists when the id is taken.
 func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
 	cats, err := NormalizeCategories(n.Categories)
 	if err != nil {
@@ -555,6 +564,9 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		if !slices.Contains(sourceIDs, s.ID) {
 			sourceIDs = append(sourceIDs, s.ID)
 		}
+	}
+	if err := validateNewAreaSources(n, sourceIDs); err != nil {
+		return Area{}, err
 	}
 	var out Area
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -580,6 +592,55 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		return err
 	})
 	return out, err
+}
+
+// NewRectangle is a rectangle area an admin adds.
+type NewRectangle struct {
+	Label      string
+	BBox       BBox
+	Features   []Feature // validated by the caller (ValidateFeatures with the server's capabilities)
+	Categories []string  // requested list; normalized by CreateArea (empty = all)
+	AutoUpdate bool
+}
+
+// rectangleIDAttempts bounds the retries of CreateRectangleArea when a
+// random id is taken.
+const rectangleIDAttempts = 5
+
+// CreateRectangleArea adds a rectangle area: it validates the rectangle
+// (ValidateRectangle with maxSqDeg, the setting geodata.max_bbox_sq_deg) and
+// the label, chooses the sources (ChooseSources) and creates the area under
+// a new rectangle id (CreateArea). It returns the area and the choice, whose
+// warnings the change preview showed. Errors: *AreaError with
+// CodeBBoxInvalid or CodeNoSource, ErrInvalidArea for the label, the errors
+// of CreateArea.
+func CreateRectangleArea(ctx context.Context, db DB, n NewRectangle, maxSqDeg float64, opts ActionOptions) (Area, SourceChoice, error) {
+	if err := n.BBox.ValidateRectangle(maxSqDeg); err != nil {
+		return Area{}, SourceChoice{}, err
+	}
+	if err := validLabel(n.Label); err != nil {
+		return Area{}, SourceChoice{}, err
+	}
+	choice, err := ChooseSources(ctx, db, n.BBox)
+	if err != nil {
+		return Area{}, SourceChoice{}, err
+	}
+	sources := make([]NewSource, 0, len(choice.Sources))
+	for _, id := range choice.Sources {
+		r, _ := osm.RegionByID(id)
+		sources = append(sources, NewSource{ID: id, PBFURL: r.URL})
+	}
+	for range rectangleIDAttempts {
+		a, err := CreateArea(ctx, db, NewArea{
+			ID: NewRectangleID(), Kind: AreaKindBBox, Label: n.Label, BBox: n.BBox, Features: n.Features,
+			Categories: n.Categories, AutoUpdate: n.AutoUpdate, Sources: sources,
+		}, opts)
+		if errors.Is(err, ErrAreaExists) {
+			continue
+		}
+		return a, choice, err
+	}
+	return Area{}, SourceChoice{}, ErrAreaExists
 }
 
 // AreaPatch is an admin edit of an area; nil fields stay unchanged.
@@ -1020,6 +1081,50 @@ func EnsureSource(ctx context.Context, q Querier, id, pbfURL string) error {
 		return fmt.Errorf("ensure source %s: %w", id, err)
 	}
 	return nil
+}
+
+// RefreshSourceURLs brings the download and replication URLs of the stored
+// sources in line with the catalogue: for every geo_sources row whose id is
+// a catalogue entry, pbf_url becomes the catalogue URL and replication_url
+// the catalogue's updates URL when they differ (an entry without updates URL
+// keeps the stored one). Renamed or moved upstream entries thereby stay
+// downloadable and patchable. It returns the number of rows changed. The
+// reconcile run calls it at its start; adoption writes the same values.
+func RefreshSourceURLs(ctx context.Context, q Querier) (int, error) {
+	srcs, err := ListSources(ctx, q, nil)
+	if err != nil {
+		return 0, err
+	}
+	var ids, urls, repls []string
+	for _, s := range srcs {
+		r, ok := osm.RegionByID(s.ID)
+		if !ok || r.URL == "" {
+			continue
+		}
+		stored := ""
+		if s.ReplicationURL != nil {
+			stored = *s.ReplicationURL
+		}
+		repl := stored
+		if r.UpdatesURL != "" {
+			repl = r.UpdatesURL
+		}
+		if s.PBFURL == r.URL && stored == repl {
+			continue
+		}
+		ids, urls, repls = append(ids, s.ID), append(urls, r.URL), append(repls, repl)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tag, err := q.Exec(ctx, `
+		UPDATE geo_sources s SET pbf_url = u.url, replication_url = NULLIF(u.repl, ''), updated_at = now()
+		  FROM unnest($1::text[], $2::text[], $3::text[]) AS u(id, url, repl)
+		 WHERE s.id = u.id`, ids, urls, repls)
+	if err != nil {
+		return 0, fmt.Errorf("refresh source URLs: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // UpsertSource writes every column of a source row (UpdatedAt is set by the
