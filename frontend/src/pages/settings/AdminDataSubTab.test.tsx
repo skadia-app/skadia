@@ -221,11 +221,14 @@ describe('AdminDataSubTab', () => {
     expect(await screen.findByText(/Nächste Aktualisierung: .*\(wöchentlich Mo 04:00 UTC\)/)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Experten-Aktionen' }))
-    for (const name of ['BRouter-Segmente lokal bauen', 'Anreichern wiederholen', 'Lift-Segmente importieren']) {
+    for (const name of ['Anreichern wiederholen', 'Lift-Segmente importieren']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
-    // Landmarks are rebuilt with the derived data of an area.
-    expect(screen.queryByRole('button', { name: 'Landmarken neu berechnen' })).not.toBeInTheDocument()
+    // Landmarks are rebuilt with the derived data of an area, segments by the
+    // segment setting of the server.
+    for (const name of ['Landmarken neu berechnen', 'BRouter-Segmente lokal bauen']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
     await userEvent.click(screen.getByRole('button', { name: 'Höhendaten-Details' }))
     expect(screen.getByText('DEMSettings')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Dienste' }))

@@ -1404,10 +1404,6 @@
   "admin": {
     "brouter": {
       "segments": {
-        "build": {
-          "already_running": "Le build des segments BRouter est déjà en cours",
-          "started": "Build des segments BRouter démarré"
-        },
         "download": {
           "already_running": "Le téléchargement des segments BRouter est déjà en cours",
           "completed": "Segments BRouter téléchargés",
@@ -10663,12 +10659,6 @@
       "none": "Ce serveur ne propose aucune action experte.",
       "needsMapData": "Nécessite des données cartographiques importées.",
       "startFailed": "L'action n'a pas pu être démarrée",
-      "segments": {
-        "title": "Construire les segments BRouter localement",
-        "description": "Construit les segments de routage à partir des fichiers cartographiques de ce serveur au lieu de les télécharger.",
-        "button": "Construire",
-        "started": "Construction des segments BRouter démarrée"
-      },
       "enrichment": {
         "title": "Relancer l'enrichissement",
         "description": "Relance l'enrichissement des chemins pour toutes les données cartographiques importées.",

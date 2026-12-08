@@ -1,13 +1,13 @@
 // Actions without an area equivalent ("Experten-Aktionen"): enrichment
-// retry, lift segment import and, while the server offers no build mode for
-// routing segments, the local segment build. Landmarks are rebuilt by the
-// area action "Abgeleitete Daten neu bauen".
+// retry and lift segment import. Landmarks are rebuilt by the area action
+// "Abgeleitete Daten neu bauen"; routing segments are built per cell when the
+// server setting builds them here.
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { buildRoutingSegmentsLocally, retryMapEnrichment } from '@/api/geodata'
+import { retryMapEnrichment } from '@/api/geodata'
 import { importLifts } from '@/api/osm'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import { featureAvailable, featureConfigured } from '@/lib/deploymentCapabilities'
+import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
 import { expertActionErrorText } from './geodataLabels'
 
@@ -51,15 +51,9 @@ function ActionRow({ action }: { action: ExpertAction }) {
 export interface ExpertActionsPanelProps {
   /** Map data exists, which the enrichment and the lift import need. */
   hasOsmData: boolean
-  /**
-   * The server offers building routing segments per cell (setting
-   * geodata.brouter_mode = build); the one-off local build is then replaced
-   * by that mode and not offered here.
-   */
-  segmentBuildModeOffered: boolean
 }
 
-export function ExpertActionsPanel({ hasOsmData, segmentBuildModeOffered }: ExpertActionsPanelProps) {
+export function ExpertActionsPanel({ hasOsmData }: ExpertActionsPanelProps) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const { data: caps } = useCapabilities()
@@ -73,11 +67,6 @@ export function ExpertActionsPanel({ hasOsmData, segmentBuildModeOffered }: Expe
       duration: 0,
     })
 
-  const segmentsMut = useMutation({
-    mutationFn: buildRoutingSegmentsLocally,
-    onSuccess: () => started(t('geodata.expert.segments.started')),
-    onError: failed,
-  })
   const enrichmentMut = useMutation({
     mutationFn: retryMapEnrichment,
     onSuccess: () => started(t('geodata.expert.enrichment.started')),
@@ -91,17 +80,6 @@ export function ExpertActionsPanel({ hasOsmData, segmentBuildModeOffered }: Expe
   })
 
   const actions: ExpertAction[] = []
-  if (featureConfigured(caps, 'brouter_segment_build') && !segmentBuildModeOffered) {
-    actions.push({
-      key: 'segments',
-      title: t('geodata.expert.segments.title'),
-      description: t('geodata.expert.segments.description'),
-      button: t('geodata.expert.segments.button'),
-      disabled: false,
-      pending: segmentsMut.isPending,
-      run: () => segmentsMut.mutate(),
-    })
-  }
   if (featureAvailable(caps, 'osm_enrichment')) {
     actions.push({
       key: 'enrichment',

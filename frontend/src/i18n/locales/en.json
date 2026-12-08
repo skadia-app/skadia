@@ -1404,10 +1404,6 @@
   "admin": {
     "brouter": {
       "segments": {
-        "build": {
-          "already_running": "BRouter segment build is already running",
-          "started": "BRouter segment build started"
-        },
         "download": {
           "already_running": "BRouter segment download is already running",
           "completed": "BRouter segments downloaded",
@@ -10663,12 +10659,6 @@
       "none": "There are no expert actions on this server.",
       "needsMapData": "Needs imported map data.",
       "startFailed": "The action could not be started",
-      "segments": {
-        "title": "Build BRouter segments locally",
-        "description": "Builds the routing segments from the map files on this server instead of downloading them.",
-        "button": "Build",
-        "started": "Building the BRouter segments started"
-      },
       "enrichment": {
         "title": "Repeat the enrichment",
         "description": "Repeats the enrichment of the ways for all imported map data.",

@@ -171,7 +171,7 @@ func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResul
 		}
 	}
 
-	output, err := runMapCreator(ctx, work, input, b.Paths, nil, tick)
+	output, err := runMapCreator(ctx, work, input, b.Paths, tick)
 	if err != nil {
 		return SegmentCellResult{}, err
 	}
@@ -198,62 +198,6 @@ func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResul
 	}
 	slog.Info("brouter: segment built", "cell", b.Cell, "sources", len(b.Sources), "bytes", fi.Size())
 	return SegmentCellResult{Bytes: fi.Size()}, nil
-}
-
-// BuildBRouterSegments builds the segments of every cell the given source
-// files reach and writes each through a rename, replacing existing files.
-// Several files are merged first (one version per object). The working
-// directory lies inside segmentsDir and is removed when the call returns.
-// The osmDataDir argument is no longer used.
-//
-// Deprecated: segments are built per cell by BuildSegmentCell.
-func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths, pbfFiles []string,
-	_ string, segmentsDir string, reporter ProgressReporter) error {
-	if len(pbfFiles) == 0 {
-		return errors.New("no PBF files to build segments from")
-	}
-	if err := os.MkdirAll(segmentsDir, 0o755); err != nil {
-		return fmt.Errorf("create segments dir: %w", err)
-	}
-	work, err := os.MkdirTemp(segmentsDir, SegmentBuildWorkPrefix+"all-")
-	if err != nil {
-		return fmt.Errorf("create segment work dir: %w", err)
-	}
-	defer os.RemoveAll(work)
-
-	input := pbfFiles[0]
-	if len(pbfFiles) > 1 {
-		merged := filepath.Join(work, "merged.osm.pbf")
-		input = filepath.Join(work, "input.osm.pbf")
-		slog.Info("brouter: merging PBF files", "count", len(pbfFiles))
-		if err := runOsmium(ctx, MergeArgs(pbfFiles, merged, osmiumPBF)...); err != nil {
-			return fmt.Errorf("merge PBFs: %w", err)
-		}
-		if err := runOsmium(ctx, TimeFilterArgs(merged, input, osmiumPBF)...); err != nil {
-			return fmt.Errorf("one version per object: %w", err)
-		}
-		_ = removeIfExists(merged)
-	}
-	step := 0
-	output, err := runMapCreator(ctx, work, input, paths, func(name string) {
-		reporter.SetPhase("brouter_" + name)
-		reporter.SetProgress(int64(step * 100 / mapCreatorSteps))
-		step++
-	}, nil)
-	if err != nil {
-		return err
-	}
-	matches, _ := filepath.Glob(filepath.Join(output, "*.rd5"))
-	var written int
-	for _, src := range matches {
-		if err := os.Rename(src, filepath.Join(segmentsDir, filepath.Base(src))); err != nil {
-			return fmt.Errorf("move built segment: %w", err)
-		}
-		written++
-	}
-	reporter.SetProgress(100)
-	slog.Info("brouter: segment build complete", "segments_dir", segmentsDir, "written", written)
-	return nil
 }
 
 // routableWayFilters are the osmium tags-filter expressions of the ways the
@@ -371,11 +315,9 @@ var runJava = func(ctx context.Context, dir string, args ...string) error {
 }
 
 // runMapCreator runs the three builder steps on input inside work and
-// returns the directory holding the segments written. before (may be nil)
-// is called with the name of each step before it starts, after (may be nil)
-// when it succeeded.
-func runMapCreator(ctx context.Context, work, input string, paths BRouterPaths, before func(name string),
-	after func()) (string, error) {
+// returns the directory holding the segments written. after (may be nil) is
+// called when a step succeeded.
+func runMapCreator(ctx context.Context, work, input string, paths BRouterPaths, after func()) (string, error) {
 	output := filepath.Join(work, "output")
 	for _, sub := range []string{"nodetiles", "waytiles", "waytiles55", "nodes55", "unodes55", "output"} {
 		if err := os.MkdirAll(filepath.Join(work, sub), 0o755); err != nil {
@@ -415,9 +357,6 @@ func runMapCreator(ctx context.Context, work, input string, paths BRouterPaths, 
 	for i, s := range steps {
 		if err := ctx.Err(); err != nil {
 			return "", context.Cause(ctx)
-		}
-		if before != nil {
-			before(s.name)
 		}
 		slog.Info("brouter: running step", "step", s.name, "index", i+1, "total", len(steps))
 		if err := runJava(ctx, work, s.args...); err != nil {
