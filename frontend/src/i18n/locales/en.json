@@ -10408,6 +10408,32 @@
       "clearSelection": "Clear selection",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data."
     },
+    "bboxPicker": {
+      "mapLabel": "Map for drawing the section",
+      "mapLoading": "Loading map …",
+      "mapUnavailable": "The map cannot be shown in this browser. Enter the coordinates in the fields.",
+      "draw": "Draw rectangle",
+      "drawHint": "Drag a rectangle on the map.",
+      "existingArea": "Existing area: {{label}}",
+      "fieldsLegend": "Coordinates in degrees",
+      "west": "West – smallest longitude",
+      "westShort": "W",
+      "south": "South – smallest latitude",
+      "southShort": "S",
+      "east": "East – largest longitude",
+      "eastShort": "E",
+      "north": "North – largest latitude",
+      "northShort": "N",
+      "size": "Size: {{area}} square degrees (at most {{max}})",
+      "empty": "Draw a rectangle on the map or enter the four coordinates.",
+      "errors": {
+        "number": "Enter a number, for example {{example}}.",
+        "incomplete": "Enter all four coordinates.",
+        "range": "Longitude must be between −{{lon}} and {{lon}}, latitude between −{{lat}} and {{lat}}; west must be less than east and south less than north.",
+        "side": "Each side must be at least {{min}}° long.",
+        "area": "The section covers {{area}} square degrees; at most {{max}} are allowed."
+      }
+    },
     "categoryGroups": {
       "pois": "Places",
       "ways": "Ways",
