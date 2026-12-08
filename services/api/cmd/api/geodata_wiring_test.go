@@ -1,0 +1,121 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+func TestAdoptsGeodata(t *testing.T) {
+	all := []string{tasks.VolumeOSM, tasks.VolumeDEM, tasks.VolumeRouting, tasks.VolumeBRouter, tasks.VolumeCoverage}
+	for _, tc := range []struct {
+		name      string
+		runsTasks bool
+		volumes   []string
+		want      bool
+	}{
+		{"every geodata volume", true, all, true},
+		{"every volume", true, tasks.AllVolumes, true},
+		{"no task worker", false, tasks.AllVolumes, false},
+		{"missing coverage", true, all[:4], false},
+		{"library only", true, []string{tasks.VolumeLibrary}, false},
+	} {
+		if got := adoptsGeodata(tc.runsTasks, tc.volumes); got != tc.want {
+			t.Errorf("%s: adoptsGeodata = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestRegisterGeodataTasks_GatedUntilAdoption registers the two geodata
+// tasks and checks that neither is claimable before the existing
+// installation was adopted, and both are once the adoption ran.
+func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(ctx, `DELETE FROM server_settings WHERE key = $1`, geodata.AdoptedKey); err != nil {
+		t.Fatalf("clear adoption marker: %v", err)
+	}
+
+	gate := geodata.NewAdoptionGate(tx)
+	rec := geodata.NewReconciler(geodata.ReconcileConfig{DB: tx, Steps: geodata.StepSet{}})
+	ref := geodata.NewRefresher(geodata.RefreshConfig{DB: tx})
+	cat := tasks.NewCatalog()
+	registerGeodataTasks(cat.Register, rec, ref, gate)
+
+	if _, ok := cat.Lookup("geodata.osm_update"); ok {
+		t.Error("the retired geodata.osm_update is still registered")
+	}
+	var defs []*tasks.Definition
+	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey} {
+		def, ok := cat.Lookup(key)
+		if !ok {
+			t.Fatalf("%s not registered", key)
+		}
+		if def.Enabled == nil {
+			t.Fatalf("%s has no adoption gate", key)
+		}
+		if ok, _ := def.Enabled(); ok {
+			t.Errorf("%s enabled before the adoption", key)
+		}
+		if def.DisabledCode != geodata.DisabledNotAdopted {
+			t.Errorf("%s disabled code = %q", key, def.DisabledCode)
+		}
+		defs = append(defs, def)
+	}
+	rc, _ := cat.Lookup(geodata.ReconcileKey)
+	if rc.Resource != tasks.ResourceGeodata || rc.VolumesFn == nil || rc.RunNow == nil || rc.Builtin == nil || !rc.Builtin.Required {
+		t.Errorf("reconcile definition = resource %q, volumesFn %v, runNow %v, builtin %+v",
+			rc.Resource, rc.VolumesFn != nil, rc.RunNow != nil, rc.Builtin)
+	}
+
+	runGeodataAdoption(ctx, tx, geodata.AdoptEnv{}, gate, time.Millisecond)
+
+	if _, ok, err := geodata.ReadAdopted(ctx, tx); err != nil || !ok {
+		t.Fatalf("adoption marker after the adoption: ok=%v err=%v", ok, err)
+	}
+	for _, def := range defs {
+		if ok, reason := def.Enabled(); !ok {
+			t.Errorf("%s still disabled after the adoption: %s", def.Key, reason)
+		}
+	}
+	// A second process finds the marker and opens its gate without
+	// adopting again.
+	other := geodata.NewAdoptionGate(tx)
+	runGeodataAdoption(ctx, tx, geodata.AdoptEnv{}, other, time.Millisecond)
+	if ok, _ := other.Enabled(); !ok {
+		t.Error("gate of a second process stays closed")
+	}
+}
+
+// TestRunGeodataAdoption_StopsWithContext ends the retry loop when the
+// context ends.
+func TestRunGeodataAdoption_StopsWithContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		runGeodataAdoption(ctx, failingDB{}, geodata.AdoptEnv{}, geodata.NewAdoptionGate(failingDB{}), time.Hour)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("adoption loop did not stop with its context")
+	}
+}
+
+// failingDB is a geodata.DB whose transactions cannot start.
+type failingDB struct{ geodata.Querier }
+
+func (failingDB) Begin(context.Context) (pgx.Tx, error) { return nil, context.Canceled }

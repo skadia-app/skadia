@@ -8,7 +8,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
-	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -343,17 +342,5 @@ func TestLegacyResumeHooksForwardAfterInstall(t *testing.T) {
 	}
 	if hooks.NotifySystemFailure == nil {
 		t.Fatal("no system failure notification hook")
-	}
-}
-
-func TestRegisterGeodataTasks_OSMUpdate(t *testing.T) {
-	cat := tasks.NewCatalog()
-	registerGeodataTasks(cat.Register, &handler.Handler{}, nil)
-	def, ok := cat.Lookup("geodata.osm_update")
-	if !ok {
-		t.Fatal("geodata.osm_update not registered")
-	}
-	if def.Hidden || def.Resource != tasks.ResourceGeodata || def.Locality != tasks.Cluster {
-		t.Errorf("definition = hidden %v, resource %q, locality %v", def.Hidden, def.Resource, def.Locality)
 	}
 }
