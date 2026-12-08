@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
@@ -173,10 +176,11 @@ const minPartShare = 1e-9
 //     part of the rectangle (≤ 1 % uncovered), tried from the largest
 //     download down: sources not on disk first, then by polygon area
 //     (generated entries have no size, the polygon area stands in). A
-//     source is never dropped while its country (the source's country
-//     ancestor, or the source itself) is the country of no remaining source:
-//     a buffer of a neighbour reaching over the border would otherwise leave
-//     that country with neither a real boundary nor a catalogue shape.
+//     source is never dropped while its country (sourceCountries: the
+//     source's country ancestor, a territory's enclosing country, or the
+//     source itself) is the country of no remaining source: a buffer of a
+//     neighbour reaching over the border would otherwise leave that country
+//     with neither a real boundary nor a catalogue shape.
 //
 // Two countries that both come only from subdivision files add
 // WarnApproximateBorder (their border is the catalogue shape). Geometry runs
@@ -262,12 +266,17 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 		}
 		return strings.Compare(x, y)
 	})
+	countries := sourceCountries{q: q, of: map[string]string{}}
 	for _, id := range order {
 		if len(chosen) < 2 {
 			break
 		}
 		others := slices.DeleteFunc(slices.Clone(chosen), func(o string) bool { return o == id })
-		if !countryRemains(id, others) {
+		remains, err := countries.remains(ctx, id, others)
+		if err != nil {
+			return SourceChoice{}, err
+		}
+		if !remains {
 			continue
 		}
 		share, err := uncoveredShare(ctx, q, b, id, others)
@@ -427,21 +436,99 @@ func approximateBorders(chosen []string, viaSubdivisions map[string]bool) []Plan
 	return warns
 }
 
-// sourceCountry returns the country a source belongs to: its country
-// (regionCountry: itself or its country ancestor), else the source itself
-// (a territory).
-func sourceCountry(id string) string {
-	if c, ok := regionCountry(id); ok {
-		return c.ID
-	}
-	return id
+// enclosedTerritoryShare is the share of a territory's polygon that lies
+// inside a country's polygon for the territory to count as part of that
+// country (sourceCountries). The catalogue's territories have no country
+// code; their polygons lie either almost wholly inside one country's (azores
+// in portugal: 97 %) or mostly outside every country's (at most 24 %).
+const enclosedTerritoryShare = 0.9
+
+// sourceCountries resolves the country a source belongs to for rule 4a, with
+// a cache per source choice.
+type sourceCountries struct {
+	q  Querier
+	of map[string]string
 }
 
-// countryRemains reports whether the country of source id is the country of
-// one of the others.
-func countryRemains(id string, others []string) bool {
-	c := sourceCountry(id)
-	return slices.ContainsFunc(others, func(o string) bool { return sourceCountry(o) == c })
+// country returns the country of source id: its country (regionCountry:
+// itself or its country ancestor); for a territory without a country code
+// the country whose polygon encloses the territory's
+// (enclosedTerritoryShare), whose file then holds the territory's data too;
+// else the source itself.
+func (s sourceCountries) country(ctx context.Context, id string) (string, error) {
+	if c, ok := s.of[id]; ok {
+		return c, nil
+	}
+	c := id
+	if rc, ok := regionCountry(id); ok {
+		c = rc.ID
+	} else if r, ok := osm.RegionByID(id); ok && r.Class == osm.ClassTerritory && len(r.ISO) == 0 {
+		enc, err := enclosingCountry(ctx, s.q, r)
+		if err != nil {
+			return "", err
+		}
+		if enc != "" {
+			c = enc
+		}
+	}
+	s.of[id] = c
+	return c, nil
+}
+
+// remains reports whether the country of source id is the country of one of
+// the others.
+func (s sourceCountries) remains(ctx context.Context, id string, others []string) (bool, error) {
+	c, err := s.country(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range others {
+		oc, err := s.country(ctx, o)
+		if err != nil {
+			return false, err
+		}
+		if oc == c {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// enclosingCountry returns the catalogue country whose polygon holds at
+// least enclosedTerritoryShare of territory t's polygon; "" when none does.
+func enclosingCountry(ctx context.Context, q Querier, t osm.Region) (string, error) {
+	tp, ok := osm.RegionPolygon(t.ID)
+	if !ok {
+		return "", nil
+	}
+	var ids []string
+	for _, r := range osm.Regions {
+		if r.Class == osm.ClassCountry && RegionBBox(r).Intersects(RegionBBox(t)) {
+			ids = append(ids, r.ID)
+		}
+	}
+	have, polys := polygonsOf(ids)
+	if len(have) == 0 {
+		return "", nil
+	}
+	var id *string
+	err := q.QueryRow(ctx, `
+		WITH t AS (SELECT ST_MakeValid(ST_GeomFromGeoJSON($1::text)) AS g),
+		     c AS (SELECT x.id, ST_MakeValid(ST_GeomFromGeoJSON(x.gj)) AS g FROM unnest($2::text[], $3::text[]) AS x(id, gj))
+		SELECT c.id FROM c, t
+		 WHERE ST_Intersects(c.g, t.g) AND ST_Area(t.g) > 0
+		   AND ST_Area(ST_Intersection(c.g, t.g)) / ST_Area(t.g) >= $4
+		 ORDER BY ST_Area(ST_Intersection(c.g, t.g)) DESC, c.id
+		 LIMIT 1`, string(tp), have, polys, enclosedTerritoryShare).Scan(&id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("source choice: country enclosing %s: %w", t.ID, err)
+	case id == nil:
+		return "", nil
+	}
+	return *id, nil
 }
 
 // intersectBBox returns the common part of two boxes; an empty result has
