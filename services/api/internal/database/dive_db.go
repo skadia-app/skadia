@@ -79,8 +79,14 @@ func (db *DB) InsertDiveGases(ctx context.Context, gases []model.DiveGas) error 
 
 // GetDivePo2Stats returns min/max pO₂ and the depth at those exact points.
 // Uses window functions to correlate pO₂ extremes with their depth reading.
+// The stream rows are bounded by the stored stream time range when that is
+// valid (loadActivityStreamRows).
 func (db *DB) GetDivePo2Stats(ctx context.Context, activityID string) (*model.DivePo2Stats, error) {
-	const q = `
+	return getDivePo2Stats(ctx, db.Pool, activityID)
+}
+
+func getDivePo2Stats(ctx context.Context, q Querier, activityID string) (*model.DivePo2Stats, error) {
+	const head = `
         WITH ranked AS (
             SELECT
                 po2,
@@ -90,7 +96,8 @@ func (db *DB) GetDivePo2Stats(ctx context.Context, activityID string) (*model.Di
             FROM activity_streams
             WHERE activity_id = $1
               AND po2 IS NOT NULL
-              AND po2 > 0
+              AND po2 > 0`
+	const rest = `
         )
         SELECT
             COALESCE((SELECT po2     FROM ranked WHERE rn_min = 1), 0) AS min_po2,
@@ -98,14 +105,13 @@ func (db *DB) GetDivePo2Stats(ctx context.Context, activityID string) (*model.Di
             COALESCE((SELECT po2     FROM ranked WHERE rn_max = 1), 0) AS max_po2,
             (SELECT depth_m FROM ranked WHERE rn_max = 1) AS max_po2_depth
     `
+	// Without rows (a valid empty range runs no statement) the stats stay
+	// zero, the aggregate's value over no rows.
 	var s model.DivePo2Stats
 	var minDepth, maxDepth *float64
-	err := db.Pool.QueryRow(ctx, q, activityID).Scan(
-		&s.MinPo2, &minDepth, &s.MaxPo2, &maxDepth,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+	err := loadActivityStreamRows(ctx, q, activityID, head, rest, nil, nil,
+		func() { s, minDepth, maxDepth = model.DivePo2Stats{}, nil, nil },
+		func(rows pgx.Rows) error { return rows.Scan(&s.MinPo2, &minDepth, &s.MaxPo2, &maxDepth) })
 	if err != nil {
 		return nil, err
 	}

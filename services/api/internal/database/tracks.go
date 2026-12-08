@@ -80,12 +80,15 @@ func (db *DB) RebuildActivityTrackAndPublic(ctx context.Context, activityID, use
 func (db *DB) rebuildActivityTrack(ctx context.Context, activityID, userID string) (bool, error) {
 	var hasGPS bool
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		// Bounded by the stored stream time range when that is valid
+		// (loadActivityStreamRows); without rows the count is 0.
 		var gpsCount int
-		if err := tx.QueryRow(ctx, `
+		if err := loadActivityStreamRows(ctx, tx, activityID, `
 			SELECT COUNT(*)
 			FROM activity_streams
-			WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
-		`, activityID).Scan(&gpsCount); err != nil {
+			WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL`, ``,
+			nil, nil, func() { gpsCount = 0 },
+			func(rows pgx.Rows) error { return rows.Scan(&gpsCount) }); err != nil {
 			return fmt.Errorf("rebuild activity track count: %w", err)
 		}
 		if gpsCount < 2 {
