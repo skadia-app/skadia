@@ -894,3 +894,25 @@ func TestSteps_StoppedDownloadContinuesWithItsValidator(t *testing.T) {
 		t.Fatal("not applied")
 	}
 }
+
+// The import records the filtered copy it keeps: its size, and the bytes it
+// added to the osm volume (none when an existing copy is reused).
+func TestSteps_ImportRecordsTheFilteredCopy(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-filt", FeatureOSMData)
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	e.pipe.importFn = func(_ context.Context, reg osm.Region, cfg osm.PipelineConfig) error {
+		insertPOI(t, e.h.tx, reg.ID, 9_100_000+int64(len(e.pipe.imports)), 10.5, 46.7)
+		return os.WriteFile(osm.FilteredPath(cfg.SourcePath), make([]byte, 3000), 0o644)
+	}
+	res, err := e.run(StepOSMImport, StepInput{Area: a, Work: Work{Rev: 1}})
+	if err != nil || res.Stats.FilteredBytes != 3000 || res.Stats.VolumeBytes[tasks.VolumeOSM] != 3000 {
+		t.Fatalf("new copy: %+v %v", res.Stats, err)
+	}
+	res, err = e.run(StepOSMImport, StepInput{Area: a, Work: Work{Rev: 1}})
+	if err != nil || res.Stats.FilteredBytes != 3000 || res.Stats.VolumeBytes != nil {
+		t.Fatalf("reused copy: %+v %v", res.Stats, err)
+	}
+}

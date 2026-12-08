@@ -65,7 +65,7 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 	}
 	imp := findStep(t, p, StepOSMImport)
 	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 1300*mb || imp.Basis != BasisDefault ||
-		imp.Volumes[0].Transient != 100*mb {
+		imp.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: int64(startFilteredPerSourceByte * 100 * mb)}) {
 		t.Fatalf("import = %+v", imp)
 	}
 	dem := findStep(t, p, StepDEMDownload)
@@ -102,7 +102,7 @@ func TestPlan_MeasuredRates(t *testing.T) {
 		secPerMBFetch: map[string]float64{FetchDownload: 1, FetchPatch: 50},
 		secPerCell:    map[StepID]float64{StepDEMDownload: 30},
 		bytesPerCell:  map[CellKind]float64{KindDEMCell: 20 * mb},
-		dbPerByte:     4, dbPeakPerByte: 6,
+		dbPerByte:     4, dbPeakPerByte: 6, filteredPerByte: 0.7,
 	}
 	p, _ := planSteps(a, planTestInputs(false), r, nil)
 	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {
@@ -450,5 +450,38 @@ func TestTimeLimit(t *testing.T) {
 	}
 	if got := TimeLimit(nil, AreaPlan{Seconds: 1e300}); got != 3*maxEstimate {
 		t.Fatalf("huge estimate: limit %v, want %v", got, 3*maxEstimate)
+	}
+}
+
+// The import keeps its filtered copy: a new copy is persistent, a copy that
+// replaces a stale one is transient, and a copy newer than its source is
+// reused when the plan does not fetch the source.
+func TestPlan_ImportBooksTheFilteredCopy(t *testing.T) {
+	r := rates{filteredPerByte: 0.5}
+	osmVol := func(p AreaPlan) PlanVolume { return findStep(t, p, StepOSMImport).Volumes[0] }
+
+	reimport := adoptedArea(FeatureOSMData)
+	reimport.RequestedOps, reimport.DesiredRev = []Op{OpReimport}, reimport.AppliedRev+1
+	in := planTestInputs(true)
+	in.filtered = map[string]filteredCopy{"tl": {exists: true, fresh: true}}
+	p, _ := planSteps(reimport, in, r, nil)
+	if p.HasStep(StepSourceFetch) || osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM}) {
+		t.Fatalf("reused copy: %v %+v", stepNames(p), osmVol(p))
+	}
+	in.filtered["tl"] = filteredCopy{exists: true}
+	if p, _ = planSteps(reimport, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Transient: 50 * mb}) {
+		t.Fatalf("stale copy: %+v", osmVol(p))
+	}
+	in.filtered["tl"] = filteredCopy{}
+	if p, _ = planSteps(reimport, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Persistent: 50 * mb}) ||
+		!findStep(t, p, StepOSMImport).sizeMeasured {
+		t.Fatalf("missing copy: %+v", findStep(t, p, StepOSMImport))
+	}
+	// A refresh fetches the source: the fresh copy is rewritten.
+	refresh := adoptedArea(FeatureOSMData)
+	refresh.RefreshRequestedAt = ptr(time.Now())
+	in.filtered["tl"] = filteredCopy{exists: true, fresh: true}
+	if p, _ = planSteps(refresh, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Transient: 50 * mb}) {
+		t.Fatalf("refresh: %+v", osmVol(p))
 	}
 }

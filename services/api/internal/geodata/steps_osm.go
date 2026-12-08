@@ -648,6 +648,8 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{}, err
 	}
 	sourceBytes, _, _ := fileExists(path)
+	filteredPath := osm.FilteredPath(path)
+	filteredBefore, _, _ := fileExists(filteredPath)
 
 	before := s.databaseSize(ctx)
 	stopSampling := s.sampleDatabasePeak(ctx)
@@ -663,6 +665,13 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	}
 
 	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
+	// The filtered copy stays on the osm volume for the next import.
+	if filtered, ok, _ := fileExists(filteredPath); ok {
+		res.Stats.FilteredBytes = filtered
+		if filtered > filteredBefore {
+			res.Stats.VolumeBytes = map[string]int64{tasks.VolumeOSM: filtered - filteredBefore}
+		}
+	}
 	if before > 0 {
 		after := s.databaseSize(ctx)
 		if a.OSMGeneration == 0 && after > before {
