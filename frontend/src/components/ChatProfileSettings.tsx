@@ -439,7 +439,7 @@ export default function ChatProfileSettings() {
   return (
     <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex items-start gap-4">
         <div>
           <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
             {t('components.chatProfile.title')}
@@ -447,25 +447,6 @@ export default function ChatProfileSettings() {
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
             {t('components.chatProfile.description')}
           </p>
-        </div>
-        <div className="flex items-center gap-3 flex-shrink-0">
-          {isDirty && (
-            <button
-              type="button"
-              onClick={() => setLocal(null)}
-              className="text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 underline cursor-pointer transition-colors"
-            >
-              {t('common.cancel')}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={!isDirty || saveMutation.isPending}
-            className="px-4 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-          >
-            {saveMutation.isPending ? t('common.saving') : t('common.save')}
-          </button>
         </div>
       </div>
 
@@ -642,6 +623,25 @@ export default function ChatProfileSettings() {
           {t('components.chatProfile.customHint')}
         </p>
       )}
+      <div className="flex justify-end gap-3">
+        {isDirty && (
+          <button
+            type="button"
+            onClick={() => setLocal(null)}
+            className="text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 underline cursor-pointer transition-colors"
+          >
+            {t('common.cancel')}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={!isDirty || saveMutation.isPending}
+          className="px-4 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+        >
+          {saveMutation.isPending ? t('common.saving') : t('common.save')}
+        </button>
+      </div>
     </section>
   )
 }
