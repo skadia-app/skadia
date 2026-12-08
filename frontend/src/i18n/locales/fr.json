@@ -10338,6 +10338,7 @@
       "cancelledNoStep": "Annulée",
       "step_failedNoStep": "Une étape a échoué. Les détails figurent dans le journal du serveur.",
       "step_unavailableNoStep": "Une étape n’est pas disponible sur ce serveur, car cette instance fonctionne sans la fonction requise. Lance la mise à jour sur une instance qui la propose.",
+      "build_unavailable": "Selon le standard du serveur, les segments de routage sont construits sur ce serveur, mais l’instance qui exécute le travail cartographique ne peut pas construire de segments. Les segments existants sont conservés. Passe à « Télécharger » dans Standard du serveur, ou exécute le travail cartographique sur une instance capable de construire des segments.",
       "osm_import_failed": "Échec de l'import des données cartographiques. Les détails figurent dans le journal du serveur.",
       "categories_unknown": "Aucune des catégories choisies n'existe dans cette version. Choisis de nouveau les catégories sous « Modifier les fonctions ».",
       "sources_invalid": "Les fichiers cartographiques de cette zone ne correspondent pas à son type ; elle n'est donc plus appliquée. Supprime la zone et ajoute-la de nouveau.",
@@ -10801,6 +10802,7 @@
       },
       "notOffered": "{{label}} (n'est plus proposé)",
       "buildWarning": "Les segments téléchargés sont remplacés par des segments construits ici. Ceux-ci ne contiennent que les données cartographiques des zones de ce serveur ; des itinéraires au-delà de leurs limites peuvent manquer.",
+      "buildUnavailable": "Aucune instance qui exécute le travail cartographique ne peut actuellement construire de segments de routage. Tant qu’aucune ne le peut, la construction des segments échoue ; les segments existants sont conservés. Passe à « Télécharger » pour charger les segments à la place.",
       "combinationHint": "« À chaque mise à jour des données cartographiques » ne fonctionne qu'avec des segments de routage téléchargés : avec des segments construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit.",
       "saved": "Paramètres des données dérivées enregistrés",
       "saveFailed": "Les paramètres des données dérivées n'ont pas pu être enregistrés"

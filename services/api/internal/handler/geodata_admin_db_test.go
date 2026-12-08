@@ -684,9 +684,22 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	put := func(body string) *httptest.ResponseRecorder {
 		return e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", body)
 	}
+	recordBuild := func(available bool) {
+		t.Helper()
+		if err := geodata.RecordSegmentBuild(context.Background(), e.tx, available); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The geodata worker recorded that it can build segments; this
+	// process's own capability does not count.
+	recordBuild(true)
+	e.notOffered[capabilities.KeyBRouterSegmentBuild] = true
 
 	// Nothing stored: manual, download; build offered with the capability.
 	d := decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
+	if !d.SegmentBuild.Available || d.SegmentBuild.RecordedAt == nil {
+		t.Fatalf("segment build = %+v", d.SegmentBuild)
+	}
 	if d.DerivedRebuild != geodata.DerivedRebuildManual || d.BRouterMode != settings.BRouterModeDownload ||
 		!slices.Equal(d.Offered.DerivedRebuild, geodata.DerivedRebuildOffered()) ||
 		!slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload, settings.BRouterModeBuild}) {
@@ -768,9 +781,9 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		t.Errorf("stored combination = %+v", d)
 	}
 	// The rule is judged on the stored values: sending its segment mode
-	// again keeps the stored combination and is refused; choosing the
-	// derived data policy anew is accepted.
-	combination(`{"brouter_mode":"build"}`)
+	// again leaves the stored combination as it is and passes; changing
+	// either value must resolve it.
+	e.expect(put(`{"brouter_mode":"build"}`), http.StatusOK, "")
 	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
 
 	// Values not offered: 422 value_not_offered naming the field; nothing
@@ -793,19 +806,24 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	}
 	notOffered(`{"derived_rebuild":"weekly"}`, "derived_rebuild")
 	notOffered(`{"auto_update":true,"brouter_mode":"local"}`, "brouter_mode")
-	// Without the segment build capability build is neither offered nor
-	// accepted, and a stored build reads as download.
-	e.notOffered[capabilities.KeyBRouterSegmentBuild] = true
+	// The geodata worker restarted without the capability: build is no
+	// longer offered, but the stored build is shown as stored (the runs
+	// fail its cells with build_unavailable instead of downloading).
+	recordBuild(false)
 	d = decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
-	if !slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload}) ||
-		d.BRouterMode != settings.BRouterModeDownload || d.Offered.Excluded == nil || len(d.Offered.Excluded) != 0 {
+	if !slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload}) || d.SegmentBuild.Available ||
+		d.BRouterMode != settings.BRouterModeBuild || d.Offered.Excluded == nil || len(d.Offered.Excluded) != 0 {
 		t.Errorf("without capability = %+v", d)
 	}
 	// The combination rule is judged on the stored values: with build
-	// stored, with_updates is refused.
+	// stored, with_updates is refused; other values may still be written.
 	combination(`{"derived_rebuild":"with_updates"}`)
-	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
+	e.expect(put(`{"derived_rebuild":"manual","auto_update":false}`), http.StatusOK, "")
 	e.expect(put(`{"brouter_mode":"download"}`), http.StatusOK, "")
+	// Back to build needs the capability.
+	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
+	recordBuild(true)
+	e.expect(put(`{"brouter_mode":"build"}`), http.StatusOK, "")
 }
 
 // seedGeoArtifacts inserts present rows of kind.

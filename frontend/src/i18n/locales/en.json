@@ -10338,6 +10338,7 @@
       "cancelledNoStep": "Cancelled",
       "step_failedNoStep": "A step failed. Check the server log for details.",
       "step_unavailableNoStep": "A step is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
+      "build_unavailable": "The server standard builds routing segments on this server, but the instance running the map work cannot build segments. The existing segments stay. Switch to “Download” under Server standard, or run the map work on an instance that can build segments.",
       "osm_import_failed": "Importing the map data failed. Check the server log for details.",
       "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”.",
       "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again.",
@@ -10801,6 +10802,7 @@
       },
       "notOffered": "{{label}} (no longer offered)",
       "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
+      "buildUnavailable": "No instance running the map work can build routing segments at the moment. Until one can, building the segments fails; the existing segments stay. Switch to “Download” to load segments instead.",
       "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
       "saved": "Settings for derived data saved",
       "saveFailed": "Settings for derived data could not be saved"

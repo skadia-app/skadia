@@ -123,6 +123,12 @@ export default function DerivedSettingsEditor({ defaults }: { defaults: GeoDefau
             ))}
           </select>
           {modeChoices.some(modeExcluded) && hint}
+          {mode === 'build' && defaults.segment_build?.available === false && (
+            <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+              {t('geodata.derivedSettings.buildUnavailable')}
+            </p>
+          )}
           {changes.brouter_mode === 'build' && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />

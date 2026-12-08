@@ -130,6 +130,35 @@ describe('DerivedSettingsEditor', () => {
     )
   })
 
+  it('warns while segments are to be built here but no instance can build them', async () => {
+    const unavailable = /kann keine Instanz, die die Kartenarbeit ausführt, Routing-Segmente bauen/
+    renderEditor(
+      defaultsWithPolicy({
+        brouter_mode: 'build',
+        segment_build: { available: false, recorded_at: '2026-12-08T03:00:00Z' },
+      }),
+    )
+    const mode = screen.getByLabelText('Routing-Segmente')
+    expect(mode).toHaveValue('build')
+    expect(screen.getByText(unavailable)).toBeInTheDocument()
+    await userEvent.selectOptions(mode, 'download')
+    expect(screen.queryByText(unavailable)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.put).toHaveBeenCalled())
+    expect(mocks.put.mock.calls[0][0]).toEqual({ brouter_mode: 'download' })
+  })
+
+  it('does not warn when the instance running the map work can build segments', () => {
+    renderEditor(
+      defaultsWithPolicy({
+        brouter_mode: 'build',
+        segment_build: { available: true, recorded_at: '2026-12-08T03:00:00Z' },
+        offered: { derived_rebuild: ['manual'], brouter_mode: ['download', 'build'] },
+      }),
+    )
+    expect(screen.queryByText(/Routing-Segmente bauen\. Bis eine/)).not.toBeInTheDocument()
+  })
+
   it('shows nothing when the server reports no offered values', () => {
     const { container } = renderEditor({ features: ['osm_data'], auto_update: true })
     expect(container).toBeEmptyDOMElement()

@@ -413,3 +413,70 @@ func TestSegments_BuildFailureKeepsTheExistingFile(t *testing.T) {
 		t.Fatalf("row %+v", r)
 	}
 }
+
+// The capability of the process running the step changes between runs
+// while build stays stored: without it the step neither builds nor
+// downloads, it fails the cells it would build with build_unavailable and
+// keeps their files; once a run has the capability again it builds them.
+func TestSegments_BuildUnavailableBetweenRuns(t *testing.T) {
+	e := newSegEnv(t, BRouterModeBuild)
+	a := e.importedArea("sg-cap", AreaKindCatalog, recBBox, []string{"sg-cap"}, FeatureOSMData, FeatureRoutingBRouter)
+	e.writeFile("sg-cap"+SourceFileSuffix, 4000)
+	capable := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}
+	without := capable
+	without.SegmentBuildUnavailable = true
+
+	// Run 1, with the capability: built.
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: capable}); err != nil || !res.Wrote {
+		t.Fatalf("run 1: %+v %v", res, err)
+	}
+	built := filepath.Join(e.dirs.BRouter, "E10_N45.rd5")
+	before, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A new import makes the cell outdated; run 2 lacks the capability.
+	e.h.exec(`UPDATE geo_areas SET osm_generation = 2 WHERE id = $1`, a.ID)
+	a = e.h.area(a.ID)
+	res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: without})
+	if se, ok := errors.AsType[*StepError](err); !ok || se.Code != CodeBuildUnavailable || se.Params["cells"] != 1 {
+		t.Fatalf("run 2: %+v %v", res, err)
+	}
+	if len(e.builds) != 1 || len(e.downloads) != 0 {
+		t.Fatalf("run 2 built %d / downloaded %d times", len(e.builds), len(e.downloads))
+	}
+	if res.Wrote {
+		t.Fatalf("run 2 result %+v", res)
+	}
+	if after, err := os.ReadFile(built); err != nil || string(after) != string(before) {
+		t.Fatalf("file after run 2: %q %v", after, err)
+	}
+	r := e.segRows()["E10_N45"]
+	if r.State != ArtifactFailed || r.Error == nil || r.Error.Code != CodeBuildUnavailable {
+		t.Fatalf("row after run 2: %+v %+v", r, r.Error)
+	}
+
+	// Run 3 has the capability again: the failed cell is built.
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: capable}); err != nil || !res.Wrote {
+		t.Fatalf("run 3: %+v %v", res, err)
+	}
+	if r := e.segRows()["E10_N45"]; r.State != ArtifactPresent || len(e.builds) != 2 {
+		t.Fatalf("row after run 3: %+v, builds %d", r, len(e.builds))
+	}
+}
+
+// Without the capability and nothing to build, the step has no work and
+// reports no failure.
+func TestSegments_BuildUnavailableWithoutWork(t *testing.T) {
+	e := newSegEnv(t, BRouterModeBuild)
+	a := e.importedArea("sg-cap-idle", AreaKindCatalog, recBBox, []string{"sg-cap-idle"}, FeatureOSMData, FeatureRoutingBRouter)
+	e.writeFile("sg-cap-idle"+SourceFileSuffix, 4000)
+	if _, err := e.run(StepBRouterSegments, StepInput{Area: a}); err != nil {
+		t.Fatal(err)
+	}
+	without := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild, SegmentBuildUnavailable: true}
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: without}); err != nil || !res.NoWork {
+		t.Fatalf("current cells without the capability: %+v %v", res, err)
+	}
+}
