@@ -311,8 +311,10 @@ func pickCountry(matches []countryBoundaryMatch) *CountryBoundary {
 
 func countryBefore(a CountryBoundary, aID *int64, b CountryBoundary, bID *int64) bool {
 	// A real boundary wins over a catalogue shape, also when it carries no
-	// code: shapes are simplified and reach across the border, so where both
-	// contain a point the real boundary is the better answer.
+	// code (the point then gets no code rather than the shape's). Shapes are
+	// simplified and buffered extract polygons that reach across borders, so
+	// where both contain a point the real relation, tagged or not, is the
+	// more reliable statement about that spot.
 	if as, bs := isCountryShape(aID), isCountryShape(bID); as != bs {
 		return !as
 	}
@@ -712,9 +714,10 @@ func trackCountryCodes(ctx context.Context, q countryQuerier, cols osmBoundaryCo
 
 // shapesOutsideRealBoundaries returns the catalogue shapes (shapeIDs) the
 // part of the activity's track outside the real boundaries (realIDs) still
-// intersects. A real boundary wins over a shape: the simplified shapes reach
-// across the border, so a track inside a real country that only runs
-// through a neighbour's shape must not list the neighbour. Rows with the
+// intersects. A real boundary, tagged with a code or not, wins over a shape
+// (see countryBefore): the simplified, buffered shapes reach across the
+// border, so a track inside a real country that only runs through a
+// neighbour's shape must not list the neighbour. Rows with the
 // same osm_id are copies of one boundary imported from several regions; one
 // copy per id is subtracted.
 func shapesOutsideRealBoundaries(ctx context.Context, q countryQuerier, activityID string, shapeIDs, realIDs []int64) ([]int64, error) {
