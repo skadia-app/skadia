@@ -139,14 +139,16 @@ func mmapFCOVFile(f *os.File, label string) (FCOVHeader, []byte, func(), error) 
 
 	fullData, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()),
 		syscall.PROT_READ, syscall.MAP_SHARED)
+	// The mapping stays valid after the file is closed: no descriptor is
+	// held for the lifetime of the mapping (readers keep many mappings, and
+	// retired ones for a while).
+	f.Close()
 	if err != nil {
-		f.Close()
 		return FCOVHeader{}, nil, nil, fmt.Errorf("fcov: mmap %s: %w", label, err)
 	}
 
 	cleanup := func() {
 		syscall.Munmap(fullData)
-		f.Close()
 	}
 
 	if len(fullData) < fcovHeaderSize {
