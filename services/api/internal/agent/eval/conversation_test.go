@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -174,5 +175,30 @@ func TestConversationHarnessRunsAllScenarios(t *testing.T) {
 	t.Logf("scripted turns whose tools were all reachable: %s", strings.Join(lines, ", "))
 	for key, count := range noModelCall {
 		t.Logf("turns without a model call: %d x %s", count, key)
+	}
+}
+
+// TestFollowUpTurnOffersWriteToolsOfThePreviousArea checks the follow-up
+// turns of S1 and S2 in every preset that does not offer all tools: the write
+// tool for the usual change is part of the first offer, in every UI language.
+func TestFollowUpTurnOffersWriteToolsOfThePreviousArea(t *testing.T) {
+	want := map[string]string{"S1": "update_gear_component_status", "S2": "rename_activity"}
+	checked := 0
+	for _, outcome := range runDeterministicMatrix(t) {
+		tool, ok := want[outcome.Scenario]
+		if !ok || len(outcome.Turns) < 2 || len(outcome.Turns[1].Requests) == 0 {
+			continue
+		}
+		first := outcome.Turns[1].Requests[0]
+		if !slices.Contains(first.Tools, agent.MetaToolLoadTools) {
+			continue // full mode offers everything
+		}
+		checked++
+		if !slices.Contains(first.Tools, tool) {
+			t.Errorf("%s/%s/%s: follow-up turn offers %v, want %s", outcome.Profile, outcome.Scenario, outcome.Language, first.Tools, tool)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no follow-up turn ran in index or domains mode")
 	}
 }

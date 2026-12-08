@@ -34,6 +34,7 @@ const (
 	ToolSourceCore         = "core"
 	ToolSourceCoreFill     = "core_fill"
 	ToolSourcePreviousTurn = "previous_turn"
+	ToolSourceFollowUp     = "follow_up"
 	ToolSourceLoadTools    = "load_tools"
 )
 
@@ -374,7 +375,8 @@ type preselection struct {
 }
 
 // preselect loads candidates in order until the budget or max_tools is
-// reached. Write tools come only from the previous turn.
+// reached. Write tools come only from the previous turn: the ones it called
+// and the follow-up write tools of the areas it touched.
 func (s *exposureState) preselect(p preselection) {
 	s.pre = p
 	if s.mode == ExposureFull {
@@ -382,6 +384,9 @@ func (s *exposureState) preselect(p preselection) {
 	}
 	for _, name := range p.PreviousTurn {
 		s.tryAddGroup(s.group(name), ToolSourcePreviousTurn)
+	}
+	for _, name := range s.followUpWrites(p) {
+		s.tryAddGroup(s.group(name), ToolSourceFollowUp)
 	}
 	// Skill texts of the preselected areas come after the tools: a tool
 	// definition is worth more than guidance for it.
@@ -396,6 +401,26 @@ func (s *exposureState) preselect(p preselection) {
 			s.tryAddGroup(s.group(name), ToolSourceCoreFill)
 		}
 	}
+}
+
+// followUpWrites returns the enabled follow-up write tools for the areas of
+// the previous turn's tools, in the order of those tools.
+func (s *exposureState) followUpWrites(p preselection) []string {
+	out := []string{}
+	areas := []string{}
+	for _, tool := range p.PreviousTurn {
+		info, ok := s.catalog.lookup(tool)
+		if !ok || slices.Contains(areas, info.Area) {
+			continue
+		}
+		areas = append(areas, info.Area)
+		for _, name := range followUpWriteTools[info.Area] {
+			if write, ok := s.catalog.lookup(name); ok && write.Write && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // skillsForPreselection returns skills for the areas of previous-turn tools,
@@ -426,18 +451,28 @@ func (s *exposureState) markCalled(name string) {
 	s.lastUsed[name] = s.clock
 }
 
-// evictOne removes the least recently used unprotected tool.
+// evictOne removes an unprotected tool: first the core fill, last loaded
+// first, because it is only a guess ordered by importance; then the least
+// recently used tool.
 func (s *exposureState) evictOne() (string, bool) {
 	if s.mode == ExposureFull {
 		return "", false
 	}
 	victim := ""
-	for _, name := range s.loaded {
-		if s.protected[name] {
-			continue
-		}
-		if victim == "" || s.lastUsed[name] < s.lastUsed[victim] {
+	for idx := len(s.loaded) - 1; idx >= 0; idx-- {
+		if name := s.loaded[idx]; !s.protected[name] && s.source[name] == ToolSourceCoreFill {
 			victim = name
+			break
+		}
+	}
+	if victim == "" {
+		for _, name := range s.loaded {
+			if s.protected[name] {
+				continue
+			}
+			if victim == "" || s.lastUsed[name] < s.lastUsed[victim] {
+				victim = name
+			}
 		}
 	}
 	if victim == "" {
@@ -868,6 +903,11 @@ func (s *exposureState) loadGroup(names []string) bool {
 		if slices.Contains(s.loaded, name) {
 			s.clock++
 			s.lastUsed[name] = s.clock
+			// A core-fill tool that is asked for is no longer the first to
+			// be evicted.
+			if s.source[name] == ToolSourceCoreFill {
+				s.source[name] = ToolSourceLoadTools
+			}
 		}
 	}
 	if len(fresh) == 0 {

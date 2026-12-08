@@ -175,3 +175,37 @@ func TestToolGroupsLoadUnderEveryPresetMaxTools(t *testing.T) {
 		t.Fatal("no tool with Requires in the catalog")
 	}
 }
+
+// TestFollowUpWriteToolsAreRegisteredWrites checks the follow-up lists against
+// the registry: known areas, registered tools, and only tools that change
+// data.
+func TestFollowUpWriteToolsAreRegisteredWrites(t *testing.T) {
+	reg := newFixtureRegistry()
+	runtime := newFixtureToolRuntime(reg, nil)
+	catalog := runtime.ToolCatalog(context.Background(), agent.ToolCatalogRequest{Prefs: allWritesPrefs(reg)})
+	areas := map[string]bool{}
+	for _, area := range catalog.Areas {
+		areas[area.Name] = true
+	}
+	writes := map[string]bool{}
+	for _, info := range catalog.Visible {
+		writes[info.Name] = info.Write
+	}
+	lists := agent.FollowUpWriteTools()
+	if len(lists) == 0 {
+		t.Fatal("no follow-up write tools")
+	}
+	for area, names := range lists {
+		if !areas[area] {
+			t.Errorf("follow-up list for unknown area %q", area)
+		}
+		if len(names) == 0 || len(names) > 3 {
+			t.Errorf("area %s: %d follow-up write tools, want 1 to 3", area, len(names))
+		}
+		for _, name := range names {
+			if isWrite, ok := writes[name]; !ok || !isWrite {
+				t.Errorf("area %s: %q is not a registered write tool", area, name)
+			}
+		}
+	}
+}

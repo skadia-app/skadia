@@ -121,12 +121,50 @@ func TestPreselectOrderAndWriteRule(t *testing.T) {
 	if state.source["gear_read_1"] != ToolSourcePreviousTurn {
 		t.Errorf("gear_read_1 source %q, want previous_turn", state.source["gear_read_1"])
 	}
-	// Writes only from the previous turn, never from the core fill.
-	if slices.Contains(got, "update_gear_metadata") {
-		t.Error("write tool preloaded from the core fill")
+	// The previous turn touched the gear area, so its follow-up write tool is
+	// preloaded, before the core fill.
+	if state.source["update_gear_metadata"] != ToolSourceFollowUp {
+		t.Errorf("update_gear_metadata source %q, want follow_up", state.source["update_gear_metadata"])
+	}
+	if slices.Index(got, "update_gear_metadata") > slices.Index(got, "activity_read_0") {
+		t.Errorf("follow-up write after the core fill: %v", got)
 	}
 	if len(got) > profile.MaxTools {
 		t.Errorf("loaded %d tools, max_tools %d", len(got), profile.MaxTools)
+	}
+
+	// Without a previous turn in its area a write tool is never preloaded,
+	// not even when the core fill names it.
+	other, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.preselect(preselection{
+		PreviousTurn: []string{"activity_read_4"},
+		CoreFill:     []string{"update_gear_metadata", "bulk_tag_activities", "activity_read_0"},
+	})
+	for _, name := range other.allowedNames() {
+		if info, _ := catalog.lookup(name); info.Write {
+			t.Errorf("write tool %s preloaded without a previous turn in its area", name)
+		}
+	}
+}
+
+// TestFollowUpWritesNeedEnabledTools checks that follow-up write tools come
+// only from the catalog: a write tool the user has not enabled is not visible
+// and is not preloaded.
+func TestFollowUpWritesNeedEnabledTools(t *testing.T) {
+	catalog := testCatalog(200)
+	catalog.Visible = slices.DeleteFunc(catalog.Visible, func(info ToolInfo) bool { return info.Name == "update_gear_metadata" })
+	profile := testProfile(6)
+	profile.ToolExposure = ExposureIndex
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	if err != nil || state.mode != ExposureIndex {
+		t.Fatalf("err %v, want index mode", err)
+	}
+	state.preselect(preselection{PreviousTurn: []string{"gear_read_1"}})
+	if slices.Contains(state.allowedNames(), "update_gear_metadata") {
+		t.Error("disabled write tool preloaded as follow-up")
 	}
 }
 
@@ -146,8 +184,10 @@ func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
 	if !slices.Contains(result.Loaded, "gear_read_5") {
 		t.Fatalf("gear_read_5 not loaded: %+v", result)
 	}
-	if !slices.Equal(result.Evicted, []string{"activity_read_1"}) {
-		t.Errorf("evicted %v, want the least recently used unprotected tool", result.Evicted)
+	// The core fill goes first, last loaded first: it is ordered by
+	// importance, so its tail is worth least.
+	if !slices.Equal(result.Evicted, []string{"activity_read_2"}) {
+		t.Errorf("evicted %v, want the last unprotected core-fill tool", result.Evicted)
 	}
 	for _, kept := range []string{"resolve_entity", "activity_read_0"} {
 		if !slices.Contains(state.loaded, kept) {
@@ -162,6 +202,39 @@ func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
 	}
 	if reasons["run_sql"] != ToolUnavailableDisabledByUser || reasons["nope"] != ToolUnavailableUnknown {
 		t.Errorf("unavailable reasons %v", reasons)
+	}
+}
+
+// TestEvictionKeepsPreviousTurnToolsOverCoreFill checks the eviction order:
+// core fill first, then the least recently used of the other tools.
+func TestEvictionKeepsPreviousTurnToolsOverCoreFill(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(5)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.preselect(preselection{
+		PreviousTurn: []string{"activity_read_6", "activity_read_7"},
+		CoreFill:     []string{"activity_read_0", "activity_read_1"},
+	})
+	if len(state.loaded) != 5 {
+		t.Fatalf("loaded %v", state.loaded)
+	}
+	want := []string{"activity_read_1", "activity_read_0", "activity_read_6", "activity_read_7"}
+	got := []string{}
+	for range want {
+		name, ok := state.evictOne()
+		if !ok {
+			break
+		}
+		got = append(got, name)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("eviction order %v, want %v", got, want)
+	}
+	if _, ok := state.evictOne(); ok {
+		t.Error("basic kit evicted")
 	}
 }
 
@@ -376,5 +449,26 @@ func TestCoreFillHasItsOwnSource(t *testing.T) {
 	state.preselect(preselection{CoreFill: []string{"activity_read_0"}})
 	if state.source["activity_read_0"] != ToolSourceCoreFill || state.source["resolve_entity"] != ToolSourceCore {
 		t.Errorf("sources %v, want core_fill for the core fill and core for the basic kit", state.source)
+	}
+}
+
+// TestLoadingACoreFillToolKeepsIt checks that a core-fill tool the model asks
+// for with load_tools takes the load_tools source, so it is no longer the
+// first tool evicted.
+func TestLoadingACoreFillToolKeepsIt(t *testing.T) {
+	profile := testProfile(6)
+	profile.ToolExposure = ExposureIndex
+	state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1", "activity_read_2"}})
+	state.loadGroup([]string{"activity_read_2"})
+	if got := state.source["activity_read_2"]; got != ToolSourceLoadTools {
+		t.Fatalf("source %q after load_tools, want %q", got, ToolSourceLoadTools)
+	}
+	victim, ok := state.evictOne()
+	if !ok || victim == "activity_read_2" {
+		t.Fatalf("evicted %q, want an unrequested core-fill tool", victim)
 	}
 }

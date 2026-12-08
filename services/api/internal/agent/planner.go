@@ -1,5 +1,26 @@
 package agent
 
+// followUpWriteTools lists, per capability area, the write tools for the
+// usual changes to a single object. After a turn that used tools of an area,
+// the enabled ones are preloaded in the next turn, so a follow-up such as
+// "rename the first one" finds its tool without loading it first. The lists
+// do not depend on the message text and are kept short on purpose.
+var followUpWriteTools = map[string][]string{
+	"activities":      {"rename_activity", "update_activity_metadata", "tag_activity"},
+	"gear":            {"update_gear_component_status", "update_gear_metadata", "record_gear_service_event"},
+	"health_training": {"record_health_metric"},
+	"routing":         {"save_planned_route"},
+}
+
+// FollowUpWriteTools returns a copy of the follow-up write tools per area.
+func FollowUpWriteTools() map[string][]string {
+	out := make(map[string][]string, len(followUpWriteTools))
+	for area, names := range followUpWriteTools {
+		out[area] = append([]string(nil), names...)
+	}
+	return out
+}
+
 // unroutedCoreReadTools defines the deterministic core-first, capability-gated-last
 // order of the core fill in the preselection.
 func unroutedCoreReadTools(profile *ModelProfile) []string {
