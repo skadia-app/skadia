@@ -1,0 +1,281 @@
+import '@testing-library/jest-dom/vitest'
+import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { GeoArea, GeoStorage } from '@/api/geodata'
+import type { TaskSchedule } from '@/api/tasks'
+import { capabilitiesWith, makeArea, makePlan } from '@/components/geodata/geodataTestData'
+import AdminDataSubTab from './AdminDataSubTab'
+
+const mocks = vi.hoisted(() => ({
+  areas: [] as unknown[],
+  storage: null as unknown,
+  schedules: [] as unknown[],
+  caps: null as unknown,
+  plan: vi.fn(),
+  action: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(),
+  addToast: vi.fn(),
+}))
+
+vi.mock('@/api/geodata', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/geodata')>()),
+  fetchGeoAreas: vi.fn(async () => mocks.areas),
+  fetchGeodataStorage: vi.fn(async () => mocks.storage),
+  fetchGeodataDefaults: vi.fn(async () => ({ features: ['osm_data', 'elevation'], auto_update: true })),
+  fetchGeodataCatalog: vi.fn(async () => []),
+  planGeodataChanges: mocks.plan,
+  requestGeoAreaAction: mocks.action,
+  updateGeoArea: mocks.update,
+  deleteGeoArea: mocks.remove,
+}))
+
+vi.mock('@/api/tasks', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tasks')>()),
+  fetchTaskSchedules: vi.fn(async () => mocks.schedules),
+}))
+
+vi.mock('@/hooks/useCapabilities', () => ({
+  useCapabilities: () => ({ data: mocks.caps, isLoading: false }),
+}))
+
+vi.mock('@/lib/useActiveJobs', () => ({
+  useActiveJobs: () => ({ jobs: [] }),
+}))
+
+vi.mock('@/lib/toast', () => ({
+  useToast: () => ({ addToast: mocks.addToast }),
+}))
+
+vi.mock('@/components/DEMSettings', () => ({ DEMSettings: () => <div>DEMSettings</div> }))
+
+function refreshSchedule(overrides: Partial<TaskSchedule> = {}): TaskSchedule {
+  return {
+    id: 'refresh',
+    task_key: 'geodata.refresh',
+    builtin: true,
+    timing_locked: false,
+    required: false,
+    retired: false,
+    label: null,
+    params: { redownload: 'never' },
+    timing: { kind: 'calendar', frequency: 'weekly', every: 1, weekday: 1, time: '04:00', timezone: 'UTC' },
+    enabled: true,
+    next_run_at: '2026-12-14T04:00:00Z',
+    last_run_at: null,
+    last_status: null,
+    last_error: null,
+    last_job_id: null,
+    consecutive_failures: 0,
+    running_job_id: null,
+    rerun_requested: false,
+    ...overrides,
+  }
+}
+
+const storage: GeoStorage = {
+  filesystems: [
+    { volumes: ['osm', 'dem', 'routing', 'database'], free_bytes: 30 * 1024 ** 3, total_bytes: 500 * 1024 ** 3 },
+  ],
+  kinds: [{ kind: 'dem_cell', count: 36, bytes: 900 * 1024 ** 2 }],
+  sources: { count: 1, bytes: 724 * 1024 ** 2 },
+  database: { osm_bytes: 5 * 1024 ** 3 },
+  unassigned_osm_rows: 0,
+}
+
+function LocationProbe() {
+  const loc = useLocation()
+  return <div data-testid="location">{loc.search}</div>
+}
+
+function wrapper({ children }: { children: ReactNode }) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return (
+    <MemoryRouter initialEntries={['/settings?tab=admin&section=data']}>
+      <QueryClientProvider client={qc}>
+        {children}
+        <LocationProbe />
+      </QueryClientProvider>
+    </MemoryRouter>
+  )
+}
+
+function row(name: string) {
+  return screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement
+}
+
+describe('AdminDataSubTab', () => {
+  beforeEach(() => {
+    mocks.areas = [makeArea()] as GeoArea[]
+    mocks.storage = storage
+    mocks.schedules = [refreshSchedule()]
+    mocks.caps = capabilitiesWith([
+      'osm_import',
+      'dem_correction',
+      'brouter_segment_download',
+      'routing_tiles',
+      'coverage',
+      'osm_enrichment',
+      'segment_osm_lift_import',
+      'brouter_segment_build',
+    ])
+    mocks.plan.mockReset()
+    mocks.plan.mockImplementation(async () => makePlan({ areas: [{ id: 'region-a', steps: [] }] }))
+    mocks.action.mockReset()
+    mocks.action.mockResolvedValue(undefined)
+    mocks.update.mockReset()
+    mocks.update.mockImplementation(async () => makeArea())
+    mocks.remove.mockReset()
+    mocks.remove.mockResolvedValue(undefined)
+    mocks.addToast.mockReset()
+  })
+
+  it('has a place for every part of the former map page', async () => {
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByRole('rowheader', { name: 'Region A' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Region hinzufügen' })).toBeEnabled()
+    expect(
+      screen.getByText(/30 GB frei \(Kartendaten, Höhe, Routing und Datenbank auf einem Laufwerk\)/),
+    ).toBeInTheDocument()
+    for (const name of ['Statistik', 'Dienste', 'Server-Standard', 'Höhendaten-Details', 'Experten-Aktionen']) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false')
+    }
+    expect(await screen.findByText(/Nächste Aktualisierung: .*\(wöchentlich Mo 04:00 UTC\)/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Experten-Aktionen' }))
+    for (const name of [
+      'BRouter-Segmente lokal bauen',
+      'Landmarken neu berechnen',
+      'Anreichern wiederholen',
+      'Lift-Segmente importieren',
+    ]) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Höhendaten-Details' }))
+    expect(screen.getByText('DEMSettings')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Dienste' }))
+    expect(screen.getByText('BadRouter')).toBeInTheDocument()
+  })
+
+  it('links the schedule hint to Aufgaben and says when automatic updates are off', async () => {
+    mocks.schedules = [refreshSchedule({ enabled: false })]
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByText(/Automatische Updates sind ausgeschaltet\./)).toBeInTheDocument()
+    expect(screen.getByText('automatische Updates aus (Zeitplan ausgeschaltet)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'ändern unter Aufgaben' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('section=tasks')
+  })
+
+  it('names map data without an area', async () => {
+    mocks.storage = { ...storage, unassigned_osm_rows: 1200 }
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByText(/1200 Kartendatensätze gehören zu keinem Gebiet/)).toBeInTheDocument()
+  })
+
+  it('requests an update directly when its plan fits', async () => {
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(
+      within(await screen.findByRole('row', { name: /Region A/ })).getByRole('button', { name: 'Aktualisieren' }),
+    )
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', {}))
+    expect(mocks.plan).toHaveBeenCalledWith([{ op: 'refresh', id: 'region-a' }])
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'info' }))
+  })
+
+  it('asks to download again when the source is too old for an update', async () => {
+    mocks.plan.mockImplementation(async () =>
+      makePlan({
+        areas: [{ id: 'region-a', steps: [] }],
+        warnings: [{ code: 'redownload_needed', params: { id: 'region-a', download_bytes: 4.9 * 1024 ** 3 } }],
+      }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
+    expect(await screen.findByRole('heading', { name: 'Kartendatei zu alt für ein Update' })).toBeInTheDocument()
+    expect(mocks.action).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Neu laden (4,9 GB)' }))
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'redownload', {}))
+  })
+
+  it('starts an action anyway only after the override when its plan does not fit', async () => {
+    mocks.plan.mockImplementation(async () =>
+      makePlan({
+        ok: false,
+        totals: {
+          download_bytes: 0,
+          filesystems: [{ volumes: ['osm'], need_bytes: 12 * 1024 ** 3, free_bytes: 2 * 1024 ** 3, ok: false }],
+          database_bytes: 0,
+        },
+      }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
+    const start = await screen.findByRole('button', { name: 'Trotzdem starten' })
+    expect(start).toBeDisabled()
+    await userEvent.click(screen.getByLabelText(/Trotzdem starten \(Speicherprüfung überspringen\)/))
+    await userEvent.click(start)
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', { ignore_disk_check: true }))
+  })
+
+  it('retries without a plan', async () => {
+    mocks.areas = [makeArea({ state: 'failed', last_error: { code: 'cancelled', step: 'osm_import' } })]
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'retry', {}))
+    expect(mocks.plan).not.toHaveBeenCalled()
+  })
+
+  it('switches automatic updates from the row menu without a plan', async () => {
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Automatische Updates aus' }))
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('region-a', { auto_update: false }))
+  })
+
+  it('removes an area after a confirmation that names the freed map file', async () => {
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Entfernen' }))
+    expect(screen.getByRole('heading', { name: 'Region A entfernen?' })).toBeInTheDocument()
+    expect(screen.getByText(/Die Kartendatei \(690,5 MB\) wird gelöscht\./)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Entfernen' }))
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('region-a'))
+  })
+
+  it('names the area that keeps a shared map file', async () => {
+    mocks.areas = [
+      makeArea(),
+      makeArea({
+        id: 'region-b',
+        label: 'Region B',
+        sources: [{ id: 'region-a', state: 'present', source_timestamp: null, size_bytes: 724_000_000 }],
+      }),
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Entfernen' }))
+    expect(screen.getByText(/Die Kartendatei bleibt, weil Region B sie nutzt\./)).toBeInTheDocument()
+  })
+
+  it('offers only BRouter on a server that offers nothing else', async () => {
+    mocks.caps = capabilitiesWith(['brouter_segment_download'])
+    mocks.areas = []
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByText(/Noch keine Gebiete/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Statistik' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Höhendaten-Details' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Region hinzufügen' }))
+    expect(await screen.findByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: /^Kartendaten/ })).not.toBeInTheDocument()
+  })
+})

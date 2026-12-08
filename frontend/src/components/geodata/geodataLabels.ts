@@ -1,0 +1,333 @@
+// Localized labels and formatting for the geodata areas of the Daten tab.
+import { i18n } from '@/i18n/i18n'
+import {
+  GEO_ERROR_CODES,
+  type GeoArea,
+  type GeoErrorInfo,
+  type GeoFeature,
+  type GeoPlanWarning,
+  geodataApiErrorCode,
+} from '@/api/geodata'
+
+function locale(): string {
+  return i18n.language || 'de'
+}
+
+function textOr(key: string, fallback: string, params?: Record<string, unknown>): string {
+  return i18n.exists(key) ? i18n.t(key, params ?? {}) : fallback
+}
+
+// ── Numbers, sizes, dates, durations ─────────────────────────────────────────
+
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
+
+/** Size with a localized decimal separator, e.g. "4,4 GB". */
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return i18n.t('geodata.none')
+  const i = Math.min(BYTE_UNITS.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  const value = bytes / 1024 ** i
+  const formatted = new Intl.NumberFormat(locale(), { maximumFractionDigits: i === 0 ? 0 : 1 }).format(value)
+  return `${formatted} ${BYTE_UNITS[i]}`
+}
+
+/** Rounded duration for estimates: minutes, hours or days. */
+export function formatApproxDuration(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return i18n.t('geodata.none')
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  if (minutes < 90) return i18n.t('geodata.duration.minutes', { count: minutes })
+  const hours = Math.round(seconds / 3600)
+  if (hours < 48) return i18n.t('geodata.duration.hours', { count: hours })
+  return i18n.t('geodata.duration.days', { count: Math.round(seconds / 86400) })
+}
+
+/** Date without time, e.g. "21.04.2026". */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return i18n.t('geodata.none')
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return i18n.t('geodata.none')
+  return new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }).format(d)
+}
+
+/** Date and time, e.g. "Mo., 14.12., 04:00". */
+export function formatDateTime(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return i18n.t('geodata.none')
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return i18n.t('geodata.none')
+  return new Intl.DateTimeFormat(locale(), {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d)
+}
+
+const DAY_MS = 86_400_000
+
+/** Data older than this many days can no longer be patched and gets the age hint. */
+export const SOURCE_AGE_HINT_DAYS = 90
+
+/** Whole days between `iso` and `now`; null for a missing or invalid time. */
+export function ageInDays(iso: string | null | undefined, now: Date = new Date()): number | null {
+  if (!iso) return null
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return null
+  return Math.floor((now.getTime() - t) / DAY_MS)
+}
+
+/** Age as text: days below two months, else months. */
+export function formatAge(days: number): string {
+  if (days < 60) return i18n.t('geodata.age.days', { count: days })
+  return i18n.t('geodata.age.months', { count: Math.floor(days / 30) })
+}
+
+// ── Features, steps, volumes, categories ─────────────────────────────────────
+
+export function featureLabel(feature: GeoFeature | string): string {
+  return textOr(`geodata.features.${feature}.label`, feature)
+}
+
+/** Short label for the Funktionen column. */
+export function featureShortLabel(feature: GeoFeature | string): string {
+  return textOr(`geodata.features.${feature}.short`, feature)
+}
+
+export function featureHelp(feature: GeoFeature | string): string | null {
+  const key = `geodata.features.${feature}.help`
+  return i18n.exists(key) ? i18n.t(key) : null
+}
+
+export function stepLabel(step: string | null | undefined): string {
+  if (!step) return i18n.t('geodata.steps.unknown')
+  return textOr(`geodata.steps.${step}`, step)
+}
+
+/** Step line of a plan, with its cell count where the step has one. */
+export function planStepLabel(step: string, cells?: number | null): string {
+  const key = `geodata.planSteps.${step}`
+  const options = { count: cells ?? 0 }
+  if (!i18n.exists(key, options)) return stepLabel(step)
+  return i18n.t(key, options)
+}
+
+export function volumeLabel(volume: string): string {
+  return textOr(`geodata.volumes.${volume}`, volume)
+}
+
+/** Volume names of one file system as a readable list. */
+export function volumeList(volumes: readonly string[]): string {
+  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(volumes.map(volumeLabel))
+}
+
+export function categoryLabel(id: string): string {
+  return textOr(`geodata.categories.${id}`, id)
+}
+
+/** Import categories of this version, used until an area reports `categories_all`. */
+export const FALLBACK_CATEGORY_IDS: readonly string[] = [
+  'summits',
+  'passes',
+  'settlements',
+  'gastronomy',
+  'accommodation',
+  'infrastructure',
+  'transport',
+  'viewpoints',
+  'shops',
+  'sport',
+  'camping',
+  'information',
+  'landmarks',
+  'religion',
+  'ways',
+  'waterways',
+  'forests',
+  'glaciers',
+  'wetlands',
+  'boundaries',
+  'pistes',
+  'lifts',
+  'ferries',
+  'climbing',
+  'routes',
+  'landuse',
+  'railways',
+  'wind_turbines',
+]
+
+export type CategoryGroup = 'pois' | 'ways' | 'areas'
+
+const CATEGORY_GROUP: Record<string, CategoryGroup> = {
+  ways: 'ways',
+  lifts: 'ways',
+  pistes: 'ways',
+  climbing: 'ways',
+  ferries: 'ways',
+  routes: 'ways',
+  railways: 'ways',
+  waterways: 'areas',
+  forests: 'areas',
+  glaciers: 'areas',
+  wetlands: 'areas',
+  boundaries: 'areas',
+  landuse: 'areas',
+}
+
+export function categoryGroup(id: string): CategoryGroup {
+  return CATEGORY_GROUP[id] ?? 'pois'
+}
+
+/**
+ * What reads which categories: a deselected category leaves these uses
+ * without some of their data. Mirrors the server's mapping table.
+ */
+export const CATEGORY_USES: readonly { use: string; feature?: GeoFeature; categories: readonly string[] }[] = [
+  { use: 'routing_badrouter', feature: 'routing_badrouter', categories: ['ways', 'routes'] },
+  {
+    use: 'coverage',
+    feature: 'coverage',
+    categories: [
+      'ways',
+      'waterways',
+      'forests',
+      'landuse',
+      'boundaries',
+      'settlements',
+      'railways',
+      'transport',
+      'sport',
+      'wind_turbines',
+    ],
+  },
+  { use: 'summit_collection', categories: ['summits', 'passes'] },
+]
+
+export interface CategoryImpact {
+  use: string
+  missing: string[]
+}
+
+/** Uses whose categories are not all in `selected` (feature uses only when the feature is chosen). */
+export function categoryImpacts(
+  selected: readonly string[],
+  features: readonly GeoFeature[],
+  all: readonly string[],
+): CategoryImpact[] {
+  const out: CategoryImpact[] = []
+  for (const u of CATEGORY_USES) {
+    if (u.feature && !features.includes(u.feature)) continue
+    const missing = all.filter(c => u.categories.includes(c) && !selected.includes(c))
+    if (missing.length > 0) out.push({ use: u.use, missing })
+  }
+  return out
+}
+
+export function categoryUseLabel(use: string): string {
+  return textOr(`geodata.categoryUses.${use}`, use)
+}
+
+// ── Errors and warnings ──────────────────────────────────────────────────────
+
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+/** Missing space per file system from `insufficient_disk` params, as text. */
+export function missingSpaceText(params: Record<string, unknown> | null | undefined): string | null {
+  const missing = params?.missing
+  if (!Array.isArray(missing) || missing.length === 0) return null
+  const parts = missing
+    .map(m => {
+      const entry = m as { volumes?: unknown; bytes?: unknown }
+      const bytes = num(entry.bytes)
+      const volumes = Array.isArray(entry.volumes) ? (entry.volumes as string[]) : []
+      if (bytes == null) return null
+      return volumes.length > 0
+        ? i18n.t('geodata.space.missingOn', { amount: formatBytes(bytes), volumes: volumeList(volumes) })
+        : formatBytes(bytes)
+    })
+    .filter((p): p is string => p !== null)
+  return parts.length > 0 ? parts.join('; ') : null
+}
+
+function timeoutHours(params: Record<string, unknown> | null | undefined): number | null {
+  const hours = num(params?.limit_hours)
+  if (hours != null) return hours
+  const seconds = num(params?.limit_seconds)
+  return seconds != null ? Math.round(seconds / 3600) : null
+}
+
+/** Readable text of an area's last error. */
+export function areaErrorText(err: GeoErrorInfo): string {
+  const params = err.params ?? {}
+  const step = stepLabel(err.step)
+  switch (err.code) {
+    case GEO_ERROR_CODES.interrupted:
+      return i18n.t('geodata.errors.interrupted', { step })
+    case GEO_ERROR_CODES.cancelled:
+      return i18n.t('geodata.errors.cancelled', { step })
+    case GEO_ERROR_CODES.timeout: {
+      const hours = timeoutHours(params)
+      return hours != null ? i18n.t('geodata.errors.timeout', { hours }) : i18n.t('geodata.errors.timeoutNoLimit')
+    }
+    case GEO_ERROR_CODES.diskLow: {
+      const free = num(params.free_bytes)
+      return free != null
+        ? i18n.t('geodata.errors.disk_low', { free: formatBytes(free) })
+        : i18n.t('geodata.errors.disk_lowNoAmount')
+    }
+    case GEO_ERROR_CODES.insufficientDisk: {
+      const missing = missingSpaceText(params)
+      return missing
+        ? i18n.t('geodata.errors.insufficient_disk', { missing })
+        : i18n.t('geodata.errors.insufficient_diskNoAmount')
+    }
+    default:
+      break
+  }
+  const key = `geodata.errors.${err.code.replace(/\./g, '_')}`
+  if (i18n.exists(key)) return i18n.t(key, { ...params, step })
+  if (err.message) return i18n.t('geodata.errors.withMessage', { message: err.message })
+  return i18n.t('geodata.errors.unknown', { code: err.code })
+}
+
+/** Download size named by a `source_too_old` error, else the area's known source sizes. */
+export function redownloadBytes(area: GeoArea): number | null {
+  const fromError = num(area.last_error?.params?.download_bytes)
+  if (fromError != null) return fromError
+  const sizes = area.sources.map(s => s.size_bytes).filter((b): b is number => b != null && b > 0)
+  return sizes.length > 0 ? sizes.reduce((a, b) => a + b, 0) : null
+}
+
+/** Readable text of a plan warning. */
+export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => string): string {
+  const params = w.params ?? {}
+  const id = typeof params.id === 'string' ? params.id : typeof params.area === 'string' ? params.area : null
+  const area = id ? areaLabel(id) : ''
+  switch (w.code) {
+    case 'long_run':
+      return i18n.t('geodata.planWarnings.long_run', {
+        area,
+        duration: formatApproxDuration(num(params.seconds)),
+      })
+    case 'redownload_needed':
+      return i18n.t('geodata.planWarnings.redownload_needed', {
+        area,
+        size: formatBytes(num(params.download_bytes)),
+      })
+    default: {
+      const key = `geodata.planWarnings.${w.code}`
+      return i18n.exists(key)
+        ? i18n.t(key, { ...params, area })
+        : i18n.t('geodata.planWarnings.unknown', { code: w.code })
+    }
+  }
+}
+
+/** Localized text for an error of the geodata admin API. */
+export function geodataApiErrorText(err: unknown): string {
+  const code = geodataApiErrorCode(err)
+  if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
+  return i18n.t('geodata.apiErrors.unexpected')
+}
