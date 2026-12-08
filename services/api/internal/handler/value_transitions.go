@@ -14,6 +14,8 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -47,7 +49,10 @@ type valueTransitionTarget func(ctx context.Context, h *Handler, item database.V
 
 // valueTransitionTargets maps the transitions to their worker targets.
 var valueTransitionTargets = map[transitionKey]valueTransitionTarget{
-	{metric: valuecheck.MetricElevation, target: valuecheck.SourceDEM}: runDEMApplyTransition,
+	{metric: valuecheck.MetricElevation, target: valuecheck.SourceDEM}:       runDEMApplyTransition,
+	{metric: valuecheck.MetricElevation, target: valuecheck.SourceFile}:      runElevationSwitchBack,
+	{metric: valuecheck.MetricElevation, target: valuecheck.SourceRecording}: runElevationSwitchBack,
+	{metric: valuecheck.MetricElevation, target: ""}:                         runElevationSwitchBack,
 }
 
 // failed_code values of the elevation model transition.
@@ -58,6 +63,8 @@ const (
 	valueTransitionCodeDEMRejected = "dem_rejected"
 	valueTransitionCodeSourceGone  = "source_unavailable"
 	valueTransitionCodeNotApplies  = "not_applicable"
+	valueTransitionCodeNoOriginal  = "no_original_file"
+	valueTransitionCodeParseFailed = "parse_failed"
 )
 
 // startValueTransitionJob starts the user's value_transition job after a
@@ -141,6 +148,244 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 	return database.TransitionResult{}
 }
 
+// errOriginalReplaced: the activity's original file changed between
+// loading it and locking the stream (a re-import); the switch-back retries
+// with the new file.
+var errOriginalReplaced = errors.New("the original file was replaced while it was read")
+
+// errAltitudeStateChanged: the stored altitude became elevation model
+// altitude after the switch-back checked it; the switch-back retries.
+var errAltitudeStateChanged = errors.New("the stored altitude changed while the switch-back ran")
+
+// switchBackOriginal is the parsed original a switch-back restores the
+// recorded altitude from, with the file it was read from.
+type switchBackOriginal struct {
+	fileID string
+	data   *model.ActivityData
+}
+
+// elevationSwitchBackDecision is the user decision of an elevation
+// transition away from the elevation model: its target, or Clear for "".
+func elevationSwitchBackDecision(target valuecheck.Source) database.UserDecision {
+	if target == "" {
+		return database.UserDecision{Metric: valuecheck.MetricElevation, Clear: true}
+	}
+	return database.UserDecision{Metric: valuecheck.MetricElevation, Source: target}
+}
+
+// runElevationSwitchBack makes file, recording or the policy ("") the
+// elevation source of an activity. While the stored altitude is elevation
+// model altitude it first loads and parses the original file and restores
+// the recorded altitude (restoreRecordedAltitude); otherwise it applies the
+// decision alone. A missing original or one without stream points fails
+// permanently with no_original_file, an unparsable one with parse_failed,
+// a decision the restored altitude cannot carry (recording without it)
+// with source_unavailable; nothing is written then.
+func runElevationSwitchBack(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
+	dem, err := database.StoredAltitudeIsDEMTx(ctx, h.DB.Pool, item.ActivityID)
+	if err != nil {
+		return database.TransitionResult{Err: err}
+	}
+	var orig *switchBackOriginal
+	if dem {
+		var res *database.TransitionResult
+		orig, res = h.loadSwitchBackOriginal(ctx, item.ActivityID)
+		if res != nil {
+			return *res
+		}
+	}
+	restore, ch, err := h.restoreRecordedAltitude(ctx, item, elevationSwitchBackDecision(item.Target), orig)
+	switch {
+	case err == nil:
+	case errors.Is(err, database.ErrValueTransitionSuperseded):
+		return database.TransitionResult{Err: err, Superseded: true}
+	case errors.Is(err, database.ErrActivityNotFound):
+		// Deleted meanwhile: its transition rows are gone with it.
+		return database.TransitionResult{}
+	case errors.Is(err, database.ErrValueSourceUnavailable):
+		return database.TransitionResult{FailedCode: valueTransitionCodeSourceGone, Err: err, Permanent: true}
+	case errors.Is(err, database.ErrValueCheckNotApplicable):
+		return database.TransitionResult{FailedCode: valueTransitionCodeNotApplies, Err: err, Permanent: true}
+	case errors.Is(err, database.ErrEmptyStreamReplacement):
+		// The original parses to no stream points while rows are stored.
+		return database.TransitionResult{FailedCode: valueTransitionCodeParseFailed, Err: err, Permanent: true}
+	default:
+		return database.TransitionResult{Err: err}
+	}
+	if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
+		// Committed; only a follow-up step failed.
+		slog.Error("value_transition: follow-up after the elevation switch-back failed", "activity_id", item.ActivityID, "error", err)
+	}
+	if restore != nil {
+		slog.Info("value_transition: recorded altitude restored", "activity_id", item.ActivityID,
+			"reparsed", restore.Reparsed, "unmatched_rows", restore.UnmatchedRows)
+		if restore.Reparsed {
+			h.rebuildSwitchBackHeatmap(ctx, item, orig.data)
+		}
+	}
+	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
+	return database.TransitionResult{AltitudeRestore: restore}
+}
+
+// loadSwitchBackOriginal loads and parses the activity's original file. A
+// failure returns the transition's result: no_original_file (no file, a
+// missing object, a multisport parent, a format without stream points) and
+// parse_failed are permanent, other storage errors transient.
+func (h *Handler) loadSwitchBackOriginal(ctx context.Context, activityID string) (*switchBackOriginal, *database.TransitionResult) {
+	info, raw, err := h.loadOriginalActivityFile(ctx, activityID)
+	if err != nil {
+		if classifyOriginalFileError(err).permanent {
+			return nil, &database.TransitionResult{FailedCode: valueTransitionCodeNoOriginal, Err: err, Permanent: true}
+		}
+		return nil, &database.TransitionResult{Err: err}
+	}
+	data, err := parseOriginalStreams(info, raw)
+	switch {
+	case errors.Is(err, errOriginalWithoutStreams):
+		return nil, &database.TransitionResult{FailedCode: valueTransitionCodeNoOriginal, Err: err, Permanent: true}
+	case err != nil:
+		return nil, &database.TransitionResult{FailedCode: valueTransitionCodeParseFailed, Err: fmt.Errorf("parse %s: %w", info.FileFormat, err), Permanent: true}
+	}
+	return &switchBackOriginal{fileID: info.FileID, data: data}, nil
+}
+
+// restoreRecordedAltitude applies the elevation decision ud of a claimed
+// transition in one transaction under the activity's stream lock, after
+// the transition's row lock (database.LockValueTransitionTx). When the
+// stored altitude is elevation model altitude it first restores the
+// recorded altitude from orig, which must still be the activity's file
+// (else errOriginalReplaced, a retry reads the new one): the stored rows
+// keep every column but the altitude (restoreAltitudeFromParsed); when more
+// than altitudeRestoreMaxUnmatchedPct of the rows find no parsed point, the
+// streams and the track are replaced by the parsed ones instead. The window
+// and the metrics stay. An elevation file value the user's edit derived from
+// the window (file_origin edited) is derived again from the restored
+// altitude; a file value carried over without its origin (file_origin NULL)
+// takes the parsed file's. The decision is applied with the restored
+// altitude (database.DEMStreamRestored); when the check refuses it, the
+// whole transaction rolls back. It returns how the altitude was restored
+// (nil when the stored altitude was not elevation model altitude) and the
+// committed change for AfterTotalsChange.
+func (h *Handler) restoreRecordedAltitude(ctx context.Context, item database.ValueTransition, ud database.UserDecision, orig *switchBackOriginal) (*database.AltitudeRestore, database.TotalsChange, error) {
+	var restore *database.AltitudeRestore
+	var ch database.TotalsChange
+	err := h.DB.WithActivityStreamsLock(ctx, item.ActivityID, func(tx pgx.Tx) error {
+		restore, ch = nil, database.TotalsChange{}
+		if err := database.LockValueTransitionTx(ctx, tx, item); err != nil {
+			return err
+		}
+		dem, err := database.StoredAltitudeIsDEMTx(ctx, tx, item.ActivityID)
+		if err != nil {
+			return err
+		}
+		if !dem {
+			ch, err = h.DB.ApplyActivityTotalsTx(ctx, tx, item.ActivityID, database.TotalsOptions{UserDecision: &ud})
+			return err
+		}
+		if orig == nil {
+			return errAltitudeStateChanged
+		}
+		var fileID *string
+		var startedAt time.Time
+		var endedAt *time.Time
+		if err := tx.QueryRow(ctx, `SELECT file_id::text, started_at, ended_at FROM activities WHERE id = $1`,
+			item.ActivityID).Scan(&fileID, &startedAt, &endedAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return database.ErrActivityNotFound
+			}
+			return fmt.Errorf("load activity: %w", err)
+		}
+		if fileID == nil || *fileID != orig.fileID {
+			return errOriginalReplaced
+		}
+		stored, err := h.DB.GetStreamPointsTx(ctx, tx, item.ActivityID)
+		if err != nil {
+			return err
+		}
+		r := restoreAltitudeFromParsed(stored, orig.data.Streams)
+		restore = &database.AltitudeRestore{UnmatchedRows: r.Unmatched}
+		points := r.Points
+		if r.exact() {
+			if err := h.DB.ReplaceStreamsTx(ctx, tx, item.ActivityID, points); err != nil {
+				return fmt.Errorf("restore altitude: %w", err)
+			}
+		} else {
+			restore.Reparsed = true
+			points = orig.data.Streams
+			if err := h.replaceStreamsAndTrackTx(ctx, tx, item.ActivityID, item.UserID, orig.data); err != nil {
+				return err
+			}
+		}
+		opt := database.TotalsOptions{
+			UserDecision:      &ud,
+			DEMStream:         database.DEMStreamRestored,
+			AltitudeRewritten: true,
+		}
+		file, err := switchBackElevationFile(ctx, tx, item.ActivityID, points, startedAt, endedAt, orig.data)
+		if err != nil {
+			return err
+		}
+		opt.File = file
+		ch, err = h.DB.ApplyActivityTotalsTx(ctx, tx, item.ActivityID, opt)
+		return err
+	})
+	if err != nil {
+		return nil, database.TotalsChange{}, err
+	}
+	return restore, ch, nil
+}
+
+// switchBackElevationFile returns the elevation file value a switch-back
+// stores with the restored altitude, nil to keep the stored one: for a
+// window edit (file_origin edited) the gain and loss of the window's
+// restored points (absent when the window has no altitude), for a value
+// carried over without its origin (file_origin NULL) the parsed file's.
+func switchBackElevationFile(ctx context.Context, tx pgx.Tx, activityID string, points []model.StreamPoint, startedAt time.Time, endedAt *time.Time, data *model.ActivityData) (*database.FileTotals, error) {
+	var origin *string
+	err := tx.QueryRow(ctx, `
+		SELECT file_origin FROM activity_value_decisions WHERE activity_id = $1 AND metric = $2`,
+		activityID, string(valuecheck.MetricElevation)).Scan(&origin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read elevation file origin: %w", err)
+	}
+	only := []valuecheck.Metric{valuecheck.MetricElevation}
+	switch {
+	case origin == nil:
+		parsed := database.FileTotalsFromData(data)
+		return &database.FileTotals{
+			ElevationGainM: parsed.ElevationGainM,
+			ElevationLossM: parsed.ElevationLossM,
+			Origins:        model.TotalsOrigins{Elevation: parsed.Origins.Elevation},
+			Only:           only,
+		}, nil
+	case model.TotalsOrigin(*origin) == model.OriginEdited:
+		window := editor.Window{From: &startedAt, To: endedAt}.Filter(points)
+		gain, loss, _ := windowElevationTotals(window)
+		return &database.FileTotals{
+			ElevationGainM: gain,
+			ElevationLossM: loss,
+			Origins:        model.TotalsOrigins{Elevation: model.OriginEdited},
+			Only:           only,
+		}, nil
+	}
+	return nil, nil
+}
+
+// rebuildSwitchBackHeatmap rebuilds the heatmap rows after a switch-back
+// replaced the track, with the activity's stored sport.
+func (h *Handler) rebuildSwitchBackHeatmap(ctx context.Context, item database.ValueTransition, data *model.ActivityData) {
+	var sport, subType string
+	if err := h.DB.Pool.QueryRow(ctx, `SELECT COALESCE(sport_type, ''), COALESCE(sub_type, '') FROM activities WHERE id = $1`,
+		item.ActivityID).Scan(&sport, &subType); err != nil {
+		slog.Error("value_transition: load sport for the heatmap failed", "activity_id", item.ActivityID, "error", err)
+		return
+	}
+	h.rebuildActivityHeatmap(ctx, item.UserID, item.ActivityID, sport, subType, data)
+}
+
 // runValueTransition runs the item's target; an item without one fails
 // permanently.
 func (h *Handler) runValueTransition(ctx context.Context, item database.ValueTransition) database.TransitionResult {
@@ -166,6 +411,13 @@ type valueTransitionCounts struct {
 	Processed int64 `json:"processed"`
 	// Failed counts the rows marked failed (no further attempt).
 	Failed int64 `json:"failed"`
+	// AltitudeRestored and AltitudeReparsed count the switch-backs from
+	// the elevation model that restored the recorded altitude row by row
+	// or replaced the streams with the parsed original;
+	// AltitudeUnmatchedRows sums their stored rows without a parsed point.
+	AltitudeRestored      int64 `json:"altitude_restored,omitempty"`
+	AltitudeReparsed      int64 `json:"altitude_reparsed,omitempty"`
+	AltitudeUnmatchedRows int64 `json:"altitude_unmatched_rows,omitempty"`
 }
 
 type valueTransitionMetadata struct {
@@ -214,13 +466,21 @@ func (l *valueTransitionLease) advance(ctx context.Context) error {
 	return err
 }
 
-func (l *valueTransitionLease) record(activityID string, failed bool) {
+func (l *valueTransitionLease) record(activityID string, failed bool, restore *database.AltitudeRestore) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.cursor = activityID
 	l.counts.Processed++
 	if failed {
 		l.counts.Failed++
+	}
+	if restore != nil {
+		if restore.Reparsed {
+			l.counts.AltitudeReparsed++
+		} else {
+			l.counts.AltitudeRestored++
+		}
+		l.counts.AltitudeUnmatchedRows += int64(restore.UnmatchedRows)
 	}
 }
 
@@ -366,7 +626,7 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 			if !res.Superseded && (res.Err != nil || res.FailedCode != "") && !markedFailed {
 				failedHere = append(failedHere, it.Key())
 			}
-			lease.record(it.ActivityID, markedFailed)
+			lease.record(it.ActivityID, markedFailed, res.AltitudeRestore)
 		}
 		if err := lease.advance(runCtx); err != nil {
 			return onErr(err)

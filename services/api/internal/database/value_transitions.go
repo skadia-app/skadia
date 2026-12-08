@@ -75,6 +75,22 @@ type TransitionResult struct {
 	StreamsRev  *int64
 	DEMTiles    string
 	CoveragePct *float64
+	// AltitudeRestore describes how a switch-back from the elevation model
+	// restored the recorded altitude (nil when it restored none); the job
+	// reports it in its metadata.
+	AltitudeRestore *AltitudeRestore
+}
+
+// AltitudeRestore is how a switch-back from the elevation model brought the
+// recorded altitude back.
+type AltitudeRestore struct {
+	// Reparsed: too many stored rows had no parsed point, so the streams
+	// and the track were replaced by the parsed original instead of
+	// restoring the altitude row by row.
+	Reparsed bool
+	// UnmatchedRows counts the stored rows (with altitude, or without a
+	// position) that had no parsed point.
+	UnmatchedRows int
 }
 
 func (r TransitionResult) failed() bool {
