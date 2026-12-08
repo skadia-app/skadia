@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -273,61 +272,6 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(result.ToGeoJSONWithExtras(extras)); err != nil {
 		slog.Warn("route response write failed", "error", err)
 	}
-}
-
-// RebuildLandmarks runs ONLY the landmark preprocessing on existing tiles.
-// Does NOT rebuild tiles. Use when tiles exist but landmarks need recomputing.
-// POST /admin/routing/rebuild-landmarks
-func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeature(w, r, capabilities.KeyRoutingTiles) {
-		return
-	}
-	if h.GraphManager == nil {
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "routing not configured"})
-		return
-	}
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	graphPath := h.Config.RoutingGraphPath
-	tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
-
-	entityName := "Landmarks"
-	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "tile_build", nil, &entityName, 0)
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create job"})
-		return
-	}
-	if busy {
-		writeGeodataBusy(w, "tile_build")
-		return
-	}
-	jobMeta := adminJobI18n{
-		MessageCode: "admin.routing.landmarks.started",
-		StatusCode:  "started",
-		EntityKey:   "routing.landmarks",
-	}
-	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
-
-	tasks.GoJob(jobID, func(ctx context.Context) {
-		meta, landmarkErr := routing.RunUnifiedLandmarkPreprocessing(ctx, tileDir,
-			h.DB.Pool, // pass DB pool for crossing queries
-			func(step string, current, total int) {
-				_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, step)
-			})
-		h.recordGeodataChange(h.DB.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadRouting}})
-		if landmarkErr != nil {
-			slog.Error("landmark rebuild failed", "error", landmarkErr, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, landmarkErr))
-		} else {
-			slog.Info("landmark rebuild completed", "job_id", jobID, "landmarks", meta.LandmarkCount)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
-		}
-	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, map[string]any{"status": "started"}, jobMeta))
 }
 
 // BuildBRouterSegments builds BRouter rd5 segment files from the local source

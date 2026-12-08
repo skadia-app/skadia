@@ -78,7 +78,6 @@ func TestCoreBlocksAdminGeodataAndCoverageEndpoints(t *testing.T) {
 		{name: "osm-enrichment", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment", nil), call: h.RetryOSMEnrichment},
 		{name: "dem-status", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/dem-status", nil), call: h.GetDEMStatus},
 		{name: "dem-region-status", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/dem/status", nil), call: h.GetDEMRegionStatus},
-		{name: "routing-landmarks", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/routing/rebuild-landmarks", nil), call: h.RebuildLandmarks},
 		{name: "brouter-build", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/routing/build-brouter-segments", nil), call: h.BuildBRouterSegments},
 		{name: "coverage-info", req: httptest.NewRequest(http.MethodGet, "/api/v1/coverage/info", nil), call: h.CoverageBuildInfo},
 		{name: "coverage-tile", req: httptest.NewRequest(http.MethodGet, "/api/v1/coverage/tiles/forest/10/535/362.png", nil), call: h.CoverageTile},
