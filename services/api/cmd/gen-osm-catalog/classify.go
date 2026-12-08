@@ -29,7 +29,39 @@ var collectionIDs = []string{
 // overlap a country entry (rule 3).
 var territoryIDs = []string{
 	"american-oceania", "azores", "canary-islands", "comores",
-	"guernsey-jersey", "isle-of-man", "kosovo",
+	"guernsey-jersey", "ile-de-clipperton", "isle-of-man", "kosovo",
+}
+
+// isoOverrides replaces the ISO codes the index gives an entry, before the
+// entry is classified. An entry with no ISO code of its own gets nil and must
+// then be listed in territoryIDs (or match another class rule).
+//
+// ile-de-clipperton: the index gives it PF, the code of French Polynesia,
+// which has its own entry. Clipperton has no ISO 3166-1 alpha-2 code (it is
+// FR-CP in ISO 3166-2:FR), so it carries none; its country comes from the
+// boundaries at a point, like the other territories.
+var isoOverrides = map[string][]string{
+	"ile-de-clipperton": nil,
+}
+
+// applyISOOverrides sets the overridden ISO codes and returns the overrides
+// whose entry is not in the index (reported; such a line can go).
+func applyISOOverrides(entries []*upstream) []string {
+	found := map[string]bool{}
+	for _, e := range entries {
+		if iso, ok := isoOverrides[e.ID]; ok {
+			e.ISO = slices.Clone(iso)
+			found[e.ID] = true
+		}
+	}
+	var unused []string
+	for id := range isoOverrides {
+		if !found[id] {
+			unused = append(unused, id)
+		}
+	}
+	sort.Strings(unused)
+	return unused
 }
 
 // enclavePairs are sibling subdivisions where one lies inside the other
@@ -115,6 +147,8 @@ type report struct {
 	PolarCaps     []string          // entries whose single part spans all longitudes
 	NotOffered    []string          // upstream ids replaced by a legacy id
 	SourceMissing []string
+	// UnusedOverrides are ISO overrides whose entry is not in the index.
+	UnusedOverrides []string
 }
 
 // parseIndex reads the index entries and derives the ids. It fails on an
@@ -271,6 +305,7 @@ func checkGroupings(entries []*upstream, simplified map[string]multiPolygon) err
 // order, then the remaining upstream entries in index order.
 func build(entries []*upstream, legacyList []legacy) ([]catalogEntry, *report, error) {
 	rep := &report{Classes: map[string]int{}, DroppedRings: map[string]int{}, RetriedRings: map[string]int{}, NestedShells: map[string]int{}, Antimeridian: map[string][]bbox{}}
+	rep.UnusedOverrides = applyISOOverrides(entries)
 	if err := classify(entries); err != nil {
 		return nil, nil, err
 	}

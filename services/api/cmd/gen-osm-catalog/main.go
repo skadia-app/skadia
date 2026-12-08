@@ -277,6 +277,9 @@ func printReport(w io.Writer, rep *report, n int, files map[string][]byte) {
 	}
 	fmt.Fprintf(w, "source missing (kept, no polygon): %s\n", strings.Join(rep.SourceMissing, ", "))
 	fmt.Fprintf(w, "upstream entries not offered: %s\n", strings.Join(rep.NotOffered, ", "))
+	if len(rep.UnusedOverrides) > 0 {
+		fmt.Fprintf(w, "ISO overrides without an index entry (remove them): %s\n", strings.Join(rep.UnusedOverrides, ", "))
+	}
 	printCounts := func(label string, m map[string]int) {
 		ids := make([]string, 0, len(m))
 		for id := range m {

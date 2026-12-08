@@ -40,8 +40,8 @@ func idsOfClass(c RegionClass) []string {
 
 func TestCatalogClassCounts(t *testing.T) {
 	want := map[RegionClass]int{
-		ClassCountry: 190, ClassSubdivision: 339, ClassCollection: 10,
-		ClassTerritory: 7, ClassContinent: 7,
+		ClassCountry: 189, ClassSubdivision: 339, ClassCollection: 10,
+		ClassTerritory: 8, ClassContinent: 7,
 	}
 	got := map[RegionClass]int{}
 	missing := 0
@@ -71,7 +71,7 @@ func TestCatalogClassLists(t *testing.T) {
 		// Includes the three source-missing groupings.
 		ClassCollection: {"alps", "britain-and-ireland", "central-asia", "dach", "east-africa", "great-britain",
 			"north-africa", "southeast-asia", "us-midwest", "us-northeast", "us-pacific", "us-south", "us-west"},
-		ClassTerritory: {"american-oceania", "azores", "canary-islands", "comores", "guernsey-jersey", "isle-of-man", "kosovo"},
+		ClassTerritory: {"american-oceania", "azores", "canary-islands", "comores", "guernsey-jersey", "ile-de-clipperton", "isle-of-man", "kosovo"},
 	}
 	for c, want := range cases {
 		if got := idsOfClass(c); !slices.Equal(got, want) {

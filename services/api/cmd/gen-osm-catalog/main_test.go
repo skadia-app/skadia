@@ -270,6 +270,30 @@ func TestBuildAliasAndMissing(t *testing.T) {
 	}
 }
 
+func TestBuildISOOverride(t *testing.T) {
+	saved, savedTerritories := isoOverrides, territoryIDs
+	defer func() { isoOverrides, territoryIDs = saved, savedTerritories }()
+	isoOverrides = map[string][]string{"islet": nil, "gone": nil}
+	territoryIDs = append(slices.Clone(territoryIDs), "islet")
+	// The index gives the islet the code of another entry.
+	entries, err := parseIndex(testIndex(t, append(baseEntries(),
+		testEntry{id: "islet", parent: "europe", iso: []string{"AL"}, poly: square(18, 41, 18.5, 41.5)})...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, rep, err := build(entries, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cat, func(c catalogEntry) bool { return c.ID == "islet" })
+	if i < 0 || cat[i].Class != classTerritory || cat[i].ISO != nil {
+		t.Fatalf("islet = %+v", cat)
+	}
+	if !slices.Equal(rep.UnusedOverrides, []string{"gone"}) {
+		t.Fatalf("unused overrides = %v", rep.UnusedOverrides)
+	}
+}
+
 // TestRealIndexEnclaves runs the grouping check on a real index file (set
 // GEN_OSM_CATALOG_INDEX to its path): without the enclave list exactly the
 // listed pairs fail.
