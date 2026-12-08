@@ -54,6 +54,12 @@ const (
 	CodeFailedBeforeAdoption = "failed_before_adoption" // adopted region whose last import had failed
 )
 
+// CodeSourceGone: a download or patch is due for a source the catalogue marks
+// source_missing (the entry no longer exists upstream); params {area,
+// source}. The present file is kept; the area waits for an admin, who
+// recreates it from sources that exist.
+const CodeSourceGone = "source_gone"
+
 // NeedsDecision reports whether an area with this last_error code waits for
 // an admin action instead of being retried automatically.
 func NeedsDecision(code string) bool { return slices.Contains(decisionCodes, code) }

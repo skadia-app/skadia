@@ -39,6 +39,9 @@ const (
 	// {area}: the area's explicit category list names no category this
 	// version knows; its import fails until an admin picks categories.
 	WarnCategoriesUnknown = "categories_unknown"
+	// {area, source}: a refresh or reimport of the area meets a source that
+	// no longer exists upstream; fetching it fails with source_gone.
+	WarnSourceGone = "source_gone"
 )
 
 // PlanVolume is the space one step needs on one volume.
@@ -990,6 +993,13 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 	notPresent := func(kind CellKind) int { return max(in.cells[kind].Total-in.cells[kind].Present, 0) }
 
 	var warns []PlanWarning
+	if s.Work.RefreshAt != nil || s.Work.HasOp(OpReimport) || s.Work.HasOp(OpRedownload) {
+		for _, id := range a.SourceIDs {
+			if sourceGone(id) {
+				warns = append(warns, PlanWarning{Code: WarnSourceGone, Params: map[string]any{"area": a.ID, "source": id}})
+			}
+		}
+	}
 	for _, d := range decideSteps(s, true) {
 		b.conditional = !certain[d.step]
 		switch d.step {
