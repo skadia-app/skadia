@@ -433,6 +433,51 @@ describe('AreaDialog', () => {
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 
+  describe('tabs', () => {
+    function renderAdd() {
+      render(
+        <AreaDialog
+          mode="add"
+          areas={[]}
+          offered={ALL}
+          defaults={{ features: ['osm_data', 'elevation'], auto_update: true }}
+          allCategories={ALL_CATEGORIES}
+          onClose={vi.fn()}
+        />,
+        { wrapper },
+      )
+    }
+
+    it('follows the tabs pattern: roving tabindex, arrows, Home and End move selection and focus', async () => {
+      renderAdd()
+      const catalog = screen.getByRole('tab', { name: 'Land wählen' })
+      const rect = screen.getByRole('tab', { name: 'Ausschnitt zeichnen' })
+      expect(catalog).toHaveAttribute('tabindex', '0')
+      expect(rect).toHaveAttribute('tabindex', '-1')
+      expect(catalog).toHaveAttribute('aria-controls')
+
+      catalog.focus()
+      await userEvent.keyboard('{ArrowRight}')
+      expect(rect).toHaveAttribute('aria-selected', 'true')
+      expect(rect).toHaveFocus()
+      expect(rect).toHaveAttribute('tabindex', '0')
+      expect(catalog).toHaveAttribute('tabindex', '-1')
+
+      await userEvent.keyboard('{ArrowRight}')
+      expect(catalog).toHaveAttribute('aria-selected', 'true')
+      expect(catalog).toHaveFocus()
+
+      await userEvent.keyboard('{ArrowLeft}')
+      expect(rect).toHaveFocus()
+      await userEvent.keyboard('{Home}')
+      expect(catalog).toHaveFocus()
+      expect(catalog).toHaveAttribute('aria-selected', 'true')
+      await userEvent.keyboard('{End}')
+      expect(rect).toHaveFocus()
+      expect(rect).toHaveAttribute('aria-selected', 'true')
+    })
+  })
+
   describe('rectangle', () => {
     async function openRectangleTab(areas: GeoArea[] = []) {
       render(
@@ -487,6 +532,25 @@ describe('AreaDialog', () => {
         features: ['osm_data', 'elevation'],
         auto_update: true,
       })
+    })
+
+    it('shows the warnings of a created rectangle', async () => {
+      mocks.addToast.mockClear()
+      mocks.create.mockImplementation(async () => ({
+        ...makeArea({ id: 'area-0a1b2c3d', kind: 'bbox', label: 'Gardasee' }),
+        warnings: [{ code: 'source_missing', params: { area: 'area-0a1b2c3d', source: 'region-c' } }],
+      }))
+      await openRectangleTab()
+      await userEvent.click(screen.getByRole('button', { name: 'draw small' }))
+      await userEvent.type(screen.getByLabelText('Name'), 'Gardasee')
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() =>
+        expect(mocks.addToast).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'warning', message: expect.stringContaining('Gardasee: Die Region') }),
+        ),
+      )
     })
 
     it('does not plan a rectangle larger than the server allows', async () => {
