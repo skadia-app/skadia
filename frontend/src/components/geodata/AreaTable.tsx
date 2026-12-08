@@ -1,0 +1,473 @@
+// The area table of the Daten tab: one row per area with its features and
+// their cells, the data date, the state with its reason and hints, the
+// primary row action and the [⋯] menu.
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { AlertTriangle, Check, CircleDot, Clock, Loader2, MoreHorizontal, X } from 'lucide-react'
+import {
+  GEO_ERROR_CODES,
+  type GeoArea,
+  type GeoAreaAction,
+  type GeoFeature,
+  type GeoFeatureStatus,
+  sortFeatures,
+} from '@/api/geodata'
+import type { ActiveJob } from '@/api/jobs'
+import { i18n } from '@/i18n/i18n'
+import {
+  SOURCE_AGE_HINT_DAYS,
+  ageInDays,
+  areaErrorText,
+  featureLabel,
+  featureShortLabel,
+  formatAge,
+  formatApproxDuration,
+  formatBytes,
+  formatDate,
+  formatDateTime,
+  redownloadBytes,
+  stepLabel,
+} from './geodataLabels'
+
+const thClass =
+  'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 whitespace-nowrap'
+const tdClass = 'px-3 py-2.5 align-top text-sm text-neutral-800 dark:text-neutral-200'
+const buttonClass =
+  'px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap'
+const linkButtonClass =
+  'text-xs underline underline-offset-2 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer'
+
+/** Row actions: work requests, plus the category reset of the categories hint. */
+export type AreaRowAction = GeoAreaAction | 'all_categories'
+
+export interface AreaTableProps {
+  areas: GeoArea[]
+  /** The refresh schedule is enabled: automatic updates can happen at all. */
+  refreshEnabled: boolean
+  /** Running `geodata.reconcile` run, for the progress of the area it works on. */
+  activeRun?: ActiveJob
+  /** Waiting for the result of an action on this area. */
+  busyAreaId?: string | null
+  onAction: (area: GeoArea, action: AreaRowAction) => void
+  onEdit: (area: GeoArea) => void
+  onToggleAutoUpdate: (area: GeoArea) => void
+  onDelete: (area: GeoArea) => void
+  now?: Date
+}
+
+/** Codes after which no work is pending, so "Erneut versuchen" would find nothing. */
+const NO_RETRY_CODES = new Set<string>([GEO_ERROR_CODES.noData, GEO_ERROR_CODES.failedBeforeAdoption])
+
+interface PrimaryAction {
+  action: GeoAreaAction
+  label: string
+}
+
+function primaryAction(area: GeoArea): PrimaryAction | null {
+  const t = i18n.t.bind(i18n)
+  if (area.state === 'working' || area.state === 'deleting') return null
+  const code = area.last_error?.code
+  if (code === GEO_ERROR_CODES.sourceTooOld) {
+    const bytes = redownloadBytes(area)
+    return {
+      action: 'redownload',
+      label: bytes
+        ? t('geodata.actions.redownloadSize', { size: formatBytes(bytes) })
+        : t('geodata.actions.redownload'),
+    }
+  }
+  if (code === GEO_ERROR_CODES.failedBeforeAdoption) return { action: 'reimport', label: t('geodata.actions.reimport') }
+  if (code && !NO_RETRY_CODES.has(code)) return { action: 'retry', label: t('geodata.actions.retry') }
+  if (area.features.includes('osm_data') && area.osm.generation > 0) {
+    return { action: 'refresh', label: t('geodata.actions.refresh') }
+  }
+  return null
+}
+
+function hasDerived(area: GeoArea): boolean {
+  return area.features.includes('coverage') || area.features.includes('routing_badrouter')
+}
+
+/** Oldest map data date that an outdated derived feature was built from. */
+function outdatedBuiltFrom(area: GeoArea): { outdated: boolean; date: string | null } {
+  let outdated = false
+  let date: string | null = null
+  for (const f of ['coverage', 'routing_badrouter'] as const) {
+    const st = area.features_status[f]
+    if (st?.state !== 'outdated') continue
+    outdated = true
+    if (st.built_from_timestamp && (!date || st.built_from_timestamp < date)) date = st.built_from_timestamp
+  }
+  return { outdated, date }
+}
+
+function StateIcon({ state }: { state: GeoArea['state'] }) {
+  switch (state) {
+    case 'ok':
+      return <Check size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+    case 'working':
+      return <Loader2 size={14} className="animate-spin text-accent-DEFAULT shrink-0" aria-hidden="true" />
+    case 'pending':
+      return <Clock size={14} className="text-neutral-500 shrink-0" aria-hidden="true" />
+    case 'attention':
+      return <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+    case 'failed':
+      return <X size={14} className="text-red-600 dark:text-red-400 shrink-0" aria-hidden="true" />
+    case 'deleting':
+      return <CircleDot size={14} className="text-neutral-500 shrink-0" aria-hidden="true" />
+  }
+}
+
+function FeatureStatusText({ feature, status }: { feature: GeoFeature; status: GeoFeatureStatus | undefined }) {
+  const { t } = useTranslation()
+  const label = featureLabel(feature)
+  if (!status) return <span>{label}</span>
+  const parts: string[] = []
+  if (status.cells_total > 0) {
+    const unknown = status.cells_total - status.cells_present - status.cells_empty - status.cells_failed
+    if (status.state === 'ok' && unknown > 0) {
+      parts.push(t('geodata.cells.partial', { present: status.cells_present, total: status.cells_total }))
+    } else {
+      parts.push(t('geodata.cells.count', { present: status.cells_present, total: status.cells_total }))
+      if (status.cells_empty > 0) parts.push(t('geodata.cells.empty', { count: status.cells_empty }))
+      if (status.cells_failed > 0) parts.push(t('geodata.cells.failed', { count: status.cells_failed }))
+    }
+  }
+  const stateText =
+    status.state === 'ok'
+      ? status.cells_total > 0
+        ? null
+        : t('geodata.featureState.ok')
+      : t(`geodata.featureState.${status.state}`)
+  return (
+    <span className={status.state === 'failed' ? 'text-red-700 dark:text-red-400' : undefined}>
+      {label}
+      {parts.length > 0 && ` ${parts.join(' ')}`}
+      {stateText && ` ${stateText}`}
+    </span>
+  )
+}
+
+function RowMenu({
+  area,
+  onEdit,
+  onToggleAutoUpdate,
+  onAction,
+  onDelete,
+}: {
+  area: GeoArea
+  onEdit: () => void
+  onToggleAutoUpdate: () => void
+  onAction: (action: GeoAreaAction) => void
+  onDelete: () => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const menuId = useId()
+  const busy = area.state === 'working' || area.state === 'deleting'
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const items: { key: string; label: string; run: () => void; danger?: boolean; disabled?: boolean }[] = [
+    { key: 'edit', label: t('geodata.actions.editFeatures'), run: onEdit, disabled: area.state === 'deleting' },
+    {
+      key: 'auto',
+      label: area.auto_update ? t('geodata.actions.autoUpdateOff') : t('geodata.actions.autoUpdateOn'),
+      run: onToggleAutoUpdate,
+      disabled: area.state === 'deleting',
+    },
+  ]
+  if (hasDerived(area)) {
+    items.push({ key: 'rebuild', label: t('geodata.actions.rebuild'), run: () => onAction('rebuild'), disabled: busy })
+  }
+  if (area.features.includes('osm_data')) {
+    items.push({
+      key: 'reimport',
+      label: t('geodata.actions.reimport'),
+      run: () => onAction('reimport'),
+      disabled: busy,
+    })
+  }
+  items.push({
+    key: 'delete',
+    label: t('geodata.actions.delete'),
+    run: onDelete,
+    danger: true,
+    disabled: area.state === 'deleting',
+  })
+
+  return (
+    <div ref={ref} className="relative inline-block">
+      <button
+        type="button"
+        className={buttonClass}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={t('geodata.actions.more', { label: area.label })}
+        onClick={() => setOpen(o => !o)}
+      >
+        <MoreHorizontal size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          className="absolute right-0 z-20 mt-1 min-w-56 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 py-1 shadow-lg"
+        >
+          {items.map(item => (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={() => {
+                setOpen(false)
+                item.run()
+              }}
+              className={`block w-full px-3 py-1.5 text-left text-sm cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed ${
+                item.danger ? 'text-red-600 dark:text-red-400' : 'text-neutral-800 dark:text-neutral-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface RowProps extends Omit<AreaTableProps, 'areas'> {
+  area: GeoArea
+  now: Date
+}
+
+function AreaRow({
+  area,
+  refreshEnabled,
+  activeRun,
+  busyAreaId,
+  onAction,
+  onEdit,
+  onToggleAutoUpdate,
+  onDelete,
+  now,
+}: RowProps) {
+  const { t } = useTranslation()
+  const features = sortFeatures(area.features)
+  const hasOSM = features.includes('osm_data')
+  const autoOn = area.auto_update && refreshEnabled
+  const age = hasOSM ? ageInDays(area.osm.source_timestamp, now) : null
+  const old = age != null && age > SOURCE_AGE_HINT_DAYS
+  const derived = outdatedBuiltFrom(area)
+  const err = area.last_error
+
+  // ── State line ──
+  let stateText: string
+  switch (area.state) {
+    case 'working': {
+      const step = activeRun?.phase ? stepLabel(activeRun.phase) : null
+      const progress =
+        activeRun && activeRun.progress_total > 0 ? ` ${activeRun.progress_current}/${activeRun.progress_total}` : ''
+      stateText = step ? t('geodata.state.workingStep', { step: `${step}${progress}` }) : t('geodata.state.working')
+      break
+    }
+    case 'deleting':
+      stateText = err ? t('geodata.state.deleteFailed', { reason: areaErrorText(err) }) : t('geodata.state.deleting')
+      break
+    case 'failed': {
+      const reason = err ? areaErrorText(err) : t('geodata.state.attention')
+      stateText =
+        err?.code === GEO_ERROR_CODES.failedBeforeAdoption
+          ? reason
+          : err?.step
+            ? t('geodata.state.failed', { reason, step: stepLabel(err.step) })
+            : t('geodata.state.failedNoStep', { reason })
+      if (area.osm.has_data) stateText = t('geodata.state.withData', { text: stateText })
+      break
+    }
+    case 'attention':
+      if (err) stateText = areaErrorText(err)
+      else if (old && age != null) stateText = t('geodata.state.oldData', { age: formatAge(age) })
+      else if (derived.outdated) stateText = t('geodata.state.derivedOutdated')
+      else stateText = t('geodata.state.attention')
+      break
+    case 'pending':
+      stateText = area.continues_at
+        ? t('geodata.state.continuesAt', { step: stepLabel(area.continues_at) })
+        : area.manual_requested
+          ? t('geodata.state.pendingManual')
+          : t('geodata.state.pending')
+      break
+    default:
+      stateText = t('geodata.state.ok')
+  }
+
+  // ── Hints ──
+  const hints: ReactNode[] = []
+  if (hasOSM && !autoOn) {
+    hints.push(
+      old && age != null
+        ? t('geodata.hints.oldAutoOff', { age: formatAge(age) })
+        : area.auto_update
+          ? t('geodata.hints.scheduleOff')
+          : t('geodata.hints.autoOff'),
+    )
+  }
+  if (derived.outdated && area.state !== 'working') {
+    hints.push(
+      <span key="derived">
+        {derived.date
+          ? t('geodata.hints.derivedFrom', { date: formatDate(derived.date) })
+          : t('geodata.hints.derivedOutdated')}{' '}
+        <button type="button" className={linkButtonClass} onClick={() => onAction(area, 'rebuild')}>
+          {t('geodata.actions.rebuild')}
+        </button>
+      </span>,
+    )
+  }
+  const last = area.update.last_seconds
+  const period = area.update.period_seconds
+  if (hasOSM && autoOn && last && period && 2 * last > period / 2) {
+    hints.push(
+      t('geodata.hints.slowUpdate', {
+        duration: formatApproxDuration(last),
+        period: formatApproxDuration(period),
+        every: formatApproxDuration(2 * last),
+      }),
+    )
+  }
+  if (area.state === 'failed' && area.next_attempt_at) {
+    hints.push(t('geodata.hints.nextAttempt', { time: formatDateTime(area.next_attempt_at, now) }))
+  }
+  if (hasOSM && area.categories.length > 0) {
+    hints.push(
+      <span key="categories">
+        {t('geodata.categoriesCount', { count: area.categories.length, total: area.categories_all.length })}{' '}
+        <button
+          type="button"
+          className={linkButtonClass}
+          disabled={area.state === 'working' || area.state === 'deleting'}
+          onClick={() => onAction(area, 'all_categories')}
+        >
+          {t('geodata.actions.allCategories')}
+        </button>
+      </span>,
+    )
+  }
+
+  const primary = primaryAction(area)
+  const busy = busyAreaId === area.id
+
+  return (
+    <tr className="border-t border-neutral-200 dark:border-neutral-800" data-state={area.state}>
+      <th scope="row" className={`${tdClass} font-medium text-left`}>
+        {area.label}
+      </th>
+      <td className={tdClass}>
+        <div>{features.map(featureShortLabel).join(' · ')}</div>
+        <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {features.map((f, i) => (
+            <span key={f}>
+              {i > 0 && ' · '}
+              <FeatureStatusText feature={f} status={area.features_status[f]} />
+            </span>
+          ))}
+        </div>
+        {area.hires_dem_cells > 0 && (
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('geodata.hiresDem', { count: area.hires_dem_cells })}
+          </div>
+        )}
+      </td>
+      <td className={`${tdClass} whitespace-nowrap tabular-nums`}>
+        {hasOSM ? formatDate(area.osm.source_timestamp) : t('geodata.none')}
+      </td>
+      <td className={tdClass}>
+        <div className="flex items-start gap-1.5">
+          <StateIcon state={area.state} />
+          <span>{stateText}</span>
+        </div>
+        {hints.length > 0 && (
+          <ul className="mt-1 space-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+            {hints.map((h, i) => (
+              <li key={i}>{h}</li>
+            ))}
+          </ul>
+        )}
+      </td>
+      <td className={`${tdClass} text-right whitespace-nowrap`}>
+        <div className="inline-flex items-center gap-1.5">
+          {primary && (
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy}
+              onClick={() => onAction(area, primary.action)}
+            >
+              {primary.label}
+            </button>
+          )}
+          <RowMenu
+            area={area}
+            onEdit={() => onEdit(area)}
+            onToggleAutoUpdate={() => onToggleAutoUpdate(area)}
+            onAction={action => onAction(area, action)}
+            onDelete={() => onDelete(area)}
+          />
+        </div>
+      </td>
+    </tr>
+  )
+}
+
+export default function AreaTable({ areas, now, ...rest }: AreaTableProps) {
+  const { t } = useTranslation()
+  const at = now ?? new Date()
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr>
+            <th scope="col" className={thClass}>
+              {t('geodata.table.area')}
+            </th>
+            <th scope="col" className={thClass}>
+              {t('geodata.table.features')}
+            </th>
+            <th scope="col" className={thClass}>
+              {t('geodata.table.dataDate')}
+            </th>
+            <th scope="col" className={thClass}>
+              {t('geodata.table.state')}
+            </th>
+            <th scope="col" className={`${thClass} text-right`}>
+              <span className="sr-only">{t('geodata.table.actions')}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {areas.map(area => (
+            <AreaRow key={area.id} area={area} now={at} {...rest} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
