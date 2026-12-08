@@ -184,25 +184,11 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 			}
 		}
 	}
-	if len(jobIDs) > 0 {
-		rows, err := g.DB.Query(ctx, `SELECT id::text FROM background_jobs
-			WHERE id = ANY($1::uuid[]) AND status = 'running'`, jobIDs)
-		if err != nil {
-			return in, fmt.Errorf("read running area jobs: %w", err)
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return in, err
-			}
-			in.running[id] = true
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return in, err
-		}
+	running, err := runningAreaJobs(ctx, g.DB, jobIDs)
+	if err != nil {
+		return in, err
 	}
+	in.running = running
 	if len(sourceIDs) > 0 {
 		srcs, err := geodata.ListSources(ctx, g.DB, sourceIDs)
 		if err != nil {
@@ -227,6 +213,29 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 	}
 	in.period = g.refreshPeriod(ctx)
 	return in, nil
+}
+
+// runningAreaJobs returns which of the working jobs of areas are running,
+// read in one query.
+func runningAreaJobs(ctx context.Context, q geodata.Querier, jobIDs []string) (map[string]bool, error) {
+	running := map[string]bool{}
+	if len(jobIDs) == 0 {
+		return running, nil
+	}
+	rows, err := q.Query(ctx, `SELECT id::text FROM background_jobs
+		WHERE id = ANY($1::uuid[]) AND status = 'running'`, jobIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read running area jobs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		running[id] = true
+	}
+	return running, rows.Err()
 }
 
 // hiresDEMCells lists the HGT cells that the higher-resolution elevation

@@ -239,20 +239,26 @@ func osmSnapshotFromAreas(ctx context.Context, q geodata.Querier) (systemstatus.
 	if err != nil {
 		return systemstatus.OSMSnapshot{}, err
 	}
+	areas = slices.DeleteFunc(areas, func(a geodata.Area) bool {
+		return !a.HasFeature(geodata.FeatureOSMData) || a.HasOp(geodata.OpDelete)
+	})
+	var jobIDs []string
 	for _, a := range areas {
-		if !a.HasFeature(geodata.FeatureOSMData) || a.HasOp(geodata.OpDelete) {
-			continue
+		if a.WorkingJobID != nil {
+			jobIDs = append(jobIDs, *a.WorkingJobID)
 		}
+	}
+	running, err := runningAreaJobs(ctx, q, jobIDs)
+	if err != nil {
+		return systemstatus.OSMSnapshot{}, err
+	}
+	for _, a := range areas {
 		snap.RegionCount++
 		if a.OSMGeneration > 0 {
 			snap.ImportedCount++
 		}
-		working, err := geodata.AreaWorking(ctx, q, a)
-		if err != nil {
-			return systemstatus.OSMSnapshot{}, err
-		}
 		switch {
-		case working:
+		case a.WorkingJobID != nil && running[*a.WorkingJobID]:
 			snap.ImportingCount++
 		case a.LastError == nil:
 		case a.LastError.Code == geodata.CodeSourceTooOld:
