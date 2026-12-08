@@ -92,22 +92,24 @@ type Worker struct {
 	Volumes     []string  `json:"volumes"`
 }
 
-// Settings is the API shape of the tasks.* settings.
+// Settings is the body of GET /task-settings: an object keyed by the
+// setting keys.
 type Settings struct {
-	Timezone               string                     `json:"timezone"`
-	MaintenanceWindow      settings.MaintenanceWindow `json:"maintenance_window"`
-	MinFreeDiskGB          int64                      `json:"min_free_disk_gb"`
-	DatabaseOnDataVolume   bool                       `json:"database_on_data_volume"`
-	GeodataMaxRuntimeHours int                        `json:"geodata_max_runtime_hours"`
+	Timezone               string                     `json:"tasks.timezone"`
+	MaintenanceWindow      settings.MaintenanceWindow `json:"tasks.maintenance_window"`
+	MinFreeDiskGB          int64                      `json:"tasks.min_free_disk_gb"`
+	DatabaseOnDataVolume   bool                       `json:"tasks.database_on_data_volume"`
+	GeodataMaxRuntimeHours int                        `json:"tasks.geodata_max_runtime_hours"`
 }
 
-// SettingsPatch is the body of PUT /task-settings; nil fields stay.
-type SettingsPatch struct {
-	Timezone               *string                     `json:"timezone,omitempty"`
-	MaintenanceWindow      *settings.MaintenanceWindow `json:"maintenance_window,omitempty"`
-	MinFreeDiskGB          *int64                      `json:"min_free_disk_gb,omitempty"`
-	DatabaseOnDataVolume   *bool                       `json:"database_on_data_volume,omitempty"`
-	GeodataMaxRuntimeHours *int                        `json:"geodata_max_runtime_hours,omitempty"`
+// SettingsInput is the body of PUT /task-settings: the full object of
+// Settings; every key is required.
+type SettingsInput struct {
+	Timezone               *string                     `json:"tasks.timezone"`
+	MaintenanceWindow      *settings.MaintenanceWindow `json:"tasks.maintenance_window"`
+	MinFreeDiskGB          *int64                      `json:"tasks.min_free_disk_gb"`
+	DatabaseOnDataVolume   *bool                       `json:"tasks.database_on_data_volume"`
+	GeodataMaxRuntimeHours *int                        `json:"tasks.geodata_max_runtime_hours"`
 }
 
 // SettingsWriter persists settings; *settings.SettingsStore satisfies it.
@@ -540,7 +542,12 @@ func ParseRunCursor(c string) (time.Time, string, error) {
 // RunCursor returns the keyset cursor of r.
 func RunCursor(r Run) string { return r.StartedAt.UTC().Format(time.RFC3339Nano) + "," + r.ID }
 
-// ListRuns returns engine runs newest first (GET /task-runs).
+// engineCodes are error codes the engine stores; ListRuns reports them as
+// message_code when the run set no message of its own.
+var engineCodes = []string{CodeCancelled, CodeTimeout, CodeDiskLow, CodeInterrupted, CodeShutdown, CodePanic, "ownership_lost", "insufficient_disk"}
+
+// ListRuns returns engine runs newest first (GET /task-runs). message_code
+// is the run's own message key, else the engine code of a failure.
 func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	limit := f.Limit
 	if limit <= 0 {
@@ -568,7 +575,9 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	rows, err := e.pool.Query(ctx, `
 		SELECT id::text, task_key, schedule_id::text, triggered_by, attempt, status, phase,
 		       progress_current, progress_total, started_at, finished_at, error,
-		       metadata->>'message_code', metadata->'params', worker_id, cancellable
+		       COALESCE(metadata->>'message_code',
+		                CASE WHEN status = 'failed' AND error = ANY($9::text[]) THEN error END),
+		       metadata->'params', worker_id, cancellable
 		  FROM background_jobs
 		 WHERE task_key IS NOT NULL
 		   AND ($1 = '' OR task_key = $1)
@@ -578,7 +587,7 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 		   AND ($6::timestamptz IS NULL OR (started_at, id) < ($6::timestamptz, $7::uuid))
 		 ORDER BY started_at DESC, id DESC
 		 LIMIT $8`,
-		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit)
+		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit, engineCodes)
 	if err != nil {
 		return nil, err
 	}
@@ -645,8 +654,14 @@ func (e *Engine) GetSettings() Settings {
 	}
 }
 
-// PutSettings validates and stores a settings patch (PUT /task-settings).
-func (e *Engine) PutSettings(ctx context.Context, p SettingsPatch, adminID string) (Settings, error) {
+// PutSettings validates and stores the full settings object (PUT
+// /task-settings). A missing key or an invalid value (e.g. a window whose
+// start equals its end) is a 400 error with code invalid_settings.
+func (e *Engine) PutSettings(ctx context.Context, p SettingsInput, adminID string) (Settings, error) {
+	if p.Timezone == nil || p.MaintenanceWindow == nil || p.MinFreeDiskGB == nil ||
+		p.DatabaseOnDataVolume == nil || p.GeodataMaxRuntimeHours == nil {
+		return Settings{}, invalid(ErrCodeInvalidSettings, "all task settings are required")
+	}
 	w, ok := e.cfg.Settings.(SettingsWriter)
 	if !ok || w == nil {
 		return Settings{}, errors.New("tasks: settings store is not writable")

@@ -297,6 +297,10 @@ func (r rawJSON) MarshalJSON() ([]byte, error) { return r, nil }
 func (e *Engine) resourceFree(ctx context.Context, tx pgx.Tx, class string) (bool, error) {
 	switch class {
 	case ResourceGeodata:
+		if e.cfg.LegacyGeodataJobTypes == nil {
+			busy, err := database.GeodataSlotBusy(ctx, tx)
+			return !busy, err
+		}
 		var busy bool
 		err := tx.QueryRow(ctx, `
 			SELECT EXISTS (SELECT 1 FROM background_jobs

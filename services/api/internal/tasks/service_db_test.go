@@ -2,10 +2,14 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 func TestService_ScheduleLifecycle(t *testing.T) {
@@ -193,12 +197,60 @@ func TestService_BuiltinRefusals(t *testing.T) {
 
 func TestService_SettingsRoundTrip(t *testing.T) {
 	env := newEngineTestEnv(t)
-	a := env.engine("a")
+	store := settings.NewSettingsStore(&database.DB{Pool: env.pool}, "", "local")
+	t.Cleanup(func() {
+		_, _ = env.pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key LIKE 'tasks.%'`)
+	})
+	a := env.engine("a", func(c *Config) { c.Settings = store })
+	ctx := context.Background()
 	got := a.GetSettings()
 	if got.Timezone != "UTC" || got.MinFreeDiskGB != 10 || !got.DatabaseOnDataVolume || got.GeodataMaxRuntimeHours != 24 || got.MaintenanceWindow.Enabled {
 		t.Fatalf("defaults = %+v", got)
 	}
-	if _, err := a.PutSettings(context.Background(), SettingsPatch{}, ""); err == nil {
-		t.Fatal("a read-only settings source must be refused")
+	body, _ := json.Marshal(got)
+	want := `{"tasks.timezone":"UTC","tasks.maintenance_window":{"enabled":false,"start":"00:00","end":"06:00"},"tasks.min_free_disk_gb":10,"tasks.database_on_data_volume":true,"tasks.geodata_max_runtime_hours":24}`
+	if string(body) != want {
+		t.Fatalf("GET body = %s", body)
+	}
+	var in SettingsInput
+	if err := json.Unmarshal([]byte(`{"tasks.timezone":"Europe/Berlin","tasks.maintenance_window":{"enabled":true,"start":"22:00","end":"05:00"},"tasks.min_free_disk_gb":20,"tasks.database_on_data_volume":false,"tasks.geodata_max_runtime_hours":0}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.PutSettings(ctx, in, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Timezone != "Europe/Berlin" || !got.MaintenanceWindow.Enabled || got.MinFreeDiskGB != 20 || got.DatabaseOnDataVolume || got.GeodataMaxRuntimeHours != 0 {
+		t.Fatalf("after PUT = %+v", got)
+	}
+	bad := in
+	bad.MaintenanceWindow = &settings.MaintenanceWindow{Enabled: true, Start: "02:00", End: "02:00"}
+	if _, err := a.PutSettings(ctx, bad, ""); err == nil {
+		t.Fatal("window start = end accepted")
+	} else if te, ok := AsError(err); !ok || te.HTTPStatus() != 400 {
+		t.Fatalf("invalid window = %v", err)
+	}
+	partial := in
+	partial.Timezone = nil
+	if te, ok := AsError(func() error { _, err := a.PutSettings(ctx, partial, ""); return err }()); !ok || te.HTTPStatus() != 400 {
+		t.Fatalf("partial body = %v", te)
+	}
+}
+
+func TestService_RunMessageCodeFallsBackToEngineCode(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.register("mc", func(ctx context.Context, _ RunContext) error { <-ctx.Done(); return ctx.Err() })
+	id := env.insertSchedule(def.Key, Timing{}, dueNow())
+	a := env.engine("a")
+	ctx := context.Background()
+	a.claimPass(ctx)
+	waitFor(t, "run", func() bool { return len(env.runs(id)) == 1 })
+	if err := a.CancelRun(ctx, env.runs(id)[0].id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "cancelled", func() bool { return env.runs(id)[0].status == "failed" })
+	runs, err := a.ListRuns(ctx, RunFilter{TaskKey: def.Key, IncludeHidden: true})
+	if err != nil || len(runs) != 1 || runs[0].MessageCode == nil || *runs[0].MessageCode != CodeCancelled {
+		t.Fatalf("runs = %+v %v", runs, err)
 	}
 }
