@@ -294,10 +294,18 @@ func (db *DB) TryAcquireAdminStreamDedupLock(ctx context.Context) (func(), bool,
 // HasStreamPoints reports whether activity_streams currently stores at least
 // one row for activityID.
 func (db *DB) HasStreamPoints(ctx context.Context, activityID string) (bool, error) {
+	return hasStreamPoints(ctx, db.Pool, activityID)
+}
+
+// hasStreamPoints is HasStreamPoints on q, bounded by the stored stream time
+// range when that is valid (loadActivityStreamRows; a valid empty range
+// answers false without a statement).
+func hasStreamPoints(ctx context.Context, q Querier, activityID string) (bool, error) {
 	var stored bool
-	if err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM activity_streams WHERE activity_id = $1)`,
-		activityID).Scan(&stored); err != nil {
+	if err := loadActivityStreamRows(ctx, q, activityID,
+		`SELECT EXISTS (SELECT 1 FROM activity_streams WHERE activity_id = $1`, `)`,
+		nil, nil, func() { stored = false },
+		func(rows pgx.Rows) error { return rows.Scan(&stored) }); err != nil {
 		return false, fmt.Errorf("check stored streams: %w", err)
 	}
 	return stored, nil

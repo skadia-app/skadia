@@ -361,7 +361,7 @@ func loadValueCheckStream(ctx context.Context, q Querier, activityID string, poi
 	err := loadActivityStreamRows(ctx, q, activityID,
 		`SELECT time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m FROM activity_streams WHERE activity_id = $1`,
 		` ORDER BY time ASC, distance_m ASC NULLS LAST`,
-		[]any{pgx.QueryExecModeCacheDescribe}, alloc,
+		nil, []any{pgx.QueryExecModeCacheDescribe}, alloc,
 		func(rows pgx.Rows) error {
 			var p model.StreamPoint
 			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMS, &p.DistanceM, &p.GpsAccuracyM); err != nil {

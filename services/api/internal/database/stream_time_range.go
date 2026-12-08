@@ -43,8 +43,11 @@ import (
 // load without a time predicate. stream_time_guard_test.go keeps the
 // carrying writers honest.
 
-// streamTimeBoundSQL is the time predicate added to a load with a valid range.
-const streamTimeBoundSQL = ` AND time >= $2 AND time <= $3`
+// streamTimeBoundSQL is the time predicate added to a load with a valid
+// range; first is the number of its lower-bound parameter.
+func streamTimeBoundSQL(first int) string {
+	return fmt.Sprintf(` AND time >= $%d AND time <= $%d`, first, first+1)
+}
 
 // streamTimeRange is the stored range of one activity together with the
 // streams_rev it was read at.
@@ -76,16 +79,20 @@ func readStreamTimeRange(ctx context.Context, q Querier, activityID string) (r s
 // loadActivityStreamRows reads stream rows of one activity, every row the
 // statement head+order selects, and calls scan for each one.
 //
-// head is the statement up to its WHERE conditions; $1 is activityID and no
-// other parameter is used. order is the rest (ORDER BY …). With a valid
-// stored range the load runs as head + streamTimeBoundSQL + order, planned
-// for its values (pgx.QueryExecModeCacheDescribe), so only the chunks of the
-// range are planned. streams_rev is then read again: if a writer committed in
-// between, reset discards the scanned rows and the load runs without the
-// range. Without a valid range the load runs as head + order with
-// unboundedMode (nothing, or a pgx exec mode) before activityID, the
-// statement the caller ran before the range existed.
-func loadActivityStreamRows(ctx context.Context, q Querier, activityID, head, order string,
+// head is the statement up to the end of the WHERE conditions that select
+// the activity's activity_streams rows; order is the rest of the statement
+// (ORDER BY …, LIMIT, or the outer query around a subquery). $1 is
+// activityID and $2… are params. With a valid stored range the load runs as
+// head + streamTimeBoundSQL + order, the bound's parameters following
+// params, planned for its values (pgx.QueryExecModeCacheDescribe), so only
+// the chunks of the range are planned. streams_rev is then read again: if a
+// writer committed in between, reset discards the scanned rows and the load
+// runs without the range. Without a valid range the load runs as
+// head + order with unboundedMode (nothing, or a pgx exec mode) before
+// activityID and params, the statement the caller ran before the range
+// existed. A valid empty range runs no statement: callers of an aggregate
+// (one row even over no rows) keep the value they set for no rows.
+func loadActivityStreamRows(ctx context.Context, q Querier, activityID, head, order string, params,
 	unboundedMode []any, reset func(), scan func(pgx.Rows) error) error {
 	r, found, err := readStreamTimeRange(ctx, q, activityID)
 	if err != nil {
@@ -95,8 +102,9 @@ func loadActivityStreamRows(ctx context.Context, q Querier, activityID, head, or
 		if r.lo == nil {
 			return nil // no rows stored at r.rev
 		}
-		if err := queryActivityStreamRows(ctx, q, head+streamTimeBoundSQL+order,
-			[]any{pgx.QueryExecModeCacheDescribe, activityID, *r.lo, *r.hi}, scan); err != nil {
+		args := append(append([]any{pgx.QueryExecModeCacheDescribe, activityID}, params...), *r.lo, *r.hi)
+		if err := queryActivityStreamRows(ctx, q, head+streamTimeBoundSQL(2+len(params))+order,
+			args, scan); err != nil {
 			return err
 		}
 		var rev int64
@@ -109,7 +117,7 @@ func loadActivityStreamRows(ctx context.Context, q Querier, activityID, head, or
 		}
 		reset()
 	}
-	return queryActivityStreamRows(ctx, q, head+order, append(slices.Clone(unboundedMode), activityID), scan)
+	return queryActivityStreamRows(ctx, q, head+order, append(append(slices.Clone(unboundedMode), activityID), params...), scan)
 }
 
 func queryActivityStreamRows(ctx context.Context, q Querier, sql string, args []any, scan func(pgx.Rows) error) error {

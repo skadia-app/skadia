@@ -499,21 +499,31 @@ func (db *DB) ListActivitiesForBackfill(ctx context.Context, userID string) ([]B
 // GetStreamPointNearTime returns the stream point with GPS data closest to the
 // given time for the specified activity. Returns nil if no GPS points exist.
 func (db *DB) GetStreamPointNearTime(ctx context.Context, activityID string, t time.Time) (*model.StreamPoint, error) {
-	var sp model.StreamPoint
-	err := db.Pool.QueryRow(ctx, `
+	return getStreamPointNearTime(ctx, db.Pool, activityID, t)
+}
+
+// getStreamPointNearTime is GetStreamPointNearTime on q, bounded by the
+// stored stream time range when that is valid (loadActivityStreamRows).
+func getStreamPointNearTime(ctx context.Context, q Querier, activityID string, t time.Time) (*model.StreamPoint, error) {
+	var sp *model.StreamPoint
+	err := loadActivityStreamRows(ctx, q, activityID, `
 		SELECT time, lat, lng FROM activity_streams
-		WHERE activity_id = $1 AND lat IS NOT NULL
+		WHERE activity_id = $1 AND lat IS NOT NULL`, `
 		ORDER BY ABS(EXTRACT(EPOCH FROM (time - $2::timestamptz)))
 		LIMIT 1`,
-		activityID, t,
-	).Scan(&sp.Time, &sp.Lat, &sp.Lng)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+		[]any{t}, nil, func() { sp = nil },
+		func(rows pgx.Rows) error {
+			var p model.StreamPoint
+			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng); err != nil {
+				return err
+			}
+			sp = &p
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("get stream point near time: %w", err)
 	}
-	return &sp, nil
+	return sp, nil
 }
 
 // GetActivityClimbs returns all detected climbs for an activity.

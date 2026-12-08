@@ -2023,25 +2023,28 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 	return result.RowsAffected(), nil
 }
 
+// GetStreams returns every stored stream row of the activity in time order.
 func (db *DB) GetStreams(ctx context.Context, activityID string) ([]model.StreamResponse, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`,
-		activityID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get streams: %w", err)
-	}
-	defer rows.Close()
+	return getStreams(ctx, db.Pool, activityID)
+}
 
+// getStreams is GetStreams on q, bounded by the activity's stored stream
+// time range when that is valid (loadActivityStreamRows).
+func getStreams(ctx context.Context, q Querier, activityID string) ([]model.StreamResponse, error) {
 	var streams []model.StreamResponse
-	for rows.Next() {
-		var s model.StreamResponse
-		if err := rows.Scan(streamResponseScanDest(&s)...); err != nil {
-			return nil, fmt.Errorf("scan stream: %w", err)
-		}
-		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
-		streams = append(streams, s)
-	}
-	if err := rows.Err(); err != nil {
+	err := loadActivityStreamRows(ctx, q, activityID,
+		`SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1`, ` ORDER BY time ASC`,
+		nil, nil, func() { streams = nil },
+		func(rows pgx.Rows) error {
+			var s model.StreamResponse
+			if err := rows.Scan(streamResponseScanDest(&s)...); err != nil {
+				return fmt.Errorf("scan stream: %w", err)
+			}
+			s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
+			streams = append(streams, s)
+			return nil
+		})
+	if err != nil {
 		return nil, fmt.Errorf("get streams: %w", err)
 	}
 	if streams == nil {
@@ -2068,7 +2071,7 @@ func getStreamPoints(ctx context.Context, q Querier, activityID string) ([]model
 	var streams []model.StreamPoint
 	err := loadActivityStreamRows(ctx, q, activityID,
 		`SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1`, ` ORDER BY time ASC`,
-		nil, func() { streams = nil },
+		nil, nil, func() { streams = nil },
 		func(rows pgx.Rows) error {
 			var s model.StreamPoint
 			if err := rows.Scan(streamPointScanDest(&s)...); err != nil {
@@ -2092,30 +2095,34 @@ func getStreamPoints(ctx context.Context, q Querier, activityID string) ([]model
 // rows with the effective cumulative distance through
 // GetEffectiveStreamPointsLightweight.
 func (db *DB) GetStreamPointsLightweight(ctx context.Context, activityID string) ([]model.StreamPointLight, error) {
-	rows, err := db.Pool.Query(ctx,
+	return getStreamPointsLightweight(ctx, db.Pool, activityID)
+}
+
+// getStreamPointsLightweight is GetStreamPointsLightweight on q, bounded by
+// the stored stream time range when that is valid (loadActivityStreamRows).
+func getStreamPointsLightweight(ctx context.Context, q Querier, activityID string) ([]model.StreamPointLight, error) {
+	var points []model.StreamPointLight
+	err := loadActivityStreamRows(ctx, q, activityID,
 		`SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m
 		 FROM activity_streams
-		 WHERE activity_id = $1
+		 WHERE activity_id = $1`, `
 		 ORDER BY time ASC`,
-		activityID,
-	)
+		nil, nil, func() { points = nil },
+		func(rows pgx.Rows) error {
+			var p model.StreamPointLight
+			if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM); err != nil {
+				return fmt.Errorf("scan stream point lightweight: %w", err)
+			}
+			points = append(points, p)
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("get stream points lightweight: %w", err)
-	}
-	defer rows.Close()
-
-	var points []model.StreamPointLight
-	for rows.Next() {
-		var p model.StreamPointLight
-		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM); err != nil {
-			return nil, fmt.Errorf("scan stream point lightweight: %w", err)
-		}
-		points = append(points, p)
 	}
 	if points == nil {
 		points = []model.StreamPointLight{}
 	}
-	return points, rows.Err()
+	return points, nil
 }
 
 // ListActivityIDsForUser returns all activity IDs belonging to the given user.
@@ -2387,8 +2394,15 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 // CountStreamChannels returns the number of distinct non-NULL sensor channels
 // present in the activity_streams for the given activity (0–6).
 func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, error) {
+	return countStreamChannels(ctx, db.Pool, activityID)
+}
+
+// countStreamChannels is CountStreamChannels on q, bounded by the stored
+// stream time range when that is valid (loadActivityStreamRows). Without
+// rows the count is 0, the aggregate's value over no rows.
+func countStreamChannels(ctx context.Context, q Querier, activityID string) (int, error) {
 	var count int
-	err := db.Pool.QueryRow(ctx, `
+	err := loadActivityStreamRows(ctx, q, activityID, `
 		SELECT
 			(CASE WHEN COUNT(*) FILTER (WHERE heart_rate IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE cadence IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
@@ -2396,7 +2410,9 @@ func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, 
 			(CASE WHEN COUNT(*) FILTER (WHERE temperature_c IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE altitude_m IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE speed_ms IS NOT NULL) > 0 THEN 1 ELSE 0 END)
-		FROM activity_streams WHERE activity_id = $1`, activityID).Scan(&count)
+		FROM activity_streams WHERE activity_id = $1`, ``,
+		nil, nil, func() { count = 0 },
+		func(rows pgx.Rows) error { return rows.Scan(&count) })
 	if err != nil {
 		return 0, fmt.Errorf("count stream channels: %w", err)
 	}

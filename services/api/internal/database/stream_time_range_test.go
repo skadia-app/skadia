@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -140,6 +141,10 @@ func TestStreamTimeRange_WritersKeepItExact(t *testing.T) {
 	wantStreamTimeRange(t, "init + insert", readStoredStreamTimeRange(t, pool, id3), lo, hi)
 }
 
+// streamTimeBoundRe matches the time predicate of a bounded load
+// (streamTimeBoundSQL with any parameter numbers).
+var streamTimeBoundRe = regexp.MustCompile(` AND time >= \$\d+ AND time <= \$\d+`)
+
 // streamLoadRecorder records the statements of Query and can run a hook
 // before the first one whose SQL carries the time bound.
 type streamLoadRecorder struct {
@@ -153,7 +158,7 @@ func (r *streamLoadRecorder) Query(ctx context.Context, sql string, args ...any)
 	r.mu.Lock()
 	r.sqls = append(r.sqls, sql)
 	hook := r.onBound
-	if strings.Contains(sql, streamTimeBoundSQL) {
+	if streamTimeBoundRe.MatchString(sql) {
 		r.onBound = nil
 	} else {
 		hook = nil
@@ -172,7 +177,7 @@ func (r *streamLoadRecorder) bounded() (bounded, unbounded int) {
 		if !strings.Contains(s, "activity_streams") {
 			continue
 		}
-		if strings.Contains(s, streamTimeBoundSQL) {
+		if streamTimeBoundRe.MatchString(s) {
 			bounded++
 		} else {
 			unbounded++

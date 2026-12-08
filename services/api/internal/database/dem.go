@@ -494,7 +494,7 @@ func (db *DB) DEMCoverage(ctx context.Context, q Querier, activityID string) (DE
 		SELECT lat, lng FROM activity_streams
 		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL`, `
 		ORDER BY time`,
-		nil, func() { pts = nil },
+		nil, nil, func() { pts = nil },
 		func(rows pgx.Rows) error {
 			var p demCoveragePoint
 			if err := rows.Scan(&p.lat, &p.lng); err != nil {
