@@ -7,7 +7,6 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, RefreshCw, X } from 'l
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
-import { ApiError } from '@/api/client'
 import {
   TASK_RUNS_PAGE_SIZE,
   cancelTaskRun,
@@ -34,6 +33,7 @@ import {
   formatRunTime,
   getFailureText,
   getRunStatusLabel,
+  getTaskApiErrorText,
   getTaskDescription,
   getTaskLabel,
   getTriggeredByLabel,
@@ -252,7 +252,7 @@ function TaskSettingsForm({ settings, affectedFor, onSaved }: SettingsFormProps)
       addToast({
         type: 'error',
         title: t('tasks.settings.saveFailed'),
-        message: err instanceof Error ? err.message : undefined,
+        message: getTaskApiErrorText(err),
         duration: 0,
       })
     } finally {
@@ -564,7 +564,7 @@ export default function AdminTasksSubTab() {
       addToast({
         type: 'error',
         title: t('tasks.runNow.failed'),
-        message: err instanceof ApiError && err.status === 409 ? t('tasks.runNow.disabled') : undefined,
+        message: getTaskApiErrorText(err),
         duration: 0,
       })
     } finally {

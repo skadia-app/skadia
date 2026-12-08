@@ -10303,6 +10303,14 @@
         "label": "Actualizar datos cartográficos",
         "description": "Actualiza una tras otra todas las regiones OSM importadas."
       }
+    },
+    "errors": {
+      "disabled": "La programación está desactivada.",
+      "required": "Esta tarea es necesaria para el funcionamiento y no se puede desactivar.",
+      "timing_locked": "La programación de esta tarea la fija la configuración del servidor.",
+      "rate_limited": "Esta tarea se inició hace muy poco. Inténtalo de nuevo más tarde.",
+      "invalid_timing": "La programación no es válida.",
+      "unknown_task": "El servidor no conoce esta tarea."
     }
   }
 }

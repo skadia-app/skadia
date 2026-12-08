@@ -10303,6 +10303,14 @@
         "label": "Mettre à jour les données cartographiques",
         "description": "Met à jour toutes les régions OSM importées l'une après l'autre."
       }
+    },
+    "errors": {
+      "disabled": "La planification est désactivée.",
+      "required": "Cette tâche est nécessaire au fonctionnement et ne peut pas être désactivée.",
+      "timing_locked": "La planification de cette tâche est définie par la configuration du serveur.",
+      "rate_limited": "Cette tâche vient d'être lancée. Réessaie plus tard.",
+      "invalid_timing": "La planification n'est pas valide.",
+      "unknown_task": "Le serveur ne connaît pas cette tâche."
     }
   }
 }
