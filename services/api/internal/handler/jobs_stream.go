@@ -49,7 +49,7 @@ func sseRelease(userID string) {
 const maxSSEErrorLen = 200
 
 func (h *Handler) collectJobsPayload(ctx context.Context, userID string, includeCounts bool) ([]byte, error) {
-	jobs, err := h.DB.ListActiveBackgroundJobs(ctx, userID)
+	jobs, err := h.DB.ListActiveBackgroundJobs(ctx, userID, false, nil)
 	if err != nil {
 		return nil, err
 	}
