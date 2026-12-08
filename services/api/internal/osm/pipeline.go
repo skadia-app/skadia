@@ -1199,6 +1199,31 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	reporter.SetPhase("merge")
 	reporter.SetProgress(0)
 
+	// The source file's size and replication fields are read once, before the
+	// merge transaction opens: the header is the file's first block, so this
+	// is cheap, and nothing slow runs while the transaction holds its locks.
+	var pbfSize int64
+	if pbfInfo, err := os.Stat(pbfPath); err == nil {
+		pbfSize = pbfInfo.Size()
+	}
+	var replURLArg *string
+	var replSeqArg *int
+	var dataDate *time.Time
+	if hdr, err := ReadPBFHeader(pbfPath); err != nil {
+		slog.Warn("osm import: source header unreadable, replication fields not updated",
+			"region", regionID, "error", err)
+	} else {
+		if hdr.ReplicationURL != "" {
+			replURLArg = &hdr.ReplicationURL
+		}
+		if hdr.Sequence != 0 {
+			replSeqArg = &hdr.Sequence
+		}
+		if !hdr.Timestamp.IsZero() {
+			dataDate = &hdr.Timestamp
+		}
+	}
+
 	// attemptMerge runs clearRegionData + importRegionFromStaging in one TX.
 	attemptMerge := func() error {
 		tx, err := p.Pool.Begin(ctx)
@@ -1216,23 +1241,6 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 
 		// Update osm_import_regions INSIDE the transaction
 		durationS := int(time.Since(importStart).Seconds())
-		pbfInfo, _ := os.Stat(pbfPath)
-		var pbfSize int64
-		if pbfInfo != nil {
-			pbfSize = pbfInfo.Size()
-		}
-		replURL, replSeq, _ := extractReplicationInfo(pbfPath)
-		dataDate, _ := ExtractReplicationTimestamp(pbfPath)
-
-		var replURLArg *string
-		if replURL != "" {
-			replURLArg = &replURL
-		}
-		var replSeqArg *int
-		if replSeq != 0 {
-			replSeqArg = &replSeq
-		}
-
 		if _, err := tx.Exec(ctx, `
 			UPDATE osm_import_regions SET
 				status = 'imported', imported_at = now(),
