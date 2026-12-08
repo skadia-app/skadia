@@ -701,7 +701,10 @@ func (g *GeodataHandler) AreaAction(w http.ResponseWriter, r *http.Request) {
 	if !decodeGeodataBody(w, r, &req, true) {
 		return
 	}
-	a, err := fn(r.Context(), g.DB, id, geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck})
+	a, err := fn(r.Context(), g.DB, id, geodata.ActionOptions{
+		IgnoreDisk:     req.IgnoreDiskCheck,
+		BuildsSegments: g.policyReader()().BuildsSegments(),
+	})
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
