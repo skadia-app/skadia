@@ -245,12 +245,14 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	indexes.Retry = []time.Duration{osmIndexRetry}
 	if !d.osmIndexMaintenance {
 		indexes.Enabled = func() (bool, string) { return false, reasonOSMIndexMaintenanceOff }
+		indexes.DisabledCode = "osm_index_maintenance_off"
 	}
 	register(indexes)
 
 	retention := lightClusterTask(taskJobRetention, dailyTiming("04:30"), false, d.jobRetention)
 	if !d.jobRetentionEnabled {
 		retention.Enabled = func() (bool, string) { return false, reasonJobRetentionDisabled }
+		retention.DisabledCode = "job_retention_off"
 	}
 	register(retention)
 

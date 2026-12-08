@@ -23,19 +23,23 @@ import (
 
 // TaskInfo is one entry of GET /tasks.
 type TaskInfo struct {
-	Key             string       `json:"key"`
-	JobType         string       `json:"job_type"`
-	Scope           string       `json:"scope"`
-	Locality        string       `json:"locality"`
-	Resource        string       `json:"resource"`
-	Requests        []string     `json:"requests"`
-	Hidden          bool         `json:"hidden"`
-	UserSchedulable bool         `json:"user_schedulable"`
-	MinIntervalS    int64        `json:"min_interval_s"`
-	Enabled         bool         `json:"enabled"`
-	DisabledReason  string       `json:"disabled_reason,omitempty"`
-	InstanceEveryS  int64        `json:"instance_every_s,omitempty"`
-	ParamFields     []ParamField `json:"param_fields"`
+	Key             string   `json:"key"`
+	JobType         string   `json:"job_type"`
+	Scope           string   `json:"scope"`
+	Locality        string   `json:"locality"`
+	Resource        string   `json:"resource"`
+	Requests        []string `json:"requests"`
+	Hidden          bool     `json:"hidden"`
+	UserSchedulable bool     `json:"user_schedulable"`
+	MinIntervalS    int64    `json:"min_interval_s"`
+	Enabled         bool     `json:"enabled"`
+	DisabledReason  string   `json:"disabled_reason,omitempty"`
+	// DisabledReasonCode is a stable code for DisabledReason: the
+	// definition's DisabledCode, else DisabledByServerConfig; empty while the
+	// task is enabled.
+	DisabledReasonCode string       `json:"disabled_reason_code,omitempty"`
+	InstanceEveryS     int64        `json:"instance_every_s,omitempty"`
+	ParamFields        []ParamField `json:"param_fields"`
 }
 
 // Schedule is the API shape of a task_schedules row.
@@ -59,6 +63,10 @@ type Schedule struct {
 	RunningJobID        *string         `json:"running_job_id"`
 	RerunRequested      bool            `json:"rerun_requested"`
 	OwnerUserID         *string         `json:"owner_user_id,omitempty"`
+	// LastMessageCode and LastParams are the message of the last run, as
+	// Run.MessageCode and Run.Params report it; null and {} without one.
+	LastMessageCode *string         `json:"last_message_code"`
+	LastParams      json.RawMessage `json:"last_params"`
 }
 
 // Run is the API shape of an engine run (background_jobs row with task_key).
@@ -79,7 +87,18 @@ type Run struct {
 	Params          json.RawMessage `json:"params"`
 	WorkerID        *string         `json:"worker_id"`
 	Cancellable     bool            `json:"cancellable"`
+	// Skipped marks a run that ended without work (completed, SkippedError);
+	// SkipReason is its reason.
+	Skipped    bool    `json:"skipped"`
+	SkipReason *string `json:"skip_reason"`
+	// CancelRequested is true once a cancellation was requested for a
+	// running run; the owning worker stops it at its next heartbeat.
+	CancelRequested bool `json:"cancel_requested"`
 }
+
+// DisabledByServerConfig is TaskInfo.DisabledReasonCode of a task that the
+// server configuration switched off (Definition.Enabled).
+const DisabledByServerConfig = "server_config"
 
 // Worker is one entry of GET /task-workers.
 type Worker struct {
@@ -168,6 +187,11 @@ func (e *Engine) ListTasks() []TaskInfo {
 			ti.Enabled, ti.DisabledReason = d.Enabled()
 			if ti.Enabled {
 				ti.DisabledReason = ""
+			} else {
+				ti.DisabledReasonCode = d.DisabledCode
+				if ti.DisabledReasonCode == "" {
+					ti.DisabledReasonCode = DisabledByServerConfig
+				}
 			}
 		}
 		if d.Locality == Instance {
@@ -182,6 +206,32 @@ func (e *Engine) ListTasks() []TaskInfo {
 // Schedules
 // ---------------------------------------------------------------------------
 
+// lastRunCols is appended to scheduleCols (and runningJobCol) where the API
+// shape needs the message of the last run.
+var lastRunCols = `(SELECT ` + runMessageCodeExpr + ` FROM background_jobs j WHERE j.id = s.last_job_id),
+	(SELECT j.metadata->'params' FROM background_jobs j WHERE j.id = s.last_job_id)`
+
+// runMessageCodeExpr is a run's own message key, else the engine code of a
+// failure (columns of background_jobs aliased j).
+var runMessageCodeExpr = `COALESCE(j.metadata->>'message_code',
+	CASE WHEN j.status = 'failed' AND j.error = ANY('{` + engineCodesLiteral + `}'::text[]) THEN j.error END)`
+
+// scheduleView is a schedule row with what the API shape adds to it.
+type scheduleView struct {
+	scheduleRow
+	lastMessageCode *string
+	lastParams      []byte
+}
+
+func (e *Engine) toScheduleView(v scheduleView) Schedule {
+	out := e.toSchedule(v.scheduleRow)
+	out.LastMessageCode = v.lastMessageCode
+	if len(v.lastParams) > 0 && string(v.lastParams) != "null" {
+		out.LastParams = v.lastParams
+	}
+	return out
+}
+
 func (e *Engine) toSchedule(s scheduleRow) Schedule {
 	def, _ := e.cat.Lookup(s.TaskKey)
 	out := Schedule{
@@ -194,6 +244,7 @@ func (e *Engine) toSchedule(s scheduleRow) Schedule {
 	if len(out.Params) == 0 {
 		out.Params = json.RawMessage("{}")
 	}
+	out.LastParams = json.RawMessage("{}")
 	if s.Scope == ScopeUser {
 		out.OwnerUserID = s.UserID
 	}
@@ -206,11 +257,22 @@ func (e *Engine) toSchedule(s scheduleRow) Schedule {
 
 // GetSchedule returns one schedule.
 func (e *Engine) GetSchedule(ctx context.Context, id string) (Schedule, error) {
-	s, _, err := e.loadSchedule(ctx, id)
+	if _, err := uuid.Parse(id); err != nil {
+		return Schedule{}, notFound(ErrCodeNotFound)
+	}
+	var v scheduleView
+	var running *string
+	s, err := scanSchedule(e.pool.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`, `+lastRunCols+`
+		FROM task_schedules s WHERE s.id = $1::uuid`, id), &running, &v.lastMessageCode, &v.lastParams)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Schedule{}, notFound(ErrCodeNotFound)
+	}
 	if err != nil {
 		return Schedule{}, err
 	}
-	return e.toSchedule(s), nil
+	s.RunningJobID = running
+	v.scheduleRow = s
+	return e.toScheduleView(v), nil
 }
 
 // ListSchedules returns the schedules of scope ("system", "user" or "" for both).
@@ -218,7 +280,7 @@ func (e *Engine) ListSchedules(ctx context.Context, scope string) ([]Schedule, e
 	if scope != "" && scope != ScopeSystem && scope != ScopeUser {
 		return nil, invalid(ErrCodeInvalidRequest, "scope must be system or user")
 	}
-	rows, err := e.pool.Query(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`
+	rows, err := e.pool.Query(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`, `+lastRunCols+`
 		FROM task_schedules s
 		WHERE ($1 = '' OR s.scope = $1)
 		ORDER BY s.task_key, s.created_at, s.id`, scope)
@@ -229,12 +291,14 @@ func (e *Engine) ListSchedules(ctx context.Context, scope string) ([]Schedule, e
 	out := []Schedule{}
 	for rows.Next() {
 		var running *string
-		s, err := scanSchedule(rows, &running)
+		var v scheduleView
+		s, err := scanSchedule(rows, &running, &v.lastMessageCode, &v.lastParams)
 		if err != nil {
 			return nil, err
 		}
 		s.RunningJobID = running
-		out = append(out, e.toSchedule(s))
+		v.scheduleRow = s
+		out = append(out, e.toScheduleView(v))
 	}
 	return out, rows.Err()
 }
@@ -553,6 +617,10 @@ func RunCursor(r Run) string { return r.StartedAt.UTC().Format(time.RFC3339Nano)
 // message_code when the run set no message of its own.
 var engineCodes = []string{CodeCancelled, CodeTimeout, CodeDiskLow, CodeInterrupted, CodeShutdown, CodePanic, "ownership_lost", "insufficient_disk"}
 
+// engineCodesLiteral is engineCodes as the body of a text[] literal (the
+// codes contain no characters that need quoting).
+var engineCodesLiteral = strings.Join(engineCodes, ",")
+
 // ListRuns returns engine runs newest first (GET /task-runs). message_code
 // is the run's own message key, else the engine code of a failure.
 func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
@@ -584,7 +652,9 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 		       progress_current, progress_total, started_at, finished_at, error,
 		       COALESCE(metadata->>'message_code',
 		                CASE WHEN status = 'failed' AND error = ANY($9::text[]) THEN error END),
-		       metadata->'params', worker_id, cancellable
+		       metadata->'params', worker_id, cancellable,
+		       COALESCE(metadata->'skipped' = 'true'::jsonb, false), metadata->>'skip_reason',
+		       status = 'running' AND cancel_requested_at IS NOT NULL
 		  FROM background_jobs
 		 WHERE task_key IS NOT NULL
 		   AND ($1 = '' OR task_key = $1)
@@ -603,7 +673,8 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 		var params []byte
 		err := r.Scan(&x.ID, &x.TaskKey, &x.ScheduleID, &x.TriggeredBy, &x.Attempt, &x.Status, &x.Phase,
 			&x.ProgressCurrent, &x.ProgressTotal, &x.StartedAt, &x.FinishedAt, &x.Error,
-			&x.MessageCode, &params, &x.WorkerID, &x.Cancellable)
+			&x.MessageCode, &params, &x.WorkerID, &x.Cancellable,
+			&x.Skipped, &x.SkipReason, &x.CancelRequested)
 		if len(params) > 0 {
 			x.Params = params
 		} else {
