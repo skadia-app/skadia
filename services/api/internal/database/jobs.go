@@ -267,6 +267,11 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 	if (!failed && opts.SuppressSuccessNotification) || (failed && opts.SuppressFailureNotification) {
 		return nil
 	}
+	// A job an admin cancelled or an orderly shutdown stopped did not fail
+	// on its own: nobody is notified.
+	if failed && jobStopNotNotified(errorText) {
+		return nil
+	}
 
 	// Create completion notification
 	var userID, jobType string
@@ -321,12 +326,29 @@ func jobCompletionTitle(_ string, entityName *string, failed bool) string {
 	return label + " abgeschlossen"
 }
 
+// jobStopNotNotified reports whether a job's error text names a stop that
+// notifies nobody: an admin's cancellation or an orderly shutdown.
+func jobStopNotNotified(errText string) bool {
+	return errText == "cancelled" || errText == "shutdown"
+}
+
 func jobCompletionNotificationData(jobType string, entityName *string, failed bool) ([]byte, error) {
+	return completionNotificationData(jobType, entityName, failed, false)
+}
+
+// completionNotificationData builds the notification data. system marks the
+// failure notification of an installation job sent to admins
+// (params.system), so its deduplication does not match the admin's own
+// jobs of the same type.
+func completionNotificationData(jobType string, entityName *string, failed, system bool) ([]byte, error) {
 	key := "notifications.jobs.completed"
 	if failed {
 		key = "notifications.jobs.failed"
 	}
 	params := map[string]any{"jobType": jobType}
+	if system {
+		params["system"] = true
+	}
 	if entityName != nil && *entityName != "" {
 		params["entityName"] = *entityName
 	}
@@ -348,7 +370,7 @@ const SystemJobFailureNotifyWindow = 24 * time.Hour
 // q may be a transaction, so the scheduler can notify inside its completion
 // transaction.
 func NotifyAdminsOfSystemJobFailure(ctx context.Context, q Querier, jobType string, entityName *string, errMsg string) error {
-	if errMsg == "cancelled" || errMsg == "shutdown" {
+	if jobStopNotNotified(errMsg) {
 		return nil
 	}
 	rows, err := q.Query(ctx, `SELECT id::text FROM users WHERE is_admin AND deleted_at IS NULL ORDER BY id`)
@@ -363,12 +385,18 @@ func NotifyAdminsOfSystemJobFailure(ctx context.Context, q Querier, jobType stri
 		return nil
 	}
 	title := jobCompletionTitle(jobType, entityName, true)
-	payload, err := jobCompletionNotificationData(jobType, entityName, true)
+	payload, err := completionNotificationData(jobType, entityName, true, true)
 	if err != nil {
 		return fmt.Errorf("marshal notification data: %w", err)
 	}
+	// One transaction-scoped lock per job type serializes concurrent
+	// notifications of the same type, so two failing jobs cannot both pass
+	// the deduplication check.
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('skadia.notify.system_failure.' || $1))`, jobType); err != nil {
+		return fmt.Errorf("lock notification dedup: %w", err)
+	}
 	for _, adminID := range adminIDs {
-		recent, err := hasRecentJobFailureNotification(ctx, q, adminID, jobType, SystemJobFailureNotifyWindow)
+		recent, err := hasRecentSystemFailureNotification(ctx, q, adminID, jobType, SystemJobFailureNotifyWindow)
 		if err != nil {
 			return err
 		}
@@ -383,6 +411,26 @@ func NotifyAdminsOfSystemJobFailure(ctx context.Context, q Querier, jobType stri
 		}
 	}
 	return nil
+}
+
+// hasRecentSystemFailureNotification reports whether the admin got a system
+// failure notification for jobType within window; notifications about the
+// admin's own jobs of that type do not count.
+func hasRecentSystemFailureNotification(ctx context.Context, q Querier, adminID, jobType string, window time.Duration) (bool, error) {
+	var exists bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			FROM notifications
+			WHERE user_id = $1
+			  AND category = 'job_error'
+			  AND data->'params'->>'jobType' = $2
+			  AND (data->'params'->'system') = 'true'::jsonb
+			  AND created_at > NOW() - ($3::double precision * INTERVAL '1 second')
+		)`,
+		adminID, jobType, window.Seconds(),
+	).Scan(&exists)
+	return exists, err
 }
 
 // HasRecentJobFailureNotification reports whether a job_error notification for

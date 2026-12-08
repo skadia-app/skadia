@@ -43,20 +43,27 @@ func (e *Engine) RequestRun(ctx context.Context, builtinKey string, mode Request
 // request applies a run request to the schedule selected by where/arg.
 // check runs on the locked row before any write (run-now rules).
 func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMode, requestedBy *string,
-	check func(s scheduleRow, running bool) error) (RequestResult, error) {
+	check func(s scheduleRow, now time.Time) error) (RequestResult, error) {
 	tx, err := e.pool.Begin(ctx)
 	if err != nil {
 		return RequestResult{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	var running *string
-	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`
-		FROM task_schedules s WHERE `+where+` FOR UPDATE`, arg), &running)
+	var now time.Time
+	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, now()
+		FROM task_schedules s WHERE `+where+` FOR UPDATE`, arg), &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RequestResult{}, notFound(ErrCodeNotFound)
 	}
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("load schedule: %w", err)
+	}
+	// The active run is read in a statement of its own, after the lock: a
+	// statement that waited for the lock keeps its old snapshot and would
+	// miss a claim or a completion that committed meanwhile.
+	running, err := activeRunID(ctx, tx, s.ID)
+	if err != nil {
+		return RequestResult{}, err
 	}
 	if !s.Enabled || s.Retired {
 		if mode == Automatic {
@@ -69,7 +76,7 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 		return RequestResult{}, conflict(ErrCodeDisabled, "schedule is disabled")
 	}
 	if check != nil {
-		if err := check(s, running != nil); err != nil {
+		if err := check(s, now); err != nil {
 			return RequestResult{}, err
 		}
 	}
@@ -108,9 +115,10 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 }
 
 // RunNow is the admin's run-now (POST …/run-now): it refuses disabled and
-// retired schedules, calls the task's RunNow hook, then requests a manual run
-// with requested_by. User-scope schedules are refused within MinInterval/4
-// of their last start (429).
+// retired schedules and tasks the server configuration switched off
+// (Definition.Enabled), calls the task's RunNow hook, then requests a manual
+// run with requested_by. User-scope schedules are refused within
+// MinInterval/4 of their last start (429), measured on the database clock.
 func (e *Engine) RunNow(ctx context.Context, scheduleID, requestedBy string) (RequestResult, error) {
 	s, _, err := e.loadSchedule(ctx, scheduleID)
 	if err != nil {
@@ -126,14 +134,24 @@ func (e *Engine) RunNow(ctx context.Context, scheduleID, requestedBy string) (Re
 	if !ok || def.Locality != Cluster {
 		return RequestResult{}, conflict(ErrCodeUnknownTask, "task %q is not known to this server", s.TaskKey)
 	}
-	tooSoon := func(s scheduleRow, _ bool) error {
+	if def.Enabled != nil {
+		// The claim would leave such a run due for good.
+		if ok, reason := def.Enabled(); !ok {
+			return RequestResult{}, conflict(ErrCodeTaskDisabled, "task is switched off by the server configuration: %s", reason)
+		}
+	}
+	tooSoon := func(s scheduleRow, now time.Time) error {
 		if s.Scope == ScopeUser && def.MinInterval > 0 && s.LastRunAt != nil &&
-			time.Since(*s.LastRunAt) < def.MinInterval/4 {
+			now.Sub(*s.LastRunAt) < def.MinInterval/4 {
 			return &Error{Class: ClassTooManyRequests, Code: ErrCodeTooSoon, Message: "last run started too recently"}
 		}
 		return nil
 	}
-	if err := tooSoon(s, false); err != nil {
+	var now time.Time
+	if err := e.pool.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return RequestResult{}, err
+	}
+	if err := tooSoon(s, now); err != nil {
 		return RequestResult{}, err
 	}
 	if def.RunNow != nil {

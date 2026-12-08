@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 // Schedule kinds.
@@ -121,7 +123,7 @@ func (t Timing) Validate() error {
 		if t.Timezone == "" {
 			return timingErr("timezone is required")
 		}
-		if _, err := time.LoadLocation(t.Timezone); err != nil {
+		if _, err := settings.LoadZone(t.Timezone); err != nil {
 			return timingErr("unknown timezone %q", t.Timezone)
 		}
 		if t.Anchor != "" {
@@ -136,7 +138,7 @@ func (t Timing) Validate() error {
 			return timingErr("run_at is required")
 		}
 		if t.Timezone != "" {
-			if _, err := time.LoadLocation(t.Timezone); err != nil {
+			if _, err := settings.LoadZone(t.Timezone); err != nil {
 				return timingErr("unknown timezone %q", t.Timezone)
 			}
 		}
