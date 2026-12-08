@@ -181,8 +181,6 @@ export interface Activity {
   lift_detection_heuristic_override?: boolean | null
   // ISO timestamp; null = user has not yet reviewed lift candidates.
   lifts_acknowledged_at?: string | null
-  elevation_source?: string | null
-  distance_source?: string | null
   // Multisport parent/child
   parent_id?: string | null
   child_count?: number

@@ -4095,34 +4095,7 @@
       }
     },
     "dataCorrections": {
-      "title": "Datenkorrekturen",
-      "elevation": "Höhe",
-      "distance": "Distanz",
-      "source": "Quelle",
-      "device": "Gerät",
-      "applyDemTitle": "Höhe via DEM-Raster (EEA-10) korrigieren",
-      "applyDem": "DEM-Korrektur anwenden",
-      "resetElevationTitle": "GPS-Höhenwerte aus Originaldatei wiederherstellen",
-      "resetToGps": "Auf GPS zurücksetzen",
-      "computeDistanceTitle": "Distanz aus GPS-Track via Haversine neu berechnen",
-      "computeFromGps": "Aus GPS berechnen",
-      "resetDistanceTitle": "Originaldistanz aus der Aktivitätsdatei wiederherstellen",
-      "reset": "Zurücksetzen",
-      "toasts": {
-        "elevationCorrectionStarted": "DEM-Höhenkorrektur gestartet",
-        "elevationCorrectionMessage": "Im Hintergrund wird die Höhe korrigiert.",
-        "elevationCorrectionFailed": "DEM-Korrektur fehlgeschlagen",
-        "elevationResetStarted": "Höhe wird zurückgesetzt",
-        "elevationResetMessage": "GPS-Höhenwerte werden aus der Originaldatei wiederhergestellt.",
-        "elevationResetFailed": "Höhen-Reset fehlgeschlagen",
-        "distanceCorrectionStarted": "Distanzkorrektur gestartet",
-        "distanceCorrectionMessage": "Distanz wird aus GPS-Track neu berechnet.",
-        "distanceCorrectionFailed": "Distanzkorrektur fehlgeschlagen",
-        "distanceResetStarted": "Distanz wird zurückgesetzt",
-        "distanceResetMessage": "Originaldistanz aus der Datei wird wiederhergestellt.",
-        "distanceResetFailed": "Distanz-Reset fehlgeschlagen",
-        "retry": "Bitte erneut versuchen."
-      }
+      "title": "Datenkorrekturen"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} Fahrzeuge erkannt",

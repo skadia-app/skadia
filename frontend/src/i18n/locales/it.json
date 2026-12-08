@@ -4095,34 +4095,7 @@
       }
     },
     "dataCorrections": {
-      "title": "Correzioni dati",
-      "elevation": "Quota",
-      "distance": "Distanza",
-      "source": "Fonte",
-      "device": "Dispositivo",
-      "applyDemTitle": "Correggi la quota tramite raster DEM (EEA-10)",
-      "applyDem": "Applica correzione DEM",
-      "resetElevationTitle": "Ripristina i valori quota GPS dal file originale",
-      "resetToGps": "Ripristina a GPS",
-      "computeDistanceTitle": "Ricalcola la distanza dal track GPS tramite Haversine",
-      "computeFromGps": "Calcola da GPS",
-      "resetDistanceTitle": "Ripristina la distanza originale dal file attività",
-      "reset": "Ripristina",
-      "toasts": {
-        "elevationCorrectionStarted": "Correzione quota DEM avviata",
-        "elevationCorrectionMessage": "La quota viene corretta in background.",
-        "elevationCorrectionFailed": "Correzione DEM non riuscita",
-        "elevationResetStarted": "Ripristino quota in corso",
-        "elevationResetMessage": "I valori quota GPS vengono ripristinati dal file originale.",
-        "elevationResetFailed": "Ripristino quota non riuscito",
-        "distanceCorrectionStarted": "Correzione distanza avviata",
-        "distanceCorrectionMessage": "La distanza viene ricalcolata dal track GPS.",
-        "distanceCorrectionFailed": "Correzione distanza non riuscita",
-        "distanceResetStarted": "Ripristino distanza in corso",
-        "distanceResetMessage": "La distanza originale dal file viene ripristinata.",
-        "distanceResetFailed": "Ripristino distanza non riuscito",
-        "retry": "Riprova."
-      }
+      "title": "Correzioni dati"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} veicoli rilevati",

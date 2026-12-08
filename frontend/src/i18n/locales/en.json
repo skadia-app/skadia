@@ -4095,34 +4095,7 @@
       }
     },
     "dataCorrections": {
-      "title": "Data corrections",
-      "elevation": "Elevation",
-      "distance": "Distance",
-      "source": "Source",
-      "device": "Device",
-      "applyDemTitle": "Correct elevation via DEM raster (EEA-10)",
-      "applyDem": "Apply DEM correction",
-      "resetElevationTitle": "Restore GPS elevation values from original file",
-      "resetToGps": "Reset to GPS",
-      "computeDistanceTitle": "Recalculate distance from GPS track via Haversine",
-      "computeFromGps": "Compute from GPS",
-      "resetDistanceTitle": "Restore original distance from the activity file",
-      "reset": "Reset",
-      "toasts": {
-        "elevationCorrectionStarted": "DEM elevation correction started",
-        "elevationCorrectionMessage": "Elevation is being corrected in the background.",
-        "elevationCorrectionFailed": "DEM correction failed",
-        "elevationResetStarted": "Elevation is being reset",
-        "elevationResetMessage": "GPS elevation values are being restored from the original file.",
-        "elevationResetFailed": "Elevation reset failed",
-        "distanceCorrectionStarted": "Distance correction started",
-        "distanceCorrectionMessage": "Distance is being recalculated from the GPS track.",
-        "distanceCorrectionFailed": "Distance correction failed",
-        "distanceResetStarted": "Distance is being reset",
-        "distanceResetMessage": "Original distance from the file is being restored.",
-        "distanceResetFailed": "Distance reset failed",
-        "retry": "Please try again."
-      }
+      "title": "Data corrections"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} vehicles detected",
