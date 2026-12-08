@@ -96,10 +96,13 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 func TestPlan_MeasuredRates(t *testing.T) {
 	a := newPlanArea(FeatureOSMData, FeatureElevation)
 	r := rates{
-		secPerMB:     map[StepID]float64{StepSourceFetch: 1, StepOSMImport: 2, StepOSMEnrich: 0.5},
-		secPerCell:   map[StepID]float64{StepDEMDownload: 30},
-		bytesPerCell: map[CellKind]float64{KindDEMCell: 20 * mb},
-		dbPerByte:    4, dbPeakPerByte: 6,
+		secPerMB: map[StepID]float64{StepOSMImport: 2, StepOSMEnrich: 0.5},
+		// The planned fetch is a download: the much slower patch rate is
+		// not used for it.
+		secPerMBFetch: map[string]float64{FetchDownload: 1, FetchPatch: 50},
+		secPerCell:    map[StepID]float64{StepDEMDownload: 30},
+		bytesPerCell:  map[CellKind]float64{KindDEMCell: 20 * mb},
+		dbPerByte:     4, dbPeakPerByte: 6,
 	}
 	p, _ := planSteps(a, planTestInputs(false), r, nil)
 	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {

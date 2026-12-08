@@ -357,6 +357,9 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 	prog := newStepProgress(in.Reporter)
 	var res StepResult
 	acted := false
+	// kinds collects how each source was handled; "" for one recorded from
+	// disk or left as it was (StepStats.Fetch).
+	kinds := map[string]bool{}
 	for _, id := range a.SourceIDs {
 		i := slices.IndexFunc(srcs, func(x Source) bool { return x.ID == id })
 		if i < 0 {
@@ -389,6 +392,7 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 				slog.Info("geodata: source file found complete on disk, recorded", "source", id, "bytes", oldSize)
 				// Nothing on disk changed now: no version bump for it.
 				acted = true
+				kinds[""] = true
 				res.Stats.SourceBytes += oldSize
 				continue
 			}
@@ -397,10 +401,13 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 		var size int64
 		switch {
 		case !present || in.Work.HasOp(OpRedownload):
+			kinds[FetchDownload] = true
 			size, err = s.download(ctx, src, path, prog)
 		case in.Work.RefreshAt != nil:
+			kinds[FetchPatch] = true
 			size, err = s.patch(ctx, in, src, path, prog)
 		default:
+			kinds[""] = true
 			res.Stats.SourceBytes += oldSize
 			continue
 		}
@@ -423,6 +430,11 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 	}
 	if !acted {
 		return StepResult{NoWork: true}, nil
+	}
+	if len(kinds) == 1 {
+		for k := range kinds {
+			res.Stats.Fetch = k
+		}
 	}
 	return res, nil
 }

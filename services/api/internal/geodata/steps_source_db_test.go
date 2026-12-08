@@ -52,7 +52,8 @@ func TestSteps_SourceFileOnDiskIsRecordedNotDownloaded(t *testing.T) {
 	h.exec(`UPDATE geo_sources SET download_validator = 'v-old' WHERE id = 'st-adopt'`)
 
 	res, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1}})
-	if err != nil || res.NoWork || res.Stats.SourceBytes != int64(len(data)) {
+	// Recorded from disk: neither a download nor a patch to learn from.
+	if err != nil || res.NoWork || res.Stats.SourceBytes != int64(len(data)) || res.Stats.Fetch != "" {
 		t.Fatalf("fetch: %+v %v", res, err)
 	}
 	if len(e.fetch.downloads) != 0 {

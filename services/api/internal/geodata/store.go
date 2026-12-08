@@ -82,7 +82,17 @@ type StepStats struct {
 	DBPeakBytes int64            `json:"db_peak_bytes,omitempty"`
 	SourceBytes int64            `json:"source_bytes,omitempty"`
 	Cells       int              `json:"cells,omitempty"`
+	// Fetch is how source_fetch got every source of the step: FetchDownload
+	// or FetchPatch; empty when the sources were handled differently, so
+	// that the rate of each kind is learned only from runs of that kind.
+	Fetch string `json:"fetch,omitempty"`
 }
+
+// The kinds of a source_fetch run (StepStats.Fetch).
+const (
+	FetchDownload = "download"
+	FetchPatch    = "patch"
+)
 
 // Attempt records how far one piece of work on an area has come. It is
 // bound to the revision, refresh flag and ops captured when the area
