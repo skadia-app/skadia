@@ -384,7 +384,26 @@ export interface GeoDefaults {
   offered?: {
     derived_rebuild?: GeoDerivedRebuild[]
     brouter_mode?: GeoBRouterMode[]
+    /** Pairs of offered values that are not offered together (PUT refuses them with 422). */
+    excluded?: GeoPolicyPair[]
   }
+}
+
+/** One combination of the two derived data settings. */
+export interface GeoPolicyPair {
+  derived_rebuild: GeoDerivedRebuild
+  brouter_mode: GeoBRouterMode
+}
+
+/** Whether the server does not offer `derivedRebuild` together with `brouterMode`. */
+export function policyCombinationExcluded(
+  defaults: GeoDefaults | undefined,
+  derivedRebuild: GeoDerivedRebuild | undefined,
+  brouterMode: GeoBRouterMode | undefined,
+): boolean {
+  return (defaults?.offered?.excluded ?? []).some(
+    p => p.derived_rebuild === derivedRebuild && p.brouter_mode === brouterMode,
+  )
 }
 
 /** Body of `PUT /defaults`: every field optional; a value not offered is refused (422). */

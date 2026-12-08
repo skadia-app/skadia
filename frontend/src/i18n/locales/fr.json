@@ -10617,7 +10617,8 @@
       "invalid_area": "La zone n'est pas valide.",
       "body_too_large": "La requête est trop volumineuse.",
       "settings_unavailable": "Les paramètres des géodonnées n'ont pas pu être lus.",
-      "value_not_offered": "Ce serveur ne propose pas cette valeur. Recharge la page et choisis une valeur proposée."
+      "value_not_offered": "Ce serveur ne propose pas cette valeur. Recharge la page et choisis une valeur proposée.",
+      "value_combination_not_offered": "Cette combinaison n'est pas proposée : avec des segments de routage construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit. Recharge la page et choisis un autre réglage."
     },
     "storage": {
       "label": "Stockage :",
@@ -10813,6 +10814,7 @@
       },
       "notOffered": "{{label}} (n'est plus proposé)",
       "buildWarning": "Les segments téléchargés sont remplacés par des segments construits ici. Ceux-ci ne contiennent que les données cartographiques des zones de ce serveur ; des itinéraires au-delà de leurs limites peuvent manquer.",
+      "combinationHint": "« À chaque mise à jour des données cartographiques » ne fonctionne qu'avec des segments de routage téléchargés : avec des segments construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit.",
       "saved": "Paramètres des données dérivées enregistrés",
       "saveFailed": "Les paramètres des données dérivées n'ont pas pu être enregistrés"
     }
