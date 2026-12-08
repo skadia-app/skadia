@@ -1034,7 +1034,156 @@ func TestReconcile_EstimateComputedOncePerArea(t *testing.T) {
 	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if calls != 1 || len(h.rep.limits) != 1 || h.rep.limits[0] != 2*time.Hour {
-		t.Fatalf("planner calls %d, limits %v", calls, h.rep.limits)
+	// The area's clock starts before planning, with the limit of an empty
+	// estimate (the lower bound), and is restarted with the estimate's.
+	if calls != 1 || !slices.Equal(h.rep.limits, []time.Duration{0, 2 * time.Hour}) ||
+		!slices.Equal(h.rep.units, []string{"rc-once", "rc-once"}) {
+		t.Fatalf("planner calls %d, units %v, limits %v", calls, h.rep.units, h.rep.limits)
+	}
+}
+
+// slowPlanner stops the run with a timeout while it plans, as the engine
+// does when the area's clock runs out during the probes.
+type slowPlanner struct {
+	cancel context.CancelCauseFunc
+	rep    *recReporter
+	units  *int
+}
+
+func (p slowPlanner) DiskPlan(ctx context.Context, a Area) (AreaPlan, error) {
+	p.rep.mu.Lock()
+	*p.units = len(p.rep.units)
+	p.rep.mu.Unlock()
+	p.cancel(tasks.ErrCauseTimeout)
+	return AreaPlan{}, context.Cause(ctx)
+}
+
+// A timeout while the area is planned is the area's own: its clock started
+// before planning, and the stored limit is the lower bound in force then.
+func TestReconcile_PlanningRunsOnTheAreasClock(t *testing.T) {
+	h := newRecHarness(t)
+	h.limiter = fixedLimit(25 * time.Hour)
+	h.addArea("rc-plan", FeatureOSMData)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	unitsWhilePlanning := 0
+	h.planner = slowPlanner{cancel: cancel, rep: h.rep, units: &unitsWhilePlanning}
+	if err := h.run(ctx, tasks.TriggerManual); !errors.Is(err, tasks.ErrCauseTimeout) {
+		t.Fatalf("run error = %v", err)
+	}
+	if unitsWhilePlanning != 1 || h.rep.units[0] != "rc-plan" {
+		t.Fatalf("units begun before planning: %d (%v)", unitsWhilePlanning, h.rep.units)
+	}
+	a := h.area("rc-plan")
+	if a.LastError == nil || a.LastError.Code != CodeTimeout || a.LastError.Params["limit_seconds"] != float64(25*3600) {
+		t.Fatalf("last_error = %+v", a.LastError)
+	}
+}
+
+// A run start that releases the area of an ended run bumps the version: the
+// ended run may have changed data without bumping.
+func TestReconcile_ReleasingAnEndedRunBumpsTheVersion(t *testing.T) {
+	h := newRecHarness(t)
+	killed := h.newJob("geodata.reconcile", "failed", "interrupted", time.Now().Add(-time.Hour))
+	h.addArea("rc-bump", FeatureOSMData)
+	h.exec(`UPDATE geo_areas SET working_job_id = $2, working_step = 'osm_import' WHERE id = $1`, "rc-bump", killed)
+	if err := h.run(context.Background(), tasks.TriggerSchedule); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(h.calls) != 0 || len(h.versions) != 1 {
+		t.Fatalf("steps %v, version bumps %v", h.calls, h.versions)
+	}
+	// Nothing released: no bump.
+	h.versions = nil
+	if err := h.run(context.Background(), tasks.TriggerSchedule); err != nil || len(h.versions) != 0 {
+		t.Fatalf("run without release: %v, bumps %v", err, h.versions)
+	}
+}
+
+// step_started comes from the worker's clock, which the builders compare
+// with file times, not from the database (inside the test transaction the
+// database time stands still at its start).
+func TestReconcile_StepStartUsesTheWorkerClock(t *testing.T) {
+	h := newRecHarness(t)
+	h.addArea("rc-clock", FeatureOSMData)
+	time.Sleep(20 * time.Millisecond)
+	before := time.Now()
+	var seen time.Time
+	h.override[StepOSMImport] = func(_ context.Context, in StepInput) (StepResult, error) {
+		seen = in.Attempt.StepStarted[string(StepOSMImport)]
+		return StepResult{Wrote: true}, nil
+	}
+	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if seen.Before(before) || seen.After(time.Now()) {
+		t.Fatalf("step started %v, run began %v", seen, before)
+	}
+}
+
+// coveragePlanner plans a disk need for coverage_build, so that the run
+// checks the disk right before that step starts.
+type coveragePlanner struct{}
+
+func (coveragePlanner) DiskPlan(_ context.Context, a Area) (AreaPlan, error) {
+	return AreaPlan{ID: a.ID, Steps: []PlanStep{{
+		Step: StepCoverageBuild, Volumes: []PlanVolume{{Name: tasks.VolumeCoverage, Persistent: 1}},
+	}}}, nil
+}
+
+// After a step that found no work the area names no working step until the
+// next one starts: a stop in between must not report the idle step.
+func TestReconcile_NoWorkClearsTheWorkingStep(t *testing.T) {
+	h := newRecHarness(t)
+	h.addArea("rc-idle", FeatureOSMData, FeatureCoverage)
+	h.override[StepOSMEnrich] = func(context.Context, StepInput) (StepResult, error) {
+		return StepResult{NoWork: true}, nil
+	}
+	h.planner = coveragePlanner{}
+	var stored *string
+	checked, calls := false, 0
+	h.disk = func(tasks.DiskNeed) tasks.DiskCheck {
+		// The first check is the area's, before any step; the second is
+		// the one before coverage_build, between the idle step and the
+		// next one.
+		if calls++; calls == 2 {
+			checked = true
+			if err := h.tx.QueryRow(context.Background(),
+				`SELECT working_step FROM geo_areas WHERE id = 'rc-idle'`).Scan(&stored); err != nil {
+				h.t.Errorf("read working step: %v", err)
+			}
+		}
+		return tasks.DiskCheck{OK: true}
+	}
+	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !checked || stored != nil {
+		t.Fatalf("checked %v, working step after the idle step = %v", checked, stored)
+	}
+}
+
+// freeBytesCause is a disk guard cause as the engine sends it.
+type freeBytesCause struct{ free int64 }
+
+func (c freeBytesCause) Error() string    { return "disk low" }
+func (c freeBytesCause) Unwrap() error    { return tasks.ErrCauseDiskLow }
+func (c freeBytesCause) FreeBytes() int64 { return c.free }
+
+func TestReconcile_DiskLowRecordsTheFreeBytes(t *testing.T) {
+	h := newRecHarness(t)
+	h.addArea("rc-low", FeatureOSMData)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	h.override[StepOSMImport] = func(ctx context.Context, _ StepInput) (StepResult, error) {
+		cancel(freeBytesCause{free: 3 << 30})
+		return StepResult{}, ctx.Err()
+	}
+	if err := h.run(ctx, tasks.TriggerManual); !errors.Is(err, tasks.ErrCauseDiskLow) {
+		t.Fatalf("run error = %v", err)
+	}
+	a := h.area("rc-low")
+	if a.LastError == nil || a.LastError.Code != CodeDiskLow || a.LastError.Params["free_bytes"] != float64(3<<30) {
+		t.Fatalf("last_error = %+v", a.LastError)
 	}
 }
