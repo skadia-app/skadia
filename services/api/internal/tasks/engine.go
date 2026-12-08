@@ -103,7 +103,7 @@ func (t *EngineTiming) applyDefaults() {
 	}
 	def(&t.Reaper, 60*time.Second)
 	def(&t.DiskGuard, 30*time.Second)
-	def(&t.Lease, 90*time.Second)
+	def(&t.Lease, DefaultLease)
 	def(&t.FenceAfter, 60*time.Second)
 	def(&t.PeerWindow, 10*time.Minute)
 	def(&t.TakeoverAfter, 180*time.Second)
@@ -152,6 +152,10 @@ type Config struct {
 	Timing  EngineTiming
 	// Now is the local clock for unit timeouts and fencing; nil = time.Now.
 	Now func() time.Time
+
+	// manualHeartbeat keeps RegisterWorker from starting the heartbeat and
+	// fencing loops (tests drive heartbeatOnce themselves).
+	manualHeartbeat bool
 }
 
 // LegacyJob is a running background_jobs row without task_key, as seen by
@@ -218,7 +222,11 @@ type Engine struct {
 	closing    atomic.Bool
 	fenced     atomic.Bool
 	peersKnown atomic.Bool
-	lastHB     atomic.Int64 // unix nanos of the last successful heartbeat
+	lastHB     atomic.Int64 // unix nanos (local clock) at which the last successful heartbeat was sent
+	hbStarted  atomic.Bool
+	// clockOffset is the database clock minus the local clock in
+	// nanoseconds, measured at every heartbeat (dbNow).
+	clockOffset atomic.Int64
 
 	claimMu sync.Mutex
 	pokeCh  chan struct{}
@@ -296,7 +304,6 @@ func New(pool *pgxpool.Pool, cfg Config, hooks Hooks) (*Engine, error) {
 		hbCancel:      hbCancel,
 		instFailRowAt: map[string]time.Time{},
 	}
-	e.lastHB.Store(e.now().UnixNano())
 	return e, nil
 }
 
@@ -316,33 +323,59 @@ func (e *Engine) RunsTasks() bool { return e.cfg.RunsTasks }
 // Catalog returns the engine's catalogue.
 func (e *Engine) Catalog() *Catalog { return e.cat }
 
-// RegisterWorker inserts this process's task_workers row. main.go calls it
-// synchronously after the migrations and before the HTTP listener starts or
-// any job row can be inserted.
+// DefaultLease is how long a worker counts as alive after its last
+// heartbeat (EngineTiming.Lease default). Code outside the engine that
+// judges task_workers rows uses the same value.
+const DefaultLease = database.WorkerAliveLease
+
+// RegisterWorker inserts this process's task_workers row and starts the
+// heartbeat at once, so the row stays alive through the rest of the
+// startup. main.go calls it synchronously after the migrations and before
+// the HTTP listener starts or any job row can be inserted. When the startup
+// fails after it, Deregister removes the row again.
 func (e *Engine) RegisterWorker(ctx context.Context) error {
 	vols := e.cfg.Volumes
 	if vols == nil {
 		vols = []string{}
 	}
-	_, err := e.pool.Exec(ctx, `
+	sent := e.now()
+	var dbNow time.Time
+	err := e.pool.QueryRow(ctx, `
 		INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (worker_id) DO UPDATE
-		   SET heartbeat_at = now(), runs_tasks = EXCLUDED.runs_tasks, volumes = EXCLUDED.volumes`,
-		e.cfg.WorkerID, e.cfg.Hostname, e.cfg.RunsTasks, vols)
+		   SET heartbeat_at = now(), runs_tasks = EXCLUDED.runs_tasks, volumes = EXCLUDED.volumes
+		RETURNING now()`,
+		e.cfg.WorkerID, e.cfg.Hostname, e.cfg.RunsTasks, vols).Scan(&dbNow)
 	if err != nil {
 		return fmt.Errorf("tasks: register worker: %w", err)
 	}
+	e.noteHeartbeat(sent, e.now(), dbNow)
 	e.registered.Store(true)
+	if !e.cfg.manualHeartbeat && e.hbStarted.CompareAndSwap(false, true) {
+		e.hbWG.Go(e.heartbeatLoop)
+		e.hbWG.Go(e.fenceLoop)
+	}
 	return nil
 }
 
-// Start seeds the built-in schedules and starts the loops: heartbeat,
-// reaper (first pass now), claim (task workers only) and the instance-local
-// tasks. RegisterWorker must have succeeded.
+// Deregister undoes RegisterWorker when the startup fails after it: it
+// stops the heartbeat and every loop and deletes the own task_workers row,
+// so peers do not count a worker that never ran. It is FinishShutdown with
+// nothing to drain.
+func (e *Engine) Deregister(ctx context.Context) {
+	e.FinishShutdown(ctx, true)
+}
+
+// Start seeds the built-in schedules and starts the loops: reaper (first
+// pass now), claim (task workers only) and the instance-local tasks. The
+// heartbeat already runs since RegisterWorker, which must have succeeded.
 func (e *Engine) Start(ctx context.Context) error {
 	if !e.registered.Load() {
 		return errors.New("tasks: Start before RegisterWorker")
+	}
+	if e.closing.Load() {
+		return errors.New("tasks: Start after shutdown")
 	}
 	if !e.started.CompareAndSwap(false, true) {
 		return errors.New("tasks: engine already started")
@@ -350,7 +383,6 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err := e.seedBuiltins(ctx); err != nil {
 		slog.Warn("tasks: seeding built-in schedules failed", "error", err)
 	}
-	e.hbWG.Go(e.heartbeatLoop)
 	e.loopsWG.Go(e.reaperLoop)
 	if e.cfg.RunsTasks {
 		e.loopsWG.Go(e.claimLoop)
@@ -380,7 +412,25 @@ func (e *Engine) Poke() {
 // true when it is disabled).
 func (e *Engine) WindowOpen() bool {
 	_, loc := effectiveTimezone(e.cfg.Settings)
-	return WindowOpenAt(effectiveWindow(e.cfg.Settings), loc, e.now())
+	return WindowOpenAt(effectiveWindow(e.cfg.Settings), loc, e.dbNow())
+}
+
+// noteHeartbeat records a successful heartbeat sent at sent (local clock)
+// and answered at received, whose statement saw dbNow. lastHB is the
+// sending time: the database stamped heartbeat_at no earlier, so the local
+// fencing clock never runs behind the lease peers judge by.
+func (e *Engine) noteHeartbeat(sent, received, dbNow time.Time) {
+	e.lastHB.Store(sent.UnixNano())
+	if !dbNow.IsZero() {
+		mid := sent.Add(received.Sub(sent) / 2)
+		e.clockOffset.Store(int64(dbNow.Sub(mid)))
+	}
+}
+
+// dbNow estimates the database clock from the local one, so decisions a run
+// makes agree with those the claim made on the database clock.
+func (e *Engine) dbNow() time.Time {
+	return e.now().Add(time.Duration(e.clockOffset.Load()))
 }
 
 // CheckDisk checks need against the free space of this instance's volumes.

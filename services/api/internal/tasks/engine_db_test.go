@@ -85,6 +85,7 @@ func (env *engineTestEnv) engine(name string, mut ...func(*Config)) *testEngine 
 			StatementTO: 10 * time.Second, ProgressEvery: time.Millisecond,
 		},
 	}
+	cfg.manualHeartbeat = true // tests drive heartbeatOnce; mut may switch the loops on
 	for _, m := range mut {
 		m(&cfg)
 	}
@@ -477,7 +478,9 @@ func TestEngine_SelfFencing(t *testing.T) {
 	for _, withPeer := range []bool{true, false} {
 		t.Run(fmt.Sprintf("peers=%v", withPeer), func(t *testing.T) {
 			env := newEngineTestEnv(t)
-			a := env.engine("a", func(c *Config) { c.Timing.FenceAfter = 100 * time.Millisecond })
+			// FenceAfter is longer than a heartbeat that reconnects takes, so
+			// the recovered heartbeat (dated at its sending) is fresh.
+			a := env.engine("a", func(c *Config) { c.Timing.FenceAfter = 500 * time.Millisecond })
 			if withPeer {
 				env.engine("peer")
 			}
@@ -487,7 +490,7 @@ func TestEngine_SelfFencing(t *testing.T) {
 			causeCh := make(chan error, 1)
 			a.GoJob(jobID, func(ctx context.Context) { <-ctx.Done(); causeCh <- context.Cause(ctx) })
 			a.hbFault.Store(true)
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(550 * time.Millisecond)
 			a.heartbeatOnce(ctx)
 			if !a.claimPaused() {
 				t.Fatal("claiming must pause without heartbeat")

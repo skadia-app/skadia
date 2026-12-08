@@ -157,15 +157,21 @@ func (e *Engine) BeginShutdown(ctx context.Context) {
 }
 
 // FinishShutdown stops the heartbeat after shutdown.Shutdown returned. With
-// drained (everything ended in time) the own task_workers row is deleted;
-// otherwise the lease simply expires once the process is gone, so no peer
-// takes over work this process may still be writing.
+// drained (everything ended in time) and an empty local job set the own
+// task_workers row is deleted; otherwise the lease simply expires once the
+// process is gone, so no peer takes over work this process may still be
+// writing. The heartbeat runs until right before the deletion. Call it only
+// after the process stopped accepting requests that can start jobs.
 func (e *Engine) FinishShutdown(ctx context.Context, drained bool) {
 	e.BeginShutdown(ctx)
 	e.loopsWG.Wait()
 	e.hbCancel()
 	e.hbWG.Wait()
-	if drained {
+	if n := e.LocalJobCount(); drained && n > 0 {
+		slog.Warn("tasks: jobs still running after the drain, keeping the worker row until its lease ends", "jobs", n)
+		drained = false
+	}
+	if drained && e.registered.Load() {
 		sctx, cancel := e.stmtCtx(ctx)
 		if _, err := e.pool.Exec(sctx, `DELETE FROM task_workers WHERE worker_id = $1`, e.cfg.WorkerID); err != nil {
 			slog.Warn("tasks: deleting own worker row failed", "error", err)

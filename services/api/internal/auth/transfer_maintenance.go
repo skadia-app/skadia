@@ -8,10 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // Local transfer files are legacy export and import files under the
@@ -30,9 +33,11 @@ const (
 )
 
 // workerAliveSQL is true when the task_workers row named by the expression
-// %s has heartbeated within the worker lease (90 s, the engine's default).
-const workerAliveSQL = `EXISTS (SELECT 1 FROM task_workers w
-	WHERE w.worker_id = %s AND w.heartbeat_at > now() - interval '90 seconds')`
+// %[1]s has heartbeated within the worker lease (database.WorkerAliveLease,
+// the value the scheduler judges liveness by).
+var workerAliveSQL = `EXISTS (SELECT 1 FROM task_workers w
+	WHERE w.worker_id = %[1]s AND w.heartbeat_at > now() - interval '` +
+	strconv.Itoa(int(database.WorkerAliveLease/time.Second)) + ` seconds')`
 
 // staleTransferOwnerGoneSQL narrows the stale-progress rule to rows that no
 // live API instance owns: rows without a worker id (written before the

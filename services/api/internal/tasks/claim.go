@@ -73,7 +73,12 @@ func (e *Engine) claimPass(ctx context.Context) {
 		if e.closing.Load() || ctx.Err() != nil {
 			return
 		}
-		res, id, err := e.claimOne(ctx, keys, skipped)
+		// The claim transaction does not end with the loops' context: a
+		// cancellation hitting its commit would leave the outcome unknown
+		// (a committed run nobody starts). closing stops the pass instead.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*e.t.StatementTO)
+		res, id, err := e.claimOne(cctx, keys, skipped)
+		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("tasks: claim failed", "error", err)
