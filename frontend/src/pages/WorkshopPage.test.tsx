@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkshopPage from './WorkshopPage'
 
 const mocks = vi.hoisted(() => ({
+  isAdmin: true,
   capabilities: {
     features: {
       document_ml: { configured: false, available: false, reason: 'core_profile' },
@@ -17,6 +18,10 @@ vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: mocks.capabilities }),
 }))
 
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ isAdmin: mocks.isAdmin }),
+}))
+
 function renderWorkshop() {
   return render(
     <MemoryRouter>
@@ -27,6 +32,7 @@ function renderWorkshop() {
 
 describe('WorkshopPage deployment capabilities', () => {
   beforeEach(() => {
+    mocks.isAdmin = true
     mocks.capabilities = {
       features: {
         document_ml: { configured: false, available: false, reason: 'core_profile' },
@@ -72,5 +78,14 @@ describe('WorkshopPage deployment capabilities', () => {
 
     expect(screen.getByRole('link', { name: /Dokument-Überprüfung/i })).toBeInTheDocument()
     expect(screen.queryByText('Gipfelsammlung')).not.toBeInTheDocument()
+  })
+
+  it('hides the bulk reprocess entry for non-admins', () => {
+    mocks.isAdmin = false
+
+    renderWorkshop()
+
+    expect(screen.queryByText('Neu verarbeiten')).not.toBeInTheDocument()
+    expect(screen.getByText('Ausrüstung')).toBeInTheDocument()
   })
 })

@@ -1,0 +1,243 @@
+import { describe, expect, it } from 'vitest'
+import type { TaskDefinition, TaskSchedule } from '@/api/tasks'
+import {
+  buildSchedulePatch,
+  buildTiming,
+  defaultScheduleForm,
+  formFromTiming,
+  initialParams,
+  nextMatchingDay,
+  startsOutsideWindow,
+  timeInWindow,
+  windowAppliesToTask,
+  zonedLocalToInstant,
+} from './taskSchedule'
+
+function task(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
+  return {
+    key: 'geodata.osm_update',
+    job_type: 'geodata.osm_update',
+    scope: 'system',
+    locality: 'cluster',
+    resource: 'geodata',
+    requests: ['geodata.osm_update'],
+    hidden: false,
+    user_schedulable: false,
+    min_interval_s: 0,
+    enabled: true,
+    param_fields: [],
+    ...overrides,
+  }
+}
+
+function schedule(overrides: Partial<TaskSchedule> = {}): TaskSchedule {
+  return {
+    id: 'sched-1',
+    task_key: 'geodata.osm_update',
+    builtin: true,
+    timing_locked: false,
+    required: false,
+    retired: false,
+    label: null,
+    params: {},
+    timing: { kind: 'calendar', frequency: 'weekly', every: 1, weekday: 1, time: '03:00', timezone: 'UTC' },
+    enabled: true,
+    next_run_at: null,
+    last_run_at: null,
+    last_status: null,
+    last_error: null,
+    last_job_id: null,
+    consecutive_failures: 0,
+    running_job_id: null,
+    rerun_requested: false,
+    ...overrides,
+  }
+}
+
+describe('buildTiming', () => {
+  it('builds every N weeks with weekday and anchor', () => {
+    const form = {
+      ...defaultScheduleForm('Europe/Berlin'),
+      frequency: 'weekly' as const,
+      every: 2,
+      weekday: 2,
+      time: '04:30',
+      anchor: '2026-12-15',
+    }
+    expect(buildTiming(form)).toEqual({
+      ok: true,
+      timing: {
+        kind: 'calendar',
+        frequency: 'weekly',
+        every: 2,
+        weekday: 2,
+        time: '04:30',
+        timezone: 'Europe/Berlin',
+        anchor: '2026-12-15',
+      },
+    })
+  })
+
+  it('requires an anchor when every is above 1', () => {
+    const form = { ...defaultScheduleForm('UTC'), frequency: 'daily' as const, every: 3, anchor: '' }
+    expect(buildTiming(form)).toEqual({ ok: false, errors: ['anchor'] })
+  })
+
+  it('builds a monthly day without weekday or anchor', () => {
+    const form = { ...defaultScheduleForm('UTC'), frequency: 'monthly' as const, day: 31, time: '05:00' }
+    expect(buildTiming(form)).toEqual({
+      ok: true,
+      timing: { kind: 'calendar', frequency: 'monthly', every: 1, day: 31, time: '05:00', timezone: 'UTC' },
+    })
+  })
+
+  it('rejects a day outside 1..31 and every outside 1..99', () => {
+    const form = { ...defaultScheduleForm('UTC'), frequency: 'monthly' as const, day: 32, every: 100 }
+    const res = buildTiming(form)
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.errors).toEqual(expect.arrayContaining(['day', 'every']))
+  })
+
+  it('builds a single run as an instant in the schedule zone', () => {
+    const form = {
+      ...defaultScheduleForm('Europe/Berlin'),
+      frequency: 'once' as const,
+      onceDate: '2026-12-24',
+      onceTime: '18:00',
+    }
+    expect(buildTiming(form)).toEqual({
+      ok: true,
+      timing: { kind: 'once', run_at: '2026-12-24T17:00:00.000Z', timezone: 'Europe/Berlin' },
+    })
+  })
+
+  it('builds intervals in seconds and enforces one minute', () => {
+    const form = { ...defaultScheduleForm('UTC'), frequency: 'interval' as const, intervalValue: 10 }
+    expect(buildTiming({ ...form, intervalUnit: 'minutes' })).toEqual({
+      ok: true,
+      timing: { kind: 'interval', interval_seconds: 600 },
+    })
+    expect(buildTiming({ ...form, intervalValue: 0 })).toEqual({ ok: false, errors: ['interval'] })
+  })
+
+  it('round-trips an existing calendar timing', () => {
+    const timing = {
+      kind: 'calendar' as const,
+      frequency: 'weekly' as const,
+      every: 2,
+      anchor: '2026-12-01',
+      weekday: 2,
+      time: '03:00',
+      timezone: 'UTC',
+    }
+    const res = buildTiming(formFromTiming(timing, 'UTC'))
+    expect(res).toEqual({ ok: true, timing })
+  })
+})
+
+describe('zonedLocalToInstant', () => {
+  it('takes the first occurrence of an ambiguous time', () => {
+    // 2026-10-25 02:30 happens twice in Berlin; the first is CEST (+02:00).
+    expect(zonedLocalToInstant('2026-10-25', '02:30', 'Europe/Berlin').toISOString()).toBe('2026-10-25T00:30:00.000Z')
+  })
+
+  it('moves a skipped time past the gap', () => {
+    // 2026-03-29 02:30 does not exist in Berlin.
+    expect(zonedLocalToInstant('2026-03-29', '02:30', 'Europe/Berlin').toISOString()).toBe('2026-03-29T01:30:00.000Z')
+  })
+})
+
+describe('nextMatchingDay', () => {
+  const now = new Date('2026-12-08T10:00:00Z') // Tuesday
+
+  it('returns today for daily', () => {
+    expect(nextMatchingDay('daily', 1, 1, 'UTC', now)).toBe('2026-12-08')
+  })
+
+  it('returns the next matching weekday, today included', () => {
+    expect(nextMatchingDay('weekly', 2, 1, 'UTC', now)).toBe('2026-12-08')
+    expect(nextMatchingDay('weekly', 1, 1, 'UTC', now)).toBe('2026-12-14')
+  })
+
+  it('returns the next matching day of month, clamped', () => {
+    expect(nextMatchingDay('monthly', 1, 5, 'UTC', now)).toBe('2027-01-05')
+    expect(nextMatchingDay('monthly', 1, 31, 'UTC', now)).toBe('2026-12-31')
+    expect(nextMatchingDay('monthly', 1, 31, 'UTC', new Date('2027-02-03T00:00:00Z'))).toBe('2027-02-28')
+  })
+})
+
+describe('maintenance window', () => {
+  it('handles windows within a day and across midnight', () => {
+    expect(timeInWindow('03:00', { start: '00:00', end: '06:00' })).toBe(true)
+    expect(timeInWindow('06:00', { start: '00:00', end: '06:00' })).toBe(false)
+    expect(timeInWindow('23:30', { start: '22:00', end: '04:00' })).toBe(true)
+    expect(timeInWindow('12:00', { start: '22:00', end: '04:00' })).toBe(false)
+  })
+
+  it('checks a run instant in the window zone', () => {
+    const win = { enabled: true, start: '00:00', end: '06:00' }
+    // 04:00 UTC is 05:00 in Berlin (inside), 23:00 UTC is 00:00 next day in Berlin (inside).
+    expect(startsOutsideWindow(new Date('2026-12-14T04:00:00Z'), win, 'Europe/Berlin')).toBe(false)
+    expect(startsOutsideWindow(new Date('2026-12-14T12:00:00Z'), win, 'Europe/Berlin')).toBe(true)
+    expect(startsOutsideWindow(new Date('2026-12-14T12:00:00Z'), { ...win, enabled: false }, 'UTC')).toBe(false)
+  })
+
+  it('applies to geodata tasks and tasks that request one', () => {
+    const geodata = task()
+    const refresh = task({ key: 'geodata.refresh', resource: '', requests: ['geodata.osm_update'] })
+    const cleanup = task({ key: 'maintenance.token_cleanup', resource: '', requests: [] })
+    const byKey = new Map([geodata, refresh, cleanup].map(t => [t.key, t]))
+    expect(windowAppliesToTask(geodata, byKey)).toBe(true)
+    expect(windowAppliesToTask(refresh, byKey)).toBe(true)
+    expect(windowAppliesToTask(cleanup, byKey)).toBe(false)
+  })
+})
+
+describe('buildSchedulePatch', () => {
+  it('sends only the changed timing', () => {
+    const s = schedule()
+    const form = { ...formFromTiming(s.timing, 'UTC'), every: 2, anchor: '2026-12-14' }
+    const res = buildSchedulePatch(s, task(), { form, enabled: true, params: {} }, 'UTC')
+    expect(res).toEqual({
+      ok: true,
+      patch: {
+        timing: {
+          kind: 'calendar',
+          frequency: 'weekly',
+          every: 2,
+          weekday: 1,
+          time: '03:00',
+          timezone: 'UTC',
+          anchor: '2026-12-14',
+        },
+      },
+    })
+  })
+
+  it('omits timing when locked and enabled when required', () => {
+    const s = schedule({ timing_locked: true, required: true, timing: { kind: 'interval', interval_seconds: 600 } })
+    const form = { ...formFromTiming(s.timing, 'UTC'), intervalValue: 99 }
+    const res = buildSchedulePatch(s, task(), { form, enabled: false, params: {} }, 'UTC')
+    expect(res).toEqual({ ok: true, patch: {} })
+  })
+
+  it('sends enabled changes and params limited to the declared fields', () => {
+    const t = task({
+      param_fields: [{ key: 'mode', kind: 'enum', options: ['ask', 'always'], default: 'ask' }],
+    })
+    const s = schedule({ params: { mode: 'ask', other: 'x' } })
+    const form = formFromTiming(s.timing, 'UTC')
+    expect(initialParams(s, t)).toEqual({ mode: 'ask' })
+    const res = buildSchedulePatch(s, t, { form, enabled: false, params: { mode: 'always' } }, 'UTC')
+    expect(res).toEqual({ ok: true, patch: { enabled: false, params: { mode: 'always' } } })
+  })
+
+  it('returns form errors instead of a patch', () => {
+    const s = schedule()
+    const form = { ...formFromTiming(s.timing, 'UTC'), time: '' }
+    expect(buildSchedulePatch(s, task(), { form, enabled: true, params: {} }, 'UTC')).toEqual({
+      ok: false,
+      errors: ['time'],
+    })
+  })
+})

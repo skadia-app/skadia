@@ -7,6 +7,7 @@ import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminSystemTab from '@/pages/settings/AdminSystemTab'
 import AdminSystemStatusTab from '@/pages/settings/AdminSystemStatusTab'
 import AdminMapTilesSubTab from '@/pages/settings/AdminMapTilesSubTab'
+import AdminTasksSubTab from '@/pages/settings/AdminTasksSubTab'
 
 const SUB_TABS = [
   { id: 'users' as const, labelKey: 'settings.adminTabs.users' },
@@ -15,11 +16,12 @@ const SUB_TABS = [
   { id: 'system' as const, labelKey: 'settings.adminTabs.system' },
   { id: 'library' as const, labelKey: 'admin.library.title' },
   { id: 'maps' as const, labelKey: 'settings.adminTabs.maps' },
+  { id: 'tasks' as const, labelKey: 'settings.adminTabs.tasks' },
 ] as const
 
 type SubTab = (typeof SUB_TABS)[number]['id']
 
-const VALID_SUBS = new Set<SubTab>(['users', 'status', 'storage', 'system', 'library', 'maps'])
+const VALID_SUBS = new Set<SubTab>(['users', 'status', 'storage', 'system', 'library', 'maps', 'tasks'])
 
 export default function AdminSettingsTab() {
   const { t } = useTranslation()
@@ -66,6 +68,7 @@ export default function AdminSettingsTab() {
       {activeSubTab === 'system' && <AdminSystemTab />}
       {activeSubTab === 'library' && <AdminLibrarySettingsTab />}
       {activeSubTab === 'maps' && <AdminMapTilesSubTab />}
+      {activeSubTab === 'tasks' && <AdminTasksSubTab />}
     </div>
   )
 }
