@@ -121,51 +121,6 @@ func CleanupMergedPBF(dataDir string) {
 // the replication server, making incremental update impractical.
 var ErrTooOld = fmt.Errorf("PBF too old for incremental update (>90 days)")
 
-// extractReplicationInfo reads the replication base URL and sequence number
-// from a PBF file's header using osmium fileinfo.
-// Returns empty url and seq=0 (no error) if the PBF has no replication info.
-func extractReplicationInfo(pbfPath string) (url string, seq int, err error) {
-	cmd := exec.Command("osmium", "fileinfo", "-e", "-g",
-		"header.option.osmosis_replication_base_url", pbfPath)
-	out, cmdErr := cmd.Output()
-	if cmdErr != nil {
-		return "", 0, nil // PBF without replication info — not an error
-	}
-	url = strings.TrimSpace(string(out))
-
-	cmd = exec.Command("osmium", "fileinfo", "-e", "-g",
-		"header.option.osmosis_replication_sequence_number", pbfPath)
-	out, cmdErr = cmd.Output()
-	if cmdErr != nil {
-		return url, 0, nil
-	}
-	seq, _ = strconv.Atoi(strings.TrimSpace(string(out)))
-	return url, seq, nil
-}
-
-// ExtractReplicationTimestamp reads the OSM data date from a PBF header.
-// Returns nil (no error) if the timestamp is absent or unparseable.
-func ExtractReplicationTimestamp(pbfPath string) (*time.Time, error) {
-	cmd := exec.Command("osmium", "fileinfo", "-e", "-g",
-		"header.option.osmosis_replication_timestamp", pbfPath)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, nil
-	}
-	ts := strings.TrimSpace(string(out))
-	if ts == "" {
-		return nil, nil
-	}
-	t, parseErr := time.Parse(time.RFC3339, ts)
-	if parseErr != nil {
-		t, parseErr = time.Parse("2006-01-02T15:04:05Z", ts)
-		if parseErr != nil {
-			return nil, nil
-		}
-	}
-	return &t, nil
-}
-
 // formatSequence converts an integer sequence number to the replication
 // server's three-level directory path format, e.g. 4722 → "000/004/722".
 func formatSequence(seq int) string {
