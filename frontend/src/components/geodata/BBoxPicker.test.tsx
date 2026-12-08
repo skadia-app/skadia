@@ -83,7 +83,14 @@ vi.mock('@/lib/maplibre', () => {
   return { Map: MapMock }
 })
 
-import BBoxPicker, { type BBox, formatCoordinate, parseCoordinate, validateBBox } from './BBoxPicker'
+import BBoxPicker, {
+  type BBox,
+  bboxAreaSqDeg,
+  clampBBox,
+  formatCoordinate,
+  parseCoordinate,
+  validateBBox,
+} from './BBoxPicker'
 
 const DOLO: BBox = { min_lon: 11.3, min_lat: 46.2, max_lon: 12.4, max_lat: 46.9 }
 
@@ -147,6 +154,42 @@ describe('validateBBox', () => {
       rule: 'area',
       max_sq_deg: 25,
     })
+  })
+})
+
+describe('clampBBox', () => {
+  const box = (min_lon: number, min_lat: number, max_lon: number, max_lat: number): BBox => ({
+    min_lon,
+    min_lat,
+    max_lon,
+    max_lat,
+  })
+
+  it('keeps a rectangle that fits', () => {
+    expect(clampBBox(box(10, 46, 12, 48), 25)).toEqual(box(10, 46, 12, 48))
+  })
+
+  it('shrinks a large rectangle to a square around its centre', () => {
+    const c = clampBBox(box(0, 40, 20, 60), 25) as BBox
+    expect(c).toEqual(box(7.5, 47.5, 12.5, 52.5))
+    expect(validateBBox(c, 25)).toBeNull()
+  })
+
+  it('keeps a narrow side and shortens the long one', () => {
+    const c = clampBBox(box(0, 50, 10, 54), 25) as BBox
+    expect(c).toEqual(box(1.875, 50, 8.125, 54))
+    expect(validateBBox(c, 25)).toBeNull()
+  })
+
+  it('stays within the limit when the side is no whole number', () => {
+    const c = clampBBox(box(0, 0, 30, 30), 10) as BBox
+    expect(bboxAreaSqDeg(c)).toBeLessThanOrEqual(10)
+    expect(validateBBox(c, 10)).toBeNull()
+  })
+
+  it('cuts the latitude to the map range and drops a rectangle outside it', () => {
+    expect(clampBBox(box(10, 84, 11, 86), 25)).toEqual(box(10, 84, 11, 85))
+    expect(clampBBox(box(10, 86, 11, 88), 25)).toBeNull()
   })
 })
 

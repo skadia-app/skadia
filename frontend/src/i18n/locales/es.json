@@ -10437,7 +10437,8 @@
       "searchResults": "Resultados de búsqueda",
       "groupOther": "Otras",
       "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos.",
-      "createWarnings": "Avisos sobre la nueva zona"
+      "createWarnings": "Avisos sobre la nueva zona",
+      "prefillClamped": "Los datos existentes se extienden más allá de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario."
     },
     "bboxPicker": {
       "mapLabel": "Mapa para dibujar el recorte",

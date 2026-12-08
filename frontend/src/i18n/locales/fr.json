@@ -10437,7 +10437,8 @@
       "searchResults": "Résultats de recherche",
       "groupOther": "Autres",
       "autoUpdateNeedsMapData": "Les mises à jour automatiques n'existent qu'avec des données cartographiques.",
-      "createWarnings": "Remarques sur la nouvelle zone"
+      "createWarnings": "Remarques sur la nouvelle zone",
+      "prefillClamped": "Les données existantes s'étendent au-delà de la taille autorisée pour une zone. L'extrait a été réduit à la taille autorisée autour de leur centre. Déplace-le ou modifie-le si besoin."
     },
     "bboxPicker": {
       "mapLabel": "Carte pour dessiner l'extrait",

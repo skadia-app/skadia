@@ -62,7 +62,7 @@ const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 /** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
 const NEW_RECTANGLE_PLAN_ID = 'new-1'
 
-type AddTab = 'catalog' | 'bbox'
+export type AddTab = 'catalog' | 'bbox'
 const ADD_TABS: readonly AddTab[] = ['catalog', 'bbox']
 
 const inputClass =
@@ -113,6 +113,12 @@ export interface AreaDialogProps {
   defaults: GeoDefaults | undefined
   /** Every import category of the running version. */
   allCategories: readonly string[]
+  /** Tab the add dialog opens on; the rectangle tab when `initialBBox` is given. */
+  initialTab?: AddTab
+  /** Rectangle the add dialog starts with (e.g. the extent of data without an area). */
+  initialBBox?: GeoBBox
+  /** `initialBBox` was cut to the size limits: the dialog says so. */
+  initialBBoxClamped?: boolean
   onClose: () => void
 }
 
@@ -162,7 +168,18 @@ class AddRegionError extends Error {
   }
 }
 
-export default function AreaDialog({ mode, area, areas, offered, defaults, allCategories, onClose }: AreaDialogProps) {
+export default function AreaDialog({
+  mode,
+  area,
+  areas,
+  offered,
+  defaults,
+  allCategories,
+  initialTab,
+  initialBBox,
+  initialBBoxClamped = false,
+  onClose,
+}: AreaDialogProps) {
   const { t, i18n } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
@@ -176,7 +193,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
-  const [tab, setTab] = useState<AddTab>('catalog')
+  const [tab, setTab] = useState<AddTab>(() => initialTab ?? (initialBBox ? 'bbox' : 'catalog'))
   const tabRefs = useRef<Partial<Record<AddTab, HTMLButtonElement | null>>>({})
 
   // WAI-ARIA tabs: arrows and Home/End move the selection and the focus together.
@@ -193,7 +210,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     tabRefs.current[next]?.focus()
   }
   const [regionIds, setRegionIds] = useState<string[]>([])
-  const [bbox, setBBox] = useState<GeoBBox | null>(null)
+  const [bbox, setBBox] = useState<GeoBBox | null>(initialBBox ?? null)
   const [rectLabel, setRectLabel] = useState('')
   const [features, setFeatures] = useState<GeoFeature[]>(() =>
     area ? sortFeatures(area.features) : presets[0].features,
@@ -499,6 +516,11 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                   aria-labelledby={`${tabsId}-tab-bbox`}
                   className="space-y-3"
                 >
+                  {initialBBoxClamped && (
+                    <p role="note" className="text-xs text-amber-700 dark:text-amber-400">
+                      {t('geodata.dialog.prefillClamped')}
+                    </p>
+                  )}
                   <BBoxPicker
                     value={bbox}
                     onChange={setBBox}
