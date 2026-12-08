@@ -32,6 +32,13 @@ func EffectiveCategories(stored []string) []string {
 	return out
 }
 
+// CategoriesUnknown reports whether a stored explicit category list names
+// no category this version knows: it expands to nothing, which must never be
+// passed to the import (an empty list there means everything).
+func CategoriesUnknown(stored []string) bool {
+	return len(stored) > 0 && len(EffectiveCategories(stored)) == 0
+}
+
 // SameCategories reports whether two stored category lists select the same
 // effective set ('{}' compared as the full list, order ignored).
 func SameCategories(a, b []string) bool {
@@ -44,8 +51,9 @@ func HasCategory(stored []string, id string) bool {
 }
 
 // NormalizeCategories validates a requested category list and returns the
-// value to store: nil or empty → '{}' (all), otherwise the list in canonical
-// order. Unknown or repeated ids are rejected.
+// value to store: nil, empty or every category of this version → '{}' (all,
+// so that categories added by later versions are imported too), otherwise
+// the list in canonical order. Unknown or repeated ids are rejected.
 func NormalizeCategories(req []string) ([]string, error) {
 	if len(req) == 0 {
 		return []string{}, nil
@@ -60,7 +68,16 @@ func NormalizeCategories(req []string) ([]string, error) {
 		}
 		seen[c] = true
 	}
-	return EffectiveCategories(req), nil
+	return storedSelection(EffectiveCategories(req)), nil
+}
+
+// storedSelection returns the value to store for an effective selection of
+// known categories: '{}' when it holds every category of this version.
+func storedSelection(effective []string) []string {
+	if len(effective) == len(AllCategories()) {
+		return []string{}
+	}
+	return effective
 }
 
 // Error codes of category validation.

@@ -13,7 +13,7 @@ func ptr[T any](v T) *T { return &v }
 // fakeProbe puts every directory on one file system with free bytes.
 func fakeProbe(free int64) tasks.FSProbe {
 	return func(string) (tasks.FSStat, error) {
-		return tasks.FSStat{Dev: 7, Free: free, Counters: [6]uint64{1000, 0, 0, 0, 0, 4096}}, nil
+		return tasks.FSStat{Dev: 7, Free: free, Total: 1000 * 4096, Counters: [6]uint64{1000, 0, 0, 0, 0, 4096}}, nil
 	}
 }
 
@@ -82,5 +82,38 @@ func TestStorage_Summary(t *testing.T) {
 	dem, err := ListArtifacts(ctx, tx, KindDEMCell, nil)
 	if err != nil || len(dem) != 1 || *dem["N47E009"].Origin != OriginAdopted {
 		t.Fatalf("dem rows = %v %v", dem, err)
+	}
+}
+
+// The storage summary counts the rows without source_region of every table
+// with that column on every request; each such table needs a plain btree
+// index led by the column, or the count turns into a sequential scan.
+func TestStorage_SourceRegionTablesAreIndexed(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	tables, err := sourceRegionTables(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) == 0 {
+		t.Fatal("no table with source_region")
+	}
+	for _, table := range tables {
+		var ok bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+			    SELECT 1 FROM pg_index i
+			      JOIN pg_class t ON t.oid = i.indrelid
+			      JOIN pg_namespace n ON n.oid = t.relnamespace
+			      JOIN pg_class ic ON ic.oid = i.indexrelid
+			      JOIN pg_am am ON am.oid = ic.relam
+			      JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
+			     WHERE n.nspname = 'public' AND t.relname = $1 AND a.attname = 'source_region'
+			       AND am.amname = 'btree' AND i.indpred IS NULL)`, table).Scan(&ok); err != nil {
+			t.Fatalf("indexes of %s: %v", table, err)
+		}
+		if !ok {
+			t.Errorf("%s has no btree index led by source_region", table)
+		}
 	}
 }

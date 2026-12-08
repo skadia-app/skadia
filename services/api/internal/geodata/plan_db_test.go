@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -62,20 +65,35 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if len(p.Totals.FileSystems) != 1 || p.Totals.FileSystems[0].OK || p.Totals.FileSystems[0].FreeBytes != 5<<30 {
 		t.Fatalf("file systems = %+v", p.Totals.FileSystems)
 	}
+	// The shortfall of the disk check (margins and reserve included) is
+	// reported although the need without them fits the free space.
+	if fs := p.Totals.FileSystems[0]; fs.MissingBytes != 1 || fs.NeedBytes >= fs.FreeBytes {
+		t.Fatalf("missing bytes = %+v", fs)
+	}
 	if seen.DatabasePersistent != 15*mb || len(seen.Volumes) == 0 {
 		t.Fatalf("checked need = %+v", seen)
+	}
+	// A preview of a hypothetical add writes nothing: no source row, no area.
+	if _, err := GetSource(ctx, tx, "liechtenstein"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("plan created a source row: %v", err)
+	}
+	if _, err := GetArea(ctx, tx, "liechtenstein"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("plan created the area: %v", err)
+	}
+	// An existing row that is not on disk remembers the probed size, which
+	// is then used for a week.
+	if err := EnsureSource(ctx, tx, "liechtenstein", url); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 2 {
+		t.Fatalf("plan with a row: %d calls, %v", sizes.calls, err)
 	}
 	s, err := GetSource(ctx, tx, "liechtenstein")
 	if err != nil || s.State != SourceKnown || s.SizeBytes == nil || *s.SizeBytes != 3*mb || s.SizeCheckedAt == nil {
 		t.Fatalf("stored size = %+v %v", s, err)
 	}
-	// The remembered size is used for a week.
-	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 1 {
-		t.Fatalf("second plan: %d calls, %v", sizes.calls, err)
-	}
-	// Nothing else was written: no area.
-	if _, err := GetArea(ctx, tx, "liechtenstein"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("plan created the area: %v", err)
+	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 2 {
+		t.Fatalf("remembered size: %d calls, %v", sizes.calls, err)
 	}
 }
 
@@ -167,5 +185,215 @@ func TestPlanDB_ApplyRunAdapters(t *testing.T) {
 	}
 	if limit := cfg.TimeLimiter.TimeLimit(p); limit != TimeLimit(nil, p) {
 		t.Fatalf("limit = %v, want %v", limit, TimeLimit(nil, p))
+	}
+}
+
+func TestPlanDB_CategoriesUnknownWarns(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	a := adoptedArea(FeatureOSMData)
+	a.SourceIDs = []string{}
+	a.Categories = []string{"gone-category"}
+	if err := InsertAreaRow(ctx, tx, a); err != nil {
+		t.Fatal(err)
+	}
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeReimport, ID: a.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, w := range p.Warnings {
+		if w.Code == WarnCategoriesUnknown && w.Params["area"] == a.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %+v, want %s", p.Warnings, WarnCategoriesUnknown)
+	}
+	// A list with a known category does not warn.
+	if _, err := tx.Exec(ctx, `UPDATE geo_areas SET categories = '{ways}' WHERE id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	p, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeReimport, ID: a.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range p.Warnings {
+		if w.Code == WarnCategoriesUnknown {
+			t.Fatalf("known categories warn: %+v", p.Warnings)
+		}
+	}
+}
+
+// slowSizes answers after a delay unless the context ends first.
+type slowSizes struct {
+	delay time.Duration
+	calls int
+}
+
+func (f *slowSizes) ContentLength(ctx context.Context, _ string) (int64, error) {
+	f.calls++
+	select {
+	case <-time.After(f.delay):
+		return 7 * mb, nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+func TestPlanDB_ProbesAreBounded(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	var changes []PlanChange
+	for _, r := range osm.Regions[:maxPlanProbes+4] {
+		changes = append(changes, PlanChange{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: r.ID, Features: []string{"osm_data"}}})
+	}
+
+	// The number of requests is bounded; the rest uses the catalogue size.
+	sizes := &fakeSizes{sizes: map[string]int64{}}
+	for _, r := range osm.Regions {
+		sizes.sizes[r.URL] = 7 * mb
+	}
+	p, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck), changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sizes.calls != maxPlanProbes {
+		t.Fatalf("probes = %d, want %d", sizes.calls, maxPlanProbes)
+	}
+	last := osm.Regions[maxPlanProbes+3]
+	fetch := findStep(t, p.Areas[maxPlanProbes+3], StepSourceFetch)
+	if fetch.DownloadBytes != int64(last.SizeMB)*mb || fetch.Basis != BasisDefault {
+		t.Fatalf("unprobed %s = %+v, want the catalogue size", last.ID, fetch)
+	}
+
+	// So is the time: a server that does not answer costs the deadline once.
+	defer func(d time.Duration) { maxPlanProbeTime = d }(maxPlanProbeTime)
+	maxPlanProbeTime = 50 * time.Millisecond
+	slow := &slowSizes{delay: time.Hour}
+	start := time.Now()
+	if _, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), slow, okCheck), changes); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second || slow.calls != 1 {
+		t.Fatalf("slow server: %d probes in %v", slow.calls, took)
+	}
+}
+
+// Without osm_data the area's source file is never downloaded, so the
+// preview neither sizes nor probes it.
+func TestPlanDB_NoOSMDataDoesNotProbe(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	sizes := &fakeSizes{sizes: map[string]int64{}}
+	p, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck), []PlanChange{{Op: ChangeAdd,
+		Area: &PlanAreaInput{RegionID: "germany", Features: []string{"elevation"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sizes.calls != 0 {
+		t.Fatalf("probes = %d, want 0", sizes.calls)
+	}
+	for _, w := range p.Warnings {
+		if w.Code == WarnLongRun || w.Code == WarnSizeUnknown {
+			t.Fatalf("warnings = %+v", p.Warnings)
+		}
+	}
+}
+
+// insertPlanArea stores an adopted area with its own id, bbox and sources.
+func insertPlanArea(t *testing.T, tx pgx.Tx, id string, box BBox, sources []string, features ...Feature) {
+	t.Helper()
+	a := adoptedArea(features...)
+	a.ID, a.BBox, a.SourceIDs = id, box, sources
+	a.OSMImportedSources = nil
+	if err := InsertAreaRow(context.Background(), tx, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanDB_RemovalCountsSharedSourceOnce(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	if err := UpsertSource(ctx, tx, Source{ID: "pl-shared", PBFURL: "https://example.invalid/s.pbf", State: SourcePresent,
+		SizeBytes: ptr(int64(50 * mb))}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"pl-a", "pl-b", "pl-c"} {
+		insertPlanArea(t, tx, id, planTestBox, []string{"pl-shared"}, FeatureOSMData)
+	}
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+	freed := func(p Plan) int64 {
+		var n int64
+		for _, ap := range p.Areas {
+			for _, st := range ap.Steps {
+				n += st.FreedBytes
+			}
+		}
+		return n
+	}
+	hasShared := func(p Plan) bool {
+		return slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool { return w.Code == WarnSourceShared })
+	}
+
+	// pl-c stays: the file stays, nothing is freed.
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeRemove, ID: "pl-a"}, {Op: ChangeRemove, ID: "pl-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed(p) != 0 || !hasShared(p) {
+		t.Fatalf("freed %d, warnings %+v", freed(p), p.Warnings)
+	}
+
+	// pl-c waits for its removal already: it is no user any more, and the
+	// file counts once although two removed areas list it.
+	if err := AddOps(ctx, tx, "pl-c", OpDelete); err != nil {
+		t.Fatal(err)
+	}
+	p, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeRemove, ID: "pl-a"}, {Op: ChangeRemove, ID: "pl-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed(p) != 50*mb || hasShared(p) {
+		t.Fatalf("freed %d, warnings %+v", freed(p), p.Warnings)
+	}
+}
+
+func TestPlanDB_SharedCellsWarns(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	neighbour := BBox{MinLon: 10.2, MinLat: 47.3, MaxLon: 10.8, MaxLat: 47.7} // shares cell 47_10
+	insertPlanArea(t, tx, "sc-a", planTestBox, []string{}, FeatureOSMData, FeatureCoverage)
+	insertPlanArea(t, tx, "sc-b", neighbour, []string{}, FeatureOSMData, FeatureCoverage)
+	insertPlanArea(t, tx, "sc-c", neighbour, []string{}, FeatureOSMData) // no coverage: not affected
+	far := BBox{MinLon: 20.2, MinLat: 47.3, MaxLon: 20.8, MaxLat: 47.7}
+	insertPlanArea(t, tx, "sc-d", far, []string{}, FeatureOSMData, FeatureCoverage)
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeRebuild, ID: "sc-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []PlanWarning
+	for _, w := range p.Warnings {
+		if w.Code == WarnSharedCells {
+			got = append(got, w)
+		}
+	}
+	if len(got) != 1 || got[0].Params["area"] != "sc-a" || got[0].Params["kind"] != string(KindCoverageTile) ||
+		!slices.Equal(got[0].Params["areas"].([]string), []string{"sc-b"}) {
+		t.Fatalf("shared_cells = %+v", got)
+	}
+
+	// A neighbour that is removed in the same preview shares nothing.
+	p, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeRebuild, ID: "sc-a"}, {Op: ChangeRemove, ID: "sc-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range p.Warnings {
+		if w.Code == WarnSharedCells {
+			t.Fatalf("removed neighbour shares cells: %+v", w)
+		}
 	}
 }

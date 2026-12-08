@@ -110,35 +110,39 @@ $readonly_revoke$;
 -- 2. The area refresh takes over the OSM update schedule.
 --
 -- The built-in geodata.refresh starts with the timing, zone and enabled state
--- of the built-in OSM update and asks before a re-download. A pending regular
--- due time is carried over; a pending manual, retry or start request is not
--- (the engine computes the next regular time for an enabled built-in).
+-- of the built-in OSM update and asks before a re-download. The disabled state
+-- is carried over only from an installation that had imported regions (an
+-- admin's choice there); on an installation without any, it only reflects
+-- the old default "manual", and the refresh starts enabled, as areas keep
+-- themselves current by default. A pending regular due time is carried over;
+-- a pending manual, retry or start request is not (the engine computes the
+-- next regular time for an enabled built-in without one).
 -- ---------------------------------------------------------------------------
 INSERT INTO task_schedules (task_key, scope, builtin_key, label, params, kind, interval_seconds,
                             cal_frequency, cal_every, cal_anchor, cal_weekday, cal_day, cal_time,
                             timezone, run_at, event_key, enabled, next_run_at)
 SELECT 'geodata.refresh', 'system', 'geodata.refresh', s.label, '{"redownload": "never"}'::jsonb,
        s.kind, s.interval_seconds, s.cal_frequency, s.cal_every, s.cal_anchor, s.cal_weekday,
-       s.cal_day, s.cal_time, s.timezone, s.run_at, s.event_key, s.enabled,
+       s.cal_day, s.cal_time, s.timezone, s.run_at, s.event_key,
+       s.enabled OR NOT EXISTS (SELECT 1 FROM osm_import_regions),
        CASE WHEN s.enabled AND s.next_trigger IS NULL THEN s.next_run_at END
   FROM task_schedules s
  WHERE s.builtin_key = 'geodata.osm_update'
 ON CONFLICT (builtin_key) DO NOTHING;
 
 -- Schedules an admin added for the OSM update keep working as refresh
--- schedules with the same timing.
+-- schedules with the same timing; a paused one stays paused.
 INSERT INTO task_schedules (task_key, scope, label, params, kind, interval_seconds,
                             cal_frequency, cal_every, cal_anchor, cal_weekday, cal_day, cal_time,
                             timezone, run_at, event_key, enabled, next_run_at)
 SELECT 'geodata.refresh', s.scope, s.label, '{"redownload": "never"}'::jsonb,
        s.kind, s.interval_seconds, s.cal_frequency, s.cal_every, s.cal_anchor, s.cal_weekday,
        s.cal_day, s.cal_time, s.timezone, s.run_at, s.event_key, s.enabled,
-       CASE WHEN s.next_trigger IS NULL THEN s.next_run_at END
+       CASE WHEN s.enabled AND s.next_trigger IS NULL THEN s.next_run_at END
   FROM task_schedules s
  WHERE s.task_key = 'geodata.osm_update'
    AND s.builtin_key IS NULL
    AND s.scope = 'system'
-   AND s.enabled
    AND NOT s.retired;
 
 -- Every OSM update schedule is retired: never claimed, never seeded again.

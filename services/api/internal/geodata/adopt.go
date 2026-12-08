@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -87,18 +90,71 @@ type AdoptEnv struct {
 	Now time.Time
 }
 
+// AdoptionScan is the file system part of an adoption: the cells on the
+// grids and the source files found in the OSM data directory. It needs no
+// database, so Adopt takes it before it opens its locked transaction.
+type AdoptionScan struct {
+	Inventory Inventory
+	// Sources holds the size of each non-empty source file, by source id.
+	Sources map[string]int64
+}
+
+// ScanForAdoption scans the data directories for adoption.
+func ScanForAdoption(d Dirs) (AdoptionScan, error) {
+	inv, err := ScanInventory(d, ScanScope{})
+	if err != nil {
+		return AdoptionScan{}, fmt.Errorf("inventory scan: %w", err)
+	}
+	out := AdoptionScan{Inventory: inv, Sources: map[string]int64{}}
+	if d.OSM == "" {
+		return out, nil
+	}
+	entries, err := os.ReadDir(d.OSM)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return AdoptionScan{}, fmt.Errorf("read OSM data directory: %w", err)
+	}
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), SourceFileSuffix)
+		if !ok || !ValidID(id) {
+			continue
+		}
+		path, err := d.SourcePath(id)
+		if err != nil {
+			return AdoptionScan{}, err
+		}
+		size, _, ok, err := statFile(path)
+		if err != nil {
+			return AdoptionScan{}, fmt.Errorf("source file of %s: %w", id, err)
+		}
+		if ok {
+			out.Sources[id] = size
+		}
+	}
+	return out, nil
+}
+
 // PrepareAdoption computes the adoption without writing anything. It reads
 // only osm_import_regions, the OSM tables and the data directories, so it
 // runs on a database that does not have the geodata tables yet (the dry run).
 func PrepareAdoption(ctx context.Context, q Querier, env AdoptEnv) (Adoption, error) {
+	scan, err := ScanForAdoption(env.Dirs)
+	if err != nil {
+		return Adoption{}, err
+	}
+	return prepareAdoption(ctx, q, env, scan)
+}
+
+// prepareAdoption computes the adoption from a file system scan; it only
+// reads the database.
+func prepareAdoption(ctx context.Context, q Querier, env AdoptEnv, scan AdoptionScan) (Adoption, error) {
 	now := env.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
-	inv, err := ScanInventory(env.Dirs, ScanScope{})
-	if err != nil {
-		return Adoption{}, fmt.Errorf("inventory scan: %w", err)
-	}
+	inv := scan.Inventory
 	regions, err := readLegacyRegions(ctx, q)
 	if err != nil {
 		return Adoption{}, err
@@ -121,10 +177,7 @@ func PrepareAdoption(ctx context.Context, q Querier, env AdoptEnv) (Adoption, er
 			continue
 		}
 		cat, inCatalog := osm.RegionByID(r.ID)
-		src, err := adoptSource(r, cat, inCatalog, env.Dirs, now)
-		if err != nil {
-			return Adoption{}, err
-		}
+		src := adoptSource(r, cat, inCatalog, scan.Sources, now)
 		out.Sources = append(out.Sources, src)
 
 		hasRows, err := regionHasRows(ctx, q, regionTables, r.ID)
@@ -210,7 +263,7 @@ func adoptFeatures(hasRows bool, cells map[CellKind]CellCounts, offered []Featur
 	return features, dropped
 }
 
-func adoptSource(r legacyRegion, cat osm.Region, inCatalog bool, dirs Dirs, now time.Time) (Source, error) {
+func adoptSource(r legacyRegion, cat osm.Region, inCatalog bool, files map[string]int64, now time.Time) Source {
 	s := Source{
 		ID: r.ID, ReplicationURL: r.ReplicationURL, State: SourceKnown, Sequence: r.Sequence,
 		SourceTimestamp: r.DataDate, PatchedAt: r.LastUpdatedAt,
@@ -226,24 +279,13 @@ func adoptSource(r legacyRegion, cat osm.Region, inCatalog bool, dirs Dirs, now 
 			s.SizeBytes = &size
 		}
 	}
-	if dirs.OSM == "" {
-		return s, nil
-	}
-	path, err := dirs.SourcePath(r.ID)
-	if err != nil {
-		return Source{}, err
-	}
-	size, _, ok, err := statFile(path)
-	if err != nil {
-		return Source{}, fmt.Errorf("source file of %s: %w", r.ID, err)
-	}
-	if ok {
+	if size, ok := files[r.ID]; ok {
 		s.State = SourcePresent
 		s.SizeBytes = &size
 		checked := now
 		s.SizeCheckedAt = &checked
 	}
-	return s, nil
+	return s
 }
 
 func adoptArea(r legacyRegion, src Source, bbox BBox, label string, features []Feature, hasRows bool) Area {
@@ -278,18 +320,20 @@ func adoptArea(r legacyRegion, src Source, bbox BBox, label string, features []F
 
 // adoptCategories keeps the stored categories as they are (an empty list
 // stays "all"), in canonical order and without ids this version does not
-// know.
+// know. A list naming every category of this version becomes "all". A list
+// naming none this version knows is kept as it was (sorted), so that the area
+// stays an explicit selection that needs an admin's choice
+// (CategoriesUnknown) instead of turning into "all".
 func adoptCategories(stored []string) []string {
 	if len(stored) == 0 {
 		return []string{}
 	}
-	out := []string{}
-	for _, c := range AllCategories() {
-		if slices.Contains(stored, c) {
-			out = append(out, c)
-		}
+	if known := EffectiveCategories(stored); len(known) > 0 {
+		return storedSelection(known)
 	}
-	return out
+	out := slices.Clone(stored)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func widenExtent(b BBox) BBox {
@@ -390,15 +434,26 @@ func regionRowExtent(ctx context.Context, q Querier, id string) (BBox, bool, err
 	return BBox{MinLon: *minLon, MinLat: *minLat, MaxLon: *maxLon, MaxLat: *maxLat}, true, nil
 }
 
-// Write stores the adoption: missing sources and areas are inserted (rows
-// that exist are kept as they are), and the scanned cells are recorded with
-// origin adopted. It does not set the adoption marker.
+// Write stores the adoption: missing sources and areas are inserted, and the
+// scanned cells are recorded with origin adopted. Existing areas are kept as
+// they are. An existing source row is kept too, unless it is not present
+// while its file is: then it takes the scanned state, so that the first run
+// does not download and import a file that is on disk (the row may have been
+// written before the adoption, by an area or a size probe); its download URL
+// is kept when the scan knows none. It does not set the adoption marker.
 func (ad Adoption) Write(ctx context.Context, q Querier) error {
 	for _, s := range ad.Sources {
-		if _, err := GetSource(ctx, q, s.ID); err == nil {
-			continue
-		} else if !errors.Is(err, ErrNotFound) {
+		old, err := GetSource(ctx, q, s.ID)
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
 			return err
+		case old.State == SourcePresent || s.State != SourcePresent:
+			continue
+		default:
+			if s.PBFURL == "" {
+				s.PBFURL = old.PBFURL
+			}
 		}
 		if err := UpsertSource(ctx, q, s); err != nil {
 			return err
@@ -422,12 +477,34 @@ type AdoptionResult struct {
 
 // Adopt adopts the existing installation once: under an advisory lock (other
 // instances wait), unless geodata.adopted is set, it writes the adoption and
-// sets the marker in one transaction. Adoption leaves no work pending: every
+// sets the marker in one transaction. The data directories are scanned
+// before that transaction (only when the marker is not set yet), so the lock
+// is held for the database work alone. Adoption leaves no work pending: every
 // area has applied_rev = desired_rev and no refresh flag, so it starts no
 // run. Only a worker that mounts every geodata volume should call it.
 func Adopt(ctx context.Context, db DB, env AdoptEnv) (AdoptionResult, error) {
+	start := time.Now()
 	var res AdoptionResult
-	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+	// An adopted installation is not scanned again; the marker is read
+	// once more under the lock below.
+	var adopted bool
+	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		_, ok, err := ReadAdopted(ctx, tx)
+		adopted = ok
+		return err
+	}); err != nil {
+		return AdoptionResult{}, fmt.Errorf("geodata adoption: %w", err)
+	}
+	if adopted {
+		return AdoptionResult{Already: true}, nil
+	}
+	// The file system scan needs no database: it runs before the locked
+	// transaction, which then holds only the database reads and writes.
+	scan, err := ScanForAdoption(env.Dirs)
+	if err != nil {
+		return AdoptionResult{}, fmt.Errorf("geodata adoption: %w", err)
+	}
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, adoptionLockKey); err != nil {
 			return fmt.Errorf("adoption lock: %w", err)
 		}
@@ -437,7 +514,7 @@ func Adopt(ctx context.Context, db DB, env AdoptEnv) (AdoptionResult, error) {
 			res.Already = true
 			return nil
 		}
-		ad, err := PrepareAdoption(ctx, tx, env)
+		ad, err := prepareAdoption(ctx, tx, env, scan)
 		if err != nil {
 			return err
 		}
@@ -451,14 +528,14 @@ func Adopt(ctx context.Context, db DB, env AdoptEnv) (AdoptionResult, error) {
 		return AdoptionResult{}, fmt.Errorf("geodata adoption: %w", err)
 	}
 	if !res.Already {
-		logAdoption(res.Adoption)
+		logAdoption(res.Adoption, time.Since(start))
 	}
 	return res, nil
 }
 
-func logAdoption(ad Adoption) {
+func logAdoption(ad Adoption, took time.Duration) {
 	slog.Info("geodata: adopted the existing installation", "areas", len(ad.Areas), "sources", len(ad.Sources),
-		"cells", len(ad.Inventory.Artifacts(OriginAdopted)))
+		"cells", len(ad.Inventory.Artifacts(OriginAdopted)), "duration", took.Round(time.Millisecond))
 	for _, s := range ad.Skipped {
 		slog.Warn("geodata: region not adopted", "region", s.RegionID, "reason", s.Reason)
 	}
