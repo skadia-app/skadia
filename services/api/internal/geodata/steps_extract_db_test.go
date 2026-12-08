@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -175,6 +177,8 @@ func TestSteps_ImportOfARectangleReadsTheExtractAndAddsCountryShapes(t *testing.
 			return err
 		}
 		insertPOI(t, h.tx, reg.ID, 8_300_001, 6.4, 49.5)
+		// A summit on a border way far outside the rectangle.
+		insertPOI(t, h.tx, reg.ID, 8_300_002, 7.5, 47.5)
 		return nil
 	}
 	var indexed []string
@@ -227,6 +231,14 @@ func TestSteps_ImportOfARectangleReadsTheExtractAndAddsCountryShapes(t *testing.
 	}
 	if !slices.Equal(indexed, []string{a.ID}) {
 		t.Fatalf("index refreshed for %v", indexed)
+	}
+	// Only the point inside the rectangle stays.
+	prows, err := h.tx.Query(context.Background(), `SELECT osm_id FROM osm_pois WHERE source_region = $1 ORDER BY osm_id`, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pois, err := pgx.CollectRows(prows, pgx.RowTo[int64]); err != nil || !slices.Equal(pois, []int64{8_300_001}) {
+		t.Fatalf("points of the rectangle %v %v", pois, err)
 	}
 
 	// A second import (pipeline that keeps rows) leaves one shape, and a

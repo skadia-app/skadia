@@ -683,7 +683,8 @@ const customContinent = "custom"
 // osmImport imports the area's local source file with its effective
 // categories (never downloads, no disk check of its own: the run checked the
 // plan). A rectangle imports its extract (built again first when it is
-// missing or older than a source) and then gets the country shapes its
+// missing or older than a source), drops its point rows far outside the
+// rectangle (trimRectanglePoints) and then gets the country shapes its
 // sources lack. An import that produced no rows succeeds with NoData.
 func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
@@ -733,6 +734,15 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{}, pipelineStepError(err)
 	}
 
+	if a.Kind == AreaKindBBox {
+		if err := trimRectanglePoints(ctx, s.cfg.DB, a); err != nil {
+			if ctx.Err() != nil {
+				return StepResult{}, stopped(ctx)
+			}
+			return StepResult{}, &StepError{Code: CodeStepFailed, Message: err.Error(), Err: err}
+		}
+	}
+
 	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
 	// The filtered copy stays on the osm volume for the next import.
 	if filtered, ok, _ := fileExists(filteredPath); ok {
@@ -770,6 +780,35 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	}
 	s.reload(ctx, ReloadOSM)
 	return res, nil
+}
+
+// rectangleMargin is how far (degrees) beyond its rectangle a rectangle
+// area keeps its point rows (trimRectanglePoints) and enriches ways
+// (osmEnrich).
+const rectangleMargin = 0.1
+
+// trimRectanglePoints deletes the point rows of rectangle area a that lie
+// outside its rectangle grown by rectangleMargin. The extract keeps whole
+// the relations that touch the rectangle and the country boundary relations,
+// and the import makes POIs of the tagged nodes on their ways (summits and
+// passes on border ways, settlements, landmarks, barriers) up to more than
+// 100 km away. Ways crossing the edge stay. osm_pois is the only table of
+// the import with point rows; its rows belong to one area each
+// (source_region), so another area's row of the same OSM object stays.
+// Repeating it deletes nothing more.
+func trimRectanglePoints(ctx context.Context, q Querier, a Area) error {
+	tag, err := q.Exec(ctx, `
+		DELETE FROM osm_pois
+		 WHERE source_region = $1
+		   AND NOT ST_Intersects(geom, ST_Expand(ST_MakeEnvelope($2, $3, $4, $5, 4326), $6))`,
+		a.ID, a.BBox.MinLon, a.BBox.MinLat, a.BBox.MaxLon, a.BBox.MaxLat, rectangleMargin)
+	if err != nil {
+		return fmt.Errorf("points outside the rectangle of area %s: %w", a.ID, err)
+	}
+	if n := tag.RowsAffected(); n > 0 {
+		slog.Info("geodata: points outside the rectangle removed", "area", a.ID, "rows", n)
+	}
+	return nil
 }
 
 // databaseSize returns the database size, 0 when unknown.
