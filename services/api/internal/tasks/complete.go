@@ -235,14 +235,21 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 		u.nextTrigger = nil
 		if o.kind == outcomeSkipped {
 			u.lastStatus = new("skipped")
-			var after time.Duration
 			if o.skip != nil {
-				after = o.skip.RetryAfter
 				u.lastError = new(truncate(o.skip.Reason, 2000))
 			}
-			after = max(after, minSkipRetry)
-			n := now.Add(after)
-			u.next = &n
+			if o.skip != nil && o.skip.Final {
+				// Trying again soon cannot help: continue as after a success.
+				u.next = regularNext(s, def, now)
+				final = true
+			} else {
+				var after time.Duration
+				if o.skip != nil {
+					after = o.skip.RetryAfter
+				}
+				n := now.Add(max(after, minSkipRetry))
+				u.next = &n
+			}
 		} else {
 			u.lastStatus = new("completed")
 			u.next = regularNext(s, def, now)
@@ -281,7 +288,8 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 		}
 		u.rerunRequested = false
 	}
-	// once: disabled after success or final failure unless a follow-up is due.
+	// once: disabled after success, final skip or final failure unless a
+	// follow-up is due.
 	if s.Timing.Kind == KindOnce && final && !s.RerunRequested && !retrying {
 		u.enabled = false
 		u.next = nil
