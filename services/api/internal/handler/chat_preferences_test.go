@@ -314,7 +314,7 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 	`, evalReport); err != nil {
 		t.Fatalf("seed tool_agent config: %v", err)
 	}
-	question := "Der Tag existiert noch nicht. Soll ich ihn anlegen?"
+	question := `The tag "Intervalle" does not exist yet. Should I create it first?`
 	h.Agent = agent.New(agent.Config{
 		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
 		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
@@ -349,6 +349,61 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 	}
 	if len(messages) != 2 || messages[1].Role != "assistant" || messages[1].Content != question {
 		t.Fatalf("messages = %#v, want persisted assistant question", messages)
+	}
+	var meta persistedChatMetadata
+	if err := json.Unmarshal(messages[1].Metadata, &meta); err != nil {
+		t.Fatalf("metadata JSON %s: %v", messages[1].Metadata, err)
+	}
+	if meta.Code != agent.CodeCreateMissingObject || meta.Params[agent.ParamName] != "Intervalle" || meta.CodeText != question {
+		t.Fatalf("metadata = %+v, want create_missing_object with name and the question as code_text", meta)
+	}
+}
+
+func TestSendChatMessagePassesInterfaceLanguageToPrompt(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	if _, err := pool.Exec(context.Background(), `UPDATE users SET locale = 'fr' WHERE id = $1`, userID); err != nil {
+		t.Fatalf("set locale: %v", err)
+	}
+	h := newTestHandler(t, pool)
+	evalReport := fmt.Sprintf(`{"identity":{"role":"tool_agent","backend_type":"llama_server","api_base_host":"llm.test","model_name":"model","suite_id":%q,"suite_hash":%q}}`, model.LLMEvalSuiteID, model.LLMEvalSuiteHash)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.test/v1', 'model', true, 'passed', $1::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report
+	`, evalReport); err != nil {
+		t.Fatalf("seed tool_agent config: %v", err)
+	}
+	var systemPrompt string
+	h.Agent = agent.New(agent.Config{
+		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
+		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{}},
+		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+			if systemPrompt == "" && len(params.Messages) > 0 {
+				systemPrompt = params.Messages[0].Content
+			}
+			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{Delta: "ok", FinishReason: "stop"}}}
+		},
+	})
+	session, err := h.DB.CreateSession(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/send", userID, []byte(`{"message_id":"msg-locale","message":"bonjour"}`))
+	w := httptest.NewRecorder()
+	h.ChatRoutes().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("send status = %d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(systemPrompt, `The user's interface language is French (fr). Reply in it unless the current message is in another language.`) {
+		t.Fatalf("system prompt lacks the interface language:\n%s", systemPrompt)
 	}
 }
 
@@ -469,7 +524,12 @@ func (r handlerAskUserRuntime) Definitions(filter []string, prefs *agent.ChatPre
 }
 
 func (r handlerAskUserRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
-	return agent.ToolRuntimeResult{AskUser: true, Question: r.question}, nil
+	return agent.ToolRuntimeResult{
+		AskUser:        true,
+		Question:       r.question,
+		QuestionCode:   agent.CodeCreateMissingObject,
+		QuestionParams: map[string]any{agent.ParamObject: agent.MissingObjectTag, agent.ParamName: "Intervalle"},
+	}, nil
 }
 
 func chatPrefsRequest(t *testing.T, method, target, userID string, body []byte) *http.Request {
@@ -646,9 +706,9 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	// EventError preserves specific message cleanly without hardcoded "(Fehler)" prefix.
 	errRec := httptest.NewRecorder()
 	errSink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(errRec, errRec)}
-	_ = errSink.Send(agent.SSEEvent{Type: agent.EventError, ID: "m2", Error: "Chat ist deaktiviert."})
+	_ = errSink.Send(agent.SSEEvent{Type: agent.EventError, ID: "m2", Error: "Chat is currently disabled."})
 	errSnap := errSink.snapshot()
-	if !errSnap.isError || errSnap.content != "Chat ist deaktiviert." {
+	if !errSnap.isError || errSnap.content != "Chat is currently disabled." {
 		t.Fatalf("unexpected error snapshot: %+v", errSnap)
 	}
 }

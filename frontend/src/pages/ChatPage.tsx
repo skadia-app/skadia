@@ -18,17 +18,17 @@ function generateId(): string {
   return crypto.randomUUID()
 }
 
-// persistedContent renders a stored message from its code. For errors only
-// the appended error text (metadata.error_text) is replaced, so a partial
-// answer streamed before the error stays.
+// persistedContent renders a stored message from its code. Only the appended
+// fallback text (metadata.code_text) is replaced, so a partial answer streamed
+// before an error or a question stays.
 function persistedContent(msg: ChatMessage, t: TFunction, i18n: I18n): string {
   const meta = msg.metadata
   if (!meta?.code) return msg.content
-  const errorText = meta.error_text
-  if (errorText) {
-    if (!msg.content.endsWith(errorText)) return msg.content
-    const partial = msg.content.slice(0, msg.content.length - errorText.length)
-    return partial + renderAgentCode(t, i18n, meta.code, meta.params, errorText)
+  const codeText = meta.code_text
+  if (codeText) {
+    if (!msg.content.endsWith(codeText)) return msg.content
+    const partial = msg.content.slice(0, msg.content.length - codeText.length)
+    return partial + renderAgentCode(t, i18n, meta.code, meta.params, codeText)
   }
   return renderAgentCode(t, i18n, meta.code, meta.params, msg.content)
 }

@@ -47,9 +47,9 @@ export interface PersistedChatMetadata {
   stop_reason?: 'completed' | 'hop_limit'
   context_window?: number
   code?: string
-  // error_text is the English fallback appended to the content of an error
-  // message; the view replaces only this part.
-  error_text?: string
+  // code_text is the English fallback of the code, appended to the content;
+  // the view replaces only this part.
+  code_text?: string
   params?: Record<string, string | number>
 }
 

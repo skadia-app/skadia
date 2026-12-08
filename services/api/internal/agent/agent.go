@@ -91,13 +91,13 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 
 	setting, hasSetting := loadUserProfileSetting(ctx, a.profileStore, req.UserID)
 	if hasSetting && setting.Enabled != nil && !*setting.Enabled {
-		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: "Chat ist deaktiviert."})
+		sendChatError(sink, req.MessageID, ErrChatProfileDisabled)
 		return ErrChatProfileDisabled
 	}
 
 	cfg, err := a.resolveLLM(ctx, req.UserID)
 	if err != nil {
-		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
+		sendChatError(sink, req.MessageID, err)
 		return err
 	}
 
@@ -117,14 +117,14 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	contextWindow := effectiveContextWindow(profile, cfg)
-	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now()}, a.forceFirstTool)
+	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now(), Locale: req.Locale}, a.forceFirstTool)
 	if err != nil {
-		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: contextWindowTooSmallMessage(err)})
+		sendChatError(sink, req.MessageID, err)
 		return err
 	}
 	exposure.preselect(buildPreselection(req.Message, profile, req.PreviousTurnTools))
 
-	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Step: ThinkingAnalyze}); err != nil {
+	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Code: CodeAnalyze, Step: ThinkingAnalyze}); err != nil {
 		return err
 	}
 
@@ -177,9 +177,8 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		messages[0] = exposure.systemMessage()
 		fit, ok := fitExposedRequest(messages, exposure, offer, toolsAllowed, profile, contextWindow)
 		if !ok {
-			msg := "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-			return fmt.Errorf("chat request exceeds configured context window")
+			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
+			return ErrContextWindowExceeded
 		}
 		messages = fit.Messages
 		activeTools := fit.Tools
@@ -204,7 +203,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 
 		res, err := collectLLMStream(req.MessageID, stream, sink, &usage)
 		if err != nil {
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
+			sendChatError(sink, req.MessageID, err)
 			return err
 		}
 		if res.usage.TotalTokens > 0 {
@@ -217,17 +216,16 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 		if finishReason != "tool_calls" || len(toolCalls) == 0 || passToolsForHistory {
 			if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "length" || finishReason == "content_filter") {
-				msg := "Antwort wurde durch das Token-Limit abgeschnitten."
+				cause := ErrTruncatedMaxTokens
 				if finishReason == "content_filter" {
-					msg = "Antwort wurde durch den Inhaltsfilter des Modells blockiert."
+					cause = ErrContentFiltered
 				}
-				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-				return fmt.Errorf("tool call aborted (%s)", finishReason)
+				sendChatError(sink, req.MessageID, cause)
+				return fmt.Errorf("tool call aborted (%s): %w", finishReason, cause)
 			}
 			if !res.streamed && finishReason == "length" && res.hasReasoning {
-				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
-				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+				sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
+				return ErrTruncatedReasoning
 			}
 			hasStreamedContent = hasStreamedContent || res.streamed
 			stopReason = StopReasonCompleted
@@ -288,9 +286,11 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		hops++
 		compressOldToolResults(messages)
 		if err := sink.Send(SSEEvent{
-			Type: EventThinking,
-			ID:   req.MessageID,
-			Step: fmt.Sprintf(ThinkingHopFmt, hops, maxHops),
+			Type:   EventThinking,
+			ID:     req.MessageID,
+			Code:   CodeHop,
+			Params: map[string]any{ParamHopN: hops, ParamHopMax: maxHops},
+			Step:   fmt.Sprintf(ThinkingHopFmt, hops, maxHops),
 		}); err != nil {
 			return err
 		}
@@ -316,24 +316,22 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 		fit, ok := fitChatRequest(messages, summaryTools, profile, contextWindow)
 		if !ok {
-			msg := "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-			return fmt.Errorf("chat request exceeds configured context window")
+			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
+			return ErrContextWindowExceeded
 		}
 		messages = fit.Messages
 		params := a.chatParams(cfg, profile, messages, fit.Tools, len(fit.Tools) > 0, summaryToolChoice, fit.MaxTokens)
 		stream := streamHop(ctx, cfg, params)
 		if res, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
+			sendChatError(sink, req.MessageID, err)
 			return err
 		} else {
 			if res.usage.TotalTokens > 0 {
 				lastHopUsage = res.usage
 			}
 			if !res.streamed && res.finishReason == "length" && res.hasReasoning {
-				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
-				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+				sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
+				return ErrTruncatedReasoning
 			}
 		}
 	}
@@ -615,9 +613,17 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	if result.AskUser {
 		question := result.Question
 		if question == "" {
-			question = "Soll ich das fehlende Objekt zuerst anlegen?"
+			question = "Should I create the missing item first?"
 		}
-		_ = sink.Send(SSEEvent{Type: EventUserQuestion, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Question: question})
+		_ = sink.Send(SSEEvent{
+			Type:       EventUserQuestion,
+			ID:         req.MessageID,
+			ToolCallID: call.ID,
+			Tool:       call.Name,
+			Code:       result.QuestionCode,
+			Params:     result.QuestionParams,
+			Question:   question,
+		})
 		return "", true, nil
 	}
 	resultText := result.Summary
@@ -764,14 +770,6 @@ func (a *Agent) toolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin
 	return catalog
 }
 
-func contextWindowTooSmallMessage(err error) string {
-	var tooSmall *ContextWindowTooSmallError
-	if errors.As(err, &tooSmall) {
-		return fmt.Sprintf("Chat nicht verfügbar: Das Kontextfenster ist zu klein (mindestens %d Tokens nötig, %d konfiguriert).", tooSmall.Required, tooSmall.Configured)
-	}
-	return chatUnavailableMessage(err)
-}
-
 func safeToolErrorSummary(err error) string {
 	if err == nil {
 		return "Error: tool execution failed"
@@ -817,24 +815,6 @@ func (a *Agent) toolDefinitions(filter []string, prefs *ChatPreferences, isAdmin
 	return a.tools.Definitions(filter, prefs)
 }
 
-func chatUnavailableMessage(err error) string {
-	if err == nil {
-		return "Chat nicht verfügbar: unbekannter Fehler."
-	}
-	if errors.Is(err, context.Canceled) {
-		return "Chat abgebrochen."
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "Chat nicht verfügbar: Zeitlimit überschritten."
-	}
-	if errors.Is(err, ErrLLMRoleDisabled) ||
-		errors.Is(err, ErrLLMRoleNotApproved) ||
-		errors.Is(err, ErrLLMRoleIncomplete) {
-		return err.Error()
-	}
-	return "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar."
-}
-
 func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error) {
 	if a.llmResolver == nil {
 		return LLMConfig{}, fmt.Errorf("LLM resolver is not configured")
@@ -844,7 +824,7 @@ func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error
 		return LLMConfig{}, err
 	}
 	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.Model) == "" {
-		return LLMConfig{}, fmt.Errorf("LLM configuration is incomplete")
+		return LLMConfig{}, fmt.Errorf("LLM configuration is incomplete: %w", ErrLLMRoleIncomplete)
 	}
 	return cfg, nil
 }
@@ -1029,7 +1009,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
-			return buildResult(nil), fmt.Errorf("%s", event.Error.Message)
+			return buildResult(nil), llmwire.NewUpstreamStreamError("chat", event.Error)
 		}
 		if event.Usage != nil {
 			// Providers may emit cumulative usage on every streaming chunk or split
@@ -1069,7 +1049,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 			}
 			if !emittedReasoning {
 				emittedReasoning = true
-				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Step: ThinkingReasoning}); err != nil {
+				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Code: CodeReasoning, Step: ThinkingReasoning}); err != nil {
 					return buildResult(nil), err
 				}
 			}

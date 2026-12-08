@@ -14,7 +14,7 @@ func TestHTTPSSESinkSendFormatsSSEFrame(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 
-	want := `data: {"type":"chat.thinking","id":"msg-1","step":"Analysiere Frage..."}`
+	want := `data: {"type":"chat.thinking","id":"msg-1","step":"Analyzing question..."}`
 	got := strings.TrimSpace(rec.Body.String())
 	if got != want {
 		t.Fatalf("frame = %q, want %q", got, want)

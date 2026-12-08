@@ -7577,6 +7577,7 @@
       "upstream_rejected": "Der Modellanbieter hat die Anfrage abgelehnt.",
       "unavailable": "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar.",
       "unknown": "Chat nicht verfügbar: unbekannter Fehler.",
+      "cancelled": "Chat abgebrochen.",
       "create_missing_object": "Dieser Eintrag ({{object}}) existiert noch nicht. Soll ich ihn anlegen?",
       "create_missing_object_named": "Der Eintrag „{{name}}“ ({{object}}) existiert noch nicht. Soll ich ihn anlegen?",
       "objects": {
