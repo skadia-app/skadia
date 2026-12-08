@@ -36,6 +36,7 @@ import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
+import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
 import { AutoTitleDisplayPolicySelect } from '@/components/AutoTitleDisplayPolicySelect'
 import { useMapLayers } from '@/hooks/useMapLayers'
@@ -1323,6 +1324,9 @@ export default function SettingsPage() {
 
           {/* Import settings */}
           <ImportSettingsSection />
+
+          {/* Value check */}
+          <ValuePlausibilitySettingsSection />
         </div>
       )}
 

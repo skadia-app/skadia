@@ -17,6 +17,7 @@ import { useModal } from '@/lib/modal'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { connectionTypeLabel, deviceTypeBadgeLabel } from '@/lib/deviceUtils'
 import { fmtDateMedium } from '@/lib/format'
+import { DeviceValueRulesSection } from '@/components/device/DeviceValueRulesSection'
 
 function ActivityRow({ activity }: { activity: DeviceActivity }) {
   const { t } = useTranslation()
@@ -289,6 +290,9 @@ export default function DeviceDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Value rules: decisions key on the recording device, so only recorders get rules. */}
+      {device.type === 'recorder' && <DeviceValueRulesSection deviceId={device.id} />}
 
       {/* Actions: Merge + Delete */}
       <div className="flex items-center gap-3">

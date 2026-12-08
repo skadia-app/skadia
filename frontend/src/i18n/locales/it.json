@@ -10453,7 +10453,8 @@
       "noChanges": "Per le attività esistenti non cambia nulla.",
       "applyFailed": "Non è stato possibile applicare la regola alle attività esistenti.",
       "saveFailed": "Non è stato possibile salvare la regola del dispositivo.",
-      "close": "Chiudi"
+      "close": "Chiudi",
+      "applyApplying": "Applicazione della regola in corso …"
     },
     "deviceRules": {
       "title": "Controllo dei valori per questo dispositivo",
@@ -10464,10 +10465,14 @@
         "trust": "Fiducia"
       },
       "policyHelp": {
+        "none": "Segue l'impostazione generale della correzione automatica.",
         "strict": "Corregge automaticamente i valori impossibili e poco plausibili con la fonte calcolata se la sua qualità è buona, anche se la correzione automatica è disattivata in generale.",
         "trust": "Non corregge nulla automaticamente e mostra una segnalazione solo per i valori impossibili."
       },
-      "firmware": "Firmware"
+      "firmware": "Firmware",
+      "loadFailed": "Non è stato possibile caricare le regole del dispositivo.",
+      "applyOffer": "Salvato. Le attività esistenti di questo dispositivo cambiano solo quando applichi loro le regole.",
+      "applyOpen": "Applica alle attività esistenti …"
     },
     "settings": {
       "title": "Controllo dei valori",
@@ -10479,7 +10484,10 @@
       "revertAllRunning": "Annullamento delle correzioni in corso …",
       "revertAllNone": "Non ci sono correzioni automatiche.",
       "revertAllDone_one": "{{count}} valore ripristinato",
-      "revertAllDone_other": "{{count}} valori ripristinati"
+      "revertAllDone_other": "{{count}} valori ripristinati",
+      "revertAllFailed": "Non è stato possibile annullare le correzioni automatiche.",
+      "revertAllErrors_one": "Non è stato possibile ripristinare {{count}} valore.",
+      "revertAllErrors_other": "Non è stato possibile ripristinare {{count}} valori."
     },
     "list": {
       "filter": "Controllo dei valori aperto",
