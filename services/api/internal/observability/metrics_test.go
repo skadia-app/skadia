@@ -30,3 +30,23 @@ func TestNewMetricsHandlerServesCustomRegistry(t *testing.T) {
 		t.Fatalf("response does not contain test metric:\n%s", rec.Body.String())
 	}
 }
+
+func TestNewTaskMetricsRegisters(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	m := NewTaskMetrics(registry)
+	m.RunsTotal.WithLabelValues("maintenance.example", "completed").Inc()
+	m.AliveWorkers.Set(2)
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, f := range families {
+		names[f.GetName()] = true
+	}
+	for _, want := range []string{"skadia_task_runs_total", "skadia_task_workers_alive"} {
+		if !names[want] {
+			t.Errorf("metric %s not registered", want)
+		}
+	}
+}
