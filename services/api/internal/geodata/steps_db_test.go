@@ -526,7 +526,8 @@ func TestSteps_ImportAndEnrichDriveThePipeline(t *testing.T) {
 	}
 	insertWayRegion(t, h.tx, "st-imp", 8_300_001)
 	if _, err := e.run(StepOSMEnrich, StepInput{Area: a}); err != nil || !slices.Equal(e.pipe.enriched, []string{"st-imp"}) ||
-		!e.pipe.enrichO[0].NoGlobalFallback {
+		!e.pipe.enrichO[0].NoGlobalFallback || e.pipe.enrichO[0].Extent != nil {
+		// A catalogue area enriches the extent of its ways.
 		t.Fatalf("enrich: %v %v %+v", err, e.pipe.enriched, e.pipe.enrichO)
 	}
 	b := a

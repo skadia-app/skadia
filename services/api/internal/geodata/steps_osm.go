@@ -784,7 +784,7 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 
 // rectangleMargin is how far (degrees) beyond its rectangle a rectangle
 // area keeps its point rows (trimRectanglePoints) and enriches ways
-// (osmEnrich).
+// (enrichmentOptions).
 const rectangleMargin = 0.1
 
 // trimRectanglePoints deletes the point rows of rectangle area a that lie
@@ -893,8 +893,7 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		sourceBytes, _, _ = fileExists(p)
 	}
 	before := s.databaseSize(ctx)
-	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, osm.EnrichmentOptions{NoGlobalFallback: true},
-		newStepProgress(in.Reporter))
+	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, enrichmentOptions(a), newStepProgress(in.Reporter))
 	if err != nil {
 		if ctx.Err() != nil {
 			return StepResult{}, stopped(ctx)
@@ -910,6 +909,21 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		}
 	}
 	return res, nil
+}
+
+// enrichmentOptions returns the enrichment options of area a. A catalogue
+// area enriches the expanded extent of its ways; a rectangle its rectangle
+// grown by rectangleMargin, the margin its points keep: the extent of its
+// ways would reach as far as the relations its extract keeps whole, and
+// re-enrich other areas' ways there.
+func enrichmentOptions(a Area) osm.EnrichmentOptions {
+	opts := osm.EnrichmentOptions{NoGlobalFallback: true}
+	if a.Kind == AreaKindBBox {
+		m := rectangleMargin
+		opts.Extent = &osm.ExtractBBox{MinLon: a.BBox.MinLon - m, MinLat: a.BBox.MinLat - m,
+			MaxLon: a.BBox.MaxLon + m, MaxLat: a.BBox.MaxLat + m}
+	}
+	return opts
 }
 
 // ---------------------------------------------------------------------------

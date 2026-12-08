@@ -356,4 +356,11 @@ func TestSteps_EnrichOfARectangleCountsTheExtract(t *testing.T) {
 	if !slices.Equal(e.pipe.enriched, []string{a.ID}) {
 		t.Fatalf("enriched %v", e.pipe.enriched)
 	}
+	// The extent is the rectangle grown by the margin its points keep, not
+	// the extent of its ways.
+	want := osm.ExtractBBox{MinLon: extractBBox.MinLon - rectangleMargin, MinLat: extractBBox.MinLat - rectangleMargin,
+		MaxLon: extractBBox.MaxLon + rectangleMargin, MaxLat: extractBBox.MaxLat + rectangleMargin}
+	if o := e.pipe.enrichO[0]; !o.NoGlobalFallback || o.Extent == nil || *o.Extent != want {
+		t.Fatalf("enrichment options %+v (extent %v), want %v", o, o.Extent, want)
+	}
 }
