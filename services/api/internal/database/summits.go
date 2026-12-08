@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
 // regionToISO maps OSM import regions (source_region values) to the ISO
@@ -48,6 +50,19 @@ var regionToISO = map[string]string{
 	"egypt": "EG", "kenya": "KE", "tanzania": "TZ",
 	"ethiopia": "ET", "south-africa": "ZA", "australia": "AU",
 	"new-zealand": "NZ",
+}
+
+// The catalogue extends regionToISO for every entry with exactly one ISO
+// code; the hand-written entries above win.
+func init() {
+	for _, r := range osm.Regions {
+		if _, ok := regionToISO[r.ID]; ok {
+			continue
+		}
+		if code, ok := osm.RegionISO(r.ID); ok {
+			regionToISO[r.ID] = code
+		}
+	}
 }
 
 // SummitVisit represents a single visited summit with aggregated visit data.

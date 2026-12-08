@@ -104,6 +104,11 @@ var multiCountryImportRegions = map[string]bool{
 func TestRegionToISOCoversSingleCountryImportRegions(t *testing.T) {
 	for _, r := range osm.Regions {
 		code, mapped := regionToISO[r.ID]
+		if _, single := osm.RegionISO(r.ID); !single && !mapped {
+			// No single country in the catalogue and no hand-written code:
+			// collections, continents and multi-country entries.
+			continue
+		}
 		if multiCountryImportRegions[r.ID] {
 			if mapped {
 				t.Errorf("multi-country region %q must not map to %q", r.ID, code)
