@@ -397,7 +397,7 @@ func main() {
 		fs := flag.NewFlagSet("build-coverage", flag.ExitOnError)
 		layer := fs.String("layer", "", "Build only this layer")
 		tile := fs.String("tile", "", "Build only this tile (lat,lon)")
-		region := fs.String("region", "", "Region name (e.g. austria, germany, switzerland)")
+		region := fs.String("region", "", "Area id or catalogue region id (e.g. austria)")
 		workers := fs.Int("workers", 4, "Parallel workers")
 		if err := fs.Parse(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "build-coverage: flag parse error: %v\n", err)
@@ -428,12 +428,12 @@ func main() {
 			Workers: *workers,
 		}
 		if *region != "" {
-			reg, ok := osm.RegionByID(*region)
-			if !ok {
-				fmt.Fprintf(os.Stderr, "build-coverage: unknown region %q (use region name, e.g. austria, germany, switzerland)\n", *region)
+			bbox, err := coverageRegionBBox(ctx, db.Pool, *region)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "build-coverage: %v\n", err)
 				os.Exit(1)
 			}
-			opts.RegionBBox = [4]float64{reg.MinLat, reg.MinLon, reg.MaxLat, reg.MaxLon}
+			opts.RegionBBox = bbox
 		}
 		if *tile != "" {
 			var lat, lon int
