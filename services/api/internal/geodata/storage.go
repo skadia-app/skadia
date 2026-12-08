@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -92,6 +93,14 @@ type StorageSources struct {
 	Bytes int64 `json:"bytes"`
 }
 
+// StorageExtracts is the space of the extracts of rectangle areas on disk
+// (each extract with its filtered copy). They are not sources: no other area
+// reads them.
+type StorageExtracts struct {
+	Count int64 `json:"count"`
+	Bytes int64 `json:"bytes"`
+}
+
 // StorageDatabase is the space of the OSM tables.
 type StorageDatabase struct {
 	OSMBytes int64 `json:"osm_bytes"`
@@ -102,6 +111,7 @@ type StorageSummary struct {
 	FileSystems []FileSystem    `json:"filesystems"`
 	Kinds       []StorageKind   `json:"kinds"`
 	Sources     StorageSources  `json:"sources"`
+	Extracts    StorageExtracts `json:"extracts"`
 	Database    StorageDatabase `json:"database"`
 	// UnassignedOSMRows counts OSM rows without source_region (imports made
 	// outside the areas); they cannot be assigned or removed per area.
@@ -110,7 +120,8 @@ type StorageSummary struct {
 
 // Storage summarises where the geodata space goes: free and total space per
 // file system, the present cells per kind, the present source files, the
-// size of the OSM tables and the OSM rows without an area.
+// extracts of rectangle areas, the size of the OSM tables and the OSM rows
+// without an area.
 func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) {
 	out := StorageSummary{FileSystems: v.FileSystems(), Kinds: []StorageKind{}}
 	if out.FileSystems == nil {
@@ -150,6 +161,9 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 		FROM geo_sources WHERE state = 'present'`).Scan(&out.Sources.Count, &out.Sources.Bytes); err != nil {
 		return StorageSummary{}, fmt.Errorf("storage: sources: %w", err)
 	}
+	if out.Extracts, err = storageExtracts(ctx, q, v.Dirs); err != nil {
+		return StorageSummary{}, err
+	}
 	if err := q.QueryRow(ctx, `
 		SELECT COALESCE(sum(pg_total_relation_size(c.oid)), 0)::bigint
 		  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -168,6 +182,39 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 			return StorageSummary{}, fmt.Errorf("storage: rows without area in %s: %w", t, err)
 		}
 		out.UnassignedOSMRows += n
+	}
+	return out, nil
+}
+
+// storageExtracts counts the extracts of the rectangle areas found on disk
+// and their bytes with the filtered copies.
+func storageExtracts(ctx context.Context, q Querier, d Dirs) (StorageExtracts, error) {
+	var out StorageExtracts
+	if d.OSM == "" {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, `SELECT id FROM geo_areas WHERE kind = $1 ORDER BY id`, AreaKindBBox)
+	if err != nil {
+		return out, fmt.Errorf("storage: extracts: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return out, fmt.Errorf("storage: extracts: %w", err)
+	}
+	for _, id := range ids {
+		path, err := d.SourcePath(id)
+		if err != nil {
+			continue
+		}
+		n, _, ok, err := statFile(path)
+		if err != nil || !ok {
+			continue
+		}
+		out.Count++
+		out.Bytes += n
+		if f, _, ok, err := statFile(osm.FilteredPath(path)); err == nil && ok {
+			out.Bytes += f
+		}
 	}
 	return out, nil
 }

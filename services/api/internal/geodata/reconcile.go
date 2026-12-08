@@ -31,7 +31,8 @@ const recordTimeout = 10 * time.Second
 // decisionCodes are the last_error codes that wait for an admin action
 // instead of an automatic retry; NeedsDecision and the run's queries read
 // them from here.
-var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown}
+var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown,
+	CodeSourcesInvalid}
 
 // DiskPlanner estimates the work an area has to do (the work preview
 // restricted to the area as it stands): the run checks the need of the whole
@@ -77,6 +78,11 @@ type ReconcileConfig struct {
 	// VersionChanged is called after a run bumped geodata.version; defaults
 	// to capabilities.InvalidateCache.
 	VersionChanged func(ctx context.Context, version int64)
+	// RefreshSourceURLs brings the stored download and update URLs of the
+	// sources in line with the catalogue at every run start, before any
+	// step reads them; it returns the rows changed. nil: none. A failure is
+	// logged and the run goes on with the stored URLs.
+	RefreshSourceURLs func(ctx context.Context, q Querier) (int, error)
 }
 
 // NewReconcileConfig returns the configuration of the apply run with the
@@ -299,6 +305,13 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 	}
 	if p, ok := r.cfg.Steps.(RunPreparer); ok {
 		p.PrepareRun(ctx, started)
+	}
+	if r.cfg.RefreshSourceURLs != nil {
+		if n, err := r.cfg.RefreshSourceURLs(ctx, db); err != nil {
+			slog.Warn("geodata: refreshing the source URLs from the catalogue failed", "error", err)
+		} else if n > 0 {
+			slog.Info("geodata: source URLs refreshed from the catalogue", "sources", n)
+		}
 	}
 	areas, err := ListAreas(ctx, db)
 	if err != nil {

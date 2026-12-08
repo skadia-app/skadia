@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -150,6 +151,11 @@ type StepsConfig struct {
 	// country boundary index drops the rows of deleted boundaries); nil:
 	// nothing.
 	OSMRemoved func()
+	// RefreshCountryIndex indexes the country boundaries of one import
+	// region after a rectangle got its country shapes; nil with a Pool:
+	// osm.RefreshCountryBoundaryIndexForRegion on the Pool, nil without one:
+	// none (lookups index missing rows in the background).
+	RefreshCountryIndex func(ctx context.Context, region string) error
 	// DatabaseSize returns the size of the database (DatabaseSizeFunc); nil:
 	// the import records no database figures.
 	DatabaseSize func(ctx context.Context) (int64, error)
@@ -222,9 +228,17 @@ func NewSteps(cfg StepsConfig) *Steps {
 			return coverage.RunBuildCoverage(ctx, pool, opts, progress)
 		}
 	}
+	if cfg.RefreshCountryIndex == nil && cfg.Pool != nil {
+		pool := cfg.Pool
+		cfg.RefreshCountryIndex = func(ctx context.Context, region string) error {
+			_, err := osm.RefreshCountryBoundaryIndexForRegion(ctx, pool, region)
+			return err
+		}
+	}
 	s := &steps{cfg: cfg}
 	return &Steps{s: s, StepSet: StepSet{
 		StepSourceFetch:     s.sourceFetch,
+		StepOSMExtract:      s.osmExtract,
 		StepOSMImport:       s.osmImport,
 		StepOSMEnrich:       s.osmEnrich,
 		StepDEMDownload:     s.demDownload,
@@ -620,12 +634,22 @@ func importRegion(a Area) osm.Region {
 			return r
 		}
 	}
-	return osm.Region{ID: a.ID, Label: a.Label, MinLon: a.BBox.MinLon, MinLat: a.BBox.MinLat, MaxLon: a.BBox.MaxLon, MaxLat: a.BBox.MaxLat}
+	r := osm.Region{ID: a.ID, Label: a.Label, MinLon: a.BBox.MinLon, MinLat: a.BBox.MinLat, MaxLon: a.BBox.MaxLon, MaxLat: a.BBox.MaxLat}
+	if a.Kind == AreaKindBBox {
+		r.Continent = customContinent
+	}
+	return r
 }
+
+// customContinent is the continent a rectangle area is recorded under in
+// osm_import_regions.
+const customContinent = "custom"
 
 // osmImport imports the area's local source file with its effective
 // categories (never downloads, no disk check of its own: the run checked the
-// plan). An import that produced no rows succeeds with NoData.
+// plan). A rectangle imports its extract (built again first when it is
+// missing or older than a source) and then gets the country shapes its
+// sources lack. An import that produced no rows succeeds with NoData.
 func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
 	if s.cfg.Pipeline == nil {
@@ -637,16 +661,27 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{}, &StepError{Code: CodeCategoriesUnknown,
 			Message: fmt.Sprintf("area %s selects no category this version knows: %v", a.ID, a.Categories)}
 	}
-	if len(a.SourceIDs) != 1 {
-		return StepResult{}, &StepError{Code: CodeStepFailed, Params: map[string]any{"sources": len(a.SourceIDs)},
-			Message: fmt.Sprintf("area %s has %d sources; an import reads exactly one", a.ID, len(a.SourceIDs))}
+	if err := sourcesInvalid(a); err != nil {
+		return StepResult{}, err
 	}
 	if s.cfg.Dirs.OSM == "" {
 		return StepResult{}, volumeMissing(tasks.VolumeOSM)
 	}
-	path, err := s.cfg.Dirs.SourcePath(a.SourceIDs[0])
+	// A catalogue area reads its one source, a rectangle its extract (the
+	// file under its own id).
+	fileID := a.SourceIDs[0]
+	if a.Kind == AreaKindBBox {
+		fileID = a.ID
+	}
+	path, err := s.cfg.Dirs.SourcePath(fileID)
 	if err != nil {
 		return StepResult{}, err
+	}
+	prog := newStepProgress(in.Reporter)
+	if a.Kind == AreaKindBBox {
+		if err := s.ensureExtract(ctx, a, path, prog); err != nil {
+			return StepResult{}, err
+		}
 	}
 	sourceBytes, _, _ := fileExists(path)
 	filteredPath := osm.FilteredPath(path)
@@ -654,9 +689,13 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 
 	before := s.databaseSize(ctx)
 	stopSampling := s.sampleDatabasePeak(ctx)
-	err = s.cfg.Pipeline.RunPerRegionErr(ctx, importRegion(a), osm.PipelineConfig{
+	reg := importRegion(a)
+	if a.Kind == AreaKindBBox {
+		reg.SizeMB = int((sourceBytes + 1<<20 - 1) >> 20)
+	}
+	err = s.cfg.Pipeline.RunPerRegionErr(ctx, reg, osm.PipelineConfig{
 		Categories: a.EffectiveCategories(), LocalPBFOnly: true, SkipDiskCheck: true, SourcePath: path,
-	}, newStepProgress(in.Reporter))
+	}, prog)
 	peak := stopSampling()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -693,6 +732,13 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		return res, err
 	}
 	res.NoData = !hasRows
+	if a.Kind == AreaKindBBox {
+		// The import replaced the area's rows, shapes included: add them
+		// again.
+		if err := s.countryShapes(ctx, a); err != nil {
+			return res, err
+		}
+	}
 	s.reload(ctx, ReloadOSM)
 	return res, nil
 }
@@ -797,4 +843,130 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		}
 	}
 	return res, nil
+}
+
+// ---------------------------------------------------------------------------
+// Country shapes of rectangle areas
+// ---------------------------------------------------------------------------
+
+// countryShapeIDBase is the first osm_id of a country shape. Shape ids lie
+// above every OSM relation id; the same country has the same id in every
+// area, like a real boundary imported once per region (osm_boundaries has no
+// unique key on osm_id).
+const countryShapeIDBase int64 = 9_000_000_000_000_000
+
+// countryShapeID returns the osm_id of the shape of an ISO 3166-1 alpha-2
+// code: countryShapeIDBase + (c1 − 'A') · 26 + (c2 − 'A') + 1.
+func countryShapeID(iso string) (int64, bool) {
+	if len(iso) != 2 || iso[0] < 'A' || iso[0] > 'Z' || iso[1] < 'A' || iso[1] > 'Z' {
+		return 0, false
+	}
+	return countryShapeIDBase + int64(iso[0]-'A')*26 + int64(iso[1]-'A') + 1, true
+}
+
+// countryShape is one country boundary a rectangle gets from the catalogue.
+type countryShape struct {
+	id      int64
+	iso     string
+	name    string
+	polygon []byte
+}
+
+// regionCountry returns the country entry of a catalogue source: the source
+// itself when it is a country, else its nearest ancestor of class country.
+func regionCountry(id string) (osm.Region, bool) {
+	for range 16 {
+		r, ok := osm.RegionByID(id)
+		if !ok {
+			return osm.Region{}, false
+		}
+		if r.Class == osm.ClassCountry {
+			return r, true
+		}
+		if r.Parent == "" {
+			return osm.Region{}, false
+		}
+		id = r.Parent
+	}
+	return osm.Region{}, false
+}
+
+// countryShapes returns the shapes a rectangle with the given sources needs:
+// one per country among the sources (the source itself or its country
+// ancestor) whose own country file is not a source — a subdivision file does
+// not hold its country's complete boundary relation. Countries with several
+// ISO codes or without a polygon get none.
+func countryShapes(sourceIDs []string) []countryShape {
+	var out []countryShape
+	for _, id := range sourceIDs {
+		c, ok := regionCountry(id)
+		if !ok || slices.Contains(sourceIDs, c.ID) {
+			continue
+		}
+		iso, ok := osm.RegionISO(c.ID)
+		if !ok {
+			continue
+		}
+		shapeID, ok := countryShapeID(iso)
+		if !ok || slices.ContainsFunc(out, func(x countryShape) bool { return x.id == shapeID }) {
+			continue
+		}
+		poly, ok := osm.RegionPolygon(c.ID)
+		if !ok {
+			continue
+		}
+		name := c.Name
+		if name == "" {
+			name = c.Label
+		}
+		out = append(out, countryShape{id: shapeID, iso: iso, name: name, polygon: poly})
+	}
+	return out
+}
+
+// countryShapes inserts the country shapes of a rectangle into
+// osm_boundaries (source_region = the area, so they leave with its data)
+// and indexes them. Lookups prefer a row with a derivable code and then the
+// lowest id, so a real boundary with an ISO code always wins over a shape.
+func (s *steps) countryShapes(ctx context.Context, a Area) error {
+	shapes := countryShapes(a.SourceIDs)
+	// Written also when the run is being stopped: the import is done.
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	err := pgx.BeginFunc(rctx, s.cfg.DB, func(tx pgx.Tx) error {
+		ctx := rctx
+		// Rows of an earlier pass that the import did not replace.
+		if _, err := tx.Exec(ctx, `DELETE FROM osm_boundaries WHERE source_region = $1 AND osm_id > $2 AND osm_id <= $2 + 676`,
+			a.ID, countryShapeIDBase); err != nil {
+			return err
+		}
+		for _, c := range shapes {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO osm_boundaries (osm_id, name, boundary_type, admin_level, country_code, geom, source_region)
+				VALUES ($1, $2, 'administrative', 2, $3, ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($4::text), 4326))), $5)`,
+				c.id, c.name, c.iso, string(c.polygon), a.ID); err != nil {
+				return fmt.Errorf("shape of %s: %w", c.iso, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return &StepError{Code: CodeStepFailed, Message: "country shapes of area " + a.ID + ": " + err.Error(), Err: err}
+	}
+	if len(shapes) == 0 {
+		return nil
+	}
+	codes := make([]string, len(shapes))
+	for i, c := range shapes {
+		codes[i] = c.iso
+	}
+	slog.Info("geodata: country shapes added", "area", a.ID, "countries", codes)
+	if s.cfg.RefreshCountryIndex != nil {
+		if err := s.cfg.RefreshCountryIndex(ctx, a.ID); err != nil {
+			// Lookups test rows without an index row exactly and start a
+			// background refresh themselves.
+			slog.Warn("geodata: indexing the country shapes failed", "area", a.ID, "error", err)
+		}
+	}
+	return nil
 }
