@@ -552,7 +552,7 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 			DataDir: osmDataDir,
 			DBURL:   os.Getenv("DATABASE_URL"),
 		}
-		reporter := &jobReporter{db: h.DB, jobID: jobID}
+		reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
 
 		if err := pipeline.BuildBRouterSegments(ctx, osmregions.BRouterPaths{
 			ProfilesDir: h.Config.BRouterProfilesDir,

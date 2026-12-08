@@ -305,6 +305,16 @@ func (h *Handler) resumeSegmentRecompute(job database.BackgroundJob) {
 		return
 	}
 
+	// A rank refresh (public→private switch) resumes as what it was, not as
+	// a re-match of all the user's activities on the segment.
+	if segmentRecomputeKind(job.Metadata) == segmentRecomputeEffortRanks {
+		slog.Info("resume: restarting segment rank refresh", "job_id", job.ID, "segment_id", segmentID)
+		tasks.GoJob(job.ID, func(ctx context.Context) {
+			h.runSegmentToPrivateRecompute(ctx, job.ID, segmentID)
+		})
+		return
+	}
+
 	slog.Info("resume: restarting segment recompute",
 		"job_id", job.ID, "segment_id", segmentID, "user_id", job.UserID)
 
@@ -350,4 +360,18 @@ func (h *Handler) resumeSegmentRecompute(job database.BackgroundJob) {
 
 		h.finishResumedJob(ctx, job.ID, nil)
 	})
+}
+
+// segmentRecomputeKind returns what a segment_recompute row recomputes
+// (metadata segmentRecomputeKindKey); "" for the full re-match.
+func segmentRecomputeKind(metadata []byte) string {
+	if len(metadata) == 0 {
+		return ""
+	}
+	var m map[string]any
+	if err := json.Unmarshal(metadata, &m); err != nil {
+		return ""
+	}
+	kind, _ := m[segmentRecomputeKindKey].(string)
+	return kind
 }

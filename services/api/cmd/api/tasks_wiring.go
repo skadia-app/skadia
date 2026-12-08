@@ -125,6 +125,11 @@ const isoSunday = 7
 // lightMaintenanceMaxRuntime is the time limit of light maintenance runs.
 const lightMaintenanceMaxRuntime = 15 * time.Minute
 
+// heavyMaintenanceMaxRuntime is the time limit of maintenance runs whose work
+// grows with the library: the storage reconcile walks every file and object,
+// the purge deletes the stored files of every user due for deletion.
+const heavyMaintenanceMaxRuntime = 6 * time.Hour
+
 // osmIndexRetry is the wait after a skipped or failed index maintenance run.
 const osmIndexRetry = 10 * time.Minute
 
@@ -180,6 +185,17 @@ func runOnly(fn func(context.Context) error) func(context.Context, tasks.RunCont
 	return func(ctx context.Context, _ tasks.RunContext) error { return fn(ctx) }
 }
 
+// runWithoutLimit adapts a plain body whose duration has no useful bound and
+// switches the run's time limit off before the body starts.
+func runWithoutLimit(fn func(context.Context) error) func(context.Context, tasks.RunContext) error {
+	return func(ctx context.Context, rc tasks.RunContext) error {
+		if rc.Reporter != nil {
+			rc.Reporter.BeginUnit("", tasks.NoLimit)
+		}
+		return fn(ctx)
+	}
+}
+
 // lightClusterTask is a hidden, cluster-wide maintenance task with the
 // light-maintenance time limit and a built-in schedule under its own key.
 func lightClusterTask(key string, timing tasks.Timing, runAtStart bool, body func(context.Context) error) tasks.Definition {
@@ -214,12 +230,17 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	register(lightClusterTask(taskTokenCleanup, dailyTiming("03:30"), true, d.tokenCleanup))
 
 	purge := lightClusterTask(taskPurgeDeletedUsers, dailyTiming("03:40"), true, d.purgeDeletedUsers)
+	purge.MaxRuntime = heavyMaintenanceMaxRuntime
 	if d.purgeNeedsLibrary {
 		purge.NeedsVolumes = []string{tasks.VolumeLibrary}
 	}
 	register(purge)
 
+	// A missing index on the large OSM tables is built concurrently with no
+	// statement timeout; on a big import that takes hours. The run therefore
+	// has no time limit, as the index build before it had none.
 	indexes := lightClusterTask(taskOSMRequiredIndexes, dailyTiming("04:00"), true, d.osmIndexes)
+	indexes.Run = runWithoutLimit(d.osmIndexes)
 	indexes.BuildCapabilities = []string{capabilities.KeyOSMImport}
 	indexes.Retry = []time.Duration{osmIndexRetry}
 	if !d.osmIndexMaintenance {
@@ -235,12 +256,15 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 
 	if d.shadowfsReconcile != nil {
 		reconcile := lightClusterTask(taskShadowfsReconcile, dailyTiming("05:00"), true, d.shadowfsReconcile)
+		reconcile.MaxRuntime = heavyMaintenanceMaxRuntime
 		reconcile.NeedsVolumes = []string{tasks.VolumeLibrary}
 		register(reconcile)
 	}
 
+	// The readiness reconcile also runs shortly after every start, as the
+	// former loop did after its start delay.
 	if d.readinessReconcile != nil {
-		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), false, d.readinessReconcile)
+		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), true, d.readinessReconcile)
 		readiness.Builtin.TimingFromConfig = true
 		register(readiness)
 	}

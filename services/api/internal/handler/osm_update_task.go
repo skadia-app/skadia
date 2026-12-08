@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -24,6 +26,11 @@ type OSMUpdateRunContext interface {
 	WindowOpen() bool
 	// RequestRunAutomatic requests a further automatic run of this job.
 	RequestRunAutomatic()
+	// PassOverRegions returns the regions a follow-up run (triggered by
+	// this job itself) passes over: those that exceeded their time limit
+	// in the run that requested it (osmUpdateTimedOutParam). nil for runs
+	// with any other trigger.
+	PassOverRegions(ctx context.Context) []string
 	// GeodataMaxRuntime is the lower bound of a region's time limit
 	// (setting tasks.geodata_max_runtime_hours); OSMUpdateNoLimit when the
 	// limit is switched off.
@@ -45,14 +52,20 @@ func (h *Handler) RunOSMUpdateTask(ctx context.Context, rc OSMUpdateRunContext) 
 	return h.runOSMUpdate(ctx, rc, regions, time.Now())
 }
 
+// osmUpdateTimedOutParam names the run message parameter that lists the
+// regions which exceeded their time limit in a run, together with those its
+// own run had passed over for that reason. A follow-up run passes over them.
+const osmUpdateTimedOutParam = "timed_out_regions"
+
 func (h *Handler) runOSMUpdate(ctx context.Context, rc OSMUpdateRunContext, regions []osmUpdateRegion, now time.Time) error {
 	reporter := rc.Reporter()
-	due := selectOSMUpdateRegions(regions, rc, now)
+	passOver := rc.PassOverRegions(ctx)
+	due := selectOSMUpdateRegions(regions, rc, now, passOver)
 	if len(due) == 0 {
 		slog.Info("osm update: no region due", "regions", len(regions))
-		reporter.SetMessage("admin.osm.update_all.completed", map[string]any{
+		reporter.SetMessage("admin.osm.update_all.completed", withTimedOutRegions(map[string]any{
 			"patched_regions": 0, "needs_redownload": 0, "rebuild_tiles": false,
-		})
+		}, passOver))
 		return nil
 	}
 
@@ -64,8 +77,25 @@ func (h *Handler) runOSMUpdate(ctx context.Context, rc OSMUpdateRunContext, regi
 	}
 	outcomes, runErr := h.updateRegions(ctx, due, reporter, opts)
 
-	if left := len(due) - len(outcomes); left > 0 && ctx.Err() == nil && !admin {
+	// A region that exceeds its time limit stops the whole run. Another
+	// attempt would most likely end the same way, so the region waits for
+	// the next regular or admin-requested run; the regions after it get an
+	// automatic follow-up run, which passes over the timed-out ones.
+	timedOut := slices.Clone(passOver)
+	stoppedByLimit := ctx.Err() != nil && errors.Is(context.Cause(ctx), tasks.ErrCauseTimeout)
+	if stoppedByLimit && len(outcomes) > 0 && outcomes[len(outcomes)-1].Stopped {
+		region := outcomes[len(outcomes)-1].RegionID
+		slog.Warn("osm update: region exceeded its time limit", "region", region)
+		timedOut = append(timedOut, region)
+	}
+
+	left := len(due) - len(outcomes)
+	switch {
+	case left > 0 && ctx.Err() == nil && !admin:
 		slog.Info("osm update: maintenance window closed, requesting a follow-up run", "left", left)
+		rc.RequestRunAutomatic()
+	case left > 0 && stoppedByLimit:
+		slog.Info("osm update: time limit reached, requesting a follow-up run for the remaining regions", "left", left)
 		rc.RequestRunAutomatic()
 	}
 
@@ -82,15 +112,23 @@ func (h *Handler) runOSMUpdate(ctx context.Context, rc OSMUpdateRunContext, regi
 		}
 	}
 	if failed > 0 {
-		reporter.SetMessage("admin.osm.update_all.failed", map[string]any{
+		reporter.SetMessage("admin.osm.update_all.failed", withTimedOutRegions(map[string]any{
 			"failed_regions": failed, "patched_regions": updated, "needs_redownload": needsRedownload,
-		})
+		}, timedOut))
 	} else if ctx.Err() == nil {
-		reporter.SetMessage("admin.osm.update_all.completed", map[string]any{
+		reporter.SetMessage("admin.osm.update_all.completed", withTimedOutRegions(map[string]any{
 			"patched_regions": updated, "needs_redownload": 0, "rebuild_tiles": false,
-		})
+		}, timedOut))
 	}
 	return runErr
+}
+
+// withTimedOutRegions adds the timed-out regions to a run message's params.
+func withTimedOutRegions(params map[string]any, regions []string) map[string]any {
+	if len(regions) > 0 {
+		params[osmUpdateTimedOutParam] = regions
+	}
+	return params
 }
 
 // selectOSMUpdateRegions returns the regions a run works on.
@@ -99,11 +137,17 @@ func (h *Handler) runOSMUpdate(ctx context.Context, rc OSMUpdateRunContext, regi
 //     run, regions updated after the stopped run began are passed over: it
 //     had finished them.
 //   - A run no admin requested passes over fresh regions (osmRegionFresh).
-func selectOSMUpdateRegions(regions []osmUpdateRegion, rc OSMUpdateRunContext, now time.Time) []osmUpdateRegion {
+//   - Regions in passOver (timed out in the run that requested this one)
+//     are passed over.
+func selectOSMUpdateRegions(regions []osmUpdateRegion, rc OSMUpdateRunContext, now time.Time, passOver []string) []osmUpdateRegion {
 	admin := rc.TriggeredBy() == osmUpdateTriggerManual
 	since := rc.ContinuesSince()
 	due := make([]osmUpdateRegion, 0, len(regions))
 	for _, r := range regions {
+		if slices.Contains(passOver, r.RegionID) {
+			slog.Info("osm update: region exceeded its time limit in the previous run", "region", r.RegionID)
+			continue
+		}
 		if !since.IsZero() && r.LastUpdatedAt != nil && r.LastUpdatedAt.After(since) {
 			slog.Info("osm update: region finished by the stopped run", "region", r.RegionID)
 			continue

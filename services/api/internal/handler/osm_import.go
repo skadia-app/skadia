@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -70,43 +69,6 @@ type osmImportRequest struct {
 
 func (r osmImportRequest) shouldRunEnrichment() bool {
 	return r.RunEnrichment == nil || *r.RunEnrichment
-}
-
-// CancelOSMImport bricht einen laufenden OSM-Import ab.
-// POST /api/v1/admin/osm-import/cancel/{jobID}
-func (h *Handler) CancelOSMImport(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureConfigured(w, r, capabilities.KeyOSMImport) {
-		return
-	}
-	jobID := chi.URLParam(r, "jobID")
-	if jobID == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing job ID", r.URL.Path)
-		return
-	}
-	// With the scheduler running, the cancel request reaches the job on
-	// whichever instance owns it; the job then ends its own row.
-	if e := tasks.Default(); e != nil {
-		if err := e.CancelRun(r.Context(), jobID); err != nil {
-			if te, ok := tasks.AsError(err); ok {
-				httputil.WriteJSON(w, te.HTTPStatus(), map[string]string{"error": te.Code})
-				return
-			}
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-			return
-		}
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
-		return
-	}
-	_, err := h.DB.Pool.Exec(r.Context(),
-		`UPDATE background_jobs SET status = 'failed',
-		 finished_at = now(), error = COALESCE(error, 'cancelled')
-		 WHERE id = $1 AND status IN ('running', 'pending')`, jobID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return
-	}
-	shutdown.Cancel(jobID)
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 
 // ListOSMRegions gibt den Regions-Katalog zurück.
@@ -221,7 +183,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 		DataDir: h.Config.OSMDataDir,
 		DBURL:   os.Getenv("DATABASE_URL"),
 	}
-	mainReporter := &jobReporter{db: h.DB, jobID: jobID}
+	mainReporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
 
 	var succeededRegions []osmregions.Region
 	var failedRegionIDs []string
@@ -393,10 +355,11 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 			enrichmentFailed = true
 			jobWarnings = append(jobWarnings, "Enrichment konnte nicht gestartet werden: "+err.Error())
 		} else {
-			enrichReporter := &jobReporter{db: h.DB, jobID: enrichJobID}
 			enrichDone := make(chan struct{})
+			var enrichReporter *jobReporter
 			tasks.GoJob(enrichJobID, func(enrichCtx context.Context) {
 				defer close(enrichDone)
+				enrichReporter = &jobReporter{db: h.DB, jobID: enrichJobID, stop: enrichCtx}
 				stopParent := context.AfterFunc(ctx, func() {
 					shutdown.Cancel(enrichJobID)
 				})
@@ -487,7 +450,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 			jobWarnings = append(jobWarnings, "Enrichment konnte nicht gestartet werden: "+err.Error())
 		} else {
 			tasks.GoJob(enrichJobID, func(enrichCtx context.Context) {
-				enrichReporter := &jobReporter{db: h.DB, jobID: enrichJobID}
+				enrichReporter := &jobReporter{db: h.DB, jobID: enrichJobID, stop: enrichCtx}
 				pipeline.RunEnrichmentAndSplitting(enrichCtx, regionFilter, enrichReporter)
 				failStoppedJob(enrichCtx, enrichReporter)
 			})
@@ -639,6 +602,19 @@ type jobReporter struct {
 	ops    jobReporterDB // optional override for unit tests
 	jobID  string
 	failed bool
+	// stop is the job's context. Once it has ended, a failure the pipeline
+	// reports is a consequence of the stop: the row ends with the stop code
+	// (shutdown, cancelled, interrupted) instead of the pipeline's message,
+	// so that a cancel or an orderly shutdown is not reported as a failure.
+	stop context.Context
+}
+
+// stopCode returns the stop code of the job's context, or "" while it runs.
+func (r *jobReporter) stopCode() string {
+	if r == nil || r.stop == nil {
+		return ""
+	}
+	return legacyJobStopCode(r.stop)
 }
 
 func (r *jobReporter) reporterOps() jobReporterDB {
@@ -662,6 +638,9 @@ func (r *jobReporter) SetProgress(current int64) {
 
 func (r *jobReporter) Fail(errMsg string) {
 	r.failed = true
+	if code := r.stopCode(); code != "" {
+		errMsg = code
+	}
 	dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = r.reporterOps().CompleteBackgroundJob(dbCtx, r.jobID, true, errMsg)

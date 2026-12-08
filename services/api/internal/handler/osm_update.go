@@ -312,11 +312,13 @@ func (h *Handler) updateRegion(ctx context.Context, region osmUpdateRegion, prog
 			errText += ": cancelled"
 		}
 		if ctx.Err() != nil {
-			// The region is not done: a continuation of a stopped run must
-			// not pass over it, so its update time goes back.
+			// The region is not done: neither a continuation of a stopped
+			// run nor the freshness rule may pass over it, so both of its
+			// times go back (the reimport has set imported_at to its start).
 			dbCtx, cancel := shortDBContext()
-			_, _ = h.DB.Pool.Exec(dbCtx, `UPDATE osm_import_regions SET last_updated_at = $2 WHERE region_id = $1`,
-				region.RegionID, prevUpdatedAt)
+			_, _ = h.DB.Pool.Exec(dbCtx, `
+				UPDATE osm_import_regions SET last_updated_at = $2, imported_at = $3 WHERE region_id = $1`,
+				region.RegionID, prevUpdatedAt, prevImportedAt)
 			cancel()
 		}
 		slog.Error("osm update: enrichment failed", "region", region.RegionID, "error", enrichReporter.lastErr)

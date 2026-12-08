@@ -90,11 +90,22 @@ type ownRow struct {
 	metadata     []byte
 }
 
+// fenceLoop checks self-fencing on its own clock, so a heartbeat statement
+// that hangs until its timeout cannot delay the fencing past the lease.
+func (e *Engine) fenceLoop() {
+	ctx := e.hbCtx
+	every := max(e.t.FenceAfter/10, 10*time.Millisecond)
+	for sleepCtx(ctx, every) {
+		e.checkFencing()
+	}
+}
+
 // heartbeatOnce performs one heartbeat (§4.4) and the self-fencing check.
 func (e *Engine) heartbeatOnce(ctx context.Context) {
-	err := e.heartbeat(ctx)
+	sent := e.now()
+	dbNow, err := e.heartbeat(ctx)
 	if err == nil {
-		e.lastHB.Store(e.now().UnixNano())
+		e.noteHeartbeat(sent, e.now(), dbNow)
 		if e.fenced.CompareAndSwap(true, false) {
 			slog.Info("tasks: heartbeat recovered, claiming resumes", "worker_id", e.cfg.WorkerID)
 		}
@@ -126,7 +137,7 @@ func (e *Engine) checkFencing() {
 	}
 }
 
-func (e *Engine) heartbeat(ctx context.Context) error {
+func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
 	sctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
 	me := e.cfg.WorkerID
@@ -136,19 +147,19 @@ func (e *Engine) heartbeat(ctx context.Context) error {
 	}
 	var peers bool
 	var alive int
+	var dbNow time.Time
 	err := e.withHB(sctx, func(conn *pgx.Conn) error {
-		tag, err := conn.Exec(sctx, `UPDATE task_workers SET heartbeat_at = now() WHERE worker_id = $1`, me)
+		err := conn.QueryRow(sctx, `UPDATE task_workers SET heartbeat_at = now() WHERE worker_id = $1 RETURNING now()`, me).Scan(&dbNow)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Our row is gone (deleted as long dead): register again.
+			err = conn.QueryRow(sctx, `
+				INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (worker_id) DO UPDATE SET heartbeat_at = now()
+				RETURNING now()`,
+				me, e.cfg.Hostname, e.cfg.RunsTasks, vols).Scan(&dbNow)
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			// Our row is gone (deleted as long dead): register again.
-			if _, err := conn.Exec(sctx, `
-				INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (worker_id) DO UPDATE SET heartbeat_at = now()`,
-				me, e.cfg.Hostname, e.cfg.RunsTasks, vols); err != nil {
-				return err
-			}
 		}
 		return conn.QueryRow(sctx, `
 			SELECT EXISTS (SELECT 1 FROM task_workers
@@ -157,7 +168,7 @@ func (e *Engine) heartbeat(ctx context.Context) error {
 			me, e.t.PeerWindow.Seconds(), e.leaseSeconds()).Scan(&peers, &alive)
 	})
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	e.peersKnown.Store(peers)
 	e.metrics.AliveWorkers.Set(float64(alive))
@@ -192,10 +203,10 @@ func (e *Engine) heartbeat(ctx context.Context) error {
 		return err
 	})
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	e.applyOwnership(ctx, local, rows)
-	return nil
+	return dbNow, nil
 }
 
 // applyOwnership acts on the heartbeat's view of the own rows.
@@ -223,6 +234,9 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 		// row running on purpose, for a peer or the next start to take over.
 		if r.cancellable && !local[r.id] && !e.closing.Load() {
 			if e.prevMissingHas(r.id) {
+				if e.resumeOwn(r) {
+					continue
+				}
 				slog.Warn("tasks: own running job has no code behind it, ending it", "job_id", r.id, "job_type", r.jobType)
 				e.endOrphan(ctx, orphanRow{
 					id: r.id, userID: r.userID, jobType: r.jobType, taskKey: r.taskKey,
@@ -245,6 +259,26 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 			j.cancel(ErrCauseTimeout)
 		}
 	}
+}
+
+// resumeOwn resumes an own resumable legacy job that lost its code, as the
+// reaper resumes one taken over from a dead worker: self-fencing stops such
+// a job with ownership_lost and leaves its row running for a takeover, but
+// when the heartbeat recovers before the lease ends no peer takes it over.
+// The row is already this worker's, so it is resumed here. A job an admin
+// asked to cancel is not resumed.
+func (e *Engine) resumeOwn(r ownRow) bool {
+	if r.taskKey != nil || r.cancelReq || e.hooks.Resumable == nil || e.hooks.Resume == nil {
+		return false
+	}
+	job := LegacyJob{ID: r.id, UserID: r.userID, JobType: r.jobType, StartedAt: r.startedAt, Metadata: r.metadata}
+	if !e.hooks.Resumable(job) {
+		return false
+	}
+	slog.Info("tasks: resuming own job that lost its code", "job_id", r.id, "job_type", r.jobType)
+	e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
+	e.hooks.Resume(job)
+	return true
 }
 
 func (e *Engine) prevMissingHas(id string) bool {

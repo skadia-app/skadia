@@ -53,11 +53,14 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 		ON CONFLICT (builtin_key) DO NOTHING`, args...); err != nil {
 		return fmt.Errorf("seed: %w", err)
 	}
-	var runningJob *string
-	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`
-		FROM task_schedules s WHERE s.builtin_key = $1 FOR UPDATE`, b.Key), &runningJob)
+	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`
+		FROM task_schedules s WHERE s.builtin_key = $1 FOR UPDATE`, b.Key))
 	if err != nil {
 		return fmt.Errorf("load: %w", err)
+	}
+	runningJob, err := activeRunID(ctx, tx, s.ID)
+	if err != nil {
+		return fmt.Errorf("load running job: %w", err)
 	}
 	if s.Retired {
 		return tx.Commit(ctx)
@@ -100,7 +103,21 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 			}
 		}
 	}
-	if b.RunAtStart && s.Enabled && runningJob == nil &&
+	// An enabled built-in without a due time and without a run (seeded by a
+	// migration, or left so by a crash) gets its regular next time here
+	// instead of waiting for the reaper's repair.
+	if s.Enabled && runningJob == nil && s.NextRunAt == nil && s.NextTrigger == nil &&
+		(s.Timing.Kind == KindInterval || s.Timing.Kind == KindCalendar) {
+		if t, err := NextRun(s.Timing, now); err == nil && !t.IsZero() {
+			if _, err := tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = $2, updated_at = now() WHERE id = $1::uuid`, s.ID, t); err != nil {
+				return err
+			}
+			s.NextRunAt = &t
+		}
+	}
+	// RunAtStart never replaces a pending retry, request or manual run: it
+	// applies only to a schedule waiting for its regular time.
+	if b.RunAtStart && s.Enabled && runningJob == nil && s.NextTrigger == nil &&
 		(s.LastRunAt == nil || now.Sub(*s.LastRunAt) >= e.t.StartRecent) {
 		target := now.Add(jitter(e.t.StartJitter))
 		if s.NextRunAt == nil || s.NextRunAt.After(target) {
@@ -154,15 +171,21 @@ func (e *Engine) BeginShutdown(ctx context.Context) {
 }
 
 // FinishShutdown stops the heartbeat after shutdown.Shutdown returned. With
-// drained (everything ended in time) the own task_workers row is deleted;
-// otherwise the lease simply expires once the process is gone, so no peer
-// takes over work this process may still be writing.
+// drained (everything ended in time) and an empty local job set the own
+// task_workers row is deleted; otherwise the lease simply expires once the
+// process is gone, so no peer takes over work this process may still be
+// writing. The heartbeat runs until right before the deletion. Call it only
+// after the process stopped accepting requests that can start jobs.
 func (e *Engine) FinishShutdown(ctx context.Context, drained bool) {
 	e.BeginShutdown(ctx)
 	e.loopsWG.Wait()
 	e.hbCancel()
 	e.hbWG.Wait()
-	if drained {
+	if n := e.LocalJobCount(); drained && n > 0 {
+		slog.Warn("tasks: jobs still running after the drain, keeping the worker row until its lease ends", "jobs", n)
+		drained = false
+	}
+	if drained && e.registered.Load() {
 		sctx, cancel := e.stmtCtx(ctx)
 		if _, err := e.pool.Exec(sctx, `DELETE FROM task_workers WHERE worker_id = $1`, e.cfg.WorkerID); err != nil {
 			slog.Warn("tasks: deleting own worker row failed", "error", err)

@@ -68,24 +68,49 @@ func withMargin(n int64, measured bool) int64 {
 	return n + n*m/100
 }
 
+// FSStat is what an FSProbe reports about the file system of a directory.
+type FSStat struct {
+	// Dev is the device of the directory (stat st_dev).
+	Dev uint64
+	// Free is the number of bytes available to the process.
+	Free int64
+	// Counters are the statfs block and inode counters (blocks, free
+	// blocks, available blocks, files, free files, block size). Subvolumes
+	// and bind mounts of one file system have distinct devices but report
+	// the same counters; all zero means unknown.
+	Counters [6]uint64
+}
+
+// sameFS reports whether a and b are the same file system: the same device,
+// or identical non-zero statfs counters.
+func sameFS(a, b FSStat) bool {
+	return a.Dev == b.Dev || (a.Counters != [6]uint64{} && a.Counters == b.Counters)
+}
+
 // FSProbe identifies the file system of an existing directory and its free
 // bytes available to the process.
-type FSProbe func(dir string) (dev uint64, free int64, err error)
+type FSProbe func(dir string) (FSStat, error)
 
-func statfsProbe(dir string) (uint64, int64, error) {
+func statfsProbe(dir string) (FSStat, error) {
 	fi, err := os.Stat(dir)
 	if err != nil {
-		return 0, 0, err
+		return FSStat{}, err
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, 0, errors.New("no device information")
+		return FSStat{}, errors.New("no device information")
 	}
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(dir, &fs); err != nil {
-		return 0, 0, err
+		return FSStat{}, err
 	}
-	return uint64(st.Dev), int64(fs.Bavail) * int64(fs.Bsize), nil //nolint:unconvert // field widths differ per platform
+	//nolint:unconvert // field widths differ per platform
+	return FSStat{
+		Dev:  uint64(st.Dev),
+		Free: int64(fs.Bavail) * int64(fs.Bsize),
+		Counters: [6]uint64{uint64(fs.Blocks), uint64(fs.Bfree), uint64(fs.Bavail),
+			uint64(fs.Files), uint64(fs.Ffree), uint64(fs.Bsize)},
+	}, nil
 }
 
 // DiskChecker resolves volume names to directories and checks free space
@@ -120,25 +145,20 @@ func nearestExisting(dir string) string {
 	}
 }
 
-type fsInfo struct {
-	dev  uint64
-	free int64
-}
-
-func (c *DiskChecker) probeVolume(volume string) (fsInfo, error) {
+func (c *DiskChecker) probeVolume(volume string) (FSStat, error) {
 	dir, ok := c.dirs[volume]
 	if !ok || dir == "" {
-		return fsInfo{}, fmt.Errorf("volume %q has no configured directory", volume)
+		return FSStat{}, fmt.Errorf("volume %q has no configured directory", volume)
 	}
-	dev, free, err := c.probe(nearestExisting(dir))
+	st, err := c.probe(nearestExisting(dir))
 	if err != nil {
-		return fsInfo{}, fmt.Errorf("volume %q: %w", volume, err)
+		return FSStat{}, fmt.Errorf("volume %q: %w", volume, err)
 	}
-	return fsInfo{dev: dev, free: free}, nil
+	return st, nil
 }
 
 type diskGroup struct {
-	dev          uint64
+	fs           FSStat
 	free         int64
 	labels       []string
 	persistent   int64
@@ -147,18 +167,24 @@ type diskGroup struct {
 
 // Check evaluates need: per file system free >= Σ persistent + max(transient)
 // + reserve, with margins, the database figures joining the group of the osm
-// volume when tasks.database_on_data_volume is true.
+// volume when tasks.database_on_data_volume is true. Volumes on one file
+// system form one group even when they are different subvolumes or bind
+// mounts of it (sameFS), so its free space is not counted twice.
 func (c *DiskChecker) Check(_ context.Context, need DiskNeed) DiskCheck {
 	res := DiskCheck{OK: true}
 	reserve := effectiveReserveBytes(c.settings)
-	groups := map[uint64]*diskGroup{}
-	var order []uint64
-	add := func(label string, info fsInfo, persistent, transient int64) {
-		g, ok := groups[info.dev]
-		if !ok {
-			g = &diskGroup{dev: info.dev, free: info.free}
-			groups[info.dev] = g
-			order = append(order, info.dev)
+	var groups []*diskGroup
+	add := func(label string, info FSStat, persistent, transient int64) {
+		var g *diskGroup
+		for _, cand := range groups {
+			if sameFS(cand.fs, info) {
+				g = cand
+				break
+			}
+		}
+		if g == nil {
+			g = &diskGroup{fs: info, free: info.Free}
+			groups = append(groups, g)
 		}
 		if !slices.Contains(g.labels, label) {
 			g.labels = append(g.labels, label)
@@ -188,8 +214,7 @@ func (c *DiskChecker) Check(_ context.Context, need DiskNeed) DiskCheck {
 			res.DatabaseUnchecked = dbP + dbT
 		}
 	}
-	for _, dev := range order {
-		g := groups[dev]
+	for _, g := range groups {
 		required := g.persistent + g.maxTransient + reserve
 		if g.free < required {
 			res.Missing = append(res.Missing, DiskShortfall{Volumes: g.labels, Bytes: required - g.free})
@@ -211,15 +236,15 @@ func (c *DiskChecker) lowSpace(volumes []string) (bool, string) {
 		}
 	}
 	limit := effectiveReserveBytes(c.settings) / 2
-	seen := map[uint64]bool{}
+	var seen []FSStat
 	for _, v := range vols {
 		info, err := c.probeVolume(v)
-		if err != nil || seen[info.dev] {
+		if err != nil || slices.ContainsFunc(seen, func(s FSStat) bool { return sameFS(s, info) }) {
 			continue
 		}
-		seen[info.dev] = true
-		if info.free < limit {
-			return true, fmt.Sprintf("volume %s: %d bytes free, below %d", v, info.free, limit)
+		seen = append(seen, info)
+		if info.Free < limit {
+			return true, fmt.Sprintf("volume %s: %d bytes free, below %d", v, info.Free, limit)
 		}
 	}
 	return false, ""

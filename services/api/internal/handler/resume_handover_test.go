@@ -286,3 +286,57 @@ func TestSegmentToPrivateRecomputeKeepsRowOnShutdown(t *testing.T) {
 		t.Fatalf("status = %s error %q, want failed cancelled", status, errText)
 	}
 }
+
+// A rank refresh (public→private switch) taken over by another worker is
+// resumed as a rank refresh, not as a re-match of all activities, which
+// would reset the row's progress to the number of activities.
+func TestTakenOverSegmentRankRefreshResumesAsRankRefresh(t *testing.T) {
+	env := newResumeTestEnv(t)
+	e := startResumeEngine(t, env)
+	segmentID := uuid.NewString()
+	jobID, err := env.h.insertSegmentRanksJob(context.Background(), env.userID, segmentID, "test segment")
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if _, err := env.pool.Exec(context.Background(),
+		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
+		t.Fatalf("mark orphan: %v", err)
+	}
+
+	e.ReapOnce(context.Background())
+
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		status, errText, _, _ := env.jobState(t, jobID)
+		if status == "completed" {
+			break
+		}
+		if status != "running" {
+			t.Fatalf("status = %s (error %q), want resumed and completed", status, errText)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("job still running after takeover")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var total int64
+	if err := env.pool.QueryRow(context.Background(), `SELECT progress_total FROM background_jobs WHERE id = $1`, jobID).Scan(&total); err != nil {
+		t.Fatalf("read progress: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("progress_total = %d, want 1 (a re-match of all activities resets it)", total)
+	}
+}
+
+func TestSegmentRecomputeKind(t *testing.T) {
+	for raw, want := range map[string]string{
+		``:         "",
+		`{}`:       "",
+		`not json`: "",
+		`{"segment_recompute_kind":"effort_ranks"}`: segmentRecomputeEffortRanks,
+	} {
+		if got := segmentRecomputeKind([]byte(raw)); got != want {
+			t.Errorf("segmentRecomputeKind(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

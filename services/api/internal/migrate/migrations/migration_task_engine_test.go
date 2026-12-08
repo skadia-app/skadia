@@ -249,6 +249,14 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 			},
 			want: map[string]any{"freq": "weekly", "weekday": 1, "day": 1, "time": "03:00:00", "enabled": true},
 		},
+		{
+			name: "an unknown interval other than manual enables a weekly schedule",
+			regions: []string{
+				`INSERT INTO osm_import_regions (region_id, label, continent, status, update_interval, update_weekday, update_day, update_hour)
+				 VALUES ('mig-d', 'D', 'europe', 'imported', 'daily', 2, 1, 4)`,
+			},
+			want: map[string]any{"freq": "weekly", "weekday": 2, "day": 1, "time": "04:00:00", "enabled": true},
+		},
 	}
 
 	for _, tc := range cases {

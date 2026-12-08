@@ -79,7 +79,6 @@ func TestCoreBlocksAdminGeodataAndCoverageEndpoints(t *testing.T) {
 		{name: "osm-region-update", req: withRouteParam(httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-regions/austria/update", nil), "regionID", "austria"), call: h.TriggerOSMRegionUpdate},
 		{name: "osm-update-all", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-regions/update-all", nil), call: h.BatchUpdateAllRegions},
 		{name: "osm-import-start", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/start", strings.NewReader(`{"regions":["austria"],"categories":["ways"]}`)), call: h.StartOSMImport},
-		{name: "osm-import-cancel", req: withRouteParam(httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/cancel/job-1", nil), "jobID", "job-1"), call: h.CancelOSMImport},
 		{name: "osm-enrichment", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment", nil), call: h.RetryOSMEnrichment},
 		{name: "osm-schedule-get", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/osm-schedule", nil), call: h.GetOSMSchedule},
 		{name: "osm-schedule-set", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-schedule", strings.NewReader(`{"interval":"manual"}`)), call: h.SetOSMSchedule},

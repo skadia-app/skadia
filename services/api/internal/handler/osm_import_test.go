@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type fakeJobReporterDB struct {
@@ -82,6 +84,40 @@ func TestJobReporterFail_PersistsErrorMessage(t *testing.T) {
 	}
 	if fake.completeCnt != 1 {
 		t.Fatalf("CompleteBackgroundJob calls = %d, want 1", fake.completeCnt)
+	}
+}
+
+// A failure reported after the job's context ended is a consequence of the
+// stop: the row ends with the stop code, which notifies nobody.
+func TestJobReporterFail_StoppedJobEndsWithStopCode(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"shutdown", tasks.ErrCauseShutdown, tasks.CodeShutdown},
+		{"admin cancel", tasks.ErrCauseCancelled, tasks.CodeCancelled},
+		{"ownership lost", tasks.ErrCauseOwnershipLost, tasks.CodeInterrupted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(tc.cause)
+			fake := &fakeJobReporterDB{}
+			r := &jobReporter{ops: fake, jobID: "job-stop", stop: ctx}
+
+			r.Fail("Spatial Enrichment fehlgeschlagen: context canceled")
+
+			if !r.failed || !fake.failed || fake.errorText != tc.want {
+				t.Fatalf("failed=%v row failed=%v errorText=%q, want stop code %q", r.failed, fake.failed, fake.errorText, tc.want)
+			}
+		})
+	}
+
+	fake := &fakeJobReporterDB{}
+	r := &jobReporter{ops: fake, jobID: "job-live", stop: context.Background()}
+	r.Fail("Spatial Enrichment fehlgeschlagen: boom")
+	if fake.errorText != "Spatial Enrichment fehlgeschlagen: boom" {
+		t.Fatalf("running job errorText = %q, want the pipeline message", fake.errorText)
 	}
 }
 
