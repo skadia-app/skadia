@@ -60,6 +60,7 @@ func mountAPIRoutes(
 	// Single shared authenticator instance for JWTs and scoped personal API keys.
 	authMW := middleware.NewAuthMiddleware(cfg.JWTSecretBytes, db, settingsStore, authRL, shutdownCtx)
 	apiScopeEnforcer := middleware.NewAPIScopeEnforcer(r, middleware.DefaultAPIScopePolicy())
+	tasksAdmin := &handler.TasksAdminHandler{}
 
 	optionalJWTAuth := func(next http.Handler) http.Handler {
 		passwordGate := middleware.RequirePasswordChanged()
@@ -271,7 +272,8 @@ func mountAPIRoutes(
 				r.Post("/osm-regions/{regionID}/update", h.TriggerOSMRegionUpdate)
 				r.Get("/osm-regions", h.ListOSMRegions)
 				r.Post("/osm-import/start", h.StartOSMImport)
-				r.Post("/osm-import/cancel/{jobID}", h.CancelOSMImport)
+				// Alias of the generic cancel of background jobs (task-runs/{id}/cancel).
+				r.Post("/osm-import/cancel/{jobID}", tasksAdmin.CancelOSMImportJob)
 				r.Post("/osm-import/retry-enrichment", h.RetryOSMEnrichment)
 				r.Get("/osm-schedule", h.GetOSMSchedule)
 				r.Post("/osm-schedule", h.SetOSMSchedule)
@@ -280,6 +282,10 @@ func mountAPIRoutes(
 				r.Get("/dem-status", h.GetDEMStatus)
 				r.Post("/dem/download", h.DownloadDEM)
 				r.Get("/dem/status", h.GetDEMRegionStatus)
+				r.Post("/dem/import", h.ImportDEM)
+
+				// Background jobs: catalogue, schedules, runs, workers, settings
+				tasksAdmin.Routes(r)
 
 				// Routing infrastructure
 				r.Post("/routing/rebuild-tiles", h.RebuildRoutingTiles)
@@ -617,7 +623,6 @@ func mountAPIRoutes(
 			// DEM Elevation
 			r.Post("/elevation/query", h.QueryElevation)
 			r.Post("/elevation/profile", h.ElevationProfile)
-			r.Post("/dem/import", h.ImportDEM)
 
 			// Entdeckungskarte
 			r.Get("/terra-incognita/coverage", h.GetTerraIncognitaCoverage)
