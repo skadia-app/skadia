@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { areaErrorText, geodataApiErrorText, planWarningText } from './geodataLabels'
+import { areaErrorText, expertActionErrorText, geodataApiErrorText, planWarningText } from './geodataLabels'
 import { ApiError } from '@/api/client'
 import { BACKEND_API_ERROR_CODES, BACKEND_AREA_ERROR_CODES, BACKEND_PLAN_WARNINGS } from './geodataTestData'
 
@@ -148,5 +148,21 @@ describe('geodataApiErrorText', () => {
       }
     }
     await i18n.changeLanguage('de')
+  })
+})
+
+describe('expertActionErrorText', () => {
+  it('names a job of the same type that already runs, else the server message', () => {
+    const busy = new ApiError(409, '', {
+      error: 'geodata job already running',
+      error_code: 'admin.jobs.already_running',
+      message_code: 'admin.jobs.already_running',
+      params: { job_type: 'tile_build' },
+    })
+    expect(expertActionErrorText(busy)).toBe('Job läuft bereits')
+    expect(expertActionErrorText(new ApiError(503, '', { error: 'routing not configured' }))).toBe(
+      'Fehler: routing not configured',
+    )
+    expect(expertActionErrorText(new Error('network'))).toBe('Unerwarteter Fehler. Bitte versuche es erneut.')
   })
 })
