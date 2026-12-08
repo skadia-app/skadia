@@ -788,77 +788,36 @@ func closeConn(conn *pgxpool.Conn) {
 	_ = conn.Conn().Close(ctx)
 }
 
-// RequiredIndexMaintenanceRetry is how long the background maintenance
-// waits before it tries again after a run that was skipped or had to stop.
+// RequiredIndexMaintenanceRetry is how long the scheduled maintenance waits
+// before it tries again after a run that was skipped or had to stop.
 const RequiredIndexMaintenanceRetry = 10 * time.Minute
 
-// RequiredIndexMaintenanceInterval is how often the background maintenance
-// checks the indexes after a finished run. A check on a complete database
-// only reads the catalog.
-const RequiredIndexMaintenanceInterval = 24 * time.Hour
-
-// MaintenanceOptions configures RunRequiredIndexMaintenance.
-type MaintenanceOptions struct {
-	// StartDelay is the wait before the first run.
-	StartDelay time.Duration
-	// SchemaCurrent, if set, is checked before every run; a run is skipped
-	// ("schema_outdated") while it returns an error, for example during a
-	// rolling update whose new binary has not migrated yet.
-	SchemaCurrent func(context.Context) error
-}
-
-// RunRequiredIndexMaintenance runs EnsureRequiredIndexes after
-// opts.StartDelay and then every RequiredIndexMaintenanceInterval, retrying
-// skipped or stopped runs after RequiredIndexMaintenanceRetry, until ctx
-// ends. It is meant to run in its own goroutine.
-func RunRequiredIndexMaintenance(ctx context.Context, pool *pgxpool.Pool, opts MaintenanceOptions) {
-	wait := opts.StartDelay
-	for {
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		var res IndexEnsureResult
-		var err error
-		if opts.SchemaCurrent != nil {
-			if schemaErr := opts.SchemaCurrent(ctx); schemaErr != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				slog.Info("osm indexes: maintenance run skipped, schema not current", "error", schemaErr)
-				res.Skipped = "schema_outdated"
+// RunRequiredIndexMaintenance is one pass of the scheduled index
+// maintenance: EnsureRequiredIndexes, unless schemaCurrent (when set)
+// reports that the schema is not at the version of this binary, for example
+// during a rolling update whose new binary has not migrated yet; then the
+// result is skipped with "schema_outdated". Skipped and stopped runs should
+// be retried after RequiredIndexMaintenanceRetry.
+func RunRequiredIndexMaintenance(ctx context.Context, pool *pgxpool.Pool, schemaCurrent func(context.Context) error) (IndexEnsureResult, error) {
+	if schemaCurrent != nil {
+		if err := schemaCurrent(ctx); err != nil {
+			if ctx.Err() != nil {
+				return IndexEnsureResult{}, ctx.Err()
 			}
+			slog.Info("osm indexes: maintenance run skipped, schema not current", "error", err)
+			return IndexEnsureResult{Skipped: "schema_outdated"}, nil
 		}
-		if res.Skipped == "" {
-			res, err = EnsureRequiredIndexes(ctx, pool)
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		switch {
-		case err != nil:
-			slog.Warn("osm indexes: maintenance run stopped", "error", err, "retry_in", RequiredIndexMaintenanceRetry)
-		case res.Skipped != "":
-			slog.Info("osm indexes: maintenance run skipped", "reason", res.Skipped, "retry_in", RequiredIndexMaintenanceRetry)
-		default:
-			logIndexEnsureResult("osm indexes: maintenance run finished", res)
-		}
-		wait = nextMaintenanceWait(res, err)
 	}
-}
-
-// nextMaintenanceWait decides when the next background run starts: soon
-// after a run that was skipped or had to stop, otherwise after the regular
-// interval. Index problems of a finished run (duplicates, missing columns)
-// do not shorten the wait; they need an operator or a new table version.
-func nextMaintenanceWait(res IndexEnsureResult, err error) time.Duration {
-	if err != nil || res.Skipped != "" {
-		return RequiredIndexMaintenanceRetry
+	res, err := EnsureRequiredIndexes(ctx, pool)
+	switch {
+	case err != nil:
+		slog.Warn("osm indexes: maintenance run stopped", "error", err)
+	case res.Skipped != "":
+		slog.Info("osm indexes: maintenance run skipped", "reason", res.Skipped)
+	default:
+		logIndexEnsureResult("osm indexes: maintenance run finished", res)
 	}
-	return RequiredIndexMaintenanceInterval
+	return res, err
 }
 
 func logIndexEnsureResult(msg string, res IndexEnsureResult) {

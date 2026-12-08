@@ -1,13 +1,226 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
+
+func noopBody(context.Context) error { return nil }
+
+func fullMaintenanceDeps() maintenanceDeps {
+	return maintenanceDeps{
+		importLogCleanup:    noopBody,
+		tokenCleanup:        noopBody,
+		purgeDeletedUsers:   noopBody,
+		purgeNeedsLibrary:   true,
+		osmIndexes:          noopBody,
+		osmIndexMaintenance: true,
+		jobRetention:        noopBody,
+		jobRetentionEnabled: true,
+		shadowfsReconcile:   noopBody,
+		readinessReconcile:  noopBody,
+		readinessInterval:   6 * time.Hour,
+		deviceOrphanCleanup: noopBody,
+		idempotencyKeys:     noopBody,
+		agentRateLimits:     noopBody,
+	}
+}
+
+func buildMaintenanceCatalog(t *testing.T, d maintenanceDeps) *tasks.Catalog {
+	t.Helper()
+	if err := validateMaintenanceDeps(d); err != nil {
+		t.Fatalf("validateMaintenanceDeps: %v", err)
+	}
+	cat := tasks.NewCatalog()
+	registerMaintenanceTasks(cat.Register, d)
+	return cat
+}
+
+func TestRegisterMaintenanceTasks_KeysAndSchedules(t *testing.T) {
+	cat := buildMaintenanceCatalog(t, fullMaintenanceDeps())
+
+	type want struct {
+		locality      tasks.Locality
+		timing        tasks.Timing
+		runAtStart    bool
+		instanceEvery time.Duration
+	}
+	interval := func(d time.Duration) tasks.Timing {
+		return tasks.Timing{Kind: tasks.KindInterval, IntervalSeconds: int(d / time.Second)}
+	}
+	daily := func(hhmm string) tasks.Timing {
+		return tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqDaily, Time: hhmm}
+	}
+	wants := map[string]want{
+		"maintenance.import_log_stale_cleanup": {tasks.Cluster, interval(10 * time.Minute), false, 0},
+		"maintenance.token_cleanup":            {tasks.Cluster, daily("03:30"), true, 0},
+		"maintenance.purge_deleted_users":      {tasks.Cluster, daily("03:40"), true, 0},
+		"maintenance.osm_required_indexes":     {tasks.Cluster, daily("04:00"), true, 0},
+		"maintenance.job_retention":            {tasks.Cluster, daily("04:30"), false, 0},
+		"maintenance.shadowfs_reconcile":       {tasks.Cluster, daily("05:00"), true, 0},
+		"maintenance.readiness_reconcile":      {tasks.Cluster, interval(6 * time.Hour), false, 0},
+		"maintenance.device_orphan_cleanup": {tasks.Cluster,
+			tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Weekday: 7, Time: "05:30"}, false, 0},
+		"maintenance.idempotency_keys":  {tasks.Cluster, interval(time.Hour), false, 0},
+		"maintenance.agent_rate_limits": {tasks.Cluster, interval(time.Hour), false, 0},
+	}
+
+	var got []string
+	for _, def := range cat.All() {
+		got = append(got, def.Key)
+	}
+	var keys []string
+	for k := range wants {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(got, keys) {
+		t.Fatalf("registered keys = %v, want %v", got, keys)
+	}
+
+	for key, w := range wants {
+		def, _ := cat.Lookup(key)
+		if def.JobType != key {
+			t.Errorf("%s: job type %q, want the task key", key, def.JobType)
+		}
+		if def.Scope != tasks.ScopeSystem {
+			t.Errorf("%s: scope %q, want system", key, def.Scope)
+		}
+		if !def.Hidden {
+			t.Errorf("%s: not hidden", key)
+		}
+		if def.Resource != tasks.ResourceNone {
+			t.Errorf("%s: resource %q, want none", key, def.Resource)
+		}
+		if def.Locality != w.locality {
+			t.Errorf("%s: locality %v, want %v", key, def.Locality, w.locality)
+		}
+		if w.locality == tasks.Instance {
+			if def.Builtin != nil {
+				t.Errorf("%s: instance task with a built-in schedule", key)
+			}
+			if def.InstanceEvery != w.instanceEvery {
+				t.Errorf("%s: every %v, want %v", key, def.InstanceEvery, w.instanceEvery)
+			}
+			continue
+		}
+		if def.MaxRuntime != 15*time.Minute {
+			t.Errorf("%s: max runtime %v, want 15m", key, def.MaxRuntime)
+		}
+		if def.Builtin == nil {
+			t.Fatalf("%s: no built-in schedule", key)
+		}
+		if def.Builtin.Key != key {
+			t.Errorf("%s: built-in key %q", key, def.Builtin.Key)
+		}
+		if def.Builtin.Timing != w.timing {
+			t.Errorf("%s: timing %+v, want %+v", key, def.Builtin.Timing, w.timing)
+		}
+		if def.Builtin.RunAtStart != w.runAtStart {
+			t.Errorf("%s: RunAtStart %v, want %v", key, def.Builtin.RunAtStart, w.runAtStart)
+		}
+		if def.Builtin.Required {
+			t.Errorf("%s: required", key)
+		}
+		if got := def.Builtin.TimingFromConfig; got != (key == "maintenance.readiness_reconcile") {
+			t.Errorf("%s: TimingFromConfig %v", key, got)
+		}
+		norm := def.Builtin.Timing.Normalize("UTC", time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+		if err := norm.Validate(); err != nil {
+			t.Errorf("%s: timing invalid: %v", key, err)
+		}
+		if def.Enabled != nil {
+			if ok, reason := def.Enabled(); !ok {
+				t.Errorf("%s: disabled (%s) with every switch on", key, reason)
+			}
+		}
+	}
+}
+
+func TestRegisterMaintenanceTasks_Flags(t *testing.T) {
+	cat := buildMaintenanceCatalog(t, fullMaintenanceDeps())
+
+	idx, _ := cat.Lookup("maintenance.osm_required_indexes")
+	if !slices.Equal(idx.BuildCapabilities, []string{capabilities.KeyOSMImport}) {
+		t.Errorf("index maintenance capabilities = %v", idx.BuildCapabilities)
+	}
+	if !slices.Equal(idx.Retry, []time.Duration{10 * time.Minute}) {
+		t.Errorf("index maintenance retry = %v", idx.Retry)
+	}
+	if idx.RetryInterrupted {
+		t.Error("index maintenance retries interrupted runs")
+	}
+
+	for _, key := range []string{"maintenance.purge_deleted_users", "maintenance.shadowfs_reconcile"} {
+		def, _ := cat.Lookup(key)
+		if !slices.Equal(def.NeedsVolumes, []string{tasks.VolumeLibrary}) {
+			t.Errorf("%s: volumes %v, want library", key, def.NeedsVolumes)
+		}
+	}
+	for _, def := range cat.All() {
+		switch def.Key {
+		case "maintenance.purge_deleted_users", "maintenance.shadowfs_reconcile":
+		default:
+			if len(def.NeedsVolumes) != 0 {
+				t.Errorf("%s: unexpected volumes %v", def.Key, def.NeedsVolumes)
+			}
+		}
+	}
+}
+
+func TestRegisterMaintenanceTasks_ConfigSwitches(t *testing.T) {
+	d := fullMaintenanceDeps()
+	d.osmIndexMaintenance = false
+	d.jobRetentionEnabled = false
+	d.purgeNeedsLibrary = false
+	d.shadowfsReconcile = nil
+	d.readinessReconcile = nil
+	cat := buildMaintenanceCatalog(t, d)
+
+	for _, key := range []string{"maintenance.shadowfs_reconcile", "maintenance.readiness_reconcile"} {
+		if _, ok := cat.Lookup(key); ok {
+			t.Errorf("%s registered without its dependency", key)
+		}
+	}
+	purge, _ := cat.Lookup("maintenance.purge_deleted_users")
+	if len(purge.NeedsVolumes) != 0 {
+		t.Errorf("purge needs %v without a local store", purge.NeedsVolumes)
+	}
+	for key, wantReason := range map[string]string{
+		"maintenance.osm_required_indexes": "SKADIA_OSM_INDEX_MAINTENANCE=off",
+		"maintenance.job_retention":        "BACKGROUND_JOB_RETENTION_DAYS=0 and BACKGROUND_JOB_REPORT_RETENTION_DAYS=0",
+	} {
+		def, ok := cat.Lookup(key)
+		if !ok {
+			t.Fatalf("%s not registered while switched off", key)
+		}
+		if def.Enabled == nil {
+			t.Fatalf("%s: no Enabled func", key)
+		}
+		if ok, reason := def.Enabled(); ok || reason != wantReason {
+			t.Errorf("%s: Enabled() = %v, %q; want false, %q", key, ok, reason, wantReason)
+		}
+	}
+}
+
+func TestValidateMaintenanceDeps(t *testing.T) {
+	d := fullMaintenanceDeps()
+	d.tokenCleanup = nil
+	if err := validateMaintenanceDeps(d); err == nil {
+		t.Error("missing body accepted")
+	}
+	d = fullMaintenanceDeps()
+	d.readinessInterval = 30 * time.Second
+	if err := validateMaintenanceDeps(d); err == nil {
+		t.Error("readiness interval below one minute accepted")
+	}
+}
 
 func TestTaskEngineConfig(t *testing.T) {
 	cfg := &config.Config{

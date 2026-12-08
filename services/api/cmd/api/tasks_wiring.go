@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -102,7 +105,163 @@ func (l *legacyResumeHooks) hooks() tasks.Hooks {
 	}
 }
 
+// Builtin schedule helpers.
+
+func intervalTiming(d time.Duration) tasks.Timing {
+	return tasks.Timing{Kind: tasks.KindInterval, IntervalSeconds: int(d / time.Second)}
+}
+
+func dailyTiming(hhmm string) tasks.Timing {
+	return tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqDaily, Time: hhmm}
+}
+
+func weeklyTiming(isoWeekday int, hhmm string) tasks.Timing {
+	return tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Weekday: isoWeekday, Time: hhmm}
+}
+
+// isoSunday is Sunday in the ISO numbering of task_schedules.cal_weekday.
+const isoSunday = 7
+
+// lightMaintenanceMaxRuntime is the time limit of light maintenance runs.
+const lightMaintenanceMaxRuntime = 15 * time.Minute
+
+// osmIndexRetry is the wait after a skipped or failed index maintenance run.
+const osmIndexRetry = 10 * time.Minute
+
+// maintenanceDeps are the bodies and switches of the maintenance tasks.
+// A nil body of an optional task leaves the task unregistered.
+type maintenanceDeps struct {
+	importLogCleanup  func(context.Context) error
+	tokenCleanup      func(context.Context) error
+	purgeDeletedUsers func(context.Context) error
+	// purgeNeedsLibrary: the purge deletes files of a local store, so only a
+	// worker that mounts the library volume may run it.
+	purgeNeedsLibrary bool
+	// osmIndexes returns *tasks.SkippedError when the run could not start
+	// (lock busy, import running, schema not current).
+	osmIndexes          func(context.Context) error
+	osmIndexMaintenance bool // SKADIA_OSM_INDEX_MAINTENANCE
+	jobRetention        func(context.Context) error
+	jobRetentionEnabled bool                        // false when both retention values are 0
+	shadowfsReconcile   func(context.Context) error // nil without LibraryBasePath
+	readinessReconcile  func(context.Context) error // nil without NATS
+	readinessInterval   time.Duration
+	deviceOrphanCleanup func(context.Context) error
+	idempotencyKeys     func(context.Context) error
+	agentRateLimits     func(context.Context) error
+}
+
+// maintenance task keys.
+const (
+	taskImportLogStaleCleanup = "maintenance.import_log_stale_cleanup"
+	taskTokenCleanup          = "maintenance.token_cleanup"
+	taskPurgeDeletedUsers     = "maintenance.purge_deleted_users"
+	taskOSMRequiredIndexes    = "maintenance.osm_required_indexes"
+	taskJobRetention          = "maintenance.job_retention"
+	taskShadowfsReconcile     = "maintenance.shadowfs_reconcile"
+	taskReadinessReconcile    = "maintenance.readiness_reconcile"
+	taskDeviceOrphanCleanup   = "maintenance.device_orphan_cleanup"
+	taskIdempotencyKeys       = "maintenance.idempotency_keys"
+	taskAgentRateLimits       = "maintenance.agent_rate_limits"
+)
+
+// Reasons shown for maintenance tasks switched off by configuration.
+const (
+	reasonOSMIndexMaintenanceOff = "SKADIA_OSM_INDEX_MAINTENANCE=off"
+	reasonJobRetentionDisabled   = "BACKGROUND_JOB_RETENTION_DAYS=0 and BACKGROUND_JOB_REPORT_RETENTION_DAYS=0"
+)
+
+// runOnly adapts a plain body to tasks.Definition.Run.
+func runOnly(fn func(context.Context) error) func(context.Context, tasks.RunContext) error {
+	return func(ctx context.Context, _ tasks.RunContext) error { return fn(ctx) }
+}
+
+// lightClusterTask is a hidden, cluster-wide maintenance task with the
+// light-maintenance time limit and a built-in schedule under its own key.
+func lightClusterTask(key string, timing tasks.Timing, runAtStart bool, body func(context.Context) error) tasks.Definition {
+	return tasks.Definition{
+		Key:        key,
+		Scope:      tasks.ScopeSystem,
+		Locality:   tasks.Cluster,
+		MaxRuntime: lightMaintenanceMaxRuntime,
+		Hidden:     true,
+		Run:        runOnly(body),
+		Builtin:    &tasks.BuiltinSchedule{Key: key, Timing: timing, RunAtStart: runAtStart},
+	}
+}
+
+// registerMaintenanceTasks registers the maintenance tasks that replace the
+// former background loops of the server process.
+func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps) {
+	register(lightClusterTask(taskImportLogStaleCleanup, intervalTiming(10*time.Minute), false, d.importLogCleanup))
+
+	register(lightClusterTask(taskTokenCleanup, dailyTiming("03:30"), true, d.tokenCleanup))
+
+	purge := lightClusterTask(taskPurgeDeletedUsers, dailyTiming("03:40"), true, d.purgeDeletedUsers)
+	if d.purgeNeedsLibrary {
+		purge.NeedsVolumes = []string{tasks.VolumeLibrary}
+	}
+	register(purge)
+
+	indexes := lightClusterTask(taskOSMRequiredIndexes, dailyTiming("04:00"), true, d.osmIndexes)
+	indexes.BuildCapabilities = []string{capabilities.KeyOSMImport}
+	indexes.Retry = []time.Duration{osmIndexRetry}
+	if !d.osmIndexMaintenance {
+		indexes.Enabled = func() (bool, string) { return false, reasonOSMIndexMaintenanceOff }
+	}
+	register(indexes)
+
+	retention := lightClusterTask(taskJobRetention, dailyTiming("04:30"), false, d.jobRetention)
+	if !d.jobRetentionEnabled {
+		retention.Enabled = func() (bool, string) { return false, reasonJobRetentionDisabled }
+	}
+	register(retention)
+
+	if d.shadowfsReconcile != nil {
+		reconcile := lightClusterTask(taskShadowfsReconcile, dailyTiming("05:00"), true, d.shadowfsReconcile)
+		reconcile.NeedsVolumes = []string{tasks.VolumeLibrary}
+		register(reconcile)
+	}
+
+	if d.readinessReconcile != nil {
+		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), false, d.readinessReconcile)
+		readiness.Builtin.TimingFromConfig = true
+		register(readiness)
+	}
+
+	register(lightClusterTask(taskDeviceOrphanCleanup, weeklyTiming(isoSunday, "05:30"), false, d.deviceOrphanCleanup))
+	register(lightClusterTask(taskIdempotencyKeys, intervalTiming(time.Hour), false, d.idempotencyKeys))
+	register(lightClusterTask(taskAgentRateLimits, intervalTiming(time.Hour), false, d.agentRateLimits))
+}
+
+// validateMaintenanceDeps reports a missing body of an always-registered task
+// (a wiring error).
+func validateMaintenanceDeps(d maintenanceDeps) error {
+	for name, fn := range map[string]func(context.Context) error{
+		taskImportLogStaleCleanup: d.importLogCleanup,
+		taskTokenCleanup:          d.tokenCleanup,
+		taskPurgeDeletedUsers:     d.purgeDeletedUsers,
+		taskOSMRequiredIndexes:    d.osmIndexes,
+		taskJobRetention:          d.jobRetention,
+		taskDeviceOrphanCleanup:   d.deviceOrphanCleanup,
+		taskIdempotencyKeys:       d.idempotencyKeys,
+		taskAgentRateLimits:       d.agentRateLimits,
+	} {
+		if fn == nil {
+			return fmt.Errorf("maintenance task %s has no body", name)
+		}
+	}
+	if d.readinessReconcile != nil && d.readinessInterval < time.Minute {
+		return fmt.Errorf("maintenance task %s: interval %s below one minute", taskReadinessReconcile, d.readinessInterval)
+	}
+	return nil
+}
+
 // installLegacyResumeHooks connects the reaper's resume hooks to the
 // handler. Until the handler provides its resume entry points, the hooks
 // stay unset and the reaper ends orphaned legacy jobs as interrupted.
 func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {}
+
+// registerGeodataTasks registers the geodata tasks whose bodies live in the
+// handler (the scheduled OSM update).
+func registerGeodataTasks(register func(tasks.Definition), h *handler.Handler) {}
