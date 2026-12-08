@@ -157,14 +157,6 @@ func CopernicusURL(baseURL string, cell HGTCell) string {
 	return fmt.Sprintf("%s/%s/%s.tif", baseURL, name, name)
 }
 
-// DownloadResult summarizes a DEM download job.
-type DownloadResult struct {
-	Downloaded int
-	Skipped    int // already existed
-	OceanSkip  int // 404 = ocean tile
-	Failed     int
-}
-
 // CellOutcome is the result of one HGT cell in DownloadCells.
 type CellOutcome string
 
@@ -191,35 +183,6 @@ type CellResult struct {
 // minFreeBytesPerCell is the space the whole-call disk check asks for per
 // missing cell (HGT result).
 const minFreeBytesPerCell = 25 * 1024 * 1024
-
-// DownloadMissingTiles downloads and converts missing HGT tiles for the given cells.
-// Uses a tile status manifest (.tile_status.json) to track land vs ocean tiles.
-// Known ocean tiles are skipped without HTTP requests. New discoveries are persisted.
-// progress is called after each tile with (completed, total).
-//
-// Deprecated: counting wrapper for the legacy handlers; use DownloadCells for
-// per-cell outcomes.
-func DownloadMissingTiles(ctx context.Context, cfg DEMSourceConfig, cells []HGTCell,
-	progress func(completed, total int64)) (DownloadResult, error) {
-	results, err := DownloadCells(ctx, cfg, cells, progress)
-	if err != nil {
-		return DownloadResult{}, err
-	}
-	var res DownloadResult
-	for _, r := range results {
-		switch r.Outcome {
-		case CellDownloaded:
-			res.Downloaded++
-		case CellSkipped:
-			res.Skipped++
-		case CellNoData:
-			res.OceanSkip++
-		default:
-			res.Failed++
-		}
-	}
-	return res, nil
-}
 
 // DownloadCells downloads and converts the HGT files of cells and returns one
 // result per cell, in the order of cells. Present HGT files are skipped;

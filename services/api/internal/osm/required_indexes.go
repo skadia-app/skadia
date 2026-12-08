@@ -16,11 +16,11 @@ import (
 
 // Required indexes of the OSM tables.
 //
-// Several paths replace an OSM table and with it every index on it:
-// osm2pgsql in create mode on the public schema (the legacy Pipeline.Run)
-// and the DROP + RENAME fallback of repairCorruptedTable. The migrations created the indexes once and do not
-// run again, so a replaced table stays without them until someone notices
-// slow queries. requiredIndexes is the one list of the indexes the
+// A path that replaces an OSM table drops every index on it: the DROP +
+// RENAME fallback of repairCorruptedTable, and osm2pgsql in create mode on
+// the public schema in databases imported that way. The migrations created
+// the indexes once and do not run again, so a replaced table stays without
+// them until someone notices slow queries. requiredIndexes is the one list of the indexes the
 // application's queries rely on; EnsureRequiredIndexes and the import paths
 // restore missing entries from it.
 //
@@ -669,7 +669,7 @@ func ensureIndex(ctx context.Context, db indexExecer, schema string, ix Required
 		uniqueViolations.set(key, *filenode)
 		hint := "remove the duplicate rows, then restart the API or run 'api ensure-osm-indexes'"
 		if ix.Table == "osm_ways" {
-			hint = "deduplicate osm_ways by osm_id as osmWaysRestoreStmts does (keep the highest way_id), then restart the API or run 'api ensure-osm-indexes'"
+			hint = "deduplicate osm_ways by osm_id (keep the highest way_id), then restart the API or run 'api ensure-osm-indexes'"
 		}
 		log.Warn("osm indexes: unique index not built, the table holds duplicate values; not retried until the table is replaced or the API restarts",
 			"error", err, "hint", hint)
@@ -827,18 +827,4 @@ func logIndexEnsureResult(msg string, res IndexEnsureResult) {
 		"name_conflict", res.Actions[IndexNameConflict],
 		"unique_violation", res.Actions[IndexUniqueViolation],
 		"failed", res.Actions[IndexFailed])
-}
-
-// requiredIndexTables returns the tables of requiredIndexes in list order,
-// each once.
-func requiredIndexTables() []string {
-	var tables []string
-	seen := make(map[string]bool)
-	for _, ix := range requiredIndexes {
-		if !seen[ix.Table] {
-			seen[ix.Table] = true
-			tables = append(tables, ix.Table)
-		}
-	}
-	return tables
 }

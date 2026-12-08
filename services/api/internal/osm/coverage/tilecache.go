@@ -15,7 +15,7 @@ import (
 // and caching them per tile. Used by the graph builder to eliminate the
 // DB roundtrip for enrichment values.
 //
-// Goroutine-safe: BuildAllTiles runs multiple workers that call PreloadTile
+// Goroutine-safe: BuildAllTilesOpts runs multiple workers that call PreloadTile
 // and SampleWay concurrently for different tiles. The mutex protects the
 // grids map from concurrent read/write (Go maps are not safe for concurrent access).
 type TileGridCache struct {

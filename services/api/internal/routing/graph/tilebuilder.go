@@ -143,23 +143,6 @@ func DiscoverTileIDs(ctx context.Context, pool *pgxpool.Pool) ([]uint32, error) 
 	return ids, rows.Err()
 }
 
-// BuildAllTiles discovers all tiles with OSM data and builds them in parallel
-// using errgroup. Already-existing tile files are skipped. Memory is freed
-// after each tile via GC + FreeOSMemory to stay within RAM limits.
-//
-// workers controls the degree of parallelism. If workers <= 0, it defaults to
-// min(max(NumCPU/4, 1), 2).
-// If coverageReader is non-nil, enrichment values are sampled from grids
-// instead of SQL columns (Phase 2 CoverageReader integration).
-func BuildAllTiles(ctx context.Context, pool *pgxpool.Pool, outputDir string,
-	hgtDirs []string, coverageReader CoverageReader, workers int,
-	filterBBox [4]float64, force bool,
-	progressFn func(tileID uint32, step string, pct int)) ([]TileBuildResult, error) {
-	return BuildAllTilesOpts(ctx, pool, outputDir, hgtDirs, coverageReader, TileBuildOptions{
-		Workers: workers, FilterBBox: filterBBox, Force: force, Progress: progressFn,
-	})
-}
-
 // TileBuildOptions configures BuildAllTilesOpts.
 type TileBuildOptions struct {
 	// Workers is the degree of parallelism (<= 0: default).
@@ -188,7 +171,14 @@ func keepExistingTile(info os.FileInfo, opts TileBuildOptions) bool {
 	return !opts.Force
 }
 
-// BuildAllTilesOpts is BuildAllTiles with options.
+// BuildAllTilesOpts discovers all tiles with OSM data and builds them in
+// parallel using errgroup. Already-existing tile files are skipped unless
+// opts.Force is set. Memory is freed after each tile via GC + FreeOSMemory to
+// stay within RAM limits.
+//
+// If opts.Workers <= 0, it defaults to min(max(NumCPU/4, 1), 4).
+// If coverageReader is non-nil, enrichment values are sampled from grids
+// instead of SQL columns.
 func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	hgtDirs []string, coverageReader CoverageReader, opts TileBuildOptions) ([]TileBuildResult, error) {
 	workers, filterBBox, progressFn := opts.Workers, opts.FilterBBox, opts.Progress
