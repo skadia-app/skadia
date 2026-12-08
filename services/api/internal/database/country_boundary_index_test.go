@@ -343,6 +343,63 @@ func TestCountryAtPointOnIndexMatchesWholeBoundaries(t *testing.T) {
 	assertCountryAt(t, ctx, tx, -30, 140.8, "Zagland", "ZB")
 }
 
+// The batched lookup of many points, with and without the index, matches
+// the single-point lookup point by point.
+func TestCountryAtPointsMatchesSinglePointLookups(t *testing.T) {
+	ctx, tx := countryIndexLookupTx(t)
+	cols := probeColumns(t, ctx, tx)
+	points := indexTestPoints(t, ctx, tx)
+	lngs := make([]float64, len(points))
+	lats := make([]float64, len(points))
+	for i, p := range points {
+		lngs[i], lats[i] = p.lng, p.lat
+	}
+	const pointsSQL = `SELECT (i - 1)::text AS key, ST_SetSRID(ST_MakePoint(x, y), 4326) AS geom
+		FROM unnest($1::float8[], $2::float8[]) WITH ORDINALITY AS p(x, y, i)`
+	for _, indexed := range []bool{true, false} {
+		cols.countryIndex = indexed
+		notified := 0
+		cols.onStaleCountryIndex = func() { notified++ }
+		batched, err := countryAtPointsMatches(ctx, tx, cols, pointsSQL, lngs, lats)
+		if err != nil {
+			t.Fatalf("batched lookup (index %v): %v", indexed, err)
+		}
+		if notified != 0 {
+			t.Fatalf("batched lookup (index %v) reported unindexed rows on a complete index", indexed)
+		}
+		byKey := map[string][]countryBoundaryMatch{}
+		for _, m := range batched {
+			byKey[m.key] = append(byKey[m.key], m)
+		}
+		codes, err := countryCodesAtPoints(ctx, tx, cols, pointsSQL, lngs, lats)
+		if err != nil {
+			t.Fatalf("batched codes (index %v): %v", indexed, err)
+		}
+		mismatches := 0
+		for i, p := range points {
+			key := strconv.Itoa(i)
+			single, err := countryAtPointMatches(ctx, tx, cols, p.lat, p.lng)
+			if err != nil {
+				t.Fatalf("point %v: %v", p, err)
+			}
+			wantCode := ""
+			if c := pickCountry(single); c != nil {
+				wantCode = c.Code
+			}
+			if !slices.Equal(matchKeys(single), matchKeys(byKey[key])) || codes[key] != wantCode {
+				mismatches++
+				if mismatches <= 20 {
+					t.Errorf("point %v (index %v): batched %v / %q, single %v / %q",
+						p, indexed, matchKeys(byKey[key]), codes[key], matchKeys(single), wantCode)
+				}
+			}
+		}
+		if mismatches > 0 {
+			t.Fatalf("index %v: %d of %d points differ", indexed, mismatches, len(points))
+		}
+	}
+}
+
 // Rows changed after the index was built are tested against the whole
 // boundary, the others still through the index.
 func TestCountryAtPointMixesIndexedAndChangedRows(t *testing.T) {
@@ -551,13 +608,13 @@ func TestPickCountryIgnoresRowOrder(t *testing.T) {
 		return countryBoundaryRow{storedCode: strPtr(code)}
 	}
 	matches := []countryBoundaryMatch{
-		{id(7), strPtr("Dupland"), row("")},
-		{id(7), strPtr("Dupland"), row("SM")},
-		{id(7), strPtr("Dupland"), row("AD")},
-		{id(3), strPtr("Codeless"), row("")},
-		{id(9), strPtr("Later"), row("FR")},
-		{nil, strPtr("Unknown"), row("AA")},
-		{id(1), strPtr(" "), row("ZZ")},
+		{osmID: id(7), name: strPtr("Dupland"), row: row("")},
+		{osmID: id(7), name: strPtr("Dupland"), row: row("SM")},
+		{osmID: id(7), name: strPtr("Dupland"), row: row("AD")},
+		{osmID: id(3), name: strPtr("Codeless"), row: row("")},
+		{osmID: id(9), name: strPtr("Later"), row: row("FR")},
+		{osmID: nil, name: strPtr("Unknown"), row: row("AA")},
+		{osmID: id(1), name: strPtr(" "), row: row("ZZ")},
 	}
 	want := CountryBoundary{Name: "Dupland", Code: "AD"}
 	for i := range len(matches) {

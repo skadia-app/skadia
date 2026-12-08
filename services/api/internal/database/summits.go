@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +54,11 @@ var regionToISO = map[string]string{
 	"new-zealand": "NZ",
 }
 
+// mappedRegions lists the keys of regionToISO, sorted. Summits imported
+// from any other source_region (rectangle areas, multi-country entries) get
+// their country from the country boundaries at their position.
+var mappedRegions []string
+
 // The catalogue extends regionToISO for every entry with exactly one ISO
 // code; the hand-written entries above win.
 func init() {
@@ -63,6 +70,11 @@ func init() {
 			regionToISO[r.ID] = code
 		}
 	}
+	mappedRegions = make([]string, 0, len(regionToISO))
+	for region := range regionToISO {
+		mappedRegions = append(mappedRegions, region)
+	}
+	slices.Sort(mappedRegions)
 }
 
 // SummitVisit represents a single visited summit with aggregated visit data.
@@ -95,32 +107,102 @@ type SummitCollectionFilter struct {
 // GetSummitCollection returns all summits and passes (including saddles)
 // visited by the given user, grouped by OSM identity (osm_type, osm_id) with
 // visit statistics and optional filters. Category tells them apart.
+//
+// A summit's country comes from its import region when one of its osm_pois
+// rows has a source_region with an ISO mapping (regionToISO). A summit with
+// only unmapped rows (rectangle areas, multi-country entries) gets the
+// country whose boundary contains it, chosen like CountryAtPoint; the
+// country filter and CountryCodes use the same code, and a region id is
+// never returned as a country code.
 func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCollectionFilter) ([]SummitVisit, error) {
-	args := []any{userID}
-	idx := 2
+	return withOSMBoundaryColumns(ctx, db, func(cols osmBoundaryColumns) ([]SummitVisit, error) {
+		return summitCollection(ctx, db.Pool, cols, userID, f)
+	})
+}
+
+// summitKey is the key of a summit's OSM identity in boundary lookups.
+func summitKey(osmType string, osmID int64) string {
+	return osmType + ":" + strconv.FormatInt(osmID, 10)
+}
+
+// summitKeySQL is summitKey in SQL for a row aliased g.
+const summitKeySQL = `g.osm_type || ':' || g.osm_id::text`
+
+// unmappedSummitPointsSQL selects the summits and passes the user visited
+// whose osm_pois rows all lie in regions without an ISO mapping ($2), with
+// their position (the same point on the surface the collection reports).
+// Tags without an imported POI have no row and no country, as before.
+const unmappedSummitPointsSQL = `
+	SELECT DISTINCT ON (g.osm_type, g.osm_id) ` + summitKeySQL + ` AS key, ST_PointOnSurface(p.geom) AS geom
+	FROM activity_geo_tags g
+	JOIN activities a ON a.id = g.activity_id
+	JOIN osm_pois p ON p.osm_type = g.osm_type AND p.osm_id = g.osm_id AND p.category IN ('summit','pass')
+	WHERE a.user_id = $1 AND g.category IN ('summit','pass') AND g.osm_id IS NOT NULL
+	  AND NOT EXISTS (
+	      SELECT 1 FROM osm_pois pm
+	      WHERE pm.osm_type = g.osm_type AND pm.osm_id = g.osm_id AND pm.category IN ('summit','pass')
+	        AND pm.source_region = ANY($2))
+	ORDER BY g.osm_type, g.osm_id`
+
+func summitCollection(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, userID string, f SummitCollectionFilter) ([]SummitVisit, error) {
+	// One batched boundary lookup for every summit without a mapped region.
+	pointCodes, err := countryCodesAtPoints(ctx, q, cols, unmappedSummitPointsSQL, userID, mappedRegions)
+	if err != nil {
+		return nil, fmt.Errorf("summit countries: %w", err)
+	}
+
+	args := []any{userID, mappedRegions}
+	idx := 3
 
 	var filters []string
 
 	if len(f.Countries) > 0 {
 		// Map ISO codes to source_region values for filtering by summit location
 		var regions []string
-		for region, iso := range regionToISO {
+		for _, region := range mappedRegions {
+			iso := regionToISO[region]
 			for _, c := range f.Countries {
 				if strings.EqualFold(iso, c) {
 					regions = append(regions, region)
+					break
 				}
 			}
 		}
+		// Summits without a mapped region whose position lies in one of the
+		// countries: their picked code (the same one CountryCodes reports)
+		// is in the filter. A test for "any boundary with one of the codes
+		// contains the summit" would differ where boundaries overlap: a
+		// summit inside a real boundary that a neighbour's simplified
+		// catalogue shape also covers would pass the neighbour's filter
+		// while its code names the real boundary's country.
+		var keys []string
+		for key, code := range pointCodes {
+			for _, c := range f.Countries {
+				if strings.EqualFold(code, c) {
+					keys = append(keys, key)
+					break
+				}
+			}
+		}
+		slices.Sort(keys)
+
+		var branches []string
 		if len(regions) > 0 {
-			filters = append(filters, fmt.Sprintf(
+			branches = append(branches, fmt.Sprintf(
 				"EXISTS (SELECT 1 FROM osm_pois p_f WHERE p_f.osm_type = g.osm_type AND p_f.osm_id = g.osm_id AND p_f.category IN ('summit','pass') AND p_f.source_region = ANY($%d))", idx))
 			args = append(args, regions)
 		} else {
 			// Unknown country codes — fall back to activity start_country_code
-			filters = append(filters, fmt.Sprintf("a.start_country_code = ANY($%d)", idx))
+			branches = append(branches, fmt.Sprintf("a.start_country_code = ANY($%d)", idx))
 			args = append(args, f.Countries)
 		}
 		idx++
+		if len(keys) > 0 {
+			branches = append(branches, fmt.Sprintf("%s = ANY($%d)", summitKeySQL, idx))
+			args = append(args, keys)
+			idx++
+		}
+		filters = append(filters, "("+strings.Join(branches, " OR ")+")")
 	}
 	if f.MinElevM != nil {
 		filters = append(filters, fmt.Sprintf("g.ele_m >= $%d", idx))
@@ -144,7 +226,9 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 
 	// The POI position is a point on the POI's surface (way and relation
 	// summits are polygons). Tags whose POI is not imported, or whose OSM type
-	// is unknown, fall back to the position stored on the tag.
+	// is unknown, fall back to the position stored on the tag. summit_region
+	// is the first mapped import region of the summit ($2), NULL when it has
+	// none.
 	query := fmt.Sprintf(`
 		SELECT
 			g.osm_type,
@@ -162,7 +246,7 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 			COALESCE(
 				(SELECT ST_X(ST_PointOnSurface(p2.geom)) FROM osm_pois p2 WHERE p2.osm_type = g.osm_type AND p2.osm_id = g.osm_id AND p2.category IN ('summit','pass') LIMIT 1),
 				AVG(g.lng)) AS lng,
-			(SELECT source_region FROM osm_pois p3 WHERE p3.osm_type = g.osm_type AND p3.osm_id = g.osm_id AND p3.category IN ('summit','pass') LIMIT 1) AS summit_region
+			(SELECT p3.source_region FROM osm_pois p3 WHERE p3.osm_type = g.osm_type AND p3.osm_id = g.osm_id AND p3.category IN ('summit','pass') AND p3.source_region = ANY($2) ORDER BY p3.source_region LIMIT 1) AS summit_region
 		FROM activity_geo_tags g
 		JOIN activities a ON g.activity_id = a.id
 		WHERE a.user_id = $1 AND g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL%s
@@ -170,7 +254,7 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 		ORDER BY ele_m DESC NULLS LAST
 	`, filterSQL)
 
-	rows, err := db.Pool.Query(ctx, query, args...)
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("summit collection query: %w", err)
 	}
@@ -187,11 +271,12 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 		); err != nil {
 			return nil, fmt.Errorf("summit collection scan: %w", err)
 		}
-		if summitRegion != nil {
-			if iso, ok := regionToISO[*summitRegion]; ok {
-				sv.CountryCodes = []string{iso}
-			} else {
-				sv.CountryCodes = []string{*summitRegion}
+		switch {
+		case summitRegion != nil:
+			sv.CountryCodes = []string{regionToISO[*summitRegion]}
+		case sv.OsmType != nil && sv.OsmID != nil:
+			if code, ok := pointCodes[summitKey(*sv.OsmType, *sv.OsmID)]; ok {
+				sv.CountryCodes = []string{code}
 			}
 		}
 		summits = append(summits, sv)

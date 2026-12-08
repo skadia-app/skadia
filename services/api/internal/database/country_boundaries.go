@@ -256,8 +256,35 @@ func (db *DB) CountryAtPoint(ctx context.Context, lat, lng float64) (*CountryBou
 	})
 }
 
+// CountryShapeOSMIDBase is the osm_id base of catalogue-shape rows: country
+// rows a rectangle area inserts into osm_boundaries from the catalogue
+// polygon of a country whose own country file is not among the area's
+// sources. The row of country code c1c2 has the id
+// CountryShapeOSMIDBase + (c1 − 'A')·26 + (c2 − 'A') + 1, the same in every
+// area. Real OSM ids stay far below the base.
+const CountryShapeOSMIDBase int64 = 9_000_000_000_000_000
+
+// countryShapeOSMIDMax is the largest catalogue-shape id ("ZZ").
+const countryShapeOSMIDMax = CountryShapeOSMIDBase + 26*26
+
+// CountryShapeOSMID returns the osm_id of the catalogue-shape row of an
+// ISO 3166-1 alpha-2 code; false when code is not two letters.
+func CountryShapeOSMID(code string) (int64, bool) {
+	c := normalizeCountryCode(code)
+	if c == "" {
+		return 0, false
+	}
+	return CountryShapeOSMIDBase + int64(c[0]-'A')*26 + int64(c[1]-'A') + 1, true
+}
+
+// isCountryShape reports whether an osm_id is a catalogue-shape row.
+func isCountryShape(osmID *int64) bool {
+	return osmID != nil && *osmID > CountryShapeOSMIDBase && *osmID <= countryShapeOSMIDMax
+}
+
 // pickCountry chooses one row when several country boundaries contain the
-// point: a row with a derivable code wins over one without, otherwise the
+// point: a real boundary wins over a catalogue shape (CountryShapeOSMIDBase),
+// then a row with a derivable code wins over one without, otherwise the
 // row with the lowest osm_id. Several rows occur when the same country was
 // imported from two regions, or in disputed areas where two countries'
 // boundaries overlap; there the choice is deterministic but arbitrary — the
@@ -283,6 +310,12 @@ func pickCountry(matches []countryBoundaryMatch) *CountryBoundary {
 }
 
 func countryBefore(a CountryBoundary, aID *int64, b CountryBoundary, bID *int64) bool {
+	// A real boundary wins over a catalogue shape, also when it carries no
+	// code: shapes are simplified and reach across the border, so where both
+	// contain a point the real boundary is the better answer.
+	if as, bs := isCountryShape(aID), isCountryShape(bID); as != bs {
+		return !as
+	}
 	if (a.Code != "") != (b.Code != "") {
 		return a.Code != ""
 	}
@@ -334,6 +367,9 @@ type countryBoundaryMatch struct {
 	osmID *int64
 	name  *string
 	row   countryBoundaryRow
+	// key is the key of the looked-up point in a batched lookup
+	// (countryAtPointsMatches), "" for a track.
+	key string
 }
 
 // countryLookupResult is the outcome of one lookup: the matched country rows
@@ -351,11 +387,11 @@ func countryIndexRowJoin(clusterID string) string {
 }
 
 // countryLookupColumns returns the select list of the outer lookup query on
-// subquery x: hit, indexed, osm_id, name, stored code, source region and the
+// subquery x: key, hit, indexed, osm_id, name, stored code, source region and the
 // Box2D of the whole boundary. The box is read from the index row, which
 // stored it for the same row version (a row whose copy failed has none), or
 // else computed, and only for hits: computing it reads the whole geometry.
-const countryLookupColumns = `x.hit, x.indexed AND NOT x.retry_due, x.osm_id, x.name, x.stored_code, x.source_region,
+const countryLookupColumns = `x.key, x.hit, x.indexed AND NOT x.retry_due, x.osm_id, x.name, x.stored_code, x.source_region,
 		CASE WHEN NOT x.hit THEN 0 WHEN x.min_lon IS NOT NULL THEN x.min_lon ELSE ST_XMin(Box2D(x.geom)) END,
 		CASE WHEN NOT x.hit THEN 0 WHEN x.min_lat IS NOT NULL THEN x.min_lat ELSE ST_YMin(Box2D(x.geom)) END,
 		CASE WHEN NOT x.hit THEN 0 WHEN x.max_lon IS NOT NULL THEN x.max_lon ELSE ST_XMax(Box2D(x.geom)) END,
@@ -388,7 +424,7 @@ func scanCountryLookup(rows pgx.Rows, err error) (countryLookupResult, error) {
 			hit, indexed bool // indexed: a current index row not due for a retry
 			m            countryBoundaryMatch
 		)
-		row, err := scanCountryBoundaryRow(rows, &hit, &indexed, &m.osmID, &m.name)
+		row, err := scanCountryBoundaryRow(rows, &m.key, &hit, &indexed, &m.osmID, &m.name)
 		if err != nil {
 			return res, err
 		}
@@ -507,6 +543,15 @@ func countryAtPoint(ctx context.Context, q countryQuerier, cols osmBoundaryColum
 // countryAtPointMatches returns every country row whose interior contains
 // the point, in osm_id order.
 func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, lat, lng float64) ([]countryBoundaryMatch, error) {
+	return countryAtPointsMatches(ctx, q, cols,
+		`SELECT ''::text AS key, ST_SetSRID(ST_MakePoint($1, $2), 4326) AS geom`, lng, lat)
+}
+
+// countryAtPointsMatches returns, for every point of the subquery points,
+// every country row whose interior contains it, ordered by the point's key
+// and osm_id. points has the columns key (text) and geom (a point in SRID
+// 4326); args are its parameters.
+func countryAtPointsMatches(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, points string, args ...any) ([]countryBoundaryMatch, error) {
 	if !cols.table {
 		return nil, nil
 	}
@@ -515,7 +560,7 @@ func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBounda
 			return `
 				SELECT ` + countryLookupColumns + `
 				FROM (
-					SELECT ` + countryCandidateColumns(cols) + `,
+					SELECT pt.key, ` + countryCandidateColumns(cols) + `,
 					       CASE
 					           WHEN s.boundary_id IS NULL OR s.exact_only THEN ST_Contains(b.geom, pt.geom)
 					           ELSE CASE (SELECT bool_or(c.inside) FROM public.osm_country_boundary_cells c
@@ -526,14 +571,14 @@ func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBounda
 					                    ELSE false
 					                END
 					       END AS hit
-					FROM (SELECT ST_SetSRID(ST_MakePoint($1, $2), 4326) AS geom) pt
+					FROM (` + points + `) pt
 					JOIN public.osm_boundaries b ON b.admin_level = 2 AND b.geom && pt.geom
 					` + countryIndexRowJoin(clusterID) + `
 					OFFSET 0
 				) x
 				WHERE x.hit OR NOT x.indexed OR x.retry_due
-				ORDER BY x.osm_id`
-		}, lng, lat)
+				ORDER BY x.key, x.osm_id`
+		}, args...)
 		if err != nil {
 			return nil, fmt.Errorf("country at point: %w", err)
 		}
@@ -546,12 +591,14 @@ func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBounda
 	}
 
 	rows, err := q.Query(ctx, `
-		SELECT b.osm_id, b.name, `+countryBoundaryCodeSelect(cols)+`
-		FROM public.osm_boundaries b
-		WHERE b.admin_level = 2
-		  AND ST_Contains(b.geom, ST_SetSRID(ST_MakePoint($1, $2), 4326))
-		ORDER BY b.osm_id`,
-		lng, lat,
+		SELECT pt.key, b.osm_id, b.name, `+countryBoundaryCodeSelect(cols)+`
+		FROM (`+points+`) pt
+		JOIN public.osm_boundaries b
+		  ON b.admin_level = 2
+		 AND b.geom && pt.geom
+		 AND ST_Contains(b.geom, pt.geom)
+		ORDER BY pt.key, b.osm_id`,
+		args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("country at point: %w", err)
@@ -560,7 +607,7 @@ func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBounda
 	var matches []countryBoundaryMatch
 	for rows.Next() {
 		var m countryBoundaryMatch
-		row, err := scanCountryBoundaryRow(rows, &m.osmID, &m.name)
+		row, err := scanCountryBoundaryRow(rows, &m.key, &m.osmID, &m.name)
 		if err != nil {
 			return nil, fmt.Errorf("scan country at point: %w", err)
 		}
@@ -573,21 +620,129 @@ func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBounda
 	return matches, nil
 }
 
+// countryCodesAtPoints resolves the country codes of many points in one
+// lookup, with the choice of countryAtPoint (pickCountry). points is a
+// subquery as for countryAtPointsMatches. The result maps each key whose
+// point lies in a country with a derivable code to that code.
+func countryCodesAtPoints(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, points string, args ...any) (map[string]string, error) {
+	matches, err := countryAtPointsMatches(ctx, q, cols, points, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for i := 0; i < len(matches); {
+		j := i + 1
+		for j < len(matches) && matches[j].key == matches[i].key {
+			j++
+		}
+		if c := pickCountry(matches[i:j]); c != nil && c.Code != "" {
+			out[matches[i].key] = c.Code
+		}
+		i = j
+	}
+	return out, nil
+}
+
 // trackCountryCodes returns the country codes of all country boundaries the
-// activity's track intersects. Activities without a track, and imports
+// activity's track intersects; a catalogue shape counts only where the track
+// leaves the real boundaries it intersects (shapesOutsideRealBoundaries). Activities without a track, and imports
 // without osm_boundaries, yield an empty result.
 func trackCountryCodes(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, activityID string) ([]string, error) {
 	matches, err := trackCountryMatches(ctx, q, cols, activityID)
 	if err != nil {
 		return nil, err
 	}
-	var codes []string
+	var (
+		codes             []string
+		realIDs, shapeIDs []int64
+		shapeCodes        = map[int64]string{}
+	)
 	for _, m := range matches {
-		if code := m.row.code(); code != "" {
-			codes = append(codes, code)
+		code := m.row.code()
+		switch {
+		case isCountryShape(m.osmID):
+			if code != "" {
+				shapeIDs = append(shapeIDs, *m.osmID)
+				shapeCodes[*m.osmID] = code
+			}
+		case m.osmID != nil:
+			realIDs = append(realIDs, *m.osmID)
+			fallthrough
+		default:
+			if code != "" {
+				codes = append(codes, code)
+			}
+		}
+	}
+	if len(shapeIDs) > 0 {
+		kept := shapeIDs
+		if len(realIDs) > 0 {
+			if kept, err = shapesOutsideRealBoundaries(ctx, q, activityID, shapeIDs, realIDs); err != nil {
+				return nil, err
+			}
+		}
+		for _, id := range kept {
+			codes = append(codes, shapeCodes[id])
 		}
 	}
 	return normalizeCountryCodes(codes), nil
+}
+
+// shapesOutsideRealBoundaries returns the catalogue shapes (shapeIDs) the
+// part of the activity's track outside the real boundaries (realIDs) still
+// intersects. A real boundary wins over a shape: the simplified shapes reach
+// across the border, so a track inside a real country that only runs
+// through a neighbour's shape must not list the neighbour. Rows with the
+// same osm_id are copies of one boundary imported from several regions; one
+// copy per id is subtracted.
+func shapesOutsideRealBoundaries(ctx context.Context, q countryQuerier, activityID string, shapeIDs, realIDs []int64) ([]int64, error) {
+	rows, err := q.Query(ctx, `
+		WITH RECURSIVE reals AS MATERIALIZED (
+			SELECT row_number() OVER (ORDER BY x.osm_id) AS n, x.geom
+			FROM (
+				SELECT DISTINCT ON (b.osm_id) b.osm_id, b.geom
+				FROM public.osm_boundaries b
+				WHERE b.admin_level = 2 AND b.osm_id = ANY($3)
+				ORDER BY b.osm_id
+			) x
+		), rest AS (
+			SELECT 0::bigint AS n, t.track_full::geometry AS g
+			FROM activity_tracks t
+			WHERE t.activity_id = $1
+			UNION ALL
+			SELECT reals.n, ST_Difference(rest.g, reals.geom)
+			FROM rest JOIN reals ON reals.n = rest.n + 1
+			WHERE NOT ST_IsEmpty(rest.g)
+		), outside AS (
+			SELECT g FROM rest ORDER BY n DESC LIMIT 1
+		)
+		SELECT DISTINCT b.osm_id
+		FROM outside o
+		JOIN public.osm_boundaries b
+		  ON b.admin_level = 2
+		 AND b.osm_id = ANY($2)
+		 AND b.geom && o.g
+		 AND ST_Intersects(b.geom, o.g)
+		WHERE NOT ST_IsEmpty(o.g)
+		ORDER BY b.osm_id`,
+		activityID, shapeIDs, realIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("track outside real boundaries: %w", err)
+	}
+	defer rows.Close()
+	var kept []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan track outside real boundaries: %w", err)
+		}
+		kept = append(kept, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("track outside real boundaries: %w", err)
+	}
+	return kept, nil
 }
 
 // trackCountryMatches returns every country row the activity's track
@@ -602,7 +757,7 @@ func trackCountryMatches(ctx context.Context, q countryQuerier, cols osmBoundary
 			return `
 				SELECT ` + countryLookupColumns + `
 				FROM (
-					SELECT ` + countryCandidateColumns(cols) + `,
+					SELECT ''::text AS key, ` + countryCandidateColumns(cols) + `,
 					       CASE
 					           WHEN s.boundary_id IS NULL OR s.exact_only OR NOT t.simple THEN ` + whole + `
 					           ELSE (
