@@ -17,9 +17,20 @@ interface ModalShellProps {
   maxWidth?: string
   children: React.ReactNode
   className?: string
+  /** Id of the element that names the dialog, usually its heading. */
+  ariaLabelledBy?: string
+  /** Accessible name when no visible heading names the dialog. */
+  ariaLabel?: string
 }
 
-export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className }: ModalShellProps) {
+export function ModalShell({
+  onClose,
+  maxWidth = 'max-w-lg',
+  children,
+  className,
+  ariaLabelledBy,
+  ariaLabel,
+}: ModalShellProps) {
   const { t } = useTranslation()
   const panelRef = useRef<HTMLDivElement>(null)
   // Save the element that had focus before the modal opened
@@ -87,7 +98,8 @@ export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className
       className="fixed inset-0 z-50 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
-      aria-label={t('common.dialog')}
+      aria-labelledby={ariaLabelledBy}
+      aria-label={ariaLabelledBy ? undefined : (ariaLabel ?? t('common.dialog'))}
     >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
       <div
