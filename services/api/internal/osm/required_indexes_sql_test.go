@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 var update = flag.Bool("update", false, "rewrite required_indexes.sql from the registry")
 
 // TestRequiredIndexesSQLFile keeps the committed psql script that
-// scripts/import-osm.sh runs in step with the registry.
+// can be run by hand with psql in step with the registry.
 func TestRequiredIndexesSQLFile(t *testing.T) {
 	const path = "required_indexes.sql"
 	want := RequiredIndexesSQL()
@@ -74,19 +73,8 @@ func TestRequiredIndexesSQL_BuildsMissingIndexes(t *testing.T) {
 	}
 }
 
-func TestRequiredIndexes_ImportScriptHoldsMaintenanceLock(t *testing.T) {
-	raw, err := os.ReadFile("../../../../scripts/import-osm.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "OSM_INDEX_LOCK_KEY=" + strconv.FormatInt(OSMRequiredIndexesLockKey, 10)
-	if !strings.Contains(string(raw), want) {
-		t.Errorf("scripts/import-osm.sh does not set %s", want)
-	}
-}
-
-// TestRequiredIndexesSQL_ThroughPsql runs the generated script the way
-// scripts/import-osm.sh does, with ON_ERROR_STOP.
+// TestRequiredIndexesSQL_ThroughPsql runs the generated script with
+// ON_ERROR_STOP, the way an administrator would run the committed copy.
 func TestRequiredIndexesSQL_ThroughPsql(t *testing.T) {
 	psql, err := exec.LookPath("psql")
 	if err != nil {

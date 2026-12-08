@@ -13,8 +13,9 @@ import (
 // serves a non-unique entry), and rebuilds an invalid index under the
 // entry's name; the script pins the search path first. A missing column,
 // type or operator class raises a notice and a unique index over duplicate
-// values a warning; neither stops the script. scripts/import-osm.sh runs
-// the committed copy (required_indexes.sql).
+// values a warning; neither stops the script. The committed copy
+// (required_indexes.sql) can be run by hand with psql; `api ensure-osm-indexes
+// -print-sql` prints the same script.
 func RequiredIndexesSQL() string {
 	return renderRequiredIndexesSQL("public", requiredIndexes)
 }
