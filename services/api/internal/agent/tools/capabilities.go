@@ -31,8 +31,8 @@ func executeAgentCapabilityManifest(reg *Registry) map[string]any {
 		"status":       "ok",
 		"capabilities": capabilities,
 		"tool_loading": map[string]any{
-			"default": "Tools are selected per request intent instead of loading every available tool.",
-			"writes":  "Write tools are loaded only for clear write intents and enabled permissions.",
+			"default": "Every tool the user may use is reachable in every turn. Depending on the context window the model sees all tool definitions, or a tool directory or area directory and loads definitions with load_tools.",
+			"writes":  "Write tools are reachable when the user enabled them in the chat settings; every change is previewed and confirmed by the user.",
 		},
 	}
 }
