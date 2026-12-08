@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -185,7 +186,7 @@ func TestMigration_GeodataAreas_DownUpSchedules(t *testing.T) {
 		if err := rows.Scan(&label, &p, &interval, &on, &noNext); err != nil {
 			t.Fatalf("scan copy: %v", err)
 		}
-		if p != `{"redownload": "never"}` || interval != 86400 || !on || !noNext {
+		if p != `{"redownload": "never"}` || interval != 86400 || on != (label == "mig-extra-on") || !noNext {
 			t.Fatalf("copy %s = params %s interval %d enabled %v next-run-null %v", label, p, interval, on, noNext)
 		}
 		copies = append(copies, label)
@@ -193,7 +194,46 @@ func TestMigration_GeodataAreas_DownUpSchedules(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate copies: %v", err)
 	}
-	if len(copies) != 1 || copies[0] != "mig-extra-on" {
-		t.Fatalf("copied admin schedules = %v, want [mig-extra-on]", copies)
+	slices.Sort(copies)
+	if !slices.Equal(copies, []string{"mig-extra-off", "mig-extra-on"}) {
+		t.Fatalf("copied admin schedules = %v, want the enabled and the paused one", copies)
+	}
+
+	// A disabled built-in OSM update: on an installation without imported
+	// regions it was only the old default, and the refresh starts enabled
+	// (the engine computes its due time); with regions it was the admin's
+	// choice and is kept.
+	refreshAfterRerun := func(regions bool) (enabled, noNext bool) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, downSQL); err != nil {
+			t.Fatalf("down.sql failed: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM osm_import_regions`); err != nil {
+			t.Fatalf("clear regions: %v", err)
+		}
+		if regions {
+			if _, err := tx.Exec(ctx, `INSERT INTO osm_import_regions (region_id, label, continent)
+				VALUES ('mig-region', 'Mig', 'Europa')`); err != nil {
+				t.Fatalf("insert region: %v", err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE task_schedules SET enabled = false, next_run_at = NULL
+			WHERE builtin_key = 'geodata.osm_update'`); err != nil {
+			t.Fatalf("disable built-in: %v", err)
+		}
+		if _, err := tx.Exec(ctx, upSQL); err != nil {
+			t.Fatalf("up.sql failed: %v", err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT enabled, next_run_at IS NULL FROM task_schedules
+			WHERE builtin_key = 'geodata.refresh'`).Scan(&enabled, &noNext); err != nil {
+			t.Fatalf("read refresh built-in: %v", err)
+		}
+		return enabled, noNext
+	}
+	if on, noNext := refreshAfterRerun(false); !on || !noNext {
+		t.Fatalf("fresh installation: refresh enabled %v, next-run-null %v; want enabled without a due time", on, noNext)
+	}
+	if on, _ := refreshAfterRerun(true); on {
+		t.Fatal("installation with regions: a disabled OSM update must stay disabled")
 	}
 }
