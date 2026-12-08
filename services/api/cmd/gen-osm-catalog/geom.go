@@ -436,3 +436,117 @@ func segmentsTouch(a, b, c, d ipoint) bool {
 	return (d1 == 0 && onSegment(c, d, a)) || (d2 == 0 && onSegment(c, d, b)) ||
 		(d3 == 0 && onSegment(a, b, c)) || (d4 == 0 && onSegment(a, b, d))
 }
+
+// repairShells makes the polygons of m a valid multipolygon or fails. The
+// index may list a polygon that lies inside another one of the same entry
+// (an island drawn again inside the outline around it); such a nested shell
+// adds no area to the union and is dropped. It fails when two rings of m
+// (shells or holes, of one polygon or of two) touch or cross, when a hole
+// lies outside its shell or inside another hole, and when a nested shell
+// contains a hole of the polygon around it (the union is then not one of
+// the two). nested counts the dropped polygons; m is not changed.
+func repairShells(m multiPolygon) (out multiPolygon, nested int, err error) {
+	for i, p := range m {
+		for a := range p {
+			for b := a + 1; b < len(p); b++ {
+				if ringsTouch(p[a], p[b]) {
+					return nil, 0, fmt.Errorf("rings %d and %d of polygon %d touch or cross", a, b, i)
+				}
+			}
+			if a == 0 {
+				continue
+			}
+			if !insideRing(p[a][0], p[0]) {
+				return nil, 0, fmt.Errorf("hole %d of polygon %d lies outside its shell", a, i)
+			}
+			for b := 1; b < len(p); b++ {
+				if b != a && insideRing(p[a][0], p[b]) {
+					return nil, 0, fmt.Errorf("hole %d of polygon %d lies inside hole %d", a, i, b)
+				}
+			}
+		}
+	}
+	boxes := make([]bbox, len(m))
+	for i, p := range m {
+		boxes[i] = polygonBBox(p)
+	}
+	drop := make([]bool, len(m))
+	for i := range m {
+		for j := i + 1; j < len(m); j++ {
+			if !boxes[i].intersects(boxes[j]) {
+				continue
+			}
+			for _, ri := range m[i] {
+				for _, rj := range m[j] {
+					if ringsTouch(ri, rj) {
+						return nil, 0, fmt.Errorf("polygons %d and %d touch or overlap", i, j)
+					}
+				}
+			}
+		}
+	}
+	// No two boundaries meet: each pair is disjoint, or one polygon lies in
+	// the other's shell (in its area or in one of its holes).
+	for i := range m {
+		for j := range m {
+			if i == j || !boxes[j].intersects(boxes[i]) || !insideRing(m[i][0][0], m[j][0]) {
+				continue
+			}
+			inHole := false
+			for _, h := range m[j][1:] {
+				if insideRing(m[i][0][0], h) {
+					inHole = true
+					break
+				}
+			}
+			if inHole {
+				// An island in a lake: a valid separate part.
+				continue
+			}
+			for _, h := range m[j][1:] {
+				if insideRing(h[0], m[i][0]) {
+					return nil, 0, fmt.Errorf("polygon %d inside polygon %d covers one of its holes", i, j)
+				}
+			}
+			drop[i] = true
+		}
+	}
+	for i, p := range m {
+		if drop[i] {
+			nested++
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nested, nil
+}
+
+// ringsTouch reports whether two rings (rounded to coordDecimals) share a
+// point.
+func ringsTouch(fa, fb ring) bool {
+	ba, bb := emptyBBox.extendRing(fa), emptyBBox.extendRing(fb)
+	if !ba.intersects(bb) {
+		return false
+	}
+	a, b := make([]ipoint, len(fa)), make([]ipoint, len(fb))
+	for i, p := range fa {
+		a[i] = toInt(p)
+	}
+	for i, p := range fb {
+		b[i] = toInt(p)
+	}
+	for i := 0; i+1 < len(a); i++ {
+		p, q := a[i], a[i+1]
+		for k := 0; k+1 < len(b); k++ {
+			r, s := b[k], b[k+1]
+			if max(p[0], q[0]) < min(r[0], s[0]) || max(r[0], s[0]) < min(p[0], q[0]) ||
+				max(p[1], q[1]) < min(r[1], s[1]) || max(r[1], s[1]) < min(p[1], q[1]) {
+				continue
+			}
+			if segmentsTouch(p, q, r, s) {
+				return true
+			}
+		}
+	}
+	return false
+}

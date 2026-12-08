@@ -97,9 +97,9 @@ func TestChooseSourcesDB_PresentCountryFile(t *testing.T) {
 	}
 }
 
-// Every catalogue polygon is a valid PostGIS geometry once passed through
-// ST_MakeValid, as the source choice does, and stays an areal geometry with
-// its area. The polygons that need the repair are logged.
+// Every catalogue polygon is a valid PostGIS geometry as stored and after
+// ST_MakeValid, as the source choice applies it, and stays an areal geometry
+// with its area.
 func TestCatalogPolygonsValidDB(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
@@ -134,8 +134,11 @@ func TestCatalogPolygonsValidDB(t *testing.T) {
 			t.Fatal(err)
 		}
 		n++
+		// The generator drops nested shells and refuses touching rings, so
+		// every polygon is valid as stored; ST_MakeValid in the queries is
+		// only a safety net.
 		if !rawOK {
-			t.Logf("polygon of %s needs ST_MakeValid: %s", id, reason)
+			t.Errorf("polygon of %s is not valid as stored: %s", id, reason)
 		}
 		if !fixedOK || dim != 2 || fixedArea <= 0 {
 			t.Errorf("polygon of %s: valid %v, dimension %d, area %v", id, fixedOK, dim, fixedArea)

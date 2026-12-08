@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -302,5 +303,84 @@ func TestRealIndexEnclaves(t *testing.T) {
 	}
 	if n := strings.Count(err.Error(), "\n  "); n != len(saved) {
 		t.Errorf("%d groupings reported, want %d:\n%v", n, len(saved), err)
+	}
+}
+
+func TestRepairShells(t *testing.T) {
+	hole := func(x0, y0, x1, y1 float64) ring { return square(x0, y0, x1, y1)[0] }
+	outer := square(0, 0, 10, 10)
+	island := square(2, 2, 3, 3)
+	lake := polygon{outer[0], hole(5, 5, 8, 8)}
+	inLake := square(6, 6, 7, 7)
+	far := square(20, 20, 21, 21)
+
+	// A shell inside another is dropped, in either order; a far part stays.
+	for _, m := range []multiPolygon{{island, outer, far}, {outer, island, far}} {
+		out, nested, err := repairShells(m)
+		if err != nil || nested != 1 || len(out) != 2 || out[0][0][0] != outer[0][0] && out[1][0][0] != outer[0][0] {
+			t.Fatalf("nested: %v %d %v", out, nested, err)
+		}
+	}
+	// A shell inside a shell inside another: both inner ones go.
+	if out, nested, err := repairShells(multiPolygon{square(1, 1, 9, 9), island, outer}); err != nil || nested != 2 || len(out) != 1 {
+		t.Fatalf("double nesting: %v %d %v", out, nested, err)
+	}
+	// An island in a lake is a valid part.
+	if out, nested, err := repairShells(multiPolygon{lake, inLake}); err != nil || nested != 0 || len(out) != 2 {
+		t.Fatalf("island in lake: %v %d %v", out, nested, err)
+	}
+	invalid := map[string]multiPolygon{
+		"overlap":            {square(0, 0, 2, 2), square(1, 1, 3, 3)},
+		"shared corner":      {square(0, 0, 1, 1), square(1, 1, 2, 2)},
+		"hole outside":       {polygon{outer[0], hole(12, 12, 13, 13)}},
+		"hole touches shell": {polygon{outer[0], hole(0, 2, 3, 3)}},
+		"hole in hole":       {polygon{outer[0], hole(1, 1, 9, 9), hole(2, 2, 3, 3)}},
+		"nested over a hole": {lake, square(4, 4, 9, 9)},
+	}
+	for name, m := range invalid {
+		if _, _, err := repairShells(m); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+}
+
+// Every polygon of the committed catalogue passes repairShells unchanged:
+// the generator would produce the same files from the same index.
+func TestCatalogueShellsValid(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "internal", "osm", "catalog", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("catalogue files: %v %v", files, err)
+	}
+	n := 0
+	for _, f := range files {
+		if filepath.Base(f) == metaFile {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []struct {
+			ID      string `json:"id"`
+			Polygon *struct {
+				Coordinates multiPolygon `json:"coordinates"`
+			} `json:"polygon"`
+		}
+		if err := json.Unmarshal(b, &entries); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for _, e := range entries {
+			if e.Polygon == nil {
+				continue
+			}
+			n++
+			out, nested, err := repairShells(e.Polygon.Coordinates)
+			if err != nil || nested != 0 || len(out) != len(e.Polygon.Coordinates) {
+				t.Errorf("%s: %d nested, %v", e.ID, nested, err)
+			}
+		}
+	}
+	if n < 500 {
+		t.Fatalf("checked %d polygons", n)
 	}
 }
