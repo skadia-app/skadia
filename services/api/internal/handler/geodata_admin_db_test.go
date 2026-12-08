@@ -661,7 +661,8 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	}
 	rr := e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", "")
 	for _, key := range []string{`"derived_rebuild":"manual"`, `"brouter_mode":"download"`,
-		`"offered":{"derived_rebuild":["manual","monthly","with_updates"],"brouter_mode":["download","build"]}`} {
+		`"offered":{"derived_rebuild":["manual","monthly","with_updates"],"brouter_mode":["download","build"],` +
+			`"excluded":[{"derived_rebuild":"with_updates","brouter_mode":"build"}]}`} {
 		if !strings.Contains(rr.Body.String(), key) {
 			t.Errorf("defaults JSON lacks %s: %s", key, rr.Body.String())
 		}
@@ -693,12 +694,50 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		d.BRouterMode != settings.BRouterModeDownload || !slices.Equal(d.Features, []string{"osm_data"}) {
 		t.Errorf("after policy PUT = %+v", d)
 	}
-	e.expect(put(`{"brouter_mode":"build","derived_rebuild":"with_updates"}`), http.StatusOK, "")
+	e.expect(put(`{"brouter_mode":"build","derived_rebuild":"monthly"}`), http.StatusOK, "")
 	if d := decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", "")); d.BRouterMode != settings.BRouterModeBuild ||
-		d.DerivedRebuild != geodata.DerivedRebuildWithUpdates {
+		d.DerivedRebuild != geodata.DerivedRebuildMonthly {
 		t.Errorf("after both = %+v", d)
 	}
 	e.expect(put(`{}`), http.StatusOK, "")
+
+	// with_updates and build are not offered together: 422 naming the
+	// combination, also when one value comes from the stored setting;
+	// nothing of the body is stored.
+	combination := func(body string) {
+		t.Helper()
+		stored := maps.Clone(e.settings.values)
+		rr := put(body)
+		e.expect(rr, http.StatusUnprocessableEntity, geodataErrCombinationNotOffered)
+		var me struct {
+			Details map[string]any `json:"details"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &me)
+		if me.Details["derived_rebuild"] != geodata.DerivedRebuildWithUpdates ||
+			me.Details["brouter_mode"] != settings.BRouterModeBuild {
+			t.Errorf("%s: details = %v", body, me.Details)
+		}
+		if !maps.Equal(stored, e.settings.values) {
+			t.Errorf("%s: refused body changed the settings", body)
+		}
+	}
+	combination(`{"derived_rebuild":"with_updates"}`) // build stored
+	combination(`{"auto_update":true,"derived_rebuild":"with_updates","brouter_mode":"build"}`)
+	e.expect(put(`{"derived_rebuild":"with_updates","brouter_mode":"download"}`), http.StatusOK, "")
+	combination(`{"brouter_mode":"build"}`) // with_updates stored
+	e.expect(put(`{"derived_rebuild":"monthly","brouter_mode":"build"}`), http.StatusOK, "")
+
+	// A stored combination (written past this endpoint) reads
+	// derived_rebuild as manual and keeps the segment mode.
+	e.settings.values[geodata.DerivedRebuildKey] = geodata.DerivedRebuildWithUpdates
+	if d := decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", "")); d.DerivedRebuild != geodata.DerivedRebuildManual ||
+		d.BRouterMode != settings.BRouterModeBuild {
+		t.Errorf("stored combination = %+v", d)
+	}
+	// Its segment mode alone may be sent again; the derived data policy is
+	// then chosen anew.
+	e.expect(put(`{"brouter_mode":"build"}`), http.StatusOK, "")
+	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
 
 	// Values not offered: 422 value_not_offered naming the field; nothing
 	// of the body is stored.
@@ -725,9 +764,12 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	e.notOffered[capabilities.KeyBRouterSegmentBuild] = true
 	d = decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
 	if !slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload}) ||
-		d.BRouterMode != settings.BRouterModeDownload {
+		d.BRouterMode != settings.BRouterModeDownload || d.Offered.Excluded == nil || len(d.Offered.Excluded) != 0 {
 		t.Errorf("without capability = %+v", d)
 	}
+	// The stored build reads as download, which with_updates may go with.
+	e.expect(put(`{"derived_rebuild":"with_updates"}`), http.StatusOK, "")
+	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
 	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
 	e.expect(put(`{"brouter_mode":"download"}`), http.StatusOK, "")
 }

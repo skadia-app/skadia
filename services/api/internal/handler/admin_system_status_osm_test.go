@@ -39,7 +39,7 @@ func TestOSMSnapshotFromAreas(t *testing.T) {
 		t.Fatalf("insert finished job: %v", err)
 	}
 	area := func(id string, edit func(*geodata.Area)) geodata.Area {
-		a := segmentTestArea(id, id, id)
+		a := catalogTestArea(id, id, id)
 		a.OSMGeneration = 1
 		if edit != nil {
 			edit(&a)

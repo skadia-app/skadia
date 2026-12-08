@@ -1404,10 +1404,6 @@
   "admin": {
     "brouter": {
       "segments": {
-        "build": {
-          "already_running": "La build dei segmenti BRouter è già in corso",
-          "started": "Build dei segmenti BRouter avviata"
-        },
         "download": {
           "already_running": "Il download dei segmenti BRouter è già in corso",
           "completed": "Segmenti BRouter scaricati",
@@ -1454,9 +1450,6 @@
       }
     },
     "routing": {
-      "landmarks": {
-        "started": "Build dei landmark avviata"
-      },
       "tiles": {
         "already_running": "La build dei tiles è già in corso",
         "started": "Build dei tiles avviata"
@@ -10617,7 +10610,8 @@
       "invalid_area": "La zona non è valida.",
       "body_too_large": "La richiesta è troppo grande.",
       "settings_unavailable": "Non è stato possibile leggere le impostazioni dei geodati.",
-      "value_not_offered": "Questo server non offre questo valore. Ricarica la pagina e scegli un valore offerto."
+      "value_not_offered": "Questo server non offre questo valore. Ricarica la pagina e scegli un valore offerto.",
+      "value_combination_not_offered": "Questa combinazione non è offerta: con segmenti di routing costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte. Ricarica la pagina e scegli un'altra impostazione."
     },
     "storage": {
       "label": "Spazio:",
@@ -10662,12 +10656,6 @@
       "none": "Su questo server non ci sono azioni per esperti.",
       "needsMapData": "Richiede dati cartografici importati.",
       "startFailed": "Impossibile avviare l'azione",
-      "segments": {
-        "title": "Costruisci i segmenti BRouter in locale",
-        "description": "Costruisce i segmenti di routing dai file cartografici di questo server invece di scaricarli.",
-        "button": "Costruisci",
-        "started": "Costruzione dei segmenti BRouter avviata"
-      },
       "enrichment": {
         "title": "Ripeti l'arricchimento",
         "description": "Ripete l'arricchimento dei sentieri per tutti i dati cartografici importati.",
@@ -10813,6 +10801,7 @@
       },
       "notOffered": "{{label}} (non più offerto)",
       "buildWarning": "I segmenti scaricati vengono sostituiti da segmenti costruiti qui. Questi contengono solo i dati cartografici delle zone di questo server; i percorsi oltre i loro confini possono mancare.",
+      "combinationHint": "«A ogni aggiornamento dei dati cartografici» funziona solo con segmenti di routing scaricati: con segmenti costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte.",
       "saved": "Impostazioni dei dati derivati salvate",
       "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"
     }

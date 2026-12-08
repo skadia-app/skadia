@@ -5,6 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoDefaults } from '@/api/geodata'
+import { ApiError } from '@/api/client'
 import DerivedSettingsEditor from './DerivedSettingsEditor'
 import { defaultsWithPolicy } from './geodataTestData'
 
@@ -78,6 +79,55 @@ describe('DerivedSettingsEditor', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => expect(mocks.put).toHaveBeenCalled())
     expect(mocks.put.mock.calls[0][0]).toEqual({ brouter_mode: 'build' })
+  })
+
+  const allOffered = {
+    derived_rebuild: ['manual', 'monthly', 'with_updates'],
+    brouter_mode: ['download', 'build'],
+    excluded: [{ derived_rebuild: 'with_updates', brouter_mode: 'build' }],
+  } satisfies GeoDefaults['offered']
+  const combinationHint = /geht nur mit heruntergeladenen Routing-Segmenten/
+
+  it('disables building segments here while derived data follows every update, with a hint', async () => {
+    renderEditor(defaultsWithPolicy({ derived_rebuild: 'with_updates', offered: allOffered }))
+    const mode = screen.getByLabelText('Routing-Segmente')
+    expect(within(mode).getByRole('option', { name: 'Auf diesem Server bauen' })).toBeDisabled()
+    expect(within(mode).getByRole('option', { name: 'Herunterladen' })).toBeEnabled()
+    expect(screen.getByText(combinationHint)).toBeInTheDocument()
+    // Another choice for derived data lifts the restriction.
+    await userEvent.selectOptions(screen.getByLabelText('Abgeleitete Daten neu bauen'), 'monthly')
+    expect(within(mode).getByRole('option', { name: 'Auf diesem Server bauen' })).toBeEnabled()
+    expect(screen.queryByText(combinationHint)).not.toBeInTheDocument()
+  })
+
+  it('disables following every update while segments are built here, with a hint', async () => {
+    renderEditor(defaultsWithPolicy({ offered: allOffered }))
+    const rebuild = screen.getByLabelText('Abgeleitete Daten neu bauen')
+    expect(within(rebuild).getByRole('option', { name: 'Mit jedem Update der Kartendaten' })).toBeEnabled()
+    expect(screen.queryByText(combinationHint)).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Routing-Segmente'), 'build')
+    expect(within(rebuild).getByRole('option', { name: 'Mit jedem Update der Kartendaten' })).toBeDisabled()
+    expect(screen.getByText(combinationHint)).toBeInTheDocument()
+  })
+
+  it('shows the refused combination as a translated error', async () => {
+    mocks.put.mockRejectedValueOnce(
+      new ApiError(422, '{}', {
+        error: 'value_combination_not_offered',
+        details: { derived_rebuild: 'with_updates', brouter_mode: 'build' },
+      }),
+    )
+    renderEditor(defaultsWithPolicy({ offered: allOffered }))
+    await userEvent.selectOptions(screen.getByLabelText('Abgeleitete Daten neu bauen'), 'with_updates')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: expect.stringMatching(/^Diese Kombination wird nicht angeboten/),
+        }),
+      ),
+    )
   })
 
   it('shows nothing when the server reports no offered values', () => {

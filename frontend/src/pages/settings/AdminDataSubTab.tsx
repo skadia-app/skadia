@@ -676,10 +676,7 @@ export default function AdminDataSubTab() {
           </Collapsible>
         )}
         <Collapsible title={t('geodata.sections.expert')}>
-          <ExpertActionsPanel
-            hasOsmData={hasOsmData}
-            segmentBuildModeOffered={defaults?.offered?.brouter_mode?.includes('build') ?? false}
-          />
+          <ExpertActionsPanel hasOsmData={hasOsmData} />
         </Collapsible>
       </div>
 

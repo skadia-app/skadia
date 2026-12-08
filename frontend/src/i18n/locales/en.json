@@ -1404,10 +1404,6 @@
   "admin": {
     "brouter": {
       "segments": {
-        "build": {
-          "already_running": "BRouter segment build is already running",
-          "started": "BRouter segment build started"
-        },
         "download": {
           "already_running": "BRouter segment download is already running",
           "completed": "BRouter segments downloaded",
@@ -1454,9 +1450,6 @@
       }
     },
     "routing": {
-      "landmarks": {
-        "started": "Landmark build started"
-      },
       "tiles": {
         "already_running": "Tile build is already running",
         "started": "Tile build started"
@@ -10617,7 +10610,8 @@
       "invalid_area": "The area is invalid.",
       "body_too_large": "The request is too large.",
       "settings_unavailable": "The geodata settings could not be read.",
-      "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value."
+      "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value.",
+      "value_combination_not_offered": "This combination is not offered: with routing segments built on this server, the weekly update would take too long for one night. Reload the page and choose a different setting."
     },
     "storage": {
       "label": "Storage:",
@@ -10662,12 +10656,6 @@
       "none": "There are no expert actions on this server.",
       "needsMapData": "Needs imported map data.",
       "startFailed": "The action could not be started",
-      "segments": {
-        "title": "Build BRouter segments locally",
-        "description": "Builds the routing segments from the map files on this server instead of downloading them.",
-        "button": "Build",
-        "started": "Building the BRouter segments started"
-      },
       "enrichment": {
         "title": "Repeat the enrichment",
         "description": "Repeats the enrichment of the ways for all imported map data.",
@@ -10813,6 +10801,7 @@
       },
       "notOffered": "{{label}} (no longer offered)",
       "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
+      "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
       "saved": "Settings for derived data saved",
       "saveFailed": "Settings for derived data could not be saved"
     }

@@ -1404,10 +1404,6 @@
   "admin": {
     "brouter": {
       "segments": {
-        "build": {
-          "already_running": "La build de segmentos BRouter ya está en curso",
-          "started": "Build de segmentos BRouter iniciada"
-        },
         "download": {
           "already_running": "La descarga de segmentos BRouter ya está en curso",
           "completed": "Segmentos BRouter descargados",
@@ -1454,9 +1450,6 @@
       }
     },
     "routing": {
-      "landmarks": {
-        "started": "Build de landmarks iniciada"
-      },
       "tiles": {
         "already_running": "La build de tiles ya está en curso",
         "started": "Build de tiles iniciada"
@@ -10617,7 +10610,8 @@
       "invalid_area": "La zona no es válida.",
       "body_too_large": "La solicitud es demasiado grande.",
       "settings_unavailable": "No se pudieron leer los ajustes de los geodatos.",
-      "value_not_offered": "Este servidor no ofrece este valor. Recarga la página y elige un valor ofrecido."
+      "value_not_offered": "Este servidor no ofrece este valor. Recarga la página y elige un valor ofrecido.",
+      "value_combination_not_offered": "Esta combinación no se ofrece: con segmentos de enrutamiento construidos en este servidor, la actualización semanal duraría demasiado para una noche. Recarga la página y elige otro ajuste."
     },
     "storage": {
       "label": "Almacenamiento:",
@@ -10662,12 +10656,6 @@
       "none": "Este servidor no tiene acciones para expertos.",
       "needsMapData": "Necesita datos cartográficos importados.",
       "startFailed": "No se ha podido iniciar la acción",
-      "segments": {
-        "title": "Construir segmentos BRouter localmente",
-        "description": "Construye los segmentos de enrutamiento a partir de los archivos cartográficos de este servidor en lugar de descargarlos.",
-        "button": "Construir",
-        "started": "Construcción de los segmentos BRouter iniciada"
-      },
       "enrichment": {
         "title": "Repetir el enriquecimiento",
         "description": "Repite el enriquecimiento de los caminos para todos los datos cartográficos importados.",
@@ -10813,6 +10801,7 @@
       },
       "notOffered": "{{label}} (ya no se ofrece)",
       "buildWarning": "Los segmentos descargados se sustituyen por segmentos construidos aquí. Estos solo contienen los datos cartográficos de las zonas de este servidor; pueden faltar rutas más allá de sus límites.",
+      "combinationHint": "«Con cada actualización de los datos cartográficos» solo funciona con segmentos de enrutamiento descargados: con segmentos construidos en este servidor, la actualización semanal duraría demasiado para una noche.",
       "saved": "Ajustes de los datos derivados guardados",
       "saveFailed": "No se han podido guardar los ajustes de los datos derivados"
     }
