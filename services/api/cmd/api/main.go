@@ -601,8 +601,9 @@ func main() {
 
 	// Task engine. Its worker row is written right after the migrations,
 	// before the HTTP listener starts or any job row can be inserted, so a
-	// stamped job row always names a registered worker. The engine starts
-	// (seeding, heartbeat, claims, reaper) once every task is registered.
+	// stamped job row always names a registered worker; its heartbeat keeps
+	// the row alive from then on. The engine starts (seeding, claims,
+	// reaper) once every task is registered.
 	resumeHooks := &legacyResumeHooks{}
 	taskCfg, err := taskEngineConfig(cfg, workerID, settingsStore)
 	if err != nil {
@@ -1266,9 +1267,10 @@ func main() {
 	}
 	metricsSrv := newInternalMetricsServer(os.Getenv(metricsAddrEnv), observability.NewMetricsHandler(prometheus.DefaultGatherer))
 
-	// Start the task engine: seed the built-in schedules, then heartbeat,
-	// reaper (which takes over or ends the jobs of instances that are gone),
-	// claims and the instance-local maintenance.
+	// Start the task engine: seed the built-in schedules, then the reaper
+	// (which takes over or ends the jobs of instances that are gone), claims
+	// and the instance-local maintenance. The heartbeat runs since the
+	// registration.
 	installLegacyResumeHooks(resumeHooks, h)
 	if err := taskEngine.Start(ctx); err != nil {
 		slog.Error("failed to start the task engine", "error", err)
