@@ -291,6 +291,9 @@ func (h *Handler) GetOSMDiskUsage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// osmRegionDeleteTimeout bounds the removal of one region's rows.
+const osmRegionDeleteTimeout = time.Hour
+
 // DeleteOSMRegion removes a region: deletes OSM data, tracking entry, and PBF files.
 // DELETE /api/v1/admin/osm-regions/{regionID}
 func (h *Handler) DeleteOSMRegion(w http.ResponseWriter, r *http.Request) {
@@ -351,9 +354,15 @@ func (h *Handler) DeleteOSMRegion(w http.ResponseWriter, r *http.Request) {
 		_ = h.DB.CompleteBackgroundJob(dbCtx, jobID, errText != "", errText)
 	}
 
+	// The deletion does not depend on the client staying connected: a
+	// disconnect must not abort it halfway and fail the job. It is bounded
+	// by its own limit instead.
+	delCtx, cancelDel := context.WithTimeout(context.WithoutCancel(r.Context()), osmRegionDeleteTimeout)
+	defer cancelDel()
+
 	// Delete OSM data associated with this region
 	pipeline := &osmregions.Pipeline{Pool: h.DB.Pool}
-	if err := pipeline.ClearRegionData(r.Context(), regionID); err != nil {
+	if err := pipeline.ClearRegionData(delCtx, regionID); err != nil {
 		slog.Error("delete region: clear data failed", "region", regionID, "error", err)
 		finishJob(err.Error())
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
@@ -366,7 +375,7 @@ func (h *Handler) DeleteOSMRegion(w http.ResponseWriter, r *http.Request) {
 	h.DB.RefreshCountryBoundaryIndexInBackground()
 
 	// Delete tracking entry
-	h.DB.Pool.Exec(r.Context(),
+	h.DB.Pool.Exec(delCtx,
 		`DELETE FROM osm_import_regions WHERE region_id = $1`, regionID)
 
 	// Delete PBF files to reclaim disk space

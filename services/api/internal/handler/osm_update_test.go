@@ -413,3 +413,75 @@ func TestOSMHandlersRefuseWhileGeodataSlotBusy(t *testing.T) {
 		t.Fatalf("region rows after refused delete = %d (%v), want 1", n, err)
 	}
 }
+
+// A client that goes away does not abort the deletion of a region halfway.
+func TestDeleteOSMRegionSurvivesClientDisconnect(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	ctx := context.Background()
+	if busy, err := database.GeodataSlotBusy(ctx, pool); err != nil || busy {
+		t.Fatalf("precondition: geodata slot busy=%v err=%v", busy, err)
+	}
+	region := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-del-"+uuid.NewString()[:8], []string{"summit"}, time.Now())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1`, region.RegionID)
+	})
+
+	// Hold the deletion at its first statement until the client is gone.
+	lockTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer lockTx.Rollback(context.Background())
+	if _, err := lockTx.Exec(ctx, `LOCK TABLE osm_way_regions IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+
+	reqCtx, disconnect := context.WithCancel(context.Background())
+	defer disconnect()
+	req := withRouteParam(httptest.NewRequest(http.MethodDelete, "/", nil).WithContext(reqCtx), "regionID", region.RegionID)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.DeleteOSMRegion(httptest.NewRecorder(), withUserCtx(req, "admin-"+uuid.NewString()[:8]))
+	}()
+
+	// Wait until the job row exists and the deletion waits on the lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1 AND status = 'running')
+			   AND EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%_clear_way_ids%')`,
+			region.RegionID).Scan(&waiting); err != nil {
+			t.Fatalf("poll: %v", err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("deletion did not reach its first statement")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	disconnect()
+	time.Sleep(100 * time.Millisecond) // let a request-bound statement see the cancellation
+	if err := lockTx.Rollback(ctx); err != nil {
+		t.Fatalf("release lock: %v", err)
+	}
+	<-done
+
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM osm_import_regions WHERE region_id = $1`, region.RegionID).Scan(&n); err != nil {
+		t.Fatalf("count region: %v", err)
+	}
+	var status string
+	var errText *string
+	if err := pool.QueryRow(ctx, `SELECT status, error FROM background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1`,
+		region.RegionID).Scan(&status, &errText); err != nil {
+		t.Fatalf("job row: %v", err)
+	}
+	if n != 0 || status != "completed" {
+		t.Fatalf("after disconnect: region rows=%d job status=%s error=%v; want 0 and completed", n, status, errText)
+	}
+}
