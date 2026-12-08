@@ -2,6 +2,7 @@
 // conversion, validation, time-zone arithmetic and maintenance-window checks.
 import type {
   MaintenanceWindow,
+  RunNowResponse,
   ScheduleParams,
   ScheduleTiming,
   TaskDefinition,
@@ -126,8 +127,8 @@ function zoneOffsetMs(instant: number, zone: string): number {
 
 /**
  * Instant of a local wall-clock time in a zone. A time skipped by a DST change
- * resolves to the instant after the gap; an ambiguous one to its first
- * occurrence.
+ * resolves to the end of the gap (the first valid instant after it, as the
+ * server does); an ambiguous one to its first occurrence.
  */
 export function zonedLocalToInstant(date: string, time: string, zone: string): Date {
   const [y, mo, d] = date.split('-').map(Number)
@@ -142,9 +143,17 @@ export function zonedLocalToInstant(date: string, time: string, zone: string): D
     const at = new Date(c)
     if (zonedDate(at, zone) === date && zonedTimeOfDay(at, zone) === time) return at
   }
-  // Skipped by a DST change: the wall time read with the earlier offset lands
-  // after the gap.
-  return new Date(wall - offsetBefore)
+  // Skipped by a DST change: the transition lies between the two candidates.
+  // Search it to the second; the first instant with the new offset is the
+  // end of the gap.
+  let [lo, hi] = candidates
+  const offsetLo = zoneOffsetMs(lo, zone)
+  while (hi - lo > 1000) {
+    const mid = Math.floor((lo + (hi - lo) / 2) / 1000) * 1000
+    if (zoneOffsetMs(mid, zone) === offsetLo) lo = mid
+    else hi = mid
+  }
+  return new Date(hi)
 }
 
 function pad2(n: number): string {
@@ -158,7 +167,9 @@ function daysInMonth(year: number, month: number): number {
 /**
  * First day on or after today (in `zone`) that matches the calendar rule:
  * today for daily, the next `weekday` for weekly, the next `day` (clamped to
- * the month's last day) for monthly.
+ * the month's last day) for monthly. Today counts only while `time` (local
+ * `HH:MM`, when given) is still ahead, because the server takes only run
+ * times after now.
  */
 export function nextMatchingDay(
   frequency: 'daily' | 'weekly' | 'monthly',
@@ -166,20 +177,24 @@ export function nextMatchingDay(
   day: number,
   zone: string,
   now: Date = new Date(),
+  time?: string,
 ): string {
   const today = zonedParts(now, zone)
+  const nowTime = `${pad2(today.hour)}:${pad2(today.minute)}`
+  const todayPassed = time !== undefined && TIME_RE.test(time) && time <= nowTime
   const base = Date.UTC(today.year, today.month - 1, today.day)
   const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 10)
-  if (frequency === 'daily') return fmt(base)
+  if (frequency === 'daily') return fmt(base + (todayPassed ? 86400000 : 0))
   if (frequency === 'weekly') {
-    const delta = (weekday - today.weekday + 7) % 7
+    let delta = (weekday - today.weekday + 7) % 7
+    if (delta === 0 && todayPassed) delta = 7
     return fmt(base + delta * 86400000)
   }
   let year = today.year
   let month = today.month
   for (let i = 0; i < 2; i++) {
     const clamped = Math.min(day, daysInMonth(year, month))
-    if (i > 0 || clamped >= today.day) {
+    if (i > 0 || clamped > today.day || (clamped === today.day && !todayPassed)) {
       return `${year}-${pad2(month)}-${pad2(clamped)}`
     }
     month += 1
@@ -400,4 +415,47 @@ export function buildSchedulePatch(
   }
 
   return { ok: true, patch }
+}
+
+/**
+ * Instant at which a schedule's next run would start, for the window check:
+ * `next_run_at` when the server has one; else, for a running or not yet
+ * computed calendar schedule, its time of day today in the schedule's zone,
+ * and for a `once` schedule its `run_at`. Interval and event schedules
+ * without `next_run_at` have no start to check.
+ */
+export function scheduleStartInstant(
+  schedule: Pick<TaskSchedule, 'next_run_at' | 'timing'>,
+  fallbackZone: string,
+  now: Date = new Date(),
+): Date | null {
+  if (schedule.next_run_at) return new Date(schedule.next_run_at)
+  const { timing } = schedule
+  if (timing.kind === 'once') return timing.run_at ? new Date(timing.run_at) : null
+  if (timing.kind !== 'calendar' || !timing.time || !TIME_RE.test(timing.time)) return null
+  const zone = timing.timezone && isValidTimeZone(timing.timezone) ? timing.timezone : fallbackZone
+  return zonedLocalToInstant(zonedDate(now, zone), timing.time, zone)
+}
+
+/** What a run-now request answered, with the schedule state it answered for. */
+export interface RunNowSnapshot {
+  status: RunNowResponse['status']
+  runningJobId: string | null
+  lastRunAt: string | null
+}
+
+/**
+ * The hint of a run-now request while it is still pending: it lapses as soon
+ * as a run starts or ends, i.e. once `running_job_id` or `last_run_at`
+ * differs from the state the request was made in.
+ */
+export function pendingRunNowStatus(
+  snapshot: RunNowSnapshot | undefined,
+  schedule: Pick<TaskSchedule, 'running_job_id' | 'last_run_at'>,
+): RunNowResponse['status'] | undefined {
+  if (!snapshot) return undefined
+  if (snapshot.runningJobId !== schedule.running_job_id || snapshot.lastRunAt !== schedule.last_run_at) {
+    return undefined
+  }
+  return snapshot.status
 }
