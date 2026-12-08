@@ -73,3 +73,59 @@ func (b BBox) Intersects(o BBox) bool {
 func RegionBBox(r osm.Region) BBox {
 	return BBox{MinLon: r.MinLon, MinLat: r.MinLat, MaxLon: r.MaxLon, MaxLat: r.MaxLat}
 }
+
+// Constraints of rectangle areas.
+const (
+	// DefaultMaxBBoxSqDeg is the default of the setting
+	// geodata.max_bbox_sq_deg: the largest rectangle in square degrees.
+	DefaultMaxBBoxSqDeg = 25.0
+	// MinRectangleSide is the shortest side of a rectangle in degrees.
+	MinRectangleSide = 0.05
+	// MaxRectangleLat bounds the latitudes of a rectangle (the map
+	// projection ends near ±85°).
+	MaxRectangleLat = 85.0
+	// rectangleEpsilon absorbs float noise in differences such as
+	// 11.30 − 11.25; the frontend checks with the same tolerance.
+	rectangleEpsilon = 1e-9
+)
+
+// Rules of a rejected rectangle (params.rule of CodeBBoxInvalid).
+const (
+	RectangleRuleRange = "range" // coordinates out of range or min not below max
+	RectangleRuleSide  = "side"  // a side shorter than MinRectangleSide
+	RectangleRuleArea  = "area"  // larger than the maximum area
+)
+
+// ValidateRectangle checks b as the rectangle of a new area:
+// -180 ≤ min_lon < max_lon ≤ 180, -85 ≤ min_lat < max_lat ≤ 85, each side at
+// least 0.05° and the area at most maxSqDeg square degrees (a maxSqDeg ≤ 0
+// means DefaultMaxBBoxSqDeg). The error is an *AreaError with
+// CodeBBoxInvalid and params {rule, max_sq_deg}.
+func (b BBox) ValidateRectangle(maxSqDeg float64) error {
+	if maxSqDeg <= 0 || math.IsNaN(maxSqDeg) || math.IsInf(maxSqDeg, 0) {
+		maxSqDeg = DefaultMaxBBoxSqDeg
+	}
+	fail := func(rule, msg string) error {
+		return &AreaError{Code: CodeBBoxInvalid, Params: map[string]any{"rule": rule, "max_sq_deg": maxSqDeg},
+			Message: "rectangle: " + msg}
+	}
+	for _, v := range []float64{b.MinLon, b.MinLat, b.MaxLon, b.MaxLat} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fail(RectangleRuleRange, "coordinates must be finite")
+		}
+	}
+	if b.MinLon < -180 || b.MaxLon > 180 || b.MinLat < -MaxRectangleLat || b.MaxLat > MaxRectangleLat ||
+		b.MinLon >= b.MaxLon || b.MinLat >= b.MaxLat {
+		return fail(RectangleRuleRange, "coordinates must lie within -180..180 and -85..85 with min below max")
+	}
+	if b.MaxLon-b.MinLon < MinRectangleSide-rectangleEpsilon || b.MaxLat-b.MinLat < MinRectangleSide-rectangleEpsilon {
+		return fail(RectangleRuleSide, fmt.Sprintf("each side must be at least %g°", MinRectangleSide))
+	}
+	if b.AreaSqDeg() > maxSqDeg+rectangleEpsilon {
+		return fail(RectangleRuleArea, fmt.Sprintf("the area must be at most %g square degrees", maxSqDeg))
+	}
+	return nil
+}
+
+// AreaSqDeg returns the area of b in square degrees (width × height).
+func (b BBox) AreaSqDeg() float64 { return (b.MaxLon - b.MinLon) * (b.MaxLat - b.MinLat) }
