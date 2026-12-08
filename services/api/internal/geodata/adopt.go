@@ -273,7 +273,14 @@ func adoptSource(r legacyRegion, cat osm.Region, inCatalog bool, files map[strin
 		s.PatchedAt = &t
 	}
 	if inCatalog {
+		// The catalogue's URLs win over the stored ones: an entry renamed or
+		// moved upstream is downloaded and patched from its current place
+		// (aliases resolve to the upstream entry they stand for).
 		s.PBFURL = cat.URL
+		if cat.UpdatesURL != "" {
+			u := cat.UpdatesURL
+			s.ReplicationURL = &u
+		}
 		if cat.SizeMB > 0 {
 			size := int64(cat.SizeMB) << 20
 			s.SizeBytes = &size
@@ -440,7 +447,9 @@ func regionRowExtent(ctx context.Context, q Querier, id string) (BBox, bool, err
 // while its file is: then it takes the scanned state, so that the first run
 // does not download and import a file that is on disk (the row may have been
 // written before the adoption, by an area or a size probe); its download URL
-// is kept when the scan knows none. It does not set the adoption marker.
+// is kept when the scan knows none. The URLs of every catalogue source are
+// then brought in line with the catalogue (RefreshSourceURLs), kept rows
+// included. It does not set the adoption marker.
 func (ad Adoption) Write(ctx context.Context, q Querier) error {
 	for _, s := range ad.Sources {
 		old, err := GetSource(ctx, q, s.ID)
@@ -463,6 +472,9 @@ func (ad Adoption) Write(ctx context.Context, q Querier) error {
 		if err := InsertAreaRow(ctx, q, a); err != nil && !errors.Is(err, ErrAreaExists) {
 			return err
 		}
+	}
+	if _, err := RefreshSourceURLs(ctx, q); err != nil {
+		return err
 	}
 	return RecordInventory(ctx, q, ad.Inventory, OriginAdopted)
 }

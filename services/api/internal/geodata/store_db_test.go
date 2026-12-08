@@ -247,10 +247,11 @@ func TestStore_RemoveOSMWithoutData(t *testing.T) {
 	if _, err := PatchArea(ctx, tx, "st-nodata", AreaPatch{Features: []Feature{FeatureElevation}}, ActionOptions{}); !errors.Is(err, ErrConfirmRequired) {
 		t.Fatalf("own source on disk = %v", err)
 	}
-	// The same file listed by another area is kept: nothing to delete.
-	other := newTestArea("st-nodata-2", FeatureOSMData)
-	other.Sources = []NewSource{{ID: "st-nodata", PBFURL: "https://example.invalid/st-nodata-latest.osm.pbf"}}
-	if _, err := CreateArea(ctx, tx, other, ActionOptions{}); err != nil {
+	// The same file listed by another area (a rectangle) is kept: nothing
+	// to delete.
+	if err := InsertAreaRow(ctx, tx, Area{ID: "area-5d0a7a02", Kind: AreaKindBBox, Label: "Rectangle",
+		BBox: BBox{MinLon: 10.5, MinLat: 46.8, MaxLon: 11, MaxLat: 47.1}, Features: []Feature{FeatureOSMData},
+		SourceIDs: []string{"st-nodata"}, AutoUpdate: true, DesiredRev: 1}); err != nil {
 		t.Fatal(err)
 	}
 	a, err = PatchArea(ctx, tx, "st-nodata", AreaPatch{Features: []Feature{FeatureElevation}}, ActionOptions{})

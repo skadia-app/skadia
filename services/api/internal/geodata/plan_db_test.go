@@ -470,3 +470,111 @@ func TestPlanDB_FilteredAndEnrichmentRates(t *testing.T) {
 		t.Fatalf("rates %+v", r)
 	}
 }
+
+// A rectangle add plans its sources, with their download sizes, and the
+// warnings of the source choice; its id is new-<n>.
+func TestPlanDB_AddRectangle(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	at, _ := osm.RegionByID("austria")
+	ne, _ := osm.RegionByID("nord-est")
+	sizes := &fakeSizes{sizes: map[string]int64{ne.URL: 380 * mb}}
+	if err := UpsertSource(ctx, tx, Source{ID: "austria", PBFURL: at.URL, State: SourcePresent,
+		SizeBytes: ptr(int64(700 * mb)), Sequence: ptr(int64(1))}); err != nil {
+		t.Fatal(err)
+	}
+	env := planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck)
+	tyrol := BBox{MinLon: 10.8, MinLat: 46.6, MaxLon: 12.4, MaxLat: 47.3}
+	border := BBox{MinLon: 10.5, MinLat: 46.6, MaxLon: 12.5, MaxLat: 47.5}
+	p, err := BuildPlan(ctx, env, []PlanChange{
+		{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindBBox, Label: "Tirol", BBox: &tyrol, Features: []string{"osm_data"}}},
+		{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindBBox, Label: "Grenze", BBox: &border, Features: []string{"osm_data"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Areas) != 2 || p.Areas[0].ID != "new-1" || p.Areas[1].ID != "new-2" {
+		t.Fatalf("areas = %+v", p.Areas)
+	}
+	want := []PlanSource{
+		{ID: "austria", Label: at.Label, State: SourcePresent},
+		{ID: "nord-est", Label: ne.Label, State: SourceKnown, DownloadBytes: 380 * mb},
+	}
+	ap := p.Areas[0]
+	if !slices.Equal(ap.Sources, want) {
+		t.Fatalf("sources = %+v", ap.Sources)
+	}
+	fetch, ok := ap.Step(StepSourceFetch)
+	if !ok || fetch.DownloadBytes != 380*mb || !ap.HasStep(StepOSMImport) {
+		t.Fatalf("steps = %v", stepNames(ap))
+	}
+	// The import reads the rectangle's own file, not the whole sources.
+	imp, _ := ap.Step(StepOSMImport)
+	if imp.DatabaseTransient >= startDBPeakPerSourceByte*1080*mb || imp.DatabaseTransient <= 0 {
+		t.Fatalf("import peak = %d MB", imp.DatabaseTransient/mb)
+	}
+	if !slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool {
+		return w.Code == WarnApproximateBorder && w.Params["area"] == "new-2"
+	}) {
+		t.Fatalf("warnings = %+v", p.Warnings)
+	}
+	// Probed per area and source not on disk (nord-est twice, bayern once):
+	// a preview creates no row to remember a size on.
+	if sizes.calls != 3 {
+		t.Fatalf("size probes = %d", sizes.calls)
+	}
+	if _, err := GetSource(ctx, tx, "nord-est"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("preview created a source row: %v", err)
+	}
+
+	// The step osm_extract appears once it is an apply step.
+	if slices.Contains(ApplySteps, StepOSMExtract) {
+		ex, ok := ap.Step(StepOSMExtract)
+		if !ok || len(ex.Volumes) != 1 || ex.Volumes[0].Persistent < minExtractBytes ||
+			ex.Volumes[0].Transient != ex.Volumes[0].Persistent {
+			t.Fatalf("extract = %+v %v", ex, stepNames(ap))
+		}
+	}
+
+	var ae *AreaError
+	big := BBox{MinLon: 0, MinLat: 40, MaxLon: 6, MaxLat: 45}
+	_, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindBBox, Label: "X",
+		BBox: &big, Features: []string{"osm_data"}}}})
+	if !errors.As(err, &ae) || ae.Code != CodeBBoxInvalid || ae.Params["rule"] != RectangleRuleArea {
+		t.Fatalf("too large = %v", err)
+	}
+	env.MaxBBoxSqDeg = 40
+	if _, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindBBox, Label: "X",
+		BBox: &big, Features: []string{"osm_data"}}}}); err != nil {
+		t.Fatalf("larger setting = %v", err)
+	}
+	_, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindBBox, Label: "X",
+		Features: []string{"osm_data"}}}})
+	if !errors.As(err, &ae) || ae.Code != CodeBBoxInvalid {
+		t.Fatalf("no bbox = %v", err)
+	}
+}
+
+// A rectangle inside an installed catalogue area is allowed with a warning.
+func TestPlanDB_RectangleInsideArea(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	insertPlanArea(t, tx, "austria", RegionBBoxOf("austria"), []string{"austria"}, FeatureOSMData)
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+	inner := BBox{MinLon: 14.0, MinLat: 47.3, MaxLon: 14.5, MaxLat: 47.6}
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{Kind: AreaKindBBox, Label: "Innen",
+		BBox: &inner, Features: []string{"elevation"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool {
+		return w.Code == WarnInsideArea && w.Params["inside"] == "austria" && w.Params["area"] == "new-1"
+	}) {
+		t.Fatalf("warnings = %+v", p.Warnings)
+	}
+	// Without map data the sources are neither fetched nor sized.
+	if ap := p.Areas[0]; ap.HasStep(StepSourceFetch) || !slices.Equal(ap.Sources,
+		[]PlanSource{{ID: "austria", Label: "Österreich", State: SourceKnown}}) {
+		t.Fatalf("plan = %v %+v", stepNames(ap), ap.Sources)
+	}
+}
