@@ -582,7 +582,7 @@ func (g *GeodataHandler) Plan(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case geodata.ChangeRemove, geodata.ChangeRefresh, geodata.ChangeRedownload,
-			geodata.ChangeRebuild, geodata.ChangeReimport:
+			geodata.ChangeRebuild, geodata.ChangeReimport, geodata.ChangeRetry:
 		default:
 			writeGeodataInvalid(w, fmt.Sprintf("unknown change %q", c.Op))
 			return
