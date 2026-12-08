@@ -196,8 +196,8 @@ func TestReplaceStreams_FailureKeepsStoredStream(t *testing.T) {
 // correct-elevation endpoint test in package handler) is not set here.
 func correctStreamsFromDEM(ctx context.Context, db *DB, activityID string) (corrected int, source string, err error) {
 	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		var err error
-		corrected, source, err = db.correctStreamsFromDEMTx(ctx, tx, activityID)
+		stats, err := db.correctStreamsFromDEMTx(ctx, tx, activityID)
+		corrected, source = stats.Corrected, stats.Source
 		return err
 	})
 	return corrected, source, err

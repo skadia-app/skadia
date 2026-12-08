@@ -70,6 +70,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/analytics_health.go:GetActivityGlucose":                           {consumerNA, "glucose only"},
 	"internal/database/autotitle.go:GetAutoTitleActivityInput":                           {consumerNA, "altitude, lat, lng only"},
 	"internal/database/dem.go:correctStreamsFromDEMTx":                                   {consumerRaw, "DEM correction rewrites the stored rows"},
+	"internal/database/dem.go:DEMCoverage":                                               {consumerRaw, "coverage of the DEM rewrite's point set"},
 	"internal/database/developer_field_reimport.go:ListDeveloperFieldReimportCandidates": {consumerNA, "developer fields only"},
 	"internal/database/developer_fields.go:GetDeveloperFieldsForActivity":                {consumerNA, "developer fields only"},
 	"internal/database/dive_db.go:GetDivePo2Stats":                                       {consumerNA, "dive pO2 and depth only"},
