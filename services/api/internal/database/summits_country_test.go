@@ -80,6 +80,9 @@ func newSummitCountryFixture(t *testing.T) summitCountryFixture {
 		{4, -20.5, []string{summitTestArea}},            // untagged real wins: no code
 		{5, -10, []string{summitTestArea}},              // no boundary: no code
 		{6, -26, []string{"dach"}},                      // multi-country entry: XA
+		{7, -10, []string{"bayern"}},                    // subdivision catalogue area: its country DE, no boundary needed
+		{8, -22, []string{"arnsberg-regbez"}},           // subdivision of a subdivision inside the XB shape: DE
+		{9, -10, []string{"us-pacific"}},                // grouping below a country: US
 	}
 	f := summitCountryFixture{ctx: ctx, tx: tx}
 	f.userID = uuid.NewString()
@@ -144,6 +147,7 @@ func TestSummitCollectionCountriesOfRectangleArea(t *testing.T) {
 	got := f.codes(t, SummitCollectionFilter{})
 	want := map[int64][]string{
 		0: {"XA"}, 1: {"XA"}, 2: {"XB"}, 3: {"AT"}, 4: nil, 5: nil, 6: {"XA"},
+		7: {"DE"}, 8: {"DE"}, 9: {"US"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("collection = %v, want %v", got, want)
@@ -161,6 +165,8 @@ func TestSummitCollectionCountriesOfRectangleArea(t *testing.T) {
 		{[]string{"XA"}, []int64{0, 1, 6}},
 		{[]string{"xb"}, []int64{2}},
 		{[]string{"AT"}, []int64{3}},
+		{[]string{"de"}, []int64{7, 8}},
+		{[]string{"US", "XB"}, []int64{2, 9}},
 		{[]string{"XA", "XB"}, []int64{0, 1, 2, 6}},
 		{[]string{"XC"}, nil},
 	} {
@@ -246,12 +252,31 @@ func TestSummitCollectionWithoutBoundaryTable(t *testing.T) {
 	f.cols = probeColumns(t, f.ctx, f.tx)
 	got := f.codes(t, SummitCollectionFilter{})
 	for off, codes := range got {
-		want := []string(nil)
-		if off == 3 {
-			want = []string{"AT"}
-		}
+		want := map[int64][]string{3: {"AT"}, 7: {"DE"}, 8: {"DE"}, 9: {"US"}}[off]
 		if !slices.Equal(codes, want) {
 			t.Errorf("summit %d codes = %v, want %v", off, codes, want)
 		}
+	}
+}
+
+// Catalogue entries below a country take its code for summits; the code
+// fallback of untagged boundary rows does not use those codes.
+func TestRegionToISOCountryAncestors(t *testing.T) {
+	for region, want := range map[string]string{
+		"bayern": "DE", "arnsberg-regbez": "DE", "us-pacific": "US", "us-northeast": "US",
+		"germany": "DE", "guyane": "GF", "alps": "", "dach": "", "europe": "", "ile-de-clipperton": "",
+		"britain-and-ireland": "",
+	} {
+		if got := regionToISO[region]; got != want {
+			t.Errorf("regionToISO[%q] = %q, want %q", region, got, want)
+		}
+	}
+	for region, want := range map[string]string{"bayern": "", "arnsberg-regbez": "", "us-pacific": "", "germany": "DE", "us-northeast": "US"} {
+		if got := countryCodeFromRegion(region); got != want {
+			t.Errorf("countryCodeFromRegion(%q) = %q, want %q", region, got, want)
+		}
+	}
+	if !slices.Contains(mappedRegions, "bayern") {
+		t.Error("bayern not among the mapped regions")
 	}
 }

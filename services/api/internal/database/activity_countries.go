@@ -31,8 +31,11 @@ func normalizeCountryCodes(in []string) []string {
 	return out
 }
 
+// countryCodeFromRegion returns the code of a region that is a country (or
+// stands for one) itself; regions mapped through a country ancestor give "".
 func countryCodeFromRegion(region string) string {
-	if iso, ok := regionToISO[strings.ToLower(strings.TrimSpace(region))]; ok {
+	region = strings.ToLower(strings.TrimSpace(region))
+	if iso, ok := regionToISO[region]; ok && !regionISOFromAncestor[region] {
 		return iso
 	}
 	return ""
