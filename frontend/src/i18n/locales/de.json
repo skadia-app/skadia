@@ -10514,14 +10514,15 @@
     },
     "split": {
       "requiresRecorded": "Die Höhe dieser Aktivität stammt aus dem Höhenmodell. Zum Teilen wird die aufgezeichnete Höhe wiederhergestellt und das Höhenmodell danach auf Teil 1 erneut angewendet.",
-      "requiresRecordedPending": "Für diese Aktivität wird gerade das Höhenmodell angewendet. Teilen ist möglich, sobald das abgeschlossen ist.",
+      "requiresRecordedPending": "Für diese Aktivität wird gerade das Höhenmodell angewendet. Zum Teilen wird die aufgezeichnete Höhe wiederhergestellt und das Höhenmodell danach auf Teil 1 erneut angewendet.",
       "oneStep": "Teilen und Höhenmodell erneut anwenden",
       "oneStepNoDem": "Teilen (Höhenmodell danach nicht verfügbar)",
       "oneStepUnavailable": "Teilen ist nicht möglich: Die Originaldatei fehlt.",
       "running": "Aktivität wird geteilt …",
       "notFound": "Der zweite Teil wurde nicht gefunden; bitte die Aktivität prüfen.",
       "alreadySplit": "Die Aktivität ist an dieser Stelle schon geteilt.",
-      "inProgress": "Die Aktivität wird gerade geteilt."
+      "inProgress": "Die Aktivität wird gerade geteilt.",
+      "waitsForElevationChange": "Die Höhe der Aktivität wird gerade geändert; teile sie, wenn die Änderung abgeschlossen ist."
     },
     "errors": {
       "versionConflict": "Der Wert wurde zwischenzeitlich geändert. Die Anzeige wurde aktualisiert.",

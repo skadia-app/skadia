@@ -10514,14 +10514,15 @@
     },
     "split": {
       "requiresRecorded": "Il dislivello di questa attività proviene dal modello altimetrico. Per dividerla, l'altitudine registrata viene ripristinata e il modello altimetrico viene poi riapplicato alla parte 1.",
-      "requiresRecordedPending": "Il modello altimetrico è in fase di applicazione a questa attività. Potrai dividerla al termine.",
+      "requiresRecordedPending": "Il modello altimetrico è in fase di applicazione a questa attività. Per dividerla, l'altitudine registrata viene ripristinata e il modello altimetrico viene poi riapplicato alla parte 1.",
       "oneStep": "Dividi e riapplica il modello altimetrico",
       "oneStepNoDem": "Dividi (modello altimetrico non disponibile in seguito)",
       "oneStepUnavailable": "La divisione non è possibile: il file originale manca.",
       "running": "Divisione dell'attività in corso …",
       "notFound": "La seconda parte non è stata trovata; controlla l'attività.",
       "alreadySplit": "L'attività è già divisa in questo punto.",
-      "inProgress": "L'attività è in fase di divisione."
+      "inProgress": "L'attività è in fase di divisione.",
+      "waitsForElevationChange": "Il dislivello dell'attività è in fase di modifica; dividila quando la modifica è terminata."
     },
     "errors": {
       "versionConflict": "Il valore è stato modificato nel frattempo. La visualizzazione è stata aggiornata.",

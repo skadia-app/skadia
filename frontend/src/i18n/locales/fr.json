@@ -10514,14 +10514,15 @@
     },
     "split": {
       "requiresRecorded": "Le dénivelé de cette activité provient du modèle d'élévation. Pour la diviser, l'altitude enregistrée est rétablie, puis le modèle d'élévation est réappliqué à la partie 1.",
-      "requiresRecordedPending": "Le modèle d'élévation est en cours d'application à cette activité. Tu pourras la diviser une fois cette opération terminée.",
+      "requiresRecordedPending": "Le modèle d'élévation est en cours d'application à cette activité. Pour la diviser, l'altitude enregistrée est rétablie, puis le modèle d'élévation est réappliqué à la partie 1.",
       "oneStep": "Diviser et réappliquer le modèle d'élévation",
       "oneStepNoDem": "Diviser (modèle d'élévation indisponible ensuite)",
       "oneStepUnavailable": "La division est impossible : le fichier d'origine est manquant.",
       "running": "Division de l'activité en cours …",
       "notFound": "La seconde partie est introuvable ; vérifie l'activité.",
       "alreadySplit": "L'activité est déjà divisée à cet endroit.",
-      "inProgress": "L'activité est en cours de division."
+      "inProgress": "L'activité est en cours de division.",
+      "waitsForElevationChange": "Le dénivelé de l'activité est en cours de modification ; divise-la une fois la modification terminée."
     },
     "errors": {
       "versionConflict": "La valeur a été modifiée entre-temps. L'affichage a été actualisé.",
