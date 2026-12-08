@@ -7,6 +7,7 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +81,31 @@ func nonNegativeInt64(key string) func(string) error {
 		}
 		return nil
 	}
+}
+
+// Bounds of the setting geodata.max_bbox_sq_deg, the largest rectangle area
+// in square degrees. The default equals geodata.DefaultMaxBBoxSqDeg (the
+// geodata package imports this one, so it cannot be referenced here; a
+// handler test pins both). The minimum is the smallest rectangle the
+// constraints allow (0.05° × 0.05°), the maximum the whole range of
+// rectangles (360° × 170°).
+const (
+	GeodataMaxBBoxSqDegKey     = "geodata.max_bbox_sq_deg"
+	DefaultGeodataMaxBBoxSqDeg = "25"
+	MinGeodataMaxBBoxSqDeg     = 0.0025
+	MaxGeodataMaxBBoxSqDeg     = 61200.0
+)
+
+// ParseGeodataMaxBBoxSqDeg parses and validates a geodata.max_bbox_sq_deg
+// value: a decimal number within [MinGeodataMaxBBoxSqDeg,
+// MaxGeodataMaxBBoxSqDeg].
+func ParseGeodataMaxBBoxSqDeg(v string) (float64, error) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || math.IsNaN(n) || n < MinGeodataMaxBBoxSqDeg || n > MaxGeodataMaxBBoxSqDeg {
+		return 0, fmt.Errorf("geodata.max_bbox_sq_deg must be a number from %g to %g, got %q",
+			MinGeodataMaxBBoxSqDeg, MaxGeodataMaxBBoxSqDeg, v)
+	}
+	return n, nil
 }
 
 // MaintenanceWindow is the value of the tasks.maintenance_window setting:
@@ -436,6 +462,13 @@ var AllKeys = []KeyDef{
 		Key: "geodata.defaults", Default: DefaultGeodataDefaults, Group: "geodata",
 		Validate: func(v string) error {
 			_, err := ParseGeodataDefaults(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataMaxBBoxSqDegKey, Default: DefaultGeodataMaxBBoxSqDeg, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataMaxBBoxSqDeg(v)
 			return err
 		},
 	},
