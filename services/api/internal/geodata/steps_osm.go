@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
@@ -859,21 +860,6 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 // Country shapes of rectangle areas
 // ---------------------------------------------------------------------------
 
-// countryShapeIDBase is the first osm_id of a country shape. Shape ids lie
-// above every OSM relation id; the same country has the same id in every
-// area, like a real boundary imported once per region (osm_boundaries has no
-// unique key on osm_id).
-const countryShapeIDBase int64 = 9_000_000_000_000_000
-
-// countryShapeID returns the osm_id of the shape of an ISO 3166-1 alpha-2
-// code: countryShapeIDBase + (c1 − 'A') · 26 + (c2 − 'A') + 1.
-func countryShapeID(iso string) (int64, bool) {
-	if len(iso) != 2 || iso[0] < 'A' || iso[0] > 'Z' || iso[1] < 'A' || iso[1] > 'Z' {
-		return 0, false
-	}
-	return countryShapeIDBase + int64(iso[0]-'A')*26 + int64(iso[1]-'A') + 1, true
-}
-
 // countryShape is one country boundary a rectangle gets from the catalogue.
 type countryShape struct {
 	id      int64
@@ -917,7 +903,7 @@ func countryShapes(sourceIDs []string) []countryShape {
 		if !ok {
 			continue
 		}
-		shapeID, ok := countryShapeID(iso)
+		shapeID, ok := database.CountryShapeOSMID(iso)
 		if !ok || slices.ContainsFunc(out, func(x countryShape) bool { return x.id == shapeID }) {
 			continue
 		}
@@ -936,8 +922,8 @@ func countryShapes(sourceIDs []string) []countryShape {
 
 // countryShapes inserts the country shapes of a rectangle into
 // osm_boundaries (source_region = the area, so they leave with its data)
-// and indexes them. Lookups prefer a row with a derivable code and then the
-// lowest id, so a real boundary with an ISO code always wins over a shape.
+// and indexes them. Shape ids come from database.CountryShapeOSMID; the
+// lookups there let any real boundary win over a shape.
 func (s *steps) countryShapes(ctx context.Context, a Area) error {
 	shapes := countryShapes(a.SourceIDs)
 	// Written also when the run is being stopped: the import is done.
@@ -947,7 +933,7 @@ func (s *steps) countryShapes(ctx context.Context, a Area) error {
 		ctx := rctx
 		// Rows of an earlier pass that the import did not replace.
 		if _, err := tx.Exec(ctx, `DELETE FROM osm_boundaries WHERE source_region = $1 AND osm_id > $2 AND osm_id <= $2 + 676`,
-			a.ID, countryShapeIDBase); err != nil {
+			a.ID, database.CountryShapeOSMIDBase); err != nil {
 			return err
 		}
 		for _, c := range shapes {
