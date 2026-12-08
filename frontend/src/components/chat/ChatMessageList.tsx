@@ -7,6 +7,7 @@ import ToolCallCard from './ToolCallCard'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
+import { renderAgentCode, type AgentCodeParams } from './agentCodes'
 
 export interface LoadedToolsDiagnostics {
   names: string[]
@@ -23,10 +24,21 @@ const KNOWN_ORIGINS = new Set(['core', 'core_fill', 'previous_turn', 'load_tools
 const KNOWN_REASONS = new Set(['budget', 'profile_setting', 'no_context_window'])
 const DOES_NOT_FIT_REASONS = new Set(['profile_setting_does_not_fit', 'full_did_not_fit'])
 
+// Text the backend sent as a code: rendered at display time so a language
+// switch re-renders it. `fallback` is the backend's English text.
+export interface CodedTail {
+  code?: string
+  params?: AgentCodeParams
+  fallback: string
+  // Inserted between content and the rendered text.
+  separator?: string
+}
+
 export interface StreamMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  codedTail?: CodedTail
   loadedTools?: LoadedToolsDiagnostics
   toolCalls?: Array<{ id?: string; tool: string; args?: string; result?: string }>
   confirmRequest?: ToolConfirmRequest
@@ -38,6 +50,16 @@ export interface StreamMessage {
   hops?: number
   stopReason?: 'completed' | 'hop_limit'
   contextWindow?: number
+}
+
+export function messageText(
+  msg: StreamMessage,
+  t: Parameters<typeof renderAgentCode>[0],
+  i18n: Parameters<typeof renderAgentCode>[1],
+): string {
+  const tail = msg.codedTail
+  if (!tail) return msg.content
+  return msg.content + (tail.separator ?? '') + renderAgentCode(t, i18n, tail.code, tail.params, tail.fallback)
 }
 
 interface ChatMessageListProps {
@@ -56,6 +78,8 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
       bottomRef.current.scrollIntoView({ behavior: 'smooth' })
     }
   }, [messages, thinking])
+
+  const textOf = (msg: StreamMessage) => messageText(msg, t, i18n)
 
   if (messages.length === 0 && !thinking) {
     return (
@@ -188,14 +212,14 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
             {msg.role === 'assistant' ? (
               <>
                 {msg.isError &&
-                  !msg.content.trimStart().startsWith(t('chatPage.inline.errorHeading')) &&
-                  !msg.content.trimStart().startsWith('(Fehler)') && (
+                  !textOf(msg).trimStart().startsWith(t('chatPage.inline.errorHeading')) &&
+                  !textOf(msg).trimStart().startsWith('(Fehler)') && (
                     <div className="mb-1 text-xs font-medium text-red-700 dark:text-red-300">
                       {t('chatPage.inline.errorHeading')}
                     </div>
                   )}
                 <div className="prose prose-sm dark:prose-invert max-w-none">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{textOf(msg)}</ReactMarkdown>
                   {msg.isStreaming && (
                     <span className="inline-block w-1 h-4 bg-current ml-0.5 animate-pulse align-bottom" />
                   )}
@@ -251,7 +275,7 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                   })()}
               </>
             ) : (
-              <div className="whitespace-pre-wrap">{msg.content}</div>
+              <div className="whitespace-pre-wrap">{textOf(msg)}</div>
             )}
           </div>
         </div>
