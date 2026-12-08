@@ -42,7 +42,8 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
 	d := inventoryTestDirs(t)
-	url := "https://download.geofabrik.de/europe/liechtenstein-latest.osm.pbf"
+	li, _ := osm.RegionByID("liechtenstein")
+	url := li.URL
 	sizes := &fakeSizes{sizes: map[string]int64{url: 3 * mb}}
 	var seen tasks.DiskNeed
 	check := func(_ context.Context, n tasks.DiskNeed) tasks.DiskCheck {
