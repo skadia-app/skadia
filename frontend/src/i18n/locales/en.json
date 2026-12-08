@@ -1268,7 +1268,8 @@
       "osmDelete": "Delete OSM region",
       "maintenance": "System maintenance",
       "geodataReconcile": "Apply geodata areas",
-      "geodataRefresh": "Update geodata"
+      "geodataRefresh": "Update geodata",
+      "geodataRebuildDerived": "Rebuild derived data"
     },
     "status": {
       "running": "Running",
@@ -10083,6 +10084,10 @@
             "always": "always download in full"
           }
         }
+      },
+      "geodata_rebuild_derived": {
+        "label": "Rebuild derived data monthly",
+        "description": "Marks areas with outdated routing and surroundings data for a rebuild when Data is set to \"Monthly\"; \"Apply areas\" carries it out."
       }
     },
     "errors": {
@@ -10259,7 +10264,10 @@
       "finalize": "Finish",
       "osm_remove": "Remove map data",
       "source_remove": "Delete map file",
-      "unknown": "unknown step"
+      "unknown": "unknown step",
+      "routing_landmarks": "Compute landmarks",
+      "cleanup": "Delete cells",
+      "cleanup_intermediate": "Delete intermediate files"
     },
     "planSteps": {
       "source_fetch": "Load map file",
@@ -10340,7 +10348,9 @@
       "osm_import_failed": "Importing the map data failed. Check the server log for details.",
       "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”.",
       "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again.",
-      "source_gone": "The region is no longer offered: the present map file is kept but can no longer be updated. Replace the area with a rectangle or another region."
+      "source_gone": "The region is no longer offered: the present map file is kept but can no longer be updated. Replace the area with a rectangle or another region.",
+      "routing_landmarks_failed": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it."
     },
     "plan": {
       "title": "What happens",
@@ -10782,7 +10792,10 @@
         "no_row": "The cell {{cell}} no longer exists. The list is reloaded.",
         "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
         "confirm_required": "Deleting must be confirmed."
-      }
+      },
+      "skipped_desired": "Not deleted because an area needs these cells now: {{cells}}",
+      "files_kept": "These cells could not be deleted; the next run tries again: {{cells}}. Error: {{error}}",
+      "intermediate_kept": "The intermediate files ({{kind}}) could not be deleted completely; the next run tries again. Error: {{error}}"
     },
     "derivedSettings": {
       "rebuildLabel": "Rebuild derived data",
