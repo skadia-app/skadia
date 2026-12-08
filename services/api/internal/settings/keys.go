@@ -189,8 +189,8 @@ func ParseGeodataDefaults(v string) (GeodataDefaults, error) {
 	return GeodataDefaults{Features: raw.Features, AutoUpdate: *raw.AutoUpdate}, nil
 }
 
-// Settings of the derived geodata (stage 1d): when coverage, routing tiles
-// and segments follow map data updates, and where segments come from.
+// Settings of the derived geodata: when coverage, routing tiles and segments
+// follow map data updates, and where segments come from.
 const (
 	GeodataDerivedRebuildKey = "geodata.derived_rebuild"
 	GeodataBRouterModeKey    = "geodata.brouter_mode"
@@ -210,18 +210,17 @@ const (
 )
 
 // OfferedDerivedRebuild lists the values of geodata.derived_rebuild this
-// version offers, in display order. It carries the outcome of the
-// measurement gate: with_updates is offered only when a weekly full cycle
-// fits a maintenance night, which holds with downloaded segments only (see
+// version offers, in display order. with_updates is offered because a weekly
+// full cycle of the installed areas fits a maintenance night (6 h) with
+// downloaded segments; with segments built here it does not (see
 // GeodataPolicyExclusions). A value not listed is refused on write and read
 // as the default.
 var OfferedDerivedRebuild = []string{DerivedRebuildManual, DerivedRebuildMonthly, DerivedRebuildWithUpdates}
 
 // OfferedBRouterModes lists the values of geodata.brouter_mode this version
-// offers (outcome of the measurement gate: build only when one segment
-// builds within the memory limit of the API container). The build mode
-// additionally needs the segment build capability of the server; the
-// geodata package checks it.
+// offers. build is offered because one 5° segment builds within the memory
+// limit of the API container. build additionally needs the segment build
+// capability; the geodata package checks it.
 var OfferedBRouterModes = []string{BRouterModeDownload, BRouterModeBuild}
 
 // GeodataPolicyPair is one combination of geodata.derived_rebuild and
@@ -232,9 +231,8 @@ type GeodataPolicyPair struct {
 }
 
 // GeodataPolicyExclusions lists the combinations of two offered values this
-// version does not offer together (outcome of the measurement gate: with
-// segments built here, the weekly full cycle of with_updates outlasts a
-// maintenance night).
+// version does not offer together: with segments built here, the weekly full
+// cycle of with_updates outlasts a maintenance night (6 h).
 var GeodataPolicyExclusions = []GeodataPolicyPair{
 	{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeBuild},
 }
