@@ -2,10 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -51,7 +47,6 @@ const tasksAdminMaxBody = 1 << 20
 // tasks.Error).
 const (
 	tasksErrEngineUnavailable = "engine_unavailable"
-	tasksErrBodyTooLarge      = "body_too_large"
 )
 
 // Routes registers the routes on r, the router of /api/v1/admin (the
@@ -111,30 +106,10 @@ func tasksPathID(w http.ResponseWriter, r *http.Request, param string) (string, 
 	return id, true
 }
 
-// decodeTasksBody decodes a single JSON object into v, rejecting unknown
-// fields, trailing data and bodies over tasksAdminMaxBody.
+// decodeTasksBody decodes the single JSON object of a job API request
+// (decodeJSONObjectBody); an empty body is refused.
 func decodeTasksBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, tasksAdminMaxBody))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(v)
-	if err == nil {
-		if err = dec.Decode(&struct{}{}); errors.Is(err, io.EOF) {
-			return true
-		}
-		if err == nil {
-			err = errors.New("request body must contain a single JSON object")
-		}
-	}
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		httputil.WriteMachineError(w, http.StatusRequestEntityTooLarge, tasksErrBodyTooLarge, "request body too large", nil)
-		return false
-	}
-	if errors.Is(err, io.EOF) {
-		writeTasksInvalid(w, "request body is empty")
-		return false
-	}
-	writeTasksInvalid(w, fmt.Sprintf("invalid JSON body: %v", err))
-	return false
+	return decodeJSONObjectBody(w, r, v, tasksAdminMaxBody, false)
 }
 
 // ListTasks returns the catalogue.

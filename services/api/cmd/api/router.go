@@ -61,6 +61,12 @@ func mountAPIRoutes(
 	authMW := middleware.NewAuthMiddleware(cfg.JWTSecretBytes, db, settingsStore, authRL, shutdownCtx)
 	apiScopeEnforcer := middleware.NewAPIScopeEnforcer(r, middleware.DefaultAPIScopePolicy())
 	tasksAdmin := &handler.TasksAdminHandler{}
+	geodataH := h.Geodata
+	if geodataH == nil {
+		// Without the geodata wiring (tests, tools) the routes exist and
+		// answer 503.
+		geodataH = &handler.GeodataHandler{}
+	}
 
 	optionalJWTAuth := func(next http.Handler) http.Handler {
 		passwordGate := middleware.RequirePasswordChanged()
@@ -267,20 +273,13 @@ func mountAPIRoutes(
 				r.Get("/osm-status", h.GetOSMStatus)
 				r.Get("/osm-regions/status", h.GetOSMRegionStatus)
 				r.Get("/osm-disk-usage", h.GetOSMDiskUsage)
-				r.Post("/osm-regions/update-all", h.BatchUpdateAllRegions)
-				r.Delete("/osm-regions/{regionID}", h.DeleteOSMRegion)
-				r.Post("/osm-regions/{regionID}/update", h.TriggerOSMRegionUpdate)
-				r.Get("/osm-regions", h.ListOSMRegions)
-				r.Post("/osm-import/start", h.StartOSMImport)
-				// Alias of the generic cancel of background jobs (task-runs/{id}/cancel).
-				r.Post("/osm-import/cancel/{jobID}", tasksAdmin.CancelOSMImportJob)
 				r.Post("/osm-import/retry-enrichment", h.RetryOSMEnrichment)
-				r.Get("/osm-schedule", h.GetOSMSchedule)
-				r.Post("/osm-schedule", h.SetOSMSchedule)
+
+				// Geodata areas: catalogue, areas, plan, storage, defaults
+				geodataH.Routes(r)
 
 				// DEM
 				r.Get("/dem-status", h.GetDEMStatus)
-				r.Post("/dem/download", h.DownloadDEM)
 				r.Get("/dem/status", h.GetDEMRegionStatus)
 				r.Post("/dem/import", h.ImportDEM)
 
@@ -288,15 +287,12 @@ func mountAPIRoutes(
 				tasksAdmin.Routes(r)
 
 				// Routing infrastructure
-				r.Post("/routing/rebuild-tiles", h.RebuildRoutingTiles)
 				r.Get("/routing/vf-encoding-coverage", h.GetVfEncodingCoverage)
 				r.Post("/routing/rebuild-landmarks", h.RebuildLandmarks)
 				r.Post("/routing/build-brouter-segments", h.BuildBRouterSegments)
-				r.Post("/routing/download-brouter-segments", h.DownloadBRouterSegments)
 				r.Put("/routing/cache-budget", h.SetCacheBudget)
 				r.Post("/routing/brouter-profiles", h.HandleUploadBrouterProfile)
 				r.Delete("/routing/brouter-profiles/{name}", h.HandleDeleteBrouterProfile)
-				r.Post("/build-coverage", h.BuildCoverage)
 
 				// LLM config (system-level)
 				r.Get("/llm-config", h.GetLLMConfig)
@@ -515,6 +511,9 @@ func mountAPIRoutes(
 			r.Put("/settings/library-dir", h.UpdateLibraryDir)
 
 			r.Get("/capabilities", h.GetCapabilities)
+			// The areas this server provides, for every signed-in user; not
+			// in the API key policy (session only, like /capabilities).
+			r.Get("/geodata/areas", geodataH.ListAvailableAreas)
 
 			r.Get("/gear/schema", h.GetGearSchema)
 			r.Get("/gear/summary", h.GetGearSummary)

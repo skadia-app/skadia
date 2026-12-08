@@ -384,6 +384,13 @@ func main() {
 		os.Exit(0)
 	}
 
+	// ── geodata-adopt subcommand ──────────────────────────────────────────────
+	// Usage: api geodata-adopt --dry-run
+	// Prints what adopting the existing map data into geodata areas writes.
+	if len(os.Args) > 1 && os.Args[1] == "geodata-adopt" {
+		os.Exit(runGeodataAdoptCLI(os.Args[2:]))
+	}
+
 	// ── build-coverage subcommand ─────────────────────────────────────────────
 	// Usage: api build-coverage [--layer=noise] [--region=austria] [--tile=47,8] [--workers=4]
 	if len(os.Args) > 1 && os.Args[1] == "build-coverage" {
@@ -1086,36 +1093,52 @@ func main() {
 		slog.Info("routing: unified router active")
 	}
 
-	// Wire GraphReader into the import service so surface enrichment can use
+	// Wire the graph into the import service so surface enrichment can use
 	// the tiled graph during initial import (graph path preferred over SQL).
-	if gr := graphMgr.Reader(); gr != nil {
-		importSvc.GraphReader = gr
-	}
+	// It is read per import: tiles may appear or change while the process
+	// runs.
+	importSvc.GraphReader = graphMgr.Reader
 
 	h.CoverageBaseDir = filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage")
 
-	// DiskCoverageReader — mmap-based reader for FCOV coverage binaries
+	// Coverage grids: one handle for the life of the process. It loads the
+	// grids when their directory exists and is reloaded when areas add or
+	// rebuild them, here or on another instance.
 	coverageDir := filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage")
+	var coverageHandle *coverage.Reloadable
 	if cfg.DeploymentProfile == "core" {
 		slog.Info("disk coverage reader disabled by deployment profile")
-	} else if _, statErr := os.Stat(coverageDir); statErr == nil {
-		diskReader, drErr := coverage.NewDiskCoverageReader(coverageDir, 256)
-		if drErr != nil {
-			slog.Warn("disk coverage reader init failed", "error", drErr)
-		} else {
-			defer diskReader.Close()
-			h.CoverageReader = diskReader
-			slog.Info("disk coverage reader initialized", "dir", coverageDir)
-		}
+	} else {
+		coverageHandle = coverage.NewReloadable(coverageDir, 256)
+		defer coverageHandle.Close()
+		h.CoverageReader = coverageHandle
+		graphMgr.CoverageReader = coverageHandle
+		slog.Info("coverage grids", "dir", coverageDir, "loaded", coverageHandle.Loaded())
 	}
-	if h.CoverageReader != nil {
-		graphMgr.CoverageReader = h.CoverageReader
+	var coverageTimestamp string
+	if coverageHandle != nil {
+		coverageTimestamp = coverageHandle.BuildTimestamp()
 	}
+	h.PNGCache = coverage.NewPNGCache(10_000, coverageTimestamp)
 
-	if h.CoverageReader != nil {
-		ts := h.CoverageReader.BuildTimestamp()
-		h.PNGCache = coverage.NewPNGCache(10_000, ts)
+	// Geodata areas: reload hooks, the steps of applying areas, the API.
+	geodataGraph := graphMgr
+	if cfg.DeploymentProfile == "core" {
+		geodataGraph = nil
 	}
+	geo := newGeodataRuntime(geodataDeps{
+		cfg:            cfg,
+		db:             db,
+		settings:       settingsStore,
+		demSvc:         demSvc,
+		graphMgr:       geodataGraph,
+		tileDir:        tileDir,
+		tileCacheBytes: tileCacheBytes,
+		coverage:       coverageHandle,
+		pngCache:       h.PNGCache,
+	})
+	h.Geodata = geo.handler
+	shutdown.Go("geodata-reloader", geo.reloader.Run)
 
 	// Wire SegmentMatcher callback: runs segment matching + lap detection in
 	// the background goroutine, reusing the existing handler-package functions.
@@ -1211,7 +1234,12 @@ func main() {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, h, settingsStore)
+	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.gate)
+	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
+		shutdown.Go("geodata-adoption", func(ctx context.Context) {
+			runGeodataAdoption(ctx, db.Pool, geo.adoptEnv, geo.gate, geodataAdoptionRetry)
+		})
+	}
 
 	// Load built-in profiles from JSON files into memory.
 	profileDir := os.Getenv("BADROUTER_PROFILE_DIR")
