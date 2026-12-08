@@ -588,7 +588,7 @@
       "hgtTiles": "HGT tiles",
       "statusUnknown": "Elevation data status unknown – it is determined by the next run of the areas with elevation data",
       "incomplete": "DEM data incomplete - required for routing tiles",
-      "noImportedRegions": "No imported regions. DEM tiles become available after OSM import.",
+      "noImportedRegions": "No elevation data installed yet. Choose the function “Elevation data” for an area in the “Data” tab.",
       "sourcesSummary": "Elevation data sources ({{count}} DB raster tiles)",
       "source": "Source",
       "resolution": "Resolution",
@@ -1718,7 +1718,7 @@
       "dem": {
         "description": "Digital elevation model for elevation correction and routing.",
         "active": "DEM active",
-        "missingArtifacts": "Elevation data is configured, but correction artifacts are currently unavailable. Downloads remain available."
+        "missingArtifacts": "Elevation data is configured but not installed yet. Choose the function “Elevation data” for an area to load it."
       },
       "offline": {
         "title": "Tile server and offline map",
@@ -10211,7 +10211,9 @@
       "derivedFrom": "Routing data is based on map data from {{date}}",
       "derivedOutdated": "Routing data is based on older map data",
       "slowUpdate": "An update takes about {{duration}}, longer than the schedule (every {{period}}): updated about every {{every}}",
-      "nextAttempt": "next automatic attempt: {{time}}"
+      "nextAttempt": "next automatic attempt: {{time}}",
+      "timeLimit": "Time limit for map work:",
+      "diskRechecked": "The disk space is checked again at every automatic attempt."
     },
     "age": {
       "days_one": "{{count}} day",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Automatic updates off",
       "delete": "Remove",
       "allCategories": "all categories",
-      "more": "More actions for {{label}}"
+      "more": "More actions for {{label}}",
+      "cancelRun": "Cancel"
     },
     "steps": {
       "source_fetch": "Load map file",
@@ -10252,7 +10255,7 @@
       "finalize": "Finish",
       "osm_remove": "Remove map data",
       "source_remove": "Delete map file",
-      "unknown": "an unknown step"
+      "unknown": "unknown step"
     },
     "planSteps": {
       "source_fetch": "Load map file",
@@ -10283,8 +10286,8 @@
     "errors": {
       "interrupted": "Interrupted at {{step}}",
       "cancelled": "Cancelled at {{step}}",
-      "timeout": "Time limit of {{hours}} h exceeded",
-      "timeoutNoLimit": "Time limit exceeded",
+      "timeout": "Time limit ({{duration}}) exceeded. Raise the time limit for map work under Tasks or switch it off (0), then “Try again”.",
+      "timeoutNoLimit": "Time limit exceeded. Raise the time limit for map work under Tasks or switch it off (0), then “Try again”.",
       "disk_low": "Stopped because disk space ran low ({{free}} free)",
       "disk_lowNoAmount": "Stopped because disk space ran low",
       "insufficient_disk": "Not enough disk space: {{missing}} missing",
@@ -10323,7 +10326,13 @@
       "routing_tiles_failed": "Building the routing tiles failed. Try again; if it keeps failing, check the server log.",
       "routing_rebuild_in_progress": "Routing tiles are already being built on this server. Wait until that has finished, then try again.",
       "osm_remove_failed": "Removing the map data failed. Try again; if it keeps failing, check the server log.",
-      "step_failed": "The step “{{step}}” failed. Check the server log for details."
+      "step_failed": "The step “{{step}}” failed. Check the server log for details.",
+      "interruptedNoStep": "Interrupted",
+      "cancelledNoStep": "Cancelled",
+      "step_failedNoStep": "A step failed. Check the server log for details.",
+      "step_unavailableNoStep": "A step is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
+      "osm_import_failed": "Importing the map data failed. Check the server log for details.",
+      "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”."
     },
     "plan": {
       "title": "What happens",
@@ -10338,16 +10347,25 @@
       "duration": "approx. {{duration}}",
       "basisDefault": "Rough estimate",
       "basisMeasured": "Estimate from earlier runs on this server",
-      "notEnoughSpace": "Not enough space on the drive for {{volumes}}: {{missing}} missing (needed {{need}}, free {{free}}).",
+      "notEnoughSpace": "Not enough space on the drive for {{volumes}}: {{missing}} missing (free {{free}}; safety reserve included).",
       "ignoreDisk": "Start anyway (skip the disk space check)",
-      "ignoreDiskHint": "Applies to this attempt only. If the drive fills up meanwhile, the run is stopped."
+      "ignoreDiskHint": "Applies to this attempt only. If the drive fills up meanwhile, the run is stopped.",
+      "notEnoughSpaceNoAmount": "Not enough space on the drive for {{volumes}} (free {{free}}; safety reserve included).",
+      "freed": "frees {{size}}",
+      "conditional": "(only with new data)",
+      "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate.",
+      "rejected": "Not possible like this: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
       "redownload_needed": "{{area}}: map file too old for an update — it is downloaded again in full ({{size}}).",
-      "shared_cells": "{{area}}: neighbouring cells of other areas may be rebuilt.",
+      "shared_cells": "{{area}}: cells that {{areas}} also uses are rebuilt.",
       "database_unchecked": "The database's disk space cannot be checked; the database figures are only a hint.",
-      "unknown": "Note: {{code}}"
+      "unknown": "Note: {{code}}",
+      "source_shared": "{{area}}: the map file is kept because {{areas}} uses it.",
+      "size_unknown": "The size of the map file {{source}} is unknown; download and disk space are calculated without it.",
+      "disk_check_failed": "The free space could not be checked on every drive.",
+      "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again."
     },
     "presets": {
       "all": "Everything (server standard)",
@@ -10380,7 +10398,14 @@
       "add": "Add",
       "save": "Save",
       "added": "Area added; it is applied in the background.",
-      "saved": "Change saved."
+      "saved": "Change saved.",
+      "addedMany_one": "{{count}} area added; it is applied in the background.",
+      "addedMany_other": "{{count}} areas added; they are applied in the background.",
+      "addFailed": "{{label}} could not be added: {{reason}}",
+      "addedBefore": "Already added: {{labels}}.",
+      "selectVisible": "Select all shown",
+      "clearSelection": "Clear selection",
+      "autoUpdateNeedsMapData": "Automatic updates exist only with map data."
     },
     "categoryGroups": {
       "pois": "Places",
@@ -10473,7 +10498,13 @@
       "unknown_category": "Unknown category.",
       "duplicate_category": "A category is given twice.",
       "unknown_region": "This region is not in the catalogue.",
-      "unexpected": "Unexpected error. Please try again."
+      "unexpected": "Unexpected error. Please try again.",
+      "adoption_pending": "The existing geodata is still being taken over. Areas can be added or changed only after that.",
+      "geodata_unavailable": "Geodata management is not available on this server.",
+      "invalid_request": "The request was invalid.",
+      "invalid_area": "The area is invalid.",
+      "body_too_large": "The request is too large.",
+      "settings_unavailable": "The geodata settings could not be read."
     },
     "storage": {
       "label": "Storage:",
@@ -10551,6 +10582,26 @@
     },
     "source_remove": {
       "file_kept": "The map file {{source}} could not be deleted and was kept on the server. The area was removed anyway. Delete the file manually to free the space."
-    }
+    },
+    "cancelRun": {
+      "title": "Cancel the geodata work for {{label}}?",
+      "message": "Stops the running geodata work. Steps already done are kept; waiting areas are applied with the next run.",
+      "confirm": "Cancel run",
+      "requested": "Cancellation requested"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "up to date",
+      "working": "running",
+      "pending": "waiting",
+      "attention": "needs attention",
+      "failed": "failed",
+      "deleting": "being removed"
+    },
+    "adoption": {
+      "title": "Existing geodata is being taken over",
+      "message": "Until the existing geodata has been taken over into areas, areas cannot be added or changed. The takeover is started by an instance that runs tasks and has every geodata volume mounted (osm, dem, routing, coverage, brouter). If it takes long, check that such an instance is running."
+    },
+    "someFeaturesNotOffered": "Not offered on this server: {{features}}. The server function they need is not set up."
   }
 }

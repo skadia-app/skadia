@@ -12,6 +12,13 @@ export type { ActiveJob }
 /** Task keys of geodata runs whose end changes the areas of the Daten tab. */
 const GEODATA_AREA_TASKS = new Set(['geodata.reconcile', 'geodata.refresh'])
 
+/**
+ * Expert geodata jobs outside the area runs (local segment build, landmark
+ * rebuild, enrichment, elevation import): their end changes cells and
+ * inventory that the area rows show.
+ */
+const GEODATA_EXPERT_JOB_TYPES = new Set(['brouter_segment_build', 'tile_build', 'osm_enrichment', 'dem_import'])
+
 /** Whether the job is a run of a geodata task that changes areas. */
 export function isGeodataAreaJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
   return GEODATA_AREA_TASKS.has(job.task_key ?? '') || GEODATA_AREA_TASKS.has(job.job_type)
@@ -102,7 +109,12 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     return
   }
 
-  if (job.job_type === 'osm_import' || job.job_type === 'osm_enrichment') {
+  if (GEODATA_EXPERT_JOB_TYPES.has(job.job_type)) {
+    invalidateGeodataAreaQueries(queryClient)
+    return
+  }
+
+  if (job.job_type === 'osm_import') {
     queryClient.invalidateQueries({ queryKey: ['osm-status'] })
     return
   }

@@ -1,4 +1,5 @@
-// "Region hinzufügen" and, prefilled, "Funktionen ändern": region choice,
+// "Region hinzufügen" and, prefilled, "Funktionen ändern": region choice
+// (several regions at once when adding),
 // features with presets and requirements, automatic updates, categories as
 // an expert option, and the plan of the change ("Was passiert").
 import { useId, useMemo, useState } from 'react'
@@ -23,6 +24,8 @@ import {
   type UpdateGeoAreaRequest,
   createGeoArea,
   dependentsOf,
+  geodataApiErrorCode,
+  geodataApiStatus,
   fetchGeodataCatalog,
   planGeodataChanges,
   sortFeatures,
@@ -92,8 +95,29 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every(x => b.includes(x))
 }
 
+/** API errors of a plan that do not reject the change itself (it may work moments later). */
+const TRANSIENT_PLAN_ERRORS = new Set(['area_working'])
+
+/** A plan request the server rejected for the change itself (4xx other than transient codes). */
+function planRejected(err: unknown): boolean {
+  const status = geodataApiStatus(err)
+  if (status == null || status < 400 || status >= 500) return false
+  return !TRANSIENT_PLAN_ERRORS.has(geodataApiErrorCode(err) ?? '')
+}
+
+/** Adding one of several regions failed; `created` were added before it. */
+class AddRegionError extends Error {
+  constructor(
+    readonly regionId: string,
+    readonly created: string[],
+    readonly reason: unknown,
+  ) {
+    super(`adding region ${regionId} failed`)
+  }
+}
+
 export default function AreaDialog({ mode, area, areas, offered, defaults, allCategories, onClose }: AreaDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const titleId = useId()
@@ -105,7 +129,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
-  const [regionId, setRegionId] = useState<string | null>(null)
+  const [regionIds, setRegionIds] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [continent, setContinent] = useState('')
   const [features, setFeatures] = useState<GeoFeature[]>(() =>
@@ -137,42 +161,47 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
       .filter(c => !q || c.label.toLocaleLowerCase().includes(q) || c.id.includes(q))
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [catalog, continent, search])
-  const selectedRegion: GeoCatalogEntry | undefined = catalog?.find(c => c.id === regionId)
+  const selectedRegions: GeoCatalogEntry[] = (catalog ?? []).filter(c => regionIds.includes(c.id))
+  const selectableVisible = visibleRegions.filter(r => !r.installed)
+
+  function toggleRegion(id: string, checked: boolean) {
+    setRegionIds(prev => (checked ? [...prev.filter(x => x !== id), id] : prev.filter(x => x !== id)))
+  }
 
   const listedFeatures = sortFeatures([...offered, ...(area?.features ?? [])])
   const hasOSM = features.includes('osm_data')
   const removesOSM = mode === 'edit' && !!area?.features.includes('osm_data') && !hasOSM
 
   // ── Request bodies and the plan of the change ──
-  const categoriesValue = explicitCategories ?? []
-  const createBody: CreateGeoAreaRequest | null =
-    mode === 'add' && regionId
-      ? {
-          kind: 'catalog',
-          region_id: regionId,
-          features,
-          auto_update: autoUpdate,
-          ...(explicitCategories ? { categories: explicitCategories } : {}),
-        }
-      : null
+  // A selection of every category is "all" (empty list): an explicit full
+  // list would miss categories that later versions add.
+  const allSelected = explicitCategories === null || sameSet(explicitCategories, allCategories)
+  const categoriesValue = allSelected ? [] : (explicitCategories ?? [])
+  const createBodyFor = (regionId: string): CreateGeoAreaRequest => ({
+    kind: 'catalog',
+    region_id: regionId,
+    features,
+    // Automatic updates only refresh map data.
+    ...(hasOSM ? { auto_update: autoUpdate } : {}),
+    ...(allSelected ? {} : { categories: categoriesValue }),
+  })
   const patchBody: UpdateGeoAreaRequest = {}
   if (mode === 'edit' && area) {
     if (!sameSet(features, area.features)) patchBody.features = features
-    const storedAll = area.categories.length === 0
-    const nowAll = explicitCategories === null
-    if (storedAll !== nowAll || (!nowAll && !sameSet(categoriesValue, area.categories))) {
+    const storedAll = area.categories.length === 0 || sameSet(area.categories, allCategories)
+    if (storedAll !== allSelected || (!allSelected && !sameSet(categoriesValue, area.categories))) {
       patchBody.categories = categoriesValue
     }
-    if (autoUpdate !== area.auto_update) patchBody.auto_update = autoUpdate
+    if (hasOSM && autoUpdate !== area.auto_update) patchBody.auto_update = autoUpdate
   }
-  const hasChanges = mode === 'add' ? createBody !== null : Object.keys(patchBody).length > 0
+  const hasChanges = mode === 'add' ? regionIds.length > 0 : Object.keys(patchBody).length > 0
   // Only feature and category changes cause work; automatic updates alone need no plan.
   const planNeeded =
-    mode === 'add' ? createBody !== null : patchBody.features !== undefined || patchBody.categories !== undefined
+    mode === 'add' ? regionIds.length > 0 : patchBody.features !== undefined || patchBody.categories !== undefined
   const changes: GeoPlanChange[] = !planNeeded
     ? []
-    : mode === 'add' && createBody
-      ? [{ op: 'add', id: createBody.region_id, area: createBody }]
+    : mode === 'add'
+      ? regionIds.map(id => ({ op: 'add', id, area: createBodyFor(id) }))
       : area
         ? [{ op: 'update', id: area.id, area: patchBody }]
         : []
@@ -190,30 +219,71 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const plan = planNeeded ? planQuery.data : undefined
   const planBlocks = planCurrent && plan !== undefined && !plan.ok && !ignoreDisk
   const planPending = planNeeded && !planCurrent && !planQuery.isError
+  // A change the server rejects (unknown category, function not offered, …)
+  // would fail the same way on submit.
+  const planRefused = planNeeded && planQuery.isError && planRejected(planQuery.error)
+
+  const regionLabel = (id: string) => catalog?.find(c => c.id === id)?.label ?? id
+  const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
+
+  const invalidateAreas = () => {
+    queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+  }
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (): Promise<number> => {
       const override = plan && !plan.ok && ignoreDisk ? { ignore_disk_check: true } : {}
       if (mode === 'add') {
-        if (!createBody) throw new Error('no region')
-        return createGeoArea({ ...createBody, ...override })
+        if (regionIds.length === 0) throw new Error('no region')
+        // One request per region, in order; the first refusal stops the rest.
+        const created: string[] = []
+        for (const id of regionIds) {
+          try {
+            await createGeoArea({ ...createBodyFor(id), ...override })
+          } catch (err) {
+            throw new AddRegionError(id, created, err)
+          }
+          created.push(id)
+        }
+        return created.length
       }
       if (!area) throw new Error('no area')
-      return updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
+      await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
+      return 1
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
-      queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
-      queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+    onSuccess: count => {
+      invalidateAreas()
       addToast({
         type: 'success',
-        title: mode === 'add' ? t('geodata.dialog.added') : t('geodata.dialog.saved'),
+        title:
+          mode === 'add'
+            ? count > 1
+              ? t('geodata.dialog.addedMany', { count })
+              : t('geodata.dialog.added')
+            : t('geodata.dialog.saved'),
       })
       onClose()
     },
     onError: err => {
       setConfirmRemoveOSM(false)
-      setSubmitError(geodataApiErrorText(err))
+      if (!(err instanceof AddRegionError)) {
+        setSubmitError(geodataApiErrorText(err))
+        return
+      }
+      const reason = geodataApiErrorText(err.reason)
+      const failedText = t('geodata.dialog.addFailed', { label: regionLabel(err.regionId), reason })
+      if (err.created.length === 0) {
+        setSubmitError(failedText)
+        return
+      }
+      // Keep only the regions that were not added; the added ones are areas now.
+      invalidateAreas()
+      setRegionIds(prev => prev.filter(id => !err.created.includes(id)))
+      setSubmitError(
+        `${t('geodata.dialog.addedBefore', { labels: listFormat.format(err.created.map(regionLabel)) })} ${failedText}`,
+      )
     },
   })
 
@@ -243,16 +313,17 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
     saveMutation.mutate()
   }
 
-  const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? catalog?.find(c => c.id === id)?.label ?? id
+  const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? regionLabel(id)
   const selectedCats = explicitCategories ?? [...allCategories]
   const impacts = explicitCategories ? categoryImpacts(selectedCats, features, allCategories) : []
   const canSubmit =
     hasChanges &&
     features.length > 0 &&
-    (mode === 'edit' || regionId !== null) &&
+    (mode === 'edit' || regionIds.length > 0) &&
     !(hasOSM && explicitCategories !== null && explicitCategories.length === 0) &&
     !planBlocks &&
     !planPending &&
+    !planRefused &&
     !saveMutation.isPending
 
   return (
@@ -321,16 +392,15 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                             r.installed
                               ? 'text-neutral-400 dark:text-neutral-500'
                               : 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/60'
-                          } ${regionId === r.id ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
+                          } ${regionIds.includes(r.id) ? 'bg-neutral-100 dark:bg-neutral-800' : ''}`}
                         >
                           <span className="flex items-center gap-2">
                             <input
-                              type="radio"
-                              name="geodata-region"
+                              type="checkbox"
                               value={r.id}
-                              checked={regionId === r.id}
+                              checked={regionIds.includes(r.id)}
                               disabled={r.installed}
-                              onChange={() => setRegionId(r.id)}
+                              onChange={e => toggleRegion(r.id, e.target.checked)}
                             />
                             {r.label}
                             {r.installed && (
@@ -348,9 +418,32 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                   </ul>
                 )}
               </div>
-              {selectedRegion && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                <button
+                  type="button"
+                  className="underline underline-offset-2 text-neutral-600 dark:text-neutral-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={selectableVisible.every(r => regionIds.includes(r.id))}
+                  onClick={() =>
+                    setRegionIds(prev => [
+                      ...prev,
+                      ...selectableVisible.map(r => r.id).filter(id => !prev.includes(id)),
+                    ])
+                  }
+                >
+                  {t('geodata.dialog.selectVisible')}
+                </button>
+                <button
+                  type="button"
+                  className="underline underline-offset-2 text-neutral-600 dark:text-neutral-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={regionIds.length === 0}
+                  onClick={() => setRegionIds([])}
+                >
+                  {t('geodata.dialog.clearSelection')}
+                </button>
+              </div>
+              {selectedRegions.length > 0 && (
                 <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                  {t('geodata.dialog.selected', { label: selectedRegion.label })}
+                  {t('geodata.dialog.selected', { label: listFormat.format(selectedRegions.map(r => r.label)) })}
                 </p>
               )}
             </fieldset>
@@ -418,10 +511,16 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
             )}
           </fieldset>
 
-          <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
-            <input id={autoId} type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} />
-            <label htmlFor={autoId}>{t('geodata.dialog.autoUpdate')}</label>
-          </div>
+          {hasOSM ? (
+            <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
+              <input id={autoId} type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} />
+              <label htmlFor={autoId}>{t('geodata.dialog.autoUpdate')}</label>
+            </div>
+          ) : (
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t('geodata.dialog.autoUpdateNeedsMapData')}
+            </p>
+          )}
 
           {hasOSM && (
             <div>
@@ -451,12 +550,14 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                   </div>
                   {explicitCategories !== null && (
                     <>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                        {t('geodata.categoriesCount', {
-                          count: explicitCategories.length,
-                          total: allCategories.length,
-                        })}
-                      </p>
+                      {!allSelected && (
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          {t('geodata.categoriesCount', {
+                            count: explicitCategories.length,
+                            total: allCategories.length,
+                          })}
+                        </p>
+                      )}
                       {CATEGORY_GROUPS.map(g => {
                         const ids = allCategories.filter(c => categoryGroup(c) === g)
                         if (ids.length === 0) return null
@@ -508,7 +609,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
               <PlanPreview
                 plan={plan}
                 loading={planPending}
-                error={planQuery.isError}
+                error={planQuery.isError ? planQuery.error : undefined}
                 areaLabel={areaLabel}
                 ignoreDisk={ignoreDisk}
                 onIgnoreDiskChange={setIgnoreDisk}

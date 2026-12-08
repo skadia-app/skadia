@@ -1,5 +1,6 @@
 // Localized labels and formatting for the geodata areas of the Daten tab.
 import { i18n } from '@/i18n/i18n'
+import { ApiError } from '@/api/client'
 import {
   GEO_ERROR_CODES,
   type GeoArea,
@@ -251,25 +252,28 @@ export function missingSpaceText(params: Record<string, unknown> | null | undefi
   return parts.length > 0 ? parts.join('; ') : null
 }
 
-function timeoutHours(params: Record<string, unknown> | null | undefined): number | null {
-  const hours = num(params?.limit_hours)
-  if (hours != null) return hours
-  const seconds = num(params?.limit_seconds)
-  return seconds != null ? Math.round(seconds / 3600) : null
-}
+/** Error codes whose text names the step; without a known step they use the `…NoStep` text. */
+const STEP_TEXT_CODES = new Set<string>([
+  GEO_ERROR_CODES.interrupted,
+  GEO_ERROR_CODES.cancelled,
+  'step_failed',
+  'step_unavailable',
+])
 
 /** Readable text of an area's last error. */
 export function areaErrorText(err: GeoErrorInfo): string {
   const params = err.params ?? {}
+  const key = `geodata.errors.${err.code.replace(/\./g, '_')}`
+  if (!err.step && STEP_TEXT_CODES.has(err.code) && i18n.exists(`${key}NoStep`)) {
+    return i18n.t(`${key}NoStep`)
+  }
   const step = stepLabel(err.step)
   switch (err.code) {
-    case GEO_ERROR_CODES.interrupted:
-      return i18n.t('geodata.errors.interrupted', { step })
-    case GEO_ERROR_CODES.cancelled:
-      return i18n.t('geodata.errors.cancelled', { step })
     case GEO_ERROR_CODES.timeout: {
-      const hours = timeoutHours(params)
-      return hours != null ? i18n.t('geodata.errors.timeout', { hours }) : i18n.t('geodata.errors.timeoutNoLimit')
+      const seconds = num(params.limit_seconds)
+      return seconds != null && seconds > 0
+        ? i18n.t('geodata.errors.timeout', { duration: formatApproxDuration(seconds) })
+        : i18n.t('geodata.errors.timeoutNoLimit')
     }
     case GEO_ERROR_CODES.diskLow: {
       const free = num(params.free_bytes)
@@ -291,7 +295,6 @@ export function areaErrorText(err: GeoErrorInfo): string {
     default:
       break
   }
-  const key = `geodata.errors.${err.code.replace(/\./g, '_')}`
   if (i18n.exists(key)) {
     const volume = typeof params.volume === 'string' ? volumeLabel(params.volume) : undefined
     return i18n.t(key, { ...params, step, ...(volume ? { volume } : {}) })
@@ -308,10 +311,17 @@ export function redownloadBytes(area: GeoArea): number | null {
   return sizes.length > 0 ? sizes.reduce((a, b) => a + b, 0) : null
 }
 
+/** Labels of the area ids in `value` as a readable list; empty when there are none. */
+function areaList(value: unknown, areaLabel: (id: string) => string): string {
+  if (!Array.isArray(value)) return ''
+  const labels = value.filter((v): v is string => typeof v === 'string').map(areaLabel)
+  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(labels)
+}
+
 /** Readable text of a plan warning. */
 export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => string): string {
   const params = w.params ?? {}
-  const id = typeof params.id === 'string' ? params.id : typeof params.area === 'string' ? params.area : null
+  const id = typeof params.area === 'string' ? params.area : null
   const area = id ? areaLabel(id) : ''
   switch (w.code) {
     case 'long_run':
@@ -324,18 +334,55 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
         area,
         size: formatBytes(num(params.download_bytes)),
       })
+    case 'source_shared':
+    case 'shared_cells':
+      return i18n.t(`geodata.planWarnings.${w.code}`, { area, areas: areaList(params.areas, areaLabel) })
+    case 'size_unknown':
+      return i18n.t('geodata.planWarnings.size_unknown', {
+        source: typeof params.source === 'string' ? areaLabel(params.source) : '',
+      })
     default: {
       const key = `geodata.planWarnings.${w.code}`
-      return i18n.exists(key)
-        ? i18n.t(key, { ...params, area })
-        : i18n.t('geodata.planWarnings.unknown', { code: w.code })
+      return i18n.exists(key) ? i18n.t(key, { area }) : i18n.t('geodata.planWarnings.unknown', { code: w.code })
     }
   }
 }
+
+/**
+ * Plan warnings that need a decision before the change starts; the others
+ * are informational and never open a confirmation on their own.
+ */
+export const DECISION_PLAN_WARNINGS: ReadonlySet<string> = new Set([
+  'redownload_needed',
+  'long_run',
+  'source_shared',
+  'categories_unknown',
+])
 
 /** Localized text for an error of the geodata admin API. */
 export function geodataApiErrorText(err: unknown): string {
   const code = geodataApiErrorCode(err)
   if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
+  return i18n.t('geodata.apiErrors.unexpected')
+}
+
+/**
+ * Localized reason of a failed expert action: the job message code of the
+ * response (e.g. a job of this type already runs), a geodata API code, or
+ * the server's diagnostic message.
+ */
+export function expertActionErrorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    const json = err.json ?? {}
+    const messageCode = json.message_code
+    if (typeof messageCode === 'string' && i18n.exists(messageCode)) {
+      const params = json.params && typeof json.params === 'object' ? (json.params as Record<string, unknown>) : {}
+      return i18n.t(messageCode, params)
+    }
+    const code = geodataApiErrorCode(err)
+    if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
+    const message = typeof json.message === 'string' ? json.message : typeof json.error === 'string' ? json.error : null
+    if (message) return i18n.t('geodata.errors.withMessage', { message })
+  }
   return i18n.t('geodata.apiErrors.unexpected')
 }

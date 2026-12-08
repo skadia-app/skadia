@@ -588,7 +588,7 @@
       "hgtTiles": "HGT-Kacheln",
       "statusUnknown": "Höhendaten-Status unbekannt – er wird beim nächsten Lauf der Gebiete mit Höhendaten ermittelt",
       "incomplete": "DEM-Daten unvollständig - für Routing-Tiles erforderlich",
-      "noImportedRegions": "Keine importierten Regionen. DEM-Kacheln werden nach dem OSM-Import verfügbar.",
+      "noImportedRegions": "Noch keine Höhendaten installiert. Wähle bei einem Gebiet im Tab „Daten“ die Funktion „Höhendaten“.",
       "sourcesSummary": "Elevation-Datenquellen ({{count}} DB-Raster-Kacheln)",
       "source": "Quelle",
       "resolution": "Auflösung",
@@ -1718,7 +1718,7 @@
       "dem": {
         "description": "Digitales Höhenmodell für Höhenkorrektur und Routing.",
         "active": "DEM aktiv",
-        "missingArtifacts": "Höhendaten sind konfiguriert, aber die Korrektur-Artefakte sind aktuell nicht verfügbar. Downloads bleiben verfügbar."
+        "missingArtifacts": "Höhendaten sind konfiguriert, aber noch nicht installiert. Wähle bei einem Gebiet die Funktion „Höhendaten“, um sie zu laden."
       },
       "offline": {
         "title": "Kachel-Server und Offline-Karte",
@@ -10211,7 +10211,9 @@
       "derivedFrom": "Routing-Daten basieren auf Kartendaten vom {{date}}",
       "derivedOutdated": "Routing-Daten basieren auf älteren Kartendaten",
       "slowUpdate": "Update dauert ca. {{duration}}, länger als der Zeitplan (alle {{period}}): wird etwa alle {{every}} aktualisiert",
-      "nextAttempt": "nächster automatischer Versuch: {{time}}"
+      "nextAttempt": "nächster automatischer Versuch: {{time}}",
+      "timeLimit": "Zeitlimit für Kartenarbeit:",
+      "diskRechecked": "Der Speicherplatz wird bei jedem automatischen Versuch erneut geprüft."
     },
     "age": {
       "days_one": "{{count}} Tag",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Automatische Updates aus",
       "delete": "Entfernen",
       "allCategories": "alle Kategorien",
-      "more": "Weitere Aktionen für {{label}}"
+      "more": "Weitere Aktionen für {{label}}",
+      "cancelRun": "Abbrechen"
     },
     "steps": {
       "source_fetch": "Kartendatei laden",
@@ -10252,7 +10255,7 @@
       "finalize": "Abschluss",
       "osm_remove": "Kartendaten entfernen",
       "source_remove": "Kartendatei löschen",
-      "unknown": "unbekanntem Schritt"
+      "unknown": "unbekannter Schritt"
     },
     "planSteps": {
       "source_fetch": "Kartendatei laden",
@@ -10283,8 +10286,8 @@
     "errors": {
       "interrupted": "Unterbrochen bei {{step}}",
       "cancelled": "Abgebrochen bei {{step}}",
-      "timeout": "Zeitlimit von {{hours}} h überschritten",
-      "timeoutNoLimit": "Zeitlimit überschritten",
+      "timeout": "Zeitlimit ({{duration}}) überschritten. Erhöhe unter Aufgaben das Zeitlimit für Kartenarbeit oder schalte es ab (0), dann „Erneut versuchen“.",
+      "timeoutNoLimit": "Zeitlimit überschritten. Erhöhe unter Aufgaben das Zeitlimit für Kartenarbeit oder schalte es ab (0), dann „Erneut versuchen“.",
       "disk_low": "Gestoppt, weil der Speicherplatz knapp wurde (noch {{free}} frei)",
       "disk_lowNoAmount": "Gestoppt, weil der Speicherplatz knapp wurde",
       "insufficient_disk": "Nicht genug Speicherplatz: es fehlen {{missing}}",
@@ -10323,7 +10326,13 @@
       "routing_tiles_failed": "Das Erstellen der Routing-Kacheln ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "routing_rebuild_in_progress": "Auf diesem Server werden bereits Routing-Kacheln erstellt. Warte, bis das abgeschlossen ist, und versuche es dann erneut.",
       "osm_remove_failed": "Das Entfernen der Kartendaten ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
-      "step_failed": "Der Schritt „{{step}}“ ist fehlgeschlagen. Details stehen im Server-Log."
+      "step_failed": "Der Schritt „{{step}}“ ist fehlgeschlagen. Details stehen im Server-Log.",
+      "interruptedNoStep": "Unterbrochen",
+      "cancelledNoStep": "Abgebrochen",
+      "step_failedNoStep": "Ein Schritt ist fehlgeschlagen. Details stehen im Server-Log.",
+      "step_unavailableNoStep": "Ein Schritt ist auf diesem Server nicht verfügbar, weil diese Instanz ohne die nötige Funktion läuft. Führe das Update auf einer Instanz aus, die sie bietet.",
+      "osm_import_failed": "Import der Kartendaten fehlgeschlagen. Details stehen im Server-Log.",
+      "categories_unknown": "Keine der gewählten Kategorien gibt es in dieser Version. Wähle unter „Funktionen ändern“ die Kategorien neu."
     },
     "plan": {
       "title": "Was passiert",
@@ -10338,16 +10347,25 @@
       "duration": "ca. {{duration}}",
       "basisDefault": "Grobe Schätzung",
       "basisMeasured": "Schätzung aus bisherigen Läufen auf diesem Server",
-      "notEnoughSpace": "Nicht genug Platz auf dem Laufwerk für {{volumes}}: es fehlen {{missing}} (benötigt {{need}}, frei {{free}}).",
+      "notEnoughSpace": "Nicht genug Platz auf dem Laufwerk für {{volumes}}: es fehlen {{missing}} (frei {{free}}; gerechnet mit Sicherheitsreserve).",
       "ignoreDisk": "Trotzdem starten (Speicherprüfung überspringen)",
-      "ignoreDiskHint": "Gilt nur für diesen Versuch. Läuft das Laufwerk währenddessen voll, wird der Lauf gestoppt."
+      "ignoreDiskHint": "Gilt nur für diesen Versuch. Läuft das Laufwerk währenddessen voll, wird der Lauf gestoppt.",
+      "notEnoughSpaceNoAmount": "Nicht genug Platz auf dem Laufwerk für {{volumes}} (frei {{free}}; gerechnet mit Sicherheitsreserve).",
+      "freed": "gibt {{size}} frei",
+      "conditional": "(nur wenn neue Daten)",
+      "conditionalNote": "Schritte „nur wenn neue Daten“ laufen nur, wenn das Update neue Kartendaten bringt; die Angaben sind eine obere Schätzung.",
+      "rejected": "So nicht möglich: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dauert ca. {{duration}}. Währenddessen läuft keine andere Geodaten-Arbeit; ein Neustart des Servers während Import oder Anreichern lässt diesen Schritt neu beginnen.",
       "redownload_needed": "{{area}}: Kartendatei zu alt für ein Update — sie wird vollständig neu geladen ({{size}}).",
-      "shared_cells": "{{area}}: Benachbarte Zellen anderer Gebiete werden eventuell neu gebaut.",
+      "shared_cells": "{{area}}: Zellen, die auch {{areas}} nutzt, werden neu gebaut.",
       "database_unchecked": "Der Speicherplatz der Datenbank kann nicht geprüft werden; die Angaben zur Datenbank sind nur ein Hinweis.",
-      "unknown": "Hinweis: {{code}}"
+      "unknown": "Hinweis: {{code}}",
+      "source_shared": "{{area}}: Die Kartendatei bleibt erhalten, weil {{areas}} sie nutzt.",
+      "size_unknown": "Die Größe der Kartendatei {{source}} ist unbekannt; Download und Speicherplatz sind ohne sie gerechnet.",
+      "disk_check_failed": "Der freie Speicherplatz konnte nicht auf jedem Laufwerk geprüft werden.",
+      "categories_unknown": "{{area}}: Keine der gewählten Kategorien gibt es in dieser Version; der Import schlägt fehl, bis du die Kategorien neu wählst."
     },
     "presets": {
       "all": "Alles (Server-Standard)",
@@ -10380,7 +10398,14 @@
       "add": "Hinzufügen",
       "save": "Speichern",
       "added": "Gebiet hinzugefügt; es wird im Hintergrund angewendet.",
-      "saved": "Änderung gespeichert."
+      "saved": "Änderung gespeichert.",
+      "addedMany_one": "{{count}} Gebiet hinzugefügt; es wird im Hintergrund angewendet.",
+      "addedMany_other": "{{count}} Gebiete hinzugefügt; sie werden im Hintergrund angewendet.",
+      "addFailed": "{{label}} konnte nicht hinzugefügt werden: {{reason}}",
+      "addedBefore": "Bereits hinzugefügt: {{labels}}.",
+      "selectVisible": "Alle angezeigten auswählen",
+      "clearSelection": "Auswahl aufheben",
+      "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten."
     },
     "categoryGroups": {
       "pois": "Orte",
@@ -10473,7 +10498,13 @@
       "unknown_category": "Unbekannte Kategorie.",
       "duplicate_category": "Eine Kategorie ist doppelt angegeben.",
       "unknown_region": "Diese Region gibt es im Katalog nicht.",
-      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut."
+      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut.",
+      "adoption_pending": "Die vorhandenen Geodaten werden noch übernommen. Gebiete lassen sich erst danach hinzufügen oder ändern.",
+      "geodata_unavailable": "Die Geodaten-Verwaltung ist auf diesem Server nicht verfügbar.",
+      "invalid_request": "Die Anfrage war ungültig.",
+      "invalid_area": "Das Gebiet ist ungültig.",
+      "body_too_large": "Die Anfrage ist zu groß.",
+      "settings_unavailable": "Die Einstellungen der Geodaten konnten nicht gelesen werden."
     },
     "storage": {
       "label": "Speicher:",
@@ -10551,6 +10582,26 @@
     },
     "source_remove": {
       "file_kept": "Die Kartendatei {{source}} konnte nicht gelöscht werden und blieb auf dem Server erhalten. Das Gebiet wurde trotzdem entfernt. Lösche die Datei von Hand, um den Speicherplatz freizugeben."
-    }
+    },
+    "cancelRun": {
+      "title": "Geodaten-Arbeit für {{label}} abbrechen?",
+      "message": "Stoppt die laufende Geodaten-Arbeit. Bereits fertige Schritte bleiben erhalten; wartende Gebiete werden beim nächsten Lauf angewendet.",
+      "confirm": "Lauf abbrechen",
+      "requested": "Abbruch angefordert"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "aktuell",
+      "working": "läuft",
+      "pending": "wartet",
+      "attention": "braucht Aufmerksamkeit",
+      "failed": "fehlgeschlagen",
+      "deleting": "wird entfernt"
+    },
+    "adoption": {
+      "title": "Vorhandene Geodaten werden übernommen",
+      "message": "Bis die vorhandenen Geodaten in Gebiete übernommen sind, lassen sich Gebiete nicht hinzufügen oder ändern. Die Übernahme startet eine Instanz, die Aufgaben ausführt und alle Geodaten-Laufwerke eingebunden hat (osm, dem, routing, coverage, brouter). Dauert sie an, prüfe, ob eine solche Instanz läuft."
+    },
+    "someFeaturesNotOffered": "Nicht angeboten auf diesem Server: {{features}}. Die dafür nötige Server-Funktion ist nicht eingerichtet."
   }
 }

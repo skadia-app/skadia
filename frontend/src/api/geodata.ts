@@ -70,6 +70,7 @@ export const GEO_ERROR_CODES = {
   sourceMissing: 'source_missing',
   noData: 'no_data',
   failedBeforeAdoption: 'failed_before_adoption',
+  categoriesUnknown: 'categories_unknown',
 } as const
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -158,14 +159,16 @@ export interface GeoArea {
   /** First step not yet done of an attempt that an orderly restart stopped. */
   continues_at?: GeoStep | string | null
   update: GeoAreaUpdate
+  /** Job id of the run that applies the area right now; cancelling it stops the geodata work. */
+  working_job_id?: string | null
 }
 
-export type GeoPlanOp = 'add' | 'update' | 'remove' | 'refresh' | 'redownload' | 'rebuild' | 'reimport'
+export type GeoPlanOp = 'add' | 'update' | 'remove' | 'refresh' | 'redownload' | 'rebuild' | 'reimport' | 'retry'
 
 /**
  * Hypothetical change for a plan: `add` carries the create body in `area`
  * (its `region_id` names the new area), `update` the patch body for `id`,
- * the other ops only `id`.
+ * the other ops only `id` (`retry`: the area as stored, with its pending work).
  */
 export interface GeoPlanChange {
   op: GeoPlanOp
@@ -190,17 +193,27 @@ export interface GeoPlanStep {
   database_transient?: number | null
   seconds?: number | null
   basis: GeoPlanBasis
+  /** Space a removal step gives back. */
+  freed_bytes?: number | null
+  /** The step runs only when the update brings new data; its figures are an upper estimate. */
+  conditional?: boolean
 }
 
 export interface GeoPlanArea {
   id: string
   steps: GeoPlanStep[]
+  /** Estimated duration of the area; the figure the time limit and `long_run` use. */
+  seconds: number
+  basis: GeoPlanBasis
 }
 
 export interface GeoPlanFilesystem {
   volumes: string[]
+  /** Persistent plus largest transient need, without margin and reserve. */
   need_bytes: number
   free_bytes: number
+  /** Shortfall including margin and reserve; 0 when `ok`. */
+  missing_bytes?: number
   ok: boolean
 }
 
@@ -233,6 +246,12 @@ export interface GeoStorage {
   database: { osm_bytes: number }
   /** OSM rows that belong to no region (imports without a region). */
   unassigned_osm_rows: number
+  /**
+   * The existing geodata of the server has been taken over into areas.
+   * Until then areas cannot be added or changed. Absent on servers that
+   * do not report it, which counts as adopted.
+   */
+  adopted?: boolean
 }
 
 export interface GeoDefaults {
@@ -324,7 +343,7 @@ export interface GeoCellsBox {
 export interface AvailableGeoArea {
   label: string
   kind: GeoAreaKind
-  /** Features whose state is `ok`. */
+  /** Features whose data is in place; they stay listed while a refresh or re-import runs. */
   features: GeoFeature[]
   source_timestamp: string | null
   cells: GeoCellsBox | null

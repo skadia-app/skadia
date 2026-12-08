@@ -3,7 +3,7 @@
 // next scheduled update, free space, and the collapsible sections
 // Statistik, Dienste, Server-Standard, Höhendaten-Details and
 // Experten-Aktionen.
-import { useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +20,7 @@ import { ExpertActionsPanel } from '@/components/geodata/ExpertActionsPanel'
 import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
 import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import {
+  DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
   featureLabel,
   formatBytes,
@@ -41,6 +42,7 @@ import {
   type GeoPlanOp,
   deleteGeoArea,
   dependentsOf,
+  geodataApiErrorCode,
   fetchGeoAreas,
   fetchGeodataDefaults,
   fetchGeodataStorage,
@@ -51,7 +53,7 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { fetchOSMStatus } from '@/api/osm'
-import { fetchTaskSchedules } from '@/api/tasks'
+import { cancelTaskRun, fetchTaskSchedules } from '@/api/tasks'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { describeTiming } from '@/lib/taskLabels'
@@ -73,18 +75,22 @@ const linkButtonClass = 'underline underline-offset-2 cursor-pointer hover:text-
 
 function Collapsible({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
+  const contentId = useId()
   return (
     <section className="rounded-xl border border-neutral-200 dark:border-neutral-800">
       <button
         type="button"
         className="flex w-full items-center gap-1.5 px-4 py-3 text-left text-sm font-medium text-neutral-800 dark:text-neutral-200 cursor-pointer"
         aria-expanded={open}
+        aria-controls={contentId}
         onClick={() => setOpen(o => !o)}
       >
         {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
         {title}
       </button>
-      {open && <div className="space-y-3 px-4 pb-4">{children}</div>}
+      <div id={contentId} hidden={!open} className="space-y-3 px-4 pb-4">
+        {open && children}
+      </div>
     </section>
   )
 }
@@ -170,18 +176,26 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
 
 // ── Action confirmation with its plan ────────────────────────────────────────
 
+/** Row actions that request work (all but cancelling a run). */
+type WorkAction = Exclude<AreaRowAction, 'cancel'>
+
 interface PendingAction {
   area: GeoArea
-  action: AreaRowAction
+  action: WorkAction
   plan: GeoPlan | undefined
   planFailed: boolean
+  /** Error of the failed plan request; a refused change names its reason. */
+  planError?: unknown
   ignoreDisk: boolean
 }
 
 function hasWarning(plan: GeoPlan | undefined, code: string, areaId: string): boolean {
-  return (plan?.warnings ?? []).some(
-    w => w.code === code && (w.params?.id === undefined || w.params?.id === areaId || w.params?.area === areaId),
-  )
+  return (plan?.warnings ?? []).some(w => w.code === code && w.params?.area === areaId)
+}
+
+/** The plan needs a decision: it does not fit, or it carries a warning that asks for one. */
+function planNeedsDecision(plan: GeoPlan): boolean {
+  return !plan.ok || plan.warnings.some(w => DECISION_PLAN_WARNINGS.has(w.code))
 }
 
 function redownloadSize(plan: GeoPlan | undefined, area: GeoArea): number | null {
@@ -195,8 +209,7 @@ function redownloadSize(plan: GeoPlan | undefined, area: GeoArea): number | null
   return sum > 0 ? sum : null
 }
 
-function planChangeFor(area: GeoArea, action: AreaRowAction): GeoPlanChange | null {
-  if (action === 'retry') return null
+function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
   if (action === 'all_categories') return { op: 'update', id: area.id, area: { categories: [] } }
   return { op: action as GeoPlanOp, id: area.id }
 }
@@ -222,7 +235,15 @@ export default function AdminDataSubTab() {
         : false,
   })
   const areas = areasQuery.data ?? []
-  const { data: storage } = useQuery({ queryKey: GEODATA_STORAGE_KEY, queryFn: fetchGeodataStorage })
+  const { data: storage } = useQuery({
+    queryKey: GEODATA_STORAGE_KEY,
+    queryFn: fetchGeodataStorage,
+    // Watch for the takeover of the existing geodata to finish.
+    refetchInterval: query => (query.state.data?.adopted === false ? ACTIVE_POLL_MS : false),
+  })
+  // Until the existing geodata is taken over, the server refuses area writes
+  // (409 adoption_pending); an older server without the field counts as adopted.
+  const adoptionPending = storage?.adopted === false
   const { data: defaults, isPending: defaultsPending } = useQuery({
     queryKey: GEODATA_DEFAULTS_KEY,
     queryFn: fetchGeodataDefaults,
@@ -248,6 +269,7 @@ export default function AdminDataSubTab() {
   const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; area: GeoArea } | null>(null)
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [deleting, setDeleting] = useState<GeoArea | null>(null)
+  const [cancelling, setCancelling] = useState<GeoArea | null>(null)
   const [busyAreaId, setBusyAreaId] = useState<string | null>(null)
 
   const invalidate = () => {
@@ -259,7 +281,7 @@ export default function AdminDataSubTab() {
     addToast({ type: 'error', title: t('geodata.toasts.actionFailed'), message: geodataApiErrorText(err), duration: 0 })
 
   const actionMutation = useMutation({
-    mutationFn: async ({ area, action, ignoreDisk }: { area: GeoArea; action: AreaRowAction; ignoreDisk: boolean }) => {
+    mutationFn: async ({ area, action, ignoreDisk }: { area: GeoArea; action: WorkAction; ignoreDisk: boolean }) => {
       const options = ignoreDisk ? { ignore_disk_check: true } : {}
       if (action === 'all_categories') {
         await updateGeoArea(area.id, { categories: [], ...options })
@@ -282,6 +304,19 @@ export default function AdminDataSubTab() {
     onError: failed,
   })
 
+  const cancelMutation = useMutation({
+    mutationFn: (jobId: string) => cancelTaskRun(jobId),
+    onSuccess: () => {
+      addToast({ type: 'info', title: t('geodata.cancelRun.requested') })
+      setCancelling(null)
+      invalidate()
+    },
+    onError: err => {
+      setCancelling(null)
+      failed(err)
+    },
+  })
+
   const deleteMutation = useMutation({
     mutationFn: (area: GeoArea) => deleteGeoArea(area.id),
     onSuccess: () => {
@@ -297,24 +332,26 @@ export default function AdminDataSubTab() {
 
   /** Runs a row action after checking its plan; asks first when the plan needs a decision. */
   async function startAction(area: GeoArea, action: AreaRowAction) {
-    const change = planChangeFor(area, action)
-    if (!change) {
-      setBusyAreaId(area.id)
-      actionMutation.mutate({ area, action, ignoreDisk: false })
+    if (action === 'cancel') {
+      setCancelling(area)
       return
     }
     setBusyAreaId(area.id)
     let plan: GeoPlan | undefined
     let planFailed = false
+    let planError: unknown
     try {
-      plan = await planGeodataChanges([change])
-    } catch {
+      plan = await planGeodataChanges([planChangeFor(area, action)])
+    } catch (err) {
       planFailed = true
+      planError = err
     }
+    // Informational warnings (database_unchecked, size_unknown, …) alone do
+    // not ask: updating an area stays one click.
     const needsDecision =
       planFailed ||
-      !plan?.ok ||
-      (plan?.warnings.length ?? 0) > 0 ||
+      plan === undefined ||
+      planNeedsDecision(plan) ||
       action === 'reimport' ||
       action === 'redownload' ||
       action === 'all_categories'
@@ -323,7 +360,7 @@ export default function AdminDataSubTab() {
       return
     }
     setBusyAreaId(null)
-    setPending({ area, action, plan, planFailed, ignoreDisk: false })
+    setPending({ area, action, plan, planFailed, planError, ignoreDisk: false })
   }
 
   const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? id
@@ -331,7 +368,7 @@ export default function AdminDataSubTab() {
   // ── The decision dialog of a pending action ──
   function renderPending(p: PendingAction) {
     const asksRedownload = p.action === 'refresh' && hasWarning(p.plan, 'redownload_needed', p.area.id)
-    const effectiveAction: AreaRowAction = asksRedownload ? 'redownload' : p.action
+    const effectiveAction: WorkAction = asksRedownload ? 'redownload' : p.action
     const size = asksRedownload || p.action === 'redownload' ? redownloadSize(p.plan, p.area) : null
     const blocked = p.plan !== undefined && !p.plan.ok && !p.ignoreDisk
     const title = asksRedownload
@@ -354,7 +391,11 @@ export default function AdminDataSubTab() {
             </p>
           )}
           {p.planFailed ? (
-            <p className="text-sm text-amber-700 dark:text-amber-400">{t('geodata.plan.loadError')}</p>
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              {geodataApiErrorCode(p.planError)
+                ? t('geodata.plan.rejected', { reason: geodataApiErrorText(p.planError) })
+                : t('geodata.plan.loadError')}
+            </p>
           ) : (
             <PlanPreview
               plan={p.plan}
@@ -409,6 +450,14 @@ export default function AdminDataSubTab() {
   }
 
   const canAdd = offered.length > 0
+  const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
+
+  const openTasks = () =>
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      next.set('section', 'tasks')
+      return next
+    })
 
   return (
     <div className="space-y-6">
@@ -418,7 +467,7 @@ export default function AdminDataSubTab() {
             type="button"
             className={primaryButtonClass}
             // The dialog starts from the server standard: wait until it is known.
-            disabled={!canAdd || defaultsPending}
+            disabled={!canAdd || defaultsPending || adoptionPending}
             onClick={() => setDialog({ mode: 'add' })}
           >
             <Plus size={15} aria-hidden="true" />
@@ -427,8 +476,26 @@ export default function AdminDataSubTab() {
           <StorageSummary storage={storage} />
         </div>
 
+        {adoptionPending && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-sm text-amber-800 dark:text-amber-300"
+          >
+            <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-medium">{t('geodata.adoption.title')}</p>
+              <p className="text-xs">{t('geodata.adoption.message')}</p>
+            </div>
+          </div>
+        )}
+
         {!canAdd && caps && (
           <p className="text-xs text-amber-700 dark:text-amber-400">{t('geodata.noFeatureOffered')}</p>
+        )}
+        {canAdd && notOffered.length > 0 && (
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('geodata.someFeaturesNotOffered', { features: notOffered.map(featureLabel).join(', ') })}
+          </p>
         )}
 
         {storage && storage.unassigned_osm_rows > 0 && (
@@ -456,6 +523,8 @@ export default function AdminDataSubTab() {
             onEdit={area => setDialog({ mode: 'edit', area })}
             onToggleAutoUpdate={area => autoMutation.mutate(area)}
             onDelete={area => setDeleting(area)}
+            onOpenTasks={openTasks}
+            actionsDisabled={adoptionPending}
           />
         )}
 
@@ -469,17 +538,7 @@ export default function AdminDataSubTab() {
               : enabledRefresh.length > 0
                 ? t('geodata.nextUpdateUnknown')
                 : t('geodata.autoUpdatesOff')}{' '}
-            <button
-              type="button"
-              className={linkButtonClass}
-              onClick={() =>
-                setSearchParams(prev => {
-                  const next = new URLSearchParams(prev)
-                  next.set('section', 'tasks')
-                  return next
-                })
-              }
-            >
+            <button type="button" className={linkButtonClass} onClick={openTasks}>
               {t('geodata.changeInTasks')}
             </button>
           </p>
@@ -525,6 +584,16 @@ export default function AdminDataSubTab() {
         />
       )}
       {pending && renderPending(pending)}
+      {cancelling?.working_job_id && (
+        <ConfirmModal
+          title={t('geodata.cancelRun.title', { label: cancelling.label })}
+          message={t('geodata.cancelRun.message')}
+          confirmLabel={t('geodata.cancelRun.confirm')}
+          isPending={cancelMutation.isPending}
+          onConfirm={() => cancelling.working_job_id && cancelMutation.mutate(cancelling.working_job_id)}
+          onClose={() => setCancelling(null)}
+        />
+      )}
       {deleting && (
         <ConfirmModal
           title={t('geodata.delete.title', { label: deleting.label })}

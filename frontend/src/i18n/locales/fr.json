@@ -588,7 +588,7 @@
       "hgtTiles": "Tuiles HGT",
       "statusUnknown": "État des données d'altitude inconnu – il sera déterminé lors de la prochaine exécution des zones avec données d'altitude",
       "incomplete": "Données DEM incomplètes - nécessaires pour les tuiles de routage",
-      "noImportedRegions": "Aucune région importée. Les tuiles DEM seront disponibles après l’import OSM.",
+      "noImportedRegions": "Aucune donnée d'altitude installée pour l'instant. Choisis la fonction « Données d'altitude » pour une zone dans l'onglet « Données ».",
       "sourcesSummary": "Sources d’altitude ({{count}} tuiles raster DB)",
       "source": "Source",
       "resolution": "Résolution",
@@ -1718,7 +1718,7 @@
       "dem": {
         "description": "Modèle numérique d’altitude pour la correction d’altitude et le routage.",
         "active": "DEM actif",
-        "missingArtifacts": "Les données d’altitude sont configurées, mais les artefacts de correction ne sont pas disponibles actuellement. Les téléchargements restent disponibles."
+        "missingArtifacts": "Les données d'altitude sont configurées, mais pas encore installées. Choisis la fonction « Données d'altitude » pour une zone afin de les charger."
       },
       "offline": {
         "title": "Serveur de tuiles et carte hors ligne",
@@ -10211,7 +10211,9 @@
       "derivedFrom": "Les données de routage reposent sur les données cartographiques du {{date}}",
       "derivedOutdated": "Les données de routage reposent sur des données cartographiques plus anciennes",
       "slowUpdate": "Une mise à jour dure environ {{duration}}, plus que la planification (tous les {{period}}) : mise à jour environ tous les {{every}}",
-      "nextAttempt": "prochaine tentative automatique : {{time}}"
+      "nextAttempt": "prochaine tentative automatique : {{time}}",
+      "timeLimit": "Limite de durée du travail cartographique :",
+      "diskRechecked": "L'espace disque est vérifié à nouveau à chaque tentative automatique."
     },
     "age": {
       "days_one": "{{count}} jour",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Désactiver les mises à jour automatiques",
       "delete": "Supprimer",
       "allCategories": "toutes les catégories",
-      "more": "Autres actions pour {{label}}"
+      "more": "Autres actions pour {{label}}",
+      "cancelRun": "Annuler"
     },
     "steps": {
       "source_fetch": "Charger le fichier cartographique",
@@ -10281,10 +10284,10 @@
       "missingOn": "{{amount}} sur le disque pour {{volumes}}"
     },
     "errors": {
-      "interrupted": "Interrompu à l'étape {{step}}",
-      "cancelled": "Annulé à l'étape {{step}}",
-      "timeout": "Limite de temps de {{hours}} h dépassée",
-      "timeoutNoLimit": "Limite de temps dépassée",
+      "interrupted": "Interrompue à l'étape {{step}}",
+      "cancelled": "Annulée à l'étape {{step}}",
+      "timeout": "Limite de durée ({{duration}}) dépassée. Augmente la limite de durée du travail cartographique sous Tâches ou désactive-la (0), puis « Réessayer ».",
+      "timeoutNoLimit": "Limite de durée dépassée. Augmente la limite de durée du travail cartographique sous Tâches ou désactive-la (0), puis « Réessayer ».",
       "disk_low": "Arrêté parce que l'espace disque devenait insuffisant ({{free}} libres)",
       "disk_lowNoAmount": "Arrêté parce que l'espace disque devenait insuffisant",
       "insufficient_disk": "Espace disque insuffisant : il manque {{missing}}",
@@ -10323,7 +10326,13 @@
       "routing_tiles_failed": "La création des tuiles de routage a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
       "routing_rebuild_in_progress": "Des tuiles de routage sont déjà en cours de création sur ce serveur. Attends la fin de l’opération, puis réessaie.",
       "osm_remove_failed": "La suppression des données cartographiques a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
-      "step_failed": "L’étape « {{step}} » a échoué. Les détails figurent dans le journal du serveur."
+      "step_failed": "L’étape « {{step}} » a échoué. Les détails figurent dans le journal du serveur.",
+      "interruptedNoStep": "Interrompue",
+      "cancelledNoStep": "Annulée",
+      "step_failedNoStep": "Une étape a échoué. Les détails figurent dans le journal du serveur.",
+      "step_unavailableNoStep": "Une étape n’est pas disponible sur ce serveur, car cette instance fonctionne sans la fonction requise. Lance la mise à jour sur une instance qui la propose.",
+      "osm_import_failed": "Échec de l'import des données cartographiques. Les détails figurent dans le journal du serveur.",
+      "categories_unknown": "Aucune des catégories choisies n'existe dans cette version. Choisis de nouveau les catégories sous « Modifier les fonctions »."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10338,16 +10347,25 @@
       "duration": "env. {{duration}}",
       "basisDefault": "Estimation grossière",
       "basisMeasured": "Estimation tirée des exécutions précédentes sur ce serveur",
-      "notEnoughSpace": "Pas assez d'espace sur le disque pour {{volumes}} : il manque {{missing}} (nécessaire {{need}}, libre {{free}}).",
+      "notEnoughSpace": "Pas assez d'espace sur le disque pour {{volumes}} : il manque {{missing}} (libre {{free}} ; réserve de sécurité comprise).",
       "ignoreDisk": "Démarrer quand même (ignorer la vérification de l'espace disque)",
-      "ignoreDiskHint": "Vaut uniquement pour cette tentative. Si le disque se remplit entre-temps, l'exécution est arrêtée."
+      "ignoreDiskHint": "Vaut uniquement pour cette tentative. Si le disque se remplit entre-temps, l'exécution est arrêtée.",
+      "notEnoughSpaceNoAmount": "Pas assez d'espace sur le disque pour {{volumes}} (libre {{free}} ; réserve de sécurité comprise).",
+      "freed": "libère {{size}}",
+      "conditional": "(seulement si nouvelles données)",
+      "conditionalNote": "Les étapes « seulement si nouvelles données » ne s'exécutent que si la mise à jour apporte de nouvelles données cartographiques ; les chiffres sont une estimation haute.",
+      "rejected": "Impossible ainsi : {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}} : dure environ {{duration}}. Aucun autre travail sur les géodonnées ne s'exécute pendant ce temps ; un redémarrage du serveur pendant l'import ou l'enrichissement fait recommencer cette étape.",
       "redownload_needed": "{{area}} : fichier cartographique trop ancien pour une mise à jour — il est retéléchargé en entier ({{size}}).",
-      "shared_cells": "{{area}} : des cellules voisines d'autres zones peuvent être reconstruites.",
+      "shared_cells": "{{area}} : les cellules que {{areas}} utilise aussi sont reconstruites.",
       "database_unchecked": "L'espace disque de la base de données ne peut pas être vérifié ; les valeurs de la base de données ne sont qu'indicatives.",
-      "unknown": "Remarque : {{code}}"
+      "unknown": "Remarque : {{code}}",
+      "source_shared": "{{area}} : le fichier cartographique est conservé, car {{areas}} l'utilise.",
+      "size_unknown": "La taille du fichier cartographique {{source}} est inconnue ; le téléchargement et l'espace disque sont calculés sans lui.",
+      "disk_check_failed": "L'espace libre n'a pas pu être vérifié sur tous les disques.",
+      "categories_unknown": "{{area}} : aucune des catégories choisies n'existe dans cette version ; l'import échoue tant que tu ne choisis pas de nouveau les catégories."
     },
     "presets": {
       "all": "Tout (standard du serveur)",
@@ -10380,7 +10398,14 @@
       "add": "Ajouter",
       "save": "Enregistrer",
       "added": "Zone ajoutée ; elle est appliquée en arrière-plan.",
-      "saved": "Modification enregistrée."
+      "saved": "Modification enregistrée.",
+      "addedMany_one": "{{count}} zone ajoutée ; elle est appliquée en arrière-plan.",
+      "addedMany_other": "{{count}} zones ajoutées ; elles sont appliquées en arrière-plan.",
+      "addFailed": "{{label}} n'a pas pu être ajoutée : {{reason}}",
+      "addedBefore": "Déjà ajoutées : {{labels}}.",
+      "selectVisible": "Tout sélectionner (affichées)",
+      "clearSelection": "Effacer la sélection",
+      "autoUpdateNeedsMapData": "Les mises à jour automatiques n'existent qu'avec des données cartographiques."
     },
     "categoryGroups": {
       "pois": "Lieux",
@@ -10473,7 +10498,13 @@
       "unknown_category": "Catégorie inconnue.",
       "duplicate_category": "Une catégorie est indiquée deux fois.",
       "unknown_region": "Cette région ne figure pas dans le catalogue.",
-      "unexpected": "Erreur inattendue. Réessaie."
+      "unexpected": "Erreur inattendue. Réessaie.",
+      "adoption_pending": "Les géodonnées existantes sont encore en cours de reprise. Les zones ne peuvent être ajoutées ou modifiées qu'ensuite.",
+      "geodata_unavailable": "La gestion des géodonnées n'est pas disponible sur ce serveur.",
+      "invalid_request": "La requête n'était pas valide.",
+      "invalid_area": "La zone n'est pas valide.",
+      "body_too_large": "La requête est trop volumineuse.",
+      "settings_unavailable": "Les paramètres des géodonnées n'ont pas pu être lus."
     },
     "storage": {
       "label": "Stockage :",
@@ -10551,6 +10582,26 @@
     },
     "source_remove": {
       "file_kept": "Le fichier de carte {{source}} n’a pas pu être supprimé et reste sur le serveur. La zone a tout de même été retirée. Supprime le fichier manuellement pour libérer l’espace."
-    }
+    },
+    "cancelRun": {
+      "title": "Annuler le travail sur les géodonnées pour {{label}} ?",
+      "message": "Arrête le travail en cours sur les géodonnées. Les étapes déjà terminées sont conservées ; les zones en attente sont appliquées lors de la prochaine exécution.",
+      "confirm": "Annuler l'exécution",
+      "requested": "Annulation demandée"
+    },
+    "stateAnnouncement": "{{label}} : {{state}}",
+    "stateNames": {
+      "ok": "à jour",
+      "working": "en cours",
+      "pending": "en attente",
+      "attention": "demande ton attention",
+      "failed": "en échec",
+      "deleting": "suppression en cours"
+    },
+    "adoption": {
+      "title": "Reprise des géodonnées existantes",
+      "message": "Tant que les géodonnées existantes n'ont pas été reprises dans des zones, les zones ne peuvent pas être ajoutées ou modifiées. La reprise est lancée par une instance qui exécute des tâches et a monté tous les volumes de géodonnées (osm, dem, routing, coverage, brouter). Si elle dure, vérifie qu'une telle instance fonctionne."
+    },
+    "someFeaturesNotOffered": "Non proposé sur ce serveur : {{features}}. La fonction serveur nécessaire n'est pas configurée."
   }
 }
