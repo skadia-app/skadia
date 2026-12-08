@@ -98,10 +98,12 @@ func (h *Handler) StartLeaseJobRunner() {
 	})
 }
 
-// EnqueueValueCheckJob inserts a value_check job for the user and wakes the
-// lease runner. It returns started = false when a value_check job is
-// already running for the user. No route calls it yet; nothing starts a
-// value_check run automatically.
+// EnqueueValueCheckJob inserts a value_check job for the user and wakes
+// this process's lease runner (started by the server; any process's runner
+// claims the job within a tick otherwise). It returns started = false and
+// no id when a value_check job is already running for the user. Only the
+// device value rules apply starts it; nothing starts a value_check run
+// automatically.
 func (h *Handler) EnqueueValueCheckJob(ctx context.Context, userID string, activityIDs []string, dryRun bool) (string, bool, error) {
 	params, err := json.Marshal(database.ValueCheckJobParams{UserID: userID, ActivityIDs: activityIDs, DryRun: dryRun})
 	if err != nil {
@@ -111,8 +113,7 @@ func (h *Handler) EnqueueValueCheckJob(ctx context.Context, userID string, activ
 	if err != nil || !started {
 		return id, started, err
 	}
-	h.StartLeaseJobRunner()
-	leaseRunner.wake()
+	h.wakeLeaseJobs()
 	return id, true, nil
 }
 
