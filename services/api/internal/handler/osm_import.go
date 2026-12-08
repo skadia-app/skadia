@@ -22,6 +22,7 @@ import (
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // Kategorie-Definitionen: ID → betroffene Tabellen.
@@ -80,6 +81,20 @@ func (h *Handler) CancelOSMImport(w http.ResponseWriter, r *http.Request) {
 	jobID := chi.URLParam(r, "jobID")
 	if jobID == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing job ID", r.URL.Path)
+		return
+	}
+	// With the scheduler running, the cancel request reaches the job on
+	// whichever instance owns it; the job then ends its own row.
+	if e := tasks.Default(); e != nil {
+		if err := e.CancelRun(r.Context(), jobID); err != nil {
+			if te, ok := tasks.AsError(err); ok {
+				httputil.WriteJSON(w, te.HTTPStatus(), map[string]string{"error": te.Code})
+				return
+			}
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+			return
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 		return
 	}
 	_, err := h.DB.Pool.Exec(r.Context(),
@@ -187,7 +202,7 @@ func (h *Handler) StartOSMImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		h.runOSMImport(ctx, jobID, userID, validRegions, req)
 	})
 
@@ -257,7 +272,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 
 	if ctx.Err() != nil {
 		slog.Info("osm import: cancelled, skipping post-processing", "job_id", jobID)
-		mainReporter.Fail("cancelled")
+		mainReporter.Fail(legacyJobStopCode(ctx))
 		return
 	}
 
@@ -340,7 +355,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 
 	if ctx.Err() != nil {
 		slog.Info("osm import: cancelled before post-processing", "job_id", jobID)
-		mainReporter.Fail("cancelled")
+		mainReporter.Fail(legacyJobStopCode(ctx))
 		return
 	}
 
@@ -376,13 +391,14 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 		} else {
 			enrichReporter := &jobReporter{db: h.DB, jobID: enrichJobID}
 			enrichDone := make(chan struct{})
-			shutdown.Go(enrichJobID, func(enrichCtx context.Context) {
+			tasks.GoJob(enrichJobID, func(enrichCtx context.Context) {
 				defer close(enrichDone)
 				stopParent := context.AfterFunc(ctx, func() {
 					shutdown.Cancel(enrichJobID)
 				})
 				defer stopParent()
 				pipeline.RunEnrichmentAndSplitting(enrichCtx, regionFilter, enrichReporter)
+				failStoppedJob(enrichCtx, enrichReporter)
 			})
 			<-enrichDone
 			enrichmentFailed = enrichReporter.failed || ctx.Err() != nil
@@ -446,7 +462,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 				err := coverage.RunBuildCoverage(ctx, h.DB.Pool, opts, progressFn)
 				if err != nil {
 					slog.Error("osm import: coverage build failed", "error", err)
-					_ = h.DB.CompleteBackgroundJob(context.Background(), coverageJobID, true, err.Error())
+					_ = h.DB.CompleteBackgroundJob(context.Background(), coverageJobID, true, legacyJobErrorText(ctx, err))
 					coverageFailed = true
 					jobWarnings = append(jobWarnings, "Coverage-Grids fehlgeschlagen: "+err.Error())
 				} else {
@@ -466,9 +482,10 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 			slog.Error("osm import: failed to create enrichment job", "error", err)
 			jobWarnings = append(jobWarnings, "Enrichment konnte nicht gestartet werden: "+err.Error())
 		} else {
-			shutdown.Go(enrichJobID, func(enrichCtx context.Context) {
+			tasks.GoJob(enrichJobID, func(enrichCtx context.Context) {
 				enrichReporter := &jobReporter{db: h.DB, jobID: enrichJobID}
 				pipeline.RunEnrichmentAndSplitting(enrichCtx, regionFilter, enrichReporter)
+				failStoppedJob(enrichCtx, enrichReporter)
 			})
 		}
 	}
@@ -504,7 +521,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 				newTileBuildProgressCallback(h.DB, tilesJobID))
 			if err != nil {
 				slog.Error("osm import: tile build failed", "error", err)
-				_ = h.DB.CompleteBackgroundJob(context.Background(), tilesJobID, true, err.Error())
+				_ = h.DB.CompleteBackgroundJob(context.Background(), tilesJobID, true, legacyJobErrorText(ctx, err))
 				jobWarnings = append(jobWarnings, "Routing-Tiles fehlgeschlagen: "+err.Error())
 			} else {
 				slog.Info("osm import: tile build completed", "job_id", tilesJobID)
@@ -515,7 +532,7 @@ func (h *Handler) runOSMImport(ctx context.Context, jobID, userID string, region
 
 	if ctx.Err() != nil {
 		slog.Info("osm import: cancelled during post-processing", "job_id", jobID)
-		mainReporter.Fail("cancelled")
+		mainReporter.Fail(legacyJobStopCode(ctx))
 		return
 	}
 	mainReporter.CompleteWithError(strings.Join(jobWarnings, "; "))
@@ -656,6 +673,15 @@ func (r *jobReporter) CompleteWithError(errMsg string) {
 	dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = r.reporterOps().CompleteBackgroundJob(dbCtx, r.jobID, false, errMsg)
+}
+
+// failStoppedJob ends the row of a job whose context has ended with the stop
+// code, unless the job's own code already ended it (the completion only
+// matches a running row).
+func failStoppedJob(ctx context.Context, r *jobReporter) {
+	if code := legacyJobStopCode(ctx); code != "" {
+		r.Fail(code)
+	}
 }
 
 // regionReporter wraps a ProgressReporter and captures Fail() and
