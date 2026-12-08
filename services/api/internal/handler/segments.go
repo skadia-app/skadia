@@ -25,6 +25,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 var validSegmentTypes = map[string]struct{}{
@@ -723,20 +724,39 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	// no longer include other users' efforts. Track as background_job (ActiveJobsIndicator).
 	if update.Visibility != nil && *update.Visibility == "private" && existing.Visibility == "public" {
 		entityName := existing.Name
-		jID, _ := h.DB.InsertBackgroundJob(r.Context(), userID, "segment_recompute", &id, &entityName, 1)
-		shutdown.Go("segment-to-private-"+id, func(ctx context.Context) {
-			failed := false
-			if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
-				slog.Warn("update segment: recompute after public→private failed", "segment_id", id, "error", err)
-				failed = true
-			}
-			if jID != "" {
-				h.DB.CompleteBackgroundJob(ctx, jID, failed, "")
-			}
-		})
+		jID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "segment_recompute", &id, &entityName, 1)
+		if err != nil {
+			// Without a row (e.g. another recompute of this user is running)
+			// the counts are still refreshed, just not shown as a job.
+			slog.Warn("update segment: recompute job row not created", "segment_id", id, "error", err)
+			shutdown.Go("segment-to-private-"+id, func(ctx context.Context) {
+				if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
+					slog.Warn("update segment: recompute after public→private failed", "segment_id", id, "error", err)
+				}
+			})
+		} else {
+			tasks.GoJob(jID, func(ctx context.Context) {
+				h.runSegmentToPrivateRecompute(ctx, jID, id)
+			})
+		}
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, segment)
+}
+
+// runSegmentToPrivateRecompute refreshes ranks and counts of a segment that
+// became private. Its job type segment_recompute is resumable: when the
+// process stops or loses the row, the row stays running for the takeover.
+func (h *Handler) runSegmentToPrivateRecompute(ctx context.Context, jobID, segmentID string) {
+	err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID)
+	if keepRowForHandOver(ctx) {
+		slog.Info("update segment: recompute stopped, left for resume", "job_id", jobID, "segment_id", segmentID)
+		return
+	}
+	if err != nil {
+		slog.Warn("update segment: recompute after public→private failed", "segment_id", segmentID, "error", err)
+	}
+	_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, err != nil || ctx.Err() != nil, legacyJobErrorText(ctx, err))
 }
 
 // DeleteSegments bulk-deletes multiple segments owned by the authenticated user.

@@ -276,10 +276,15 @@ func validateMaintenanceDeps(d maintenanceDeps) error {
 }
 
 // installLegacyResumeHooks connects the reaper's resume hooks to the
-// handler. Until the handler provides its resume entry points, the hooks
-// stay unset and the reaper ends orphaned legacy jobs as interrupted.
-func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {}
+// handler: resumable orphaned jobs are taken over and restarted through
+// their resume functions, every other orphan ends as interrupted.
+func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {
+	l.resumable = h.IsResumableJob
+	l.resume = h.ResumeJob
+}
 
 // registerGeodataTasks registers the geodata tasks whose bodies live in the
 // handler (the scheduled OSM update).
-func registerGeodataTasks(register func(tasks.Definition), h *handler.Handler) {}
+func registerGeodataTasks(register func(tasks.Definition), h *handler.Handler, st tasks.SettingsSource) {
+	register(h.OSMUpdateTaskDefinition(st))
+}
