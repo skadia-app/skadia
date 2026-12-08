@@ -849,3 +849,30 @@ func TestReadTileNodes(t *testing.T) {
 		t.Fatalf("missing dir = %+v", got)
 	}
 }
+
+// TestPlan_GenerationOnlyStep: every cell is current but the area's derived
+// generation lags (another area's run rebuilt the shared cells): the steps
+// run to record the generation and show with no cell, space or duration.
+func TestPlan_GenerationOnlyStep(t *testing.T) {
+	a := adoptedArea(FeatureOSMData, FeatureCoverage, FeatureRoutingBadRouter, FeatureElevation)
+	a.DesiredRev = 2
+	a.DerivedGeneration = map[Feature]int64{FeatureCoverage: 0, FeatureRoutingBadRouter: 0}
+	in := planTestInputs(true)
+	for _, k := range []CellKind{KindDEMCell, KindRoutingTile, KindCoverageTile} {
+		in.cells[k] = CellCounts{Present: 2, Total: 2}
+	}
+	in.build = map[CellKind]CellStatus{KindDEMCell: {}, KindRoutingTile: {}, KindCoverageTile: {}}
+	in.tiles = tileNodes{tiles: 10, nodes: 1000}
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepCoverageBuild, StepRoutingTiles}) {
+		t.Fatalf("steps = %v", stepNames(p))
+	}
+	for _, st := range p.Steps {
+		if st.Cells != 0 || st.Seconds != 0 || len(st.Volumes) != 1 || st.Volumes[0].Persistent != 0 || st.Volumes[0].Transient != 0 {
+			t.Fatalf("%s = %+v", st.Step, st)
+		}
+	}
+	if p.Seconds != 0 {
+		t.Fatalf("duration = %v", p.Seconds)
+	}
+}
