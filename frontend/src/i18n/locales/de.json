@@ -10502,9 +10502,15 @@
       "bulkIgnoreHelp": "Behält bei allen offenen Hinweisen den importierten Wert; automatische Korrekturen bleiben unverändert.",
       "bulkRunning": "Werte werden verarbeitet …",
       "bulkNone": "Es gibt nichts zu verarbeiten.",
-      "allOpen": "Alle offenen Einträge",
+      "allOpen": "Alle offenen Einträge (alle Aktivitäten)",
       "bulkDone_one": "{{count}} Wert verarbeitet",
-      "bulkDone_other": "{{count}} Werte verarbeitet"
+      "bulkDone_other": "{{count}} Werte verarbeitet",
+      "bulkSkipped": "{{count}} übersprungen",
+      "allOpenScope": "Gilt für alle Aktivitäten deines Kontos; die übrigen Listenfilter werden nicht berücksichtigt.",
+      "selectionLabel": "Wertprüfung der ausgewählten Aktivitäten",
+      "bulkConfirmHelpSelected": "Bestätigt die offenen automatischen Korrekturen der ausgewählten Aktivitäten; Hinweise bleiben unverändert.",
+      "bulkApplyHelpSelected": "Übernimmt den Vorschlag der offenen Hinweise der ausgewählten Aktivitäten; automatische Korrekturen bleiben unverändert.",
+      "bulkIgnoreHelpSelected": "Behält bei den offenen Hinweisen der ausgewählten Aktivitäten den importierten Wert; automatische Korrekturen bleiben unverändert."
     },
     "split": {
       "requiresRecorded": "Die Höhe dieser Aktivität stammt aus dem Höhenmodell. Zum Teilen wird die aufgezeichnete Höhe wiederhergestellt und das Höhenmodell danach auf Teil 1 erneut angewendet.",

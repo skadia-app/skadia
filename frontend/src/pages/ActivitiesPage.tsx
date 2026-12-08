@@ -25,6 +25,7 @@ import { SportIcon } from '@/components/SportIcon'
 import ActivityFilters, { paramsToFilters, filtersToParams, filtersToApiParams } from '@/components/ActivityFilters'
 import type { ActivityFilterState } from '@/components/ActivityFilters'
 import RecomputeModal from '@/components/RecomputeModal'
+import ValueReviewBulkBar from '@/components/ValueReviewBulkBar'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
 import SportConflictBadge from '@/components/SportConflictBadge'
 import SportConflictModal from '@/components/SportConflictModal'
@@ -1707,9 +1708,15 @@ export default function ActivitiesPage() {
         </div>
       )}
 
+      {/* Value check decisions for every open entry; only with the open-review
+          filter and without a selection (with one they join the selection bar). */}
+      {filters.valueReviewOpen && selectedIds.size === 0 && <ValueReviewBulkBar selectedIds={[]} />}
+
       {/* Bulk action bar. */}
       {selectedIds.size > 0 && (
-        <div className="sticky bottom-0 z-20 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
+        <div
+          className={`sticky bottom-0 z-20 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]${filters.valueReviewOpen ? ' flex-wrap' : ''}`}
+        >
           <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mr-auto">
             {t('activities.selectionBar.selected', { count: selectedIds.size })}
           </span>
@@ -1768,6 +1775,9 @@ export default function ActivitiesPage() {
             </svg>
             {t('activities.selectionBar.delete')}
           </button>
+          {filters.valueReviewOpen && (
+            <ValueReviewBulkBar embedded selectedIds={[...selectedIds]} onDone={clearSelection} />
+          )}
         </div>
       )}
 

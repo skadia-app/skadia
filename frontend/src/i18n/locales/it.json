@@ -10502,9 +10502,15 @@
       "bulkIgnoreHelp": "Mantiene il valore importato per ogni segnalazione aperta; le correzioni automatiche restano invariate.",
       "bulkRunning": "Elaborazione dei valori in corso …",
       "bulkNone": "Non c'è nulla da elaborare.",
-      "allOpen": "Tutte le voci aperte",
+      "allOpen": "Tutte le voci aperte (tutte le attività)",
       "bulkDone_one": "{{count}} valore elaborato",
-      "bulkDone_other": "{{count}} valori elaborati"
+      "bulkDone_other": "{{count}} valori elaborati",
+      "bulkSkipped": "{{count}} saltati",
+      "allOpenScope": "Vale per tutte le attività del tuo account; gli altri filtri dell'elenco non vengono considerati.",
+      "selectionLabel": "Controllo dei valori delle attività selezionate",
+      "bulkConfirmHelpSelected": "Conferma le correzioni automatiche aperte delle attività selezionate; le segnalazioni restano invariate.",
+      "bulkApplyHelpSelected": "Applica il suggerimento delle segnalazioni aperte delle attività selezionate; le correzioni automatiche restano invariate.",
+      "bulkIgnoreHelpSelected": "Mantiene il valore importato per le segnalazioni aperte delle attività selezionate; le correzioni automatiche restano invariate."
     },
     "split": {
       "requiresRecorded": "Il dislivello di questa attività proviene dal modello altimetrico. Per dividerla, l'altitudine registrata viene ripristinata e il modello altimetrico viene poi riapplicato alla parte 1.",

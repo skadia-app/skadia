@@ -10502,9 +10502,15 @@
       "bulkIgnoreHelp": "Conserve la valeur importée pour chaque suggestion en attente ; les corrections automatiques restent inchangées.",
       "bulkRunning": "Traitement des valeurs …",
       "bulkNone": "Il n'y a rien à traiter.",
-      "allOpen": "Tous les éléments en attente",
+      "allOpen": "Tous les éléments en attente (toutes les activités)",
       "bulkDone_one": "{{count}} valeur traitée",
-      "bulkDone_other": "{{count}} valeurs traitées"
+      "bulkDone_other": "{{count}} valeurs traitées",
+      "bulkSkipped": "{{count}} ignoré(s)",
+      "allOpenScope": "Concerne toutes les activités de ton compte ; les autres filtres de la liste ne sont pas pris en compte.",
+      "selectionLabel": "Vérification des valeurs des activités sélectionnées",
+      "bulkConfirmHelpSelected": "Confirme les corrections automatiques en attente des activités sélectionnées ; les remarques restent inchangées.",
+      "bulkApplyHelpSelected": "Applique la suggestion des remarques en attente des activités sélectionnées ; les corrections automatiques restent inchangées.",
+      "bulkIgnoreHelpSelected": "Conserve la valeur importée pour les remarques en attente des activités sélectionnées ; les corrections automatiques restent inchangées."
     },
     "split": {
       "requiresRecorded": "Le dénivelé de cette activité provient du modèle d'élévation. Pour la diviser, l'altitude enregistrée est rétablie, puis le modèle d'élévation est réappliqué à la partie 1.",
