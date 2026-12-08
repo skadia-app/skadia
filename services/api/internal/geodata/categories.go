@@ -32,6 +32,13 @@ func EffectiveCategories(stored []string) []string {
 	return out
 }
 
+// CategoriesUnknown reports whether a stored explicit category list names
+// no category this version knows: it expands to nothing, which must never be
+// passed to the import (an empty list there means everything).
+func CategoriesUnknown(stored []string) bool {
+	return len(stored) > 0 && len(EffectiveCategories(stored)) == 0
+}
+
 // SameCategories reports whether two stored category lists select the same
 // effective set ('{}' compared as the full list, order ignored).
 func SameCategories(a, b []string) bool {

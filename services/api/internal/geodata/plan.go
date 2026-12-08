@@ -33,6 +33,9 @@ const (
 	WarnSizeUnknown       = "size_unknown"       // {source}: no size known for the source file
 	WarnDatabaseUnchecked = "database_unchecked" // {bytes}: database growth that the disk check cannot see
 	WarnDiskCheckFailed   = "disk_check_failed"  // {errors}: a volume could not be probed
+	// {area}: the area's explicit category list names no category this
+	// version knows; its import fails until an admin picks categories.
+	WarnCategoriesUnknown = "categories_unknown"
 )
 
 // PlanVolume is the space one step needs on one volume.
@@ -929,6 +932,10 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 		plan.Warnings = append(plan.Warnings, warns...)
 		ap, warns := planSteps(a, in, r, others)
 		plan.Warnings = append(plan.Warnings, warns...)
+		if ap.HasStep(StepOSMImport) && CategoriesUnknown(a.Categories) {
+			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnCategoriesUnknown,
+				Params: map[string]any{"area": a.ID}})
+		}
 		if ap.Seconds > LongRunThreshold.Seconds() {
 			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnLongRun,
 				Params: map[string]any{"area": a.ID, "seconds": int64(ap.Seconds)}})
