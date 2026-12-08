@@ -1,0 +1,3 @@
+[
+{"id":"antarctica","upstream_id":"antarctica","name":"Antarctica","label":"Antarctica","continent":"antarctica","class":"country","iso":["AQ"],"pbf_url":"https://download.geofabrik.de/antarctica/antarctica-latest.osm.pbf","updates_url":"https://download.geofabrik.de/antarctica/updates","bbox":[-180,-90,180,-60],"polygon":{"type":"MultiPolygon","coordinates":[[[[-180,-90],[180,-90],[180,-60],[-180,-60],[-180,-90]]]]}}
+]
