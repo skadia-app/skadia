@@ -7479,10 +7479,26 @@
     "messages": {
       "empty": "Fammi una domanda sui tuoi dati di allenamento",
       "toolsLoaded": "Tools: {{count}} caricati",
-      "intent": "Intent",
+      "mode": "Modalità",
       "reason": "Motivo",
-      "level": "Livello",
-      "omitted": "Omesse",
+      "evicted": "Esclusi",
+      "doesNotFit": "La messa a disposizione dei tool scelta non rientrava nella finestra di contesto del modello ed è stata adattata.",
+      "modes": {
+        "full": "Tutti i tool",
+        "index": "Elenco, caricato su richiesta",
+        "domains": "Aree, caricate su richiesta"
+      },
+      "reasons": {
+        "budget": "Budget di contesto",
+        "profile_setting": "Impostazione del profilo",
+        "no_context_window": "Finestra di contesto sconosciuta"
+      },
+      "origin": {
+        "core": "Sempre inclusi",
+        "previous_turn": "Dalla risposta precedente",
+        "keywords": "Adatto alla domanda",
+        "load_tools": "Caricato su richiesta"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} passaggio",
       "hops_other": "{{count}} passaggi",

@@ -23,9 +23,9 @@ export interface PersistedToolCall {
 export interface PersistedLoadedTools {
   names: string[]
   reason?: string
-  intent?: string
-  expansion_level?: number
-  omitted_tools?: Array<{ name: string; reason?: string }>
+  mode?: string
+  preselected_from?: Record<string, string>
+  evicted?: string[]
 }
 
 export interface PersistedConfirmation {

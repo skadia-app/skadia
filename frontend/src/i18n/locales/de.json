@@ -7479,10 +7479,26 @@
     "messages": {
       "empty": "Stell mir eine Frage zu deinen Trainingsdaten",
       "toolsLoaded": "Tools: {{count}} geladen",
-      "intent": "Intent",
+      "mode": "Modus",
       "reason": "Grund",
-      "level": "Stufe",
-      "omitted": "Ausgelassen",
+      "evicted": "Verdrängt",
+      "doesNotFit": "Die gewählte Bereitstellung der Tools passte nicht ins Kontextfenster des Modells und wurde angepasst.",
+      "modes": {
+        "full": "Alle Tools",
+        "index": "Verzeichnis, bei Bedarf nachgeladen",
+        "domains": "Bereiche, bei Bedarf nachgeladen"
+      },
+      "reasons": {
+        "budget": "Kontextbudget",
+        "profile_setting": "Einstellung im Profil",
+        "no_context_window": "Kontextfenster unbekannt"
+      },
+      "origin": {
+        "core": "Immer dabei",
+        "previous_turn": "Aus der vorigen Antwort",
+        "keywords": "Passend zur Frage",
+        "load_tools": "Nachgeladen"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} Hop",
       "hops_other": "{{count}} Hops",

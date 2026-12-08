@@ -11,10 +11,17 @@ import { localeForLanguage } from '@/i18n/languages'
 export interface LoadedToolsDiagnostics {
   names: string[]
   reason?: string
-  intent?: string
-  expansionLevel?: number
-  omittedTools?: Array<{ name: string; reason?: string }>
+  mode?: string
+  preselectedFrom?: Record<string, string>
+  evicted?: string[]
 }
+
+// Agent-internal tools; they are not data tools and are hidden from the list.
+const HELPER_TOOLS = new Set(['load_tools', 'answer_without_tools'])
+const KNOWN_MODES = new Set(['full', 'index', 'domains'])
+const KNOWN_ORIGINS = new Set(['core', 'previous_turn', 'keywords', 'load_tools'])
+const KNOWN_REASONS = new Set(['budget', 'profile_setting', 'no_context_window'])
+const DOES_NOT_FIT_REASONS = new Set(['profile_setting_does_not_fit', 'full_did_not_fit'])
 
 export interface StreamMessage {
   id: string
@@ -76,6 +83,8 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
               (() => {
                 const detailsId = `tool-details-${msg.id}`
                 const expanded = expandedToolDetails.has(msg.id)
+                const lt = msg.loadedTools as LoadedToolsDiagnostics
+                const visibleTools = lt.names.filter(name => !HELPER_TOOLS.has(name))
                 return (
                   <div className="mb-1 rounded border border-neutral-200 dark:border-neutral-700 text-xs text-neutral-500 dark:text-neutral-400">
                     <button
@@ -95,7 +104,7 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                       }}
                       className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-medium hover:bg-neutral-50 dark:hover:bg-neutral-700/40"
                     >
-                      <span>{t('chatPage.messages.toolsLoaded', { count: msg.loadedTools.names.length })}</span>
+                      <span>{t('chatPage.messages.toolsLoaded', { count: visibleTools.length })}</span>
                       <span aria-hidden="true" className="text-neutral-400">
                         {expanded ? '-' : '+'}
                       </span>
@@ -105,42 +114,51 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                         id={detailsId}
                         className="space-y-1 border-t border-neutral-200 dark:border-neutral-700 px-3 py-2"
                       >
-                        <div className="font-mono text-[11px] leading-relaxed break-words">
-                          {msg.loadedTools.names.join(', ')}
-                        </div>
-                        {(msg.loadedTools.intent ||
-                          msg.loadedTools.reason ||
-                          msg.loadedTools.expansionLevel != null) && (
+                        {visibleTools.length > 0 && (
+                          <div className="space-y-0.5 text-[11px]">
+                            {visibleTools.map(name => {
+                              const origin = lt.preselectedFrom?.[name]
+                              return (
+                                <div key={name} className="font-mono break-words">
+                                  {name}
+                                  {origin && (
+                                    <span className="font-sans text-neutral-400">
+                                      {' - '}
+                                      {KNOWN_ORIGINS.has(origin) ? t(`chatPage.messages.origin.${origin}`) : origin}
+                                    </span>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                        {(lt.mode || (lt.reason && KNOWN_REASONS.has(lt.reason))) && (
                           <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px]">
-                            {msg.loadedTools.intent && (
+                            {lt.mode && (
                               <>
-                                <dt className="text-neutral-400">{t('chatPage.messages.intent')}</dt>
-                                <dd className="font-mono break-words">{msg.loadedTools.intent}</dd>
+                                <dt className="text-neutral-400">{t('chatPage.messages.mode')}</dt>
+                                <dd className="break-words">
+                                  {KNOWN_MODES.has(lt.mode) ? t(`chatPage.messages.modes.${lt.mode}`) : lt.mode}
+                                </dd>
                               </>
                             )}
-                            {msg.loadedTools.reason && (
+                            {lt.reason && KNOWN_REASONS.has(lt.reason) && (
                               <>
                                 <dt className="text-neutral-400">{t('chatPage.messages.reason')}</dt>
-                                <dd className="font-mono break-words">{msg.loadedTools.reason}</dd>
-                              </>
-                            )}
-                            {msg.loadedTools.expansionLevel != null && (
-                              <>
-                                <dt className="text-neutral-400">{t('chatPage.messages.level')}</dt>
-                                <dd className="font-mono">{msg.loadedTools.expansionLevel}</dd>
+                                <dd className="break-words">{t(`chatPage.messages.reasons.${lt.reason}`)}</dd>
                               </>
                             )}
                           </dl>
                         )}
-                        {msg.loadedTools.omittedTools && msg.loadedTools.omittedTools.length > 0 && (
+                        {lt.reason && DOES_NOT_FIT_REASONS.has(lt.reason) && (
+                          <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                            {t('chatPage.messages.doesNotFit')}
+                          </div>
+                        )}
+                        {lt.evicted && lt.evicted.length > 0 && (
                           <div className="space-y-0.5 text-[11px]">
-                            <div className="text-neutral-400">{t('chatPage.messages.omitted')}</div>
-                            {msg.loadedTools.omittedTools.map(tool => (
-                              <div key={`${tool.name}:${tool.reason ?? ''}`} className="font-mono break-words">
-                                {tool.name}
-                                {tool.reason ? ` - ${tool.reason}` : ''}
-                              </div>
-                            ))}
+                            <div className="text-neutral-400">{t('chatPage.messages.evicted')}</div>
+                            <div className="font-mono break-words">{lt.evicted.join(', ')}</div>
                           </div>
                         )}
                       </div>

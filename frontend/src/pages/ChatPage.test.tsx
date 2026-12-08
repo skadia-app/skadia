@@ -181,8 +181,8 @@ describe('ChatPage', () => {
           {
             type: 'chat.tools_loaded',
             tools: ['query_segments', 'resolve_entity'],
-            reason: 'segments/read',
-            expansion_level: 0,
+            reason: 'budget',
+            mode: 'full',
           },
           { type: 'chat.chunk', delta: 'Fertig.' },
           { type: 'chat.done' },
@@ -200,18 +200,18 @@ describe('ChatPage', () => {
     expect(screen.getByText(/query_segments/)).toBeInTheDocument()
   })
 
-  it('shows tool-plan debug details only after expanding the summary', async () => {
+  it('shows mode, origin and displaced tools only after expanding the summary', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
         sseResponse([
           {
             type: 'chat.tools_loaded',
-            tools: ['query_activities', 'resolve_sport_query'],
-            reason: 'activities/read',
-            intent: 'read.activities.lookup',
-            expansion_level: 0,
-            omitted_tools: [{ name: 'create_gear', reason: 'write intent not requested' }],
+            tools: ['load_tools', 'resolve_entity', 'find_gear'],
+            mode: 'index',
+            preselected_from: { resolve_entity: 'core', find_gear: 'previous_turn' },
+            evicted: ['query_records'],
+            reason: 'budget',
           },
           { type: 'chat.chunk', delta: 'Fertig.' },
           { type: 'chat.done' },
@@ -220,13 +220,70 @@ describe('ChatPage', () => {
     )
 
     renderPage()
-    await sendMessage('When was my last swim?')
+    await sendMessage('Welche Ausruestung nutze ich?')
 
     const summary = await screen.findByRole('button', { name: /Tools: 2 geladen/i })
-    expect(screen.queryByText(/read.activities.lookup/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Verdrängt')).not.toBeInTheDocument()
     fireEvent.click(summary)
-    expect(screen.getByText(/read.activities.lookup/)).toBeInTheDocument()
-    expect(screen.getByText(/write intent not requested/)).toBeInTheDocument()
+    expect(screen.getByText('Verzeichnis, bei Bedarf nachgeladen')).toBeInTheDocument()
+    expect(screen.getByText(/Immer dabei/)).toBeInTheDocument()
+    expect(screen.getByText(/Aus der vorigen Antwort/)).toBeInTheDocument()
+    expect(screen.getByText('Kontextbudget')).toBeInTheDocument()
+    expect(screen.getByText('query_records')).toBeInTheDocument()
+    expect(screen.queryByText(/load_tools/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/passte nicht ins Kontextfenster/)).not.toBeInTheDocument()
+  })
+
+  it('warns when the chosen tool provision did not fit the context window', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tools_loaded',
+            tools: ['resolve_entity'],
+            mode: 'domains',
+            reason: 'full_did_not_fit',
+          },
+          { type: 'chat.chunk', delta: 'Fertig.' },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage('Hallo')
+
+    fireEvent.click(await screen.findByRole('button', { name: /Tools: 1 geladen/i }))
+    expect(screen.getByText(/passte nicht ins Kontextfenster/)).toBeInTheDocument()
+    expect(screen.getByText('Bereiche, bei Bedarf nachgeladen')).toBeInTheDocument()
+  })
+
+  it('uses the last tools_loaded event of a reply', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tools_loaded', tools: ['load_tools', 'resolve_entity'], mode: 'index' },
+          {
+            type: 'chat.tools_loaded',
+            tools: ['load_tools', 'resolve_entity', 'find_gear'],
+            mode: 'index',
+            preselected_from: { find_gear: 'load_tools' },
+          },
+          { type: 'chat.chunk', delta: 'Fertig.' },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage('Hallo')
+
+    const summary = await screen.findByRole('button', { name: /Tools: 2 geladen/i })
+    fireEvent.click(summary)
+    expect(screen.getByText(/find_gear/)).toBeInTheDocument()
+    expect(screen.getByText(/Nachgeladen/)).toBeInTheDocument()
   })
 
   it('updates visible status when the stream sends progress events', async () => {
@@ -400,8 +457,11 @@ describe('ChatPage', () => {
         tool_calls: [{ id: 'tc-1', tool: 'query_weather_at_point_time', args: { lat: 47.1 }, result: '14 C' }],
         metadata: {
           loaded_tools: {
-            names: ['query_weather_at_point_time'],
-            intent: 'read.weather',
+            names: ['load_tools', 'query_weather_at_point_time'],
+            mode: 'index',
+            preselected_from: { query_weather_at_point_time: 'keywords' },
+            evicted: ['query_records'],
+            reason: 'profile_setting_does_not_fit',
           },
           confirmations: [
             {
@@ -436,7 +496,11 @@ describe('ChatPage', () => {
     renderPage()
 
     expect(await screen.findByText('Es war 14 °C und sonnig.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Tools: 1 geladen/i })).toBeInTheDocument()
+    const toolsSummary = screen.getByRole('button', { name: /Tools: 1 geladen/i })
+    fireEvent.click(toolsSummary)
+    expect(screen.getByText(/Passend zur Frage/)).toBeInTheDocument()
+    expect(screen.getByText('query_records')).toBeInTheDocument()
+    expect(screen.getByText(/passte nicht ins Kontextfenster/)).toBeInTheDocument()
     expect(screen.getByText('Live-Wetter über externen Dienst abrufen?')).toBeInTheDocument()
     // Historical confirmation card must be read-only (no alertdialog, no confirm/cancel buttons).
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
