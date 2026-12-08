@@ -5457,6 +5457,14 @@
       "previewSuffix": "(Vista previa)",
       "reset": "Restablecer",
       "resetAll": "Restablecer todos los colores"
+    },
+    "geosearchOnline": {
+      "title": "Búsqueda en línea",
+      "description": "La búsqueda de lugares en el mapa puede buscar en línea números de portal, códigos postales y lugares que los datos de mapa locales no conocen.",
+      "toggle": "Usar la búsqueda en línea",
+      "unavailable": "La búsqueda en línea está desactivada en esta instancia.",
+      "privacyNotice": "Con la búsqueda en línea activada, el servidor envía tu texto de búsqueda y la posición aproximada del mapa (≈ 10 km) al servicio en línea ({{host}}) – solo cuando eliges «Buscar en línea» en la lista de resultados, una solicitud por elección. Mientras escribes, la búsqueda sigue siendo local.",
+      "saved": "Búsqueda en línea guardada"
     }
   },
   "routesPage": {
@@ -10036,5 +10044,19 @@
         "description": "Se aplica automáticamente para desplazamientos detectados."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "En línea",
+    "onlineResult": "Resultado en línea",
+    "onlineLoading": "Buscando en línea …",
+    "rateLimitedUntil": "Límite en línea alcanzado, disponible de nuevo a las {{time}}",
+    "rateLimited": "Límite en línea alcanzado, inténtalo más tarde",
+    "unreachable": "La búsqueda en línea no está disponible en este momento",
+    "onlineNothingNew": "No se encontró nada más en línea",
+    "searchOnline": "Buscar en línea",
+    "addressHint": "Los números de portal y códigos postales los encuentra la búsqueda en línea (Ajustes).",
+    "addressHintLink": "Los números de portal y códigos postales los encuentra la búsqueda en línea (<settings>Ajustes</settings>).",
+    "nothingFound": "No se encontró nada",
+    "resultsLabel": "Resultados de búsqueda"
   }
 }

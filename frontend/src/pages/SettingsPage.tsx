@@ -786,6 +786,59 @@ function GeocodingFallbackSection() {
 }
 
 /**
+ * Online place search: the map search may ask an online service for house
+ * numbers, postcodes and places the local map data lacks. Greyed out when
+ * the instance turned it off.
+ */
+export function GeosearchOnlineSection() {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const { settings, isLoading, mutation } = useEnrichmentSettings()
+  const available = settings?.geosearch_online_available ?? false
+  const enabled = settings?.geosearch_online_enabled ?? false
+  const host = settings?.geosearch_online_host ?? ''
+
+  function toggle(next: boolean) {
+    if (!settings || next === enabled) return
+    mutation.mutate(
+      { geosearch_online_enabled: next },
+      { onSuccess: () => addToast({ type: 'success', title: t('settingsPage.geosearchOnline.saved') }) },
+    )
+  }
+
+  return (
+    <SettingsSection
+      title={t('settingsPage.geosearchOnline.title')}
+      description={t('settingsPage.geosearchOnline.description')}
+    >
+      <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+        <input
+          type="checkbox"
+          checked={available && enabled}
+          disabled={!available || isLoading || mutation.isPending}
+          onChange={e => toggle(e.target.checked)}
+          className="rounded border-neutral-300 dark:border-neutral-600 disabled:opacity-50 disabled:cursor-not-allowed"
+        />
+        {t('settingsPage.geosearchOnline.toggle')}
+      </label>
+      {settings && !available && (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {t('settingsPage.geosearchOnline.unavailable')}
+        </p>
+      )}
+      {available && (
+        <div
+          role="note"
+          className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+        >
+          {t('settingsPage.geosearchOnline.privacyNotice', { host })}
+        </div>
+      )}
+    </SettingsSection>
+  )
+}
+
+/**
  * "Run now" button for activities without start_city.
  *
  * Visible only inside GeocodingFallbackSection, so implicitly only while the
@@ -1280,6 +1333,9 @@ export default function SettingsPage() {
 
           {/* Reverse-geocoding fallback (external service) */}
           <GeocodingFallbackSection />
+
+          {/* Online place search (external service) */}
+          <GeosearchOnlineSection />
 
           {/* Custom map layers (all users) */}
           <UserCustomLayersSection />
