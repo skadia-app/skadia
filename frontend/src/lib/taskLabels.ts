@@ -1,0 +1,174 @@
+// Localized labels and formatting for the admin tasks view.
+import { i18n } from '@/i18n/i18n'
+import { taskApiErrorCode, type ScheduleTiming, type TaskRun } from '@/api/tasks'
+
+/** i18n prefix of a task: dots in the key become underscores. */
+export function taskCatalogPrefix(taskKey: string): string {
+  return `tasks.catalog.${taskKey.replace(/\./g, '_')}`
+}
+
+export function getTaskLabel(taskKey: string): string {
+  const key = `${taskCatalogPrefix(taskKey)}.label`
+  return i18n.exists(key) ? i18n.t(key) : taskKey
+}
+
+export function getTaskDescription(taskKey: string): string | null {
+  const key = `${taskCatalogPrefix(taskKey)}.description`
+  return i18n.exists(key) ? i18n.t(key) : null
+}
+
+/** Where a task's locked timing is configured, when the catalogue says so. */
+export function getTaskTimingSource(taskKey: string): string | null {
+  const key = `${taskCatalogPrefix(taskKey)}.timingSource`
+  return i18n.exists(key) ? i18n.t(key) : null
+}
+
+export function getTaskParamLabel(taskKey: string, field: string): string {
+  const key = `${taskCatalogPrefix(taskKey)}.params.${field}`
+  return i18n.exists(key) ? i18n.t(key) : field
+}
+
+export function getTaskParamOptionLabel(taskKey: string, field: string, option: string): string {
+  const key = `${taskCatalogPrefix(taskKey)}.paramOptions.${field}.${option}`
+  return i18n.exists(key) ? i18n.t(key) : option
+}
+
+const TRIGGERS = new Set(['schedule', 'manual', 'retry', 'event', 'start', 'task'])
+
+export function getTriggeredByLabel(triggeredBy: string | null | undefined): string {
+  const value = triggeredBy ?? 'schedule'
+  return TRIGGERS.has(value) ? i18n.t(`tasks.triggeredBy.${value}`) : i18n.t('tasks.triggeredBy.unknown')
+}
+
+const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'queued', 'pending'])
+
+export function getRunStatusLabel(status: string | null | undefined): string {
+  return status && RUN_STATUSES.has(status) ? i18n.t(`tasks.status.${status}`) : i18n.t('tasks.status.unknown')
+}
+
+function messageFromCode(code: string, params?: Record<string, unknown> | null): string | null {
+  if (!code) return null
+  // Full i18n keys (as written by the job pipelines) first, then the engine's bare codes.
+  if (code.includes('.') && i18n.exists(code)) return i18n.t(code, params ?? {})
+  const engineKey = `tasks.messages.${code}`
+  if (i18n.exists(engineKey)) return i18n.t(engineKey, params ?? {})
+  return null
+}
+
+/**
+ * Failure text of a run: the localized message for its code when the
+ * catalogue has one, else the stored error (itself localized when it is an
+ * engine code such as `interrupted`).
+ */
+export function getFailureText(
+  run: Pick<TaskRun, 'message_code' | 'params' | 'error'> | null | undefined,
+  fallbackError?: string | null,
+): string | null {
+  const fromCode = run?.message_code ? messageFromCode(run.message_code, run.params) : null
+  if (fromCode) return fromCode
+  const error = run?.error ?? fallbackError ?? null
+  if (!error) return null
+  return messageFromCode(error) ?? error
+}
+
+function locale(): string {
+  return i18n.language || 'de'
+}
+
+/** Date and time in the viewer's zone. */
+export function formatRunTime(iso: string | null | undefined): string {
+  if (!iso) return i18n.t('tasks.empty')
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return i18n.t('tasks.empty')
+  return new Intl.DateTimeFormat(locale(), {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d)
+}
+
+/** Duration between two instants, `end` defaulting to now. */
+export function formatDuration(startIso: string, endIso?: string | null, now: number = Date.now()): string {
+  const start = Date.parse(startIso)
+  const end = endIso ? Date.parse(endIso) : now
+  if (Number.isNaN(start) || Number.isNaN(end)) return i18n.t('tasks.empty')
+  const total = Math.max(0, Math.round((end - start) / 1000))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  if (hours > 0) return i18n.t('tasks.duration.hours', { hours, minutes: String(minutes).padStart(2, '0') })
+  if (minutes > 0) return i18n.t('tasks.duration.minutes', { minutes, seconds: String(seconds).padStart(2, '0') })
+  return i18n.t('tasks.duration.seconds', { seconds })
+}
+
+/** Localized short weekday name for an ISO weekday (1 = Monday). */
+export function weekdayName(isoWeekday: number, style: 'short' | 'long' = 'short'): string {
+  // 2024-01-01 was a Monday.
+  const d = new Date(Date.UTC(2024, 0, isoWeekday))
+  return new Intl.DateTimeFormat(locale(), { weekday: style, timeZone: 'UTC' }).format(d)
+}
+
+/** Human description of a timing, in the schedule's own zone. */
+export function describeTiming(timing: ScheduleTiming): string {
+  const zone = timing.timezone || 'UTC'
+  switch (timing.kind) {
+    case 'interval': {
+      const secs = timing.interval_seconds ?? 0
+      if (secs > 0 && secs % 86400 === 0) return i18n.t('tasks.timing.days', { count: secs / 86400 })
+      if (secs > 0 && secs % 3600 === 0) return i18n.t('tasks.timing.hours', { count: secs / 3600 })
+      return i18n.t('tasks.timing.minutes', { count: Math.max(1, Math.round(secs / 60)) })
+    }
+    case 'calendar': {
+      const count = timing.every ?? 1
+      const time = timing.time ?? ''
+      const base =
+        timing.frequency === 'weekly'
+          ? i18n.t('tasks.timing.weekly', { count, weekday: weekdayName(timing.weekday ?? 1), time, zone })
+          : timing.frequency === 'monthly'
+            ? i18n.t('tasks.timing.monthly', { count, day: timing.day ?? 1, time, zone })
+            : i18n.t('tasks.timing.daily', { count, time, zone })
+      if (count > 1 && timing.anchor) {
+        return i18n.t('tasks.timing.since', { schedule: base, date: formatDateOnly(timing.anchor) })
+      }
+      return base
+    }
+    case 'once': {
+      if (!timing.run_at) return i18n.t('tasks.empty')
+      const at = new Date(timing.run_at)
+      const datetime = new Intl.DateTimeFormat(locale(), {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: zone,
+      }).format(at)
+      return i18n.t('tasks.timing.once', { datetime, zone })
+    }
+    case 'event':
+      return i18n.t('tasks.timing.event')
+    default:
+      return i18n.t('tasks.empty')
+  }
+}
+
+/** `YYYY-MM-DD` as a localized date (no zone shift). */
+export function formatDateOnly(date: string): string {
+  const [y, m, d] = date.split('-').map(Number)
+  if (!y || !m || !d) return date
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m - 1, d)))
+}
+
+/** Localized text for an error of the admin task API, else the error's own message. */
+export function getTaskApiErrorText(err: unknown): string | undefined {
+  const code = taskApiErrorCode(err)
+  if (code && i18n.exists(`tasks.errors.${code}`)) return i18n.t(`tasks.errors.${code}`)
+  return err instanceof Error ? err.message : undefined
+}

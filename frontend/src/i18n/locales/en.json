@@ -1269,7 +1269,11 @@
       "shadowfsReconcile": "File storage consistency check",
       "shadowfsRename": "File storage rename",
       "compressionToggle": "Toggle data compression",
-      "deviceOrphanCleanup": "Clean up orphaned devices"
+      "deviceOrphanCleanup": "Clean up orphaned devices",
+      "geodataOsmUpdate": "Update map data",
+      "maintenancePurgeDeletedUsers": "Permanently remove deleted accounts",
+      "osmDelete": "Delete OSM region",
+      "maintenance": "System maintenance"
     },
     "status": {
       "running": "Running",
@@ -1368,7 +1372,8 @@
         "done": "Done",
         "error": "Error"
       }
-    }
+    },
+    "cancelJob": "Cancel job"
   },
   "notifications": {
     "panelTitle": "Notifications",
@@ -1572,7 +1577,8 @@
       "status": "Status",
       "storage": "Storage",
       "system": "System",
-      "maps": "Maps & tiles"
+      "maps": "Maps & tiles",
+      "tasks": "Tasks"
     },
     "mlService": {
       "title": "ML service",
@@ -10032,6 +10038,279 @@
         "label": "Commute",
         "description": "Automatically set for detected commute activities."
       }
+    }
+  },
+  "tasks": {
+    "loadError": "Tasks could not be loaded.",
+    "noWorkerBanner": "No instance runs tasks",
+    "noWorkerBannerHint": "Scheduled tasks stay due and start as soon as an instance runs tasks.",
+    "empty": "–",
+    "scheduled": {
+      "title": "Scheduled",
+      "emptyList": "No scheduled tasks.",
+      "columns": {
+        "name": "Name",
+        "schedule": "Schedule",
+        "nextRun": "Next run",
+        "lastRun": "Last run",
+        "result": "Result",
+        "actions": "Actions"
+      },
+      "disabled": "Disabled",
+      "running": "Running now",
+      "never": "Never",
+      "rerunPending": "Follow-up run requested",
+      "maintenanceGroup": "System maintenance ({{count}})",
+      "maintenanceAllOk": "all fine",
+      "maintenanceFailed_one": "{{count}} failed",
+      "maintenanceFailed_other": "{{count}} failed"
+    },
+    "status": {
+      "running": "Running",
+      "completed": "Succeeded",
+      "failed": "Failed",
+      "queued": "Waiting",
+      "pending": "Waiting",
+      "unknown": "Unknown"
+    },
+    "actions": {
+      "runNow": "Run now",
+      "runNowFor": "Run now: {{name}}",
+      "edit": "Edit",
+      "editFor": "Edit: {{name}}",
+      "cancelRun": "Cancel",
+      "cancelRunFor": "Cancel run: {{name}}",
+      "loadMore": "Load more"
+    },
+    "runNow": {
+      "requested": "Run requested",
+      "queued": "Running now – will run again afterwards",
+      "failed": "Run could not be requested",
+      "disabled": "The schedule is disabled."
+    },
+    "history": {
+      "title": "History",
+      "description": "The last {{count}} runs, newest first.",
+      "showMaintenance": "Show system maintenance",
+      "emptyList": "No runs yet.",
+      "columns": {
+        "task": "Task",
+        "start": "Start",
+        "duration": "Duration",
+        "result": "Result",
+        "trigger": "Trigger",
+        "actions": "Actions"
+      },
+      "attempt": "Attempt {{attempt}}"
+    },
+    "triggeredBy": {
+      "schedule": "Schedule",
+      "manual": "Manual",
+      "retry": "Retry",
+      "event": "Event",
+      "start": "Server start",
+      "task": "Another task",
+      "unknown": "Unknown"
+    },
+    "cancel": {
+      "requested": "Cancellation requested",
+      "notRunning": "The run has already ended.",
+      "notCancellable": "This run cannot be cancelled.",
+      "failed": "Cancellation failed"
+    },
+    "duration": {
+      "seconds": "{{seconds}} s",
+      "minutes": "{{minutes}} min {{seconds}} s",
+      "hours": "{{hours}} h {{minutes}} min"
+    },
+    "timing": {
+      "minutes_one": "every minute",
+      "minutes_other": "every {{count}} minutes",
+      "hours_one": "hourly",
+      "hours_other": "every {{count}} hours",
+      "days_one": "every 24 hours",
+      "days_other": "every {{count}} days",
+      "daily_one": "daily {{time}} {{zone}}",
+      "daily_other": "every {{count}} days {{time}} {{zone}}",
+      "weekly_one": "weekly {{weekday}} {{time}} {{zone}}",
+      "weekly_other": "every {{count}} weeks {{weekday}} {{time}} {{zone}}",
+      "monthly_one": "monthly on day {{day}} {{time}} {{zone}}",
+      "monthly_other": "every {{count}} months on day {{day}} {{time}} {{zone}}",
+      "once": "once {{datetime}} {{zone}}",
+      "event": "on event",
+      "since": "{{schedule}} from {{date}}"
+    },
+    "window": {
+      "note": "Work starts in the maintenance window from {{time}} ({{zone}})",
+      "affectedTitle": "These schedules lie outside the maintenance window. Their work starts at the next opening:"
+    },
+    "settings": {
+      "title": "Settings",
+      "timezone": "Time zone",
+      "timezoneHint": "Default for new schedules and time zone of the maintenance window.",
+      "window": "Maintenance window",
+      "windowHint": "Automatic map work starts only inside the window. Runs you start yourself are exempt.",
+      "windowStart": "Start",
+      "windowEnd": "End",
+      "windowInvalid": "Start and end must differ.",
+      "minFreeDisk": "Minimum free space reserve (GB)",
+      "minFreeDiskHint": "Free space that must remain on each file system after a run.",
+      "minFreeDiskInvalid": "Enter a number of 0 or more.",
+      "dbOnDataVolume": "Database is on the data volume",
+      "dbOnDataVolumeHint": "When on, the expected database growth counts against the free space of the map volume.",
+      "geodataLimit": "Time limit for map work (hours)",
+      "geodataLimitHint": "Lower bound per region: larger regions get more time automatically. 0 switches the limit off.",
+      "geodataLimitInvalid": "Allowed are 0 to 720 hours.",
+      "save": "Save",
+      "saved": "Settings saved",
+      "saveFailed": "Settings could not be saved"
+    },
+    "workers": {
+      "title": "Instances",
+      "summary_one": "{{count}} instance runs tasks",
+      "summary_other": "{{count}} instances run tasks",
+      "emptyList": "No instance registered.",
+      "columns": {
+        "host": "Host",
+        "started": "Started",
+        "heartbeat": "Last heartbeat",
+        "state": "State",
+        "runsTasks": "Runs tasks",
+        "volumes": "Volumes"
+      },
+      "alive": "Reachable",
+      "dead": "Unreachable",
+      "yes": "Yes",
+      "no": "No",
+      "noVolumes": "none"
+    },
+    "editor": {
+      "title": "Edit schedule",
+      "frequency": "Frequency",
+      "frequencies": {
+        "once": "Once",
+        "interval": "Interval",
+        "daily": "Daily",
+        "weekly": "Weekly",
+        "monthly": "Monthly"
+      },
+      "every": "Every",
+      "everyUnit": {
+        "daily_one": "day",
+        "daily_other": "days",
+        "weekly_one": "week",
+        "weekly_other": "weeks",
+        "monthly_one": "month",
+        "monthly_other": "months"
+      },
+      "anchor": "from",
+      "anchorHint": "First day of the rhythm.",
+      "time": "Time",
+      "weekday": "Weekday",
+      "day": "Day of month",
+      "dayHint": "In shorter months on the last day.",
+      "timezone": "Time zone",
+      "intervalValue": "Every",
+      "intervalUnit": "Unit",
+      "intervalUnits": {
+        "minutes": "minutes",
+        "hours": "hours",
+        "days": "days"
+      },
+      "onceDate": "Date",
+      "preview": "Next runs",
+      "previewLoading": "Calculating …",
+      "previewError": "Preview not available.",
+      "previewEmpty": "No further run.",
+      "lockedTiming": "This task's schedule is set by the server configuration and cannot be changed here.",
+      "eventTiming": "This task starts on events; its timing cannot be set.",
+      "enabled": "Enabled",
+      "requiredHint": "This task is required for operation and cannot be disabled.",
+      "params": "Options",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saved": "Schedule saved",
+      "saveFailed": "Schedule could not be saved",
+      "errors": {
+        "time": "Enter a time.",
+        "weekday": "Choose a weekday.",
+        "day": "Enter a day between 1 and 31.",
+        "every": "Enter a number between 1 and 99.",
+        "anchor": "Enter a start date.",
+        "timezone": "Unknown time zone.",
+        "interval": "Enter a whole number of 1 or more.",
+        "intervalMin": "The interval must be at least one minute.",
+        "onceDate": "Enter a date."
+      }
+    },
+    "messages": {
+      "cancelled": "Cancelled",
+      "timeout": "Time limit exceeded",
+      "disk_low": "Stopped because disk space ran low",
+      "ownership_lost": "The instance lost its database connection",
+      "shutdown": "Interrupted by a restart; continues afterwards",
+      "interrupted": "Interrupted because the instance stopped",
+      "panic": "Internal error",
+      "insufficient_disk": "Not enough disk space"
+    },
+    "catalog": {
+      "maintenance_import_log_stale_cleanup": {
+        "label": "Clean up stalled import logs",
+        "description": "Marks import logs without progress as failed."
+      },
+      "maintenance_gdpr_artifacts": {
+        "label": "Clean up data exports",
+        "description": "Removes expired and failed export files and ends stalled export and import jobs."
+      },
+      "maintenance_local_transfer_files": {
+        "label": "Clean up local transfer files",
+        "description": "Deletes temporary export and import files of each instance."
+      },
+      "maintenance_token_cleanup": {
+        "label": "Delete expired tokens",
+        "description": "Removes expired sign-in and confirmation tokens."
+      },
+      "maintenance_purge_deleted_users": {
+        "label": "Permanently remove deleted accounts",
+        "description": "Removes deleted accounts and their files once the grace period has passed."
+      },
+      "maintenance_osm_required_indexes": {
+        "label": "Check map data indexes",
+        "description": "Creates missing database indexes for the OSM data."
+      },
+      "maintenance_job_retention": {
+        "label": "Delete old job entries",
+        "description": "Removes finished background jobs after the retention period."
+      },
+      "maintenance_shadowfs_reconcile": {
+        "label": "Reconcile library folders",
+        "description": "Aligns the library folder structure with the stored files."
+      },
+      "maintenance_readiness_reconcile": {
+        "label": "Reconcile analysis state",
+        "description": "Restarts missing analyses of activities.",
+        "timingSource": "The interval is set by RECONCILE_TICK_INTERVAL_HOURS."
+      },
+      "maintenance_device_orphan_cleanup": {
+        "label": "Clean up orphaned devices",
+        "description": "Removes devices no activity refers to any more."
+      },
+      "maintenance_idempotency_keys": {
+        "label": "Delete expired request keys",
+        "description": "Removes the keys that detect duplicate requests once they expire."
+      },
+      "geodata_osm_update": {
+        "label": "Update map data",
+        "description": "Updates all imported OSM regions one after another."
+      }
+    },
+    "errors": {
+      "disabled": "The schedule is disabled.",
+      "required": "This task is required for operation and cannot be disabled.",
+      "timing_locked": "This task's schedule is set by the server configuration.",
+      "rate_limited": "This task was started only recently. Please try again later.",
+      "invalid_timing": "The schedule is invalid.",
+      "unknown_task": "The server does not know this task."
     }
   }
 }

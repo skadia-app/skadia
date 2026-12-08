@@ -56,6 +56,9 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   shadowfs_rename: 'shadowfsRename',
   compression_toggle: 'compressionToggle',
   device_orphan_cleanup: 'deviceOrphanCleanup',
+  osm_delete: 'osmDelete',
+  'geodata.osm_update': 'geodataOsmUpdate',
+  'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
 }
 
 const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed'])
@@ -90,7 +93,11 @@ const JOB_PHASE_LABEL_KEYS: Record<string, string> = {
 
 export function getJobTypeLabel(jobType: string): string {
   const labelKey = JOB_TYPE_LABEL_KEYS[jobType]
-  if (!labelKey) return i18n.t('jobs.type.unknownCode')
+  if (!labelKey) {
+    // Hidden maintenance tasks share one generic label.
+    if (jobType.startsWith('maintenance.')) return i18n.t('jobs.type.maintenance')
+    return i18n.t('jobs.type.unknownCode')
+  }
   return i18n.t(`jobs.type.${labelKey}`)
 }
 
