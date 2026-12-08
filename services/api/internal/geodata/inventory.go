@@ -410,7 +410,10 @@ func (inv Inventory) Artifacts(origin string) []Artifact {
 
 // RecordInventory writes a scan to geo_artifacts: every cell found becomes
 // (or stays) present with its size and file time; an existing row keeps its
-// origin, a new row gets origin. A present row of a scanned cell whose file
+// origin, a new row gets origin. A row that was present keeps its
+// input_version (a landmark run rewrites tile files without changing what
+// they were built from); a row that becomes present from empty or failed
+// loses it, as nothing records what the found file was built from. A present row of a scanned cell whose file
 // is gone is deleted (the cell is then "never built" again). Rows in state
 // empty or failed of cells that were not found are left alone: empty is
 // never inferred from a missing file, and the scan does not create it.
@@ -433,6 +436,7 @@ func RecordInventory(ctx context.Context, q Querier, inv Inventory, origin strin
 			  FROM unnest($1::text[], $2::text[], $3::bigint[], $4::timestamptz[]) AS u(k, c, sz, b)
 			ON CONFLICT (kind, cell) DO UPDATE SET
 			    state = 'present', origin = COALESCE(geo_artifacts.origin, EXCLUDED.origin),
+			    input_version = CASE WHEN geo_artifacts.state = 'present' THEN geo_artifacts.input_version END,
 			    built_at = EXCLUDED.built_at, size_bytes = EXCLUDED.size_bytes, error = NULL, updated_at = now()
 			 WHERE geo_artifacts.state IS DISTINCT FROM 'present'
 			    OR geo_artifacts.size_bytes IS DISTINCT FROM EXCLUDED.size_bytes
