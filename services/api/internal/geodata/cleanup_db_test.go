@@ -377,8 +377,12 @@ func TestCleanupDB_IntermediateKinds(t *testing.T) {
 		t.Fatalf("requested = %v", got)
 	}
 	// The listing names exactly what the phase deletes.
-	listed, err := IntermediateFiles(ctx, f.tx, f.dirs, string(IntermediateSource))
-	if err != nil || !slices.Equal(listed, []string{osmFile("cl-orphan-latest.osm.pbf"), osmFile("cl-orphan-latest-filtered.osm.pbf"),
+	areas, err := ListAreas(ctx, f.tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := IntermediateFiles(f.dirs, areas, string(IntermediateSource))
+	if err != nil || !slices.Equal(listed, []string{osmFile("cl-orphan-latest-filtered.osm.pbf"), osmFile("cl-orphan-latest.osm.pbf"),
 		osmFile("cl-orphan-latest.osm.pbf.part")}) {
 		t.Fatalf("source files = %v, %v", listed, err)
 	}
