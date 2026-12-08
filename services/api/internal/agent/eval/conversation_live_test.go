@@ -335,6 +335,52 @@ func writeLiveReport(t *testing.T, path string, report *liveReport) {
 	}
 }
 
+// TestConversationRescoreReport re-scores a stored live report with the
+// current scorer so reports from different runs are compared on equal terms.
+// Set SKADIA_CHAT_RESCORE=<report path>; the result is written next to it
+// with the suffix .rescored.json.
+func TestConversationRescoreReport(t *testing.T) {
+	path := os.Getenv("SKADIA_CHAT_RESCORE")
+	if path == "" {
+		t.Skip("set SKADIA_CHAT_RESCORE to a live report path")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read report: %v", err)
+	}
+	var report liveReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("parse report: %v", err)
+	}
+	suite := loadConversationSuite(t)
+	scenarios := map[string]conversationScenario{}
+	for _, scenario := range suite.Scenarios {
+		scenarios[scenario.ID] = scenario
+	}
+	for runIdx := range report.Runs {
+		run := &report.Runs[runIdx]
+		scenario, ok := scenarios[run.Scenario]
+		if !ok {
+			t.Fatalf("report names unknown scenario %s", run.Scenario)
+		}
+		run.Passed = true
+		for turnIdx := range run.Turns {
+			turn := &run.Turns[turnIdx]
+			turn.Passed, turn.Failures = scoreTurn(scenario.Turns[turn.Turn].Expect, run.Language, *turn)
+			if !turn.Passed {
+				run.Passed = false
+			}
+		}
+	}
+	writeLiveReport(t, strings.TrimSuffix(path, ".json")+".rescored.json", &report)
+	summary := report.Summary
+	for _, group := range []string{"all", "language", "scenario"} {
+		for key, r := range summary[group] {
+			t.Logf("%s %s: turns %d/%d (%.2f), scenarios %d/%d", group, key, r.TurnsPassed, r.Turns, r.TurnRate, r.ScenariosPassed, r.Scenarios)
+		}
+	}
+}
+
 func TestConversationLive(t *testing.T) {
 	if os.Getenv("SKADIA_CHAT_LIVE") != "1" {
 		t.Skip("set SKADIA_CHAT_LIVE=1 for a live measurement run")
