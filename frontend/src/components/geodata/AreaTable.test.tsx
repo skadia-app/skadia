@@ -153,7 +153,9 @@ describe('AreaTable', () => {
         'Nicht genug Speicherplatz: es fehlen 3 GB auf dem Laufwerk für Kartendaten und Datenbank',
       ),
     ).toBeInTheDocument()
-    expect(within(row('Region D')).getByText('Zeitlimit von 38 h überschritten')).toBeInTheDocument()
+    expect(
+      within(row('Region D')).getByText(/^Zeitlimit \(38 h\) überschritten\. Erhöhe unter Aufgaben/),
+    ).toBeInTheDocument()
     expect(within(row('Region E')).getByText('Abgebrochen bei Höhendaten')).toBeInTheDocument()
   })
 

@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { areaErrorText } from './geodataLabels'
+import { areaErrorText, geodataApiErrorText, planWarningText } from './geodataLabels'
+import { ApiError } from '@/api/client'
+import { BACKEND_API_ERROR_CODES, BACKEND_AREA_ERROR_CODES, BACKEND_PLAN_WARNINGS } from './geodataTestData'
+
+const LANGUAGES = ['de', 'en', 'fr', 'it', 'es']
+const label = (id: string) => ({ 'region-b': 'Region B', 'region-c': 'Region C' })[id] ?? id
 
 describe('areaErrorText', () => {
   beforeEach(async () => {
@@ -55,5 +60,93 @@ describe('areaErrorText', () => {
   it('falls back to the diagnostic message, then the code, for unknown codes', () => {
     expect(areaErrorText({ code: 'osm.import.future_code', message: 'boom' })).toBe('Fehler: boom')
     expect(areaErrorText({ code: 'osm.import.future_code' })).toBe('Unbekannter Fehler osm.import.future_code')
+  })
+
+  it('has a text for every area error code of the backend in every language', async () => {
+    for (const lng of LANGUAGES) {
+      await i18n.changeLanguage(lng)
+      for (const code of BACKEND_AREA_ERROR_CODES) {
+        for (const step of ['osm_import', null]) {
+          const text = areaErrorText({
+            code,
+            step,
+            params: {
+              failed: 2,
+              volume: 'dem',
+              free_bytes: 1024 ** 3,
+              limit_seconds: 7200,
+              missing: [{ volumes: ['osm'], bytes: 1024 ** 3 }],
+            },
+            message: 'diagnostic',
+          })
+          expect(text, `${lng}: ${code} (${step})`).not.toMatch(/diagnostic|\{\{|undefined/)
+          expect(text, `${lng}: ${code}`).not.toContain(code)
+        }
+      }
+    }
+  })
+
+  it('names the generic import failure and the free space at a disk stop', () => {
+    expect(areaErrorText({ code: 'osm.import.failed', message: 'osm import failed' })).toBe(
+      'Import der Kartendaten fehlgeschlagen. Details stehen im Server-Log.',
+    )
+    expect(areaErrorText({ code: 'disk_low', params: { free_bytes: 3 * 1024 ** 3 } })).toBe(
+      'Gestoppt, weil der Speicherplatz knapp wurde (noch 3 GB frei)',
+    )
+  })
+
+  it('advises raising or switching off the time limit after a timeout', () => {
+    expect(areaErrorText({ code: 'timeout', params: { limit_seconds: 38 * 3600 } })).toBe(
+      'Zeitlimit (38 h) überschritten. Erhöhe unter Aufgaben das Zeitlimit für Kartenarbeit oder schalte es ab (0), dann „Erneut versuchen“.',
+    )
+  })
+
+  it('leaves out an unknown step instead of naming it in a sentence', () => {
+    expect(areaErrorText({ code: 'interrupted' })).toBe('Unterbrochen')
+    expect(areaErrorText({ code: 'step_failed' })).toBe('Ein Schritt ist fehlgeschlagen. Details stehen im Server-Log.')
+    expect(areaErrorText({ code: 'interrupted', step: 'osm_import' })).toBe('Unterbrochen bei Kartendaten importieren')
+  })
+})
+
+describe('planWarningText', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('de')
+  })
+
+  it('has a text for every plan warning of the backend in every language', async () => {
+    for (const lng of LANGUAGES) {
+      await i18n.changeLanguage(lng)
+      for (const w of BACKEND_PLAN_WARNINGS) {
+        const text = planWarningText(w, label)
+        expect(text, `${lng}: ${w.code}`).not.toMatch(/\{\{|undefined|region-[bc]/)
+        expect(text, `${lng}: ${w.code}`).not.toContain(w.code)
+      }
+    }
+  })
+
+  it('names the other areas of a shared map file and shared cells', () => {
+    expect(
+      planWarningText({ code: 'source_shared', params: { area: 'region-b', source: 'x', areas: ['region-c'] } }, label),
+    ).toBe('Region B: Die Kartendatei bleibt erhalten, weil Region C sie nutzt.')
+    expect(
+      planWarningText(
+        { code: 'shared_cells', params: { area: 'region-b', kind: 'coverage_cell', areas: ['region-c', 'x'] } },
+        label,
+      ),
+    ).toBe('Region B: Zellen, die auch Region C und x nutzt, werden neu gebaut.')
+  })
+})
+
+describe('geodataApiErrorText', () => {
+  it('has a text for every error code of the geodata admin API in every language', async () => {
+    for (const lng of LANGUAGES) {
+      await i18n.changeLanguage(lng)
+      for (const code of BACKEND_API_ERROR_CODES) {
+        const err = new ApiError(409, '', { error: code, message: 'diagnostic' })
+        expect(i18n.exists(`geodata.apiErrors.${code}`), `${lng}: ${code}`).toBe(true)
+        expect(geodataApiErrorText(err)).not.toBe(i18n.t('geodata.apiErrors.unexpected'))
+      }
+    }
+    await i18n.changeLanguage('de')
   })
 })
