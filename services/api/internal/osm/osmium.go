@@ -25,6 +25,9 @@ var osmiumFilterExpressions string
 // OsmiumPreprocess runs osmium tags-filter on each PBF, then merges them.
 // Returns the path to the merged+filtered PBF, or "" if osmium is not available (fallback).
 // Filtered PBFs are cached alongside raw PBFs — re-filtering is skipped if newer.
+// The filter writes to a temporary name and the result is renamed into place
+// only after osmium succeeded, so a filter that was stopped or killed never
+// leaves a truncated file under the cached name.
 func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, reporter ProgressReporter) (string, error) {
 	if _, err := exec.LookPath("osmium"); err != nil {
 		slog.Warn("osm import: osmium not found, skipping preprocessing")
@@ -57,16 +60,22 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 		}
 
 		slog.Info("osm import: filtering PBF", "input", filepath.Base(rawPBF))
+		tmpPBF := FilteredTempPath(filteredPBF)
 		cmd := extproc.Command(ctx, "osmium", "tags-filter",
 			rawPBF,
 			"--expressions", filterFile,
-			"-o", filteredPBF,
+			"-o", tmpPBF,
 			"--overwrite",
 			"-f", "pbf,compress=lz4",
 		)
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
+			os.Remove(tmpPBF)
 			return "", fmt.Errorf("osmium tags-filter %s: %w", filepath.Base(rawPBF), err)
+		}
+		if err := os.Rename(tmpPBF, filteredPBF); err != nil {
+			os.Remove(tmpPBF)
+			return "", fmt.Errorf("osmium tags-filter %s: move result: %w", filepath.Base(rawPBF), err)
 		}
 
 		filteredPBFs = append(filteredPBFs, filteredPBF)
@@ -94,6 +103,13 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 
 	reporter.SetProgress(1)
 	return mergedPBF, nil
+}
+
+// FilteredTempPath is the name the filter writes to before the result is
+// renamed to filteredPBF. The ".tmp" suffix keeps it out of every "*.osm.pbf"
+// match; the explicit "-f pbf" tells osmium the format.
+func FilteredTempPath(filteredPBF string) string {
+	return filteredPBF + ".tmp"
 }
 
 // CleanupMergedPBF removes the ephemeral merged PBF after import.
