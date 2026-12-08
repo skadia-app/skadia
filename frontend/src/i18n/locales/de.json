@@ -10408,6 +10408,32 @@
       "clearSelection": "Auswahl aufheben",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten."
     },
+    "bboxPicker": {
+      "mapLabel": "Karte zum Zeichnen des Ausschnitts",
+      "mapLoading": "Karte lädt …",
+      "mapUnavailable": "Die Karte kann in diesem Browser nicht angezeigt werden. Gib die Koordinaten in die Felder ein.",
+      "draw": "Rechteck zeichnen",
+      "drawHint": "Ziehe auf der Karte ein Rechteck auf.",
+      "existingArea": "Vorhandenes Gebiet: {{label}}",
+      "fieldsLegend": "Koordinaten in Grad",
+      "west": "West – kleinster Längengrad",
+      "westShort": "W",
+      "south": "Süd – kleinster Breitengrad",
+      "southShort": "S",
+      "east": "Ost – größter Längengrad",
+      "eastShort": "O",
+      "north": "Nord – größter Breitengrad",
+      "northShort": "N",
+      "size": "Größe: {{area}} Quadratgrad (höchstens {{max}})",
+      "empty": "Zeichne ein Rechteck auf der Karte oder gib die vier Koordinaten ein.",
+      "errors": {
+        "number": "Gib eine Zahl ein, zum Beispiel {{example}}.",
+        "incomplete": "Gib alle vier Koordinaten ein.",
+        "range": "Die Länge muss zwischen −{{lon}} und {{lon}} liegen, die Breite zwischen −{{lat}} und {{lat}}; West muss kleiner als Ost sein und Süd kleiner als Nord.",
+        "side": "Jede Seite muss mindestens {{min}}° lang sein.",
+        "area": "Der Ausschnitt ist {{area}} Quadratgrad groß, erlaubt sind höchstens {{max}}."
+      }
+    },
     "categoryGroups": {
       "pois": "Orte",
       "ways": "Wege",
