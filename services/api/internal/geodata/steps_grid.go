@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
-	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -172,45 +171,6 @@ func (s *steps) demDownload(ctx context.Context, in StepInput) (StepResult, erro
 		s.reload(ctx, ReloadElevation)
 	}
 	return res, err
-}
-
-// ---------------------------------------------------------------------------
-// Step 5: brouter_segments
-// ---------------------------------------------------------------------------
-
-// brouterSegments downloads the 5° segments of the bbox that are neither
-// present nor empty; a segment the server does not have becomes empty.
-func (s *steps) brouterSegments(ctx context.Context, in StepInput) (StepResult, error) {
-	if s.cfg.Dirs.BRouter == "" {
-		return StepResult{}, volumeMissing(tasks.VolumeBRouter)
-	}
-	cells, err := s.missingCells(ctx, KindBRouterSegment, in.Area.BBox)
-	if err != nil {
-		return StepResult{}, err
-	}
-	if len(cells) == 0 {
-		return StepResult{NoWork: true}, nil
-	}
-	ids := make([]string, len(cells))
-	for i, c := range cells {
-		ids[i] = c.ID()
-	}
-	prog := newStepProgress(in.Reporter)
-	results, runErr := s.cfg.DownloadSegments(ctx, ids, s.cfg.Dirs.BRouter, osm.SegmentDownloadOptions{
-		Client:   s.cfg.SegmentClient,
-		Progress: func(done, total int) { prog.report(int64(done), int64(total)) },
-	})
-	if runErr != nil && results == nil && ctx.Err() == nil {
-		return StepResult{}, &StepError{Code: CodeStepFailed, Params: map[string]any{"step": string(StepBRouterSegments)}, Message: runErr.Error(), Err: runErr}
-	}
-	outs := make([]cellOutcome, 0, len(results))
-	for _, r := range results {
-		outs = append(outs, cellOutcome{cell: r.Tile, outcome: string(r.Outcome), bytes: r.Bytes, err: r.Err})
-	}
-	if ctx.Err() == nil {
-		runErr = nil
-	}
-	return s.recordDownloads(ctx, StepBRouterSegments, KindBRouterSegment, len(cells), outs, runErr)
 }
 
 // ---------------------------------------------------------------------------
