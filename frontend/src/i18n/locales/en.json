@@ -10612,7 +10612,8 @@
       "body_too_large": "The request is too large.",
       "settings_unavailable": "The geodata settings could not be read.",
       "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value.",
-      "value_combination_not_offered": "This combination is not offered: with routing segments built on this server, the weekly update would take too long for one night. Reload the page and choose a different setting."
+      "value_combination_not_offered": "This combination is not offered: with routing segments built on this server, the weekly update would take too long for one night. Reload the page and choose a different setting.",
+      "build_needs_map_data": "Routing segments can be built on this server only once every area with “Route planning (BRouter)” has map data. Without map data: {{areas}}."
     },
     "storage": {
       "label": "Storage:",
@@ -10803,6 +10804,8 @@
       "notOffered": "{{label}} (no longer offered)",
       "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
       "buildUnavailable": "No instance running the map work can build routing segments at the moment. Until one can, building the segments fails; the existing segments stay. Switch to “Download” to load segments instead.",
+      "buildNeedsMapData_one": "The area {{areas}} has “Route planning (BRouter)” without map data. Segments built here are made from the areas' map data: add map data to the area first, or remove “Route planning (BRouter)” from it.",
+      "buildNeedsMapData_other": "These areas have “Route planning (BRouter)” without map data: {{areas}}. Segments built here are made from the areas' map data: add map data to them first, or remove “Route planning (BRouter)” from them.",
       "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
       "saved": "Settings for derived data saved",
       "saveFailed": "Settings for derived data could not be saved"

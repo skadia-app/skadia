@@ -10612,7 +10612,8 @@
       "body_too_large": "La requête est trop volumineuse.",
       "settings_unavailable": "Les paramètres des géodonnées n'ont pas pu être lus.",
       "value_not_offered": "Ce serveur ne propose pas cette valeur. Recharge la page et choisis une valeur proposée.",
-      "value_combination_not_offered": "Cette combinaison n'est pas proposée : avec des segments de routage construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit. Recharge la page et choisis un autre réglage."
+      "value_combination_not_offered": "Cette combinaison n'est pas proposée : avec des segments de routage construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit. Recharge la page et choisis un autre réglage.",
+      "build_needs_map_data": "Les segments de routage ne peuvent être construits sur ce serveur que lorsque chaque zone avec « Planification d'itinéraires (BRouter) » a des données cartographiques. Sans données cartographiques : {{areas}}."
     },
     "storage": {
       "label": "Stockage :",
@@ -10803,6 +10804,8 @@
       "notOffered": "{{label}} (n'est plus proposé)",
       "buildWarning": "Les segments téléchargés sont remplacés par des segments construits ici. Ceux-ci ne contiennent que les données cartographiques des zones de ce serveur ; des itinéraires au-delà de leurs limites peuvent manquer.",
       "buildUnavailable": "Aucune instance qui exécute le travail cartographique ne peut actuellement construire de segments de routage. Tant qu’aucune ne le peut, la construction des segments échoue ; les segments existants sont conservés. Passe à « Télécharger » pour charger les segments à la place.",
+      "buildNeedsMapData_one": "La zone {{areas}} a « Planification d'itinéraires (BRouter) » sans données cartographiques. Les segments construits ici sont faits à partir des données cartographiques des zones : ajoute d’abord les données cartographiques à la zone ou retire-lui « Planification d'itinéraires (BRouter) ».",
+      "buildNeedsMapData_other": "Ces zones ont « Planification d'itinéraires (BRouter) » sans données cartographiques : {{areas}}. Les segments construits ici sont faits à partir des données cartographiques des zones : ajoute-leur d’abord les données cartographiques ou retire-leur « Planification d'itinéraires (BRouter) ».",
       "combinationHint": "« À chaque mise à jour des données cartographiques » ne fonctionne qu'avec des segments de routage téléchargés : avec des segments construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit.",
       "saved": "Paramètres des données dérivées enregistrés",
       "saveFailed": "Les paramètres des données dérivées n'ont pas pu être enregistrés"

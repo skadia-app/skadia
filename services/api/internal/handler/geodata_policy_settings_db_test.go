@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,4 +93,59 @@ func TestAdminSettings_GeodataBuildNeedsTheCapability(t *testing.T) {
 	if _, err := store.Put(ctx, map[string]*string{geodata.BRouterModeKey: &build}, ""); err != nil {
 		t.Fatalf("with the capability: %v", err)
 	}
+}
+
+// In build mode routing_brouter needs osm_data on every route: adding,
+// editing and previewing refuse it with requirement_missing, and the switch
+// to build is refused with build_needs_map_data naming the areas without
+// map data; nothing is added on its own.
+func TestGeodataAPI_BuildModeNeedsMapData(t *testing.T) {
+	e := newGeoTestEnv(t)
+	ctx := context.Background()
+	if err := geodata.RecordSegmentBuild(ctx, e.tx, true); err != nil {
+		t.Fatal(err)
+	}
+	e.create("liechtenstein", "routing_brouter")
+	e.settle("liechtenstein")
+
+	rr := e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", `{"brouter_mode":"build"}`)
+	e.expect(rr, http.StatusUnprocessableEntity, geodata.CodeBuildNeedsMapData)
+	var me struct {
+		Details struct {
+			Areas []geodata.AreaRef `json:"areas"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &me); err != nil || len(me.Details.Areas) != 1 ||
+		me.Details.Areas[0].ID != "liechtenstein" || me.Details.Areas[0].Label != "Liechtenstein" {
+		t.Fatalf("details = %+v (%v); body %s", me.Details, err, rr.Body.String())
+	}
+	if _, ok := e.settings.values[geodata.BRouterModeKey]; ok {
+		t.Fatal("build stored")
+	}
+	if slices.Contains(e.area("liechtenstein").Features, "osm_data") {
+		t.Fatal("map data added")
+	}
+
+	// With map data the switch passes.
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein",
+		`{"features":["osm_data","routing_brouter"]}`), http.StatusOK, "")
+	e.expect(e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", `{"brouter_mode":"build"}`), http.StatusOK, "")
+	// The fake store keeps its values in memory; the area routes read the
+	// stored mode in their transaction.
+	e.exec(`INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, 'build', false, now())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, geodata.BRouterModeKey)
+
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas",
+		`{"kind":"catalog","region_id":"malta","features":["routing_brouter"]}`),
+		http.StatusUnprocessableEntity, geodata.CodeRequirementMissing)
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein?confirm=true",
+		`{"features":["routing_brouter"]}`), http.StatusUnprocessableEntity, geodata.CodeRequirementMissing)
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan",
+		`{"changes":[{"op":"add","area":{"kind":"catalog","region_id":"malta","features":["routing_brouter"]}}]}`),
+		http.StatusUnprocessableEntity, geodata.CodeRequirementMissing)
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan",
+		`{"changes":[{"op":"update","id":"liechtenstein","area":{"features":["routing_brouter"]}}]}`),
+		http.StatusUnprocessableEntity, geodata.CodeRequirementMissing)
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas",
+		`{"kind":"catalog","region_id":"malta","features":["osm_data","routing_brouter"]}`), http.StatusCreated, "")
 }

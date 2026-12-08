@@ -4,10 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GeoDefaults } from '@/api/geodata'
+import type { GeoArea, GeoDefaults } from '@/api/geodata'
 import { ApiError } from '@/api/client'
 import DerivedSettingsEditor from './DerivedSettingsEditor'
-import { defaultsWithPolicy } from './geodataTestData'
+import { defaultsWithPolicy, makeArea } from './geodataTestData'
 
 const mocks = vi.hoisted(() => ({ put: vi.fn(), addToast: vi.fn() }))
 
@@ -25,8 +25,8 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>
 }
 
-function renderEditor(defaults: GeoDefaults | undefined) {
-  return render(<DerivedSettingsEditor defaults={defaults} />, { wrapper })
+function renderEditor(defaults: GeoDefaults | undefined, areas?: GeoArea[]) {
+  return render(<DerivedSettingsEditor defaults={defaults} areas={areas} />, { wrapper })
 }
 
 function optionNames(select: HTMLElement) {
@@ -157,6 +157,64 @@ describe('DerivedSettingsEditor', () => {
       }),
     )
     expect(screen.queryByText(/Routing-Segmente bauen\. Bis eine/)).not.toBeInTheDocument()
+  })
+
+  const buildOffered = defaultsWithPolicy({
+    offered: { derived_rebuild: ['manual'], brouter_mode: ['download', 'build'] },
+  })
+
+  it('names the areas without map data before segments are built here and does not send the switch', async () => {
+    const areas = [
+      makeArea({ id: 'a', label: 'Testland Nord', label_default: false, features: ['routing_brouter'] }),
+      makeArea({ id: 'b', label: 'Testland Süd', label_default: false, features: ['routing_brouter', 'elevation'] }),
+      makeArea({ id: 'c', label: 'Testland Ost', label_default: false, features: ['osm_data', 'routing_brouter'] }),
+      makeArea({
+        id: 'd',
+        label: 'Testland West',
+        label_default: false,
+        features: ['routing_brouter'],
+        requested_ops: ['delete'],
+      }),
+    ]
+    renderEditor(buildOffered, areas)
+    await userEvent.selectOptions(screen.getByLabelText('Routing-Segmente'), 'build')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Diese Gebiete haben „Routenplanung (BRouter)“ ohne Kartendaten: Testland Nord und Testland Süd.',
+    )
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    await userEvent.selectOptions(screen.getByLabelText('Routing-Segmente'), 'download')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('names a single area without map data', async () => {
+    renderEditor(buildOffered, [makeArea({ label: 'Testland', label_default: false, features: ['routing_brouter'] })])
+    await userEvent.selectOptions(screen.getByLabelText('Routing-Segmente'), 'build')
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Das Gebiet Testland hat „Routenplanung \(BRouter\)“/)
+  })
+
+  it('names the areas the server reports when it refuses building here', async () => {
+    mocks.put.mockRejectedValueOnce(
+      new ApiError(422, '{}', {
+        error: 'build_needs_map_data',
+        details: {
+          areas: [
+            { id: 'x', label: 'Testland Nord' },
+            { id: 'y', label: 'Testland Süd' },
+          ],
+        },
+      }),
+    )
+    renderEditor(buildOffered, [])
+    await userEvent.selectOptions(screen.getByLabelText('Routing-Segmente'), 'build')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: expect.stringMatching(/Ohne Kartendaten: Testland Nord und Testland Süd\.$/),
+        }),
+      ),
+    )
   })
 
   it('shows nothing when the server reports no offered values', () => {

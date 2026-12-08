@@ -10612,7 +10612,8 @@
       "body_too_large": "La solicitud es demasiado grande.",
       "settings_unavailable": "No se pudieron leer los ajustes de los geodatos.",
       "value_not_offered": "Este servidor no ofrece este valor. Recarga la página y elige un valor ofrecido.",
-      "value_combination_not_offered": "Esta combinación no se ofrece: con segmentos de enrutamiento construidos en este servidor, la actualización semanal duraría demasiado para una noche. Recarga la página y elige otro ajuste."
+      "value_combination_not_offered": "Esta combinación no se ofrece: con segmentos de enrutamiento construidos en este servidor, la actualización semanal duraría demasiado para una noche. Recarga la página y elige otro ajuste.",
+      "build_needs_map_data": "Los segmentos de enrutamiento solo se pueden construir en este servidor cuando cada zona con «Planificación de rutas (BRouter)» tiene datos cartográficos. Sin datos cartográficos: {{areas}}."
     },
     "storage": {
       "label": "Almacenamiento:",
@@ -10803,6 +10804,8 @@
       "notOffered": "{{label}} (ya no se ofrece)",
       "buildWarning": "Los segmentos descargados se sustituyen por segmentos construidos aquí. Estos solo contienen los datos cartográficos de las zonas de este servidor; pueden faltar rutas más allá de sus límites.",
       "buildUnavailable": "Ahora mismo ninguna instancia que ejecuta el trabajo cartográfico puede construir segmentos de enrutamiento. Hasta que alguna pueda, la construcción de los segmentos falla; los segmentos existentes se conservan. Cambia a «Descargar» para cargar los segmentos en su lugar.",
+      "buildNeedsMapData_one": "La zona {{areas}} tiene «Planificación de rutas (BRouter)» sin datos cartográficos. Los segmentos construidos aquí se crean a partir de los datos cartográficos de las zonas: añade primero los datos cartográficos a la zona o quítale «Planificación de rutas (BRouter)».",
+      "buildNeedsMapData_other": "Estas zonas tienen «Planificación de rutas (BRouter)» sin datos cartográficos: {{areas}}. Los segmentos construidos aquí se crean a partir de los datos cartográficos de las zonas: añádeles primero los datos cartográficos o quítales «Planificación de rutas (BRouter)».",
       "combinationHint": "«Con cada actualización de los datos cartográficos» solo funciona con segmentos de enrutamiento descargados: con segmentos construidos en este servidor, la actualización semanal duraría demasiado para una noche.",
       "saved": "Ajustes de los datos derivados guardados",
       "saveFailed": "No se han podido guardar los ajustes de los datos derivados"

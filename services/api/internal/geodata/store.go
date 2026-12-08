@@ -561,7 +561,10 @@ type NewSource struct {
 // marker (adding is an admin action that leaves work pending). Missing
 // geo_sources rows are created. The sources must fit the kind
 // (ValidateAreaSources, every source an offered catalogue entry; else an
-// *AreaError CodeSourcesInvalid). ErrAreaExists when the id is taken.
+// *AreaError CodeSourcesInvalid), and the features must fit the stored
+// segment mode (CheckSegmentMode: in build mode routing_brouter needs
+// osm_data; else a *FeatureError CodeRequirementMissing). ErrAreaExists
+// when the id is taken.
 func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
 	cats, err := NormalizeCategories(n.Categories)
 	if err != nil {
@@ -584,6 +587,13 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 	}
 	var out Area
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		mode, err := lockedSegmentMode(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := CheckSegmentMode(n.Features, mode); err != nil {
+			return err
+		}
 		var now time.Time
 		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 			return err
@@ -601,7 +611,6 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 				return err
 			}
 		}
-		var err error
 		out, err = GetArea(ctx, tx, n.ID)
 		return err
 	})
@@ -834,6 +843,7 @@ func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 // imported, no run applying the area, no source file of its own on disk);
 // selecting osm_data again takes a waiting remove_osm back, and is refused
 // with ErrAreaWorking while a running attempt already removes the data.
+// Changed features must fit the stored segment mode (CheckSegmentMode).
 // Label and auto_update never bump and never set the manual marker.
 func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
 	var cats []string
@@ -868,6 +878,13 @@ func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOp
 			a.AutoUpdate = *p.AutoUpdate
 		}
 		if p.Features != nil && !SameFeatures(a.Features, p.Features) {
+			mode, err := lockedSegmentMode(ctx, tx)
+			if err != nil {
+				return actionResult{}, err
+			}
+			if err := CheckSegmentMode(p.Features, mode); err != nil {
+				return actionResult{}, err
+			}
 			had, wants := a.HasFeature(FeatureOSMData), slices.Contains(p.Features, FeatureOSMData)
 			if had != wants {
 				running, err := runningAttempt(ctx, tx, *a)
