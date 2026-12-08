@@ -33,6 +33,7 @@ import {
   GEODATA_AREAS_KEY,
   GEODATA_CATALOG_KEY,
   GEODATA_DEFAULTS_KEY,
+  DEFAULT_MAX_BBOX_SQ_DEG,
   GEODATA_STORAGE_KEY,
   GEO_FEATURE_CAPABILITY,
   GEO_FEATURES,
@@ -54,6 +55,7 @@ import {
   updateGeoArea,
   withRequirements,
 } from '@/api/geodata'
+import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
 import { fetchOSMStatus } from '@/api/osm'
 import { cancelTaskRun, fetchTaskSchedules } from '@/api/tasks'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -172,6 +174,78 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
       >
         {t('common.save')}
       </button>
+    </div>
+  )
+}
+
+// ── Largest rectangle area ───────────────────────────────────────────────────
+
+const MAX_BBOX_KEY = 'geodata.max_bbox_sq_deg'
+/** Bounds the server accepts for the setting (square degrees). */
+export const MAX_BBOX_SQ_DEG_MIN = 0.0025
+export const MAX_BBOX_SQ_DEG_MAX = 400
+
+function MaxBBoxEditor() {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const fieldId = useId()
+  const { data: settings } = useQuery({ queryKey: ['admin-settings'], queryFn: getAdminSettings, staleTime: 60_000 })
+  const field = settings?.geodata?.max_bbox_sq_deg
+  const [draft, setDraft] = useState<string | null>(null)
+  const current = field && field.source !== 'default' ? field.value : ''
+  const value = draft ?? current
+  const save = useMutation({
+    mutationFn: (v: string) => putAdminSettings({ [MAX_BBOX_KEY]: v === '' ? null : v }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-settings'] })
+      setDraft(null)
+      addToast({ type: 'success', title: t('geodata.defaults.maxBBoxSaved') })
+    },
+    onError: () => addToast({ type: 'error', title: t('geodata.defaults.maxBBoxSaveFailed'), duration: 0 }),
+  })
+
+  const trimmed = value.trim()
+  const parsed = trimmed === '' ? null : Number(trimmed)
+  const invalid =
+    parsed !== null && (!Number.isFinite(parsed) || parsed < MAX_BBOX_SQ_DEG_MIN || parsed > MAX_BBOX_SQ_DEG_MAX)
+  const standard = field ? field.value : String(DEFAULT_MAX_BBOX_SQ_DEG)
+
+  return (
+    <div className="space-y-1">
+      <label htmlFor={fieldId} className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
+        {t('geodata.defaults.maxBBoxLabel')}
+      </label>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.defaults.maxBBoxHint')}</p>
+      <div className="flex items-center gap-2 pt-1">
+        <input
+          id={fieldId}
+          type="number"
+          min={MAX_BBOX_SQ_DEG_MIN}
+          max={MAX_BBOX_SQ_DEG_MAX}
+          step="any"
+          value={value}
+          placeholder={field?.source === 'default' ? standard : String(DEFAULT_MAX_BBOX_SQ_DEG)}
+          disabled={field?.locked ?? false}
+          aria-invalid={invalid}
+          onChange={e => setDraft(e.target.value)}
+          className="w-36 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed"
+        />
+        <span className="text-sm text-neutral-500 dark:text-neutral-400">{t('geodata.defaults.maxBBoxUnit')}</span>
+        <button
+          type="button"
+          className={primaryButtonClass}
+          disabled={draft === null || invalid || save.isPending}
+          onClick={() => save.mutate(trimmed)}
+        >
+          {t('common.save')}
+        </button>
+      </div>
+      {invalid && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {t('geodata.defaults.maxBBoxInvalid', { min: MAX_BBOX_SQ_DEG_MIN, max: MAX_BBOX_SQ_DEG_MAX })}
+        </p>
+      )}
     </div>
   )
 }
@@ -566,6 +640,7 @@ export default function AdminDataSubTab() {
         {offered.length > 0 && (
           <Collapsible title={t('geodata.sections.defaults')}>
             <DefaultsEditor offered={offered} defaults={defaults} />
+            <MaxBBoxEditor />
           </Collapsible>
         )}
         {featureConfigured(caps, 'dem_correction') && (
