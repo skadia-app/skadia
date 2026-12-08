@@ -1,5 +1,6 @@
 // Localized labels and formatting for the geodata areas of the Daten tab.
 import { i18n } from '@/i18n/i18n'
+import { ApiError } from '@/api/client'
 import {
   GEO_ERROR_CODES,
   type GeoArea,
@@ -362,5 +363,26 @@ export const DECISION_PLAN_WARNINGS: ReadonlySet<string> = new Set([
 export function geodataApiErrorText(err: unknown): string {
   const code = geodataApiErrorCode(err)
   if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
+  return i18n.t('geodata.apiErrors.unexpected')
+}
+
+/**
+ * Localized reason of a failed expert action: the job message code of the
+ * response (e.g. a job of this type already runs), a geodata API code, or
+ * the server's diagnostic message.
+ */
+export function expertActionErrorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    const json = err.json ?? {}
+    const messageCode = json.message_code
+    if (typeof messageCode === 'string' && i18n.exists(messageCode)) {
+      const params = json.params && typeof json.params === 'object' ? (json.params as Record<string, unknown>) : {}
+      return i18n.t(messageCode, params)
+    }
+    const code = geodataApiErrorCode(err)
+    if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
+    const message = typeof json.message === 'string' ? json.message : typeof json.error === 'string' ? json.error : null
+    if (message) return i18n.t('geodata.errors.withMessage', { message })
+  }
   return i18n.t('geodata.apiErrors.unexpected')
 }

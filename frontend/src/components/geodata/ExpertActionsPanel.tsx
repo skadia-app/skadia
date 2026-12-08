@@ -7,6 +7,7 @@ import { importLifts } from '@/api/osm'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, featureConfigured } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
+import { expertActionErrorText } from './geodataLabels'
 
 const buttonClass =
   'px-3 py-1.5 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap'
@@ -52,28 +53,34 @@ export function ExpertActionsPanel({ hasOsmData }: { hasOsmData: boolean }) {
   const { data: caps } = useCapabilities()
 
   const started = (title: string) => addToast({ type: 'info', title })
-  const failed = (title: string) => addToast({ type: 'error', title, duration: 0 })
+  const failed = (err: unknown) =>
+    addToast({
+      type: 'error',
+      title: t('geodata.expert.startFailed'),
+      message: expertActionErrorText(err),
+      duration: 0,
+    })
 
   const segmentsMut = useMutation({
     mutationFn: buildRoutingSegmentsLocally,
     onSuccess: () => started(t('geodata.expert.segments.started')),
-    onError: () => failed(t('geodata.expert.startFailed')),
+    onError: failed,
   })
   const landmarksMut = useMutation({
     mutationFn: rebuildRoutingLandmarks,
     onSuccess: () => started(t('geodata.expert.landmarks.started')),
-    onError: () => failed(t('geodata.expert.startFailed')),
+    onError: failed,
   })
   const enrichmentMut = useMutation({
     mutationFn: retryMapEnrichment,
     onSuccess: () => started(t('geodata.expert.enrichment.started')),
-    onError: () => failed(t('geodata.expert.startFailed')),
+    onError: failed,
   })
   const liftsMut = useMutation({
     mutationFn: importLifts,
     onSuccess: data =>
       addToast({ type: 'success', title: t('geodata.expert.lifts.imported', { count: data.imported }) }),
-    onError: () => failed(t('geodata.expert.startFailed')),
+    onError: failed,
   })
 
   const actions: ExpertAction[] = []
