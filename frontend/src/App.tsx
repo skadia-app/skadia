@@ -196,7 +196,9 @@ export default function App() {
                             <Route path="workouts" element={<WorkoutsPage />} />
                             <Route path="workouts/:id" element={<WorkoutDetailPage />} />
                             <Route path="workshop" element={<WorkshopPage />} />
-                            <Route path="workshop/reprocess" element={<WorkshopReprocessPage />} />
+                            <Route element={<AdminGuard />}>
+                              <Route path="workshop/reprocess" element={<WorkshopReprocessPage />} />
+                            </Route>
                             <Route path="workshop/profile" element={<PhysiologicalProfilePage />} />
                             <Route path="workshop/tags" element={<TagsPage />} />
                             <Route path="gear" element={<GearPage />} />
