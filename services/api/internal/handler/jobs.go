@@ -58,7 +58,7 @@ func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobs, err := h.DB.ListActiveBackgroundJobs(r.Context(), userID)
+	jobs, err := h.DB.ListActiveBackgroundJobs(r.Context(), userID, false, nil)
 	if err != nil {
 		slog.Error("list active jobs failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list jobs", r.URL.Path)
