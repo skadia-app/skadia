@@ -11,7 +11,7 @@ import (
 
 type phaseRecorder struct{ phases []string }
 
-func (r *phaseRecorder) SetPhase(p string)  { r.phases = append(r.phases, p) }
+func (r *phaseRecorder) SetPhase(p string) { r.phases = append(r.phases, p) }
 func (r *phaseRecorder) SetProgress(int64) {}
 func (r *phaseRecorder) SetTotal(int64)    {}
 
