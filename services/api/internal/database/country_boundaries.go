@@ -644,20 +644,105 @@ func countryCodesAtPoints(ctx context.Context, q countryQuerier, cols osmBoundar
 }
 
 // trackCountryCodes returns the country codes of all country boundaries the
-// activity's track intersects. Activities without a track, and imports
+// activity's track intersects; a catalogue shape counts only where the track
+// leaves the real boundaries it intersects (shapesOutsideRealBoundaries). Activities without a track, and imports
 // without osm_boundaries, yield an empty result.
 func trackCountryCodes(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, activityID string) ([]string, error) {
 	matches, err := trackCountryMatches(ctx, q, cols, activityID)
 	if err != nil {
 		return nil, err
 	}
-	var codes []string
+	var (
+		codes             []string
+		realIDs, shapeIDs []int64
+		shapeCodes        = map[int64]string{}
+	)
 	for _, m := range matches {
-		if code := m.row.code(); code != "" {
-			codes = append(codes, code)
+		code := m.row.code()
+		switch {
+		case isCountryShape(m.osmID):
+			if code != "" {
+				shapeIDs = append(shapeIDs, *m.osmID)
+				shapeCodes[*m.osmID] = code
+			}
+		case m.osmID != nil:
+			realIDs = append(realIDs, *m.osmID)
+			fallthrough
+		default:
+			if code != "" {
+				codes = append(codes, code)
+			}
+		}
+	}
+	if len(shapeIDs) > 0 {
+		kept := shapeIDs
+		if len(realIDs) > 0 {
+			if kept, err = shapesOutsideRealBoundaries(ctx, q, activityID, shapeIDs, realIDs); err != nil {
+				return nil, err
+			}
+		}
+		for _, id := range kept {
+			codes = append(codes, shapeCodes[id])
 		}
 	}
 	return normalizeCountryCodes(codes), nil
+}
+
+// shapesOutsideRealBoundaries returns the catalogue shapes (shapeIDs) the
+// part of the activity's track outside the real boundaries (realIDs) still
+// intersects. A real boundary wins over a shape: the simplified shapes reach
+// across the border, so a track inside a real country that only runs
+// through a neighbour's shape must not list the neighbour. Rows with the
+// same osm_id are copies of one boundary imported from several regions; one
+// copy per id is subtracted.
+func shapesOutsideRealBoundaries(ctx context.Context, q countryQuerier, activityID string, shapeIDs, realIDs []int64) ([]int64, error) {
+	rows, err := q.Query(ctx, `
+		WITH RECURSIVE reals AS MATERIALIZED (
+			SELECT row_number() OVER (ORDER BY x.osm_id) AS n, x.geom
+			FROM (
+				SELECT DISTINCT ON (b.osm_id) b.osm_id, b.geom
+				FROM public.osm_boundaries b
+				WHERE b.admin_level = 2 AND b.osm_id = ANY($3)
+				ORDER BY b.osm_id
+			) x
+		), rest AS (
+			SELECT 0::bigint AS n, t.track_full::geometry AS g
+			FROM activity_tracks t
+			WHERE t.activity_id = $1
+			UNION ALL
+			SELECT reals.n, ST_Difference(rest.g, reals.geom)
+			FROM rest JOIN reals ON reals.n = rest.n + 1
+			WHERE NOT ST_IsEmpty(rest.g)
+		), outside AS (
+			SELECT g FROM rest ORDER BY n DESC LIMIT 1
+		)
+		SELECT DISTINCT b.osm_id
+		FROM outside o
+		JOIN public.osm_boundaries b
+		  ON b.admin_level = 2
+		 AND b.osm_id = ANY($2)
+		 AND b.geom && o.g
+		 AND ST_Intersects(b.geom, o.g)
+		WHERE NOT ST_IsEmpty(o.g)
+		ORDER BY b.osm_id`,
+		activityID, shapeIDs, realIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("track outside real boundaries: %w", err)
+	}
+	defer rows.Close()
+	var kept []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan track outside real boundaries: %w", err)
+		}
+		kept = append(kept, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("track outside real boundaries: %w", err)
+	}
+	return kept, nil
 }
 
 // trackCountryMatches returns every country row the activity's track
