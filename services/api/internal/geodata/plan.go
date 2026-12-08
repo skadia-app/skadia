@@ -97,6 +97,20 @@ type AreaPlan struct {
 	// StartSecondsPerSourceMBMapOnly for map data alone).
 	Seconds float64 `json:"seconds"`
 	Basis   string  `json:"basis"`
+	// Sources lists the source files of a rectangle area (omitted for a
+	// catalogue area, whose one source is itself).
+	Sources []PlanSource `json:"sources,omitempty"`
+}
+
+// PlanSource is a source file of a rectangle area in the plan.
+type PlanSource struct {
+	ID    string `json:"id"`
+	Label string `json:"label"` // catalogue label
+	// State is the geo_sources state; "known" for a source without row.
+	State string `json:"state"`
+	// DownloadBytes is the size a download would have when the source is
+	// not on disk (0 for a present source, or when the size is unknown).
+	DownloadBytes int64 `json:"download_bytes"`
 }
 
 // DiskNeed returns the estimate of the whole area for the disk check: the
@@ -192,8 +206,10 @@ type PlanChange struct {
 
 // PlanAreaInput is the area part of an add or update change.
 type PlanAreaInput struct {
-	Kind       string    `json:"kind,omitempty"`      // add: "catalog"
-	RegionID   string    `json:"region_id,omitempty"` // add: catalogue region id
+	Kind       string    `json:"kind,omitempty"`      // add: "catalog" (default) or "bbox"
+	RegionID   string    `json:"region_id,omitempty"` // add catalog: catalogue region id
+	Label      string    `json:"label,omitempty"`     // add bbox: the name
+	BBox       *BBox     `json:"bbox,omitempty"`      // add bbox: the rectangle
 	Features   []string  `json:"features,omitempty"`  // add: required; update: nil = unchanged
 	Categories *[]string `json:"categories,omitempty"`
 }
@@ -255,6 +271,9 @@ type PlanEnv struct {
 	Replication ReplicationProber
 	// Now returns the current time; nil: time.Now.
 	Now func() time.Time
+	// MaxBBoxSqDeg is the setting geodata.max_bbox_sq_deg, the largest
+	// rectangle of an add; 0: DefaultMaxBBoxSqDeg.
+	MaxBBoxSqDeg float64
 
 	// budget bounds the outbound probes of one preview (nil: unbounded).
 	budget *probeBudget
@@ -529,6 +548,88 @@ type areaInputs struct {
 	tooOld       map[string]bool // source id → too old to patch
 	// filtered is the state of each source's filtered copy on disk.
 	filtered map[string]filteredCopy
+	// extract is the own file of a rectangle area with map data.
+	extract extractFile
+}
+
+// extractFile is the estimate of a rectangle's own file, cut out of its
+// sources by osm_extract.
+type extractFile struct {
+	bytes    int64        // estimated size
+	present  int64        // size of the file on disk; 0 without one
+	filtered filteredCopy // the import's filtered copy of it
+}
+
+// minExtractBytes is the smallest estimate of a rectangle's own file.
+const minExtractBytes = 10 * mb
+
+// extractEstimate returns the estimated size of a rectangle's own file: per
+// source its size times the share of its catalogue bbox the rectangle
+// covers (a source the catalogue does not know counts whole), at least
+// minExtractBytes.
+func extractEstimate(b BBox, sources []string, sizes map[string]planSize) int64 {
+	var est float64
+	for _, id := range sources {
+		share := 1.0
+		if r, ok := osm.RegionByID(id); ok {
+			share = bboxShare(b, RegionBBox(r))
+		}
+		est += share * float64(sizes[id].bytes)
+	}
+	return max(int64(est), minExtractBytes)
+}
+
+// bboxShare returns the share of src that b covers (0..1); 1 for a
+// degenerate src.
+func bboxShare(b, src BBox) float64 {
+	full := src.AreaSqDeg()
+	if full <= 0 {
+		return 1
+	}
+	w := min(b.MaxLon, src.MaxLon) - max(b.MinLon, src.MinLon)
+	h := min(b.MaxLat, src.MaxLat) - max(b.MinLat, src.MinLat)
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	return min(w*h/full, 1)
+}
+
+// importFile is a file osm_import reads: a source of a catalogue area, or
+// the own file of a rectangle.
+type importFile struct {
+	bytes    int64
+	measured bool
+	filtered filteredCopy
+}
+
+// importFiles returns the files osm_import of a reads.
+func (in areaInputs) importFiles(a Area) []importFile {
+	if a.Kind == AreaKindBBox {
+		return []importFile{{bytes: in.extract.bytes, filtered: in.extract.filtered}}
+	}
+	out := make([]importFile, 0, len(a.SourceIDs))
+	for _, id := range a.SourceIDs {
+		out = append(out, importFile{bytes: in.sizes[id].bytes, measured: in.sizes[id].measured, filtered: in.filtered[id]})
+	}
+	return out
+}
+
+// importBytes returns the size of the files osm_import of a reads.
+func (in areaInputs) importBytes(a Area) int64 {
+	var n int64
+	for _, f := range in.importFiles(a) {
+		n += f.bytes
+	}
+	return n
+}
+
+// sourceBytes returns the size of a's source files.
+func (in areaInputs) sourceBytes(a Area) int64 {
+	var n int64
+	for _, id := range a.SourceIDs {
+		n += in.sizes[id].bytes
+	}
+	return n
 }
 
 // filteredCopy is the filtered copy of a source the import keeps.
@@ -573,6 +674,15 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 		if ok && s.State == SourcePresent && a.RefreshRequestedAt != nil {
 			in.tooOld[id] = e.tooOldToPatch(ctx, s)
 		}
+	}
+	if a.Kind == AreaKindBBox && a.HasFeature(FeatureOSMData) {
+		in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes)
+		if path, err := e.Volumes.Dirs.SourcePath(a.ID); err == nil {
+			if size, _, ok, _ := statFile(path); ok {
+				in.extract.present = size
+			}
+		}
+		in.extract.filtered = e.filteredCopy(a.ID)
 	}
 	var cats []string
 	err = e.DB.QueryRow(ctx, `SELECT categories FROM osm_import_regions WHERE region_id = $1`, a.ID).Scan(&cats)
@@ -669,7 +779,9 @@ func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
 			cur, err := e.Replication.CurrentSequence(pctx, *s.ReplicationURL)
 			cancel()
 			if err == nil {
-				return cur-*s.Sequence > maxPatchDiffs
+				// A server behind the stored sequence is another feed (the
+				// replication URL changed): the diffs cannot continue the file.
+				return cur < *s.Sequence || cur-*s.Sequence > maxPatchDiffs
 			}
 		}
 	}
@@ -865,10 +977,7 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 		certain[d.step] = true
 	}
 
-	var sourceBytes int64
-	for _, id := range a.SourceIDs {
-		sourceBytes += in.sizes[id].bytes
-	}
+	importBytes := in.importBytes(a)
 	missing := func(kind CellKind) int {
 		c := in.cells[kind]
 		return max(c.Total-c.Present-c.Empty, 0)
@@ -883,10 +992,12 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 			warns = append(warns, b.removalStep(d.step, a, in, others)...)
 		case StepSourceFetch:
 			warns = append(warns, b.fetchStep(d.state, in)...)
+		case StepOSMExtract:
+			b.extractStep(d.state.Area, in)
 		case StepOSMImport:
-			b.importStep(d.state.Area, in, sourceBytes)
+			b.importStep(d.state.Area, in, importBytes)
 		case StepOSMEnrich:
-			b.enrichStep(d.state.Area, sourceBytes)
+			b.enrichStep(d.state.Area, importBytes)
 		case StepDEMDownload:
 			n := missing(KindDEMCell)
 			b.cellStep(StepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
@@ -968,25 +1079,45 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 	return warns
 }
 
-// importStep estimates osm_import: the filtered copy of the sources on the
-// osm volume, the tables' growth on a first import and their peak on any.
-// The import keeps the filtered copy: a new one is persistent, one that
-// replaces a stale copy exists beside it until the rename, and a copy newer
-// than its source (not fetched in this plan) is reused.
+// extractStep estimates osm_extract of a rectangle: its own file on the osm
+// volume (persistent; replacing a file on disk adds only the growth) and,
+// transient, the parts cut out of the sources until they are merged, plus
+// the merged file beside an old one until the rename. The duration scales
+// with the sources, which the extract reads whole.
+func (b *stepBuilder) extractStep(a Area, in areaInputs) {
+	e := in.extract
+	vol := PlanVolume{Name: tasks.VolumeOSM, Persistent: e.bytes, Transient: e.bytes}
+	if e.present > 0 {
+		vol.Persistent = e.bytes - e.present
+		vol.Transient += e.bytes
+	}
+	st := PlanStep{Step: StepOSMExtract, dbMeasured: true, Volumes: []PlanVolume{vol}}
+	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMExtract, in.sourceBytes(a))
+	b.add(st)
+}
+
+// importStep estimates osm_import: the filtered copy of the files it reads
+// (the sources of a catalogue area, the own file of a rectangle) on the osm
+// volume, the tables' growth on a first import and their peak on any. The
+// import keeps the filtered copy: a new one is persistent, one that replaces
+// a stale copy exists beside it until the rename, and a copy newer than its
+// file (not fetched or extracted in this plan) is reused.
 func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 	filteredF, filteredMeasured := b.r.filteredPerByte, b.r.filteredPerByte > 0
 	if !filteredMeasured {
 		filteredF = startFilteredPerSourceByte
 	}
 	fetched := b.plan.HasStep(StepSourceFetch)
+	if a.Kind == AreaKindBBox {
+		fetched = b.plan.HasStep(StepOSMExtract)
+	}
 	vol := PlanVolume{Name: tasks.VolumeOSM}
 	st := PlanStep{Step: StepOSMImport, sizeMeasured: true}
-	for _, id := range a.SourceIDs {
-		size := in.sizes[id]
+	for _, size := range in.importFiles(a) {
 		if !size.measured {
 			st.sizeMeasured = false
 		}
-		f := in.filtered[id]
+		f := size.filtered
 		copyBytes := int64(filteredF * float64(size.bytes))
 		switch {
 		case f.fresh && !fetched:
@@ -1108,7 +1239,7 @@ func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 			continue
 		}
 		switch s.Step {
-		case StepSourceFetch, StepOSMImport, StepOSMEnrich:
+		case StepSourceFetch, StepOSMExtract, StepOSMImport, StepOSMEnrich:
 			osmStep = true
 		}
 		withStart += s.Seconds
@@ -1127,11 +1258,13 @@ func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 		p.Seconds = withStart
 		return p
 	}
-	var bytes int64
-	for _, id := range a.SourceIDs {
-		bytes += in.sizes[id].bytes
+	// The work after the import scales with what it reads; a rectangle's
+	// download and extract read its sources whole.
+	start := startSecondsPerSourceMB(p) * float64(in.importBytes(a)) / mb
+	if a.Kind == AreaKindBBox && (p.HasStep(StepSourceFetch) || p.HasStep(StepOSMExtract)) {
+		start += StartSecondsPerSourceMBMapOnly * float64(in.sourceBytes(a)) / mb
 	}
-	p.Seconds = max(measured, startSecondsPerSourceMB(p)*float64(bytes)/mb)
+	p.Seconds = max(measured, start)
 	return p
 }
 
@@ -1250,6 +1383,10 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
+	var rectWarns []PlanWarning
+	if rules.rects, rectWarns, err = env.rectangleAdds(ctx, changes); err != nil {
+		return Plan{}, err
+	}
 	hypo, order, err := applyChanges(areas, changes, env.now(), rules)
 	if err != nil {
 		return Plan{}, err
@@ -1260,7 +1397,18 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	}
 	others := remainingAreas(areas, hypo, order)
 	freed := map[string]bool{}
-	plan := Plan{Areas: []AreaPlan{}, Warnings: []PlanWarning{}}
+	plan := Plan{Areas: []AreaPlan{}, Warnings: rectWarns}
+	if plan.Warnings == nil {
+		plan.Warnings = []PlanWarning{}
+	}
+	for _, i := range slices.Sorted(maps.Keys(rules.rects)) {
+		a := rules.rects[i]
+		warns, err := insideAreaWarnings(ctx, env.DB, a.BBox, a.ID, others)
+		if err != nil {
+			return Plan{}, err
+		}
+		plan.Warnings = append(plan.Warnings, warns...)
+	}
 	var need tasks.DiskNeed
 	for _, id := range order {
 		a := hypo[id]
@@ -1271,6 +1419,9 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 		plan.Warnings = append(plan.Warnings, warns...)
 		ap, warns := planStepsIn(a, in, r, others, freed)
 		plan.Warnings = append(plan.Warnings, warns...)
+		if a.Kind == AreaKindBBox {
+			ap.Sources = planSources(a, in)
+		}
 		plan.Warnings = append(plan.Warnings, sharedCellWarnings(a, ap, others)...)
 		if ap.HasStep(StepOSMImport) && CategoriesUnknown(a.Categories) {
 			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnCategoriesUnknown,
@@ -1345,6 +1496,87 @@ func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskChec
 type planRules struct {
 	running   map[string]*Attempt // attempt of the run applying the area
 	ownSource map[string]bool     // a source file of its own is on disk
+	// rects are the hypothetical rectangle areas of the preview's adds, by
+	// index of their change (rectangleAdds).
+	rects map[int]Area
+}
+
+// rectangleAdds validates the rectangle adds of a preview and chooses their
+// sources. It returns the hypothetical areas by change index, with ids
+// new-<n> (n counts the rectangle adds from 1), and the warnings of the
+// source choice with param area. Errors: *AreaError CodeBBoxInvalid or
+// CodeNoSource, ErrInvalidArea for the label, the feature and category
+// errors.
+func (e PlanEnv) rectangleAdds(ctx context.Context, changes []PlanChange) (map[int]Area, []PlanWarning, error) {
+	out := map[int]Area{}
+	var warns []PlanWarning
+	n := 0
+	for i, c := range changes {
+		if c.Op != ChangeAdd || c.Area == nil || c.Area.Kind != AreaKindBBox {
+			continue
+		}
+		n++
+		id := fmt.Sprintf("new-%d", n)
+		if c.Area.BBox == nil {
+			return nil, nil, &AreaError{Code: CodeBBoxInvalid,
+				Params:  map[string]any{"rule": RectangleRuleRange, "max_sq_deg": e.maxBBoxSqDeg()},
+				Message: "rectangle: bbox is required"}
+		}
+		b := *c.Area.BBox
+		if err := b.ValidateRectangle(e.maxBBoxSqDeg()); err != nil {
+			return nil, nil, err
+		}
+		if err := validLabel(c.Area.Label); err != nil {
+			return nil, nil, err
+		}
+		fs, cats, err := parseAreaInput(c.Area)
+		if err != nil {
+			return nil, nil, err
+		}
+		choice, err := ChooseSources(ctx, e.DB, b)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, w := range choice.Warnings {
+			params := maps.Clone(w.Params)
+			if params == nil {
+				params = map[string]any{}
+			}
+			params["area"] = id
+			warns = append(warns, PlanWarning{Code: w.Code, Params: params})
+		}
+		out[i] = Area{
+			ID: id, Kind: AreaKindBBox, Label: c.Area.Label, BBox: b, Features: fs, Categories: cats,
+			SourceIDs: choice.Sources, AutoUpdate: true, DesiredRev: 1,
+		}
+	}
+	return out, warns, nil
+}
+
+func (e PlanEnv) maxBBoxSqDeg() float64 {
+	if e.MaxBBoxSqDeg > 0 {
+		return e.MaxBBoxSqDeg
+	}
+	return DefaultMaxBBoxSqDeg
+}
+
+// planSources lists the sources of a rectangle area for the plan.
+func planSources(a Area, in areaInputs) []PlanSource {
+	out := make([]PlanSource, 0, len(a.SourceIDs))
+	for _, id := range a.SourceIDs {
+		ps := PlanSource{ID: id, Label: id, State: SourceKnown}
+		if r, ok := osm.RegionByID(id); ok {
+			ps.Label = r.Label
+		}
+		if s, ok := in.sources[id]; ok {
+			ps.State = s.State
+		}
+		if ps.State != SourcePresent {
+			ps.DownloadBytes = in.sizes[id].bytes
+		}
+		out = append(out, ps)
+	}
+	return out
 }
 
 // loadPlanRules reads the rules for the stored areas named by changes.
@@ -1387,13 +1619,17 @@ func applyChanges(areas []Area, changes []PlanChange, now time.Time, rules planR
 		}
 		return cloneArea(a), nil
 	}
-	for _, c := range changes {
+	for i, c := range changes {
 		id := c.ID
+		rect, isRect := rules.rects[i]
 		if c.Op == ChangeAdd {
 			if c.Area == nil {
 				return nil, nil, fmt.Errorf("%w: add without area", ErrInvalidArea)
 			}
 			id = c.Area.RegionID
+			if isRect {
+				id = rect.ID
+			}
 		}
 		var (
 			a   Area
@@ -1406,7 +1642,11 @@ func applyChanges(areas []Area, changes []PlanChange, now time.Time, rules planR
 			if _, ok := out[id]; ok {
 				return nil, nil, ErrAreaExists
 			}
-			a, err = hypotheticalNewArea(c.Area)
+			if isRect {
+				a = rect
+			} else {
+				a, err = hypotheticalNewArea(c.Area)
+			}
 		} else {
 			a, err = get(id)
 			if err == nil {
@@ -1440,28 +1680,36 @@ func hypotheticalNewArea(in *PlanAreaInput) (Area, error) {
 	if !ok || !ValidID(in.RegionID) {
 		return Area{}, fmt.Errorf("%w: %q", ErrUnknownRegion, in.RegionID)
 	}
-	fs, err := ParseFeatures(in.Features)
+	fs, cats, err := parseAreaInput(in)
 	if err != nil {
 		return Area{}, err
-	}
-	if len(fs) == 0 {
-		return Area{}, &FeatureError{Code: CodeNoFeature}
-	}
-	if err := CheckRequirements(fs); err != nil {
-		return Area{}, err
-	}
-	var cats []string
-	if in.Categories != nil {
-		if cats, err = NormalizeCategories(*in.Categories); err != nil {
-			return Area{}, err
-		}
-	} else {
-		cats = []string{}
 	}
 	return Area{
 		ID: r.ID, Kind: AreaKindCatalog, Label: r.Label, BBox: RegionBBox(r), Features: fs, Categories: cats,
 		SourceIDs: []string{r.ID}, AutoUpdate: true, DesiredRev: 1,
 	}, nil
+}
+
+// parseAreaInput returns the features and the normalized categories of an
+// add.
+func parseAreaInput(in *PlanAreaInput) ([]Feature, []string, error) {
+	fs, err := ParseFeatures(in.Features)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(fs) == 0 {
+		return nil, nil, &FeatureError{Code: CodeNoFeature}
+	}
+	if err := CheckRequirements(fs); err != nil {
+		return nil, nil, err
+	}
+	cats := []string{}
+	if in.Categories != nil {
+		if cats, err = NormalizeCategories(*in.Categories); err != nil {
+			return nil, nil, err
+		}
+	}
+	return fs, cats, nil
 }
 
 // applyChange applies one change to a hypothetical area by the rules of the
