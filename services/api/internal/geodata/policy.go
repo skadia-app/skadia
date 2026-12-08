@@ -3,7 +3,9 @@ package geodata
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"sync/atomic"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -21,6 +23,10 @@ const (
 
 // ErrNotOffered is returned for a policy value this server does not offer.
 var ErrNotOffered = errors.New("geodata: value not offered")
+
+// ErrCombinationNotOffered is returned for two policy values this server
+// offers but not together (settings.GeodataPolicyExclusions).
+var ErrCombinationNotOffered = errors.New("geodata: value combination not offered")
 
 // Policy is how derived data follows map data updates and where segments
 // come from: the settings geodata.derived_rebuild and geodata.brouter_mode
@@ -90,9 +96,42 @@ func CheckBRouterMode(v string, configured func(capability string) bool) error {
 	return nil
 }
 
+// PolicyExclusions returns the combinations of policy values this server
+// does not offer together: those of settings.GeodataPolicyExclusions whose
+// two values it offers on their own. configured as for BRouterModesOffered.
+func PolicyExclusions(configured func(capability string) bool) []settings.GeodataPolicyPair {
+	rebuild, modes := DerivedRebuildOffered(), BRouterModesOffered(configured)
+	out := []settings.GeodataPolicyPair{}
+	for _, pair := range settings.GeodataPolicyExclusions {
+		if slices.Contains(rebuild, pair.DerivedRebuild) && slices.Contains(modes, pair.BRouterMode) {
+			out = append(out, pair)
+		}
+	}
+	return out
+}
+
+// CheckPolicyCombination returns an error wrapping ErrCombinationNotOffered
+// when the two values are not offered together.
+func CheckPolicyCombination(derivedRebuild, brouterMode string) error {
+	if settings.GeodataPolicyExcluded(derivedRebuild, brouterMode) {
+		return fmt.Errorf("%w: %s %q with %s %q", ErrCombinationNotOffered,
+			DerivedRebuildKey, derivedRebuild, BRouterModeKey, brouterMode)
+	}
+	return nil
+}
+
+// excludedPolicyLogged is set while the stored policy is a combination not
+// offered together and that has been logged, so that the policy, which is
+// read often, logs it once per occurrence.
+var excludedPolicyLogged atomic.Bool
+
 // ReadPolicy returns the policy from the settings. A stored value this
 // server does not offer (any more) reads as the default: manual, download.
-// src nil gives the defaults; configured as for BRouterModesOffered.
+// A stored combination of values not offered together
+// (CheckPolicyCombination) reads derived_rebuild as manual and keeps the
+// segment mode, so that the segment source does not change behind the
+// admin's back; it is logged once. src nil gives the defaults; configured
+// as for BRouterModesOffered.
 func ReadPolicy(src tasks.SettingsSource, configured func(capability string) bool) Policy {
 	p := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload}
 	if src == nil {
@@ -103,6 +142,15 @@ func ReadPolicy(src tasks.SettingsSource, configured func(capability string) boo
 	}
 	if v := src.Get(BRouterModeKey).Value; CheckBRouterMode(v, configured) == nil {
 		p.BRouterMode = v
+	}
+	if err := CheckPolicyCombination(p.DerivedRebuild, p.BRouterMode); err != nil {
+		if excludedPolicyLogged.CompareAndSwap(false, true) {
+			slog.Warn("geodata: the stored derived data policy is not offered; "+DerivedRebuildKey+" reads as "+
+				DerivedRebuildManual, DerivedRebuildKey, p.DerivedRebuild, BRouterModeKey, p.BRouterMode)
+		}
+		p.DerivedRebuild = DerivedRebuildManual
+	} else {
+		excludedPolicyLogged.Store(false)
 	}
 	return p
 }

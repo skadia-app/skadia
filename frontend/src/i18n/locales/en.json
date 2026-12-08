@@ -10617,7 +10617,8 @@
       "invalid_area": "The area is invalid.",
       "body_too_large": "The request is too large.",
       "settings_unavailable": "The geodata settings could not be read.",
-      "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value."
+      "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value.",
+      "value_combination_not_offered": "This combination is not offered: with routing segments built on this server, the weekly update would take too long for one night. Reload the page and choose a different setting."
     },
     "storage": {
       "label": "Storage:",
@@ -10813,6 +10814,7 @@
       },
       "notOffered": "{{label}} (no longer offered)",
       "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
+      "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
       "saved": "Settings for derived data saved",
       "saveFailed": "Settings for derived data could not be saved"
     }

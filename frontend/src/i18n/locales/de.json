@@ -10617,7 +10617,8 @@
       "invalid_area": "Das Gebiet ist ungültig.",
       "body_too_large": "Die Anfrage ist zu groß.",
       "settings_unavailable": "Die Einstellungen der Geodaten konnten nicht gelesen werden.",
-      "value_not_offered": "Dieser Wert wird auf diesem Server nicht angeboten. Lade die Seite neu und wähle einen angebotenen Wert."
+      "value_not_offered": "Dieser Wert wird auf diesem Server nicht angeboten. Lade die Seite neu und wähle einen angebotenen Wert.",
+      "value_combination_not_offered": "Diese Kombination wird nicht angeboten: Mit auf diesem Server gebauten Routing-Segmenten wäre die wöchentliche Aktualisierung zu lang für eine Nacht. Lade die Seite neu und wähle eine andere Einstellung."
     },
     "storage": {
       "label": "Speicher:",
@@ -10813,6 +10814,7 @@
       },
       "notOffered": "{{label}} (wird nicht mehr angeboten)",
       "buildWarning": "Heruntergeladene Segmente werden durch hier gebaute ersetzt. Diese enthalten nur die Kartendaten der Gebiete dieses Servers; Routen über deren Grenzen hinaus können fehlen.",
+      "combinationHint": "„Mit jedem Update der Kartendaten“ geht nur mit heruntergeladenen Routing-Segmenten: Mit auf diesem Server gebauten Segmenten wäre die wöchentliche Aktualisierung zu lang für eine Nacht.",
       "saved": "Einstellungen für abgeleitete Daten gespeichert",
       "saveFailed": "Einstellungen für abgeleitete Daten konnten nicht gespeichert werden"
     }

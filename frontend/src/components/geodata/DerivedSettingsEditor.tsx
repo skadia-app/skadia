@@ -1,17 +1,19 @@
 // Server settings for derived data in "Server-Standard": when outdated
 // derived cells are rebuilt (geodata.derived_rebuild) and whether routing
 // segments are downloaded or built here (geodata.brouter_mode). Only the
-// values the server offers are selectable.
+// values the server offers are selectable, and a value the server does not
+// offer together with the other setting's choice is disabled with a hint.
 import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Info } from 'lucide-react'
 import {
   GEODATA_DEFAULTS_KEY,
   type GeoBRouterMode,
   type GeoDefaults,
   type GeoDefaultsUpdate,
   type GeoDerivedRebuild,
+  policyCombinationExcluded,
   putGeodataDefaults,
 } from '@/api/geodata'
 import { useToast } from '@/lib/toast'
@@ -66,6 +68,17 @@ export default function DerivedSettingsEditor({ defaults }: { defaults: GeoDefau
   const changed = Object.keys(changes).length > 0
   const offeredLabel = (label: string, isOffered: boolean) =>
     isOffered ? label : t('geodata.derivedSettings.notOffered', { label })
+  // Options not offered together with the other setting's current choice.
+  const rebuildExcluded = (v: GeoDerivedRebuild) => policyCombinationExcluded(defaults, v, mode)
+  const modeExcluded = (v: GeoBRouterMode) => policyCombinationExcluded(defaults, rebuild, v)
+  const rebuildChoices = choices(rebuildOffered, defaults.derived_rebuild)
+  const modeChoices = choices(modeOffered, defaults.brouter_mode)
+  const hint = (
+    <p className="flex items-start gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+      <Info size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+      {t('geodata.derivedSettings.combinationHint')}
+    </p>
+  )
 
   return (
     <div className="space-y-3 border-t border-neutral-200 dark:border-neutral-800 pt-3">
@@ -82,12 +95,13 @@ export default function DerivedSettingsEditor({ defaults }: { defaults: GeoDefau
             onChange={e => setDraft({ ...draft, derived_rebuild: e.target.value as GeoDerivedRebuild })}
           >
             {rebuild === undefined && <option value="" disabled />}
-            {choices(rebuildOffered, defaults.derived_rebuild).map(v => (
-              <option key={v} value={v} disabled={!rebuildOffered.includes(v)}>
+            {rebuildChoices.map(v => (
+              <option key={v} value={v} disabled={!rebuildOffered.includes(v) || rebuildExcluded(v)}>
                 {offeredLabel(t(`geodata.derivedSettings.rebuild.${v}`), rebuildOffered.includes(v))}
               </option>
             ))}
           </select>
+          {rebuildChoices.some(rebuildExcluded) && hint}
         </div>
       )}
       {modeOffered.length > 0 && (
@@ -102,12 +116,13 @@ export default function DerivedSettingsEditor({ defaults }: { defaults: GeoDefau
             onChange={e => setDraft({ ...draft, brouter_mode: e.target.value as GeoBRouterMode })}
           >
             {mode === undefined && <option value="" disabled />}
-            {choices(modeOffered, defaults.brouter_mode).map(v => (
-              <option key={v} value={v} disabled={!modeOffered.includes(v)}>
+            {modeChoices.map(v => (
+              <option key={v} value={v} disabled={!modeOffered.includes(v) || modeExcluded(v)}>
                 {offeredLabel(t(`geodata.derivedSettings.mode.${v}`), modeOffered.includes(v))}
               </option>
             ))}
           </select>
+          {modeChoices.some(modeExcluded) && hint}
           {changes.brouter_mode === 'build' && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />

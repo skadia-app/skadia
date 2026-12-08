@@ -10617,7 +10617,8 @@
       "invalid_area": "La zona non è valida.",
       "body_too_large": "La richiesta è troppo grande.",
       "settings_unavailable": "Non è stato possibile leggere le impostazioni dei geodati.",
-      "value_not_offered": "Questo server non offre questo valore. Ricarica la pagina e scegli un valore offerto."
+      "value_not_offered": "Questo server non offre questo valore. Ricarica la pagina e scegli un valore offerto.",
+      "value_combination_not_offered": "Questa combinazione non è offerta: con segmenti di routing costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte. Ricarica la pagina e scegli un'altra impostazione."
     },
     "storage": {
       "label": "Spazio:",
@@ -10813,6 +10814,7 @@
       },
       "notOffered": "{{label}} (non più offerto)",
       "buildWarning": "I segmenti scaricati vengono sostituiti da segmenti costruiti qui. Questi contengono solo i dati cartografici delle zone di questo server; i percorsi oltre i loro confini possono mancare.",
+      "combinationHint": "«A ogni aggiornamento dei dati cartografici» funziona solo con segmenti di routing scaricati: con segmenti costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte.",
       "saved": "Impostazioni dei dati derivati salvate",
       "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"
     }
