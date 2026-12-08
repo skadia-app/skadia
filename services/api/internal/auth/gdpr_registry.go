@@ -231,6 +231,10 @@ var GDPRRegistry = map[string]TableCategory{
 	"system_flags":              Global,
 	// Task engine worker registry — one row per API process, no user_id.
 	"task_workers": Global,
+	// Geodata areas, source files and grid cells — instance-wide, no user_id.
+	"geo_areas":     Global,
+	"geo_sources":   Global,
+	"geo_artifacts": Global,
 }
 
 // ExportedTables lists all tables exported via exportTable() in handler_data_export.go.
