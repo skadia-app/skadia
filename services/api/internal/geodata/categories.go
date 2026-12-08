@@ -44,8 +44,9 @@ func HasCategory(stored []string, id string) bool {
 }
 
 // NormalizeCategories validates a requested category list and returns the
-// value to store: nil or empty → '{}' (all), otherwise the list in canonical
-// order. Unknown or repeated ids are rejected.
+// value to store: nil, empty or every category of this version → '{}' (all,
+// so that categories added by later versions are imported too), otherwise
+// the list in canonical order. Unknown or repeated ids are rejected.
 func NormalizeCategories(req []string) ([]string, error) {
 	if len(req) == 0 {
 		return []string{}, nil
@@ -60,7 +61,16 @@ func NormalizeCategories(req []string) ([]string, error) {
 		}
 		seen[c] = true
 	}
-	return EffectiveCategories(req), nil
+	return storedSelection(EffectiveCategories(req)), nil
+}
+
+// storedSelection returns the value to store for an effective selection of
+// known categories: '{}' when it holds every category of this version.
+func storedSelection(effective []string) []string {
+	if len(effective) == len(AllCategories()) {
+		return []string{}
+	}
+	return effective
 }
 
 // Error codes of category validation.
