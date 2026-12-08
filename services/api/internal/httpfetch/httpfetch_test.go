@@ -489,3 +489,84 @@ func TestParseContentRange(t *testing.T) {
 		}
 	}
 }
+
+// conditionalHandler serves body with ETag etag; a matching If-None-Match
+// gets 304. withHeaders=false leaves the validator headers off the 304.
+func conditionalHandler(etag, body string, withHeaders bool, seen *http.Header) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if seen != nil {
+			*seen = r.Header.Clone()
+		}
+		if inm := r.Header.Get("If-None-Match"); inm != "" && inm == etag {
+			if withHeaders {
+				w.Header().Set("ETag", etag)
+			}
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", "Mon, 07 Dec 2026 10:00:00 GMT")
+		_, _ = io.WriteString(w, body)
+	})
+}
+
+func TestGetIfChangedNotModifiedIsNoError(t *testing.T) {
+	var seen http.Header
+	srv, c := newTLS(t, conditionalHandler(`"v2"`, "data", true, &seen), Options{})
+	sent := Validator{ETag: `"v2"`, LastModified: "Sun, 06 Dec 2026 10:00:00 GMT"}
+	got, err := c.GetIfChanged(context.Background(), srv.URL+"/f", sent)
+	if err != nil {
+		t.Fatalf("GetIfChanged: %v", err)
+	}
+	if !got.NotModified || got.Response != nil || got.Validator.ETag != `"v2"` {
+		t.Fatalf("result %+v", got)
+	}
+	if seen.Get("If-None-Match") != `"v2"` || seen.Get("If-Modified-Since") != sent.LastModified {
+		t.Fatalf("request headers %v", seen)
+	}
+}
+
+func TestGetIfChangedNotModifiedWithoutHeadersKeepsSentValidator(t *testing.T) {
+	srv, c := newTLS(t, conditionalHandler(`"v2"`, "data", false, nil), Options{})
+	sent := Validator{ETag: `"v2"`}
+	got, err := c.GetIfChanged(context.Background(), srv.URL+"/f", sent)
+	if err != nil || !got.NotModified || got.Validator != sent {
+		t.Fatalf("result %+v, %v", got, err)
+	}
+}
+
+func TestGetIfChangedReturnsChangedResource(t *testing.T) {
+	srv, c := newTLS(t, conditionalHandler(`"v3"`, "new data", true, nil), Options{})
+	got, err := c.GetIfChanged(context.Background(), srv.URL+"/f", Validator{ETag: `"v2"`})
+	if err != nil || got.NotModified || got.Response == nil {
+		t.Fatalf("result %+v, %v", got, err)
+	}
+	if body := readAll(t, got.Response); body != "new data" {
+		t.Fatalf("body %q", body)
+	}
+	want := Validator{ETag: `"v3"`, LastModified: "Mon, 07 Dec 2026 10:00:00 GMT"}
+	if got.Validator != want {
+		t.Fatalf("validator %+v, want %+v", got.Validator, want)
+	}
+}
+
+func TestGetIfChangedWithoutValidatorIsPlainGet(t *testing.T) {
+	var seen http.Header
+	srv, c := newTLS(t, conditionalHandler(`"v1"`, "data", true, &seen), Options{})
+	got, err := c.GetIfChanged(context.Background(), srv.URL+"/f", Validator{})
+	if err != nil || got.Response == nil {
+		t.Fatalf("result %+v, %v", got, err)
+	}
+	got.Response.Body.Close()
+	if seen.Get("If-None-Match") != "" || seen.Get("If-Modified-Since") != "" {
+		t.Fatalf("conditional headers sent: %v", seen)
+	}
+}
+
+func TestGetIfChangedErrorStatus(t *testing.T) {
+	srv, c := newTLS(t, http.NotFoundHandler(), Options{})
+	_, err := c.GetIfChanged(context.Background(), srv.URL+"/f", Validator{ETag: `"x"`})
+	if !IsNotFound(err) {
+		t.Fatalf("err = %v, want not found", err)
+	}
+}
