@@ -520,7 +520,7 @@ describe('ChatPage', () => {
           loaded_tools: {
             names: ['load_tools', 'query_weather_at_point_time'],
             mode: 'index',
-            preselected_from: { query_weather_at_point_time: 'keywords' },
+            preselected_from: { query_weather_at_point_time: 'previous_turn' },
             evicted: ['query_records'],
             reason: 'profile_setting_does_not_fit',
           },
@@ -559,7 +559,7 @@ describe('ChatPage', () => {
     expect(await screen.findByText('Es war 14 °C und sonnig.')).toBeInTheDocument()
     const toolsSummary = screen.getByRole('button', { name: /Tools: 1 geladen/i })
     fireEvent.click(toolsSummary)
-    expect(screen.getByText(/Passend zur Frage/)).toBeInTheDocument()
+    expect(screen.getByText(/Aus der vorigen Antwort/)).toBeInTheDocument()
     expect(screen.getByText('query_records')).toBeInTheDocument()
     expect(screen.getByText(/passte nicht ins Kontextfenster/)).toBeInTheDocument()
     expect(screen.getByText('Live-Wetter über externen Dienst abrufen?')).toBeInTheDocument()

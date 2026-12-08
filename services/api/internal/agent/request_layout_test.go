@@ -123,7 +123,7 @@ func TestIndexModeKeepsFewShotsAndSkillsInVariablePart(t *testing.T) {
 	if err != nil || state.mode != ExposureIndex {
 		t.Fatalf("mode %v err %v, want index", state, err)
 	}
-	state.preselect(preselection{KeywordReads: []string{"gear_read_1"}, KeywordDomains: []string{"gear"}})
+	state.preselect(preselection{PreviousTurn: []string{"gear_read_1"}})
 	msg := state.systemMessage()
 	if strings.Contains(msg.Content, "gear skill") || strings.Contains(msg.Content, "## Examples") || strings.Contains(msg.Content, "2026-12-08") {
 		t.Fatalf("index fixed part holds per-turn content:\n%s", msg.Content)
@@ -169,8 +169,7 @@ func TestToolOrderIsStableWithinATurn(t *testing.T) {
 				t.Fatalf("mode %v err %v, want %s", state, err, mode)
 			}
 			state.preselect(preselection{
-				PreviousTurn: []string{"gear_read_3"},
-				KeywordReads: []string{"activity_read_5", "activity_read_1"},
+				PreviousTurn: []string{"gear_read_3", "activity_read_5", "activity_read_1"},
 				CoreFill:     []string{"gear_read_0"},
 			})
 			want := []string{MetaToolLoadTools, MetaToolAnswerWithoutTools, "resolve_entity", "gear_read_3", "activity_read_5", "activity_read_1", "gear_read_0"}
