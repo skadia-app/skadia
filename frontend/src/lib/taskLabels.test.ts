@@ -5,7 +5,9 @@ import {
   describeTiming,
   formatRunTime,
   getCancelErrorToast,
+  getDisabledReason,
   getRunStatusLabel,
+  getSkipReasonText,
   getTaskApiErrorText,
   runDisplayStatus,
 } from './taskLabels'
@@ -86,6 +88,12 @@ describe('run status', () => {
     expect(runDisplayStatus({ status: 'completed' })).toBe('completed')
     expect(runDisplayStatus({ status: 'failed', skipped: true })).toBe('failed')
   })
+
+  it('localizes known skip reasons and shows unknown ones as written', () => {
+    expect(getSkipReasonText('lock_busy')).toBe('Eine andere Instanz räumt gerade auf.')
+    expect(getSkipReasonText('quota_reached')).toBe('quota_reached')
+    expect(getSkipReasonText(null)).toBeNull()
+  })
 })
 
 describe('describeTiming', () => {
@@ -115,5 +123,23 @@ describe('formatRunTime', () => {
     const zoned = formatRunTime('2026-03-01T12:00:00Z', { now, withZone: true })
     expect(zoned.length).toBeGreaterThan(plain.length)
     expect(zoned.startsWith(plain)).toBe(true)
+  })
+})
+
+describe('getDisabledReason', () => {
+  it('names the setting for a per-setting code and keeps the raw reason as detail', () => {
+    expect(getDisabledReason({ disabled_reason_code: 'job_retention_off', disabled_reason: 'RETENTION=0' })).toEqual({
+      text: 'Durch die Serverkonfiguration ausgeschaltet (beide Aufbewahrungsfristen sind 0).',
+      detail: 'RETENTION=0',
+    })
+  })
+
+  it('uses the generic text for server_config and unknown codes', () => {
+    expect(getDisabledReason({ disabled_reason_code: 'server_config', disabled_reason: '' }).text).toBe(
+      'Durch die Serverkonfiguration ausgeschaltet.',
+    )
+    expect(getDisabledReason({ disabled_reason_code: 'nope' }).text).toBe(
+      'Durch die Serverkonfiguration ausgeschaltet.',
+    )
   })
 })
