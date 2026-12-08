@@ -10303,6 +10303,14 @@
         "label": "Kartendaten aktualisieren",
         "description": "Aktualisiert alle importierten OSM-Regionen nacheinander."
       }
+    },
+    "errors": {
+      "disabled": "Der Zeitplan ist deaktiviert.",
+      "required": "Diese Aufgabe ist für den Betrieb nötig und kann nicht deaktiviert werden.",
+      "timing_locked": "Der Zeitplan dieser Aufgabe wird von der Serverkonfiguration vorgegeben.",
+      "rate_limited": "Diese Aufgabe wurde gerade erst gestartet. Bitte versuche es später erneut.",
+      "invalid_timing": "Der Zeitplan ist ungültig.",
+      "unknown_task": "Diese Aufgabe kennt der Server nicht."
     }
   }
 }
