@@ -10117,6 +10117,7 @@
     "disabledReasons": {
       "osm_index_maintenance_off": "Switched off by the server configuration (map data index maintenance is off).",
       "job_retention_off": "Switched off by the server configuration (both retention periods are 0).",
+      "geodata_not_adopted": "Waits until the existing geodata has been taken over. This happens when a server that runs the tasks and has every geodata directory mounted starts.",
       "server_config": "Switched off by the server configuration.",
       "unknown": "Switched off by the server configuration."
     }

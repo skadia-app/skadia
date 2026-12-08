@@ -10117,6 +10117,7 @@
     "disabledReasons": {
       "osm_index_maintenance_off": "Désactivée par la configuration du serveur (l'entretien des index des données cartographiques est coupé).",
       "job_retention_off": "Désactivée par la configuration du serveur (les deux durées de conservation valent 0).",
+      "geodata_not_adopted": "Attend que les géodonnées existantes soient reprises. Cela se fait au démarrage d'un serveur qui exécute les tâches et dispose de tous les répertoires de géodonnées.",
       "server_config": "Désactivée par la configuration du serveur.",
       "unknown": "Désactivée par la configuration du serveur."
     }

@@ -10117,6 +10117,7 @@
     "disabledReasons": {
       "osm_index_maintenance_off": "Desactivada por la configuración del servidor (el mantenimiento de los índices de datos cartográficos está apagado).",
       "job_retention_off": "Desactivada por la configuración del servidor (los dos periodos de conservación son 0).",
+      "geodata_not_adopted": "Espera a que se incorporen los geodatos existentes. Esto ocurre al iniciar un servidor que ejecuta las tareas y tiene montados todos los directorios de geodatos.",
       "server_config": "Desactivada por la configuración del servidor.",
       "unknown": "Desactivada por la configuración del servidor."
     }
