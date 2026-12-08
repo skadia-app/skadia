@@ -54,7 +54,24 @@ func noWorkDirs(t *testing.T, dir string) {
 	}
 }
 
-var segClip = ExtractBBox{MinLon: 9.9, MinLat: 44.9, MaxLon: 15.1, MaxLat: 50.1}
+var (
+	segCell = ExtractBBox{MinLon: 10, MinLat: 45, MaxLon: 15, MaxLat: 50}
+	segClip = ExtractBBox{MinLon: 9.9, MinLat: 44.9, MaxLon: 15.1, MaxLat: 50.1}
+)
+
+// fakeWayCount replaces osmiumOutput: the count of routable ways is out (or
+// the call fails with err). It returns the arguments of the calls.
+func fakeWayCount(t *testing.T, out string, err error) *[][]string {
+	t.Helper()
+	var calls [][]string
+	old := osmiumOutput
+	osmiumOutput = func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, slices.Clone(args))
+		return []byte(out), err
+	}
+	t.Cleanup(func() { osmiumOutput = old })
+	return &calls
+}
 
 func TestBuildSegmentCellKeepsOnlyTheTargetCell(t *testing.T) {
 	osmium := recordOsmium(t, "")
@@ -65,7 +82,7 @@ func TestBuildSegmentCellKeepsOnlyTheTargetCell(t *testing.T) {
 	}
 	var last [2]int64
 	res, err := BuildSegmentCell(context.Background(), SegmentCellBuild{
-		Cell: "E10_N45", Clip: segClip, Sources: []string{"/osm/a-latest.osm.pbf", "/osm/b-latest.osm.pbf"},
+		Cell: "E10_N45", Bounds: segCell, Clip: segClip, Sources: []string{"/osm/a-latest.osm.pbf", "/osm/b-latest.osm.pbf"},
 		SegmentsDir: dir, Paths: BRouterPaths{ProfilesDir: "/profiles", DEMDir: t.TempDir()},
 		Progress: func(d, n int64) { last = [2]int64{d, n} },
 	})
@@ -111,7 +128,7 @@ func TestBuildSegmentCellOneSourceNeedsNoMerge(t *testing.T) {
 	osmium := recordOsmium(t, "")
 	_, input := fakeJava(t, "", "E10_N45")
 	dir := t.TempDir()
-	if _, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Clip: segClip,
+	if _, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Bounds: segCell, Clip: segClip,
 		Sources: []string{"/osm/x.osm.pbf"}, SegmentsDir: dir, Paths: BRouterPaths{DEMDir: t.TempDir()}}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,19 +137,117 @@ func TestBuildSegmentCellOneSourceNeedsNoMerge(t *testing.T) {
 	}
 }
 
+// No segment for the cell and no routable way of the input inside the cell:
+// the cell has no data, whether the builder wrote neighbour cells or none.
 func TestBuildSegmentCellWithoutDataInTheCell(t *testing.T) {
-	recordOsmium(t, "")
-	fakeJava(t, "", "E5_N45")
-	dir := t.TempDir()
-	res, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Clip: segClip,
-		Sources: []string{"/osm/x.osm.pbf"}, SegmentsDir: dir, Paths: BRouterPaths{DEMDir: t.TempDir()}})
-	if err != nil || !res.NoData {
-		t.Fatalf("result %+v, %v", res, err)
+	for _, neighbours := range [][]string{{"E5_N45"}, nil} {
+		osmium := recordOsmium(t, "")
+		_, input := fakeJava(t, "", neighbours...)
+		counts := fakeWayCount(t, "0\n", nil)
+		dir := t.TempDir()
+		res, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Bounds: segCell, Clip: segClip,
+			Sources: []string{"/osm/x.osm.pbf"}, SegmentsDir: dir, Paths: BRouterPaths{DEMDir: t.TempDir()}})
+		if err != nil || !res.NoData {
+			t.Fatalf("neighbours %v: result %+v, %v", neighbours, res, err)
+		}
+		if m, _ := filepath.Glob(filepath.Join(dir, "*.rd5")); len(m) != 0 {
+			t.Fatalf("segments written: %v", m)
+		}
+		// The check cuts the cell itself (not the clip) out of the builder's
+		// input and counts the routable ways.
+		work := filepath.Dir(*input)
+		want := CellCheckArgs(*input, filepath.Join(work, "cell.osm.pbf"), filepath.Join(work, "cell-ways.osm.pbf"), segCell)
+		if got := *osmium; len(got) != 3 || !slices.Equal(got[1], want[0]) || !slices.Equal(got[2], want[1]) {
+			t.Fatalf("osmium calls %q, want %q", got, want[:2])
+		}
+		if !slices.Contains(want[0], "10,45,15,50") || !slices.Contains(want[0], "simple") ||
+			!slices.Contains(want[1], "w/highway") || !slices.Contains(want[1], "w/route") {
+			t.Fatalf("check args %q", want)
+		}
+		if len(*counts) != 1 || !slices.Equal((*counts)[0], want[2]) {
+			t.Fatalf("count calls %q", *counts)
+		}
+		noWorkDirs(t, dir)
 	}
-	if m, _ := filepath.Glob(filepath.Join(dir, "*.rd5")); len(m) != 0 {
-		t.Fatalf("segments written: %v", m)
+}
+
+// The builder ends with status 0 but writes no segment for a cell whose
+// input has routable ways (a worker thread died, e.g. out of heap): the
+// build fails and the existing segment stays, with or without neighbours.
+func TestBuildSegmentCellMissingOutputWithRoutableWaysFails(t *testing.T) {
+	for _, neighbours := range [][]string{nil, {"E5_N45", "E15_N45"}} {
+		recordOsmium(t, "")
+		fakeJava(t, "", neighbours...)
+		fakeWayCount(t, "1234\n", nil)
+		dir := t.TempDir()
+		old := filepath.Join(dir, "E10_N45.rd5")
+		if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Bounds: segCell, Clip: segClip,
+			Sources: []string{"/osm/x.osm.pbf"}, SegmentsDir: dir, Paths: BRouterPaths{DEMDir: t.TempDir()}})
+		if err == nil || res.NoData || !strings.Contains(err.Error(), "segment build wrote no output for the cell") {
+			t.Fatalf("neighbours %v: result %+v, err %v", neighbours, res, err)
+		}
+		if b, _ := os.ReadFile(old); string(b) != "old" {
+			t.Fatalf("existing segment changed: %q", b)
+		}
+		noWorkDirs(t, dir)
 	}
-	noWorkDirs(t, dir)
+}
+
+// A check that cannot count the ways proves nothing: the build fails.
+func TestBuildSegmentCellMissingOutputFailedCheckFails(t *testing.T) {
+	for name, stub := range map[string]func(t *testing.T){
+		"cut fails":     func(t *testing.T) { recordOsmium(t, "tags-filter"); fakeWayCount(t, "0", nil) },
+		"count fails":   func(t *testing.T) { recordOsmium(t, ""); fakeWayCount(t, "", errors.New("boom")) },
+		"count garbled": func(t *testing.T) { recordOsmium(t, ""); fakeWayCount(t, "ways: none", nil) },
+	} {
+		stub(t)
+		fakeJava(t, "")
+		dir := t.TempDir()
+		res, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Bounds: segCell, Clip: segClip,
+			Sources: []string{"/osm/x.osm.pbf"}, SegmentsDir: dir, Paths: BRouterPaths{DEMDir: t.TempDir()}})
+		if err == nil || res.NoData || !strings.Contains(err.Error(), "segment build wrote no output for the cell") {
+			t.Fatalf("%s: result %+v, err %v", name, res, err)
+		}
+	}
+}
+
+// Every builder call ends the JVM on an out-of-memory error, with the
+// default options and with BROUTER_JAVA_OPTS.
+func TestBuilderJavaOptsExitOnOutOfMemory(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want []string
+	}{
+		{"", []string{"-Xmx2048m", "-Xms2048m", "-Xmn256m", exitOnOOM}},
+		{"-Xmx6g -Xms6g", []string{"-Xmx6g", "-Xms6g", exitOnOOM}},
+		{"-Xmx6g -XX:+ExitOnOutOfMemoryError", []string{"-Xmx6g", exitOnOOM}},
+		{"-XX:+ExitOnOutOfMemoryError -Xmx6g -XX:-ExitOnOutOfMemoryError",
+			[]string{"-XX:+ExitOnOutOfMemoryError", "-Xmx6g", "-XX:-ExitOnOutOfMemoryError", exitOnOOM}},
+	} {
+		t.Setenv("BROUTER_JAVA_OPTS", tc.env)
+		var calls [][]string
+		old := runJava
+		runJava = func(_ context.Context, _ string, args ...string) error {
+			calls = append(calls, slices.Clone(args))
+			return nil
+		}
+		_, err := runMapCreator(context.Background(), t.TempDir(), "/in.osm.pbf", BRouterPaths{DEMDir: t.TempDir()}, nil, nil)
+		runJava = old
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != mapCreatorSteps {
+			t.Fatalf("%q: %d calls", tc.env, len(calls))
+		}
+		for _, args := range calls {
+			if len(args) <= len(tc.want) || !slices.Equal(args[:len(tc.want)], tc.want) || args[len(tc.want)] != "-cp" {
+				t.Fatalf("%q: args %q, want options %q", tc.env, args, tc.want)
+			}
+		}
+	}
 }
 
 func TestBuildSegmentCellFailureKeepsTheExistingFile(t *testing.T) {
@@ -143,7 +258,7 @@ func TestBuildSegmentCellFailureKeepsTheExistingFile(t *testing.T) {
 	if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Clip: segClip,
+	_, err := BuildSegmentCell(context.Background(), SegmentCellBuild{Cell: "E10_N45", Bounds: segCell, Clip: segClip,
 		Sources: []string{"/osm/x.osm.pbf"}, SegmentsDir: dir, Paths: BRouterPaths{DEMDir: t.TempDir()}})
 	if err == nil || !strings.Contains(err.Error(), "PosUnifier") {
 		t.Fatalf("err = %v", err)
@@ -158,7 +273,8 @@ func TestBuildSegmentCellRefusesBadInput(t *testing.T) {
 	dir := t.TempDir()
 	for _, b := range []SegmentCellBuild{
 		{Cell: "E10_N45", SegmentsDir: dir},
-		{Cell: "../E10_N45", Sources: []string{"/x"}, SegmentsDir: dir},
+		{Cell: "../E10_N45", Bounds: segCell, Sources: []string{"/x"}, SegmentsDir: dir},
+		{Cell: "E10_N45", Sources: []string{"/x"}, SegmentsDir: dir},
 	} {
 		if _, err := BuildSegmentCell(context.Background(), b); err == nil {
 			t.Errorf("%+v accepted", b)

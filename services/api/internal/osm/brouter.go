@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
@@ -40,6 +41,10 @@ func (p BRouterPaths) jar() string {
 type SegmentCellBuild struct {
 	// Cell is the segment id ("E10_N45"); the result is <Cell>.rd5.
 	Cell string
+	// Bounds is the cell itself. When the builder writes no segment for
+	// the cell, the ways of the builder's input inside Bounds decide
+	// whether the cell has no data or the build failed.
+	Bounds ExtractBBox
 	// Clip is the box every source is cut to before the merge: the cell
 	// plus a margin.
 	Clip ExtractBBox
@@ -58,8 +63,10 @@ type SegmentCellBuild struct {
 type SegmentCellResult struct {
 	// Bytes is the size of the segment written.
 	Bytes int64
-	// NoData reports that the sources hold nothing inside the cell: no
-	// segment was written (an existing one is left alone).
+	// NoData reports that the builder wrote no segment for the cell and
+	// its input holds no way the builder routes on inside the cell
+	// (cellHasRoutableWays). Nothing was written; an existing segment is
+	// left alone.
 	NoData bool
 }
 
@@ -92,12 +99,21 @@ func SegmentClipArgs(src, out string, b ExtractBBox) []string {
 // into b.SegmentsDir, replacing an existing file atomically. The segments of
 // other cells the builder writes (the margin reaches into them) are
 // discarded. The working directory is removed when the call returns.
+//
+// A builder that ends without error but writes no segment for the cell is
+// trusted only when the input holds no routable way inside b.Bounds: the
+// result is then NoData. Otherwise the build failed (the builder can end
+// with exit status 0 after a worker thread died) and the existing segment
+// is not touched.
 func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResult, error) {
 	if len(b.Sources) == 0 {
 		return SegmentCellResult{}, errors.New("segment build: no source file")
 	}
 	if b.Cell == "" || strings.ContainsAny(b.Cell, `/\.`) {
 		return SegmentCellResult{}, fmt.Errorf("segment build: invalid cell %q", b.Cell)
+	}
+	if !(b.Bounds.MinLon < b.Bounds.MaxLon && b.Bounds.MinLat < b.Bounds.MaxLat) {
+		return SegmentCellResult{}, fmt.Errorf("segment build: invalid bounds %s of cell %s", b.Bounds, b.Cell)
 	}
 	if err := os.MkdirAll(b.SegmentsDir, 0o755); err != nil {
 		return SegmentCellResult{}, fmt.Errorf("create segments dir: %w", err)
@@ -162,6 +178,15 @@ func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResul
 	fi, err := os.Stat(built)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		routable, cerr := cellHasRoutableWays(ctx, work, input, b.Bounds)
+		if cerr != nil {
+			return SegmentCellResult{}, fmt.Errorf("segment build wrote no output for the cell; check its input: %w", cerr)
+		}
+		if routable > 0 {
+			slog.Warn("brouter: segment build wrote no output for a cell with routable ways",
+				"cell", b.Cell, "ways", routable)
+			return SegmentCellResult{}, fmt.Errorf("segment build wrote no output for the cell (%d routable ways in it)", routable)
+		}
 		slog.Info("brouter: segment build found no data in the cell", "cell", b.Cell)
 		return SegmentCellResult{NoData: true}, nil
 	case err != nil:
@@ -230,6 +255,95 @@ func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths,
 	return nil
 }
 
+// routableWayFilters are the osmium tags-filter expressions of the ways the
+// builder keeps: the way context of the build profile all.brf gives every
+// way with a highway, railway, waterway or route tag a finite cost and drops
+// the rest. The filter takes every waterway (the profile excludes values
+// unknown to lookups.dat), so it errs on the side of "has data".
+var routableWayFilters = []string{"w/highway", "w/railway", "w/waterway", "w/route"}
+
+// CellCheckArgs returns the osmium calls that count the routable ways of in
+// inside cell: cut the cell (every way with a node in it), keep the
+// routable ways alone, count them (the output of the last call is the
+// number).
+func CellCheckArgs(in, cut, ways string, cell ExtractBBox) [3][]string {
+	return [3][]string{
+		{"extract", "--bbox", cell.String(), "--strategy", "simple", in, "-o", cut, "--overwrite", "-f", osmiumPBF},
+		append(append([]string{"tags-filter", cut}, routableWayFilters...),
+			"--omit-referenced", "-o", ways, "--overwrite", "-f", osmiumPBF),
+		{"fileinfo", "--extended", "--get", "data.count.ways", ways},
+	}
+}
+
+// cellHasRoutableWays returns the number of ways of input inside cell the
+// builder routes on. The files it writes lie in work.
+func cellHasRoutableWays(ctx context.Context, work, input string, cell ExtractBBox) (int64, error) {
+	calls := CellCheckArgs(input, filepath.Join(work, "cell.osm.pbf"), filepath.Join(work, "cell-ways.osm.pbf"), cell)
+	for _, args := range calls[:2] {
+		if err := runOsmium(ctx, args...); err != nil {
+			return 0, err
+		}
+	}
+	out, err := osmiumOutput(ctx, calls[2]...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("osmium fileinfo: unexpected way count %q", strings.TrimSpace(string(out)))
+	}
+	return n, nil
+}
+
+// osmiumOutput runs osmium with args and returns its standard output; tests
+// replace it.
+var osmiumOutput = func(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := extproc.Command(ctx, "osmium", args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("osmium %s: %w: %s", args[0], err, msg)
+		}
+		return nil, fmt.Errorf("osmium %s: %w", args[0], err)
+	}
+	return out, nil
+}
+
+// exitOnOOM makes the JVM end with an error status when it runs out of
+// heap. Without it an OutOfMemoryError in a worker thread of the builder
+// kills that thread only, and the process can still exit 0 with output
+// missing.
+const exitOnOOM = "-XX:+ExitOnOutOfMemoryError"
+
+// builderJavaOpts returns the JVM options of the builder: BROUTER_JAVA_OPTS
+// (or the default heap) followed by exitOnOOM unless they already turn it
+// on. The JVM takes the last setting of a flag, so an appended exitOnOOM
+// also overrides a "-XX:-ExitOnOutOfMemoryError" in the options.
+func builderJavaOpts() []string {
+	opts := strings.Fields(os.Getenv("BROUTER_JAVA_OPTS"))
+	if len(opts) == 0 {
+		opts = []string{"-Xmx2048m", "-Xms2048m", "-Xmn256m"}
+	}
+	on := false
+	for _, o := range opts {
+		switch o {
+		case exitOnOOM:
+			on = true
+		case "-XX:-ExitOnOutOfMemoryError":
+			on = false
+		}
+	}
+	if !on {
+		opts = append(opts, exitOnOOM)
+	}
+	return opts
+}
+
 // runJava runs the builder's java process in dir; tests replace it.
 var runJava = func(ctx context.Context, dir string, args ...string) error {
 	cmd := extproc.Command(ctx, "java", args...)
@@ -270,10 +384,7 @@ func runMapCreator(ctx context.Context, work, input string, paths BRouterPaths, 
 	_ = os.MkdirAll(srtm1Dir, 0o755)
 	_ = os.MkdirAll(srtm3Dir, 0o755)
 
-	javaOpts := strings.Fields(os.Getenv("BROUTER_JAVA_OPTS"))
-	if len(javaOpts) == 0 {
-		javaOpts = []string{"-Xmx2048m", "-Xms2048m", "-Xmn256m"}
-	}
+	javaOpts := builderJavaOpts()
 	w := func(name string) string { return filepath.Join(work, name) }
 	withOpts := func(args ...string) []string { return append(append([]string(nil), javaOpts...), args...) }
 	steps := []struct {
