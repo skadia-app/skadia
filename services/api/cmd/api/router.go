@@ -272,7 +272,8 @@ func mountAPIRoutes(
 				r.Post("/osm-regions/{regionID}/update", h.TriggerOSMRegionUpdate)
 				r.Get("/osm-regions", h.ListOSMRegions)
 				r.Post("/osm-import/start", h.StartOSMImport)
-				r.Post("/osm-import/cancel/{jobID}", h.CancelOSMImport)
+				// Alias of the generic cancel of background jobs (task-runs/{id}/cancel).
+				r.Post("/osm-import/cancel/{jobID}", tasksAdmin.CancelOSMImportJob)
 				r.Post("/osm-import/retry-enrichment", h.RetryOSMEnrichment)
 				r.Get("/osm-schedule", h.GetOSMSchedule)
 				r.Post("/osm-schedule", h.SetOSMSchedule)
