@@ -50,7 +50,7 @@ func replicationServer(t *testing.T, seq int) (*httptest.Server, *httpfetch.Clie
 	}))
 	t.Cleanup(srv.Close)
 	client := httpfetch.New(httpfetch.Options{
-		AllowedHosts: []string{"127.0.0.1"},
+		AllowedHosts: []string{httpfetch.HostOf(srv.URL)},
 		TLSConfig:    srv.Client().Transport.(*http.Transport).TLSClientConfig,
 	})
 	return srv, client, &diffs
