@@ -557,6 +557,15 @@ export default function AutomationRulesPage() {
                   ? t('automationRules.preview.oneMatch')
                   : t('automationRules.preview.matchCount', { count: dryRunResults.total_matches })}
               {dryRunResults.truncated && t('automationRules.preview.truncated')}
+              {dryRunResults.scan_capped && (
+                <>
+                  {' '}
+                  {t('automationRules.preview.scanCapped', {
+                    scanned: dryRunResults.scanned_activities,
+                    total: dryRunResults.total_activities,
+                  })}
+                </>
+              )}
             </p>
             {dryRunResults.matches.length > 0 && (
               <div className="overflow-y-auto flex-1 space-y-2">
@@ -900,6 +909,15 @@ function RuleCard({
                 ? t('automationRules.preview.oneMatch')
                 : t('automationRules.preview.matchCount', { count: backfillPreview.total_matches })}
             {backfillPreview.truncated && t('automationRules.preview.truncated')}
+            {backfillPreview.scan_capped && (
+              <>
+                {' '}
+                {t('automationRules.preview.scanCapped', {
+                  scanned: backfillPreview.scanned_activities,
+                  total: backfillPreview.total_activities,
+                })}
+              </>
+            )}
           </p>
           {backfillPreview.matches.length > 0 && (
             <ul className="text-xs text-neutral-600 dark:text-neutral-400 space-y-0.5 max-h-32 overflow-y-auto">

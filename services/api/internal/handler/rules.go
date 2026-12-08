@@ -49,7 +49,7 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
 		return
 	}
-	hasBranches := len(create.Branches) > 0 && string(create.Branches) != "null"
+	hasBranches := model.HasNonEmptyBranches(create.Branches)
 	if !hasBranches {
 		if len(create.Conditions) == 0 && len(create.ConditionGroups) == 0 {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "conditions or condition_groups are required", r.URL.Path)
@@ -74,6 +74,10 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
+	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
 	if create.Actions, err = rules.NormalizeRuleActions(create.Actions, tagNames); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
@@ -85,8 +89,7 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 
 	rule, err := h.DB.CreateRule(r.Context(), userID, &create)
 	if err != nil {
-		if rules.IsSportTaxonomyValidationError(err) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		if writeRuleSaveError(w, r, err) {
 			return
 		}
 		slog.Error("create rule failed", "error", err)
@@ -130,6 +133,12 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
+	// Only the fields present in the request are checked so a legacy rule with
+	// an invalid stored condition can still be deactivated.
+	if err := rules.ValidateConditionValuesJSON(updateConditions, updateConditionGroups, update.Branches); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
 	if update.Actions != nil {
 		normalized, err := rules.NormalizeRuleActions(*update.Actions, tagNames)
 		if err != nil {
@@ -138,7 +147,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 		}
 		update.Actions = &normalized
 	}
-	if len(update.Branches) > 0 && string(update.Branches) != "null" {
+	if model.HasNonEmptyBranches(update.Branches) {
 		if update.Branches, err = rules.NormalizeRuleBranches(update.Branches, tagNames); err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
@@ -151,8 +160,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "this system rule is read-only", r.URL.Path)
 			return
 		}
-		if rules.IsSportTaxonomyValidationError(err) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		if writeRuleSaveError(w, r, err) {
 			return
 		}
 		slog.Error("update rule failed", "error", err)
@@ -184,8 +192,33 @@ func rewriteCreateRuleSportTaxonomy(create *model.AutomationRuleCreate) error {
 	return nil
 }
 
+// writeRuleSaveError maps rule validation errors from the database layer to
+// 400/403 responses. It reports false for errors it does not handle.
+func writeRuleSaveError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case errors.Is(err, database.ErrSystemRuleActionsImmutable):
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", err.Error(), r.URL.Path)
+		return true
+	case rules.IsSportTaxonomyValidationError(err),
+		errors.Is(err, rules.ErrInvalidConditionValue),
+		errors.Is(err, rules.ErrInvalidActionParams),
+		errors.Is(err, rules.ErrWebhookLimitExceeded),
+		errors.Is(err, database.ErrInvalidRuleReference):
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return true
+	}
+	return false
+}
+
 func rewriteUpdateRuleSportTaxonomy(update *model.AutomationRuleUpdate) error {
-	input := rules.SportTaxonomyRuleJSON{Branches: update.Branches}
+	// An explicit "branches": null / [] is a clear request: the rewriter sees
+	// no branches, but update.Branches keeps the original bytes so the database
+	// layer can clear the stored branches.
+	input := rules.SportTaxonomyRuleJSON{}
+	branchesNonEmpty := model.HasNonEmptyBranches(update.Branches)
+	if branchesNonEmpty {
+		input.Branches = update.Branches
+	}
 	if update.Conditions != nil {
 		input.Conditions = *update.Conditions
 	}
@@ -208,7 +241,9 @@ func rewriteUpdateRuleSportTaxonomy(update *model.AutomationRuleUpdate) error {
 	if update.Actions != nil {
 		*update.Actions = rewritten.Actions
 	}
-	update.Branches = rewritten.Branches
+	if branchesNonEmpty {
+		update.Branches = rewritten.Branches
+	}
 	return nil
 }
 
@@ -374,6 +409,8 @@ func (h *Handler) dryRunAllRules(w http.ResponseWriter, r *http.Request, userID 
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
 		return
 	}
+	totalActivities := len(actIDs)
+	actIDs, scanCapped := capDryRunActivityIDs(actIDs)
 
 	// Tag-Namen vorladen für menschenlesbare Action-Strings
 	tagNameByID := map[string]string{}
@@ -509,9 +546,12 @@ func (h *Handler) dryRunAllRules(w http.ResponseWriter, r *http.Request, userID 
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"matches":       matches,
-		"total_matches": totalMatches,
-		"truncated":     totalMatches > offset+limit,
+		"matches":            matches,
+		"total_matches":      totalMatches,
+		"truncated":          totalMatches > offset+limit,
+		"scanned_activities": len(actIDs),
+		"total_activities":   totalActivities,
+		"scan_capped":        scanCapped,
 	})
 }
 
@@ -545,6 +585,14 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 
 	if dryRun {
 		h.applySingleRuleDryRun(w, r, userID, *targetRule)
+		return
+	}
+	if !targetRule.IsActive {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "cannot apply an inactive rule", r.URL.Path)
+		return
+	}
+	if isReadonlySyncSystemRule(targetRule.SystemType) {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "system sync rules are managed automatically", r.URL.Path)
 		return
 	}
 
@@ -599,6 +647,8 @@ func (h *Handler) applySingleRuleDryRun(w http.ResponseWriter, r *http.Request, 
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
 		return
 	}
+	totalActivities := len(activityIDs)
+	activityIDs, scanCapped := capDryRunActivityIDs(activityIDs)
 
 	type matchResult struct {
 		ActivityID    string  `json:"activity_id"`
@@ -669,10 +719,38 @@ func (h *Handler) applySingleRuleDryRun(w http.ResponseWriter, r *http.Request, 
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"matches":       matches,
-		"total_matches": totalMatches,
-		"truncated":     totalMatches > offset+limit,
+		"matches":            matches,
+		"total_matches":      totalMatches,
+		"truncated":          totalMatches > offset+limit,
+		"scanned_activities": len(activityIDs),
+		"total_activities":   totalActivities,
+		"scan_capped":        scanCapped,
 	})
+}
+
+// maxSyncDryRunActivities caps how many activities a synchronous dry-run
+// request evaluates. Activity IDs are ordered newest first, so the scan covers
+// the most recent activities.
+const maxSyncDryRunActivities = 500
+
+func capDryRunActivityIDs(ids []string) ([]string, bool) {
+	if len(ids) > maxSyncDryRunActivities {
+		return ids[:maxSyncDryRunActivities], true
+	}
+	return ids, false
+}
+
+// isReadonlySyncSystemRule reports whether systemType is one of the
+// trigger-managed sync rules that have no actions to apply.
+func isReadonlySyncSystemRule(systemType *string) bool {
+	if systemType == nil {
+		return false
+	}
+	switch *systemType {
+	case "electric_sync", "virtual_sync", "indoor_sync":
+		return true
+	}
+	return false
 }
 
 func listActivityIDsForRuleDryRun(ctx context.Context, db *database.DB, userID string) ([]string, error) {

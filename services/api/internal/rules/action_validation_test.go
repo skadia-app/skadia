@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -215,6 +216,127 @@ func TestRuleActionValidationUsesGeneratedModifierActions(t *testing.T) {
 		}
 		if modifier.Field != def.JSONKey || modifier.Param != def.ActionParam || modifier.HumanName != def.LabelDE {
 			t.Fatalf("modifierForAction(%q) = %#v, want generated metadata %#v", def.ActionName, modifier, def)
+		}
+	}
+}
+
+func TestValidateRuleActionParamsJSON(t *testing.T) {
+	tests := []struct {
+		name     string
+		actions  string
+		branches string
+		wantErr  error
+	}{
+		{"set_field valid", `[{"action":"set_field","params":{"field":"hide_map","value":false}}]`, ``, nil},
+		{"set_field null value", `[{"action":"set_field","params":{"field":"hide_map","value":null}}]`, ``, ErrInvalidActionParams},
+		{"set_field string value", `[{"action":"set_field","params":{"field":"hide_map","value":"true"}}]`, ``, ErrInvalidActionParams},
+		{"set_field number value", `[{"action":"set_field","params":{"field":"hide_map","value":123}}]`, ``, ErrInvalidActionParams},
+		{"set_field object value", `[{"action":"set_field","params":{"field":"hide_map","value":{}}}]`, ``, ErrInvalidActionParams},
+		{"set_field unknown field", `[{"action":"set_field","params":{"field":"user_id","value":true}}]`, ``, ErrInvalidActionParams},
+		{"set_field in branch", ``, `[{"actions":[{"action":"set_field","params":{"field":"x","value":true}}]}]`, ErrInvalidActionParams},
+		{"webhook valid", `[{"action":"webhook","params":{"url":"https://example.org/hook"}}]`, ``, nil},
+		{"webhook allowlist", `[{"action":"webhook","params":{"url":"https://example.org","allowlist":["a"]}}]`, ``, ErrInvalidActionParams},
+		{"webhook empty allowlist", `[{"action":"webhook","params":{"url":"https://example.org","allowlist":[]}}]`, ``, ErrInvalidActionParams},
+		{"webhook ftp", `[{"action":"webhook","params":{"url":"ftp://example.org"}}]`, ``, ErrInvalidActionParams},
+		{"webhook no host", `[{"action":"webhook","params":{"url":"https:///x"}}]`, ``, ErrInvalidActionParams},
+		{"webhook userinfo", `[{"action":"webhook","params":{"url":"https://u:p@example.org"}}]`, ``, ErrInvalidActionParams},
+		{"webhook count 3 flat", `[` + strings.Repeat(`{"action":"webhook","params":{"url":"https://e.org"}},`, 2) + `{"action":"webhook","params":{"url":"https://e.org"}}]`, ``, nil},
+		{"webhook count 4 split", `[{"action":"webhook","params":{"url":"https://e.org"}},{"action":"webhook","params":{"url":"https://e.org"}}]`,
+			`[{"actions":[{"action":"webhook","params":{"url":"https://e.org"}}]},{"actions":[{"action":"webhook","params":{"url":"https://e.org"}}]}]`, ErrWebhookLimitExceeded},
+		{"null inputs", `null`, `null`, nil},
+		{"empty inputs", ``, ``, nil},
+		{"invalid json", `{`, ``, ErrInvalidActionParams},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateRuleActionParamsJSON(json.RawMessage(tt.actions), json.RawMessage(tt.branches))
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCountAndValidateWebhookActions(t *testing.T) {
+	actions := json.RawMessage(`[{"action":"webhook","params":{"url":"https://e.org"}},{"action":"notify","params":{"template":"x"}}]`)
+	branches := json.RawMessage(`[{"actions":[{"action":"webhook","params":{"url":"https://e.org"}},{"action":"webhook","params":{"url":"https://e.org"}}]}]`)
+	if got := CountWebhookActions(actions, branches); got != 3 {
+		t.Fatalf("count = %d, want 3", got)
+	}
+	if err := ValidateWebhookActionCount(actions, branches); err != nil {
+		t.Fatalf("3 webhooks must be allowed: %v", err)
+	}
+	more := json.RawMessage(`[{"actions":[{"action":"webhook"},{"action":"webhook"},{"action":"webhook"}]}]`)
+	if err := ValidateWebhookActionCount(actions, more); !errors.Is(err, ErrWebhookLimitExceeded) {
+		t.Fatalf("err = %v, want ErrWebhookLimitExceeded", err)
+	}
+	if CountWebhookActions(nil, nil) != 0 {
+		t.Fatal("nil inputs must count zero")
+	}
+}
+
+func TestExtractReferencedActionIDs(t *testing.T) {
+	tagA := "0A1B2C3D-0000-4000-8000-000000000001"
+	tagB := "0a1b2c3d-0000-4000-8000-000000000002"
+	gear := "0a1b2c3d-0000-4000-8000-000000000003"
+	actions := json.RawMessage(`[
+		{"action":"add_tag","params":{"tag_id":"` + tagA + `"}},
+		{"action":"remove_tag","params":{"tag_id":"` + strings.ToLower(tagA) + `"}},
+		{"action":"set_gear","params":{"gear_id":"` + gear + `"}}
+	]`)
+	branches := json.RawMessage(`[{"actions":[
+		{"action":"add_tag","params":{"tag_id":"` + tagB + `"}},
+		{"action":"set_gear","params":{"gear_id":"` + strings.ToUpper(gear) + `"}}
+	]}]`)
+	tags, gears, err := ExtractReferencedActionIDs(actions, branches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 2 || tags[0] != strings.ToLower(tagA) || tags[1] != tagB {
+		t.Fatalf("tags = %v", tags)
+	}
+	if len(gears) != 1 || gears[0] != gear {
+		t.Fatalf("gears = %v", gears)
+	}
+
+	_, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"not-a-uuid"}}]`), nil)
+	if !errors.Is(err, ErrInvalidActionParams) {
+		t.Fatalf("invalid tag uuid err = %v", err)
+	}
+	_, _, err = ExtractReferencedActionIDs(nil, json.RawMessage(`[{"actions":[{"action":"set_gear","params":{"gear_id":"x"}}]}]`))
+	if !errors.Is(err, ErrInvalidActionParams) {
+		t.Fatalf("invalid gear uuid err = %v", err)
+	}
+	for _, nonCanonical := range []string{
+		"{0a1b2c3d-0000-4000-8000-000000000001}",
+		"urn:uuid:0a1b2c3d-0000-4000-8000-000000000001",
+		"0a1b2c3d000040008000000000000001",
+		" 0a1b2c3d-0000-4000-8000-000000000001",
+	} {
+		_, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"`+nonCanonical+`"}}]`), nil)
+		if !errors.Is(err, ErrInvalidActionParams) {
+			t.Fatalf("non-canonical tag uuid %q err = %v", nonCanonical, err)
+		}
+		_, _, err = ExtractReferencedActionIDs(nil, json.RawMessage(`[{"actions":[{"action":"set_gear","params":{"gear_id":"`+nonCanonical+`"}}]}]`))
+		if !errors.Is(err, ErrInvalidActionParams) {
+			t.Fatalf("non-canonical gear uuid %q err = %v", nonCanonical, err)
+		}
+	}
+	tags, gears, err = ExtractReferencedActionIDs(nil, nil)
+	if err != nil || len(tags) != 0 || len(gears) != 0 {
+		t.Fatalf("nil inputs: %v %v %v", tags, gears, err)
+	}
+}
+
+func TestNormalizeRuleActionsTrimsNullWhitespace(t *testing.T) {
+	for _, raw := range []string{" null ", "\n", " "} {
+		out, err := NormalizeRuleActions(json.RawMessage(raw), nil)
+		if err != nil || string(out) != raw {
+			t.Fatalf("actions %q: out=%q err=%v", raw, out, err)
+		}
+		out, err = NormalizeRuleBranches(json.RawMessage(raw), nil)
+		if err != nil || string(out) != raw {
+			t.Fatalf("branches %q: out=%q err=%v", raw, out, err)
 		}
 	}
 }

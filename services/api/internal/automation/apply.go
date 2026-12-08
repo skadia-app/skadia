@@ -47,34 +47,25 @@ func probeRulesEnginePause(ctx context.Context, db *database.DB) (bool, error) {
 	return false, nil
 }
 
-// sendWebhookChange fires a webhook from an ActivityChange with field=="webhook".
-// It extracts url/allowlist from the value map and delegates to SendWebhook.
-// Errors are logged as warnings and do not propagate (best-effort delivery).
-func sendWebhookChange(activityID string, rule model.AutomationRule, change rules.ActivityChange) {
-	urlMap, ok := change.Value.(map[string]any)
-	if !ok {
+// sendWebhookChange queues a webhook delivery for an ActivityChange with
+// field=="webhook" (Value is the target URL). It never blocks rule evaluation:
+// delivery, SSRF checks and error logging happen on the webhook dispatcher.
+func sendWebhookChange(userID, activityID string, rule model.AutomationRule, change rules.ActivityChange) {
+	webhookURL, ok := change.Value.(string)
+	if !ok || strings.TrimSpace(webhookURL) == "" {
+		slog.Debug("webhook action without URL skipped", "rule_id", rule.ID)
 		return
 	}
-	webhookURL, _ := urlMap["url"].(string)
-	if webhookURL == "" {
-		return
-	}
-	var allowlist []string
-	if al, ok := urlMap["allowlist"].([]any); ok {
-		for _, a := range al {
-			if s, ok := a.(string); ok {
-				allowlist = append(allowlist, s)
-			}
-		}
-	}
-	payload, _ := json.Marshal(map[string]any{
+	payload, err := json.Marshal(map[string]any{
 		"activity_id": activityID,
 		"rule_id":     rule.ID,
 		"rule_name":   rule.Name,
 	})
-	if err := SendWebhook(webhookURL, payload, allowlist); err != nil {
-		slog.Warn("webhook failed", "rule_id", rule.ID, "url", webhookURL, "error", err)
+	if err != nil {
+		slog.Warn("webhook payload", "rule_id", rule.ID, "error", err)
+		return
 	}
+	defaultWebhookDispatcher.Enqueue(userID, rule.ID, webhookURL, payload)
 }
 
 // shouldEvaluateRule checks if a rule should be evaluated for the given trigger event.
@@ -171,7 +162,7 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 						anyBranchMatched = true
 						var branchActions []rules.Action
 						if err2 := json.Unmarshal(br.Actions, &branchActions); err2 == nil {
-							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap)
+							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap, triggerEvent)
 						}
 						break // first matching branch wins
 					}
@@ -196,7 +187,7 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		matched := EvaluateRule(rule, actMap)
 
 		if matched {
-			applyChanges(ctx, db, activityID, userID, rule, actions, actMap)
+			applyChanges(ctx, db, activityID, userID, rule, actions, actMap, triggerEvent)
 			if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
 				slog.Warn("increment rule applied", "rule_id", rule.ID, "error", err)
 			}
@@ -205,21 +196,9 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 				break
 			}
 		} else if rule.IsSystem {
-			// Retraction: system rules reset tags/fields when conditions no longer match
-			changes := rules.Apply(actions)
-			for _, change := range changes {
-				switch change.Field {
-				case "add_tag":
-					tagID, _ := change.Value.(string)
-					if tagID != "" {
-						db.ApplyRuleChange(ctx, activityID, "remove_tag", tagID)
-					}
-				default:
-					if defVal, ok := systemRuleRetractionDefault(change.Field); ok {
-						db.ApplyRuleChange(ctx, activityID, change.Field, defVal)
-					}
-				}
-			}
+			// Retraction: system rules reset their canonical tag/fields when
+			// conditions no longer match.
+			retractSystemRule(ctx, db, activityID, userID, rule)
 		}
 		// User rules: no match → do nothing (no retraction)
 	}
@@ -242,6 +221,57 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 	}
 
 	return nil
+}
+
+// retractSystemRule undoes a default-seeded system rule on an activity that no
+// longer matches. Only the canonical SystemRuleSpec (never the stored,
+// user-editable rule.Actions) drives what is retracted, so a system rule can
+// never be used to strip arbitrary tags. Tag retraction removes only
+// rule/system/enrichment-provenance junctions; manual assignments stay, and
+// boolean fields are not reset while the canonical tag is manually assigned.
+// Unknown or on-demand system types are not retracted (fail closed).
+func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule) {
+	if rule.SystemType == nil {
+		return
+	}
+	spec, ok := SystemRuleSpecByType(*rule.SystemType)
+	if !ok {
+		return
+	}
+	canonicalTagID, err := db.GetSystemTagID(ctx, userID, spec.TagName)
+	if err != nil {
+		slog.Warn("system rule retraction: canonical tag not found", "rule_id", rule.ID, "tag", spec.TagName, "error", err)
+		canonicalTagID = ""
+	}
+	if canonicalTagID != "" {
+		if err := db.ApplyRuleChange(ctx, userID, activityID, "remove_tag_retract", canonicalTagID); err != nil {
+			slog.Warn("system rule retraction: remove tag", "activity_id", activityID, "rule_id", rule.ID, "error", err)
+		}
+	}
+	for _, action := range spec.Actions {
+		if action["action"] != "set_field" {
+			continue
+		}
+		params, _ := action["params"].(map[string]any)
+		field, _ := params["field"].(string)
+		defVal, ok := systemRuleRetractionDefault(field)
+		if !ok {
+			continue
+		}
+		if canonicalTagID != "" {
+			manual, err := db.ActivityHasManualTag(ctx, userID, activityID, canonicalTagID)
+			if err != nil {
+				slog.Warn("system rule retraction: check manual tag", "activity_id", activityID, "rule_id", rule.ID, "error", err)
+				continue
+			}
+			if manual {
+				continue
+			}
+		}
+		if err := db.ApplyRuleChange(ctx, userID, activityID, field, defVal); err != nil {
+			slog.Warn("system rule retraction: reset field", "activity_id", activityID, "rule_id", rule.ID, "field", field, "error", err)
+		}
+	}
 }
 
 func systemRuleRetractionDefault(field string) (any, bool) {
@@ -319,7 +349,10 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 //
 // applyChanges applies a set of rule actions to an activity, handling
 // template resolution, notifications, webhooks, and DB changes.
-func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any) {
+//
+// Webhooks only fire for import/enrichment triggers; bulk or manual apply
+// (triggerEvent "" or "on_manual_apply") never fans out webhook deliveries.
+func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, triggerEvent string) {
 	for _, change := range rules.Apply(ruleActions) {
 		val := change.Value
 		if change.Field == "set_name_template" {
@@ -340,7 +373,11 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			continue
 		}
 		if change.Field == "webhook" {
-			sendWebhookChange(activityID, rule, change)
+			if triggerEvent == "" || triggerEvent == "on_manual_apply" {
+				slog.Debug("webhook skipped for bulk/manual apply", "rule_id", rule.ID, "trigger_event", triggerEvent)
+				continue
+			}
+			sendWebhookChange(userID, activityID, rule, change)
 			continue
 		}
 		if change.Field == "gear_id" {
@@ -358,7 +395,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				slog.Warn("clear rule warning", "rule_id", rule.ID, "error", err)
 			}
 		}
-		if err := db.ApplyRuleChange(ctx, activityID, change.Field, val); err != nil {
+		if err := db.ApplyRuleChange(ctx, userID, activityID, change.Field, val); err != nil {
 			slog.Warn("apply rule change", "activity_id", activityID, "rule_id", rule.ID, "field", change.Field, "error", err)
 		}
 	}
@@ -381,87 +418,46 @@ func InjectTrackGeofenceResultsBatchTx(ctx context.Context, db *database.DB, tx 
 	injectTrackGeofenceResultsBatch(ctx, db, tx, activityIDs, actMaps, allRules)
 }
 
-func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
-	type trackGeofence struct {
-		key       string
-		shape     string
-		lat       float64
-		lon       float64
-		radiusM   float64
-		polygon   string
-		minDwellS int
-	}
-
+// collectTrackGeofences returns the distinct track/dwell geofence conditions
+// of all active rules (top-level condition groups and branches). Geometry is
+// parsed with rules.ParseGeofenceTrackSpec, the same parser the engine uses,
+// so the injected keys match what evaluation reads. Conditions with missing
+// or invalid geometry are skipped; the engine never matches them.
+func collectTrackGeofences(allRules []model.AutomationRule) []rules.GeofenceTrackSpec {
 	seen := map[string]bool{}
-	var geofences []trackGeofence
+	var geofences []rules.GeofenceTrackSpec
+
+	scanGroups := func(raw json.RawMessage) {
+		if len(raw) == 0 || string(raw) == "null" {
+			return
+		}
+		rawStr := string(raw)
+		if !strings.Contains(rawStr, `"track"`) && !strings.Contains(rawStr, `"dwell"`) {
+			return
+		}
+		var groups []rules.ConditionGroup
+		if err := json.Unmarshal(raw, &groups); err != nil {
+			return
+		}
+		for _, g := range groups {
+			for _, c := range g.Conditions {
+				if c.Field != "geofence" {
+					continue
+				}
+				spec, ok := rules.ParseGeofenceTrackSpec(c.Value)
+				if !ok || seen[spec.Key] {
+					continue
+				}
+				seen[spec.Key] = true
+				geofences = append(geofences, spec)
+			}
+		}
+	}
 
 	for _, rule := range allRules {
 		if !rule.IsActive {
 			continue
 		}
-		scanGroups := func(raw json.RawMessage) {
-			if len(raw) == 0 || string(raw) == "null" {
-				return
-			}
-			rawStr := string(raw)
-			if !strings.Contains(rawStr, `"track"`) && !strings.Contains(rawStr, `"dwell"`) {
-				return
-			}
-			var groups []rules.ConditionGroup
-			if err := json.Unmarshal(raw, &groups); err != nil {
-				return
-			}
-			for _, g := range groups {
-				for _, c := range g.Conditions {
-					if c.Field != "geofence" {
-						continue
-					}
-					params, ok := c.Value.(map[string]any)
-					if !ok {
-						continue
-					}
-					check, _ := params["check"].(string)
-					if check == "track" {
-						key := rules.GeofenceTrackKey(params)
-						if seen[key] {
-							continue
-						}
-						seen[key] = true
-						shape, _ := params["shape"].(string)
-						if shape == "" {
-							shape = "circle"
-						}
-						gf := trackGeofence{key: key, shape: shape}
-						if shape == "polygon" {
-							gf.polygon, _ = params["polygon"].(string)
-						} else {
-							gf.lat, _ = params["lat"].(float64)
-							gf.lon, _ = params["lon"].(float64)
-							gf.radiusM, _ = params["radius_m"].(float64)
-						}
-						geofences = append(geofences, gf)
-					} else if check == "dwell" {
-						key := rules.GeofenceDwellKey(params)
-						if seen[key] {
-							continue
-						}
-						seen[key] = true
-						shape, _ := params["shape"].(string)
-						if shape == "" {
-							shape = "circle"
-						}
-						gf := trackGeofence{key: key, shape: shape + "_dwell"}
-						gf.lat, _ = params["lat"].(float64)
-						gf.lon, _ = params["lon"].(float64)
-						gf.radiusM, _ = params["radius_m"].(float64)
-						minDwell, _ := params["min_dwell_s"].(float64)
-						gf.minDwellS = int(minDwell)
-						geofences = append(geofences, gf)
-					}
-				}
-			}
-		}
-
 		scanGroups(rule.ConditionGroups)
 
 		if rule.HasBranches() {
@@ -476,7 +472,11 @@ func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pg
 			}
 		}
 	}
+	return geofences
+}
 
+func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
+	geofences := collectTrackGeofences(allRules)
 	if len(geofences) == 0 {
 		return
 	}
@@ -487,38 +487,38 @@ func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pg
 		if tx != nil {
 			sp, spErr := tx.Begin(ctx)
 			if spErr != nil {
-				slog.Warn("batch track geofence savepoint failed", "key", gf.key, "error", spErr)
+				slog.Warn("batch track geofence savepoint failed", "key", gf.Key, "error", spErr)
 				continue
 			}
-			if strings.HasSuffix(gf.shape, "_dwell") {
-				results, err = db.BatchDwellInCircleTx(ctx, sp, activityIDs, gf.lat, gf.lon, gf.radiusM, gf.minDwellS)
-			} else if gf.shape == "polygon" {
-				results, err = db.BatchTrackIntersectsPolygonTx(ctx, sp, activityIDs, gf.polygon)
+			if gf.Dwell {
+				results, err = db.BatchDwellInCircleTx(ctx, sp, activityIDs, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
+			} else if gf.Polygon != "" {
+				results, err = db.BatchTrackIntersectsPolygonTx(ctx, sp, activityIDs, gf.Polygon)
 			} else {
-				results, err = db.BatchTrackIntersectsCircleTx(ctx, sp, activityIDs, gf.lat, gf.lon, gf.radiusM)
+				results, err = db.BatchTrackIntersectsCircleTx(ctx, sp, activityIDs, gf.Lat, gf.Lon, gf.RadiusM)
 			}
 			if err != nil {
 				_ = sp.Rollback(ctx)
-				slog.Warn("batch track geofence query failed", "key", gf.key, "error", err)
+				slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
 				continue
 			}
 			_ = sp.Commit(ctx)
 		} else {
-			if strings.HasSuffix(gf.shape, "_dwell") {
-				results, err = db.BatchDwellInCircle(ctx, activityIDs, gf.lat, gf.lon, gf.radiusM, gf.minDwellS)
-			} else if gf.shape == "polygon" {
-				results, err = db.BatchTrackIntersectsPolygon(ctx, activityIDs, gf.polygon)
+			if gf.Dwell {
+				results, err = db.BatchDwellInCircle(ctx, activityIDs, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
+			} else if gf.Polygon != "" {
+				results, err = db.BatchTrackIntersectsPolygon(ctx, activityIDs, gf.Polygon)
 			} else {
-				results, err = db.BatchTrackIntersectsCircle(ctx, activityIDs, gf.lat, gf.lon, gf.radiusM)
+				results, err = db.BatchTrackIntersectsCircle(ctx, activityIDs, gf.Lat, gf.Lon, gf.RadiusM)
 			}
 			if err != nil {
-				slog.Warn("batch track geofence query failed", "key", gf.key, "error", err)
+				slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
 				continue
 			}
 		}
 		for actID, hit := range results {
 			if actMap, ok := actMaps[actID]; ok {
-				actMap[gf.key] = hit
+				actMap[gf.Key] = hit
 			}
 		}
 	}
@@ -527,101 +527,7 @@ func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pg
 // injectTrackGeofenceResults pre-computes track intersection results for geofence
 // conditions with check:"track" or check:"dwell" and injects them into the activity map.
 func injectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID string, actMap map[string]any, allRules []model.AutomationRule) {
-	type trackGeofence struct {
-		key       string
-		shape     string
-		lat       float64
-		lon       float64
-		radiusM   float64
-		polygon   string
-		minDwellS int
-	}
-
-	seen := map[string]bool{}
-	var geofences []trackGeofence
-
-	for _, rule := range allRules {
-		if !rule.IsActive {
-			continue
-		}
-		scanGroups := func(raw json.RawMessage) {
-			if len(raw) == 0 || string(raw) == "null" {
-				return
-			}
-			rawStr := string(raw)
-			if !strings.Contains(rawStr, `"track"`) && !strings.Contains(rawStr, `"dwell"`) {
-				return
-			}
-			var groups []rules.ConditionGroup
-			if err := json.Unmarshal(raw, &groups); err != nil {
-				return
-			}
-			for _, g := range groups {
-				for _, c := range g.Conditions {
-					if c.Field != "geofence" {
-						continue
-					}
-					params, ok := c.Value.(map[string]any)
-					if !ok {
-						continue
-					}
-					check, _ := params["check"].(string)
-					if check == "track" {
-						key := rules.GeofenceTrackKey(params)
-						if seen[key] {
-							continue
-						}
-						seen[key] = true
-						shape, _ := params["shape"].(string)
-						if shape == "" {
-							shape = "circle"
-						}
-						gf := trackGeofence{key: key, shape: shape}
-						if shape == "polygon" {
-							gf.polygon, _ = params["polygon"].(string)
-						} else {
-							gf.lat, _ = params["lat"].(float64)
-							gf.lon, _ = params["lon"].(float64)
-							gf.radiusM, _ = params["radius_m"].(float64)
-						}
-						geofences = append(geofences, gf)
-					} else if check == "dwell" {
-						key := rules.GeofenceDwellKey(params)
-						if seen[key] {
-							continue
-						}
-						seen[key] = true
-						shape, _ := params["shape"].(string)
-						if shape == "" {
-							shape = "circle"
-						}
-						gf := trackGeofence{key: key, shape: shape + "_dwell"}
-						gf.lat, _ = params["lat"].(float64)
-						gf.lon, _ = params["lon"].(float64)
-						gf.radiusM, _ = params["radius_m"].(float64)
-						minDwell, _ := params["min_dwell_s"].(float64)
-						gf.minDwellS = int(minDwell)
-						geofences = append(geofences, gf)
-					}
-				}
-			}
-		}
-
-		scanGroups(rule.ConditionGroups)
-
-		if rule.HasBranches() {
-			type branch struct {
-				ConditionGroups json.RawMessage `json:"condition_groups"`
-			}
-			var branches []branch
-			if err := json.Unmarshal(rule.Branches, &branches); err == nil {
-				for _, b := range branches {
-					scanGroups(b.ConditionGroups)
-				}
-			}
-		}
-	}
-
+	geofences := collectTrackGeofences(allRules)
 	if len(geofences) == 0 {
 		return
 	}
@@ -630,18 +536,18 @@ func injectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID
 	for _, gf := range geofences {
 		var result map[string]bool
 		var err error
-		if strings.HasSuffix(gf.shape, "_dwell") {
-			result, err = db.BatchDwellInCircle(ctx, ids, gf.lat, gf.lon, gf.radiusM, gf.minDwellS)
-		} else if gf.shape == "polygon" {
-			result, err = db.BatchTrackIntersectsPolygon(ctx, ids, gf.polygon)
+		if gf.Dwell {
+			result, err = db.BatchDwellInCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
+		} else if gf.Polygon != "" {
+			result, err = db.BatchTrackIntersectsPolygon(ctx, ids, gf.Polygon)
 		} else {
-			result, err = db.BatchTrackIntersectsCircle(ctx, ids, gf.lat, gf.lon, gf.radiusM)
+			result, err = db.BatchTrackIntersectsCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM)
 		}
 		if err != nil {
-			slog.Warn("track geofence query failed", "key", gf.key, "error", err)
+			slog.Warn("track geofence query failed", "key", gf.Key, "error", err)
 			continue
 		}
-		actMap[gf.key] = result[activityID]
+		actMap[gf.Key] = result[activityID]
 	}
 }
 
