@@ -194,14 +194,13 @@ CPU, memory, and disk requirements depend heavily on which profiles and geodata 
 
 **Recommended path (Admin UI):** Open **Settings -> Maps & Tiles** as an administrator to download BRouter routing segments (works in both `core` and `full`), import OpenStreetMap regions, and download Copernicus DEM elevation data (`full` profile). All required geospatial tools run inside the API container, so no host geo packages are needed.
 
+OpenStreetMap regions are always imported by the API itself (**Settings -> Maps & Tiles**, administrators only); there is no host-side import script.
+
 **Optional CLI helpers:** For headless server workflows:
 
 ```bash
 # BRouter routing segments (required for routing in both core and full; regions: alps, dach, europe)
 ./scripts/brouter-download-segments.sh alps
-
-# CLI OSM import into PostGIS (full profile; requires osm2pgsql and psql on host; regions: bavaria, dach, europe)
-./scripts/import-osm.sh --region bavaria
 
 # CLI Copernicus GLO-30 DEM download + import (full profile; requires raster2pgsql and psql on host)
 ./scripts/dem-download-glo30.sh
