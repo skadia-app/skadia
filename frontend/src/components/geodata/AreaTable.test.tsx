@@ -186,6 +186,41 @@ describe('AreaTable', () => {
     expect(h.onAction).toHaveBeenCalledWith(expect.anything(), 'all_categories')
   })
 
+  it('names the outdated cells of a feature instead of the bare state', async () => {
+    const h = renderTable([
+      makeArea({
+        state: 'attention',
+        features: ['osm_data', 'elevation', 'coverage', 'routing_badrouter'],
+        features_status: {
+          routing_badrouter: {
+            state: 'outdated',
+            cells_present: 33,
+            cells_empty: 0,
+            cells_failed: 0,
+            cells_total: 33,
+            cells_outdated: 12,
+            built_from_timestamp: '2026-11-01T00:00:00Z',
+          },
+          coverage: {
+            state: 'ok',
+            cells_present: 33,
+            cells_empty: 0,
+            cells_failed: 0,
+            cells_total: 33,
+            cells_outdated: 0,
+          },
+        },
+      }),
+    ])
+    const r = row('Region A')
+    expect(within(r).getByText(/BadRouter\) 33\/33 \(12 veraltet\)$/)).toBeInTheDocument()
+    expect(within(r).queryByText(/\(12 veraltet\) veraltet/)).not.toBeInTheDocument()
+    expect(within(r).getByText(/Umgebungsdaten 33\/33$/)).toBeInTheDocument()
+    expect(within(r).getByText(/Routing-Daten basieren auf Kartendaten vom 01.11.2026/)).toBeInTheDocument()
+    await userEvent.click(within(r).getByRole('button', { name: 'Abgeleitete Daten neu bauen' }))
+    expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'rebuild')
+  })
+
   it('says automatic updates are off when the refresh schedule is disabled', () => {
     renderTable([makeArea()], { refreshEnabled: false })
     expect(screen.getByText('automatische Updates aus (Zeitplan ausgeschaltet)')).toBeInTheDocument()

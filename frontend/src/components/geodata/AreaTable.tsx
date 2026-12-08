@@ -158,12 +158,18 @@ function FeatureStatusText({ feature, status }: { feature: GeoFeature; status: G
       if (status.cells_failed > 0) parts.push(t('geodata.cells.failed', { count: status.cells_failed }))
     }
   }
+  // Outdated cells name how much of the feature a rebuild redoes; the count
+  // replaces the bare "veraltet" of the state.
+  const outdatedCells = status.cells_outdated ?? 0
+  if (outdatedCells > 0) parts.push(t('geodata.cells.outdated', { count: outdatedCells }))
   const stateText =
-    status.state === 'ok'
-      ? status.cells_total > 0
-        ? null
-        : t('geodata.featureState.ok')
-      : t(`geodata.featureState.${status.state}`)
+    status.state === 'outdated' && outdatedCells > 0
+      ? null
+      : status.state === 'ok'
+        ? status.cells_total > 0
+          ? null
+          : t('geodata.featureState.ok')
+        : t(`geodata.featureState.${status.state}`)
   return (
     <span className={status.state === 'failed' ? 'text-red-700 dark:text-red-400' : undefined}>
       {label}
