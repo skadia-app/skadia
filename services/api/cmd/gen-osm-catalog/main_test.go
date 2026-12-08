@@ -1,0 +1,306 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func square(x0, y0, x1, y1 float64) polygon {
+	return polygon{ring{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}, {x0, y0}}}
+}
+
+func TestSimplifyRing(t *testing.T) {
+	// A square with near-collinear points on its edges keeps its corners.
+	r := ring{{0, 0}, {0.5, 0.001}, {1, 0}, {1, 1}, {0.5, 1.002}, {0, 1}, {0, 0}}
+	got, retries, err := simplifyRing(r, simplifyTolerance)
+	want := ring{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}}
+	if err != nil || retries != 0 || !slices.Equal(got, want) {
+		t.Fatalf("simplified = %v, %d, %v; want %v", got, retries, err, want)
+	}
+	// A ring below the tolerance collapses.
+	if s, _, err := simplifyRing(ring{{0, 0}, {0.001, 0}, {0.001, 0.001}, {0, 0}}, simplifyTolerance); s != nil || err != nil {
+		t.Fatalf("tiny ring = %v, %v; want nil", s, err)
+	}
+}
+
+func TestSimplifyRingRetriesSelfIntersection(t *testing.T) {
+	// An inlet from the top reaches below the straight line of the bottom
+	// edge, above its dent at (1, -0.008). At 0.01° the dent is dropped and
+	// the inlet's tip crosses the bottom edge; half the tolerance keeps it.
+	r := ring{{0, 0}, {1, -0.008}, {2, 0}, {2, 1}, {1.01, 1}, {1, -0.004}, {0.99, 1}, {0, 1}, {0, 0}}
+	got, retries, err := simplifyRing(r, simplifyTolerance)
+	if err != nil || got == nil || retries == 0 || !ringValid(got) {
+		t.Fatalf("simplified = %v, %d, %v", got, retries, err)
+	}
+	// A ring that is not simple to begin with fails.
+	bow := ring{{0, 0}, {2, 2}, {2, 0}, {0, 1}, {0, 0}}
+	if _, _, err := simplifyRing(bow, simplifyTolerance); err == nil {
+		t.Fatal("want error for a self-intersecting ring")
+	}
+}
+
+func TestRingValid(t *testing.T) {
+	cases := map[string]struct {
+		r    ring
+		want bool
+	}{
+		"square":       {ring{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}}, true},
+		"bow tie":      {ring{{0, 0}, {1, 1}, {1, 0}, {0, 1}, {0, 0}}, false},
+		"touching":     {ring{{0, 0}, {2, 0}, {1, 1}, {2, 2}, {0, 2}, {1, 1}, {0, 0}}, false},
+		"spike":        {ring{{0, 0}, {1, 0}, {2, 0}, {1, 0}, {1, 1}, {0, 0}}, false},
+		"flat":         {ring{{0, 0}, {1, 0}, {2, 0}, {0, 0}}, false},
+		"not closed":   {ring{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, false},
+		"repeated":     {ring{{0, 0}, {1, 0}, {1, 0}, {1, 1}, {0, 0}}, false},
+		"closing fold": {ring{{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 2}, {0, 0}}, false},
+	}
+	for name, c := range cases {
+		if got := ringValid(c.r); got != c.want {
+			t.Errorf("%s: ringValid = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestSimplifyDropsCollapsedPolygons(t *testing.T) {
+	m := multiPolygon{square(0, 0, 1, 1), square(5, 5, 5.001, 5.001)}
+	s, st, err := simplify(m, simplifyTolerance)
+	if err != nil || len(s) != 1 || st.Dropped != 1 {
+		t.Fatalf("simplified %d polygons, %+v, %v", len(s), st, err)
+	}
+}
+
+func TestEntryBBoxAntimeridian(t *testing.T) {
+	// Larger part east of the antimeridian, small part west of it.
+	m := multiPolygon{square(100, 50, 180, 70), square(-180, 60, -170, 65)}
+	r := entryBBox(m)
+	if r.BBox != (bbox{100, 50, 180, 70}) || len(r.Dropped) != 1 {
+		t.Fatalf("bbox = %+v", r)
+	}
+	// Larger part west.
+	m = multiPolygon{square(-180, 50, -130, 70), square(172, 51, 180, 54)}
+	if r := entryBBox(m); r.BBox != (bbox{-180, 50, -130, 70}) {
+		t.Fatalf("bbox = %+v", r)
+	}
+	// A polar cap keeps its width.
+	if r := entryBBox(multiPolygon{square(-180, -90, 180, -60)}); r.BBox.width() != 360 {
+		t.Fatalf("polar cap bbox = %+v", r)
+	}
+}
+
+// testIndex builds an index document from entries {id, parent, iso, polygon}.
+func testIndex(t *testing.T, entries ...testEntry) []byte {
+	t.Helper()
+	type props struct {
+		ID     string            `json:"id"`
+		Name   string            `json:"name"`
+		Parent string            `json:"parent,omitempty"`
+		ISO    []string          `json:"iso3166-1:alpha2,omitempty"`
+		URLs   map[string]string `json:"urls"`
+	}
+	type feature struct {
+		Properties props `json:"properties"`
+		Geometry   struct {
+			Type        string       `json:"type"`
+			Coordinates multiPolygon `json:"coordinates"`
+		} `json:"geometry"`
+	}
+	var fs []feature
+	for _, e := range entries {
+		f := feature{Properties: props{ID: e.id, Name: strings.ToUpper(e.id), Parent: e.parent, ISO: e.iso,
+			URLs: map[string]string{"pbf": "https://example.test/" + e.id + "-latest.osm.pbf", "updates": "https://example.test/" + e.id + "/updates"}}}
+		f.Geometry.Type = "MultiPolygon"
+		f.Geometry.Coordinates = multiPolygon{e.poly}
+		fs = append(fs, f)
+	}
+	data, err := json.Marshal(map[string]any{"features": fs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+type testEntry struct {
+	id, parent string
+	iso        []string
+	poly       polygon
+}
+
+func baseEntries() []testEntry {
+	return []testEntry{
+		{id: "europe", poly: square(0, 40, 20, 60)},
+		{id: "alpland", parent: "europe", iso: []string{"AL"}, poly: square(5, 45, 10, 50)},
+		{id: "alpland/north", parent: "alpland", poly: square(5, 47.5, 10, 50)},
+		{id: "alpland/south", parent: "alpland", poly: square(5, 45, 10, 47.6)},
+		{id: "kosovo", parent: "europe", poly: square(12, 42, 13, 43)},
+		{id: "dach", parent: "europe", poly: square(5, 45, 15, 55)},
+	}
+}
+
+func TestBuildClassifies(t *testing.T) {
+	entries, err := parseIndex(testIndex(t, baseEntries()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyList := []legacy{{ID: "alpland", Label: "Alpenland", SizeMB: 9, BBox: bbox{5, 45, 10, 50}}}
+	cat, rep, err := build(entries, legacyList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes := map[string]string{}
+	for _, c := range cat {
+		classes[c.ID] = c.Class
+	}
+	want := map[string]string{
+		"alpland": classCountry, "europe": classContinent, "alpland-north": classSubdivision,
+		"alpland-south": classSubdivision, "kosovo": classTerritory, "dach": classCollection,
+	}
+	for id, c := range want {
+		if classes[id] != c {
+			t.Errorf("%s = %q, want %q", id, classes[id], c)
+		}
+	}
+	if cat[0].ID != "alpland" || cat[0].Label != "Alpenland" || cat[0].SizeMB != 9 {
+		t.Errorf("legacy entry first with its values: %+v", cat[0])
+	}
+	if n := cat[2]; n.ID != "alpland-north" || n.UpstreamID != "alpland/north" || n.Parent != "alpland" || n.Continent != "europe" {
+		t.Errorf("subdivision = %+v", n)
+	}
+	if rep.Classes[classSubdivision] != 2 {
+		t.Errorf("report = %+v", rep.Classes)
+	}
+}
+
+func TestBuildFailures(t *testing.T) {
+	cases := map[string]struct {
+		entries []testEntry
+		legacy  []legacy
+		want    string
+	}{
+		"unclassified": {
+			entries: append(baseEntries(), testEntry{id: "somewhere", parent: "europe", poly: square(1, 41, 2, 42)}),
+			want:    "matches no class",
+		},
+		"area prefix": {
+			entries: append(baseEntries(), testEntry{id: "area-1", parent: "alpland", poly: square(6, 46, 7, 47)}),
+			want:    `starts with "area-"`,
+		},
+		"invalid id": {
+			entries: append(baseEntries(), testEntry{id: "Alp_2", parent: "alpland", poly: square(6, 46, 7, 47)}),
+			want:    "does not match",
+		},
+		"collision": {
+			entries: append(baseEntries(), testEntry{id: "alpland-north", parent: "alpland", poly: square(6, 46, 7, 47)}),
+			want:    "both map to id",
+		},
+		"grouping": {
+			entries: append(baseEntries(), testEntry{id: "alpland/all", parent: "alpland", poly: square(4.9, 44.9, 10.1, 50.1)}),
+			want:    "unlisted groupings",
+		},
+		"unknown legacy target": {
+			entries: baseEntries(),
+			legacy:  []legacy{{ID: "gone", Label: "Weg", BBox: bbox{0, 0, 1, 1}}},
+			want:    "not in the index",
+		},
+		"missing exists again": {
+			entries: baseEntries(),
+			legacy:  []legacy{{ID: "kosovo", Label: "Kosovo", BBox: bbox{0, 0, 1, 1}, Missing: &missing{Class: classTerritory}}},
+			want:    "exists upstream again",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			entries, err := parseIndex(testIndex(t, c.entries...))
+			if err == nil {
+				_, _, err = build(entries, c.legacy)
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestBuildAliasAndMissing(t *testing.T) {
+	entries, err := parseIndex(testIndex(t, append(baseEntries(),
+		testEntry{id: "alpland-and-more", parent: "europe", iso: []string{"AL", "XA"}, poly: square(5, 44, 11, 50)})...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "alpland-and-more" is offered under the legacy id "alpland", which
+	// shadows the upstream "alpland" entry; its children point to the alias.
+	legacyList := []legacy{
+		{ID: "alpland", Label: "Alpenland", BBox: bbox{5, 44, 11, 50}, Target: "alpland-and-more", Class: classCountry, ISO: []string{"AL"}},
+		{ID: "old-group", Label: "Alt", SizeMB: 5, BBox: bbox{1, 1, 2, 2}, Missing: &missing{Name: "Old", Parent: "europe", Class: classCollection, URL: "https://example.test/old.osm.pbf"}},
+	}
+	_, _, err = build(entries, legacyList)
+	if err == nil || !strings.Contains(err.Error(), "is not offered") {
+		t.Fatalf("children of a shadowed entry: err = %v", err)
+	}
+
+	entries, err = parseIndex(testIndex(t,
+		testEntry{id: "europe", poly: square(0, 40, 20, 60)},
+		testEntry{id: "alpland-and-more", parent: "europe", iso: []string{"AL", "XA"}, poly: square(5, 44, 11, 50)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyList[0].Class = ""
+	cat, rep, err := build(entries, legacyList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, len(cat))
+	for i, c := range cat {
+		ids[i] = c.ID
+	}
+	if !slices.Equal(ids, []string{"alpland", "old-group", "europe"}) {
+		t.Fatalf("ids = %v", ids)
+	}
+	if a := cat[0]; a.UpstreamID != "alpland-and-more" || a.Class != classCountry || !slices.Equal(a.ISO, []string{"AL"}) || a.Polygon == nil {
+		t.Fatalf("alias = %+v", a)
+	}
+	if m := cat[1]; !m.SourceMissing || m.Polygon != nil || m.Continent != "europe" {
+		t.Fatalf("missing = %+v", m)
+	}
+	if !slices.Contains(rep.NotOffered, "alpland-and-more (offered as alpland)") {
+		t.Fatalf("not offered = %v", rep.NotOffered)
+	}
+}
+
+// TestRealIndexEnclaves runs the grouping check on a real index file (set
+// GEN_OSM_CATALOG_INDEX to its path): without the enclave list exactly the
+// listed pairs fail.
+func TestRealIndexEnclaves(t *testing.T) {
+	path := os.Getenv("GEN_OSM_CATALOG_INDEX")
+	if path == "" {
+		t.Skip("GEN_OSM_CATALOG_INDEX not set")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := parseIndex(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := build(entries, legacyRegions); err != nil {
+		t.Fatal(err)
+	}
+	saved := enclavePairs
+	defer func() { enclavePairs = saved }()
+	enclavePairs = nil
+	_, _, err = build(entries, legacyRegions)
+	if err == nil {
+		t.Fatal("want grouping errors without the enclave list")
+	}
+	for _, p := range saved {
+		if !strings.Contains(err.Error(), fmt.Sprintf("%s covers", p[1])) || !strings.Contains(err.Error(), "sibling "+p[0]) {
+			t.Errorf("pair %v not reported: %v", p, err)
+		}
+	}
+	if n := strings.Count(err.Error(), "\n  "); n != len(saved) {
+		t.Errorf("%d groupings reported, want %d:\n%v", n, len(saved), err)
+	}
+}
