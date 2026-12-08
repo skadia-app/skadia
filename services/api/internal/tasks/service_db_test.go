@@ -254,3 +254,73 @@ func TestService_RunMessageCodeFallsBackToEngineCode(t *testing.T) {
 		t.Fatalf("runs = %+v %v", runs, err)
 	}
 }
+
+func TestService_ContractFields(t *testing.T) {
+	env := newEngineTestEnv(t)
+	ctx := context.Background()
+	skip := env.register("skips", func(context.Context, RunContext) error {
+		return &SkippedError{RetryAfter: time.Hour, Reason: "nothing to do"}
+	})
+	msg := env.register("msg", func(_ context.Context, rc RunContext) error {
+		rc.Reporter.SetMessage("tasks.messages.sample", map[string]any{"n": 3})
+		return nil
+	})
+	off := env.register("off", func(context.Context, RunContext) error { return nil },
+		func(d *Definition) { d.Enabled = func() (bool, string) { return false, "SOME_SETTING=off" } })
+	coded := env.register("coded", func(context.Context, RunContext) error { return nil },
+		func(d *Definition) {
+			d.Enabled = func() (bool, string) { return false, "OTHER_SETTING=0" }
+			d.DisabledCode = "other_setting_off"
+		})
+	sID := env.insertSchedule(skip.Key, Timing{}, dueNow())
+	mID := env.insertSchedule(msg.Key, Timing{}, dueNow())
+	a := env.engine("a")
+	a.claimPass(ctx)
+	waitFor(t, "runs done", func() bool {
+		s, m := env.runs(sID), env.runs(mID)
+		return len(s) == 1 && s[0].status == "completed" && len(m) == 1 && m[0].status == "completed"
+	})
+
+	runs, err := a.ListRuns(ctx, RunFilter{TaskKey: skip.Key, IncludeHidden: true})
+	if err != nil || len(runs) != 1 || !runs[0].Skipped || runs[0].SkipReason == nil || *runs[0].SkipReason != "nothing to do" {
+		t.Fatalf("skipped run = %+v %v", runs, err)
+	}
+	sched, err := a.GetSchedule(ctx, mID)
+	if err != nil || sched.LastMessageCode == nil || *sched.LastMessageCode != "tasks.messages.sample" || string(sched.LastParams) != `{"n": 3}` {
+		t.Fatalf("schedule message = %v %s %v", sched.LastMessageCode, sched.LastParams, err)
+	}
+	list, err := a.ListSchedules(ctx, ScopeSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range list {
+		if s.ID == sID && (s.LastMessageCode != nil || string(s.LastParams) != "{}") {
+			t.Fatalf("schedule without a message = %v %s", s.LastMessageCode, s.LastParams)
+		}
+	}
+
+	// A cancellation requested for a run on another worker shows until that
+	// worker stops it.
+	peer := env.engine("peer")
+	runID := env.insertEngineRun(peer.WorkerID(), msg.Key, mID)
+	if err := a.CancelRun(ctx, runID); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ = a.ListRuns(ctx, RunFilter{TaskKey: msg.Key, Status: "running", IncludeHidden: true})
+	if len(runs) != 1 || !runs[0].CancelRequested {
+		t.Fatalf("running run = %+v", runs)
+	}
+
+	for _, ti := range a.ListTasks() {
+		if ti.Key == off.Key && (ti.Enabled || ti.DisabledReasonCode != DisabledByServerConfig || ti.DisabledReason != "SOME_SETTING=off") {
+			t.Fatalf("disabled task = %+v", ti)
+		}
+		if ti.Key == coded.Key && (ti.Enabled || ti.DisabledReasonCode != "other_setting_off" || ti.DisabledReason != "OTHER_SETTING=0") {
+			t.Fatalf("disabled task with its own code = %+v", ti)
+		}
+		if ti.Key == msg.Key && ti.DisabledReasonCode != "" {
+			t.Fatalf("enabled task = %+v", ti)
+		}
+	}
+	_, _ = env.pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed' WHERE id = $1::uuid`, runID)
+}
