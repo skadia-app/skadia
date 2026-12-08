@@ -17,9 +17,8 @@ import (
 // Required indexes of the OSM tables.
 //
 // Several paths replace an OSM table and with it every index on it:
-// osm2pgsql in create mode on the public schema (scripts/import-osm.sh and
-// the legacy Pipeline.Run) and the DROP + RENAME fallback of
-// repairCorruptedTable. The migrations created the indexes once and do not
+// osm2pgsql in create mode on the public schema (the legacy Pipeline.Run)
+// and the DROP + RENAME fallback of repairCorruptedTable. The migrations created the indexes once and do not
 // run again, so a replaced table stays without them until someone notices
 // slow queries. requiredIndexes is the one list of the indexes the
 // application's queries rely on; EnsureRequiredIndexes and the import paths
@@ -247,8 +246,7 @@ var notRequiredMigrationIndexes = map[string]string{
 // OSMRequiredIndexesLockKey serializes the maintenance of the required OSM
 // indexes across processes (session-level advisory lock). It is listed in
 // the database package's lock registry as LockOSMRequiredIndexes.
-// scripts/import-osm.sh holds it during its osm2pgsql load. The tests use
-// 0x6669747069705f7f.
+// The tests use 0x6669747069705f7f.
 const OSMRequiredIndexesLockKey int64 = 0x6669747069705f41
 
 // IndexAction is what the maintenance did with one required index.
@@ -377,8 +375,7 @@ var (
 //
 // Only one process runs it at a time (session-level advisory lock on a
 // dedicated connection). The run is skipped when the lock is held (another
-// process, or scripts/import-osm.sh during its load) or a region import is
-// running, and it stops before the next build when an import starts.
+// process) or a region import is running, and it stops before the next build when an import starts.
 // Problems of single indexes are logged and counted; an error is returned
 // only when the run had to stop (connection loss, cancellation, server
 // shutdown), and the caller should try again later.
