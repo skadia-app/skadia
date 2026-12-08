@@ -57,6 +57,7 @@ type fakeUpdateBackend struct {
 	imported map[string][]string // region → categories
 	enriched []string
 	onImport func(ctx context.Context, regionID string) bool
+	onEnrich func(ctx context.Context, regionID string)
 }
 
 func (b *fakeUpdateBackend) Region(regionID string) (osmregions.Region, bool) {
@@ -77,10 +78,13 @@ func (b *fakeUpdateBackend) Import(ctx context.Context, reg osmregions.Region, c
 	return true
 }
 
-func (b *fakeUpdateBackend) Enrich(_ context.Context, regionFilter string, _ osmregions.ProgressReporter) {
+func (b *fakeUpdateBackend) Enrich(ctx context.Context, regionFilter string, _ osmregions.ProgressReporter) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.enriched = append(b.enriched, regionFilter)
+	b.mu.Unlock()
+	if b.onEnrich != nil {
+		b.onEnrich(ctx, regionFilter)
+	}
 }
 
 func useFakeUpdateBackend(t *testing.T, b *fakeUpdateBackend) {
@@ -212,6 +216,47 @@ func TestUpdateRegionStoppedImportKeepsRegionState(t *testing.T) {
 	}
 	if status != "imported" || !importedAt.Equal(past) {
 		t.Fatalf("region after stopped import: status=%s imported_at=%v, want imported and %v", status, importedAt, past)
+	}
+}
+
+// A region whose enrichment was stopped after its reimport is not done: it
+// must neither be passed over by the continuation nor look fresh.
+func TestUpdateRegionStoppedEnrichmentRestoresRegionTimes(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	past := time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
+	region := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-enr-"+uuid.NewString()[:8], []string{"summit"}, past)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	backend := &fakeUpdateBackend{imported: map[string][]string{},
+		onImport: func(_ context.Context, regionID string) bool {
+			// What the pipeline writes when a reimport starts.
+			if _, err := pool.Exec(context.Background(), `UPDATE osm_import_regions SET imported_at = now() WHERE region_id = $1`, regionID); err != nil {
+				t.Errorf("mark imported: %v", err)
+			}
+			return true
+		},
+		onEnrich: func(context.Context, string) { cancel(errors.New("shutdown")) },
+	}
+	useFakeUpdateBackend(t, backend)
+
+	out, err := h.updateRegion(ctx, region, &nopUpdateReporter{})
+	if err == nil || !out.Stopped || out.Result != regionEnrichmentFailed {
+		t.Fatalf("updateRegion = (%+v, %v), want a stopped enrichment", out, err)
+	}
+	var importedAt time.Time
+	var lastUpdated *time.Time
+	if err := pool.QueryRow(context.Background(), `
+		SELECT imported_at, last_updated_at FROM osm_import_regions WHERE region_id = $1`, region.RegionID).
+		Scan(&importedAt, &lastUpdated); err != nil {
+		t.Fatalf("read region: %v", err)
+	}
+	if !importedAt.Equal(past) || lastUpdated != nil {
+		t.Fatalf("after stopped enrichment: imported_at=%v last_updated_at=%v, want %v and null", importedAt, lastUpdated, past)
+	}
+	if osmRegionFresh(osmUpdateRegion{ImportedAt: importedAt, LastUpdatedAt: lastUpdated}, 7*24*time.Hour, time.Now()) {
+		t.Fatal("region looks fresh after its enrichment was stopped")
 	}
 }
 
