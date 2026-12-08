@@ -10589,6 +10589,11 @@
       "attention": "braucht Aufmerksamkeit",
       "failed": "fehlgeschlagen",
       "deleting": "wird entfernt"
-    }
+    },
+    "adoption": {
+      "title": "Vorhandene Geodaten werden übernommen",
+      "message": "Bis die vorhandenen Geodaten in Gebiete übernommen sind, lassen sich Gebiete nicht hinzufügen oder ändern. Die Übernahme startet eine Instanz, die Aufgaben ausführt und alle Geodaten-Laufwerke eingebunden hat (osm, dem, routing, coverage, brouter). Dauert sie an, prüfe, ob eine solche Instanz läuft."
+    },
+    "someFeaturesNotOffered": "Nicht angeboten auf diesem Server: {{features}}. Die dafür nötige Server-Funktion ist nicht eingerichtet."
   }
 }

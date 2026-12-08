@@ -232,7 +232,15 @@ export default function AdminDataSubTab() {
         : false,
   })
   const areas = areasQuery.data ?? []
-  const { data: storage } = useQuery({ queryKey: GEODATA_STORAGE_KEY, queryFn: fetchGeodataStorage })
+  const { data: storage } = useQuery({
+    queryKey: GEODATA_STORAGE_KEY,
+    queryFn: fetchGeodataStorage,
+    // Watch for the takeover of the existing geodata to finish.
+    refetchInterval: query => (query.state.data?.adopted === false ? ACTIVE_POLL_MS : false),
+  })
+  // Until the existing geodata is taken over, the server refuses area writes
+  // (409 adoption_pending); an older server without the field counts as adopted.
+  const adoptionPending = storage?.adopted === false
   const { data: defaults, isPending: defaultsPending } = useQuery({
     queryKey: GEODATA_DEFAULTS_KEY,
     queryFn: fetchGeodataDefaults,
@@ -433,6 +441,7 @@ export default function AdminDataSubTab() {
   }
 
   const canAdd = offered.length > 0
+  const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
 
   const openTasks = () =>
     setSearchParams(prev => {
@@ -449,7 +458,7 @@ export default function AdminDataSubTab() {
             type="button"
             className={primaryButtonClass}
             // The dialog starts from the server standard: wait until it is known.
-            disabled={!canAdd || defaultsPending}
+            disabled={!canAdd || defaultsPending || adoptionPending}
             onClick={() => setDialog({ mode: 'add' })}
           >
             <Plus size={15} aria-hidden="true" />
@@ -458,8 +467,26 @@ export default function AdminDataSubTab() {
           <StorageSummary storage={storage} />
         </div>
 
+        {adoptionPending && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-sm text-amber-800 dark:text-amber-300"
+          >
+            <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-medium">{t('geodata.adoption.title')}</p>
+              <p className="text-xs">{t('geodata.adoption.message')}</p>
+            </div>
+          </div>
+        )}
+
         {!canAdd && caps && (
           <p className="text-xs text-amber-700 dark:text-amber-400">{t('geodata.noFeatureOffered')}</p>
+        )}
+        {canAdd && notOffered.length > 0 && (
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('geodata.someFeaturesNotOffered', { features: notOffered.map(featureLabel).join(', ') })}
+          </p>
         )}
 
         {storage && storage.unassigned_osm_rows > 0 && (
@@ -488,6 +515,7 @@ export default function AdminDataSubTab() {
             onToggleAutoUpdate={area => autoMutation.mutate(area)}
             onDelete={area => setDeleting(area)}
             onOpenTasks={openTasks}
+            actionsDisabled={adoptionPending}
           />
         )}
 

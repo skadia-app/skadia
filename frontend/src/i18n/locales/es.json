@@ -10589,6 +10589,11 @@
       "attention": "requiere atención",
       "failed": "con error",
       "deleting": "eliminándose"
-    }
+    },
+    "adoption": {
+      "title": "Incorporando los geodatos existentes",
+      "message": "Hasta que los geodatos existentes se hayan incorporado a zonas, no se pueden añadir ni cambiar zonas. La incorporación la inicia una instancia que ejecuta tareas y tiene montados todos los volúmenes de geodatos (osm, dem, routing, coverage, brouter). Si tarda, comprueba que haya una instancia así en ejecución."
+    },
+    "someFeaturesNotOffered": "No disponible en este servidor: {{features}}. La función del servidor necesaria no está configurada."
   }
 }

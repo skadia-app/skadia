@@ -10589,6 +10589,11 @@
       "attention": "needs attention",
       "failed": "failed",
       "deleting": "being removed"
-    }
+    },
+    "adoption": {
+      "title": "Existing geodata is being taken over",
+      "message": "Until the existing geodata has been taken over into areas, areas cannot be added or changed. The takeover is started by an instance that runs tasks and has every geodata volume mounted (osm, dem, routing, coverage, brouter). If it takes long, check that such an instance is running."
+    },
+    "someFeaturesNotOffered": "Not offered on this server: {{features}}. The server function they need is not set up."
   }
 }
