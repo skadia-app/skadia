@@ -421,3 +421,33 @@ func TestPlanDB_SharedCellsWarns(t *testing.T) {
 		}
 	}
 }
+
+// The median cell size replaces the start value only from five present
+// cells of a kind on: one large cell does not decide every estimate.
+func TestPlanDB_CellSizeMedianNeedsFiveCells(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	origin := OriginAdopted
+	add := func(kind CellKind, cells []string, size int64) {
+		t.Helper()
+		var arts []Artifact
+		for _, c := range cells {
+			arts = append(arts, Artifact{Kind: kind, Cell: c, State: ArtifactPresent, Origin: &origin, SizeBytes: ptr(size)})
+		}
+		if err := UpsertArtifacts(ctx, tx, arts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(KindRoutingTile, []string{"47_9"}, 414*mb)
+	add(KindCoverageTile, []string{"40_1", "40_2", "40_3", "40_4", "40_5"}, 20*mb)
+	r, err := loadRates(ctx, tx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.bytesPerCell[KindRoutingTile]; ok {
+		t.Fatalf("one routing tile decides the size: %v", r.bytesPerCell)
+	}
+	if r.bytesPerCell[KindCoverageTile] != 20*mb {
+		t.Fatalf("coverage median = %v", r.bytesPerCell[KindCoverageTile])
+	}
+}
