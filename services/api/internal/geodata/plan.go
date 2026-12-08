@@ -125,6 +125,15 @@ func (p AreaPlan) HasStep(step string) bool {
 	return slices.ContainsFunc(p.Steps, func(s PlanStep) bool { return s.Step == step })
 }
 
+// Step returns the planned step id.
+func (p AreaPlan) Step(id StepID) (PlanStep, bool) {
+	i := slices.IndexFunc(p.Steps, func(s PlanStep) bool { return s.Step == string(id) })
+	if i < 0 {
+		return PlanStep{}, false
+	}
+	return p.Steps[i], true
+}
+
 // PlanFileSystem is the need of the plan on one file system.
 type PlanFileSystem struct {
 	Volumes   []string `json:"volumes"`
@@ -660,7 +669,7 @@ func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanW
 	// 2 osm_import
 	gen := a.OSMGeneration
 	if wantOSM && !done(planStepOSMImport) {
-		runs := a.OSMGeneration == 0 || fetchRuns || a.HasOp(OpReimport) || sourcesChanged(a, in) ||
+		runs := a.OSMGeneration == 0 || fetchRuns || a.HasOp(OpReimport) || planSourcesChanged(a, in) ||
 			(a.DesiredRev > a.AppliedRev && (in.importedCats == nil ||
 				!SameCategories(a.EffectiveCategories(), in.importedCats)))
 		if runs {
@@ -732,9 +741,9 @@ func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanW
 	return b.finish(a, in), warns
 }
 
-// sourcesChanged reports whether a source's sequence or timestamp differs
-// from what the area's last import read.
-func sourcesChanged(a Area, in areaInputs) bool {
+// planSourcesChanged reports whether a source's sequence or timestamp
+// differs from what the area's last import read.
+func planSourcesChanged(a Area, in areaInputs) bool {
 	for _, id := range a.SourceIDs {
 		s, ok := in.sources[id]
 		if !ok {

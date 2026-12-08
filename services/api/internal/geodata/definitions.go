@@ -1,0 +1,152 @@
+package geodata
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// DisabledNotAdopted is the disabled-reason code of the geodata tasks while
+// the existing installation has not been adopted into areas.
+const DisabledNotAdopted = "geodata_not_adopted"
+
+const (
+	// reconcileMaxRuntime is the default limit of one area; each area passes
+	// its own limit to BeginUnit (TimeLimiter).
+	reconcileMaxRuntime = 24 * time.Hour
+	// reconcileInterval is the rhythm of the built-in reconcile schedule.
+	reconcileInterval = 24 * time.Hour
+	// refreshMaxRuntime bounds a refresh run: it only edits rows.
+	refreshMaxRuntime = 15 * time.Minute
+	// adoptionRecheck is how often the gate reads the adoption marker while
+	// it is not set.
+	adoptionRecheck = 30 * time.Second
+	// adoptionReadTimeout bounds one read of the adoption marker.
+	adoptionReadTimeout = 2 * time.Second
+)
+
+// AdoptionGate is the Enabled function of the geodata tasks: they are not
+// claimable before geodata.adopted exists. Adoption is one-way, so a
+// positive answer is kept for good; while the marker is missing it is read
+// again at most every 30 seconds.
+type AdoptionGate struct {
+	q       Querier
+	adopted atomic.Bool
+	checked atomic.Int64 // unix nanoseconds of the last read
+	now     func() time.Time
+}
+
+// NewAdoptionGate returns a gate that reads the marker through q.
+func NewAdoptionGate(q Querier) *AdoptionGate {
+	return &AdoptionGate{q: q, now: time.Now}
+}
+
+// SetAdopted records that the installation was adopted (called by the
+// adoption once it wrote the marker), so the tasks become claimable without
+// waiting for the next read.
+func (g *AdoptionGate) SetAdopted() { g.adopted.Store(true) }
+
+// Enabled reports whether the geodata tasks may run.
+func (g *AdoptionGate) Enabled() (bool, string) {
+	if g.adopted.Load() {
+		return true, ""
+	}
+	now := g.now().UnixNano()
+	last := g.checked.Load()
+	if last != 0 && now-last < int64(adoptionRecheck) {
+		return false, "existing geodata not adopted yet"
+	}
+	if !g.checked.CompareAndSwap(last, now) {
+		// Another caller reads it right now.
+		return false, "existing geodata not adopted yet"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), adoptionReadTimeout)
+	defer cancel()
+	_, ok, err := ReadAdopted(ctx, g.q)
+	if err != nil {
+		slog.Warn("geodata: reading the adoption marker failed", "error", err)
+		return false, "existing geodata not adopted yet"
+	}
+	if ok {
+		g.adopted.Store(true)
+		return true, ""
+	}
+	return false, "existing geodata not adopted yet"
+}
+
+// ReconcileDefinition returns the catalogue entry of geodata.reconcile: it
+// applies the areas one after another (resource geodata, volumes of the
+// features of all areas, disk guard, a time limit per area, no task-level
+// retry). Its built-in interval schedule is required: every action of the
+// areas needs it. The run-now hook marks every waiting area as requested
+// by an admin, so that "run now" applies them all, also outside the
+// maintenance window.
+func ReconcileDefinition(r *Reconciler, gate *AdoptionGate) tasks.Definition {
+	db := r.cfg.DB
+	return tasks.Definition{
+		Key:      ReconcileKey,
+		Scope:    tasks.ScopeSystem,
+		Locality: tasks.Cluster,
+		Resource: tasks.ResourceGeodata,
+		VolumesFn: func(ctx context.Context) ([]string, error) {
+			return AreaVolumes(ctx, db)
+		},
+		MaxRuntime:       reconcileMaxRuntime,
+		RetryInterrupted: false,
+		DiskGuard:        true,
+		Enabled:          gate.Enabled,
+		DisabledCode:     DisabledNotAdopted,
+		Requests:         []string{ReconcileKey},
+		RunNow: func(ctx context.Context) error {
+			n, err := MarkPendingManual(ctx, db)
+			if err == nil && n > 0 {
+				slog.Info("geodata: run now marks waiting areas", "areas", n)
+			}
+			return err
+		},
+		Run: r.Run,
+		Builtin: &tasks.BuiltinSchedule{
+			Key:      ReconcileKey,
+			Timing:   tasks.Timing{Kind: tasks.KindInterval, IntervalSeconds: int(reconcileInterval / time.Second)},
+			Required: true,
+		},
+	}
+}
+
+// RefreshDefinition returns the catalogue entry of geodata.refresh: it
+// flags the areas due for an update and requests geodata.reconcile. It has
+// no resource class (it only edits rows, also outside the maintenance
+// window). Its built-in schedule row is created by the migration from the
+// former OSM update schedule; the timing below is seeded only when that row
+// is missing.
+func RefreshDefinition(f *Refresher, gate *AdoptionGate) tasks.Definition {
+	return tasks.Definition{
+		Key:          RefreshKey,
+		Scope:        tasks.ScopeSystem,
+		Locality:     tasks.Cluster,
+		Resource:     tasks.ResourceNone,
+		MaxRuntime:   refreshMaxRuntime,
+		Enabled:      gate.Enabled,
+		DisabledCode: DisabledNotAdopted,
+		Requests:     []string{ReconcileKey},
+		ParamFields: []tasks.ParamField{{
+			Key: RefreshParamRedownload, Kind: tasks.ParamKindEnum,
+			Options: RedownloadValues, Default: RedownloadNever,
+		}},
+		ValidateParams: func(raw json.RawMessage) error {
+			_, err := ParseRefreshParams(raw)
+			return err
+		},
+		Run: f.Run,
+		Builtin: &tasks.BuiltinSchedule{
+			Key: RefreshKey,
+			// Weekly, Monday 03:00; timezone empty: the engine uses the
+			// tasks.timezone setting.
+			Timing: tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Every: 1, Weekday: 1, Time: "03:00"},
+		},
+	}
+}
