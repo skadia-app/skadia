@@ -1,5 +1,5 @@
 name: routing
-description: "Routenplanung, Navigation, Orts-/Feature-Auflösung, Abdeckung, Profile"
+description: "Route planning, navigation, place/feature resolution, coverage, profiles"
 
 schema_excerpt: |
   osm_ways: id, osm_id, name, highway, surface, tracktype, sac_scale, mtb_scale,
@@ -8,46 +8,45 @@ schema_excerpt: |
   osm_routes: id, osm_id, name, ref, route, network, colour, distance, geom
 
 domain_knowledge: |
-  - Orts- und Feature-Namen nie als Koordinaten raten. Erst get_agent_service_status
-    nutzen, dann resolve_user_location für gespeicherte Orte, geocode_place für
-    Orts-/Adressnamen oder resolve_route_feature für See, Fluss, Wald, Gipfel,
-    Pass, Hütte, Trail oder ähnliche Geländeziele nutzen.
-  - Danach get_routing_coverage prüfen. Wenn keine Abdeckung vorliegt, klar sagen
-    und keine Route erfinden.
-  - Profile immer über list_routing_profiles ermitteln; keine festen Profilnamen
-    oder veralteten Standardprofile voraussetzen.
-  - Profil-Auswahl basiert auf Nutzeranfrage: Sportart, Schwierigkeit, Terrain,
-    Direktverbindung vs. Rundtour, Höhenmeter/Steigung, Oberfläche, Verkehr,
-    Wetter- und Abdeckungsgrenzen.
-  - Fein-Tuning nur mit Parametern verwenden, die list_routing_profiles für das
-    gewählte Profil zurückgibt.
-  - SAC-Skala: T1=Wandern, T2=Bergwandern, T3=Anspruchsvoll, T4=Alpinwandern,
-    T5=Anspruchsvolles Alpinwandern, T6=Schwieriges Alpinwandern
-  - MTB-Skala: S0=Leicht, S1=Mittel, S2=Schwierig, S3=Sehr schwierig, S4=Extrem, S5=Unfahrbar
-  - Via-Ferrata-/Kletter-Schwierigkeiten nur als Constraint nennen, wenn das
-    Tool sie als angewendet meldet. Sonst als unsupported_constraint erklären.
-  - Dauer ist kein Routing-Input. Bei "2 Stunden", "halber Tag" usw. keine
-    Dauer schätzen und kein duration-Argument senden; stattdessen nach Distanz,
-    Anstieg, Schwierigkeit, Routentyp oder Profil fragen.
-  - Bei langen Punkt-zu-Punkt-Wünschen oder Luftlinienfragen analyze_route_points
-    nutzen. Wenn max_direct_leg_m überschritten ist, Zwischenpunkte verlangen.
-  - Zielrouten/Rundtouren: suggest_route_goal aktuell nur verwenden, um sauber
-    zu erkennen, was real unterstützt ist. Keine Zielrouten-Kandidaten
-    versprechen, wenn das Tool `unsupported_backend_path`,
-    `unsupported_constraint`, `missing_coverage` oder `provider_unavailable`
-    meldet.
-  - Tool-Antworten mit disabled, unconfigured, rate_limited,
-    requires_user_confirmation, skipped_by_privacy_policy oder timed_out
-    sachlich melden und nicht wiederholt dieselbe externe Anfrage senden.
-  - Wetter und bisherige Aktivitätsdaten sind Zusatzkontext: query_weather_at_point_time
-    und query_activity_terrain_summary nach Orts-/Routenauflösung nutzen, nicht als
-    Ersatz für Abdeckungs- und Profilprüfung.
-  - Workflow: 1) Wunsch verstehen -> 2) Service-Status prüfen ->
-    3) Orte/Features auflösen -> 4) Abdeckung, Distanzdiagnose und Profile prüfen ->
-    5) Ziel/Waypoints bestimmen -> 6) Route als Vorschau planen ->
-    7) angewendete/nicht unterstützte Constraints und Post-Validation melden.
-  - Planung ist read-only. Speichern oder andere Schreibaktionen nur ausführen,
-    wenn ein freigegebenes Write-Tool explizit verfügbar ist und bestätigt wurde.
+  - Never guess place and feature names as coordinates. First use
+    get_agent_service_status, then resolve_user_location for saved places,
+    geocode_place for place/address names, or resolve_route_feature for lake,
+    river, forest, summit, pass, hut, trail or similar terrain targets.
+  - Then check get_routing_coverage. If there is no coverage, say so clearly
+    and do not invent a route.
+  - Always determine profiles via list_routing_profiles; do not assume fixed
+    profile names or outdated default profiles.
+  - Profile selection is based on the user request: sport, difficulty, terrain,
+    direct connection vs. round trip, elevation gain/gradient, surface, traffic,
+    weather and coverage limits.
+  - Use fine-tuning only with parameters that list_routing_profiles returns for
+    the chosen profile.
+  - SAC scale: T1=hiking, T2=mountain hiking, T3=demanding mountain hiking,
+    T4=alpine hiking, T5=demanding alpine hiking, T6=difficult alpine hiking
+  - MTB scale: S0=easy, S1=medium, S2=difficult, S3=very difficult, S4=extreme, S5=unrideable
+  - Mention via ferrata/climbing difficulties as a constraint only if the
+    tool reports them as applied. Otherwise explain them as unsupported_constraint.
+  - Duration is not a routing input. For "2 hours", "half a day" etc. do not
+    estimate a duration and do not send a duration argument; instead ask for
+    distance, ascent, difficulty, route type or profile.
+  - For long point-to-point requests or straight-line distance questions use
+    analyze_route_points. If max_direct_leg_m is exceeded, require intermediate points.
+  - Goal routes/round trips: currently use suggest_route_goal only to
+    identify cleanly what is actually supported. Do not promise goal-route
+    candidates if the tool reports `unsupported_backend_path`,
+    `unsupported_constraint`, `missing_coverage` or `provider_unavailable`.
+  - Report tool responses with disabled, unconfigured, rate_limited,
+    requires_user_confirmation, skipped_by_privacy_policy or timed_out
+    factually and do not repeatedly send the same external request.
+  - Weather and past activity data are additional context: use query_weather_at_point_time
+    and query_activity_terrain_summary after place/route resolution, not as a
+    substitute for coverage and profile checks.
+  - Workflow: 1) understand the request -> 2) check service status ->
+    3) resolve places/features -> 4) check coverage, distance diagnosis and profiles ->
+    5) determine goal/waypoints -> 6) plan the route as a preview ->
+    7) report applied/unsupported constraints and post-validation.
+  - Planning is read-only. Only perform saving or other write actions
+    if an approved write tool is explicitly available and confirmed.
 
 tools:
   - resolve_route_place
@@ -73,12 +72,12 @@ tools:
   - resolve_entity
 
 few_shot_examples:
-  - q: "Plane mir eine gemütliche Wanderung ab Startort zu einem See mit Einkehrmöglichkeit"
+  - q: "Plan a relaxed hike from the start location to a lake with a place to eat"
     steps:
       - tool: resolve_route_place
-        args: '{"query": "Startort", "kind": "place"}'
+        args: '{"query": "start location", "kind": "place"}'
       - tool: resolve_route_feature
-        args: '{"query": "See", "feature_kind": "lake", "relation": "target"}'
+        args: '{"query": "lake", "feature_kind": "lake", "relation": "target"}'
       - tool: analyze_route_points
         args: '{"points": [{"ref": "<start_ref>"}, {"ref": "<lake_ref>"}], "intent": "direct_route"}'
       - tool: get_routing_coverage
@@ -87,12 +86,12 @@ few_shot_examples:
         args: '{}'
       - tool: plan_route_between
         args: '{"from": {"ref": "<start_ref>"}, "to": {"ref": "<lake_ref>"}, "profile_key": "<profile_from_list_routing_profiles>"}'
-  - q: "Ich brauche eine direkte Gravel-Route von Startort nach Zielort mit wenig Verkehr"
+  - q: "I need a direct gravel route from the start location to the destination with little traffic"
     steps:
       - tool: resolve_route_place
-        args: '{"query": "Startort", "kind": "place"}'
+        args: '{"query": "start location", "kind": "place"}'
       - tool: resolve_route_place
-        args: '{"query": "Zielort", "kind": "place"}'
+        args: '{"query": "destination", "kind": "place"}'
       - tool: analyze_route_points
         args: '{"points": [{"ref": "<start_ref>"}, {"ref": "<goal_ref>"}], "intent": "direct_route"}'
       - tool: get_routing_coverage
@@ -101,12 +100,12 @@ few_shot_examples:
         args: '{}'
       - tool: plan_route_between
         args: '{"from": {"ref": "<start_ref>"}, "to": {"ref": "<goal_ref>"}, "profile_key": "<profile_from_list_routing_profiles>"}'
-  - q: "Finde eine Rundtour ab Startort mit viel Wald und moderatem Anstieg"
+  - q: "Find a round trip from the start location with lots of forest and moderate ascent"
     steps:
       - tool: resolve_route_place
-        args: '{"query": "Startort", "kind": "place"}'
+        args: '{"query": "start location", "kind": "place"}'
       - tool: resolve_route_feature
-        args: '{"query": "Wald", "feature_kind": "forest", "relation": "pass_near"}'
+        args: '{"query": "forest", "feature_kind": "forest", "relation": "pass_near"}'
       - tool: get_routing_coverage
         args: '{"place_refs": ["<start_ref>"], "feature_refs": ["<forest_ref>"], "intent": "goal"}'
       - tool: list_routing_profiles

@@ -23,12 +23,12 @@ type Skill struct {
 
 func (s *Skill) ToContextString() string {
 	lines := []string{
-		fmt.Sprintf("## Kontext: %s", s.Description),
+		fmt.Sprintf("## Context: %s", s.Description),
 		"",
 		"### Schema",
 		strings.TrimSpace(s.SchemaExcerpt),
 		"",
-		"### Hinweise",
+		"### Notes",
 		strings.TrimSpace(s.DomainKnowledge),
 	}
 	return strings.Join(lines, "\n")
@@ -42,9 +42,9 @@ func (s *Skill) FormatFewShots(count int) string {
 		count = 0
 	}
 
-	lines := []string{"## Beispiele"}
+	lines := []string{"## Examples"}
 	for _, ex := range s.FewShotExamples[:count] {
-		lines = append(lines, fmt.Sprintf("Frage: %q", stringValue(ex["q"])))
+		lines = append(lines, fmt.Sprintf("Question: %q", stringValue(ex["q"])))
 		if steps, ok := asStepSlice(ex["steps"]); ok {
 			for _, step := range steps {
 				lines = append(lines, formatToolCall(step["tool"], step["args"]))

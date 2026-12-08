@@ -79,7 +79,7 @@ func TestFullModeFixedPartIsStableAcrossTurnsAndSteps(t *testing.T) {
 	if len(requests[0].Tools) == 0 {
 		t.Fatal("first request offers no tools")
 	}
-	if !strings.Contains(wantFixed, "## Kontext: activities skill") || !strings.Contains(wantFixed, "## Beispiele") {
+	if !strings.Contains(wantFixed, "## Context: activities skill") || !strings.Contains(wantFixed, "## Examples") {
 		t.Fatalf("full mode fixed part lacks skills or examples:\n%s", wantFixed)
 	}
 	for idx, req := range requests {
@@ -125,13 +125,13 @@ func TestIndexModeKeepsFewShotsAndSkillsInVariablePart(t *testing.T) {
 	}
 	state.preselect(preselection{KeywordReads: []string{"gear_read_1"}, KeywordDomains: []string{"gear"}})
 	msg := state.systemMessage()
-	if strings.Contains(msg.Content, "gear skill") || strings.Contains(msg.Content, "## Beispiele") || strings.Contains(msg.Content, "2026-12-08") {
+	if strings.Contains(msg.Content, "gear skill") || strings.Contains(msg.Content, "## Examples") || strings.Contains(msg.Content, "2026-12-08") {
 		t.Fatalf("index fixed part holds per-turn content:\n%s", msg.Content)
 	}
 	if !strings.Contains(msg.Content, "## Tool directory") {
 		t.Fatalf("index fixed part lacks the directory:\n%s", msg.Content)
 	}
-	if !strings.HasPrefix(msg.SystemSuffix, turn.Prompt()) || !strings.Contains(msg.SystemSuffix, "gear skill") || !strings.Contains(msg.SystemSuffix, "## Beispiele") {
+	if !strings.HasPrefix(msg.SystemSuffix, turn.Prompt()) || !strings.Contains(msg.SystemSuffix, "gear skill") || !strings.Contains(msg.SystemSuffix, "## Examples") {
 		t.Fatalf("index variable part = %q", msg.SystemSuffix)
 	}
 	if got, want := state.systemPrompt(), msg.Content+"\n\n"+msg.SystemSuffix; got != want {
