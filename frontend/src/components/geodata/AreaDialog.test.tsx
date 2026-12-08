@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoFeature, GeoPlan } from '@/api/geodata'
 import AreaDialog from './AreaDialog'
-import { ALL_CATEGORIES, CATALOG, makeArea, makePlan } from './geodataTestData'
+import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
 
 const mocks = vi.hoisted(() => ({
   plan: vi.fn(),
@@ -164,14 +164,22 @@ describe('AreaDialog', () => {
       ok: false,
       totals: {
         download_bytes: 380 * 1024 * 1024,
-        filesystems: [{ volumes: ['osm'], need_bytes: 20 * 1024 ** 3, free_bytes: 5 * 1024 ** 3, ok: false }],
+        filesystems: [
+          planFilesystem({
+            volumes: ['osm'],
+            need_bytes: 20 * 1024 ** 3,
+            free_bytes: 5 * 1024 ** 3,
+            missing_bytes: 16 * 1024 ** 3,
+            ok: false,
+          }),
+        ],
         database_bytes: 0,
       },
     })
     mocks.plan.mockImplementation(async () => tight)
     renderDialog()
     await userEvent.click(await screen.findByRole('radio', { name: /Region B/ }))
-    expect(await screen.findByText(/es fehlen 15 GB/, undefined, PLAN_WAIT)).toBeInTheDocument()
+    expect(await screen.findByText(/es fehlen 16 GB/, undefined, PLAN_WAIT)).toBeInTheDocument()
     const add = screen.getByRole('button', { name: 'Hinzufügen' })
     expect(add).toBeDisabled()
     await userEvent.click(screen.getByLabelText(/Trotzdem starten/))
@@ -212,7 +220,16 @@ describe('AreaDialog', () => {
   it('asks before removing the map data and sends the confirmation', async () => {
     const area = makeArea({ features: ['osm_data', 'elevation'] })
     mocks.plan.mockImplementation(async () =>
-      makePlan({ areas: [{ id: 'region-a', steps: [{ step: 'osm_remove', volumes: [], basis: 'default' }] }] }),
+      makePlan({
+        areas: [
+          {
+            id: 'region-a',
+            seconds: 60,
+            basis: 'default',
+            steps: [{ step: 'osm_remove', volumes: [], basis: 'default' }],
+          },
+        ],
+      }),
     )
     renderDialog({ mode: 'edit', area })
     await userEvent.click(checkbox(/^Kartendaten/))

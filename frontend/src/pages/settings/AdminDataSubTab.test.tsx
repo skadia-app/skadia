@@ -7,7 +7,13 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoStorage } from '@/api/geodata'
 import type { TaskSchedule } from '@/api/tasks'
-import { capabilitiesWith, makeArea, makePlan } from '@/components/geodata/geodataTestData'
+import {
+  capabilitiesWith,
+  emptyPlanArea,
+  makeArea,
+  makePlan,
+  planFilesystem,
+} from '@/components/geodata/geodataTestData'
 import AdminDataSubTab from './AdminDataSubTab'
 
 const mocks = vi.hoisted(() => ({
@@ -124,7 +130,7 @@ describe('AdminDataSubTab', () => {
       'brouter_segment_build',
     ])
     mocks.plan.mockReset()
-    mocks.plan.mockImplementation(async () => makePlan({ areas: [{ id: 'region-a', steps: [] }] }))
+    mocks.plan.mockImplementation(async () => makePlan({ areas: [emptyPlanArea('region-a')] }))
     mocks.action.mockReset()
     mocks.action.mockResolvedValue(undefined)
     mocks.update.mockReset()
@@ -189,8 +195,13 @@ describe('AdminDataSubTab', () => {
   it('asks to download again when the source is too old for an update', async () => {
     mocks.plan.mockImplementation(async () =>
       makePlan({
-        areas: [{ id: 'region-a', steps: [] }],
-        warnings: [{ code: 'redownload_needed', params: { id: 'region-a', download_bytes: 4.9 * 1024 ** 3 } }],
+        areas: [emptyPlanArea('region-a')],
+        warnings: [
+          {
+            code: 'redownload_needed',
+            params: { area: 'region-a', source: 'region-a', download_bytes: 4.9 * 1024 ** 3 },
+          },
+        ],
       }),
     )
     render(<AdminDataSubTab />, { wrapper })
@@ -208,7 +219,15 @@ describe('AdminDataSubTab', () => {
         ok: false,
         totals: {
           download_bytes: 0,
-          filesystems: [{ volumes: ['osm'], need_bytes: 12 * 1024 ** 3, free_bytes: 2 * 1024 ** 3, ok: false }],
+          filesystems: [
+            planFilesystem({
+              volumes: ['osm'],
+              need_bytes: 12 * 1024 ** 3,
+              free_bytes: 2 * 1024 ** 3,
+              missing_bytes: 11 * 1024 ** 3,
+              ok: false,
+            }),
+          ],
           database_bytes: 0,
         },
       }),
