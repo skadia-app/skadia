@@ -181,11 +181,6 @@ func (s *steps) demDownload(ctx context.Context, in StepInput) (StepResult, erro
 // Build steps: shared bookkeeping
 // ---------------------------------------------------------------------------
 
-// scanBytes returns the bytes of the present cells of kind in the bbox.
-func (s *steps) scanBytes(kind CellKind, b BBox) int64 {
-	return s.cellBytes(kind, CellIDsFor(kind, b))
-}
-
 // cellBytes returns the bytes of the present cells among ids.
 func (s *steps) cellBytes(kind CellKind, ids []string) int64 {
 	inv, err := scanCells(s.cfg.Dirs, kind, ids)
@@ -221,13 +216,6 @@ func scanCells(d Dirs, kind CellKind, ids []string) (Inventory, error) {
 	}
 	inv.Cells[kind], inv.Scanned[kind], inv.Kinds = cells, slices.Clone(ids), []CellKind{kind}
 	return inv, nil
-}
-
-// recordBuild records the cells of a build that succeeded for the bbox (see
-// recordCells).
-func (s *steps) recordBuild(ctx context.Context, kind CellKind, b BBox) (int64, error) {
-	bytes, _, err := s.recordCells(ctx, kind, CellIDsFor(kind, b))
-	return bytes, err
 }
 
 // recordCells records the cells of a build that succeeded: the cells with
@@ -279,32 +267,46 @@ func (s *steps) storeVersions(ctx context.Context, kind CellKind, ids []string, 
 	}
 	rctx, cancel := recordContext(ctx)
 	defer cancel()
-	vers, err := InputVersions(rctx, s.cfg.DB, s.versionEnv(), kind, ids, areas)
+	vers, err := InputVersions(rctx, s.cfg.DB, s.versionEnv(Policy{}), kind, ids, areas)
 	if err != nil {
 		return fmt.Errorf("input versions of %s cells: %w", kind, err)
 	}
 	return SetInputVersions(rctx, s.cfg.DB, kind, vers)
 }
 
-// versionEnv is what the input versions of coverage cells and routing tiles
-// read besides the database.
-func (s *steps) versionEnv() VersionEnv { return VersionEnv{Dirs: s.cfg.Dirs} }
+// versionEnv is what the input versions of the cells read besides the
+// database, in the segment mode of p.
+func (s *steps) versionEnv(p Policy) VersionEnv {
+	return p.VersionEnv(s.cfg.Segments.SegmentVersionEnv(s.cfg.Dirs, BRouterModeDownload))
+}
 
-// cellsToBuild returns the cells of kind in the area's bbox that its build
-// step builds, and all areas (the input of the versions). With the rebuild
-// op every cell is built (an admin asked for it); otherwise the missing,
-// failed and outdated ones: a cell another area's run already built from
-// the current inputs is not built again.
-func (s *steps) cellsToBuild(ctx context.Context, kind CellKind, in StepInput) ([]string, []Area, error) {
+// VersionEnv returns the environment of the input versions these steps
+// store (download mode; Policy.VersionEnv sets the run's mode). The run, the
+// work preview and the monthly rebuild compare the stored cells with it.
+func (s *Steps) VersionEnv() VersionEnv { return s.s.versionEnv(Policy{}) }
+
+// cellsToBuild returns the cells of kind in the area's bbox that the build
+// step builds (StepCellScope), and all areas (the input of the versions),
+// the area itself as the run sees it. With the rebuild op every cell is
+// built (an admin asked for it); otherwise the missing, failed and outdated
+// ones: a cell another area's run already built from the current inputs is
+// not built again.
+func (s *steps) cellsToBuild(ctx context.Context, step StepID, kind CellKind, in StepInput) ([]string, []Area, error) {
 	areas, err := ListAreas(ctx, s.cfg.DB)
 	if err != nil {
 		return nil, nil, stoppedOr(ctx, err)
 	}
+	// The reconciler's copy carries the generations of earlier steps.
+	if i := slices.IndexFunc(areas, func(x Area) bool { return x.ID == in.Area.ID }); i >= 0 {
+		areas[i] = in.Area
+	} else {
+		areas = append(areas, in.Area)
+	}
 	ids := CellIDsFor(kind, in.Area.BBox)
-	if in.Work.HasOp(OpRebuild) {
+	if StepCellScope(step, in.Work, in.Area, in.Policy).All {
 		return ids, areas, nil
 	}
-	st, err := CellsToBuild(ctx, s.cfg.DB, s.versionEnv(), kind, ids, areas)
+	st, err := CellsToBuild(ctx, s.cfg.DB, s.versionEnv(in.Policy), kind, ids, areas)
 	if err != nil {
 		return nil, nil, stoppedOr(ctx, err)
 	}
@@ -387,7 +389,7 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 	if s.cfg.Dirs.Coverage == "" {
 		return StepResult{}, volumeMissing(tasks.VolumeCoverage)
 	}
-	ids, areas, err := s.cellsToBuild(ctx, KindCoverageTile, in)
+	ids, areas, err := s.cellsToBuild(ctx, StepCoverageBuild, KindCoverageTile, in)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -466,7 +468,7 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	if s.cfg.Coverage == nil || !s.cfg.Coverage.Loaded() {
 		return StepResult{}, coverageNotLoaded()
 	}
-	ids, areas, err := s.cellsToBuild(ctx, KindRoutingTile, in)
+	ids, areas, err := s.cellsToBuild(ctx, StepRoutingTiles, KindRoutingTile, in)
 	if err != nil {
 		return StepResult{}, err
 	}

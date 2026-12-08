@@ -202,9 +202,10 @@ type WorkState struct {
 	// when the area has no such row.
 	ImportedCategories []string
 	// CellsComplete reports, per kind, whether every desired cell of the
-	// area's bbox is present or empty. For coverage and routing tiles a kind
-	// without an entry counts as complete (not read); for elevation and
-	// segments as incomplete.
+	// area's bbox is present or empty (SetCells). The run reads the kinds of
+	// the step it decides on. For coverage and routing tiles a kind without
+	// an entry counts as complete (not read); for elevation and segments as
+	// incomplete.
 	CellsComplete map[CellKind]bool
 	// CellsOutdated reports, per kind, whether a desired cell of the area's
 	// bbox was built from inputs that changed since (CellsToBuild). A kind

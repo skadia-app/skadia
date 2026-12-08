@@ -87,6 +87,17 @@ type ReconcileConfig struct {
 	// cleanup phase), also when no area was eligible. A stopped run skips
 	// them.
 	Phases []RunPhase
+	// Policy returns the derived data policy; the run reads it once at its
+	// start, decides the has-work rules on it and hands it to every step
+	// (StepInput.Policy). nil: manual, download.
+	Policy func() Policy
+	// Versions is the environment of the input versions the run compares
+	// the stored cells with (its Mode follows the run's policy).
+	Versions VersionEnv
+	// InventoryPass records every data directory at the start of each run,
+	// before the areas, so that the run and the storage view see the files
+	// as they are; nil skips it. A failure is logged.
+	InventoryPass *InventoryPass
 }
 
 // RunPhase is work of a reconcile run after the areas: it reads what the
@@ -102,9 +113,10 @@ type RunPhase func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]b
 // NewReconcileConfig returns the configuration of the apply run with the
 // three estimate and inventory hooks over the work preview: NewDiskPlanner(env),
 // NewTimeLimiter(settings) and NewInventoryScanner(db, env.Volumes.Dirs). The
-// disk check is env.CheckDisk and the source URLs follow the catalogue at
-// every run start (RefreshSourceURLs); the other hooks keep their defaults. env.DB
-// defaults to db.
+// disk check is env.CheckDisk, the policy and the version environment are
+// those of the preview (env.Policy, env.Versions), and the source URLs follow
+// the catalogue at every run start (RefreshSourceURLs); the other hooks keep
+// their defaults. env.DB defaults to db.
 func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.SettingsSource) ReconcileConfig {
 	if env.DB == nil {
 		env.DB = db
@@ -115,6 +127,8 @@ func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.Set
 		Inventory:         NewInventoryScanner(db, env.Volumes.Dirs),
 		CheckDisk:         env.CheckDisk,
 		RefreshSourceURLs: RefreshSourceURLs,
+		Policy:            env.policy,
+		Versions:          env.versionEnv(Policy{}),
 	}
 }
 
@@ -142,6 +156,9 @@ func NewReconciler(cfg ReconcileConfig) *Reconciler {
 	}
 	if cfg.VersionChanged == nil {
 		cfg.VersionChanged = func(context.Context, int64) { capabilities.InvalidateCache() }
+	}
+	if cfg.Policy == nil {
+		cfg.Policy = func() Policy { return Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload} }
 	}
 	return &Reconciler{cfg: cfg}
 }
@@ -329,6 +346,12 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 			slog.Info("geodata: source URLs refreshed from the catalogue", "sources", n)
 		}
 	}
+	if r.cfg.InventoryPass != nil {
+		if _, err := r.cfg.InventoryPass.Run(ctx); err != nil {
+			slog.Warn("geodata: inventory pass failed", "error", err)
+		}
+	}
+	policy := r.cfg.Policy()
 	areas, err := ListAreas(ctx, db)
 	if err != nil {
 		return err
@@ -354,7 +377,7 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		if ctx.Err() != nil {
 			break
 		}
-		out, work, err := r.applyArea(ctx, rc, rep, a.ID, wrote)
+		out, work, err := r.applyArea(ctx, rc, rep, a.ID, policy, wrote)
 		if work != nil {
 			attempted[a.ID] = *work
 		}
@@ -497,6 +520,7 @@ type areaRun struct {
 	broken     map[StepID]bool   // failed, or skipped because a prerequisite failed
 	kinds      []CellKind        // grid kinds of the steps executed in this pass
 	runWrote   map[CellKind]bool // grid kinds written in this run (shared by its areas; nil: not tracked)
+	policy     Policy            // derived data policy of the run
 }
 
 // errAreaLost reports that the area is no longer marked as applied by this
@@ -562,7 +586,7 @@ func (r *Reconciler) claimArea(ctx context.Context, jobID, id string, windowOpen
 // area was not started) and an error only for failures that stop the run
 // (database errors outside an area's steps, a lost area).
 func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string,
-	wrote map[CellKind]bool) (areaOutcome, *Work, error) {
+	policy Policy, wrote map[CellKind]bool) (areaOutcome, *Work, error) {
 	run, out, err := r.claimArea(ctx, rc.JobID, id, r.cfg.WindowOpen())
 	if err != nil {
 		if ctx.Err() != nil {
@@ -578,6 +602,7 @@ func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tas
 	}
 	work := run.work
 	run.runWrote = wrote
+	run.policy = policy
 
 	// The estimate is computed once: it bounds the area in time and, after
 	// the removal steps, is checked against the disk. It is decided on the
@@ -670,7 +695,7 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 			run.broken[step] = true
 			continue
 		}
-		state, err := r.workState(ctx, run)
+		state, err := r.workState(ctx, run, step)
 		if err != nil {
 			if ctx.Err() != nil {
 				return outcomeStopped, nil
@@ -797,9 +822,10 @@ func errorInfo(step StepID, err error) ErrorInfo {
 	return info
 }
 
-// workState reads what the has-work rules need.
-func (r *Reconciler) workState(ctx context.Context, run *areaRun) (WorkState, error) {
-	s := WorkState{Area: run.area, Work: run.work, Attempt: run.attempt, CellsComplete: map[CellKind]bool{}}
+// workState reads what the has-work rules of step need: the cells of a
+// grid step's kind are read (missing, failed, outdated) only for that step.
+func (r *Reconciler) workState(ctx context.Context, run *areaRun, step StepID) (WorkState, error) {
+	s := WorkState{Area: run.area, Work: run.work, Attempt: run.attempt, Policy: run.policy}
 	a := run.area
 	if len(a.SourceIDs) > 0 {
 		src, err := ListSources(ctx, r.cfg.DB, a.SourceIDs)
@@ -822,18 +848,46 @@ func (r *Reconciler) workState(ctx context.Context, run *areaRun) (WorkState, er
 			s.ImportedCategories = cats
 		}
 	}
-	for _, f := range []Feature{FeatureElevation, FeatureRoutingBRouter} {
-		kind, _ := f.CellKind()
-		if !a.HasFeature(f) {
-			continue
-		}
-		c, err := CountCells(ctx, r.cfg.DB, kind, CellIDsFor(kind, a.BBox))
-		if err != nil {
-			return s, err
-		}
-		s.CellsComplete[kind] = c.Present+c.Empty >= c.Total
+	status, err := r.stepCellStatus(ctx, run, step)
+	if err != nil {
+		return s, err
 	}
+	s.SetCells(status)
 	return s, nil
+}
+
+// stepCellStatus returns the missing, failed and outdated cells of the grid
+// kinds step writes, for the area's features (none for other steps). The
+// input versions are computed over all areas as they stand, the area itself
+// as the run sees it (generations of earlier steps).
+func (r *Reconciler) stepCellStatus(ctx context.Context, run *areaRun, step StepID) (map[CellKind]CellStatus, error) {
+	a := run.area
+	var kinds []CellKind
+	for _, f := range a.Features {
+		if kind, ok := f.CellKind(); ok && slices.Contains(step.CellKinds(), kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	areas, err := ListAreas(ctx, r.cfg.DB)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(areas, func(x Area) bool { return x.ID == a.ID }); i >= 0 {
+		areas[i] = a
+	}
+	env := run.policy.VersionEnv(r.cfg.Versions)
+	out := make(map[CellKind]CellStatus, len(kinds))
+	for _, kind := range kinds {
+		st, err := CellsToBuild(ctx, r.cfg.DB, env, kind, CellIDsFor(kind, a.BBox), areas)
+		if err != nil {
+			return nil, fmt.Errorf("cells of area %s: %w", a.ID, err)
+		}
+		out[kind] = st
+	}
+	return out, nil
 }
 
 // execute runs one step and records its outcome. It returns an error only
@@ -853,7 +907,7 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 	started := time.Now()
 	res, stepErr := r.cfg.Steps.RunStep(ctx, step, StepInput{
 		JobID: run.jobID, Area: run.area, Work: run.work, Attempt: cloneAttempt(run.attempt),
-		Reporter: rep, IgnoreDisk: run.ignoreDisk,
+		Reporter: rep, IgnoreDisk: run.ignoreDisk, Policy: run.policy,
 	})
 	elapsed := time.Since(started)
 	run.wrote = run.wrote || res.Wrote
