@@ -10453,7 +10453,8 @@
       "noChanges": "An den vorhandenen Aktivitäten ändert sich nichts.",
       "applyFailed": "Die Regel konnte nicht auf die vorhandenen Aktivitäten angewendet werden.",
       "saveFailed": "Die Geräteregel konnte nicht gespeichert werden.",
-      "close": "Schließen"
+      "close": "Schließen",
+      "applyApplying": "Die Regel wird angewendet …"
     },
     "deviceRules": {
       "title": "Wertprüfung für dieses Gerät",
@@ -10464,10 +10465,14 @@
         "trust": "Vertrauen"
       },
       "policyHelp": {
+        "none": "Folgt der allgemeinen Einstellung für die automatische Korrektur.",
         "strict": "Korrigiert unmögliche und unplausible Werte automatisch auf die berechnete Quelle, wenn deren Qualität gut ist, auch wenn die automatische Korrektur allgemein ausgeschaltet ist.",
         "trust": "Korrigiert nichts automatisch und zeigt nur bei unmöglichen Werten einen Hinweis."
       },
-      "firmware": "Firmware"
+      "firmware": "Firmware",
+      "loadFailed": "Die Geräteregeln konnten nicht geladen werden.",
+      "applyOffer": "Gespeichert. Vorhandene Aktivitäten dieses Geräts ändern sich erst, wenn du die Regeln auf sie anwendest.",
+      "applyOpen": "Auf vorhandene Aktivitäten anwenden …"
     },
     "settings": {
       "title": "Wertprüfung",
@@ -10479,7 +10484,10 @@
       "revertAllRunning": "Korrekturen werden zurückgenommen …",
       "revertAllNone": "Es gibt keine automatischen Korrekturen.",
       "revertAllDone_one": "{{count}} Wert zurückgesetzt",
-      "revertAllDone_other": "{{count}} Werte zurückgesetzt"
+      "revertAllDone_other": "{{count}} Werte zurückgesetzt",
+      "revertAllFailed": "Die automatischen Korrekturen konnten nicht zurückgenommen werden.",
+      "revertAllErrors_one": "{{count}} Wert konnte nicht zurückgesetzt werden.",
+      "revertAllErrors_other": "{{count}} Werte konnten nicht zurückgesetzt werden."
     },
     "list": {
       "filter": "Wertprüfung offen",

@@ -10453,7 +10453,8 @@
       "noChanges": "Rien ne change pour les activités existantes.",
       "applyFailed": "La règle n'a pas pu être appliquée aux activités existantes.",
       "saveFailed": "La règle d'appareil n'a pas pu être enregistrée.",
-      "close": "Fermer"
+      "close": "Fermer",
+      "applyApplying": "Application de la règle …"
     },
     "deviceRules": {
       "title": "Vérification des valeurs pour cet appareil",
@@ -10464,10 +10465,14 @@
         "trust": "Confiance"
       },
       "policyHelp": {
+        "none": "Suit le réglage général de la correction automatique.",
         "strict": "Corrige automatiquement les valeurs impossibles et peu plausibles vers la source calculée si sa qualité est bonne, même si la correction automatique est désactivée en général.",
         "trust": "Ne corrige rien automatiquement et n'affiche une suggestion que pour les valeurs impossibles."
       },
-      "firmware": "Firmware"
+      "firmware": "Firmware",
+      "loadFailed": "Les règles de l'appareil n'ont pas pu être chargées.",
+      "applyOffer": "Enregistré. Les activités existantes de cet appareil ne changent que lorsque tu leur appliques les règles.",
+      "applyOpen": "Appliquer aux activités existantes …"
     },
     "settings": {
       "title": "Vérification des valeurs",
@@ -10479,7 +10484,10 @@
       "revertAllRunning": "Annulation des corrections …",
       "revertAllNone": "Il n'y a aucune correction automatique.",
       "revertAllDone_one": "{{count}} valeur rétablie",
-      "revertAllDone_other": "{{count}} valeurs rétablies"
+      "revertAllDone_other": "{{count}} valeurs rétablies",
+      "revertAllFailed": "Les corrections automatiques n'ont pas pu être annulées.",
+      "revertAllErrors_one": "{{count}} valeur n'a pas pu être rétablie.",
+      "revertAllErrors_other": "{{count}} valeurs n'ont pas pu être rétablies."
     },
     "list": {
       "filter": "Vérification des valeurs en attente",

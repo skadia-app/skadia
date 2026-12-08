@@ -10453,7 +10453,8 @@
       "noChanges": "Nothing changes for the existing activities.",
       "applyFailed": "The rule could not be applied to the existing activities.",
       "saveFailed": "The device rule could not be saved.",
-      "close": "Close"
+      "close": "Close",
+      "applyApplying": "Applying the rule …"
     },
     "deviceRules": {
       "title": "Value check for this device",
@@ -10464,10 +10465,14 @@
         "trust": "Trust"
       },
       "policyHelp": {
+        "none": "Follows the general setting for automatic correction.",
         "strict": "Corrects impossible and implausible values automatically to the computed source when its quality is good, even if automatic correction is switched off in general.",
         "trust": "Corrects nothing automatically and only shows a hint for impossible values."
       },
-      "firmware": "Firmware"
+      "firmware": "Firmware",
+      "loadFailed": "The device rules could not be loaded.",
+      "applyOffer": "Saved. The device's existing activities change only when you apply the rules to them.",
+      "applyOpen": "Apply to existing activities …"
     },
     "settings": {
       "title": "Value check",
@@ -10479,7 +10484,10 @@
       "revertAllRunning": "Undoing corrections …",
       "revertAllNone": "There are no automatic corrections.",
       "revertAllDone_one": "{{count}} value reset",
-      "revertAllDone_other": "{{count}} values reset"
+      "revertAllDone_other": "{{count}} values reset",
+      "revertAllFailed": "The automatic corrections could not be undone.",
+      "revertAllErrors_one": "{{count}} value could not be reset.",
+      "revertAllErrors_other": "{{count}} values could not be reset."
     },
     "list": {
       "filter": "Value check open",

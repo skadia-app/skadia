@@ -10453,7 +10453,8 @@
       "noChanges": "Nada cambia en las actividades existentes.",
       "applyFailed": "No se pudo aplicar la regla a las actividades existentes.",
       "saveFailed": "No se pudo guardar la regla del dispositivo.",
-      "close": "Cerrar"
+      "close": "Cerrar",
+      "applyApplying": "Aplicando la regla …"
     },
     "deviceRules": {
       "title": "Comprobación de valores para este dispositivo",
@@ -10464,10 +10465,14 @@
         "trust": "Confianza"
       },
       "policyHelp": {
+        "none": "Sigue el ajuste general de la corrección automática.",
         "strict": "Corrige automáticamente los valores imposibles y poco plausibles con la fuente calculada si su calidad es buena, aunque la corrección automática esté desactivada en general.",
         "trust": "No corrige nada automáticamente y solo muestra un aviso para valores imposibles."
       },
-      "firmware": "Firmware"
+      "firmware": "Firmware",
+      "loadFailed": "No se pudieron cargar las reglas del dispositivo.",
+      "applyOffer": "Guardado. Las actividades existentes de este dispositivo solo cambian cuando les aplicas las reglas.",
+      "applyOpen": "Aplicar a las actividades existentes …"
     },
     "settings": {
       "title": "Comprobación de valores",
@@ -10479,7 +10484,10 @@
       "revertAllRunning": "Deshaciendo correcciones …",
       "revertAllNone": "No hay correcciones automáticas.",
       "revertAllDone_one": "{{count}} valor restablecido",
-      "revertAllDone_other": "{{count}} valores restablecidos"
+      "revertAllDone_other": "{{count}} valores restablecidos",
+      "revertAllFailed": "No se pudieron deshacer las correcciones automáticas.",
+      "revertAllErrors_one": "No se pudo restablecer {{count}} valor.",
+      "revertAllErrors_other": "No se pudieron restablecer {{count}} valores."
     },
     "list": {
       "filter": "Comprobación de valores abierta",
