@@ -64,7 +64,6 @@ const (
 	valueTransitionCodeCapability  = "capability_unavailable"
 	valueTransitionCodeNoGPS       = "no_gps"
 	valueTransitionCodeCoverage    = "coverage_partial"
-	valueTransitionCodeDEMRejected = "dem_rejected"
 	valueTransitionCodeSourceGone  = "source_unavailable"
 	valueTransitionCodeNotApplies  = "not_applicable"
 	valueTransitionCodeNoOriginal  = "no_original_file"
@@ -144,8 +143,6 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 			res.FailedCode = valueTransitionCodeCoverage
 			pct := refused.Stats.CoveragePct()
 			res.CoveragePct = &pct
-		case errors.Is(err, database.ErrDEMNothingCorrected):
-			res.FailedCode = valueTransitionCodeDEMRejected
 		default:
 			res.FailedCode = valueTransitionCodeNoGPS
 		}

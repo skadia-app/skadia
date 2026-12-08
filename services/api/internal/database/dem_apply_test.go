@@ -17,8 +17,8 @@ import (
 // shift in longitude keeps every distance).
 const demApplyLngShift = 13.7
 
-// demApplyFlatHike climbs 40 m: a flat tile at demApplyFlatElev lies within
-// the rewrite policy's 50 m of every recorded altitude (800–840 m).
+// demApplyFlatHike climbs 40 m: its recorded altitude stays within 800–840 m,
+// close to a flat tile at demApplyFlatElev.
 func demApplyFlatHike() vtHike {
 	return vtHike{DurationS: 3600, SpeedMS: 1.3, ClimbM: 40, StopFrom: 1500, StopS: 300}
 }
@@ -141,7 +141,7 @@ func TestApplyDEMElevation_Applies(t *testing.T) {
 		t.Fatalf("ApplyDEMElevation: %v", err)
 	}
 	if stats.GPSPoints != 3601-unpositioned || stats.Corrected != stats.GPSPoints || stats.Uncovered != 0 ||
-		stats.Rejected != 0 || stats.Unpositioned != unpositioned || stats.CoveragePct() != 100 {
+		stats.Unpositioned != unpositioned || stats.CoveragePct() != 100 {
 		t.Fatalf("stats %+v", stats)
 	}
 	alts, positioned := e.demApplyAltitudes(id)
@@ -173,6 +173,38 @@ func TestApplyDEMElevation_Applies(t *testing.T) {
 	}
 	if len(ch.Metrics) != 0 || !ch.EffectiveChanged || !ch.RecomputeQueued || !e.demApplyQueued(id) {
 		t.Fatalf("second change %+v, want no changed column but the recompute queued", ch)
+	}
+}
+
+// A recorded altitude that sits 80–120 m below the model is replaced like
+// any other: every covered point takes the model value, the rows without a
+// position lose their altitude, and nothing is left over for a deviation
+// rule to reject.
+func TestApplyDEMElevation_ReplacesFarOffPoints(t *testing.T) {
+	e := newVTEnv(t)
+	skipStreamRecomputeJobInsert = func() bool { return true }
+	t.Cleanup(func() { skipStreamRecomputeJobInsert = nil })
+	const unpositioned = 10
+	const modelElev = demApplyFlatElev + 100
+	id := e.demApplyActivity(demApplyFlatHike(), false, 200, unpositioned)
+	e.demApplyTile(modelElev, 1)
+
+	stats, _, err := e.db.ApplyDEMElevation(e.ctx, id, nil)
+	if err != nil {
+		t.Fatalf("ApplyDEMElevation: %v", err)
+	}
+	if stats.GPSPoints != 3601-unpositioned || stats.Corrected != stats.GPSPoints || stats.Uncovered != 0 ||
+		stats.Unpositioned != unpositioned {
+		t.Fatalf("stats %+v, want every GPS point corrected", stats)
+	}
+	alts, positioned := e.demApplyAltitudes(id)
+	for i, a := range alts {
+		if positioned[i] && (a == nil || *a != modelElev) {
+			t.Fatalf("row %d: altitude %v, want the model's %.1f", i, a, modelElev)
+		}
+		if !positioned[i] && a != nil {
+			t.Fatalf("row %d without a position kept altitude %.1f", i, *a)
+		}
 	}
 }
 
@@ -225,16 +257,6 @@ func TestApplyDEMElevation_Refused(t *testing.T) {
 	}
 	if pct := stats.CoveragePct(); pct <= 0 || pct >= 100 {
 		t.Fatalf("half covered: coverage %.1f %%, want partial", pct)
-	}
-	remove()
-
-	// Every point more than the policy's limit off.
-	id = e.demApplyActivity(demApplyFlatHike(), false, 0, 0)
-	remove = e.demApplyTile(2000, 1)
-	stats, _, err = e.db.ApplyDEMElevation(e.ctx, id, nil)
-	check(id, err, ErrDEMNothingCorrected)
-	if stats.Rejected != stats.GPSPoints || stats.Corrected != 0 {
-		t.Fatalf("too far off: stats %+v, want every point rejected", stats)
 	}
 	remove()
 

@@ -58,8 +58,7 @@ func dcsRecordedAtNorth(north float64) float64 {
 
 // dcsTile inserts a tile over the hike, 60 columns of 0.001° and 600 rows
 // of 0.0001° (about 11 m), whose rows carry 820 + 0.85 × (recorded
-// altitude − 800) at their centre: within the rewrite's 50 m deviation
-// limit everywhere, with about 255 m of climb instead of the device's
+// altitude − 800) at their centre: with about 255 m of climb instead of the device's
 // 300 m. It returns a function that removes it.
 func dcsTile(t *testing.T, e *rvtEnv) func() {
 	t.Helper()

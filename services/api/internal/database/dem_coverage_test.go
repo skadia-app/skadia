@@ -388,8 +388,8 @@ func TestDEMTileFingerprint(t *testing.T) {
 	}
 }
 
-// applyDEMCorrection counts every branch: corrected, rejected beyond the
-// deviation limit, uncovered and rows without a position (cleared).
+// applyDEMCorrection counts every branch: corrected (also far from the
+// recorded altitude), uncovered and rows without a position (cleared).
 func TestApplyDEMCorrection_Stats(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
@@ -407,7 +407,7 @@ func TestApplyDEMCorrection_Stats(t *testing.T) {
 		outLng := lng0 + 0.2
 		return []model.StreamPoint{
 			mk(&inLat, &inLng, demCovTileElev-12),   // corrected
-			mk(&inLat, &in2Lng, demCovTileElev+100), // rejected (> 50 m off)
+			mk(&inLat, &in2Lng, demCovTileElev+100), // corrected, 100 m off
 			mk(&inLat, &outLng, 300),                // uncovered
 			mk(nil, nil, 450),                       // unpositioned
 		}
@@ -418,22 +418,13 @@ func TestApplyDEMCorrection_Stats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applyDEMCorrection: %v", err)
 	}
-	want := DEMRewriteStats{GPSPoints: 3, Corrected: 1, Uncovered: 1, Rejected: 1, Unpositioned: 1, Source: source}
+	want := DEMRewriteStats{GPSPoints: 3, Corrected: 2, Uncovered: 1, Unpositioned: 1, Source: source}
 	if stats != want {
 		t.Errorf("stats = %+v, want %+v", stats, want)
 	}
-	if *streams[0].AltitudeM != demCovTileElev || *streams[1].AltitudeM != demCovTileElev+100 ||
+	if *streams[0].AltitudeM != demCovTileElev || *streams[1].AltitudeM != demCovTileElev ||
 		*streams[2].AltitudeM != 300 || streams[3].AltitudeM != nil {
 		t.Errorf("altitudes after the rewrite: %v %v %v %v", *streams[0].AltitudeM, *streams[1].AltitudeM, *streams[2].AltitudeM, streams[3].AltitudeM)
-	}
-
-	streams = build()
-	stats, err = applyDEMCorrection(ctx, pool, streams, DEMRewritePolicy{MaxDeviationM: 0, ClearUnpositioned: true})
-	if err != nil {
-		t.Fatalf("applyDEMCorrection without limit: %v", err)
-	}
-	if stats.Corrected != 2 || stats.Rejected != 0 || *streams[1].AltitudeM != demCovTileElev {
-		t.Errorf("without deviation limit: stats %+v, altitude %v; want the off point corrected", stats, *streams[1].AltitudeM)
 	}
 
 	// Nothing corrected: the rows without a position keep their altitude.

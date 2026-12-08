@@ -115,27 +115,18 @@ func (db *DB) GetElevationProfile(ctx context.Context, geojson string, numPoints
 	return profile, nil
 }
 
-// demCorrectionThresholdM is the maximum allowed deviation between device altitude
-// and DEM value before the DEM value is rejected (device barometry is more precise
-// for large local pressure deviations).
-const demCorrectionThresholdM = 50.0
-
 // DEMRewritePolicy is the one place that says how the elevation model
-// replaces stored altitude.
+// replaces stored altitude. The model value always replaces the recorded
+// altitude of a covered GPS point, however far apart the two are.
 type DEMRewritePolicy struct {
-	// MaxDeviationM rejects a model value further than this from the
-	// stored altitude (0 = no limit). Until the user decides otherwise it
-	// is demCorrectionThresholdM, the rule the DEM correction always had.
-	MaxDeviationM float64
 	// ClearUnpositioned sets the altitude of rows without a position to
 	// NULL when the rewrite corrected at least one point: the model cannot
 	// sample them, so their recorded altitude would mix with model altitude.
 	ClearUnpositioned bool
 }
 
-// selectedDEMPolicy is the policy of the selectable dem source. Replacing
-// every covered point regardless of its deviation is MaxDeviationM: 0.
-var selectedDEMPolicy = DEMRewritePolicy{MaxDeviationM: demCorrectionThresholdM, ClearUnpositioned: true}
+// selectedDEMPolicy is the policy of the selectable dem source.
+var selectedDEMPolicy = DEMRewritePolicy{ClearUnpositioned: true}
 
 // SelectedDEMPolicy returns the rewrite policy of the selectable dem source
 // for callers outside this package.
@@ -146,7 +137,6 @@ type DEMRewriteStats struct {
 	GPSPoints    int    // stream rows with lat and lng
 	Corrected    int    // altitude replaced by the elevation model
 	Uncovered    int    // GPS rows without a usable model value (no tile, NODATA)
-	Rejected     int    // model value deviates more than policy.MaxDeviationM
 	Unpositioned int    // rows without a position whose altitude was cleared
 	Source       string // source of the last correction, "none" without one
 }
@@ -161,14 +151,11 @@ var (
 	// least one GPS row (no usable tile, NODATA). Without any tile every
 	// row is uncovered.
 	ErrDEMCoverageIncomplete = errors.New("elevation model: coverage incomplete")
-	// ErrDEMNothingCorrected: every covered row deviates more than the
-	// policy allows from its stored altitude.
-	ErrDEMNothingCorrected = errors.New("elevation model: no point corrected")
 )
 
 // DEMApplyError is the error of ApplyDEMElevation for a rewrite that ran
-// and was not stored (ErrDEMNoGPS, ErrDEMCoverageIncomplete,
-// ErrDEMNothingCorrected; errors.Is matches them). It carries the facts
+// and was not stored (ErrDEMNoGPS, ErrDEMCoverageIncomplete; errors.Is
+// matches them). It carries the facts
 // the outcome was measured on, read in the rewrite's transaction.
 type DEMApplyError struct {
 	Err   error
@@ -201,9 +188,8 @@ func (s DEMRewriteStats) CoveragePct() float64 {
 //
 // Nothing is written when guard fails, when the stream has no GPS row
 // (ErrDEMNoGPS), when a GPS row has no model value (ErrDEMCoverageIncomplete:
-// a partial rewrite would mix model and recorded altitude), when no point
-// was corrected (ErrDEMNothingCorrected; these three as a *DEMApplyError
-// with the facts they were measured on), for a multisport parent
+// a partial rewrite would mix model and recorded altitude; both as a
+// *DEMApplyError with the facts they were measured on), for a multisport parent
 // (ErrValueCheckNotApplicable) or when the check offers no elevation from
 // the rewritten altitude (ErrValueSourceUnavailable, e.g. indoor). The
 // returned statistics describe the rewrite also with these errors.
@@ -243,8 +229,6 @@ func (db *DB) ApplyDEMElevation(ctx context.Context, activityID string, guard fu
 			refused = ErrDEMNoGPS
 		case stats.Uncovered > 0:
 			refused = ErrDEMCoverageIncomplete
-		case stats.Corrected == 0:
-			refused = ErrDEMNothingCorrected
 		}
 		if refused != nil {
 			return demApplyRefused(ctx, tx, activityID, refused, stats)
@@ -326,8 +310,8 @@ func StoredAltitudeIsDEMTx(ctx context.Context, q Querier, activityID string) (b
 var ErrRecordedAltitudeUnrestorable = errors.New("the recorded altitude cannot be restored without an original file")
 
 // applyDEMCorrection replaces the altitude of GPS-bearing stream points with
-// the DEM elevation (dem.get_elevation) where the model has a value and the
-// deviation from the recorded altitude stays within policy.MaxDeviationM.
+// the DEM elevation (dem.get_elevation) wherever the model has a value, no
+// matter how far it is from the recorded altitude.
 // When at least one point was corrected and policy.ClearUnpositioned is set,
 // the altitude of rows without a position is cleared. The rows without a
 // position stay untouched when nothing was corrected, so a caller that
@@ -389,13 +373,6 @@ func applyDEMCorrection(ctx context.Context, q Querier, streams []model.StreamPo
 		// Skip points with no DEM coverage (sentinel value).
 		if demElev == -9999 || src == "none" {
 			stats.Uncovered++
-			continue
-		}
-
-		// Reject correction when deviation exceeds the policy limit (barometer may be more precise).
-		if policy.MaxDeviationM > 0 && streams[si].AltitudeM != nil &&
-			math.Abs(demElev-*streams[si].AltitudeM) > policy.MaxDeviationM {
-			stats.Rejected++
 			continue
 		}
 

@@ -380,7 +380,6 @@ const (
 	DEMReasonNoOriginalFile        = "no_original_file"
 	DEMReasonCoveragePartial       = "coverage_partial"
 	DEMReasonCoverageNone          = "coverage_none"
-	DEMReasonDEMRejected           = "dem_rejected"
 )
 
 // DEMAvailability says whether the elevation model can be selected as the
@@ -424,7 +423,6 @@ func activityValueTransition(st ValueTransitionState) *ActivityValueTransition {
 // model's reason while the stored stream and the tiles are unchanged.
 var demFailureReasons = map[string]bool{
 	DEMReasonCoveragePartial: true,
-	DEMReasonDEMRejected:     true,
 	DEMReasonNoGPS:           true,
 	DEMReasonNoOriginalFile:  true,
 }
