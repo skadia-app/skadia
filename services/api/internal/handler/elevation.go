@@ -352,10 +352,14 @@ func (h *Handler) ImportDEM(w http.ResponseWriter, r *http.Request) {
 
 	jobName := fmt.Sprintf("DEM-Import (%s)", req.Source)
 	// 3 phases: analyze → overview → vacuum
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "dem_import", nil, &jobName, 3)
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "dem_import", nil, &jobName, 3)
 	if err != nil {
 		slog.Error("dem import: failed to insert background job", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create background job", r.URL.Path)
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "dem_import")
 		return
 	}
 

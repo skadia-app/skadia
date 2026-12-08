@@ -1200,7 +1200,7 @@ func main() {
 		os.Exit(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, h)
+	registerGeodataTasks(tasks.Register, h, settingsStore)
 
 	// Load built-in profiles from JSON files into memory.
 	profileDir := os.Getenv("BADROUTER_PROFILE_DIR")
@@ -1264,6 +1264,10 @@ func main() {
 		slog.Error("failed to start the task engine", "error", err)
 		os.Exit(1)
 	}
+	// Restart the worker of segment recalculation runs left unfinished by a
+	// previous process; the runs keep their own lease, so this is safe on
+	// every instance.
+	go h.ResumeInterruptedJobs(ctx)
 
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)
