@@ -137,6 +137,8 @@ type StepsConfig struct {
 	// downloaders; nil: a client limited to the downloader's own host.
 	DEMClient     *httpfetch.Client
 	SegmentClient *httpfetch.Client
+	// Segments configures step 5: download or local build (steps_segments.go).
+	Segments SegmentStepConfig
 	// Coverage is the coverage reader handle (step 6 reloads it, step 7
 	// requires it to be loaded).
 	Coverage CoverageHandle
