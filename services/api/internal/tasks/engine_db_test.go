@@ -990,7 +990,7 @@ func TestEngine_DiskGuardCancelsRun(t *testing.T) {
 	dir := t.TempDir()
 	var free atomic.Int64
 	free.Store(100 << 30)
-	probe := func(string) (uint64, int64, error) { return 1, free.Load(), nil }
+	probe := func(string) (FSStat, error) { return FSStat{Dev: 1, Free: free.Load()}, nil }
 	b := newBlocker(true)
 	def := env.register("guard", b.run, func(d *Definition) { d.DiskGuard = true; d.NeedsVolumes = []string{VolumeOSM} })
 	id := env.insertSchedule(def.Key, Timing{}, dueNow())
