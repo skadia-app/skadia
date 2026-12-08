@@ -319,6 +319,9 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		if work != nil {
 			attempted[a.ID] = *work
 		}
+		// The steps report their own progress through the same counters:
+		// restore the count of areas.
+		rep.SetTotal(int64(len(queue)))
 		rep.SetProgress(int64(i + 1))
 		switch out {
 		case outcomeApplied:
