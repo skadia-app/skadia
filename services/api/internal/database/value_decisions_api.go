@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,12 +15,6 @@ import (
 
 // Errors of the value decision API besides those of ApplyActivityTotals.
 var (
-	// ErrValueDEMTransition: the request would set the dem elevation source
-	// or move the elevation away from a stored dem decision. Both need the
-	// DEM rewrite or the switch-back job; until those exist the decision
-	// API refuses them and DEM stays on the elevation correction endpoints
-	// (Ruling R26).
-	ErrValueDEMTransition = errors.New("value decision dem transition unsupported")
 	// ErrValueNothingToAcknowledge: the metric has no open or acknowledged
 	// item (no decision, fallback or shown hint).
 	ErrValueNothingToAcknowledge = errors.New("value decision has nothing to acknowledge")
@@ -43,6 +38,11 @@ type ActivityValueCheck struct {
 	Distance         ActivityValueMetric `json:"distance"`
 	Elevation        ActivityValueMetric `json:"elevation"`
 	MovingTime       ActivityValueMetric `json:"moving_time"`
+	// DEMFacts are the stored facts of the elevation model's availability,
+	// read in the same snapshot; the handler completes
+	// Elevation.DEMAvailability from them with the capability and the
+	// coverage.
+	DEMFacts DEMAvailabilityFacts `json:"-"`
 }
 
 // Metric returns the state of metric m.
@@ -87,6 +87,12 @@ type ActivityValueMetric struct {
 	AcknowledgedAt *time.Time `json:"acknowledged_at"`
 	// Version is the decision row's version for If-Match (0 without a row).
 	Version int `json:"version"`
+	// Transition is the metric's pending or failed value transition (null
+	// without one).
+	Transition *ActivityValueTransition `json:"transition"`
+	// DEMAvailability (elevation only) says whether the elevation model can
+	// be selected; set by the API handler.
+	DEMAvailability *DEMAvailability `json:"dem_availability,omitempty"`
 }
 
 // ActivityValueDecision is a stored decision.
@@ -123,6 +129,16 @@ func (db *DB) GetActivityValueCheck(ctx context.Context, activityID string) (*Ac
 	out.DerivedFields = srcs[activityID].DerivedFields()
 	if out.DerivedFields == nil {
 		out.DerivedFields = []string{}
+	}
+	transitions, err := ValueTransitionStates(ctx, tx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	for m, st := range transitions {
+		out.Metric(m).Transition = activityValueTransition(st)
+	}
+	if out.DEMFacts, err = GetDEMAvailabilityFacts(ctx, tx, activityID); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit value check read: %w", err)
@@ -244,38 +260,21 @@ func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, res *va
 }
 
 // SetActivityValueDecision sets (or, with ud.Clear, removes) the user's
-// decision for one metric through ApplyActivityTotals, under the stream
-// lock, and runs AfterTotalsChange. Besides the errors of
-// ApplyActivityTotals (ErrInvalidValueDecision, ErrValueSourceUnavailable,
-// ErrValueDecisionVersion) it returns ErrValueDEMTransition for a dem
-// request and for any elevation request while the stored elevation
-// decision is dem (Ruling R26), and ErrValueCheckNotApplicable for a
+// decision for one metric at once through ApplyActivityTotals, under the
+// stream lock, cancels the metric's pending or failed transition (the
+// synchronous decision is the user's latest request) and runs
+// AfterTotalsChange. It is the synchronous core: it neither rewrites nor
+// restores stored altitude, so a request that needs either goes through
+// RequestActivityValueDecision. Besides the errors of ApplyActivityTotals
+// (ErrInvalidValueDecision, ErrValueSourceUnavailable,
+// ErrValueDecisionVersion) it returns ErrValueCheckNotApplicable for a
 // multisport parent.
 func (db *DB) SetActivityValueDecision(ctx context.Context, activityID string, ud UserDecision) (TotalsChange, error) {
-	if ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM {
-		return TotalsChange{}, ErrValueDEMTransition
-	}
 	var ch TotalsChange
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		var parent bool
-		var elevSource *string
-		if err := tx.QueryRow(ctx, `
-			SELECT `+multisportParentSQL+`,
-			       (SELECT d.source FROM activity_value_decisions d
-			        WHERE d.activity_id = a.id AND d.metric = 'elevation')
-			FROM activities a WHERE a.id = $1`, activityID).Scan(&parent, &elevSource); err != nil {
-			return fmt.Errorf("load value decision target: %w", err)
+		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
+			return err
 		}
-		if parent {
-			return ErrValueCheckNotApplicable
-		}
-		// Every writer of a dem decision holds the stream lock, so the
-		// stored source cannot change before ApplyActivityTotalsTx.
-		if ud.Metric == valuecheck.MetricElevation && elevSource != nil && *elevSource == string(valuecheck.SourceDEM) {
-			return ErrValueDEMTransition
-		}
-		// A synchronous decision is the user's latest request: it replaces
-		// a queued transition of the metric.
 		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
 			return err
 		}
@@ -290,6 +289,23 @@ func (db *DB) SetActivityValueDecision(ctx context.Context, activityID string, u
 		return ch, err
 	}
 	return ch, nil
+}
+
+// requireValueCheckTargetTx returns ErrActivityNotFound for a missing
+// activity and ErrValueCheckNotApplicable for a multisport parent.
+func requireValueCheckTargetTx(ctx context.Context, tx pgx.Tx, activityID string) error {
+	var parent bool
+	if err := tx.QueryRow(ctx, `SELECT `+multisportParentSQL+` FROM activities a WHERE a.id = $1`,
+		activityID).Scan(&parent); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrActivityNotFound
+		}
+		return fmt.Errorf("load value decision target: %w", err)
+	}
+	if parent {
+		return ErrValueCheckNotApplicable
+	}
+	return nil
 }
 
 // ValueDecisionVersion returns the version of the metric's decision row, 0
@@ -354,4 +370,303 @@ func (db *DB) AcknowledgeActivityValueDecision(ctx context.Context, activityID s
 		return fmt.Errorf("commit acknowledge: %w", err)
 	}
 	return nil
+}
+
+// Reasons of DEMAvailability.Reason, first match wins.
+const (
+	DEMReasonCapabilityUnavailable = "capability_unavailable"
+	DEMReasonNotChecked            = "not_checked"
+	DEMReasonNoGPS                 = "no_gps"
+	DEMReasonNoOriginalFile        = "no_original_file"
+	DEMReasonCoveragePartial       = "coverage_partial"
+	DEMReasonCoverageNone          = "coverage_none"
+	DEMReasonDEMRejected           = "dem_rejected"
+)
+
+// DEMAvailability says whether the elevation model can be selected as the
+// elevation source of an activity, and why not.
+type DEMAvailability struct {
+	Available bool `json:"available"`
+	// Applied: the stored altitude is elevation model altitude.
+	Applied     bool     `json:"applied"`
+	Reason      string   `json:"reason,omitempty"`
+	CoveragePct *float64 `json:"coverage_pct,omitempty"`
+}
+
+// ActivityValueTransition is the pending or failed transition of a metric
+// (activity_value_transitions).
+type ActivityValueTransition struct {
+	// TargetSource is the requested source, null for a request to clear
+	// the decision (Clear).
+	TargetSource *valuecheck.Source `json:"target_source"`
+	Clear        bool               `json:"clear"`
+	// State is pending or failed; FailedCode names the failure.
+	State       string    `json:"state"`
+	FailedCode  *string   `json:"failed_code"`
+	RequestedAt time.Time `json:"requested_at"`
+}
+
+func activityValueTransition(st ValueTransitionState) *ActivityValueTransition {
+	out := &ActivityValueTransition{Clear: st.Clear, State: st.State, RequestedAt: st.RequestedAt}
+	if !st.Clear {
+		src := st.Target
+		out.TargetSource = &src
+	}
+	if st.FailedCode != "" {
+		code := st.FailedCode
+		out.FailedCode = &code
+	}
+	return out
+}
+
+// demFailureReasons are the failed_code values of a dem transition that
+// describe the activity and the loaded tiles; they stay the elevation
+// model's reason while the stored stream and the tiles are unchanged.
+var demFailureReasons = map[string]bool{
+	DEMReasonCoveragePartial: true,
+	DEMReasonDEMRejected:     true,
+	DEMReasonNoGPS:           true,
+	DEMReasonNoOriginalFile:  true,
+}
+
+// OriginalFormatCarriesStreams reports whether a stored original of the
+// format carries stream points (the formats a switch-back from the
+// elevation model can restore the recorded altitude from).
+func OriginalFormatCarriesStreams(format string) bool {
+	switch format {
+	case "fit", "gpx", "tcx":
+		return true
+	}
+	return false
+}
+
+// DEMAvailabilityFacts are the stored facts the availability of the
+// elevation model depends on besides the capability and the coverage.
+type DEMAvailabilityFacts struct {
+	// Applied: the stored altitude is elevation model altitude
+	// (StoredAltitudeIsDEMTx).
+	Applied bool
+	// HasOriginal: an original file is stored whose format label carries
+	// stream points (OriginalFormatCarriesStreams); the file itself is not
+	// read.
+	HasOriginal bool
+	// StreamsRev is the activity's streams_rev.
+	StreamsRev int64
+	// FailureCode and FailureCoveragePct are those of the last failed dem
+	// transition while it is current: its streams_rev and tile fingerprint
+	// equal the activity's and the loaded tiles' ("" otherwise).
+	FailureCode        string
+	FailureCoveragePct *float64
+}
+
+// GetDEMAvailabilityFacts reads the DEMAvailabilityFacts of an activity.
+// The tile fingerprint is read only when a failed dem transition is
+// stored. Inside a write the caller holds the activity's stream lock.
+func GetDEMAvailabilityFacts(ctx context.Context, q Querier, activityID string) (DEMAvailabilityFacts, error) {
+	var f DEMAvailabilityFacts
+	var hasFile bool
+	var format string
+	var failedCode, failedTiles *string
+	var failedRev *int64
+	var failedPct *float64
+	err := q.QueryRow(ctx, `
+		SELECT a.file_id IS NOT NULL, COALESCE(a.original_file_format, ''), a.streams_rev,
+		       t.failed_code, t.failed_streams_rev, t.failed_dem_tiles, t.failed_coverage_pct
+		FROM activities a
+		LEFT JOIN activity_value_transitions t
+		  ON t.activity_id = a.id AND t.metric = $2 AND t.target_source = $3 AND t.failed_code IS NOT NULL
+		WHERE a.id = $1`,
+		activityID, string(valuecheck.MetricElevation), string(valuecheck.SourceDEM)).Scan(
+		&hasFile, &format, &f.StreamsRev, &failedCode, &failedRev, &failedTiles, &failedPct)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DEMAvailabilityFacts{}, ErrActivityNotFound
+	}
+	if err != nil {
+		return DEMAvailabilityFacts{}, fmt.Errorf("read elevation model facts: %w", err)
+	}
+	f.HasOriginal = hasFile && OriginalFormatCarriesStreams(format)
+	if f.Applied, err = StoredAltitudeIsDEMTx(ctx, q, activityID); err != nil {
+		return DEMAvailabilityFacts{}, err
+	}
+	// A failure counts only with the facts it was measured on, and only
+	// while they are still those of the activity and the tiles.
+	if failedCode != nil && demFailureReasons[*failedCode] && failedRev != nil && *failedRev == f.StreamsRev && failedTiles != nil {
+		tiles, err := DEMTileFingerprint(ctx, q)
+		if err != nil {
+			return DEMAvailabilityFacts{}, err
+		}
+		if tiles == *failedTiles {
+			f.FailureCode, f.FailureCoveragePct = *failedCode, failedPct
+		}
+	}
+	return f, nil
+}
+
+// DEMUnavailableError refuses a request for the elevation model source:
+// Reason is a DEMAvailability reason (no_original_file, or the current
+// failure of the last dem transition) and CoveragePct its coverage.
+type DEMUnavailableError struct {
+	Reason      string
+	CoveragePct *float64
+}
+
+func (e *DEMUnavailableError) Error() string {
+	return "elevation model unavailable: " + e.Reason
+}
+
+// ValueRequestOptions are facts of a value decision request the caller
+// determines before the stream lock.
+type ValueRequestOptions struct {
+	// OriginalReadable: the activity's original file can be read (a
+	// storage check). Consulted for a distance file or clear request while
+	// the stored file distance is unknown, which re-reads the original.
+	OriginalReadable bool
+	// QueueDistanceGPS: a distance gps decision runs on the
+	// value_transition worker instead of at once.
+	QueueDistanceGPS bool
+}
+
+// RequestResult is the outcome of RequestActivityValueDecision.
+type RequestResult struct {
+	// Queued: the request was recorded as a transition; the caller starts
+	// the user's value_transition job (InsertValueTransitionJob) and wakes
+	// the lease runner.
+	Queued bool
+	// Change is the change of a request applied at once (empty when it was
+	// queued or changed nothing).
+	Change TotalsChange
+}
+
+// RequestActivityValueDecision records the user's decision ud for one
+// metric under the activity's stream lock, either at once or as a value
+// transition for the user's job:
+//
+//   - elevation dem: stored altitude already elevation model altitude →
+//     nothing to do; no original with stream points → DEMUnavailableError
+//     no_original_file; a failed dem transition that is still current
+//     (same streams_rev and tiles) → DEMUnavailableError with its reason
+//     (a new tile or stream write lifts it); else queued;
+//   - elevation file, recording or clear while the stored altitude is
+//     elevation model altitude → the switch-back is queued; without an
+//     original with stream points ErrRecordedAltitudeUnrestorable;
+//   - distance file or clear while the stored file distance is unknown →
+//     queued (the worker re-reads the original); without
+//     opt.OriginalReadable ErrDistanceFileUnrestorable;
+//   - distance gps with opt.QueueDistanceGPS → queued;
+//   - anything else is applied at once (ApplyActivityTotalsTx), then
+//     AfterTotalsChange runs.
+//
+// Every branch that does not queue cancels the metric's pending or failed
+// transition: the request is the user's latest. ud.IfVersion is checked
+// against the stored version first (ErrValueDecisionVersion), so a stale
+// request queues nothing. ErrValueCheckNotApplicable for a multisport
+// parent, ErrInvalidValueDecision for a source the metric does not take;
+// the errors of ApplyActivityTotalsTx. A failure of AfterTotalsChange is
+// returned with the committed change (Change.ActivityID set).
+func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, userID string, ud UserDecision, opt ValueRequestOptions) (RequestResult, error) {
+	sources, ok := validValueSources[ud.Metric]
+	if !ok {
+		return RequestResult{}, fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, ud.Metric)
+	}
+	if !ud.Clear && !slices.Contains(sources, ud.Source) {
+		return RequestResult{}, fmt.Errorf("%w: source %q for %s", ErrInvalidValueDecision, ud.Source, ud.Metric)
+	}
+	var res RequestResult
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		res = RequestResult{}
+		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
+			return err
+		}
+		version, fileUnknown := 0, false
+		err := tx.QueryRow(ctx, `
+			SELECT version, file_origin IS NULL FROM activity_value_decisions
+			WHERE activity_id = $1 AND metric = $2`,
+			activityID, string(ud.Metric)).Scan(&version, &fileUnknown)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read value decision: %w", err)
+		}
+		if ud.IfVersion != nil && *ud.IfVersion != version {
+			return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ud.IfVersion, version)
+		}
+		target := ud.Source
+		if ud.Clear {
+			target = ""
+		}
+		queue, err := classifyValueRequestTx(ctx, tx, activityID, ud, fileUnknown, opt)
+		if err != nil {
+			return err
+		}
+		switch queue {
+		case requestQueue:
+			res.Queued = true
+			return EnqueueValueTransitionTx(ctx, tx, activityID, userID, ud.Metric, target)
+		case requestFulfilled:
+			return CancelValueTransitionTx(ctx, tx, activityID, ud.Metric)
+		}
+		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
+			return err
+		}
+		res.Change, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud})
+		return err
+	})
+	if err != nil {
+		return RequestResult{}, err
+	}
+	if res.Change.ActivityID != "" {
+		if err := db.AfterTotalsChange(ctx, res.Change); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// How RequestActivityValueDecision carries out a request.
+type requestRoute int
+
+const (
+	requestApply     requestRoute = iota // ApplyActivityTotalsTx at once
+	requestQueue                         // a value transition for the worker
+	requestFulfilled                     // already in effect, nothing to write
+)
+
+// classifyValueRequestTx decides the route of a request (see
+// RequestActivityValueDecision). The caller holds the stream lock;
+// fileUnknown is the stored decision row's NULL file_origin.
+func classifyValueRequestTx(ctx context.Context, tx pgx.Tx, activityID string, ud UserDecision, fileUnknown bool, opt ValueRequestOptions) (requestRoute, error) {
+	switch ud.Metric {
+	case valuecheck.MetricElevation:
+		facts, err := GetDEMAvailabilityFacts(ctx, tx, activityID)
+		if err != nil {
+			return requestApply, err
+		}
+		if !ud.Clear && ud.Source == valuecheck.SourceDEM {
+			switch {
+			case facts.Applied:
+				return requestFulfilled, nil
+			case !facts.HasOriginal:
+				return requestApply, &DEMUnavailableError{Reason: DEMReasonNoOriginalFile}
+			case facts.FailureCode != "":
+				return requestApply, &DEMUnavailableError{Reason: facts.FailureCode, CoveragePct: facts.FailureCoveragePct}
+			}
+			return requestQueue, nil
+		}
+		if facts.Applied {
+			if !facts.HasOriginal {
+				return requestApply, ErrRecordedAltitudeUnrestorable
+			}
+			return requestQueue, nil
+		}
+	case valuecheck.MetricDistance:
+		if ud.Clear || ud.Source == valuecheck.SourceFile {
+			if fileUnknown {
+				if !opt.OriginalReadable {
+					return requestApply, ErrDistanceFileUnrestorable
+				}
+				return requestQueue, nil
+			}
+		} else if ud.Source == valuecheck.SourceGPS && opt.QueueDistanceGPS {
+			return requestQueue, nil
+		}
+	}
+	return requestApply, nil
 }

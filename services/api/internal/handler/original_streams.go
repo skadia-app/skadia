@@ -22,16 +22,6 @@ import (
 // is a format without stream points (a sidecar such as a manual entry).
 var errOriginalWithoutStreams = errors.New("original file carries no stream points")
 
-// originalCarriesStreams reports whether an original file format carries
-// stream points (the formats parseOriginalStreams reads).
-func originalCarriesStreams(format string) bool {
-	switch format {
-	case "fit", "gpx", "tcx":
-		return true
-	}
-	return false
-}
-
 // parseOriginalStreams parses a stored original that carries stream points
 // (fit, gpx, tcx) as the reprocess does; any other format returns
 // errOriginalWithoutStreams.

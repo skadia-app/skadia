@@ -268,13 +268,14 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 	// Value check: read only, the totals and decisions stay
 	// as stored; stale says a re-check would change them.
 	resp := activityDetailResponse{Activity: activity}
-	if vc, vcErr := h.DB.GetActivityValueCheck(r.Context(), id); vcErr == nil {
+	// A multisport parent has none (nil).
+	if vc, vcErr := h.activityValueCheck(r.Context(), id); vcErr != nil {
+		slog.Warn("get activity: value check failed", "id", id, "error", vcErr)
+	} else if vc != nil {
 		resp.ValueCheck = vc
 		if slices.Contains(vc.DerivedFields, "grade_pct") {
 			h.overlayEffectiveGradeStats(r.Context(), activity)
 		}
-	} else {
-		slog.Warn("get activity: value check failed", "id", id, "error", vcErr)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)

@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -20,12 +19,12 @@ import (
 )
 
 // ResetActivityElevation makes the imported file elevation effective again
-// (the user's elevation decision file). While the stored altitude is
+// (the user's elevation decision file) through the value decision API's
+// request path (requestValueDecision). While the stored altitude is
 // elevation model altitude the recorded altitude must come back first: the
-// request records the elevation transition to file under the activity's
-// stream lock (database.RequestElevationSwitchBack) and starts the user's
-// value_transition job, which restores the altitude from the original file
-// and stores the decision (202). That needs an original with stream points
+// request is recorded as the elevation transition to file and the user's
+// value_transition job restores the altitude from the original file and
+// stores the decision (202). That needs an original with stream points
 // (fit, gpx, tcx); without one the request is refused with 422
 // no_original_file and nothing changes. Otherwise the stored altitude is
 // already the recorded one and the decision is stored at once (200 with the
@@ -44,40 +43,8 @@ func (h *Handler) ResetActivityElevation(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	info, err := h.DB.GetActivityReprocessInfo(r.Context(), activityID)
-	if err != nil {
-		slog.Error("reset elevation: load original file info failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
-	}
-	restorable := info != nil && info.FileID != "" && originalCarriesStreams(info.FileFormat)
-	queued, ch, err := h.DB.RequestElevationSwitchBack(r.Context(), activityID, userID,
-		database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile}, restorable)
-	switch {
-	case err == nil:
-	case ch.ActivityID != "":
-		// Committed; only a follow-up step (AfterTotalsChange) failed.
-		slog.Error("reset elevation: follow-up after the decision failed", "activity_id", activityID, "error", err)
-	case errors.Is(err, database.ErrRecordedAltitudeUnrestorable):
-		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "No Original File",
-			"no original file with recorded points is stored, so the recorded elevation cannot be restored",
-			valueTransitionCodeNoOriginal, r.URL.Path)
-		return
-	default:
-		h.writeValueDecisionError(w, r, activityID, err)
-		return
-	}
-	if !queued {
-		h.refreshActivityMetaCompanion(r.Context(), userID, activityID)
-		h.writeValueCheckState(w, r, activityID, valuecheck.MetricElevation)
-		return
-	}
-	jobID, err := h.startValueTransitionJob(r.Context(), userID)
-	if err != nil {
-		// The transition is committed; the runner's sweep starts the job.
-		slog.Error("reset elevation: start value transition job failed", "activity_id", activityID, "error", err)
-	}
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
+	h.requestValueDecision(w, r, userID, activityID,
+		database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile}, database.ValueRequestOptions{})
 }
 
 // QueryElevation returns DEM elevations for a list of [lng, lat] coordinate pairs.
@@ -426,20 +393,21 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 }
 
 // CorrectActivityElevation makes the elevation model the effective
-// elevation source of an activity. The request is a value transition
-// (database.RequestDEMApply, under the activity's stream lock) carried out
-// by the user's value_transition job: it rewrites the altitude of every GPS
-// row from the elevation model and stores the user's elevation decision dem
-// with the elevation from the rewritten altitude, or records why it could
-// not (failed transition state of the value check, e.g. incomplete
-// coverage).
+// elevation source of an activity through the value decision API's request
+// path (requestValueDecision, elevation dem): the request is a value
+// transition carried out by the user's value_transition job, which rewrites
+// the altitude of every GPS row from the elevation model and stores the
+// user's elevation decision dem with the elevation from the rewritten
+// altitude, or records why it could not (failed transition state of the
+// value check, e.g. incomplete coverage).
 //
 // POST /api/v1/activities/{id}/correct-elevation
 //
 // Response: 202 Accepted { "job_id": "<uuid>", "status": "started" }; 200
 // with the activity's value_check when the stored altitude already is
 // elevation model altitude (a pending or failed elevation transition is
-// cancelled); 422 for a multisport parent.
+// cancelled); 422 dem_unavailable with the reason of
+// value_check.elevation.dem_availability, or for a multisport parent.
 func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -452,21 +420,8 @@ func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	alreadyDEM, err := h.DB.RequestDEMApply(r.Context(), activityID, userID)
-	if err != nil {
-		h.writeValueDecisionError(w, r, activityID, err)
-		return
-	}
-	if alreadyDEM {
-		h.writeValueCheckState(w, r, activityID, valuecheck.MetricElevation)
-		return
-	}
-	jobID, err := h.startValueTransitionJob(r.Context(), userID)
-	if err != nil {
-		// The transition is committed; the runner's sweep starts the job.
-		slog.Error("correct elevation: start value transition job failed", "activity_id", activityID, "error", err)
-	}
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
+	h.requestValueDecision(w, r, userID, activityID,
+		database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}, database.ValueRequestOptions{})
 }
 
 // runVacuumAnalyzeDEM führt VACUUM ANALYZE über ein psql-Subprocess aus,

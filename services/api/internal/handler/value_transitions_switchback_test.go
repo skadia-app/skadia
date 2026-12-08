@@ -204,9 +204,9 @@ func vsbSameRows(t *testing.T, what string, got, want []vsbRow) {
 // it fails unless the request was queued.
 func (e *rvtEnv) vsbRequest(id string, ud database.UserDecision) {
 	e.t.Helper()
-	queued, _, err := e.h.DB.RequestElevationSwitchBack(e.ctx, id, e.userID, ud, true)
-	if err != nil || !queued {
-		e.t.Fatalf("request switch-back = %t, %v; want queued", queued, err)
+	res, err := e.h.DB.RequestActivityValueDecision(e.ctx, id, e.userID, ud, database.ValueRequestOptions{})
+	if err != nil || !res.Queued {
+		e.t.Fatalf("request switch-back = %+v, %v; want queued", res, err)
 	}
 	if _, err := e.h.startValueTransitionJob(e.ctx, e.userID); err != nil {
 		e.t.Fatal(err)

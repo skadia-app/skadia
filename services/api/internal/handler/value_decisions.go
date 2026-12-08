@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -26,10 +28,13 @@ import (
 //
 // All three take an optional If-Match with the metric's version from
 // value_check (0 when the metric has no decision row yet): 3, "3" or
-// W/"3". A mismatch returns 409 with the current value_check. Success
-// returns 200 with the resulting value_check and the metric's version as
-// ETag; a request that first has to re-read the original file returns 202
-// {job_id, status}.
+// W/"3". A mismatch returns 409 with the current value_check. A decision
+// applied at once returns 200 with the resulting value_check and the
+// metric's version as ETag; a request that needs background work (the
+// elevation model rewrite, the switch-back from it, or a re-read of the
+// original file) is recorded as a value transition and returns 202
+// {job_id, status: "started"}; value_check reports it as the metric's
+// transition until the job is done.
 
 // Problem codes of the value decision API.
 const (
@@ -38,7 +43,7 @@ const (
 	valueCodeInvalidDecision      = "invalid_value_decision"
 	valueCodeSourceUnavailable    = "value_source_unavailable"
 	valueCodeVersionConflict      = "value_decision_version_conflict"
-	valueCodeDEMTransition        = "dem_transition_unsupported"
+	valueCodeDEMUnavailable       = "dem_unavailable"
 	valueCodeNotApplicable        = "value_check_not_applicable"
 	valueCodeNothingToAcknowledge = "nothing_to_acknowledge"
 	valueCodeInvalidIfMatch       = "invalid_if_match"
@@ -135,12 +140,15 @@ func (h *Handler) valueDecisionTarget(w http.ResponseWriter, r *http.Request) (u
 //
 // PUT /api/v1/activities/{id}/value-decisions/{metric}
 //
-// Body: {"source": "file"|"gps"|"recording"|"group", "source_activity_id": "<uuid>"}
-// (source_activity_id with group only). An elevation dem request, and any
-// elevation change while the stored elevation decision is dem, return 422
-// dem_transition_unsupported (the elevation correction endpoints handle
-// DEM). file for a distance whose imported value is not stored returns 202
-// and re-reads the original file first.
+// Body: {"source": "file"|"gps"|"recording"|"group"|"dem", "source_activity_id": "<uuid>"}
+// (source_activity_id with group only). Elevation dem returns 202 and
+// rewrites the altitude from the elevation model in the background, or 422
+// dem_unavailable with the reason of value_check.elevation.dem_availability
+// (problem members reason and coverage_pct). Elevation file or recording
+// while the stored altitude is elevation model altitude returns 202 and
+// restores the recorded altitude first (422 no_original_file without an
+// original with stream points). file for a distance whose imported value is
+// not stored returns 202 and re-reads the original file first.
 func (h *Handler) PutActivityValueDecision(w http.ResponseWriter, r *http.Request) {
 	userID, activity, m, ifVersion, ok := h.valueDecisionTarget(w, r)
 	if !ok {
@@ -165,11 +173,7 @@ func (h *Handler) PutActivityValueDecision(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	ud := database.UserDecision{Metric: m, Source: src, SourceActivityID: req.SourceActivityID, IfVersion: ifVersion}
-	if m == valuecheck.MetricDistance && src == valuecheck.SourceFile {
-		h.requestDistanceDecision(w, r, userID, activity.ID, ud)
-		return
-	}
-	h.applyValueDecision(w, r, userID, activity.ID, ud)
+	h.requestValueDecision(w, r, userID, activity.ID, ud, database.ValueRequestOptions{})
 }
 
 // DeleteActivityValueDecision removes the decision of one metric; the
@@ -181,13 +185,8 @@ func (h *Handler) DeleteActivityValueDecision(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	if m == valuecheck.MetricDistance {
-		// Without a decision the file distance applies, so it must be known.
-		h.requestDistanceDecision(w, r, userID, activity.ID,
-			database.UserDecision{Metric: m, Clear: true, IfVersion: ifVersion})
-		return
-	}
-	h.applyValueDecision(w, r, userID, activity.ID, database.UserDecision{Metric: m, Clear: true, IfVersion: ifVersion})
+	h.requestValueDecision(w, r, userID, activity.ID,
+		database.UserDecision{Metric: m, Clear: true, IfVersion: ifVersion}, database.ValueRequestOptions{})
 }
 
 // AcknowledgeActivityValueDecision marks the metric's open item (automatic
@@ -207,47 +206,68 @@ func (h *Handler) AcknowledgeActivityValueDecision(w http.ResponseWriter, r *htt
 	h.writeValueCheckState(w, r, activity.ID, m)
 }
 
-// requestDistanceDecision records a distance decision (file, gps or clear)
-// through the value transitions and writes the response: 202 with the
-// user's value_transition job when the decision needs background work (gps
-// always, file or clear while the stored file distance is unknown), else
-// 200 with the value check after the decision was stored at once. 409 on a
-// version mismatch, 422 no_original_file when the unknown file distance
-// cannot be restored because no original file is readable.
+// requestDistanceDecision records a distance decision of the distance
+// correction endpoints (requestValueDecision); a gps decision runs on the
+// value_transition worker.
 func (h *Handler) requestDistanceDecision(w http.ResponseWriter, r *http.Request, userID, activityID string, ud database.UserDecision) {
-	restorable := true
-	if ud.Source != valuecheck.SourceGPS {
-		unknown, err := h.DB.ValueFileUnknown(r.Context(), activityID, valuecheck.MetricDistance)
+	h.requestValueDecision(w, r, userID, activityID, ud,
+		database.ValueRequestOptions{QueueDistanceGPS: ud.Source == valuecheck.SourceGPS})
+}
+
+// requestValueDecision records the user's decision ud through
+// database.RequestActivityValueDecision and writes the response: 202 with
+// the user's value_transition job when it was queued, else 200 with the
+// value check (after refreshing the .meta companion); the problem of
+// writeValueDecisionError when it was refused. An elevation dem request is
+// refused with 422 dem_unavailable while value_check reports the elevation
+// model unavailable (and not applied). A distance file or clear request
+// whose stored file distance is unknown checks first that the original
+// file can be read (a storage read, outside the stream lock).
+func (h *Handler) requestValueDecision(w http.ResponseWriter, r *http.Request, userID, activityID string, ud database.UserDecision, opt database.ValueRequestOptions) {
+	ctx := r.Context()
+	switch {
+	case ud.Metric == valuecheck.MetricDistance && (ud.Clear || ud.Source == valuecheck.SourceFile):
+		unknown, err := h.DB.ValueFileUnknown(ctx, activityID, valuecheck.MetricDistance)
 		if err == nil && unknown {
-			restorable, err = h.originalFileReadable(r.Context(), activityID)
+			opt.OriginalReadable, err = h.originalFileReadable(ctx, activityID)
 		}
 		if err != nil {
 			slog.Error("value decision: read file value failed", "activity_id", activityID, "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
 			return
 		}
+	case ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM:
+		vc, err := h.activityValueCheck(ctx, activityID)
+		if err != nil {
+			slog.Error("value decision: load value check failed", "activity_id", activityID, "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load value check", r.URL.Path)
+			return
+		}
+		if vc == nil {
+			h.writeValueDecisionError(w, r, activityID, database.ErrValueCheckNotApplicable)
+			return
+		}
+		if a := vc.Elevation.DEMAvailability; a != nil && !a.Available && !a.Applied {
+			writeDEMUnavailable(w, r, a.Reason, a.CoveragePct)
+			return
+		}
 	}
-	queued, ch, err := h.DB.RequestDistanceTransition(r.Context(), activityID, userID, ud, restorable)
+	res, err := h.DB.RequestActivityValueDecision(ctx, activityID, userID, ud, opt)
 	switch {
 	case err == nil:
-	case ch.ActivityID != "":
+	case res.Change.ActivityID != "":
 		// Committed; only a follow-up step (AfterTotalsChange) failed.
 		slog.Error("value decision: follow-up after totals change failed", "activity_id", activityID, "error", err)
-	case errors.Is(err, database.ErrDistanceFileUnrestorable):
-		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "No Original File",
-			"the imported distance is not stored and the original file cannot be read, so it cannot be restored",
-			valueTransitionCodeNoOriginal, r.URL.Path)
-		return
 	default:
 		h.writeValueDecisionError(w, r, activityID, err)
 		return
 	}
-	if !queued {
-		h.refreshActivityMetaCompanion(r.Context(), userID, activityID)
-		h.writeValueCheckState(w, r, activityID, valuecheck.MetricDistance)
+	if !res.Queued {
+		h.refreshActivityMetaCompanion(ctx, userID, activityID)
+		h.writeValueCheckState(w, r, activityID, ud.Metric)
 		return
 	}
-	jobID, err := h.startValueTransitionJob(r.Context(), userID)
+	jobID, err := h.startValueTransitionJob(ctx, userID)
 	if err != nil {
 		// The transition is committed; the runner's sweep starts the job.
 		slog.Error("value decision: start value transition job failed", "activity_id", activityID, "error", err)
@@ -255,28 +275,105 @@ func (h *Handler) requestDistanceDecision(w http.ResponseWriter, r *http.Request
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
 }
 
-// applyValueDecision runs the decision through the write path, refreshes
-// the .meta companion and writes the resulting state.
-func (h *Handler) applyValueDecision(w http.ResponseWriter, r *http.Request, userID, activityID string, ud database.UserDecision) {
-	ch, err := h.DB.SetActivityValueDecision(r.Context(), activityID, ud)
-	if err != nil && ch.ActivityID != "" {
-		// The decision is committed; only a follow-up step
-		// (AfterTotalsChange) failed.
-		slog.Error("value decision: follow-up after totals change failed", "activity_id", activityID, "error", err)
-		err = nil
+// activityValueCheck returns the activity's value check
+// (database.GetActivityValueCheck, nil for a multisport parent) with
+// value_check.elevation.dem_availability.
+func (h *Handler) activityValueCheck(ctx context.Context, activityID string) (*database.ActivityValueCheck, error) {
+	vc, err := h.DB.GetActivityValueCheck(ctx, activityID)
+	if err != nil || vc == nil {
+		return vc, err
 	}
+	a, err := h.demAvailability(ctx, activityID, vc)
 	if err != nil {
-		h.writeValueDecisionError(w, r, activityID, err)
-		return
+		return nil, err
 	}
-	h.refreshActivityMetaCompanion(r.Context(), userID, activityID)
-	h.writeValueCheckState(w, r, activityID, ud.Metric)
+	vc.Elevation.DEMAvailability = a
+	return vc, nil
+}
+
+// demAvailability says whether the elevation model can be selected as the
+// activity's elevation source. The first reason that applies wins: the
+// capability, an elevation that is not checked (other than for missing
+// altitude, which the model supplies), too little GPS, no original with
+// stream points (by its stored format label, no storage read), the current
+// failure of the last dem transition (the job's verdict wins over the
+// estimate below), and the coverage of the loaded tiles (DEMCoverage, only
+// while the model is not applied).
+func (h *Handler) demAvailability(ctx context.Context, activityID string, vc *database.ActivityValueCheck) (*database.DEMAvailability, error) {
+	f := vc.DEMFacts
+	out := &database.DEMAvailability{Applied: f.Applied}
+	refuse := func(reason string, pct *float64) (*database.DEMAvailability, error) {
+		out.Reason, out.CoveragePct = reason, pct
+		return out, nil
+	}
+	if h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyDEMCorrection) != "" {
+		return refuse(database.DEMReasonCapabilityUnavailable, nil)
+	}
+	if e := vc.Elevation.Eligibility; e == nil ||
+		(e.Status == valuecheck.EligibilityUnknown && e.Reason != valuecheck.EligReasonNoAltitude) {
+		return refuse(database.DEMReasonNotChecked, nil)
+	}
+	if e := vc.Distance.Eligibility; e != nil && e.Reason == valuecheck.EligReasonNoGPS {
+		return refuse(database.DEMReasonNoGPS, nil)
+	}
+	if !f.HasOriginal {
+		return refuse(database.DEMReasonNoOriginalFile, nil)
+	}
+	if f.FailureCode != "" {
+		return refuse(f.FailureCode, f.FailureCoveragePct)
+	}
+	if !f.Applied {
+		cov, err := h.DB.DEMCoverage(ctx, h.DB.Pool, activityID)
+		if err != nil {
+			return nil, err
+		}
+		switch cov.Status {
+		case database.DEMCoverageNoGPS:
+			return refuse(database.DEMReasonNoGPS, nil)
+		case database.DEMCoverageNone:
+			return refuse(database.DEMReasonCoverageNone, nil)
+		case database.DEMCoveragePartial:
+			pct := cov.Pct
+			return refuse(database.DEMReasonCoveragePartial, &pct)
+		}
+	}
+	out.Available = true
+	return out, nil
+}
+
+// demUnavailableProblem is the 422 body of a refused elevation model
+// request: the problem plus the reason of dem_availability.
+type demUnavailableProblem struct {
+	model.ProblemDetail
+	Reason      string   `json:"reason"`
+	CoveragePct *float64 `json:"coverage_pct,omitempty"`
+}
+
+// writeDEMUnavailable writes 422 dem_unavailable with the reason.
+func writeDEMUnavailable(w http.ResponseWriter, r *http.Request, reason string, pct *float64) {
+	body := demUnavailableProblem{
+		ProblemDetail: model.ProblemDetail{
+			Type:     "https://skadia.io/errors/" + valueCodeDEMUnavailable,
+			Title:    "Elevation Model Unavailable",
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   "the elevation model cannot be selected for this activity: " + reason,
+			Code:     valueCodeDEMUnavailable,
+			Instance: r.URL.Path,
+		},
+		Reason:      reason,
+		CoveragePct: pct,
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Error("failed to encode JSON response", "error", err)
+	}
 }
 
 // writeValueCheckState writes 200 with the activity's value_check and the
 // metric's version as ETag.
 func (h *Handler) writeValueCheckState(w http.ResponseWriter, r *http.Request, activityID string, m valuecheck.Metric) {
-	vc, err := h.DB.GetActivityValueCheck(r.Context(), activityID)
+	vc, err := h.activityValueCheck(r.Context(), activityID)
 	if err != nil {
 		slog.Error("value decision: load value check failed", "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load value check", r.URL.Path)
@@ -293,9 +390,10 @@ func (h *Handler) writeValueCheckState(w http.ResponseWriter, r *http.Request, a
 // writeValueDecisionError maps the errors of the value decision write path
 // to problem responses; a version mismatch carries the current state.
 func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
+	var demRefused *database.DEMUnavailableError
 	switch {
 	case errors.Is(err, database.ErrValueDecisionVersion):
-		vc, getErr := h.DB.GetActivityValueCheck(r.Context(), activityID)
+		vc, getErr := h.activityValueCheck(r.Context(), activityID)
 		if getErr != nil {
 			slog.Error("value decision: load value check failed", "activity_id", activityID, "error", getErr)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load value check", r.URL.Path)
@@ -317,9 +415,18 @@ func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request
 		if encErr := json.NewEncoder(w).Encode(body); encErr != nil {
 			slog.Error("failed to encode JSON response", "error", encErr)
 		}
-	case errors.Is(err, database.ErrValueDEMTransition):
-		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "DEM Transition Unsupported",
-			"the elevation model is applied and removed through the elevation correction actions", valueCodeDEMTransition, r.URL.Path)
+	case errors.As(err, &demRefused):
+		writeDEMUnavailable(w, r, demRefused.Reason, demRefused.CoveragePct)
+	case errors.Is(err, database.ErrRecordedAltitudeUnrestorable):
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "No Original File",
+			"no original file with recorded points is stored, so the recorded elevation cannot be restored",
+			valueTransitionCodeNoOriginal, r.URL.Path)
+	case errors.Is(err, database.ErrDistanceFileUnrestorable):
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "No Original File",
+			"the imported distance is not stored and the original file cannot be read, so it cannot be restored",
+			valueTransitionCodeNoOriginal, r.URL.Path)
+	case errors.Is(err, database.ErrActivityNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 	case errors.Is(err, database.ErrValueSourceUnavailable):
 		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Source Unavailable",
 			"the requested value source is not available for this activity", valueCodeSourceUnavailable, r.URL.Path)

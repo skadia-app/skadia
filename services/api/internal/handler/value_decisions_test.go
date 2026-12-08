@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -282,42 +285,104 @@ func TestValueDecisionAPI_BadRequests(t *testing.T) {
 	}
 }
 
-// Ruling R26: dem, and any elevation change while dem is stored, is 422.
-func TestValueDecisionAPI_DEMTransitionsRefused(t *testing.T) {
+// The elevation model through the decision API: PUT dem queues the rewrite
+// (202, the transition pending in value_check), a repeated PUT bumps the
+// same row, the job applies it, PUT dem while applied changes nothing, and
+// PUT recording / DELETE while applied queue the switch-back.
+func TestValueDecisionAPI_DEMTransitions(t *testing.T) {
 	e, _ := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	id, _ := e.activity(rvtFIT(t, rvtRound(total)))
+	rvtDEMTile(t, e, 830)
+	capabilities.InvalidateCache()
+	t.Cleanup(capabilities.InvalidateCache)
 
+	if a := e.detailValueCheck(id).Elevation.DEMAvailability; a == nil || !a.Available || a.Applied || a.Reason != "" {
+		t.Fatalf("dem_availability %+v, want available", a)
+	}
 	rec := e.putDecision(id, valuecheck.MetricElevation, "", map[string]string{"source": "dem"})
-	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeDEMTransition {
-		t.Fatalf("PUT dem: %d %s", rec.Code, rec.Body.String())
+	jobID := vdAccepted(t, rec)
+	if running := e.vtrRunningJobID(); jobID != running {
+		t.Fatalf("job id %q, want the running job %q", jobID, running)
 	}
-	if r, _ := e.row(id, valuecheck.MetricElevation); r.Source != nil {
-		t.Fatalf("PUT dem stored %s", rvtStr(r.Source))
+	tr := e.detailValueCheck(id).Elevation.Transition
+	if tr == nil || tr.State != database.ValueTransitionPending || tr.TargetSource == nil || *tr.TargetSource != valuecheck.SourceDEM || tr.Clear {
+		t.Fatalf("transition %+v, want pending dem", tr)
+	}
+	first := tr.RequestedAt
+	if jobID2 := vdAccepted(t, e.putDecision(id, valuecheck.MetricElevation, "", map[string]string{"source": "dem"})); jobID2 != jobID {
+		t.Fatalf("second PUT job %q, want the running %q", jobID2, jobID)
+	}
+	if n := e.vtrCount(`SELECT count(*) FROM activity_value_transitions WHERE activity_id = $1`, id); n != 1 {
+		t.Fatalf("transition rows = %d, want 1", n)
+	}
+	if tr := e.detailValueCheck(id).Elevation.Transition; tr == nil || !tr.RequestedAt.After(first) {
+		t.Fatalf("second PUT did not bump the row: %+v (first %s)", tr, first)
 	}
 
-	// A dem decision as the elevation correction stores it.
-	e.exec(`UPDATE activity_value_decisions SET source = 'dem', origin = 'user', review_state = 'acknowledged', acknowledged_at = now()
-	        WHERE activity_id = $1 AND metric = 'elevation'`, id)
-	e.exec(`UPDATE activities SET elevation_source = 'dem' WHERE id = $1`, id)
+	if _, err := e.vtrRun(vtrTTL); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	vc := e.detailValueCheck(id)
+	if vc.Elevation.EffectiveSource != valuecheck.SourceDEM || vc.Elevation.Transition != nil {
+		t.Fatalf("after the job: effective %s transition %+v, want dem without transition", vc.Elevation.EffectiveSource, vc.Elevation.Transition)
+	}
+	if a := vc.Elevation.DEMAvailability; a == nil || !a.Available || !a.Applied {
+		t.Fatalf("dem_availability %+v, want available and applied", a)
+	}
 	before, _ := e.row(id, valuecheck.MetricElevation)
-	for _, src := range []string{"recording", "file", "dem"} {
-		rec := e.putDecision(id, valuecheck.MetricElevation, "", map[string]string{"source": src})
-		if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeDEMTransition {
-			t.Errorf("PUT %s while dem: %d %s", src, rec.Code, rec.Body.String())
-		}
+	rec = e.putDecision(id, valuecheck.MetricElevation, quoted(before.Version), map[string]string{"source": "dem"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT dem while applied: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.deleteDecision(id, valuecheck.MetricElevation, ""); rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeDEMTransition {
-		t.Errorf("DELETE while dem: %d %s", rec.Code, rec.Body.String())
+	if after, _ := e.row(id, valuecheck.MetricElevation); after.Version != before.Version {
+		t.Fatalf("PUT dem while applied changed the row: v%d → v%d", before.Version, after.Version)
 	}
-	if after, _ := e.row(id, valuecheck.MetricElevation); rvtStr(after.Source) != "dem" || after.Version != before.Version {
-		t.Fatalf("refused dem transitions changed the row: %s v%d", rvtStr(after.Source), after.Version)
+
+	// Away from dem: recording and clear queue the switch-back.
+	vdAccepted(t, e.putDecision(id, valuecheck.MetricElevation, "", map[string]string{"source": "recording"}))
+	if tr := e.detailValueCheck(id).Elevation.Transition; tr == nil || tr.TargetSource == nil || *tr.TargetSource != valuecheck.SourceRecording {
+		t.Fatalf("transition %+v, want pending recording", tr)
 	}
-	// Other metrics stay selectable.
+	vdAccepted(t, e.deleteDecision(id, valuecheck.MetricElevation, ""))
+	if tr := e.detailValueCheck(id).Elevation.Transition; tr == nil || !tr.Clear || tr.TargetSource != nil {
+		t.Fatalf("transition %+v, want pending clear", tr)
+	}
+	// Other metrics stay synchronous.
 	if rec := e.putDecision(id, valuecheck.MetricDistance, "", map[string]string{"source": "gps"}); rec.Code != http.StatusOK {
 		t.Fatalf("PUT distance gps while dem: %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+// vdAccepted checks a 202 {job_id, status: "started"} and returns the job id.
+func vdAccepted(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d (%s), want 202", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		JobID  string `json:"job_id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.JobID == "" || body.Status != "started" {
+		t.Fatalf("202 body %s (%v), want job_id and status started", rec.Body.String(), err)
+	}
+	return body.JobID
+}
+
+// vtrRunningJobID returns the user's running value_transition job ("" without one).
+func (e *rvtEnv) vtrRunningJobID() string {
+	e.t.Helper()
+	var id string
+	err := e.pool.QueryRow(e.ctx, `
+		SELECT id::text FROM background_jobs WHERE user_id = $1 AND job_type = $2 AND status = 'running'`,
+		e.userID, database.JobTypeValueTransition).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		e.t.Fatal(err)
+	}
+	return id
 }
 
 // Acknowledge marks an open hint as seen; a re-check keeps it.
