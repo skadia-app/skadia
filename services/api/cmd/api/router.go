@@ -288,7 +288,6 @@ func mountAPIRoutes(
 
 				// Routing infrastructure
 				r.Get("/routing/vf-encoding-coverage", h.GetVfEncodingCoverage)
-				r.Post("/routing/build-brouter-segments", h.BuildBRouterSegments)
 				r.Put("/routing/cache-budget", h.SetCacheBudget)
 				r.Post("/routing/brouter-profiles", h.HandleUploadBrouterProfile)
 				r.Delete("/routing/brouter-profiles/{name}", h.HandleDeleteBrouterProfile)

@@ -1404,10 +1404,6 @@
   "admin": {
     "brouter": {
       "segments": {
-        "build": {
-          "already_running": "BRouter-Segment-Build läuft bereits",
-          "started": "BRouter-Segment-Build gestartet"
-        },
         "download": {
           "already_running": "BRouter-Segment-Download läuft bereits",
           "completed": "BRouter-Segmente heruntergeladen",
@@ -10663,12 +10659,6 @@
       "none": "Auf diesem Server gibt es keine Experten-Aktionen.",
       "needsMapData": "Braucht importierte Kartendaten.",
       "startFailed": "Die Aktion konnte nicht gestartet werden",
-      "segments": {
-        "title": "BRouter-Segmente lokal bauen",
-        "description": "Baut die Routing-Segmente aus den Kartendateien auf diesem Server statt sie herunterzuladen.",
-        "button": "Bauen",
-        "started": "Bau der BRouter-Segmente gestartet"
-      },
       "enrichment": {
         "title": "Anreichern wiederholen",
         "description": "Wiederholt das Anreichern der Wege für alle importierten Kartendaten.",

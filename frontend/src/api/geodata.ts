@@ -580,14 +580,6 @@ export interface ExpertJobResponse {
   status: string
 }
 
-/**
- * Builds routing segments locally from the source files on disk (all regions
- * with a file). Offered only while the server has no build mode for segments.
- */
-export async function buildRoutingSegmentsLocally(): Promise<ExpertJobResponse> {
-  return apiClient<ExpertJobResponse>('/admin/routing/build-brouter-segments', { method: 'POST', body: {} })
-}
-
 /** Runs the enrichment again for all imported map data. */
 export async function retryMapEnrichment(): Promise<ExpertJobResponse> {
   return apiClient<ExpertJobResponse>('/admin/osm-import/retry-enrichment', { method: 'POST' })

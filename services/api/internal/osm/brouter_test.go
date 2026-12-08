@@ -234,7 +234,7 @@ func TestBuilderJavaOptsExitOnOutOfMemory(t *testing.T) {
 			calls = append(calls, slices.Clone(args))
 			return nil
 		}
-		_, err := runMapCreator(context.Background(), t.TempDir(), "/in.osm.pbf", BRouterPaths{DEMDir: t.TempDir()}, nil, nil)
+		_, err := runMapCreator(context.Background(), t.TempDir(), "/in.osm.pbf", BRouterPaths{DEMDir: t.TempDir()}, nil)
 		runJava = old
 		if err != nil {
 			t.Fatal(err)
