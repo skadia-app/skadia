@@ -121,7 +121,8 @@ func CleanupMergedPBF(dataDir string) {
 }
 
 // ErrTooOld is returned by PatchPBFFrom when the PBF is more than 90 diffs behind
-// the replication server, making incremental update impractical.
+// the replication server, making incremental update impractical, or when the
+// server is behind the PBF (another feed); the file must be downloaded again.
 var ErrTooOld = fmt.Errorf("PBF too old for incremental update (>90 days)")
 
 // formatSequence converts an integer sequence number to the replication
@@ -204,8 +205,7 @@ type PatchResult struct {
 	// Sequence is the replication sequence the file is at now.
 	Sequence int
 	// Timestamp is the data time of Sequence from the server's state file;
-	// zero when unknown (the file was already current and the server sent no
-	// timestamp).
+	// zero when the server sent no timestamp.
 	Timestamp time.Time
 	// Patched is true when diffs were applied and the file was replaced.
 	Patched bool
@@ -220,20 +220,24 @@ type PatchResult struct {
 // replication base URL, sequence and timestamp in its header, and replaces
 // pbfPath by rename.
 //
-// Returns ErrTooOld when more than 90 diffs are missing. On any error pbfPath
-// is unchanged.
+// Returns ErrTooOld when more than 90 diffs are missing or when the server's
+// sequence is below lastSeq (another feed). On any error pbfPath is
+// unchanged.
 func PatchPBFFrom(ctx context.Context, client *httpfetch.Client, pbfPath, replicationURL string, lastSeq int) (PatchResult, error) {
 	state, err := FetchReplicationState(ctx, client, replicationURL)
 	if err != nil {
 		return PatchResult{}, fmt.Errorf("patchPBF: %w", err)
 	}
-	if state.Sequence <= lastSeq {
+	if state.Sequence < lastSeq {
+		// A server behind the stored sequence is another feed (the
+		// replication URL changed): its diffs cannot continue the file.
+		slog.Warn("osm patch: replication server is behind the file, a new download is needed",
+			"server_seq", state.Sequence, "file_seq", lastSeq)
+		return PatchResult{}, ErrTooOld
+	}
+	if state.Sequence == lastSeq {
 		slog.Info("osm patch: PBF already up to date", "seq", lastSeq)
-		res := PatchResult{Sequence: lastSeq}
-		if state.Sequence == lastSeq {
-			res.Timestamp = state.Timestamp
-		}
-		return res, nil
+		return PatchResult{Sequence: lastSeq, Timestamp: state.Timestamp}, nil
 	}
 	gap := state.Sequence - lastSeq
 	if gap > maxPatchDiffs {
