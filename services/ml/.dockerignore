@@ -5,3 +5,10 @@
 **/*.pyc
 .pytest_cache/
 .ruff_cache/
+**/.opencode
+**/opencode.json
+**/opencode.jsonc
+**/.opencode-copy-*.tmp
+**/AGENTS.md
+**/CLAUDE.md
+**/GEMINI.md
