@@ -61,6 +61,12 @@ type GeodataHandler struct {
 	Schedules func(ctx context.Context) ([]tasks.Schedule, error)
 	// Now is the clock; nil: time.Now.
 	Now func() time.Time
+	// Adopted reports whether the existing installation was adopted into
+	// areas (geodata.adopted). Before that, the routes that change areas and
+	// the plan answer 409 adoption_pending: adoption keeps rows that exist,
+	// so an area or source written earlier would make the first run load
+	// the data again. nil: adopted.
+	Adopted func(ctx context.Context) (bool, error)
 }
 
 // geodataMaxBody bounds request bodies of the geodata API.
@@ -82,6 +88,7 @@ const (
 	geodataErrUnknownRegion   = "unknown_region"
 	geodataErrInvalidArea     = "invalid_area"
 	geodataErrSettingsMissing = "settings_unavailable"
+	geodataErrAdoptionPending = "adoption_pending"
 )
 
 // Routes registers the admin routes on r, the router of /api/v1/admin (the
@@ -111,6 +118,31 @@ func (g *GeodataHandler) ready(w http.ResponseWriter) bool {
 	if g == nil || g.DB == nil {
 		httputil.WriteMachineError(w, http.StatusServiceUnavailable, geodataErrUnavailable,
 			"geodata areas are not available in this process", nil)
+		return false
+	}
+	return true
+}
+
+// adopted reports whether the existing installation was adopted into areas.
+func (g *GeodataHandler) adopted(ctx context.Context) (bool, error) {
+	if g.Adopted == nil {
+		return true, nil
+	}
+	return g.Adopted(ctx)
+}
+
+// requireAdopted answers 409 adoption_pending and returns false while the
+// existing installation has not been adopted into areas.
+func (g *GeodataHandler) requireAdopted(w http.ResponseWriter, r *http.Request) bool {
+	ok, err := g.adopted(r.Context())
+	if err != nil {
+		writeGeodataError(w, r, fmt.Errorf("read geodata adoption: %w", err))
+		return false
+	}
+	if !ok {
+		httputil.WriteMachineError(w, http.StatusConflict, geodataErrAdoptionPending,
+			"the existing geodata has not been adopted into areas yet; areas can be changed once a task worker "+
+				"that mounts every geodata volume has adopted it", nil)
 		return false
 	}
 	return true
@@ -319,9 +351,13 @@ type createAreaRequest struct {
 }
 
 // CreateArea adds a catalogue region as an area and requests a run.
-// POST /api/v1/admin/geodata/areas → 201 Area; 409 id exists; 422 rules.
+// POST /api/v1/admin/geodata/areas → 201 Area; 409 id exists or adoption
+// pending; 422 rules.
 func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
 		return
 	}
 	var req createAreaRequest
@@ -381,6 +417,9 @@ type patchAreaRequest struct {
 // confirmation; 409 while the area is being deleted.
 func (g *GeodataHandler) PatchArea(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
 		return
 	}
 	id, ok := areaPathID(w, r)
@@ -443,6 +482,9 @@ func (g *GeodataHandler) DeleteArea(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
 	}
+	if !g.requireAdopted(w, r) {
+		return
+	}
 	id, ok := areaPathID(w, r)
 	if !ok {
 		return
@@ -480,6 +522,9 @@ var areaActions = map[string]func(context.Context, geodata.DB, string, geodata.A
 // POST /api/v1/admin/geodata/areas/{id}/{action} → 202 Area.
 func (g *GeodataHandler) AreaAction(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
 		return
 	}
 	id, ok := areaPathID(w, r)
@@ -541,6 +586,9 @@ const maxPlanChanges = 100
 // the actions would answer.
 func (g *GeodataHandler) Plan(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
 		return
 	}
 	var req planRequest
@@ -626,18 +674,32 @@ func (g *GeodataHandler) checkPlanFeatures(ctx context.Context, keys []string, a
 // Storage and defaults
 // ---------------------------------------------------------------------------
 
+// GeodataStorageView is the body of GET /storage: the storage summary and
+// whether the existing installation was adopted into areas (false: the
+// routes that change areas answer 409 adoption_pending).
+type GeodataStorageView struct {
+	geodata.StorageSummary
+	Adopted bool `json:"adopted"`
+}
+
 // GetStorage summarises where the geodata space goes.
 // GET /api/v1/admin/geodata/storage
 func (g *GeodataHandler) GetStorage(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
 	}
-	s, err := geodata.Storage(r.Context(), g.DB, g.Volumes)
+	ctx := r.Context()
+	s, err := geodata.Storage(ctx, g.DB, g.Volumes)
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, s)
+	adopted, err := g.adopted(ctx)
+	if err != nil {
+		writeGeodataError(w, r, fmt.Errorf("read geodata adoption: %w", err))
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, GeodataStorageView{StorageSummary: s, Adopted: adopted})
 }
 
 // defaults returns the effective server standard for new areas, restricted

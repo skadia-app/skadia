@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
@@ -125,12 +126,13 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	}
 	rc := geodata.NewReconcileConfig(pool, geodata.NewSteps(stepsCfg), env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
+	gate := geodata.NewAdoptionGate(pool)
 
 	return geodataRuntime{
 		reloader:   reloader,
 		reconciler: geodata.NewReconciler(rc),
 		refresher:  geodata.NewRefresher(geodata.RefreshConfig{DB: pool}),
-		gate:       geodata.NewAdoptionGate(pool),
+		gate:       gate,
 		handler: &handler.GeodataHandler{
 			DB:          pool,
 			Volumes:     volumes,
@@ -138,8 +140,29 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 			Settings:    d.settings,
 			Sizes:       env.Sizes,
 			Replication: env.Replication,
+			Adopted:     geodataAdopted(gate, pool),
 		},
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
+	}
+}
+
+// geodataAdopted reports whether the existing installation was adopted
+// into areas, for the geodata API. The gate answers from memory once it saw
+// the marker; before that the marker is read on every call (the gate itself
+// reads it at most every 30 seconds), and a marker found opens the gate.
+func geodataAdopted(gate *geodata.AdoptionGate, q geodata.Querier) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		if ok, _ := gate.Enabled(); ok {
+			return true, nil
+		}
+		_, ok, err := geodata.ReadAdopted(ctx, q)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			gate.SetAdopted()
+		}
+		return ok, nil
 	}
 }
 
@@ -163,6 +186,34 @@ func adoptsGeodata(runsTasks bool, volumes []string) bool {
 			return false
 		}
 	}
+	return true
+}
+
+// geodataAdoptionCheckTimeout bounds the read of the adoption marker at
+// startup.
+const geodataAdoptionCheckTimeout = 5 * time.Second
+
+// warnGeodataAdoption logs a warning on a task worker that does not adopt
+// the existing installation while it has not been adopted yet: unless some
+// task worker mounts every geodata volume, the geodata tasks stay disabled
+// and areas cannot be changed. It reports whether it warned.
+func warnGeodataAdoption(ctx context.Context, q geodata.Querier, runsTasks bool, volumes []string) bool {
+	if !runsTasks || adoptsGeodata(runsTasks, volumes) {
+		return false
+	}
+	rctx, cancel := context.WithTimeout(ctx, geodataAdoptionCheckTimeout)
+	_, adopted, err := geodata.ReadAdopted(rctx, q)
+	cancel()
+	if err == nil && adopted {
+		return false
+	}
+	need := geodata.VolumesFor(geodata.AllFeatures)
+	args := []any{"needs", strings.Join(need, ", "), "this_worker", strings.Join(volumes, ", ")}
+	if err != nil {
+		args = append(args, "marker_error", err)
+	}
+	slog.Warn("geodata adoption needs a task worker that mounts the volumes "+strings.Join(need, ", ")+
+		"; this worker does not adopt, geodata tasks stay disabled and areas cannot be changed until one does", args...)
 	return true
 }
 
