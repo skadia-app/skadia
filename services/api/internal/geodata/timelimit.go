@@ -31,25 +31,27 @@ func TimeLimit(src tasks.SettingsSource, p AreaPlan) time.Duration {
 	return max(lower, est)
 }
 
-// AreaEstimator is the apply run's Planner and TimeLimiter over the work
-// preview: both estimate the area as it is stored.
-type AreaEstimator struct {
-	Env PlanEnv
-	// Settings holds tasks.geodata_max_runtime_hours; nil reads the
-	// registered default.
-	Settings tasks.SettingsSource
+// PreviewPlanner is the apply run's DiskPlanner over the work preview: it
+// estimates the area as the run would start it (PlanArea).
+type PreviewPlanner struct{ Env PlanEnv }
+
+// NewDiskPlanner returns the DiskPlanner over the work preview of env.
+func NewDiskPlanner(env PlanEnv) PreviewPlanner { return PreviewPlanner{Env: env} }
+
+// DiskPlan implements DiskPlanner.
+func (p PreviewPlanner) DiskPlan(ctx context.Context, a Area) (AreaPlan, error) {
+	return PlanArea(ctx, p.Env, a)
 }
 
-// PlanArea implements Planner.
-func (e AreaEstimator) PlanArea(ctx context.Context, a Area) (AreaPlan, error) {
-	return PlanArea(ctx, e.Env, a)
+// SettingsTimeLimiter is the apply run's TimeLimiter: TimeLimit with the
+// setting tasks.geodata_max_runtime_hours of Settings (nil: the registered
+// default).
+type SettingsTimeLimiter struct{ Settings tasks.SettingsSource }
+
+// NewTimeLimiter returns the TimeLimiter reading its lower bound from src.
+func NewTimeLimiter(src tasks.SettingsSource) SettingsTimeLimiter {
+	return SettingsTimeLimiter{Settings: src}
 }
 
 // TimeLimit implements TimeLimiter.
-func (e AreaEstimator) TimeLimit(ctx context.Context, a Area) (time.Duration, error) {
-	p, err := PlanArea(ctx, e.Env, a)
-	if err != nil {
-		return 0, err
-	}
-	return TimeLimit(e.Settings, p), nil
-}
+func (l SettingsTimeLimiter) TimeLimit(p AreaPlan) time.Duration { return TimeLimit(l.Settings, p) }

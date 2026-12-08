@@ -84,7 +84,7 @@ type recHarness struct {
 	window   bool
 	versions []int64
 	rep      *recReporter
-	planner  Planner
+	planner  DiskPlanner
 	disk     func(tasks.DiskNeed) tasks.DiskCheck
 	diskArgs []tasks.DiskNeed
 	limiter  TimeLimiter
@@ -183,7 +183,7 @@ func (h *recHarness) markCells(kind CellKind, b BBox) {
 
 func (h *recHarness) reconciler() *Reconciler {
 	cfg := ReconcileConfig{
-		DB: h.tx, Steps: h.steps(), Planner: h.planner, TimeLimiter: h.limiter,
+		DB: h.tx, Steps: h.steps(), DiskPlanner: h.planner, TimeLimiter: h.limiter,
 		Inventory:  recInventory{h},
 		WindowOpen: func() bool { return h.window },
 		RequestRun: func(_ context.Context, mode tasks.RequestMode) error {
@@ -323,9 +323,7 @@ func TestReconcile_NewAreaRunsEveryStepAndFinalizes(t *testing.T) {
 
 type fixedLimit time.Duration
 
-func (l fixedLimit) TimeLimit(context.Context, Area) (time.Duration, error) {
-	return time.Duration(l), nil
-}
+func (l fixedLimit) TimeLimit(AreaPlan) time.Duration { return time.Duration(l) }
 
 func TestReconcile_FailureContinuesWithIndependentStepsAndNextArea(t *testing.T) {
 	h := newRecHarness(t)
@@ -623,7 +621,7 @@ func TestReconcile_InsufficientDiskFailsOnlyThatArea(t *testing.T) {
 // and the same for its import step.
 type recPlanner map[string]int64
 
-func (p recPlanner) PlanArea(_ context.Context, a Area) (AreaPlan, error) {
+func (p recPlanner) DiskPlan(_ context.Context, a Area) (AreaPlan, error) {
 	return AreaPlan{ID: a.ID, Steps: []PlanStep{{
 		Step: StepOSMImport, Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Persistent: p[a.ID]}},
 	}}}, nil
@@ -1011,5 +1009,32 @@ func TestReconcile_AreaVolumes(t *testing.T) {
 	v, err := AreaVolumes(context.Background(), h.tx)
 	if err != nil || !slices.Equal(v, []string{tasks.VolumeOSM, tasks.VolumeBRouter, tasks.VolumeCoverage}) {
 		t.Fatalf("volumes = %v, %v", v, err)
+	}
+}
+
+// countingPlanner counts its calls and returns a plan with a measured
+// duration; planLimit returns that duration as the limit.
+type countingPlanner struct{ calls *int }
+
+func (p countingPlanner) DiskPlan(_ context.Context, a Area) (AreaPlan, error) {
+	*p.calls++
+	return AreaPlan{ID: a.ID, Seconds: 7200}, nil
+}
+
+type planLimit struct{}
+
+func (planLimit) TimeLimit(p AreaPlan) time.Duration { return time.Duration(p.Seconds) * time.Second }
+
+func TestReconcile_EstimateComputedOncePerArea(t *testing.T) {
+	h := newRecHarness(t)
+	calls := 0
+	h.planner = countingPlanner{&calls}
+	h.limiter = planLimit{}
+	h.addArea("rc-once", FeatureOSMData)
+	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if calls != 1 || len(h.rep.limits) != 1 || h.rep.limits[0] != 2*time.Hour {
+		t.Fatalf("planner calls %d, limits %v", calls, h.rep.limits)
 	}
 }

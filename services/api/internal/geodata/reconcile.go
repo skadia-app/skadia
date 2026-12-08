@@ -32,16 +32,19 @@ const recordTimeout = 10 * time.Second
 // instead of an automatic retry (NeedsDecision).
 var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout}
 
-// Planner estimates the work an area has to do (the plan preview restricted
-// to one area as it stands): the run checks the need of the whole area
-// before its first step and the need of each planned step before it starts.
-type Planner interface {
-	PlanArea(ctx context.Context, a Area) (AreaPlan, error)
+// DiskPlanner estimates the work an area has to do (the work preview
+// restricted to the area as it stands): the run checks the need of the whole
+// area (AreaPlan.DiskNeed) before its first step and the need of each
+// previewed step (PlanStep.DiskNeed) before it starts.
+type DiskPlanner interface {
+	DiskPlan(ctx context.Context, a Area) (AreaPlan, error)
 }
 
-// TimeLimiter returns the time limit of one area (tasks.NoLimit = none).
+// TimeLimiter returns the time limit of one area from its estimate
+// (tasks.NoLimit = none). The estimate is the area's AreaPlan, or an empty
+// one when no DiskPlanner is wired or planning failed.
 type TimeLimiter interface {
-	TimeLimit(ctx context.Context, a Area) (time.Duration, error)
+	TimeLimit(p AreaPlan) time.Duration
 }
 
 // InventoryScanner updates the geo_artifacts rows of the given kinds inside
@@ -54,11 +57,12 @@ type InventoryScanner interface {
 type ReconcileConfig struct {
 	DB    DB
 	Steps StepRunner
-	// Planner provides the disk estimates; nil skips the checks before the
-	// area and its steps (the disk guard still applies).
-	Planner Planner
-	// TimeLimiter provides the time limit per area; nil uses the task's
-	// MaxRuntime.
+	// DiskPlanner provides the estimate of an area, computed once when the
+	// area starts; nil skips the checks before the area and its steps (the
+	// disk guard still applies).
+	DiskPlanner DiskPlanner
+	// TimeLimiter provides the time limit per area from its estimate; nil
+	// uses the task's MaxRuntime.
 	TimeLimiter TimeLimiter
 	// Inventory is the finalize scan; nil skips it.
 	Inventory InventoryScanner
@@ -74,26 +78,26 @@ type ReconcileConfig struct {
 	VersionChanged func(ctx context.Context, version int64)
 }
 
-// NewReconcileConfig returns the configuration of the apply run that uses the
-// work preview of env as its disk and time estimate (AreaEstimator) and scans
-// the data directories of env.Volumes after each area (AreaInventory). The
+// NewReconcileConfig returns the configuration of the apply run with the
+// three estimate and inventory hooks over the work preview: NewDiskPlanner(env),
+// NewTimeLimiter(settings) and NewInventoryScanner(db, env.Volumes.Dirs). The
 // disk check is env.CheckDisk; the other hooks keep their defaults. env.DB
 // defaults to db.
 func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.SettingsSource) ReconcileConfig {
 	if env.DB == nil {
 		env.DB = db
 	}
-	est := AreaEstimator{Env: env, Settings: settings}
 	return ReconcileConfig{
-		DB: db, Steps: steps, Planner: est, TimeLimiter: est,
-		Inventory: AreaInventory{DB: db, Dirs: env.Volumes.Dirs},
+		DB: db, Steps: steps,
+		DiskPlanner: NewDiskPlanner(env), TimeLimiter: NewTimeLimiter(settings),
+		Inventory: NewInventoryScanner(db, env.Volumes.Dirs),
 		CheckDisk: env.CheckDisk,
 	}
 }
 
 var (
-	_ Planner          = AreaEstimator{}
-	_ TimeLimiter      = AreaEstimator{}
+	_ DiskPlanner      = PreviewPlanner{}
+	_ TimeLimiter      = SettingsTimeLimiter{}
 	_ InventoryScanner = AreaInventory{}
 )
 
@@ -415,7 +419,9 @@ type areaRun struct {
 	manualAt   *time.Time
 	ignoreDisk bool
 	limit      time.Duration
-	prevCode   string // last_error code when the area started
+	plan       AreaPlan // estimate when the area started
+	planErr    error    // planning failed: the area fails unless the disk check is overridden
+	prevCode   string   // last_error code when the area started
 	step       *StepID
 	wrote      bool
 	failure    *ErrorInfo
@@ -501,13 +507,20 @@ func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tas
 	}
 	work := run.work
 
+	// The estimate is computed once: it bounds the area in time and, after
+	// the removal steps, is checked against the disk. It is decided on the
+	// attempt as it stands; the removal steps it contains carry no need.
+	run.plan = AreaPlan{ID: id}
+	if r.cfg.DiskPlanner != nil {
+		if p, err := r.cfg.DiskPlanner.DiskPlan(ctx, run.area); err != nil {
+			run.planErr = err
+		} else {
+			run.plan = p
+		}
+	}
 	run.limit = 0
 	if r.cfg.TimeLimiter != nil {
-		if l, err := r.cfg.TimeLimiter.TimeLimit(ctx, run.area); err != nil {
-			slog.Warn("geodata: time limit of the area unknown, using the task's limit", "area", id, "error", err)
-		} else {
-			run.limit = l
-		}
+		run.limit = r.cfg.TimeLimiter.TimeLimit(run.plan)
 	}
 	rep.BeginUnit(id, run.limit)
 
@@ -554,21 +567,16 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 		}
 	}
 
-	var plan AreaPlan
-	if r.cfg.Planner != nil && !run.ignoreDisk {
-		// The plan decides the steps on the attempt as it stands now (the
-		// removal steps of this pass are done).
-		a := run.area
-		a.Attempt = cloneAttempt(run.attempt)
-		p, err := r.cfg.Planner.PlanArea(ctx, a)
-		if err != nil {
+	checkDisk := r.cfg.DiskPlanner != nil && !run.ignoreDisk
+	plan := run.plan
+	if checkDisk {
+		if err := run.planErr; err != nil {
 			if ctx.Err() != nil {
 				return outcomeStopped, nil
 			}
 			run.fail("", &StepError{Code: CodeStepFailed, Message: "plan: " + err.Error()})
 			return r.finalize(ctx, run)
 		}
-		plan = p
 		if check := r.cfg.CheckDisk(ctx, plan.DiskNeed()); !check.OK {
 			run.fail("", insufficientDisk(check))
 			return r.finalize(ctx, run)
@@ -593,7 +601,8 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 		if !HasWork(step, state) {
 			continue
 		}
-		if ps, ok := plan.Step(step); ok && !run.ignoreDisk && r.cfg.Planner != nil && !emptyNeed(ps.DiskNeed()) {
+		// A step the estimate did not foresee gets no check of its own.
+		if ps, ok := plan.Step(step); ok && checkDisk && !emptyNeed(ps.DiskNeed()) {
 			if check := r.cfg.CheckDisk(ctx, ps.DiskNeed()); !check.OK {
 				run.fail(step, insufficientDisk(check))
 				continue

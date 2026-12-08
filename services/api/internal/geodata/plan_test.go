@@ -75,6 +75,12 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 	if seg.Volumes[0].Name != tasks.VolumeBRouter || seg.Volumes[0].Persistent != startSegmentBytes {
 		t.Fatalf("segments = %+v", seg)
 	}
+	// A new area imports in any case: nothing is conditional.
+	for _, st := range p.Steps {
+		if st.Conditional {
+			t.Fatalf("%s conditional in a new area", st.Step)
+		}
+	}
 	// No measured durations: the start value for the whole area.
 	if p.Basis != BasisDefault || p.Seconds != StartSecondsPerSourceMB*100 {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
@@ -144,6 +150,12 @@ func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
 	}
 	if imp := findStep(t, p, StepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 500*mb {
 		t.Fatalf("reimport database = %+v", imp)
+	}
+	// The import and what follows it run only when the patch finds news.
+	for _, st := range p.Steps {
+		if st.Conditional != (st.Step != StepSourceFetch) {
+			t.Fatalf("conditional %s = %v", st.Step, st.Conditional)
+		}
 	}
 
 	// Too old to patch: planned as a download, flagged unless the op allows it.
