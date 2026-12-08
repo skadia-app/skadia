@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
@@ -19,9 +20,11 @@ type AvailableGeodataArea struct {
 }
 
 // ListAvailableAreas returns the areas this server provides with the
-// features that are in state ok; cells is the bbox rounded outward to whole
-// degrees. Areas being deleted and areas without any usable feature are
-// left out. Reachable with a session only (not registered for API keys).
+// features whose data is in place (geodata.AvailableFeatures): a refresh, a
+// reimport or a failed step does not hide data that is still served. cells
+// is the bbox rounded outward to whole degrees. Areas being deleted and
+// areas without any available feature are left out. Reachable with a
+// session only (not registered for API keys).
 // GET /api/v1/geodata/areas
 func (g *GeodataHandler) ListAvailableAreas(w http.ResponseWriter, r *http.Request) {
 	if _, ok := httputil.RequireUserID(w, r); !ok {
@@ -30,27 +33,27 @@ func (g *GeodataHandler) ListAvailableAreas(w http.ResponseWriter, r *http.Reque
 	if !g.ready(w) {
 		return
 	}
-	views, err := g.areaViews(r.Context(), nil, false)
+	ctx := r.Context()
+	areas, err := geodata.ListAreas(ctx, g.DB)
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	out := make([]AvailableGeodataArea, 0, len(views))
-	for _, v := range views {
-		if v.State == areaStateDeleting {
-			continue
-		}
-		var fs []string
-		for _, f := range geodata.AllFeatures {
-			if st, ok := v.featureStates[f]; ok && st.State == featureStateOK {
-				fs = append(fs, string(f))
-			}
-		}
+	areas = slices.DeleteFunc(areas, func(a geodata.Area) bool { return a.HasOp(geodata.OpDelete) })
+	arts, err := loadAreaArtifacts(ctx, g.DB, geodata.AvailableCellKinds(areas), nil)
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	out := make([]AvailableGeodataArea, 0, len(areas))
+	for _, a := range areas {
+		fs := geodata.AvailableFeatures(a, arts)
 		if len(fs) == 0 {
 			continue
 		}
 		out = append(out, AvailableGeodataArea{
-			Label: v.Label, Kind: v.Kind, Features: fs, SourceTimestamp: v.sourceStamp, Cells: v.BBox.Outward(),
+			Label: a.Label, Kind: a.Kind, Features: geodata.FeatureStrings(fs),
+			SourceTimestamp: a.OSMSourceTimestamp, Cells: a.BBox.Outward(),
 		})
 	}
 	httputil.WriteJSON(w, http.StatusOK, out)
