@@ -157,6 +157,7 @@ func AddGearComponentTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeAddGearComponent,
+		SummaryParams:        []string{"component", "gear", "type"},
 		ExecuteWrite:         executeAddGearComponent,
 	}
 }
@@ -171,6 +172,7 @@ func UpdateGearComponentStatusTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateGearComponentStatus,
+		SummaryParams:        []string{"component", "status"},
 		ExecuteWrite:         executeUpdateGearComponentStatus,
 	}
 }
@@ -185,6 +187,7 @@ func RecordGearServiceEventTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRecordGearServiceEvent,
+		SummaryParams:        []string{"component", "date", "description"},
 		ExecuteWrite:         executeRecordGearServiceEvent,
 	}
 }
@@ -200,6 +203,7 @@ func CreateChainRotationTool() *Tool {
 		IsUserOwned:          true,
 		PrepareWrite:         prepareCreateChainRotation,
 		SummaryForUser:       summarizeCreateChainRotation,
+		SummaryParams:        []string{"count", "gear", "name"},
 		ExecuteWrite:         executeCreateChainRotation,
 	}
 }
@@ -214,6 +218,7 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateGearDefaultPredicates,
+		SummaryParams:        []string{"count", "gear"},
 		ExecuteWrite:         executeUpdateGearDefaultPredicates,
 	}
 }
@@ -229,6 +234,7 @@ func BatchSetActivityGearTool() *Tool {
 		IsUserOwned:          true,
 		PrepareWrite:         prepareBatchSetActivityGear,
 		SummaryForUser:       summarizeBatchSetActivityGear,
+		SummaryParams:        []string{"count", "gear"},
 		ExecuteWrite:         executeBatchSetActivityGear,
 	}
 }
@@ -380,6 +386,20 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 	return map[string]any{"affected_id": event.ID, "gear_id": gearID, "component_id": in.ComponentID, "service_event_id": event.ID, "status": "ok"}, nil
 }
 
+func chainRotationSummary(name, gearName string, count int) WriteSummary {
+	return WriteSummary{
+		Text:   fmt.Sprintf("Create chain rotation %s for gear %s with %d components", name, gearName, count),
+		Params: map[string]any{"name": name, "gear": gearName, "count": count},
+	}
+}
+
+func batchSetGearSummary(gearName string, count int) WriteSummary {
+	return WriteSummary{
+		Text:   fmt.Sprintf("Set gear %s as primary for %d activities", gearName, count),
+		Params: map[string]any{"gear": gearName, "count": count},
+	}
+}
+
 func prepareCreateChainRotation(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 	in, err := parseCreateChainRotationArgs(args)
 	if err != nil {
@@ -390,7 +410,8 @@ func prepareCreateChainRotation(ctx context.Context, deps *Deps, userID string, 
 		return nil, err
 	}
 	return &PreparedWrite{
-		Summary: fmt.Sprintf("Kettenrotation %s für Gear %s mit %d Komponenten anlegen", in.Name, gearName, len(componentNames)),
+		Summary:       chainRotationSummary(in.Name, gearName, len(componentNames)).Text,
+		SummaryParams: chainRotationSummary(in.Name, gearName, len(componentNames)).Params,
 		Preview: map[string]any{
 			"tool":          "create_chain_rotation",
 			"gear_id":       in.GearID,
@@ -534,7 +555,8 @@ func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string,
 		return nil, err
 	}
 	return &PreparedWrite{
-		Summary: fmt.Sprintf("Gear %s für %d Aktivitäten als primary setzen", gearName, selection.Count),
+		Summary:       batchSetGearSummary(gearName, selection.Count).Text,
+		SummaryParams: batchSetGearSummary(gearName, selection.Count).Params,
 		Preview: map[string]any{
 			"kind":           "batch_set_activity_gear",
 			"gear_id":        in.GearID,
@@ -551,84 +573,100 @@ func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string,
 	}, nil
 }
 
-func summarizeAddGearComponent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeAddGearComponent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in addGearComponentArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Komponente %s (%s) zu Gear %s hinzufügen", in.Name, in.Type, gearName), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Add component %s (%s) to gear %s", in.Name, in.Type, gearName),
+		Params: map[string]any{"component": in.Name, "type": in.Type, "gear": gearName},
+	}, nil
 }
 
-func summarizeUpdateGearComponentStatus(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeUpdateGearComponentStatus(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in updateGearComponentStatusArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	name, err := ownedComponentName(ctx, deps, in.ComponentID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Komponentenstatus für %s auf %s setzen", name, in.Status), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Set status of component %s to %s", name, in.Status),
+		Params: map[string]any{"component": name, "status": in.Status},
+	}, nil
 }
 
-func summarizeRecordGearServiceEvent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeRecordGearServiceEvent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in recordGearServiceEventArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	name, err := ownedComponentName(ctx, deps, in.ComponentID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	description := "Service-Ereignis"
-	if in.Description != nil && strings.TrimSpace(*in.Description) != "" {
+	description := ""
+	if in.Description != nil {
 		description = strings.TrimSpace(*in.Description)
 	}
-	return fmt.Sprintf("%s für Komponente %s am %s erfassen", description, name, in.PerformedAt), nil
+	text := description
+	if text == "" {
+		text = "Service event"
+	}
+	return WriteSummary{
+		Text:   fmt.Sprintf("Record %s for component %s on %s", text, name, in.PerformedAt),
+		Params: map[string]any{"description": description, "component": name, "date": in.PerformedAt},
+	}, nil
 }
 
-func summarizeCreateChainRotation(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeCreateChainRotation(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	in, err := parseCreateChainRotationArgs(args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, componentNames, err := validateChainRotationOwnership(ctx, deps, userID, in)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Kettenrotation %s für Gear %s mit %d Komponenten anlegen", in.Name, gearName, len(componentNames)), nil
+	return chainRotationSummary(in.Name, gearName, len(componentNames)), nil
 }
 
-func summarizeUpdateGearDefaultPredicates(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeUpdateGearDefaultPredicates(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in updateGearDefaultPredicatesArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	predicates, err := gearpkg.NormalizeGearDefaultPredicates(in.Predicates)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Default-Prädikate für Gear %s ersetzen (%d Prädikate)", gearName, len(predicates)), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Replace default predicates of gear %s (%d predicates)", gearName, len(predicates)),
+		Params: map[string]any{"gear": gearName, "count": len(predicates)},
+	}, nil
 }
 
-func summarizeBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in batchSetActivityGearArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Gear %s für %d vorbereitete Aktivitäten als primary setzen", gearName, len(in.ActivityIDs)), nil
+	return batchSetGearSummary(gearName, len(in.ActivityIDs)), nil
 }
 
 func requireOwnedComponent(ctx context.Context, deps *WriteExecutionDeps, componentID, userID string) (string, string, error) {

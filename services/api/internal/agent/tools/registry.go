@@ -92,7 +92,17 @@ type Tool struct {
 	Permission           Permission
 	RequiresConfirmation bool
 	AuditMode            AuditMode
-	SummaryForUser       func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error)
+	// SummaryForUser describes a write for the confirmation card. Text is an
+	// English fallback; Params carry the variable parts so the frontend can
+	// render chatPage.confirm.tools.<tool>.summary in the user's language.
+	SummaryForUser func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error)
+	// SummaryParams declares the parameter names SummaryForUser (and
+	// PrepareWrite, when it sets a summary) return. The frontend translation
+	// of the summary must use exactly these {{placeholders}}.
+	SummaryParams []string
+	// SummaryWithoutParams marks a write whose summary text has no variable
+	// parts; SummaryParams is then empty.
+	SummaryWithoutParams bool
 	RequiresAdmin        bool
 	// RateLimitPerHour applies per user and tool in the agent runtime.
 	RateLimitPerHour int
@@ -129,10 +139,18 @@ type ToolCapability struct {
 	Limits            []string
 }
 
+// WriteSummary is the confirmation summary of a write tool: an English
+// fallback sentence plus the parameters of its translated form.
+type WriteSummary struct {
+	Text   string
+	Params map[string]any
+}
+
 type PreparedWrite struct {
-	Summary string
-	Preview any
-	Args    json.RawMessage
+	Summary       string
+	SummaryParams map[string]any
+	Preview       any
+	Args          json.RawMessage
 }
 
 type WriteExecutionDeps struct {

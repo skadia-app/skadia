@@ -82,10 +82,13 @@ type SSEEvent struct {
 	Tools      []string        `json:"tools,omitempty"`
 	Args       json.RawMessage `json:"args,omitempty"`
 	Summary    string          `json:"summary,omitempty"`
-	Preview    any             `json:"preview,omitempty"`
-	Question   string          `json:"question,omitempty"`
-	ExpiresAt  *time.Time      `json:"expires_at_iso,omitempty"`
-	Reason     string          `json:"reason,omitempty"`
+	// SummaryParams are the variable parts of a write confirmation's summary
+	// (chat.tool_confirm_request); Summary is its English fallback.
+	SummaryParams map[string]any `json:"summary_params,omitempty"`
+	Preview       any            `json:"preview,omitempty"`
+	Question      string         `json:"question,omitempty"`
+	ExpiresAt     *time.Time     `json:"expires_at_iso,omitempty"`
+	Reason        string         `json:"reason,omitempty"`
 	// Mode, PreselectedFrom and Evicted describe the tool offer in
 	// chat.tools_loaded.
 	Mode            string            `json:"mode,omitempty"`

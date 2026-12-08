@@ -32,6 +32,7 @@ export interface PersistedConfirmation {
   tool_call_id: string
   tool: string
   summary: string
+  summary_params?: Record<string, string | number>
   preview?: unknown
   expires_at_iso?: string
   status: 'confirmed' | 'declined' | 'expired'

@@ -66,7 +66,7 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	if !ok {
 		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
 	}
-	if err := CheckToolAdmission(tool, req); err != nil {
+	if err := CheckToolAdmission(req); err != nil {
 		return agent.ToolRuntimeResult{}, err
 	}
 	if err := requireAdminAccess(ctx, r.Deps, req.UserID, req.IsAdmin, tool); err != nil {
@@ -106,7 +106,7 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 // in this turn are executable. Write tools additionally pass the user's write
 // permission check in the executor. Test runtimes use it so they admit
 // exactly the calls the production runtime admits.
-func CheckToolAdmission(_ *Tool, req agent.ToolRuntimeRequest) error {
+func CheckToolAdmission(req agent.ToolRuntimeRequest) error {
 	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
 		return fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
 	}
@@ -513,13 +513,14 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 
 	expiresAt := prepared.ExpiresAt
 	if err := sink.Send(agent.SSEEvent{
-		Type:       agent.EventToolConfirmRequest,
-		ID:         req.MessageID,
-		ToolCallID: req.ToolCallID,
-		Tool:       req.ToolName,
-		Summary:    prepared.Summary,
-		Preview:    prepared.Preview,
-		ExpiresAt:  &expiresAt,
+		Type:          agent.EventToolConfirmRequest,
+		ID:            req.MessageID,
+		ToolCallID:    req.ToolCallID,
+		Tool:          req.ToolName,
+		Summary:       prepared.Summary,
+		SummaryParams: prepared.SummaryParams,
+		Preview:       prepared.Preview,
+		ExpiresAt:     &expiresAt,
 	}); err != nil {
 		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

@@ -151,7 +151,7 @@ func (r *fixtureToolRuntime) Execute(_ context.Context, req agent.ToolRuntimeReq
 		record.Error = "unknown tool"
 		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
 	}
-	if err := tools.CheckToolAdmission(tool, req); err != nil {
+	if err := tools.CheckToolAdmission(req); err != nil {
 		record.Error = err.Error()
 		return agent.ToolRuntimeResult{}, err
 	}

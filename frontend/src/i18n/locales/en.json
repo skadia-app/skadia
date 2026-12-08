@@ -7549,7 +7549,130 @@
           }
         }
       },
-      "confirmedDone": "Confirmed"
+      "confirmedDone": "Confirmed",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Update activity '{{activity}}': {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Rename activity '{{activity}}' to '{{title}}'"
+        },
+        "tag_activity": {
+          "summary": "Activity '{{activity}}': {{action}} tag '{{tag}}'"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag '{{tag}}': {{action}} {{count}} activities",
+          "summary_one": "Tag '{{tag}}': {{action}} {{count}} activity",
+          "summary_other": "Tag '{{tag}}': {{action}} {{count}} activities"
+        },
+        "create_tag": {
+          "summary": "Create new tag '{{tag}}' ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Update tag '{{tag}}': {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries"
+        },
+        "merge_tags": {
+          "summary": "Merge tag '{{source}}' into '{{target}}'"
+        },
+        "create_automation_rule": {
+          "summary": "Create new automation rule '{{rule}}' (trigger: {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Update rule '{{rule}}': {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Delete rule '{{rule}}'"
+        },
+        "enable_automation_rule": {
+          "summary": "Enable rule '{{rule}}'"
+        },
+        "disable_automation_rule": {
+          "summary": "Disable rule '{{rule}}'"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Apply rule '{{rule}}' retroactively to all activities"
+        },
+        "start_recompute_activities": {
+          "summary": "Recompute {{count}} activities",
+          "summary_one": "Recompute {{count}} activity",
+          "summary_other": "Recompute {{count}} activities"
+        },
+        "save_planned_route": {
+          "summary": "Save route '{{route}}'"
+        },
+        "create_gear": {
+          "summary": "Create new gear: {{gear}} ({{type}}), components: {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Update gear {{gear}}: {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Retire gear {{gear}}"
+        },
+        "set_activity_gear": {
+          "summary": "Assign gear {{gear}} to activity {{activity}} as primary"
+        },
+        "add_gear_component": {
+          "summary": "Add component {{component}} ({{type}}) to gear {{gear}}"
+        },
+        "update_gear_component_status": {
+          "summary": "Set status of component {{component}} to {{status}}"
+        },
+        "record_gear_service_event": {
+          "summary": "Record {{description}} for component {{component}} on {{date}}"
+        },
+        "create_chain_rotation": {
+          "summary": "Create chain rotation {{name}} for gear {{gear}} with {{count}} components",
+          "summary_one": "Create chain rotation {{name}} for gear {{gear}} with {{count}} component",
+          "summary_other": "Create chain rotation {{name}} for gear {{gear}} with {{count}} components"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Replace default predicates of gear {{gear}} ({{count}} predicates)",
+          "summary_one": "Replace default predicates of gear {{gear}} ({{count}} predicate)",
+          "summary_other": "Replace default predicates of gear {{gear}} ({{count}} predicates)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Set gear {{gear}} as primary for {{count}} activities",
+          "summary_one": "Set gear {{gear}} as primary for {{count}} activity",
+          "summary_other": "Set gear {{gear}} as primary for {{count}} activities"
+        },
+        "record_health_metric": {
+          "summary": "Record {{metric}} = {{value}} for {{date}}"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Create routing profile variant '{{profile}}' from '{{base}}'"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "add",
+          "remove": "remove"
+        },
+        "kind": {
+          "auto_rule": "with auto rule",
+          "plain": "without auto rule"
+        },
+        "zone": {
+          "none": "no zone",
+          "one": "one zone"
+        },
+        "status": {
+          "active": "active",
+          "stored": "stored",
+          "retired": "retired"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "sleep duration (hours)",
+          "weight_kg": "weight (kg)"
+        },
+        "description": {
+          "empty": "Service event"
+        }
+      }
     },
     "toolCard": {
       "preview": "Preview",

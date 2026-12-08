@@ -567,13 +567,16 @@ type persistedLoadedTools struct {
 }
 
 type persistedConfirmation struct {
-	ToolCallID   string `json:"tool_call_id"`
-	Tool         string `json:"tool"`
-	Summary      string `json:"summary"`
-	Preview      any    `json:"preview,omitempty"`
-	ExpiresAtISO string `json:"expires_at_iso,omitempty"`
-	Status       string `json:"status"` // confirmed, declined, expired
-	Reason       string `json:"reason,omitempty"`
+	ToolCallID string `json:"tool_call_id"`
+	Tool       string `json:"tool"`
+	Summary    string `json:"summary"`
+	// SummaryParams are the parameters of the translated summary; Summary is
+	// the English fallback for confirmations stored without them.
+	SummaryParams map[string]any `json:"summary_params,omitempty"`
+	Preview       any            `json:"preview,omitempty"`
+	ExpiresAtISO  string         `json:"expires_at_iso,omitempty"`
+	Status        string         `json:"status"` // confirmed, declined, expired
+	Reason        string         `json:"reason,omitempty"`
 }
 
 type persistedChatMetadata struct {
@@ -785,12 +788,13 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			expiresISO = event.ExpiresAt.UTC().Format(time.RFC3339)
 		}
 		entry := persistedConfirmation{
-			ToolCallID:   event.ToolCallID,
-			Tool:         event.Tool,
-			Summary:      event.Summary,
-			Preview:      event.Preview,
-			ExpiresAtISO: expiresISO,
-			Status:       "pending",
+			ToolCallID:    event.ToolCallID,
+			Tool:          event.Tool,
+			Summary:       event.Summary,
+			SummaryParams: event.SummaryParams,
+			Preview:       event.Preview,
+			ExpiresAtISO:  expiresISO,
+			Status:        "pending",
 		}
 		replaced := false
 		for i := range s.confirmations {

@@ -49,6 +49,7 @@ func RecordHealthMetricTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRecordHealthMetric,
+		SummaryParams:        []string{"date", "metric", "value"},
 		ExecuteWrite:         executeRecordHealthMetric,
 	}
 }
@@ -134,10 +135,10 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 	}
 }
 
-func summarizeRecordHealthMetric(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (string, error) {
+func summarizeRecordHealthMetric(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
 	var args recordHealthMetricArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	date := args.DateISO
 	value := ""
@@ -156,7 +157,10 @@ func summarizeRecordHealthMetric(_ context.Context, _ *Deps, _ string, raw json.
 			value = fmt.Sprintf("%.2f kg", *args.KG)
 		}
 	}
-	return fmt.Sprintf("%s = %s für %s eintragen", args.MetricKind, value, date), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Record %s = %s for %s", args.MetricKind, value, date),
+		Params: map[string]any{"metric": args.MetricKind, "value": value, "date": date},
+	}, nil
 }
 
 func optionalMinutesToSeconds(minutes *int) *int {

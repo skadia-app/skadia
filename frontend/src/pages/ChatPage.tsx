@@ -59,6 +59,7 @@ function chatMessageToStream(msg: ChatMessage, t: TFunction, i18n: I18n): Stream
           toolCallID: c.tool_call_id,
           tool: c.tool,
           summary: c.summary,
+          summaryParams: c.summary_params,
           preview: c.preview,
           expiresAtISO: c.expires_at_iso ?? '',
           sessionID: msg.session_id,
@@ -379,6 +380,7 @@ export default function ChatPage() {
               tool_call_id?: string
               args?: unknown
               summary?: string
+              summary_params?: Record<string, string | number>
               preview?: unknown
               expires_at_iso?: string
               sources?: string[]
@@ -508,6 +510,7 @@ export default function ChatPage() {
                         args: evt.args,
                         preview: evt.preview,
                         summary: evt.summary ?? t('chatPage.inline.confirmAction'),
+                        summaryParams: evt.summary_params,
                         expiresAtISO: evt.expires_at_iso ?? new Date(Date.now() + 5 * 60_000).toISOString(),
                         sessionID: streamSessionId,
                         status: 'pending',
