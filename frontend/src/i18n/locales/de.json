@@ -1452,6 +1452,8 @@
         "already_running": "OSM-Batch-Update läuft bereits",
         "completed": "OSM-Batch-Update abgeschlossen",
         "completed_tiles_skipped_missing_dem": "OSM-Batch-Update abgeschlossen; Tiles übersprungen, weil DEM fehlt",
+        "enrichment_failed": "OSM-Anreicherung nach dem Update von {{patched_regions}} Regionen fehlgeschlagen",
+        "failed": "OSM-Update für {{failed_regions}} Regionen fehlgeschlagen",
         "no_regions_patched": "Keine OSM-Regionen gepatcht",
         "started": "OSM-Batch-Update gestartet"
       }
