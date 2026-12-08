@@ -78,7 +78,9 @@ func measureExposure(t *testing.T, mode, promptMode string) exposureRequestSize 
 // real registry (admin, all write tools enabled) and guards the directory
 // sizes the budget equation was designed for.
 func TestExposureSizes(t *testing.T) {
-	base := tokensOf([]byte(agent.BaseSystemPrompt(agent.ModelProfile{SystemPromptMode: "compact"}, time.Now())))
+	// The first request also carries the turn context in the variable part
+	// of the system prompt; it counts as base, not as directory.
+	base := tokensOf([]byte(agent.BaseSystemPrompt(agent.ModelProfile{SystemPromptMode: "compact"}) + "\n\n" + agent.TurnContext{Today: time.Now()}.Prompt()))
 	full := measureExposure(t, agent.ExposureFull, "compact")
 	index := measureExposure(t, agent.ExposureIndex, "compact")
 	domains := measureExposure(t, agent.ExposureDomains, "compact")

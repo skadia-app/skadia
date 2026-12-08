@@ -126,6 +126,8 @@ type exposureState struct {
 	window  int
 	// basePrompt is the mode-independent rules part of the system prompt.
 	basePrompt string
+	// turn opens the variable part of the system prompt.
+	turn TurnContext
 	// forceFirstTool requires a tool call in the first step (index/domains).
 	forceFirstTool bool
 
@@ -164,13 +166,14 @@ func normalizeExposureMode(mode string) string {
 
 // SelectExposure chooses the exposure mode for a turn from the budget
 // equation F(mode) + P + R + V <= W.
-func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *ModelProfile, window int, basePrompt string, forceFirstTool bool) (*exposureState, error) {
+func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *ModelProfile, window int, basePrompt string, turn TurnContext, forceFirstTool bool) (*exposureState, error) {
 	state := &exposureState{
 		catalog:    catalog,
 		skills:     skills,
 		profile:    profile,
 		window:     window,
 		basePrompt: basePrompt,
+		turn:       turn,
 		source:     map[string]string{},
 		lastUsed:   map[string]int{},
 		protected:  map[string]bool{},
@@ -226,7 +229,7 @@ func (s *exposureState) requiredTokens(mode string, forceFirstTool bool) int {
 	}
 	probe.preloadSkills = nil
 	probe.forceFirstTool = forceFirstTool && mode != ExposureFull
-	fixed := estimatedRequestTokens([]conversationMessage{{Role: "system", Content: probe.systemPrompt()}}, probe.activeDefs(), 0)
+	fixed := estimatedRequestTokens([]conversationMessage{probe.systemMessage()}, probe.activeDefs(), 0)
 	required := fixed + s.responseTokens() + exposureReserveTokens(s.window)
 	if mode != ExposureFull {
 		required += exposureMinPreloadTokens
@@ -240,7 +243,7 @@ func (s *exposureState) modeFits(mode string, forceFirstTool bool) bool {
 
 // currentTokens is F + P for the current offer (system prompt and tools).
 func (s *exposureState) currentTokens() int {
-	return estimatedRequestTokens([]conversationMessage{{Role: "system", Content: s.systemPrompt()}}, s.activeDefs(), 0)
+	return estimatedRequestTokens([]conversationMessage{s.systemMessage()}, s.activeDefs(), 0)
 }
 
 func (s *exposureState) fits() bool {
@@ -444,7 +447,9 @@ func (s *exposureState) evictOne() (string, bool) {
 }
 
 // activeDefs returns the tool definitions offered to the model in order:
-// meta tools, then loaded tools in load order (full mode: by name).
+// meta tools, then loaded tools in load order, i.e. basic kit, preselection,
+// load_tools (full mode: all visible tools by name). The order only changes
+// when a tool is loaded or evicted, so it is stable between steps otherwise.
 func (s *exposureState) activeDefs() []llmwire.ToolDefinition {
 	if s.answerWithoutTools {
 		return nil
@@ -562,39 +567,92 @@ func (s *exposureState) areaTools(area string) []ToolInfo {
 
 // --- system prompt ------------------------------------------------------------
 
+// A request is built in this order, so that its stable prefix can be cached:
+// tool definitions (offeredDefs), the fixed part of the system prompt, the
+// variable part, then the conversation. In full mode the tool definitions and
+// the fixed part are byte-identical over the steps of a turn and over turns
+// with the same visible tools; in index and domains mode they stay the same
+// between the steps of a turn until load_tools or eviction changes the offer.
+
+// systemMessage returns the system message: the fixed part as Content and
+// the variable part as SystemSuffix.
+func (s *exposureState) systemMessage() conversationMessage {
+	return conversationMessage{Role: "system", Content: s.fixedPrompt(), SystemSuffix: s.variablePrompt()}
+}
+
+// systemPrompt returns the whole system prompt as the model sees it.
 func (s *exposureState) systemPrompt() string {
-	parts := []string{s.basePrompt}
+	return joinSystemPrompt(s.fixedPrompt(), s.variablePrompt())
+}
+
+// fixedPrompt is the part of the system prompt that depends only on the mode,
+// the visible tools and the profile: rules, directory, the disabled-writes
+// hint, and in full mode all skills with their examples.
+func (s *exposureState) fixedPrompt() string {
+	sections := []string{s.basePrompt}
 	switch s.mode {
 	case ExposureIndex:
-		parts = append(parts, "", s.toolDirectory())
+		sections = append(sections, s.toolDirectory())
 	case ExposureDomains:
-		parts = append(parts, "", s.areaDirectory())
+		sections = append(sections, s.areaDirectory())
 	}
 	if hint := s.disabledWritesHint(); hint != "" {
-		parts = append(parts, "", hint)
+		sections = append(sections, hint)
 	}
-	promptSkills := s.promptSkills()
-	for _, skill := range promptSkills {
-		parts = append(parts, "", skill.ToContextString())
+	if s.mode == ExposureFull {
+		sections = append(sections, s.skillSections(s.allSkills())...)
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+// variablePrompt is the part of the system prompt that changes per turn: the
+// turn context, and in index and domains mode the preselected skills with
+// their examples.
+func (s *exposureState) variablePrompt() string {
+	sections := []string{}
+	if turn := s.turn.Prompt(); turn != "" {
+		sections = append(sections, turn)
+	}
+	if s.mode != ExposureFull {
+		sections = append(sections, s.skillSections(s.preloadSkills)...)
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+// joinSystemPrompt joins the fixed and the variable part of a system prompt.
+// Backends without explicit cache breakpoints get one text whose prefix is
+// the fixed part.
+func joinSystemPrompt(fixed, variable string) string {
+	if variable == "" {
+		return fixed
+	}
+	if fixed == "" {
+		return variable
+	}
+	return fixed + "\n\n" + variable
+}
+
+// skillSections renders skill texts followed by the profile's examples from
+// those skills.
+func (s *exposureState) skillSections(skills []*Skill) []string {
+	sections := make([]string, 0, len(skills)+1)
+	for _, skill := range skills {
+		sections = append(sections, skill.ToContextString())
 	}
 	if s.profile != nil && s.profile.FewShotCount > 0 {
-		exampleSkills := promptSkills
+		exampleSkills := skills
 		if s.profile.SystemPromptMode == "compact" {
 			exampleSkills = skillsWithoutRoutingExamples(exampleSkills)
 		}
 		if examples := collectFewShots(exampleSkills, s.profile.FewShotCount); len(examples) > 0 {
-			parts = append(parts, "", formatPromptFewShots(examples))
+			sections = append(sections, formatPromptFewShots(examples))
 		}
 	}
-	return strings.Join(parts, "\n")
+	return sections
 }
 
-// promptSkills returns all skills in name order in full mode, otherwise the
-// preselected skills.
-func (s *exposureState) promptSkills() []*Skill {
-	if s.mode != ExposureFull {
-		return s.preloadSkills
-	}
+// allSkills returns all skills in name order (full mode).
+func (s *exposureState) allSkills() []*Skill {
 	names := make([]string, 0, len(s.skills))
 	for name := range s.skills {
 		names = append(names, name)

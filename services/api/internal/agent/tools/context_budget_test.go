@@ -155,12 +155,13 @@ func estimateChatRequestTokensForTest(messages []llmwire.ChatMessage, tools []ll
 	return (len(raw)+2)/3 + maxTokens
 }
 
-// systemPromptForTest builds the rules part of the system prompt plus the
-// given skill texts, as the agent sends them for preselected areas.
+// systemPromptForTest builds the rules part of the system prompt, the turn
+// context and the given skill texts, as the agent sends them for preselected
+// areas.
 func systemPromptForTest(profile agent.ModelProfile, skills []*agent.Skill, today time.Time) string {
-	parts := []string{agent.BaseSystemPrompt(profile, today)}
+	parts := []string{agent.BaseSystemPrompt(profile), agent.TurnContext{Today: today}.Prompt()}
 	for _, skill := range skills {
-		parts = append(parts, "", skill.ToContextString())
+		parts = append(parts, skill.ToContextString())
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n\n")
 }
