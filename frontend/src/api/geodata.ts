@@ -70,6 +70,8 @@ export const GEO_ERROR_CODES = {
   insufficientDisk: 'insufficient_disk',
   sourceTooOld: 'source_too_old',
   sourceMissing: 'source_missing',
+  /** The upstream catalogue dropped the region: the file stays, updates are impossible. */
+  sourceGone: 'source_gone',
   noData: 'no_data',
   failedBeforeAdoption: 'failed_before_adoption',
   categoriesUnknown: 'categories_unknown',
@@ -378,8 +380,16 @@ export async function planGeodataChanges(changes: GeoPlanChange[]): Promise<GeoP
   return apiClient<GeoPlan>(`${BASE}/plan`, { method: 'POST', body: { changes } })
 }
 
-export async function createGeoArea(req: CreateGeoAreaRequest): Promise<GeoArea> {
-  return apiClient<GeoArea>(`${BASE}/areas`, { method: 'POST', body: req })
+/**
+ * 201 body of POST /areas. A rectangle also reports the warnings of the
+ * source choice; its chosen sources are the area's own `sources`.
+ */
+export interface GeoAreaCreated extends GeoArea {
+  warnings?: GeoPlanWarning[] | null
+}
+
+export async function createGeoArea(req: CreateGeoAreaRequest): Promise<GeoAreaCreated> {
+  return apiClient<GeoAreaCreated>(`${BASE}/areas`, { method: 'POST', body: req })
 }
 
 /** `confirm` is required when the patch removes `osm_data` (its map data is deleted). */

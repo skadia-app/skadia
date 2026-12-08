@@ -2,7 +2,7 @@
 // (several catalogue regions at once, or a rectangle drawn on a map),
 // features with presets and requirements, automatic updates, categories as
 // an expert option, and the plan of the change ("Was passiert").
-import { useId, useMemo, useState } from 'react'
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, X } from 'lucide-react'
@@ -52,6 +52,7 @@ import {
   featureHelp,
   featureLabel,
   geodataApiErrorText,
+  planWarningText,
   regionName,
 } from './geodataLabels'
 
@@ -62,6 +63,7 @@ const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 const NEW_RECTANGLE_PLAN_ID = 'new-1'
 
 type AddTab = 'catalog' | 'bbox'
+const ADD_TABS: readonly AddTab[] = ['catalog', 'bbox']
 
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
@@ -175,6 +177,21 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
   const [tab, setTab] = useState<AddTab>('catalog')
+  const tabRefs = useRef<Partial<Record<AddTab, HTMLButtonElement | null>>>({})
+
+  // WAI-ARIA tabs: arrows and Home/End move the selection and the focus together.
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: AddTab) => {
+    const i = ADD_TABS.indexOf(current)
+    let next: AddTab | null = null
+    if (e.key === 'ArrowRight') next = ADD_TABS[(i + 1) % ADD_TABS.length]
+    else if (e.key === 'ArrowLeft') next = ADD_TABS[(i - 1 + ADD_TABS.length) % ADD_TABS.length]
+    else if (e.key === 'Home') next = ADD_TABS[0]
+    else if (e.key === 'End') next = ADD_TABS[ADD_TABS.length - 1]
+    if (!next) return
+    e.preventDefault()
+    setTab(next)
+    tabRefs.current[next]?.focus()
+  }
   const [regionIds, setRegionIds] = useState<string[]>([])
   const [bbox, setBBox] = useState<GeoBBox | null>(null)
   const [rectLabel, setRectLabel] = useState('')
@@ -290,12 +307,13 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
   }
 
   const saveMutation = useMutation({
-    mutationFn: async (): Promise<number> => {
+    mutationFn: async (): Promise<{ count: number; warnings: string[] }> => {
       const override = plan && !plan.ok && ignoreDisk ? { ignore_disk_check: true } : {}
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
-        await createGeoArea({ ...rectangleBody(), ...override })
-        return 1
+        const created = await createGeoArea({ ...rectangleBody(), ...override })
+        const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
+        return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)) }
       }
       if (mode === 'add') {
         if (regionIds.length === 0) throw new Error('no region')
@@ -309,13 +327,13 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
           }
           created.push(id)
         }
-        return created.length
+        return { count: created.length, warnings: [] }
       }
       if (!area) throw new Error('no area')
       await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
-      return 1
+      return { count: 1, warnings: [] }
     },
-    onSuccess: count => {
+    onSuccess: ({ count, warnings }) => {
       invalidateAreas()
       addToast({
         type: 'success',
@@ -326,6 +344,14 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
               : t('geodata.dialog.added')
             : t('geodata.dialog.saved'),
       })
+      if (warnings.length > 0) {
+        addToast({
+          type: 'warning',
+          title: t('geodata.dialog.createWarnings'),
+          message: warnings.join(' '),
+          duration: 0,
+        })
+      }
       onClose()
     },
     onError: err => {
@@ -420,11 +446,16 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                 aria-label={t('geodata.dialog.tabsLabel')}
                 className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800"
               >
-                {(['catalog', 'bbox'] as const).map(key => (
+                {ADD_TABS.map(key => (
                   <button
                     key={key}
+                    ref={el => {
+                      tabRefs.current[key] = el
+                    }}
                     type="button"
                     role="tab"
+                    tabIndex={tab === key ? 0 : -1}
+                    onKeyDown={e => onTabKeyDown(e, key)}
                     id={`${tabsId}-tab-${key}`}
                     aria-selected={tab === key}
                     aria-controls={`${tabsId}-panel-${key}`}
