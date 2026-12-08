@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
@@ -9,6 +10,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import { EditorMap } from '@/components/editor/EditorMap'
 import { TrimSplitControls } from '@/components/editor/TrimSplitControls'
+import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -244,6 +246,14 @@ export default function ActivityEditorPage() {
     queryKey: ['activity', id],
     queryFn: () => fetchActivity(id!),
     enabled: !!id,
+  })
+
+  // Value check of the edited activity: settles the split in one step (the
+  // transition is followed by status polling) and invalidates both parts.
+  const valueCheck = useActivityValueCheck(id)
+  useValueCheckSettle(id, valueCheck, {
+    groupId: activity?.recording_group_id,
+    parentId: activity?.parent_id,
   })
 
   const { data: streams = [], isLoading: streamsLoading } = useQuery({
@@ -585,7 +595,7 @@ export default function ActivityEditorPage() {
           showMoreEdit={false}
           onClose={() => setQuickEditOpen(false)}
           onSaved={updated => {
-            queryClient.setQueryData(['activity', activity.id], updated)
+            setActivityDetail(queryClient, activity.id, updated)
           }}
         />
       )}

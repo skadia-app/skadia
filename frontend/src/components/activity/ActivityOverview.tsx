@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { Activity, RecordingGroup } from '@/api/types'
 import type { BestEffortRanked, NearMiss } from '@/api/bestEfforts'
+import type { ValueCheck } from '@/api/valueCheck'
 import ActivityActionBar from '@/components/activity/ActivityActionBar'
 import ActivityContextCard from '@/components/activity/ActivityContextCard'
 import ActivitySourceTabs from '@/components/activity/ActivitySourceTabs'
@@ -9,6 +10,8 @@ import { StatsGrid } from '@/components/activity/StatsGrid'
 interface ActivityOverviewProps {
   activity: Activity
   recordingGroup?: RecordingGroup | null
+  /** From useActivityValueCheck; null for a multisport parent. */
+  valueCheck?: ValueCheck | null
   activeActivityId?: string
   onActiveActivityChange?: (activityId: string) => void
   bestEfforts: BestEffortRanked[]

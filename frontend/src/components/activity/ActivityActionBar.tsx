@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
 import { apiDownload } from '@/api/client'
@@ -452,7 +453,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
         open={quickEditOpen}
         onClose={() => setQuickEditOpen(false)}
         onSaved={updated => {
-          queryClient.setQueryData(['activity', activity.id], updated)
+          setActivityDetail(queryClient, activity.id, updated)
           setQuickEditOpen(false)
         }}
       />

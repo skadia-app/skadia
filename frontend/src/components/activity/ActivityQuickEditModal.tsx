@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Loader2, Pencil, Save, X } from 'lucide-react'
@@ -251,7 +252,7 @@ export default function ActivityQuickEditModal({
         updated = await updateActivity(activity.id, patch)
         savedAny = true
       }
-      queryClient.setQueryData(['activity', activity.id], updated)
+      setActivityDetail(queryClient, activity.id, updated)
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       onSaved(updated)
@@ -260,7 +261,7 @@ export default function ActivityQuickEditModal({
       if (savedAny) {
         try {
           const current = await fetchActivity(activity.id)
-          queryClient.setQueryData(['activity', activity.id], current)
+          setActivityDetail(queryClient, activity.id, current)
           queryClient.invalidateQueries({ queryKey: ['activities'] })
           setDraft(activityQuickEditDraftFromActivity(current))
           setDraftDirty(false)

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import { Pencil } from 'lucide-react'
 import { useClickOutside } from '@/hooks/useClickOutside'
@@ -92,7 +93,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
   const mutation = useMutation({
     mutationFn: (title: string) => updateActivity(activity.id, { title }),
     onSuccess: updated => {
-      queryClient.setQueryData(['activity', activity.id], updated)
+      setActivityDetail(queryClient, activity.id, updated)
       setEditing(false)
     },
   })
@@ -140,7 +141,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
         return
       }
       // Synchronous 200 response (legacy/fallback)
-      queryClient.setQueryData(['activity', activity.id], result)
+      setActivityDetail(queryClient, activity.id, result)
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
@@ -925,7 +926,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
           open={quickEditOpen}
           onClose={() => setQuickEditOpen(false)}
           onSaved={updated => {
-            queryClient.setQueryData(['activity', activity.id], updated)
+            setActivityDetail(queryClient, activity.id, updated)
             queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
           }}
         />

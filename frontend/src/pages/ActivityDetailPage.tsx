@@ -67,6 +67,7 @@ import { RadarSummary } from '@/components/activity/RadarSummary'
 import { RadarDensityChart } from '@/components/activity/RadarDensityChart'
 import { SensorList } from '@/components/activity/SensorList'
 import ActivityOverview from '@/components/activity/ActivityOverview'
+import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import TrackMap, {
   type HighlightedPoi,
   type HighlightedPoiHoverKind,
@@ -598,6 +599,15 @@ export default function ActivityDetailPage() {
     staleTime: 5 * 60 * 1000,
   })
 
+  // The value check lives in its own query (never read from the detail) and
+  // is passed down; settle edges refresh everything computed from it.
+  const valueCheck = useActivityValueCheck(activeActivityId)
+  useValueCheckSettle(activeActivityId, valueCheck, {
+    groupId: recordingGroup?.id,
+    memberIds: recordingGroup?.members.map(m => m.activity_id),
+    parentId: activity?.parent_id,
+  })
+
   const { data: bestEffortsData } = useQuery({
     queryKey: ['activity-best-efforts', activeActivityId],
     queryFn: () => fetchActivityBestEfforts(activeActivityId!),
@@ -684,6 +694,7 @@ export default function ActivityDetailPage() {
       <ActivityOverview
         activity={activity}
         recordingGroup={recordingGroup}
+        valueCheck={valueCheck}
         activeActivityId={activeActivityId}
         onActiveActivityChange={nextId => {
           setActiveActivityId(nextId)
@@ -1146,7 +1157,7 @@ export default function ActivityDetailPage() {
       />
 
       {/* Data corrections (elevation + distance) */}
-      <DataCorrectionsSection activity={activity} />
+      <DataCorrectionsSection activity={activity} valueCheck={valueCheck} />
 
       {/* Detected laps */}
       <DetectedLapsTable activityId={activity.id} sportType={activity.sport_type} />
