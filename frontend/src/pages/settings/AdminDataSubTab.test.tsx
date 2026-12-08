@@ -325,6 +325,16 @@ describe('AdminDataSubTab', () => {
     expect(mocks.action).not.toHaveBeenCalled()
   })
 
+  it('names the reason when the server refuses the preview of an action', async () => {
+    const { ApiError } = await import('@/api/client')
+    mocks.plan.mockRejectedValue(new ApiError(409, '', { error: 'area_deleting' }))
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
+    expect(await screen.findByText('So nicht möglich: Das Gebiet wird gerade entfernt.')).toBeInTheDocument()
+    expect(mocks.action).not.toHaveBeenCalled()
+  })
+
   it('retries a failed removal', async () => {
     mocks.areas = [
       makeArea({ state: 'deleting', requested_ops: ['delete'], last_error: { code: 'osm_remove_failed' } }),
