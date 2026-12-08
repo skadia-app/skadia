@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -637,5 +638,42 @@ func TestPlan_ExtractStep(t *testing.T) {
 	imp, _ = b.plan.Step(StepOSMImport)
 	if imp.Volumes[0].Transient != int64(startFilteredPerSourceByte*60*mb) {
 		t.Fatalf("import after extract = %+v", imp)
+	}
+}
+
+// A refresh or reimport of an installed area whose source no longer exists
+// upstream warns source_gone; the area's other work does not.
+func TestPlan_SourceGoneWarns(t *testing.T) {
+	if r, ok := osm.RegionByID("san-marino"); !ok || !r.SourceMissing {
+		t.Fatalf("san-marino: %+v", r)
+	}
+	gone := func(warns []PlanWarning) bool {
+		return slices.ContainsFunc(warns, func(w PlanWarning) bool {
+			return w.Code == WarnSourceGone && w.Params["area"] == "san-marino" && w.Params["source"] == "san-marino"
+		})
+	}
+	base := adoptedArea(FeatureOSMData)
+	base.ID, base.SourceIDs = "san-marino", []string{"san-marino"}
+	base.OSMImportedSources = map[string]ImportedSource{"san-marino": base.OSMImportedSources["tl"]}
+	in := planTestInputs(true)
+	in.sources["san-marino"] = in.sources["tl"]
+	in.sizes["san-marino"] = in.sizes["tl"]
+
+	now := time.Now()
+	refresh := base
+	refresh.RefreshRequestedAt = &now
+	if _, warns := planSteps(refresh, in, rates{}, nil); !gone(warns) {
+		t.Fatalf("refresh warns %+v", warns)
+	}
+	reimport := base
+	reimport.DesiredRev, reimport.RequestedOps = 2, []Op{OpReimport}
+	if _, warns := planSteps(reimport, in, rates{}, nil); !gone(warns) {
+		t.Fatalf("reimport warns %+v", warns)
+	}
+	// A new feature only (no refresh, no reimport): no warning.
+	other := base
+	other.DesiredRev, other.Features = 2, []Feature{FeatureOSMData, FeatureElevation}
+	if _, warns := planSteps(other, in, rates{}, nil); gone(warns) {
+		t.Fatalf("feature change warns %+v", warns)
 	}
 }

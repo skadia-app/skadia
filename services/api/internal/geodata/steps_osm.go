@@ -356,8 +356,9 @@ func pipelineStepError(err error) error {
 // continued when a part with a stored validator exists; a refresh patches a
 // present source with the stored replication URL and sequence. A source too
 // old to patch is downloaded when redownload_if_too_old is captured,
-// otherwise the area fails with source_too_old. The step writes the
-// geo_sources rows itself.
+// otherwise the area fails with source_too_old. A download or patch due for
+// a source no longer offered upstream fails with source_gone and keeps the
+// file. The step writes the geo_sources rows itself.
 func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
 	if !a.HasFeature(FeatureOSMData) {
@@ -414,9 +415,16 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 			}
 			slog.Warn("geodata: source file on disk is not readable, downloading it again", "source", id, "error", herr)
 		}
+		download := !present || in.Work.HasOp(OpRedownload)
+		if (download || in.Work.RefreshAt != nil) && sourceGone(id) {
+			// The entry no longer exists upstream: its URLs lead nowhere.
+			// Keep the file on disk and let an admin decide.
+			return res, &StepError{Code: CodeSourceGone, Params: map[string]any{"area": a.ID, "source": id},
+				Message: "source " + id + " no longer exists upstream; recreate the area from other sources"}
+		}
 		var size int64
 		switch {
-		case !present || in.Work.HasOp(OpRedownload):
+		case download:
 			kinds[FetchDownload] = true
 			size, err = s.download(ctx, src, path, prog)
 		case in.Work.RefreshAt != nil:
@@ -453,6 +461,13 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 		}
 	}
 	return res, nil
+}
+
+// sourceGone reports whether the catalogue marks the source as no longer
+// existing upstream (source_missing).
+func sourceGone(id string) bool {
+	r, ok := osm.RegionByID(id)
+	return ok && r.SourceMissing
 }
 
 // download fetches one source file and records it as present. It returns

@@ -3,6 +3,7 @@ package geodata
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,5 +124,44 @@ func TestSteps_SourceRecordKeepsCatalogueUpdatesURL(t *testing.T) {
 	}
 	if s := e.source("st-header-url"); s.ReplicationURL == nil || *s.ReplicationURL != "https://example.invalid/updates" {
 		t.Fatalf("outside catalogue: %+v", s)
+	}
+}
+
+// An installed area whose source no longer exists upstream keeps its file
+// and fails with source_gone when a patch or a download is due; without one
+// there is nothing to do.
+func TestSteps_SourceGoneKeepsTheFile(t *testing.T) {
+	const id = "san-marino"
+	if r, ok := osm.RegionByID(id); !ok || !r.SourceMissing {
+		t.Fatalf("catalogue entry %s: %+v", id, r)
+	}
+	e := newStepEnv(t)
+	a := e.h.addArea(id, FeatureOSMData)
+	path := e.writeFile(id+"-latest.osm.pbf", 4096)
+	e.h.exec(`UPDATE geo_sources SET state = 'present', size_bytes = 4096, sequence = 4200,
+	          replication_url = 'https://example.invalid/updates' WHERE id = $1`, id)
+
+	gone := func(err error) bool {
+		se, ok := errors.AsType[*StepError](err)
+		return ok && se.Code == CodeSourceGone && se.Params["area"] == id && se.Params["source"] == id && NeedsDecision(se.Code)
+	}
+	if res, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil || !res.NoWork {
+		t.Fatalf("nothing due: %+v %v", res, err)
+	}
+	now := time.Now()
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1, RefreshAt: &now}}); !gone(err) {
+		t.Fatalf("refresh: %v", err)
+	}
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 2, Ops: []Op{OpRedownload}}}); !gone(err) {
+		t.Fatalf("redownload: %v", err)
+	}
+	if len(e.fetch.patches) != 0 || len(e.fetch.downloads) != 0 {
+		t.Fatalf("fetched: patches %v downloads %d", e.fetch.patches, len(e.fetch.downloads))
+	}
+	if fileGone(t, path) {
+		t.Fatal("source file removed")
+	}
+	if s := e.source(id); s.State != SourcePresent || *s.Sequence != 4200 {
+		t.Fatalf("source changed: %+v", s)
 	}
 }
