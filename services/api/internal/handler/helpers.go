@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"log/slog"
 	"math"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // nilIfNaN returns nil when f is NaN, otherwise a pointer to f.
@@ -41,25 +39,4 @@ func (h *Handler) requireActivity(w http.ResponseWriter, r *http.Request, userID
 		return nil, "", false
 	}
 	return activity, activityID, true
-}
-
-// startResetJob creates a background job for one activity and runs it under
-// shutdown.Go (reset and correction endpoints alike). Writes 202 Accepted
-// with job_id on success.
-func (h *Handler) startResetJob(
-	w http.ResponseWriter, r *http.Request,
-	userID, activityID string, activityName *string, jobType string,
-	progressTotal int64,
-	runFn func(jobID, activityID, userID string),
-) {
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, jobType, &activityID, activityName, progressTotal)
-	if err != nil {
-		slog.Error("insert background job failed", "type", jobType, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create job", r.URL.Path)
-		return
-	}
-	shutdown.Go(jobID, func(_ context.Context) {
-		runFn(jobID, activityID, userID)
-	})
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
 }

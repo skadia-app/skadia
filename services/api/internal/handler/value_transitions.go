@@ -53,6 +53,10 @@ var valueTransitionTargets = map[transitionKey]valueTransitionTarget{
 	{metric: valuecheck.MetricElevation, target: valuecheck.SourceFile}:      runElevationSwitchBack,
 	{metric: valuecheck.MetricElevation, target: valuecheck.SourceRecording}: runElevationSwitchBack,
 	{metric: valuecheck.MetricElevation, target: ""}:                         runElevationSwitchBack,
+
+	{metric: valuecheck.MetricDistance, target: valuecheck.SourceGPS}:  runDistanceGPSTransition,
+	{metric: valuecheck.MetricDistance, target: valuecheck.SourceFile}: runDistanceFileTransition,
+	{metric: valuecheck.MetricDistance, target: ""}:                    runDistanceFileTransition,
 }
 
 // failed_code values of the elevation model transition.
@@ -146,6 +150,74 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 	}
 	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
 	return database.TransitionResult{}
+}
+
+// queuedDecisionResult maps the outcome of ApplyQueuedValueDecision to the
+// transition's result: a refused decision is permanent, a deleted activity
+// has nothing left to do.
+func queuedDecisionResult(err error) database.TransitionResult {
+	switch {
+	case errors.Is(err, database.ErrValueTransitionSuperseded):
+		return database.TransitionResult{Err: err, Superseded: true}
+	case errors.Is(err, database.ErrActivityNotFound):
+		return database.TransitionResult{}
+	case errors.Is(err, database.ErrValueSourceUnavailable):
+		return database.TransitionResult{FailedCode: valueTransitionCodeSourceGone, Err: err, Permanent: true}
+	case errors.Is(err, database.ErrValueCheckNotApplicable):
+		return database.TransitionResult{FailedCode: valueTransitionCodeNotApplies, Err: err, Permanent: true}
+	}
+	return database.TransitionResult{Err: err}
+}
+
+// applyQueuedDistanceDecision applies the transition's decision under the
+// stream lock and the transition's row lock and refreshes the .meta
+// companion.
+func applyQueuedDistanceDecision(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
+	ch, err := h.DB.ApplyQueuedValueDecision(ctx, item, database.TotalsOptions{})
+	if err != nil && ch.ActivityID == "" {
+		return queuedDecisionResult(err)
+	}
+	if err != nil {
+		// Committed; only a follow-up step (AfterTotalsChange) failed.
+		slog.Error("value_transition: follow-up after the distance decision failed", "activity_id", item.ActivityID, "error", err)
+	}
+	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
+	return database.TransitionResult{}
+}
+
+// runDistanceGPSTransition makes the cleaned GPS distance the effective
+// distance (user decision gps).
+func runDistanceGPSTransition(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
+	return applyQueuedDistanceDecision(ctx, h, item)
+}
+
+// runDistanceFileTransition makes the imported file distance (target file)
+// or the policy (target "") the effective distance. While the stored file
+// distance is unknown it first re-parses the original (streams and metrics,
+// which records the file distance and never changes a decision); a
+// transition superseded meanwhile skips that work. A missing original fails
+// permanently with no_original_file, an unparsable one with parse_failed.
+func runDistanceFileTransition(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
+	unknown, err := h.DB.ValueFileUnknown(ctx, item.ActivityID, valuecheck.MetricDistance)
+	if err != nil {
+		return database.TransitionResult{Err: err}
+	}
+	if unknown {
+		if err := h.DB.ValueTransitionCurrent(ctx, item); err != nil {
+			return database.TransitionResult{Err: err, Superseded: errors.Is(err, database.ErrValueTransitionSuperseded)}
+		}
+		scope := map[string]bool{"streams": true, "metrics": true}
+		if err := h.reprocessActivity(ctx, item.ActivityID, item.UserID, scope, 0, false, nil); err != nil {
+			switch {
+			case errors.Is(err, errReprocessParse):
+				return database.TransitionResult{FailedCode: valueTransitionCodeParseFailed, Err: err, Permanent: true}
+			case classifyOriginalFileError(err).permanent:
+				return database.TransitionResult{FailedCode: valueTransitionCodeNoOriginal, Err: err, Permanent: true}
+			}
+			return database.TransitionResult{Err: err}
+		}
+	}
+	return applyQueuedDistanceDecision(ctx, h, item)
 }
 
 // errOriginalReplaced: the activity's original file changed between

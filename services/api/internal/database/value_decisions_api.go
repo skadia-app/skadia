@@ -274,6 +274,11 @@ func (db *DB) SetActivityValueDecision(ctx context.Context, activityID string, u
 		if ud.Metric == valuecheck.MetricElevation && elevSource != nil && *elevSource == string(valuecheck.SourceDEM) {
 			return ErrValueDEMTransition
 		}
+		// A synchronous decision is the user's latest request: it replaces
+		// a queued transition of the metric.
+		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
+			return err
+		}
 		var err error
 		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud})
 		return err

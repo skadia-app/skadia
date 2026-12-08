@@ -166,9 +166,8 @@ func (h *Handler) PutActivityValueDecision(w http.ResponseWriter, r *http.Reques
 	}
 	ud := database.UserDecision{Metric: m, Source: src, SourceActivityID: req.SourceActivityID, IfVersion: ifVersion}
 	if m == valuecheck.MetricDistance && src == valuecheck.SourceFile {
-		if h.startDistanceFileJobIfUnknown(w, r, userID, activity, ifVersion, h.runDistanceResetJob) {
-			return
-		}
+		h.requestDistanceDecision(w, r, userID, activity.ID, ud)
+		return
 	}
 	h.applyValueDecision(w, r, userID, activity.ID, ud)
 }
@@ -184,9 +183,9 @@ func (h *Handler) DeleteActivityValueDecision(w http.ResponseWriter, r *http.Req
 	}
 	if m == valuecheck.MetricDistance {
 		// Without a decision the file distance applies, so it must be known.
-		if h.startDistanceFileJobIfUnknown(w, r, userID, activity, ifVersion, h.runDistanceClearJob) {
-			return
-		}
+		h.requestDistanceDecision(w, r, userID, activity.ID,
+			database.UserDecision{Metric: m, Clear: true, IfVersion: ifVersion})
+		return
 	}
 	h.applyValueDecision(w, r, userID, activity.ID, database.UserDecision{Metric: m, Clear: true, IfVersion: ifVersion})
 }
@@ -208,42 +207,52 @@ func (h *Handler) AcknowledgeActivityValueDecision(w http.ResponseWriter, r *htt
 	h.writeValueCheckState(w, r, activity.ID, m)
 }
 
-// startDistanceFileJobIfUnknown starts run as a distance_reset job when the
-// stored file distance is unknown (a correction carried over from before
-// value decisions) and reports whether it wrote the response: 202 with the
-// job, 409 on a version mismatch, 422 without a readable original file,
-// 500 on a database error. It returns false when the file distance is
-// known and the caller goes on synchronously.
-func (h *Handler) startDistanceFileJobIfUnknown(w http.ResponseWriter, r *http.Request, userID string, activity *model.Activity, ifVersion *int, run func(jobID, activityID, userID string)) bool {
-	unknown, err := h.DB.ValueFileUnknown(r.Context(), activity.ID, valuecheck.MetricDistance)
-	if err != nil {
-		slog.Error("value decision: read file value failed", "activity_id", activity.ID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return true
-	}
-	if !unknown {
-		return false
-	}
-	if ifVersion != nil {
-		// The job re-parses the file first, which changes the row; check
-		// the condition now.
-		v, err := h.DB.ValueDecisionVersion(r.Context(), activity.ID, valuecheck.MetricDistance)
+// requestDistanceDecision records a distance decision (file, gps or clear)
+// through the value transitions and writes the response: 202 with the
+// user's value_transition job when the decision needs background work (gps
+// always, file or clear while the stored file distance is unknown), else
+// 200 with the value check after the decision was stored at once. 409 on a
+// version mismatch, 422 no_original_file when the unknown file distance
+// cannot be restored because no original file is readable.
+func (h *Handler) requestDistanceDecision(w http.ResponseWriter, r *http.Request, userID, activityID string, ud database.UserDecision) {
+	restorable := true
+	if ud.Source != valuecheck.SourceGPS {
+		unknown, err := h.DB.ValueFileUnknown(r.Context(), activityID, valuecheck.MetricDistance)
+		if err == nil && unknown {
+			restorable, err = h.originalFileReadable(r.Context(), activityID)
+		}
 		if err != nil {
-			slog.Error("value decision: read version failed", "activity_id", activity.ID, "error", err)
+			slog.Error("value decision: read file value failed", "activity_id", activityID, "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-			return true
-		}
-		if v != *ifVersion {
-			h.writeValueDecisionError(w, r, activity.ID, database.ErrValueDecisionVersion)
-			return true
+			return
 		}
 	}
-	if !h.requireReadableOriginalFile(w, r, activity.ID,
-		"the imported distance is not stored and the original file cannot be read, so it cannot be restored") {
-		return true
+	queued, ch, err := h.DB.RequestDistanceTransition(r.Context(), activityID, userID, ud, restorable)
+	switch {
+	case err == nil:
+	case ch.ActivityID != "":
+		// Committed; only a follow-up step (AfterTotalsChange) failed.
+		slog.Error("value decision: follow-up after totals change failed", "activity_id", activityID, "error", err)
+	case errors.Is(err, database.ErrDistanceFileUnrestorable):
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "No Original File",
+			"the imported distance is not stored and the original file cannot be read, so it cannot be restored",
+			valueTransitionCodeNoOriginal, r.URL.Path)
+		return
+	default:
+		h.writeValueDecisionError(w, r, activityID, err)
+		return
 	}
-	h.startResetJob(w, r, userID, activity.ID, activity.Title, "distance_reset", 1, run)
-	return true
+	if !queued {
+		h.refreshActivityMetaCompanion(r.Context(), userID, activityID)
+		h.writeValueCheckState(w, r, activityID, valuecheck.MetricDistance)
+		return
+	}
+	jobID, err := h.startValueTransitionJob(r.Context(), userID)
+	if err != nil {
+		// The transition is committed; the runner's sweep starts the job.
+		slog.Error("value decision: start value transition job failed", "activity_id", activityID, "error", err)
+	}
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
 }
 
 // applyValueDecision runs the decision through the write path, refreshes

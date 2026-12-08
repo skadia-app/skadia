@@ -474,9 +474,10 @@ func TestValueDecisionAPI_DetailStaleAfterSiblingChange(t *testing.T) {
 }
 
 // file (PUT) and DELETE on a distance whose imported value is not stored
-// re-read the original file in a job (202).
+// re-read the original file in a value_transition job (202).
 func TestValueDecisionAPI_UnknownFileDistanceRunsJob(t *testing.T) {
 	e, _ := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	fileDist := rvtRound(total * 0.5)
@@ -499,8 +500,12 @@ func TestValueDecisionAPI_UnknownFileDistanceRunsJob(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["job_id"] == "" {
 			t.Fatalf("body %s, want job_id", rec.Body.String())
 		}
-		if status, msg := e.waitJob(body["job_id"]); status != "completed" {
-			t.Fatalf("job %s (%s)", status, msg)
+		jobID, err := e.vtrRun(vtrTTL)
+		if err != nil || jobID != body["job_id"] {
+			t.Fatalf("ran job %s (%v), the request started %s", jobID, err, body["job_id"])
+		}
+		if status, _, failed := e.vtrJob(jobID); status != "completed" || failed != 0 {
+			t.Fatalf("job %s failed %d", status, failed)
 		}
 	}
 

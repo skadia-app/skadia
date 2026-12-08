@@ -217,25 +217,115 @@ func (db *DB) ClaimValueTransitions(ctx context.Context, userID string, limit in
 // lock and before ApplyActivityTotalsTx (stream lock → transition row →
 // decision rows → activity row). Every write of a transition calls it.
 func LockValueTransitionTx(ctx context.Context, tx pgx.Tx, item ValueTransition) error {
+	return valueTransitionCurrent(ctx, tx, item, true)
+}
+
+// ValueTransitionCurrent reads the claimed transition's row without
+// locking it and returns ErrValueTransitionSuperseded when it is not the
+// current request (LockValueTransitionTx's conditions). A cheap check before
+// expensive work; the writes still re-check under the lock.
+func (db *DB) ValueTransitionCurrent(ctx context.Context, item ValueTransition) error {
+	return valueTransitionCurrent(ctx, db.Pool, item, false)
+}
+
+// valueTransitionCurrent is LockValueTransitionTx (lock) and
+// ValueTransitionCurrent (no lock) in q.
+func valueTransitionCurrent(ctx context.Context, q Querier, item ValueTransition, lock bool) error {
+	sql, label := `
+		SELECT COALESCE(target_source, ''), requested_at, failed_code
+		FROM activity_value_transitions
+		WHERE activity_id = $1 AND metric = $2`, "read value transition"
+	if lock {
+		sql, label = sql+`
+		FOR UPDATE`, "lock value transition"
+	}
 	var target string
 	var requestedAt time.Time
 	var failedCode *string
-	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(target_source, ''), requested_at, failed_code
-		FROM activity_value_transitions
-		WHERE activity_id = $1 AND metric = $2
-		FOR UPDATE
-	`, item.ActivityID, string(item.Metric)).Scan(&target, &requestedAt, &failedCode)
+	err := q.QueryRow(ctx, sql, item.ActivityID, string(item.Metric)).Scan(&target, &requestedAt, &failedCode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrValueTransitionSuperseded
 	}
 	if err != nil {
-		return fmt.Errorf("lock value transition: %w", err)
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	if failedCode != nil || valuecheck.Source(target) != item.Target || !requestedAt.Equal(item.RequestedAt) {
 		return ErrValueTransitionSuperseded
 	}
 	return nil
+}
+
+// ErrDistanceFileUnrestorable: the stored file distance of the activity is
+// unknown (a correction carried over from before value decisions) and no
+// readable original file is available to restore it from.
+var ErrDistanceFileUnrestorable = errors.New("the imported distance cannot be restored without an original file")
+
+// RequestDistanceTransition records the user's distance decision ud under
+// the activity's stream lock. A gps decision is always enqueued; a file or
+// cleared decision is enqueued while the stored file distance is unknown
+// (the worker re-reads the original first; without restorable it returns
+// ErrDistanceFileUnrestorable and writes nothing), else a pending or failed
+// distance transition is cancelled and the decision is applied at once
+// (ApplyActivityTotalsTx, then AfterTotalsChange). ud.IfVersion is checked
+// against the stored version in both cases. After a commit with queued the
+// caller starts the user's job (InsertValueTransitionJob) and wakes the
+// lease runner. ErrValueCheckNotApplicable for a multisport parent; the
+// errors of ApplyActivityTotalsTx. A failure of AfterTotalsChange is
+// returned with the committed change (ch.ActivityID set).
+func (db *DB) RequestDistanceTransition(ctx context.Context, activityID, userID string, ud UserDecision, restorable bool) (queued bool, ch TotalsChange, err error) {
+	if ud.Metric != valuecheck.MetricDistance || (!ud.Clear && ud.Source != valuecheck.SourceFile && ud.Source != valuecheck.SourceGPS) {
+		return false, TotalsChange{}, fmt.Errorf("%w: distance transitions take file, gps or clear", ErrInvalidValueDecision)
+	}
+	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		queued, ch = false, TotalsChange{}
+		var parent bool
+		if err := tx.QueryRow(ctx, `SELECT `+multisportParentSQL+` FROM activities a WHERE a.id = $1`,
+			activityID).Scan(&parent); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrActivityNotFound
+			}
+			return fmt.Errorf("load activity: %w", err)
+		}
+		if parent {
+			return ErrValueCheckNotApplicable
+		}
+		unknown, version := false, 0
+		err := tx.QueryRow(ctx, `
+			SELECT file_origin IS NULL, version FROM activity_value_decisions
+			WHERE activity_id = $1 AND metric = $2`,
+			activityID, string(valuecheck.MetricDistance)).Scan(&unknown, &version)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read distance decision: %w", err)
+		}
+		if ud.IfVersion != nil && *ud.IfVersion != version {
+			return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ud.IfVersion, version)
+		}
+		if ud.Source == valuecheck.SourceGPS || unknown {
+			if ud.Source != valuecheck.SourceGPS && !restorable {
+				return ErrDistanceFileUnrestorable
+			}
+			target := ud.Source
+			if ud.Clear {
+				target = ""
+			}
+			queued = true
+			return EnqueueValueTransitionTx(ctx, tx, activityID, userID, valuecheck.MetricDistance, target)
+		}
+		if err := CancelValueTransitionTx(ctx, tx, activityID, valuecheck.MetricDistance); err != nil {
+			return err
+		}
+		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud})
+		return err
+	})
+	if err != nil {
+		return false, TotalsChange{}, fmt.Errorf("request distance transition: %w", err)
+	}
+	if !queued {
+		if err := db.AfterTotalsChange(ctx, ch); err != nil {
+			return false, ch, fmt.Errorf("request distance transition: %w", err)
+		}
+	}
+	return queued, ch, nil
 }
 
 // ApplyQueuedValueDecision carries out a transition that needs no stream
