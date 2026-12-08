@@ -1269,7 +1269,11 @@
       "shadowfsReconcile": "Comprobar coherencia del almacenamiento de archivos",
       "shadowfsRename": "Renombrar almacenamiento de archivos",
       "compressionToggle": "Cambiar compresión de datos",
-      "deviceOrphanCleanup": "Limpiar dispositivos huérfanos"
+      "deviceOrphanCleanup": "Limpiar dispositivos huérfanos",
+      "geodataOsmUpdate": "Actualizar datos cartográficos",
+      "maintenancePurgeDeletedUsers": "Eliminar definitivamente las cuentas borradas",
+      "osmDelete": "Eliminar región OSM",
+      "maintenance": "Mantenimiento del sistema"
     },
     "status": {
       "running": "En ejecución",
@@ -1368,7 +1372,8 @@
         "done": "Completado",
         "error": "Error"
       }
-    }
+    },
+    "cancelJob": "Cancelar trabajo"
   },
   "notifications": {
     "panelTitle": "Notificaciones",
@@ -1572,7 +1577,8 @@
       "status": "Estado",
       "storage": "Almacenamiento",
       "system": "Sistema",
-      "maps": "Mapas y tiles"
+      "maps": "Mapas y tiles",
+      "tasks": "Tareas"
     },
     "mlService": {
       "title": "Servicio ML",
@@ -10031,6 +10037,271 @@
       "commute_auto": {
         "label": "Desplazamiento",
         "description": "Se aplica automáticamente para desplazamientos detectados."
+      }
+    }
+  },
+  "tasks": {
+    "loadError": "No se pudieron cargar las tareas.",
+    "noWorkerBanner": "Ninguna instancia ejecuta tareas",
+    "noWorkerBannerHint": "Las tareas programadas siguen pendientes y empiezan en cuanto una instancia ejecute tareas.",
+    "empty": "–",
+    "scheduled": {
+      "title": "Programadas",
+      "emptyList": "No hay tareas programadas.",
+      "columns": {
+        "name": "Nombre",
+        "schedule": "Programación",
+        "nextRun": "Próxima ejecución",
+        "lastRun": "Última ejecución",
+        "result": "Resultado",
+        "actions": "Acciones"
+      },
+      "disabled": "Desactivada",
+      "running": "En curso",
+      "never": "Nunca",
+      "rerunPending": "Nueva ejecución solicitada",
+      "maintenanceGroup": "Mantenimiento del sistema ({{count}})",
+      "maintenanceAllOk": "todo en orden",
+      "maintenanceFailed_one": "{{count}} con error",
+      "maintenanceFailed_other": "{{count}} con error"
+    },
+    "status": {
+      "running": "En curso",
+      "completed": "Correcta",
+      "failed": "Con error",
+      "queued": "En espera",
+      "pending": "En espera",
+      "unknown": "Desconocido"
+    },
+    "actions": {
+      "runNow": "Ejecutar ahora",
+      "runNowFor": "Ejecutar ahora: {{name}}",
+      "edit": "Editar",
+      "editFor": "Editar: {{name}}",
+      "cancelRun": "Cancelar",
+      "cancelRunFor": "Cancelar ejecución: {{name}}",
+      "loadMore": "Cargar más"
+    },
+    "runNow": {
+      "requested": "Ejecución solicitada",
+      "queued": "En curso – se ejecutará de nuevo después",
+      "failed": "No se pudo solicitar la ejecución",
+      "disabled": "La programación está desactivada."
+    },
+    "history": {
+      "title": "Historial",
+      "description": "Las últimas {{count}} ejecuciones, las más recientes primero.",
+      "showMaintenance": "Mostrar mantenimiento del sistema",
+      "emptyList": "Todavía no hay ejecuciones.",
+      "columns": {
+        "task": "Tarea",
+        "start": "Inicio",
+        "duration": "Duración",
+        "result": "Resultado",
+        "trigger": "Origen",
+        "actions": "Acciones"
+      },
+      "attempt": "Intento {{attempt}}"
+    },
+    "triggeredBy": {
+      "schedule": "Programación",
+      "manual": "Manual",
+      "retry": "Reintento",
+      "event": "Evento",
+      "start": "Inicio del servidor",
+      "task": "Otra tarea",
+      "unknown": "Desconocido"
+    },
+    "cancel": {
+      "requested": "Cancelación solicitada",
+      "notRunning": "La ejecución ya ha terminado.",
+      "notCancellable": "Esta ejecución no se puede cancelar.",
+      "failed": "No se pudo cancelar"
+    },
+    "duration": {
+      "seconds": "{{seconds}} s",
+      "minutes": "{{minutes}} min {{seconds}} s",
+      "hours": "{{hours}} h {{minutes}} min"
+    },
+    "timing": {
+      "minutes_one": "cada minuto",
+      "minutes_other": "cada {{count}} minutos",
+      "hours_one": "cada hora",
+      "hours_other": "cada {{count}} horas",
+      "days_one": "cada 24 horas",
+      "days_other": "cada {{count}} días",
+      "daily_one": "cada día {{time}} {{zone}}",
+      "daily_other": "cada {{count}} días {{time}} {{zone}}",
+      "weekly_one": "cada semana {{weekday}} {{time}} {{zone}}",
+      "weekly_other": "cada {{count}} semanas {{weekday}} {{time}} {{zone}}",
+      "monthly_one": "cada mes el día {{day}} {{time}} {{zone}}",
+      "monthly_other": "cada {{count}} meses el día {{day}} {{time}} {{zone}}",
+      "once": "una vez {{datetime}} {{zone}}",
+      "event": "por evento",
+      "since": "{{schedule}} desde el {{date}}"
+    },
+    "window": {
+      "note": "El trabajo empieza en la ventana de mantenimiento a partir de las {{time}} ({{zone}})",
+      "affectedTitle": "Estas programaciones quedan fuera de la ventana de mantenimiento. Su trabajo empieza en la próxima apertura:"
+    },
+    "settings": {
+      "title": "Ajustes",
+      "timezone": "Zona horaria",
+      "timezoneHint": "Predeterminada para nuevas programaciones y zona horaria de la ventana de mantenimiento.",
+      "window": "Ventana de mantenimiento",
+      "windowHint": "El trabajo cartográfico automático solo empieza dentro de la ventana. Las ejecuciones que inicias tú quedan exentas.",
+      "windowStart": "Inicio",
+      "windowEnd": "Fin",
+      "windowInvalid": "El inicio y el fin deben ser distintos.",
+      "minFreeDisk": "Reserva mínima de espacio (GB)",
+      "minFreeDiskHint": "Espacio libre que debe quedar en cada sistema de archivos tras una ejecución.",
+      "minFreeDiskInvalid": "Introduce un número mayor o igual que 0.",
+      "dbOnDataVolume": "La base de datos está en el volumen de datos",
+      "dbOnDataVolumeHint": "Si está activo, el crecimiento previsto de la base de datos cuenta contra el espacio libre del volumen cartográfico.",
+      "geodataLimit": "Límite de tiempo del trabajo cartográfico (horas)",
+      "geodataLimitHint": "Mínimo por región: las regiones más grandes reciben más tiempo automáticamente. 0 desactiva el límite.",
+      "geodataLimitInvalid": "Se permiten de 0 a 720 horas.",
+      "save": "Guardar",
+      "saved": "Ajustes guardados",
+      "saveFailed": "No se pudieron guardar los ajustes"
+    },
+    "workers": {
+      "title": "Instancias",
+      "summary_one": "{{count}} instancia ejecuta tareas",
+      "summary_other": "{{count}} instancias ejecutan tareas",
+      "emptyList": "No hay ninguna instancia registrada.",
+      "columns": {
+        "host": "Host",
+        "started": "Iniciada",
+        "heartbeat": "Última señal",
+        "state": "Estado",
+        "runsTasks": "Ejecuta tareas",
+        "volumes": "Volúmenes"
+      },
+      "alive": "Accesible",
+      "dead": "No accesible",
+      "yes": "Sí",
+      "no": "No",
+      "noVolumes": "ninguno"
+    },
+    "editor": {
+      "title": "Editar programación",
+      "frequency": "Frecuencia",
+      "frequencies": {
+        "once": "Una vez",
+        "interval": "Intervalo",
+        "daily": "Diaria",
+        "weekly": "Semanal",
+        "monthly": "Mensual"
+      },
+      "every": "Cada",
+      "everyUnit": {
+        "daily_one": "día",
+        "daily_other": "días",
+        "weekly_one": "semana",
+        "weekly_other": "semanas",
+        "monthly_one": "mes",
+        "monthly_other": "meses"
+      },
+      "anchor": "desde",
+      "anchorHint": "Primer día del ritmo.",
+      "time": "Hora",
+      "weekday": "Día de la semana",
+      "day": "Día del mes",
+      "dayHint": "En los meses más cortos, el último día.",
+      "timezone": "Zona horaria",
+      "intervalValue": "Cada",
+      "intervalUnit": "Unidad",
+      "intervalUnits": {
+        "minutes": "minutos",
+        "hours": "horas",
+        "days": "días"
+      },
+      "onceDate": "Fecha",
+      "preview": "Próximas ejecuciones",
+      "previewLoading": "Calculando …",
+      "previewError": "Vista previa no disponible.",
+      "previewEmpty": "Ninguna ejecución más.",
+      "lockedTiming": "La programación de esta tarea la fija la configuración del servidor y no se puede cambiar aquí.",
+      "eventTiming": "Esta tarea empieza con eventos; su momento no se puede ajustar.",
+      "enabled": "Activa",
+      "requiredHint": "Esta tarea es necesaria para el funcionamiento y no se puede desactivar.",
+      "params": "Opciones",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "saved": "Programación guardada",
+      "saveFailed": "No se pudo guardar la programación",
+      "errors": {
+        "time": "Introduce una hora.",
+        "weekday": "Elige un día de la semana.",
+        "day": "Introduce un día entre 1 y 31.",
+        "every": "Introduce un número entre 1 y 99.",
+        "anchor": "Introduce una fecha de inicio.",
+        "timezone": "Zona horaria desconocida.",
+        "interval": "Introduce un número entero mayor o igual que 1.",
+        "intervalMin": "El intervalo debe ser de al menos un minuto.",
+        "onceDate": "Introduce una fecha."
+      }
+    },
+    "messages": {
+      "cancelled": "Cancelada",
+      "timeout": "Límite de tiempo superado",
+      "disk_low": "Detenida porque se agotaba el espacio en disco",
+      "ownership_lost": "La instancia perdió la conexión con la base de datos",
+      "shutdown": "Interrumpida por un reinicio; continúa después",
+      "interrupted": "Interrumpida porque la instancia se detuvo",
+      "panic": "Error interno",
+      "insufficient_disk": "No hay suficiente espacio en disco"
+    },
+    "catalog": {
+      "maintenance_import_log_stale_cleanup": {
+        "label": "Limpiar registros de importación bloqueados",
+        "description": "Marca como fallidos los registros de importación sin progreso."
+      },
+      "maintenance_gdpr_artifacts": {
+        "label": "Limpiar exportaciones de datos",
+        "description": "Elimina archivos de exportación caducados o fallidos y termina exportaciones e importaciones bloqueadas."
+      },
+      "maintenance_local_transfer_files": {
+        "label": "Limpiar archivos de transferencia locales",
+        "description": "Elimina los archivos temporales de exportación e importación de cada instancia."
+      },
+      "maintenance_token_cleanup": {
+        "label": "Eliminar tokens caducados",
+        "description": "Elimina los tokens de inicio de sesión y de confirmación caducados."
+      },
+      "maintenance_purge_deleted_users": {
+        "label": "Eliminar definitivamente las cuentas borradas",
+        "description": "Elimina las cuentas borradas y sus archivos al terminar el plazo."
+      },
+      "maintenance_osm_required_indexes": {
+        "label": "Comprobar los índices de los datos cartográficos",
+        "description": "Crea los índices de base de datos que faltan para los datos OSM."
+      },
+      "maintenance_job_retention": {
+        "label": "Eliminar entradas de trabajos antiguas",
+        "description": "Elimina los trabajos en segundo plano terminados tras el periodo de conservación."
+      },
+      "maintenance_shadowfs_reconcile": {
+        "label": "Sincronizar las carpetas de la biblioteca",
+        "description": "Ajusta la estructura de carpetas de la biblioteca a los archivos guardados."
+      },
+      "maintenance_readiness_reconcile": {
+        "label": "Sincronizar el estado de los análisis",
+        "description": "Vuelve a lanzar los análisis pendientes de las actividades.",
+        "timingSource": "El intervalo lo fija RECONCILE_TICK_INTERVAL_HOURS."
+      },
+      "maintenance_device_orphan_cleanup": {
+        "label": "Limpiar dispositivos huérfanos",
+        "description": "Elimina los dispositivos que ya no tienen ninguna actividad asociada."
+      },
+      "maintenance_idempotency_keys": {
+        "label": "Eliminar claves de solicitud caducadas",
+        "description": "Elimina al caducar las claves que detectan solicitudes enviadas dos veces."
+      },
+      "geodata_osm_update": {
+        "label": "Actualizar datos cartográficos",
+        "description": "Actualiza una tras otra todas las regiones OSM importadas."
       }
     }
   }
