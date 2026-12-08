@@ -201,3 +201,75 @@ func TestNormalizeAPIKeyScopes(t *testing.T) {
 		t.Fatal("expected unknown scope rejected")
 	}
 }
+
+// TestDefaultAPIScopePolicy_GeodataAreas checks the policy of the geodata
+// area API: every admin route needs admin:ops, the list every user sees is
+// reachable with a session only, and the pipeline endpoints the areas
+// replace are gone.
+func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
+	policy := middleware.DefaultAPIScopePolicy()
+	key := func(method, pattern string) middleware.RouteKey {
+		return middleware.RouteKey{Method: method, Pattern: middleware.NormalizeChiPattern(pattern)}
+	}
+	for _, rt := range []struct{ method, pattern string }{
+		{http.MethodGet, "/api/v1/admin/geodata/catalog"},
+		{http.MethodGet, "/api/v1/admin/geodata/areas"},
+		{http.MethodPost, "/api/v1/admin/geodata/plan"},
+		{http.MethodPost, "/api/v1/admin/geodata/areas"},
+		{http.MethodPatch, "/api/v1/admin/geodata/areas/{id}"},
+		{http.MethodDelete, "/api/v1/admin/geodata/areas/{id}"},
+		{http.MethodPost, "/api/v1/admin/geodata/areas/{id}/{action}"},
+		{http.MethodGet, "/api/v1/admin/geodata/storage"},
+		{http.MethodGet, "/api/v1/admin/geodata/defaults"},
+		{http.MethodPut, "/api/v1/admin/geodata/defaults"},
+	} {
+		rule, ok := policy[key(rt.method, rt.pattern)]
+		if !ok {
+			t.Errorf("%s %s missing from the policy", rt.method, rt.pattern)
+			continue
+		}
+		if !rule.IsAdminRoute || !middleware.ScopesSatisfy([]string{middleware.ScopeAdminOps}, rule.AnyOf) {
+			t.Errorf("%s %s: admin route %v, admin:ops satisfies %v", rt.method, rt.pattern, rule.IsAdminRoute,
+				middleware.ScopesSatisfy([]string{middleware.ScopeAdminOps}, rule.AnyOf))
+		}
+		for _, s := range middleware.AllUserScopes {
+			if middleware.ScopesSatisfy([]string{s}, rule.AnyOf) {
+				t.Errorf("%s %s satisfied by user scope %s", rt.method, rt.pattern, s)
+			}
+		}
+	}
+	if _, ok := policy[key(http.MethodGet, "/api/v1/geodata/areas")]; ok {
+		t.Error("GET /api/v1/geodata/areas must not be reachable with an API key")
+	}
+	for _, rt := range []struct{ method, pattern string }{
+		{http.MethodPost, "/api/v1/admin/osm-import/start"},
+		{http.MethodPost, "/api/v1/admin/osm-import/cancel/{jobID}"},
+		{http.MethodGet, "/api/v1/admin/osm-schedule"},
+		{http.MethodPost, "/api/v1/admin/osm-schedule"},
+		{http.MethodPost, "/api/v1/admin/osm-regions/update-all"},
+		{http.MethodPost, "/api/v1/admin/osm-regions/{regionID}/update"},
+		{http.MethodDelete, "/api/v1/admin/osm-regions/{regionID}"},
+		{http.MethodGet, "/api/v1/admin/osm-regions"},
+		{http.MethodPost, "/api/v1/admin/dem/download"},
+		{http.MethodPost, "/api/v1/admin/routing/download-brouter-segments"},
+		{http.MethodPost, "/api/v1/admin/build-coverage"},
+		{http.MethodPost, "/api/v1/admin/routing/rebuild-tiles"},
+	} {
+		if _, ok := policy[key(rt.method, rt.pattern)]; ok {
+			t.Errorf("removed endpoint %s %s is still in the policy", rt.method, rt.pattern)
+		}
+	}
+	// The expert actions and read-only status endpoints stay.
+	for _, rt := range []struct{ method, pattern string }{
+		{http.MethodPost, "/api/v1/admin/routing/build-brouter-segments"},
+		{http.MethodPost, "/api/v1/admin/routing/rebuild-landmarks"},
+		{http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment"},
+		{http.MethodPost, "/api/v1/admin/dem/import"},
+		{http.MethodGet, "/api/v1/admin/osm-regions/status"},
+		{http.MethodGet, "/api/v1/admin/osm-disk-usage"},
+	} {
+		if _, ok := policy[key(rt.method, rt.pattern)]; !ok {
+			t.Errorf("kept endpoint %s %s is missing from the policy", rt.method, rt.pattern)
+		}
+	}
+}

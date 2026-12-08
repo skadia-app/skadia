@@ -372,6 +372,11 @@ func normalizeDefinition(def *Definition) error {
 	return nil
 }
 
+// Period returns the nominal period of the timing (RunContext.Period of its
+// runs): the interval, or the calendar rhythm with a month counted as 30
+// days; 0 for a timing without a rhythm.
+func (t Timing) Period() time.Duration { return periodOf(t) }
+
 // periodOf returns the nominal period of a timing (RunContext.Period).
 func periodOf(t Timing) time.Duration {
 	switch t.Kind {

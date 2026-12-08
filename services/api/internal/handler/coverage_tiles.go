@@ -83,7 +83,7 @@ func (h *Handler) CoverageTile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.CoverageReader == nil {
+	if !h.coverageLoaded() {
 		writeFeatureUnavailable(w, r, capabilities.KeyCoverageTiles, capabilities.ReasonMissingArtifacts)
 		return
 	}
