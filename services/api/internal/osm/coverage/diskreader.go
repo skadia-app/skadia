@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/paulmach/orb"
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
@@ -44,26 +45,62 @@ type lruEntry struct {
 	elem *list.Element
 }
 
+// DiskCoverageReader maps FCOV files on demand and keeps at most maxMapped
+// of them mapped (LRU).
+//
+// Callers use a *MappedGrid returned by LoadLayer (or internally) after the
+// reader's lock is released. A mapping that leaves the cache (eviction,
+// Reset) is therefore unmapped only after retireDelay, long after any
+// request that may still read it has finished.
 type DiskCoverageReader struct {
-	baseDir   string
-	maxMapped int
-	mu        sync.RWMutex
-	mappings  map[layerTileKey]*lruEntry
-	lruList   *list.List
+	baseDir     string
+	maxMapped   int
+	retireDelay time.Duration
+	mu          sync.RWMutex
+	mappings    map[layerTileKey]*lruEntry
+	lruList     *list.List
 }
+
+// defaultRetireDelay is how long a mapping that left the cache stays mapped.
+const defaultRetireDelay = time.Minute
 
 func NewDiskCoverageReader(baseDir string, maxMappings int) (*DiskCoverageReader, error) {
 	if maxMappings <= 0 {
 		maxMappings = 256
 	}
 	return &DiskCoverageReader{
-		baseDir:   baseDir,
-		maxMapped: maxMappings,
-		mappings:  make(map[layerTileKey]*lruEntry),
-		lruList:   list.New(),
+		baseDir:     baseDir,
+		maxMapped:   maxMappings,
+		retireDelay: defaultRetireDelay,
+		mappings:    make(map[layerTileKey]*lruEntry),
+		lruList:     list.New(),
 	}, nil
 }
 
+// retire unmaps g after the retire delay.
+func (r *DiskCoverageReader) retire(g *MappedGrid) {
+	time.AfterFunc(r.retireDelay, g.cleanup)
+}
+
+// Reset drops every mapping, so the next access maps the files as they are
+// on disk now. Needed after a build: files are replaced by rename, and a
+// mapping keeps showing the replaced file. Mappings are unmapped after the
+// retire delay; Reset never blocks on readers.
+func (r *DiskCoverageReader) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.mappings {
+		r.retire(e.grid)
+	}
+	r.mappings = make(map[layerTileKey]*lruEntry)
+	r.lruList.Init()
+}
+
+// BaseDir returns the directory the reader maps files from.
+func (r *DiskCoverageReader) BaseDir() string { return r.baseDir }
+
+// Close unmaps every mapping at once. Only for shutdown and tests: a grid
+// still in use by a caller must not be read after Close.
 func (r *DiskCoverageReader) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -118,7 +155,7 @@ func (r *DiskCoverageReader) loadGrid(layer string, tileID uint32) (*MappedGrid,
 	for len(r.mappings) >= r.maxMapped && r.lruList.Len() > 0 {
 		oldest := r.lruList.Front()
 		entry := oldest.Value.(*lruEntry)
-		entry.grid.cleanup()
+		r.retire(entry.grid)
 		r.lruList.Remove(oldest)
 		delete(r.mappings, entry.key)
 	}
