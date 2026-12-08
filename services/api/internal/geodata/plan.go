@@ -1748,6 +1748,7 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
+	rules.buildsSegments = env.policy().BuildsSegments()
 	var rectWarns []PlanWarning
 	if rules.rects, rectWarns, err = env.rectangleAdds(ctx, changes); err != nil {
 		return Plan{}, err
@@ -1864,6 +1865,8 @@ type planRules struct {
 	// rects are the hypothetical rectangle areas of the preview's adds, by
 	// index of their change (rectangleAdds).
 	rects map[int]Area
+	// buildsSegments is the segment mode of the policy (the rebuild rule).
+	buildsSegments bool
 }
 
 // rectangleAdds validates the rectangle adds of a preview and chooses their
@@ -2144,7 +2147,7 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 			addOp(OpRedownload)
 		}
 	case ChangeRebuild:
-		if !a.HasFeature(FeatureCoverage) && !a.HasFeature(FeatureRoutingBadRouter) {
+		if !HasDerivedData(*a, rules.buildsSegments) {
 			return ErrNothingToBuild
 		}
 		if reRequested(running, OpRebuild, false) {

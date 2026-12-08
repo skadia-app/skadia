@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 )
 
 func presentRow(kind CellKind, cell string, size int64, origin string) Artifact {
@@ -128,10 +131,10 @@ func TestListIntermediate(t *testing.T) {
 	osmFile("area-0000abcd-latest.osm.pbf", 50)      // extract of a rectangle
 	osmFile("area-0000abcd-latest.osm.pbf.tmp", 5)   // extract being written
 	osmFile("used-latest-filtered.osm.pbf", 40)      // filtered
-	osmFile("orphan-latest-filtered.osm.pbf.tmp", 4) // filter output being written
+	osmFile("orphan-latest-filtered.osm.pbf.tmp", 4) // of the unused source: source
 	osmFile("used-latest.osm.pbf.part", 30)          // download
 	osmFile("used-latest-patched.osm.pbf", 20)       // update output
-	osmFile("brouter-merged.osm.pbf", 60)            // segment build input
+	osmFile("brouter-merged.osm.pbf", 60)            // no longer written: not listed
 	osmFile("import-ready.osm.pbf", 1)               // not listed
 	writeGridFile(t, filepath.Join(d.OSM, extractWorkPrefix+"area-0000abcd", "p1.pbf"), 7)
 	writeGridFile(t, filepath.Join(d.OSM, ".osm-patch-123", "diff.osc.gz"), 3)
@@ -141,7 +144,11 @@ func TestListIntermediate(t *testing.T) {
 	}
 	writeGridFile(t, filepath.Join(d.BRouter, "E10_N45.rd5"), 1) // a cell: not listed
 	writeGridFile(t, filepath.Join(d.BRouter, "E10_N45.rd5.tmp"), 9)
-	writeGridFile(t, filepath.Join(d.BRouter, segmentWorkDir, "output", "x.rd5"), 11)
+	writeGridFile(t, filepath.Join(d.BRouter, osm.SegmentBuildWorkPrefix+"E10_N45-123", "output", "x.rd5"), 11)
+	writeGridFile(t, filepath.Join(d.BRouter, "brouter-tmp", "x.rd5"), 1)             // no longer written: not listed
+	writeGridFile(t, filepath.Join(d.Coverage, coverage.LayerForest, "47_11.bin"), 1) // a cell: not listed
+	writeGridFile(t, filepath.Join(d.Coverage, coverage.LayerForest, ".47_11.bin.123.tmp"), 6)
+	writeGridFile(t, filepath.Join(d.Coverage, "_traffic_roads", ".47_11.bin.456.tmp"), 8)
 	writeGridFile(t, filepath.Join(d.DEM, demTempSubdir, "Copernicus_DSM_COG_10_N47_00_E011_00_DEM.tif"), 300)
 	writeGridFile(t, filepath.Join(d.DEM, demTempSubdir, "B.TIF"), 1)
 	writeGridFile(t, filepath.Join(d.DEM, demTempSubdir, "download-42", "x.tif"), 2)
@@ -163,14 +170,14 @@ func TestListIntermediate(t *testing.T) {
 		return out
 	}
 	want := map[IntermediateKind][]string{
-		IntermediateSource:             {"orphan-latest.osm.pbf"},
-		IntermediateFiltered:           {"orphan-latest-filtered.osm.pbf.tmp", "used-latest-filtered.osm.pbf"},
+		IntermediateSource:             {"orphan-latest-filtered.osm.pbf.tmp", "orphan-latest.osm.pbf"},
+		IntermediateFiltered:           {"used-latest-filtered.osm.pbf"},
 		IntermediateExtract:            {extractWorkPrefix + "area-0000abcd", "area-0000abcd-latest.osm.pbf", "area-0000abcd-latest.osm.pbf.tmp"},
 		IntermediatePart:               {"E10_N45.rd5.tmp", "download-42", "used-latest.osm.pbf.part"},
 		IntermediatePatched:            {".osm-patch-123", "used-latest-patched.osm.pbf"},
-		IntermediateSegmentBuild:       {"brouter-merged.osm.pbf", segmentWorkDir},
+		IntermediateSegmentBuild:       {osm.SegmentBuildWorkPrefix + "E10_N45-123"},
 		IntermediateLandmarkCheckpoint: {"landmark_checkpoint_S0_L03.bin", "lm_ckpt_123.tmp"},
-		IntermediateTileTemp:           {"tile_47_11.bin.tmp"},
+		IntermediateTileTemp:           {".47_11.bin.123.tmp", ".47_11.bin.456.tmp", "tile_47_11.bin.tmp"},
 		IntermediateDEMSource:          {"B.TIF", "Copernicus_DSM_COG_10_N47_00_E011_00_DEM.tif"},
 	}
 	for _, k := range AllIntermediateKinds {
@@ -192,14 +199,14 @@ func TestListIntermediate(t *testing.T) {
 		byKind[s.Kind] = s
 	}
 	checks := map[IntermediateKind]StorageIntermediate{
-		IntermediateSource:             {Count: 1, Bytes: 200, Deletable: true},
-		IntermediateFiltered:           {Count: 2, Bytes: 44, Deletable: true},
+		IntermediateSource:             {Count: 2, Bytes: 204, Deletable: true},
+		IntermediateFiltered:           {Count: 1, Bytes: 40, Deletable: true},
 		IntermediateExtract:            {Count: 3, Bytes: 62},
 		IntermediatePart:               {Count: 3, Bytes: 41},
 		IntermediatePatched:            {Count: 2, Bytes: 23},
-		IntermediateSegmentBuild:       {Count: 2, Bytes: 71},
+		IntermediateSegmentBuild:       {Count: 1, Bytes: 11},
 		IntermediateLandmarkCheckpoint: {Count: 2, Bytes: 36},
-		IntermediateTileTemp:           {Count: 1, Bytes: 13},
+		IntermediateTileTemp:           {Count: 3, Bytes: 27},
 		IntermediateDEMSource:          {Count: 2, Bytes: 301, Deletable: true},
 	}
 	for k, w := range checks {
@@ -209,11 +216,15 @@ func TestListIntermediate(t *testing.T) {
 		}
 	}
 
-	// Without areas every source file is intermediate; unconfigured
-	// directories list nothing.
+	// Without areas every source file is intermediate, with the files
+	// beside it; unconfigured directories list nothing.
 	files = ListIntermediate(Dirs{OSM: d.OSM}, nil)
-	if got := names(IntermediateSource); len(got) != 3 {
-		t.Fatalf("sources without areas = %v", got)
+	got := names(IntermediateSource)
+	slices.Sort(got)
+	if want := []string{"area-0000abcd-latest.osm.pbf", "area-0000abcd-latest.osm.pbf.tmp", "orphan-latest-filtered.osm.pbf.tmp",
+		"orphan-latest.osm.pbf", "used-latest-filtered.osm.pbf", "used-latest-patched.osm.pbf", "used-latest.osm.pbf",
+		"used-latest.osm.pbf.part"}; !slices.Equal(got, want) {
+		t.Fatalf("sources without areas = %v, want %v", got, want)
 	}
 	if len(files[IntermediateDEMSource]) != 0 || len(files[IntermediateTileTemp]) != 0 {
 		t.Fatalf("unconfigured dirs listed: %+v", files)

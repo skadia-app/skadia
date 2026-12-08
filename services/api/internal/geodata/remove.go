@@ -191,13 +191,26 @@ var (
 	// coverageTempPatterns (each layer directory of the coverage base
 	// directory): grid files being written.
 	coverageTempPatterns = []string{".*.tmp"}
-	// segmentTempPatterns (segment directory): segments being downloaded.
-	segmentTempPatterns = []string{"*.rd5.tmp"}
-	// routingTempPatterns (routing tile directory): tiles being written (by
-	// the build and by the landmark preprocessing) and landmark checkpoints
-	// being written. Complete checkpoints (landmark_checkpoint_*.bin) stay:
-	// the landmark phase decides whether a later preprocessing reuses them.
-	routingTempPatterns = []string{"tile_*.bin.tmp", "lm_ckpt_*.tmp"}
+	// segmentDownloadTempPatterns (segment directory): segments being
+	// downloaded.
+	segmentDownloadTempPatterns = []string{"*.rd5.tmp"}
+	// segmentBuildTempPatterns (segment directory): the work directories of
+	// the local segment build (clipped and merged map data, builder output).
+	segmentBuildTempPatterns = []string{osm.SegmentBuildWorkPrefix + "*"}
+	// segmentTempPatterns: everything of the segment directory above.
+	segmentTempPatterns = slices.Concat(segmentDownloadTempPatterns, segmentBuildTempPatterns)
+	// tileTempPatterns (routing tile directory): tiles being written (by the
+	// build and by the landmark preprocessing).
+	tileTempPatterns = []string{"tile_*.bin.tmp"}
+	// landmarkTempPatterns (routing tile directory): landmark checkpoints
+	// being written.
+	landmarkTempPatterns = []string{"lm_ckpt_*.tmp"}
+	// landmarkCheckpointPatterns (routing tile directory): complete landmark
+	// checkpoints. They stay after a killed run: the landmark phase decides
+	// whether a later preprocessing reuses them.
+	landmarkCheckpointPatterns = []string{"landmark_checkpoint_*.bin"}
+	// routingTempPatterns: the temporary files of the routing tile directory.
+	routingTempPatterns = slices.Concat(tileTempPatterns, landmarkTempPatterns)
 )
 
 // demTempSubdir is the GeoTIFF directory of the elevation download inside

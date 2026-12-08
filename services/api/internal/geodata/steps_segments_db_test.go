@@ -43,7 +43,6 @@ func newSegEnv(t *testing.T, mode string) *segEnv {
 			return out, nil
 		},
 		Segments: SegmentStepConfig{
-			Mode:        func(context.Context) (string, error) { return e.mode, nil },
 			ProfilesDir: filepath.Join(e.dirs.BRouter, "profiles"),
 			Jar:         filepath.Join(e.dirs.BRouter, "builder.jar"),
 			Build: func(_ context.Context, b osm.SegmentCellBuild) (osm.SegmentCellResult, error) {
@@ -60,6 +59,15 @@ func newSegEnv(t *testing.T, mode string) *segEnv {
 		},
 	})
 	return e
+}
+
+// run runs a step under the env's segment mode (the run's policy), unless
+// the input names a policy of its own.
+func (e *segEnv) run(id StepID, in StepInput) (StepResult, error) {
+	if in.Policy == (Policy{}) {
+		in.Policy = Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: e.mode}
+	}
+	return e.stepEnv.run(id, in)
 }
 
 func (e *segEnv) segRows() map[string]Artifact {
@@ -188,7 +196,9 @@ func TestSegments_FailedCheckKeepsPresentCell(t *testing.T) {
 			{Tile: "E10_N45", Outcome: osm.CellNoData},
 		}
 	}
-	_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev}})
+	// A refresh pass reaches the step only under with_updates.
+	_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev},
+		Policy: Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}})
 	if stepCode(err) != CodeCellsFailed {
 		t.Fatalf("err = %v", err)
 	}

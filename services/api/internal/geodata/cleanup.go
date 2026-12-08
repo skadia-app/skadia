@@ -196,10 +196,23 @@ func (c *Cleanup) Phase(ctx context.Context, rep tasks.Reporter, wrote map[CellK
 	if rep == nil {
 		rep = reconcileNopReporter{}
 	}
+	flagged, err := flaggedCells(ctx, c.DB)
+	if err != nil {
+		return false, err
+	}
+	kinds, err := RequestedIntermediate(ctx, c.DB)
+	if err != nil {
+		return false, err
+	}
+	if len(flagged) == 0 && len(kinds) == 0 {
+		return false, nil
+	}
+	// Its own unit: the phase does not run on the clock of the last area.
+	rep.BeginUnit(PhaseCleanup, 0)
 	rep.PauseDiskGuard(true)
 	defer rep.PauseDiskGuard(false)
 
-	deletedKinds, err := c.cleanupCells(ctx, rep)
+	deletedKinds, err := c.cleanupCells(ctx, rep, flagged)
 	deleted := len(deletedKinds) > 0
 	for _, k := range deletedKinds {
 		if wrote != nil {
@@ -209,9 +222,15 @@ func (c *Cleanup) Phase(ctx context.Context, rep tasks.Reporter, wrote map[CellK
 	if err != nil {
 		return deleted, err
 	}
-	n, err := c.cleanupRequestedIntermediate(ctx, rep)
+	n, err := c.cleanupRequestedIntermediate(ctx, rep, kinds)
 	return deleted || n > 0, err
 }
+
+// Phases the cleanup phase reports (the run's unit and progress phase).
+const (
+	PhaseCleanup             = "cleanup"
+	PhaseCleanupIntermediate = "cleanup_intermediate"
+)
 
 type flaggedCell struct {
 	kind CellKind
@@ -242,12 +261,11 @@ func flaggedCells(ctx context.Context, q Querier) ([]flaggedCell, error) {
 
 // cleanupCells deletes the flagged cells and returns the kinds of which
 // cells were deleted.
-func (c *Cleanup) cleanupCells(ctx context.Context, rep tasks.Reporter) ([]CellKind, error) {
-	flagged, err := flaggedCells(ctx, c.DB)
-	if err != nil || len(flagged) == 0 {
-		return nil, err
+func (c *Cleanup) cleanupCells(ctx context.Context, rep tasks.Reporter, flagged []flaggedCell) ([]CellKind, error) {
+	if len(flagged) == 0 {
+		return nil, nil
 	}
-	rep.SetPhase("cleanup")
+	rep.SetPhase(PhaseCleanup)
 	rep.SetTotal(int64(len(flagged)))
 	var (
 		deleted  []CellKind
@@ -459,14 +477,6 @@ func removeInside(base, p string) (int64, error) {
 // They are the Deletable kinds of AllIntermediateKinds.
 var CleanupKinds = []string{string(IntermediateSource), string(IntermediateFiltered), string(IntermediateDEMSource)}
 
-// Name patterns of the intermediate kinds, matched against the entries
-// directly inside their directory.
-const (
-	sourcePattern    = "*" + SourceFileSuffix
-	filteredPattern  = "*-filtered.osm.pbf"
-	demSourcePattern = "*.tif"
-)
-
 // ErrUnknownIntermediate rejects a kind that is not in CleanupKinds.
 var ErrUnknownIntermediate = errors.New("geodata: unknown intermediate kind")
 
@@ -515,17 +525,13 @@ func RequestedIntermediate(ctx context.Context, q Querier) ([]string, error) {
 // cleanupRequestedIntermediate deletes the requested intermediate kinds and
 // returns the number of files removed. A request is taken back when its kind was
 // deleted completely; otherwise it stays for the next run.
-func (c *Cleanup) cleanupRequestedIntermediate(ctx context.Context, rep tasks.Reporter) (int, error) {
-	kinds, err := RequestedIntermediate(ctx, c.DB)
-	if err != nil {
-		return 0, err
-	}
+func (c *Cleanup) cleanupRequestedIntermediate(ctx context.Context, rep tasks.Reporter, kinds []string) (int, error) {
 	removed := 0
 	for _, kind := range kinds {
 		if ctx.Err() != nil {
 			break
 		}
-		rep.SetPhase("cleanup_intermediate")
+		rep.SetPhase(PhaseCleanupIntermediate)
 		res, err := c.CleanupIntermediate(ctx, kind)
 		removed += res.Files
 		if err != nil {
@@ -556,123 +562,48 @@ type IntermediateResult struct {
 	Done bool
 }
 
-// IntermediateFiles lists the files of an intermediate kind as the cleanup
-// would delete them now: regular files directly inside the kind's directory
-// whose name matches the kind's pattern. For source, only files of sources
-// that no area references (neither in source_ids nor as a rectangle's
-// extract), each with its side files (filtered copy, part file, patch and
-// temporary outputs). Missing or unconfigured directories list nothing.
-func IntermediateFiles(ctx context.Context, q Querier, d Dirs, kind string) ([]string, error) {
-	dir, pattern, ok, err := intermediateDir(d, kind)
-	if err != nil || !ok {
-		return nil, err
-	}
-	names, err := matchingFiles(dir, pattern)
-	if err != nil {
-		return nil, err
-	}
-	if kind != string(IntermediateSource) {
-		out := make([]string, len(names))
-		for i, n := range names {
-			out[i] = filepath.Join(dir, n)
-		}
-		return out, nil
-	}
-	used, err := referencedSourceIDs(ctx, q)
-	if err != nil {
-		return nil, err
+// IntermediateFiles lists the files of an intermediate kind (one of
+// CleanupKinds) exactly as the storage view lists them (ListIntermediate
+// over areas, the full area list) and as CleanupIntermediate deletes them.
+// Unconfigured or missing directories list nothing.
+func IntermediateFiles(d Dirs, areas []Area, kind string) ([]string, error) {
+	if !slices.Contains(CleanupKinds, kind) {
+		return nil, fmt.Errorf("%w %q", ErrUnknownIntermediate, kind)
 	}
 	var out []string
-	for _, n := range names {
-		id := strings.TrimSuffix(n, SourceFileSuffix)
-		if !ValidID(id) || used[id] {
-			continue
-		}
-		path, err := d.SourcePath(id)
-		if err != nil {
-			continue
-		}
-		for _, p := range sourceFilePaths(path) {
-			if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
-				out = append(out, p)
-			}
-		}
+	for _, f := range ListIntermediate(d, areas)[IntermediateKind(kind)] {
+		out = append(out, f.Path)
 	}
 	return out, nil
 }
 
-// intermediateDir returns the directory and name pattern of kind; ok false
-// when the directory is not configured.
-func intermediateDir(d Dirs, kind string) (dir, pattern string, ok bool, err error) {
+// intermediateDir returns the directory the files of kind lie in; ok false
+// when it is not configured.
+func intermediateDir(d Dirs, kind string) (dir string, ok bool, err error) {
 	switch kind {
-	case string(IntermediateSource):
-		dir, pattern = d.OSM, sourcePattern
-	case string(IntermediateFiltered):
-		dir, pattern = d.OSM, filteredPattern
+	case string(IntermediateSource), string(IntermediateFiltered):
+		dir = d.OSM
 	case string(IntermediateDEMSource):
 		if d.DEM != "" {
 			dir = filepath.Join(d.DEM, demTempSubdir)
 		}
-		pattern = demSourcePattern
 	default:
-		return "", "", false, fmt.Errorf("%w %q", ErrUnknownIntermediate, kind)
+		return "", false, fmt.Errorf("%w %q", ErrUnknownIntermediate, kind)
 	}
-	return filepath.Clean(dir), pattern, dir != "", nil
-}
-
-// matchingFiles returns the names of the regular files directly inside dir
-// that match pattern, sorted. A missing dir has none.
-func matchingFiles(dir, pattern string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", dir, err)
-	}
-	var out []string
-	for _, e := range entries {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		if ok, _ := filepath.Match(pattern, e.Name()); ok {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
-}
-
-// referencedSourceIDs returns the ids whose source file an area uses: every
-// id in some area's source_ids, and the id of every area (a rectangle's
-// extract carries the area id).
-func referencedSourceIDs(ctx context.Context, q Querier) (map[string]bool, error) {
-	rows, err := q.Query(ctx, `
-		SELECT id FROM geo_areas
-		UNION SELECT unnest(source_ids) FROM geo_areas`)
-	if err != nil {
-		return nil, fmt.Errorf("sources in use: %w", err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("sources in use: %w", err)
-	}
-	out := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
-	}
-	return out, nil
+	return filepath.Clean(dir), dir != "", nil
 }
 
 // CleanupIntermediate deletes every file of an intermediate kind (one of
-// CleanupKinds) as IntermediateFiles lists it now; the references of the
-// sources are read at this moment. For source, the source row of a removed
-// file goes back to known, as when its area is removed. Call it only while
-// holding the geodata resource (the cleanup phase): no step may read or
-// write the files meanwhile. Files that cannot be deleted are reported in
+// CleanupKinds) that IntermediateFiles lists now; the areas are read at this
+// moment. Each path is checked to lie inside the kind's directory and to be
+// a regular file. For source, the row of a source whose files were all
+// removed goes back to known, as when its area is removed. Call it only
+// while holding the geodata resource (the cleanup phase): no step may read
+// or write the files meanwhile. Files that cannot be deleted are reported in
 // the error; the others are deleted.
 func (c *Cleanup) CleanupIntermediate(ctx context.Context, kind string) (IntermediateResult, error) {
 	res := IntermediateResult{Kind: kind}
-	dir, _, ok, err := intermediateDir(c.Dirs, kind)
+	dir, ok, err := intermediateDir(c.Dirs, kind)
 	if err != nil {
 		return res, err
 	}
@@ -688,74 +619,63 @@ func (c *Cleanup) CleanupIntermediate(ctx context.Context, kind string) (Interme
 		}
 		return res, fmt.Errorf("data directory missing: %s", dir)
 	}
-	if kind == string(IntermediateSource) {
-		return c.cleanupSources(ctx, res)
-	}
-	files, err := IntermediateFiles(ctx, c.DB, c.Dirs, kind)
+	areas, err := ListAreas(ctx, c.DB)
 	if err != nil {
 		return res, err
 	}
-	var errs []error
+	files, err := IntermediateFiles(c.Dirs, areas, kind)
+	if err != nil {
+		return res, err
+	}
+	var (
+		errs   []error
+		failed = map[string]bool{} // sources with a file left
+		gone   []string            // sources with a file removed
+	)
 	for _, p := range files {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
+		id, _ := sourceFileOwner(filepath.Base(p))
 		n, err := removeInside(dir, p)
 		if err != nil {
 			errs = append(errs, err)
+			failed[id] = true
 			continue
 		}
 		res.Files++
 		res.Bytes += n
+		if !slices.Contains(gone, id) {
+			gone = append(gone, id)
+		}
+	}
+	if kind == string(IntermediateSource) {
+		for _, id := range gone {
+			if failed[id] || id == "" {
+				continue
+			}
+			if err := c.resetSource(ctx, id); err != nil {
+				return res, err
+			}
+		}
 	}
 	res.Done = len(errs) == 0
 	slog.Info("geodata: intermediate files deleted", "kind", kind, "files", res.Files, "freed_bytes", res.Bytes)
 	return res, errors.Join(errs...)
 }
 
-// cleanupSources deletes the source files no area references, each with its
-// side files, and resets their source rows.
-func (c *Cleanup) cleanupSources(ctx context.Context, res IntermediateResult) (IntermediateResult, error) {
-	names, err := matchingFiles(filepath.Clean(c.Dirs.OSM), sourcePattern)
-	if err != nil {
-		return res, err
+// resetSource sets the row of a source whose files were deleted back to
+// known, as sourceRemove does.
+func (c *Cleanup) resetSource(ctx context.Context, id string) error {
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	if _, err := c.DB.Exec(rctx, `
+		UPDATE geo_sources
+		   SET state = 'known', size_checked_at = CASE WHEN state = 'present' THEN now() ELSE size_checked_at END,
+		       sequence = NULL, source_timestamp = NULL, download_validator = NULL, error = NULL, updated_at = now()
+		 WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("reset source %s: %w", id, err)
 	}
-	used, err := referencedSourceIDs(ctx, c.DB)
-	if err != nil {
-		return res, err
-	}
-	var errs []error
-	for _, n := range names {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		id := strings.TrimSuffix(n, SourceFileSuffix)
-		if !ValidID(id) || used[id] {
-			continue
-		}
-		path, err := c.Dirs.SourcePath(id)
-		if err != nil {
-			continue
-		}
-		freed, err := removeSourceFiles(c.Dirs.OSM, path)
-		res.Bytes += freed
-		if err != nil {
-			errs = append(errs, fmt.Errorf("source %s: %w", id, err))
-			continue
-		}
-		res.Files++
-		rctx, cancel := recordContext(ctx)
-		_, err = c.DB.Exec(rctx, `
-			UPDATE geo_sources
-			   SET state = 'known', size_checked_at = CASE WHEN state = 'present' THEN now() ELSE size_checked_at END,
-			       sequence = NULL, source_timestamp = NULL, download_validator = NULL, error = NULL, updated_at = now()
-			 WHERE id = $1`, id)
-		cancel()
-		if err != nil {
-			return res, fmt.Errorf("reset source %s: %w", id, err)
-		}
-		slog.Info("geodata: source file of no area deleted", "source", id, "freed_bytes", freed)
-	}
-	res.Done = len(errs) == 0
-	return res, errors.Join(errs...)
+	slog.Info("geodata: source file of no area deleted", "source", id)
+	return nil
 }

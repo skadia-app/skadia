@@ -366,6 +366,11 @@ func TestStore_RowActions(t *testing.T) {
 	if _, err := RequestRebuild(ctx, tx, "st-route", ActionOptions{}); !errors.Is(err, ErrNothingToBuild) {
 		t.Errorf("rebuild on routing-only area = %v", err)
 	}
+	// Segments built here are derived data: the rebuild builds them again.
+	a, err = RequestRebuild(ctx, tx, "st-route", ActionOptions{BuildsSegments: true})
+	if err != nil || !slices.Equal(a.RequestedOps, []Op{OpRebuild}) {
+		t.Errorf("rebuild on routing-only area in build mode = %+v, %v", a.RequestedOps, err)
+	}
 }
 
 func TestStore_DeleteAndRetry(t *testing.T) {

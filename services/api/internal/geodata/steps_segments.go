@@ -22,11 +22,10 @@ import (
 // Step 5: brouter_segments
 // ---------------------------------------------------------------------------
 
-// SegmentStepConfig configures how step 5 makes the area's 5° segments.
+// SegmentStepConfig configures how step 5 makes the area's 5° segments. The
+// mode (download or build) is the run's policy (StepInput.Policy), read once
+// at the start of the run like every has-work decision.
 type SegmentStepConfig struct {
-	// Mode returns the geodata.brouter_mode setting (BRouterModeDownload or
-	// BRouterModeBuild); nil or "" means download.
-	Mode func(ctx context.Context) (string, error)
 	// ProfilesDir holds lookups.dat and the build profiles
 	// (BROUTER_PROFILES_DIR); build mode only.
 	ProfilesDir string
@@ -34,23 +33,6 @@ type SegmentStepConfig struct {
 	Jar string
 	// Build builds one cell; nil = osm.BuildSegmentCell (test seam).
 	Build func(ctx context.Context, b osm.SegmentCellBuild) (osm.SegmentCellResult, error)
-}
-
-// segmentMode returns the configured segment mode.
-func (s *steps) segmentMode(ctx context.Context) (string, error) {
-	if s.cfg.Segments.Mode == nil {
-		return BRouterModeDownload, nil
-	}
-	m, err := s.cfg.Segments.Mode(ctx)
-	switch {
-	case err != nil:
-		return "", err
-	case m == "":
-		return BRouterModeDownload, nil
-	case m != BRouterModeDownload && m != BRouterModeBuild:
-		return "", fmt.Errorf("unknown segment mode %q", m)
-	}
-	return m, nil
 }
 
 // SegmentVersionEnv returns the VersionEnv of segment versions for this
@@ -69,12 +51,7 @@ func (s *steps) brouterSegments(ctx context.Context, in StepInput) (StepResult, 
 	if s.cfg.Dirs.BRouter == "" {
 		return StepResult{}, volumeMissing(tasks.VolumeBRouter)
 	}
-	mode, err := s.segmentMode(ctx)
-	if err != nil {
-		return StepResult{}, &StepError{Code: CodeStepFailed, Params: map[string]any{"step": string(StepBRouterSegments)},
-			Message: "read segment mode: " + err.Error(), Err: err}
-	}
-	if mode == BRouterModeBuild {
+	if in.Policy.BuildsSegments() {
 		return s.buildSegments(ctx, in)
 	}
 	return s.downloadSegments(ctx, in)
@@ -145,15 +122,6 @@ func storedValidator(version *string) httpfetch.Validator {
 	return v
 }
 
-// checksUpstream reports whether the pass asks upstream about segments the
-// area already has: in a rebuild pass (the admin's rebuild, the automatic
-// rebuild of outdated cells) and in a refresh pass, where the step runs only
-// when the policy rebuilds with updates. Downloaded segments are never
-// outdated on read; only such a request tells.
-func checksUpstream(in StepInput) bool {
-	return in.Work.HasOp(OpRebuild) || in.Work.HasOp(OpRebuildOutdated) || in.Work.RefreshOnly(in.Area.AppliedRev)
-}
-
 // downloadSegments downloads the segments of the bbox that have no row or
 // failed. In a pass that checks upstream it also asks about the present
 // ones with their stored validator (unchanged ones stay, changed ones are
@@ -167,7 +135,7 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 		return StepResult{}, err
 	}
 	forced := in.Work.HasOp(OpRebuild)
-	check := checksUpstream(in)
+	check := StepCellScope(StepBRouterSegments, in.Work, in.Area, in.Policy).CheckUpstream
 	var (
 		tiles      []string
 		validators map[string]httpfetch.Validator
@@ -385,7 +353,7 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 	env := s.cfg.Segments.SegmentVersionEnv(s.cfg.Dirs, BRouterModeBuild)
 	ids := CellIDsFor(KindBRouterSegment, a.BBox)
 	todo := ids
-	if !in.Work.HasOp(OpRebuild) {
+	if !StepCellScope(StepBRouterSegments, in.Work, a, in.Policy).All {
 		st, err := CellsToBuild(ctx, s.cfg.DB, env, KindBRouterSegment, ids, areas)
 		if err != nil {
 			return StepResult{}, err
