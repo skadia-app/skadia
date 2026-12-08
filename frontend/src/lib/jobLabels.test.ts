@@ -53,6 +53,8 @@ describe('jobLabels', () => {
 
   it('labels visible task job types and falls back to system maintenance for hidden ones', () => {
     expect(getJobTypeLabel('geodata.osm_update')).toBe('Kartendaten aktualisieren')
+    expect(getJobTypeLabel('geodata.reconcile')).toBe('Geodaten-Gebiete anwenden')
+    expect(getJobTypeLabel('geodata.refresh')).toBe('Geodaten aktualisieren')
     expect(getJobTypeLabel('maintenance.purge_deleted_users')).toBe('Gelöschte Konten endgültig entfernen')
     expect(getJobTypeLabel('osm_delete')).toBe('OSM-Region löschen')
     expect(getJobTypeLabel('maintenance.token_cleanup')).toBe('Systemwartung')
@@ -76,6 +78,9 @@ describe('jobLabels', () => {
     expect(getJobPhaseLabel('data_import_files')).toBe('Importiere Dateien')
     expect(getJobPhaseLabel('data_import_phase_3')).toBe('Importiere Phase 3')
     expect(getJobPhaseLabel('Disziplin 1/3')).toBe('Disziplin wird verarbeitet')
+    expect(getJobPhaseLabel('source_fetch')).toBe('Kartendatei laden')
+    expect(getJobPhaseLabel('coverage_build')).toBe('Umgebungsdaten')
+    expect(getJobPhaseLabel('unknown')).toBe('Unbekannte Phase')
   })
 
   it('formats completion notifications without exposing unknown job type codes', async () => {

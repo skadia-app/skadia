@@ -1273,7 +1273,9 @@
       "geodataOsmUpdate": "Aggiorna i dati cartografici",
       "maintenancePurgeDeletedUsers": "Rimuovi definitivamente gli account eliminati",
       "osmDelete": "Elimina regione OSM",
-      "maintenance": "Manutenzione di sistema"
+      "maintenance": "Manutenzione di sistema",
+      "geodataReconcile": "Applica le zone dei geodati",
+      "geodataRefresh": "Aggiorna i geodati"
     },
     "status": {
       "running": "In esecuzione",
@@ -10551,7 +10553,9 @@
       "osm_import_lua_write_failed": "Impossibile scrivere la configurazione dell'importazione",
       "osm_import_invalid_staging_schema": "Schema intermedio non valido per l'importazione",
       "osm_import_staging_schema_create_failed": "Impossibile creare lo schema intermedio per l'importazione",
+      "osm_import_source_missing": "Il file cartografico per l'importazione manca sul server",
       "osm_enrichment_spatial_failed": "Arricchimento dei dati cartografici non riuscito",
+      "osm_enrichment_empty_extent": "Arricchimento non possibile: la zona non contiene sentieri o strade",
       "withMessage": "Errore: {{message}}",
       "unknown": "Errore sconosciuto {{code}}"
     },
