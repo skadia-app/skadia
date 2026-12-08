@@ -61,7 +61,9 @@ import (
 
 const metricsAddrEnv = "SKADIA_METRICS_ADDR"
 
-func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
+// exitIfMaintenanceMode stops the startup through exit while the
+// maintenance mode flag is set (or cannot be read).
+func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool, exit func(int)) {
 	var maintenanceValue string
 	var maintenanceSetAt time.Time
 	err := pool.QueryRow(ctx,
@@ -71,7 +73,7 @@ func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
 			"reason", maintenanceValue,
 			"set_at", maintenanceSetAt,
 			"help", "Complete the storage migration or see docs for recovery steps")
-		os.Exit(1)
+		exit(1)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
@@ -80,7 +82,7 @@ func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
 		return
 	}
 	slog.Error("failed to check maintenance mode", "error", err)
-	os.Exit(1)
+	exit(1)
 }
 
 func main() {
@@ -586,7 +588,7 @@ func main() {
 	}
 	defer db.Close()
 
-	exitIfMaintenanceMode(ctx, db.Pool)
+	exitIfMaintenanceMode(ctx, db.Pool, os.Exit)
 
 	// Run database migrations
 	if err := migrate.Run(ctx, db.Pool); err != nil {
@@ -599,8 +601,9 @@ func main() {
 
 	// Task engine. Its worker row is written right after the migrations,
 	// before the HTTP listener starts or any job row can be inserted, so a
-	// stamped job row always names a registered worker. The engine starts
-	// (seeding, heartbeat, claims, reaper) once every task is registered.
+	// stamped job row always names a registered worker; its heartbeat keeps
+	// the row alive from then on. The engine starts (seeding, claims,
+	// reaper) once every task is registered.
 	resumeHooks := &legacyResumeHooks{}
 	taskCfg, err := taskEngineConfig(cfg, workerID, settingsStore)
 	if err != nil {
@@ -616,11 +619,19 @@ func main() {
 		slog.Error("failed to register the task worker", "error", err)
 		os.Exit(1)
 	}
+	// From here on a failed startup removes the worker row again, so peers
+	// do not count a worker that never ran.
+	exitStartup := func(code int) {
+		dctx, dcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		taskEngine.Deregister(dctx)
+		dcancel()
+		os.Exit(code)
+	}
 	tasks.SetDefault(taskEngine)
 
 	if devReconcile, err := db.ReconcileDevAuthUser(ctx, cfg.DevAuth); err != nil {
 		slog.Error("failed to reconcile dev auth user", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
 		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
 	}
@@ -645,16 +656,16 @@ func main() {
 		if err := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); err != nil {
 			if !database.IsReadonlyAuthError(err) {
 				slog.Error("failed to connect to readonly database", "error", err)
-				os.Exit(1)
+				exitStartup(1)
 			}
 			slog.Warn("readonly database connection failed; synchronizing skadia_readonly password and retrying", "error", err)
 			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
 				slog.Error("failed to synchronize readonly database role", "error", syncErr)
-				os.Exit(1)
+				exitStartup(1)
 			}
 			if retryErr := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); retryErr != nil {
 				slog.Error("failed to connect to readonly database", "error", retryErr)
-				os.Exit(1)
+				exitStartup(1)
 			}
 		}
 	} else {
@@ -662,7 +673,7 @@ func main() {
 	}
 	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
 		slog.Error("failed to canonicalize parent_type values", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 
 	// Phase 4b.A.4: idempotent system-artifact backfill. Replaces the previous
@@ -678,13 +689,13 @@ func main() {
 	// golang-migrate transactions — see migration 000242 placeholder).
 	if err := garmin.EnsureMonitoringDailyCA(ctx, db.Pool); err != nil {
 		slog.Error("failed to ensure health_monitoring_daily CA", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 
 	// Clean up expired system_flags
 	db.Pool.Exec(ctx, `DELETE FROM system_flags WHERE expires_at < NOW()`)
 
-	exitIfMaintenanceMode(ctx, db.Pool)
+	exitIfMaintenanceMode(ctx, db.Pool, exitStartup)
 
 	// Bootstrap admin from env vars (for headless/CI setup). An unusable
 	// configuration stops the server instead of leaving first-user
@@ -692,7 +703,7 @@ func main() {
 	if err := bootstrapAdminFromEnv(ctx, db, cfg); err != nil {
 		slog.Error("bootstrap admin configuration is invalid — server cannot start; fix BOOTSTRAP_ADMIN_* in .env or remove it to create the first admin in the browser",
 			"error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 
 	// PMC service — always created; used by event consumer and recompute endpoint.
@@ -740,7 +751,7 @@ func main() {
 			if cfg.StorageMode == "s3-local-garage" {
 				slog.Error("local Garage S3 is selected: a fresh Garage has no layout, buckets, or access key until it is initialized — run ./scripts/init-garage.sh --start, then restart the api service")
 			}
-			os.Exit(1)
+			exitStartup(1)
 		}
 		pingCancel()
 		slog.Info("shadowfs: S3 connectivity verified", "endpoint", cfg.S3Endpoint, "bucket", cfg.S3Bucket)
@@ -749,13 +760,13 @@ func main() {
 	artifactStore, err := buildGDPRArtifactStore(cfg)
 	if err != nil {
 		slog.Error("gdpr artifact store configuration failed", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	artifactLifecycleCtx, artifactLifecycleCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := ensureGDPRArtifactLifecycle(artifactLifecycleCtx, artifactStore); err != nil {
 		artifactLifecycleCancel()
 		slog.Error("gdpr artifact store validation failed", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	artifactLifecycleCancel()
 
@@ -1197,7 +1208,7 @@ func main() {
 	}
 	if err := validateMaintenanceDeps(maintenance); err != nil {
 		slog.Error("maintenance wiring failed", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
 	registerGeodataTasks(tasks.Register, h, settingsStore)
@@ -1256,13 +1267,14 @@ func main() {
 	}
 	metricsSrv := newInternalMetricsServer(os.Getenv(metricsAddrEnv), observability.NewMetricsHandler(prometheus.DefaultGatherer))
 
-	// Start the task engine: seed the built-in schedules, then heartbeat,
-	// reaper (which takes over or ends the jobs of instances that are gone),
-	// claims and the instance-local maintenance.
+	// Start the task engine: seed the built-in schedules, then the reaper
+	// (which takes over or ends the jobs of instances that are gone), claims
+	// and the instance-local maintenance. The heartbeat runs since the
+	// registration.
 	installLegacyResumeHooks(resumeHooks, h)
 	if err := taskEngine.Start(ctx); err != nil {
 		slog.Error("failed to start the task engine", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	// Restart the worker of segment recalculation runs left unfinished by a
 	// previous process; the runs keep their own lease, so this is safe on
@@ -1373,10 +1385,10 @@ func main() {
 		slog.Info("server starting", "addr", cfg.ListenAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("server failed", "error", err)
-			os.Exit(1)
+			exitStartup(1)
 		}
 	}()
-	startInternalMetricsServer(metricsSrv)
+	startInternalMetricsServer(metricsSrv, exitStartup)
 
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
@@ -1390,42 +1402,37 @@ func main() {
 	importSvc.Close()
 	h.StopPendingTimers()
 
-	// Phase 1: The task engine stops claiming, marks its running scheduled
-	// jobs and cancels its local jobs with the cause "shutdown" (they start
-	// again after the restart); then all background jobs are cancelled and
-	// awaited. 20s timeout — docker-compose stop_grace_period is 30s, leaves
-	// 10s buffer.
-	taskEngine.BeginShutdown(context.Background())
-	drained := shutdown.Shutdown(20 * time.Second)
-	if !drained {
-		slog.Warn("shutdown: background jobs did not finish, killing stale DB queries")
-		// Active DB queries from orphaned goroutines would block locks indefinitely.
-		// Kill them so PostgreSQL can release row-locks before SIGKILL arrives.
-		// Only this process's sessions: other instances and command-line runs
-		// that share the database user keep their queries.
-		db.Pool.Exec(context.Background(), `
-			SELECT pg_cancel_backend(pid)
-			FROM pg_stat_activity
-			WHERE usename = current_user
-			  AND application_name = $1
-			  AND pid != pg_backend_pid()
-			  AND state = 'active'
-			  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName())
-	}
-	// Stop the heartbeat; the worker row is deleted only when everything
-	// drained, otherwise its lease expires once the process is gone.
-	taskEngine.FinishShutdown(context.Background(), drained)
+	// Phases 1 and 2: HTTP listener, then the task engine and the
+	// background jobs (see stopServing).
+	stopServing(servingShutdown{
+		stopHTTP:     srv.Shutdown,
+		beginClosing: taskEngine.BeginShutdown,
+		drainJobs:    shutdown.Shutdown,
+		cancelQueries: func() {
+			// Active DB queries from orphaned goroutines would block locks
+			// indefinitely. Kill them so PostgreSQL can release row-locks
+			// before SIGKILL arrives. Only this process's sessions: other
+			// instances and command-line runs that share the database user
+			// keep their queries.
+			db.Pool.Exec(context.Background(), `
+				SELECT pg_cancel_backend(pid)
+				FROM pg_stat_activity
+				WHERE usename = current_user
+				  AND application_name = $1
+				  AND pid != pg_backend_pid()
+				  AND state = 'active'
+				  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName())
+		},
+		finishClosing: taskEngine.FinishShutdown,
+	})
 
-	// Phase 2: Cancel main context (tickers, probes, scheduler)
+	// Phase 3: Cancel main context (tickers, probes, scheduler)
 	cancel()
 
-	// Phase 3: Stop accepting new HTTP requests, finish in-flight requests.
+	// Phase 4: Stop the internal metrics listener.
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("server forced to shutdown", "error", err)
-	}
 	if metricsSrv != nil {
 		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
 			slog.Error("metrics server forced to shutdown", "error", err)
@@ -1436,6 +1443,49 @@ func main() {
 	demSvc.Close()
 
 	slog.Info("server stopped")
+}
+
+// servingShutdown are the steps of an orderly stop of the HTTP listener and
+// the background work, in the order stopServing calls them.
+type servingShutdown struct {
+	stopHTTP      func(context.Context) error
+	beginClosing  func(context.Context)
+	drainJobs     func(time.Duration) bool
+	cancelQueries func()
+	finishClosing func(ctx context.Context, drained bool)
+}
+
+// Time budget of an orderly stop: docker-compose stop_grace_period is 30s.
+const (
+	shutdownHTTPTimeout = 5 * time.Second
+	shutdownJobsTimeout = 20 * time.Second
+)
+
+// stopServing stops the HTTP listener first and finishes in-flight requests,
+// so that no handler starts a job once the task engine closes. Then the
+// engine stops claiming, marks its running scheduled jobs and cancels its
+// local jobs with the cause "shutdown" (they start again after the restart),
+// and all background jobs are cancelled and awaited. Jobs that do not end in
+// time get their queries cancelled. Last the heartbeat stops; the worker row
+// is deleted only when everything drained, otherwise its lease expires once
+// the process is gone. A job stamped with this worker after the row was
+// deleted would look abandoned to the other instances while this process
+// still writes it, hence the listener goes first.
+func stopServing(s servingShutdown) (drained bool) {
+	httpCtx, httpCancel := context.WithTimeout(context.Background(), shutdownHTTPTimeout)
+	if err := s.stopHTTP(httpCtx); err != nil {
+		slog.Error("server forced to shutdown", "error", err)
+	}
+	httpCancel()
+
+	s.beginClosing(context.Background())
+	drained = s.drainJobs(shutdownJobsTimeout)
+	if !drained {
+		slog.Warn("shutdown: background jobs did not finish, killing stale DB queries")
+		s.cancelQueries()
+	}
+	s.finishClosing(context.Background(), drained)
+	return drained
 }
 
 func mountMetricsRoute(r chi.Router, handler http.Handler) {
@@ -1458,7 +1508,7 @@ func newInternalMetricsServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func startInternalMetricsServer(srv *http.Server) {
+func startInternalMetricsServer(srv *http.Server, exit func(int)) {
 	if srv == nil {
 		return
 	}
@@ -1466,7 +1516,7 @@ func startInternalMetricsServer(srv *http.Server) {
 		slog.Info("internal metrics server starting", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("internal metrics server failed", "error", err)
-			os.Exit(1)
+			exit(1)
 		}
 	}()
 }

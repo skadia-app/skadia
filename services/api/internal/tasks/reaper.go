@@ -135,14 +135,19 @@ func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 	}
 	legacy := LegacyJob{ID: o.id, UserID: o.userID, JobType: o.jobType, StartedAt: o.startedAt, Metadata: o.metadata}
 	if fromReaper && e.hooks.Resumable != nil && e.hooks.Resumable(legacy) {
-		if !e.cfg.RunsTasks || e.closing.Load() {
-			return // non-workers leave resumable jobs to a task worker
-		}
-		if !o.noWorkerRow && !o.deadLong {
+		if e.closing.Load() || (!o.noWorkerRow && !o.deadLong) {
 			return // the owner may still be fencing itself; wait until TakeoverAfter
 		}
-		e.takeOver(ctx, o, legacy)
-		return
+		if e.cfg.RunsTasks {
+			e.takeOver(ctx, o, legacy)
+			return
+		}
+		// Non-workers leave resumable jobs to a task worker. Without any
+		// alive task worker the row would block its user's jobs until it is
+		// too old to resume, so it is failed as interrupted below.
+		if alive, err := e.taskWorkerAlive(ctx); err != nil || alive {
+			return
+		}
 	}
 	cctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
@@ -157,6 +162,18 @@ func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 		e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
 		slog.Info("tasks: interrupted job failed", "job_id", o.id, "job_type", o.jobType)
 	}
+}
+
+// taskWorkerAlive reports whether any alive worker claims tasks.
+func (e *Engine) taskWorkerAlive(ctx context.Context) (bool, error) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	var alive bool
+	err := e.pool.QueryRow(sctx, `
+		SELECT EXISTS (SELECT 1 FROM task_workers
+		                WHERE runs_tasks AND heartbeat_at > now() - make_interval(secs => $1))`,
+		e.leaseSeconds()).Scan(&alive)
+	return alive, err
 }
 
 // takeOver moves a resumable orphan to this worker and starts its resume

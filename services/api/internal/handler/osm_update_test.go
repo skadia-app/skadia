@@ -16,29 +16,38 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/observability"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // --- fakes -----------------------------------------------------------------
 
 type nopUpdateReporter struct {
-	mu       sync.Mutex
-	units    []string
-	limits   []time.Duration
-	messages []string
+	mu         sync.Mutex
+	units      []string
+	limits     []time.Duration
+	messages   []string
+	lastParams map[string]map[string]any // message code → params of its last call
 }
 
 func (r *nopUpdateReporter) SetPhase(string)     {}
 func (r *nopUpdateReporter) SetTotal(int64)      {}
 func (r *nopUpdateReporter) SetProgress(int64)   {}
 func (r *nopUpdateReporter) PauseDiskGuard(bool) {}
-func (r *nopUpdateReporter) SetMessage(code string, _ map[string]any) {
+func (r *nopUpdateReporter) SetMessage(code string, params map[string]any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.messages = append(r.messages, code)
+	if r.lastParams == nil {
+		r.lastParams = map[string]map[string]any{}
+	}
+	r.lastParams[code] = params
 }
 func (r *nopUpdateReporter) BeginUnit(label string, limit time.Duration) {
 	r.mu.Lock()
@@ -53,6 +62,7 @@ type fakeUpdateBackend struct {
 	imported map[string][]string // region → categories
 	enriched []string
 	onImport func(ctx context.Context, regionID string) bool
+	onEnrich func(ctx context.Context, regionID string)
 }
 
 func (b *fakeUpdateBackend) Region(regionID string) (osmregions.Region, bool) {
@@ -73,10 +83,13 @@ func (b *fakeUpdateBackend) Import(ctx context.Context, reg osmregions.Region, c
 	return true
 }
 
-func (b *fakeUpdateBackend) Enrich(_ context.Context, regionFilter string, _ osmregions.ProgressReporter) {
+func (b *fakeUpdateBackend) Enrich(ctx context.Context, regionFilter string, _ osmregions.ProgressReporter) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.enriched = append(b.enriched, regionFilter)
+	b.mu.Unlock()
+	if b.onEnrich != nil {
+		b.onEnrich(ctx, regionFilter)
+	}
 }
 
 func useFakeUpdateBackend(t *testing.T, b *fakeUpdateBackend) {
@@ -211,6 +224,47 @@ func TestUpdateRegionStoppedImportKeepsRegionState(t *testing.T) {
 	}
 }
 
+// A region whose enrichment was stopped after its reimport is not done: it
+// must neither be passed over by the continuation nor look fresh.
+func TestUpdateRegionStoppedEnrichmentRestoresRegionTimes(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	past := time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
+	region := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-enr-"+uuid.NewString()[:8], []string{"summit"}, past)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	backend := &fakeUpdateBackend{imported: map[string][]string{},
+		onImport: func(_ context.Context, regionID string) bool {
+			// What the pipeline writes when a reimport starts.
+			if _, err := pool.Exec(context.Background(), `UPDATE osm_import_regions SET imported_at = now() WHERE region_id = $1`, regionID); err != nil {
+				t.Errorf("mark imported: %v", err)
+			}
+			return true
+		},
+		onEnrich: func(context.Context, string) { cancel(errors.New("shutdown")) },
+	}
+	useFakeUpdateBackend(t, backend)
+
+	out, err := h.updateRegion(ctx, region, &nopUpdateReporter{})
+	if err == nil || !out.Stopped || out.Result != regionEnrichmentFailed {
+		t.Fatalf("updateRegion = (%+v, %v), want a stopped enrichment", out, err)
+	}
+	var importedAt time.Time
+	var lastUpdated *time.Time
+	if err := pool.QueryRow(context.Background(), `
+		SELECT imported_at, last_updated_at FROM osm_import_regions WHERE region_id = $1`, region.RegionID).
+		Scan(&importedAt, &lastUpdated); err != nil {
+		t.Fatalf("read region: %v", err)
+	}
+	if !importedAt.Equal(past) || lastUpdated != nil {
+		t.Fatalf("after stopped enrichment: imported_at=%v last_updated_at=%v, want %v and null", importedAt, lastUpdated, past)
+	}
+	if osmRegionFresh(osmUpdateRegion{ImportedAt: importedAt, LastUpdatedAt: lastUpdated}, 7*24*time.Hour, time.Now()) {
+		t.Fatal("region looks fresh after its enrichment was stopped")
+	}
+}
+
 func TestUpdateRegionFailedImportMarksRegionFailed(t *testing.T) {
 	pool := testdb.Open(t)
 	h := osmUpdateTestHandler(t, pool)
@@ -234,9 +288,31 @@ func TestUpdateRegionFailedImportMarksRegionFailed(t *testing.T) {
 // osmScheduleTestLock serializes tests that change the built-in schedule row.
 const osmScheduleTestLock = "skadia.test.osm_update_schedule"
 
+// osmScheduleTestEngine builds an engine on the test database whose
+// catalogue holds the scheduled OSM update; it is never started.
+func osmScheduleTestEngine(t *testing.T, pool *pgxpool.Pool, h *Handler) *tasks.Engine {
+	t.Helper()
+	cat := tasks.NewCatalog()
+	st := settings.NewStoreForTest(map[string]string{})
+	cat.Register(h.OSMUpdateTaskDefinition(st))
+	e, err := tasks.New(pool, tasks.Config{
+		WorkerID:    "osm-schedule-test-" + strings.ReplaceAll(uuid.NewString()[:8], "-", ""),
+		Hostname:    "test-host",
+		DatabaseURL: testdb.RequireSafeDSN(t),
+		Catalog:     cat,
+		Settings:    st,
+		Metrics:     observability.NewTaskMetrics(prometheus.NewRegistry()),
+	}, tasks.Hooks{})
+	if err != nil {
+		t.Fatalf("tasks.New: %v", err)
+	}
+	return e
+}
+
 func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 	pool := testdb.Open(t)
 	h := osmUpdateTestHandler(t, pool)
+	h.OSMSchedules = osmScheduleTestEngine(t, pool, h)
 	ctx := context.Background()
 
 	lockConn, err := pool.Acquire(ctx)
@@ -266,6 +342,14 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 			t.Errorf("restore schedule: %v", err)
 		}
 	})
+	// Start from a known calendar timing without a pending request.
+	if _, err := pool.Exec(ctx, `
+		UPDATE task_schedules SET kind = 'calendar', cal_frequency = 'weekly', cal_every = 1, cal_anchor = NULL,
+		       cal_weekday = 1, cal_day = NULL, cal_time = '03:00', timezone = 'UTC', enabled = true,
+		       next_run_at = NULL, next_trigger = NULL
+		WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
+		t.Fatalf("reset schedule: %v", err)
+	}
 
 	get := func() osmScheduleBody {
 		t.Helper()
@@ -309,12 +393,16 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 		return r
 	}
 
+	// A new timing gets its next run at once (no wait for a repair pass).
 	if code := post(`{"interval":"weekly","weekday":3,"day":1,"hour":4}`); code != http.StatusOK {
 		t.Fatalf("POST weekly = %d", code)
 	}
 	r := read()
-	if !r.Enabled || r.Frequency == nil || *r.Frequency != "weekly" || *r.Weekday != 3 || r.Hour != 4 || r.NextRun != nil {
+	if !r.Enabled || r.Frequency == nil || *r.Frequency != "weekly" || *r.Weekday != 3 || r.Hour != 4 || r.NextRun == nil {
 		t.Fatalf("after weekly: %+v", r)
+	}
+	if r.NextRun.UTC().Weekday() != time.Wednesday || r.NextRun.UTC().Hour() != 4 {
+		t.Fatalf("next run %v, want a Wednesday 04:00 UTC", r.NextRun)
 	}
 	if got := get(); got != (osmScheduleBody{Interval: "weekly", Weekday: 3, Day: 1, Hour: 4}) {
 		t.Fatalf("GET after weekly = %+v", got)
@@ -324,41 +412,69 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 	// through this API resets it to every month without anchor.
 	if _, err := pool.Exec(ctx, `
 		UPDATE task_schedules SET cal_frequency = 'monthly', cal_day = 15, cal_every = 2, cal_anchor = DATE '2026-01-01',
-		       next_run_at = now() + interval '1 day'
+		       next_run_at = now() + interval '40 days'
 		WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
 		t.Fatalf("set every 2 months: %v", err)
 	}
-	if got := get(); got.Interval != "monthly" || got.Day != 15 {
+	if got := get(); got.Interval != "monthly" || got.Day != 15 || got.Custom {
 		t.Fatalf("GET of every-2-months = %+v, want monthly day 15", got)
 	}
 	if code := post(`{"interval":"monthly","weekday":3,"day":15,"hour":4}`); code != http.StatusOK {
 		t.Fatalf("POST monthly = %d", code)
 	}
 	r = read()
-	if r.Every != 1 || r.Anchor != nil || r.NextRun != nil {
-		t.Fatalf("after monthly write: every=%d anchor=%v next_run_at=%v; want 1, nil, nil (rhythm changed)", r.Every, r.Anchor, r.NextRun)
+	if r.Every != 1 || r.Anchor != nil || r.NextRun == nil || r.NextRun.UTC().Day() != 15 ||
+		time.Until(*r.NextRun) > 32*24*time.Hour {
+		t.Fatalf("after monthly write: every=%d anchor=%v next_run_at=%v; want 1, nil, the next 15th", r.Every, r.Anchor, r.NextRun)
 	}
 
-	// Same timing again keeps the computed next run.
-	if _, err := pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = now() + interval '1 day' WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
+	// Same timing again keeps the scheduled next run.
+	kept := time.Now().Add(24 * time.Hour).Truncate(time.Microsecond)
+	if _, err := pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = $2 WHERE builtin_key = $1`, osmUpdateScheduleKey, kept); err != nil {
 		t.Fatalf("set next run: %v", err)
 	}
 	if code := post(`{"interval":"monthly","weekday":3,"day":15,"hour":4}`); code != http.StatusOK {
 		t.Fatalf("POST same = %d", code)
 	}
-	if r = read(); r.NextRun == nil {
-		t.Fatal("unchanged timing cleared next_run_at")
+	if r = read(); r.NextRun == nil || !r.NextRun.Equal(kept) {
+		t.Fatalf("unchanged timing moved next_run_at to %v, want %v", r.NextRun, kept)
 	}
 
-	// manual disables the schedule.
-	if code := post(`{"interval":"manual","weekday":2,"day":15,"hour":5}`); code != http.StatusOK {
+	// manual disables the schedule; the monthly rhythm keeps its day and the
+	// new hour.
+	if code := post(`{"interval":"manual","weekday":2,"day":20,"hour":5}`); code != http.StatusOK {
 		t.Fatalf("POST manual = %d", code)
 	}
 	if r = read(); r.Enabled || r.NextRun != nil {
 		t.Fatalf("after manual: %+v", r)
 	}
-	if got := get(); got.Interval != "manual" || got.Weekday != 2 || got.Hour != 5 {
+	if got := get(); got.Interval != "manual" || got.Day != 20 || got.Hour != 5 || got.Custom {
 		t.Fatalf("GET after manual = %+v", got)
+	}
+
+	// Timings set under the scheduled jobs that the contract cannot express
+	// read as the closest of weekly and monthly, marked custom.
+	for _, tc := range []struct {
+		name, set string
+		want      string
+	}{
+		{"daily", `kind = 'calendar', cal_frequency = 'daily', interval_seconds = NULL`, "weekly"},
+		{"interval of 3 days", `kind = 'interval', interval_seconds = 3 * 86400`, "weekly"},
+		{"interval of 30 days", `kind = 'interval', interval_seconds = 30 * 86400`, "monthly"},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE task_schedules SET enabled = true, `+tc.set+` WHERE builtin_key = $1`, osmUpdateScheduleKey); err != nil {
+			t.Fatalf("%s: set: %v", tc.name, err)
+		}
+		if got := get(); got.Interval != tc.want || !got.Custom {
+			t.Fatalf("%s: GET = %+v, want %s custom", tc.name, got, tc.want)
+		}
+	}
+	// A write replaces such a timing with the calendar rhythm.
+	if code := post(`{"interval":"weekly","weekday":5,"day":1,"hour":2}`); code != http.StatusOK {
+		t.Fatalf("POST weekly over interval = %d", code)
+	}
+	if got := get(); got != (osmScheduleBody{Interval: "weekly", Weekday: 5, Day: 1, Hour: 2}) {
+		t.Fatalf("GET after replacing the interval = %+v", got)
 	}
 
 	if code := post(`{"interval":"weekly","weekday":9,"day":1,"hour":4}`); code != http.StatusBadRequest {
@@ -366,6 +482,20 @@ func TestOSMScheduleMapsToBuiltinSchedule(t *testing.T) {
 	}
 	if code := post(`{"interval":"daily","weekday":1,"day":1,"hour":4}`); code != http.StatusBadRequest {
 		t.Fatalf("POST daily = %d, want 400", code)
+	}
+}
+
+func TestOSMScheduleWithoutEngine(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	prev := tasks.Default()
+	tasks.SetDefault(nil)
+	t.Cleanup(func() { tasks.SetDefault(prev) })
+	rec := httptest.NewRecorder()
+	h.SetOSMSchedule(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-schedule",
+		strings.NewReader(`{"interval":"weekly","weekday":1,"day":1,"hour":3}`)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503 without an engine", rec.Code)
 	}
 }
 
@@ -411,5 +541,77 @@ func TestOSMHandlersRefuseWhileGeodataSlotBusy(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM osm_import_regions WHERE region_id = $1`, region.RegionID).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("region rows after refused delete = %d (%v), want 1", n, err)
+	}
+}
+
+// A client that goes away does not abort the deletion of a region halfway.
+func TestDeleteOSMRegionSurvivesClientDisconnect(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	ctx := context.Background()
+	if busy, err := database.GeodataSlotBusy(ctx, pool); err != nil || busy {
+		t.Fatalf("precondition: geodata slot busy=%v err=%v", busy, err)
+	}
+	region := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-del-"+uuid.NewString()[:8], []string{"summit"}, time.Now())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1`, region.RegionID)
+	})
+
+	// Hold the deletion at its first statement until the client is gone.
+	lockTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer lockTx.Rollback(context.Background())
+	if _, err := lockTx.Exec(ctx, `LOCK TABLE osm_way_regions IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+
+	reqCtx, disconnect := context.WithCancel(context.Background())
+	defer disconnect()
+	req := withRouteParam(httptest.NewRequest(http.MethodDelete, "/", nil).WithContext(reqCtx), "regionID", region.RegionID)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.DeleteOSMRegion(httptest.NewRecorder(), withUserCtx(req, "admin-"+uuid.NewString()[:8]))
+	}()
+
+	// Wait until the job row exists and the deletion waits on the lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1 AND status = 'running')
+			   AND EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%_clear_way_ids%')`,
+			region.RegionID).Scan(&waiting); err != nil {
+			t.Fatalf("poll: %v", err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("deletion did not reach its first statement")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	disconnect()
+	time.Sleep(100 * time.Millisecond) // let a request-bound statement see the cancellation
+	if err := lockTx.Rollback(ctx); err != nil {
+		t.Fatalf("release lock: %v", err)
+	}
+	<-done
+
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM osm_import_regions WHERE region_id = $1`, region.RegionID).Scan(&n); err != nil {
+		t.Fatalf("count region: %v", err)
+	}
+	var status string
+	var errText *string
+	if err := pool.QueryRow(ctx, `SELECT status, error FROM background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1`,
+		region.RegionID).Scan(&status, &errText); err != nil {
+		t.Fatalf("job row: %v", err)
+	}
+	if n != 0 || status != "completed" {
+		t.Fatalf("after disconnect: region rows=%d job status=%s error=%v; want 0 and completed", n, status, errText)
 	}
 }

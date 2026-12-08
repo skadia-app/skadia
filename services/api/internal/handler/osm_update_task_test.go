@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type fakeRunContext struct {
@@ -20,6 +21,7 @@ type fakeRunContext struct {
 	window         func() bool
 	maxRuntime     time.Duration
 	rerunRequests  int
+	passOver       []string
 }
 
 func (c *fakeRunContext) TriggeredBy() string         { return c.triggeredBy }
@@ -34,6 +36,9 @@ func (c *fakeRunContext) WindowOpen() bool {
 }
 func (c *fakeRunContext) RequestRunAutomatic()             { c.rerunRequests++ }
 func (c *fakeRunContext) GeodataMaxRuntime() time.Duration { return c.maxRuntime }
+func (c *fakeRunContext) PassOverRegions(context.Context) []string {
+	return c.passOver
+}
 
 func TestOSMRegionFresh(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -92,18 +97,115 @@ func TestSelectOSMUpdateRegions(t *testing.T) {
 	}
 
 	scheduled := &fakeRunContext{triggeredBy: "schedule", period: 7 * 24 * time.Hour}
-	if got := ids(selectOSMUpdateRegions(regions, scheduled, now)); !slices.Equal(got, []string{"stale"}) {
+	if got := ids(selectOSMUpdateRegions(regions, scheduled, now, nil)); !slices.Equal(got, []string{"stale"}) {
 		t.Fatalf("scheduled run selects %v, want [stale]", got)
 	}
 
 	manual := &fakeRunContext{triggeredBy: "manual", period: 7 * 24 * time.Hour}
-	if got := ids(selectOSMUpdateRegions(regions, manual, now)); len(got) != 3 {
+	if got := ids(selectOSMUpdateRegions(regions, manual, now, nil)); len(got) != 3 {
 		t.Fatalf("manual run selects %v, want all three", got)
 	}
 
 	continued := &fakeRunContext{triggeredBy: "manual", period: 7 * 24 * time.Hour, continuesSince: now.Add(-45 * time.Minute)}
-	if got := ids(selectOSMUpdateRegions(regions, continued, now)); !slices.Equal(got, []string{"fresh", "stale"}) {
+	if got := ids(selectOSMUpdateRegions(regions, continued, now, nil)); !slices.Equal(got, []string{"fresh", "stale"}) {
 		t.Fatalf("continued manual run selects %v, want [fresh stale]", got)
+	}
+
+	followUp := &fakeRunContext{triggeredBy: "task", period: 7 * 24 * time.Hour}
+	if got := ids(selectOSMUpdateRegions(regions, followUp, now, []string{"stale"})); len(got) != 0 {
+		t.Fatalf("follow-up run selects %v, want none (stale timed out before)", got)
+	}
+}
+
+// A region that exceeds its time limit stops the run; the regions after it
+// get an automatic follow-up run that passes over the timed-out region.
+func TestRunOSMUpdateTimeoutRequestsFollowUpForRemainingRegions(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	suffix := uuid.NewString()[:8]
+	past := time.Now().Add(-30 * 24 * time.Hour)
+	a := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-t1-"+suffix, []string{"summit"}, past)
+	b := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-t2-"+suffix, []string{"summit"}, past)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	backend := &fakeUpdateBackend{imported: map[string][]string{}, onImport: func(_ context.Context, id string) bool {
+		if id == a.RegionID {
+			cancel(tasks.ErrCauseTimeout) // the engine's limit of this unit
+			return false
+		}
+		return true
+	}}
+	useFakeUpdateBackend(t, backend)
+
+	rc := &fakeRunContext{triggeredBy: "schedule", period: 7 * 24 * time.Hour, reporter: &nopUpdateReporter{}, maxRuntime: 24 * time.Hour}
+	if err := h.runOSMUpdate(ctx, rc, []osmUpdateRegion{a, b}, time.Now()); err == nil {
+		t.Fatal("runOSMUpdate succeeded, want the stop error")
+	}
+	if _, ok := backend.imported[b.RegionID]; ok {
+		t.Fatal("the run went on after the time limit")
+	}
+	if rc.rerunRequests != 1 {
+		t.Fatalf("rerun requests = %d, want 1 for the remaining region", rc.rerunRequests)
+	}
+	params := rc.reporter.lastParams["admin.osm.update_all.failed"]
+	if got, _ := params[osmUpdateTimedOutParam].([]string); !slices.Equal(got, []string{a.RegionID}) {
+		t.Fatalf("run message params = %v, want %s = [%s]", params, osmUpdateTimedOutParam, a.RegionID)
+	}
+
+	// The follow-up passes over the timed-out region and keeps listing it.
+	backend.imported = map[string][]string{}
+	backend.onImport = nil
+	followUp := &fakeRunContext{triggeredBy: "task", period: 7 * 24 * time.Hour, reporter: &nopUpdateReporter{}, maxRuntime: 24 * time.Hour,
+		passOver: []string{a.RegionID}}
+	if err := h.runOSMUpdate(context.Background(), followUp, []osmUpdateRegion{a, b}, time.Now()); err != nil {
+		t.Fatalf("follow-up: %v", err)
+	}
+	if _, ok := backend.imported[a.RegionID]; ok || len(backend.imported) != 1 {
+		t.Fatalf("follow-up imported %v, want only %s", backend.imported, b.RegionID)
+	}
+	if followUp.rerunRequests != 0 {
+		t.Fatalf("follow-up requested %d further runs, want none", followUp.rerunRequests)
+	}
+	params = followUp.reporter.lastParams["admin.osm.update_all.completed"]
+	if got, _ := params[osmUpdateTimedOutParam].([]string); !slices.Equal(got, []string{a.RegionID}) {
+		t.Fatalf("follow-up message params = %v, want the inherited timed-out region", params)
+	}
+}
+
+// PassOverRegions reads the timed-out regions of the latest ended run, and
+// only for a run the job requested itself.
+func TestOSMUpdateRunContextPassOverRegions(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	ctx := context.Background()
+	marker := "test-pass-over-" + uuid.NewString()[:8]
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE entity_name = $1`, marker)
+	})
+	insert := func(status string, startedIn time.Duration, params string) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO background_jobs (user_id, job_type, status, task_key, entity_name, started_at, metadata)
+			VALUES ('system', $1, $2, $1, $3, now() + $4::interval, jsonb_build_object('params', $5::jsonb))
+			RETURNING id::text`, osmUpdateScheduleKey, status, marker, startedIn.String(), params).Scan(&id); err != nil {
+			t.Fatalf("insert run: %v", err)
+		}
+		return id
+	}
+	// Far in the future so that no other run of the test database is later.
+	insert("failed", 1000*time.Hour, `{"timed_out_regions":["old"]}`)
+	insert("failed", 1001*time.Hour, `{"timed_out_regions":["region-a","region-b"]}`)
+	current := insert("running", 1002*time.Hour, `{}`)
+
+	followUp := osmUpdateRunContext{rc: tasks.RunContext{JobID: current, TriggeredBy: tasks.TriggerTask}, h: h}
+	if got := followUp.PassOverRegions(ctx); !slices.Equal(got, []string{"region-a", "region-b"}) {
+		t.Fatalf("follow-up passes over %v, want [region-a region-b]", got)
+	}
+	scheduled := osmUpdateRunContext{rc: tasks.RunContext{JobID: current, TriggeredBy: tasks.TriggerSchedule}, h: h}
+	if got := scheduled.PassOverRegions(ctx); got != nil {
+		t.Fatalf("scheduled run passes over %v, want none", got)
 	}
 }
 

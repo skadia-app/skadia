@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // ResetActivityElevation restores the GPS-recorded altitude values for an activity
@@ -364,7 +366,10 @@ func (h *Handler) ImportDEM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.runDEMImportJob(jobID, req.Source)
+	// Tracked by the shutdown registry, so an orderly stop waits for it and
+	// reports it as not drained when it outlives the wait. The job is not
+	// cancellable: it ignores the registry's context and runs to its end.
+	shutdown.Go(jobID, func(context.Context) { h.runDEMImportJob(jobID, req.Source) })
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
 }
@@ -411,7 +416,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 		slog.Warn("dem import: failed to update phase", "error", err)
 	}
 	// VACUUM kann nicht innerhalb einer Transaktion laufen → exec über psql
-	if err := runVacuumAnalyzeDEM(ctx); err != nil {
+	if err := runVacuumAnalyzeDEM(ctx, h.childApplicationName()); err != nil {
 		// Nicht fatal — VACUUM ist eine Optimierung, kein Fehler
 		slog.Warn("dem import: VACUUM ANALYZE skipped", "error", err, "job_id", jobID)
 	}
@@ -505,9 +510,21 @@ func (h *Handler) runElevationCorrectionJob(jobID, activityID string) {
 	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 }
 
-// runVacuumAnalyzeDEM führt VACUUM ANALYZE über ein psql-Subprocess aus,
-// da VACUUM nicht innerhalb einer pgx-Transaktion ausgeführt werden kann.
-func runVacuumAnalyzeDEM(ctx context.Context) error {
+// childApplicationName is the application_name of the pool's sessions; a
+// server process opens its pool with its task worker's name. Child
+// processes that open their own database sessions pass it on (PGAPPNAME),
+// so that their sessions count as this worker's. "" when the pool sets none.
+func (h *Handler) childApplicationName() string {
+	if h == nil || h.DB == nil || h.DB.Pool == nil {
+		return ""
+	}
+	return h.DB.Pool.Config().ConnConfig.RuntimeParams["application_name"]
+}
+
+// runVacuumAnalyzeDEM runs VACUUM ANALYZE through a psql child process,
+// since VACUUM cannot run inside a pgx transaction. appName, when set,
+// becomes the child's application_name (PGAPPNAME).
+func runVacuumAnalyzeDEM(ctx context.Context, appName string) error {
 	// DATABASE_URL aus Umgebung lesen (wird beim API-Start gesetzt).
 	// Fallback: leerer String → psql nutzt PGDATABASE etc.
 	dbURL := os.Getenv("DATABASE_URL")
@@ -517,8 +534,24 @@ func runVacuumAnalyzeDEM(ctx context.Context) error {
 		args = append([]string{dbURL}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "psql", args...)
+	cmd.Env = psqlChildEnv(os.Environ(), appName)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("psql VACUUM ANALYZE: %w (output: %s)", err, string(out))
 	}
 	return nil
+}
+
+// psqlChildEnv returns env with PGAPPNAME set to appName (replacing any
+// inherited value); env unchanged when appName is empty.
+func psqlChildEnv(env []string, appName string) []string {
+	if appName == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "PGAPPNAME=") {
+			out = append(out, entry)
+		}
+	}
+	return append(out, "PGAPPNAME="+appName)
 }

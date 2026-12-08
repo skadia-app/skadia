@@ -39,7 +39,7 @@ func settingValue(src SettingsSource, key string) string {
 // effectiveTimezone returns the tasks.timezone setting as a location.
 func effectiveTimezone(src SettingsSource) (string, *time.Location) {
 	name := settingValue(src, SettingTimezone)
-	loc, err := time.LoadLocation(name)
+	loc, err := settings.LoadZone(name)
 	if err != nil {
 		slog.Warn("tasks: invalid timezone setting, using UTC", "value", name)
 		return "UTC", time.UTC
