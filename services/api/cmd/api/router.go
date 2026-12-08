@@ -281,6 +281,7 @@ func mountAPIRoutes(
 				r.Get("/dem-status", h.GetDEMStatus)
 				r.Post("/dem/download", h.DownloadDEM)
 				r.Get("/dem/status", h.GetDEMRegionStatus)
+				r.Post("/dem/import", h.ImportDEM)
 
 				// Background jobs: catalogue, schedules, runs, workers, settings
 				tasksAdmin.Routes(r)
@@ -621,7 +622,6 @@ func mountAPIRoutes(
 			// DEM Elevation
 			r.Post("/elevation/query", h.QueryElevation)
 			r.Post("/elevation/profile", h.ElevationProfile)
-			r.Post("/dem/import", h.ImportDEM)
 
 			// Entdeckungskarte
 			r.Get("/terra-incognita/coverage", h.GetTerraIncognitaCoverage)
