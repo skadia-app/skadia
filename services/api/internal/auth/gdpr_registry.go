@@ -139,6 +139,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_tracks":                                Derived,
 	"activity_value_check_cache":                     Derived, // regenerable plausibility check results
 	"activity_derived_recompute_queue":               Derived, // pending recompute markers, regenerable
+	"activity_value_transitions":                     Derived, // pending value source transitions: transient requests; the resulting decision is exported with activity_value_decisions
 	"analytics_cache":                                Derived,
 	"enrichment_errors":                              Derived,
 	"fusion_candidates":                              Derived,
