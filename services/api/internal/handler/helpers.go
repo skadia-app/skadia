@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -22,10 +23,15 @@ func nilIfNaN(f float64) *float64 {
 
 // requireActivity loads an activity by URL param "id" and checks ownership.
 // Returns (activity, activityID, true) on success, or (nil, "", false) with error written.
+// An id that is not a UUID is answered 404 like an unknown activity.
 func (h *Handler) requireActivity(w http.ResponseWriter, r *http.Request, userID string) (*model.Activity, string, bool) {
 	activityID := chi.URLParam(r, "id")
 	if activityID == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing activity ID", r.URL.Path)
+		return nil, "", false
+	}
+	if _, err := uuid.Parse(activityID); err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return nil, "", false
 	}
 	activity, err := h.DB.GetActivity(r.Context(), activityID)

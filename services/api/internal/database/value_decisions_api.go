@@ -33,7 +33,12 @@ type ActivityValueCheck struct {
 	// DerivedFields lists the per-point stream fields the streams API
 	// replaces or drops for this activity (empty when it serves stored
 	// values); the same names as the X-Derived-Fields header.
-	DerivedFields    []string            `json:"derived_fields"`
+	DerivedFields []string `json:"derived_fields"`
+	// RecomputePending: the activity waits for (or is in) the derived
+	// recompute after a totals change (a row in
+	// activity_derived_recompute_queue); per-point derived values such as
+	// laps, splits and best efforts still show the previous state.
+	RecomputePending bool                `json:"recompute_pending"`
 	AlgorithmVersion int                 `json:"algorithm_version"`
 	Distance         ActivityValueMetric `json:"distance"`
 	Elevation        ActivityValueMetric `json:"elevation"`
@@ -75,6 +80,12 @@ type ActivityValueMetric struct {
 	// Eligibility and Candidates are those of the current check result.
 	Eligibility *valuecheck.MetricEligibility `json:"eligibility,omitempty"`
 	Candidates  []valuecheck.Candidate        `json:"candidates"`
+	// Suggested is the candidate the stored hint offers to apply
+	// (valuecheck.SuggestedSource of the current check result); null when
+	// nothing can be suggested, without a stored reason, or when the
+	// current result's reason differs from the stored one (the notice
+	// shows the stored reason).
+	Suggested *ActivityValueSuggestion `json:"suggested"`
 	// Verdict, ReasonCode and ReasonParams are the stored ones.
 	Verdict      *string                `json:"verdict"`
 	ReasonCode   *string                `json:"reason_code"`
@@ -100,6 +111,13 @@ type ActivityValueMetric struct {
 	// DEMAvailability (elevation only) says whether the elevation model can
 	// be selected; set by the API handler.
 	DEMAvailability *DEMAvailability `json:"dem_availability,omitempty"`
+}
+
+// ActivityValueSuggestion is the source a hint offers to apply, with the
+// recording-group sibling for source group.
+type ActivityValueSuggestion struct {
+	Source           valuecheck.Source `json:"source"`
+	SourceActivityID string            `json:"source_activity_id,omitempty"`
 }
 
 // ActivityValueDecision is a stored decision.
@@ -142,8 +160,13 @@ func (db *DB) GetActivityValueCheck(ctx context.Context, activityID string) (*Ac
 		return nil, err
 	}
 	for m, st := range transitions {
-		out.Metric(m).Transition = activityValueTransition(st)
+		if out.Metric(m).Transition, err = activityValueTransitionTx(ctx, tx, activityID, st); err != nil {
+			return nil, err
+		}
 		out.Metric(m).SplitPending = st.Split != nil && st.State == ValueTransitionPending
+	}
+	if out.RecomputePending, err = derivedRecomputePendingTx(ctx, tx, activityID); err != nil {
+		return nil, err
 	}
 	if out.DEMFacts, err = GetDEMAvailabilityFacts(ctx, tx, activityID); err != nil {
 		return nil, err
@@ -232,6 +255,14 @@ func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, res *va
 		out.Eligibility = &e
 		if mr.Candidates != nil {
 			out.Candidates = mr.Candidates
+		}
+		// A result computed after the stored row may lead with another
+		// rule; the notice shows the stored reason, so only a result with
+		// that reason suggests.
+		if row.Exists && row.ReasonCode != "" && row.ReasonCode == string(mr.ReasonCode) {
+			if src, sib, ok := valuecheck.SuggestedSource(*mr); ok {
+				out.Suggested = &ActivityValueSuggestion{Source: src, SourceActivityID: sib}
+			}
 		}
 	}
 	if !row.Exists {
@@ -426,6 +457,116 @@ type ActivityValueTransition struct {
 type ActivityValueTransitionSplit struct {
 	SplitAt       time.Time `json:"split_at"`
 	NewActivityID string    `json:"new_activity_id"`
+	// Done: the split step ran (SplitDoneTx), so part 2 exists unless it
+	// was deleted since. A failed transition with Done set failed after
+	// the split, while applying the elevation model to part 1 again.
+	Done bool `json:"done"`
+}
+
+// activityValueTransitionTx is activityValueTransition with Split.Done
+// read in q.
+func activityValueTransitionTx(ctx context.Context, q Querier, activityID string, st ValueTransitionState) (*ActivityValueTransition, error) {
+	out := activityValueTransition(st)
+	if out.Split != nil {
+		done, err := SplitDoneTx(ctx, q, activityID, out.Split.NewActivityID)
+		if err != nil {
+			return nil, err
+		}
+		out.Split.Done = done
+	}
+	return out, nil
+}
+
+// derivedRecomputePendingTx reports whether the activity has a row in the
+// derived recompute queue (a failed attempt keeps the row until
+// FinishDerivedRecompute drops it).
+func derivedRecomputePendingTx(ctx context.Context, q Querier, activityID string) (bool, error) {
+	var pending bool
+	if err := q.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM activity_derived_recompute_queue WHERE activity_id = $1)`,
+		activityID).Scan(&pending); err != nil {
+		return false, fmt.Errorf("read derived recompute queue: %w", err)
+	}
+	return pending, nil
+}
+
+// ValueCheckStatus is the part of the value check that changes while a
+// value transition or a derived recompute runs. It is cheap to read (no
+// check, no coverage) and meant for polling; a change of it tells the
+// client to read the full value check again.
+type ValueCheckStatus struct {
+	RecomputePending bool                               `json:"recompute_pending"`
+	Metrics          map[valuecheck.Metric]MetricStatus `json:"metrics"`
+}
+
+// MetricStatus is the decision row version and the pending or failed
+// transition of one metric.
+type MetricStatus struct {
+	// Version is the decision row's version (0 without a row).
+	Version    int                      `json:"version"`
+	Transition *ActivityValueTransition `json:"transition"`
+}
+
+// GetValueCheckStatus reads the value check status of an activity in one
+// read-only repeatable-read transaction: the decision versions, the value
+// transitions (with Split.Done) and the derived recompute queue row. Every
+// governed metric has an entry. ErrActivityNotFound for a missing
+// activity, ErrValueCheckNotApplicable for a multisport parent.
+func (db *DB) GetValueCheckStatus(ctx context.Context, activityID string) (*ValueCheckStatus, error) {
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("begin value check status read: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
+		return nil, err
+	}
+	out := &ValueCheckStatus{Metrics: make(map[valuecheck.Metric]MetricStatus, len(valueMetrics))}
+	for _, m := range valueMetrics {
+		out.Metrics[m] = MetricStatus{}
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT metric, version FROM activity_value_decisions WHERE activity_id = $1`, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("read value decision versions: %w", err)
+	}
+	for rows.Next() {
+		var metric string
+		var version int
+		if err := rows.Scan(&metric, &version); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read value decision versions: %w", err)
+		}
+		if ms, ok := out.Metrics[valuecheck.Metric(metric)]; ok {
+			ms.Version = version
+			out.Metrics[valuecheck.Metric(metric)] = ms
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read value decision versions: %w", err)
+	}
+	transitions, err := ValueTransitionStates(ctx, tx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	for m, st := range transitions {
+		ms, ok := out.Metrics[m]
+		if !ok {
+			continue
+		}
+		if ms.Transition, err = activityValueTransitionTx(ctx, tx, activityID, st); err != nil {
+			return nil, err
+		}
+		out.Metrics[m] = ms
+	}
+	if out.RecomputePending, err = derivedRecomputePendingTx(ctx, tx, activityID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit value check status read: %w", err)
+	}
+	return out, nil
 }
 
 func activityValueTransition(st ValueTransitionState) *ActivityValueTransition {
