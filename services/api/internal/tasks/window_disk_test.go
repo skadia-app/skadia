@@ -135,12 +135,23 @@ func TestDiskLowSpace(t *testing.T) {
 	root := t.TempDir()
 	fs := &fakeFS{dev: map[string]uint64{root: 1}, free: map[uint64]int64{1: 6 << 30}}
 	c := NewDiskChecker(map[string]string{VolumeOSM: root}, mapSettings{SettingMinFreeDiskGB: "10"}, fs.probe)
-	if low, _ := c.lowSpace([]string{VolumeOSM}); low {
+	if low := c.lowSpace([]string{VolumeOSM}); low != nil {
 		t.Fatal("6 GiB free is above half the 10 GiB reserve")
 	}
 	fs.free[1] = 4 << 30
-	if low, _ := c.lowSpace([]string{VolumeOSM}); !low {
+	low := c.lowSpace([]string{VolumeOSM})
+	if low == nil {
 		t.Fatal("4 GiB free is below half the reserve")
+	}
+	// The cause carries the free bytes behind an interface, so that a task
+	// can record them without importing this type.
+	var cause error = low
+	if !errors.Is(cause, ErrCauseDiskLow) {
+		t.Fatalf("cause %v does not match ErrCauseDiskLow", cause)
+	}
+	var fb interface{ FreeBytes() int64 }
+	if !errors.As(cause, &fb) || fb.FreeBytes() != 4<<30 {
+		t.Fatalf("cause %v has no FreeBytes of %d", cause, int64(4<<30))
 	}
 }
 

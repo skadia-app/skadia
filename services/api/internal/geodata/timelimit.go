@@ -2,6 +2,7 @@ package geodata
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -17,18 +18,27 @@ const StartSecondsPerSourceMB = 10
 // WarnLongRun.
 const LongRunThreshold = 12 * time.Hour
 
+// maxEstimate bounds the duration estimate TimeLimit uses, so that the
+// conversion to a Duration cannot overflow.
+const maxEstimate = 30 * 24 * time.Hour
+
 // TimeLimit returns the time limit of one area within a geodata run: the
 // larger of the setting tasks.geodata_max_runtime_hours and three times the
 // estimated duration of the area's work (p.Seconds). It is tasks.NoLimit
-// when the setting is 0. The limit is a net for work that hangs, far above
-// any honest run.
+// when the setting is 0. An estimate that is not a finite positive number
+// counts as unknown (the setting alone); one above 30 days counts as 30 days.
+// The limit is a net for work that hangs, far above any honest run.
 func TimeLimit(src tasks.SettingsSource, p AreaPlan) time.Duration {
 	lower := tasks.GeodataMaxRuntime(src)
 	if lower == tasks.NoLimit {
 		return tasks.NoLimit
 	}
-	est := time.Duration(3 * p.Seconds * float64(time.Second))
-	return max(lower, est)
+	sec := p.Seconds
+	if math.IsNaN(sec) || math.IsInf(sec, 0) || sec <= 0 {
+		return lower
+	}
+	sec = min(sec, maxEstimate.Seconds())
+	return max(lower, time.Duration(3*sec*float64(time.Second)))
 }
 
 // PreviewPlanner is the apply run's DiskPlanner over the work preview: it

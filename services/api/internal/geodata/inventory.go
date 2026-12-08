@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,9 +148,12 @@ type ScanScope struct {
 // ScanInventory looks for the files of the geodata grids. A cell is present
 // when its file exists and is not empty (coverage: when every layer of
 // CoverageLayers has it). With a bbox only the desired cells of the box are
-// looked at; without one the directories are listed. A directory that does
-// not exist yields no cells; other read errors fail the scan, so that a
-// missing mount is never taken for missing cells.
+// looked at; without one the directories are listed. A kind whose directory
+// does not exist (coverage: or has no directory of a required layer) is left
+// out of the result, Kinds and Scanned included, with a warning in the log:
+// a missing mount usually shows up as a missing path and must never be taken
+// for missing cells, so RecordInventory then keeps the kind's rows. Other
+// read errors fail the scan.
 func ScanInventory(d Dirs, scope ScanScope) (Inventory, error) {
 	kinds := scope.Kinds
 	if kinds == nil {
@@ -161,10 +165,15 @@ func ScanInventory(d Dirs, scope ScanScope) (Inventory, error) {
 		if !ok {
 			continue
 		}
-		var (
-			cells map[string]InventoryCell
-			err   error
-		)
+		exists, err := kindDirExists(kind, dir)
+		if err != nil {
+			return Inventory{}, err
+		}
+		if !exists {
+			slog.Warn("geodata: grid directory missing, its cells are not scanned", "kind", kind, "dir", dir)
+			continue
+		}
+		var cells map[string]InventoryCell
 		if scope.BBox != nil {
 			ids := CellIDsFor(kind, *scope.BBox)
 			inv.Scanned[kind] = ids
@@ -180,6 +189,31 @@ func ScanInventory(d Dirs, scope ScanScope) (Inventory, error) {
 		inv.Kinds = append(inv.Kinds, kind)
 	}
 	return inv, nil
+}
+
+// kindDirExists reports whether the directory of kind exists; for coverage
+// the base directory must hold the directory of at least one required layer.
+func kindDirExists(kind CellKind, dir string) (bool, error) {
+	paths := []string{dir}
+	if kind == KindCoverageTile {
+		paths = paths[:0]
+		for _, l := range CoverageLayers {
+			paths = append(paths, filepath.Join(dir, l))
+		}
+	}
+	for _, p := range paths {
+		fi, err := os.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("%s directory: %w", kind, err)
+		}
+		if fi.IsDir() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // statFile returns the size and time of a non-empty regular file; ok false

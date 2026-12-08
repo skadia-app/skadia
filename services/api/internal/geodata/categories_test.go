@@ -49,6 +49,13 @@ func TestNormalizeCategories(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"ways", "routes"}) {
 		t.Fatalf("subset = %v, %v", got, err)
 	}
+	// Every category, in any order, is stored as "all".
+	full := osm.CategoryIDs()
+	slices.Reverse(full)
+	got, err = NormalizeCategories(full)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("full list = %v, %v; want '{}'", got, err)
+	}
 	var ce *CategoryError
 	if _, err := NormalizeCategories([]string{"ways", "nope"}); !errors.As(err, &ce) || ce.Code != CodeUnknownCategory {
 		t.Errorf("unknown = %v", err)
@@ -84,5 +91,35 @@ func TestCategoryUsesAndImpacts(t *testing.T) {
 		if got[i].Use != want[i].Use || !slices.Equal(got[i].Missing, want[i].Missing) {
 			t.Errorf("impact %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestAdoptCategories(t *testing.T) {
+	all := osm.CategoryIDs()
+	if got := adoptCategories(nil); got == nil || len(got) != 0 {
+		t.Fatalf("empty = %v", got)
+	}
+	if got := adoptCategories(append(slices.Clone(all), "gone")); len(got) != 0 {
+		t.Fatalf("full legacy list = %v, want '{}'", got)
+	}
+	if got := adoptCategories([]string{"routes", "gone", "ways"}); !slices.Equal(got, []string{"ways", "routes"}) {
+		t.Fatalf("subset = %v", got)
+	}
+	// Nothing known: the explicit list stays, it must not become "all".
+	got := adoptCategories([]string{"gone", "old", "gone"})
+	if !slices.Equal(got, []string{"gone", "old"}) || !CategoriesUnknown(got) {
+		t.Fatalf("unknown list = %v", got)
+	}
+}
+
+func TestCategoriesUnknown(t *testing.T) {
+	if CategoriesUnknown(nil) || CategoriesUnknown([]string{}) {
+		t.Error("'{}' is all categories")
+	}
+	if CategoriesUnknown([]string{"ways", "gone"}) {
+		t.Error("a list with a known category")
+	}
+	if !CategoriesUnknown([]string{"gone"}) {
+		t.Error("a list without a known category")
 	}
 }

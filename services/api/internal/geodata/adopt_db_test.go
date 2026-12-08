@@ -318,6 +318,10 @@ func TestAdopt_WriteKeepsExistingRows(t *testing.T) {
 	}, ActionOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// A row written before the adoption for a region without a file.
+	if err := EnsureSource(ctx, tx, "andorra", "https://example.invalid/ad.osm.pbf"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Adopt(ctx, tx, AdoptEnv{Dirs: d}); err != nil {
 		t.Fatal(err)
 	}
@@ -325,8 +329,31 @@ func TestAdopt_WriteKeepsExistingRows(t *testing.T) {
 	if a.Label != "Mine" || !slices.Equal(a.Features, []Feature{FeatureElevation}) {
 		t.Fatalf("existing area overwritten: %+v", a)
 	}
+	// The file is on disk: the known row takes the scanned state, so the
+	// first run neither downloads nor imports it again.
 	s, err := GetSource(ctx, tx, "liechtenstein")
-	if err != nil || s.State != SourceKnown || s.PBFURL != "https://example.invalid/li.osm.pbf" {
-		t.Fatalf("existing source overwritten: %+v %v", s, err)
+	if err != nil || s.State != SourcePresent || s.SizeBytes == nil || *s.SizeBytes != 1234 ||
+		s.Sequence == nil || *s.Sequence != 4758 || s.PatchedAt == nil {
+		t.Fatalf("source with a file on disk not upgraded: %+v %v", s, err)
+	}
+	// Without a file the existing row stays as it was.
+	s, err = GetSource(ctx, tx, "andorra")
+	if err != nil || s.State != SourceKnown || s.PBFURL != "https://example.invalid/ad.osm.pbf" || s.Sequence != nil {
+		t.Fatalf("existing source without a file overwritten: %+v %v", s, err)
+	}
+}
+
+func TestAdopt_SkipsScanWhenAdopted(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	if err := MarkAdopted(ctx, tx, AdoptionVersion); err != nil {
+		t.Fatal(err)
+	}
+	// A data directory that cannot be read would fail a scan.
+	d := inventoryTestDirs(t)
+	writeGridFile(t, d.OSM, 1)
+	res, err := Adopt(ctx, tx, AdoptEnv{Dirs: d})
+	if err != nil || !res.Already {
+		t.Fatalf("adopted installation = %+v %v", res, err)
 	}
 }

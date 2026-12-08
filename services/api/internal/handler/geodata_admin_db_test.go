@@ -576,6 +576,16 @@ func TestGeodataAPI_Plan(t *testing.T) {
 		http.StatusBadRequest, geodataErrInvalidRequest)
 	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"teleport","id":"liechtenstein"}]}`),
 		http.StatusBadRequest, geodataErrInvalidRequest)
+
+	// Retry previews the stored area's pending work; a settled area has none.
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"retry","id":"liechtenstein"}]}`),
+		http.StatusConflict, geodataErrNothingPending)
+	e.exec(`UPDATE geo_areas SET desired_rev = applied_rev + 1, last_error = '{"code":"timeout"}' WHERE id = 'liechtenstein'`)
+	rr = e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"retry","id":"liechtenstein"}]}`)
+	e.expect(rr, http.StatusOK, "")
+	if p := decodeAs[geodata.Plan](t, rr); len(p.Areas) != 1 || p.Areas[0].ID != "liechtenstein" {
+		t.Errorf("retry plan = %+v", p)
+	}
 }
 
 func TestGeodataAPI_StorageAndDefaults(t *testing.T) {

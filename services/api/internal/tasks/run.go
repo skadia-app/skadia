@@ -98,7 +98,7 @@ func safeRun(ctx context.Context, def *Definition, rc RunContext) (err error, pa
 	return def.Run(ctx, rc), false
 }
 
-// diskGuard cancels the run with cause disk_low when a file system of its
+// diskGuard cancels the run with a *DiskLowError (cause disk_low) when a file system of its
 // volumes falls below half the reserve, and samples the database size. It
 // returns the peak database size seen.
 func (e *Engine) diskGuard(ctx context.Context, def *Definition, j *localJob) int64 {
@@ -121,9 +121,10 @@ func (e *Engine) diskGuard(ctx context.Context, def *Definition, j *localJob) in
 		if j.isDiskPaused() {
 			return true
 		}
-		if low, detail := e.disk.lowSpace(vols); low {
-			slog.Warn("tasks: free disk space below half the reserve, stopping run", "task", def.Key, "job_id", j.id, "detail", detail)
-			j.cancel(ErrCauseDiskLow)
+		if low := e.disk.lowSpace(vols); low != nil {
+			slog.Warn("tasks: free disk space below half the reserve, stopping run", "task", def.Key, "job_id", j.id,
+				"volume", low.Volume, "free_bytes", low.Free, "limit_bytes", low.Limit)
+			j.cancel(low)
 			return false
 		}
 		return true

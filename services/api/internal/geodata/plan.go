@@ -33,6 +33,12 @@ const (
 	WarnSizeUnknown       = "size_unknown"       // {source}: no size known for the source file
 	WarnDatabaseUnchecked = "database_unchecked" // {bytes}: database growth that the disk check cannot see
 	WarnDiskCheckFailed   = "disk_check_failed"  // {errors}: a volume could not be probed
+	// {area, kind, areas}: a build of the area may rewrite cells of kind that
+	// the other areas share (harmless, the builders are inclusive).
+	WarnSharedCells = "shared_cells"
+	// {area}: the area's explicit category list names no category this
+	// version knows; its import fails until an admin picks categories.
+	WarnCategoriesUnknown = "categories_unknown"
 )
 
 // PlanVolume is the space one step needs on one volume.
@@ -131,7 +137,11 @@ type PlanFileSystem struct {
 	Volumes   []string `json:"volumes"`
 	NeedBytes int64    `json:"need_bytes"` // Σ persistent + largest transient, without margin and reserve
 	FreeBytes int64    `json:"free_bytes"`
-	OK        bool     `json:"ok"`
+	// MissingBytes is what the disk check misses on this file system, with
+	// its margins and reserve (0 when OK). It can be positive while
+	// NeedBytes < FreeBytes.
+	MissingBytes int64 `json:"missing_bytes"`
+	OK           bool  `json:"ok"`
 }
 
 // PlanTotals sums a plan.
@@ -167,6 +177,9 @@ const (
 	ChangeRedownload ChangeOp = "redownload"
 	ChangeRebuild    ChangeOp = "rebuild"
 	ChangeReimport   ChangeOp = "reimport"
+	// ChangeRetry previews "Erneut versuchen": the area as stored, with its
+	// pending work (also a pending delete). ErrNothingPending without work.
+	ChangeRetry ChangeOp = "retry"
 )
 
 // PlanChange is one hypothetical change.
@@ -241,6 +254,56 @@ type PlanEnv struct {
 	Replication ReplicationProber
 	// Now returns the current time; nil: time.Now.
 	Now func() time.Time
+
+	// budget bounds the outbound probes of one preview (nil: unbounded).
+	budget *probeBudget
+}
+
+// Bounds of the outbound probes (sizes, replication states) of one preview,
+// so that a large preview does not block its request for minutes. Beyond
+// them the catalogue's size estimate and the age of the data stand in.
+// Variables for tests.
+var (
+	maxPlanProbes    = 10
+	maxPlanProbeTime = 10 * time.Second
+)
+
+// probeBudget is what is left of the outbound probes of one preview.
+type probeBudget struct {
+	left     int
+	deadline time.Time // wall clock
+}
+
+// withProbeBudget returns env with a fresh probe budget.
+func (e PlanEnv) withProbeBudget() PlanEnv {
+	e.budget = &probeBudget{left: maxPlanProbes, deadline: time.Now().Add(maxPlanProbeTime)}
+	return e
+}
+
+// probeContext returns the context for one outbound probe, bounded by the
+// budget's deadline; false when the budget is used up.
+func (e PlanEnv) probeContext(ctx context.Context) (context.Context, context.CancelFunc, bool) {
+	b := e.budget
+	if b == nil {
+		return ctx, func() {}, true
+	}
+	if b.left <= 0 || !time.Now().Before(b.deadline) {
+		return nil, nil, false
+	}
+	b.left--
+	c, cancel := context.WithDeadline(ctx, b.deadline)
+	return c, cancel, true
+}
+
+// contentLength probes the size of url within the budget.
+func (e PlanEnv) contentLength(ctx context.Context, url string) (int64, bool) {
+	pctx, cancel, ok := e.probeContext(ctx)
+	if !ok {
+		return 0, false
+	}
+	defer cancel()
+	n, err := e.Sizes.ContentLength(pctx, url)
+	return n, err == nil && n > 0
 }
 
 func (e PlanEnv) now() time.Time {
@@ -273,6 +336,17 @@ const (
 	startSegmentBytes          = 41 * mb
 	startDBPerSourceByte       = 5 // OSM tables per source byte (first import; transient for any import)
 )
+
+// Start values of the duration per cell of the grid steps, used while a step
+// has no rate measured on this installation and the area's plan has no OSM
+// step (whose per-megabyte start value covers the whole area). Rough: no
+// complete measurement exists yet.
+var startSecondsPerCell = map[StepID]float64{
+	StepDEMDownload:     20,  // one elevation cell (about 25 MB) downloaded and converted
+	StepBRouterSegments: 30,  // one 5° segment (about 40 MB) downloaded
+	StepCoverageBuild:   120, // every layer of one cell built from the OSM tables
+	StepRoutingTiles:    120, // one routing tile built from the OSM tables
+}
 
 // sourceRefreshAfter is the age after which a remembered remote size is asked
 // again.
@@ -410,7 +484,13 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 	for _, s := range srcs {
 		in.sources[s.ID] = s
 	}
-	for _, id := range a.SourceIDs {
+	// Only osm_data has a source step (fetch, import, enrichment read the
+	// file); without it the area's sources are neither sized nor probed.
+	var sized []string
+	if a.HasFeature(FeatureOSMData) {
+		sized = a.SourceIDs
+	}
+	for _, id := range sized {
 		s, ok := in.sources[id]
 		size, err := e.sourceSize(ctx, id, s, ok)
 		if err != nil {
@@ -451,8 +531,8 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 
 // sourceSize returns the size a download of the source would have: the file
 // size of a present source, else the remembered remote size while it is
-// younger than a week, else one HEAD request (stored with state known), else
-// the catalogue's estimate.
+// younger than a week, else one HEAD request (remembered on the source's row
+// when it has one), else the catalogue's estimate.
 func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists bool) (planSize, error) {
 	if exists && s.State == SourcePresent && s.SizeBytes != nil {
 		return planSize{bytes: *s.SizeBytes, measured: true}, nil
@@ -467,9 +547,11 @@ func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists boo
 		url = cat.URL
 	}
 	if e.Sizes != nil && url != "" {
-		if n, err := e.Sizes.ContentLength(ctx, url); err == nil && n > 0 {
-			if err := storeKnownSize(ctx, e.DB, id, url, n, now); err != nil {
-				return planSize{}, err
+		if n, ok := e.contentLength(ctx, url); ok {
+			if exists {
+				if err := storeKnownSize(ctx, e.DB, id, n, now); err != nil {
+					return planSize{}, err
+				}
 			}
 			return planSize{bytes: n, measured: true}, nil
 		}
@@ -483,15 +565,13 @@ func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists boo
 	return planSize{}, nil
 }
 
-// storeKnownSize remembers a probed remote size. A present source keeps its
-// file size; only rows that are not on disk take the remote figure.
-func storeKnownSize(ctx context.Context, q Querier, id, url string, n int64, at time.Time) error {
+// storeKnownSize remembers a probed remote size on an existing source row
+// that is not on disk; a present source keeps its file size. A preview never
+// creates a row: the size of a source no area lists yet stays in the plan.
+func storeKnownSize(ctx context.Context, q Querier, id string, n int64, at time.Time) error {
 	if _, err := q.Exec(ctx, `
-		INSERT INTO geo_sources (id, pbf_url, state, size_bytes, size_checked_at, updated_at)
-		VALUES ($1, $2, 'known', $3, $4, now())
-		ON CONFLICT (id) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, size_checked_at = EXCLUDED.size_checked_at,
-		       updated_at = now()
-		 WHERE geo_sources.state <> 'present'`, id, url, n, at); err != nil {
+		UPDATE geo_sources SET size_bytes = $2, size_checked_at = $3, updated_at = now()
+		 WHERE id = $1 AND state <> 'present'`, id, n, at); err != nil {
 		return fmt.Errorf("plan: store size of %s: %w", id, err)
 	}
 	return nil
@@ -499,11 +579,16 @@ func storeKnownSize(ctx context.Context, q Querier, id, url string, n int64, at 
 
 // tooOldToPatch reports whether a refresh of the source would need a new
 // download: more than maxPatchDiffs behind the replication server, or, when
-// that cannot be asked, data older than maxPatchDiffs days.
+// that cannot be asked (or the probe budget is used up), data older than
+// maxPatchDiffs days.
 func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
 	if e.Replication != nil && s.ReplicationURL != nil && *s.ReplicationURL != "" && s.Sequence != nil {
-		if cur, err := e.Replication.CurrentSequence(ctx, *s.ReplicationURL); err == nil {
-			return cur-*s.Sequence > maxPatchDiffs
+		if pctx, cancel, ok := e.probeContext(ctx); ok {
+			cur, err := e.Replication.CurrentSequence(pctx, *s.ReplicationURL)
+			cancel()
+			if err == nil {
+				return cur-*s.Sequence > maxPatchDiffs
+			}
 		}
 	}
 	if s.SourceTimestamp == nil {
@@ -519,6 +604,8 @@ func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
 type stepBuilder struct {
 	r    rates
 	plan AreaPlan
+	// freed are the sources already counted as freed in this preview.
+	freed map[string]bool
 	// conditional marks the steps added next as Conditional.
 	conditional bool
 }
@@ -563,6 +650,8 @@ func (b *stepBuilder) cellStep(step StepID, kind CellKind, cells, newCells int, 
 	}
 	if rate, ok := b.r.secPerCell[step]; ok {
 		s.Seconds, s.secondsMeasured = rate*float64(cells), true
+	} else {
+		s.Seconds = startSecondsPerCell[step] * float64(cells)
 	}
 	b.add(s)
 }
@@ -677,7 +766,14 @@ func decideSteps(s WorkState, fetchChanges bool) []decidedStep {
 // is known only after it ran: the preview assumes it does and marks the
 // steps that depend on it Conditional.
 func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanWarning) {
-	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}}
+	return planStepsIn(a, in, r, others, map[string]bool{})
+}
+
+// planStepsIn is planSteps within a preview of several areas: freed holds
+// the sources an earlier removal of the preview already counted as freed,
+// so that a source shared by two removed areas counts once.
+func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string]bool) (AreaPlan, []PlanWarning) {
+	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}, freed: freed}
 	if !a.Pending() {
 		return b.finish(a, in), nil
 	}
@@ -812,7 +908,8 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 }
 
 // removalStep estimates osm_remove and source_remove: the source files no
-// other area lists are freed.
+// other area lists are freed, each once per preview. others are the areas
+// that remain (without those being deleted).
 func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []Area) []PlanWarning {
 	st := PlanStep{Step: step, sizeMeasured: true, dbMeasured: true, removal: true}
 	if step != StepSourceRemove {
@@ -832,41 +929,62 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 				Params: map[string]any{"area": a.ID, "source": id, "areas": users}})
 			continue
 		}
+		if b.freed[id] {
+			continue
+		}
 		if src, ok := in.sources[id]; ok && src.State == SourcePresent && src.SizeBytes != nil {
 			st.FreedBytes += *src.SizeBytes
+			if b.freed != nil {
+				b.freed[id] = true
+			}
 		}
 	}
 	b.add(st)
 	return warns
 }
 
-// finish computes the area's duration estimate.
+// finish computes the area's duration estimate: the sum of the steps when
+// every step has a measured figure. Otherwise, when the plan has an OSM step,
+// the larger of the measured sum and StartSecondsPerSourceMB per megabyte of
+// the area's source files (§ time limit); without an OSM step the sources
+// are not read, so the grid steps' start values per cell stand in for the
+// steps without a measured figure.
 func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 	p := b.plan
 	if p.Steps == nil {
 		p.Steps = []PlanStep{}
 	}
-	var sum float64
-	all := true
+	var measured, withStart float64
+	all, osmStep := true, false
 	for _, s := range p.Steps {
 		if s.removal {
 			continue
 		}
+		switch s.Step {
+		case StepSourceFetch, StepOSMImport, StepOSMEnrich:
+			osmStep = true
+		}
+		withStart += s.Seconds
 		if s.secondsMeasured {
-			sum += s.Seconds
+			measured += s.Seconds
 		} else {
 			all = false
 		}
 	}
-	p.Seconds, p.Basis = sum, BasisMeasured
-	if !all {
-		var bytes int64
-		for _, id := range a.SourceIDs {
-			bytes += in.sizes[id].bytes
-		}
-		p.Seconds = max(sum, StartSecondsPerSourceMB*float64(bytes)/mb)
-		p.Basis = BasisDefault
+	p.Seconds, p.Basis = measured, BasisMeasured
+	if all {
+		return p
 	}
+	p.Basis = BasisDefault
+	if !osmStep {
+		p.Seconds = withStart
+		return p
+	}
+	var bytes int64
+	for _, id := range a.SourceIDs {
+		bytes += in.sizes[id].bytes
+	}
+	p.Seconds = max(measured, StartSecondsPerSourceMB*float64(bytes)/mb)
 	return p
 }
 
@@ -879,6 +997,7 @@ func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 // it has done. The apply run checks DiskNeed() of the result before the area
 // and TimeLimit uses its duration.
 func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
+	env = env.withProbeBudget()
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {
 		return AreaPlan{}, err
@@ -891,20 +1010,88 @@ func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
 	if err != nil {
 		return AreaPlan{}, err
 	}
-	p, _ := planSteps(a, in, r, areas)
+	p, _ := planSteps(a, in, r, remainingAreas(areas, nil, nil))
 	return p, nil
+}
+
+// remainingAreas returns the areas as they would be after the changes of a
+// preview (hypo, with the new areas in order), without the areas being
+// deleted: the areas that still use sources and cells afterwards.
+func remainingAreas(stored []Area, hypo map[string]Area, order []string) []Area {
+	var out []Area
+	seen := map[string]bool{}
+	for _, a := range stored {
+		seen[a.ID] = true
+		if h, ok := hypo[a.ID]; ok {
+			a = h
+		}
+		if !a.HasOp(OpDelete) {
+			out = append(out, a)
+		}
+	}
+	for _, id := range order {
+		if a := hypo[id]; !seen[id] && !a.HasOp(OpDelete) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// sharedCellSteps are the builds that may rewrite the cells of a neighbour
+// (inclusive builders), with the kind and the feature of their cells.
+var sharedCellSteps = []struct {
+	step    StepID
+	kind    CellKind
+	feature Feature
+}{
+	{StepCoverageBuild, KindCoverageTile, FeatureCoverage},
+	{StepRoutingTiles, KindRoutingTile, FeatureRoutingBadRouter},
+}
+
+// sharedCellWarnings warns, per build step of the area's plan, when other
+// remaining areas with the same feature share a cell of its kind.
+func sharedCellWarnings(a Area, ap AreaPlan, others []Area) []PlanWarning {
+	var warns []PlanWarning
+	for _, sc := range sharedCellSteps {
+		if !ap.HasStep(sc.step) {
+			continue
+		}
+		mine := CellIDsFor(sc.kind, a.BBox)
+		var users []string
+		for _, o := range others {
+			if o.ID == a.ID || !o.HasFeature(sc.feature) {
+				continue
+			}
+			if slices.ContainsFunc(CellIDsFor(sc.kind, o.BBox), func(c string) bool { return slices.Contains(mine, c) }) {
+				users = append(users, o.ID)
+			}
+		}
+		if len(users) > 0 {
+			warns = append(warns, PlanWarning{Code: WarnSharedCells,
+				Params: map[string]any{"area": a.ID, "kind": string(sc.kind), "areas": users}})
+		}
+	}
+	return warns
 }
 
 // BuildPlan returns, for hypothetical changes, the steps per changed area
 // that the apply run would execute, with estimates, totals per file system,
-// the disk check result and warnings. Nothing is changed except remembered
-// remote source sizes (geo_sources rows in state known).
+// the disk check result and warnings. Outbound probes are bounded to
+// maxPlanProbes requests within maxPlanProbeTime; beyond that the
+// catalogue's estimates stand in. Nothing is changed except remembered
+// remote sizes on existing source rows that are not on disk (no row is
+// created).
 func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, error) {
+	env = env.withProbeBudget()
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {
 		return Plan{}, err
 	}
-	hypo, order, err := applyChanges(areas, changes, env.now())
+	rules, err := loadPlanRules(ctx, env.DB, areas, changes)
+	if err != nil {
+		return Plan{}, err
+	}
+	hypo, order, err := applyChanges(areas, changes, env.now(), rules)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -912,12 +1099,8 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
-	var others []Area
-	for _, a := range areas {
-		if h, ok := hypo[a.ID]; !ok || !h.HasOp(OpDelete) {
-			others = append(others, a)
-		}
-	}
+	others := remainingAreas(areas, hypo, order)
+	freed := map[string]bool{}
 	plan := Plan{Areas: []AreaPlan{}, Warnings: []PlanWarning{}}
 	var need tasks.DiskNeed
 	for _, id := range order {
@@ -927,8 +1110,13 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 			return Plan{}, err
 		}
 		plan.Warnings = append(plan.Warnings, warns...)
-		ap, warns := planSteps(a, in, r, others)
+		ap, warns := planStepsIn(a, in, r, others, freed)
 		plan.Warnings = append(plan.Warnings, warns...)
+		plan.Warnings = append(plan.Warnings, sharedCellWarnings(a, ap, others)...)
+		if ap.HasStep(StepOSMImport) && CategoriesUnknown(a.Categories) {
+			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnCategoriesUnknown,
+				Params: map[string]any{"area": a.ID}})
+		}
 		if ap.Seconds > LongRunThreshold.Seconds() {
 			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnLongRun,
 				Params: map[string]any{"area": a.ID, "seconds": int64(ap.Seconds)}})
@@ -964,7 +1152,8 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 }
 
 // planFileSystems sums the need per file system; a file system is ok when
-// the disk check reports nothing missing for any of its volumes.
+// the disk check reports nothing missing for any of its volumes, and its
+// missing bytes are those of the shortfalls on its volumes.
 func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskCheck) []PlanFileSystem {
 	out := []PlanFileSystem{}
 	for _, fs := range fss {
@@ -984,6 +1173,7 @@ func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskChec
 		for _, m := range check.Missing {
 			if slices.ContainsFunc(m.Volumes, func(v string) bool { return slices.Contains(fs.Volumes, v) }) {
 				p.OK = false
+				p.MissingBytes += max(m.Bytes, 0)
 			}
 		}
 		out = append(out, p)
@@ -991,9 +1181,37 @@ func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskChec
 	return out
 }
 
+// planRules is what the admin actions read from the database besides the
+// area row, for the stored areas a preview changes.
+type planRules struct {
+	running   map[string]*Attempt // attempt of the run applying the area
+	ownSource map[string]bool     // a source file of its own is on disk
+}
+
+// loadPlanRules reads the rules for the stored areas named by changes.
+func loadPlanRules(ctx context.Context, q Querier, areas []Area, changes []PlanChange) (planRules, error) {
+	r := planRules{running: map[string]*Attempt{}, ownSource: map[string]bool{}}
+	for _, a := range areas {
+		if !slices.ContainsFunc(changes, func(c PlanChange) bool { return c.Op != ChangeAdd && c.ID == a.ID }) {
+			continue
+		}
+		running, err := runningAttempt(ctx, q, a)
+		if err != nil {
+			return planRules{}, err
+		}
+		if running != nil {
+			r.running[a.ID] = running
+		}
+		if r.ownSource[a.ID], err = ownSourcePresent(ctx, q, a); err != nil {
+			return planRules{}, err
+		}
+	}
+	return r, nil
+}
+
 // applyChanges returns the areas as they would be after the changes, keyed
 // by id, and the ids of the changed areas in the order of their first change.
-func applyChanges(areas []Area, changes []PlanChange, now time.Time) (map[string]Area, []string, error) {
+func applyChanges(areas []Area, changes []PlanChange, now time.Time, rules planRules) (map[string]Area, []string, error) {
 	byID := map[string]Area{}
 	for _, a := range areas {
 		byID[a.ID] = a
@@ -1033,7 +1251,7 @@ func applyChanges(areas []Area, changes []PlanChange, now time.Time) (map[string
 		} else {
 			a, err = get(id)
 			if err == nil {
-				err = applyChange(&a, c, now)
+				err = applyChange(&a, c, now, rules)
 			}
 		}
 		if err != nil {
@@ -1089,10 +1307,11 @@ func hypotheticalNewArea(in *PlanAreaInput) (Area, error) {
 
 // applyChange applies one change to a hypothetical area by the rules of the
 // admin actions (store.go).
-func applyChange(a *Area, c PlanChange, now time.Time) error {
-	if a.HasOp(OpDelete) && c.Op != ChangeRemove {
+func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
+	if a.HasOp(OpDelete) && c.Op != ChangeRemove && c.Op != ChangeRetry {
 		return ErrAreaDeleting
 	}
+	running := rules.running[a.ID]
 	addOp := func(op Op) { a.RequestedOps = SortOps(append(a.RequestedOps, op)) }
 	switch c.Op {
 	case ChangeUpdate:
@@ -1112,10 +1331,13 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 			}
 			if !SameFeatures(a.Features, fs) {
 				had, wants := a.HasFeature(FeatureOSMData), slices.Contains(fs, FeatureOSMData)
-				if had && !wants {
+				if had && !wants && removeOSMNeeded(*a, running != nil, rules.ownSource[a.ID]) {
 					addOp(OpRemoveOSM)
 				}
 				if wants && !had {
+					if reRequested(running, OpRemoveOSM, false) {
+						return ErrAreaWorking
+					}
 					a.RequestedOps = slices.DeleteFunc(a.RequestedOps, func(op Op) bool { return op == OpRemoveOSM })
 				}
 				a.Features = fs
@@ -1141,6 +1363,9 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 		if !a.HasFeature(FeatureOSMData) {
 			return ErrNoOSMData
 		}
+		if reRequested(running, OpRedownload, c.Op == ChangeRefresh) {
+			return ErrAreaWorking
+		}
 		t := now
 		a.RefreshRequestedAt = &t
 		if c.Op == ChangeRedownload {
@@ -1150,14 +1375,24 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 		if !a.HasFeature(FeatureCoverage) && !a.HasFeature(FeatureRoutingBadRouter) {
 			return ErrNothingToBuild
 		}
+		if reRequested(running, OpRebuild, false) {
+			return ErrAreaWorking
+		}
 		addOp(OpRebuild)
 		a.DesiredRev++
 	case ChangeReimport:
 		if !a.HasFeature(FeatureOSMData) {
 			return ErrNoOSMData
 		}
+		if reRequested(running, OpReimport, false) {
+			return ErrAreaWorking
+		}
 		addOp(OpReimport)
 		a.DesiredRev++
+	case ChangeRetry:
+		if !a.Pending() {
+			return ErrNothingPending
+		}
 	default:
 		return fmt.Errorf("%w: change %q", ErrInvalidArea, c.Op)
 	}

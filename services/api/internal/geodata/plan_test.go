@@ -1,6 +1,8 @@
 package geodata
 
 import (
+	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -118,6 +120,30 @@ func TestPlan_MeasuredRates(t *testing.T) {
 	p, _ = planSteps(a, planTestInputs(false), r, nil)
 	if p.Basis != BasisDefault || p.Seconds != 1000 {
 		t.Fatalf("partial duration = %v %s", p.Seconds, p.Basis)
+	}
+}
+
+// An area without osm_data has no OSM step: its duration rests on the grid
+// steps, not on the size of a source file it never reads.
+func TestPlan_NoOSMDataIgnoresSourceSize(t *testing.T) {
+	a := newPlanArea(FeatureElevation)
+	in := planTestInputs(false)
+	in.sizes["tl"] = planSize{bytes: 4500 * mb, measured: true} // a large country file
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepDEMDownload}) {
+		t.Fatalf("steps = %v", stepNames(p))
+	}
+	want := 2 * startSecondsPerCell[StepDEMDownload]
+	if p.Basis != BasisDefault || p.Seconds != want {
+		t.Fatalf("duration = %v %s, want %v from the per-cell start value", p.Seconds, p.Basis, want)
+	}
+	if dem := findStep(t, p, StepDEMDownload); dem.Seconds != want || dem.Basis != BasisDefault {
+		t.Fatalf("dem = %+v", dem)
+	}
+	// A measured rate replaces the start value.
+	p, _ = planSteps(a, in, rates{secPerCell: map[StepID]float64{StepDEMDownload: 5}}, nil)
+	if p.Seconds != 10 {
+		t.Fatalf("measured duration = %v", p.Seconds)
 	}
 }
 
@@ -279,7 +305,7 @@ func TestPlan_ApplyChanges(t *testing.T) {
 		{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "liechtenstein", Features: []string{"osm_data", "elevation"}}},
 		{Op: ChangeUpdate, ID: "tl", Area: &PlanAreaInput{Features: []string{"elevation"}}},
 		{Op: ChangeRefresh, ID: "liechtenstein"},
-	}, now)
+	}, now, planRules{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,9 +330,59 @@ func TestPlan_ApplyChanges(t *testing.T) {
 		{{Op: ChangeRebuild, ID: "missing"}},
 		{{Op: "explode", ID: "tl"}},
 	} {
-		if _, _, err := applyChanges(areas, bad, now); err == nil {
+		if _, _, err := applyChanges(areas, bad, now, planRules{}); err == nil {
 			t.Errorf("change %+v accepted", bad[0])
 		}
+	}
+}
+
+func TestPlan_RetryChange(t *testing.T) {
+	now := time.Now()
+	// Nothing pending: nothing to retry.
+	if _, _, err := applyChanges([]Area{adoptedArea(FeatureOSMData)}, []PlanChange{{Op: ChangeRetry, ID: "tl"}}, now, planRules{}); !errors.Is(err, ErrNothingPending) {
+		t.Fatalf("retry without work = %v", err)
+	}
+	// A failed new area: the preview shows its pending work as stored.
+	failed := newPlanArea(FeatureOSMData, FeatureElevation)
+	failed.LastError = &ErrorInfo{Code: CodeInsufficientDisk}
+	hypo, order, err := applyChanges([]Area{failed}, []PlanChange{{Op: ChangeRetry, ID: "tl"}}, now, planRules{})
+	if err != nil || !slices.Equal(order, []string{"tl"}) || hypo["tl"].DesiredRev != 1 {
+		t.Fatalf("retry = %+v %v %v", hypo, order, err)
+	}
+	p, _ := planSteps(hypo["tl"], planTestInputs(false), rates{}, nil)
+	if !p.HasStep(StepSourceFetch) || !p.HasStep(StepDEMDownload) {
+		t.Fatalf("retry steps = %v", stepNames(p))
+	}
+	// A pending delete may be retried, unlike other changes.
+	deleting := adoptedArea(FeatureOSMData)
+	deleting.RequestedOps, deleting.DesiredRev = []Op{OpDelete}, 2
+	if _, _, err := applyChanges([]Area{deleting}, []PlanChange{{Op: ChangeRetry, ID: "tl"}}, now, planRules{}); err != nil {
+		t.Fatalf("retry of a delete = %v", err)
+	}
+	if _, _, err := applyChanges([]Area{deleting}, []PlanChange{{Op: ChangeReimport, ID: "tl"}}, now, planRules{}); !errors.Is(err, ErrAreaDeleting) {
+		t.Fatalf("reimport of a deleting area = %v", err)
+	}
+}
+
+func TestPlan_RemoveOSMFollowsTheActionRules(t *testing.T) {
+	now := time.Now()
+	fresh := newPlanArea(FeatureOSMData, FeatureElevation) // never imported
+	drop := []PlanChange{{Op: ChangeUpdate, ID: "tl", Area: &PlanAreaInput{Features: []string{"elevation"}}}}
+	hypo, _, err := applyChanges([]Area{fresh}, drop, now, planRules{})
+	if err != nil || len(hypo["tl"].RequestedOps) != 0 {
+		t.Fatalf("nothing to delete: %+v %v", hypo["tl"].RequestedOps, err)
+	}
+	hypo, _, err = applyChanges([]Area{fresh}, drop, now, planRules{ownSource: map[string]bool{"tl": true}})
+	if err != nil || !slices.Equal(hypo["tl"].RequestedOps, []Op{OpRemoveOSM}) {
+		t.Fatalf("own source on disk: %+v %v", hypo["tl"].RequestedOps, err)
+	}
+	// Re-selecting osm_data while the run removes it is refused.
+	removing := adoptedArea(FeatureElevation)
+	removing.RequestedOps = []Op{OpRemoveOSM}
+	running := planRules{running: map[string]*Attempt{"tl": {Rev: 2, Ops: []Op{OpRemoveOSM}}}}
+	back := []PlanChange{{Op: ChangeUpdate, ID: "tl", Area: &PlanAreaInput{Features: []string{"osm_data", "elevation"}}}}
+	if _, _, err := applyChanges([]Area{removing}, back, now, running); !errors.Is(err, ErrAreaWorking) {
+		t.Fatalf("re-select during removal = %v", err)
 	}
 }
 
@@ -350,5 +426,15 @@ func TestTimeLimit(t *testing.T) {
 	set[tasks.SettingGeodataMaxRuntimeH] = "0"
 	if got := TimeLimit(set, large); got != tasks.NoLimit {
 		t.Fatalf("off = %v", got)
+	}
+	// Estimates that are not a finite positive number count as unknown; a
+	// huge one is bounded instead of overflowing.
+	for _, sec := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -5} {
+		if got := TimeLimit(nil, AreaPlan{Seconds: sec}); got != 24*time.Hour {
+			t.Fatalf("estimate %v: limit %v, want the lower bound", sec, got)
+		}
+	}
+	if got := TimeLimit(nil, AreaPlan{Seconds: 1e300}); got != 3*maxEstimate {
+		t.Fatalf("huge estimate: limit %v, want %v", got, 3*maxEstimate)
 	}
 }
