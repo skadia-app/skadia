@@ -139,7 +139,7 @@ func TestEffectiveStreamPointsPMC_DEMGradeOnly(t *testing.T) {
 			t.Fatalf("row %d differs from GetEffectiveStreamPoints", i)
 		}
 	}
-	if !reflect.DeepEqual(meta.DerivedFields, []string{"grade_pct"}) {
+	if !reflect.DeepEqual(meta.DerivedFields, []string{"grade_pct", "vertical_speed_ms", "ascent_rate_ms"}) {
 		t.Errorf("meta %+v", meta)
 	}
 }

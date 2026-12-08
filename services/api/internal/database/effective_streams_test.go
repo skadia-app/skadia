@@ -38,6 +38,8 @@ func (f esFixture) streams() (main, extra []model.StreamPoint) {
 	for i := range pts {
 		pts[i].GradePct = new(99.0)
 		pts[i].GapSpeedMS = new(7.5)
+		pts[i].VerticalSpeedMs = new(0.4)
+		pts[i].AscentRateMs = new(0.3)
 	}
 	if !f.extras {
 		return pts, nil
@@ -572,7 +574,11 @@ func TestEffectiveStreams_DEMGradeOnly(t *testing.T) {
 	for i, p := range l.points {
 		r := l.rawPts[i]
 		gp, gr := p.GradePct, r.GradePct
+		if p.VerticalSpeedMs != nil || p.AscentRateMs != nil || r.VerticalSpeedMs == nil || r.AscentRateMs == nil {
+			t.Fatalf("row %d: device altitude rates %v/%v (stored %v/%v)", i, p.VerticalSpeedMs, p.AscentRateMs, r.VerticalSpeedMs, r.AscentRateMs)
+		}
 		p.GradePct, r.GradePct = nil, nil
+		r.VerticalSpeedMs, r.AscentRateMs = nil, nil
 		if !reflect.DeepEqual(p, r) {
 			t.Fatalf("row %d: more than the grade differs", i)
 		}
@@ -587,7 +593,7 @@ func TestEffectiveStreams_DEMGradeOnly(t *testing.T) {
 		t.Fatalf("only %d of %d rows graded", graded, len(l.points))
 	}
 	for _, m := range []EffectiveStreamMeta{l.sMeta, l.pMeta, l.fMeta} {
-		if m.Stale || !slices.Equal(m.DerivedFields, []string{"grade_pct"}) {
+		if m.Stale || !slices.Equal(m.DerivedFields, []string{"grade_pct", "vertical_speed_ms", "ascent_rate_ms"}) {
 			t.Errorf("meta %+v", m)
 		}
 	}
@@ -596,9 +602,40 @@ func TestEffectiveStreams_DEMGradeOnly(t *testing.T) {
 		t.Error("lightweight or GPS load differs from the raw load")
 	}
 	for i, s := range l.streams {
+		if s.VerticalSpeedMs != nil || s.AscentRateMs != nil {
+			t.Fatalf("streams row %d keeps a device altitude rate", i)
+		}
 		if !reflect.DeepEqual(s.GradePct, l.points[i].GradePct) || !reflect.DeepEqual(s.DistanceM, l.rawStr[i].DistanceM) ||
 			!reflect.DeepEqual(s.GapSpeedMS, l.rawStr[i].GapSpeedMS) {
 			t.Fatalf("streams row %d", i)
+		}
+	}
+}
+
+func TestEffectiveStreams_DEMWithGPSDistance(t *testing.T) {
+	e := newVTEnv(t)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.esActivity(esFixture{})
+	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref)})
+	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
+		t.Fatalf("decision %s", vtDecision(d))
+	}
+	e.exec(`UPDATE activities SET elevation_source = 'dem' WHERE id = $1`, id)
+	l := e.esLoad(id)
+	want := []string{"distance_m", "speed_ms", "grade_pct", "gap_speed_ms", "vertical_speed_ms", "ascent_rate_ms"}
+	for _, m := range []EffectiveStreamMeta{l.sMeta, l.pMeta, l.fMeta} {
+		if !slices.Equal(m.DerivedFields, want) {
+			t.Errorf("derived %v, want %v", m.DerivedFields, want)
+		}
+	}
+	for i, p := range l.points {
+		if p.VerticalSpeedMs != nil || p.AscentRateMs != nil {
+			t.Fatalf("points row %d keeps a device altitude rate", i)
+		}
+	}
+	for i, s := range l.streams {
+		if s.VerticalSpeedMs != nil || s.AscentRateMs != nil {
+			t.Fatalf("streams row %d keeps a device altitude rate", i)
 		}
 	}
 }

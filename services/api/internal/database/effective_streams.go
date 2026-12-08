@@ -299,9 +299,10 @@ type effectiveDerivation struct {
 	points valuecheck.EffectivePoints
 	// apply is false when the stored values stay (nothing to derive, or
 	// the source could not be derived).
-	apply bool
-	grade bool // GradePct was derived (apply is true)
-	stale bool
+	apply         bool
+	grade         bool // GradePct was derived (apply is true)
+	altitudeIsDEM bool // device altitude rates are dropped (apply is true)
+	stale         bool
 }
 
 // deriveEffectiveWindow derives the effective per-point values of the
@@ -391,7 +392,7 @@ func deriveEffectiveInput(src model.EffectiveStreamSources, in valuecheck.Input,
 				"activity_id", src.ActivityID, "derived_m", ep.TotalM, "applied_m", *src.DistanceAppliedM)
 		}
 	}
-	res.points, res.apply, res.grade = ep, true, grade
+	res.points, res.apply, res.grade, res.altitudeIsDEM = ep, true, grade, src.ElevationDEM
 	return res, dist
 }
 
@@ -421,6 +422,9 @@ func (d effectiveDerivation) applyToPoints(pts []model.StreamPoint) {
 			if grade != nil {
 				pts[i].GradePct = grade[i]
 			}
+		}
+		if d.altitudeIsDEM {
+			pts[i].VerticalSpeedMs, pts[i].AscentRateMs = nil, nil
 		}
 	}
 }
@@ -477,6 +481,9 @@ func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]mod
 		for i := range streams {
 			s, p := &streams[i], &pts[i]
 			s.DistanceM, s.SpeedMS, s.GradePct = p.DistanceM, p.SpeedMS, p.GradePct
+			if d.altitudeIsDEM {
+				s.VerticalSpeedMs, s.AscentRateMs = nil, nil
+			}
 			if d.points.CumulativeM != nil {
 				s.GapSpeedMS = nil
 			}

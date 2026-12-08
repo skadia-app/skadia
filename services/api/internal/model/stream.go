@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // BestEffortPoint provides the minimal fields needed for best-effort computation.
 // Implemented by both StreamPoint (full) and StreamPointLight (lightweight).
@@ -333,15 +336,24 @@ func (s EffectiveStreamSources) WindowDegenerate() bool {
 }
 
 // DerivedFields lists the stream fields the effective layer replaces or
-// drops: distance, speed, grade and the device grade-adjusted speed when
-// the distance is derived; the grade alone for elevation-model altitude;
-// nil otherwise.
+// drops, in a stable order: distance, speed, grade and the device
+// grade-adjusted speed when the distance is derived, plus the grade and the
+// two device altitude-rate fields for elevation-model altitude (the device
+// rates contradict that altitude); nil otherwise.
 func (s EffectiveStreamSources) DerivedFields() []string {
-	switch {
-	case s.DerivesDistance():
-		return []string{"distance_m", "speed_ms", "grade_pct", "gap_speed_ms"}
-	case s.ElevationDEM:
-		return []string{"grade_pct"}
+	var f []string
+	add := func(names ...string) {
+		for _, n := range names {
+			if !slices.Contains(f, n) {
+				f = append(f, n)
+			}
+		}
 	}
-	return nil
+	if s.DerivesDistance() {
+		add("distance_m", "speed_ms", "grade_pct", "gap_speed_ms")
+	}
+	if s.ElevationDEM {
+		add("grade_pct", "vertical_speed_ms", "ascent_rate_ms")
+	}
+	return f
 }
