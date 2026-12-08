@@ -95,3 +95,53 @@ func TestFCOVMmap(t *testing.T) {
 		t.Error("mmap data mismatch")
 	}
 }
+
+// openFDs returns the number of open descriptors of this process, -1 when
+// it cannot be read.
+func openFDs(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return -1
+	}
+	return len(entries)
+}
+
+// A mapping holds no file descriptor: readers keep many mappings, and
+// retired ones for a while, so descriptors would pile up.
+func TestFCOVMmapHoldsNoDescriptor(t *testing.T) {
+	if openFDs(t) < 0 {
+		t.Skip("/proc/self/fd not readable")
+	}
+	dir := t.TempDir()
+	header := FCOVHeader{Magic: [4]byte{'F', 'C', 'O', 'V'}, Version: 1, ResM: 100, Rows: 4, Cols: 4,
+		MinLat: 47, MinLon: 8, MaxLat: 48, MaxLon: 9}
+	data := make([]uint8, 16)
+	data[5] = 7
+	const n = 20
+	paths := make([]string, n)
+	for i := range paths {
+		paths[i] = filepath.Join(dir, "g"+string(rune('a'+i))+".bin")
+		if err := WriteFCOV(paths[i], header, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := openFDs(t)
+	var cleanups []func()
+	for _, p := range paths {
+		_, mapped, cleanup, err := MmapFCOV(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanups = append(cleanups, cleanup)
+		if mapped[5] != 7 {
+			t.Fatal("mapping not readable after the file was closed")
+		}
+	}
+	if after := openFDs(t); after-before >= n {
+		t.Fatalf("descriptors grew from %d to %d with %d mappings", before, after, n)
+	}
+	for _, c := range cleanups {
+		c()
+	}
+}

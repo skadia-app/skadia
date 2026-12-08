@@ -29,8 +29,12 @@ const retryDelay = 24 * time.Hour
 const recordTimeout = 10 * time.Second
 
 // decisionCodes are the last_error codes that wait for an admin action
-// instead of an automatic retry (NeedsDecision).
-var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout}
+// instead of an automatic retry. The run reads them through needsDecision.
+var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown}
+
+// needsDecision reports whether an area with this last_error code waits for
+// an admin action instead of being retried automatically.
+func needsDecision(code string) bool { return slices.Contains(decisionCodes, code) }
 
 // DiskPlanner estimates the work an area has to do (the work preview
 // restricted to the area as it stands): the run checks the need of the whole
@@ -147,7 +151,7 @@ func Eligible(a Area, now time.Time) bool {
 	if a.NextAttemptAt != nil && a.NextAttemptAt.After(now) {
 		return false
 	}
-	return a.LastError == nil || !NeedsDecision(a.LastError.Code)
+	return a.LastError == nil || !needsDecision(a.LastError.Code)
 }
 
 // removing reports whether the area waits for a removal.
@@ -286,10 +290,18 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		rep = reconcileNopReporter{}
 	}
 	db := r.cfg.DB
+	started := time.Now()
 	if n, err := ReleaseStaleAreas(ctx, db); err != nil {
 		return err
 	} else if n > 0 {
 		slog.Info("geodata: released areas of ended runs", "areas", n)
+		// The ended run may have changed tables or files before it stopped
+		// without bumping (killed, lost its ownership, outlived the
+		// shutdown grace): every instance reloads its readers.
+		r.bumpVersion(ctx, true)
+	}
+	if p, ok := r.cfg.Steps.(RunPreparer); ok {
+		p.PrepareRun(ctx, started)
 	}
 	areas, err := ListAreas(ctx, db)
 	if err != nil {
@@ -513,19 +525,26 @@ func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tas
 	// The estimate is computed once: it bounds the area in time and, after
 	// the removal steps, is checked against the disk. It is decided on the
 	// attempt as it stands; the removal steps it contains carry no need.
+	// Planning (size and replication probes) already runs on the area's own
+	// clock, with the lower bound of its limit; the limit from the estimate
+	// replaces it once the estimate is known.
 	run.plan = AreaPlan{ID: id}
+	run.limit = 0
+	if r.cfg.TimeLimiter != nil {
+		run.limit = r.cfg.TimeLimiter.TimeLimit(run.plan)
+	}
+	rep.BeginUnit(id, run.limit)
 	if r.cfg.DiskPlanner != nil {
 		if p, err := r.cfg.DiskPlanner.DiskPlan(ctx, run.area); err != nil {
 			run.planErr = err
 		} else {
 			run.plan = p
 		}
+		if r.cfg.TimeLimiter != nil {
+			run.limit = r.cfg.TimeLimiter.TimeLimit(run.plan)
+		}
+		rep.BeginUnit(id, run.limit)
 	}
-	run.limit = 0
-	if r.cfg.TimeLimiter != nil {
-		run.limit = r.cfg.TimeLimiter.TimeLimit(run.plan)
-	}
-	rep.BeginUnit(id, run.limit)
 
 	out, err = r.work(ctx, rep, run)
 	if errors.Is(err, errAreaLost) {
@@ -764,11 +783,9 @@ func (r *Reconciler) workState(ctx context.Context, run *areaRun) (WorkState, er
 // when the outcome could not be recorded (errAreaLost or a database error
 // on a context that is still alive).
 func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaRun, step StepID) error {
-	now, err := reconcileNow(ctx, r.cfg.DB)
-	if err != nil {
-		return r.recordErr(ctx, err)
-	}
-	run.attempt.stepBegins(step, now)
+	// The start comes from this worker's clock: the builders compare it with
+	// the modification times of the files they write (KeepNewerThan).
+	run.attempt.stepBegins(step, time.Now().UTC())
 	run.step = &step
 	if err := r.saveAttempt(ctx, run); err != nil {
 		return r.recordErr(ctx, err)
@@ -800,6 +817,8 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 		if len(run.attempt.StepStarted) == 0 {
 			run.attempt.StepStarted = nil
 		}
+		// The step did nothing: it is no longer the area's working step.
+		run.step = nil
 		return r.recordErr(ctx, r.saveAttempt(ctx, run))
 	}
 	stats := res.Stats
@@ -1047,7 +1066,7 @@ func (r *Reconciler) recordFailure(ctx context.Context, run *areaRun, info Error
 	if err != nil {
 		return err
 	}
-	retry := !NeedsDecision(info.Code) && info.Code != CodeInsufficientDisk
+	retry := !needsDecision(info.Code) && info.Code != CodeInsufficientDisk
 	tag, err := r.cfg.DB.Exec(ctx, `
 		UPDATE geo_areas a
 		   SET last_error = $3::jsonb,
@@ -1098,6 +1117,12 @@ func (r *Reconciler) recordStop(ctx context.Context, run *areaRun) areaOutcome {
 		}
 	case errors.Is(cause, tasks.ErrCauseDiskLow):
 		info = &ErrorInfo{Code: CodeDiskLow, Step: step, At: &now}
+		// The guard's cause carries the space left on the file system that
+		// fell below the limit.
+		var low interface{ FreeBytes() int64 }
+		if errors.As(cause, &low) {
+			info.Params = map[string]any{"free_bytes": low.FreeBytes()}
+		}
 	}
 	if info == nil {
 		// Orderly shutdown (or a stop without a known cause): only the mark

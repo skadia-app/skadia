@@ -25,6 +25,9 @@ var osmiumFilterExpressions string
 // OsmiumPreprocess runs osmium tags-filter on each PBF, then merges them.
 // Returns the path to the merged+filtered PBF, or "" if osmium is not available (fallback).
 // Filtered PBFs are cached alongside raw PBFs — re-filtering is skipped if newer.
+// The filter writes to a temporary name and the result is renamed into place
+// only after osmium succeeded, so a filter that was stopped or killed never
+// leaves a truncated file under the cached name.
 func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, reporter ProgressReporter) (string, error) {
 	if _, err := exec.LookPath("osmium"); err != nil {
 		slog.Warn("osm import: osmium not found, skipping preprocessing")
@@ -57,16 +60,22 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 		}
 
 		slog.Info("osm import: filtering PBF", "input", filepath.Base(rawPBF))
+		tmpPBF := FilteredTempPath(filteredPBF)
 		cmd := extproc.Command(ctx, "osmium", "tags-filter",
 			rawPBF,
 			"--expressions", filterFile,
-			"-o", filteredPBF,
+			"-o", tmpPBF,
 			"--overwrite",
 			"-f", "pbf,compress=lz4",
 		)
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
+			os.Remove(tmpPBF)
 			return "", fmt.Errorf("osmium tags-filter %s: %w", filepath.Base(rawPBF), err)
+		}
+		if err := os.Rename(tmpPBF, filteredPBF); err != nil {
+			os.Remove(tmpPBF)
+			return "", fmt.Errorf("osmium tags-filter %s: move result: %w", filepath.Base(rawPBF), err)
 		}
 
 		filteredPBFs = append(filteredPBFs, filteredPBF)
@@ -96,6 +105,13 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 	return mergedPBF, nil
 }
 
+// FilteredTempPath is the name the filter writes to before the result is
+// renamed to filteredPBF. The ".tmp" suffix keeps it out of every "*.osm.pbf"
+// match; the explicit "-f pbf" tells osmium the format.
+func FilteredTempPath(filteredPBF string) string {
+	return filteredPBF + ".tmp"
+}
+
 // CleanupMergedPBF removes the ephemeral merged PBF after import.
 func CleanupMergedPBF(dataDir string) {
 	os.Remove(filepath.Join(dataDir, "import-ready.osm.pbf"))
@@ -104,51 +120,6 @@ func CleanupMergedPBF(dataDir string) {
 // ErrTooOld is returned by PatchPBFFrom when the PBF is more than 90 diffs behind
 // the replication server, making incremental update impractical.
 var ErrTooOld = fmt.Errorf("PBF too old for incremental update (>90 days)")
-
-// extractReplicationInfo reads the replication base URL and sequence number
-// from a PBF file's header using osmium fileinfo.
-// Returns empty url and seq=0 (no error) if the PBF has no replication info.
-func extractReplicationInfo(pbfPath string) (url string, seq int, err error) {
-	cmd := exec.Command("osmium", "fileinfo", "-e", "-g",
-		"header.option.osmosis_replication_base_url", pbfPath)
-	out, cmdErr := cmd.Output()
-	if cmdErr != nil {
-		return "", 0, nil // PBF without replication info — not an error
-	}
-	url = strings.TrimSpace(string(out))
-
-	cmd = exec.Command("osmium", "fileinfo", "-e", "-g",
-		"header.option.osmosis_replication_sequence_number", pbfPath)
-	out, cmdErr = cmd.Output()
-	if cmdErr != nil {
-		return url, 0, nil
-	}
-	seq, _ = strconv.Atoi(strings.TrimSpace(string(out)))
-	return url, seq, nil
-}
-
-// ExtractReplicationTimestamp reads the OSM data date from a PBF header.
-// Returns nil (no error) if the timestamp is absent or unparseable.
-func ExtractReplicationTimestamp(pbfPath string) (*time.Time, error) {
-	cmd := exec.Command("osmium", "fileinfo", "-e", "-g",
-		"header.option.osmosis_replication_timestamp", pbfPath)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, nil
-	}
-	ts := strings.TrimSpace(string(out))
-	if ts == "" {
-		return nil, nil
-	}
-	t, parseErr := time.Parse(time.RFC3339, ts)
-	if parseErr != nil {
-		t, parseErr = time.Parse("2006-01-02T15:04:05Z", ts)
-		if parseErr != nil {
-			return nil, nil
-		}
-	}
-	return &t, nil
-}
 
 // formatSequence converts an integer sequence number to the replication
 // server's three-level directory path format, e.g. 4722 → "000/004/722".

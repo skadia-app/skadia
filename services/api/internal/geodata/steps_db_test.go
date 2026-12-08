@@ -35,6 +35,10 @@ type fakePipeline struct {
 	importFn func(ctx context.Context, reg osm.Region, cfg osm.PipelineConfig) error
 	// onClear runs before the rows are removed.
 	onClear func()
+	// droppedStaging are the regions whose staging schema was dropped;
+	// sweeps counts the drops of all staging schemas.
+	droppedStaging []string
+	sweeps         int
 }
 
 func (p *fakePipeline) RunPerRegionErr(ctx context.Context, reg osm.Region, cfg osm.PipelineConfig, _ osm.PhaseReporter) error {
@@ -63,6 +67,16 @@ func (p *fakePipeline) ClearRegionData(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+func (p *fakePipeline) DropStagingSchema(_ context.Context, id string) error {
+	p.droppedStaging = append(p.droppedStaging, id)
+	return nil
+}
+
+func (p *fakePipeline) DropStagingSchemas(context.Context) ([]string, error) {
+	p.sweeps++
+	return nil, nil
 }
 
 // fakeFetcher stands in for the source downloads.
@@ -148,7 +162,7 @@ type stepEnv struct {
 	segFn    func(tiles []string) []osm.SegmentOutcome
 	covOpts  []coverage.BuildCoverageOptions
 	covCells []Cell
-	steps    StepSet
+	steps    *Steps
 }
 
 func newStepEnv(t *testing.T) *stepEnv {
@@ -222,7 +236,7 @@ func newStepEnv(t *testing.T) *stepEnv {
 // useRealSteps routes the harness's steps to the real ones.
 func (e *stepEnv) useRealSteps(ids ...StepID) {
 	for _, id := range ids {
-		e.h.override[id] = e.steps[id]
+		e.h.override[id] = e.steps.StepSet[id]
 	}
 }
 
@@ -583,6 +597,31 @@ func TestSteps_SegmentsRecordNoDataAsEmpty(t *testing.T) {
 	}
 }
 
+// A cell found on disk without its row (a run killed after the file was
+// written) is new to the area: it counts as added and written, so the
+// elevation readers reload and the routing tiles are rebuilt with it.
+func TestSteps_FoundCellsCountAsAdded(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-found", FeatureElevation)
+	e.demFn = func(cells []dem.HGTCell) []dem.CellResult {
+		return []dem.CellResult{{Cell: cells[0], Outcome: dem.CellSkipped, Bytes: 2500}}
+	}
+	res, err := e.run(StepDEMDownload, StepInput{Area: a})
+	if err != nil || res.CellsAdded != 1 || !res.Wrote || res.Stats.VolumeBytes != nil {
+		t.Fatalf("dem: %+v %v", res, err)
+	}
+	if !slices.Equal(e.reloads, []ReloadKind{ReloadElevation}) {
+		t.Fatalf("reloads %v", e.reloads)
+	}
+	b := e.h.addArea("st-found-seg", FeatureRoutingBRouter)
+	e.segFn = func(tiles []string) []osm.SegmentOutcome {
+		return []osm.SegmentOutcome{{Tile: tiles[0], Outcome: osm.CellSkipped, Bytes: 7000}}
+	}
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: b}); err != nil || !res.Wrote {
+		t.Fatalf("segments: %+v %v", res, err)
+	}
+}
+
 func TestSteps_CoverageBuildRecordsCellsAndReloads(t *testing.T) {
 	e := newStepEnv(t)
 	a := e.h.addArea("st-cov", FeatureOSMData, FeatureCoverage)
@@ -601,8 +640,32 @@ func TestSteps_CoverageBuildRecordsCellsAndReloads(t *testing.T) {
 	if rows["46_10"].State != ArtifactPresent || rows["46_11"].State != ArtifactEmpty {
 		t.Fatalf("rows %+v", rows)
 	}
-	if e.cov.reloads != 1 || !slices.Contains(e.reloads, ReloadCoverage) {
+	// The coverage hooks run once (they re-open the handle); the step does
+	// not re-open it a second time itself.
+	if e.cov.reloads != 0 || !slices.Equal(e.reloads, []ReloadKind{ReloadCoverage}) {
 		t.Fatalf("coverage reloads %d, hooks %v", e.cov.reloads, e.reloads)
+	}
+}
+
+// A failing coverage hook fails the step; without hooks the step re-opens
+// the handle itself.
+func TestSteps_CoverageBuildReloadsOnce(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-cov-reload", FeatureOSMData, FeatureCoverage)
+	failing := NewSteps(StepsConfig{
+		DB: e.h.tx, Dirs: e.dirs, Coverage: e.cov,
+		Reload:        func(context.Context, ReloadKind) error { return errors.New("hook failed") },
+		BuildCoverage: func(context.Context, coverage.BuildCoverageOptions, func(int64, int64)) error { return nil },
+	})
+	if _, err := failing.RunStep(context.Background(), StepCoverageBuild, StepInput{Area: a}); stepCode(err) != CodeCoverageFailed {
+		t.Fatalf("failing hook: %v", err)
+	}
+	plain := NewSteps(StepsConfig{
+		DB: e.h.tx, Dirs: e.dirs, Coverage: e.cov,
+		BuildCoverage: func(context.Context, coverage.BuildCoverageOptions, func(int64, int64)) error { return nil },
+	})
+	if _, err := plain.RunStep(context.Background(), StepCoverageBuild, StepInput{Area: a}); err != nil || e.cov.reloads != 1 {
+		t.Fatalf("without hooks: %v, handle reloads %d", err, e.cov.reloads)
 	}
 }
 
@@ -640,8 +703,11 @@ func TestSteps_RoutingTilesBuildTheBBox(t *testing.T) {
 	if err != nil || res.Stats.Cells != 2 {
 		t.Fatalf("tiles: %+v %v", res, err)
 	}
+	// The first build of an area rebuilds existing tiles too: a tile on the
+	// edge of the bbox may have been built for a neighbouring area without
+	// this area's ways. Tiles written since the step began are kept.
 	o := e.tiles.opts[0]
-	if o.TileDir != e.dirs.Routing || o.FilterBBox != a.BBox.LonLat() || o.Force || !o.KeepNewerThan.Equal(started) ||
+	if o.TileDir != e.dirs.Routing || o.FilterBBox != a.BBox.LonLat() || !o.Force || !o.KeepNewerThan.Equal(started) ||
 		!o.RequireCoverage || len(o.HGTDirs) == 0 {
 		t.Fatalf("options %+v", o)
 	}
@@ -649,7 +715,8 @@ func TestSteps_RoutingTilesBuildTheBBox(t *testing.T) {
 	if rows["46_11"].State != ArtifactPresent || rows["46_10"].State != ArtifactEmpty {
 		t.Fatalf("rows %+v", rows)
 	}
-	if !slices.Contains(e.reloads, ReloadRouting) {
+	// The builder reloaded this process's tile reader: no routing hook runs.
+	if slices.Contains(e.reloads, ReloadRouting) {
 		t.Fatalf("reloads %v", e.reloads)
 	}
 	// An area built before is rebuilt with force.
@@ -729,7 +796,9 @@ func TestSteps_FullRunRecordsEveryStepAndReloads(t *testing.T) {
 	if a.Pending() || a.LastError != nil || a.OSMGeneration != 1 {
 		t.Fatalf("area %+v", a)
 	}
-	if fired[ReloadElevation] != 1 || fired[ReloadCoverage] != 1 || fired[ReloadRouting] != 1 || fired[ReloadOSM] != 1 {
+	// The tile build reloads this process's tile reader itself: the routing
+	// hooks do not run a second time.
+	if fired[ReloadElevation] != 1 || fired[ReloadCoverage] != 1 || fired[ReloadRouting] != 0 || fired[ReloadOSM] != 1 {
 		t.Fatalf("hooks fired %v", fired)
 	}
 	if len(h.versions) != 1 {

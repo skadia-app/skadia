@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -19,9 +21,10 @@ import (
 const MessageSourceFileKept = "geodata.source_remove.file_kept"
 
 // osmRemove removes the area's map data: its rows in the OSM tables (rows
-// shared with other areas stay) and its import record. It runs without a
-// disk check and with the disk guard paused (the reconciler), so that it can
-// free a full disk.
+// shared with other areas stay), the staging schema a killed import of the
+// area left behind, and its import record. It runs without a disk check and
+// with the disk guard paused (the reconciler), so that it can free a full
+// disk.
 func (s *steps) osmRemove(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
 	if s.cfg.Pipeline == nil {
@@ -36,6 +39,10 @@ func (s *steps) osmRemove(ctx context.Context, in StepInput) (StepResult, error)
 	// The rows are gone: record the rest also when the run is being stopped.
 	rctx, cancel := recordContext(ctx)
 	defer cancel()
+	if err := s.cfg.Pipeline.DropStagingSchema(rctx, a.ID); err != nil {
+		// Only space is lost; the next sweep at a run start drops it.
+		slog.Warn("geodata: dropping the staging schema of the area failed", "area", a.ID, "error", err)
+	}
 	if _, err := s.cfg.DB.Exec(rctx, `DELETE FROM osm_import_regions WHERE region_id = $1`, a.ID); err != nil {
 		return StepResult{Wrote: true}, &StepError{Code: CodeOSMRemoveFailed, Message: "delete import record: " + err.Error(), Err: err}
 	}
@@ -59,6 +66,11 @@ func (s *steps) sourceRemove(ctx context.Context, in StepInput) (StepResult, err
 		rep = reconcileNopReporter{}
 	}
 	res := StepResult{}
+	if s.cfg.Dirs.OSM != "" {
+		// Diff downloads of a killed patch cannot be told apart by source;
+		// the run holds the geodata resource, so none is in use.
+		removeStaleTemps(s.cfg.Dirs.OSM, patchTempPatterns, time.Now())
+	}
 	for _, id := range a.SourceIDs {
 		var shared bool
 		if err := s.cfg.DB.QueryRow(ctx, `
@@ -107,10 +119,137 @@ func (s *steps) sourceRemove(ctx context.Context, in StepInput) (StepResult, err
 }
 
 // sourceFilePaths returns the files that belong to a source file: the file,
-// its filtered copy, its part file and its patch output.
+// its filtered copy and the filter's temporary output, its part file and
+// its patch output.
 func sourceFilePaths(path string) []string {
 	stem := strings.TrimSuffix(path, ".osm.pbf")
-	return []string{path, stem + "-filtered.osm.pbf", osm.PartPath(path), stem + "-patched.osm.pbf"}
+	filtered := stem + "-filtered.osm.pbf"
+	return []string{path, filtered, osm.FilteredTempPath(filtered), osm.PartPath(path), stem + "-patched.osm.pbf"}
+}
+
+// ---------------------------------------------------------------------------
+// Clearing up after killed runs
+// ---------------------------------------------------------------------------
+
+// Temporary names the steps' tools write and rename or remove when they
+// return; a killed run leaves them. Each pattern matches entries directly
+// inside the directory it is listed for.
+var (
+	// patchTempPatterns (OSM data directory): the diff downloads of a patch
+	// (directories). They cannot be told apart by source.
+	patchTempPatterns = []string{".osm-patch-*"}
+	// osmTempPatterns (OSM data directory): the diff downloads, the patch
+	// output, the filter's temporary output.
+	osmTempPatterns = append(slices.Clone(patchTempPatterns), "*-patched.osm.pbf", "*-filtered.osm.pbf.tmp")
+	// demTempPatterns (DEM_DATA_DIR/glo30_tiles): the per-call conversion
+	// directories of the elevation download.
+	demTempPatterns = []string{"download-*"}
+	// coverageTempPatterns (each layer directory of the coverage base
+	// directory): grid files being written.
+	coverageTempPatterns = []string{".*.tmp"}
+	// segmentTempPatterns (segment directory): segments being downloaded.
+	segmentTempPatterns = []string{"*.rd5.tmp"}
+)
+
+// demTempSubdir is the GeoTIFF directory of the elevation download inside
+// DEM_DATA_DIR (dem.DefaultDEMSourceConfig's TempDir).
+const demTempSubdir = "glo30_tiles"
+
+// prepareRun clears up after killed runs (RunPreparer): staging schemas
+// of imports and the temporary files of the steps, older than the run.
+func (s *steps) prepareRun(ctx context.Context, started time.Time) {
+	if s.cfg.Pipeline != nil {
+		dropped, err := s.cfg.Pipeline.DropStagingSchemas(ctx)
+		if len(dropped) > 0 {
+			slog.Info("geodata: dropped staging schemas of killed imports", "schemas", dropped)
+		}
+		if err != nil {
+			slog.Warn("geodata: dropping staging schemas of killed imports failed", "error", err)
+		}
+	}
+	d := s.cfg.Dirs
+	var freed int64
+	if d.OSM != "" {
+		freed += removeStaleTemps(d.OSM, osmTempPatterns, started)
+	}
+	if d.DEM != "" {
+		freed += removeStaleTemps(filepath.Join(d.DEM, demTempSubdir), demTempPatterns, started)
+	}
+	if d.BRouter != "" {
+		freed += removeStaleTemps(d.BRouter, segmentTempPatterns, started)
+	}
+	if d.Coverage != "" {
+		// Every layer directory, the internal inputs beside the layers
+		// included.
+		layers, err := os.ReadDir(d.Coverage)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("geodata: listing coverage layers failed", "dir", d.Coverage, "error", err)
+		}
+		for _, l := range layers {
+			if l.IsDir() {
+				freed += removeStaleTemps(filepath.Join(d.Coverage, l.Name()), coverageTempPatterns, started)
+			}
+		}
+	}
+	if freed > 0 {
+		slog.Info("geodata: removed temporary files of killed runs", "freed_bytes", freed)
+	}
+}
+
+// removeStaleTemps removes the entries directly inside dir that match one
+// of patterns and were last modified before cutoff (files, and directories
+// with their content). Symbolic links are left alone. It returns the bytes
+// freed; failures are logged. A missing dir is fine.
+func removeStaleTemps(dir string, patterns []string, cutoff time.Time) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("geodata: listing temporary files failed", "dir", dir, "error", err)
+		}
+		return 0
+	}
+	var freed int64
+	for _, e := range entries {
+		name := e.Name()
+		if !slices.ContainsFunc(patterns, func(p string) bool { ok, _ := filepath.Match(p, name); return ok }) {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.ModTime().Before(cutoff) {
+			continue
+		}
+		var size int64
+		switch {
+		case fi.Mode().IsRegular():
+			size = fi.Size()
+		case fi.IsDir():
+			size = treeSize(p)
+		default:
+			continue
+		}
+		if err := os.RemoveAll(p); err != nil {
+			slog.Warn("geodata: removing a temporary file failed", "path", p, "error", err)
+			continue
+		}
+		slog.Info("geodata: removed a temporary file of a killed run", "path", p, "bytes", size)
+		freed += size
+	}
+	return freed
+}
+
+// treeSize returns the bytes of the regular files below dir.
+func treeSize(dir string) int64 {
+	var n int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
 }
 
 // removeSourceFiles deletes the files of a source file. Every path is

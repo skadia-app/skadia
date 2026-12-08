@@ -34,7 +34,7 @@ func demTestServer(t *testing.T, h func(key string, w http.ResponseWriter, r *ht
 	}))
 	t.Cleanup(srv.Close)
 	client := httpfetch.New(httpfetch.Options{
-		AllowedHosts: []string{"127.0.0.1"},
+		AllowedHosts: []string{httpfetch.HostOf(srv.URL)},
 		TLSConfig:    srv.Client().Transport.(*http.Transport).TLSClientConfig,
 	})
 	return srv, client, func() map[string]int {

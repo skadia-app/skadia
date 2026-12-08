@@ -34,6 +34,10 @@ const (
 	CodeRoutingTilesFailed = "routing_tiles_failed"        // the routing tile build failed
 	CodeRebuildInProgress  = "routing_rebuild_in_progress" // another tile build runs in this process
 	CodeOSMRemoveFailed    = "osm_remove_failed"           // removing the area's map data failed
+	// CodeCategoriesUnknown: the area's stored category list names no
+	// category this version knows. Importing it would import every
+	// category, so the area waits for an admin to choose categories.
+	CodeCategoriesUnknown = "categories_unknown"
 )
 
 // OSMPipeline is the OSM import pipeline the steps drive. *osm.Pipeline
@@ -42,6 +46,12 @@ type OSMPipeline interface {
 	RunPerRegionErr(ctx context.Context, reg osm.Region, config osm.PipelineConfig, reporter osm.PhaseReporter) error
 	RunEnrichmentAndSplittingErr(ctx context.Context, regionFilter string, opts osm.EnrichmentOptions, reporter osm.PhaseReporter) error
 	ClearRegionData(ctx context.Context, regionID string) error
+	// DropStagingSchema drops the staging schema a killed import of the
+	// region left behind.
+	DropStagingSchema(ctx context.Context, regionID string) error
+	// DropStagingSchemas drops every staging schema (no import runs) and
+	// returns their names.
+	DropStagingSchemas(ctx context.Context) ([]string, error)
 }
 
 var _ OSMPipeline = (*osm.Pipeline)(nil)
@@ -168,9 +178,25 @@ func DatabaseSizeFunc(q Querier) func(ctx context.Context) (int64, error) {
 // steps holds the configuration of the real steps.
 type steps struct{ cfg StepsConfig }
 
+// Steps are the real steps of applying an area: a StepSet of ApplySteps and
+// RemovalSteps that also clears up after killed runs (RunPreparer).
+type Steps struct {
+	StepSet
+	s *steps
+}
+
+var _ RunPreparer = (*Steps)(nil)
+
+// PrepareRun implements RunPreparer: it drops the staging schemas of killed
+// imports and removes the temporary files killed steps left on the
+// volumes. Failures are logged; the run goes on.
+func (x *Steps) PrepareRun(ctx context.Context, started time.Time) {
+	x.s.prepareRun(ctx, started)
+}
+
 // NewSteps returns the real steps of applying an area (ApplySteps and
 // RemovalSteps) for NewReconcileConfig.
-func NewSteps(cfg StepsConfig) StepSet {
+func NewSteps(cfg StepsConfig) *Steps {
 	if cfg.TileCacheBytes <= 0 {
 		cfg.TileCacheBytes = defaultTileCacheBytes
 	}
@@ -196,7 +222,7 @@ func NewSteps(cfg StepsConfig) StepSet {
 		}
 	}
 	s := &steps{cfg: cfg}
-	return StepSet{
+	return &Steps{s: s, StepSet: StepSet{
 		StepSourceFetch:     s.sourceFetch,
 		StepOSMImport:       s.osmImport,
 		StepOSMEnrich:       s.osmEnrich,
@@ -206,7 +232,7 @@ func NewSteps(cfg StepsConfig) StepSet {
 		StepRoutingTiles:    s.routingTiles,
 		StepOSMRemove:       s.osmRemove,
 		StepSourceRemove:    s.sourceRemove,
-	}
+	}}
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +376,24 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 			return res, fmt.Errorf("source file of %s: %w", id, err)
 		}
 		present := exists && src.State == SourcePresent
+		if exists && !present && !in.Work.HasOp(OpRedownload) {
+			// A file under the final name is complete (a download renames
+			// its part file into place, a patch its output), but a run killed
+			// before recording it left the row behind. Record the file
+			// instead of downloading it again from the first byte.
+			hdr, herr := osm.ReadPBFHeader(path)
+			if herr == nil {
+				if err := s.recordPresent(ctx, src, oldSize, hdr); err != nil {
+					return res, err
+				}
+				slog.Info("geodata: source file found complete on disk, recorded", "source", id, "bytes", oldSize)
+				// Nothing on disk changed now: no version bump for it.
+				acted = true
+				res.Stats.SourceBytes += oldSize
+				continue
+			}
+			slog.Warn("geodata: source file on disk is not readable, downloading it again", "source", id, "error", herr)
+		}
 		var size int64
 		switch {
 		case !present || in.Work.HasOp(OpRedownload):
@@ -408,20 +452,36 @@ func (s *steps) download(ctx context.Context, src Source, path string, prog *ste
 		}
 		return 0, s.sourceFailed(ctx, src, path, "download", err)
 	}
+	if err := s.recordPresent(ctx, src, r.Size, r.Header); err != nil {
+		return 0, err
+	}
+	slog.Info("geodata: source downloaded", "source", src.ID, "bytes", r.Size, "resumed", r.Resumed, "sequence", r.Header.Sequence)
+	return r.Size, nil
+}
+
+// recordPresent records a complete source file of size bytes as present,
+// with the replication fields of its header. A header without sequence or
+// timestamp leaves them empty: the next refresh then cannot patch the file
+// and the area waits with source_too_old, so the gap is logged here.
+func (s *steps) recordPresent(ctx context.Context, src Source, size int64, hdr osm.PBFHeader) error {
 	var (
 		seq  *int64
 		ts   *time.Time
 		repl = src.ReplicationURL
 	)
-	if r.Header.Sequence > 0 {
-		n := int64(r.Header.Sequence)
+	if hdr.Sequence > 0 {
+		n := int64(hdr.Sequence)
 		seq = &n
 	}
-	if !r.Header.Timestamp.IsZero() {
-		t := r.Header.Timestamp.UTC()
+	if !hdr.Timestamp.IsZero() {
+		t := hdr.Timestamp.UTC()
 		ts = &t
 	}
-	if u := r.Header.ReplicationURL; u != "" {
+	if seq == nil || ts == nil {
+		slog.Warn("geodata: source file header lacks replication fields, later updates need a new download",
+			"source", src.ID, "has_sequence", seq != nil, "has_timestamp", ts != nil)
+	}
+	if u := hdr.ReplicationURL; u != "" {
 		if s.cfg.Sources.Allowed(u) {
 			repl = &u
 		} else {
@@ -434,11 +494,10 @@ func (s *steps) download(ctx context.Context, src Source, path string, prog *ste
 		UPDATE geo_sources
 		   SET state = 'present', size_bytes = $2, size_checked_at = now(), sequence = $3, source_timestamp = $4,
 		       replication_url = $5, fetched_at = now(), download_validator = NULL, error = NULL, updated_at = now()
-		 WHERE id = $1`, src.ID, r.Size, seq, ts, repl); err != nil {
-		return 0, fmt.Errorf("record source %s: %w", src.ID, err)
+		 WHERE id = $1`, src.ID, size, seq, ts, repl); err != nil {
+		return fmt.Errorf("record source %s: %w", src.ID, err)
 	}
-	slog.Info("geodata: source downloaded", "source", src.ID, "bytes", r.Size, "resumed", r.Resumed, "sequence", r.Header.Sequence)
-	return r.Size, nil
+	return nil
 }
 
 // patch applies the replication diffs to a present source. A source too old
@@ -558,6 +617,12 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	a := in.Area
 	if s.cfg.Pipeline == nil {
 		return StepResult{}, unavailable(StepOSMImport, "OSM pipeline")
+	}
+	if len(a.Categories) > 0 && len(a.EffectiveCategories()) == 0 {
+		// An explicit selection whose ids this version does not know
+		// expands to nothing, and the import reads an empty list as "all".
+		return StepResult{}, &StepError{Code: CodeCategoriesUnknown,
+			Message: fmt.Sprintf("area %s selects no category this version knows: %v", a.ID, a.Categories)}
 	}
 	if len(a.SourceIDs) != 1 {
 		return StepResult{}, &StepError{Code: CodeStepFailed, Params: map[string]any{"sources": len(a.SourceIDs)},
