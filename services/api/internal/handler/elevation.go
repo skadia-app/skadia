@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -385,6 +386,9 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	}()
 
 	slog.Info("dem import: starting post-import maintenance", "job_id", jobID, "source", source)
+	// The elevation rows were loaded before this job: whatever its outcome,
+	// readers that remember missing cells look again.
+	defer h.recordGeodataChange(h.DB.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadElevation}})
 
 	// Phase 1: ANALYZE — aktualisiert Query-Planer-Statistiken nach dem Import
 	if err := h.DB.UpdateBackgroundJobPhase(ctx, jobID, "analyze"); err != nil {

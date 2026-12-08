@@ -1145,6 +1145,7 @@ func main() {
 		pngCache:       h.PNGCache,
 	})
 	h.Geodata = geo.handler
+	h.GeodataReloader = geo.reloader
 	shutdown.Go("geodata-reloader", geo.reloader.Run)
 
 	// Wire SegmentMatcher callback: runs segment matching + lap detection in
