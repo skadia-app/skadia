@@ -1737,6 +1737,7 @@
         "dayOfMonth": "Tag des Monats",
         "time": "Uhrzeit",
         "nextUpdate": "Nächstes Update: {{date}}",
+        "customHint": "Der Zeitplan wurde unter Admin › Aufgaben festgelegt und lässt sich hier nicht genau darstellen. Die Auswahl zeigt den nächstliegenden Wert; eine Änderung hier ersetzt den Zeitplan.",
         "futureHint": "Automatische Updates werden in einer zukünftigen Version aktiviert. Aktuell dient diese Einstellung nur zur Planung.",
         "options": {
           "manual": "Aus (manuell)",

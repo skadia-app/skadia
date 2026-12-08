@@ -229,4 +229,40 @@ describe('AdminMapTilesSubTab capability gates', () => {
     expect(screen.queryByText('custom osm key')).not.toBeInTheDocument()
     expect(screen.queryByText('custom_osm_key')).not.toBeInTheDocument()
   })
+
+  describe('OSM update schedule', () => {
+    function renderWithRegion(schedule: Record<string, unknown>) {
+      useCapabilities.mockReturnValue({
+        isLoading: false,
+        data: {
+          features: {
+            osm_import: { configured: true, available: true },
+            dem_correction: { configured: false, available: false, reason: 'core_profile' },
+            offline_map: { configured: false, available: false, reason: 'core_profile' },
+            routing_tiles: { configured: false, available: false, reason: 'core_profile' },
+            system_layers_vector: { configured: false, available: false, reason: 'core_profile' },
+            segment_osm_lift_import: { configured: false, available: false, reason: 'core_profile' },
+          },
+        },
+      })
+      fetchOSMStatus.mockResolvedValue({ has_data: false, categories: {} })
+      fetchOSMRegionStatus.mockResolvedValue({
+        regions: [{ region_id: 'region-a', label: 'Region A', continent: 'europe', status: 'imported' }],
+      })
+      getOSMSchedule.mockResolvedValue(schedule)
+      render(<AdminMapTilesSubTab />, { wrapper: wrapper() })
+    }
+
+    it('names a timing set in the scheduled jobs view instead of computing the next update', async () => {
+      renderWithRegion({ interval: 'weekly', weekday: 1, day: 1, hour: 3, custom: true })
+      expect(await screen.findByText(/wurde unter Admin › Aufgaben festgelegt/)).toBeInTheDocument()
+      expect(screen.queryByText(/Nächstes Update/)).not.toBeInTheDocument()
+    })
+
+    it('computes the next update for a timing this view can express', async () => {
+      renderWithRegion({ interval: 'weekly', weekday: 1, day: 1, hour: 3 })
+      expect(await screen.findByText(/Nächstes Update/)).toBeInTheDocument()
+      expect(screen.queryByText(/wurde unter Admin › Aufgaben festgelegt/)).not.toBeInTheDocument()
+    })
+  })
 })

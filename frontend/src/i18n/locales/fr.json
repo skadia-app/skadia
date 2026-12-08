@@ -1737,6 +1737,7 @@
         "dayOfMonth": "Jour du mois",
         "time": "Heure",
         "nextUpdate": "Prochaine mise à jour : {{date}}",
+        "customHint": "La planification a été définie dans Admin › Tâches et ne peut pas être affichée exactement ici. La sélection montre la valeur la plus proche ; une modification ici remplace la planification.",
         "futureHint": "Les mises à jour automatiques seront activées dans une version future. Pour l’instant, ce réglage ne stocke que le planning.",
         "options": {
           "manual": "Désactivé (manuel)",

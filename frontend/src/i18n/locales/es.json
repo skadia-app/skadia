@@ -1737,6 +1737,7 @@
         "dayOfMonth": "Día del mes",
         "time": "Hora",
         "nextUpdate": "Próxima actualización: {{date}}",
+        "customHint": "La programación se fijó en Admin › Tareas y aquí no se puede mostrar con exactitud. La selección muestra el valor más cercano; un cambio aquí sustituye la programación.",
         "futureHint": "Las actualizaciones automáticas se activarán en una versión futura. Actualmente este ajuste solo guarda la programación.",
         "options": {
           "manual": "Desactivado (manual)",

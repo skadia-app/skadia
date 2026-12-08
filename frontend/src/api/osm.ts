@@ -119,6 +119,13 @@ export interface OSMSchedule {
   weekday: number // 1=Montag … 7=Sonntag (relevant for weekly)
   day: number // 1–28 (relevant for monthly)
   hour: number // 0–23
+  /**
+   * Set when the timing was chosen in the admin scheduled jobs view and this
+   * contract cannot express it (daily, a fixed interval, a single run); the
+   * other fields then hold the closest weekly or monthly value. Saving here
+   * replaces that timing.
+   */
+  custom?: boolean
 }
 
 export async function getOSMSchedule(): Promise<OSMSchedule> {
