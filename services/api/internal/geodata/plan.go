@@ -567,9 +567,16 @@ type extractFile struct {
 // minExtractBytes is the smallest estimate of a rectangle's own file.
 const minExtractBytes = 10 * mb
 
+// startCountryBoundaryBytes is the allowance for the country boundaries
+// osm_extract copies whole out of a country or territory source (relations
+// with admin_level=2 and their members), which the extract keeps. A start
+// value: the copy is not measured separately.
+const startCountryBoundaryBytes = 20 * mb
+
 // extractEstimate returns the estimated size of a rectangle's own file: per
 // source its size times the share of its catalogue bbox the rectangle
-// covers (a source the catalogue does not know counts whole), at least
+// covers (a source the catalogue does not know counts whole), plus
+// startCountryBoundaryBytes per country or territory source, at least
 // minExtractBytes.
 func extractEstimate(b BBox, sources []string, sizes map[string]planSize) int64 {
 	var est float64
@@ -577,6 +584,9 @@ func extractEstimate(b BBox, sources []string, sizes map[string]planSize) int64 
 		share := 1.0
 		if r, ok := osm.RegionByID(id); ok {
 			share = bboxShare(b, RegionBBox(r))
+			if r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory {
+				est += startCountryBoundaryBytes
+			}
 		}
 		est += share * float64(sizes[id].bytes)
 	}
@@ -1094,21 +1104,25 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 	return warns
 }
 
-// extractStep estimates osm_extract of a rectangle: its own file on the osm
-// volume (persistent; replacing a file on disk adds only the growth) and,
-// transient, the parts cut out of the sources until they are merged, plus
-// the merged file beside an old one until the rename. The duration scales
-// with the sources, which the extract reads whole.
+// extractStep estimates osm_extract of a rectangle (extractNeed). The
+// duration scales with the sources, which the extract reads whole.
 func (b *stepBuilder) extractStep(a Area, in areaInputs) {
-	e := in.extract
-	vol := PlanVolume{Name: tasks.VolumeOSM, Persistent: e.bytes, Transient: e.bytes}
-	if e.present > 0 {
-		vol.Persistent = e.bytes - e.present
-		vol.Transient += e.bytes
-	}
-	st := PlanStep{Step: StepOSMExtract, dbMeasured: true, Volumes: []PlanVolume{vol}}
+	st := PlanStep{Step: StepOSMExtract, dbMeasured: true, Volumes: []PlanVolume{extractNeed(in.extract)}}
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMExtract, in.sourceBytes(a))
 	b.add(st)
+}
+
+// extractNeed returns the space a build of the rectangle's own file needs on
+// the osm volume. osm.BuildExtract holds at most two copies of the new file
+// at a time (the parts and their merge, then the merge and the output; each
+// copy is the extract with its country boundaries, as e.bytes counts it),
+// beside the old file until the rename. Persistent is the growth of the
+// file (never below 0: a smaller new file does not lower the area's need);
+// transient is the rest of the peak.
+func extractNeed(e extractFile) PlanVolume {
+	peak := 2 * e.bytes
+	persistent := max(e.bytes-e.present, 0)
+	return PlanVolume{Name: tasks.VolumeOSM, Persistent: persistent, Transient: peak - persistent}
 }
 
 // importStep estimates osm_import: the filtered copy of the files it reads

@@ -112,8 +112,10 @@ func ExtractCommands(sources []ExtractSource) int {
 // BuildExtract writes the rectangle extract of sources to out. The parts and
 // the merge are written into workDir, which must exist and belong to this
 // call; out is written in place (callers write to a temporary name and
-// rename). progress, when set, is called after every osmium call with the
-// calls done and ExtractCommands(sources).
+// rename). The parts are removed once merged and the merge once filtered, so
+// at most two copies of the extract are on disk at a time: the parts and the
+// merge, then the merge and out. progress, when set, is called after every
+// osmium call with the calls done and ExtractCommands(sources).
 func BuildExtract(ctx context.Context, workDir string, b ExtractBBox, sources []ExtractSource, out string,
 	progress func(done, total int64)) error {
 	if len(sources) == 0 {
@@ -153,8 +155,23 @@ func BuildExtract(ctx context.Context, workDir string, b ExtractBBox, sources []
 	if err := step(MergeArgs(parts, merged, osmiumPBF)); err != nil {
 		return fmt.Errorf("merge extract parts: %w", err)
 	}
+	for _, p := range parts {
+		if err := removeIfExists(p); err != nil {
+			return fmt.Errorf("remove extract part: %w", err)
+		}
+	}
 	if err := step(TimeFilterArgs(merged, out, osmiumPBF)); err != nil {
 		return fmt.Errorf("one version per object: %w", err)
+	}
+	if err := removeIfExists(merged); err != nil {
+		return fmt.Errorf("remove merged extract: %w", err)
+	}
+	return nil
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
