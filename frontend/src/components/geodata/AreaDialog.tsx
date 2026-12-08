@@ -129,8 +129,9 @@ interface Preset {
 }
 
 function presetsFor(offered: GeoFeature[], defaults: GeoDefaults | undefined): Preset[] {
+  const mode = defaults?.brouter_mode
   const restrict = (fs: GeoFeature[]) => sortFeatures(fs.filter(f => offered.includes(f)))
-  const standard = restrict(withRequirements(defaults?.features ?? offered))
+  const standard = restrict(withRequirements(defaults?.features ?? offered, mode))
   return [
     {
       key: 'all',
@@ -139,7 +140,8 @@ function presetsFor(offered: GeoFeature[], defaults: GeoDefaults | undefined): P
       autoUpdate: defaults?.auto_update ?? true,
     },
     { key: 'analysis', features: restrict(['osm_data', 'elevation']), autoUpdate: false },
-    { key: 'routing', features: restrict(['routing_brouter']) },
+    // In build mode the routing segments need the map data they are built from.
+    { key: 'routing', features: restrict(withRequirements(['routing_brouter'], mode)) },
   ]
 }
 
@@ -191,6 +193,7 @@ export default function AreaDialog({
   const allCatsId = useId()
 
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
+  const brouterMode = defaults?.brouter_mode
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
   const [tab, setTab] = useState<AddTab>(() => initialTab ?? (initialBBox ? 'bbox' : 'catalog'))
@@ -398,7 +401,7 @@ export default function AreaDialog({
   }
 
   function toggleFeature(f: GeoFeature, checked: boolean) {
-    setFeatures(prev => (checked ? withRequirements([...prev, f]) : prev.filter(x => x !== f)))
+    setFeatures(prev => (checked ? withRequirements([...prev, f], brouterMode) : prev.filter(x => x !== f)))
   }
 
   function toggleCategory(id: string, checked: boolean) {
@@ -575,7 +578,7 @@ export default function AreaDialog({
             {offered.length === 0 && <p className="text-xs text-amber-700">{t('geodata.dialog.noFeatureOffered')}</p>}
             <ul className="space-y-1.5">
               {listedFeatures.map(f => {
-                const dependents = dependentsOf(f, features)
+                const dependents = dependentsOf(f, features, brouterMode)
                 const locked = features.includes(f) && dependents.length > 0
                 const notOffered = !offered.includes(f)
                 const help = featureHelp(f)

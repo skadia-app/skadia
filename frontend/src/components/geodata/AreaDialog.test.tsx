@@ -76,6 +76,7 @@ function renderDialog(
     offered?: GeoFeature[]
     initialBBox?: typeof SMALL_RECT
     initialBBoxClamped?: boolean
+    brouterMode?: 'download' | 'build'
   } = {},
 ) {
   const onClose = vi.fn()
@@ -85,7 +86,11 @@ function renderDialog(
       area={props.area}
       areas={props.area ? [props.area] : []}
       offered={props.offered ?? ALL}
-      defaults={{ features: ['osm_data', 'elevation', 'routing_brouter', 'coverage'], auto_update: true }}
+      defaults={{
+        features: ['osm_data', 'elevation', 'routing_brouter', 'coverage'],
+        auto_update: true,
+        brouter_mode: props.brouterMode,
+      }}
       allCategories={ALL_CATEGORIES}
       initialBBox={props.initialBBox}
       initialBBoxClamped={props.initialBBoxClamped}
@@ -111,6 +116,22 @@ describe('AreaDialog', () => {
     mocks.update.mockReset()
     mocks.update.mockImplementation(async () => makeArea())
     mocks.addToast.mockReset()
+  })
+
+  it('adds map data to BRouter routing while segments are built on the server', async () => {
+    renderDialog({ brouterMode: 'build' })
+    await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
+    expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
+    expect(checkbox(/^Kartendaten/)).toBeChecked()
+    expect(checkbox(/^Kartendaten/)).toBeDisabled()
+    expect(screen.getAllByText(/Wird gebraucht von: .*Routenplanung \(BRouter\)/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps BRouter routing on its own while segments are downloaded', async () => {
+    renderDialog({ brouterMode: 'download' })
+    await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
+    expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
+    expect(checkbox(/^Kartendaten/)).not.toBeChecked()
   })
 
   it('groups countries by continent with collections apart and without entries no longer available', async () => {

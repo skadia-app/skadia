@@ -33,6 +33,13 @@ describe('geodata feature rules', () => {
     expect(withRequirements(['routing_brouter'])).toEqual(['routing_brouter'])
   })
 
+  it('makes BRouter routing need map data while segments are built on the server', () => {
+    expect(withRequirements(['routing_brouter'], 'download')).toEqual(['routing_brouter'])
+    expect(withRequirements(['routing_brouter'], 'build')).toEqual(['osm_data', 'routing_brouter'])
+    expect(dependentsOf('osm_data', ['osm_data', 'routing_brouter'], 'build')).toEqual(['routing_brouter'])
+    expect(dependentsOf('osm_data', ['osm_data', 'routing_brouter'], 'download')).toEqual([])
+  })
+
   it('names the selected features that require one', () => {
     const selected = withRequirements(['routing_badrouter'])
     expect(dependentsOf('osm_data', selected)).toEqual(['routing_badrouter', 'coverage'])
