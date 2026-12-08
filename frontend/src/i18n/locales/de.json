@@ -10337,7 +10337,8 @@
       "step_unavailableNoStep": "Ein Schritt ist auf diesem Server nicht verfügbar, weil diese Instanz ohne die nötige Funktion läuft. Führe das Update auf einer Instanz aus, die sie bietet.",
       "osm_import_failed": "Import der Kartendaten fehlgeschlagen. Details stehen im Server-Log.",
       "categories_unknown": "Keine der gewählten Kategorien gibt es in dieser Version. Wähle unter „Funktionen ändern“ die Kategorien neu.",
-      "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an."
+      "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an.",
+      "source_gone": "Die Region wird nicht mehr angeboten: Die vorhandene Kartendatei bleibt, kann aber nicht mehr aktualisiert werden. Ersetze das Gebiet durch ein Rechteck oder eine andere Region."
     },
     "plan": {
       "title": "Was passiert",
@@ -10377,9 +10378,10 @@
       "categories_unknown": "{{area}}: Keine der gewählten Kategorien gibt es in dieser Version; der Import schlägt fehl, bis du die Kategorien neu wählst.",
       "inside_area": "Der Ausschnitt liegt vollständig in {{inside}}; das lohnt sich nur für andere Funktionen.",
       "approximate_border": "Die Ländergrenze zwischen {{a}} und {{b}} ist nur näherungsweise bekannt. Füge eines der Länder als ganze Region hinzu, um sie genau zu machen.",
-      "source_missingNoSource": "{{area}}: Eine Region dieses Gebiets gibt es nicht mehr; ihre Kartendatei kann nicht mehr geladen werden. Lege das Gebiet neu an.",
-      "source_missing": "{{area}}: Die Region {{source}} gibt es nicht mehr; ihre Kartendatei kann nicht mehr geladen werden. Lege das Gebiet neu an.",
-      "outside_coverage": "Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten (offenes Meer ist der Normalfall)."
+      "source_missingNoSource": "{{area}}: Eine Region dieses Gebiets wird nicht mehr angeboten und deshalb als Quelle übersprungen. Dieser Teil hat möglicherweise keine Kartendaten.",
+      "source_missing": "{{area}}: Die Region {{source}} wird nicht mehr angeboten und deshalb als Quelle übersprungen. Dieser Teil hat möglicherweise keine Kartendaten.",
+      "outside_coverage": "Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten (offenes Meer ist der Normalfall).",
+      "source_gone": "{{area}}: Die Region {{source}} wird nicht mehr angeboten. Die vorhandenen Daten bleiben, werden aber nicht mehr aktualisiert. Ersetze das Gebiet durch ein Rechteck oder eine andere Region."
     },
     "presets": {
       "all": "Alles (Server-Standard)",
@@ -10432,7 +10434,8 @@
       "largeGroup": "Große Zusammenstellungen",
       "searchResults": "Suchergebnisse",
       "groupOther": "Weitere",
-      "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten."
+      "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten.",
+      "createWarnings": "Hinweise zum neuen Gebiet"
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",
@@ -10497,7 +10500,8 @@
       "senegal-and-gambia": "Senegal und Gambia",
       "ireland": "Irland und Nordirland",
       "north-macedonia": "Nordmazedonien",
-      "south-africa": "Südafrika und Lesotho"
+      "south-africa": "Südafrika und Lesotho",
+      "ile-de-clipperton": "Clipperton-Insel"
     },
     "categoryGroups": {
       "pois": "Orte",
@@ -10629,7 +10633,13 @@
     "defaults": {
       "description": "Vorauswahl für neue Gebiete („Alles (Server-Standard)“ im Dialog).",
       "saved": "Server-Standard gespeichert",
-      "saveFailed": "Server-Standard konnte nicht gespeichert werden"
+      "saveFailed": "Server-Standard konnte nicht gespeichert werden",
+      "maxBBoxLabel": "Größte Fläche eines Rechteck-Gebiets",
+      "maxBBoxUnit": "Quadratgrad",
+      "maxBBoxHint": "Größte Fläche eines Rechteck-Gebiets in Quadratgrad (Breite × Höhe).",
+      "maxBBoxInvalid": "Gib eine Zahl von {{min}} bis {{max}} ein.",
+      "maxBBoxSaved": "Größe für Rechteck-Gebiete gespeichert",
+      "maxBBoxSaveFailed": "Größe für Rechteck-Gebiete konnte nicht gespeichert werden"
     },
     "expert": {
       "intro": "Aktionen ohne Gegenstück bei den Gebieten. Sie wirken auf alle vorhandenen Daten.",

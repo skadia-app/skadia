@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   cancelRun: vi.fn(),
   addToast: vi.fn(),
+  putSettings: vi.fn(async () => ({ status: 'ok', changed: [] })),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
@@ -39,6 +40,13 @@ vi.mock('@/api/geodata', async importOriginal => ({
   requestGeoAreaAction: mocks.action,
   updateGeoArea: mocks.update,
   deleteGeoArea: mocks.remove,
+}))
+
+vi.mock('@/api/adminSettings', () => ({
+  getAdminSettings: vi.fn(async () => ({
+    geodata: { max_bbox_sq_deg: { value: '25', source: 'default' } },
+  })),
+  putAdminSettings: mocks.putSettings,
 }))
 
 vi.mock('@/api/tasks', async importOriginal => ({
@@ -142,6 +150,28 @@ describe('AdminDataSubTab', () => {
     mocks.cancelRun.mockReset()
     mocks.cancelRun.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
+  })
+
+  it('edits the largest rectangle area in the server defaults', async () => {
+    mocks.putSettings.mockClear()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Server-Standard' }))
+    const input = await screen.findByLabelText('Größte Fläche eines Rechteck-Gebiets')
+    expect(input).toHaveValue(null)
+    expect(input).toHaveAttribute('placeholder', '25')
+    expect(screen.getByText('Größte Fläche eines Rechteck-Gebiets in Quadratgrad (Breite × Höhe).')).toBeInTheDocument()
+    const save = input.closest('div')?.querySelector('button') as HTMLButtonElement
+    expect(save).toBeDisabled()
+
+    await userEvent.type(input, '401')
+    expect(screen.getByRole('alert')).toHaveTextContent('Gib eine Zahl von 0.0025 bis 400 ein.')
+    expect(save).toBeDisabled()
+
+    await userEvent.clear(input)
+    await userEvent.type(input, '100')
+    expect(save).toBeEnabled()
+    await userEvent.click(save)
+    await waitFor(() => expect(mocks.putSettings).toHaveBeenCalledWith({ 'geodata.max_bbox_sq_deg': '100' }))
   })
 
   it('has a place for every part of the former map page', async () => {

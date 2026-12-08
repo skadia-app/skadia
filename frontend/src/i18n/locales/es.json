@@ -10337,7 +10337,8 @@
       "step_unavailableNoStep": "Un paso no está disponible en este servidor, porque esta instancia funciona sin la función necesaria. Ejecuta la actualización en una instancia que la ofrezca.",
       "osm_import_failed": "Error al importar los datos cartográficos. Los detalles están en el registro del servidor.",
       "categories_unknown": "Ninguna de las categorías elegidas existe en esta versión. Vuelve a elegir las categorías en «Cambiar funciones».",
-      "sources_invalid": "Los archivos cartográficos de esta zona no corresponden a su tipo, por lo que ya no se aplica. Elimina la zona y vuelve a añadirla."
+      "sources_invalid": "Los archivos cartográficos de esta zona no corresponden a su tipo, por lo que ya no se aplica. Elimina la zona y vuelve a añadirla.",
+      "source_gone": "La región ya no se ofrece: el archivo cartográfico presente se conserva, pero ya no se puede actualizar. Sustituye la zona por un rectángulo u otra región."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -10377,9 +10378,10 @@
       "categories_unknown": "{{area}}: ninguna de las categorías elegidas existe en esta versión; la importación falla hasta que vuelvas a elegir las categorías.",
       "inside_area": "El recorte está completamente dentro de {{inside}}; solo tiene sentido para otras funciones.",
       "approximate_border": "La frontera entre {{a}} y {{b}} es solo aproximada. Añade uno de los países como región completa para hacerla exacta.",
-      "source_missingNoSource": "{{area}}: una región de esta zona ya no existe; su archivo cartográfico ya no se puede descargar. Vuelve a añadir la zona.",
-      "source_missing": "{{area}}: la región {{source}} ya no existe; su archivo cartográfico ya no se puede descargar. Vuelve a añadir la zona.",
-      "outside_coverage": "Partes del recorte quedan fuera de los datos cartográficos disponibles (el mar abierto es el caso habitual)."
+      "source_missingNoSource": "{{area}}: una región de esta zona ya no se ofrece, por lo que se omite como fuente. Esta parte puede quedar sin datos cartográficos.",
+      "source_missing": "{{area}}: la región {{source}} ya no se ofrece, por lo que se omite como fuente. Esta parte puede quedar sin datos cartográficos.",
+      "outside_coverage": "Partes del recorte quedan fuera de los datos cartográficos disponibles (el mar abierto es el caso habitual).",
+      "source_gone": "{{area}}: la región {{source}} ya no se ofrece. Los datos presentes se conservan, pero ya no se actualizan. Sustituye la zona por un rectángulo u otra región."
     },
     "presets": {
       "all": "Todo (estándar del servidor)",
@@ -10432,7 +10434,8 @@
       "largeGroup": "Grandes agrupaciones",
       "searchResults": "Resultados de búsqueda",
       "groupOther": "Otras",
-      "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos."
+      "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos.",
+      "createWarnings": "Avisos sobre la nueva zona"
     },
     "bboxPicker": {
       "mapLabel": "Mapa para dibujar el recorte",
@@ -10497,7 +10500,8 @@
       "senegal-and-gambia": "Senegal y Gambia",
       "ireland": "Irlanda e Irlanda del Norte",
       "north-macedonia": "Macedonia del Norte",
-      "south-africa": "Sudáfrica y Lesoto"
+      "south-africa": "Sudáfrica y Lesoto",
+      "ile-de-clipperton": "Isla Clipperton"
     },
     "categoryGroups": {
       "pois": "Lugares",
@@ -10629,7 +10633,13 @@
     "defaults": {
       "description": "Preselección para zonas nuevas («Todo (estándar del servidor)» en el diálogo).",
       "saved": "Estándar del servidor guardado",
-      "saveFailed": "No se ha podido guardar el estándar del servidor"
+      "saveFailed": "No se ha podido guardar el estándar del servidor",
+      "maxBBoxLabel": "Superficie máxima de un rectángulo",
+      "maxBBoxUnit": "grados cuadrados",
+      "maxBBoxHint": "Superficie máxima de una zona rectangular en grados cuadrados (ancho × alto).",
+      "maxBBoxInvalid": "Introduce un número de {{min}} a {{max}}.",
+      "maxBBoxSaved": "Límite de tamaño de las zonas rectangulares guardado",
+      "maxBBoxSaveFailed": "No se pudo guardar el límite de tamaño de las zonas rectangulares"
     },
     "expert": {
       "intro": "Acciones sin equivalente en las zonas. Actúan sobre todos los datos existentes.",
