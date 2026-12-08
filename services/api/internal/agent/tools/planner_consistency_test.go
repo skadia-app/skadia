@@ -59,7 +59,7 @@ func TestWriteToolsSyncedAcrossRegistryCatalogAndFrontend(t *testing.T) {
 	assertExactStringSetMatch(t, "Registry vs ChatWriteToolSettings.tsx", regWrites, feWrites)
 }
 
-func TestEveryRegisteredWriteToolIsReachableViaBuildToolPlan(t *testing.T) {
+func TestEveryRegisteredWriteToolIsReachableViaKeywordCandidates(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
 
@@ -72,11 +72,6 @@ func TestEveryRegisteredWriteToolIsReachableViaBuildToolPlan(t *testing.T) {
 	sort.Strings(allWrites)
 
 	profile := agent.GetProfile("small", "", nil)
-	prefs := &agent.ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: allWrites,
-	}
-
 	writePrompts := map[string]string{
 		"add_gear_component":                  "Fuege meinem Test-Fahrrad eine neue Kette hinzu",
 		"apply_automation_rule_retroactively": "Wende die Regel Pendeln rückwirkend auf alle Aktivitäten an",
@@ -88,7 +83,7 @@ func TestEveryRegisteredWriteToolIsReachableViaBuildToolPlan(t *testing.T) {
 		"create_routing_profile_variant":      "Erstelle eine neue Routing-Profilvariante für verkehrsarmes Gravel",
 		"create_tag":                          "Erstelle einen neuen Tag Tempolauf",
 		"delete_automation_rule":              "Lösche meine Automatisierungsregel Pendeln",
-		"delete_tag":                          "Lösche den Tag Alt",
+		"delete_tag":                          "Lösche den Tag Alt von meinen Aktivitäten",
 		"disable_automation_rule":             "Deaktiviere meine Pendel-Regel",
 		"enable_automation_rule":              "Aktiviere meine Pendel-Regel",
 		"merge_tags":                          "Führe die Tags Pendeln und Commute zusammen",
@@ -130,16 +125,16 @@ func TestEveryRegisteredWriteToolIsReachableViaBuildToolPlan(t *testing.T) {
 
 	for _, toolName := range allWrites {
 		query := writePrompts[toolName]
-		plan := agent.BuildToolPlan(query, &profile, prefs)
-		if !slices.Contains(plan.Tools, toolName) {
-			t.Errorf("write tool %q not reachable for query %q; got tools=%v intent=%+v", toolName, query, plan.Tools, plan.Intent)
+		_, writes := agent.KeywordToolCandidates(query, &profile)
+		if !slices.Contains(writes, toolName) {
+			t.Errorf("write tool %q not reachable for query %q; got writes=%v", toolName, query, writes)
 		}
 		var offeredWrites []string
-		for _, offered := range plan.Tools {
+		for _, offered := range writes {
 			if regWriteSet[offered] {
 				offeredWrites = append(offeredWrites, offered)
 				if destructiveWrites[offered] && offered != toolName {
-					t.Errorf("prompt for %q (%q) unexpectedly exposed destructive write tool %q: %v", toolName, query, offered, plan.Tools)
+					t.Errorf("prompt for %q (%q) unexpectedly exposed destructive write tool %q: %v", toolName, query, offered, writes)
 				}
 			}
 		}
@@ -154,7 +149,7 @@ func TestEveryRegisteredWriteToolIsReachableViaBuildToolPlan(t *testing.T) {
 	}
 }
 
-func TestEveryRegisteredReadToolIsReachableViaBuildToolPlan(t *testing.T) {
+func TestEveryRegisteredReadToolIsReachableViaKeywordCandidates(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
 
@@ -229,11 +224,15 @@ func TestEveryRegisteredReadToolIsReachableViaBuildToolPlan(t *testing.T) {
 	assertExactStringSetMatch(t, "registered read tools vs reachability prompts", regReadSet, promptSet)
 
 	profile := agent.GetProfile("small", "", nil)
-	prefs := &agent.ChatPreferences{}
+	// Offered through the core set, not through keyword candidates.
+	notKeywordRouted := map[string]bool{"get_agent_capability_manifest": true}
 	for name, query := range readPrompts {
-		plan := agent.BuildToolPlan(query, &profile, prefs)
-		if !slices.Contains(plan.Tools, name) {
-			t.Errorf("read tool %q not reachable on small profile for query %q; got tools=%v domains=%v", name, query, plan.Tools, plan.Intent.Domains)
+		if notKeywordRouted[name] {
+			continue
+		}
+		reads, _ := agent.KeywordToolCandidates(query, &profile)
+		if !slices.Contains(reads, name) {
+			t.Errorf("read tool %q not reachable on small profile for query %q; got reads=%v", name, query, reads)
 		}
 	}
 }

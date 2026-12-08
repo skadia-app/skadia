@@ -15,11 +15,11 @@ func TestPointToPointRoutingToolDefinitionsFitEightKContext(t *testing.T) {
 		"max_response_tokens": 2000,
 	})
 	query := "Wie weit ist es von Beispielort A nach Beispielort B? Kannst du mir eine MTB-Route planen?"
-	plan := agent.BuildToolPlan(query, &profile, &agent.ChatPreferences{})
+	reads, _ := agent.KeywordToolCandidates(query, &profile)
 
 	reg := NewRegistry()
 	RegisterAll(reg)
-	defs := reg.Definitions(plan.Tools, &agent.ChatPreferences{})
+	defs := reg.Definitions(reads, &agent.ChatPreferences{})
 	if len(defs) == 0 {
 		t.Fatal("routing point-to-point query produced no tool definitions")
 	}
@@ -30,7 +30,7 @@ func TestPointToPointRoutingToolDefinitionsFitEightKContext(t *testing.T) {
 		{Role: "user", Content: query},
 	}, defs, 2000)
 	if tokens > 8000 {
-		t.Fatalf("estimated request tokens = %d, want <= 8000; tools = %#v", tokens, plan.Tools)
+		t.Fatalf("estimated request tokens = %d, want <= 8000; tools = %#v", tokens, reads)
 	}
 }
 
@@ -40,11 +40,12 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		"max_response_tokens": 1000,
 	})
 	query := "Wie weit ist Beispielort A von Beispielort B entfernt?"
-	plan := agent.BuildToolPlan(query, &profile, &agent.ChatPreferences{})
+	reads, _ := agent.KeywordToolCandidates(query, &profile)
+	domains := agent.ClassifyAgentIntent(query, &profile).Domains
 
 	reg := NewRegistry()
 	RegisterAll(reg)
-	defs := reg.Definitions(plan.Tools, &agent.ChatPreferences{})
+	defs := reg.Definitions(reads, &agent.ChatPreferences{})
 	if len(defs) == 0 {
 		t.Fatal("routing point-to-point query produced no tool definitions")
 	}
@@ -54,7 +55,7 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		t.Fatalf("LoadSkills: %v", err)
 	}
 	var activeSkills []*agent.Skill
-	for _, domain := range plan.Intent.Domains {
+	for _, domain := range domains {
 		if skill := skills[domain]; skill != nil {
 			activeSkills = append(activeSkills, skill)
 		}
@@ -66,7 +67,7 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		{Role: "user", Content: query},
 	}, defs, 750)
 	if tokens > 4000 {
-		t.Fatalf("estimated request tokens = %d, want <= 4000; domains = %#v tools = %#v", tokens, plan.Intent.Domains, plan.Tools)
+		t.Fatalf("estimated request tokens = %d, want <= 4000; domains = %#v tools = %#v", tokens, domains, reads)
 	}
 }
 
@@ -118,13 +119,14 @@ func TestCrossDomainAndLargeProfileFitContextBudgets(t *testing.T) {
 				"max_context_tokens":  tc.maxContext,
 				"max_response_tokens": tc.maxResponse,
 			})
-			plan := agent.BuildToolPlan(tc.query, &profile, &agent.ChatPreferences{})
-			defs := reg.Definitions(plan.Tools, &agent.ChatPreferences{})
+			reads, _ := agent.KeywordToolCandidates(tc.query, &profile)
+			domains := agent.ClassifyAgentIntent(tc.query, &profile).Domains
+			defs := reg.Definitions(reads, &agent.ChatPreferences{})
 			if len(defs) == 0 {
 				t.Fatalf("no tool definitions for %s", tc.name)
 			}
 			var activeSkills []*agent.Skill
-			for _, domain := range plan.Intent.Domains {
+			for _, domain := range domains {
 				if skill := skills[domain]; skill != nil {
 					activeSkills = append(activeSkills, skill)
 				}
@@ -135,7 +137,7 @@ func TestCrossDomainAndLargeProfileFitContextBudgets(t *testing.T) {
 				{Role: "user", Content: tc.query},
 			}, defs, tc.responseToken)
 			if tokens > tc.maxContext {
-				t.Fatalf("estimated request tokens = %d, want <= %d; domains=%#v tools=%#v", tokens, tc.maxContext, plan.Intent.Domains, plan.Tools)
+				t.Fatalf("estimated request tokens = %d, want <= %d; domains=%#v tools=%#v", tokens, tc.maxContext, domains, reads)
 			}
 		})
 	}

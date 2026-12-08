@@ -2,78 +2,34 @@ package agent
 
 import "slices"
 
-type ToolPlan struct {
-	Intent         AgentIntent
-	BroadToolScope bool
-	RequiredTools  []string
-	OptionalTools  []string
-	Tools          []string
-	OmittedTools   []ToolOmission
-	Reason         string
+// KeywordToolCandidates returns the read and write tool names the frozen
+// keyword lists propose for a message (the keyword step of the
+// preselection), so registry-level tests can check the lists.
+func KeywordToolCandidates(message string, profile *ModelProfile) (reads, writes []string) {
+	reads, writes, _ = keywordCandidates(message, profile)
+	return reads, writes
 }
 
-func BuildToolPlan(query string, profile *ModelProfile, prefs *ChatPreferences) ToolPlan {
-	if isCapabilityQuestion(query) {
-		intent := AgentIntent{
-			Operation:      IntentRead,
-			Domains:        []string{"capabilities"},
-			Entities:       []IntentEntity{EntityUnknown},
-			WriteRequested: false,
-			Reason:         "capability-question",
-		}
-		return ToolPlan{
-			Intent:        intent,
-			RequiredTools: []string{"get_agent_capability_manifest"},
-			Tools:         []string{"get_agent_capability_manifest"},
-			Reason:        intent.Reason,
-		}
+// keywordCandidates applies the frozen keyword lists to a message. Read tools
+// and domains need a domain hit; write candidates need a write operation on a
+// recognised entity, with or without a domain hit.
+func keywordCandidates(message string, profile *ModelProfile) (reads, writes, domains []string) {
+	keywordProfile := ModelProfile{}
+	if profile != nil {
+		keywordProfile = *profile
 	}
-	intent := ClassifyAgentIntent(query, profile)
-	if isWeatherCapabilityQuestion(query) {
-		intent.Domains = []string{"routing"}
-		intent.Entities = []IntentEntity{EntityWeather}
-		return ToolPlan{
-			Intent:        intent,
-			RequiredTools: []string{"get_agent_service_status"},
-			Tools:         []string{"get_agent_service_status"},
-			Reason:        "weather-capability-question",
-		}
+	// Keyword scoring always runs; the planner's broad scope is not used.
+	keywordProfile.UseRouter = true
+	intent := ClassifyAgentIntent(message, &keywordProfile)
+	if !intent.IsFallback {
+		required, optional := readToolsForIntent(message, intent, &keywordProfile)
+		reads = appendUniqueToolNames(required, optional...)
+		domains = slices.Clone(intent.Domains)
 	}
-
-	broadToolScope := profile != nil && !profile.UseRouter
-	required, optional := readToolsForIntent(query, intent, profile)
-	writeTools, writeOmissions := writeToolsForIntent(query, intent, prefs)
 	if intent.WriteRequested {
-		required = appendUniqueToolNames(required, writeTools...)
-		if intent.Operation == IntentBulkUpdate {
-			if containsAnyTool(writeTools, "bulk_tag_activities", "batch_set_activity_gear", "start_recompute_activities", "update_activity_metadata") ||
-				(len(writeTools) == 0 && !containsIntentEntity(intent.Entities, EntityRule)) {
-				required = appendUniqueToolNames(required, "preview_activity_selection")
-			}
-			if containsToolName(writeTools, "apply_automation_rule_retroactively") || containsIntentEntity(intent.Entities, EntityRule) {
-				required = appendUniqueToolNames(required, "dry_run_rule")
-			}
-		}
+		writes = writeToolCandidatesForIntent(message, intent)
 	}
-	if broadToolScope {
-		optional = appendUniqueToolNames(optional, unroutedCoreReadTools(profile)...)
-	}
-
-	limit := 6
-	if profile != nil && profile.MaxTools > 0 {
-		limit = profile.MaxTools
-	}
-	tools, omittedNames := mergeToolPlanNames(required, optional, limit)
-	omitted := append(toolLimitOmissions(omittedNames), writeOmissions...)
-	return ToolPlan{
-		Intent:         intent,
-		BroadToolScope: broadToolScope,
-		RequiredTools:  required,
-		OptionalTools:  optional,
-		Tools:          tools,
-		OmittedTools:   omitted,
-		Reason:         intent.Reason,
-	}
+	return reads, writes, domains
 }
 
 func readToolsForIntent(query string, intent AgentIntent, profile *ModelProfile) ([]string, []string) {
@@ -420,41 +376,6 @@ func unroutedCoreReadTools(profile *ModelProfile) []string {
 	return append(core, capabilityGated...)
 }
 
-func writeToolsForIntent(query string, intent AgentIntent, prefs *ChatPreferences) ([]string, []ToolOmission) {
-	candidates := writeToolCandidatesForIntent(query, intent)
-	omitted := []ToolOmission{}
-	if !intent.WriteRequested {
-		if prefs != nil && prefs.ChatWriteToolsEnabled {
-			for _, name := range prefs.ChatAllowedWriteTools {
-				omitted = appendToolOmission(omitted, ToolOmission{Name: name, Reason: "write_intent_not_requested"})
-			}
-		}
-		return nil, omitted
-	}
-	if len(candidates) == 0 {
-		return nil, []ToolOmission{{Name: "write_tool", Reason: "unsupported_write_entity"}}
-	}
-	if prefs == nil || !prefs.ChatWriteToolsEnabled {
-		for _, name := range candidates {
-			omitted = appendToolOmission(omitted, ToolOmission{Name: name, Reason: "write_permission_disabled"})
-		}
-		return nil, omitted
-	}
-	allowed := map[string]bool{}
-	for _, name := range prefs.ChatAllowedWriteTools {
-		allowed[name] = true
-	}
-	out := []string{}
-	for _, name := range candidates {
-		if allowed[name] {
-			out = appendUniqueToolNames(out, name)
-		} else {
-			omitted = appendToolOmission(omitted, ToolOmission{Name: name, Reason: "write_permission_disabled"})
-		}
-	}
-	return out, omitted
-}
-
 func writeToolCandidatesForIntent(query string, intent AgentIntent) []string {
 	candidates := []string{}
 	q := normalizeQuery(query)
@@ -658,30 +579,6 @@ func referencesExistingGear(q string) bool {
 	return hasExisting && !hasNewBike
 }
 
-func mergeToolPlanNames(required, optional []string, limit int) ([]string, []string) {
-	if limit <= 0 {
-		limit = len(required) + len(optional)
-	}
-	out := []string{}
-	omitted := []string{}
-	for _, name := range required {
-		if !containsToolName(out, name) {
-			out = append(out, name)
-		}
-	}
-	for _, name := range optional {
-		if containsToolName(out, name) {
-			continue
-		}
-		if len(out) < limit {
-			out = append(out, name)
-		} else {
-			omitted = append(omitted, name)
-		}
-	}
-	return out, omitted
-}
-
 func insertToolAt(values []string, tool string, index int) []string {
 	filtered := make([]string, 0, len(values)+1)
 	for _, v := range values {
@@ -700,35 +597,6 @@ func insertToolAt(values []string, tool string, index int) []string {
 	out = append(out, tool)
 	out = append(out, filtered[index:]...)
 	return out
-}
-
-func containsAnyTool(values []string, wants ...string) bool {
-	for _, w := range wants {
-		if containsToolName(values, w) {
-			return true
-		}
-	}
-	return false
-}
-
-func toolLimitOmissions(names []string) []ToolOmission {
-	out := make([]ToolOmission, 0, len(names))
-	for _, name := range names {
-		out = appendToolOmission(out, ToolOmission{Name: name, Reason: "profile_tool_limit"})
-	}
-	return out
-}
-
-func appendToolOmission(values []ToolOmission, value ToolOmission) []ToolOmission {
-	if value.Name == "" {
-		return values
-	}
-	for _, existing := range values {
-		if existing.Name == value.Name && existing.Reason == value.Reason {
-			return values
-		}
-	}
-	return append(values, value)
 }
 
 func containsIntentEntity(values []IntentEntity, want IntentEntity) bool {
@@ -752,24 +620,4 @@ func isAnalyticalSQLQuestion(q string) bool {
 		"gruppiert", "aufschlüsselung", "aufschluesselung",
 		"verteilung", "verhältnis", "verhaeltnis", "median",
 	)
-}
-
-func isCapabilityQuestion(query string) bool {
-	q := normalizeQuery(query)
-	return hasAnyWord(q,
-		"welche tools",
-		"welche funktionen",
-		"was kannst du",
-		"was kann der agent",
-		"what tools",
-		"what can you do",
-		"available tools",
-		"capabilities",
-	)
-}
-
-func isWeatherCapabilityQuestion(query string) bool {
-	q := normalizeQuery(query)
-	return hasAnyWord(q, "wetterdaten", "wettertools", "weather tools", "weather capabilities") &&
-		hasAnyWord(q, "kannst du", "können", "koennen", "welche", "what")
 }
