@@ -192,9 +192,9 @@ CPU, memory, and disk requirements depend heavily on which profiles and geodata 
 
 ## Local Geodata (Maps, Routing & Elevation)
 
-**Recommended path (Admin UI):** Open **Settings -> Maps & Tiles** as an administrator to download BRouter routing segments (works in both `core` and `full`), import OpenStreetMap regions, and download Copernicus DEM elevation data (`full` profile). All required geospatial tools run inside the API container, so no host geo packages are needed.
+**Recommended path (Admin UI):** Open **Settings -> Admin -> Data** as an administrator and add a region. Per region you choose which data the server provides: BRouter routing segments (works in both `core` and `full`), OpenStreetMap map data, Copernicus DEM elevation data and the routing and landscape data derived from them (`full` profile). A preview shows download size, disk space and duration before anything starts. All required geospatial tools run inside the API container, so no host geo packages are needed.
 
-OpenStreetMap regions are always imported by the API itself (**Settings -> Maps & Tiles**, administrators only); there is no host-side import script.
+OpenStreetMap regions are always imported by the API itself (**Settings -> Admin -> Data**, administrators only); there is no host-side import script.
 
 **Optional CLI helpers:** For headless server workflows:
 
