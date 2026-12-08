@@ -183,7 +183,9 @@ func buildTrafficInputs(ctx context.Context, pool *pgxpool.Pool, tg *TileGrids, 
 		FROM osm_pois WHERE category = 'aerodrome' AND COALESCE(subtype,'') != 'gliding'
 		AND geom && %s`, env))
 	if err != nil {
-		slog.Warn("coverage: aerodrome query failed (non-fatal)", "err", err)
+		if err := nonFatal(ctx, "aerodrome query", err); err != nil {
+			return nil, err
+		}
 	} else {
 		defer aeroRows.Close()
 		for aeroRows.Next() {
@@ -206,13 +208,17 @@ func buildTrafficInputs(ctx context.Context, pool *pgxpool.Pool, tg *TileGrids, 
 			applyIndustrialDecayFloat(industrialGrid, pt, area)
 		}
 		if err := aeroRows.Err(); err != nil {
-			slog.Warn("coverage: aerodrome rows iteration error (non-fatal)", "err", err)
+			if err := nonFatal(ctx, "aerodrome rows iteration", err); err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	// --- 5. Auffahrten-Override ---
 	if err := applyMotorwayJunctionOverride(ctx, pool, mwGrid, env); err != nil {
-		slog.Warn("coverage: motorway junction override failed (non-fatal)", "err", err)
+		if err := nonFatal(ctx, "motorway junction override", err); err != nil {
+			return nil, err
+		}
 	}
 
 	// --- 6. Fill LayerTraffic with hwWeight=1.0 for Phase 2 CoverageReader ---
@@ -236,6 +242,18 @@ func buildTrafficInputs(ctx context.Context, pool *pgxpool.Pool, tg *TileGrids, 
 		mwDensity:  mwGrid,
 		hwDensity:  hwGrid,
 	}, nil
+}
+
+// nonFatal handles the error of an optional input of the traffic layer: it
+// is logged and the layer is built without it, unless the context is done.
+// A stop is not a failure of the input: the tile would be written without
+// it, and a continued build keeps tiles written after it began.
+func nonFatal(ctx context.Context, what string, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	slog.Warn("coverage: "+what+" failed (non-fatal)", "err", err)
+	return nil
 }
 
 // applyPopulateDecayFloat is like ApplyUrbanizationDecay but for float64 grid (additive, no clamping).
