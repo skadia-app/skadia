@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatPage from './ChatPage'
 import { ToastContainer } from '@/components/Toast'
 import { ToastProvider } from '@/lib/toast'
 import { createSession, getMessages, listSessions, type ChatMessage } from '@/api/chat'
+import { i18n } from '@/i18n/i18n'
 import { clearToken, redirectToLogin, refreshToken } from '@/lib/auth'
 
 vi.mock('@/api/chat', () => ({
@@ -750,5 +751,59 @@ describe('ChatPage', () => {
     expect(await screen.findByText(/Partial answer line/)).toBeInTheDocument()
     expect(screen.getByText(/Zeitlimit überschritten/)).toBeInTheDocument()
     expect(screen.queryByText(/Model request timed out/)).not.toBeInTheDocument()
+  })
+
+  it('re-renders coded errors and questions when the interface language changes', async () => {
+    vi.mocked(getMessages).mockResolvedValue([
+      {
+        id: 'm-user',
+        session_id: 'session-1',
+        role: 'user',
+        content: 'Hallo',
+        created_at: '2026-12-07T10:00:00Z',
+      },
+      {
+        id: 'm-err',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Partial answer line\n\nChat is currently disabled.',
+        is_error: true,
+        metadata: { code: 'chat_disabled', code_text: '\n\nChat is currently disabled.' },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+    ] as ChatMessage[])
+
+    renderPage()
+    expect(await screen.findByText(/Der Chat ist derzeit deaktiviert\./)).toBeInTheDocument()
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    expect(await screen.findByText(/Chat is currently disabled\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Der Chat ist derzeit deaktiviert/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Partial answer line/)).toBeInTheDocument()
+    await act(async () => {
+      await i18n.changeLanguage('de')
+    })
+  })
+
+  it('re-renders a streamed coded error after a language switch', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([{ type: 'chat.error', code: 'chat_disabled', error: 'Chat is currently disabled.' }]),
+      ),
+    )
+    renderPage()
+    await sendMessage('Hallo')
+    expect(await screen.findAllByText(/Der Chat ist derzeit deaktiviert\./)).not.toHaveLength(0)
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    await waitFor(() => expect(screen.getAllByText(/Chat is currently disabled\./).length).toBeGreaterThan(0))
+    await act(async () => {
+      await i18n.changeLanguage('de')
+    })
   })
 })

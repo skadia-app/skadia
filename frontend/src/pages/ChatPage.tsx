@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction, i18n as I18n } from 'i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { Plus, Trash2, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -18,22 +17,23 @@ function generateId(): string {
   return crypto.randomUUID()
 }
 
-// persistedContent renders a stored message from its code. Only the appended
-// fallback text (metadata.code_text) is replaced, so a partial answer streamed
-// before an error or a question stays.
-function persistedContent(msg: ChatMessage, t: TFunction, i18n: I18n): string {
+// persistedContent splits a stored message into its plain content and the
+// coded tail rendered at display time. Only the appended fallback text
+// (metadata.code_text) is the coded part, so a partial answer streamed before
+// an error or a question stays.
+function persistedContent(msg: ChatMessage): Pick<StreamMessage, 'content' | 'codedTail'> {
   const meta = msg.metadata
-  if (!meta?.code) return msg.content
+  if (!meta?.code) return { content: msg.content }
   const codeText = meta.code_text
   if (codeText) {
-    if (!msg.content.endsWith(codeText)) return msg.content
+    if (!msg.content.endsWith(codeText)) return { content: msg.content }
     const partial = msg.content.slice(0, msg.content.length - codeText.length)
-    return partial + renderAgentCode(t, i18n, meta.code, meta.params, codeText)
+    return { content: partial, codedTail: { code: meta.code, params: meta.params, fallback: codeText } }
   }
-  return renderAgentCode(t, i18n, meta.code, meta.params, msg.content)
+  return { content: '', codedTail: { code: meta.code, params: meta.params, fallback: msg.content } }
 }
 
-function chatMessageToStream(msg: ChatMessage, t: TFunction, i18n: I18n): StreamMessage {
+function chatMessageToStream(msg: ChatMessage): StreamMessage {
   const meta = msg.metadata
   const toolCalls = Array.isArray(msg.tool_calls)
     ? msg.tool_calls.map(tc => ({
@@ -72,7 +72,7 @@ function chatMessageToStream(msg: ChatMessage, t: TFunction, i18n: I18n): Stream
   return {
     id: msg.id,
     role: msg.role === 'assistant' ? 'assistant' : 'user',
-    content: persistedContent(msg, t, i18n),
+    ...persistedContent(msg),
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(loadedTools ? { loadedTools } : {}),
     ...(confirmations ? { confirmations } : {}),
@@ -152,9 +152,7 @@ export default function ChatPage() {
     getMessages(activeSessionId)
       .then(data => {
         if (cancelled || activeSessionIdRef.current !== sessionId) return
-        setMessages(
-          data.filter(m => m.role === 'user' || m.role === 'assistant').map(m => chatMessageToStream(m, t, i18n)),
-        )
+        setMessages(data.filter(m => m.role === 'user' || m.role === 'assistant').map(m => chatMessageToStream(m)))
       })
       .catch(() => {
         if (cancelled || activeSessionIdRef.current !== sessionId) return
@@ -558,13 +556,12 @@ export default function ChatPage() {
                     m.id === assistantId
                       ? {
                           ...m,
-                          content: renderAgentCode(
-                            t,
-                            i18n,
-                            evt.code,
-                            evt.params,
-                            evt.question ?? t('chatPage.inline.needsClarification'),
-                          ),
+                          content: '',
+                          codedTail: {
+                            code: evt.code,
+                            params: evt.params,
+                            fallback: evt.question ?? t('chatPage.inline.needsClarification'),
+                          },
                           isStreaming: false,
                         }
                       : m,
@@ -596,13 +593,8 @@ export default function ChatPage() {
 
               case 'chat.error':
                 {
-                  const errorMessage = renderAgentCode(
-                    t,
-                    i18n,
-                    evt.code,
-                    evt.params,
-                    evt.error ?? t('chatPage.inline.unknownError'),
-                  )
+                  const errorFallback = evt.error ?? t('chatPage.inline.unknownError')
+                  const errorMessage = renderAgentCode(t, i18n, evt.code, evt.params, errorFallback)
                   setThinking(null)
                   addToast({
                     type: 'error',
@@ -613,8 +605,17 @@ export default function ChatPage() {
                   updateStreamMessages(prev =>
                     prev.map(m => {
                       if (m.id !== assistantId) return m
-                      const content = m.content.trim() ? `${m.content}\n\n${errorMessage}` : errorMessage
-                      return { ...m, isStreaming: false, isError: true, content }
+                      return {
+                        ...m,
+                        isStreaming: false,
+                        isError: true,
+                        codedTail: {
+                          code: evt.code,
+                          params: evt.params,
+                          fallback: errorFallback,
+                          separator: m.content.trim() ? '\n\n' : '',
+                        },
+                      }
                     }),
                   )
                   setIsStreaming(false)
