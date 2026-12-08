@@ -278,12 +278,20 @@ func adoptArea(r legacyRegion, src Source, bbox BBox, label string, features []F
 
 // adoptCategories keeps the stored categories as they are (an empty list
 // stays "all"), in canonical order and without ids this version does not
-// know. A list naming every category of this version becomes "all".
+// know. A list naming every category of this version becomes "all". A list
+// naming none this version knows is kept as it was (sorted), so that the area
+// stays an explicit selection that needs an admin's choice
+// (CategoriesUnknown) instead of turning into "all".
 func adoptCategories(stored []string) []string {
 	if len(stored) == 0 {
 		return []string{}
 	}
-	return storedSelection(EffectiveCategories(stored))
+	if known := EffectiveCategories(stored); len(known) > 0 {
+		return storedSelection(known)
+	}
+	out := slices.Clone(stored)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func widenExtent(b BBox) BBox {

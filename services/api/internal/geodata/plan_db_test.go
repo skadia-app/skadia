@@ -169,3 +169,41 @@ func TestPlanDB_ApplyRunAdapters(t *testing.T) {
 		t.Fatalf("limit = %v, want %v", limit, TimeLimit(nil, p))
 	}
 }
+
+func TestPlanDB_CategoriesUnknownWarns(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	a := adoptedArea(FeatureOSMData)
+	a.SourceIDs = []string{}
+	a.Categories = []string{"gone-category"}
+	if err := InsertAreaRow(ctx, tx, a); err != nil {
+		t.Fatal(err)
+	}
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+	p, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeReimport, ID: a.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, w := range p.Warnings {
+		if w.Code == WarnCategoriesUnknown && w.Params["area"] == a.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %+v, want %s", p.Warnings, WarnCategoriesUnknown)
+	}
+	// A list with a known category does not warn.
+	if _, err := tx.Exec(ctx, `UPDATE geo_areas SET categories = '{ways}' WHERE id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	p, err = BuildPlan(ctx, env, []PlanChange{{Op: ChangeReimport, ID: a.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range p.Warnings {
+		if w.Code == WarnCategoriesUnknown {
+			t.Fatalf("known categories warn: %+v", p.Warnings)
+		}
+	}
+}

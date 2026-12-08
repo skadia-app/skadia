@@ -105,4 +105,21 @@ func TestAdoptCategories(t *testing.T) {
 	if got := adoptCategories([]string{"routes", "gone", "ways"}); !slices.Equal(got, []string{"ways", "routes"}) {
 		t.Fatalf("subset = %v", got)
 	}
+	// Nothing known: the explicit list stays, it must not become "all".
+	got := adoptCategories([]string{"gone", "old", "gone"})
+	if !slices.Equal(got, []string{"gone", "old"}) || !CategoriesUnknown(got) {
+		t.Fatalf("unknown list = %v", got)
+	}
+}
+
+func TestCategoriesUnknown(t *testing.T) {
+	if CategoriesUnknown(nil) || CategoriesUnknown([]string{}) {
+		t.Error("'{}' is all categories")
+	}
+	if CategoriesUnknown([]string{"ways", "gone"}) {
+		t.Error("a list with a known category")
+	}
+	if !CategoriesUnknown([]string{"gone"}) {
+		t.Error("a list without a known category")
+	}
 }
