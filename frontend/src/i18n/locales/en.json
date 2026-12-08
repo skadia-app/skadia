@@ -10502,9 +10502,15 @@
       "bulkIgnoreHelp": "Keeps the imported value for every open hint; automatic corrections stay unchanged.",
       "bulkRunning": "Processing values …",
       "bulkNone": "There is nothing to process.",
-      "allOpen": "All open items",
+      "allOpen": "All open items (all activities)",
       "bulkDone_one": "{{count}} value processed",
-      "bulkDone_other": "{{count}} values processed"
+      "bulkDone_other": "{{count}} values processed",
+      "bulkSkipped": "{{count}} skipped",
+      "allOpenScope": "Covers every activity in your account; the other list filters are not applied.",
+      "selectionLabel": "Value check for the selected activities",
+      "bulkConfirmHelpSelected": "Confirms the open automatic corrections of the selected activities; hints stay unchanged.",
+      "bulkApplyHelpSelected": "Applies the suggestion of the open hints of the selected activities; automatic corrections stay unchanged.",
+      "bulkIgnoreHelpSelected": "Keeps the imported value for the open hints of the selected activities; automatic corrections stay unchanged."
     },
     "split": {
       "requiresRecorded": "The elevation of this activity comes from the elevation model. To split it, the recorded altitude is restored and the elevation model is then applied to part 1 again.",

@@ -1,0 +1,173 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ApiError } from '@/api/client'
+import { bulkValueDecisions, isTerminalJobStatus } from '@/api/valueCheck'
+import type { ValueBulkAction } from '@/api/valueCheck'
+import { primaryButtonXs, secondaryButtonXs } from '@/components/activity/valueCheckStyles'
+import { Spinner } from '@/components/ui/Spinner'
+import { useValueJob } from '@/hooks/useActivityValueCheck'
+import { useToast } from '@/lib/toast'
+
+const ACTIONS: {
+  action: Exclude<ValueBulkAction, 'revert_auto'>
+  label: string
+  /** Help text without a selection (every open entry) and with one. */
+  help: string
+  helpSelected: string
+  /** The one filled button: confirming keeps values the check already set. */
+  primary?: boolean
+}[] = [
+  {
+    action: 'acknowledge',
+    label: 'valueCheck.list.bulkConfirm',
+    help: 'valueCheck.list.bulkConfirmHelp',
+    helpSelected: 'valueCheck.list.bulkConfirmHelpSelected',
+    primary: true,
+  },
+  {
+    action: 'apply_suggested',
+    label: 'valueCheck.list.bulkApply',
+    help: 'valueCheck.list.bulkApplyHelp',
+    helpSelected: 'valueCheck.list.bulkApplyHelpSelected',
+  },
+  {
+    action: 'ignore',
+    label: 'valueCheck.list.bulkIgnore',
+    help: 'valueCheck.list.bulkIgnoreHelp',
+    helpSelected: 'valueCheck.list.bulkIgnoreHelpSelected',
+  },
+]
+
+interface Props {
+  /** Selected activity ids; empty means every open entry of the user. */
+  selectedIds: string[]
+  /**
+   * Rendered as a row inside the list's selection bar (with a selection), so
+   * only one bar shows; otherwise as its own sticky bar.
+   */
+  embedded?: boolean
+  onDone?: () => void
+}
+
+/**
+ * Bulk decisions for the "value check open" list filter. With a selection the
+ * request carries the ids and the actions sit in the selection bar; without
+ * one they cover every open entry of the account, whatever the other list
+ * filters are (the request has no filter parameters), and the bar says so.
+ */
+export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDone }: Props) {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const { addToast } = useToast()
+  const [starting, setStarting] = useState(false)
+  const [jobId, setJobId] = useState<string | null>(null)
+  const job = useValueJob(jobId)
+  const data = job.data
+
+  useEffect(() => {
+    if (!jobId || !data || data.id !== jobId || !isTerminalJobStatus(data.status)) return
+    setJobId(null)
+    if (data.status !== 'completed') {
+      addToast({
+        type: 'error',
+        title: t('valueCheck.errors.generic'),
+        duration: 0,
+      })
+      return
+    }
+    const counts = data.value_bulk
+    const changed = counts?.changed ?? 0
+    const skipped = counts?.skipped ?? 0
+    if (changed + skipped === 0) {
+      addToast({ type: 'info', title: t('valueCheck.list.bulkNone') })
+    } else {
+      const done = t('valueCheck.list.bulkDone', { count: changed })
+      addToast({
+        type: 'success',
+        title: skipped > 0 ? `${done} (${t('valueCheck.list.bulkSkipped', { count: skipped })})` : done,
+      })
+    }
+    for (const key of ['activities', 'activities-infinite', 'analytics', 'gear', 'activity', 'activity-value-check']) {
+      qc.invalidateQueries({ queryKey: [key] })
+    }
+    onDone?.()
+  }, [jobId, data, addToast, t, qc, onDone])
+
+  async function start(action: ValueBulkAction) {
+    setStarting(true)
+    try {
+      const accepted = await bulkValueDecisions(
+        selectedIds.length > 0 ? { action, activity_ids: selectedIds } : { action },
+      )
+      if (!accepted.job_id) {
+        addToast({ type: 'info', title: t('valueCheck.list.bulkNone') })
+        return
+      }
+      setJobId(accepted.job_id)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        addToast({
+          type: 'info',
+          title: t('valueCheck.errors.alreadyRunning'),
+        })
+      } else {
+        addToast({
+          type: 'error',
+          title: t('valueCheck.errors.generic'),
+          duration: 0,
+        })
+      }
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  const busy = starting || jobId !== null
+  const scoped = selectedIds.length > 0
+
+  const actions = (
+    <>
+      {busy && (
+        <span className="flex items-center gap-2 self-center text-xs text-neutral-500 dark:text-neutral-400">
+          <Spinner className="h-4 w-4 text-accent-DEFAULT" />
+          {t('valueCheck.list.bulkRunning')}
+        </span>
+      )}
+      {ACTIONS.map(({ action, label, help, helpSelected, primary }) => (
+        <div key={action} className="flex max-w-56 flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => void start(action)}
+            disabled={busy}
+            className={primary ? primaryButtonXs : secondaryButtonXs}
+          >
+            {t(label)}
+          </button>
+          <span className="text-xs text-neutral-500 dark:text-neutral-400">{t(scoped ? helpSelected : help)}</span>
+        </div>
+      ))}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div className="flex basis-full flex-wrap items-start gap-3 border-t border-neutral-100 pt-3 dark:border-neutral-800">
+        <span className="mr-auto self-center text-xs font-medium text-neutral-600 dark:text-neutral-400">
+          {t('valueCheck.list.selectionLabel')}
+        </span>
+        {actions}
+      </div>
+    )
+  }
+
+  return (
+    <div className="sticky bottom-0 z-20 flex flex-wrap items-start gap-3 border-t border-neutral-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] dark:border-neutral-800 dark:bg-neutral-900">
+      <div className="mr-auto max-w-sm">
+        <div className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('valueCheck.list.allOpen')}</div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('valueCheck.list.allOpenScope')}</p>
+      </div>
+      {actions}
+    </div>
+  )
+}

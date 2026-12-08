@@ -10502,9 +10502,15 @@
       "bulkIgnoreHelp": "Mantiene el valor importado en cada aviso abierto; las correcciones automáticas no cambian.",
       "bulkRunning": "Procesando valores …",
       "bulkNone": "No hay nada que procesar.",
-      "allOpen": "Todos los elementos abiertos",
+      "allOpen": "Todos los elementos abiertos (todas las actividades)",
       "bulkDone_one": "{{count}} valor procesado",
-      "bulkDone_other": "{{count}} valores procesados"
+      "bulkDone_other": "{{count}} valores procesados",
+      "bulkSkipped": "{{count}} omitidos",
+      "allOpenScope": "Afecta a todas las actividades de tu cuenta; los demás filtros de la lista no se tienen en cuenta.",
+      "selectionLabel": "Comprobación de valores de las actividades seleccionadas",
+      "bulkConfirmHelpSelected": "Confirma las correcciones automáticas abiertas de las actividades seleccionadas; los avisos no cambian.",
+      "bulkApplyHelpSelected": "Aplica la sugerencia de los avisos abiertos de las actividades seleccionadas; las correcciones automáticas no cambian.",
+      "bulkIgnoreHelpSelected": "Mantiene el valor importado en los avisos abiertos de las actividades seleccionadas; las correcciones automáticas no cambian."
     },
     "split": {
       "requiresRecorded": "El desnivel de esta actividad procede del modelo de elevación. Para dividirla, se restablece la altitud grabada y después se vuelve a aplicar el modelo de elevación a la parte 1.",
