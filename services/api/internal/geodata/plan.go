@@ -56,7 +56,8 @@ type PlanStep struct {
 	Volumes            []PlanVolume `json:"volumes"`
 	DatabasePersistent int64        `json:"database_persistent,omitempty"`
 	DatabaseTransient  int64        `json:"database_transient,omitempty"`
-	// FreedBytes is the space a removal step gives back (source files).
+	// FreedBytes is the space a removal step gives back (source files and
+	// a rectangle's extract).
 	FreedBytes int64   `json:"freed_bytes,omitempty"`
 	Seconds    float64 `json:"seconds,omitempty"`
 	// Basis is measured only when every figure of the step is.
@@ -675,14 +676,18 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 			in.tooOld[id] = e.tooOldToPatch(ctx, s)
 		}
 	}
-	if a.Kind == AreaKindBBox && a.HasFeature(FeatureOSMData) {
-		in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes)
+	if a.Kind == AreaKindBBox {
+		// The extract on disk counts for a removal too, which may come
+		// with map data no longer wanted.
 		if path, err := e.Volumes.Dirs.SourcePath(a.ID); err == nil {
 			if size, _, ok, _ := statFile(path); ok {
 				in.extract.present = size
 			}
 		}
-		in.extract.filtered = e.filteredCopy(a.ID)
+		if a.HasFeature(FeatureOSMData) {
+			in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes)
+			in.extract.filtered = e.filteredCopy(a.ID)
+		}
 	}
 	var cats []string
 	err = e.DB.QueryRow(ctx, `SELECT categories FROM osm_import_regions WHERE region_id = $1`, a.ID).Scan(&cats)
@@ -1216,6 +1221,10 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 				b.freed[id] = true
 			}
 		}
+	}
+	// A rectangle's own extract is never shared.
+	if a.Kind == AreaKindBBox {
+		st.FreedBytes += in.extract.present
 	}
 	b.add(st)
 	return warns

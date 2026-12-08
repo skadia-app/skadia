@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
 // rawPBF returns a PBF file whose header block (stored raw) carries the
@@ -75,5 +77,51 @@ func TestSteps_SourceFileOnDiskIsRecordedNotDownloaded(t *testing.T) {
 	h.exec(`UPDATE geo_sources SET state = 'known' WHERE id = 'st-adopt'`)
 	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 2, Ops: []Op{OpRedownload}}}); err != nil || len(e.fetch.downloads) != 2 {
 		t.Fatalf("redownload: %v, downloads %d", err, len(e.fetch.downloads))
+	}
+}
+
+// A source in the catalogue keeps the catalogue's updates URL when it is
+// downloaded or recorded from disk; the header URL of the file (old path
+// scheme) would otherwise replace it until the next run start.
+func TestSteps_SourceRecordKeepsCatalogueUpdatesURL(t *testing.T) {
+	const id = "liechtenstein"
+	r, ok := osm.RegionByID(id)
+	if !ok || r.UpdatesURL == "" || r.UpdatesURL == "https://example.invalid/updates" {
+		t.Fatalf("catalogue entry %s: %+v", id, r)
+	}
+	e := newStepEnv(t)
+	a := e.h.addArea(id, FeatureOSMData)
+
+	// Download: the fake's header carries an allowed foreign URL.
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if s := e.source(id); s.ReplicationURL == nil || *s.ReplicationURL != r.UpdatesURL || *s.Sequence != 4200 {
+		t.Fatalf("after download: %+v", s)
+	}
+
+	// Recorded from disk after a killed run.
+	path := filepath.Join(e.dirs.OSM, id+"-latest.osm.pbf")
+	if err := os.WriteFile(path, rawPBF("https://example.invalid/updates", 4300, time.Now().UTC()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.h.exec(`UPDATE geo_sources SET state = 'known', replication_url = NULL WHERE id = $1`, id)
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 2}}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if s := e.source(id); s.ReplicationURL == nil || *s.ReplicationURL != r.UpdatesURL || *s.Sequence != 4300 {
+		t.Fatalf("after record: %+v", s)
+	}
+	if len(e.fetch.downloads) != 1 {
+		t.Fatalf("downloads = %d", len(e.fetch.downloads))
+	}
+
+	// A source outside the catalogue keeps the header URL.
+	b := e.h.addArea("st-header-url", FeatureOSMData)
+	if _, err := e.run(StepSourceFetch, StepInput{Area: b, Work: Work{Rev: 1}}); err != nil {
+		t.Fatalf("fetch outside catalogue: %v", err)
+	}
+	if s := e.source("st-header-url"); s.ReplicationURL == nil || *s.ReplicationURL != "https://example.invalid/updates" {
+		t.Fatalf("outside catalogue: %+v", s)
 	}
 }

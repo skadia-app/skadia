@@ -20,10 +20,13 @@
 // It fails on an entry no class rule matches, an id that does not match
 // ^[a-z0-9-]+$ or starts with "area-", an id collision, a subdivision that
 // covers 95 % or more of a sibling subdivision unless the pair is a listed
-// enclave, a ring that stays non-simple, and an output file larger than
-// maxFileBytes. A report of the class counts, file sizes, dropped and
-// re-simplified rings and the polygon parts left out of antimeridian bboxes
-// goes to stderr.
+// enclave, a ring that stays non-simple, rings of an entry that touch or
+// cross each other, and an output file larger than maxFileBytes. A polygon
+// that lies inside another polygon of the same entry is dropped (it adds
+// nothing to the union), so every catalogue polygon is a valid
+// multipolygon. A report of the class counts, file sizes, dropped and
+// re-simplified rings, the dropped nested polygons and the polygon parts
+// left out of antimeridian bboxes goes to stderr.
 //
 // Output: meta.json (generation date, license, file list, catalogue order)
 // and per top-level entry <id>.json (everything but subdivisions) and
@@ -297,4 +300,5 @@ func printReport(w io.Writer, rep *report, n int, files map[string][]byte) {
 	}
 	printCounts("dropped by simplification", rep.DroppedRings)
 	printCounts("simplified at a smaller tolerance", rep.RetriedRings)
+	printCounts("dropped as nested inside another polygon", rep.NestedShells)
 }

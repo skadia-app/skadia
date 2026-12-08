@@ -308,6 +308,20 @@ func TestPlan_Removal(t *testing.T) {
 		t.Fatalf("shared source: %v", warns)
 	}
 
+	// A rectangle frees its extract with its unshared sources.
+	r := adoptedArea(FeatureOSMData)
+	r.ID, r.Kind, r.DesiredRev, r.RequestedOps = "area-0000abce", AreaKindBBox, 2, []Op{OpDelete}
+	rin := planTestInputs(true)
+	rin.extract.present = 30 * mb
+	p, _ = planSteps(r, rin, rates{}, nil)
+	if fr := findStep(t, p, StepSourceRemove); fr.FreedBytes != 130*mb {
+		t.Fatalf("rectangle freed = %d", fr.FreedBytes)
+	}
+	p, _ = planSteps(r, rin, rates{}, []Area{r, other})
+	if fr := findStep(t, p, StepSourceRemove); fr.FreedBytes != 30*mb {
+		t.Fatalf("rectangle with shared source freed = %d", fr.FreedBytes)
+	}
+
 	// remove_osm: removal first, then the remaining features.
 	b := adoptedArea(FeatureElevation)
 	b.DesiredRev, b.RequestedOps = 2, []Op{OpRemoveOSM}

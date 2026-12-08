@@ -110,6 +110,7 @@ type report struct {
 	Classes       map[string]int
 	DroppedRings  map[string]int
 	RetriedRings  map[string]int    // rings simplified at a smaller tolerance to stay simple
+	NestedShells  map[string]int    // polygons dropped because they lie inside another of the entry
 	Antimeridian  map[string][]bbox // id -> parts left out of the bbox
 	PolarCaps     []string          // entries whose single part spans all longitudes
 	NotOffered    []string          // upstream ids replaced by a legacy id
@@ -269,7 +270,7 @@ func checkGroupings(entries []*upstream, simplified map[string]multiPolygon) err
 // build assembles the catalogue: the legacy entries first in their former
 // order, then the remaining upstream entries in index order.
 func build(entries []*upstream, legacyList []legacy) ([]catalogEntry, *report, error) {
-	rep := &report{Classes: map[string]int{}, DroppedRings: map[string]int{}, RetriedRings: map[string]int{}, Antimeridian: map[string][]bbox{}}
+	rep := &report{Classes: map[string]int{}, DroppedRings: map[string]int{}, RetriedRings: map[string]int{}, NestedShells: map[string]int{}, Antimeridian: map[string][]bbox{}}
 	if err := classify(entries); err != nil {
 		return nil, nil, err
 	}
@@ -281,6 +282,13 @@ func build(entries []*upstream, legacyList []legacy) ([]catalogEntry, *report, e
 		}
 		if len(s) == 0 {
 			return nil, nil, fmt.Errorf("entry %q: no polygon left after simplification", e.UpstreamID)
+		}
+		s, nested, err := repairShells(s)
+		if err != nil {
+			return nil, nil, fmt.Errorf("entry %q: %w", e.UpstreamID, err)
+		}
+		if nested > 0 {
+			rep.NestedShells[e.ID] = nested
 		}
 		if st.Dropped > 0 {
 			rep.DroppedRings[e.ID] = st.Dropped
