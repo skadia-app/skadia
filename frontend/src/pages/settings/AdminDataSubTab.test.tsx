@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   action: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
+  cancelRun: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -43,6 +44,7 @@ vi.mock('@/api/geodata', async importOriginal => ({
 vi.mock('@/api/tasks', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/tasks')>()),
   fetchTaskSchedules: vi.fn(async () => mocks.schedules),
+  cancelTaskRun: mocks.cancelRun,
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -137,6 +139,8 @@ describe('AdminDataSubTab', () => {
     mocks.update.mockImplementation(async () => makeArea())
     mocks.remove.mockReset()
     mocks.remove.mockResolvedValue(undefined)
+    mocks.cancelRun.mockReset()
+    mocks.cancelRun.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
   })
 
@@ -172,7 +176,8 @@ describe('AdminDataSubTab', () => {
     render(<AdminDataSubTab />, { wrapper })
     expect(await screen.findByText(/Automatische Updates sind ausgeschaltet\./)).toBeInTheDocument()
     expect(screen.getByText('automatische Updates aus (Zeitplan ausgeschaltet)')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'ändern unter Aufgaben' }))
+    // The row hint and the line below the table both lead to Aufgaben.
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'ändern unter Aufgaben' }))
     expect(screen.getByTestId('location')).toHaveTextContent('section=tasks')
   })
 
@@ -242,12 +247,103 @@ describe('AdminDataSubTab', () => {
     await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', { ignore_disk_check: true }))
   })
 
-  it('retries without a plan', async () => {
+  it('retries directly when the retry fits', async () => {
     mocks.areas = [makeArea({ state: 'failed', last_error: { code: 'cancelled', step: 'osm_import' } })]
     render(<AdminDataSubTab />, { wrapper })
     await screen.findByRole('rowheader', { name: 'Region A' })
     await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Erneut versuchen' }))
     await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'retry', {}))
+    expect(mocks.plan).toHaveBeenCalledWith([{ op: 'retry', id: 'region-a' }])
+  })
+
+  it('lets a retry after a disk failure start anyway behind a confirmation', async () => {
+    mocks.areas = [
+      makeArea({
+        state: 'attention',
+        osm: { has_data: false, source_timestamp: null, generation: 0, last_import_failed: false },
+        last_error: { code: 'insufficient_disk', params: { missing: [{ volumes: ['osm'], bytes: 3 * 1024 ** 3 }] } },
+      }),
+    ]
+    mocks.plan.mockImplementation(async () =>
+      makePlan({
+        ok: false,
+        totals: {
+          download_bytes: 0,
+          filesystems: [
+            planFilesystem({ volumes: ['osm'], free_bytes: 20 * 1024 ** 3, missing_bytes: 3 * 1024 ** 3, ok: false }),
+          ],
+          database_bytes: 0,
+        },
+      }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByRole('heading', { name: 'Region A erneut versuchen' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('es fehlen 3 GB')
+    const start = screen.getByRole('button', { name: 'Trotzdem starten' })
+    expect(start).toBeDisabled()
+    await userEvent.click(screen.getByLabelText(/Trotzdem starten \(Speicherprüfung überspringen\)/))
+    await userEvent.click(start)
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'retry', { ignore_disk_check: true }))
+  })
+
+  it('does not ask for informational warnings alone', async () => {
+    mocks.plan.mockImplementation(async () =>
+      makePlan({
+        areas: [emptyPlanArea('region-a')],
+        warnings: [
+          { code: 'database_unchecked', params: { bytes: 1024 ** 3 } },
+          { code: 'size_unknown', params: { source: 'region-a' } },
+          { code: 'shared_cells', params: { area: 'region-a', kind: 'coverage_cell', areas: ['region-b'] } },
+        ],
+      }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', {}))
+    expect(screen.queryByRole('heading', { name: 'Region A aktualisieren' })).not.toBeInTheDocument()
+  })
+
+  it('asks when a warning needs a decision and lists the informational ones with it', async () => {
+    mocks.plan.mockImplementation(async () =>
+      makePlan({
+        areas: [emptyPlanArea('region-a')],
+        warnings: [
+          { code: 'long_run', params: { area: 'region-a', seconds: 2 * 86400 } },
+          { code: 'database_unchecked', params: { bytes: 1024 ** 3 } },
+        ],
+      }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
+    expect(await screen.findByRole('heading', { name: 'Region A aktualisieren' })).toBeInTheDocument()
+    expect(screen.getByText(/Region A: dauert ca. 2 Tage/)).toBeInTheDocument()
+    expect(screen.getByText(/Der Speicherplatz der Datenbank kann nicht geprüft werden/)).toBeInTheDocument()
+    expect(mocks.action).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed removal', async () => {
+    mocks.areas = [
+      makeArea({ state: 'deleting', requested_ops: ['delete'], last_error: { code: 'osm_remove_failed' } }),
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    expect(within(row('Region A')).getByText(/^Entfernen fehlgeschlagen: /)).toBeInTheDocument()
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'retry', {}))
+  })
+
+  it('cancels the run that applies an area after a confirmation', async () => {
+    mocks.areas = [makeArea({ state: 'working', working_job_id: 'job-1' })]
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.getByRole('heading', { name: 'Geodaten-Arbeit für Region A abbrechen?' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Lauf abbrechen' }))
+    await waitFor(() => expect(mocks.cancelRun).toHaveBeenCalledWith('job-1'))
     expect(mocks.plan).not.toHaveBeenCalled()
   })
 

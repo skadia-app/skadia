@@ -10211,7 +10211,9 @@
       "derivedFrom": "Les données de routage reposent sur les données cartographiques du {{date}}",
       "derivedOutdated": "Les données de routage reposent sur des données cartographiques plus anciennes",
       "slowUpdate": "Une mise à jour dure environ {{duration}}, plus que la planification (tous les {{period}}) : mise à jour environ tous les {{every}}",
-      "nextAttempt": "prochaine tentative automatique : {{time}}"
+      "nextAttempt": "prochaine tentative automatique : {{time}}",
+      "timeLimit": "Limite de durée du travail cartographique :",
+      "diskRechecked": "L'espace disque est vérifié à nouveau à chaque tentative automatique."
     },
     "age": {
       "days_one": "{{count}} jour",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Désactiver les mises à jour automatiques",
       "delete": "Supprimer",
       "allCategories": "toutes les catégories",
-      "more": "Autres actions pour {{label}}"
+      "more": "Autres actions pour {{label}}",
+      "cancelRun": "Annuler"
     },
     "steps": {
       "source_fetch": "Charger le fichier cartographique",
@@ -10571,6 +10574,21 @@
     },
     "source_remove": {
       "file_kept": "Le fichier de carte {{source}} n’a pas pu être supprimé et reste sur le serveur. La zone a tout de même été retirée. Supprime le fichier manuellement pour libérer l’espace."
+    },
+    "cancelRun": {
+      "title": "Annuler le travail sur les géodonnées pour {{label}} ?",
+      "message": "Arrête le travail en cours sur les géodonnées. Les étapes déjà terminées sont conservées ; les zones en attente sont appliquées lors de la prochaine exécution.",
+      "confirm": "Annuler l'exécution",
+      "requested": "Annulation demandée"
+    },
+    "stateAnnouncement": "{{label}} : {{state}}",
+    "stateNames": {
+      "ok": "à jour",
+      "working": "en cours",
+      "pending": "en attente",
+      "attention": "demande ton attention",
+      "failed": "en échec",
+      "deleting": "suppression en cours"
     }
   }
 }
