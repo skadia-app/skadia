@@ -47,6 +47,28 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("BACKGROUND_JOB_RETENTION_DAYS", "")
 	t.Setenv("BACKGROUND_JOB_REPORT_RETENTION_DAYS", "")
 	t.Setenv("SKADIA_OSM_INDEX_MAINTENANCE", "")
+	t.Setenv("SKADIA_TASK_WORKER", "")
+	t.Setenv("SKADIA_TASK_VOLUMES", "")
+}
+
+func TestLoadTaskWorkerEnv(t *testing.T) {
+	withBaseEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TaskWorker != "" || cfg.TaskVolumes != "" {
+		t.Fatalf("defaults = %q/%q, want empty", cfg.TaskWorker, cfg.TaskVolumes)
+	}
+	t.Setenv("SKADIA_TASK_WORKER", " none ")
+	t.Setenv("SKADIA_TASK_VOLUMES", "osm, dem ")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TaskWorker != "none" || cfg.TaskVolumes != "osm, dem" {
+		t.Fatalf("values = %q/%q, want trimmed raw values", cfg.TaskWorker, cfg.TaskVolumes)
+	}
 }
 
 func TestLoadOSMIndexMaintenance(t *testing.T) {

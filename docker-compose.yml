@@ -200,6 +200,11 @@ services:
       GDPR_MULTIPART_MAX_PARTS: ${GDPR_MULTIPART_MAX_PARTS:-256}
       BACKGROUND_JOB_RETENTION_DAYS: ${BACKGROUND_JOB_RETENTION_DAYS:-30}
       BACKGROUND_JOB_REPORT_RETENTION_DAYS: ${BACKGROUND_JOB_REPORT_RETENTION_DAYS:-365}
+      # Scheduled jobs: all = this instance runs cluster-wide jobs, none = only its own.
+      # Requires a direct PostgreSQL connection (no transaction-mode pooler).
+      SKADIA_TASK_WORKER: ${SKADIA_TASK_WORKER:-all}
+      # Shared data volumes mounted read-write (comma list; empty = all).
+      SKADIA_TASK_VOLUMES: ${SKADIA_TASK_VOLUMES:-}
       LISTEN_ADDR: ":8080"
       SKADIA_METRICS_ADDR: ${SKADIA_METRICS_ADDR:-}
       JWT_SECRET: ${JWT_SECRET:-}
