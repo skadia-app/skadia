@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // OSMUpdateReporter is the progress surface the OSM update work reports to.
@@ -29,9 +30,8 @@ type OSMUpdateReporter interface {
 }
 
 // OSMUpdateNoLimit is the limit passed to OSMUpdateReporter.BeginUnit when
-// the time limit per region is switched off (setting 0). The engine wiring
-// maps it to the engine's own no-limit value.
-const OSMUpdateNoLimit time.Duration = -1
+// the time limit per region is switched off (setting 0).
+const OSMUpdateNoLimit = tasks.NoLimit
 
 // osmUpdateSecondsPerMB is the per-megabyte share of a region's time limit:
 // the limit is the larger of the configured hours and this many seconds per

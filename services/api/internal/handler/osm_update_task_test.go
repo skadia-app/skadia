@@ -18,7 +18,7 @@ type fakeRunContext struct {
 	continuesSince time.Time
 	reporter       *nopUpdateReporter
 	window         func() bool
-	maxHours       int
+	maxRuntime     time.Duration
 	rerunRequests  int
 }
 
@@ -32,8 +32,8 @@ func (c *fakeRunContext) WindowOpen() bool {
 	}
 	return c.window()
 }
-func (c *fakeRunContext) RequestRunAutomatic()        { c.rerunRequests++ }
-func (c *fakeRunContext) GeodataMaxRuntimeHours() int { return c.maxHours }
+func (c *fakeRunContext) RequestRunAutomatic()             { c.rerunRequests++ }
+func (c *fakeRunContext) GeodataMaxRuntime() time.Duration { return c.maxRuntime }
 
 func TestOSMRegionFresh(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -64,13 +64,13 @@ func TestOSMRegionFresh(t *testing.T) {
 func TestOSMUpdateUnitLimit(t *testing.T) {
 	small := osmUpdateRegion{PBFSizeBytes: 100_000_000}   // 100 MB → 50 min
 	large := osmUpdateRegion{PBFSizeBytes: 4_500_000_000} // 4.5 GB → 37.5 h
-	if got := osmUpdateUnitLimit(24)(small); got != 24*time.Hour {
+	if got := osmUpdateUnitLimit(24 * time.Hour)(small); got != 24*time.Hour {
 		t.Fatalf("small region limit = %v, want 24h", got)
 	}
-	if got := osmUpdateUnitLimit(24)(large); got != 37*time.Hour+30*time.Minute {
+	if got := osmUpdateUnitLimit(24 * time.Hour)(large); got != 37*time.Hour+30*time.Minute {
 		t.Fatalf("large region limit = %v, want 37h30m", got)
 	}
-	if got := osmUpdateUnitLimit(0)(large); got != OSMUpdateNoLimit {
+	if got := osmUpdateUnitLimit(OSMUpdateNoLimit)(large); got != OSMUpdateNoLimit {
 		t.Fatalf("setting 0 limit = %v, want OSMUpdateNoLimit", got)
 	}
 }
@@ -119,7 +119,7 @@ func TestRunOSMUpdateWindowLeavesRegionsAndRequestsRerun(t *testing.T) {
 
 	// The window closes after the first region.
 	checks := 0
-	rc := &fakeRunContext{triggeredBy: "schedule", period: 7 * 24 * time.Hour, reporter: &nopUpdateReporter{}, maxHours: 24,
+	rc := &fakeRunContext{triggeredBy: "schedule", period: 7 * 24 * time.Hour, reporter: &nopUpdateReporter{}, maxRuntime: 24 * time.Hour,
 		window: func() bool { checks++; return checks == 1 }}
 	if err := h.runOSMUpdate(context.Background(), rc, []osmUpdateRegion{a, b}, time.Now()); err != nil {
 		t.Fatalf("runOSMUpdate: %v", err)
