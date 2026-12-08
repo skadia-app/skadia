@@ -52,6 +52,12 @@ func (s *steps) missingCells(ctx context.Context, kind CellKind, b BBox) ([]Cell
 // cells present, cells without data empty, failed cells failed with their
 // error. After a stop the failed cells are not written (they were not tried
 // to the end). It returns the result of the step and its error.
+//
+// The step asks only for cells whose row is neither present nor empty, so a
+// cell the downloader found on disk ("skipped") is new to the area as much
+// as a downloaded one: a run killed after the file was written left it
+// without its row. Both count as added (and as written); only downloaded
+// cells add bytes to the volume.
 func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind, requested int, outs []cellOutcome, runErr error) (StepResult, error) {
 	now := time.Now().UTC()
 	origin := OriginDownload
@@ -61,6 +67,7 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 		failed     []string
 		firstErr   error
 		downloaded int
+		added      int
 		bytes      int64
 	)
 	for _, o := range outs {
@@ -68,6 +75,7 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 		case "downloaded", "skipped":
 			size := o.bytes
 			arts = append(arts, Artifact{Kind: kind, Cell: o.cell, State: ArtifactPresent, Origin: &origin, BuiltAt: &now, SizeBytes: &size})
+			added++
 			if o.outcome == "downloaded" {
 				downloaded++
 				bytes += o.bytes
@@ -92,9 +100,9 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 	}
 	rctx, cancel := recordContext(ctx)
 	defer cancel()
-	res := StepResult{Wrote: downloaded > 0, Stats: StepStats{Cells: requested}}
+	res := StepResult{Wrote: added > 0, Stats: StepStats{Cells: requested}}
 	if kind == KindDEMCell {
-		res.CellsAdded = downloaded
+		res.CellsAdded = added
 	}
 	if bytes > 0 {
 		res.Stats.VolumeBytes = map[string]int64{kindVolume(kind): bytes}
@@ -102,7 +110,8 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 	if err := UpsertArtifacts(rctx, s.cfg.DB, arts); err != nil {
 		return res, fmt.Errorf("record %s cells: %w", kind, err)
 	}
-	slog.Info("geodata: cells downloaded", "step", step, "requested", requested, "downloaded", downloaded, "failed", len(failed))
+	slog.Info("geodata: cells downloaded", "step", step, "requested", requested, "downloaded", downloaded,
+		"found", added-downloaded, "failed", len(failed))
 	switch {
 	case stoppedRun:
 		return res, stopped(ctx)
@@ -272,8 +281,9 @@ func buildResult(kind CellKind, cells int, before, after int64) StepResult {
 
 // coverageBuild builds the coverage grids of the bbox. A continued build
 // keeps the cells written since the step first began. Afterwards the
-// coverage handle of this process is re-opened (routing_tiles needs it), and
-// the other coverage reload hooks run.
+// coverage reload hooks of this process run once; they re-open the coverage
+// handle (routing_tiles needs it), so a failing hook fails the step. Without
+// reload hooks the step re-opens the handle itself.
 func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, error) {
 	if s.cfg.Dirs.Coverage == "" {
 		return StepResult{}, volumeMissing(tasks.VolumeCoverage)
@@ -298,12 +308,16 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 		return StepResult{}, err
 	}
 	res := buildResult(KindCoverageTile, cells, before, after)
-	if s.cfg.Coverage != nil {
-		if _, err := s.cfg.Coverage.Reload(); err != nil {
-			return res, &StepError{Code: CodeCoverageFailed, Message: "reload coverage grids: " + err.Error(), Err: err}
-		}
+	var rerr error
+	switch {
+	case s.cfg.Reload != nil:
+		rerr = s.cfg.Reload(ctx, ReloadCoverage)
+	case s.cfg.Coverage != nil:
+		_, rerr = s.cfg.Coverage.Reload()
 	}
-	s.reload(ctx, ReloadCoverage)
+	if rerr != nil {
+		return res, &StepError{Code: CodeCoverageFailed, Message: "reload coverage grids: " + rerr.Error(), Err: rerr}
+	}
 	return res, nil
 }
 
@@ -313,10 +327,15 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 
 // routingTiles builds the routing tiles of the bbox. It refuses to start
 // when the coverage grids are not loaded (tiles would carry zero landscape
-// weights). Existing tiles are rebuilt (force) when the area had a build
-// before or a rebuild was asked for; a continued build keeps tiles written
-// since the step first began. The builder reloads this process's tile
-// reader; the other routing reload hooks run afterwards.
+// weights). Existing tiles of the bbox are always rebuilt (force): the step
+// runs because the data under them changed (new OSM data, new elevation
+// cells, a rebuild), and a tile on the edge of the bbox may have been built
+// for a neighbouring area, or before the area's map data was removed and
+// imported again, without this area's ways. A continued build keeps the
+// tiles written since the step first began. The builder reloads this
+// process's tile reader, which is the only routing reload hook, so the step
+// runs no routing hook of its own; other processes reload on the version
+// bump.
 func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, error) {
 	if s.cfg.Tiles == nil {
 		return StepResult{}, unavailable(StepRoutingTiles, "routing tile builder")
@@ -339,7 +358,7 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	err := s.cfg.Tiles.RebuildTilesOpts(ctx, s.cfg.Pool, routing.RebuildOptions{
 		TileDir: s.cfg.Dirs.Routing, CacheBytes: s.cfg.TileCacheBytes, HGTDirs: hgtDirs,
 		Workers: s.cfg.TileWorkers, FilterBBox: b.LonLat(),
-		Force:           a.DerivedGeneration[FeatureRoutingBadRouter] > 0 || in.Work.HasOp(OpRebuild),
+		Force:           true,
 		KeepNewerThan:   in.Attempt.StepStarted[string(StepRoutingTiles)],
 		RequireCoverage: true,
 		Progress: func(_ uint32, _ string, pct int) {
@@ -363,7 +382,6 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	if err != nil {
 		return StepResult{}, err
 	}
-	s.reload(ctx, ReloadRouting)
 	return buildResult(KindRoutingTile, cells, before, after), nil
 }
 

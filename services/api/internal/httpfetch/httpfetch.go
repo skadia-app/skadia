@@ -5,7 +5,8 @@
 //   - speaks HTTPS only; an http:// URL on an allowed host is requested over
 //     https://, because the download servers redirect with http:// locations
 //     to paths they serve over https:// as well;
-//   - talks only to an allow-list of hosts and checks the host of every
+//   - talks only to an allow-list of hosts (on the default HTTPS port unless
+//     an entry names another port) and checks the host and port of every
 //     redirect hop;
 //   - follows at most MaxRedirects redirects in its own loop;
 //   - gives up when the response header does not arrive within HeaderTimeout
@@ -69,8 +70,10 @@ func IsNotFound(err error) bool {
 
 // Options configures a Client. Zero durations and counts take the defaults.
 type Options struct {
-	// AllowedHosts are host names (without port, case-insensitive) the client
-	// may talk to. An empty list allows no host.
+	// AllowedHosts are the hosts the client may talk to (case-insensitive).
+	// A bare host name allows only the default HTTPS port 443; "host:port"
+	// allows that host on exactly that port (HostOf builds the entry from a
+	// URL). An empty list allows no host.
 	AllowedHosts  []string
 	HeaderTimeout time.Duration
 	IdleTimeout   time.Duration
@@ -110,8 +113,8 @@ func New(opts Options) *Client {
 	}
 	allowed := make(map[string]bool, len(opts.AllowedHosts))
 	for _, h := range opts.AllowedHosts {
-		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
-			allowed[h] = true
+		if key := allowKey(h); key != "" {
+			allowed[key] = true
 		}
 	}
 	return &Client{
@@ -134,14 +137,51 @@ func (c *Client) Allowed(rawURL string) bool {
 	return err == nil
 }
 
-// HostOf returns the lower-case host name of rawURL, or "" when it does not
-// parse. Helper for building allow-lists from catalogue URLs.
+// HostOf returns the allow-list entry for rawURL: the lower-case host name,
+// followed by ":port" when the URL names a port other than the default one of
+// its scheme (80 for http://, which the client upgrades, 443 for https://).
+// It returns "" when rawURL does not parse. Helper for building allow-lists
+// from catalogue URLs.
 func HostOf(rawURL string) string {
 	u, err := url.Parse(rawURL)
-	if err != nil {
+	if err != nil || u.Hostname() == "" {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" || port == "443" || (port == "80" && strings.EqualFold(u.Scheme, "http")) {
+		return host
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// allowKey normalizes an AllowedHosts entry: lower case, a bare host for the
+// default port 443, "host:port" for any other port. It returns "" for an
+// empty entry.
+func allowKey(entry string) string {
+	entry = strings.ToLower(strings.TrimSpace(entry))
+	if entry == "" {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(entry)
+	if err != nil {
+		// No port: a bare host name or IPv6 literal (with or without
+		// brackets).
+		return strings.Trim(entry, "[]")
+	}
+	if port == "" || port == "443" {
+		return host
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// urlKey is the allow-list key of a normalized https:// URL.
+func urlKey(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" && port != "443" {
+		return net.JoinHostPort(host, port)
+	}
+	return host
 }
 
 // normalize checks scheme and host of rawURL and upgrades http:// to https://.
@@ -169,9 +209,10 @@ func (c *Client) normalizeURL(u *url.URL) (*url.URL, error) {
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrScheme, u.Scheme)
 	}
-	host := strings.ToLower(u.Hostname())
-	if !c.allowed[host] {
-		return nil, fmt.Errorf("%w: %q", ErrHostNotAllowed, host)
+	// The port is part of the check: an allowed host name on another port
+	// may be a different service.
+	if key := urlKey(u); !c.allowed[key] {
+		return nil, fmt.Errorf("%w: %q", ErrHostNotAllowed, key)
 	}
 	return u, nil
 }

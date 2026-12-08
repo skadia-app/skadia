@@ -68,7 +68,10 @@ func (s StepID) CellKinds() []CellKind {
 	case StepCoverageBuild:
 		return []CellKind{KindCoverageTile}
 	case StepRoutingTiles:
-		return []CellKind{KindRoutingTile, KindRoutingLandmarks}
+		// The landmark data the tile build prepares is not recorded as an
+		// artifact yet (no step writes its row, the scan skips the kind), so
+		// the step does not claim the kind.
+		return []CellKind{KindRoutingTile}
 	}
 	return nil
 }
@@ -151,6 +154,16 @@ const CodeStepFailed = "step_failed"
 // together with an error (cells it completed before it failed).
 type StepRunner interface {
 	RunStep(ctx context.Context, step StepID, in StepInput) (StepResult, error)
+}
+
+// RunPreparer is implemented by a StepRunner that clears up after runs that
+// were killed. The reconciler calls PrepareRun once at the start of every
+// run, after the areas of ended runs were released. The run holds the
+// geodata resource, so no step of another run (and no other geodata job) is
+// active: whatever temporary state a step leaves while it works is stale.
+// started is the start of the run; only what is older is removed.
+type RunPreparer interface {
+	PrepareRun(ctx context.Context, started time.Time)
 }
 
 // StepFunc is one step function.

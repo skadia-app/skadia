@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -17,12 +16,6 @@ func requireTool(t *testing.T, name string) {
 	if _, err := exec.LookPath(name); err != nil {
 		t.Skipf("%s not found in PATH; process-group test needs it", name)
 	}
-}
-
-// groupAlive reports whether any process of the group pgid still exists.
-func groupAlive(pgid int) bool {
-	err := syscall.Kill(-pgid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func waitGroupGone(t *testing.T, pgid int, within time.Duration) {
@@ -150,5 +143,64 @@ func TestCompletedCommandIsNotCancelled(t *testing.T) {
 	}
 	if Cancelled(ctx, err) {
 		t.Fatal("a failing tool with a live context is not cancelled")
+	}
+}
+
+// Wait does not return while a cancelled tool's group still has members, and
+// once it returned no group kill is pending: the group id may belong to
+// another process afterwards.
+func TestWaitReturnsAfterGroupIsGoneAndStopsKillTimer(t *testing.T) {
+	requireTool(t, "sh")
+	requireTool(t, "sleep")
+	shortDelay(t, 500*time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	// The outer shell exits on TERM at once; the inner one ignores TERM, so
+	// only the group kill ends it.
+	cmd := Command(ctx, "sh", "-c", `sh -c 'trap "" TERM; sleep 60' & wait`)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pgid := cmd.Process.Pid
+	time.Sleep(300 * time.Millisecond)
+
+	cancel()
+	_ = cmd.Wait()
+	if groupAlive(pgid) {
+		t.Fatalf("Wait returned while group %d still has members", pgid)
+	}
+	cmd.mu.Lock()
+	waited, timer := cmd.waited, cmd.timer
+	cmd.mu.Unlock()
+	if !waited || timer == nil {
+		t.Fatalf("waited = %v, timer set = %v", waited, timer != nil)
+	}
+	if timer.Stop() {
+		t.Fatal("group kill timer still pending after Wait returned")
+	}
+}
+
+// A command that finishes without a cancel leaves no timer behind.
+func TestCompletedCommandHasNoKillTimer(t *testing.T) {
+	requireTool(t, "sh")
+	cmd := Command(context.Background(), "sh", "-c", "exit 0")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if cmd.timer != nil {
+		t.Fatal("timer set without a cancel")
+	}
+}
+
+func TestOutputCapturesStdoutAndStderr(t *testing.T) {
+	requireTool(t, "sh")
+	out, err := Command(context.Background(), "sh", "-c", "echo hello").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "hello" {
+		t.Fatalf("Output = %q, %v", out, err)
+	}
+	_, err = Command(context.Background(), "sh", "-c", "echo oops >&2; exit 2").Output()
+	ee, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || strings.TrimSpace(string(ee.Stderr)) != "oops" {
+		t.Fatalf("err = %v, want ExitError with stderr", err)
 	}
 }

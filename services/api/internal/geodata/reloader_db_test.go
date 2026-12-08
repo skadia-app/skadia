@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestReloader_RunsHooksInOrderAndJoinsFailures(t *testing.T) {
@@ -90,5 +92,91 @@ func TestReloader_VersionChangesOfOtherProcessesReloadAll(t *testing.T) {
 	r.VersionBumped(ctx, v)
 	if ran, err := r.CheckVersion(ctx); err != nil || !ran || runs != 2 {
 		t.Fatalf("after a foreign and an own bump: ran %v err %v runs %d", ran, err, runs)
+	}
+}
+
+// A local reload that failed leaves the readers possibly stale: the bump of
+// this process does not count as seen, and every check runs all hooks until
+// one pass succeeds.
+func TestReloader_FailedReloadIsRetriedByTheNextCheck(t *testing.T) {
+	tx := recTestTx(t)
+	ctx := context.Background()
+	r := NewReloader(ReloaderConfig{DB: tx, Invalidate: func() {}})
+	fail := true
+	runs := 0
+	r.Register(ReloadCoverage, "grids", func(context.Context) error {
+		runs++
+		if fail {
+			return errors.New("grids unreadable")
+		}
+		return nil
+	})
+	if _, err := r.CheckVersion(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A step's local reload fails, then the run bumps.
+	if err := r.Reload(ctx, ReloadCoverage); err == nil {
+		t.Fatal("want the hook's error")
+	}
+	v, err := BumpVersion(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.VersionBumped(ctx, v)
+	// The next check reloads; the hook still fails, so the one after does
+	// again, though the version did not change.
+	if ran, err := r.CheckVersion(ctx); !ran || err == nil || runs != 2 {
+		t.Fatalf("first check: ran %v err %v runs %d", ran, err, runs)
+	}
+	fail = false
+	if ran, err := r.CheckVersion(ctx); !ran || err != nil || runs != 3 {
+		t.Fatalf("second check: ran %v err %v runs %d", ran, err, runs)
+	}
+	if ran, _ := r.CheckVersion(ctx); ran || runs != 3 {
+		t.Fatalf("reloaded after a successful pass: runs %d", runs)
+	}
+}
+
+// failingQuerier fails every query while fail is set.
+type failingQuerier struct {
+	Querier
+	fail *bool
+}
+
+func (q failingQuerier) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if *q.fail {
+		return errRow{}
+	}
+	return q.Querier.QueryRow(ctx, sql, args...)
+}
+
+type errRow struct{}
+
+func (errRow) Scan(...any) error { return errors.New("database not ready") }
+
+// When the first version read fails, a bump may happen before the first
+// successful one: that read reloads every hook once.
+func TestReloader_FirstReadAfterAFailedOneReloadsAll(t *testing.T) {
+	tx := recTestTx(t)
+	ctx := context.Background()
+	fail := true
+	r := NewReloader(ReloaderConfig{DB: failingQuerier{Querier: tx, fail: &fail}, Invalidate: func() {}})
+	runs := 0
+	r.Register(ReloadOSM, "count", func(context.Context) error { runs++; return nil })
+	if _, err := r.CheckVersion(ctx); err == nil {
+		t.Fatal("want a read error")
+	}
+	fail = false
+	if ran, err := r.CheckVersion(ctx); !ran || err != nil || runs != 1 {
+		t.Fatalf("first successful read: ran %v err %v runs %d", ran, err, runs)
+	}
+	if ran, _ := r.CheckVersion(ctx); ran {
+		t.Fatal("reloaded again without a change")
+	}
+	// A process whose first read succeeds only records the version.
+	r2 := NewReloader(ReloaderConfig{DB: tx, Invalidate: func() {}})
+	r2.Register(ReloadOSM, "count", func(context.Context) error { runs++; return nil })
+	if ran, err := r2.CheckVersion(ctx); ran || err != nil {
+		t.Fatalf("fresh process: ran %v err %v", ran, err)
 	}
 }

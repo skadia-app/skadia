@@ -35,7 +35,9 @@ type RangeResult struct {
 //   - 206: the rest is appended;
 //   - 200: the file changed (or the server ignores ranges): the part is
 //     truncated and the whole file written;
-//   - 416 with the part's length as total: the part is already complete.
+//   - 416 with the part's length as total: the part is already complete;
+//     any other 416 to a range request starts over without a range, a 416
+//     to a request without a range is a *StatusError.
 //
 // A part without validator is started over. onValidator (may be nil) is called
 // before any byte is written to a truncated part, with the validator of the new
@@ -105,6 +107,11 @@ func (c *Client) GetRange(ctx context.Context, rawURL, partPath, validator strin
 			if _, total, ok := parseContentRange(resp.Header.Get("Content-Range")); ok && total == offset {
 				return RangeResult{Size: offset, Total: total, Resumed: true, Validator: validator, Complete: true}, nil
 			}
+		}
+		if offset == 0 {
+			// A request without a range cannot be unsatisfiable; starting
+			// over would send the same request again.
+			return RangeResult{}, &StatusError{StatusCode: resp.StatusCode, URL: rawURL}
 		}
 		// The part is longer than the file or the answer is unusable: start
 		// over without a range.

@@ -72,7 +72,7 @@ func segmentTestServer(t *testing.T, h http.HandlerFunc) (*httptest.Server, *htt
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	return srv, httpfetch.New(httpfetch.Options{
-		AllowedHosts: []string{"127.0.0.1"},
+		AllowedHosts: []string{httpfetch.HostOf(srv.URL)},
 		TLSConfig:    srv.Client().Transport.(*http.Transport).TLSClientConfig,
 	})
 }

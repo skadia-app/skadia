@@ -18,14 +18,14 @@ import (
 )
 
 // newTLS starts a TLS test server and a client that trusts it and allows
-// 127.0.0.1 only.
+// the server's host and port only.
 func newTLS(t *testing.T, h http.Handler, opts Options) (*httptest.Server, *Client) {
 	t.Helper()
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	opts.TLSConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
 	if opts.AllowedHosts == nil {
-		opts.AllowedHosts = []string{"127.0.0.1"}
+		opts.AllowedHosts = []string{HostOf(srv.URL)}
 	}
 	return srv, New(opts)
 }
@@ -136,6 +136,65 @@ func TestUpgradesHTTPLocationOnAllowedHost(t *testing.T) {
 	}
 	if got := readAll(t, resp); got != "payload" {
 		t.Fatalf("body = %q", got)
+	}
+}
+
+// An allowed host name on another port is a different service: a start URL
+// or redirect to it is refused, and a bare allow-list entry means port 443.
+func TestRefusesAllowedHostOnOtherPort(t *testing.T) {
+	var otherHits atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherHits.Add(1)
+	}))
+	t.Cleanup(other.Close)
+	otherURL := other.URL + "/x"
+
+	srv, c := newTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, otherURL, http.StatusFound)
+	}), Options{})
+
+	if _, err := c.Get(context.Background(), srv.URL+"/hop"); !errors.Is(err, ErrHostNotAllowed) {
+		t.Fatalf("redirect to other port: err = %v, want ErrHostNotAllowed", err)
+	}
+	if c.Allowed(otherURL) {
+		t.Fatal("Allowed(same host, other port) = true")
+	}
+	if otherHits.Load() != 0 {
+		t.Fatalf("other port was contacted %d times", otherHits.Load())
+	}
+
+	bare := New(Options{AllowedHosts: []string{"example.org"}})
+	for rawURL, want := range map[string]bool{
+		"https://example.org/f":      true,
+		"https://example.org:443/f":  true,
+		"http://example.org/f":       true,
+		"http://example.org:80/f":    true,
+		"https://example.org:8443/f": false,
+		"http://example.org:8080/f":  false,
+	} {
+		if got := bare.Allowed(rawURL); got != want {
+			t.Errorf("Allowed(%q) = %v, want %v", rawURL, got, want)
+		}
+	}
+	withPort := New(Options{AllowedHosts: []string{"Example.org:8443"}})
+	if !withPort.Allowed("https://example.org:8443/f") || withPort.Allowed("https://example.org/f") {
+		t.Error("an entry with a port allows exactly that port")
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for rawURL, want := range map[string]string{
+		"https://Example.org/f":      "example.org",
+		"https://example.org:443/f":  "example.org",
+		"http://example.org:80/f":    "example.org",
+		"https://example.org:8443/f": "example.org:8443",
+		"http://example.org:8080/f":  "example.org:8080",
+		"https://[::1]:9000/f":       "[::1]:9000",
+		"::not a url":                "",
+	} {
+		if got := HostOf(rawURL); got != want {
+			t.Errorf("HostOf(%q) = %q, want %q", rawURL, got, want)
+		}
 	}
 }
 
@@ -376,6 +435,38 @@ func TestGetRangeValidatorErrorAborts(t *testing.T) {
 	}
 	if _, statErr := os.Stat(part); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("part written although the validator was not stored: %v", statErr)
+	}
+}
+
+// A 416 to a request without a range is an error, not a restart: a server
+// that answers every request with 416 must not loop.
+func TestGetRange416WithoutRangeIsStatusError(t *testing.T) {
+	var hits atomic.Int32
+	srv, c := newTLS(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+	}), Options{})
+	part := filepath.Join(t.TempDir(), "file.pbf.part")
+
+	_, err := c.GetRange(context.Background(), srv.URL+"/f", part, "", nil, nil)
+	se, ok := errors.AsType[*StatusError](err)
+	if !ok || se.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("err = %v, want StatusError 416", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("server hit %d times, want 1", hits.Load())
+	}
+
+	// With a part and a validator the first 416 starts over once without a
+	// range, and the second 416 ends it.
+	hits.Store(0)
+	writePart(t, part, []byte("partial"))
+	_, err = c.GetRange(context.Background(), srv.URL+"/f", part, `"v1"`, nil, nil)
+	if se, ok := errors.AsType[*StatusError](err); !ok || se.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("err = %v, want StatusError 416", err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("server hit %d times, want 2", hits.Load())
 	}
 }
 
