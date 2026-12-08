@@ -31,6 +31,20 @@ func extractTempPath(path string) string { return path + ".tmp" }
 // extractWorkDir is the directory of the parts of the extract of area id.
 func extractWorkDir(osmDir, id string) string { return filepath.Join(osmDir, extractWorkPrefix+id) }
 
+// categoryBoundaries is the import category of the boundaries
+// (osm_boundaries, SKADIA_IMPORT_BOUNDARIES).
+const categoryBoundaries = "boundaries"
+
+// countryBoundariesWanted reports whether a rectangle with the stored
+// category list gets country boundaries: the whole level-2 relations of its
+// country and territory sources in the extract, and the catalogue shapes of
+// countries that come from subdivision files. Both follow the boundaries
+// category: without it the import writes no boundaries at all, so a shape
+// would give one country a boundary its neighbour from a country file lacks.
+func countryBoundariesWanted(categories []string) bool {
+	return HasCategory(categories, categoryBoundaries)
+}
+
 // sourcesInvalid is ValidateAreaSources as a step error: a row that breaks
 // the source rules waits for an admin (CodeSourcesInvalid) instead of
 // failing every day.
@@ -101,7 +115,8 @@ func (s *steps) buildExtract(ctx context.Context, a Area, path string, prog *ste
 		}
 		r, _ := osm.RegionByID(id)
 		srcs = append(srcs, osm.ExtractSource{Path: p,
-			CountryBoundaries: r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory})
+			CountryBoundaries: countryBoundariesWanted(a.Categories) &&
+				(r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory)})
 		sourceBytes += n
 	}
 

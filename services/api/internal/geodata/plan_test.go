@@ -590,18 +590,22 @@ func TestExtractEstimate(t *testing.T) {
 	q := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: (at.MinLon + at.MaxLon) / 2, MaxLat: (at.MinLat + at.MaxLat) / 2}
 	// A country source adds the allowance for its country boundaries.
 	sizes := map[string]planSize{"austria": {bytes: 800 * mb}, "bayern": {bytes: 800 * mb}}
-	if got := extractEstimate(q, []string{"austria"}, sizes); got < 200*mb+startCountryBoundaryBytes-1024 ||
+	if got := extractEstimate(q, []string{"austria"}, sizes, true); got < 200*mb+startCountryBoundaryBytes-1024 ||
 		got > 200*mb+startCountryBoundaryBytes {
 		t.Fatalf("quarter = %d MB", got/mb)
+	}
+	// Without the boundaries category there is no allowance.
+	if got := extractEstimate(q, []string{"austria"}, sizes, false); got < 200*mb-1024 || got > 200*mb {
+		t.Fatalf("quarter without boundaries = %d MB", got/mb)
 	}
 	// At least 10 MB (a subdivision source has no boundary allowance).
 	by := RegionBBoxOf("bayern")
 	small := BBox{MinLon: by.MinLon, MinLat: by.MinLat, MaxLon: by.MinLon + 0.05, MaxLat: by.MinLat + 0.05}
-	if got := extractEstimate(small, []string{"bayern"}, sizes); got != minExtractBytes {
+	if got := extractEstimate(small, []string{"bayern"}, sizes, true); got != minExtractBytes {
 		t.Fatalf("small = %d", got)
 	}
 	// A source the catalogue does not know counts whole.
-	if got := extractEstimate(q, []string{"testland"}, map[string]planSize{"testland": {bytes: 50 * mb}}); got != 50*mb {
+	if got := extractEstimate(q, []string{"testland"}, map[string]planSize{"testland": {bytes: 50 * mb}}, true); got != 50*mb {
 		t.Fatalf("unknown = %d MB", got/mb)
 	}
 }
