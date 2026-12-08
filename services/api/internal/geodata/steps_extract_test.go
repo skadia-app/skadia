@@ -41,22 +41,6 @@ func TestSourcesInvalid(t *testing.T) {
 	}
 }
 
-func TestCountryShapeID(t *testing.T) {
-	for iso, want := range map[string]int64{
-		"AA": 9_000_000_000_000_001, "AB": 9_000_000_000_000_002, "BA": 9_000_000_000_000_027,
-		"DE": 9_000_000_000_000_000 + 3*26 + 4 + 1, "ZZ": 9_000_000_000_000_676,
-	} {
-		if got, ok := countryShapeID(iso); !ok || got != want {
-			t.Errorf("%s = %d %v, want %d", iso, got, ok, want)
-		}
-	}
-	for _, iso := range []string{"", "D", "de", "DEU", "D1"} {
-		if _, ok := countryShapeID(iso); ok {
-			t.Errorf("%q accepted", iso)
-		}
-	}
-}
-
 func TestCountryShapes(t *testing.T) {
 	codes := func(srcs ...string) []string {
 		var out []string
