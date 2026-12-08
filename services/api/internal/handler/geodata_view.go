@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -266,16 +269,37 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 // outdatedCells counts, per area and grid kind of its features, the cells
 // whose stored input version differs from the current one (CellsToBuild
 // under the current policy). all are every area: shared cells take their
-// inputs from each area they lie in. A failure is logged and leaves the
-// area without counts: the overview still shows the rest.
+// inputs from each area they lie in. The counts come from the handler's
+// outdatedCache while its key still holds. A failure is logged and leaves
+// the area without counts: the overview still shows the rest.
 func (g *GeodataHandler) outdatedCells(ctx context.Context, areas, all []geodata.Area) map[string]map[geodata.CellKind]int {
 	out := make(map[string]map[geodata.CellKind]int, len(areas))
 	if len(areas) == 0 {
 		return out
 	}
-	// One reading of the builder files for every area of the view.
-	env := g.versionEnv(g.policyReader()()).Snapshot()
+	policy := g.policyReader()()
+	cache := g.outdatedCache()
+	key, keyErr := outdatedKey(ctx, g.DB, policy, all)
+	if keyErr != nil {
+		slog.Warn("geodata: reading the key of the outdated cell counts failed", "error", keyErr)
+	}
+	var missing []geodata.Area
 	for _, a := range areas {
+		if keyErr == nil {
+			if counts, ok := cache.get(key, a.ID, g.now()); ok {
+				out[a.ID] = counts
+				continue
+			}
+		}
+		missing = append(missing, a)
+	}
+	if len(missing) == 0 {
+		return out
+	}
+	// One reading of the builder files for every area of the view.
+	env := g.versionEnv(policy).Snapshot()
+	computed := make(map[string]map[geodata.CellKind]int, len(missing))
+	for _, a := range missing {
 		st, err := geodata.AreaCellStatus(ctx, g.DB, env, a, all)
 		if err != nil {
 			slog.Warn("geodata: comparing the cell versions of an area failed", "area", a.ID, "error", err)
@@ -286,8 +310,94 @@ func (g *GeodataHandler) outdatedCells(ctx context.Context, areas, all []geodata
 			counts[kind] = len(cs.Outdated)
 		}
 		out[a.ID] = counts
+		computed[a.ID] = counts
+	}
+	if keyErr == nil {
+		cache.put(key, computed, g.now())
 	}
 	return out
+}
+
+// outdatedCacheMaxAge bounds how long counts are reused under an unchanged
+// key: files the key does not see (elevation files, the segment builder's
+// profiles) may change on disk without a run.
+const outdatedCacheMaxAge = 10 * time.Minute
+
+// outdatedCountCache keeps the outdated cell counts per area under the key
+// they were computed for (outdatedKey). A count is reused while the key is
+// the same and the entry is younger than outdatedCacheMaxAge. The key comes
+// from the database, so the cache of each process follows changes other
+// processes make.
+type outdatedCountCache struct {
+	mu     sync.Mutex
+	key    string
+	counts map[string]outdatedEntry // by area id
+}
+
+type outdatedEntry struct {
+	at     time.Time
+	counts map[geodata.CellKind]int
+}
+
+// outdatedCaches holds the cache of each handler (one per process in
+// production).
+var outdatedCaches sync.Map // *GeodataHandler → *outdatedCountCache
+
+func (g *GeodataHandler) outdatedCache() *outdatedCountCache {
+	c, _ := outdatedCaches.LoadOrStore(g, &outdatedCountCache{})
+	return c.(*outdatedCountCache)
+}
+
+func (c *outdatedCountCache) get(key, area string, now time.Time) (map[geodata.CellKind]int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key != key {
+		return nil, false
+	}
+	e, ok := c.counts[area]
+	if !ok || now.Sub(e.at) >= outdatedCacheMaxAge || now.Before(e.at) {
+		return nil, false
+	}
+	return e.counts, true
+}
+
+func (c *outdatedCountCache) put(key string, counts map[string]map[geodata.CellKind]int, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key != key {
+		c.key, c.counts = key, map[string]outdatedEntry{}
+	}
+	for id, n := range counts {
+		c.counts[id] = outdatedEntry{at: now, counts: n}
+	}
+}
+
+// outdatedKey returns the key of the outdated cell counts: everything they
+// are computed from that the database holds. geodata.version (bumped after
+// every run that changed data), the policy (the segment mode decides the
+// segment versions), a digest of all areas (generations, features, bboxes,
+// pending work) and a digest of the cell rows (state, stored version, built
+// time; changed by steps during a run, by the inventory and the cleanup
+// without a bump).
+func outdatedKey(ctx context.Context, q geodata.Querier, p geodata.Policy, all []geodata.Area) (string, error) {
+	version, err := geodata.ReadVersion(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	areas, err := json.Marshal(all)
+	if err != nil {
+		return "", err
+	}
+	var cells string
+	if err := q.QueryRow(ctx, `
+		SELECT count(*) || ':' || COALESCE(md5(string_agg(
+		           kind || '/' || cell || '/' || state || '/' || COALESCE(input_version, '') || '/' ||
+		           COALESCE(built_at::text, ''), ',' ORDER BY kind, cell)), '')
+		  FROM geo_artifacts`).Scan(&cells); err != nil {
+		return "", fmt.Errorf("digest of the cell rows: %w", err)
+	}
+	sum := sha256.Sum256(areas)
+	return fmt.Sprintf("%d|%s|%s|%x|%s", version, p.DerivedRebuild, p.BRouterMode, sum, cells), nil
 }
 
 // loadAreaArtifacts reads the cell rows of kinds, by kind and cell: only
