@@ -323,3 +323,97 @@ func TestTimingRejectsLocalZone(t *testing.T) {
 		t.Fatal("Local accepted as the zone of a once timing")
 	}
 }
+
+// A final skip ends the chain like a success: a once schedule is disabled,
+// interval, calendar and event schedules get their regular next run, and
+// RetryAfter is ignored.
+func TestPlanCompletionFinalSkip(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Minute, 5 * time.Minute}}
+	finalSkip := outcome{kind: outcomeSkipped, skip: &SkippedError{RetryAfter: 10 * time.Minute, Reason: "gone", Final: true}}
+	check := func(name string, u schedUpdate) {
+		t.Helper()
+		if u.lastStatus == nil || *u.lastStatus != "skipped" || u.lastError == nil || *u.lastError != "gone" {
+			t.Fatalf("%s: status/reason = %v %v", name, u.lastStatus, u.lastError)
+		}
+		if u.retryAttempt != 0 || u.consecutiveFailures != 0 || u.notify {
+			t.Fatalf("%s: retry bookkeeping = %+v", name, u)
+		}
+		if u.nextTrigger != nil {
+			t.Fatalf("%s: next trigger = %s", name, *u.nextTrigger)
+		}
+	}
+
+	once := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindOnce, RunAt: new(now.Add(-time.Minute))}}
+	u := planCompletion(once, def, finalSkip, runInfo{}, now)
+	check("once", u)
+	if u.enabled || u.next != nil {
+		t.Fatalf("once after a final skip is disabled: %+v", u)
+	}
+	// The run was the retry of a failed attempt: no further retry either.
+	once.RetryAttempt, once.ConsecutiveFailures = 1, 2
+	once.NextTrigger = new(TriggerRetry)
+	u = planCompletion(once, def, finalSkip, runInfo{triggeredBy: TriggerRetry}, now)
+	check("once after a retry", u)
+	if u.enabled || u.next != nil {
+		t.Fatalf("once retry run with a final skip is disabled: %+v", u)
+	}
+	// A request made during the run still wins, as after a success.
+	once.RetryAttempt, once.NextTrigger = 0, nil
+	once.RerunRequested = true
+	u = planCompletion(once, def, finalSkip, runInfo{}, now)
+	if !u.enabled || u.next == nil || !u.next.Equal(now) || u.nextTrigger == nil || *u.nextTrigger != TriggerTask {
+		t.Fatalf("once with a rerun requested stays enabled: %+v", u)
+	}
+
+	iv := intervalSchedule(3600)
+	iv.ConsecutiveFailures, iv.RetryAttempt = 3, 1
+	u = planCompletion(iv, def, finalSkip, runInfo{}, now)
+	check("interval", u)
+	if !u.enabled || u.next == nil || !u.next.Equal(now.Add(time.Hour)) {
+		t.Fatalf("interval after a final skip waits for its regular next run: %+v", u)
+	}
+
+	cal := scheduleRow{ID: "s", Enabled: true,
+		Timing: Timing{Kind: KindCalendar, Frequency: FreqDaily, Time: "03:00", Timezone: "UTC"}}
+	u = planCompletion(cal, def, finalSkip, runInfo{}, now)
+	check("calendar", u)
+	if want := time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC); !u.enabled || u.next == nil || !u.next.Equal(want) {
+		t.Fatalf("calendar after a final skip = %v, want %v", u.next, want)
+	}
+
+	ev := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindEvent, EventKey: "e"}}
+	if u = planCompletion(ev, def, finalSkip, runInfo{}, now); u.next != nil || !u.enabled {
+		t.Fatalf("idle event schedule after a final skip = %+v", u)
+	}
+}
+
+// A skip that is not final keeps its short delay; no skip ever starts a
+// retry of the Retry policy.
+func TestPlanCompletionSkipNeverRetries(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Minute}}
+	once := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindOnce, RunAt: new(now.Add(-time.Minute))}}
+	skip := outcome{kind: outcomeSkipped, skip: &SkippedError{RetryAfter: 10 * time.Minute, Reason: "busy"}}
+	u := planCompletion(once, def, skip, runInfo{}, now)
+	if !u.enabled || u.next == nil || !u.next.Equal(now.Add(10*time.Minute)) || u.nextTrigger != nil || u.retryAttempt != 0 {
+		t.Fatalf("once after a skip that is not final = %+v", u)
+	}
+	for _, final := range []bool{false, true} {
+		for _, s := range []scheduleRow{intervalSchedule(600), once} {
+			u := planCompletion(s, def, outcome{kind: outcomeSkipped, skip: &SkippedError{Reason: "x", Final: final}}, runInfo{}, now)
+			if u.retryAttempt != 0 || (u.nextTrigger != nil && *u.nextTrigger == TriggerRetry) {
+				t.Fatalf("%s final=%v: skip started a retry: %+v", s.Timing.Kind, final, u)
+			}
+		}
+	}
+}
+
+func TestSkippedErrorText(t *testing.T) {
+	if got := (&SkippedError{Reason: "gone", Final: true}).Error(); got != "skipped: gone (final)" {
+		t.Fatalf("final = %q", got)
+	}
+	if got := (&SkippedError{Reason: "busy", RetryAfter: time.Minute}).Error(); got != "skipped: busy (retry after 1m0s)" {
+		t.Fatalf("not final = %q", got)
+	}
+}
