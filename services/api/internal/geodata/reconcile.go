@@ -31,7 +31,8 @@ const recordTimeout = 10 * time.Second
 // decisionCodes are the last_error codes that wait for an admin action
 // instead of an automatic retry; NeedsDecision and the run's queries read
 // them from here.
-var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown}
+var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown,
+	CodeSourcesInvalid}
 
 // DiskPlanner estimates the work an area has to do (the work preview
 // restricted to the area as it stands): the run checks the need of the whole

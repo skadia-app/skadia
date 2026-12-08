@@ -74,7 +74,7 @@ type RefreshOptions struct {
 
 // freshnessSteps are the steps whose duration makes up "the last update" of
 // an area.
-var freshnessSteps = []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich}
+var freshnessSteps = []StepID{StepSourceFetch, StepOSMExtract, StepOSMImport, StepOSMEnrich}
 
 // areaFresh reports whether the area's data is fresh: the newer of its
 // sources' fetched_at and patched_at (fetched_at alone with "always") is

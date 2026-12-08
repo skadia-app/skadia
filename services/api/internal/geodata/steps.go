@@ -36,7 +36,7 @@ const (
 // ApplySteps lists the work steps of an area in execution order (finalize is
 // done by the reconciler itself).
 var ApplySteps = []StepID{
-	StepSourceFetch, StepOSMImport, StepOSMEnrich, StepDEMDownload,
+	StepSourceFetch, StepOSMExtract, StepOSMImport, StepOSMEnrich, StepDEMDownload,
 	StepBRouterSegments, StepCoverageBuild, StepRoutingTiles,
 }
 
@@ -47,10 +47,11 @@ var RemovalSteps = []StepID{StepOSMRemove, StepSourceRemove}
 // it: a failing step skips the steps that depend on it, the others of the
 // area still run.
 var stepPrerequisites = map[StepID][]StepID{
-	StepOSMImport:     {StepSourceFetch},
-	StepOSMEnrich:     {StepSourceFetch, StepOSMImport},
-	StepCoverageBuild: {StepSourceFetch, StepOSMImport, StepOSMEnrich},
-	StepRoutingTiles:  {StepSourceFetch, StepOSMImport, StepOSMEnrich, StepDEMDownload, StepCoverageBuild},
+	StepOSMExtract:    {StepSourceFetch},
+	StepOSMImport:     {StepSourceFetch, StepOSMExtract},
+	StepOSMEnrich:     {StepSourceFetch, StepOSMExtract, StepOSMImport},
+	StepCoverageBuild: {StepSourceFetch, StepOSMExtract, StepOSMImport, StepOSMEnrich},
+	StepRoutingTiles:  {StepSourceFetch, StepOSMExtract, StepOSMImport, StepOSMEnrich, StepDEMDownload, StepCoverageBuild},
 	StepSourceRemove:  {StepOSMRemove},
 }
 
@@ -222,6 +223,14 @@ func HasWork(step StepID, s WorkState) bool {
 			return true
 		}
 		return !sourcesPresent(a.SourceIDs, s.Sources)
+	case StepOSMExtract:
+		// Only a rectangle has an extract; it is cut again when the import
+		// would read changed sources (the import's own rules, without the
+		// category change: the extract holds every category).
+		if a.Kind != AreaKindBBox || !a.HasFeature(FeatureOSMData) {
+			return false
+		}
+		return a.OSMGeneration == 0 || s.Work.HasOp(OpReimport) || sourcesChanged(a, s.Sources)
 	case StepOSMImport:
 		if !a.HasFeature(FeatureOSMData) {
 			return false
