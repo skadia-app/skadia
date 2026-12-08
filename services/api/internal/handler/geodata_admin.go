@@ -25,7 +25,10 @@ import (
 // (the server standard for new areas). *settings.SettingsStore implements it.
 type GeodataSettings interface {
 	Get(key string) settings.CachedSetting
-	Put(ctx context.Context, updates map[string]*string, adminID string) (map[string]string, error)
+	// Update is a read-modify-write under the settings write lock, with
+	// the registered write checks (settings.SettingsStore.Update).
+	Update(ctx context.Context, adminID string,
+		fn func(cur settings.Current) (map[string]*string, error)) (map[string]string, error)
 }
 
 var _ GeodataSettings = (*settings.SettingsStore)(nil)
@@ -98,10 +101,7 @@ const (
 	geodataErrInvalidArea     = "invalid_area"
 	geodataErrSettingsMissing = "settings_unavailable"
 	geodataErrAdoptionPending = "adoption_pending"
-	geodataErrValueNotOffered = "value_not_offered"
-	// geodataErrCombinationNotOffered: two policy values offered on their
-	// own but not together (details.derived_rebuild, details.brouter_mode).
-	geodataErrCombinationNotOffered = "value_combination_not_offered"
+	geodataErrValueNotOffered = geodata.CodeValueNotOffered
 )
 
 // Routes registers the admin routes on r, the router of /api/v1/admin (the
@@ -890,11 +890,20 @@ func (g *GeodataHandler) GetStorage(w http.ResponseWriter, r *http.Request) {
 // defaults returns the effective server standard for new areas, restricted
 // to the features this server offers.
 func (g *GeodataHandler) defaults() geodata.Defaults {
-	offered := g.offered()
+	var raw string
 	if g.Settings != nil {
-		if d, err := geodata.ParseDefaults(g.Settings.Get(geodata.DefaultsKey).Value, offered); err == nil {
-			return d
-		}
+		raw = g.Settings.Get(geodata.DefaultsKey).Value
+	}
+	return g.defaultsFrom(raw)
+}
+
+// defaultsFrom returns the server standard a stored geodata.defaults value
+// gives, restricted to the features this server offers; the built-in
+// default when the value is missing or invalid.
+func (g *GeodataHandler) defaultsFrom(raw string) geodata.Defaults {
+	offered := g.offered()
+	if d, err := geodata.ParseDefaults(raw, offered); err == nil {
+		return d
 	}
 	d, _ := geodata.ParseDefaults(settings.DefaultGeodataDefaults, offered)
 	return d
@@ -964,10 +973,13 @@ func writeNotOffered(w http.ResponseWriter, field, value string, err error) {
 }
 
 // PutDefaults stores the fields given: the server standard for new areas
-// (a field left out keeps its value; the features must be offered by this
-// server and include their requirements) and the policy settings (only
-// offered values, and only combinations offered together: a policy field
-// left out counts with its value as it applies now).
+// (a field left out keeps its stored value; the features must be offered
+// by this server and include their requirements) and the policy settings
+// (only offered values, and only combinations offered together: a policy
+// field left out counts with its stored value). The stored values are read
+// and written in one settings write, so two concurrent requests neither
+// lose a change nor store a combination the rules refuse; the generic
+// settings route applies the same rules (geodata.PolicyError).
 // PUT /api/v1/admin/geodata/defaults → 200 defaults; 422 rules,
 // value_not_offered (details.field names the setting) or
 // value_combination_not_offered (details.derived_rebuild,
@@ -980,58 +992,23 @@ func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 	if !decodeGeodataBody(w, r, &req, false) {
 		return
 	}
-	updates := map[string]*string{}
-	if req.Features != nil || req.AutoUpdate != nil {
-		cur := g.defaults()
-		fs := cur.Features
-		if req.Features != nil {
-			var err error
-			if fs, err = geodata.ValidateFeatures(req.Features, g.Configured); err != nil {
-				writeGeodataError(w, r, err)
-				return
-			}
-		}
-		autoUpdate := cur.AutoUpdate
-		if req.AutoUpdate != nil {
-			autoUpdate = *req.AutoUpdate
-		}
-		raw, err := json.Marshal(struct {
-			Features   []string `json:"features"`
-			AutoUpdate bool     `json:"auto_update"`
-		}{geodata.FeatureStrings(fs), autoUpdate})
-		if err != nil {
+	var fs []geodata.Feature
+	if req.Features != nil {
+		var err error
+		if fs, err = geodata.ValidateFeatures(req.Features, g.Configured); err != nil {
 			writeGeodataError(w, r, err)
 			return
 		}
-		value := string(raw)
-		updates[geodata.DefaultsKey] = &value
 	}
 	if req.DerivedRebuild != nil {
 		if err := geodata.CheckDerivedRebuild(*req.DerivedRebuild); err != nil {
 			writeNotOffered(w, "derived_rebuild", *req.DerivedRebuild, err)
 			return
 		}
-		updates[geodata.DerivedRebuildKey] = req.DerivedRebuild
 	}
 	if req.BRouterMode != nil {
 		if err := geodata.CheckBRouterMode(*req.BRouterMode, g.Configured); err != nil {
 			writeNotOffered(w, "brouter_mode", *req.BRouterMode, err)
-			return
-		}
-		updates[geodata.BRouterModeKey] = req.BRouterMode
-	}
-	if req.DerivedRebuild != nil || req.BRouterMode != nil {
-		cur := g.policyReader()()
-		derived, mode := cur.DerivedRebuild, cur.BRouterMode
-		if req.DerivedRebuild != nil {
-			derived = *req.DerivedRebuild
-		}
-		if req.BRouterMode != nil {
-			mode = *req.BRouterMode
-		}
-		if err := geodata.CheckPolicyCombination(derived, mode); err != nil {
-			httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrCombinationNotOffered, err.Error(),
-				map[string]any{"derived_rebuild": derived, "brouter_mode": mode})
 			return
 		}
 	}
@@ -1040,11 +1017,42 @@ func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 			"the settings store is not available", nil)
 		return
 	}
-	if len(updates) > 0 {
-		if _, err := g.Settings.Put(r.Context(), updates, middleware.GetUserID(r.Context())); err != nil {
-			writeGeodataError(w, r, err)
-			return
-		}
+	_, err := g.Settings.Update(r.Context(), middleware.GetUserID(r.Context()),
+		func(cur settings.Current) (map[string]*string, error) {
+			updates := map[string]*string{}
+			if req.Features != nil || req.AutoUpdate != nil {
+				d := g.defaultsFrom(cur(geodata.DefaultsKey))
+				if req.Features != nil {
+					d.Features = fs
+				}
+				if req.AutoUpdate != nil {
+					d.AutoUpdate = *req.AutoUpdate
+				}
+				raw, err := json.Marshal(struct {
+					Features   []string `json:"features"`
+					AutoUpdate bool     `json:"auto_update"`
+				}{geodata.FeatureStrings(d.Features), d.AutoUpdate})
+				if err != nil {
+					return nil, err
+				}
+				value := string(raw)
+				updates[geodata.DefaultsKey] = &value
+			}
+			if req.DerivedRebuild != nil {
+				updates[geodata.DerivedRebuildKey] = req.DerivedRebuild
+			}
+			if req.BRouterMode != nil {
+				updates[geodata.BRouterModeKey] = req.BRouterMode
+			}
+			return updates, nil
+		})
+	if pe, ok := errors.AsType[*geodata.PolicyError](err); ok {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, pe.Code, pe.Error(), pe.Params)
+		return
+	}
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, g.defaultsView())
 }
