@@ -29,20 +29,25 @@ import (
 // --- fakes -----------------------------------------------------------------
 
 type nopUpdateReporter struct {
-	mu       sync.Mutex
-	units    []string
-	limits   []time.Duration
-	messages []string
+	mu         sync.Mutex
+	units      []string
+	limits     []time.Duration
+	messages   []string
+	lastParams map[string]map[string]any // message code → params of its last call
 }
 
 func (r *nopUpdateReporter) SetPhase(string)     {}
 func (r *nopUpdateReporter) SetTotal(int64)      {}
 func (r *nopUpdateReporter) SetProgress(int64)   {}
 func (r *nopUpdateReporter) PauseDiskGuard(bool) {}
-func (r *nopUpdateReporter) SetMessage(code string, _ map[string]any) {
+func (r *nopUpdateReporter) SetMessage(code string, params map[string]any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.messages = append(r.messages, code)
+	if r.lastParams == nil {
+		r.lastParams = map[string]map[string]any{}
+	}
+	r.lastParams[code] = params
 }
 func (r *nopUpdateReporter) BeginUnit(label string, limit time.Duration) {
 	r.mu.Lock()
