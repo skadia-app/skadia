@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm"
+
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -215,5 +217,60 @@ func TestPlanDB_CategoriesUnknownWarns(t *testing.T) {
 		if w.Code == WarnCategoriesUnknown {
 			t.Fatalf("known categories warn: %+v", p.Warnings)
 		}
+	}
+}
+
+// slowSizes answers after a delay unless the context ends first.
+type slowSizes struct {
+	delay time.Duration
+	calls int
+}
+
+func (f *slowSizes) ContentLength(ctx context.Context, _ string) (int64, error) {
+	f.calls++
+	select {
+	case <-time.After(f.delay):
+		return 7 * mb, nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+func TestPlanDB_ProbesAreBounded(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	var changes []PlanChange
+	for _, r := range osm.Regions[:maxPlanProbes+4] {
+		changes = append(changes, PlanChange{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: r.ID, Features: []string{"osm_data"}}})
+	}
+
+	// The number of requests is bounded; the rest uses the catalogue size.
+	sizes := &fakeSizes{sizes: map[string]int64{}}
+	for _, r := range osm.Regions {
+		sizes.sizes[r.URL] = 7 * mb
+	}
+	p, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck), changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sizes.calls != maxPlanProbes {
+		t.Fatalf("probes = %d, want %d", sizes.calls, maxPlanProbes)
+	}
+	last := osm.Regions[maxPlanProbes+3]
+	fetch := findStep(t, p.Areas[maxPlanProbes+3], StepSourceFetch)
+	if fetch.DownloadBytes != int64(last.SizeMB)*mb || fetch.Basis != BasisDefault {
+		t.Fatalf("unprobed %s = %+v, want the catalogue size", last.ID, fetch)
+	}
+
+	// So is the time: a server that does not answer costs the deadline once.
+	defer func(d time.Duration) { maxPlanProbeTime = d }(maxPlanProbeTime)
+	maxPlanProbeTime = 50 * time.Millisecond
+	slow := &slowSizes{delay: time.Hour}
+	start := time.Now()
+	if _, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), slow, okCheck), changes); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second || slow.calls != 1 {
+		t.Fatalf("slow server: %d probes in %v", slow.calls, took)
 	}
 }
