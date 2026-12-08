@@ -92,8 +92,9 @@ type AreaPlan struct {
 	Steps []PlanStep `json:"steps"`
 	// Seconds is the estimated duration of the area's work (§ time limit):
 	// the sum of the steps when every step has a measured figure, else the
-	// larger of the measured sum and StartSecondsPerSourceMB per megabyte of
-	// the area's source files.
+	// larger of the measured sum and the start value per megabyte of the
+	// area's source files (StartSecondsPerSourceMB, or
+	// StartSecondsPerSourceMBMapOnly for map data alone).
 	Seconds float64 `json:"seconds"`
 	Basis   string  `json:"basis"`
 }
@@ -334,7 +335,16 @@ const (
 	startRoutingTileBytes      = 38 * mb
 	startCoverageCellBytes     = 24 * mb // all layers of a cell
 	startSegmentBytes          = 41 * mb
-	startDBPerSourceByte       = 5 // OSM tables per source byte (first import; transient for any import)
+	// startDBPerSourceByte is the growth of the OSM tables per source byte
+	// of a first import (measured 4.6 to 4.9 with the enrichment).
+	startDBPerSourceByte = 5
+	// startDBPeakPerSourceByte is the database's peak growth during any
+	// import per source byte: the staging import exists beside the tables
+	// it replaces. Measured 5.9 for a 48 MB source and 12.6 to 12.7 for a
+	// 308 MB source, whose peak was 2.76 times the region's table size;
+	// the larger value stands, so that a mid-sized import is not
+	// understated.
+	startDBPeakPerSourceByte = 13
 )
 
 // Start values of the duration per cell of the grid steps, used while a step
@@ -914,7 +924,7 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 			st.sizeMeasured = false
 		}
 	}
-	persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPerSourceByte)
+	persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPeakPerSourceByte)
 	st.dbMeasured = b.r.dbPerByte > 0 && b.r.dbPeakPerByte > 0
 	if st.dbMeasured {
 		persistentF, peakF = b.r.dbPerByte, b.r.dbPeakPerByte
@@ -965,8 +975,8 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 
 // finish computes the area's duration estimate: the sum of the steps when
 // every step has a measured figure. Otherwise, when the plan has an OSM step,
-// the larger of the measured sum and StartSecondsPerSourceMB per megabyte of
-// the area's source files (§ time limit); without an OSM step the sources
+// the larger of the measured sum and the start value per megabyte of the
+// area's source files (§ time limit; startSecondsPerSourceMB); without an OSM step the sources
 // are not read, so the grid steps' start values per cell stand in for the
 // steps without a measured figure.
 func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
@@ -1004,8 +1014,20 @@ func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 	for _, id := range a.SourceIDs {
 		bytes += in.sizes[id].bytes
 	}
-	p.Seconds = max(measured, StartSecondsPerSourceMB*float64(bytes)/mb)
+	p.Seconds = max(measured, startSecondsPerSourceMB(p)*float64(bytes)/mb)
 	return p
+}
+
+// startSecondsPerSourceMB returns the start value per source megabyte of a
+// plan with an OSM step: the lower one when the plan's work is the map data
+// alone.
+func startSecondsPerSourceMB(p AreaPlan) float64 {
+	for _, s := range p.Steps {
+		if _, ok := cellStepKind[s.Step]; ok {
+			return StartSecondsPerSourceMB
+		}
+	}
+	return StartSecondsPerSourceMBMapOnly
 }
 
 // ---------------------------------------------------------------------------

@@ -59,7 +59,7 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if len(p.Areas) != 1 || p.Areas[0].ID != "liechtenstein" || p.OK {
 		t.Fatalf("plan = %+v", p)
 	}
-	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != 2*5*3*mb {
+	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != (startDBPerSourceByte+startDBPeakPerSourceByte)*3*mb {
 		t.Fatalf("totals = %+v", p.Totals)
 	}
 	if len(p.Totals.FileSystems) != 1 || p.Totals.FileSystems[0].OK || p.Totals.FileSystems[0].FreeBytes != 5<<30 {
