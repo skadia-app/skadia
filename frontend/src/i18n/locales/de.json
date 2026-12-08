@@ -10309,7 +10309,18 @@
       "osm_enrichment_spatial_failed": "Anreichern der Kartendaten fehlgeschlagen",
       "osm_enrichment_empty_extent": "Anreichern nicht möglich: das Gebiet enthält keine Wege",
       "withMessage": "Fehler: {{message}}",
-      "unknown": "Unbekannter Fehler {{code}}"
+      "unknown": "Unbekannter Fehler {{code}}",
+      "step_unavailable": "{{step}} ist auf diesem Server nicht verfügbar, weil diese Instanz ohne die nötige Funktion läuft. Führe das Update auf einer Instanz aus, die sie bietet.",
+      "volume_not_configured": "Das Datenverzeichnis für {{volume}} ist auf dem Server nicht eingerichtet. Richte es ein und versuche es dann erneut.",
+      "source_fetch_failed": "Das Laden oder Aktualisieren der Kartendatei ist fehlgeschlagen. Prüfe die Internetverbindung und den freien Speicherplatz und versuche es dann erneut.",
+      "cells_failed_one": "1 Zelle konnte nicht geladen werden. Der Rest wurde behalten; versuche es erneut, um die fehlende Zelle nachzuladen.",
+      "cells_failed_other": "{{count}} Zellen konnten nicht geladen werden. Der Rest wurde behalten; versuche es erneut, um die fehlenden Zellen nachzuladen.",
+      "coverage_build_failed": "Das Erstellen der Umgebungsdaten ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "coverage_not_loaded": "Die Routing-Kacheln wurden nicht erstellt, weil die Umgebungsdaten nicht geladen sind. Aktualisiere zuerst die Umgebungsdaten und erstelle die Routing-Kacheln danach erneut.",
+      "routing_tiles_failed": "Das Erstellen der Routing-Kacheln ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "routing_rebuild_in_progress": "Auf diesem Server werden bereits Routing-Kacheln erstellt. Warte, bis das abgeschlossen ist, und versuche es dann erneut.",
+      "osm_remove_failed": "Das Entfernen der Kartendaten ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "step_failed": "Der Schritt „{{step}}“ ist fehlgeschlagen. Details stehen im Server-Log."
     },
     "plan": {
       "title": "Was passiert",
@@ -10534,6 +10545,9 @@
       "empty": "Auf diesem Server sind noch keine Gebiete eingerichtet.",
       "loadError": "Die Gebiete konnten nicht geladen werden.",
       "adminHint": "Gebiete und Geodaten dieses Servers verwaltest du unter <a>Admin › Daten</a>."
+    },
+    "source_remove": {
+      "file_kept": "Die Kartendatei {{source}} konnte nicht gelöscht werden und blieb auf dem Server erhalten. Das Gebiet wurde trotzdem entfernt. Lösche die Datei von Hand, um den Speicherplatz freizugeben."
     }
   }
 }

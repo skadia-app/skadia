@@ -10309,7 +10309,18 @@
       "osm_enrichment_spatial_failed": "Échec de l'enrichissement des données cartographiques",
       "osm_enrichment_empty_extent": "Enrichissement impossible : la zone ne contient aucun chemin",
       "withMessage": "Erreur : {{message}}",
-      "unknown": "Erreur inconnue {{code}}"
+      "unknown": "Erreur inconnue {{code}}",
+      "step_unavailable": "{{step}} n’est pas disponible sur ce serveur, car cette instance fonctionne sans la fonction requise. Lance la mise à jour sur une instance qui la propose.",
+      "volume_not_configured": "Le répertoire de données pour {{volume}} n’est pas configuré sur le serveur. Configure-le, puis réessaie.",
+      "source_fetch_failed": "Le téléchargement ou la mise à jour du fichier de carte a échoué. Vérifie la connexion Internet et l’espace disque libre, puis réessaie.",
+      "cells_failed_one": "1 cellule n’a pas pu être téléchargée. Le reste a été conservé ; réessaie pour récupérer la cellule manquante.",
+      "cells_failed_other": "{{count}} cellules n’ont pas pu être téléchargées. Le reste a été conservé ; réessaie pour récupérer les cellules manquantes.",
+      "coverage_build_failed": "La création des données d’environnement a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "coverage_not_loaded": "Les tuiles de routage n’ont pas été créées, car les données d’environnement ne sont pas chargées. Mets d’abord à jour les données d’environnement, puis recrée les tuiles de routage.",
+      "routing_tiles_failed": "La création des tuiles de routage a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "routing_rebuild_in_progress": "Des tuiles de routage sont déjà en cours de création sur ce serveur. Attends la fin de l’opération, puis réessaie.",
+      "osm_remove_failed": "La suppression des données cartographiques a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "step_failed": "L’étape « {{step}} » a échoué. Les détails figurent dans le journal du serveur."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10534,6 +10545,9 @@
       "empty": "Aucune zone n'est encore configurée sur ce serveur.",
       "loadError": "Les zones n'ont pas pu être chargées.",
       "adminHint": "Gère les zones et les géodonnées de ce serveur sous <a>Admin › Données</a>."
+    },
+    "source_remove": {
+      "file_kept": "Le fichier de carte {{source}} n’a pas pu être supprimé et reste sur le serveur. La zone a tout de même été retirée. Supprime le fichier manuellement pour libérer l’espace."
     }
   }
 }
