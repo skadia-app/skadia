@@ -98,7 +98,7 @@ func NewServer(cfg ServerConfig) *Server {
 		logged:   map[string]time.Time{},
 	}
 	if cfg.DB != nil && cfg.Store != nil {
-		s.manifests = NewManifestLoader(cfg.DB, ManifestLoaderOptions{Now: now})
+		s.manifests = NewManifestLoader(cfg.DB, ManifestLoaderOptions{Now: now, OnChange: s.manifestChanged})
 	}
 	s.legacy = &legacyTracker{
 		path:     cfg.LegacyPath,
@@ -107,6 +107,29 @@ func NewServer(cfg ServerConfig) *Server {
 		onChange: func(old LegacyInfo) { s.archives.Forget(old.ID()) },
 	}
 	return s
+}
+
+// manifestChanged closes the archives of the previous manifest that the new
+// one no longer serves. Without it they would stay open until the archive
+// cache needs the room, which for a few dozen cells is never; a local store
+// would then keep the disk space of every superseded archive after its
+// deletion. Requests still reading one keep it until they finish.
+func (s *Server) manifestChanged(old, next *Manifest) {
+	for _, key := range supersededKeys(old, next) {
+		s.archives.Forget(key)
+	}
+}
+
+// dropSuperseded forgets the archives of m that the current manifest no
+// longer serves, after a request that read them under m: the request's open
+// may have finished after manifestChanged forgot the key, caching the
+// superseded archive again. The loader sets the current manifest before it
+// calls manifestChanged, so a request whose open came after that Forget
+// sees the newer manifest here and forgets the key itself.
+func (s *Server) dropSuperseded(m *Manifest) {
+	if cur := s.manifests.current(); cur != nil && cur != m {
+		s.manifestChanged(m, cur)
+	}
 }
 
 // Close releases the open archives. Requests still holding an archive keep
@@ -186,6 +209,14 @@ func (s *Server) serve(ctx context.Context, fn func(serveState) (string, error))
 	}
 	if st.mode == ModeNone {
 		return ErrNoBasemap
+	}
+	inner := fn
+	fn = func(st serveState) (string, error) {
+		failed, err := inner(st)
+		if st.mode == ModeManaged {
+			s.dropSuperseded(st.manifest)
+		}
+		return failed, err
 	}
 	failed, err := fn(st)
 	if err == nil {
