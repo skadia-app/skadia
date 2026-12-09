@@ -48,6 +48,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
@@ -930,9 +931,24 @@ func main() {
 		DefaultProfile: "auto",
 	})
 
+	// Offline map: the API serves the basemap itself from the managed store
+	// or the legacy archive in TILES_DIR. A store that cannot be built is a
+	// configuration error (config.Load already validated the settings).
+	offlineMapStore, err := offlinemap.NewStore(offlineMapStoreConfig(cfg))
+	if err != nil {
+		slog.Error("invalid offline map store configuration", "error", err)
+		exitStartup(1)
+	}
+	offlineMap := offlinemap.NewServer(offlinemap.ServerConfig{
+		DB:         db.Pool,
+		Store:      offlineMapStore,
+		LegacyPath: offlinemap.LegacyPath(cfg.TilesDir),
+	})
+
 	h := &handler.Handler{
 		DB:                      db,
 		MartinBaseURL:           cfg.MartinURL,
+		OfflineMap:              offlineMap,
 		Confirm:                 confirmMgr,
 		Agent:                   chatAgent,
 		LLMResolver:             llmResolver,
@@ -1485,10 +1501,31 @@ func main() {
 		}
 	}
 
-	// Release mmap'd DEM grids after all HTTP requests have drained.
+	// Release mmap'd DEM grids and the open offline map archives after all
+	// HTTP requests have drained.
 	demSvc.Close()
+	_ = offlineMap.Close()
 
 	slog.Info("server stopped")
+}
+
+// offlineMapStoreConfig selects the offline map store from the configuration:
+// the kind OFFLINE_MAP_STORE resolves to (auto: the bundled object store's
+// bucket, else the local directory), OFFLINE_MAP_DIR, and the S3 endpoint and
+// credentials with S3_BUCKET_OFFLINE_MAP.
+func offlineMapStoreConfig(cfg *config.Config) offlinemap.StoreConfig {
+	return offlinemap.StoreConfig{
+		Kind: cfg.OfflineMapStoreKind(),
+		Dir:  cfg.OfflineMapDir,
+		S3: offlinemap.S3Config{
+			Endpoint:       cfg.S3Endpoint,
+			AccessKey:      cfg.S3AccessKey,
+			SecretKey:      cfg.S3SecretKey,
+			Region:         cfg.S3Region,
+			ForcePathStyle: cfg.S3ForcePathStyle,
+			Bucket:         cfg.S3BucketOfflineMap,
+		},
+	}
 }
 
 // servingShutdown are the steps of an orderly stop of the HTTP listener and
