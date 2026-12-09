@@ -144,7 +144,7 @@ func ParseMaintenanceWindow(v string) (MaintenanceWindow, error) {
 
 // GeodataFeatureKeys lists the features of a geodata area (geodata.AllFeatures,
 // kept in sync by a test there; duplicated here to avoid an import cycle).
-var GeodataFeatureKeys = []string{"osm_data", "elevation", "routing_brouter", "routing_badrouter", "coverage"}
+var GeodataFeatureKeys = []string{"osm_data", "elevation", "routing_brouter", "routing_badrouter", "coverage", "offline_map"}
 
 // GeodataDefaults is the value of the geodata.defaults setting: the features
 // and the automatic-update switch the dialog preselects for a new area.
@@ -155,7 +155,8 @@ type GeodataDefaults struct {
 }
 
 // DefaultGeodataDefaults is the stored default of geodata.defaults: every
-// feature, automatic updates on.
+// feature except offline_map (a new area gets no offline map unless an admin
+// makes it part of the server standard), automatic updates on.
 const DefaultGeodataDefaults = `{"features":["osm_data","elevation","routing_brouter","routing_badrouter","coverage"],"auto_update":true}`
 
 // ParseGeodataDefaults parses and validates a geodata.defaults value: both

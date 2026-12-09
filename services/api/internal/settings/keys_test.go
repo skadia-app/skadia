@@ -1,6 +1,9 @@
 package settings
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestAllKeysIncludesLibraryKeys(t *testing.T) {
 	expected := []string{
@@ -98,9 +101,15 @@ func TestGeodataDefaultsValidation(t *testing.T) {
 	if err := kd.Validate(kd.Default); err != nil {
 		t.Fatalf("default invalid: %v", err)
 	}
+	// Every feature except offline_map: new areas get no offline map unless
+	// an admin changes the server standard.
 	d, err := ParseGeodataDefaults(kd.Default)
-	if err != nil || !d.AutoUpdate || len(d.Features) != len(GeodataFeatureKeys) {
-		t.Fatalf("parse default = %+v, %v", d, err)
+	wantFeatures := slices.DeleteFunc(slices.Clone(GeodataFeatureKeys), func(f string) bool { return f == "offline_map" })
+	if err != nil || !d.AutoUpdate || !slices.Equal(d.Features, wantFeatures) {
+		t.Fatalf("parse default = %+v, %v; want features %v", d, err, wantFeatures)
+	}
+	if err := kd.Validate(`{"features":["offline_map"],"auto_update":true}`); err != nil {
+		t.Fatalf("map only rejected: %v", err)
 	}
 	if err := kd.Validate(`{"features":["routing_brouter"],"auto_update":false}`); err != nil {
 		t.Fatalf("subset rejected: %v", err)
