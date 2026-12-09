@@ -54,15 +54,15 @@ func TestReprocessAfterEditKeepsWindowFileValues(t *testing.T) {
 		name string
 		// edited lists the metrics whose file value the edit derives from
 		// the window. Part 1 of the split starts at the recording's first
-		// point, which carries no cumulative distance in this GPX, so its
-		// window has no distance and keeps the imported one.
+		// point, which carries no cumulative distance in this GPX; its
+		// distance runs from the first window point that has one.
 		edited []string
 		edit   func(id string)
 	}{
 		{"trim", []string{"distance", "moving_time"}, func(id string) {
 			f.postEdit(t, "trim", id, map[string]string{"trim_start": from.Format(time.RFC3339), "trim_end": to.Format(time.RFC3339)})
 		}},
-		{"split", []string{"moving_time"}, func(id string) {
+		{"split", []string{"distance", "moving_time"}, func(id string) {
 			f.postEdit(t, "split", id, map[string]string{"split_at": to.Format(time.RFC3339)})
 		}},
 	} {
