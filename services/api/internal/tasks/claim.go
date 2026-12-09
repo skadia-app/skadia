@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -145,7 +144,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		vols = v
 	}
 	for _, v := range vols {
-		if !slices.Contains(e.cfg.Volumes, v) {
+		if !e.hasVolume(v) {
 			return claimSkipped, s.ID, nil
 		}
 	}
@@ -181,8 +180,9 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		}
 	}
 
-	// 2. Maintenance window for geodata runs no admin requested.
-	if def.Resource == ResourceGeodata && !s.IgnoreWindowOnce {
+	// 2. Maintenance window for geodata and offline map runs no admin
+	// requested.
+	if windowApplies(def.Resource) && !s.IgnoreWindowOnce {
 		w := effectiveWindow(e.cfg.Settings)
 		zone, loc := EffectiveTimezone(e.cfg.Settings)
 		if w.Enabled && !WindowOpenAt(w, loc, now) {
@@ -321,6 +321,11 @@ func (e *Engine) resourceFree(ctx context.Context, tx pgx.Tx, class string) (boo
 		var n int
 		err := tx.QueryRow(ctx, `SELECT count(*) FROM background_jobs WHERE status = 'running' AND resource_class = 'user_bulk'`).Scan(&n)
 		return n < 2, err
+	case ResourceOfflineMap:
+		// One run cluster-wide; geodata runs do not count.
+		var busy bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM background_jobs WHERE status = 'running' AND resource_class = 'offline_map')`).Scan(&busy)
+		return !busy, err
 	}
 	return true, nil
 }
