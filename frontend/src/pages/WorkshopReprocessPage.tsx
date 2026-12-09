@@ -25,7 +25,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import PlanRecomputeDialog from '@/components/tasks/PlanRecomputeDialog'
 import TaskScheduleEditor from '@/pages/settings/TaskScheduleEditor'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { getTaskApiErrorText } from '@/lib/taskLabels'
+import { getRecomputeStartErrorText, getRunMessage, getSkipReasonText, getTaskApiErrorText } from '@/lib/taskLabels'
 import { browserTimeZone, type ScheduleFrequency } from '@/lib/taskSchedule'
 
 type ReprocessMode = 'all' | 'selection'
@@ -33,6 +33,9 @@ const SELECTION_PAGE_SIZE = 100
 
 /** Status refresh while a started recompute waits for a worker or runs. */
 export const RECOMPUTE_STATUS_POLL_MS = 2000
+
+/** Retry rhythm after a failed status refresh of a recompute that was active. */
+export const RECOMPUTE_STATUS_ERROR_POLL_MS = 30_000
 
 /** Users plan recurring recomputes weekly or monthly. */
 const RECURRING_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly']
@@ -44,6 +47,11 @@ type PlanState = { kind: 'once' | 'recurring'; params: UserScheduleParams } | nu
 
 function isActive(status: RecomputeStatus | undefined): boolean {
   return status?.status === 'waiting' || status?.status === 'running'
+}
+
+/** A run that ended, however it ended. */
+function isFinished(status: RecomputeStatus | undefined): boolean {
+  return status?.status === 'completed' || status?.status === 'failed' || status?.status === 'skipped'
 }
 
 const secondaryButtonClass =
@@ -96,18 +104,26 @@ export default function WorkshopReprocessPage() {
 
   // The recompute this page follows. Without a start here it shows the
   // user's latest one while it waits or runs (e.g. after coming back).
-  const { data: recomputeStatus } = useQuery({
+  // Nothing polls while no recompute is active: one that starts later (a
+  // schedule, a map update) refreshes this query (see useActiveJobs).
+  const statusQuery = useQuery({
     queryKey: ['recompute-status', userId, tracking?.scheduleId ?? 'latest'],
     queryFn: () => fetchRecomputeStatus(tracking?.scheduleId),
-    refetchInterval: query => (isActive(query.state.data) ? RECOMPUTE_STATUS_POLL_MS : false),
+    refetchInterval: query => {
+      if (!isActive(query.state.data)) return false
+      return query.state.status === 'error' ? RECOMPUTE_STATUS_ERROR_POLL_MS : RECOMPUTE_STATUS_POLL_MS
+    },
     staleTime: 0,
     retry: false,
   })
+  // After a failed refresh the last answer is out of date: do not show it as
+  // current, say that the state is unknown and try again, slowly.
+  const statusFailed = statusQuery.isError
+  const recomputeStatus = statusFailed ? undefined : statusQuery.data
   const recomputeActive = isActive(recomputeStatus)
   const showStatus =
-    recomputeStatus !== undefined &&
-    (recomputeActive ||
-      (tracking !== null && (recomputeStatus.status === 'completed' || recomputeStatus.status === 'failed')))
+    recomputeStatus !== undefined && (recomputeActive || (tracking !== null && isFinished(recomputeStatus)))
+  const showStatusError = statusFailed && (tracking !== null || isActive(statusQuery.data))
 
   // Minimum rhythm and timing kinds of the recompute users schedule.
   const { data: userTasks } = useQuery({
@@ -149,7 +165,7 @@ export default function WorkshopReprocessPage() {
       addToast({
         type: 'error',
         title: t('workshopOperations.reprocess.toasts.startFailedTitle'),
-        message: getTaskApiErrorText(err),
+        message: getRecomputeStartErrorText(err) ?? getTaskApiErrorText(err),
         duration: 0,
       })
     },
@@ -530,6 +546,7 @@ export default function WorkshopReprocessPage() {
           </div>
 
           {showStatus && recomputeStatus && <RecomputeStatusNote status={recomputeStatus} />}
+          {showStatusError && <RecomputeStatusError onRetry={() => void statusQuery.refetch()} />}
         </div>
 
         {/* Confirmation dialog */}
@@ -606,19 +623,43 @@ export default function WorkshopReprocessPage() {
   )
 }
 
-/** State of the followed recompute: waiting for a worker, its progress, or its outcome. */
+/** The state of the followed recompute could not be read. */
+function RecomputeStatusError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200"
+    >
+      <span>{t('workshopOperations.reprocess.status.loadError')}</span>
+      <button type="button" onClick={onRetry} className="font-medium underline cursor-pointer">
+        {t('common.retry')}
+      </button>
+    </div>
+  )
+}
+
+/** Run code with which the scheduler ends a run that was stopped on request. */
+const CANCELLED_CODE = 'cancelled'
+
+/**
+ * State of the followed recompute: waiting for a worker, its progress, or
+ * its outcome. A stopped run reads as cancelled and a skipped one gives its
+ * reason; neither is shown as a failure.
+ */
 function RecomputeStatusNote({ status }: { status: RecomputeStatus }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   if (status.status === 'idle') return null
 
   let state: string
   let detail: string | null = null
+  let tone: 'neutral' | 'failed' = 'neutral'
   if (status.status === 'waiting') {
     state = t('workshopOperations.reprocess.waitingForStart')
     detail = t('workshopOperations.reprocess.status.waitingHint')
   } else {
     const params = { processed: status.processed, failed: status.errors, total: status.total }
-    const runMessage = status.message_code && i18n.exists(status.message_code) ? t(status.message_code, params) : null
+    const message = getRunMessage({ message_code: status.message_code ?? null, params })?.text ?? null
     if (status.status === 'running') {
       state =
         status.total > 0
@@ -627,15 +668,21 @@ function RecomputeStatusNote({ status }: { status: RecomputeStatus }) {
       if (status.errors > 0) detail = t('workshopOperations.reprocess.errorCount', { count: status.errors })
     } else if (status.status === 'completed') {
       state = t('workshopOperations.reprocess.status.completed')
-      detail = runMessage ?? t('workshopOperations.reprocess.run.done', params)
+      detail = message ?? t('workshopOperations.reprocess.run.done', params)
+    } else if (status.status === 'skipped') {
+      state = t('workshopOperations.reprocess.status.skipped')
+      detail = getSkipReasonText(status.message_code)
+    } else if (status.message_code === CANCELLED_CODE) {
+      state = t('workshopOperations.reprocess.status.cancelled')
     } else {
       state = t('workshopOperations.reprocess.status.failed')
-      detail = runMessage
+      detail = message
+      tone = 'failed'
     }
   }
 
   const busy = status.status === 'waiting' || status.status === 'running'
-  const failed = status.status === 'failed'
+  const failed = tone === 'failed'
   return (
     <div
       role="status"
