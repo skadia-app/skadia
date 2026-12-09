@@ -31,6 +31,9 @@ type outcome struct {
 	// permanent marks an ordinary failure the task reported as
 	// PermanentError: never retried.
 	permanent bool
+	// notified marks an ordinary failure the task reported as
+	// NotifiedError: its final failure sends no generic notification.
+	notified bool
 }
 
 func (o outcome) errorText() string {
@@ -111,7 +114,7 @@ func classify(runErr error, panicked bool, ctx context.Context) outcome {
 			return outcome{kind: outcomeFailed, code: CodeCancelled}
 		}
 	}
-	return outcome{kind: outcomeFailed, text: runErr.Error(), permanent: IsPermanent(runErr)}
+	return outcome{kind: outcomeFailed, text: runErr.Error(), permanent: IsPermanent(runErr), notified: IsNotified(runErr)}
 }
 
 // runInfo is what completion knows about the run row it ended.
@@ -276,7 +279,7 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 			u.retryAttempt = 0
 			u.nextTrigger = nil
 			u.next = regularNext(s, def, now)
-			u.notify = o.code != CodeCancelled
+			u.notify = o.code != CodeCancelled && !o.notified
 		}
 	}
 	// A request made during the run wins in every branch but shutdown,
@@ -412,7 +415,7 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 				}
 			}
 		}
-	} else if c.out.kind == outcomeFailed && c.out.code != CodeCancelled {
+	} else if c.out.kind == outcomeFailed && c.out.code != CodeCancelled && !c.out.notified {
 		notify = true
 	}
 	if deleteRow {
