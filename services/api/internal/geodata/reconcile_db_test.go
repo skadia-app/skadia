@@ -50,12 +50,22 @@ type recReporter struct {
 	limits []time.Duration
 	phases []string
 	paused []bool
+	// msgs are the messages set, in order (an empty code removes one).
+	msgs []recMessage
+}
+
+type recMessage struct {
+	code   string
+	params map[string]any
 }
 
 func (r *recReporter) SetPhase(p string) { r.mu.Lock(); r.phases = append(r.phases, p); r.mu.Unlock() }
 func (r *recReporter) SetTotal(int64)    {}
 func (r *recReporter) SetProgress(int64) {}
-func (r *recReporter) SetMessage(string, map[string]any) {
+func (r *recReporter) SetMessage(code string, params map[string]any) {
+	r.mu.Lock()
+	r.msgs = append(r.msgs, recMessage{code, params})
+	r.mu.Unlock()
 }
 func (r *recReporter) BeginUnit(label string, limit time.Duration) {
 	r.mu.Lock()

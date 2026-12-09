@@ -209,12 +209,22 @@ func (e *Engine) ListTasks() []TaskInfo {
 // lastRunCols is appended to scheduleCols (and runningJobCol) where the API
 // shape needs the message of the last run.
 var lastRunCols = `(SELECT ` + runMessageCodeExpr + ` FROM background_jobs j WHERE j.id = s.last_job_id),
-	(SELECT j.metadata->'params' FROM background_jobs j WHERE j.id = s.last_job_id)`
+	(SELECT ` + runParamsExpr + ` FROM background_jobs j WHERE j.id = s.last_job_id)`
 
-// runMessageCodeExpr is a run's own message key, else the engine code of a
-// failure (columns of background_jobs aliased j).
-var runMessageCodeExpr = `COALESCE(j.metadata->>'message_code',
-	CASE WHEN j.status = 'failed' AND j.error = ANY('{` + engineCodesLiteral + `}'::text[]) THEN j.error END)`
+// runEngineFailureExpr is true for a run that failed with an engine code
+// (columns of background_jobs aliased j).
+var runEngineFailureExpr = `j.status = 'failed' AND j.error = ANY('{` + engineCodesLiteral + `}'::text[])`
+
+// runMessageCodeExpr is the message key of a run: the engine code of a
+// failure, else the run's own message key. The engine code wins: the run
+// may have set an informational message before it was cancelled, timed out
+// or stopped, and that message must not hide why it ended (columns of
+// background_jobs aliased j).
+var runMessageCodeExpr = `CASE WHEN ` + runEngineFailureExpr + ` THEN j.error ELSE j.metadata->>'message_code' END`
+
+// runParamsExpr is the params of runMessageCodeExpr's message: none for an
+// engine code, else the run's own.
+var runParamsExpr = `CASE WHEN ` + runEngineFailureExpr + ` THEN NULL ELSE j.metadata->'params' END`
 
 // scheduleView is a schedule row with what the API shape adds to it.
 type scheduleView struct {
@@ -614,7 +624,8 @@ func ParseRunCursor(c string) (time.Time, string, error) {
 func RunCursor(r Run) string { return r.StartedAt.UTC().Format(time.RFC3339Nano) + "," + r.ID }
 
 // engineCodes are error codes the engine stores; ListRuns reports them as
-// message_code when the run set no message of its own.
+// message_code of a failed run, before a message the run set itself
+// (runMessageCodeExpr).
 var engineCodes = []string{CodeCancelled, CodeTimeout, CodeDiskLow, CodeInterrupted, CodeShutdown, CodePanic, "ownership_lost", "insufficient_disk"}
 
 // engineCodesLiteral is engineCodes as the body of a text[] literal (the
@@ -622,7 +633,8 @@ var engineCodes = []string{CodeCancelled, CodeTimeout, CodeDiskLow, CodeInterrup
 var engineCodesLiteral = strings.Join(engineCodes, ",")
 
 // ListRuns returns engine runs newest first (GET /task-runs). message_code
-// is the run's own message key, else the engine code of a failure.
+// is the engine code of a failure, else the run's own message key
+// (runMessageCodeExpr).
 func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	limit := f.Limit
 	if limit <= 0 {
@@ -650,12 +662,11 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 	rows, err := e.pool.Query(ctx, `
 		SELECT id::text, task_key, schedule_id::text, triggered_by, attempt, status, phase,
 		       progress_current, progress_total, started_at, finished_at, error,
-		       COALESCE(metadata->>'message_code',
-		                CASE WHEN status = 'failed' AND error = ANY($9::text[]) THEN error END),
-		       metadata->'params', worker_id, cancellable,
+		       `+runMessageCodeExpr+`,
+		       `+runParamsExpr+`, worker_id, cancellable,
 		       COALESCE(metadata->'skipped' = 'true'::jsonb, false), metadata->>'skip_reason',
 		       status = 'running' AND cancel_requested_at IS NOT NULL
-		  FROM background_jobs
+		  FROM background_jobs j
 		 WHERE task_key IS NOT NULL
 		   AND ($1 = '' OR task_key = $1)
 		   AND ($2 = '' OR schedule_id = NULLIF($2, '')::uuid)
@@ -664,7 +675,7 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 		   AND ($6::timestamptz IS NULL OR (started_at, id) < ($6::timestamptz, $7::uuid))
 		 ORDER BY started_at DESC, id DESC
 		 LIMIT $8`,
-		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit, engineCodes)
+		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -205,7 +205,19 @@ func (r *runReporter) SetProgress(current int64) {
 	}
 }
 
+// SetMessage sets the message of the run (an i18n key and its params),
+// replacing an earlier one; an empty code removes it. A run that fails with
+// an ordinary error sets or removes its message before it returns, so that
+// an informational message set earlier does not stand for the failure. The
+// engine code of a failed run (cancelled, timeout, …) takes precedence over
+// the message anyway (runMessageCodeExpr).
 func (r *runReporter) SetMessage(code string, params map[string]any) {
+	if code == "" {
+		r.exec(`UPDATE background_jobs
+		           SET metadata = COALESCE(metadata, '{}'::jsonb) - 'message_code' - 'params',
+		               updated_at = now()` + reporterWhere)
+		return
+	}
 	if params == nil {
 		params = map[string]any{}
 	}
