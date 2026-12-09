@@ -99,13 +99,27 @@ export function routingFailureOf(result: unknown): RoutingFailure | null {
 export type RoutingEngine = 'badrouter' | 'brouter'
 
 /**
+ * A segment (or the saved line, from the first to the last waypoint) whose
+ * routing request failed, with the affected waypoints and request points.
+ */
+export interface FailedRouteSegment {
+  fromWaypointId: string
+  toWaypointId: string
+  noDataWaypointIds: string[]
+  noDataPoints: [number, number][]
+}
+
+/**
  * Why the last route calculation failed, as shown in the planner panel.
  * - `routing`: a routing request failed. `engine` is the router that was
- *   asked. `source` is `segment` for the segment between `fromWaypointId`
- *   and `toWaypointId`, `saved_route` when a loaded route's line could not be
- *   recomputed (the saved line stays; always with the built-in router).
- *   For `no_data`, `noDataWaypointIds` names the affected waypoints and
- *   `noDataPoints` holds every affected request point as [lat, lng].
+ *   asked. `source` is `segment` for a segment between two waypoints,
+ *   `saved_route` when a loaded route's line could not be recomputed (the
+ *   saved line stays; always with the built-in router). `segments` lists
+ *   every failed segment of the calculation (several when one calculation
+ *   found no data in several places); `fromWaypointId` / `toWaypointId` name
+ *   the latest one. For `no_data`, `noDataWaypointIds` names the affected
+ *   waypoints and `noDataPoints` holds every affected request point as
+ *   [lat, lng], over all `segments`.
  * - `unavailable`: the router is not available (already announced by a toast).
  * - `message`: any other failure, with a translated message.
  */
@@ -119,9 +133,42 @@ export type RouteCalculationError =
       toWaypointId: string
       noDataWaypointIds: string[]
       noDataPoints: [number, number][]
+      segments: FailedRouteSegment[]
     }
   | { kind: 'unavailable' }
   | { kind: 'message'; message: string }
+
+type RoutingCalculationError = Extract<RouteCalculationError, { kind: 'routing' }>
+
+/** The routing error of `segments` (at least one); the latest one names the error's own segment. */
+function routingErrorOf(
+  status: RoutingFailureStatus,
+  engine: RoutingEngine,
+  source: 'segment' | 'saved_route',
+  segments: FailedRouteSegment[],
+): RoutingCalculationError {
+  const latest = segments[segments.length - 1]
+  const seen = new Set<string>()
+  const noDataPoints = segments
+    .flatMap(seg => seg.noDataPoints)
+    .filter(([lat, lng]) => {
+      const key = `${lat},${lng}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  return {
+    kind: 'routing',
+    status,
+    engine,
+    source,
+    fromWaypointId: latest.fromWaypointId,
+    toWaypointId: latest.toWaypointId,
+    noDataWaypointIds: [...new Set(segments.flatMap(seg => seg.noDataWaypointIds))],
+    noDataPoints,
+    segments,
+  }
+}
 
 /**
  * Builds the error of a failed routing request. `points` are the request
@@ -136,19 +183,44 @@ function routingCalculationError(
   to: RouteWaypoint,
   points: [number, number][],
   waypointIdAt: (index: number) => string | undefined,
-): RouteCalculationError {
+): RoutingCalculationError {
   const indices = failure.pointIndices.filter(i => i < points.length)
   const ids = indices.map(waypointIdAt).filter((id): id is string => id !== undefined)
-  return {
-    kind: 'routing',
-    status: failure.status,
-    engine,
-    source,
-    fromWaypointId: from.id,
-    toWaypointId: to.id,
-    noDataWaypointIds: [...new Set(ids)],
-    noDataPoints: indices.map(i => points[i]),
+  return routingErrorOf(failure.status, engine, source, [
+    {
+      fromWaypointId: from.id,
+      toWaypointId: to.id,
+      noDataWaypointIds: [...new Set(ids)],
+      noDataPoints: indices.map(i => points[i]),
+    },
+  ])
+}
+
+/**
+ * The error after the failure `next` of a segment: when the segments of one
+ * calculation found no data in several places, `previous` (still shown, see
+ * `_calculateSegment`) and `next` are one error that names every place, so
+ * the link to the Daten tab covers them all. Any other failure replaces it.
+ */
+function withFailedSegment(
+  previous: RouteCalculationError | null,
+  next: RoutingCalculationError,
+): RoutingCalculationError {
+  if (
+    previous?.kind !== 'routing' ||
+    previous.source !== 'segment' ||
+    next.source !== 'segment' ||
+    previous.status !== 'no_data' ||
+    next.status !== 'no_data' ||
+    previous.engine !== next.engine
+  ) {
+    return next
   }
+  const latest = next.segments[next.segments.length - 1]
+  const earlier = previous.segments.filter(
+    seg => !(seg.fromWaypointId === latest.fromWaypointId && seg.toWaypointId === latest.toWaypointId),
+  )
+  return routingErrorOf(next.status, next.engine, next.source, [...earlier, ...next.segments])
 }
 
 /** Options of a single segment calculation. */
@@ -162,15 +234,28 @@ interface SegmentCalculationOptions {
   endpointsMoved?: boolean
 }
 
-/** Whether `err` is a routing failure that involves waypoint `wpId`. */
-function errorInvolvesWaypoint(err: RouteCalculationError | null, wpId: string): boolean {
-  return err?.kind === 'routing' && (err.fromWaypointId === wpId || err.toWaypointId === wpId)
+/**
+ * The error without the failed segments that match `drop` (a segment that
+ * was computed again, or no longer exists): null when none is left, the
+ * error itself when none matches or it is no routing error.
+ */
+function errorWithoutSegments(
+  err: RouteCalculationError | null,
+  drop: (seg: FailedRouteSegment) => boolean,
+): RouteCalculationError | null {
+  if (err?.kind !== 'routing') return err
+  const kept = err.segments.filter(seg => !drop(seg))
+  if (kept.length === err.segments.length) return err
+  return kept.length === 0 ? null : routingErrorOf(err.status, err.engine, err.source, kept)
 }
 
-/** Whether `err` is the failure of the segment between `fromId` and `toId`. */
-function errorIsSegment(err: RouteCalculationError | null, fromId: string, toId: string): boolean {
-  return err?.kind === 'routing' && err.fromWaypointId === fromId && err.toWaypointId === toId
-}
+/** Matches the failed segment between `fromId` and `toId`. */
+const isSegment = (fromId: string, toId: string) => (seg: FailedRouteSegment) =>
+  seg.fromWaypointId === fromId && seg.toWaypointId === toId
+
+/** Matches the failed segments that involve waypoint `wpId`. */
+const involvesWaypoint = (wpId: string) => (seg: FailedRouteSegment) =>
+  seg.fromWaypointId === wpId || seg.toWaypointId === wpId
 
 /**
  * Profile-gated namespace returned by useRoutePlanner.
@@ -1126,10 +1211,8 @@ export function useRoutePlanner() {
         ...s,
         isCalculating: true,
         calculationError:
-          s.calculationError?.kind === 'routing' &&
-          s.calculationError.source === 'segment' &&
-          !errorIsSegment(s.calculationError, from.id, to.id)
-            ? s.calculationError
+          s.calculationError?.kind === 'routing' && s.calculationError.source === 'segment'
+            ? errorWithoutSegments(s.calculationError, isSegment(from.id, to.id))
             : null,
       }))
       // Request points in request order: both routers get [from, to] here.
@@ -1149,14 +1232,9 @@ export function useRoutePlanner() {
           updateState(s => ({
             ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
             isCalculating: false,
-            calculationError: routingCalculationError(
-              failure,
-              engine,
-              'segment',
-              from,
-              to,
-              points,
-              i => waypointIds[i],
+            calculationError: withFailedSegment(
+              s.calculationError,
+              routingCalculationError(failure, engine, 'segment', from, to, points, i => waypointIds[i]),
             ),
           }))
           return
@@ -1222,7 +1300,7 @@ export function useRoutePlanner() {
             _statsCache: newCache,
             routeStats: nextRouteStats,
             isCalculating: false,
-            calculationError: errorIsSegment(s.calculationError, from.id, to.id) ? null : s.calculationError,
+            calculationError: errorWithoutSegments(s.calculationError, isSegment(from.id, to.id)),
             // Bug B: rendered geometry now reflects this engine — mark it as
             // the rendered engine and clear its dirty-flag.
             lastRenderedEngine: engine,
@@ -1242,14 +1320,17 @@ export function useRoutePlanner() {
         updateState(s => ({
           ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
           isCalculating: false,
-          calculationError: routingCalculationError(
-            { status: 'error', pointIndices: [] },
-            engine,
-            'segment',
-            from,
-            to,
-            points,
-            i => waypointIds[i],
+          calculationError: withFailedSegment(
+            s.calculationError,
+            routingCalculationError(
+              { status: 'error', pointIndices: [] },
+              engine,
+              'segment',
+              from,
+              to,
+              points,
+              i => waypointIds[i],
+            ),
           ),
         }))
       }
@@ -1343,7 +1424,7 @@ export function useRoutePlanner() {
         routeStats: null,
         _statsCache: {},
         // A failure of a segment that no longer exists is no longer shown.
-        calculationError: errorInvolvesWaypoint(s.calculationError, wpId) ? null : s.calculationError,
+        calculationError: errorWithoutSegments(s.calculationError, involvesWaypoint(wpId)),
       }
     })
     // Note: adjacent segment recalculation is triggered by the caller component
@@ -1407,7 +1488,7 @@ export function useRoutePlanner() {
         segments: newSegments,
         routeStats: null,
         _statsCache: newCache,
-        calculationError: errorIsSegment(s.calculationError, afterId, nextWp.id) ? null : s.calculationError,
+        calculationError: errorWithoutSegments(s.calculationError, isSegment(afterId, nextWp.id)),
       }
     })
   }, [])
@@ -1523,7 +1604,7 @@ export function useRoutePlanner() {
       return {
         ...prev,
         segments,
-        calculationError: errorIsSegment(prev.calculationError, key.from, key.to) ? null : prev.calculationError,
+        calculationError: errorWithoutSegments(prev.calculationError, isSegment(key.from, key.to)),
       }
     })
     // Phase D.2: the new offroad line gets its elevation from the DEM.
