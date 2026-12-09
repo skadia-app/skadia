@@ -413,6 +413,7 @@ func mountAPIRoutes(
 			r.Delete("/activities/{id}/value-decisions/{metric}/transition", h.DismissActivityValueTransition)
 			r.Get("/activities/{id}/value-check", h.GetActivityValueCheck)
 			r.Get("/activities/{id}/value-check/status", h.GetActivityValueCheckStatus)
+			r.Get("/activities/{id}/value-check/open-parts", h.GetActivityValueCheckOpenParts)
 			r.Get("/activities/{id}/streams", h.GetStreams)
 			r.Get("/activities/{id}/track", h.GetActivityTrack)
 			r.Get("/activities/{id}/developer-fields", h.GetActivityDeveloperFields)
