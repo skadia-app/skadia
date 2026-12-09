@@ -257,7 +257,7 @@ describe('AdminTasksSubTab', () => {
     render(<AdminTasksSubTab />, { wrapper })
     expect(
       await screen.findByText(
-        '1 von 2 Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten. Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.',
+        '1 von 2 Gebieten ist fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.',
       ),
     ).toBeInTheDocument()
     const detail = screen.getByText(/routing_landmarks_failed: landmark preprocessing: out of memory/)

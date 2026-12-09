@@ -10382,12 +10382,13 @@
       "routing_landmarks_stopped": "Se interrumpió el cálculo de los puntos de referencia. La próxima ejecución lo continúa.",
       "areas_failed_one": "{{count}} de {{total}} zonas ha fallado; la zona en Datos muestra el motivo.",
       "areas_failed_other": "{{count}} de {{total}} zonas han fallado; las zonas en Datos muestran el motivo.",
-      "areasFailedLandmarksToo": "También falló el cálculo de los puntos de referencia; la próxima ejecución lo vuelve a intentar.",
       "landmarks_failed_zero": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
       "landmarks_failed_one": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
       "landmarks_failed_other": "El cálculo de los puntos de referencia ha fallado {{count}} veces seguidas. Los próximos intentos serán más espaciados; revisa el registro del servidor.",
       "planned_change_refused": "El cambio programado de la zona «{{label}}» no era posible. {{reason}}",
-      "plannedChangeRefusedUnknown": "El servidor lo rechazó sin indicar un motivo conocido."
+      "plannedChangeRefusedUnknown": "El servidor lo rechazó sin indicar un motivo conocido.",
+      "areas_failedLandmarksToo_one": "{{count}} de {{total}} zonas ha fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos.",
+      "areas_failedLandmarksToo_other": "{{count}} de {{total}} zonas han fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -10475,7 +10476,6 @@
       "addedMany_one": "{{count}} zona añadida; se aplica en segundo plano.",
       "addedMany_other": "{{count}} zonas añadidas; se aplican en segundo plano.",
       "addFailed": "No se pudo añadir {{label}}: {{reason}}",
-      "addedBefore": "Ya añadidas: {{labels}}.",
       "selectVisible": "Seleccionar todas las mostradas",
       "clearSelection": "Quitar selección",
       "showSubdivisions": "Mostrar las subregiones de {{name}}",
@@ -10492,7 +10492,8 @@
       "removeOn": "Eliminar el",
       "removeLaterHint": "Por ejemplo para un viaje: la zona se elimina con sus datos cartográficos ese día. Hasta entonces puedes descartarlo en la fila de la zona.",
       "removalPlanned": "La eliminación el {{date}} está programada.",
-      "removalNotPlanned": "{{label}} se añadió, pero su eliminación no se programó"
+      "removalNotPlanned": "{{label}} se añadió, pero su eliminación no se programó",
+      "addFailedAfterOthers": "Ya añadidas: {{labels}}. No se pudo añadir {{label}}: {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Mapa para dibujar el recorte",
@@ -10960,10 +10961,11 @@
       "current": "actualizados, calculados el {{time}}.",
       "currentNoTime": "actualizados.",
       "outdated": "desactualizados porque han cambiado datos de enrutamiento. Una ejecución automática en la ventana de mantenimiento los vuelve a calcular.",
-      "failed": "El cálculo ha fallado.",
-      "failuresInRow_one": "{{count}} fallo hasta ahora.",
-      "failuresInRow_other": "{{count}} fallos seguidos.",
-      "retryAt": "Próximo intento no antes del {{time}}."
+      "failedNext_one": "El cálculo ha fallado. La próxima ejecución lo vuelve a intentar.",
+      "failedNext_other": "El cálculo ha fallado {{count}} veces seguidas. La próxima ejecución lo vuelve a intentar; revisa el registro del servidor.",
+      "failedRetry_one": "El cálculo ha fallado. El próximo intento será no antes del {{time}}.",
+      "failedRetry_other": "El cálculo ha fallado {{count}} veces seguidas. El próximo intento será no antes del {{time}}; revisa el registro del servidor.",
+      "stopped": "Se interrumpió el cálculo. La próxima ejecución lo continúa."
     },
     "prefillFeatureNotOffered_one": "Este servidor no ofrece la función «{{features}}». Por eso, una zona nueva no aporta sus datos.",
     "prefillFeatureNotOffered_other": "Este servidor no ofrece estas funciones: {{features}}. Por eso, una zona nueva no aporta sus datos."

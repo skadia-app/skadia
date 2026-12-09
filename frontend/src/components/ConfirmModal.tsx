@@ -3,7 +3,8 @@ import { ModalShell } from '@/components/ui/ModalShell'
 
 interface ConfirmModalProps {
   title: string
-  message: string
+  /** One paragraph, or several (each its own sentence group, never joined into one string). */
+  message: string | readonly string[]
   confirmLabel?: string
   cancelLabel?: string
   /** Tailwind classes for the confirm button (default: red destructive) */
@@ -35,7 +36,15 @@ export default function ConfirmModal({
     <ModalShell onClose={onClose} maxWidth="max-w-sm">
       <div className="space-y-4">
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{title}</h2>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">{message}</p>
+        {typeof message === 'string' ? (
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">{message}</p>
+        ) : (
+          <div className="space-y-2 text-sm text-neutral-600 dark:text-neutral-400">
+            {message.map(paragraph => (
+              <p key={paragraph}>{paragraph}</p>
+            ))}
+          </div>
+        )}
         <div className="flex justify-end gap-2 pt-2">
           <button
             onClick={onClose}

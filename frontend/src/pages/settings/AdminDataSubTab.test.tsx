@@ -438,7 +438,7 @@ describe('AdminDataSubTab', () => {
     }
     render(<AdminDataSubTab />, { wrapper })
     expect(await screen.findByTestId('landmarks-status')).toHaveTextContent(
-      /^Routing-Landmarken: Das Berechnen der Landmarken ist fehlgeschlagen\./,
+      'Routing-Landmarken: Das Berechnen ist fehlgeschlagen. Der nächste Lauf versucht es erneut.',
     )
   })
 

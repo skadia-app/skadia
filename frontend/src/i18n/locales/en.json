@@ -10382,12 +10382,13 @@
       "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it.",
       "areas_failed_one": "{{count}} of {{total}} areas failed; the area under Data shows why.",
       "areas_failed_other": "{{count}} of {{total}} areas failed; the areas under Data show why.",
-      "areasFailedLandmarksToo": "Computing the landmarks failed as well; the next run tries again.",
       "landmarks_failed_zero": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
       "landmarks_failed_one": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
       "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log.",
       "planned_change_refused": "The planned change of the area “{{label}}” was not possible. {{reason}}",
-      "plannedChangeRefusedUnknown": "The server refused it without giving a known reason."
+      "plannedChangeRefusedUnknown": "The server refused it without giving a known reason.",
+      "areas_failedLandmarksToo_one": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
+      "areas_failedLandmarksToo_other": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data."
     },
     "plan": {
       "title": "What happens",
@@ -10475,7 +10476,6 @@
       "addedMany_one": "{{count}} area added; it is applied in the background.",
       "addedMany_other": "{{count}} areas added; they are applied in the background.",
       "addFailed": "{{label}} could not be added: {{reason}}",
-      "addedBefore": "Already added: {{labels}}.",
       "selectVisible": "Select all shown",
       "clearSelection": "Clear selection",
       "showSubdivisions": "Show subregions of {{name}}",
@@ -10492,7 +10492,8 @@
       "removeOn": "Remove on",
       "removeLaterHint": "For a trip, for example: the area is removed with its map data on this day. Until then you can discard this in the area's row.",
       "removalPlanned": "The removal on {{date}} is planned.",
-      "removalNotPlanned": "{{label}} was added, but its removal was not planned"
+      "removalNotPlanned": "{{label}} was added, but its removal was not planned",
+      "addFailedAfterOthers": "Already added: {{labels}}. {{label}} could not be added: {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
@@ -10960,10 +10961,11 @@
       "current": "current, computed on {{time}}.",
       "currentNoTime": "current.",
       "outdated": "outdated because routing data changed. An automatic run in the maintenance window computes them again.",
-      "failed": "Computing them failed.",
-      "failuresInRow_one": "{{count}} failure so far.",
-      "failuresInRow_other": "{{count}} failures in a row.",
-      "retryAt": "Next attempt no earlier than {{time}}."
+      "failedNext_one": "Computing them failed. The next run tries again.",
+      "failedNext_other": "Computing them failed {{count}} times in a row. The next run tries again; check the server log.",
+      "failedRetry_one": "Computing them failed. The next attempt follows no earlier than {{time}}.",
+      "failedRetry_other": "Computing them failed {{count}} times in a row. The next attempt follows no earlier than {{time}}; check the server log.",
+      "stopped": "Computing them was interrupted. The next run continues it."
     },
     "prefillFeatureNotOffered_one": "This server does not offer the function “{{features}}”. A new area therefore does not provide its data.",
     "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data."

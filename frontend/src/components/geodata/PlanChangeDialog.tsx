@@ -279,7 +279,7 @@ export default function PlanChangeDialog({
           }
           message={
             kind === 'delete'
-              ? `${areaDeleteMessage(area, areas)} ${t('geodata.planned.todayState')}`
+              ? [...areaDeleteMessage(area, areas), t('geodata.planned.todayState')]
               : t('geodata.removeOSM.message')
           }
           confirmLabel={

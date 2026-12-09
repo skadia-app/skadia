@@ -453,9 +453,10 @@ export function plannedChangeNotification(
 
 /**
  * Text of the removal confirmation of `area`: what is deleted, which map
- * file is freed or kept for another area, and that grids stay.
+ * file is freed or kept for another area, and that grids stay; one
+ * paragraph each.
  */
-export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): string {
+export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): string[] {
   const parts = [i18n.t('geodata.delete.message')]
   for (const src of area.sources) {
     const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
@@ -465,7 +466,7 @@ export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): str
     }
   }
   parts.push(i18n.t('geodata.delete.gridsKept'))
-  return parts.join(' ')
+  return parts
 }
 
 export function stepLabel(step: string | null | undefined): string {

@@ -561,17 +561,19 @@ export default function AreaDialog({
         setSubmitError(errorText(err))
         return
       }
-      const reason = geodataApiErrorText(err.reason)
-      const failedText = t('geodata.dialog.addFailed', { label: regionLabel(err.regionId), reason })
+      const failed = { label: regionLabel(err.regionId), reason: geodataApiErrorText(err.reason) }
       if (err.created.length === 0) {
-        setSubmitError(failedText)
+        setSubmitError(t('geodata.dialog.addFailed', failed))
         return
       }
       // Keep only the regions that were not added; the added ones are areas now.
       invalidateAreas()
       setRegionIds(prev => prev.filter(id => !err.created.includes(id)))
       setSubmitError(
-        `${t('geodata.dialog.addedBefore', { labels: listFormat.format(err.created.map(regionLabel)) })} ${failedText}`,
+        t('geodata.dialog.addFailedAfterOthers', {
+          ...failed,
+          labels: listFormat.format(err.created.map(regionLabel)),
+        }),
       )
     },
   })
@@ -968,7 +970,7 @@ export default function AreaDialog({
       {confirmRemoval && removeOn && (
         <ConfirmModal
           title={t('geodata.planned.deleteConfirm.title', { label: addedNames(), date: formatDay(removeOn) })}
-          message={`${t('geodata.delete.message')} ${t('geodata.delete.gridsKept')}`}
+          message={[t('geodata.delete.message'), t('geodata.delete.gridsKept')]}
           confirmLabel={t('geodata.planned.addAndRemoveConfirm', { date: formatDay(removeOn) })}
           isPending={saveMutation.isPending}
           onConfirm={() => saveMutation.mutate()}
