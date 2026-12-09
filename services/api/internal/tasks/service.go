@@ -67,6 +67,12 @@ type Schedule struct {
 	RunningJobID        *string         `json:"running_job_id"`
 	RerunRequested      bool            `json:"rerun_requested"`
 	OwnerUserID         *string         `json:"owner_user_id,omitempty"`
+	// Owner names the owner of a user-scope schedule; nil for system ones.
+	Owner *Owner `json:"owner,omitempty"`
+	// Interactive marks the once schedule that carries a run its owner
+	// started directly (StartUserRun); such schedules are hidden from the
+	// owner's schedule list.
+	Interactive bool `json:"interactive,omitempty"`
 	// LastMessageCode and LastParams are the message of the last run, as
 	// Run.MessageCode and Run.Params report it; null and {} without one.
 	LastMessageCode *string         `json:"last_message_code"`
@@ -98,6 +104,15 @@ type Run struct {
 	// CancelRequested is true once a cancellation was requested for a
 	// running run; the owning worker stops it at its next heartbeat.
 	CancelRequested bool `json:"cancel_requested"`
+	// Owner names the user a user-scope run belongs to; nil for system runs.
+	Owner *Owner `json:"owner,omitempty"`
+}
+
+// Owner is the user a user-scope schedule or run belongs to.
+type Owner struct {
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name"`
 }
 
 // DisabledByServerConfig is TaskInfo.DisabledReasonCode of a task that the
@@ -165,6 +180,11 @@ type RunFilter struct {
 	IncludeHidden bool
 	Limit         int
 	Before        string // cursor "<started_at RFC3339>,<id>"
+	// UserID limits the list to the runs of one user (background_jobs.user_id).
+	UserID string
+	// Scope limits the list to system runs ("system") or to runs of any user
+	// ("user"); "" lists both.
+	Scope string
 }
 
 // ---------------------------------------------------------------------------
@@ -231,12 +251,32 @@ var runMessageCodeExpr = `CASE WHEN ` + runEngineFailureExpr + ` THEN j.error EL
 // engine code, else the run's own.
 var runParamsExpr = `CASE WHEN ` + runEngineFailureExpr + ` THEN NULL ELSE j.metadata->'params' END`
 
+// scheduleOwnerJoin joins the owner of a user-scope schedule (aliased s) as
+// u; scheduleOwnerCols selects its columns for scheduleView.
+const (
+	scheduleOwnerJoin = `LEFT JOIN users u ON s.scope = 'user' AND u.id = s.user_id`
+	scheduleOwnerCols = `u.id::text, u.username, u.display_name`
+)
+
 // scheduleView is a schedule row with what the API shape adds to it.
 type scheduleView struct {
 	scheduleRow
 	lastMessageCode *string
 	lastParams      []byte
+	ownerID         *string
+	ownerName       *string
+	ownerDisplay    *string
 }
+
+// viewDest returns the scan destinations of runningJobCol, lastRunCols and
+// scheduleOwnerCols, in this order, after scheduleCols.
+func (v *scheduleView) viewDest(running **string) []any {
+	return []any{running, &v.lastMessageCode, &v.lastParams, &v.ownerID, &v.ownerName, &v.ownerDisplay}
+}
+
+// scheduleViewSelect selects a scheduleView from task_schedules aliased s.
+var scheduleViewSelect = `SELECT ` + scheduleCols + `, ` + runningJobCol + `, ` + lastRunCols + `, ` + scheduleOwnerCols + `
+	FROM task_schedules s ` + scheduleOwnerJoin
 
 func (e *Engine) toScheduleView(v scheduleView) Schedule {
 	out := e.toSchedule(v.scheduleRow)
@@ -244,7 +284,26 @@ func (e *Engine) toScheduleView(v scheduleView) Schedule {
 	if len(v.lastParams) > 0 && string(v.lastParams) != "null" {
 		out.LastParams = v.lastParams
 	}
+	if v.ownerID != nil {
+		out.Owner = &Owner{ID: *v.ownerID, DisplayName: v.ownerDisplay}
+		if v.ownerName != nil {
+			out.Owner.Username = *v.ownerName
+		}
+	}
 	return out
+}
+
+// scanScheduleView scans one row selected with scheduleViewSelect.
+func (e *Engine) scanScheduleView(row rowScanner) (Schedule, error) {
+	var v scheduleView
+	var running *string
+	s, err := scanSchedule(row, v.viewDest(&running)...)
+	if err != nil {
+		return Schedule{}, err
+	}
+	s.RunningJobID = running
+	v.scheduleRow = s
+	return e.toScheduleView(v), nil
 }
 
 func (e *Engine) toSchedule(s scheduleRow) Schedule {
@@ -254,7 +313,7 @@ func (e *Engine) toSchedule(s scheduleRow) Schedule {
 		Params: s.Params, Timing: s.Timing, Enabled: s.Enabled, NextRunAt: s.NextRunAt, LastRunAt: s.LastRunAt,
 		LastStatus: s.LastStatus, LastError: s.LastError, LastJobID: s.LastJobID,
 		ConsecutiveFailures: s.ConsecutiveFailures, RunningJobID: s.RunningJobID,
-		RerunRequested: s.RerunRequested,
+		RerunRequested: s.RerunRequested, Interactive: s.Interactive,
 	}
 	if len(out.Params) == 0 {
 		out.Params = json.RawMessage("{}")
@@ -275,19 +334,11 @@ func (e *Engine) GetSchedule(ctx context.Context, id string) (Schedule, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return Schedule{}, notFound(ErrCodeNotFound)
 	}
-	var v scheduleView
-	var running *string
-	s, err := scanSchedule(e.pool.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`, `+lastRunCols+`
-		FROM task_schedules s WHERE s.id = $1::uuid`, id), &running, &v.lastMessageCode, &v.lastParams)
+	out, err := e.scanScheduleView(e.pool.QueryRow(ctx, scheduleViewSelect+` WHERE s.id = $1::uuid`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Schedule{}, notFound(ErrCodeNotFound)
 	}
-	if err != nil {
-		return Schedule{}, err
-	}
-	s.RunningJobID = running
-	v.scheduleRow = s
-	return e.toScheduleView(v), nil
+	return out, err
 }
 
 // ListSchedules returns the schedules of scope ("system", "user" or "" for both).
@@ -295,25 +346,25 @@ func (e *Engine) ListSchedules(ctx context.Context, scope string) ([]Schedule, e
 	if scope != "" && scope != ScopeSystem && scope != ScopeUser {
 		return nil, invalid(ErrCodeInvalidRequest, "scope must be system or user")
 	}
-	rows, err := e.pool.Query(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`, `+lastRunCols+`
-		FROM task_schedules s
+	return e.querySchedules(ctx, scheduleViewSelect+`
 		WHERE ($1 = '' OR s.scope = $1)
 		ORDER BY s.task_key, s.created_at, s.id`, scope)
+}
+
+// querySchedules runs a query that starts with scheduleViewSelect.
+func (e *Engine) querySchedules(ctx context.Context, sql string, args ...any) ([]Schedule, error) {
+	rows, err := e.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Schedule{}
 	for rows.Next() {
-		var running *string
-		var v scheduleView
-		s, err := scanSchedule(rows, &running, &v.lastMessageCode, &v.lastParams)
+		sched, err := e.scanScheduleView(rows)
 		if err != nil {
 			return nil, err
 		}
-		s.RunningJobID = running
-		v.scheduleRow = s
-		out = append(out, e.toScheduleView(v))
+		out = append(out, sched)
 	}
 	return out, rows.Err()
 }
@@ -322,6 +373,12 @@ func (e *Engine) ListSchedules(ctx context.Context, scope string) ([]Schedule, e
 // and validates.
 func (e *Engine) normalizeTiming(t Timing, now time.Time) (Timing, error) {
 	zone, _ := EffectiveTimezone(e.cfg.Settings)
+	return normalizeTimingIn(t, zone, now)
+}
+
+// normalizeTimingIn applies defaults with zone as the default zone and
+// validates.
+func normalizeTimingIn(t Timing, zone string, now time.Time) (Timing, error) {
 	n := t.Normalize(zone, now)
 	if err := n.Validate(); err != nil {
 		return n, invalid(ErrCodeInvalidTiming, "%s", strings.TrimPrefix(err.Error(), ErrInvalidTiming.Error()+": "))
@@ -550,13 +607,39 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
-	becameEnabled := enabled && !s.Enabled
+	st, err := planPatch(s, timing, enabled, timingChanged, running != nil, now)
+	if err != nil {
+		return Schedule{}, err
+	}
+	if err := writePatch(ctx, tx, s.ID, label, params, timing, st); err != nil {
+		return Schedule{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Schedule{}, err
+	}
+	e.Poke()
+	return e.GetSchedule(ctx, id)
+}
 
-	next, nextTrigger, rerun, retryAttempt := s.NextRunAt, s.NextTrigger, s.RerunRequested, s.RetryAttempt
-	active := running != nil
+// patchedState is the due state of a schedule after a PATCH.
+type patchedState struct {
+	enabled      bool
+	next         *time.Time
+	nextTrigger  *string
+	rerun        bool
+	retryAttempt int
+}
+
+// planPatch computes the due state of schedule s after a PATCH that leaves
+// it with timing and enabled (§4.5 enable / disable). active says whether a
+// run of it is running: completion then computes the next time.
+func planPatch(s scheduleRow, timing Timing, enabled, timingChanged, active bool, now time.Time) (patchedState, error) {
+	st := patchedState{enabled: enabled, next: s.NextRunAt, nextTrigger: s.NextTrigger, rerun: s.RerunRequested,
+		retryAttempt: s.RetryAttempt}
+	becameEnabled := enabled && !s.Enabled
 	switch {
 	case !enabled:
-		next, nextTrigger, rerun = nil, nil, false
+		st.next, st.nextTrigger, st.rerun = nil, nil, false
 	case active:
 		// Completion computes the next time from the (new) timing.
 	case becameEnabled || (timingChanged && s.NextTrigger == nil):
@@ -564,46 +647,50 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 		case KindInterval, KindCalendar:
 			n, err := NextRun(timing, now)
 			if err != nil {
-				return Schedule{}, invalid(ErrCodeInvalidTiming, "%v", err)
+				return st, invalid(ErrCodeInvalidTiming, "%v", err)
 			}
-			next = &n
+			st.next = &n
 		case KindOnce:
 			if timing.RunAt == nil || !timing.RunAt.After(now) {
 				if becameEnabled || timingChanged {
-					return Schedule{}, invalid(ErrCodeOncePast, "run_at lies in the past")
+					return st, invalid(ErrCodeOncePast, "run_at lies in the past")
 				}
 			}
-			next = timing.RunAt
+			st.next = timing.RunAt
 		case KindEvent:
 			if s.PendingEvent != nil {
-				next = &now
+				st.next = &now
 			} else {
-				next = nil
+				st.next = nil
 			}
 		}
 		if becameEnabled {
-			nextTrigger = nil
+			st.nextTrigger = nil
 		}
 	}
 	if becameEnabled {
 		// The retry chain of the failure before the disabling is over.
-		retryAttempt = 0
+		st.retryAttempt = 0
 	}
-	args := append([]any{s.ID, label, params, enabled, next, nextTrigger, rerun, retryAttempt}, timingArgs(timing)...)
+	return st, nil
+}
+
+// writePatch stores a patched schedule. Disabling a user-scope schedule
+// drops a pending event payload, so that it cannot fire after the schedule
+// is enabled again.
+func writePatch(ctx context.Context, tx pgx.Tx, id string, label *string, params []byte, timing Timing, st patchedState) error {
+	args := append([]any{id, label, params, st.enabled, st.next, st.nextTrigger, st.rerun, st.retryAttempt}, timingArgs(timing)...)
 	if _, err := tx.Exec(ctx, `
 		UPDATE task_schedules
 		   SET label = $2, params = $3::jsonb, enabled = $4, next_run_at = $5, next_trigger = $6,
 		       rerun_requested = $7, retry_attempt = $8, `+timingSetClause(9)+`,
 		       ignore_window_once = CASE WHEN $4 THEN ignore_window_once ELSE false END,
+		       pending_event = CASE WHEN NOT $4 AND scope = 'user' THEN NULL ELSE pending_event END,
 		       updated_at = now()
 		 WHERE id = $1::uuid`, args...); err != nil {
-		return Schedule{}, fmt.Errorf("update schedule: %w", err)
+		return fmt.Errorf("update schedule: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return Schedule{}, err
-	}
-	e.Poke()
-	return e.GetSchedule(ctx, id)
+	return nil
 }
 
 // DeleteSchedule deletes an admin-created system schedule.
@@ -677,6 +764,9 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 			return nil, invalid(ErrCodeInvalidRequest, "schedule_id must be a UUID")
 		}
 	}
+	if f.Scope != "" && f.Scope != ScopeSystem && f.Scope != ScopeUser {
+		return nil, invalid(ErrCodeInvalidRequest, "scope must be system or user")
+	}
 	hidden := e.cat.hiddenKeys()
 	if hidden == nil {
 		hidden = []string{}
@@ -687,27 +777,41 @@ func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
 		       `+runMessageCodeExpr+`,
 		       `+runParamsExpr+`, worker_id, cancellable,
 		       COALESCE(metadata->'skipped' = 'true'::jsonb, false), metadata->>'skip_reason',
-		       status = 'running' AND cancel_requested_at IS NOT NULL
+		       status = 'running' AND cancel_requested_at IS NOT NULL,
+		       o.owner_id::text, o.owner_name, o.owner_display
 		  FROM background_jobs j
+		  LEFT JOIN LATERAL (
+		       SELECT u.id AS owner_id, u.username AS owner_name, u.display_name AS owner_display FROM users u
+		        WHERE u.id = CASE WHEN j.user_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+		                          THEN j.user_id::uuid END) o ON true
 		 WHERE task_key IS NOT NULL
 		   AND ($1 = '' OR task_key = $1)
 		   AND ($2 = '' OR schedule_id = NULLIF($2, '')::uuid)
 		   AND ($3 = '' OR status = $3)
 		   AND ($4 OR NOT (task_key = ANY($5::text[])) OR status = 'failed')
 		   AND ($6::timestamptz IS NULL OR (started_at, id) < ($6::timestamptz, $7::uuid))
+		   AND ($9 = '' OR j.user_id = $9)
+		   AND ($10 = '' OR ($10 = 'system') = (j.user_id = '`+SystemUserID+`'))
 		 ORDER BY started_at DESC, id DESC
 		 LIMIT $8`,
-		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit)
+		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit, f.UserID, f.Scope)
 	if err != nil {
 		return nil, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Run, error) {
 		var x Run
 		var params []byte
+		var ownerID, ownerName, ownerDisplay *string
 		err := r.Scan(&x.ID, &x.TaskKey, &x.ScheduleID, &x.TriggeredBy, &x.Attempt, &x.Status, &x.Phase,
 			&x.ProgressCurrent, &x.ProgressTotal, &x.StartedAt, &x.FinishedAt, &x.Error,
 			&x.MessageCode, &params, &x.WorkerID, &x.Cancellable,
-			&x.Skipped, &x.SkipReason, &x.CancelRequested)
+			&x.Skipped, &x.SkipReason, &x.CancelRequested, &ownerID, &ownerName, &ownerDisplay)
+		if ownerID != nil {
+			x.Owner = &Owner{ID: *ownerID, DisplayName: ownerDisplay}
+			if ownerName != nil {
+				x.Owner.Username = *ownerName
+			}
+		}
 		if len(params) > 0 {
 			x.Params = params
 		} else {
