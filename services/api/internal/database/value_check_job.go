@@ -36,16 +36,142 @@ const JobTypeValueBulk = "value_bulk"
 // valueCheckJobBatch is the number of activities read per batch.
 const valueCheckJobBatch = 50
 
+// JobPhaseValueCheckPreview is the phase a value_check dry run carries from
+// its insert on, so a progress display never presents a preview as a data
+// change.
+const JobPhaseValueCheckPreview = "value_check_preview"
+
+// Origins of a value_check job: who asked for the run.
+const (
+	// ValueCheckOriginWorkshop: a re-check the user started over a
+	// selection of their activities.
+	ValueCheckOriginWorkshop = "workshop"
+	// ValueCheckOriginDeviceRule: applying a device's value rules to the
+	// device's activities.
+	ValueCheckOriginDeviceRule = "device_rule"
+)
+
 // ValueCheckJobParams are the run_params of a value_check job.
 type ValueCheckJobParams struct {
 	// UserID must equal the job's user (a job never touches another
 	// user's activities).
 	UserID string `json:"user_id"`
-	// ActivityIDs limits the run to these activities of the user; empty
-	// runs over all of them.
+	// Origin is ValueCheckOriginWorkshop or ValueCheckOriginDeviceRule.
+	// Jobs stored before the field existed carry none; they read as a
+	// device rule run when they list activities, else as a Workshop run.
+	Origin string `json:"origin"`
+	// DeviceID is the device whose rules a device rule run applies.
+	DeviceID string `json:"device_id,omitempty"`
+	// ActivityIDs limits the run to these activities of the user. Without
+	// ids and without Filter the run covers all of them.
 	ActivityIDs []string `json:"activity_ids,omitempty"`
-	// DryRun plans without writing and stores only the counts.
+	// Filter limits the run to the user's activities that match it; it is
+	// evaluated per batch, so matching activities imported during the run
+	// are included. ActivityIDs and Filter exclude each other.
+	Filter *ValueCheckFilter `json:"filter,omitempty"`
+	// DryRun writes no decision, column, review state, transition or
+	// queue row and no totals; it stores the counts and, best effort, the
+	// regenerable check-cache entries it computed, so the real run that
+	// follows a preview does not read the streams again.
 	DryRun bool `json:"dry_run"`
+}
+
+// ValueCheckFilter selects activities like the reprocess filter of the
+// activity list (ReprocessFilter, ListActivityIDsFiltered): every set
+// field must match; an empty field does not filter.
+type ValueCheckFilter struct {
+	SportTypes []string   `json:"sport_types,omitempty"`
+	Format     string     `json:"format,omitempty"`
+	Before     *time.Time `json:"before,omitempty"`
+	After      *time.Time `json:"after,omitempty"`
+}
+
+// ErrInvalidValueCheckParams: the params of a value_check run are not valid
+// (ids and filter together, an unknown origin, a malformed id, or another
+// user's params).
+var ErrInvalidValueCheckParams = errors.New("invalid value check params")
+
+// normalize checks the params of userID's run and fills in the origin of a
+// job stored before origins existed. The returned error's text is the
+// job's failure message.
+func (p *ValueCheckJobParams) normalize(userID string) error {
+	if p.UserID != "" && p.UserID != userID {
+		return errors.New("params user does not match the job user")
+	}
+	if len(p.ActivityIDs) > 0 && p.Filter != nil {
+		return errors.New("invalid params")
+	}
+	switch p.Origin {
+	case "":
+		p.Origin = ValueCheckOriginWorkshop
+		if len(p.ActivityIDs) > 0 {
+			p.Origin = ValueCheckOriginDeviceRule
+		}
+	case ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule:
+	default:
+		return errors.New("invalid params")
+	}
+	for _, id := range p.ActivityIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return errors.New("invalid activity id")
+		}
+	}
+	return nil
+}
+
+// valueCheckSelection is the one predicate on activities that selects the
+// activities of a value_check run, shared by its count, its batches and
+// CountValueCheckSelection. $1 is the user; $2–$6 are
+// valueCheckSelectionArgs. A NULL parameter does not filter.
+const valueCheckSelection = `user_id = $1::uuid
+	  AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+	  AND ($3::text[] IS NULL OR sport_type = ANY($3::text[]))
+	  AND ($4::text IS NULL OR original_file_format = $4::text)
+	  AND ($5::timestamptz IS NULL OR started_at < $5::timestamptz)
+	  AND ($6::timestamptz IS NULL OR started_at >= $6::timestamptz)`
+
+// valueCheckSelectionArgs returns $1–$6 of valueCheckSelection. Empty
+// lists and an empty format pass NULL, as ListActivityIDsFiltered skips
+// them.
+func valueCheckSelectionArgs(userID string, p ValueCheckJobParams) []any {
+	var ids, sports []string
+	var format *string
+	var before, after *time.Time
+	if len(p.ActivityIDs) > 0 {
+		ids = p.ActivityIDs
+	}
+	if f := p.Filter; f != nil {
+		if len(f.SportTypes) > 0 {
+			sports = f.SportTypes
+		}
+		if f.Format != "" {
+			format = new(f.Format)
+		}
+		before, after = f.Before, f.After
+	}
+	return []any{userID, ids, sports, format, before, after}
+}
+
+// CountValueCheckSelection counts the activities of userID a value_check
+// run with p would process right now. Invalid params return an error
+// wrapping ErrInvalidValueCheckParams.
+func (db *DB) CountValueCheckSelection(ctx context.Context, userID string, p ValueCheckJobParams) (int64, error) {
+	if _, err := uuid.Parse(userID); err != nil {
+		return 0, fmt.Errorf("%w: invalid user", ErrInvalidValueCheckParams)
+	}
+	if err := p.normalize(userID); err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrInvalidValueCheckParams, err)
+	}
+	return db.countValueCheckSelection(ctx, userID, p)
+}
+
+func (db *DB) countValueCheckSelection(ctx context.Context, userID string, p ValueCheckJobParams) (int64, error) {
+	var n int64
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activities WHERE `+valueCheckSelection,
+		valueCheckSelectionArgs(userID, p)...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count activities: %w", err)
+	}
+	return n, nil
 }
 
 // ValueCheckMetricCounts count, per metric, what a re-evaluation decided
@@ -54,8 +180,12 @@ type ValueCheckMetricCounts struct {
 	// Auto / DeviceRule: a new or changed decision of that origin.
 	Auto       int64 `json:"auto"`
 	DeviceRule int64 `json:"device_rule"`
-	// Hints: a shown hint.
+	// Hints: a shown hint after the run (a state, also counting hints
+	// that were shown before).
 	Hints int64 `json:"hints"`
+	// NewHints: a shown hint whose stored row has no review state yet (no
+	// row, or a row never shown nor confirmed), i.e. a hint the run adds.
+	NewHints int64 `json:"new_hints"`
 	// Removals: an automatic (auto or device_rule) decision is removed.
 	Removals int64 `json:"removals"`
 }
@@ -64,6 +194,7 @@ func (c *ValueCheckMetricCounts) add(o ValueCheckMetricCounts) {
 	c.Auto += o.Auto
 	c.DeviceRule += o.DeviceRule
 	c.Hints += o.Hints
+	c.NewHints += o.NewHints
 	c.Removals += o.Removals
 }
 
@@ -73,8 +204,8 @@ type ValueCheckJobCounts struct {
 	// Processed activities (including skipped multisport parents and
 	// failed ones).
 	Processed int64 `json:"processed"`
-	// Changed: activities whose effective totals changed (not in a dry
-	// run).
+	// Changed: activities whose effective totals changed, or would change
+	// in a dry run.
 	Changed int64 `json:"changed"`
 	// Errors: activities that could not be checked.
 	Errors int64 `json:"errors"`
@@ -124,7 +255,7 @@ func (c *ValueCheckJobCounts) addActivity(per map[valuecheck.Metric]ValueCheckMe
 	}
 	c.Activities.add(ValueCheckMetricCounts{
 		Auto: flag(sum.Auto), DeviceRule: flag(sum.DeviceRule),
-		Hints: flag(sum.Hints), Removals: flag(sum.Removals),
+		Hints: flag(sum.Hints), NewHints: flag(sum.NewHints), Removals: flag(sum.Removals),
 	})
 }
 
@@ -133,28 +264,39 @@ func (c *ValueCheckJobCounts) addActivity(per map[valuecheck.Metric]ValueCheckMe
 type ValueTotalsPreview struct {
 	// IsParent: a multisport parent; nothing is planned.
 	IsParent bool
-	Metrics  map[valuecheck.Metric]ValueCheckMetricCounts
+	// EffectiveChanged: a governed column would change (the same
+	// comparison as the write path).
+	EffectiveChanged bool
+	Metrics          map[valuecheck.Metric]ValueCheckMetricCounts
 }
 
 // PreviewActivityTotals plans the re-evaluation of an activity's stored
-// totals (ApplyActivityTotals without new file values) in a read-only
-// transaction: no locks, no cache write, no decision or column change.
+// totals (ApplyActivityTotals without new file values) without locks and
+// without changing a decision, column, review state, transition or queue
+// row. A check result it computes (also the speed summary completed from
+// the stream) is stored in the check cache best effort, so it runs in a
+// read-write transaction: the cache holds regenerable data only, and a
+// later real run then finds the result without reading the stream again.
 func (db *DB) PreviewActivityTotals(ctx context.Context, activityID string) (ValueTotalsPreview, error) {
 	var out ValueTotalsPreview
-	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return out, fmt.Errorf("begin value preview: %w", err)
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck // read only
-	p, err := prepareActivityTotalsTx(ctx, tx, activityID, TotalsOptions{}, preparePreview)
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	p, err := prepareActivityTotalsTx(ctx, tx, activityID, TotalsOptions{}, prepareDryRun)
 	if err != nil {
 		return out, err
 	}
 	if p.Act.IsParent {
 		out.IsParent = true
-		return out, nil
+	} else {
+		out.EffectiveChanged = len(changedMetrics(p.State.Columns, p.Plan.Columns)) > 0
+		out.Metrics = decisionCounts(p.State, p.Plan)
 	}
-	out.Metrics = decisionCounts(p.State, p.Plan)
+	if err := tx.Commit(ctx); err != nil {
+		return ValueTotalsPreview{}, fmt.Errorf("commit value preview: %w", err)
+	}
 	return out, nil
 }
 
@@ -181,6 +323,9 @@ func decisionCounts(st totalsState, plan totalsPlan) map[valuecheck.Metric]Value
 		}
 		if mp.Hint == valuecheck.HintShown {
 			c.Hints = 1
+			if st.Rows[m].ReviewState == "" {
+				c.NewHints = 1
+			}
 		}
 		out[m] = c
 	}
@@ -188,18 +333,26 @@ func decisionCounts(st totalsState, plan totalsPlan) map[valuecheck.Metric]Value
 }
 
 // RunValueCheckJob runs a claimed value_check job to its end: it walks the
-// user's activities in id order after the job's cursor, 50 per batch, and
-// re-evaluates each with ApplyActivityTotals (no file values; a bulk run)
-// or, in a dry run, with PreviewActivityTotals. After every batch, and
-// whenever a third of the lease has passed, it stores cursor, progress and
-// counts and renews the lease. Each step is idempotent (the check cache
-// and unchanged rows), so a takeover after a crash repeats at most the
-// steps after the last stored cursor.
+// selected activities of the user (valueCheckSelection) in id order after
+// the job's cursor, 50 per batch, and re-evaluates each with
+// ApplyActivityTotals (no file values; a bulk run) or, in a dry run, with
+// PreviewActivityTotals. After every batch, and whenever a third of the
+// lease has passed, it stores cursor, progress and counts and renews the
+// lease. Each step is idempotent (the check cache and unchanged rows), so a
+// takeover after a crash repeats at most the steps after the last stored
+// cursor.
 //
-// It returns ErrLeaseLost when another worker took the job over (the
-// worker must stop), ctx.Err() when ctx ended (the caller should release
-// the lease), and nil once the job is completed or failed, or released
-// for a later retry after a transient database failure.
+// Before every activity it reads the job row once: a cancel request
+// (RequestLeaseJobCancel) completes the job as cancelled with the counts of
+// the activities processed so far. Each activity is checked on its own, so
+// the activities finished before the cancel keep their result and the rest
+// stay as they were.
+//
+// It returns ErrLeaseLost when another worker took the job over or the job
+// is no longer running (the worker must stop), ctx.Err() when ctx ended
+// (the caller should release the lease), and nil once the job is
+// completed, cancelled or failed, or released for a later retry after a
+// transient database failure.
 func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID string, ttl time.Duration) error {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
@@ -212,20 +365,11 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 	if err := json.Unmarshal(job.Params, &params); err != nil {
 		return fail("invalid params")
 	}
-	if params.UserID != "" && params.UserID != job.UserID {
-		return fail("params user does not match the job user")
-	}
 	if _, err := uuid.Parse(job.UserID); err != nil {
 		return fail("invalid user")
 	}
-	for _, id := range params.ActivityIDs {
-		if _, err := uuid.Parse(id); err != nil {
-			return fail("invalid activity id")
-		}
-	}
-	var filter []string
-	if len(params.ActivityIDs) > 0 {
-		filter = params.ActivityIDs
+	if err := params.normalize(job.UserID); err != nil {
+		return fail(err.Error())
 	}
 
 	counts, ok, err := ValueCheckCountsFromMetadata(job.Metadata)
@@ -246,16 +390,12 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 	}
 
 	if job.ProgressTotal == 0 && job.Cursor == "" {
-		var total int64
 		if err := valueCheckJobFault("count"); err != nil {
 			return onErr(fmt.Errorf("count activities: %w", err))
 		}
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT count(*) FROM activities
-			WHERE user_id = $1::uuid
-			  AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))`,
-			job.UserID, filter).Scan(&total); err != nil {
-			return onErr(fmt.Errorf("count activities: %w", err))
+		total, err := db.countValueCheckSelection(ctx, job.UserID, params)
+		if err != nil {
+			return onErr(err)
 		}
 		if err := db.SetLeaseJobTotal(ctx, job.ID, workerID, total); err != nil {
 			return onErr(err)
@@ -275,7 +415,7 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 	}
 
 	for {
-		ids, err := db.valueCheckJobBatch(ctx, job.UserID, cursor, filter)
+		ids, err := db.valueCheckJobBatch(ctx, job.UserID, cursor, params)
 		if err != nil {
 			return onErr(err)
 		}
@@ -285,6 +425,21 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			cancel, err := db.leaseJobCancelRequested(ctx, job.ID, workerID)
+			if err != nil {
+				return onErr(err)
+			}
+			if cancel {
+				// Store cursor and progress with the final counts, then
+				// end the job; the user asked for it, so no notification.
+				if err := advance(); err != nil {
+					return onErr(err)
+				}
+				return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, LeaseJobCompletion{
+					Cancelled: true,
+					Metadata:  metadata(),
+				})
 			}
 			if err := db.valueCheckJobStep(ctx, id, params.DryRun, &counts); err != nil {
 				if ctx.Err() != nil {
@@ -297,6 +452,9 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 			counts.Processed++
 			progress++
 			cursor = id
+			if valueCheckJobAfterStepHook != nil {
+				valueCheckJobAfterStepHook(id)
+			}
 			if time.Since(lastAdvance) > ttl/3 {
 				if err := advance(); err != nil {
 					return onErr(err)
@@ -319,6 +477,10 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 // production.
 var valueCheckJobFaultHook func(stage string) error
 
+// valueCheckJobAfterStepHook is called after each processed activity in
+// tests (a seam to act between two activities); nil in production.
+var valueCheckJobAfterStepHook func(activityID string)
+
 func valueCheckJobFault(stage string) error {
 	if valueCheckJobFaultHook == nil {
 		return nil
@@ -332,19 +494,19 @@ func (db *DB) valueCheckJobError(ctx context.Context, job *LeaseJob, workerID st
 	return db.LeaseJobLoopError(ctx, job, workerID, retries, err, CompleteJobOptions{})
 }
 
-// valueCheckJobBatch returns the next activity ids of the user after
-// cursor in id order.
-func (db *DB) valueCheckJobBatch(ctx context.Context, userID, cursor string, filter []string) ([]string, error) {
+// valueCheckJobBatch returns the next selected activity ids of the user
+// after cursor in id order.
+func (db *DB) valueCheckJobBatch(ctx context.Context, userID, cursor string, p ValueCheckJobParams) ([]string, error) {
 	if err := valueCheckJobFault("list"); err != nil {
 		return nil, fmt.Errorf("list activities: %w", err)
 	}
+	args := append(valueCheckSelectionArgs(userID, p), cursor, valueCheckJobBatch)
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id::text FROM activities
-		WHERE user_id = $1::uuid
-		  AND ($2 = '' OR id > NULLIF($2, '')::uuid)
-		  AND ($3::uuid[] IS NULL OR id = ANY($3::uuid[]))
+		WHERE `+valueCheckSelection+`
+		  AND ($7 = '' OR id > NULLIF($7, '')::uuid)
 		ORDER BY id
-		LIMIT $4`, userID, cursor, filter, valueCheckJobBatch)
+		LIMIT $8`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list activities: %w", err)
 	}
@@ -363,6 +525,9 @@ func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun b
 			return err
 		}
 		if !p.IsParent {
+			if p.EffectiveChanged {
+				counts.Changed++
+			}
 			counts.addActivity(p.Metrics)
 		}
 		return nil

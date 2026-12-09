@@ -361,9 +361,12 @@ func TestLeaseJob_InvalidParamsFail(t *testing.T) {
 
 // --- value_check dry run --------------------------------------------------------
 
+// vtSnapshot is the user-visible state a dry run must not change: decision
+// rows, governed activity columns, value transitions and the derived
+// recompute queue. The check cache is regenerable and not part of it.
 type vtSnapshot struct {
-	Decisions, Cache, Activities string
-	DecisionRows, CacheRows      int
+	Decisions, Activities, Transitions, Queue string
+	DecisionRows                              int
 }
 
 func (e *vtEnv) snapshot() vtSnapshot {
@@ -375,18 +378,57 @@ func (e *vtEnv) snapshot() vtSnapshot {
 		e.t.Fatalf("snapshot decisions: %v", err)
 	}
 	if err := e.pool.QueryRow(e.ctx, `
-		SELECT count(*), COALESCE(md5(string_agg(c::text, '|' ORDER BY c.activity_id)), '')
-		FROM activity_value_check_cache c WHERE c.user_id = $1`, e.user).Scan(&s.CacheRows, &s.Cache); err != nil {
-		e.t.Fatalf("snapshot cache: %v", err)
-	}
-	if err := e.pool.QueryRow(e.ctx, `
 		SELECT COALESCE(md5(string_agg(concat_ws(',', a.id, a.distance_m, a.elevation_gain_m, a.elevation_loss_m,
 		                                    a.moving_time_s, a.avg_speed_ms, a.max_speed_ms,
 		                                    a.distance_source, a.elevation_source, a.streams_rev), '|' ORDER BY a.id)), '')
 		FROM activities a WHERE a.user_id = $1`, e.user).Scan(&s.Activities); err != nil {
 		e.t.Fatalf("snapshot activities: %v", err)
 	}
+	if err := e.pool.QueryRow(e.ctx, `
+		SELECT COALESCE(md5(string_agg(t::text, '|' ORDER BY t.activity_id, t.metric)), '')
+		FROM activity_value_transitions t WHERE t.user_id = $1`, e.user).Scan(&s.Transitions); err != nil {
+		e.t.Fatalf("snapshot transitions: %v", err)
+	}
+	if err := e.pool.QueryRow(e.ctx, `
+		SELECT COALESCE(md5(string_agg(q::text, '|' ORDER BY q.activity_id)), '')
+		FROM activity_derived_recompute_queue q WHERE q.user_id = $1`, e.user).Scan(&s.Queue); err != nil {
+		e.t.Fatalf("snapshot queue: %v", err)
+	}
 	return s
+}
+
+// runValueCheck inserts a value_check job with p, runs it to its end on
+// one worker and returns its id.
+func (e *vtEnv) runValueCheck(p ValueCheckJobParams, worker string) string {
+	e.t.Helper()
+	id := e.valueCheckJob(p)
+	j := e.claim(worker, time.Minute)
+	if j == nil || j.ID != id {
+		e.t.Fatalf("claim %s: %+v", id, j)
+	}
+	if err := e.db.RunValueCheckJob(e.ctx, j, worker, time.Minute); err != nil {
+		e.t.Fatalf("run %s: %v", worker, err)
+	}
+	return id
+}
+
+// countStreamLoads counts the streams loadValueCheckStream reads until the
+// test ends; the returned func reads the count so far.
+func countStreamLoads(t *testing.T) func() int {
+	t.Helper()
+	var mu sync.Mutex
+	n := 0
+	valueCheckStreamLoadHook = func(string) {
+		mu.Lock()
+		n++
+		mu.Unlock()
+	}
+	t.Cleanup(func() { valueCheckStreamLoadHook = nil })
+	return func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return n
+	}
 }
 
 func TestValueCheckJob_DryRunWritesNothingAndCounts(t *testing.T) {
@@ -424,20 +466,32 @@ func TestValueCheckJob_DryRunWritesNothingAndCounts(t *testing.T) {
 	if d := e.rows(rm)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
 		t.Fatalf("setup removal: %s", vtDecision(d))
 	}
+	if got := e.checkedActivities(); len(got) != 1 || !got[rm] {
+		t.Fatalf("setup cache rows %v, want only the removal's", got)
+	}
+	loads := countStreamLoads(t)
 
 	before := e.snapshot()
-	id := e.valueCheckJob(ValueCheckJobParams{DryRun: true})
-	j := e.claim("w-a", time.Minute)
-	if err := e.db.RunValueCheckJob(e.ctx, j, "w-a", time.Minute); err != nil {
-		t.Fatalf("dry run: %v", err)
-	}
+	id := e.runValueCheck(ValueCheckJobParams{DryRun: true}, "w-a")
 	if after := e.snapshot(); after != before {
 		t.Fatalf("dry run wrote:\nbefore %+v\nafter  %+v", before, after)
 	}
+	// The dry run stored the check results it computed (regenerable).
+	if got := e.checkedActivities(); len(got) != 8 {
+		t.Fatalf("dry run cached %d activities, want 8", len(got))
+	}
+	if loads() == 0 {
+		t.Fatal("cold dry run read no stream")
+	}
 	c := e.jobCounts(id)
-	want := ValueCheckMetricCounts{Auto: 3, DeviceRule: 1, Hints: 1, Removals: 1}
-	if !c.DryRun || c.Processed != 8 || c.Errors != 0 || c.Changed != 0 || c.Activities != want {
+	want := ValueCheckMetricCounts{Auto: 3, DeviceRule: 1, Hints: 1, NewHints: 1, Removals: 1}
+	if !c.DryRun || c.Processed != 8 || c.Errors != 0 || c.Activities != want {
 		t.Fatalf("dry run counts %+v", c)
+	}
+	// At least the 3 auto and the device_rule decisions and the removal
+	// change the distance.
+	if c.Changed < 5 {
+		t.Fatalf("dry run changed %d, want >= 5", c.Changed)
 	}
 	if c.Metrics[valuecheck.MetricDistance] != want {
 		t.Fatalf("distance counts %+v", c.Metrics[valuecheck.MetricDistance])
@@ -447,29 +501,73 @@ func TestValueCheckJob_DryRunWritesNothingAndCounts(t *testing.T) {
 	}
 	e.exec(`DELETE FROM background_jobs WHERE id = $1`, id)
 
-	// The real run decides what the dry run announced.
-	id = e.valueCheckJob(ValueCheckJobParams{})
-	j = e.claim("w-b", time.Minute)
-	if err := e.db.RunValueCheckJob(e.ctx, j, "w-b", time.Minute); err != nil {
-		t.Fatalf("run: %v", err)
+	// A second dry run on the warm cache reads no stream and counts the
+	// same.
+	warm := loads()
+	id = e.runValueCheck(ValueCheckJobParams{DryRun: true}, "w-a2")
+	if n := loads() - warm; n != 0 {
+		t.Fatalf("warm dry run read %d streams", n)
+	}
+	if c2 := e.jobCounts(id); c2.Activities != c.Activities || c2.Changed != c.Changed {
+		t.Fatalf("warm dry run counts %+v, first %+v", c2, c)
+	}
+	e.exec(`DELETE FROM background_jobs WHERE id = $1`, id)
+
+	// The real run decides what the dry run announced, without reading a
+	// stream in the job (the stream_recompute job it queues is separate).
+	warm = loads()
+	id = e.runValueCheck(ValueCheckJobParams{}, "w-b")
+	if n := loads() - warm; n != 0 {
+		t.Fatalf("real run after a warm dry run read %d streams", n)
 	}
 	rc := e.jobCounts(id)
-	// Changed: at least the 3 auto and the device_rule decisions change the distance.
-	if rc.DryRun || rc.Processed != 8 || rc.Errors != 0 || rc.Activities != want || rc.Changed < 4 {
-		t.Fatalf("run counts %+v", rc)
+	if rc.DryRun || rc.Processed != 8 || rc.Errors != 0 || rc.Activities != want || rc.Changed != c.Changed {
+		t.Fatalf("run counts %+v, dry run changed %d", rc, c.Changed)
 	}
 	if d := e.rows(rm)[valuecheck.MetricDistance]; d.Decision != nil {
 		t.Fatalf("removal not applied: %s", vtDecision(d))
 	}
-	// A second dry run finds nothing left to change.
+	// A dry run after the real run finds nothing left to change; the hint
+	// is still shown but no longer new.
 	e.exec(`DELETE FROM background_jobs WHERE id = $1`, id)
-	id = e.valueCheckJob(ValueCheckJobParams{DryRun: true})
-	j = e.claim("w-c", time.Minute)
-	if err := e.db.RunValueCheckJob(e.ctx, j, "w-c", time.Minute); err != nil {
-		t.Fatalf("second dry run: %v", err)
+	id = e.runValueCheck(ValueCheckJobParams{DryRun: true}, "w-c")
+	c3 := e.jobCounts(id)
+	if c3.Activities != (ValueCheckMetricCounts{Hints: 1}) || c3.Changed != 0 {
+		t.Fatalf("dry run after the real run counts %+v", c3)
 	}
-	if c := e.jobCounts(id); c.Activities.Auto != 0 || c.Activities.DeviceRule != 0 || c.Activities.Removals != 0 {
-		t.Fatalf("second dry run counts %+v", c)
+}
+
+// A cached result from before the speed summary is completed by a dry run
+// (the stream is read once); the next dry run reads no stream for it.
+func TestValueCheckJob_DryRunCompletesSpeedSummary(t *testing.T) {
+	e := newVTEnv(t)
+	e.setSwitch(true)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.activity(vtAct{})
+	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref)})
+	e.exec(`UPDATE activity_value_check_cache SET result = result - 'speeds' WHERE activity_id = $1`, id)
+	e.exec(`UPDATE activities SET max_speed_ms = 99 WHERE id = $1`, id)
+	loads := countStreamLoads(t)
+
+	before := e.snapshot()
+	job := e.runValueCheck(ValueCheckJobParams{DryRun: true}, "w-a")
+	if n := loads(); n != 1 {
+		t.Fatalf("dry run read %d streams, want 1", n)
+	}
+	if !e.cachedSpeeds(id) {
+		t.Fatal("dry run did not complete the cache row with the speed summary")
+	}
+	if e.snapshot() != before {
+		t.Fatal("dry run wrote user-visible state")
+	}
+	// The planned maximum speed differs from the drifted column.
+	if c := e.jobCounts(job); c.Changed != 1 {
+		t.Fatalf("dry run counts %+v", c)
+	}
+	e.exec(`DELETE FROM background_jobs WHERE id = $1`, job)
+	e.runValueCheck(ValueCheckJobParams{DryRun: true}, "w-b")
+	if n := loads(); n != 1 {
+		t.Fatalf("second dry run read %d more streams", n-1)
 	}
 }
 
