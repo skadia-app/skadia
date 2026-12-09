@@ -597,6 +597,7 @@ prepare_optional_runtime_dirs() {
             "$DATA_ROOT/ollama"
             "$DATA_ROOT/models"
             "$DATA_ROOT/tiles"
+            "$DATA_ROOT/offline-map"
             "$DATA_ROOT/profiles/badrouter"
         )
     fi
@@ -613,6 +614,7 @@ prepare_optional_runtime_dirs() {
 
     if [ "$DEPLOYMENT_PROFILE" = "full" ]; then
         prepare_api_writable_runtime_path "$DATA_ROOT/ml" 0755
+        prepare_api_writable_runtime_path "$DATA_ROOT/offline-map" 0755
     fi
 
     if [ -f "$DATA_ROOT/litellm/config.yaml" ]; then
@@ -711,6 +713,7 @@ dirs=(
     "$DATA_ROOT/disabled/dem"
     "$DATA_ROOT/disabled/routing"
     "$DATA_ROOT/disabled/tiles"
+    "$DATA_ROOT/disabled/offline-map"
     "$DATA_ROOT/disabled/badrouter"
 )
 for d in "${dirs[@]}"; do
@@ -1627,11 +1630,13 @@ case "$DEPLOYMENT_PROFILE" in
         env_set "DEM_DATA_DIR" "/data/disabled/dem"
         env_set "ROUTING_GRAPH_PATH" "/data/disabled/routing/graph.bin"
         env_set "TILES_DIR" "/data/disabled/tiles"
+        env_set "OFFLINE_MAP_DIR" "/data/disabled/offline-map"
         env_set "BADROUTER_PROFILE_DIR" "/data/disabled/badrouter"
         env_set "OSM_HOST_PATH" "$DATA_ROOT/disabled/osm"
         env_set "DEM_HOST_PATH" "$DATA_ROOT/disabled/dem"
         env_set "ROUTING_HOST_PATH" "$DATA_ROOT/disabled/routing"
         env_set "TILES_HOST_PATH" "$DATA_ROOT/disabled/tiles"
+        env_set "OFFLINE_MAP_HOST_PATH" "$DATA_ROOT/disabled/offline-map"
         env_set "BADROUTER_CONFIG_HOST_PATH" "$DATA_ROOT/disabled/badrouter"
         DEPLOYMENT_PROFILE_LABEL="Core"
         ;;
@@ -1643,11 +1648,13 @@ case "$DEPLOYMENT_PROFILE" in
         env_set "DEM_DATA_DIR" ""
         env_set "ROUTING_GRAPH_PATH" ""
         env_set "TILES_DIR" ""
+        env_set "OFFLINE_MAP_DIR" ""
         env_set "BADROUTER_PROFILE_DIR" ""
         env_set "OSM_HOST_PATH" ""
         env_set "DEM_HOST_PATH" ""
         env_set "ROUTING_HOST_PATH" ""
         env_set "TILES_HOST_PATH" ""
+        env_set "OFFLINE_MAP_HOST_PATH" ""
         env_set "BADROUTER_CONFIG_HOST_PATH" ""
         DEPLOYMENT_PROFILE_LABEL="Full"
         ;;
@@ -1929,6 +1936,7 @@ prompt_external_s3_settings() {
     prompt_value "S3_BUCKET" "Bucket for originals and media" "skadia-originals" required
     prompt_value "S3_BUCKET_EXPORTS" "Bucket for account exports" "skadia-exports" required
     prompt_value "S3_BUCKET_IMPORTS" "Bucket for account imports" "skadia-imports" required
+    prompt_value "S3_BUCKET_OFFLINE_MAP" "Bucket for the offline map (used only with OFFLINE_MAP_STORE=s3)" "skadia-offline-map"
     prompt_external_s3_path_style
     prompt_secret_value "S3_ACCESS_KEY" "Access key"
     prompt_secret_value "S3_SECRET_KEY" "Secret key"
@@ -2001,6 +2009,7 @@ if ! $_storage_already_set; then
             if ! env_is_set "S3_BUCKET"; then env_set "S3_BUCKET" "skadia-originals"; fi
             if ! env_is_set "S3_BUCKET_EXPORTS"; then env_set "S3_BUCKET_EXPORTS" "skadia-exports"; fi
             if ! env_is_set "S3_BUCKET_IMPORTS"; then env_set "S3_BUCKET_IMPORTS" "skadia-imports"; fi
+            if ! env_is_set "S3_BUCKET_OFFLINE_MAP"; then env_set "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"; fi
             if ! env_is_set "S3_EXPORTS_PREFIX"; then env_set "S3_EXPORTS_PREFIX" "gdpr/exports"; fi
             if ! env_is_set "S3_IMPORTS_PREFIX"; then env_set "S3_IMPORTS_PREFIX" "gdpr/imports"; fi
             if ! env_is_set "S3_REGION"; then env_set "S3_REGION" "us-east-1"; fi
@@ -2021,6 +2030,7 @@ if ! $_storage_already_set; then
             fi
             if ! env_is_set "S3_BUCKET_EXPORTS"; then env_set "S3_BUCKET_EXPORTS" "skadia-exports"; fi
             if ! env_is_set "S3_BUCKET_IMPORTS"; then env_set "S3_BUCKET_IMPORTS" "skadia-imports"; fi
+            if ! env_is_set "S3_BUCKET_OFFLINE_MAP"; then env_set "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"; fi
             if ! env_is_set "S3_EXPORTS_PREFIX"; then env_set "S3_EXPORTS_PREFIX" "gdpr/exports"; fi
             if ! env_is_set "S3_IMPORTS_PREFIX"; then env_set "S3_IMPORTS_PREFIX" "gdpr/imports"; fi
             if ! $QUIET; then

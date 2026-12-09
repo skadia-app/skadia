@@ -38,6 +38,7 @@ cat > "$tmp/.env" <<'ENV'
 S3_BUCKET=skadia-library
 S3_BUCKET_EXPORTS=custom-exports
 S3_BUCKET_IMPORTS=custom-imports
+S3_BUCKET_OFFLINE_MAP=custom-offline-map
 S3_BUCKET_ACTIVITY=skadia-activities
 S3_BUCKET_MEDIA=skadia-media
 S3_ACCESS_KEY=custom-key
@@ -122,7 +123,7 @@ printf '3\n' > "$SKADIA_TEST_COMMAND_LOG.version"
 [ "$(grep -c 'layout assign' "$SKADIA_TEST_COMMAND_LOG")" = "2" ] || fail "init-garage re-assigned a staged layout"
 assert_contains "compose exec -T garage /garage layout apply --version 4" "$SKADIA_TEST_COMMAND_LOG"
 
-for bucket in skadia-library custom-exports custom-imports skadia-activities skadia-media; do
+for bucket in skadia-library custom-exports custom-imports custom-offline-map skadia-activities skadia-media; do
     assert_contains "compose exec -T garage /garage bucket create $bucket" "$SKADIA_TEST_COMMAND_LOG"
     assert_contains "compose exec -T garage /garage bucket allow $bucket --read --write --key custom-key" "$SKADIA_TEST_COMMAND_LOG"
 done
@@ -152,6 +153,8 @@ chmod 0600 "$fresh/.env"
 assert_env_matches "$fresh/.env" "S3_ACCESS_KEY" '^GK[0-9a-f]{24}$'
 assert_env_matches "$fresh/.env" "S3_SECRET_KEY" '^[0-9a-f]{64}$'
 assert_contains "compose exec -T garage /garage bucket allow skadia-exports --read --write --key GK" "$fresh/commands.log"
+assert_contains "compose exec -T garage /garage bucket create skadia-offline-map" "$fresh/commands.log"
+assert_contains "compose exec -T garage /garage bucket allow skadia-offline-map --read --write --key GK" "$fresh/commands.log"
 rm -rf "$fresh"
 
 file_secrets="$(mktemp -d)"

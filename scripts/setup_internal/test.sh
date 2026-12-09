@@ -421,6 +421,8 @@ ENV
     assert_env "$tmp/.env" "DEM_DATA_DIR" "/data/disabled/dem"
     assert_env "$tmp/.env" "ROUTING_GRAPH_PATH" "/data/disabled/routing/graph.bin"
     assert_env "$tmp/.env" "TILES_DIR" "/data/disabled/tiles"
+    assert_env "$tmp/.env" "OFFLINE_MAP_DIR" "/data/disabled/offline-map"
+    assert_env "$tmp/.env" "OFFLINE_MAP_HOST_PATH" "./data/disabled/offline-map"
     assert_env "$tmp/.env" "BADROUTER_PROFILE_DIR" "/data/disabled/badrouter"
     assert_contains "Core includes: uploads/imports, media, GDPR, BRouter/RD5, heuristic lifts, AI agent" "$tmp/out"
     assert_contains "Core excludes: local OSM import, BadRouter, DEM, Coverage, offline maps, ML pipelines" "$tmp/out"
@@ -457,6 +459,8 @@ ENV
     [ -d "$tmp/data/library" ] || fail "core did not create library dir"
     [ -d "$tmp/data/brouter/segments" ] || fail "core did not create brouter segments dir"
     [ -d "$tmp/data/disabled/osm" ] || fail "core did not create disabled osm placeholder"
+    [ -d "$tmp/data/disabled/offline-map" ] || fail "core did not create disabled offline-map placeholder"
+    [ ! -d "$tmp/data/offline-map" ] || fail "core created full offline-map dir"
     [ ! -d "$tmp/data/garage/meta" ] || fail "core created local Garage meta dir"
     [ ! -d "$tmp/data/garage/data" ] || fail "core created local Garage data dir"
     [ ! -d "$tmp/data/osm" ] || fail "core created full OSM dir"
@@ -483,6 +487,10 @@ ENV
     [ -d "$tmp/data/garage/data" ] || fail "full local Garage did not create garage data dir"
     [ -d "$tmp/data/osm" ] || fail "full did not create OSM dir"
     [ -d "$tmp/data/dem" ] || fail "full did not create DEM dir"
+    [ -d "$tmp/data/offline-map" ] || fail "full did not create offline-map dir"
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "755" ] || fail "data/offline-map mode is not 755"
+    assert_env "$tmp/.env" "OFFLINE_MAP_DIR" ""
+    assert_env "$tmp/.env" "OFFLINE_MAP_HOST_PATH" ""
 }
 
 test_custom_data_root_does_not_create_project_data_root() {
@@ -1468,6 +1476,7 @@ test_api_writable_runtime_paths_keep_host_owner_for_keep_id() {
         && fail "setup must not podman-unshare chown fresh API/ML writable paths; keep-id maps the host owner to the container UID"
     [ "$(stat -c '%a' "$tmp/data/library")" = "755" ] || fail "data/library mode is not 755"
     [ "$(stat -c '%a' "$tmp/data/ml")" = "755" ] || fail "data/ml mode is not 755"
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "755" ] || fail "data/offline-map mode is not 755"
     [ "$(stat -c '%a' "$tmp/data/exports")" = "700" ] || fail "data/exports mode is not 700"
     [ "$(stat -c '%a' "$tmp/data/imports")" = "700" ] || fail "data/imports mode is not 700"
     [ ! -e "$tmp/data/litellm" ] || fail "setup must not create legacy data/litellm directory"
@@ -2461,20 +2470,37 @@ test_external_s3_interactive_prompts_for_settings() {
     printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
 
     # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 3 (external),
-    # endpoint, region, bucket, exports, imports, path style, access key, secret,
-    # SMTP skip, registration, admin skip.
-    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\naccess-id\nsecret-value\n2\n\n2\n' --reconfigure
+    # endpoint, region, bucket, exports, imports, offline map, path style,
+    # access key, secret, SMTP skip, registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\n\naccess-id\nsecret-value\n2\n\n2\n' --reconfigure
 
     assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-external"
     assert_env "$tmp/.env" "S3_ENDPOINT" "https://s3.example.invalid"
     assert_env "$tmp/.env" "S3_REGION" "eu-test-1"
     assert_env "$tmp/.env" "S3_BUCKET" "skadia-originals"
     assert_env "$tmp/.env" "S3_BUCKET_EXPORTS" "skadia-exports"
+    assert_env "$tmp/.env" "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"
     assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "true"
     assert_env "$tmp/.env" "S3_ACCESS_KEY" "access-id"
     assert_env "$tmp/.env" "S3_SECRET_KEY" "secret-value"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
     assert_not_contains "External S3 requires" "$tmp/out"
+}
+
+test_garage_selection_defaults_offline_map_bucket() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+    printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 2 (local
+    # Garage), SMTP skip, registration, admin skip, Garage init n.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n2\n\n2\nn\n' --reconfigure
+
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_env "$tmp/.env" "S3_BUCKET_EXPORTS" "skadia-exports"
+    assert_env "$tmp/.env" "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"
 }
 
 test_ml_prompt_no_longer_claims_s3_requirement() {
@@ -2605,6 +2631,7 @@ test_compose_wrapper_refreshes_build_metadata_with_private_env
 test_quiet_local_garage_runs_init_only_with_flag
 test_interactive_local_garage_offers_init
 test_external_s3_interactive_prompts_for_settings
+test_garage_selection_defaults_offline_map_bucket
 test_ml_prompt_no_longer_claims_s3_requirement
 test_setup_warns_when_legacy_litellm_config_exists
 
