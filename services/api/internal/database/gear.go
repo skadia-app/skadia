@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -1870,7 +1871,7 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
 		return nil, fmt.Errorf("validate rule: %w", err)
 	}
-	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches); err != nil {
+	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches, nil); err != nil {
 		return nil, err
 	}
 	// New rules are always active.
@@ -2041,8 +2042,39 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 			return nil, fmt.Errorf("validate rule: %w", err)
 		}
 	}
-	if err := validateRuleReferences(ctx, q, userID, actionsToCheck, branchesToCheck); err != nil {
+	// A schedule the rule already references is not checked again: the rule
+	// keeps its run_task action when that schedule was deleted, switched off
+	// or changed since, and execution answers with a rule warning. New
+	// references are checked in full.
+	_, storedGearIDs, storedScheduleIDs, storedErr := rules.ExtractReferencedActionIDs(currentActions, currentBranches)
+	if storedErr != nil {
+		storedGearIDs, storedScheduleIDs = nil, nil
+	}
+	if err := validateRuleReferences(ctx, q, userID, actionsToCheck, branchesToCheck, storedScheduleIDs); err != nil {
 		return nil, err
+	}
+	if update.Actions != nil || branchesSubmitted {
+		// A changed reference makes a warning about the old one stale.
+		_, gearIDs, scheduleIDs, err := rules.ExtractReferencedActionIDs(effective.Actions, effective.Branches)
+		if err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+		var stale []string
+		if storedErr != nil || !sameIDSet(storedGearIDs, gearIDs) {
+			stale = append(stale, GearRuleWarnings...)
+		}
+		if storedErr != nil || !sameIDSet(storedScheduleIDs, scheduleIDs) {
+			stale = append(stale, RunTaskRuleWarnings...)
+		}
+		if len(stale) > 0 {
+			if _, err := q.Exec(ctx, `
+				UPDATE automation_rules
+				   SET last_warning_at = NULL, last_warning_code = NULL, last_warning_message = NULL
+				 WHERE id = $1 AND user_id = $2 AND last_warning_code = ANY($3::text[])`,
+				id, userID, stale); err != nil {
+				return nil, fmt.Errorf("clear stale rule warning: %w", err)
+			}
+		}
 	}
 	if isSystem {
 		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
@@ -2135,14 +2167,16 @@ var (
 // validateRuleReferences checks that every tag_id and gear_id referenced by
 // the given actions and branches belongs to userID, and that every
 // schedule_id (run_task) names a schedule a rule of userID may start: the
-// user's own user-scope schedule, not the hidden schedule of a direct start
-// and not an event schedule. Disabled schedules are accepted; the run is
-// refused when the rule fires.
-func validateRuleReferences(ctx context.Context, q Querier, userID string, actions, branches json.RawMessage) error {
+// user's own user-scope schedule of kind manual, interval or calendar, not
+// retired and not the hidden schedule of a direct start. Disabled schedules
+// are accepted; the run is refused when the rule fires. Schedule ids in
+// keptScheduleIDs (canonical, already stored in the rule) are not checked.
+func validateRuleReferences(ctx context.Context, q Querier, userID string, actions, branches json.RawMessage, keptScheduleIDs []string) error {
 	tagIDs, gearIDs, scheduleIDs, err := rules.ExtractReferencedActionIDs(actions, branches)
 	if err != nil {
 		return fmt.Errorf("validate rule: %w", err)
 	}
+	scheduleIDs = slices.DeleteFunc(scheduleIDs, func(id string) bool { return slices.Contains(keptScheduleIDs, id) })
 	if len(tagIDs) > 0 {
 		var n int
 		if err := q.QueryRow(ctx,
@@ -2172,7 +2206,7 @@ func validateRuleReferences(ctx context.Context, q Querier, userID string, actio
 		if err := q.QueryRow(ctx,
 			`SELECT COUNT(*) FROM task_schedules
 			  WHERE id = ANY($2::uuid[]) AND scope = 'user' AND user_id = $1::uuid
-			    AND NOT interactive AND kind <> 'event'`,
+			    AND NOT interactive AND NOT retired AND kind IN ('manual', 'interval', 'calendar')`,
 			userID, scheduleIDs,
 		).Scan(&n); err != nil {
 			return fmt.Errorf("validate rule schedule references: %w", err)
@@ -2404,13 +2438,19 @@ func (db *DB) IncrementRuleApplied(ctx context.Context, id string, userID string
 	return nil
 }
 
+// SetRuleWarning sets the rule's warning when its single slot is empty or
+// holds a warning of the same family (the same action): a warning another
+// action set stays until that action clears it, so the oldest unresolved
+// problem of another action stays visible and no action erases another's
+// warning, neither by clearing nor by overwriting.
 func (db *DB) SetRuleWarning(ctx context.Context, ruleID, userID, code, message string) error {
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE automation_rules
 			SET last_warning_at = NOW(), last_warning_code = $1, last_warning_message = $2
-			WHERE id = $3 AND user_id = $4`,
-			code, message, ruleID, userID)
+			WHERE id = $3 AND user_id = $4
+			  AND (last_warning_code IS NULL OR last_warning_code = ANY($5::text[]))`,
+			code, message, ruleID, userID, ruleWarningFamily(code))
 		return err
 	})
 	if err != nil {
@@ -2420,7 +2460,8 @@ func (db *DB) SetRuleWarning(ctx context.Context, ruleID, userID, code, message 
 }
 
 // ClearRuleWarningCode clears the rule's warning when its code is one of
-// codes, so that an action clears only the warnings it sets itself.
+// codes, so that an action clears only the warnings it sets itself (its
+// family, GearRuleWarnings or RunTaskRuleWarnings).
 func (db *DB) ClearRuleWarningCode(ctx context.Context, ruleID, userID string, codes ...string) error {
 	if len(codes) == 0 {
 		return nil
@@ -5133,4 +5174,17 @@ func (db *DB) FindComponentsByName(ctx context.Context, gearID, name string) ([]
 		return nil, fmt.Errorf("find components by name: %w", err)
 	}
 	return candidates, nil
+}
+
+// sameIDSet reports whether a and b hold the same distinct ids.
+func sameIDSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, id := range a {
+		if !slices.Contains(b, id) {
+			return false
+		}
+	}
+	return true
 }
