@@ -28,7 +28,7 @@ import (
 // The request counts the activities with a matching item and starts the
 // user's value_bulk job, which carries out every item through the same
 // write path as the single-activity value decision API
-// (applyUserValueDecision, AcknowledgeActivityValueDecision). A user
+// (applyBulkValueDecision, AcknowledgeActivityValueDecision). A user
 // decision and an availability fallback are never touched.
 
 // Problem codes of the bulk value actions.
@@ -86,9 +86,12 @@ type valueBulkResponse struct {
 // (invalid_value_metric), and for activity_ids that are empty, malformed,
 // more than 5000 or not all the user's activities (invalid_value_bulk_ids).
 // No matching item → 200 {"job_id": "", "activities": 0} without a job;
-// else 202 {"job_id", "activities": n} with n the activities with a
-// matching item now; 409 already_running with job_id while the user's
-// value_bulk job runs. Progress and counts: GET /value-jobs/{job_id}.
+// else 202 {"job_id", "activities": n} with n the activities that have an
+// item the action selects now. For apply_suggested these are the
+// activities with an open hint, including hints without a suggested
+// source, which the job then skips. 409 already_running with job_id while
+// the user's value_bulk job runs. Progress and counts: GET
+// /value-jobs/{job_id}.
 func (h *Handler) BulkValueDecisions(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -460,11 +463,11 @@ func (h *Handler) valueBulkActivity(ctx context.Context, userID string, action d
 				out.skipped++
 				continue
 			}
-			res, err = h.applyUserValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
+			res, err = h.applyBulkValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
 				Metric: m, Source: sug.Source, SourceActivityID: sug.SourceActivityID, IfVersion: &version,
 			})
 		case database.ValueBulkIgnore, database.ValueBulkRevertAuto:
-			res, err = h.applyUserValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
+			res, err = h.applyBulkValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
 				Metric: m, Source: valuecheck.SourceFile, IfVersion: &version,
 			})
 		}

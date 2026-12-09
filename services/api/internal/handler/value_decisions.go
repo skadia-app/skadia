@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,8 +35,9 @@ import (
 // metric's version as ETag; a request that needs background work (the
 // elevation model rewrite, the switch-back from it, or a re-read of the
 // original file) is recorded as a value transition and returns 202
-// {job_id, status: "started"}; value_check reports it as the metric's
-// transition until the job is done.
+// {job_id, status: "started"} (job_id absent when the job could not be
+// started; the runner starts it later); value_check reports it as the
+// metric's transition until the job is done.
 
 // Problem codes of the value decision API.
 const (
@@ -71,6 +73,9 @@ var valueDecisionSources = map[string]valuecheck.Source{
 	string(valuecheck.SourceGroup):     valuecheck.SourceGroup,
 	string(valuecheck.SourceDEM):       valuecheck.SourceDEM,
 }
+
+// valueDecisionMaxBody caps the PUT body ({source, source_activity_id}).
+const valueDecisionMaxBody = 4 << 10
 
 type putValueDecisionRequest struct {
 	Source           string `json:"source"`
@@ -162,14 +167,14 @@ func (h *Handler) PutActivityValueDecision(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req putValueDecisionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, valueDecisionMaxBody)).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
 	src, known := valueDecisionSources[req.Source]
 	if !known {
 		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request",
-			"source must be file, gps, recording or group", valueCodeInvalidSource, r.URL.Path)
+			"source must be file, gps, recording, group or dem", valueCodeInvalidSource, r.URL.Path)
 		return
 	}
 	if req.SourceActivityID != "" {
@@ -241,14 +246,30 @@ func (h *Handler) requestValueDecision(w http.ResponseWriter, r *http.Request, u
 		// The transition is committed; the runner's sweep starts the job.
 		slog.Error("value decision: start value transition job failed", "activity_id", activityID, "error", err)
 	}
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
+	httputil.WriteJSON(w, http.StatusAccepted, valueTransitionStarted(jobID, nil))
 }
 
-// applyUserValueDecision records the user's decision ud for one of the
-// user's activities: the single write path of the value decision API and
-// the bulk value actions. See applyUserValueDecisionWith.
-func (h *Handler) applyUserValueDecision(ctx context.Context, userID, activityID string, ud database.UserDecision) (database.RequestResult, error) {
-	return h.applyUserValueDecisionWith(ctx, userID, activityID, ud, database.ValueRequestOptions{})
+// valueTransitionStarted is the 202 body of a queued value transition:
+// status "started", the user's value_transition job id (GET
+// /value-jobs/{job_id} serves its status) and the extra members. job_id is
+// left out when the job could not be started after the commit; the
+// runner's sweep starts it, and GET …/value-check/status follows the
+// transition either way.
+func valueTransitionStarted(jobID string, extra map[string]string) map[string]string {
+	body := map[string]string{"status": "started"}
+	if jobID != "" {
+		body["job_id"] = jobID
+	}
+	maps.Copy(body, extra)
+	return body
+}
+
+// applyBulkValueDecision records the user's decision ud for one of the
+// user's activities from a bulk value action: the write path of the value
+// decision API (applyUserValueDecisionWith) with the change marked as part
+// of a batch (database.ValueRequestOptions.Bulk).
+func (h *Handler) applyBulkValueDecision(ctx context.Context, userID, activityID string, ud database.UserDecision) (database.RequestResult, error) {
+	return h.applyUserValueDecisionWith(ctx, userID, activityID, ud, database.ValueRequestOptions{Bulk: true})
 }
 
 // applyUserValueDecisionWith determines the request's options and records

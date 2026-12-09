@@ -1102,13 +1102,11 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			// The transition is committed; the runner's sweep starts the job.
 			slog.Error("split: start value transition job failed", "activity_id", activityID, "error", err)
 		}
-		httputil.WriteJSON(w, http.StatusAccepted, map[string]string{
-			"job_id":          jobID,
-			"status":          "started",
+		httputil.WriteJSON(w, http.StatusAccepted, valueTransitionStarted(jobID, map[string]string{
 			"activity_id":     activityID,
 			"new_activity_id": s.newID,
 			"split_at":        splitAt.UTC().Format(time.RFC3339),
-		})
+		}))
 		return
 	}
 	h.afterSplit(ctx, s, ch1, ch2)

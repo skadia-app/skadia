@@ -314,6 +314,7 @@ func TestValueBulk_Actions(t *testing.T) {
 			clear(fs.metas)
 			fs.metaMu.Unlock()
 
+			e.exec(`DELETE FROM activity_derived_recompute_queue WHERE activity_id = ANY($1::uuid[])`, m.all())
 			jobID := e.vbStart(map[string]string{"action": string(c.action)}, c.activities)
 			job, _, err := e.vbRun(e.ctx)
 			if err != nil || job.ID != jobID {
@@ -326,6 +327,17 @@ func TestValueBulk_Actions(t *testing.T) {
 			}
 			want := c.want(m)
 			e.vbCheck(before, m.all(), want)
+			if c.action == database.ValueBulkRevertAuto {
+				// The changed totals queue their derived recompute as part
+				// of a batch.
+				var n int
+				var allBulk bool
+				if err := e.pool.QueryRow(e.ctx, `
+					SELECT count(*), COALESCE(bool_and(bulk), false) FROM activity_derived_recompute_queue
+					WHERE activity_id = ANY($1::uuid[])`, []string{m.autoOpen, m.autoAcked}).Scan(&n, &allBulk); err != nil || n != 2 || !allBulk {
+					t.Fatalf("derived recompute rows %d, all bulk %t, %v; want 2 bulk rows", n, allBulk, err)
+				}
+			}
 
 			// .meta: refreshed for every user decision written, for nothing
 			// else (an acknowledgement writes no decision).
