@@ -577,6 +577,30 @@ func TestGeodataAPI_RowActions(t *testing.T) {
 		http.StatusBadRequest, geodataErrInvalidRequest)
 }
 
+// rebuild_outdated asks for the outdated derived cells of an area without
+// forcing every cell: it adds the op, sets the manual marker and requests a
+// run; an area without derived data is refused.
+func TestGeodataAPI_RebuildOutdatedAction(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.create("liechtenstein", "osm_data", "elevation", "coverage")
+	e.settle("liechtenstein")
+	e.create("slovenia", "elevation")
+	e.settle("slovenia")
+
+	runs := e.runs
+	rr := e.do(http.MethodPost, "/api/v1/admin/geodata/areas/liechtenstein/rebuild_outdated", "{}")
+	e.expect(rr, http.StatusAccepted, "")
+	a := decodeAs[GeodataAreaView](t, rr)
+	if !a.ManualRequest || a.State != areaStatePending || !slices.Equal(a.RequestedOps, []string{"rebuild_outdated"}) {
+		t.Fatalf("after rebuild_outdated: manual %v, state %q, ops %v", a.ManualRequest, a.State, a.RequestedOps)
+	}
+	if e.runs != runs+1 {
+		t.Errorf("runs = %d, want %d", e.runs, runs+1)
+	}
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/slovenia/rebuild_outdated", "{}"),
+		http.StatusUnprocessableEntity, geodataErrNothingToBuild)
+}
+
 func TestGeodataAPI_Plan(t *testing.T) {
 	e := newGeoTestEnv(t)
 	e.create("liechtenstein", "osm_data")

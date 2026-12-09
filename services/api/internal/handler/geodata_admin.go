@@ -664,15 +664,17 @@ type actionRequest struct {
 
 // areaActions are the row actions of POST /areas/{id}/{action}.
 var areaActions = map[string]func(context.Context, geodata.DB, string, geodata.ActionOptions) (geodata.Area, error){
-	"refresh":    geodata.RequestRefresh,
-	"redownload": geodata.RequestRedownload,
-	"rebuild":    geodata.RequestRebuild,
-	"reimport":   geodata.RequestReimport,
-	"retry":      geodata.Retry,
+	"refresh":          geodata.RequestRefresh,
+	"redownload":       geodata.RequestRedownload,
+	"rebuild":          geodata.RequestRebuild,
+	"rebuild_outdated": geodata.RequestRebuildOutdated,
+	"reimport":         geodata.RequestReimport,
+	"retry":            geodata.Retry,
 }
 
-// AreaAction runs a row action: refresh, redownload, rebuild, reimport or
-// retry. Each sets the manual marker and requests a run.
+// AreaAction runs a row action: refresh, redownload, rebuild,
+// rebuild_outdated, reimport or retry. Each sets the manual marker and
+// requests a run.
 // POST /api/v1/admin/geodata/areas/{id}/{action} → 202 Area.
 func (g *GeodataHandler) AreaAction(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
