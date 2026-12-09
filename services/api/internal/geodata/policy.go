@@ -2,11 +2,11 @@ package geodata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -76,8 +76,8 @@ func (p Policy) VersionEnv(env VersionEnv) VersionEnv {
 func DerivedRebuildOffered() []string { return slices.Clone(settings.OfferedDerivedRebuild) }
 
 // BRouterModesOffered returns the values of geodata.brouter_mode the
-// cluster offers: settings.OfferedBRouterModes, without build unless a task
-// worker that runs the geodata work recorded that it can build segments
+// cluster offers: settings.OfferedBRouterModes, without build unless the
+// geodata workers recorded that they can build segments
 // (ReadSegmentBuild).
 func BRouterModesOffered(buildAvailable bool) []string {
 	var out []string
@@ -195,7 +195,7 @@ func checkPolicyWrite(ctx context.Context, q settings.Querier, w settings.Write)
 		}
 		if !st.Available {
 			return &PolicyError{Code: CodeValueNotOffered,
-				Message: fmt.Sprintf("%v: %s %q: no task worker that runs the geodata work can build segments",
+				Message: fmt.Sprintf("%v: %s %q: not every geodata worker can build segments",
 					ErrNotOffered, BRouterModeKey, mode),
 				Params: map[string]any{"field": "brouter_mode", "value": mode}}
 		}
@@ -290,55 +290,230 @@ func lockedSegmentMode(ctx context.Context, q Querier) (string, error) {
 	return v, nil
 }
 
-// SegmentBuildKey is the server_settings key where the task worker that
-// runs the geodata work records at its start whether it can build segments
-// (value "true" or "false", updated_at when). It is a property of the
+// SegmentBuildKey is the server_settings key where every task worker that
+// runs the geodata work records at its start whether it can build
+// segments: a JSON object keyed by worker id, each entry {available,
+// recorded_at, hostname} (segmentBuildRecord). It is a property of the
 // cluster, not of the process reading it: every process answers the policy
 // from it. It is not a registered setting: it is written only through
-// RecordSegmentBuild.
+// RecordSegmentBuild and ForgetSegmentBuild.
 const SegmentBuildKey = "geodata.segment_build_available"
+
+// SegmentBuildSeenWithin is how long a geodata worker counts for the
+// capability of the cluster after it was last seen (its record, or the
+// heartbeat of its task_workers row): a worker that is down for a while,
+// without having signed off, still decides whether its runs can build.
+const SegmentBuildSeenWithin = 7 * 24 * time.Hour
 
 // SegmentBuildState is the recorded segment build capability of the
 // cluster.
 type SegmentBuildState struct {
-	// Available: the last recording worker can build segments. False when
-	// none recorded yet.
+	// Available: at least one geodata worker was seen within
+	// SegmentBuildSeenWithin, and every one of them can build segments.
+	// False when none recorded yet.
 	Available bool `json:"available"`
-	// RecordedAt is when it recorded; nil when none did.
+	// RecordedAt is the latest recording of those workers; nil when none
+	// counts.
 	RecordedAt *time.Time `json:"recorded_at"`
+	// Workers are the geodata workers that count, by worker id.
+	Workers []SegmentBuildWorker `json:"workers"`
 }
 
-// RecordSegmentBuild records whether the task worker that runs the geodata
-// work can build segments (SegmentBuildKey). The last worker to start wins;
-// a deployment whose geodata workers differ in the capability gets the
-// value of the one started last.
-func RecordSegmentBuild(ctx context.Context, q Querier, available bool) error {
-	if _, err := q.Exec(ctx, `
-		INSERT INTO server_settings (key, value, encrypted, updated_at)
-		VALUES ($1, $2, false, now())
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-		SegmentBuildKey, strconv.FormatBool(available)); err != nil {
+// SegmentBuildWorker is the recorded capability of one geodata worker.
+type SegmentBuildWorker struct {
+	WorkerID   string    `json:"worker_id"`
+	Hostname   string    `json:"hostname"`
+	Available  bool      `json:"available"`
+	RecordedAt time.Time `json:"recorded_at"`
+	// SeenAt is the later of RecordedAt and the heartbeat of the worker's
+	// task_workers row.
+	SeenAt time.Time `json:"seen_at"`
+}
+
+// segmentBuildRecord is one entry of the SegmentBuildKey object.
+type segmentBuildRecord struct {
+	Available  bool      `json:"available"`
+	RecordedAt time.Time `json:"recorded_at"`
+	Hostname   string    `json:"hostname,omitempty"`
+}
+
+// RecordSegmentBuild records whether the geodata worker workerID on host
+// hostname can build segments (SegmentBuildKey). In the same transaction it
+// drops the records of workers that no longer count (not seen within
+// SegmentBuildSeenWithin) and of earlier processes on the same host whose
+// task_workers row is gone (a restart after a crash), and it logs a warning
+// when the geodata workers that count disagree.
+func RecordSegmentBuild(ctx context.Context, db DB, workerID, hostname string, available bool) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		recs, err := lockSegmentBuild(ctx, tx)
+		if err != nil {
+			return err
+		}
+		live, err := liveWorkers(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+			return fmt.Errorf("record segment build capability: %w", err)
+		}
+		for id, r := range recs {
+			_, alive := live[id]
+			predecessor := hostname != "" && r.Hostname == hostname
+			stale := seenAt(r, live[id]).Before(now.Add(-SegmentBuildSeenWithin))
+			if id != workerID && !alive && (predecessor || stale) {
+				delete(recs, id)
+			}
+		}
+		recs[workerID] = segmentBuildRecord{Available: available, RecordedAt: now, Hostname: hostname}
+		if err := storeSegmentBuild(ctx, tx, recs); err != nil {
+			return err
+		}
+		if st := segmentBuildState(recs, live, now); len(st.Workers) > 1 && !st.Available {
+			var with, without []string
+			for _, w := range st.Workers {
+				if w.Available {
+					with = append(with, w.WorkerID)
+				} else {
+					without = append(without, w.WorkerID)
+				}
+			}
+			if len(with) > 0 {
+				slog.Warn("geodata: the geodata workers differ in the segment build capability; build is not offered",
+					"can_build", with, "cannot_build", without)
+			}
+		}
+		return nil
+	})
+}
+
+// ForgetSegmentBuild drops the record of worker workerID: a worker that
+// stops in an orderly way signs off, so that a restart with another
+// configuration counts at once.
+func ForgetSegmentBuild(ctx context.Context, db DB, workerID string) error {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		recs, err := lockSegmentBuild(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, ok := recs[workerID]; !ok {
+			return nil
+		}
+		delete(recs, workerID)
+		return storeSegmentBuild(ctx, tx, recs)
+	})
+}
+
+// lockSegmentBuild locks the SegmentBuildKey row (adding it when missing)
+// for the transaction and returns its records. A value of another shape is
+// read as no records.
+func lockSegmentBuild(ctx context.Context, tx pgx.Tx) (map[string]segmentBuildRecord, error) {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, '{}', false, now())
+		ON CONFLICT (key) DO NOTHING`, SegmentBuildKey); err != nil {
+		return nil, fmt.Errorf("record segment build capability: %w", err)
+	}
+	var v string
+	if err := tx.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1 FOR UPDATE`, SegmentBuildKey).Scan(&v); err != nil {
+		return nil, fmt.Errorf("record segment build capability: %w", err)
+	}
+	return parseSegmentBuild(v), nil
+}
+
+func storeSegmentBuild(ctx context.Context, tx pgx.Tx, recs map[string]segmentBuildRecord) error {
+	raw, err := json.Marshal(recs)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE server_settings SET value = $2, updated_at = now() WHERE key = $1`,
+		SegmentBuildKey, string(raw)); err != nil {
 		return fmt.Errorf("record segment build capability: %w", err)
 	}
 	return nil
 }
 
+// parseSegmentBuild reads the records of a SegmentBuildKey value; a value
+// of another shape (one written before the capability was recorded per
+// worker) has none.
+func parseSegmentBuild(v string) map[string]segmentBuildRecord {
+	recs := map[string]segmentBuildRecord{}
+	if err := json.Unmarshal([]byte(v), &recs); err != nil || recs == nil {
+		return map[string]segmentBuildRecord{}
+	}
+	return recs
+}
+
+// liveWorkers returns the heartbeat of every task_workers row by worker id.
+func liveWorkers(ctx context.Context, q Querier) (map[string]time.Time, error) {
+	rows, err := q.Query(ctx, `SELECT worker_id, heartbeat_at FROM task_workers`)
+	if err != nil {
+		return nil, fmt.Errorf("read task workers: %w", err)
+	}
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var (
+			id string
+			hb time.Time
+		)
+		if err := rows.Scan(&id, &hb); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read task workers: %w", err)
+		}
+		out[id] = hb
+	}
+	return out, rows.Err()
+}
+
+// seenAt is the later of the record and the worker's heartbeat.
+func seenAt(r segmentBuildRecord, heartbeat time.Time) time.Time {
+	if heartbeat.After(r.RecordedAt) {
+		return heartbeat
+	}
+	return r.RecordedAt
+}
+
+// segmentBuildState judges the records at now: the workers seen within
+// SegmentBuildSeenWithin count, ordered by worker id.
+func segmentBuildState(recs map[string]segmentBuildRecord, live map[string]time.Time, now time.Time) SegmentBuildState {
+	st := SegmentBuildState{Workers: []SegmentBuildWorker{}}
+	for id, r := range recs {
+		seen := seenAt(r, live[id])
+		if seen.Before(now.Add(-SegmentBuildSeenWithin)) {
+			continue
+		}
+		st.Workers = append(st.Workers, SegmentBuildWorker{WorkerID: id, Hostname: r.Hostname, Available: r.Available,
+			RecordedAt: r.RecordedAt, SeenAt: seen})
+		if st.RecordedAt == nil || r.RecordedAt.After(*st.RecordedAt) {
+			st.RecordedAt = new(r.RecordedAt)
+		}
+	}
+	slices.SortFunc(st.Workers, func(a, b SegmentBuildWorker) int { return strings.Compare(a.WorkerID, b.WorkerID) })
+	st.Available = len(st.Workers) > 0
+	for _, w := range st.Workers {
+		st.Available = st.Available && w.Available
+	}
+	return st
+}
+
 // ReadSegmentBuild returns the recorded segment build capability of the
-// cluster; not available when none was recorded.
+// cluster (segmentBuildState); not available when none counts.
 func ReadSegmentBuild(ctx context.Context, q Querier) (SegmentBuildState, error) {
 	var (
-		v  string
-		at time.Time
+		v   string
+		now time.Time
 	)
-	err := q.QueryRow(ctx, `SELECT value, updated_at FROM server_settings WHERE key = $1`, SegmentBuildKey).Scan(&v, &at)
+	err := q.QueryRow(ctx, `SELECT value, now() FROM server_settings WHERE key = $1`, SegmentBuildKey).Scan(&v, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return SegmentBuildState{}, nil
+		return SegmentBuildState{Workers: []SegmentBuildWorker{}}, nil
 	}
 	if err != nil {
 		return SegmentBuildState{}, fmt.Errorf("read segment build capability: %w", err)
 	}
-	ok, _ := strconv.ParseBool(v)
-	return SegmentBuildState{Available: ok, RecordedAt: &at}, nil
+	live, err := liveWorkers(ctx, q)
+	if err != nil {
+		return SegmentBuildState{}, err
+	}
+	return segmentBuildState(parseSegmentBuild(v), live, now), nil
 }
 
 // excludedPolicyLogged is set while the stored policy is a combination not

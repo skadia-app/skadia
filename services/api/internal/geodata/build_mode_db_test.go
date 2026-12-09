@@ -70,7 +70,7 @@ func TestBuildMode_WriteNamesAreasWithoutMapData(t *testing.T) {
 	if _, err := tx.Exec(ctx, `DELETE FROM geo_areas`); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecordSegmentBuild(ctx, tx, true); err != nil {
+	if err := RecordSegmentBuild(ctx, tx, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []NewArea{
@@ -124,7 +124,7 @@ func TestBuildMode_AreaAndSwitchDoNotRace(t *testing.T) {
 	}
 	clear()
 	t.Cleanup(clear)
-	if err := RecordSegmentBuild(ctx, pool, true); err != nil {
+	if err := RecordSegmentBuild(ctx, pool, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	store := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")

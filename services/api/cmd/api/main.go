@@ -1244,10 +1244,11 @@ func main() {
 	registerMaintenanceTasks(tasks.Register, maintenance)
 	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.changer, geo.gate)
 	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
-		// The worker that runs the geodata work tells every process whether
-		// segments can be built in this cluster.
+		// Every worker that runs the geodata work tells every process
+		// whether it can build segments.
 		shutdown.Go("geodata-segment-build", func(ctx context.Context) {
-			recordGeodataSegmentBuild(ctx, db.Pool, capabilityConfiguredFunc(cfg), geodataSegmentBuildRetry)
+			recordGeodataSegmentBuild(ctx, newSegmentBuildRecorder(db.Pool, workerID), capabilityConfiguredFunc(cfg),
+				geodataSegmentBuildRetry)
 		})
 		shutdown.Go("geodata-adoption", func(ctx context.Context) {
 			runGeodataAdoption(ctx, db.Pool, geo.adoptEnv, geo.gate, geodataAdoptionRetry)
