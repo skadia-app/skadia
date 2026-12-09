@@ -21,6 +21,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   segment_matching: 'segmentMatching',
   activity_recompute: 'activityRecompute',
   activity_recompute_all: 'activityRecomputeAll',
+  activity_derived_refresh: 'activityDerivedRefresh',
   activity_re_enrich: 'activityReEnrich',
   backfill_activity_enrichments: 'backfillActivityEnrichments',
   recompute_multisport: 'recomputeMultisport',
