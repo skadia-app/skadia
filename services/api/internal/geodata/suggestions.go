@@ -328,17 +328,33 @@ func suggestionsFrom(ctx context.Context, db DB, adminID string, areas []Area, c
 }
 
 // ErrSuggestionsTimeout: a statement of the computation exceeded
-// suggestionTimeout.
+// suggestionTimeout, or the computation, its wait for a slot included,
+// exceeded SuggestionDeadline.
 var ErrSuggestionsTimeout = errors.New("suggestions: the computation took too long")
 
-// suggestionError wraps err; a statement timeout becomes
-// ErrSuggestionsTimeout.
+// suggestionError wraps err; a statement timeout or the end of the overall
+// deadline becomes ErrSuggestionsTimeout.
 func suggestionError(err error) error {
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "57014" {
 		return fmt.Errorf("%w: %v", ErrSuggestionsTimeout, err)
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %v", ErrSuggestionsTimeout, err)
+	}
 	return fmt.Errorf("suggestions: %w", err)
 }
+
+// SuggestionDeadline bounds one computation of the suggestions, its wait
+// for a slot included.
+const SuggestionDeadline = 2 * time.Minute
+
+// SuggestionSlots is how many computations of the suggestions run at once
+// in a process; more wait for a slot. Each holds a pool connection and
+// scans every activity.
+const SuggestionSlots = 2
+
+// suggestionSlots is the process-wide semaphore of the computations.
+var suggestionSlots = make(chan struct{}, SuggestionSlots)
 
 // SuggestionCacheTTL is how long a computed result is served: activities
 // added in the meantime appear after at most this time. A change of the
@@ -353,9 +369,12 @@ const SuggestionCacheTTL = 10 * time.Minute
 // key share one computation.
 type SuggestionCache struct {
 	ttl time.Duration
-	// now and compute are replaced in tests.
-	now     func() time.Time
-	compute func(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error)
+	// now, compute, slots and deadline are replaced in tests. slots is
+	// shared by every cache of the process (suggestionSlots).
+	now      func() time.Time
+	compute  func(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error)
+	slots    chan struct{}
+	deadline time.Duration
 
 	mu      sync.Mutex
 	entries map[string]*suggestionEntry
@@ -370,14 +389,16 @@ type suggestionEntry struct {
 
 // NewSuggestionCache returns a cache that serves a result for ttl.
 func NewSuggestionCache(ttl time.Duration) *SuggestionCache {
-	return &SuggestionCache{ttl: ttl, now: time.Now, compute: Suggestions, entries: map[string]*suggestionEntry{}}
+	return &SuggestionCache{ttl: ttl, now: time.Now, compute: Suggestions, slots: suggestionSlots,
+		deadline: SuggestionDeadline, entries: map[string]*suggestionEntry{}}
 }
 
 // Suggestions returns the cached result for adminID and areas, computing
 // it when there is none younger than the TTL. A failed computation is not
-// kept. The computation is not cancelled with ctx (it is bounded by the
-// statement timeout), so that its result serves the next request; a
-// caller whose ctx ends stops waiting. The result must not be modified.
+// kept. The computation is not cancelled with ctx (it is bounded by
+// SuggestionDeadline and waits for one of SuggestionSlots), so that its
+// result serves the next request; a caller whose ctx ends stops waiting.
+// The result must not be modified.
 func (c *SuggestionCache) Suggestions(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error) {
 	key := adminID + "|" + suggestionAreaKey(areas)
 	now := c.now()
@@ -403,7 +424,7 @@ func (c *SuggestionCache) Suggestions(ctx context.Context, db DB, adminID string
 }
 
 func (c *SuggestionCache) fill(ctx context.Context, db DB, adminID string, areas []Area, key string, e *suggestionEntry) {
-	result, err := c.compute(ctx, db, adminID, areas)
+	result, err := c.run(ctx, db, adminID, areas)
 	c.mu.Lock()
 	e.result, e.err, e.at = result, err, c.now()
 	if err != nil && c.entries[key] == e {
@@ -411,6 +432,23 @@ func (c *SuggestionCache) fill(ctx context.Context, db DB, adminID string, areas
 	}
 	c.mu.Unlock()
 	close(e.done)
+}
+
+// run computes within the deadline, once a slot is free.
+func (c *SuggestionCache) run(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.deadline)
+	defer cancel()
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return nil, suggestionError(ctx.Err())
+	}
+	result, err := c.compute(ctx, db, adminID, areas)
+	if err != nil && !errors.Is(err, ErrSuggestionsTimeout) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, suggestionError(ctx.Err())
+	}
+	return result, err
 }
 
 func (e *suggestionEntry) isDone() bool {
