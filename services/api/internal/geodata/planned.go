@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -27,6 +28,8 @@ var (
 	ErrPlannedChangeExists = errors.New("geodata: a change of the area is planned for that day already")
 	// ErrRunAtInPast refuses a planned change whose day has begun.
 	ErrRunAtInPast = errors.New("geodata: the planned day has begun already")
+	// ErrInvalidDate refuses a planned day that is not a date YYYY-MM-DD.
+	ErrInvalidDate = errors.New("geodata: the planned day must be a date YYYY-MM-DD")
 )
 
 // Codes of ErrPlannedChangeExists and ErrRunAtInPast in the API.
@@ -40,17 +43,24 @@ const (
 type PlannedChange struct {
 	// ID is the schedule id.
 	ID string
-	// RunAt is the planned instant (the schedule's run_at).
-	RunAt  time.Time
-	Params ChangeAreaParams
+	// RunAt is the planned instant (the schedule's run_at): the start of
+	// Date in Timezone.
+	RunAt time.Time
+	// Date is the planned day, YYYY-MM-DD in Timezone.
+	Date string
+	// Timezone is the zone of the tasks the change was planned in (the
+	// schedule's timezone).
+	Timezone string
+	Params   ChangeAreaParams
 }
 
 // PlannedChangeInput is a change of an area to plan for a day. The features
 // are a change of the stored set, applied when the change runs.
 type PlannedChangeInput struct {
-	// Day is the start of the planned day in the zone of the tasks
-	// (tasks.timezone); the change runs at this instant.
-	Day            time.Time
+	// Date is the planned day, YYYY-MM-DD in the zone of the tasks
+	// (tasks.timezone) as stored when planning; the change runs at its
+	// start.
+	Date           string
 	AddFeatures    []string
 	RemoveFeatures []string
 	AutoUpdate     *bool
@@ -60,21 +70,26 @@ type PlannedChangeInput struct {
 	Confirmed bool
 }
 
-// CreatePlannedChange plans a change of area id for in.Day: it checks the
+// CreatePlannedChange plans a change of area id for in.Date: it checks the
 // change as the edit would be checked now and stores it as a once schedule
 // of geodata.change_area, bound to the area's creation time and labelled
-// with its label. now is the current time; a day whose start is not after it is
-// refused (ErrRunAtInPast). Another pending planned change of the same area
-// whose run time falls on the same day in loc is refused
+// with its label. The day starts at 00:00 in the zone of the tasks as stored
+// (tasks.timezone, read in the transaction, not from a process cache); now is
+// the current time, and a day whose start is not after it is refused
+// (ErrRunAtInPast). Another pending planned change of the same area on the
+// same day, each day taken in the zone its change was planned in, is refused
 // (ErrPlannedChangeExists). The area row is locked for the check, so two
 // requests for the same area cannot both pass it.
 //
-// Errors: ErrNotFound, ErrAreaDeleting, ErrPlannedChangeExists,
-// ErrRunAtInPast, ErrConfirmRequired, *FeatureError (unknown, repeated, not
-// offered, no feature left, requirement missing), *AreaError
-// CodeNothingPlanned, ErrInvalidArea.
-func CreatePlannedChange(ctx context.Context, db DB, id string, in PlannedChangeInput, loc *time.Location, now time.Time,
+// Errors: ErrInvalidDate, ErrNotFound, ErrAreaDeleting,
+// ErrPlannedChangeExists, ErrRunAtInPast, ErrConfirmRequired, *FeatureError
+// (unknown, repeated, not offered, no feature left, requirement missing),
+// *AreaError CodeNothingPlanned, ErrInvalidArea.
+func CreatePlannedChange(ctx context.Context, db DB, id string, in PlannedChangeInput, now time.Time,
 	configured func(capability string) bool) (PlannedChange, error) {
+	if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
+		return PlannedChange{}, ErrInvalidDate
+	}
 	add, err := ParseFeatures(in.AddFeatures)
 	if err != nil {
 		return PlannedChange{}, err
@@ -99,16 +114,23 @@ func CreatePlannedChange(ctx context.Context, db DB, id string, in PlannedChange
 		if err := CheckPlannedChange(a, p, configured); err != nil {
 			return err
 		}
-		if !in.Day.After(now) {
+		zone, loc, err := storedTaskZone(ctx, tx)
+		if err != nil {
+			return err
+		}
+		day, err := time.ParseInLocation(time.DateOnly, in.Date, loc)
+		if err != nil {
+			return ErrInvalidDate
+		}
+		if !day.After(now) {
 			return ErrRunAtInPast
 		}
 		existing, err := listPlannedChanges(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		day := civilDay(in.Day, loc)
 		for _, c := range existing {
-			if c.Params.AreaCreatedAt.Equal(a.CreatedAt) && civilDay(c.RunAt, loc) == day {
+			if c.Params.AreaCreatedAt.Equal(a.CreatedAt) && c.Date == in.Date {
 				return ErrPlannedChangeExists
 			}
 		}
@@ -121,16 +143,37 @@ func CreatePlannedChange(ctx context.Context, db DB, id string, in PlannedChange
 			INSERT INTO task_schedules (task_key, scope, label, params, kind, timezone, run_at, next_run_at)
 			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $7)
 			RETURNING id::text`,
-			ChangeAreaKey, tasks.ScopeSystem, a.Label, raw, tasks.KindOnce, loc.String(), in.Day).Scan(&sid); err != nil {
+			ChangeAreaKey, tasks.ScopeSystem, a.Label, raw, tasks.KindOnce, zone, day).Scan(&sid); err != nil {
 			return fmt.Errorf("store planned change of area %s: %w", id, err)
 		}
-		out = PlannedChange{ID: sid, RunAt: in.Day, Params: p}
+		out = PlannedChange{ID: sid, RunAt: day, Date: in.Date, Timezone: zone, Params: p}
 		return nil
 	})
 	if err != nil {
 		return PlannedChange{}, err
 	}
 	return out, nil
+}
+
+// storedSettings is a tasks.SettingsSource of values read from
+// server_settings.
+type storedSettings map[string]string
+
+func (s storedSettings) Get(key string) settings.CachedSetting {
+	return settings.CachedSetting{Value: s[key]}
+}
+
+// storedTaskZone returns the zone of the tasks (tasks.EffectiveTimezone) as
+// stored in server_settings, read through q: a process's settings cache
+// can be older than a change another process made.
+func storedTaskZone(ctx context.Context, q Querier) (string, *time.Location, error) {
+	var v string
+	err := q.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, tasks.SettingTimezone).Scan(&v)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, fmt.Errorf("read %s: %w", tasks.SettingTimezone, err)
+	}
+	zone, loc := tasks.EffectiveTimezone(storedSettings{tasks.SettingTimezone: v})
+	return zone, loc, nil
 }
 
 // plannedParams builds the params of a planned change of a and checks them
@@ -216,7 +259,7 @@ func ListPlannedChanges(ctx context.Context, q Querier, areas []Area) (map[strin
 // that shape are logged and left out.
 func listPlannedChanges(ctx context.Context, q Querier, id string) ([]PlannedChange, error) {
 	rows, err := q.Query(ctx, `
-		SELECT id::text, run_at, params
+		SELECT id::text, run_at, timezone, params
 		  FROM task_schedules
 		 WHERE task_key = $1 AND scope = $2 AND builtin_key IS NULL AND kind = $3
 		   AND enabled AND NOT retired AND run_at IS NOT NULL
@@ -232,9 +275,11 @@ func listPlannedChanges(ctx context.Context, q Querier, id string) ([]PlannedCha
 			c   PlannedChange
 			raw []byte
 		)
-		if err := rows.Scan(&c.ID, &c.RunAt, &raw); err != nil {
+		var zone *string
+		if err := rows.Scan(&c.ID, &c.RunAt, &zone, &raw); err != nil {
 			return nil, fmt.Errorf("read planned changes: %w", err)
 		}
+		c.Timezone, c.Date = plannedDate(c.RunAt, zone)
 		if err := json.Unmarshal(raw, &c.Params); err != nil {
 			slog.Warn("geodata: a planned change has params of another shape", "schedule", c.ID, "error", err)
 			continue
@@ -264,7 +309,16 @@ func DiscardPlannedChange(ctx context.Context, q Querier, id string) error {
 	return nil
 }
 
-// civilDay is the calendar day of t in loc.
-func civilDay(t time.Time, loc *time.Location) string {
-	return t.In(loc).Format(time.DateOnly)
+// plannedDate returns the zone a planned change was stored with and its
+// planned day in that zone; a missing or unknown zone reads as UTC.
+func plannedDate(runAt time.Time, zone *string) (string, string) {
+	name := "UTC"
+	if zone != nil && *zone != "" {
+		name = *zone
+	}
+	loc, err := settings.LoadZone(name)
+	if err != nil {
+		name, loc = "UTC", time.UTC
+	}
+	return name, runAt.In(loc).Format(time.DateOnly)
 }

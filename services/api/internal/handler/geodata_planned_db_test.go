@@ -17,12 +17,15 @@ import (
 )
 
 // newPlannedTestEnv is a geodata test env with tasks.timezone
-// Europe/Berlin, a fixed clock (2030-06-10 12:00 UTC) and no planned
+// Europe/Berlin stored (the process cache still says UTC: planning reads the
+// stored value), a fixed clock (2030-06-10 12:00 UTC) and no planned
 // changes, with one settled area liechtenstein (osm_data, coverage).
 func newPlannedTestEnv(t *testing.T) *geoTestEnv {
 	t.Helper()
 	e := newGeoTestEnv(t)
-	e.settings.values[tasks.SettingTimezone] = "Europe/Berlin"
+	e.settings.values[tasks.SettingTimezone] = "UTC"
+	e.exec(`INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, 'Europe/Berlin', false, now())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, tasks.SettingTimezone)
 	now := time.Date(2030, 6, 10, 12, 0, 0, 0, time.UTC)
 	e.h.Now = func() time.Time { return now }
 	e.exec(`DELETE FROM task_schedules WHERE task_key = $1`, geodata.ChangeAreaKey)
@@ -81,7 +84,8 @@ func TestGeodataAPI_PlanAreaChange(t *testing.T) {
 	created := e.storedArea("liechtenstein").CreatedAt
 
 	c := e.plan("liechtenstein", "", `{"date":"2030-07-15","add_features":["elevation"],"auto_update":true}`)
-	if !c.RunAt.Equal(berlinMidnight) || !slices.Equal(c.AddFeatures, []string{"elevation"}) ||
+	if !c.RunAt.Equal(berlinMidnight) || c.Date != "2030-07-15" || c.Timezone != "Europe/Berlin" ||
+		!slices.Equal(c.AddFeatures, []string{"elevation"}) ||
 		len(c.RemoveFeatures) != 0 || c.RemoveFeatures == nil || c.AutoUpdate == nil || !*c.AutoUpdate || c.Delete {
 		t.Fatalf("planned change = %+v", c)
 	}
@@ -137,7 +141,7 @@ func TestGeodataAPI_PlanAreaChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := raw[0]["planned_changes"].([]any)[0].(map[string]any)
-	for _, k := range []string{"id", "run_at", "add_features", "remove_features", "auto_update", "delete"} {
+	for _, k := range []string{"id", "run_at", "date", "timezone", "add_features", "remove_features", "auto_update", "delete"} {
 		if _, ok := first[k]; !ok {
 			t.Errorf("planned change JSON lacks %q: %v", k, first)
 		}
@@ -262,20 +266,4 @@ func TestGeodataAPI_PlannedChangesAndAreaLifecycle(t *testing.T) {
 	}
 	// The plan of the former area can still be discarded by its id.
 	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+c.ID, ""), http.StatusNoContent, "")
-}
-
-func TestGeodataHandler_TaskZone(t *testing.T) {
-	g := &GeodataHandler{}
-	if z := g.taskZone(); z.String() != "UTC" {
-		t.Errorf("zone without settings = %s", z)
-	}
-	s := &fakeGeodataSettings{values: map[string]string{tasks.SettingTimezone: "Europe/Zurich"}}
-	g.Settings = s
-	if z := g.taskZone(); z.String() != "Europe/Zurich" {
-		t.Errorf("zone = %s", z)
-	}
-	s.values[tasks.SettingTimezone] = "Mars/Olympus"
-	if z := g.taskZone(); z != time.UTC {
-		t.Errorf("invalid zone gives %s", z)
-	}
 }
