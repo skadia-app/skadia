@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -342,5 +346,87 @@ func TestLegacyResumeHooksForwardAfterInstall(t *testing.T) {
 	}
 	if hooks.NotifySystemFailure == nil {
 		t.Fatal("no system failure notification hook")
+	}
+}
+
+// The production hooks refuse the runs of an inactive or deleted owner at
+// the claim and tell the owner when a user run ended.
+func TestEngineHooksCheckAndNotifyTheOwner(t *testing.T) {
+	ctx := context.Background()
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	userID := uuid.NewString()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO users (id, username, email, email_verified, registration_source, is_active)
+		VALUES ($1, $2, $3, true, 'test', true)`,
+		userID, "hooks_"+userID[:8], "hooks_"+userID[:8]+"@example.test"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+
+	hooks := (&legacyResumeHooks{}).hooks()
+	if hooks.UserPermitted == nil || hooks.NotifyUserRun == nil {
+		t.Fatal("owner hooks not set")
+	}
+	permitted := func() bool {
+		t.Helper()
+		ok, err := hooks.UserPermitted(ctx, tx, userID, nil)
+		if err != nil {
+			t.Fatalf("UserPermitted: %v", err)
+		}
+		return ok
+	}
+	if !permitted() {
+		t.Fatal("active owner refused")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET is_active = false WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if permitted() {
+		t.Fatal("inactive owner permitted")
+	}
+
+	for _, failed := range []bool{false, true} {
+		if err := hooks.NotifyUserRun(ctx, tx, tasks.UserRun{
+			JobID: uuid.NewString(), UserID: userID, TaskKey: "activities.recompute",
+			JobType: "activity_recompute_all", Failed: failed,
+		}); err != nil {
+			t.Fatalf("NotifyUserRun(failed=%v): %v", failed, err)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT category, data FROM notifications WHERE user_id = $1 ORDER BY created_at, category`, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type note struct {
+		Key    string         `json:"key"`
+		Params map[string]any `json:"params"`
+	}
+	got := map[string]note{}
+	for rows.Next() {
+		var category string
+		var data []byte
+		if err := rows.Scan(&category, &data); err != nil {
+			t.Fatal(err)
+		}
+		var n note
+		if err := json.Unmarshal(data, &n); err != nil {
+			t.Fatalf("notification data %s: %v", data, err)
+		}
+		got[category] = n
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for category, key := range map[string]string{"job": "notifications.jobs.completed", "job_error": "notifications.jobs.failed"} {
+		n, ok := got[category]
+		if !ok || n.Key != key || n.Params["jobType"] != "activity_recompute_all" {
+			t.Errorf("%s notification = %+v (found %v), want key %s for activity_recompute_all", category, n, ok, key)
+		}
+	}
+	if len(got) != 2 {
+		t.Errorf("notifications = %v, want one job and one job_error", got)
 	}
 }
