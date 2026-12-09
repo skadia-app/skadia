@@ -522,6 +522,32 @@ describe('AdminTasksSubTab', () => {
     expect(screen.queryByText(/technische Meldung/)).not.toBeInTheDocument()
   })
 
+  it('names the map data update that started a run, and keeps "Ereignis" for other events', async () => {
+    mocks.schedules = [
+      sched({ id: 'ev-geo', timing: { kind: 'event', event_key: 'geodata.changed' }, next_run_at: null }),
+      sched({ id: 'ev-other', timing: { kind: 'event', event_key: 'other.event' }, next_run_at: null }),
+    ]
+    mocks.runs = [
+      run({
+        id: 'r-geo',
+        schedule_id: 'ev-geo',
+        triggered_by: 'event',
+        status: 'completed',
+        finished_at: '2026-12-08T10:01:00Z',
+      }),
+      run({
+        id: 'r-other',
+        schedule_id: 'ev-other',
+        triggered_by: 'event',
+        status: 'completed',
+        finished_at: '2026-12-08T10:01:00Z',
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByText('Kartenupdate')).toBeInTheDocument()
+    expect(screen.getAllByText('Ereignis')).toHaveLength(1)
+  })
+
   it('takes the failure text from the schedule when the run is not loaded', async () => {
     mocks.schedules = [
       sched({

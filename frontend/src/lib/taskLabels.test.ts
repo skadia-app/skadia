@@ -14,6 +14,7 @@ import {
   getRunNote,
   getScheduleFailure,
   getScheduleOffReason,
+  getTriggeredByLabel,
   getRunStatusLabel,
   getSkipReasonText,
   getTaskApiErrorText,
@@ -176,6 +177,24 @@ describe('formatRunTime', () => {
     const zoned = formatRunTime('2026-03-01T12:00:00Z', { now, withZone: true })
     expect(zoned.length).toBeGreaterThan(plain.length)
     expect(zoned.startsWith(plain)).toBe(true)
+  })
+})
+
+describe('getTriggeredByLabel', () => {
+  it('names the map data update for runs started by that event', () => {
+    expect(getTriggeredByLabel('event', 'geodata.changed')).toBe('Kartenupdate')
+  })
+
+  it('keeps the generic label for other or unknown events', () => {
+    expect(getTriggeredByLabel('event', 'other.event')).toBe('Ereignis')
+    expect(getTriggeredByLabel('event')).toBe('Ereignis')
+    expect(getTriggeredByLabel('event', null)).toBe('Ereignis')
+  })
+
+  it('ignores the event for runs that other things started', () => {
+    expect(getTriggeredByLabel('schedule', 'geodata.changed')).toBe('Zeitplan')
+    expect(getTriggeredByLabel(null)).toBe('Zeitplan')
+    expect(getTriggeredByLabel('something')).toBe('Unbekannt')
   })
 })
 

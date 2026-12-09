@@ -43,8 +43,17 @@ export function getTaskParamOptionLabel(taskKey: string, field: string, option: 
 
 const TRIGGERS = new Set(['schedule', 'manual', 'retry', 'event', 'start', 'task'])
 
-export function getTriggeredByLabel(triggeredBy: string | null | undefined): string {
+/**
+ * Label of what started a run. A run started by an event is named after the
+ * event when `eventKey` (the event of its schedule) has a text of its own,
+ * e.g. a map data update; otherwise it is the generic event label.
+ */
+export function getTriggeredByLabel(triggeredBy: string | null | undefined, eventKey?: string | null): string {
   const value = triggeredBy ?? 'schedule'
+  if (value === 'event' && eventKey) {
+    const key = `tasks.triggeredBy.events.${eventKey.replace(/\./g, '_')}`
+    if (i18n.exists(key)) return i18n.t(key)
+  }
   return TRIGGERS.has(value) ? i18n.t(`tasks.triggeredBy.${value}`) : i18n.t('tasks.triggeredBy.unknown')
 }
 

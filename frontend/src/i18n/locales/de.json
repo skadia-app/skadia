@@ -1226,7 +1226,7 @@
       "segmentPublish": "Segment veröffentlichen",
       "segmentMatching": "Segment-Matching",
       "activityRecompute": "Aktivität neu berechnen",
-      "activityRecomputeAll": "Alle Aktivitäten neu berechnen",
+      "activityRecomputeAll": "Aktivitäten neu berechnen",
       "activityReEnrich": "Enrichment-Update",
       "backfillActivityEnrichments": "Track-Anreicherungen nachfüllen",
       "recomputeMultisport": "Multisport neu berechnen",
@@ -9929,7 +9929,10 @@
       "event": "Ereignis",
       "start": "Serverstart",
       "task": "Andere Aufgabe",
-      "unknown": "Unbekannt"
+      "unknown": "Unbekannt",
+      "events": {
+        "geodata_changed": "Kartenupdate"
+      }
     },
     "cancel": {
       "requested": "Abbruch angefordert",
@@ -11078,7 +11081,6 @@
     "schedules": "Zeitpläne",
     "openReprocess": "Zu „Neu verarbeiten“",
     "progress": "{{current}} von {{total}}",
-    "triggerMapUpdate": "Kartenupdate",
     "covers": {
       "all": "Alle Aktivitäten",
       "selection_one": "{{count}} ausgewählte Aktivität",
