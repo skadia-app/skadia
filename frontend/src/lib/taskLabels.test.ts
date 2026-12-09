@@ -13,10 +13,12 @@ import {
   getRunMessage,
   getRunNote,
   getScheduleFailure,
+  getScheduleOffReason,
   getRunStatusLabel,
   getSkipReasonText,
   getTaskApiErrorText,
   runDisplayStatus,
+  scheduleDisplayStatus,
 } from './taskLabels'
 
 // Every code the admin API of the background job engine can answer with:
@@ -120,6 +122,20 @@ describe('run status', () => {
     expect(runDisplayStatus({ status: 'failed', skipped: true })).toBe('failed')
   })
 
+  it('shows a run stopped on request as cancelled, not as failed', () => {
+    expect(getRunStatusLabel('cancelled')).toBe('Abgebrochen')
+    expect(runDisplayStatus({ status: 'failed', error: 'cancelled', message_code: 'cancelled' })).toBe('cancelled')
+    expect(runDisplayStatus({ status: 'failed', error: 'cancelled' })).toBe('cancelled')
+    expect(runDisplayStatus({ status: 'failed', error: 'boom', message_code: 'timeout' })).toBe('failed')
+    expect(runDisplayStatus({ status: 'completed', error: 'cancelled' })).toBe('completed')
+    expect(scheduleDisplayStatus({ last_status: 'failed', last_error: 'cancelled' })).toBe('cancelled')
+    expect(scheduleDisplayStatus({ last_status: 'failed', last_error: null, last_message_code: 'cancelled' })).toBe(
+      'cancelled',
+    )
+    expect(scheduleDisplayStatus({ last_status: 'failed', last_error: 'x' })).toBe('failed')
+    expect(scheduleDisplayStatus({ last_status: null, last_error: null })).toBeNull()
+  })
+
   it('localizes known skip reasons and shows unknown ones as written', () => {
     expect(getSkipReasonText('lock_busy')).toBe('Eine andere Instanz räumt gerade auf.')
     expect(getSkipReasonText('quota_reached')).toBe('quota_reached')
@@ -160,6 +176,20 @@ describe('formatRunTime', () => {
     const zoned = formatRunTime('2026-03-01T12:00:00Z', { now, withZone: true })
     expect(zoned.length).toBeGreaterThan(plain.length)
     expect(zoned.startsWith(plain)).toBe(true)
+  })
+})
+
+describe('getScheduleOffReason', () => {
+  it('names the engine switching a schedule off because its owner may no longer run it', () => {
+    expect(getScheduleOffReason({ enabled: false, last_error: 'owner_not_permitted' })).toBe(
+      'Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf',
+    )
+  })
+
+  it('has nothing for a schedule that is on or was switched off otherwise', () => {
+    expect(getScheduleOffReason({ enabled: true, last_error: 'owner_not_permitted' })).toBeNull()
+    expect(getScheduleOffReason({ enabled: false, last_error: null })).toBeNull()
+    expect(getScheduleOffReason({ enabled: false, last_error: 'timeout' })).toBeNull()
   })
 })
 

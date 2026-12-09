@@ -9887,6 +9887,7 @@
       "running": "In esecuzione",
       "completed": "Riuscita",
       "failed": "Non riuscita",
+      "cancelled": "Annullata",
       "queued": "In attesa",
       "pending": "In attesa",
       "unknown": "Sconosciuto",
@@ -10075,6 +10076,7 @@
       "interrupted": "Interrotta perché l'istanza si è arrestata",
       "panic": "Errore interno",
       "insufficient_disk": "Spazio su disco insufficiente",
+      "owner_not_permitted": "Disattivata, perché il proprietario non è più autorizzato a eseguirla",
       "failedWithoutReason": "L’esecuzione non è riuscita. Il messaggio tecnico è riportato sotto."
     },
     "catalog": {

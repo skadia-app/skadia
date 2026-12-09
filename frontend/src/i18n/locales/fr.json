@@ -9887,6 +9887,7 @@
       "running": "En cours",
       "completed": "Réussie",
       "failed": "Échouée",
+      "cancelled": "Annulée",
       "queued": "En attente",
       "pending": "En attente",
       "unknown": "Inconnu",
@@ -10075,6 +10076,7 @@
       "interrupted": "Interrompue car l'instance s'est arrêtée",
       "panic": "Erreur interne",
       "insufficient_disk": "Espace disque insuffisant",
+      "owner_not_permitted": "Désactivée, car le propriétaire n'est plus autorisé à exécuter cette tâche",
       "failedWithoutReason": "L’exécution a échoué. Le message technique figure ci-dessous."
     },
     "catalog": {
