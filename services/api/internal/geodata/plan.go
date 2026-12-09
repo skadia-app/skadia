@@ -1100,13 +1100,16 @@ func decideSteps(s WorkState, fetchChanges bool) []decidedStep {
 // is known only after it ran: the preview assumes it does and marks the
 // steps that depend on it Conditional.
 func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanWarning) {
-	return planStepsIn(a, in, r, others, map[string]bool{})
+	return planStepsIn(a, in, r, others, map[string]bool{}, claimedCells{})
 }
 
 // planStepsIn is planSteps within a preview of several areas: freed holds
 // the sources an earlier removal of the preview already counted as freed,
-// so that a source shared by two removed areas counts once.
-func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string]bool) (AreaPlan, []PlanWarning) {
+// so that a source shared by two removed areas counts once; claimed holds
+// the grid cells an earlier area of the preview already builds or
+// downloads, so that a cell shared by two areas counts once (claimedCells).
+func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string]bool,
+	claimed claimedCells) (AreaPlan, []PlanWarning) {
 	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}, freed: freed}
 	if !a.Pending() {
 		return b.finish(a, in), nil
@@ -1123,7 +1126,7 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 		return max(c.Total-c.Present-c.Empty, 0)
 	}
 	notPresent := func(kind CellKind) int { return max(in.cells[kind].Total-in.cells[kind].Present, 0) }
-	cells := newPlanCells(a, in)
+	cells := newPlanCells(a, in, claimed)
 
 	var warns []PlanWarning
 	if s.Work.RefreshAt != nil || s.Work.HasOp(OpReimport) || s.Work.HasOp(OpRedownload) {
@@ -1149,23 +1152,38 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 			b.enrichStep(d.state.Area, importBytes)
 		case StepDEMDownload:
 			n := missing(KindDEMCell)
-			b.cellStep(StepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
+			// The tiles near the new elevation cells are outdated whoever
+			// downloads the cells.
 			cells.demAdded(n)
-		case StepBRouterSegments:
-			n := missing(KindBRouterSegment)
-			if sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy); sc.All || sc.Outdated {
-				n = cells.count(KindBRouterSegment, sc.All)
+			n, added, skip := cells.take(KindDEMCell, cells.missingIDs(KindDEMCell), n, n, false)
+			if skip { // an earlier area downloads every cell: no work left
+				break
 			}
-			b.cellStep(StepBRouterSegments, KindBRouterSegment, n, min(n, notPresent(KindBRouterSegment)), startSegmentBytes, 0)
+			b.cellStep(StepDEMDownload, KindDEMCell, n, added, startDEMCellBytes, startDEMCellTransientBytes)
+		case StepBRouterSegments:
+			sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy)
+			n, ids := missing(KindBRouterSegment), cells.missingIDs(KindBRouterSegment)
+			if sc.All || sc.Outdated {
+				n, ids = cells.count(KindBRouterSegment, sc.All), cells.ids(KindBRouterSegment, sc.All)
+			}
+			n, added, skip := cells.take(KindBRouterSegment, ids, n, min(n, notPresent(KindBRouterSegment)), sc.All)
+			if skip && !sc.CheckUpstream { // the upstream check of present cells runs all the same
+				break
+			}
+			b.cellStep(StepBRouterSegments, KindBRouterSegment, n, added, startSegmentBytes, 0)
 		case StepCoverageBuild:
 			sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy)
 			n := cells.count(KindCoverageTile, sc.All)
-			b.cellStep(StepCoverageBuild, KindCoverageTile, n, min(n, notPresent(KindCoverageTile)), startCoverageCellBytes, 0)
+			// Shown also without cells: it records the area's generation.
+			n, added, _ := cells.take(KindCoverageTile, cells.ids(KindCoverageTile, sc.All), n,
+				min(n, notPresent(KindCoverageTile)), sc.All)
+			b.cellStep(StepCoverageBuild, KindCoverageTile, n, added, startCoverageCellBytes, 0)
 			cells.coverageBuilt(sc.All)
 		case StepRoutingTiles:
 			sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy)
 			n := cells.count(KindRoutingTile, sc.All)
-			added := min(n, notPresent(KindRoutingTile))
+			n, added, _ := cells.take(KindRoutingTile, cells.ids(KindRoutingTile, sc.All), n,
+				min(n, notPresent(KindRoutingTile)), sc.All)
 			b.cellStep(StepRoutingTiles, KindRoutingTile, n, added, startRoutingTileBytes, 0)
 			if n > 0 { // landmarks follow only a run that wrote a tile
 				b.landmarkNeed(in.tiles, added)
@@ -1192,15 +1210,28 @@ func importFedKinds(p Policy) []CellKind {
 // outdates every cell its data feeds, a new elevation cell the routing tiles
 // that read it, a rebuilt coverage cell its routing tile).
 type planCells struct {
-	a      Area
-	in     areaInputs
-	sets   map[CellKind]map[string]bool
-	whole  map[CellKind]bool // every desired cell of the bbox
-	policy Policy
+	a       Area
+	in      areaInputs
+	sets    map[CellKind]map[string]bool
+	whole   map[CellKind]bool // every desired cell of the bbox
+	policy  Policy
+	claimed claimedCells
 }
 
-func newPlanCells(a Area, in areaInputs) *planCells {
-	c := &planCells{a: a, in: in, sets: map[CellKind]map[string]bool{}, whole: map[CellKind]bool{}, policy: in.policy}
+// claimedCells are, per kind, the cells that areas earlier in a preview
+// build or download. The areas of one preview are applied by one run: the
+// first of them that builds a shared cell builds it from the map data of all
+// of them (the grid pass runs after every import), a later one finds it
+// current, and an elevation cell or a segment downloaded once is present for
+// the next. Only a forced rebuild builds a claimed cell again.
+type claimedCells map[CellKind]map[string]bool
+
+func newPlanCells(a Area, in areaInputs, claimed claimedCells) *planCells {
+	if claimed == nil {
+		claimed = claimedCells{}
+	}
+	c := &planCells{a: a, in: in, sets: map[CellKind]map[string]bool{}, whole: map[CellKind]bool{}, policy: in.policy,
+		claimed: claimed}
 	for kind, st := range in.build {
 		set := map[string]bool{}
 		for _, id := range st.All() {
@@ -1221,6 +1252,79 @@ func (c *planCells) count(kind CellKind, all bool) int {
 	}
 	cc := c.in.cells[kind]
 	return min(max(len(c.sets[kind]), cc.Total-cc.Present-cc.Empty), total)
+}
+
+// ids returns the cells of kind that count counts, when they are known by
+// id: every desired cell for all or after an import, else the cells read
+// before the run grown by the earlier steps. nil when only the counts are
+// known (no cell status of the kind).
+func (c *planCells) ids(kind CellKind, all bool) map[string]bool {
+	if all || c.whole[kind] {
+		set := map[string]bool{}
+		for _, id := range CellIDsFor(kind, c.a.BBox) {
+			set[id] = true
+		}
+		return set
+	}
+	if _, ok := c.in.build[kind]; !ok {
+		return nil
+	}
+	if c.sets[kind] == nil {
+		return map[string]bool{}
+	}
+	return c.sets[kind]
+}
+
+// missingIDs returns the desired cells of kind that are missing or failed
+// (the cells a download asks for); nil without a cell status of the kind.
+func (c *planCells) missingIDs(kind CellKind) map[string]bool {
+	st, ok := c.in.build[kind]
+	if !ok {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, id := range slices.Concat(st.Missing, st.Failed) {
+		set[id] = true
+	}
+	return set
+}
+
+// take leaves out of a step over the cells ids (n of them, added not on disk
+// yet) those an earlier area of the preview builds or downloads already, and
+// claims the others for the areas after. It returns the cells the step works
+// on and adds. A forced rebuild (all) works on the claimed cells again but
+// adds none of them, as they are on disk by then. skip reports that every
+// cell was claimed: a download step has nothing left. Without ids nothing is
+// left out.
+func (c *planCells) take(kind CellKind, ids map[string]bool, n, added int, all bool) (int, int, bool) {
+	if ids == nil {
+		return n, added, false
+	}
+	claimed := c.claimed[kind]
+	if claimed == nil {
+		claimed = map[string]bool{}
+		c.claimed[kind] = claimed
+	}
+	notOnDisk := c.missingIDs(kind)
+	dup, dupAdded := 0, 0
+	for id := range ids {
+		if !claimed[id] {
+			claimed[id] = true
+			continue
+		}
+		dup++
+		if notOnDisk[id] {
+			dupAdded++
+		}
+	}
+	if dup == 0 {
+		return n, added, false
+	}
+	if !all {
+		n = max(n-dup, 0)
+	}
+	added = min(n, max(added-dupAdded, 0))
+	return n, added, n == 0
 }
 
 func (c *planCells) imported() {
@@ -1776,6 +1880,7 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	}
 	others := remainingAreas(areas, hypo, order)
 	freed := map[string]bool{}
+	claimed := claimedCells{}
 	plan := Plan{Areas: []AreaPlan{}, Warnings: rectWarns}
 	if plan.Warnings == nil {
 		plan.Warnings = []PlanWarning{}
@@ -1796,7 +1901,7 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 			return Plan{}, err
 		}
 		plan.Warnings = append(plan.Warnings, warns...)
-		ap, warns := planStepsIn(a, in, r, others, freed)
+		ap, warns := planStepsIn(a, in, r, others, freed, claimed)
 		plan.Warnings = append(plan.Warnings, warns...)
 		if a.Kind == AreaKindBBox {
 			ap.Sources = planSources(a, in)
