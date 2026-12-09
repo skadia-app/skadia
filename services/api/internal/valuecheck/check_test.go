@@ -720,3 +720,43 @@ func TestCheckElevationFlatNoisyNotOverReported(t *testing.T) {
 			device, rec.Value, res.Altitude.LooseGainM, e.Verdict, e.Rules)
 	}
 }
+
+// TestCheckAfterFiniteBoundary pins the input contract: a stored +Inf
+// altitude or NaN speed or distance, and a NaN file value, make the raw
+// result unserialisable; after FinitePoint and FileValues.Finite the result
+// marshals and the non-finite file value counts as absent.
+func TestCheckAfterFiniteBoundary(t *testing.T) {
+	ps := genLine(0, 1, 1800, 0, 0, 1.2)
+	for i := range ps {
+		ps[i].altitudeM, ps[i].hasAltitude = 300+float64(i%60), true
+	}
+	ps = withDevice(ps, 1, func(int) bool { return false })
+	ci := CheckInput{Input: genInput(ps), File: FileValues{DistanceM: new(math.NaN()), ElevationGainM: new(120.0)}}
+	ci.Points[100].AltitudeM = new(math.Inf(1))
+	ci.Points[200].SpeedMS = new(math.NaN())
+	ci.Points[300].DistanceM = new(math.Inf(-1))
+
+	if _, err := json.Marshal(Check(ci)); err == nil {
+		t.Fatalf("raw non-finite input marshalled; the boundary would be untested")
+	}
+
+	sane := ci
+	sane.Points = slices.Clone(ci.Points)
+	for i := range sane.Points {
+		FinitePoint(&sane.Points[i])
+	}
+	sane.File = ci.File.Finite()
+	if sane.Points[100].AltitudeM != nil || sane.Points[200].SpeedMS != nil || sane.Points[300].DistanceM != nil {
+		t.Fatalf("FinitePoint kept a non-finite value")
+	}
+	if sane.Points[101].AltitudeM == nil || sane.File.ElevationGainM == nil || sane.File.DistanceM != nil {
+		t.Fatalf("finite values changed: alt %v gain %v dist %v", sane.Points[101].AltitudeM, sane.File.ElevationGainM, sane.File.DistanceM)
+	}
+	res := Check(sane)
+	if _, err := json.Marshal(res); err != nil {
+		t.Fatalf("result after the boundary does not marshal: %v", err)
+	}
+	if res.Distance.FileValue != nil || res.Distance.Verdict != VerdictUnknown {
+		t.Fatalf("NaN file distance: file %v verdict %s, want absent/unknown", res.Distance.FileValue, res.Distance.Verdict)
+	}
+}

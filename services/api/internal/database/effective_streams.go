@@ -207,6 +207,12 @@ const (
 	effectiveGPSCols      = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m, distance_m, gps_accuracy_m`
 	effectiveGPSRawCols   = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m`
 
+	// derivationInputColumnsSQL are the fields the derivation and the value
+	// check read (GetEffectiveStreams hands the same ones to the
+	// derivation); scan them with derivationInputScanDest.
+	derivationInputColumnsSQL = `time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m`
+	effectiveDeriveCols       = `SELECT ` + derivationInputColumnsSQL
+
 	effectiveFullSQL = effectiveFullCols + effectiveWindowSQL
 
 	// effectiveGPSRawWindowSQL and effectiveGPSRawAllSQL are the GPS loads
@@ -229,6 +235,12 @@ func newEffectiveLoad(cols string) effectiveLoad {
 	return effectiveLoad{window: cols + effectiveWindowSQL, all: cols + effectiveAllSQL, allOrder: effectiveAllOrderSQL}
 }
 
+// derivationInputScanDest returns the scan targets of
+// derivationInputColumnsSQL in p.
+func derivationInputScanDest(p *model.StreamPoint) []any {
+	return []any{&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMS, &p.DistanceM, &p.GpsAccuracyM}
+}
+
 var (
 	effectiveFullLoad     = newEffectiveLoad(effectiveFullCols)
 	effectiveLightLoad    = newEffectiveLoad(effectiveLightCols)
@@ -237,6 +249,7 @@ var (
 	effectivePMCRawLoad   = effectiveLoad{window: pmcFileWindowSQL, all: pmcFileSQL, allOrder: pmcFileOrderSQL}
 	effectiveGPSLoad      = newEffectiveLoad(effectiveGPSCols)
 	effectiveGPSRawLoad   = effectiveLoad{window: effectiveGPSRawWindowSQL, all: effectiveGPSRawAllSQL, allOrder: effectiveAllOrderSQL}
+	effectiveDeriveLoad   = newEffectiveLoad(effectiveDeriveCols)
 )
 
 // queryEffectiveWindow runs one of the windowed loads for src. The statement
@@ -505,6 +518,39 @@ func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]mod
 		}
 	}
 	return streams, d.meta(src), nil
+}
+
+// EffectiveDerivedFieldsTx returns the stream fields the effective stream
+// loads of src replace or drop: the DerivedFields of the meta
+// GetEffectiveStreams returns. It is nil when they return the stored
+// values: nothing is derived, the activity window holds none of the rows,
+// or the source cannot be derived from the rows. It reads the window rows
+// the derivation needs and derives them in q, so the answer holds for q's
+// snapshot.
+func EffectiveDerivedFieldsTx(ctx context.Context, q Querier, src model.EffectiveStreamSources) ([]string, error) {
+	if !src.Derives() {
+		return nil, nil
+	}
+	pts := make([]model.StreamPoint, 0, src.PointCountHint)
+	unwindowed, err := queryEffectiveRows(ctx, q, effectiveDeriveLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
+		var p model.StreamPoint
+		if err := rows.Scan(derivationInputScanDest(&p)...); err != nil {
+			return fmt.Errorf("scan effective derivation input: %w", err)
+		}
+		pts = append(pts, p)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("effective derived fields: %w", err)
+	}
+	if unwindowed {
+		return nil, nil
+	}
+	d, err := deriveEffectiveWindow(ctx, q, src, pts, true)
+	if err != nil {
+		return nil, fmt.Errorf("effective derived fields: %w", err)
+	}
+	return d.meta(src).DerivedFields, nil
 }
 
 // GetEffectiveStreamPoints is GetStreamPoints with effective per-point

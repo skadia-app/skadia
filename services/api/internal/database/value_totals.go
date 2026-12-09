@@ -112,6 +112,21 @@ type FileTotals struct {
 	Only []valuecheck.Metric
 }
 
+// finite returns a copy of f whose NaN and ±Inf values are absent, so a
+// non-finite parsed total never becomes a stored file value.
+func (f *FileTotals) finite() *FileTotals {
+	fin := func(v *float64) *float64 {
+		if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+			return nil
+		}
+		return v
+	}
+	out := *f
+	out.DistanceM, out.ElevationGainM, out.ElevationLossM = fin(f.DistanceM), fin(f.ElevationGainM), fin(f.ElevationLossM)
+	out.MovingTimeS, out.AvgSpeedMS, out.MaxSpeedMS = fin(f.MovingTimeS), fin(f.AvgSpeedMS), fin(f.MaxSpeedMS)
+	return &out
+}
+
 // TotalsOptions control one ApplyActivityTotals call.
 type TotalsOptions struct {
 	// File carries new file values; nil re-evaluates the stored ones.
@@ -592,12 +607,14 @@ func newTotalsState(rows map[valuecheck.Metric]valueRow, act totalsActivity) tot
 }
 
 // mergeFile merges new file values into the state: replace (default) or
-// fill only what is not stored. Empty origins come from def. Each metric
-// is marked Changed when its file value or origin differs afterwards.
+// fill only what is not stored. Empty origins come from def; a non-finite
+// value counts as absent. Each metric is marked Changed when its file value
+// or origin differs afterwards.
 func (st *totalsState) mergeFile(f *FileTotals, fillMissing bool, def model.TotalsOrigins) {
 	if f == nil {
 		return
 	}
+	f = f.finite()
 	o := f.Origins
 	if o.Distance == "" {
 		o.Distance = def.Distance

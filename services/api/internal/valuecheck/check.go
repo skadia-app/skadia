@@ -24,6 +24,16 @@ type FileValues struct {
 	MovingTimeS    *float64
 }
 
+// Finite returns fv with its non-finite values absent (see FinitePoint).
+func (fv FileValues) Finite() FileValues {
+	return FileValues{
+		DistanceM:      finiteOrNil(fv.DistanceM),
+		ElevationGainM: finiteOrNil(fv.ElevationGainM),
+		ElevationLossM: finiteOrNil(fv.ElevationLossM),
+		MovingTimeS:    finiteOrNil(fv.MovingTimeS),
+	}
+}
+
 // ActivityFlags are the activity facts eligibility needs beyond the stream.
 type ActivityFlags struct {
 	IsManual, IsVirtual, IsIndoor bool
