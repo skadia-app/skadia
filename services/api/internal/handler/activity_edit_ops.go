@@ -69,6 +69,8 @@ import (
 //
 // POST /api/v1/activities/{id}/trim
 // Body: { "trim_start": "RFC3339", "trim_end": "RFC3339" }
+// 409 split_in_progress while a split in one step of the activity is
+// pending or running.
 func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -160,11 +162,21 @@ var (
 const (
 	trimOutsideWindowCode = "trim_outside_window"
 	trimOutsideSplitCode  = "trim_outside_split"
+	// trimStateChangedCode: the stored altitude or the original file kept
+	// changing while the trim ran, through every attempt; the same request
+	// can be sent again (409).
+	trimStateChangedCode = "trim_state_changed"
 )
 
-// writeTrimError answers a failed recordTrim: request errors as 400/422,
-// everything else as 500.
+// writeTrimError answers a failed recordTrim: request errors as 400/422, a
+// pending split in one step as 409 split_in_progress, a state that kept
+// changing through every attempt as 409 trim_state_changed, everything else
+// as 500.
 func writeTrimError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
+	if inProgress, ok := errors.AsType[*database.SplitInProgressError](err); ok {
+		writeSplitInProgress(w, r, inProgress.Split)
+		return
+	}
 	switch {
 	case errors.Is(err, errTrimOutsideSplit):
 		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), trimOutsideSplitCode, r.URL.Path)
@@ -174,6 +186,9 @@ func writeTrimError(w http.ResponseWriter, r *http.Request, activityID string, e
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 	case errors.Is(err, editor.ErrWindowTooFewPoints):
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "trim window holds fewer than 2 stream points", r.URL.Path)
+	case errors.Is(err, errAltitudeStateChanged), errors.Is(err, errOriginalReplaced):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict",
+			"the activity's altitude or original file changed while the trim ran; send the request again", trimStateChangedCode, r.URL.Path)
 	default:
 		slog.Error("trim failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to trim activity", r.URL.Path)
@@ -209,8 +224,10 @@ const (
 // stream points as the current window changes nothing and records nothing,
 // so applying the same trim again is a no-op. Removing the trims
 // (trimReplace without bounds) deletes the records only; the caller rebuilds
-// the values with a reprocess. recorded reports whether anything was
-// written.
+// the values with a reprocess. While a split in one step of the activity is
+// pending, every trim is refused with *database.SplitInProgressError: the
+// split relies on the window it was requested for. recorded reports whether
+// anything was written.
 //
 // The window's file elevation comes from the recorded altitude, as in a
 // reprocess. While the stored altitude is elevation model altitude, the
@@ -333,6 +350,11 @@ func trimElevationPoints(ctx context.Context, tx pgx.Tx, activityID string, wind
 // recordTrimTx is recordTrim inside the caller's stream-lock transaction.
 func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userID string, start, end *time.Time, mode trimMode, alt trimRecordedAltitude) (bool, database.TotalsChange, error) {
 	var none database.TotalsChange
+	if ps, err := database.PendingSplitTransition(ctx, tx, activityID); err != nil {
+		return false, none, err
+	} else if ps != nil {
+		return false, none, &database.SplitInProgressError{Split: *ps}
+	}
 	activity, err := loadEditActivityTx(ctx, tx, activityID)
 	if err != nil {
 		return false, none, err
@@ -958,6 +980,10 @@ func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 data
 	})
 }
 
+// errSplitWaitsForElevationChange refuses a split while a switch-back from
+// the elevation model is pending (SplitAltitudeState.PendingSwitchBack).
+var errSplitWaitsForElevationChange = errors.New("split waits for a pending elevation change")
+
 // SplitActivity splits an activity at a given timestamp.
 // A new activity record is created for the second part with a copy of the
 // stored stream points of its window. Both parts are cut from the activity's
@@ -984,7 +1010,9 @@ func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 data
 // Body: { "split_at": "RFC3339", "reapply_elevation_model": false }
 // Response: 201 {activity_id, new_activity_id}; 200 {status: already_split};
 // 202 {job_id, status: "started", activity_id, new_activity_id, split_at};
-// 409 split_in_progress.
+// 409 split_in_progress; 409 value_transition_pending while the stored
+// altitude is elevation model altitude and a switch-back from the model is
+// pending.
 func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -1043,6 +1071,11 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			return &database.SplitInProgressError{Split: *ps}
 		}
 		if st.ModelAltitude {
+			// The user's latest elevation request leaves the model: the
+			// split waits for it rather than applying the model again.
+			if st.PendingSwitchBack {
+				return errSplitWaitsForElevationChange
+			}
 			oneStep := splitOneStepAvailability{Available: st.HasOriginal}
 			if !st.HasOriginal {
 				oneStep.Reason = valueTransitionCodeNoOriginal
@@ -1087,6 +1120,11 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.As(err, &inProgress):
 		writeSplitInProgress(w, r, inProgress.Split)
+		return
+	case errors.Is(err, errSplitWaitsForElevationChange):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict",
+			"an elevation change of the activity is pending; split it once the change is done",
+			valueCodeTransitionPending, r.URL.Path)
 		return
 	case errors.Is(err, database.ErrActivityNotFound):
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)

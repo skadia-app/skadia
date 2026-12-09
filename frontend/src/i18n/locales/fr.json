@@ -8691,6 +8691,7 @@
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
       "trimOutsideSplit": "Le rognage dépasse la division. Choisis le début et la fin dans cette partie de l’activité.",
+      "trimStateChanged": "L’activité vient de changer. Applique à nouveau les modifications.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",

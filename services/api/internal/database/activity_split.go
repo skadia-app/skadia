@@ -25,6 +25,10 @@ type SplitAltitudeState struct {
 	// PendingSplit is the split in one step that is pending for the
 	// activity (nil for none).
 	PendingSplit *ValueTransitionSplit
+	// PendingSwitchBack: an elevation transition away from the elevation
+	// model (to file or recording, or a clear) is pending. A split in one
+	// step would apply the model to part 1 again against that request.
+	PendingSwitchBack bool
 }
 
 // SplitAltitudeStateTx reads the SplitAltitudeState of an activity. The
@@ -50,6 +54,14 @@ func SplitAltitudeStateTx(ctx context.Context, q Querier, activityID string) (Sp
 	default:
 		st.ModelAltitude = true
 		st.PendingSplit = transitionSplit(splitAt, splitID)
+	}
+	if err := q.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM activity_value_transitions
+			WHERE activity_id = $1 AND metric = $2 AND failed_code IS NULL
+			  AND target_source IS DISTINCT FROM $3)`,
+		activityID, string(valuecheck.MetricElevation), string(valuecheck.SourceDEM)).Scan(&st.PendingSwitchBack); err != nil {
+		return SplitAltitudeState{}, fmt.Errorf("read pending elevation transition: %w", err)
 	}
 	return st, nil
 }

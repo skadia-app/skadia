@@ -2069,6 +2069,8 @@ type FusionSportSelection struct {
 
 // FusionMerge implements the unified-timeline merge without a target activity.
 // POST /api/v1/fusion-merge
+// 409 split_in_progress while a split in one step of a source is pending or
+// running.
 func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -2194,6 +2196,20 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if alreadyFused {
 		httputil.WriteError(w, http.StatusConflict, "Conflict", ErrAlreadyFused.Error(), r.URL.Path)
 		return
+	}
+	// A source that is being split in one step changes its window and
+	// altitude meanwhile: merge it once the split is done.
+	for _, id := range req.Sources {
+		ps, err := database.PendingSplitTransition(ctx, tx, id)
+		if err != nil {
+			slog.Error("fusion-merge: pending split check failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
+			return
+		}
+		if ps != nil {
+			writeSplitInProgress(w, r, *ps)
+			return
+		}
 	}
 
 	// Group mode: every source must be a member of the given group. The group

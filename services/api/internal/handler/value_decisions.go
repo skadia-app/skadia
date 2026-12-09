@@ -54,6 +54,10 @@ const (
 	// split) while a split in one step of the activity is pending or
 	// running (409).
 	valueCodeSplitInProgress = "split_in_progress"
+	// valueCodeTransitionPending refuses a request that must wait for a
+	// pending value transition (409): a split while a switch-back from the
+	// elevation model is pending.
+	valueCodeTransitionPending = "value_transition_pending"
 )
 
 // valueDecisionMetrics are the metrics of the API.
@@ -283,8 +287,9 @@ func (h *Handler) applyBulkValueDecision(ctx context.Context, userID, activityID
 // while the value check reports the elevation model unavailable (and not
 // applied). A decision applied at once refreshes the .meta companion; a
 // queued one (Queued) leaves that to the value_transition job, which the
-// caller starts. A failure of the follow-up steps after the commit is
-// logged and not returned.
+// caller starts, unless the request stored the activity's first check. A
+// failure of the follow-up steps after the commit is logged and not
+// returned.
 func (h *Handler) applyUserValueDecisionWith(ctx context.Context, userID, activityID string, ud database.UserDecision, opt database.ValueRequestOptions) (database.RequestResult, error) {
 	if ud.Metric == valuecheck.MetricElevation {
 		ps, err := database.PendingSplitTransition(ctx, h.DB.Pool, activityID)
@@ -325,7 +330,7 @@ func (h *Handler) applyUserValueDecisionWith(ctx context.Context, userID, activi
 	default:
 		return res, err
 	}
-	if !res.Queued {
+	if !res.Queued || res.Change.ActivityID != "" {
 		h.refreshActivityMetaCompanion(ctx, userID, activityID)
 	}
 	return res, nil
