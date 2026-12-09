@@ -221,6 +221,10 @@ func (db *DB) ApplyActivityTotals(ctx context.Context, activityID string, opt To
 // inserts the user's stream_recompute job (or leaves it to the running
 // one) and wakes the lease runner. It does nothing when no effective value
 // changed.
+//
+// No step here notifies the user. A gear notifier added to this path (a
+// gear reminder by push or e-mail) must skip changes with ch.Bulk: a batch
+// re-check would otherwise send one message per re-checked activity.
 func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 	if !ch.EffectiveChanged {
 		return nil
@@ -338,8 +342,9 @@ const (
 	// prepareWrite: the write path. Takes the stream lock and the row
 	// locks and stores a computed check result in the cache.
 	prepareWrite prepareMode = iota
-	// preparePreview: reads only, no locks and no cache write (a read-only
-	// transaction works).
+	// preparePreview: reads only, no locks and no cache write, so a READ
+	// ONLY transaction works (PlanActivityTotalsTx, whose callers may run
+	// it in one).
 	preparePreview
 	// prepareRead: the detail read path. No locks; a computed
 	// check result is stored in the cache best effort (regenerable data,
@@ -348,6 +353,14 @@ const (
 	// not read for a cached result without one, so the planned maximum
 	// speed then keeps the column.
 	prepareRead
+	// prepareDryRun: the dry run of the value_check job
+	// (PreviewActivityTotals). Like preparePreview no locks and no
+	// decision, column, review state, transition or queue write; a
+	// computed check result, also one completed with the speed summary
+	// from the stream, is stored in the cache best effort
+	// (storeValueCheckBestEffort), so the transaction must be read-write.
+	// The real run after a preview then reads no stream again.
+	prepareDryRun
 )
 
 // prepareActivityTotalsTx reads the stored state of an activity, runs the
@@ -409,8 +422,9 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 	}
 	if plan.NeedsStream && mode != prepareRead {
 		// A cached result from before the speed summary: derive the
-		// summary from the stream once and, on the write path, store the
-		// completed result under the same input hash.
+		// summary from the stream once and, on the write path and best
+		// effort in a dry run, store the completed result under the same
+		// input hash.
 		ci, k, err := LoadValueCheckInputTx(ctx, tx, activityID, st.checkFile(), st.altitudeIsDEM())
 		if err != nil {
 			return p, err
@@ -418,10 +432,13 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 		r := *res
 		r.Speeds = valuecheck.SummariseSpeeds(ci.Input, ci.AltitudeIsDEM)
 		res = &r
-		if mode == prepareWrite {
+		switch mode {
+		case prepareWrite:
 			if err := (PgValueCheckCache{}).Put(ctx, tx, activityID, act.UserID, k.Hash(), r); err != nil {
 				return p, err
 			}
+		case prepareDryRun:
+			storeValueCheckBestEffort(ctx, tx, PgValueCheckCache{}, activityID, act.UserID, k.Hash(), r)
 		}
 		if plan, err = planActivityTotals(st, res, policy, settings); err != nil {
 			return p, err
@@ -1368,8 +1385,8 @@ func loadDevicePolicies(ctx context.Context, q Querier, deviceID string) (map[va
 
 // valueCheckResult returns the check result for the given file values,
 // from the cache when its input hash matches, else computed and cached
-// (prepareWrite), cached best effort (prepareRead) or not cached
-// (preparePreview).
+// (prepareWrite), cached best effort (prepareRead, prepareDryRun) or not
+// cached (preparePreview).
 func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM bool, mode prepareMode) (valuecheck.Result, error) {
 	var cache ValueCheckCache = PgValueCheckCache{}
 	key, err := ValueCheckKeyTx(ctx, tx, activityID, file, altitudeIsDEM)
@@ -1393,7 +1410,7 @@ func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string,
 		if err := cache.Put(ctx, tx, activityID, userID, k.Hash(), res); err != nil {
 			return valuecheck.Result{}, err
 		}
-	case prepareRead:
+	case prepareRead, prepareDryRun:
 		storeValueCheckBestEffort(ctx, tx, cache, activityID, userID, k.Hash(), res)
 	}
 	return res, nil

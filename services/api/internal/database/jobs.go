@@ -344,8 +344,10 @@ func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobTy
 }
 
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
-// completed or failed jobs for one user. Completed internal fusion_queue_compute
-// cache refreshes are capped to the single most recent completion within 30s so
+// completed, failed or cancelled jobs for one user (a cancelled job stays
+// listed like a completed one, so clients watching the list see it end).
+// Completed internal fusion_queue_compute cache refreshes are capped to the
+// single most recent completion within 30s so
 // SSE clients still observe completion for query invalidation without flooding
 // the Jobs popover; shutdown-cancelled and restart-interrupted
 // fusion_queue_compute rows are omitted from the 5-minute failure display.
@@ -368,6 +370,8 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			            AND NOT (job_type = 'fusion_queue_compute' AND COALESCE(error, '') IN ('cancelled', 'interrupted')))
 			        OR (status = 'completed'
 			            AND job_type != 'fusion_queue_compute'
+			            AND finished_at > NOW() - INTERVAL '5 minutes')
+			        OR (status = 'cancelled'
 			            AND finished_at > NOW() - INTERVAL '5 minutes')
 			        OR (status = 'completed'
 			            AND job_type = 'fusion_queue_compute'

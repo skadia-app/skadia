@@ -343,6 +343,11 @@ func withoutParallelGather(ctx context.Context, tx pgx.Tx, fn func() error) (err
 	return fn()
 }
 
+// valueCheckStreamLoadHook is called with the activity id of every stream
+// loadValueCheckStream reads, in tests (to count stream reads); nil in
+// production.
+var valueCheckStreamLoadHook func(activityID string)
+
 // loadValueCheckStream reads the whole stored stream of one activity in the
 // order the check expects. pointCount (activity_tracks.point_count, 0 when
 // unknown) sizes the slice (streamCapacityHint). The statement is not
@@ -350,6 +355,9 @@ func withoutParallelGather(ctx context.Context, tx pgx.Tx, fn func() error) (err
 // instead of switching to a generic plan over every chunk; a valid stored
 // stream time range bounds the chunks it plans (loadActivityStreamRows).
 func loadValueCheckStream(ctx context.Context, q Querier, activityID string, pointCount int) ([]model.StreamPoint, error) {
+	if valueCheckStreamLoadHook != nil {
+		valueCheckStreamLoadHook(activityID)
+	}
 	var out []model.StreamPoint
 	alloc := func() {
 		out = nil
