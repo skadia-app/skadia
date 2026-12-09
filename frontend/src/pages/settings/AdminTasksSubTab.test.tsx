@@ -52,6 +52,7 @@ function def(overrides: Partial<TaskDefinition>): TaskDefinition {
     min_interval_s: 0,
     enabled: true,
     param_fields: [],
+    schedule_kinds: ['once', 'interval', 'calendar'],
     ...overrides,
   }
 }

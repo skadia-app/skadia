@@ -23,8 +23,9 @@ export function frequencyKind(f: ScheduleFrequency): ScheduleKind {
 
 /**
  * Frequencies the editor offers for `task`: those of the timing kinds the
- * task allows (`schedule_kinds`; all when the server does not say), plus
- * `current` so that a schedule always shows its own frequency.
+ * task allows (`schedule_kinds`), plus `current` so that a schedule always
+ * shows its own frequency. Every frequency while the definition is unknown;
+ * the server then still refuses a kind it does not offer.
  */
 export function offeredFrequencies(
   task: Pick<TaskDefinition, 'schedule_kinds'> | undefined,
