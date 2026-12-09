@@ -35,6 +35,7 @@ const (
 	ToolSourceCoreFill     = "core_fill"
 	ToolSourcePreviousTurn = "previous_turn"
 	ToolSourceFollowUp     = "follow_up"
+	ToolSourceEntity       = "entity"
 	ToolSourceLoadTools    = "load_tools"
 )
 
@@ -507,32 +508,45 @@ func (s *exposureState) markCalled(name string) {
 // first, because it is only a guess ordered by importance; then the least
 // recently used tool.
 func (s *exposureState) evictOne() (string, bool) {
+	if name, ok := s.evictCoreFill(); ok {
+		return name, true
+	}
 	if s.mode == ExposureFull {
 		return "", false
 	}
 	victim := ""
-	for idx := len(s.loaded) - 1; idx >= 0; idx-- {
-		if name := s.loaded[idx]; !s.protected[name] && s.source[name] == ToolSourceCoreFill {
-			victim = name
-			break
+	for _, name := range s.loaded {
+		if s.protected[name] {
+			continue
 		}
-	}
-	if victim == "" {
-		for _, name := range s.loaded {
-			if s.protected[name] {
-				continue
-			}
-			if victim == "" || s.lastUsed[name] < s.lastUsed[victim] {
-				victim = name
-			}
+		if victim == "" || s.lastUsed[name] < s.lastUsed[victim] {
+			victim = name
 		}
 	}
 	if victim == "" {
 		return "", false
 	}
-	s.remove(victim)
-	s.evicted = append(s.evicted, victim)
+	s.evict(victim)
 	return victim, true
+}
+
+// evictCoreFill removes the last loaded unprotected core-fill tool.
+func (s *exposureState) evictCoreFill() (string, bool) {
+	if s.mode == ExposureFull {
+		return "", false
+	}
+	for idx := len(s.loaded) - 1; idx >= 0; idx-- {
+		if name := s.loaded[idx]; !s.protected[name] && s.source[name] == ToolSourceCoreFill {
+			s.evict(name)
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func (s *exposureState) evict(name string) {
+	s.remove(name)
+	s.evicted = append(s.evicted, name)
 }
 
 // activeDefs returns the tool definitions offered to the model in order:
@@ -938,7 +952,7 @@ func (s *exposureState) loadTools(rawArgs string) loadToolsResult {
 		}
 	}()
 	for _, names := range requests {
-		if s.loadGroup(names) {
+		if s.loadGroup(names, ToolSourceLoadTools) {
 			for _, name := range names {
 				if !slices.Contains(result.Loaded, name) {
 					result.Loaded = append(result.Loaded, name)
@@ -981,18 +995,50 @@ func (s *exposureState) loadTools(rawArgs string) loadToolsResult {
 	return result
 }
 
-// loadGroup loads names, evicting as needed. Tools of the group itself are
-// never evicted for it.
-func (s *exposureState) loadGroup(names []string) bool {
+// loadForEntity loads the read tools for the entity type of a resolve_entity
+// call (rawArgs are its arguments, result its result text) when the call
+// found something. They only take the place of the core fill; tools that do
+// not fit are left out, and the model can still load them with load_tools.
+func (s *exposureState) loadForEntity(rawArgs, result string) {
+	if s.mode == ExposureFull {
+		return
+	}
+	var args struct {
+		EntityType string `json:"entity_type"`
+	}
+	if json.Unmarshal([]byte(rawArgs), &args) != nil {
+		return
+	}
+	var found struct {
+		Matches *[]json.RawMessage `json:"matches"`
+	}
+	if json.Unmarshal([]byte(result), &found) == nil && found.Matches != nil && len(*found.Matches) == 0 {
+		return
+	}
+	for _, name := range entityReadTools[args.EntityType] {
+		if info, ok := s.catalog.lookup(name); ok && !info.Write {
+			s.loadGroupEvicting(s.group(name), ToolSourceEntity, s.evictCoreFill)
+		}
+	}
+}
+
+// loadGroup loads names with the given source, evicting as needed. Tools of
+// the group itself are never evicted for it.
+func (s *exposureState) loadGroup(names []string, source string) bool {
+	return s.loadGroupEvicting(names, source, s.evictOne)
+}
+
+// loadGroupEvicting loads names with the given source and makes room with
+// evict. A loaded core-fill tool that is asked for takes the new source, so
+// it is no longer the first to be evicted.
+func (s *exposureState) loadGroupEvicting(names []string, source string, evict func() (string, bool)) bool {
 	fresh := s.newNames(names)
 	for _, name := range names {
 		if slices.Contains(s.loaded, name) {
 			s.clock++
 			s.lastUsed[name] = s.clock
-			// A core-fill tool that is asked for is no longer the first to
-			// be evicted.
-			if s.source[name] == ToolSourceCoreFill {
-				s.source[name] = ToolSourceLoadTools
+			if s.source[name] == ToolSourceCoreFill && source != ToolSourceCoreFill {
+				s.source[name] = source
 			}
 		}
 	}
@@ -1004,7 +1050,7 @@ func (s *exposureState) loadGroup(names []string) bool {
 	snapshotLastUsed := maps.Clone(s.lastUsed)
 	snapshotEvicted := slices.Clone(s.evicted)
 	for _, name := range fresh {
-		s.add(name, ToolSourceLoadTools)
+		s.add(name, source)
 	}
 	// Protect the group while making room for it.
 	saved := map[string]bool{}
@@ -1021,7 +1067,7 @@ func (s *exposureState) loadGroup(names []string) bool {
 	}()
 	limit := s.groupLimit(names)
 	for len(s.loaded) > limit || !s.fits() {
-		if _, ok := s.evictOne(); !ok {
+		if _, ok := evict(); !ok {
 			// Restore the offer: nothing is evicted for a load that fails.
 			s.loaded, s.source, s.lastUsed, s.evicted = snapshotLoaded, snapshotSource, snapshotLastUsed, snapshotEvicted
 			return false

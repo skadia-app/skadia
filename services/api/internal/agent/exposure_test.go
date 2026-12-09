@@ -509,12 +509,83 @@ func TestLoadingACoreFillToolKeepsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1", "activity_read_2"}})
-	state.loadGroup([]string{"activity_read_2"})
+	state.loadGroup([]string{"activity_read_2"}, ToolSourceLoadTools)
 	if got := state.source["activity_read_2"]; got != ToolSourceLoadTools {
 		t.Fatalf("source %q after load_tools, want %q", got, ToolSourceLoadTools)
 	}
 	victim, ok := state.evictOne()
 	if !ok || victim == "activity_read_2" {
 		t.Fatalf("evicted %q, want an unrequested core-fill tool", victim)
+	}
+}
+
+// TestResolvedEntityLoadsItsReadTools checks that resolve_entity for a type
+// loads that type's read tools, as the least important core fill makes room,
+// and that full mode and unknown types change nothing.
+func TestResolvedEntityLoadsItsReadTools(t *testing.T) {
+	catalog := testCatalog(1200)
+	for _, name := range []string{"get_gear_stats", "gear_component_detail", "query_gear_maintenance"} {
+		catalog.Visible = append(catalog.Visible, ToolInfo{
+			Name: name, Area: "gear", Summary: name + ".",
+			Definition: llmwire.ToolDefinition{Name: name, Description: name + ". " + strings.Repeat("x", 1200), InputSchema: json.RawMessage(`{"type":"object"}`)},
+		})
+	}
+	slices.SortFunc(catalog.Visible, func(a, b ToolInfo) int { return strings.Compare(a.Name, b.Name) })
+	profile := testProfile(5)
+	profile.ToolExposure = ExposureIndex
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepTool)
+	if err != nil || state.mode != ExposureIndex {
+		t.Fatalf("mode %v err %v, want index", state, err)
+	}
+	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1", "activity_read_2", "activity_read_3"}})
+	state.markCalled("resolve_entity")
+	before := slices.Clone(state.loaded)
+	state.loadForEntity(`{"entity_type":"gear","query":"Nothing"}`, `{"entity_type":"gear","matches":[],"count":0}`)
+	if !slices.Equal(before, state.loaded) {
+		t.Errorf("offer changed for a lookup without matches: %v", state.loaded)
+	}
+	found := `{"entity_type":"gear","matches":[{"id":"g1","name":"Aero One"}],"count":1}`
+	state.loadForEntity(`{"entity_type":"gear","query":"Aero One"}`, found)
+	for _, name := range []string{"get_gear_stats", "gear_component_detail", "query_gear_maintenance"} {
+		if state.source[name] != ToolSourceEntity {
+			t.Errorf("%s source %q, want entity", name, state.source[name])
+		}
+	}
+	if len(state.loaded) > profile.MaxTools {
+		t.Errorf("loaded %d tools, max_tools %d", len(state.loaded), profile.MaxTools)
+	}
+	if !slices.Contains(state.loaded, "resolve_entity") || !slices.Contains(state.loaded, "activity_read_0") {
+		t.Errorf("loaded %v: basic kit and the first core fill must stay", state.loaded)
+	}
+
+	before = slices.Clone(state.loaded)
+	state.loadForEntity(`{"entity_type":"tag","query":"x"}`, found)
+	state.loadForEntity(`not json`, found)
+	if !slices.Equal(before, state.loaded) {
+		t.Errorf("offer changed for an entity type without read tools: %v", state.loaded)
+	}
+
+	// Without core fill to replace, the entity load leaves the offer alone:
+	// it never evicts a tool the previous answer or the model chose.
+	tight, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tight.preselect(preselection{PreviousTurn: []string{"activity_read_0", "activity_read_1", "activity_read_2", "activity_read_3"}})
+	before = slices.Clone(tight.loaded)
+	tight.loadForEntity(`{"entity_type":"gear","query":"Aero One"}`, found)
+	if !slices.Equal(before, tight.loaded) {
+		t.Errorf("entity load without core fill changed the offer %v to %v", before, tight.loaded)
+	}
+
+	profile = testProfile(5)
+	full, err := selectExposure(catalog, nil, profile, 64000, "rules", TurnContext{}, FirstStepTool)
+	if err != nil || full.mode != ExposureFull {
+		t.Fatalf("mode %v err %v, want full", full, err)
+	}
+	all := slices.Clone(full.loaded)
+	full.loadForEntity(`{"entity_type":"gear","query":"Aero One"}`, found)
+	if !slices.Equal(all, full.loaded) {
+		t.Error("full mode offer changed")
 	}
 }

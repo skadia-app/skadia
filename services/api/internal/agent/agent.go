@@ -271,6 +271,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			ReasoningDetails: res.reasoningDetails,
 		})
 		executedRegistryTool := false
+		// Read tools for a resolved entity are loaded after the step, so
+		// loading them cannot evict a tool a later call of the step uses.
+		var entityLoads [][2]string
 		exposure.choosing = routing
 		for idx, call := range toolCalls {
 			if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
@@ -294,6 +297,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				return nil
 			}
 			exposure.markCalled(call.Name)
+			if call.Name == "resolve_entity" && execErr == nil {
+				entityLoads = append(entityLoads, [2]string{call.Args, resultText})
+			}
 			messages = append(messages, conversationMessage{
 				Role:       "tool",
 				Content:    truncate(resultText, resultLimit),
@@ -303,6 +309,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 
 		exposure.choosing = false
+		for _, load := range entityLoads {
+			exposure.loadForEntity(load[0], load[1])
+		}
 		// A choice step that already ran a tool was the required first call.
 		if routing && executedRegistryTool {
 			forcePending = false
