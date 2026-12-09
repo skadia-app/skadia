@@ -118,6 +118,28 @@ func TestLoadManifest_DBSkipsInvalidRows(t *testing.T) {
 	}
 }
 
+func TestLoadManifest_DBSkipsKeyOfAnotherBuild(t *testing.T) {
+	tx := manifestTestTx(t)
+	ctx := context.Background()
+	if _, err := tx.Exec(ctx, `ALTER TABLE geo_offline_cells DROP CONSTRAINT geo_offline_cells_key_build_match_check`); err != nil {
+		t.Fatalf("drop key/build check: %v", err)
+	}
+	publishTestCell(t, tx, "overview", "overview/20261207-1.pmtiles", 0, 6, nil)
+	publishTestCell(t, tx, "6/2/2", "cells/6-2-2/20261130-2.pmtiles", 7, 12, nil) // row build 20261207
+	publishTestCell(t, tx, "6/2/3", "cells/6-2-3/20261207-3.pmtiles", 7, 12, nil)
+
+	m, err := LoadManifest(ctx, tx)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	if !m.Managed() || len(m.Cells) != 1 {
+		t.Fatalf("manifest = %+v", m)
+	}
+	if _, ok := m.Cell(CellID{X: 2, Y: 2}); ok {
+		t.Fatal("cell whose key names another build served")
+	}
+}
+
 func TestLoadManifest_DBNoState(t *testing.T) {
 	tx := manifestTestTx(t)
 	ctx := context.Background()
