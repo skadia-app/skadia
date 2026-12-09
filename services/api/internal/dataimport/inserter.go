@@ -469,6 +469,11 @@ func (e *Engine) prepareRow(
 	case "target_reports", "target_user_content":
 		out["visibility"] = "private"
 		out["access_scope_id"] = nil
+	case "chat_sessions":
+		// A per-session write-trust grant is consent given in the source
+		// account; the imported account confirms each write again. The
+		// foreign-content marker is kept because it only tightens checks.
+		out["auto_confirm_identity"] = nil
 	}
 
 	return out
