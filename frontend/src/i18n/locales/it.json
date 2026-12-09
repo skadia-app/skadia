@@ -10021,7 +10021,8 @@
       "shutdown": "Interrotta da un riavvio; riprende dopo",
       "interrupted": "Interrotta perché l'istanza si è arrestata",
       "panic": "Errore interno",
-      "insufficient_disk": "Spazio su disco insufficiente"
+      "insufficient_disk": "Spazio su disco insufficiente",
+      "failedWithoutReason": "L’esecuzione non è riuscita. Il messaggio tecnico è riportato sotto."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10368,7 +10369,13 @@
       "sources_invalid": "I file cartografici di questa zona non corrispondono al suo tipo, quindi non viene più applicata. Rimuovi la zona e aggiungila di nuovo.",
       "source_gone": "La regione non è più offerta: il file cartografico presente viene mantenuto, ma non può più essere aggiornato. Sostituisci la zona con un rettangolo o un'altra regione.",
       "routing_landmarks_failed": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
-      "routing_landmarks_stopped": "Il calcolo dei punti di riferimento è stato interrotto. La prossima esecuzione lo riprende."
+      "routing_landmarks_stopped": "Il calcolo dei punti di riferimento è stato interrotto. La prossima esecuzione lo riprende.",
+      "areas_failed_one": "{{count}} zona su {{total}} non è riuscita; la zona in Dati mostra il motivo.",
+      "areas_failed_other": "{{count}} zone su {{total}} non sono riuscite; le zone in Dati mostrano il motivo.",
+      "areasFailedLandmarksToo": "Anche il calcolo dei punti di riferimento non è riuscito; la prossima esecuzione riprova.",
+      "landmarks_failed_zero": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
+      "landmarks_failed_one": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
+      "landmarks_failed_other": "Il calcolo dei punti di riferimento non è riuscito {{count}} volte di seguito. I prossimi tentativi saranno più distanziati; controlla il log del server."
     },
     "plan": {
       "title": "Cosa succede",

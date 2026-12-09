@@ -32,10 +32,10 @@ import {
   formatRunTime,
   getCancelErrorToast,
   getDisabledReason,
-  getFailureText,
-  getRunMessage,
+  getFailure,
+  getRunNote,
   getRunStatusLabel,
-  getScheduleFailureText,
+  getScheduleFailure,
   getSkipReasonText,
   getTaskApiErrorText,
   getTaskDescription,
@@ -104,6 +104,20 @@ function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
   )
 }
 
+/** Failure of a run in its localized text, with the untranslated technical detail as code. */
+function FailureNote({ failure }: { failure: RunMessage }) {
+  return (
+    <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">
+      {failure.text}
+      {failure.detail && (
+        <div>
+          <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{failure.detail}</code>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Note a run left (e.g. files a cleanup kept), with its technical detail as code. */
 function RunMessageNote({ message }: { message: RunMessage }) {
   return (
@@ -152,11 +166,15 @@ function ScheduleRow({
   const description = getTaskDescription(schedule.task_key)
   const running = Boolean(schedule.running_job_id)
   const taskOff = task?.enabled === false
-  const failure = schedule.last_status === 'failed' ? getScheduleFailureText(schedule, lastRun) : null
+  const failure = schedule.last_status === 'failed' ? getScheduleFailure(schedule, lastRun) : null
   const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
   const note =
-    schedule.last_status === 'completed'
-      ? getRunMessage({ message_code: schedule.last_message_code ?? null, params: schedule.last_params ?? null })
+    schedule.last_status === 'completed' || schedule.last_status === 'failed'
+      ? getRunNote({
+          status: schedule.last_status,
+          message_code: schedule.last_message_code ?? null,
+          params: schedule.last_params ?? null,
+        })
       : null
   const runNowBlocked = !schedule.enabled || taskOff || unavailable
 
@@ -197,7 +215,7 @@ function ScheduleRow({
         ) : (
           t('tasks.empty')
         )}
-        {failure && <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">{failure}</div>}
+        {failure && <FailureNote failure={failure} />}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
         {note && <RunMessageNote message={note} />}
         {(runNowState || schedule.rerun_requested) && (
@@ -841,9 +859,9 @@ export default function AdminTasksSubTab() {
               {runs.map(run => {
                 const name = getTaskLabel(run.task_key)
                 const status = runDisplayStatus(run)
-                const failure = run.status === 'failed' ? getFailureText(run) : null
+                const failure = run.status === 'failed' ? getFailure(run) : null
                 const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
-                const note = status === 'completed' ? getRunMessage(run) : null
+                const note = status === 'completed' || status === 'failed' ? getRunNote(run) : null
                 const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
                 return (
                   <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
@@ -856,7 +874,7 @@ export default function AdminTasksSubTab() {
                     </td>
                     <td className={tdClass}>
                       <StatusBadge status={status} />
-                      {failure && <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">{failure}</div>}
+                      {failure && <FailureNote failure={failure} />}
                       {skipNote && (
                         <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>
                       )}
