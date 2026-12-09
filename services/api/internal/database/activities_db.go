@@ -3110,6 +3110,29 @@ type ReprocessFilter struct {
 	After      *time.Time `json:"after,omitempty"`
 	IDs        []string   `json:"ids,omitempty"`
 	Scope      []string   `json:"scope,omitempty"` // streams, sensors, metrics, sport_type
+	// BBox restricts the match to activities whose track (or start point when
+	// the activity has no track geometry) overlaps any [minLon, minLat,
+	// maxLon, maxLat] box. It also applies together with IDs.
+	BBox [][4]float64 `json:"bbox,omitempty"`
+}
+
+// bboxActivityClause returns a WHERE fragment matching activities that overlap
+// any of the boxes, with placeholders numbered from argIdx (four per box), and
+// the matching arguments. The bounding-box test `&&` uses the GiST index on
+// track_full; activities without track geometry fall back to start_location.
+func bboxActivityClause(boxes [][4]float64, argIdx int) (string, []any) {
+	parts := make([]string, 0, len(boxes))
+	args := make([]any, 0, len(boxes)*4)
+	for _, b := range boxes {
+		env := fmt.Sprintf("ST_MakeEnvelope($%d, $%d, $%d, $%d, 4326)", argIdx, argIdx+1, argIdx+2, argIdx+3)
+		argIdx += 4
+		args = append(args, b[0], b[1], b[2], b[3])
+		parts = append(parts, fmt.Sprintf(
+			`(EXISTS (SELECT 1 FROM activity_tracks t WHERE t.activity_id = activities.id AND t.track_full IS NOT NULL AND t.track_full && %[1]s)
+			  OR (NOT EXISTS (SELECT 1 FROM activity_tracks t WHERE t.activity_id = activities.id AND t.track_full IS NOT NULL)
+			      AND activities.start_location && %[1]s))`, env))
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args
 }
 
 // ListActivityIDsFiltered returns activity IDs matching the given filter criteria.
@@ -3120,10 +3143,14 @@ func (db *DB) ListActivityIDsFiltered(ctx context.Context, userID string, filter
 
 	// If explicit IDs are given, use only those (scoped to user).
 	if len(filter.IDs) > 0 {
-		rows, err := db.Pool.Query(ctx,
-			`SELECT id FROM activities WHERE user_id = $1 AND id = ANY($2) ORDER BY started_at DESC`,
-			userID, filter.IDs,
-		)
+		idQuery := `SELECT id FROM activities WHERE user_id = $1 AND id = ANY($2)`
+		idArgs := []any{userID, filter.IDs}
+		if len(filter.BBox) > 0 {
+			clause, bboxArgs := bboxActivityClause(filter.BBox, 3)
+			idQuery += " AND " + clause
+			idArgs = append(idArgs, bboxArgs...)
+		}
+		rows, err := db.Pool.Query(ctx, idQuery+` ORDER BY started_at DESC`, idArgs...)
 		if err != nil {
 			return nil, fmt.Errorf("list filtered ids: %w", err)
 		}
@@ -3165,6 +3192,12 @@ func (db *DB) ListActivityIDsFiltered(ctx context.Context, userID string, filter
 	if filter.After != nil {
 		where = append(where, fmt.Sprintf("started_at >= $%d", argIdx))
 		args = append(args, *filter.After)
+		argIdx++
+	}
+	if len(filter.BBox) > 0 {
+		clause, bboxArgs := bboxActivityClause(filter.BBox, argIdx)
+		where = append(where, clause)
+		args = append(args, bboxArgs...)
 	}
 
 	query := fmt.Sprintf(
