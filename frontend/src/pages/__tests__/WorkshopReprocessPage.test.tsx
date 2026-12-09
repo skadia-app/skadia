@@ -1,23 +1,53 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { ApiError } from '@/api/client'
 import { ToastProvider } from '@/lib/toast'
 import type { Activity } from '@/api/types'
+import type { RecomputeRunStatus } from '@/api/activities'
 
-const { fetchActivitiesMock, reprocessAllActivitiesMock } = vi.hoisted(() => ({
+const {
+  fetchActivitiesMock,
+  startRecomputeAllMock,
+  fetchRecomputeStatusMock,
+  fetchUserTasksMock,
+  createUserTaskScheduleMock,
+  addToastMock,
+} = vi.hoisted(() => ({
   fetchActivitiesMock: vi.fn(),
-  reprocessAllActivitiesMock: vi.fn(),
+  startRecomputeAllMock: vi.fn(),
+  fetchRecomputeStatusMock: vi.fn(),
+  fetchUserTasksMock: vi.fn(),
+  createUserTaskScheduleMock: vi.fn(),
+  addToastMock: vi.fn(),
 }))
 
 vi.mock('@/api/activities', () => ({
   fetchActivities: fetchActivitiesMock,
-  reprocessAllActivities: reprocessAllActivitiesMock,
-  isReprocessAccepted: (value: unknown) => Boolean(value && typeof value === 'object' && 'job_id' in value),
+  startRecomputeAll: startRecomputeAllMock,
+  fetchRecomputeStatus: fetchRecomputeStatusMock,
 }))
 
-import WorkshopReprocessPage from '../WorkshopReprocessPage'
+vi.mock('@/api/tasks', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tasks')>()),
+  fetchUserTasks: fetchUserTasksMock,
+  createUserTaskSchedule: createUserTaskScheduleMock,
+  userTaskScheduleClient: {
+    create: createUserTaskScheduleMock,
+    update: vi.fn(),
+    preview: vi.fn().mockResolvedValue({ next_runs: [] }),
+  },
+}))
+
+vi.mock('@/lib/toast', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/toast')>()),
+  useToast: () => ({ addToast: addToastMock, removeToast: vi.fn(), clearGroup: vi.fn(), toasts: [] }),
+}))
+
+import WorkshopReprocessPage, { RECOMPUTE_STATUS_POLL_MS } from '../WorkshopReprocessPage'
 
 function makeActivity(id: string, title: string): Activity {
   return {
@@ -48,10 +78,20 @@ function renderPage() {
   )
 }
 
+function resetApiMocks() {
+  fetchActivitiesMock.mockReset()
+  startRecomputeAllMock.mockReset()
+  fetchRecomputeStatusMock.mockReset()
+  fetchRecomputeStatusMock.mockResolvedValue({ status: 'idle' })
+  fetchUserTasksMock.mockReset()
+  fetchUserTasksMock.mockResolvedValue([])
+  createUserTaskScheduleMock.mockReset()
+  addToastMock.mockReset()
+}
+
 describe('WorkshopReprocessPage activity selection', () => {
   beforeEach(() => {
-    fetchActivitiesMock.mockReset()
-    reprocessAllActivitiesMock.mockReset()
+    resetApiMocks()
   })
 
   it('sends the search text to the activities API instead of filtering only the first loaded page', async () => {
@@ -114,5 +154,224 @@ describe('WorkshopReprocessPage activity selection', () => {
 
     expect(screen.queryByText(/Tags, Sichtbarkeit\) bleiben erhalten/)).not.toBeInTheDocument()
     expect(screen.getByText(/Automations- und Systemtags neu ausgewertet/)).toBeInTheDocument()
+  })
+})
+
+function running(overrides: Partial<RecomputeRunStatus> = {}): RecomputeRunStatus {
+  return {
+    status: 'running',
+    job_id: 'job-1',
+    schedule_id: 'sched-1',
+    processed: 3,
+    errors: 0,
+    total: 10,
+    started_at: '2026-12-09T10:00:05Z',
+    ...overrides,
+  }
+}
+
+async function startFromConfirm() {
+  fireEvent.click(screen.getByRole('button', { name: 'Neu verarbeiten' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Aktivitäten neu verarbeiten?' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Bestätigen' }))
+}
+
+describe('WorkshopReprocessPage start', () => {
+  beforeEach(() => {
+    resetApiMocks()
+    fetchActivitiesMock.mockResolvedValue({ activities: [], next_cursor: null, total: 0 })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('starts in the background, waits for the run and follows it to the end', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalledWith(undefined))
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sportart' }), { target: { value: 'cycling' } })
+    fetchRecomputeStatusMock
+      .mockResolvedValueOnce({ status: 'waiting', schedule_id: 'sched-1' })
+      .mockResolvedValueOnce(running())
+      .mockResolvedValue({
+        ...running({ processed: 9, errors: 1 }),
+        status: 'completed',
+        finished_at: '2026-12-09T10:02:00Z',
+        message_code: 'workshopOperations.reprocess.run.done',
+      })
+    await startFromConfirm()
+
+    await waitFor(() =>
+      expect(startRecomputeAllMock).toHaveBeenCalledWith(expect.objectContaining({ sport_types: ['cycling'] })),
+    )
+    const status = await screen.findByRole('status')
+    expect(within(status).getByText('wartet auf Start')).toBeInTheDocument()
+    expect(within(status).getByText(/sobald der Server Kapazität frei hat/)).toBeInTheDocument()
+    expect(fetchRecomputeStatusMock).toHaveBeenLastCalledWith('sched-1')
+    expect(screen.getByRole('button', { name: 'Neu verarbeiten' })).toBeDisabled()
+    expect(addToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'info', title: 'Neu verarbeiten angefordert' }),
+    )
+
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS))
+    expect(await screen.findByText('läuft – 3 von 10 verarbeitet')).toBeInTheDocument()
+
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS))
+    expect(await screen.findByText('abgeschlossen')).toBeInTheDocument()
+    expect(screen.getByText('Neu verarbeitet: 9 von 10. Fehlgeschlagen: 1.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Neu verarbeiten' })).toBeEnabled()
+
+    // Finished: no more polling.
+    const calls = fetchRecomputeStatusMock.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS * 3))
+    expect(fetchRecomputeStatusMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('shows the recompute that already waits or runs instead of starting another', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'already_running', schedule_id: 'sched-0', job_id: 'job-0' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue(running({ schedule_id: 'sched-0', processed: 40, total: 120 }))
+
+    await startFromConfirm()
+
+    expect(await screen.findByText('läuft – 40 von 120 verarbeitet')).toBeInTheDocument()
+    expect(fetchRecomputeStatusMock).toHaveBeenCalledWith('sched-0')
+    expect(addToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'warning', title: 'Neuverarbeitung läuft bereits' }),
+    )
+  })
+
+  it('shows a recompute that is already running when the page opens', async () => {
+    fetchRecomputeStatusMock.mockResolvedValue(running({ errors: 2 }))
+    renderPage()
+    expect(await screen.findByText('läuft – 3 von 10 verarbeitet')).toBeInTheDocument()
+    expect(screen.getByText('2 Fehler')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Neu verarbeiten' })).toBeDisabled()
+  })
+
+  it('does not bring up an old finished recompute when the page opens', async () => {
+    fetchRecomputeStatusMock.mockResolvedValue({ ...running(), status: 'completed' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('names why a run failed', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue({
+      ...running({ processed: 5, errors: 5 }),
+      status: 'failed',
+      message_code: 'workshopOperations.reprocess.run.tooManyFailures',
+    })
+    await startFromConfirm()
+    expect(await screen.findByText('fehlgeschlagen')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Zu viele Aktivitäten ließen sich nicht neu verarbeiten (5 von 10), daher gilt der Lauf als fehlgeschlagen.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('reports a refused start', async () => {
+    startRecomputeAllMock.mockRejectedValue(new ApiError(503, '', { error: 'engine_unavailable', message: 'x' }))
+    renderPage()
+    await startFromConfirm()
+    await waitFor(() =>
+      expect(addToastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Neuverarbeitung konnte nicht gestartet werden',
+          message: 'Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.',
+          duration: 0,
+        }),
+      ),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('WorkshopReprocessPage planning', () => {
+  beforeEach(() => {
+    resetApiMocks()
+    fetchActivitiesMock.mockResolvedValue({ activities: [], next_cursor: null, total: 0 })
+    createUserTaskScheduleMock.mockImplementation(async req => ({ id: 'sched-9', ...req }))
+    fetchUserTasksMock.mockResolvedValue([
+      {
+        key: 'activities.recompute',
+        schedule_kinds: ['once', 'calendar'],
+        min_interval_s: 7 * 86400,
+        event_min_interval_s: 86400,
+        event_keys: ['geodata.changed'],
+        enabled: true,
+      },
+    ])
+  })
+
+  it('plans one recompute with the selected filter', async () => {
+    renderPage()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sportart' }), { target: { value: 'running' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Einmalig planen …' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Neu verarbeiten einmalig planen' })
+    expect(within(dialog).getByText('Alle passenden Aktivitäten werden neu verarbeitet.')).toBeInTheDocument()
+    const date = within(dialog).getByLabelText('Datum')
+    await userEvent.clear(date)
+    await userEvent.type(date, '2099-06-01')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Planen' }))
+
+    await waitFor(() =>
+      expect(createUserTaskScheduleMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          task_key: 'activities.recompute',
+          params: expect.objectContaining({ sport_types: ['running'] }),
+          timing: expect.objectContaining({ kind: 'once' }),
+        }),
+      ),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(startRecomputeAllMock).not.toHaveBeenCalled()
+  })
+
+  it('plans a recurring recompute weekly or monthly with the selected filter', async () => {
+    renderPage()
+    fireEvent.change(screen.getByLabelText('Dateiformat'), { target: { value: 'gpx' } })
+    await waitFor(() => expect(fetchUserTasksMock).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('button', { name: 'Regelmäßig planen …' }))
+
+    const dialog = await screen.findByRole('dialog', { name: /Neu verarbeiten regelmäßig planen/ })
+    const options = within(within(dialog).getByLabelText('Häufigkeit')).getAllByRole('option')
+    expect(options.map(o => (o as HTMLOptionElement).value)).toEqual(['weekly', 'monthly'])
+    await userEvent.selectOptions(within(dialog).getByLabelText('Häufigkeit'), 'monthly')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() =>
+      expect(createUserTaskScheduleMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          task_key: 'activities.recompute',
+          params: expect.objectContaining({ format: 'gpx' }),
+          timing: expect.objectContaining({ kind: 'calendar', frequency: 'monthly' }),
+        }),
+      ),
+    )
+    expect(addToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'success',
+        message: 'Du findest den Zeitplan in der Werkstatt unter „Geplante Aufgaben“.',
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('cannot plan without anything to recompute', async () => {
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: 'Auswahl' }))
+    expect(screen.getByRole('button', { name: 'Einmalig planen …' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Regelmäßig planen …' })).toBeDisabled()
   })
 })
