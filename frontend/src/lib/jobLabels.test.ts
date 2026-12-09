@@ -74,7 +74,7 @@ describe('jobLabels', () => {
     expect(getJobPhaseLabel('Zusammenfassen')).toBe('Zusammenfassen')
     expect(getJobPhaseLabel('region_1_europe_alps')).toBe('Region wird verarbeitet')
     expect(getJobPhaseLabel('brouter_OsmFastCutter')).toBe('BRouter wird verarbeitet')
-    expect(getJobPhaseLabel('landmarks: distance valleys')).toBe('Landmark-Vorverarbeitung')
+    expect(getJobPhaseLabel('landmarks: distance valleys')).toBe('Vorberechnung der Landmarken')
     expect(getJobPhaseLabel('data_import_files')).toBe('Importiere Dateien')
     expect(getJobPhaseLabel('data_import_phase_3')).toBe('Importiere Phase 3')
     expect(getJobPhaseLabel('Disziplin 1/3')).toBe('Disziplin wird verarbeitet')

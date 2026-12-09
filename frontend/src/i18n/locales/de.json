@@ -1323,7 +1323,7 @@
       "decompressingChunks": "Chunks dekomprimieren",
       "multisport": "Multisport wird verarbeitet",
       "summarize": "Zusammenfassen",
-      "landmarks": "Landmark-Vorverarbeitung",
+      "landmarks": "Vorberechnung der Landmarken",
       "brouterDynamic": "BRouter wird verarbeitet",
       "discipline": "Disziplin wird verarbeitet",
       "region": "Region wird verarbeitet",
