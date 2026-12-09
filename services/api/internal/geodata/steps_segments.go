@@ -95,6 +95,26 @@ func CheckSegmentMode(fs []Feature, mode string) error {
 	return nil
 }
 
+// SegmentBuildProfile reports whether the routing profile name (without
+// .brf) is one the segment build reads (segmentProfileFiles). Its content
+// is part of every built segment's input version: replacing it makes the
+// built segments outdated, removing it breaks the build.
+func SegmentBuildProfile(name string) bool {
+	return slices.Contains(segmentProfileFiles, name+".brf")
+}
+
+// SegmentBuildProfiles returns the routing profile names (without .brf) the
+// segment build reads.
+func SegmentBuildProfiles() []string {
+	var out []string
+	for _, f := range segmentProfileFiles {
+		if name, ok := strings.CutSuffix(f, ".brf"); ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------------------
 // Download mode
 // ---------------------------------------------------------------------------
