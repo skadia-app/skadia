@@ -787,7 +787,7 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 	if len(points) == 0 {
 		return nil
 	}
-	metrics := editor.MetricsFromStreams(points)
+	metrics := editor.WindowStreamMetrics(points)
 
 	// Distance and speeds are governed totals; elevation and moving time keep
 	// their stored file values.

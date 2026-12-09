@@ -88,7 +88,13 @@ func newWTEnv(t *testing.T) *wtEnv {
 // stream (origin device_session).
 func (e *wtEnv) activity() string {
 	e.t.Helper()
-	pts := wtPoints()
+	return e.activityWith(wtPoints())
+}
+
+// activityWith is activity with the stream pts (in time order over the
+// recording window); the file distance is the full stream distance.
+func (e *wtEnv) activityWith(pts []model.StreamPoint) string {
+	e.t.Helper()
 	var id string
 	if err := e.pool.QueryRow(e.ctx, `
 		INSERT INTO activities (user_id, sport_type, started_at, ended_at, elapsed_time_s, original_file_format)
@@ -101,7 +107,7 @@ func (e *wtEnv) activity() string {
 	}
 	el := valuecheck.DeriveElevation(valuecheck.Input{Points: pts}, false)
 	ft := database.FileTotals{
-		DistanceM:      new(*pts[len(pts)-1].DistanceM),
+		DistanceM:      new(*wtPoints()[wtDurS].DistanceM),
 		ElevationGainM: new(el.GainM), ElevationLossM: new(el.LossM),
 		MovingTimeS: new(float64(wtDurS)),
 	}
@@ -295,6 +301,39 @@ func TestRecalcActivityMetricsFromStreams_ReevaluatesAutoDecision(t *testing.T) 
 	// Elevation and moving time keep their file values.
 	if el := e.row(id, "elevation"); el.fileOrigin != "device_session" {
 		t.Fatalf("elevation file origin = %q, want device_session kept", el.fileOrigin)
+	}
+}
+
+// A recording whose first and last points carry no cumulative distance (no
+// position fix yet, or any more): the recalculation measures the distance
+// between the points that carry one, as a trim of the same window would,
+// instead of finding none and keeping the stored distance.
+func TestRecalcActivityMetricsFromStreams_EdgePointsWithoutDistance(t *testing.T) {
+	e := newWTEnv(t)
+	pts := wtPoints()
+	const edge = 30
+	for i := range edge {
+		pts[i].DistanceM, pts[len(pts)-1-i].DistanceM = nil, nil
+	}
+	id := e.activityWith(pts)
+	want := *pts[len(pts)-1-edge].DistanceM - *pts[edge].DistanceM
+	if full := *wtPoints()[wtDurS].DistanceM; math.Abs(full-want) < 1 {
+		t.Fatalf("test setup: window distance %.3f must differ from the file distance %.3f", want, full)
+	}
+
+	if err := e.h.recalcActivityMetricsFromStreams(e.ctx, id, e.user); err != nil {
+		t.Fatalf("recalc: %v", err)
+	}
+	d := e.row(id, "distance")
+	if d.fileOrigin != "edited" || !wtNear(d.fileValue, want) || d.source != "" {
+		t.Fatalf("distance row after recalc = %+v (file %v), want edited file %.3f without a decision", d, d.fileValue, want)
+	}
+	var avg *float64
+	if err := e.pool.QueryRow(e.ctx, `SELECT avg_speed_ms FROM activities WHERE id = $1`, id).Scan(&avg); err != nil {
+		t.Fatalf("read avg speed: %v", err)
+	}
+	if !wtNear(avg, want/wtDurS) {
+		t.Fatalf("avg speed = %v, want %.6f", avg, want/wtDurS)
 	}
 }
 
