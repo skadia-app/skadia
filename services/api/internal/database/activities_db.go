@@ -1780,38 +1780,18 @@ func (db *DB) updateActivityColumns(ctx context.Context, id, userID string, b *s
 }
 
 // updateActivityColumnsTx writes the columns of b to the user's activity in
-// tx. The sport tuple and the indoor and virtual flags are check inputs of
-// the governed totals: when the update changes one of them, a re-check of
-// the activity is queued in tx. It returns the users to pass to
-// StartQueuedRecompute after the commit (none when nothing was queued or
-// the user has no such activity).
+// tx. When the update changes a check input of the governed totals (see
+// valueCheckInputColumns), a re-check of the activity is queued in tx. It
+// returns the users to pass to StartQueuedRecompute after the commit (none
+// when nothing was queued or the user has no such activity).
 func updateActivityColumnsTx(ctx context.Context, tx pgx.Tx, id, userID string, b *setBuilder) ([]string, error) {
 	args := append([]any{id, userID}, b.Args()...)
-	// All parts of the statement see the same snapshot: old holds the
-	// values before the update.
-	query := fmt.Sprintf(`
-		WITH old AS (
-			SELECT sport_type, sub_type, is_indoor, is_virtual
-			FROM activities WHERE id = $1 AND user_id = $2
-		), upd AS (
-			UPDATE activities SET %s WHERE id = $1 AND user_id = $2
-			RETURNING sport_type, sub_type, is_indoor, is_virtual
-		)
-		SELECT (old.sport_type, old.sub_type, old.is_indoor, old.is_virtual)
-		       IS DISTINCT FROM (upd.sport_type, upd.sub_type, upd.is_indoor, upd.is_virtual)
-		FROM old, upd`, b.Clause())
-	var inputChanged bool
-	if err := tx.QueryRow(ctx, query, args...).Scan(&inputChanged); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// No such activity of the user: nothing was written.
-			return nil, nil
-		}
-		return nil, fmt.Errorf("update activity: %w", err)
-	}
-	if !inputChanged {
-		return nil, nil
-	}
-	users, err := enqueueValueRecheckIDsTx(ctx, tx, []string{id}, false)
+	users, err := watchValueCheckInputsTx(ctx, tx, id, userID, func() error {
+		_, err := tx.Exec(ctx,
+			fmt.Sprintf(`UPDATE activities SET %s WHERE id = $1 AND user_id = $2`, b.Clause()),
+			args...)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("update activity: %w", err)
 	}
