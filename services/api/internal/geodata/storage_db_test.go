@@ -179,6 +179,7 @@ func TestStorage_UnassignedAndIntermediate(t *testing.T) {
 // adoption, and at most once per interval when throttled.
 func TestInventoryPass_Throttle(t *testing.T) {
 	tx := adoptTestTx(t)
+	freeGeodataSlot(t, tx)
 	ctx := context.Background()
 	d := inventoryTestDirs(t)
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)

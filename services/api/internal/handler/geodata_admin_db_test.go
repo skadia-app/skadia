@@ -991,6 +991,7 @@ func TestGeodataAPI_StorageUnassigned(t *testing.T) {
 	if err := geodata.MarkAdopted(ctx, e.tx, geodata.AdoptionVersion); err != nil {
 		t.Fatal(err)
 	}
+	e.freeGeodataSlot()
 	if err := os.MkdirAll(e.dirs.Routing, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1026,6 +1027,19 @@ func TestGeodataAPI_StorageUnassigned(t *testing.T) {
 	e.expect(e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""), http.StatusOK, "")
 }
 
+// freeGeodataSlot ends, inside the test transaction, every running geodata
+// job other tests may have left in the shared database: the throttled
+// inventory pass skips while the geodata slot is taken.
+func (e *geoTestEnv) freeGeodataSlot() {
+	e.t.Helper()
+	if _, err := e.tx.Exec(context.Background(), `
+		UPDATE background_jobs SET status = 'failed'
+		 WHERE status = 'running' AND (resource_class = $1 OR job_type = ANY($2::text[]))`,
+		database.ResourceClassGeodata, database.LegacyGeodataJobTypes); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 // failingQuerier fails every query.
 type failingQuerier struct{ geodata.Querier }
 
@@ -1035,6 +1049,10 @@ func (failingQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
 
 func (failingQuerier) QueryRow(context.Context, string, ...any) pgx.Row {
 	return failingRow{}
+}
+
+func (failingQuerier) Begin(context.Context) (pgx.Tx, error) {
+	return nil, errors.New("db down")
 }
 
 type failingRow struct{}
