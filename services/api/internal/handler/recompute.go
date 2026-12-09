@@ -578,7 +578,8 @@ func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter da
 		messageEvery = 2 * time.Second
 	)
 	var (
-		mu          sync.Mutex
+		mu          sync.Mutex // guards the counts, errTexts and lastMessage
+		reportMu    sync.Mutex // one progress write at a time, outside mu
 		errTexts    []string
 		lastMessage time.Time
 	)
@@ -606,7 +607,6 @@ dispatch:
 				slog.Error("reprocess-all: activity failed", "id", id, "error", rerr)
 			}
 			mu.Lock()
-			defer mu.Unlock()
 			if rerr != nil {
 				failed++
 				if len(errTexts) < maxErrTexts {
@@ -615,10 +615,26 @@ dispatch:
 			} else {
 				processed++
 			}
-			r.SetProgress(int64(processed + failed))
+			mu.Unlock()
+			// The reporter writes to the database: write outside mu, so the
+			// other workers do not wait for it. A worker that finds a write
+			// in progress leaves the report to the next one; the counts are
+			// read under reportMu, so the writes never go back.
+			if !reportMu.TryLock() {
+				return
+			}
+			defer reportMu.Unlock()
+			mu.Lock()
+			done := int64(processed + failed)
+			var msg map[string]any
 			if now := time.Now(); now.Sub(lastMessage) >= messageEvery {
 				lastMessage = now
-				r.SetMessage(recomputeMsgDone, counts())
+				msg = counts()
+			}
+			mu.Unlock()
+			r.SetProgress(done)
+			if msg != nil {
+				r.SetMessage(recomputeMsgDone, msg)
 			}
 		})
 	}
