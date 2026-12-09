@@ -976,6 +976,7 @@ func main() {
 		Skills:         agentSkills,
 		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
 		DefaultProfile: "auto",
+		TrustStore:     agent.NewPostgresTrustStore(db),
 	})
 
 	h := &handler.Handler{

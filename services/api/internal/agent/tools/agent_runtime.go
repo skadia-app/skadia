@@ -511,16 +511,27 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		return agent.ToolRuntimeResult{Result: cached, Summary: string(status.Detail)}, nil
 	}
 
+	decision := DecideWriteTrust(ctx, req, prepared.Impact)
+	if decision.Auto {
+		if result, handled, err := r.autoConfirmWrite(ctx, req, sink, prepared, decision.Source); handled {
+			return result, err
+		}
+		decision = agent.AutoConfirmDecision{Reason: agent.AutoConfirmUnavailable}
+	}
+
 	expiresAt := prepared.ExpiresAt
 	if err := sink.Send(agent.SSEEvent{
-		Type:          agent.EventToolConfirmRequest,
-		ID:            req.MessageID,
-		ToolCallID:    req.ToolCallID,
-		Tool:          req.ToolName,
-		Summary:       prepared.Summary,
-		SummaryParams: prepared.SummaryParams,
-		Preview:       prepared.Preview,
-		ExpiresAt:     &expiresAt,
+		Type:                    agent.EventToolConfirmRequest,
+		ID:                      req.MessageID,
+		ToolCallID:              req.ToolCallID,
+		Tool:                    req.ToolName,
+		Summary:                 prepared.Summary,
+		SummaryParams:           prepared.SummaryParams,
+		Preview:                 prepared.Preview,
+		ExpiresAt:               &expiresAt,
+		AutoConfirmReason:       decision.Reason,
+		SessionAutoConfirmOffer: decision.SessionGrantOffer,
+		ModelIdentityHash:       decision.ModelIdentityHash,
 	}); err != nil {
 		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -566,6 +577,44 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 			return agent.ToolRuntimeResult{Result: map[string]string{"status": "USER_DECLINED", "reason": reason}, Summary: "USER_DECLINED: " + reason}, nil
 		}
 	}
+}
+
+// autoConfirmWrite resolves the pending confirmation of a prepared write
+// server-side with an automatic source, reports it with
+// chat.tool_auto_confirmed and runs the write through the same confirmed
+// path as a click. handled is false when the confirmation could not be
+// resolved; the caller then asks the user.
+func (r *AgentToolRuntime) autoConfirmWrite(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink, prepared *PreparedAction, source string) (agent.ToolRuntimeResult, bool, error) {
+	if r.Deps == nil || r.Deps.Confirm == nil || !agent.IsAutoConfirmSource(source) {
+		return agent.ToolRuntimeResult{}, false, nil
+	}
+	if !r.Deps.Confirm.ResolveForUser(ctx, req.UserID, req.SessionID, req.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: source}) {
+		return agent.ToolRuntimeResult{}, false, nil
+	}
+	// The resolution is also delivered to the waiting channel; nobody waits
+	// on it here.
+	select {
+	case <-prepared.Response:
+	default:
+	}
+	if err := sink.Send(agent.SSEEvent{
+		Type:               agent.EventToolAutoConfirmed,
+		ID:                 req.MessageID,
+		ToolCallID:         req.ToolCallID,
+		Tool:               req.ToolName,
+		Summary:            prepared.Summary,
+		SummaryParams:      prepared.SummaryParams,
+		Preview:            prepared.Preview,
+		ConfirmationSource: source,
+	}); err != nil {
+		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		r.Deps.Confirm.CancelAction(prepared.ActionID)
+		_ = r.Envelope.RecordDeclinedAction(detachCtx, prepared.ActionID, req.UserID, "cancelled")
+		return agent.ToolRuntimeResult{}, true, err
+	}
+	result, err := r.Envelope.ExecuteConfirmedAction(ctx, prepared.ActionID, req.UserID)
+	return agent.ToolRuntimeResult{Result: result, Summary: marshalToolResult(result)}, true, err
 }
 
 func databaseAgentAuditRow(req agent.ToolRuntimeRequest, toolName string, args json.RawMessage) database.AgentAuditRow {
