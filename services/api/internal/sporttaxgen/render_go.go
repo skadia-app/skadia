@@ -22,6 +22,7 @@ func RenderGo(t Taxonomy) ([]byte, error) {
 	for _, s := range t.Sports {
 		fmt.Fprintf(&buf, "\t{\n")
 		fmt.Fprintf(&buf, "\t\tSportType: %q, CategoryKey: %q, LabelDE: %q, AutoTitleDE: %q,\n", s.SportType, s.CategoryKey, s.Labels["de"], s.AutoTitles["de"])
+		fmt.Fprintf(&buf, "\t\tLabels: %s, AutoTitles: %s,\n", goLocaleMap(s.Labels), goLocaleMap(s.AutoTitles))
 		fmt.Fprintf(&buf, "\t\tSegmentGroup: %q, TypicallyHasGPS: %t, MovingThreshold: %v, IsIndoor: %t,\n", s.SegmentGroup, s.TypicallyHasGPS, s.MovingThreshold, s.IsIndoor)
 		fmt.Fprintf(&buf, "\t\tLifecycle: %q, Selectable: %t,\n", s.Lifecycle, *s.Selectable)
 		fmt.Fprintf(&buf, "\t\tTraits: %s,\n", renderGoTraits(s.Traits))
@@ -32,6 +33,7 @@ func RenderGo(t Taxonomy) ([]byte, error) {
 			buf.WriteString("\t\tSubTypes: map[string]SubTypeDef{\n")
 			for _, st := range s.SubTypes {
 				fmt.Fprintf(&buf, "\t\t\t%q: {SubType: %q, LabelDE: %q, DetailDE: %q, AutoTitleDE: %q, Selectable: %t", st.SubType, st.SubType, st.Labels["de"], st.Details["de"], st.AutoTitles["de"], *st.Selectable)
+				fmt.Fprintf(&buf, ", Labels: %s, Details: %s, AutoTitles: %s", goLocaleMap(st.Labels), goLocaleMap(st.Details), goLocaleMap(st.AutoTitles))
 				if st.MovingThreshold != nil {
 					fmt.Fprintf(&buf, ", MovingThreshold: ptrFloat64(%v)", *st.MovingThreshold)
 				}
@@ -71,6 +73,24 @@ func renderGoTraits(traits Traits) string {
 		traits.ActivityForm,
 		goStringArray(traits.PropulsionModes),
 	)
+}
+
+func goLocaleMap(m LocaleMap) string {
+	if len(m) == 0 {
+		return "nil"
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var buf bytes.Buffer
+	buf.WriteString("map[string]string{")
+	for _, k := range keys {
+		fmt.Fprintf(&buf, "%q: %q,", k, m[k])
+	}
+	buf.WriteString("}")
+	return buf.String()
 }
 
 func goStringArray(values []string) string {

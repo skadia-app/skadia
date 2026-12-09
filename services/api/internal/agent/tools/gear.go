@@ -231,6 +231,8 @@ func GetGearDocumentsTool() *Tool {
 		AuditMode:   AuditNone,
 		IsUserOwned: true,
 		ExecuteRead: executeGetGearDocuments,
+		// extracted_data depends on the document sharing setting.
+		Replay: ReplayNever,
 	}
 }
 

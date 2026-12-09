@@ -72,6 +72,7 @@ func BulkTagActivitiesTool() *Tool {
 		IsUserOwned:          true,
 		PrepareWrite:         prepareBulkTagActivities,
 		SummaryForUser:       summarizeBulkTagActivities,
+		SummaryParams:        []string{"action", "count", "tag"},
 		ExecuteWrite:         executeBulkTagActivities,
 	}
 }
@@ -127,9 +128,10 @@ func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, ra
 		"truncated": false,
 	}
 	return &PreparedWrite{
-		Summary: bulkTagSummary(in.Mode, in.TagName, selection.Count),
-		Preview: preview,
-		Args:    preparedRaw,
+		Summary:       bulkTagSummary(in.Mode, in.TagName, selection.Count).Text,
+		SummaryParams: bulkTagSummary(in.Mode, in.TagName, selection.Count).Params,
+		Preview:       preview,
+		Args:          preparedRaw,
 	}, nil
 }
 
@@ -174,19 +176,19 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 	}, nil
 }
 
-func summarizeBulkTagActivities(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (string, error) {
+func summarizeBulkTagActivities(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
 	in, err := decodeBulkTagActivitiesArgs(raw)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	if in.Prepared {
 		return bulkTagSummary(in.Mode, in.TagName, len(in.PreparedActivityIDs)), nil
 	}
 	prepared, err := prepareBulkTagActivities(ctx, deps, userID, raw)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return prepared.Summary + " (prepared-args hook required)", nil
+	return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
 }
 
 func decodeBulkTagActivitiesArgs(raw json.RawMessage) (bulkTagActivitiesArgs, error) {
@@ -229,10 +231,13 @@ func normalizePreparedActivityIDs(activityIDs []string) ([]string, error) {
 	return criteria.ActivityIDs, nil
 }
 
-func bulkTagSummary(mode, tagName string, count int) string {
-	verb := "hinzufügen zu"
+func bulkTagSummary(mode, tagName string, count int) WriteSummary {
+	verb := "add to"
 	if mode == "remove" {
-		verb = "entfernen von"
+		verb = "remove from"
 	}
-	return fmt.Sprintf("Tag '%s' %s %d Aktivitäten", tagName, verb, count)
+	return WriteSummary{
+		Text:   fmt.Sprintf("Tag '%s': %s %d activities", tagName, verb, count),
+		Params: map[string]any{"tag": tagName, "action": mode, "count": count},
+	}
 }

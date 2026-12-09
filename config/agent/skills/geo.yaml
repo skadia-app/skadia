@@ -1,39 +1,39 @@
 name: geo
-description: "Gipfel, Pässe, Gewässer, Stops, Einkehr, Routen, Höhenmeter"
+description: "Summits, passes, waters, stops, refreshment stops, routes, elevation"
 schema_excerpt: |
   activity_geo_tags: activity_id, category TEXT (summit/pass/lake/river/forest/settlement/border),
     name TEXT, elevation REAL, osm_id BIGINT, lat REAL, lng REAL
   activity_stops: activity_id, lat, lng, duration_s INT, poi_type TEXT,
     poi_name TEXT, category TEXT, poi_osm_id BIGINT
-  # Gipfel & Pässe sind in osm_pois (category='summit' bzw. category='pass')
-  # osm_peaks/osm_passes existieren nicht mehr (seit Migration 000151 in osm_pois konsolidiert)
+  # Summits & passes are in osm_pois (category='summit' / category='pass')
+  # osm_peaks/osm_passes no longer exist (consolidated into osm_pois since migration 000151)
   osm_pois: name TEXT, category TEXT, elevation REAL, geom GEOMETRY(POINT)
 domain_knowledge: |
-  - "Gipfel bestiegen" = activity_geo_tags WHERE category='summit'
-    Relevante Sportarten: hiking, running + sub_type trail, mountaineering, walking
-  - "Pass überquert" = category='pass'
-    Relevante Sportarten: cycling, hiking, motorcycle, driving
-  - "Einkehr/Hütte" = activity_stops WHERE category='gastronomy'
+  - "Summit climbed" = activity_geo_tags WHERE category='summit'
+    Relevant sports: hiking, running + sub_type trail, mountaineering, walking
+  - "Pass crossed" = category='pass'
+    Relevant sports: cycling, hiking, motorcycle, driving
+  - "Refreshment stop/hut" = activity_stops WHERE category='gastronomy'
     poi_type: restaurant, alpine_hut, cafe, pub, fast_food, biergarten
-  - Höhenangaben immer in Metern
-  - Mehrere Sportarten können zum selben Gipfel führen (Bike & Hike!)
-  - Für Routing-Anfragen ('plane mir eine Route') -> Domain 'routing' zuständig
-  - geo bleibt für 'besuchte Gipfel/Pässe/Stops' (retrospektiv, was war)
-  - routing für 'plane mir eine Route' (prospektiv, was soll kommen)
+  - Elevations are always in meters
+  - Several sports can lead to the same summit (bike & hike)
+  - Routing requests ('plan a route for me') -> handled by the 'routing' domain
+  - geo stays for 'visited summits/passes/stops' (retrospective, what happened)
+  - routing for 'plan a route for me' (prospective, what is to come)
 tools:
   - query_geo_features
   - query_activity_geo_context
   - search_routes
 few_shot_examples:
-  - q: "Wie viele Gipfel über 2000m habe ich bestiegen?"
+  - q: "How many summits above 2000 m have I climbed?"
     tool: query_geo_features
     args: '{"feature_type": "summit", "min_elevation": 2000}'
-    answer: "12 verschiedene Gipfel über 2000m. Höchster: Zugspitze (2962m) am 14.08."
-  - q: "Auf welchen Hütten war ich dieses Jahr?"
+    answer: "12 different summits above 2000 m. Highest: Zugspitze (2962 m) on 14 Aug."
+  - q: "Which huts did I visit this year?"
     tool: query_geo_features
     args: '{"feature_type": "gastronomy", "days": 365}'
-    answer: "5 Hüttenbesuche: Rappenseehütte (2x), Mindelheimer Hütte, ..."
-  - q: "Auf welchem höchsten Gipfel war ich letztes Jahr und welche Sportart war das?"
+    answer: "5 hut visits: Example Hut (2x), Sample Lodge, ..."
+  - q: "What was the highest summit I reached last year and which sport was it?"
     tool: query_activity_geo_context
     args: '{"feature_type": "summit", "date_from": "2025-01-01", "date_to": "2025-12-31", "order_by": "elevation", "limit": 1}'
-    answer: "Höchster Gipfel 2025: Beispieler Rothorn, 2861 m, Aktivität Wandern am 18.08.2025."
+    answer: "Highest summit in 2025: Beispieler Rothorn, 2861 m, activity hiking on 18 Aug 2025."

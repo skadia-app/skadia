@@ -42,6 +42,8 @@ interface ProviderPreset {
   labelKey: string
   backendType: Exclude<LLMBackendType, 'disabled'>
   defaultUrl: string
+  // Only set where all current models of the provider offer at least this window.
+  defaultContextWindow?: number
   modelPlaceholder: string
   requiresApiKey: boolean
   freeTierPrivacyHint?: boolean
@@ -69,6 +71,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     labelKey: 'llmSettings.presets.googleAiStudio',
     backendType: 'openai',
     defaultUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultContextWindow: 1048576,
     modelPlaceholder: 'gemini-...',
     requiresApiKey: true,
     freeTierPrivacyHint: true,
@@ -78,6 +81,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     labelKey: 'llmSettings.presets.anthropic',
     backendType: 'anthropic',
     defaultUrl: 'https://api.anthropic.com/v1',
+    defaultContextWindow: 200000,
     modelPlaceholder: 'claude-...',
     requiresApiKey: true,
   },
@@ -86,6 +90,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     labelKey: 'llmSettings.presets.openai',
     backendType: 'openai',
     defaultUrl: 'https://api.openai.com/v1',
+    defaultContextWindow: 128000,
     modelPlaceholder: 'gpt-...',
     requiresApiKey: true,
   },
@@ -135,6 +140,18 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
 
 const PRESETS_BY_ID = new Map(PROVIDER_PRESETS.map(preset => [preset.id, preset]))
 const KNOWN_DEFAULT_URLS = new Set(PROVIDER_PRESETS.map(preset => preset.defaultUrl).filter(url => url.length > 0))
+
+const KNOWN_DEFAULT_CONTEXT_WINDOWS = new Set(
+  PROVIDER_PRESETS.map(preset => preset.defaultContextWindow).filter((value): value is number => value !== undefined),
+)
+
+// Returns the context window input to use after a provider switch, or null to keep the
+// current input. A value counts as user-entered unless it is empty or a preset default.
+function contextWindowAfterPresetChange(current: string, next: ProviderPreset): string | null {
+  const trimmed = current.trim()
+  if (trimmed !== '' && !KNOWN_DEFAULT_CONTEXT_WINDOWS.has(Number(trimmed))) return null
+  return contextWindowToInput(next.defaultContextWindow)
+}
 
 function detectPreset(backendType?: string, apiBase?: string): ProviderPresetId {
   switch (backendType) {
@@ -806,6 +823,8 @@ function LLMSharedConfigCard({
     if (!trimmedCurrent || KNOWN_DEFAULT_URLS.has(trimmedCurrent)) {
       setApiBase(nextPreset.defaultUrl)
     }
+    const nextContextWindow = contextWindowAfterPresetChange(contextWindow, nextPreset)
+    if (nextContextWindow !== null) setContextWindow(nextContextWindow)
     setDiscoveredModels([])
     setUseModelDropdown(false)
     setModelLoadError(null)
@@ -1393,6 +1412,8 @@ function LLMRoleCard({
     if (!trimmedCurrent || KNOWN_DEFAULT_URLS.has(trimmedCurrent)) {
       setApiBase(nextPreset.defaultUrl)
     }
+    const nextContextWindow = contextWindowAfterPresetChange(contextWindow, nextPreset)
+    if (nextContextWindow !== null) setContextWindow(nextContextWindow)
     setDiscoveredModels([])
     setUseModelDropdown(false)
     setModelLoadError(null)

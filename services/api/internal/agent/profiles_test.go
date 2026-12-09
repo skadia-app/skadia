@@ -8,35 +8,39 @@ import (
 )
 
 func TestDefaultProfilesExposeAgentPresets(t *testing.T) {
-	// 14 serialized JSON fields + 1 internal HasContextTokenOverride flag.
-	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 15 {
-		t.Fatalf("ModelProfile field count = %d, want 15", fields)
+	// 16 serialized JSON fields + 1 internal HasContextTokenOverride flag.
+	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 17 {
+		t.Fatalf("ModelProfile field count = %d, want 17", fields)
 	}
 
 	tests := map[string]ModelProfile{
 		"tiny": {
-			Enabled: true, MaxTools: 4, UseRouter: true, MaxToolsPerTurn: 1, ToolResultLimit: 5,
+			Enabled: true, MaxTools: 4, ToolExposure: "auto", MaxToolsPerTurn: 1, ToolResultLimit: 5,
 			EnableSQLAgent: false, FewShotCount: 3, SystemPromptMode: "compact",
 			MaxContextTokens: 4096, HistoryMessages: 5,
 			Temperature: 0.2, TopP: 0.8, PresencePenalty: 0.3, MaxResponseTokens: 1000,
+			MaxHops: 5, ReplayTurns: 0,
 		},
 		"small": {
-			Enabled: true, MaxTools: 6, UseRouter: true, MaxToolsPerTurn: 3, ToolResultLimit: 12,
+			Enabled: true, MaxTools: 6, ToolExposure: "auto", MaxToolsPerTurn: 3, ToolResultLimit: 12,
 			EnableSQLAgent: true, FewShotCount: 3, SystemPromptMode: "compact",
 			MaxContextTokens: 12000, HistoryMessages: 10,
 			Temperature: 0.3, TopP: 0.9, PresencePenalty: 0.3, MaxResponseTokens: 3000,
+			MaxHops: 6, ReplayTurns: 1,
 		},
 		"medium": {
-			Enabled: true, MaxTools: 10, UseRouter: true, MaxToolsPerTurn: 4, ToolResultLimit: 15,
+			Enabled: true, MaxTools: 10, ToolExposure: "auto", MaxToolsPerTurn: 4, ToolResultLimit: 15,
 			EnableSQLAgent: true, FewShotCount: 2, SystemPromptMode: "standard",
 			MaxContextTokens: 32000, HistoryMessages: 20,
 			Temperature: 0.5, TopP: 0.9, PresencePenalty: 0.4, MaxResponseTokens: 6000,
+			MaxHops: 8, ReplayTurns: 2,
 		},
 		"large": {
-			Enabled: true, MaxTools: 20, UseRouter: false, MaxToolsPerTurn: 5, ToolResultLimit: 50,
+			Enabled: true, MaxTools: 20, ToolExposure: "auto", MaxToolsPerTurn: 5, ToolResultLimit: 50,
 			EnableSQLAgent: true, FewShotCount: 0, SystemPromptMode: "rich",
 			MaxContextTokens: 128000, HistoryMessages: 30,
 			Temperature: 0.7, TopP: 0.95, PresencePenalty: 0.5, MaxResponseTokens: 12000,
+			MaxHops: 12, ReplayTurns: 4,
 		},
 	}
 
@@ -60,7 +64,9 @@ func TestDefaultProfilesExposeAgentPresets(t *testing.T) {
 			curr.Temperature < prev.Temperature ||
 			curr.TopP < prev.TopP ||
 			curr.PresencePenalty < prev.PresencePenalty ||
-			curr.MaxResponseTokens < prev.MaxResponseTokens {
+			curr.MaxResponseTokens < prev.MaxResponseTokens ||
+			curr.MaxHops < prev.MaxHops ||
+			curr.ReplayTurns < prev.ReplayTurns {
 			t.Fatalf("non-monotonic presets between %s (%+v) and %s (%+v)", order[i-1], prev, order[i], curr)
 		}
 	}
@@ -149,7 +155,8 @@ func TestGetProfileAutoDetectionAndOverrides(t *testing.T) {
 
 	want := GetProfile("medium", "", nil)
 	want.MaxTools = 3
-	want.UseRouter = false
+	// A stored use_router=false without tool_exposure maps to full.
+	want.ToolExposure = ExposureFull
 	want.Temperature = 0.15
 	want.SystemPromptMode = "compact"
 	assertProfile(t, got, want)
@@ -174,7 +181,6 @@ func TestLoadProfileAppliesStoredBaseAndOverrides(t *testing.T) {
 
 	want := GetProfile("large", "", nil)
 	want.MaxTools = 8
-	want.UseRouter = true
 	want.Temperature = 0.25
 	want.HistoryMessages = 7
 	assertProfile(t, *got, want)
@@ -214,6 +220,304 @@ func TestLoadProfileFallsBackOnStoreErrorAndMalformedJSON(t *testing.T) {
 			t.Fatalf("LoadProfile: %v", err)
 		}
 		assertProfile(t, *got, GetProfile("large", "", nil))
+	})
+}
+
+func TestResolveProfileTwoAxes(t *testing.T) {
+	tests := []struct {
+		name string
+		req  ProfileRequest
+		want ProfileResolution
+		// check replaces the default per-axis field check when overrides apply.
+		check func(t *testing.T, p ModelProfile)
+	}{
+		{
+			name: "large name, small window",
+			req:  ProfileRequest{BaseProfile: "auto", ModelName: "gemini-2.5-flash", ContextWindow: 8000},
+			want: ProfileResolution{
+				BudgetProfile: "small", BudgetResolvedFrom: ProfileSourceContextWindow,
+				CapabilityProfile: "large", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+		},
+		{
+			name: "small name, large window",
+			req:  ProfileRequest{BaseProfile: "auto", ModelName: "qwen3-8b", ContextWindow: 131072},
+			want: ProfileResolution{
+				BudgetProfile: "large", BudgetResolvedFrom: ProfileSourceContextWindow,
+				CapabilityProfile: "small", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+		},
+		{
+			name: "unknown name without window",
+			req:  ProfileRequest{BaseProfile: "auto", ModelName: "no-size-local-model"},
+			want: ProfileResolution{
+				BudgetProfile: "small", BudgetResolvedFrom: ProfileSourceModelName,
+				CapabilityProfile: "small", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+		},
+		{
+			name: "no name without window",
+			req:  ProfileRequest{BaseProfile: "auto"},
+			want: ProfileResolution{
+				BudgetProfile: "small", BudgetResolvedFrom: ProfileSourceModelName,
+				CapabilityProfile: "small", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+		},
+		{
+			name: "large name without window follows model class",
+			req:  ProfileRequest{BaseProfile: "auto", ModelName: "claude-3-5-sonnet"},
+			want: ProfileResolution{
+				BudgetProfile: "large", BudgetResolvedFrom: ProfileSourceModelName,
+				CapabilityProfile: "large", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+		},
+		{
+			name: "explicit preset applies to both axes",
+			req:  ProfileRequest{BaseProfile: "large", ModelName: "qwen3-8b", ContextWindow: 4096},
+			want: ProfileResolution{
+				BudgetProfile: "large", BudgetResolvedFrom: ProfileSourceUserOverride,
+				CapabilityProfile: "large", CapabilityResolvedFrom: ProfileSourceUserOverride,
+			},
+		},
+		{
+			name: "explicit preset ignores capability choice",
+			req:  ProfileRequest{BaseProfile: "tiny", CapabilityProfile: "large", ModelName: "qwen3-8b", ContextWindow: 131072},
+			want: ProfileResolution{
+				BudgetProfile: "tiny", BudgetResolvedFrom: ProfileSourceUserOverride,
+				CapabilityProfile: "tiny", CapabilityResolvedFrom: ProfileSourceUserOverride,
+			},
+		},
+		{
+			name: "capability choice under auto",
+			req:  ProfileRequest{BaseProfile: "auto", CapabilityProfile: "medium", ModelName: "qwen3-8b", ContextWindow: 8000},
+			want: ProfileResolution{
+				BudgetProfile: "small", BudgetResolvedFrom: ProfileSourceContextWindow,
+				CapabilityProfile: "medium", CapabilityResolvedFrom: ProfileSourceUserOverride,
+			},
+		},
+		{
+			name: "capability choice without window drives budget",
+			req:  ProfileRequest{BaseProfile: "custom", CapabilityProfile: "medium", ModelName: "qwen3-8b"},
+			want: ProfileResolution{
+				BudgetProfile: "medium", BudgetResolvedFrom: ProfileSourceUserOverride,
+				CapabilityProfile: "medium", CapabilityResolvedFrom: ProfileSourceUserOverride,
+			},
+		},
+		{
+			name: "invalid capability choice falls back to model name",
+			req:  ProfileRequest{BaseProfile: "auto", CapabilityProfile: "ultra", ModelName: "mistral-22b", ContextWindow: 64000},
+			want: ProfileResolution{
+				BudgetProfile: "large", BudgetResolvedFrom: ProfileSourceContextWindow,
+				CapabilityProfile: "medium", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+		},
+		{
+			name: "custom with overrides",
+			req: ProfileRequest{
+				BaseProfile: "custom", ModelName: "gemini-2.5-flash", ContextWindow: 32768,
+				Overrides: map[string]any{"max_tools": 3, "temperature": 0.1, "max_hops": 9},
+			},
+			want: ProfileResolution{
+				BudgetProfile: "medium", BudgetResolvedFrom: ProfileSourceContextWindow,
+				CapabilityProfile: "large", CapabilityResolvedFrom: ProfileSourceModelName,
+			},
+			check: func(t *testing.T, p ModelProfile) {
+				if p.MaxTools != 3 || p.Temperature != 0.1 || p.MaxHops != 9 {
+					t.Fatalf("overrides not applied: %+v", p)
+				}
+				if p.HistoryMessages != defaultProfiles["medium"].HistoryMessages || p.SystemPromptMode != "rich" {
+					t.Fatalf("non-overridden fields not from their axes: %+v", p)
+				}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, resolution := ResolveProfile(tc.req)
+			if resolution != tc.want {
+				t.Fatalf("resolution = %+v, want %+v", resolution, tc.want)
+			}
+			if tc.check != nil {
+				tc.check(t, got)
+				return
+			}
+			budget := defaultProfiles[tc.want.BudgetProfile]
+			capability := defaultProfiles[tc.want.CapabilityProfile]
+			if got.MaxTools != budget.MaxTools || got.HistoryMessages != budget.HistoryMessages || got.ReplayTurns != budget.ReplayTurns {
+				t.Fatalf("budget fields = max_tools %d history %d replay %d, want %s preset", got.MaxTools, got.HistoryMessages, got.ReplayTurns, tc.want.BudgetProfile)
+			}
+			if got.SystemPromptMode != capability.SystemPromptMode || got.MaxHops != capability.MaxHops || got.Temperature != capability.Temperature {
+				t.Fatalf("capability fields = mode %q hops %d temperature %g, want %s preset", got.SystemPromptMode, got.MaxHops, got.Temperature, tc.want.CapabilityProfile)
+			}
+			if got.ToolExposure != ExposureAuto {
+				t.Fatalf("tool_exposure = %q, want auto", got.ToolExposure)
+			}
+		})
+	}
+}
+
+func TestBudgetProfileWindowThresholds(t *testing.T) {
+	tests := map[int]string{
+		1024: "tiny", 5999: "tiny", 6000: "small", 15999: "small",
+		16000: "medium", 63999: "medium", 64000: "large", 2000000: "large",
+	}
+	for window, want := range tests {
+		if got := budgetProfileForWindow(window); got != want {
+			t.Fatalf("budgetProfileForWindow(%d) = %q, want %q", window, got, want)
+		}
+	}
+}
+
+// TestMixProfileAxesAssignsEveryField pins which preset each field comes
+// from. tiny and large differ in every axis field, so a field missing from
+// mixProfileAxes or assigned to the wrong axis fails here.
+func TestMixProfileAxesAssignsEveryField(t *testing.T) {
+	budgetFields := map[string]bool{
+		"max_tools": true, "history_messages": true, "tool_result_limit": true, "max_response_tokens": true,
+		"max_context_tokens": true, "replay_turns": true,
+	}
+	capabilityFields := map[string]bool{
+		"temperature": true, "top_p": true, "presence_penalty": true, "few_shot_count": true,
+		"system_prompt_mode": true, "max_tools_per_turn": true, "enable_sql_agent": true, "max_hops": true,
+	}
+	axisFree := map[string]bool{"enabled": true, "tool_exposure": true, "-": true}
+
+	budget, capability := defaultProfiles["large"], defaultProfiles["tiny"]
+	mixed := mixProfileAxes(budget, capability)
+	typ := reflect.TypeOf(mixed)
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		tag := field.Tag.Get("json")
+		got := reflect.ValueOf(mixed).Field(i).Interface()
+		switch {
+		case budgetFields[tag]:
+			if want := reflect.ValueOf(budget).Field(i).Interface(); got != want {
+				t.Errorf("%s = %v, want budget value %v", tag, got, want)
+			}
+			if got == reflect.ValueOf(capability).Field(i).Interface() {
+				t.Errorf("%s: tiny and large share a value; the test cannot tell the axes apart", tag)
+			}
+		case capabilityFields[tag]:
+			if want := reflect.ValueOf(capability).Field(i).Interface(); got != want {
+				t.Errorf("%s = %v, want capability value %v", tag, got, want)
+			}
+			if got == reflect.ValueOf(budget).Field(i).Interface() {
+				t.Errorf("%s: tiny and large share a value; the test cannot tell the axes apart", tag)
+			}
+		case axisFree[tag]:
+		default:
+			t.Errorf("field %s (%s) is assigned to no axis", field.Name, tag)
+		}
+	}
+}
+
+func TestStoredCustomProfileToolExposureMapping(t *testing.T) {
+	tests := []struct {
+		name         string
+		overrides    string
+		wantExposure string
+	}{
+		{"use_router false maps to full", `{"use_router": false}`, ExposureFull},
+		{"use_router true maps to auto", `{"use_router": true}`, ExposureAuto},
+		{"tool_exposure wins over use_router", `{"use_router": false, "tool_exposure": "index"}`, ExposureIndex},
+		{"explicit auto wins over use_router", `{"use_router": false, "tool_exposure": "auto"}`, ExposureAuto},
+		{"tool_exposure full alone", `{"tool_exposure": "full"}`, ExposureFull},
+		{"tool_exposure domains alone", `{"tool_exposure": "domains"}`, ExposureDomains},
+		{"invalid tool_exposure falls back to use_router", `{"use_router": false, "tool_exposure": "everything"}`, ExposureFull},
+		{"max_tools never changes the mode", `{"max_tools": 30}`, ExposureAuto},
+		{"max_tools with use_router keeps the mapping", `{"max_tools": 1, "use_router": true}`, ExposureAuto},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := fakeProfileStore{value: []byte(`{"enabled": true, "base_profile": "custom", "overrides": ` + tc.overrides + `}`)}
+			setting, ok := loadUserProfileSetting(context.Background(), store, "user-1")
+			if !ok {
+				t.Fatal("stored setting not loaded")
+			}
+			got, _ := resolveProfileFromSetting(setting, ok, "auto", "qwen3-8b", 8000)
+			if got.ToolExposure != tc.wantExposure {
+				t.Fatalf("tool_exposure=%q, want %q", got.ToolExposure, tc.wantExposure)
+			}
+		})
+	}
+}
+
+func TestProfileOverridesMaxHopsAndReplayTurns(t *testing.T) {
+	small := defaultProfiles["small"]
+	for _, tc := range []struct {
+		value any
+		want  int
+	}{
+		{2, 2}, {16, 16}, {9.0, 9}, {1, small.MaxHops}, {17, small.MaxHops}, {"8", small.MaxHops}, {7.5, small.MaxHops},
+	} {
+		got := GetProfile("small", "", map[string]any{"max_hops": tc.value})
+		if got.MaxHops != tc.want {
+			t.Fatalf("max_hops override %v = %d, want %d", tc.value, got.MaxHops, tc.want)
+		}
+	}
+	if got := GetProfile("small", "", map[string]any{"replay_turns": 4}); got.ReplayTurns != small.ReplayTurns {
+		t.Fatalf("replay_turns override applied: %d, want %d", got.ReplayTurns, small.ReplayTurns)
+	}
+}
+
+func TestResolveProfileFromSettingUsesContextWindowAndCapabilityChoice(t *testing.T) {
+	store := fakeProfileStore{value: []byte(`{"enabled": true, "base_profile": "auto", "capability_profile": "medium"}`)}
+	setting, ok := loadUserProfileSetting(context.Background(), store, "user-1")
+	if !ok {
+		t.Fatal("stored setting not loaded")
+	}
+	got, resolution := resolveProfileFromSetting(setting, ok, "auto", "gemini-2.5-flash", 8000)
+	want := ProfileResolution{
+		BudgetProfile: "small", BudgetResolvedFrom: ProfileSourceContextWindow,
+		CapabilityProfile: "medium", CapabilityResolvedFrom: ProfileSourceUserOverride,
+	}
+	if resolution != want {
+		t.Fatalf("resolution = %+v, want %+v", resolution, want)
+	}
+	if got.MaxTools != defaultProfiles["small"].MaxTools || got.SystemPromptMode != defaultProfiles["medium"].SystemPromptMode {
+		t.Fatalf("profile = %+v, want small budget and medium capability", got)
+	}
+
+	// Without a stored setting the default profile resolves both axes.
+	_, resolution = resolveProfileFromSetting(userProfileSetting{}, false, "auto", "qwen3-8b", 131072)
+	if resolution.BudgetProfile != "large" || resolution.CapabilityProfile != "small" {
+		t.Fatalf("resolution without setting = %+v, want large budget and small capability", resolution)
+	}
+}
+
+func TestResolveChatProfileDefaults(t *testing.T) {
+	t.Run("custom with capability choice", func(t *testing.T) {
+		store := fakeProfileStore{value: []byte(`{"enabled": true, "base_profile": "custom", "capability_profile": "medium", "overrides": {"max_tools": 4}}`)}
+		got := ResolveChatProfileDefaults(context.Background(), store, "user-1", "auto", "gemini-2.5-flash", 8000)
+		if got.DefaultProfile != "auto" || got.AutoResolvedProfile != "large" || got.AutoBudgetProfile != "small" {
+			t.Fatalf("auto fields = %+v", got)
+		}
+		if got.BudgetProfile != "small" || got.BudgetResolvedFrom != ProfileSourceContextWindow ||
+			got.CapabilityProfile != "medium" || got.CapabilityResolvedFrom != ProfileSourceUserOverride {
+			t.Fatalf("axes = %+v", got)
+		}
+		if len(got.Presets) != 4 {
+			t.Fatalf("presets = %d, want 4", len(got.Presets))
+		}
+	})
+
+	t.Run("explicit preset", func(t *testing.T) {
+		store := fakeProfileStore{value: []byte(`{"enabled": true, "base_profile": "large"}`)}
+		got := ResolveChatProfileDefaults(context.Background(), store, "user-1", "auto", "qwen3-8b", 8000)
+		if got.AutoResolvedProfile != "small" || got.AutoBudgetProfile != "small" ||
+			got.BudgetProfile != "large" || got.BudgetResolvedFrom != ProfileSourceUserOverride ||
+			got.CapabilityProfile != "large" || got.CapabilityResolvedFrom != ProfileSourceUserOverride {
+			t.Fatalf("defaults = %+v", got)
+		}
+	})
+
+	t.Run("no stored setting", func(t *testing.T) {
+		got := ResolveChatProfileDefaults(context.Background(), fakeProfileStore{err: errors.New("no rows")}, "user-1", "auto", "qwen3-8b", 131072)
+		if got.AutoBudgetProfile != "large" || got.BudgetProfile != "large" || got.BudgetResolvedFrom != ProfileSourceContextWindow ||
+			got.CapabilityProfile != "small" || got.CapabilityResolvedFrom != ProfileSourceModelName {
+			t.Fatalf("defaults = %+v", got)
+		}
 	})
 }
 

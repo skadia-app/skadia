@@ -261,7 +261,7 @@ func executePlanRoute(ctx context.Context, deps *Deps, userID string, raw json.R
 	}
 	resp, err := routeHTTPClient.Do(req)
 	if err != nil {
-		return map[string]any{"error": "Routing nicht verfügbar - BRouter-Segmente geladen?", "fallback": true}, nil
+		return map[string]any{"error": "Routing unavailable - are the BRouter segments loaded?", "fallback": true}, nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -313,7 +313,7 @@ func executeGetIsochrone(ctx context.Context, deps *Deps, _ string, raw json.Raw
 	if err := withReadonlyUserTx(ctx, deps, "", func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, nearestSQL, args.Lng, args.Lat).Scan(&nearestID)
 	}); err != nil {
-		return map[string]any{"error": "Keine Topologie verfügbar - OSM-Import mit Trail-Topologie nötig"}, nil
+		return map[string]any{"error": "No topology available - an OSM import with trail topology is required"}, nil
 	}
 	timeMinutes := clampIntPtr(args.TimeMinutes, 30, 1, maxIsochroneMinutes)
 	rows, err := queryRows(ctx, deps, distanceSQL, nearestID, float64(timeMinutes))
@@ -380,7 +380,7 @@ func executeQueryCoverage(ctx context.Context, deps *Deps, _ string, raw json.Ra
 	}
 	resp, err := routeHTTPClient.Do(req)
 	if err != nil {
-		return map[string]any{"error": fmt.Sprintf("Coverage query nicht verfügbar: %v", err), "values": map[string]any{}}, nil
+		return map[string]any{"error": fmt.Sprintf("Coverage query unavailable: %v", err), "values": map[string]any{}}, nil
 	}
 	defer resp.Body.Close()
 	body, err := readCappedBody(resp.Body, maxCoverageResponseBytes)
