@@ -257,6 +257,32 @@ type permanentError struct{ err error }
 func (e *permanentError) Error() string { return e.err.Error() }
 func (e *permanentError) Unwrap() error { return e.err }
 
+// NotifiedError marks err as a failure the task has already told the
+// admins about with a notification of its own (one that names the cause in
+// terms the admins understand). When the run ends as a final failure the
+// engine then sends no generic failure notification for it; everything else
+// (retry, status, error text) is as for err. It combines with
+// PermanentError in either order. A cancellation or another cause the engine
+// set on the run's context wins over the mark, as does a failure the reaper
+// records for a run whose worker died. Nil stays nil.
+func NotifiedError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &notifiedError{err: err}
+}
+
+// IsNotified reports whether err carries the mark of NotifiedError.
+func IsNotified(err error) bool {
+	_, ok := errors.AsType[*notifiedError](err)
+	return ok
+}
+
+type notifiedError struct{ err error }
+
+func (e *notifiedError) Error() string { return e.err.Error() }
+func (e *notifiedError) Unwrap() error { return e.err }
+
 // AdminScheduleKinds are the timing kinds of schedules admins create, in
 // API order; event schedules are built in only.
 var AdminScheduleKinds = []string{KindOnce, KindInterval, KindCalendar}
