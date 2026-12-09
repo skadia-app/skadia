@@ -103,6 +103,13 @@ var (
 	ErrCauseShutdown      = errors.New("shutdown")
 )
 
+// ErrNotThisWorker, wrapped by an error of Definition.VolumesFn, says that
+// this worker must not run the task now although it may have every volume,
+// for example because it would compute another result than the other
+// workers. The schedule stays due for another worker, as for a missing
+// volume.
+var ErrNotThisWorker = errors.New("task cannot run on this worker")
+
 // Error codes stored in background_jobs.error by the engine.
 const (
 	CodeCancelled     = "cancelled"
@@ -137,7 +144,7 @@ type Definition struct {
 	Locality          Locality                                    // Cluster or Instance
 	Resource          string                                      // "" | "geodata" | "user_bulk"
 	NeedsVolumes      []string                                    // subset of AllVolumes
-	VolumesFn         func(ctx context.Context) ([]string, error) // optional: evaluated at every claim in place of NeedsVolumes
+	VolumesFn         func(ctx context.Context) ([]string, error) // optional: evaluated at every claim in place of NeedsVolumes; an error leaves the schedule due (ErrNotThisWorker without a warning)
 	BuildCapabilities []string                                    // capability keys that must be configured on the worker
 	MaxRuntime        time.Duration                               // required for Cluster tasks; default limit of a unit of work
 	Retry             []time.Duration                             // backoff after a failed attempt; nil = none

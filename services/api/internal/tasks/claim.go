@@ -135,7 +135,11 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	if def.VolumesFn != nil {
 		v, verr := def.VolumesFn(ctx)
 		if verr != nil {
-			slog.Warn("tasks: volume function failed, leaving schedule due", "task", def.Key, "error", verr)
+			if errors.Is(verr, ErrNotThisWorker) {
+				slog.Debug("tasks: task cannot run on this worker, leaving schedule due", "task", def.Key, "reason", verr)
+			} else {
+				slog.Warn("tasks: volume function failed, leaving schedule due", "task", def.Key, "error", verr)
+			}
 			return claimSkipped, s.ID, nil
 		}
 		vols = v
