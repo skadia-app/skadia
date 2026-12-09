@@ -148,7 +148,7 @@ func (f *supersededFixture) replaceOverview(t *testing.T) {
 	f.publish(t, overviewKey(2), overviewArchive(t))
 	f.src.set(manifestWithOverview(2, 2, map[CellID]Key{testCell: cellKey(testCell, 1)}))
 	f.clock.Advance(ManifestCheckInterval + time.Second)
-	if tile, err := f.s.Tile(ctx, 0, 0, 0, true); err != nil || tile.Rev != "m2" {
+	if tile, err := f.s.Tile(ctx, 0, 0, 0, true); err != nil || tile.Rev != managedRev(2) {
 		t.Fatalf("tile after the change: %+v %v", tile, err)
 	}
 	if err := f.local.Delete(ctx, overviewKey(1).String()); err != nil {
@@ -236,7 +236,7 @@ func TestServer_SupersededArchiveOpenedDuringChange(t *testing.T) {
 	f.publish(t, cellKey(testCell, 2), cellArchive(t, "cell2"))
 	f.src.set(testManifest(2, map[CellID]Key{testCell: cellKey(testCell, 2)}))
 	f.clock.Advance(ManifestCheckInterval + time.Second)
-	if tile, err := f.s.Tile(ctx, 0, 0, 0, true); err != nil || tile.Rev != "m2" {
+	if tile, err := f.s.Tile(ctx, 0, 0, 0, true); err != nil || tile.Rev != managedRev(2) {
 		t.Fatalf("tile after the change: %+v %v", tile, err)
 	}
 	release()

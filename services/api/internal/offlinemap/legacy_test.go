@@ -48,7 +48,7 @@ func TestCheckLegacyFile(t *testing.T) {
 	if !strings.HasPrefix(info.ID(), "legacy:") || !strings.HasPrefix(info.Rev(), "l") {
 		t.Fatalf("ID %q Rev %q", info.ID(), info.Rev())
 	}
-	if want := "l" + strconv.FormatInt(info.ModTime.Unix(), 10) + "-" + strconv.FormatInt(info.Size, 10); info.Rev() != want {
+	if want := "l" + strconv.FormatInt(info.ModTime.UnixNano(), 10) + "-" + strconv.FormatInt(info.Size, 10) + "." + strconv.Itoa(OutputVersion); info.Rev() != want {
 		t.Fatalf("Rev = %q, want %q", info.Rev(), want)
 	}
 
