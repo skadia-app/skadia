@@ -7480,7 +7480,8 @@
       "sendFailed": "No se pudo enviar",
       "streamingUnavailable": "Streaming no disponible",
       "assistantError": "Error del Assistant",
-      "connectionError": "Error de conexión"
+      "connectionError": "Error de conexión",
+      "sessionTrustFailed": "No se pudo cambiar el ajuste de esta sesión"
     },
     "inline": {
       "abortedBracket": "(Interrumpido)",
@@ -7503,7 +7504,12 @@
       "none": "Sin sesión",
       "empty": "Sin sesiones",
       "delete": "Eliminar sesión",
-      "new": "Nueva"
+      "new": "Nueva",
+      "trust": {
+        "active": "Cambios individuales de esta sesión sin preguntar",
+        "paused": "Cambios individuales sin preguntar en pausa: se leyeron textos de terceros",
+        "disable": "Desactivar"
+      }
     },
     "input": {
       "placeholder": "Pregúntame algo…",
@@ -7709,6 +7715,33 @@
         "description": {
           "empty": "Evento de mantenimiento"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmado automáticamente",
+        "showPreview": "Mostrar vista previa",
+        "hidePreview": "Ocultar vista previa",
+        "sources": {
+          "auto_single": "Base: nivel «Cambios individuales automáticos» para este modelo",
+          "auto_all": "Base: nivel «Todos los cambios automáticos» para este modelo",
+          "auto_session": "Base: ajuste de esta sesión («cambios individuales sin preguntar»)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Ejecutar los cambios individuales de esta sesión sin preguntar",
+        "hint": "Vale para el modelo actual y solo para cambios en un único elemento. Este cambio lo confirmas igualmente tú.",
+        "instanceLimit": "Esta instancia no permite cambios automáticos.",
+        "modelChanged": "El modelo de chat ha cambiado. El ajuste no se ha aplicado.",
+        "failed": "No se pudo guardar el ajuste."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La confirmación automática no está activada para este modelo.",
+        "instance_limit": "Se te pregunta porque esta instancia no permite cambios automáticos.",
+        "foreign_content": "Se te pregunta porque en esta sesión el asistente ha leído textos de terceros (por ejemplo de documentos, fotos o mapas). Por eso pregunta por cada cambio hasta el final de la sesión.",
+        "choice_step": "Se te pregunta porque el asistente propuso este cambio ya en el primer paso, antes de haber elegido sus herramientas. En este paso siempre pregunta.",
+        "not_single_object": "Se te pregunta porque solo los cambios en un único elemento se ejecutan sin preguntar. Eliminar y los cambios de gran alcance siempre preguntan.",
+        "object_limit": "Se te pregunta porque este cambio afecta a más de 25 elementos o su alcance no se conoce de antemano.",
+        "message_limit": "Se te pregunta porque ya se han ejecutado 5 cambios automáticamente para este mensaje.",
+        "unavailable": "Se te pregunta porque ahora mismo no se pudo leer el ajuste de cambios automáticos."
       }
     },
     "toolCard": {

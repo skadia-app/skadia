@@ -7480,7 +7480,8 @@
       "sendFailed": "Send failed",
       "streamingUnavailable": "Streaming is not available",
       "assistantError": "Assistant error",
-      "connectionError": "Connection error"
+      "connectionError": "Connection error",
+      "sessionTrustFailed": "The setting for this session could not be changed"
     },
     "inline": {
       "abortedBracket": "(Aborted)",
@@ -7503,7 +7504,12 @@
       "none": "No session",
       "empty": "No sessions",
       "delete": "Delete session",
-      "new": "New"
+      "new": "New",
+      "trust": {
+        "active": "Single changes in this session without asking",
+        "paused": "Single changes without asking paused: text from third parties was read",
+        "disable": "Turn off"
+      }
     },
     "input": {
       "placeholder": "Ask me something…",
@@ -7709,6 +7715,33 @@
         "description": {
           "empty": "Service event"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmed automatically",
+        "showPreview": "Show preview",
+        "hidePreview": "Hide preview",
+        "sources": {
+          "auto_single": "Based on: level \"Single changes automatically\" for this model",
+          "auto_all": "Based on: level \"All changes automatically\" for this model",
+          "auto_session": "Based on: setting for this session (\"single changes without asking\")"
+        }
+      },
+      "sessionGrant": {
+        "label": "Run single changes in this session without asking",
+        "hint": "Applies to the current model and only to changes to a single item. You still confirm this change yourself.",
+        "instanceLimit": "This instance does not allow automatic changes.",
+        "modelChanged": "The chat model has changed. The setting was not applied.",
+        "failed": "The setting could not be saved."
+      },
+      "autoReasons": {
+        "model_not_trusted": "Automatic confirmation is not turned on for this model.",
+        "instance_limit": "You are asked because this instance does not allow automatic changes.",
+        "foreign_content": "You are asked because the assistant read text from third parties in this session (for example from documents, photos or maps). So it asks about every change until the end of the session.",
+        "choice_step": "You are asked because the assistant suggested this change in its first step, before it had chosen its tools. It always asks in this step.",
+        "not_single_object": "You are asked because only changes to exactly one item run without asking. Deleting and broad changes always ask.",
+        "object_limit": "You are asked because this change affects more than 25 items or its scope is not known in advance.",
+        "message_limit": "You are asked because 5 changes already ran automatically for this message.",
+        "unavailable": "You are asked because the setting for automatic changes could not be read right now."
       }
     },
     "toolCard": {

@@ -7480,7 +7480,8 @@
       "sendFailed": "Fehler beim Senden",
       "streamingUnavailable": "Streaming nicht verfügbar",
       "assistantError": "Assistant-Fehler",
-      "connectionError": "Verbindungsfehler"
+      "connectionError": "Verbindungsfehler",
+      "sessionTrustFailed": "Die Einstellung für diese Sitzung konnte nicht geändert werden"
     },
     "inline": {
       "abortedBracket": "(Abgebrochen)",
@@ -7503,7 +7504,12 @@
       "none": "Keine Sitzung",
       "empty": "Keine Sitzungen",
       "delete": "Sitzung löschen",
-      "new": "Neu"
+      "new": "Neu",
+      "trust": {
+        "active": "Einzelne Änderungen in dieser Sitzung ohne Nachfrage",
+        "paused": "Einzelne Änderungen ohne Nachfrage pausiert: Texte von Dritten gelesen",
+        "disable": "Ausschalten"
+      }
     },
     "input": {
       "placeholder": "Frag mich etwas…",
@@ -7709,6 +7715,33 @@
         "description": {
           "empty": "Service-Eintrag"
         }
+      },
+      "autoConfirmed": {
+        "label": "Automatisch bestätigt",
+        "showPreview": "Vorschau anzeigen",
+        "hidePreview": "Vorschau ausblenden",
+        "sources": {
+          "auto_single": "Grundlage: Stufe „Einzelne Änderungen automatisch“ für dieses Modell",
+          "auto_all": "Grundlage: Stufe „Alle Änderungen automatisch“ für dieses Modell",
+          "auto_session": "Grundlage: Einstellung für diese Sitzung („Einzelne Änderungen ohne Nachfrage“)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Einzelne Änderungen in dieser Sitzung ohne Nachfrage ausführen",
+        "hint": "Gilt für das aktuelle Modell und nur für Änderungen an einem einzelnen Eintrag. Diese Änderung bestätigst du trotzdem noch selbst.",
+        "instanceLimit": "Diese Instanz erlaubt keine automatischen Änderungen.",
+        "modelChanged": "Das Chat-Modell hat sich geändert. Die Einstellung wurde nicht übernommen.",
+        "failed": "Die Einstellung konnte nicht gespeichert werden."
+      },
+      "autoReasons": {
+        "model_not_trusted": "Automatische Bestätigung ist für dieses Modell nicht eingeschaltet.",
+        "instance_limit": "Du wirst gefragt, weil diese Instanz keine automatischen Änderungen erlaubt.",
+        "foreign_content": "Du wirst gefragt, weil der Assistent in dieser Sitzung Texte von Dritten gelesen hat (zum Beispiel aus Dokumenten, Fotos oder Karten). Bis zum Ende der Sitzung fragt er deshalb bei jeder Änderung nach.",
+        "choice_step": "Du wirst gefragt, weil der Assistent diese Änderung schon im ersten Schritt vorgeschlagen hat, noch bevor er seine Werkzeuge ausgewählt hatte. In diesem Schritt fragt er immer nach.",
+        "not_single_object": "Du wirst gefragt, weil nur Änderungen an genau einem Eintrag ohne Nachfrage laufen. Löschen und breit wirkende Änderungen fragen immer nach.",
+        "object_limit": "Du wirst gefragt, weil diese Änderung mehr als 25 Einträge betrifft oder ihr Umfang vorab nicht feststeht.",
+        "message_limit": "Du wirst gefragt, weil für diese Nachricht schon 5 Änderungen automatisch ausgeführt wurden.",
+        "unavailable": "Du wirst gefragt, weil die Einstellung für automatische Änderungen gerade nicht gelesen werden konnte."
       }
     },
     "toolCard": {
