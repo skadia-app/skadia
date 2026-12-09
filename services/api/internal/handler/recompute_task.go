@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -62,13 +63,15 @@ var recomputeRetry = []time.Duration{time.Hour}
 // them with RECOMPUTE_WORKERS workers and ends with the message
 // workshopOperations.reprocess.run.done {processed, failed, total}. It fails
 // without a retry when more than 10 % of the activities failed
-// (…run.tooManyFailures) or when a scope needs a feature this server cannot
-// serve (…run.scopeUnavailable). A run that follows a map update
-// recomputes only the map-data scopes of the schedule and only the
-// activities in the changed areas, and is skipped for good when the
-// schedule has no map-data scope or no activity lies in those areas. Any
-// other failure is retried once an hour later; an interrupted run starts its
-// list again.
+// (…run.tooManyFailures) or when a scope its params name needs a feature
+// this server cannot serve (…run.scopeUnavailable); params that name no
+// scope recompute every scope the server can serve at run time. A run that
+// follows a map update recomputes only the map-data scopes of the schedule
+// and only the activities in the changed areas, and is skipped for good
+// when no such scope is left or no activity lies in those areas. A run
+// stopped at its 12 h limit fails for good (engine code timeout; a retry
+// would start the same list again and take as long). Any other failure is
+// retried once an hour later; an interrupted run starts its list again.
 func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 	return tasks.Definition{
 		Key:              RecomputeTaskKey,
@@ -79,12 +82,13 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 		MaxRuntime:       recomputeMaxRuntime,
 		Retry:            recomputeRetry,
 		RetryInterrupted: true,
+		TimeoutFinal:     true,
 		UserSchedulable:  true,
 		MinInterval:      recomputeMinInterval,
 		EventMinInterval: recomputeEventMinInterval,
 		EventKeys:        []string{RecomputeEventKey},
 		ScheduleKinds:    []string{tasks.KindOnce, tasks.KindCalendar},
-		NeedsVolumes:     h.recomputeVolumes(),
+		VolumesFn:        h.recomputeVolumes,
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := parseRecomputeParams(raw)
 			return err
@@ -93,15 +97,22 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 	}
 }
 
-// recomputeVolumes returns the shared volumes a worker needs for a bulk
-// recompute, in the order of tasks.AllVolumes. A bulk recompute must give
-// the same result whichever worker runs it:
-//   - routing, when this server matches tracks against routing tiles
-//     (GraphManager): the track analysis (surfaces, difficulty) prefers the
-//     tiles and falls back to another match without them. The disk guard
-//     then also watches the tile volume, although the run writes nothing
-//     there; it stops a run only below half the reserve, an emergency for
-//     the whole host.
+// recomputeVolumes returns the shared volumes this worker needs for a bulk
+// recompute, in the order of tasks.AllVolumes; the engine asks at every
+// claim. A bulk recompute must give the same result whichever worker runs
+// it:
+//   - routing, when this process reads routing tiles: the track analysis
+//     (surfaces, difficulty) prefers the tiles and falls back to another
+//     match without them. A process reads tiles once they exist on its tile
+//     directory (also when they appear after start-up), never with the
+//     deployment profile core. When the installation has routing tiles
+//     (geo_artifacts) but this process does not read them, it would compute
+//     another result than the workers that do: the answer then wraps
+//     tasks.ErrNotThisWorker and the schedule stays due for another worker.
+//     An installation without routing tiles needs no tile volume at all.
+//     The disk guard watches the tile volume of a worker that needs it,
+//     although the run writes nothing there; it stops a run only below half
+//     the reserve, an emergency for the whole host.
 //   - library, when originals can be stored locally: every activity's
 //     original is read through ShadowFS (loadOriginalActivityFile), which
 //     serves a file stored with storage_backend 'local' from the library
@@ -110,15 +121,40 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 //     library directory is configured, also next to an object store (files
 //     written before a switch of the storage backend). Without one every
 //     original lives in the object store, which every worker reaches.
-func (h *Handler) recomputeVolumes() []string {
+func (h *Handler) recomputeVolumes(ctx context.Context) ([]string, error) {
 	var vols []string
-	if h.GraphManager != nil {
+	if h.GraphManager != nil && h.GraphManager.Reader() != nil {
 		vols = append(vols, tasks.VolumeRouting)
+	} else {
+		installed, err := h.routingTilesInstalled(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if installed {
+			return nil, fmt.Errorf("%w: the installation has routing tiles that this process does not read", tasks.ErrNotThisWorker)
+		}
 	}
 	if h.Config != nil && (h.Config.LibraryBasePath != "" || h.Config.StorageBackend == "local") {
 		vols = append(vols, tasks.VolumeLibrary)
 	}
-	return vols
+	return vols, nil
+}
+
+// routingTilesInstalled reports whether the installation records a routing
+// tile as present (geo_artifacts, shared by every process). Without a
+// database it reports none.
+func (h *Handler) routingTilesInstalled(ctx context.Context) (bool, error) {
+	if h.DB == nil || h.DB.Pool == nil {
+		return false, nil
+	}
+	var installed bool
+	err := h.DB.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM geo_artifacts WHERE kind = $1 AND state = 'present')`,
+		string(geodata.KindRoutingTile)).Scan(&installed)
+	if err != nil {
+		return false, fmt.Errorf("read routing tile state: %w", err)
+	}
+	return installed, nil
 }
 
 // recomputeParams is the JSON shape of database.ReprocessFilter as a user
@@ -244,19 +280,15 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 	if err != nil {
 		return tasks.PermanentError(err)
 	}
-	if isEvent {
-		// Only map-data scopes can change with the map; never fall back
-		// to all scopes.
-		scope = geoRecomputeScope(scope)
-		if len(scope) == 0 {
-			return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
-		}
-	}
-	// A scope that became unavailable would fail every activity: fail the
-	// run once with the reason instead.
-	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+	scope, ok, key, reason := h.recomputeRunScope(ctx, scope, isEvent)
+	if key != "" {
+		// A scope the params name became unavailable: it would fail every
+		// activity, so the run fails once with the reason instead.
 		rc.Reporter.SetMessage(recomputeMsgScopeUnavailable, map[string]any{"feature": key, "reason": reason})
 		return tasks.PermanentError(fmt.Errorf("feature %s unavailable: %s", key, reason))
+	}
+	if !ok {
+		return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
 	}
 	if isEvent {
 		var matched bool
@@ -279,6 +311,48 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 		rc.Reporter.SetMessage(recomputeMsgDone, map[string]any{"processed": 0, "failed": 0, "total": 0})
 	}
 	return nil
+}
+
+// recomputeRunScope returns the scopes a run computes (nil = the full
+// recompute). Scopes the params name are taken as named; when one of them
+// needs a feature this server cannot serve, key and reason name it and the
+// run must fail. Params that name no scope mean every scope this server
+// can serve: scopes whose feature is unavailable are left out, and with
+// none left out the run stays the full recompute. A run that follows a map
+// update keeps only the map-data scopes of that set, never falling back to
+// all scopes. ok is false when no scope is left (a final skip).
+func (h *Handler) recomputeRunScope(ctx context.Context, named map[string]bool, isEvent bool) (scope map[string]bool, ok bool, key, reason string) {
+	if len(named) > 0 {
+		scope = named
+		if isEvent {
+			scope = geoRecomputeScope(named)
+			if len(scope) == 0 {
+				return nil, false, "", ""
+			}
+		}
+		if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+			return nil, false, key, reason
+		}
+		return scope, true, "", ""
+	}
+	leaves := expandRecomputeScopeLeaves(nil)
+	if isEvent {
+		leaves = geoRecomputeScope(nil)
+	}
+	dropped := false
+	for leaf := range leaves {
+		if k, _ := h.recomputeScopeUnavailableReason(ctx, map[string]bool{leaf: true}); k != "" {
+			delete(leaves, leaf)
+			dropped = true
+		}
+	}
+	if len(leaves) == 0 {
+		return nil, false, "", ""
+	}
+	if !isEvent && !dropped {
+		return nil, true, "", ""
+	}
+	return leaves, true, "", ""
 }
 
 // restrictRecomputeToBoxes narrows filter to activities that also lie in

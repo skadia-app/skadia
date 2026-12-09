@@ -3,8 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -457,5 +459,176 @@ func TestRecomputeTaskDB_EventScheduleWithEmptyParams(t *testing.T) {
 	}
 	if scope, err := parseRecomputeScopeValues(filter.Scope); err != nil || scope != nil {
 		t.Fatalf("scope of %s = %v, %v; want all scopes", stored, scope, err)
+	}
+}
+
+// A process that does not read routing tiles must not claim the bulk
+// recompute while the installation has routing tiles: the processes that
+// read them would compute another result. Without installed tiles it needs
+// no tile volume; a process that reads tiles needs the tile volume.
+func TestRecomputeTaskDB_VolumesFollowInstalledTiles(t *testing.T) {
+	f := newRecomputeFixture(t)
+	ctx := context.Background()
+	h := &Handler{DB: f.h.DB, Config: &HandlerConfig{StorageBackend: "s3"}}
+	def := h.RecomputeTaskDefinition()
+	if _, err := f.pool.Exec(ctx, `DELETE FROM geo_artifacts WHERE kind = 'routing_tile' AND cell = '-89_-179'`); err != nil {
+		t.Fatal(err)
+	}
+	var others bool
+	if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM geo_artifacts WHERE kind = 'routing_tile' AND state = 'present')`).Scan(&others); err != nil {
+		t.Fatal(err)
+	}
+	if others {
+		t.Skip("the test database records routing tiles of its own")
+	}
+	if vols, err := def.VolumesFn(ctx); err != nil || len(vols) != 0 {
+		t.Fatalf("without installed tiles = %v %v", vols, err)
+	}
+
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM geo_artifacts WHERE kind = 'routing_tile' AND cell = '-89_-179'`)
+	})
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO geo_artifacts (kind, cell, state, origin) VALUES ('routing_tile', '-89_-179', 'present', 'build')`); err != nil {
+		t.Fatal(err)
+	}
+	vols, err := def.VolumesFn(ctx)
+	if !errors.Is(err, tasks.ErrNotThisWorker) || vols != nil {
+		t.Fatalf("installed tiles, none read here = %v %v, want ErrNotThisWorker", vols, err)
+	}
+	h.GraphManager = activeGraph(t)
+	if vols, err := def.VolumesFn(ctx); err != nil || !slices.Equal(vols, []string{tasks.VolumeRouting}) {
+		t.Fatalf("installed tiles read here = %v %v", vols, err)
+	}
+	// A failed tile entry is no installed tile.
+	h.GraphManager = nil
+	if _, err := f.pool.Exec(ctx, `UPDATE geo_artifacts SET state = 'failed' WHERE kind = 'routing_tile' AND cell = '-89_-179'`); err != nil {
+		t.Fatal(err)
+	}
+	if vols, err := def.VolumesFn(ctx); err != nil || len(vols) != 0 {
+		t.Fatalf("failed tile entry = %v %v", vols, err)
+	}
+}
+
+// endedRecomputeRun inserts an ended bulk recompute run of schedule
+// scheduleID (status, error, metadata as given) that started at started.
+func (f recomputeFixture) endedRecomputeRun(t *testing.T, userID, scheduleID, status string, errText *string, meta string, started time.Time) string {
+	t.Helper()
+	jobID, err := f.h.DB.InsertBackgroundJob(context.Background(), userID, recomputeAllJobType, nil, nil, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(context.Background(), `
+		UPDATE background_jobs
+		   SET task_key = $2, schedule_id = $3::uuid, status = $4, error = $5, metadata = $6::jsonb,
+		       started_at = $7::timestamptz, finished_at = $7::timestamptz + interval '1 minute'
+		 WHERE id = $1::uuid`, jobID, RecomputeTaskKey, scheduleID, status, errText, meta, started); err != nil {
+		t.Fatal(err)
+	}
+	return jobID
+}
+
+// The status reports waiting while the scheduler starts a run again by
+// itself (after a shutdown, during the retry wait), for a direct start and
+// for a planned schedule, and reports a run that ended without work as
+// skipped with its reason.
+func TestRecomputeTaskDB_StatusOfRestartsAndSkips(t *testing.T) {
+	f := newRecomputeFixture(t)
+	e := startRecomputeEngine(t, f)
+	ctx := context.Background()
+	u := f.user(t)
+	const startPath, statusPath = "/api/v1/activities/recompute-all", "/api/v1/activities/recompute-status"
+	status := func(target string) map[string]any {
+		t.Helper()
+		rec := recomputeRequest(t, f.h, http.MethodGet, target, "", u)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", target, rec.Code, rec.Body.String())
+		}
+		return decodeBody(t, rec.Body.String())
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+
+	rec := recomputeRequest(t, f.h, http.MethodPost, startPath, `{"scope":["auto_title"]}`, u)
+	scheduleID, _ := decodeBody(t, rec.Body.String())["schedule_id"].(string)
+	if rec.Code != http.StatusAccepted || scheduleID == "" {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body.String())
+	}
+	byID := statusPath + "?schedule_id=" + scheduleID
+	for _, target := range []string{statusPath, byID} {
+		if body := status(target); body["status"] != "waiting" || body["schedule_id"] != scheduleID ||
+			body["wait_reason"] != "queued" || body["due_at"] == nil {
+			t.Fatalf("%s before the run = %v", target, body)
+		}
+	}
+
+	// The run was stopped by a server shutdown; the scheduler starts it
+	// again (the completion made the direct start due again, manual).
+	shutdown := tasks.CodeShutdown
+	f.endedRecomputeRun(t, u, scheduleID, "failed", &shutdown, `{}`, time.Now().Add(-time.Hour))
+	exec(`UPDATE task_schedules SET last_run_at = now() - interval '1 hour', next_run_at = now(), next_trigger = 'manual'
+	       WHERE id = $1::uuid`, scheduleID)
+	for _, target := range []string{statusPath, byID} {
+		if body := status(target); body["status"] != "waiting" || body["schedule_id"] != scheduleID || body["wait_reason"] != "queued" {
+			t.Fatalf("%s after a shutdown = %v", target, body)
+		}
+	}
+
+	// The run failed and waits an hour for its retry.
+	boom := "boom"
+	f.endedRecomputeRun(t, u, scheduleID, "failed", &boom, `{}`, time.Now().Add(-30*time.Minute))
+	exec(`UPDATE task_schedules SET next_run_at = now() + interval '1 hour', next_trigger = 'retry', retry_attempt = 1,
+	       last_status = 'failed' WHERE id = $1::uuid`, scheduleID)
+	for _, target := range []string{statusPath, byID} {
+		body := status(target)
+		due, _ := time.Parse(time.RFC3339Nano, body["due_at"].(string))
+		if body["status"] != "waiting" || body["wait_reason"] != "retry" || time.Until(due) < 50*time.Minute {
+			t.Fatalf("%s during the retry wait = %v", target, body)
+		}
+	}
+
+	// The retry failed for good: the direct start is disabled; the failure shows.
+	f.endedRecomputeRun(t, u, scheduleID, "failed", &boom, `{}`, time.Now().Add(-20*time.Minute))
+	exec(`UPDATE task_schedules SET enabled = false, next_run_at = NULL, next_trigger = NULL, retry_attempt = 0
+	       WHERE id = $1::uuid`, scheduleID)
+	for _, target := range []string{statusPath, byID} {
+		if body := status(target); body["status"] != "failed" || body["schedule_id"] != scheduleID {
+			t.Fatalf("%s after the final failure = %v", target, body)
+		}
+	}
+
+	// A planned schedule whose run waits for its retry: the latest status
+	// is waiting with that schedule.
+	planned, err := e.CreateUserSchedule(ctx, u, tasks.CreateScheduleInput{
+		TaskKey: RecomputeTaskKey, Params: json.RawMessage(`{"scope":["auto_title"]}`),
+		Timing: tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqMonthly, Day: 1, Time: "03:00"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.endedRecomputeRun(t, u, planned.ID, "failed", &boom, `{}`, time.Now().Add(-10*time.Minute))
+	exec(`UPDATE task_schedules SET last_run_at = now() - interval '10 minutes', next_run_at = now() + interval '50 minutes',
+	       next_trigger = 'retry', retry_attempt = 1 WHERE id = $1::uuid`, planned.ID)
+	if body := status(statusPath); body["status"] != "waiting" || body["schedule_id"] != planned.ID || body["wait_reason"] != "retry" {
+		t.Fatalf("latest during a planned retry = %v", body)
+	}
+	// Its regular next time is no wait: the latest run shows.
+	exec(`UPDATE task_schedules SET next_trigger = NULL, retry_attempt = 0 WHERE id = $1::uuid`, planned.ID)
+	if body := status(statusPath + "?schedule_id=" + planned.ID); body["status"] != "failed" {
+		t.Fatalf("planned schedule after its final failure = %v", body)
+	}
+
+	// A run that ended without work.
+	skipped := f.endedRecomputeRun(t, u, planned.ID, "completed", nil,
+		`{"skipped": true, "skip_reason": "no_matching_activities"}`, time.Now().Add(-time.Minute))
+	for _, target := range []string{statusPath, statusPath + "?schedule_id=" + planned.ID} {
+		if body := status(target); body["status"] != "skipped" || body["job_id"] != skipped ||
+			body["message_code"] != "no_matching_activities" || body["schedule_id"] != planned.ID {
+			t.Fatalf("%s after a skipped run = %v", target, body)
+		}
 	}
 }
