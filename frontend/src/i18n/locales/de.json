@@ -10291,6 +10291,7 @@
       "oldAutoOff": "Kartendaten {{age}} alt, automatische Updates aus",
       "derivedFrom": "Routing-Daten basieren auf Kartendaten vom {{date}}",
       "derivedOutdated": "Routing-Daten basieren auf älteren Kartendaten",
+      "derivedInputsChanged": "Routing-Daten sind veraltet, weil sich die Eingaben geändert haben, z. B. durch ein überlappendes Gebiet",
       "slowUpdate": "Update dauert ca. {{duration}}, länger als der Zeitplan (alle {{period}}): wird etwa alle {{every}} aktualisiert",
       "nextAttempt": "nächster automatischer Versuch: {{time}}",
       "timeLimit": "Zeitlimit für Kartenarbeit:",
