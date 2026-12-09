@@ -41,8 +41,9 @@ func TestListTimescaleJobs_ReadsJobsWithStats(t *testing.T) {
 	if policy == nil {
 		t.Skip("no compression policy in the test database")
 	}
-	if policy.HypertableName == nil || *policy.HypertableName == "" || policy.NextStart == nil {
-		t.Errorf("compression policy lacks hypertable or next start: %+v", *policy)
+	// NextStart stays NULL until the TimescaleDB job scheduler has scheduled the job, so it is not asserted.
+	if policy.HypertableName == nil || *policy.HypertableName == "" {
+		t.Errorf("compression policy lacks hypertable: %+v", *policy)
 	}
 }
 
