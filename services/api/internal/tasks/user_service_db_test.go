@@ -467,6 +467,58 @@ func TestUserService_EventSchedules(t *testing.T) {
 	}
 }
 
+// Run-now is not offered on event schedules, neither to the owner nor to
+// an admin: they run when their event arrives. A refused run-now leaves the
+// schedule as it was.
+func TestUserService_RunNowRefusedOnEventSchedules(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerUserTask("evrunnow", noop)
+	sys := env.register("evrunnow_system", noop)
+	a := env.engine("a")
+	a.cfg.RunsTasks = false
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	ev, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: Timing{Kind: KindEvent, EventKey: env.key("changed")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pending := range []bool{false, true} {
+		if pending {
+			if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET pending_event = '{"bboxes":[[1,2,3,4]]}',
+				next_run_at = now() + interval '10 minutes', next_trigger = 'event' WHERE id = $1::uuid`, ev.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := env.schedule(ev.ID)
+		wantCode(t, "owner run now on an event schedule", func() error { _, err := a.UserRunNow(ctx, u, ev.ID); return err }(),
+			ErrCodeRunNowNotOffered, http.StatusConflict)
+		after := env.schedule(ev.ID)
+		if !equalTimePtr(before.NextRunAt, after.NextRunAt) || !equalStringPtr(before.NextTrigger, after.NextTrigger) {
+			t.Fatalf("pending=%v: schedule changed: next %v → %v, trigger %v → %v", pending,
+				before.NextRunAt, after.NextRunAt, before.NextTrigger, after.NextTrigger)
+		}
+	}
+	// The admin may not run a user's schedule at all.
+	if _, err := a.AdminRunNow(ctx, ev.ID, ""); errCode(err) != ErrCodeUserScope {
+		t.Fatalf("admin run now on a user event schedule: %v", err)
+	}
+	// A system event schedule is refused on the admin path.
+	sysEv := env.insertSchedule(sys.Key, Timing{Kind: KindEvent, EventKey: env.key("changed")}, nil)
+	wantCode(t, "admin run now on an event schedule", func() error { _, err := a.AdminRunNow(ctx, sysEv, ""); return err }(),
+		ErrCodeRunNowNotOffered, http.StatusConflict)
+	if s := env.schedule(sysEv); s.NextRunAt != nil || s.NextTrigger != nil {
+		t.Fatalf("system event schedule changed: next %v trigger %v", s.NextRunAt, s.NextTrigger)
+	}
+}
+
+func equalTimePtr(a, b *time.Time) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
+}
+
+func equalStringPtr(a, b *string) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
 // Run-now of a user schedule is refused within MinInterval/4 of its last
 // start; the admin may only disable a user schedule.
 func TestUserService_RunNowAndAdminRules(t *testing.T) {
