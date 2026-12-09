@@ -66,9 +66,10 @@ var recomputeRetry = []time.Duration{time.Hour}
 // serve (…run.scopeUnavailable). A run that follows a map update
 // recomputes only the map-data scopes of the schedule and only the
 // activities in the changed areas, and is skipped for good when the
-// schedule has no map-data scope or no activity lies in those areas. Any
-// other failure is retried once an hour later; an interrupted run starts its
-// list again.
+// schedule has no map-data scope or no activity lies in those areas. A run
+// stopped at its 12 h limit fails for good (engine code timeout; a retry
+// would start the same list again and take as long). Any other failure is
+// retried once an hour later; an interrupted run starts its list again.
 func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 	return tasks.Definition{
 		Key:              RecomputeTaskKey,
@@ -79,6 +80,7 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 		MaxRuntime:       recomputeMaxRuntime,
 		Retry:            recomputeRetry,
 		RetryInterrupted: true,
+		TimeoutFinal:     true,
 		UserSchedulable:  true,
 		MinInterval:      recomputeMinInterval,
 		EventMinInterval: recomputeEventMinInterval,

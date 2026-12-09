@@ -66,6 +66,26 @@ func TestPlanCompletionInterruptedRetryOnlyWhenAllowed(t *testing.T) {
 	}
 }
 
+// A run stopped at its time limit is retried like any failure, unless the
+// task makes the timeout final: then it fails for good and notifies.
+func TestPlanCompletionTimeoutFinal(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Hour}}
+	s := intervalSchedule(3600)
+	timeout := outcome{kind: outcomeFailed, code: CodeTimeout}
+	if u := planCompletion(s, def, timeout, runInfo{}, now); u.retryAttempt != 1 || u.notify {
+		t.Fatalf("timeout without TimeoutFinal must retry: %+v", u)
+	}
+	def.TimeoutFinal = true
+	u := planCompletion(s, def, timeout, runInfo{}, now)
+	if u.retryAttempt != 0 || u.consecutiveFailures != 1 || !u.notify || u.nextTrigger != nil || *u.lastError != CodeTimeout {
+		t.Fatalf("timeout with TimeoutFinal must be final: %+v", u)
+	}
+	if u := planCompletion(s, def, outcome{kind: outcomeFailed, text: "boom"}, runInfo{}, now); u.retryAttempt != 1 {
+		t.Fatalf("TimeoutFinal must not stop other retries: %+v", u)
+	}
+}
+
 func TestPlanCompletionSkipAndSuccess(t *testing.T) {
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	def := &Definition{Key: "t"}
