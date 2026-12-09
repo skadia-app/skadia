@@ -10,6 +10,7 @@ import {
   type GeoPlanWarning,
   geodataApiErrorCode,
 } from '@/api/geodata'
+import { browserTimeZone, isValidTimeZone, zonedDate } from '@/lib/taskSchedule'
 
 function locale(): string {
   return i18n.language || 'de'
@@ -66,6 +67,58 @@ export function formatDateTime(iso: string | null | undefined, now: Date = new D
 }
 
 const DAY_MS = 86_400_000
+
+// ── Days of planned changes ──────────────────────────────────────────────────
+
+/** A time zone the browser knows, else undefined (the browser's own zone). */
+function knownZone(timeZone: string | null | undefined): string | undefined {
+  return timeZone && isValidTimeZone(timeZone) ? timeZone : undefined
+}
+
+/** Calendar day `YYYY-MM-DD` of `at` in `timeZone` (the browser's zone when absent or unknown). */
+export function dayIn(at: Date, timeZone?: string | null): string {
+  return zonedDate(at, knownZone(timeZone) ?? browserTimeZone())
+}
+
+/** The day `days` after `day` (`YYYY-MM-DD`). */
+export function addDays(day: string, days: number): string {
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+/** Earliest day a change can be planned for: tomorrow in the zone of the tasks. */
+export function earliestPlanDay(now: Date = new Date(), timeZone?: string | null): string {
+  return addDays(dayIn(now, timeZone), 1)
+}
+
+/** A day `YYYY-MM-DD` as text, e.g. "15.07.2027". */
+export function formatDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  if (![y, m, d].every(Number.isFinite)) return i18n.t('geodata.none')
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m - 1, d)))
+}
+
+/**
+ * Day of a planned change in the zone of the tasks, short within the current
+ * year ("15.07.") and with the year otherwise.
+ */
+export function formatPlannedDay(iso: string, timeZone?: string | null, now: Date = new Date()): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return i18n.t('geodata.none')
+  const zone = knownZone(timeZone)
+  const sameYear = dayIn(at, zone).slice(0, 4) === dayIn(now, zone).slice(0, 4)
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: sameYear ? undefined : 'numeric',
+    timeZone: zone,
+  }).format(at)
+}
 
 /** Data older than this many days can no longer be patched and gets the age hint. */
 export const SOURCE_AGE_HINT_DAYS = 90
@@ -207,6 +260,85 @@ export function featureShortLabel(feature: GeoFeature | string): string {
 export function featureHelp(feature: GeoFeature | string): string | null {
   const key = `geodata.features.${feature}.help`
   return i18n.exists(key) ? i18n.t(key) : null
+}
+
+/** What a planned change does; the fields as the area view and the notifications carry them. */
+export interface PlannedChangeContent {
+  add_features?: readonly string[] | null
+  remove_features?: readonly string[] | null
+  auto_update?: boolean | null
+  delete?: boolean | null
+}
+
+function featureList(features: readonly string[] | null | undefined): string {
+  const fs = (features ?? []).filter(f => typeof f === 'string')
+  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(fs.map(featureLabel))
+}
+
+/**
+ * A planned change as text, e.g. "Höhendaten hinzufügen und Routenplanung
+ * (BRouter) entfernen"; empty when it changes nothing.
+ */
+export function plannedChangeText(change: PlannedChangeContent): string {
+  if (change.delete) return i18n.t('geodata.planned.change.delete')
+  const parts: string[] = []
+  const add = Array.isArray(change.add_features) ? change.add_features : []
+  const remove = Array.isArray(change.remove_features) ? change.remove_features : []
+  if (add.length > 0) parts.push(i18n.t('geodata.planned.change.add', { features: featureList(add) }))
+  if (remove.length > 0) parts.push(i18n.t('geodata.planned.change.remove', { features: featureList(remove) }))
+  if (change.auto_update === true) parts.push(i18n.t('geodata.planned.change.autoUpdateOn'))
+  if (change.auto_update === false) parts.push(i18n.t('geodata.planned.change.autoUpdateOff'))
+  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(parts)
+}
+
+/** Notification keys of a planned change that ran or was skipped. */
+export const PLANNED_CHANGE_NOTIFICATIONS = {
+  applied: 'notifications.geodata.plannedChangeApplied',
+  skipped: 'notifications.geodata.plannedChangeSkipped',
+} as const
+
+/**
+ * Title and body of a planned-change notification from its params
+ * `{label, add_features, remove_features, auto_update, delete, reason}`;
+ * null for other keys.
+ */
+export function plannedChangeNotification(
+  key: string,
+  params: Record<string, unknown>,
+): { title: string; body: string } | null {
+  if (key !== PLANNED_CHANGE_NOTIFICATIONS.applied && key !== PLANNED_CHANGE_NOTIFICATIONS.skipped) return null
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const change = plannedChangeText({
+    add_features: strings(params.add_features),
+    remove_features: strings(params.remove_features),
+    auto_update: typeof params.auto_update === 'boolean' ? params.auto_update : null,
+    delete: params.delete === true,
+  })
+  const label = typeof params.label === 'string' ? params.label : ''
+  const title = i18n.t(`${key}.title`, { label })
+  if (key === PLANNED_CHANGE_NOTIFICATIONS.applied) {
+    return { title, body: change ? i18n.t(`${key}.body`, { change }) : '' }
+  }
+  const reasonKey = `${key}.reasons.${typeof params.reason === 'string' ? params.reason : 'unknown'}`
+  const reason = i18n.exists(reasonKey) ? i18n.t(reasonKey) : i18n.t(`${key}.reasons.unknown`)
+  return { title, body: change ? i18n.t(`${key}.body`, { reason, change }) : reason }
+}
+
+/**
+ * Text of the removal confirmation of `area`: what is deleted, which map
+ * file is freed or kept for another area, and that grids stay.
+ */
+export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): string {
+  const parts = [i18n.t('geodata.delete.message')]
+  for (const src of area.sources) {
+    const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
+    if (user) parts.push(i18n.t('geodata.delete.sourceShared', { label: areaName(user) }))
+    else if (src.state === 'present' && src.size_bytes) {
+      parts.push(i18n.t('geodata.delete.sourceFreed', { size: formatBytes(src.size_bytes) }))
+    }
+  }
+  parts.push(i18n.t('geodata.delete.gridsKept'))
+  return parts.join(' ')
 }
 
 export function stepLabel(step: string | null | undefined): string {

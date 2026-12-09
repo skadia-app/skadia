@@ -13,6 +13,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import AreaDialog, { type PrefillOrigin, type PresetKey } from '@/components/geodata/AreaDialog'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
+import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
 import StorageSummary from '@/components/geodata/StorageSummary'
 import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
@@ -25,6 +26,7 @@ import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
+  areaDeleteMessage,
   areaName,
   featureLabel,
   formatBytes,
@@ -48,8 +50,10 @@ import {
   type GeoPlan,
   type GeoPlanChange,
   type GeoPlanOp,
+  type GeoPlannedChange,
   deleteGeoArea,
   dependentsOf,
+  discardGeoPlannedChange,
   geodataApiErrorCode,
   maxBBoxSqDegFrom,
   fetchGeoAreas,
@@ -63,7 +67,7 @@ import {
 } from '@/api/geodata'
 import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
 import { fetchOSMStatus } from '@/api/osm'
-import { cancelTaskRun, fetchTaskSchedules } from '@/api/tasks'
+import { cancelTaskRun, fetchTaskSchedules, fetchTaskSettings } from '@/api/tasks'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { describeTiming } from '@/lib/taskLabels'
@@ -356,6 +360,13 @@ export default function AdminDataSubTab() {
     queryKey: ['admin-task-schedules'],
     queryFn: () => fetchTaskSchedules('system'),
   })
+  // Planned changes run at the start of their day in the zone of the tasks.
+  const { data: taskSettings } = useQuery({
+    queryKey: ['admin-task-settings'],
+    queryFn: fetchTaskSettings,
+    staleTime: 60_000,
+  })
+  const tasksTimeZone = taskSettings?.['tasks.timezone'] ?? null
 
   const refreshSchedules = (schedules ?? []).filter(s => s.task_key === REFRESH_TASK && !s.retired)
   const enabledRefresh = refreshSchedules.filter(s => s.enabled)
@@ -374,6 +385,7 @@ export default function AdminDataSubTab() {
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [deleting, setDeleting] = useState<GeoArea | null>(null)
   const [cancelling, setCancelling] = useState<GeoArea | null>(null)
+  const [planning, setPlanning] = useState<GeoArea | null>(null)
   const [busyAreaId, setBusyAreaId] = useState<string | null>(null)
 
   const invalidate = () => {
@@ -420,6 +432,16 @@ export default function AdminDataSubTab() {
       setCancelling(null)
       failed(err)
     },
+  })
+
+  const discardMutation = useMutation({
+    mutationFn: (change: GeoPlannedChange) => discardGeoPlannedChange(change.id),
+    onSuccess: () => {
+      addToast({ type: 'info', title: t('geodata.planned.discarded') })
+      invalidate()
+      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] })
+    },
+    onError: failed,
   })
 
   const deleteMutation = useMutation({
@@ -545,19 +567,6 @@ export default function AdminDataSubTab() {
     )
   }
 
-  function deleteMessage(area: GeoArea): string {
-    const parts = [t('geodata.delete.message')]
-    for (const src of area.sources) {
-      const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
-      if (user) parts.push(t('geodata.delete.sourceShared', { label: areaName(user) }))
-      else if (src.state === 'present' && src.size_bytes) {
-        parts.push(t('geodata.delete.sourceFreed', { size: formatBytes(src.size_bytes) }))
-      }
-    }
-    parts.push(t('geodata.delete.gridsKept'))
-    return parts.join(' ')
-  }
-
   const canAdd = offered.length > 0
   // Areas can be added or changed right now: the dialog starts from the server standard.
   const canOpenDialog = canAdd && !defaultsPending && !adoptionPending
@@ -636,6 +645,10 @@ export default function AdminDataSubTab() {
             onDelete={area => setDeleting(area)}
             onOpenTasks={openTasks}
             actionsDisabled={adoptionPending}
+            onPlanChange={canOpenDialog ? area => setPlanning(area) : undefined}
+            onDiscardPlannedChange={(_, change) => discardMutation.mutate(change)}
+            discardingId={discardMutation.isPending ? discardMutation.variables?.id : null}
+            timeZone={tasksTimeZone}
           />
         )}
 
@@ -735,7 +748,18 @@ export default function AdminDataSubTab() {
           initialRectLabel={dialog.mode === 'add' ? dialog.rectLabel : undefined}
           initialRegionIds={dialog.mode === 'add' ? dialog.regionIds : undefined}
           initialPreset={dialog.preset}
+          timeZone={tasksTimeZone}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {planning && (
+        <PlanChangeDialog
+          area={planning}
+          areas={areas}
+          offered={offered}
+          brouterMode={defaults?.brouter_mode}
+          timeZone={tasksTimeZone}
+          onClose={() => setPlanning(null)}
         />
       )}
       {pending && renderPending(pending)}
@@ -752,7 +776,7 @@ export default function AdminDataSubTab() {
       {deleting && (
         <ConfirmModal
           title={t('geodata.delete.title', { label: areaName(deleting) })}
-          message={deleteMessage(deleting)}
+          message={areaDeleteMessage(deleting, areas)}
           confirmLabel={t('geodata.delete.confirm')}
           isPending={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(deleting)}

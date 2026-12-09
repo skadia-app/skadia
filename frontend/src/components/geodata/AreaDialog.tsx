@@ -35,6 +35,7 @@ import {
   geodataApiStatus,
   fetchGeodataCatalog,
   maxBBoxSqDegFrom,
+  planGeoAreaChange,
   planGeodataChanges,
   sortFeatures,
   updateGeoArea,
@@ -51,8 +52,10 @@ import {
   categoryImpacts,
   categoryLabel,
   categoryUseLabel,
+  earliestPlanDay,
   featureHelp,
   featureLabel,
+  formatDay,
   geodataApiErrorText,
   planWarningText,
   regionName,
@@ -60,6 +63,9 @@ import {
 
 /** Query key of the admin settings (shared with the settings pages). */
 const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
+
+/** Query key of the task schedules (a planned removal is one of them). */
+const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
 
 /** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
 const NEW_RECTANGLE_PLAN_ID = 'new-1'
@@ -135,6 +141,9 @@ export interface AreaDialogProps {
    * standard; in the edit dialog its features are added to the area's.
    */
   initialPreset?: PresetKey
+  /** Zone of the tasks (`tasks.timezone`): a planned removal runs at the start of its day there. */
+  timeZone?: string | null
+  now?: Date
   onClose: () => void
 }
 
@@ -263,6 +272,8 @@ export default function AreaDialog({
   initialRectLabel = '',
   initialRegionIds,
   initialPreset,
+  timeZone,
+  now,
   onClose,
 }: AreaDialogProps) {
   const { t, i18n } = useTranslation()
@@ -274,6 +285,9 @@ export default function AreaDialog({
   const nameHintId = useId()
   const autoId = useId()
   const allCatsId = useId()
+  const removeLaterId = useId()
+  const removeDateId = useId()
+  const removeHintId = useId()
 
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
   const brouterMode = defaults?.brouter_mode
@@ -317,6 +331,11 @@ export default function AreaDialog({
   const [ignoreDisk, setIgnoreDisk] = useState(false)
   const [confirmRemoveOSM, setConfirmRemoveOSM] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  // A trip in one step: the new areas are removed again on a later day.
+  const earliestRemoval = earliestPlanDay(now ?? new Date(), timeZone)
+  const [removeLater, setRemoveLater] = useState(false)
+  const [removeDate, setRemoveDate] = useState(earliestRemoval)
+  const [confirmRemoval, setConfirmRemoval] = useState(false)
 
   const { data: catalog, isLoading: catalogLoading } = useQuery({
     queryKey: GEODATA_CATALOG_KEY,
@@ -416,6 +435,27 @@ export default function AreaDialog({
     queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_SUGGESTIONS_KEY })
+    // A planned removal is a schedule of the tasks.
+    queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
+  }
+
+  const removeDateValid = /^\d{4}-\d{2}-\d{2}$/.test(removeDate) && removeDate >= earliestRemoval
+  /** Day the new areas are removed again; null when none is chosen. */
+  const removeOn = mode === 'add' && removeLater && removeDateValid ? removeDate : null
+
+  /** Plans the removal of a new area; a refusal is reported, the area stays. */
+  const planRemoval = async (id: string, label: string) => {
+    if (!removeOn) return
+    try {
+      await planGeoAreaChange(id, { date: removeOn, delete: true })
+    } catch (err) {
+      addToast({
+        type: 'warning',
+        title: t('geodata.dialog.removalNotPlanned', { label }),
+        message: geodataApiErrorText(err),
+        duration: 0,
+      })
+    }
   }
 
   const saveMutation = useMutation({
@@ -424,6 +464,7 @@ export default function AreaDialog({
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
         const created = await createGeoArea({ ...rectangleBody(), ...override })
+        await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
         return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)) }
       }
@@ -432,12 +473,14 @@ export default function AreaDialog({
         // One request per region, in order; the first refusal stops the rest.
         const created: string[] = []
         for (const id of regionIds) {
+          let createdArea: GeoArea
           try {
-            await createGeoArea({ ...createBodyFor(id), ...override })
+            createdArea = await createGeoArea({ ...createBodyFor(id), ...override })
           } catch (err) {
             throw new AddRegionError(id, created, err)
           }
           created.push(id)
+          await planRemoval(createdArea.id, regionLabel(id))
         }
         return { count: created.length, warnings: [] }
       }
@@ -455,6 +498,7 @@ export default function AreaDialog({
               ? t('geodata.dialog.addedMany', { count })
               : t('geodata.dialog.added')
             : t('geodata.dialog.saved'),
+        ...(removeOn ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) } : {}),
       })
       if (warnings.length > 0) {
         addToast({
@@ -468,6 +512,7 @@ export default function AreaDialog({
     },
     onError: err => {
       setConfirmRemoveOSM(false)
+      setConfirmRemoval(false)
       if (!(err instanceof AddRegionError)) {
         setSubmitError(errorText(err))
         return
@@ -510,8 +555,14 @@ export default function AreaDialog({
       setConfirmRemoveOSM(true)
       return
     }
+    if (removeOn && !confirmRemoval) {
+      setConfirmRemoval(true)
+      return
+    }
     saveMutation.mutate()
   }
+  /** Names of the areas the dialog adds, for the removal confirmation. */
+  const addedNames = () => (tab === 'bbox' ? rectName : listFormat.format(regionIds.map(regionLabel)))
 
   const errorText = (err: unknown) => rectangleAwareErrorText(err, bbox, i18n.language || 'de')
   const areaLabel = (id: string) => {
@@ -529,6 +580,7 @@ export default function AreaDialog({
     !planBlocks &&
     !planPending &&
     !planRefused &&
+    !(mode === 'add' && removeLater && !removeDateValid) &&
     !saveMutation.isPending
 
   return (
@@ -697,6 +749,47 @@ export default function AreaDialog({
             </p>
           )}
 
+          {mode === 'add' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
+                <input
+                  id={removeLaterId}
+                  type="checkbox"
+                  checked={removeLater}
+                  onChange={e => setRemoveLater(e.target.checked)}
+                />
+                <label htmlFor={removeLaterId}>{t('geodata.dialog.removeLater')}</label>
+              </div>
+              {removeLater && (
+                <div className="space-y-1 pl-6">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor={removeDateId} className="text-sm text-neutral-800 dark:text-neutral-200">
+                      {t('geodata.dialog.removeOn')}
+                    </label>
+                    <input
+                      id={removeDateId}
+                      type="date"
+                      min={earliestRemoval}
+                      value={removeDate}
+                      aria-invalid={!removeDateValid}
+                      aria-describedby={removeHintId}
+                      onChange={e => setRemoveDate(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <p id={removeHintId} className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('geodata.dialog.removeLaterHint')}
+                  </p>
+                  {!removeDateValid && (
+                    <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+                      {t('geodata.planned.dateInvalid', { date: formatDay(earliestRemoval) })}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {hasOSM && (
             <div>
               <button
@@ -828,6 +921,16 @@ export default function AreaDialog({
         </div>
       </div>
 
+      {confirmRemoval && removeOn && (
+        <ConfirmModal
+          title={t('geodata.planned.deleteConfirm.title', { label: addedNames(), date: formatDay(removeOn) })}
+          message={`${t('geodata.delete.message')} ${t('geodata.delete.gridsKept')}`}
+          confirmLabel={t('geodata.planned.addAndRemoveConfirm', { date: formatDay(removeOn) })}
+          isPending={saveMutation.isPending}
+          onConfirm={() => saveMutation.mutate()}
+          onClose={() => setConfirmRemoval(false)}
+        />
+      )}
       {confirmRemoveOSM && area && (
         <ConfirmModal
           title={t('geodata.removeOSM.title', { label: areaName(area) })}

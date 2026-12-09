@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoFeature, GeoPlan } from '@/api/geodata'
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   plan: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  planChange: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -22,6 +23,7 @@ vi.mock('@/api/geodata', async importOriginal => ({
   planGeodataChanges: mocks.plan,
   createGeoArea: mocks.create,
   updateGeoArea: mocks.update,
+  planGeoAreaChange: mocks.planChange,
 }))
 
 vi.mock('@/api/adminSettings', () => ({ getAdminSettings: mocks.settings }))
@@ -123,6 +125,8 @@ describe('AreaDialog', () => {
     mocks.create.mockImplementation(async () => makeArea({ id: 'region-b', label: 'Region B' }))
     mocks.update.mockReset()
     mocks.update.mockImplementation(async () => makeArea())
+    mocks.planChange.mockReset()
+    mocks.planChange.mockImplementation(async () => ({ id: 'pc-1', run_at: '2099-07-14T22:00:00Z', delete: true }))
     mocks.addToast.mockReset()
   })
 
@@ -420,6 +424,56 @@ describe('AreaDialog', () => {
     expect(
       await within(dialog).findByText('Region B konnte nicht hinzugefügt werden: Dieses Gebiet gibt es bereits.'),
     ).toBeInTheDocument()
+  })
+
+  it('adds a region for a trip and plans its removal after the same confirmation as a removal', async () => {
+    const { onClose } = renderDialog()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    expect(screen.queryByLabelText('Entfernen am')).not.toBeInTheDocument()
+    await userEvent.click(checkbox('Später wieder entfernen'))
+    fireEvent.change(screen.getByLabelText('Entfernen am'), { target: { value: '2099-07-15' } })
+    const add = screen.getByRole('button', { name: 'Hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+    await userEvent.click(add)
+    expect(screen.getByRole('heading', { name: 'Region B am 15.07.2099 entfernen?' })).toBeInTheDocument()
+    expect(mocks.create).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen und Entfernen am 15.07.2099 planen' }))
+    await waitFor(() => expect(mocks.planChange).toHaveBeenCalledWith('region-b', { date: '2099-07-15', delete: true }))
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'success', message: 'Das Entfernen am 15.07.2099 ist geplant.' }),
+    )
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('keeps an added area and says so when its removal cannot be planned', async () => {
+    mocks.planChange.mockRejectedValue(new Error('offline'))
+    const { onClose } = renderDialog()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    await userEvent.click(checkbox('Später wieder entfernen'))
+    fireEvent.change(screen.getByLabelText('Entfernen am'), { target: { value: '2099-07-15' } })
+    const add = screen.getByRole('button', { name: 'Hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+    await userEvent.click(add)
+    await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen und Entfernen am 15.07.2099 planen' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'warning',
+        title: 'Region B wurde hinzugefügt, das Entfernen aber nicht geplant',
+        duration: 0,
+      }),
+    )
+  })
+
+  it('blocks adding with a removal day that has begun already', async () => {
+    renderDialog()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    await userEvent.click(checkbox('Später wieder entfernen'))
+    fireEvent.change(screen.getByLabelText('Entfernen am'), { target: { value: '2000-01-01' } })
+    expect(screen.getByText(/^Wähle einen Tag ab /)).toBeInTheDocument()
+    await new Promise(r => setTimeout(r, 700))
+    expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
   })
 
   it('adds several regions with one combined preview, one request per region', async () => {

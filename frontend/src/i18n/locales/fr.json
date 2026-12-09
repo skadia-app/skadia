@@ -1269,7 +1269,8 @@
       "maintenance": "Maintenance système",
       "geodataReconcile": "Appliquer les zones de géodonnées",
       "geodataRefresh": "Mettre à jour les géodonnées",
-      "geodataRebuildDerived": "Reconstruire les données dérivées"
+      "geodataRebuildDerived": "Reconstruire les données dérivées",
+      "geodataChangeArea": "Modification de zone planifiée"
     },
     "status": {
       "running": "En cours",
@@ -1398,6 +1399,21 @@
         "title_one": "{{count}} candidat de fusion potentiel trouvé",
         "title_other": "{{count}} candidats de fusion potentiels trouvés",
         "body": "Vérifie tes activités pour repérer les enregistrements en double."
+      }
+    },
+    "geodata": {
+      "plannedChangeApplied": {
+        "title": "Modification planifiée effectuée : {{label}}",
+        "body": "Modification : {{change}}. Elle est appliquée en arrière-plan."
+      },
+      "plannedChangeSkipped": {
+        "title": "Modification planifiée ignorée : {{label}}",
+        "body": "{{reason}} Prévu : {{change}}.",
+        "reasons": {
+          "area_gone": "La zone n'existe plus.",
+          "area_deleting": "La zone est déjà en cours de suppression.",
+          "unknown": "La modification n'était plus possible."
+        }
       }
     }
   },
@@ -10081,6 +10097,10 @@
       "geodata_rebuild_derived": {
         "label": "Reconstruire les données dérivées chaque mois",
         "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes, lorsque Données est réglé sur « Mensuellement » ; « Appliquer les zones » s’en charge."
+      },
+      "geodata_change_area": {
+        "label": "Modification de zone planifiée",
+        "description": "Modifie ou supprime une zone le jour pour lequel la modification a été planifiée dans l'onglet Données. Elle est ensuite appliquée par « Appliquer les zones »."
       }
     },
     "errors": {
@@ -10110,7 +10130,10 @@
       "locked": "Une autre instance effectue ce travail en ce moment.",
       "import_running": "Un import de données cartographiques est en cours.",
       "schema_outdated": "La base de données cartographiques est encore dans une version antérieure.",
-      "lock_busy": "Une autre instance fait le nettoyage en ce moment."
+      "lock_busy": "Une autre instance fait le nettoyage en ce moment.",
+      "area_gone": "La zone n'existe plus.",
+      "area_deleting": "La zone est déjà en cours de suppression.",
+      "area_working": "La zone est en cours d'application ; l'exécution sera répétée plus tard."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Désactivée par la configuration du serveur (l'entretien des index des données cartographiques est coupé).",
@@ -10243,7 +10266,8 @@
       "delete": "Supprimer",
       "allCategories": "toutes les catégories",
       "more": "Autres actions pour {{label}}",
-      "cancelRun": "Annuler"
+      "cancelRun": "Annuler",
+      "planChange": "Planifier une modification …"
     },
     "steps": {
       "source_fetch": "Charger le fichier cartographique",
@@ -10444,7 +10468,12 @@
       "createWarnings": "Remarques sur la nouvelle zone",
       "prefillClamped": "Les données existantes s'étendent au-delà de la taille autorisée pour une zone. L'extrait a été réduit à la taille autorisée autour de leur centre. Déplace-le ou modifie-le si besoin.",
       "prefillClampedActivities": "Tes activités sont plus dispersées que la taille autorisée pour une zone. L'extrait a été réduit à la taille autorisée autour de leur centre. Déplace-le ou modifie-le si besoin.",
-      "prefillClampedLink": "L'extrait proposé est plus grand que la taille autorisée pour une zone. Il a été réduit à la taille autorisée autour de son centre. Déplace-le ou modifie-le si besoin."
+      "prefillClampedLink": "L'extrait proposé est plus grand que la taille autorisée pour une zone. Il a été réduit à la taille autorisée autour de son centre. Déplace-le ou modifie-le si besoin.",
+      "removeLater": "Supprimer plus tard",
+      "removeOn": "Supprimer le",
+      "removeLaterHint": "Par exemple pour un voyage : la zone est supprimée avec ses données cartographiques ce jour-là. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
+      "removalPlanned": "La suppression le {{date}} est planifiée.",
+      "removalNotPlanned": "{{label}} a été ajoutée, mais sa suppression n'a pas été planifiée"
     },
     "bboxPicker": {
       "mapLabel": "Carte pour dessiner l'extrait",
@@ -10615,7 +10644,11 @@
       "settings_unavailable": "Les paramètres des géodonnées n'ont pas pu être lus.",
       "value_not_offered": "Ce serveur ne propose pas cette valeur. Recharge la page et choisis une valeur proposée.",
       "value_combination_not_offered": "Cette combinaison n'est pas proposée : avec des segments de routage construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit. Recharge la page et choisis un autre réglage.",
-      "build_needs_map_data": "Les segments de routage ne peuvent être construits sur ce serveur que lorsque chaque zone avec « Planification d'itinéraires (BRouter) » a des données cartographiques. Sans données cartographiques : {{areas}}."
+      "build_needs_map_data": "Les segments de routage ne peuvent être construits sur ce serveur que lorsque chaque zone avec « Planification d'itinéraires (BRouter) » a des données cartographiques. Sans données cartographiques : {{areas}}.",
+      "planned_change_exists": "Une modification de cette zone est déjà planifiée pour ce jour. Abandonne-la d'abord ou choisis un autre jour.",
+      "run_at_in_past": "Ce jour a déjà commencé. Choisis un jour à partir de demain.",
+      "nothing_planned": "La modification ne change rien à la zone.",
+      "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes."
     },
     "storage": {
       "label": "Stockage :",
@@ -10827,6 +10860,44 @@
       "addCountry": "Ajouter le pays",
       "aroundOwn": "Extrait autour de mes activités",
       "rectName": "{{region}} (extrait)"
+    },
+    "planned": {
+      "line": "à partir du {{date}} : {{change}}",
+      "listLabel": "Modifications planifiées",
+      "discard": "Abandonner",
+      "discardLabel": "Abandonner la modification planifiée pour le {{date}}",
+      "discarded": "Modification planifiée abandonnée.",
+      "change": {
+        "delete": "supprimer la zone",
+        "add": "ajouter {{features}}",
+        "remove": "retirer {{features}}",
+        "autoUpdateOn": "activer les mises à jour automatiques",
+        "autoUpdateOff": "désactiver les mises à jour automatiques"
+      },
+      "dialogTitle": "Planifier une modification – {{label}}",
+      "intro": "La modification est effectuée un jour ultérieur, par exemple à la fin d'un voyage. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
+      "date": "Jour",
+      "dateHint": "La modification est effectuée au début de la journée.",
+      "dateHintZone": "La modification est effectuée au début de la journée (0 h 00, fuseau horaire {{zone}}).",
+      "dateInvalid": "Choisis un jour à partir du {{date}}.",
+      "kind": "Que faut-il modifier ?",
+      "kindDelete": "Supprimer la zone",
+      "noFeatureLeft": "Choisis au moins une fonction. Pour supprimer toute la zone, choisis « Supprimer la zone ».",
+      "summary": "Le {{date}} : {{change}}",
+      "nothing": "Choisis ce qui doit changer.",
+      "submit": "Planifier la modification",
+      "submitConfirm": "Planifier la modification …",
+      "saved": "Modification planifiée pour le {{date}}.",
+      "deleteConfirm": {
+        "title": "Supprimer {{label}} le {{date}} ?",
+        "confirm": "Planifier la suppression le {{date}}"
+      },
+      "removeOSMConfirm": {
+        "title": "Supprimer les données cartographiques de {{label}} le {{date}} ?",
+        "confirm": "Planifier la suppression le {{date}}"
+      },
+      "todayState": "Les indications sur les fichiers décrivent l'état d'aujourd'hui.",
+      "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}"
     }
   }
 }

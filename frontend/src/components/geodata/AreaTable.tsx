@@ -3,13 +3,14 @@
 // primary row action and the [⋯] menu.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Check, CircleDot, Clock, Loader2, MoreHorizontal, X } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Check, CircleDot, Clock, Loader2, MoreHorizontal, X } from 'lucide-react'
 import {
   GEO_ERROR_CODES,
   type GeoArea,
   type GeoAreaAction,
   type GeoFeature,
   type GeoFeatureStatus,
+  type GeoPlannedChange,
   sortFeatures,
 } from '@/api/geodata'
 import type { ActiveJob } from '@/api/jobs'
@@ -27,6 +28,8 @@ import {
   formatBytes,
   formatDate,
   formatDateTime,
+  formatPlannedDay,
+  plannedChangeText,
   redownloadBytes,
   stepLabel,
 } from './geodataLabels'
@@ -37,7 +40,7 @@ const tdClass = 'px-3 py-2.5 align-top text-sm text-neutral-800 dark:text-neutra
 const buttonClass =
   'px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap'
 const linkButtonClass =
-  'text-xs underline underline-offset-2 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer'
+  'text-xs underline underline-offset-2 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
 
 /**
  * Row actions: work requests, the category reset of the categories hint,
@@ -61,6 +64,14 @@ export interface AreaTableProps {
   onOpenTasks?: () => void
   /** Row actions are blocked, e.g. until the existing geodata is taken over. */
   actionsDisabled?: boolean
+  /** Opens the dialog that plans a change for a later day; without it the menu does not offer one. */
+  onPlanChange?: (area: GeoArea) => void
+  /** Discards a planned change; without it the planned changes are listed without the action. */
+  onDiscardPlannedChange?: (area: GeoArea, change: GeoPlannedChange) => void
+  /** Planned change being discarded right now. */
+  discardingId?: string | null
+  /** Zone of the tasks (`tasks.timezone`): planned changes run at the start of their day there. */
+  timeZone?: string | null
   now?: Date
 }
 
@@ -186,6 +197,7 @@ function RowMenu({
   onToggleAutoUpdate,
   onAction,
   onDelete,
+  onPlanChange,
 }: {
   area: GeoArea
   disabled: boolean
@@ -193,6 +205,7 @@ function RowMenu({
   onToggleAutoUpdate: () => void
   onAction: (action: GeoAreaAction) => void
   onDelete: () => void
+  onPlanChange?: () => void
 }) {
   const { t } = useTranslation()
   const busy = area.state === 'working' || area.state === 'deleting'
@@ -206,6 +219,14 @@ function RowMenu({
       disabled: area.state === 'deleting',
     },
   ]
+  if (onPlanChange) {
+    items.push({
+      key: 'plan',
+      label: t('geodata.actions.planChange'),
+      run: onPlanChange,
+      disabled: area.state === 'deleting',
+    })
+  }
   if (hasDerived(area)) {
     items.push({ key: 'rebuild', label: t('geodata.actions.rebuild'), run: () => onAction('rebuild'), disabled: busy })
   }
@@ -266,6 +287,10 @@ function AreaRow({
   onDelete,
   onOpenTasks,
   actionsDisabled = false,
+  onPlanChange,
+  onDiscardPlannedChange,
+  discardingId,
+  timeZone,
   now,
 }: RowProps) {
   const { t } = useTranslation()
@@ -408,6 +433,7 @@ function AreaRow({
 
   const primary = primaryAction(area)
   const busy = busyAreaId === area.id
+  const planned = [...(area.planned_changes ?? [])].sort((a, b) => a.run_at.localeCompare(b.run_at))
 
   return (
     <tr className="border-t border-neutral-200 dark:border-neutral-800" data-state={area.state}>
@@ -445,6 +471,38 @@ function AreaRow({
             ))}
           </ul>
         )}
+        {planned.length > 0 && (
+          <ul
+            aria-label={t('geodata.planned.listLabel')}
+            className="mt-1 space-y-0.5 text-xs text-neutral-700 dark:text-neutral-300"
+          >
+            {planned.map(change => {
+              const date = formatPlannedDay(change.run_at, timeZone, now)
+              return (
+                <li key={change.id} className="flex items-start gap-1">
+                  <CalendarClock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {t('geodata.planned.line', { date, change: plannedChangeText(change) })}
+                    {onDiscardPlannedChange && (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          className={linkButtonClass}
+                          aria-label={t('geodata.planned.discardLabel', { date })}
+                          disabled={actionsDisabled || discardingId === change.id}
+                          onClick={() => onDiscardPlannedChange(area, change)}
+                        >
+                          {t('geodata.planned.discard')}
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </td>
       <td className={`${tdClass} text-right whitespace-nowrap`}>
         <div className="inline-flex items-center gap-1.5">
@@ -465,6 +523,7 @@ function AreaRow({
             onToggleAutoUpdate={() => onToggleAutoUpdate(area)}
             onAction={action => onAction(area, action)}
             onDelete={() => onDelete(area)}
+            onPlanChange={onPlanChange ? () => onPlanChange(area) : undefined}
           />
         </div>
       </td>
