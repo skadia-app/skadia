@@ -10669,7 +10669,9 @@
       "nothing_planned": "Die Änderung ändert nichts am Gebiet.",
       "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
       "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“.",
-      "feature_not_offeredNamed": "Dieser Server bietet „{{feature}}“ nicht an."
+      "feature_not_offeredNamed": "Dieser Server bietet „{{feature}}“ nicht an.",
+      "planned_change_not_found": "Die geplante Änderung gibt es nicht mehr. Sie wurde schon ausgeführt oder verworfen.",
+      "planned_change_running": "Die geplante Änderung wird gerade ausgeführt und lässt sich nicht mehr verwerfen."
     },
     "storage": {
       "label": "Speicher:",
@@ -10942,7 +10944,9 @@
         "confirm": "Löschen am {{date}} planen"
       },
       "todayState": "Die Angaben zu den Dateien beschreiben den heutigen Stand.",
-      "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen"
+      "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen",
+      "lineWaiting": "ab {{date}}: {{change}} – wartet auf Ausführung",
+      "discardFailed": "Geplante Änderung nicht verworfen"
     },
     "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an.",
     "actionErrors": {

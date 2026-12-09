@@ -449,6 +449,51 @@ describe('AreaTable', () => {
     expect(onDiscardPlannedChange).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), change)
   })
 
+  it('orders planned changes by their instant, not by the text of the time', () => {
+    // Planned in different offsets: the text order would put the later one first.
+    const early = plannedChange({ id: 'early', run_at: '2027-07-15T00:00:00+02:00', date: '2027-07-15' })
+    const late = plannedChange({
+      id: 'late',
+      run_at: '2027-07-14T23:30:00-01:00',
+      date: '2027-07-14',
+      timezone: 'Atlantic/Azores',
+      remove_features: [],
+      delete: true,
+    })
+    renderTable([makeArea({ planned_changes: [late, early] })], {
+      timeZone: 'Europe/Berlin',
+      now: new Date('2027-03-01T12:00:00Z'),
+    })
+    const list = within(row('Region A')).getByRole('list', { name: 'Geplante Änderungen' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map(li => li.textContent),
+    ).toEqual(['ab 15.07.: Routenplanung (BRouter) entfernen', 'ab 14.07.: Gebiet entfernen'])
+  })
+
+  it('shows the planned day as planned, in the zone it was planned in', () => {
+    // Planned for 15.07. in Berlin; the tasks zone changed to New York since.
+    const change = plannedChange({ run_at: '2027-07-14T22:00:00Z', date: '2027-07-15', timezone: 'Europe/Berlin' })
+    renderTable([makeArea({ planned_changes: [change] })], {
+      timeZone: 'America/New_York',
+      now: new Date('2027-03-01T12:00:00Z'),
+    })
+    expect(within(row('Region A')).getByRole('list', { name: 'Geplante Änderungen' })).toHaveTextContent(
+      'ab 15.07.: Routenplanung (BRouter) entfernen',
+    )
+  })
+
+  it('says that a change whose day has begun waits to run', () => {
+    renderTable([makeArea({ planned_changes: [plannedChange({ date: '2027-07-15' })] })], {
+      timeZone: 'Europe/Berlin',
+      now: new Date('2027-07-16T08:00:00Z'),
+    })
+    expect(within(row('Region A')).getByRole('list', { name: 'Geplante Änderungen' })).toHaveTextContent(
+      'ab 15.07.: Routenplanung (BRouter) entfernen – wartet auf Ausführung',
+    )
+  })
+
   it('lists planned changes without the discard action when none is given', () => {
     renderTable([makeArea({ planned_changes: [plannedChange()] })], { timeZone: 'Europe/Berlin' })
     const list = within(row('Region A')).getByRole('list', { name: 'Geplante Änderungen' })

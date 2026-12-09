@@ -5,7 +5,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GeoArea, GeoStorage } from '@/api/geodata'
+import { ApiError } from '@/api/client'
+import { fetchGeoAreas, type GeoArea, type GeoStorage } from '@/api/geodata'
 import type { TaskSchedule } from '@/api/tasks'
 import {
   CATALOG,
@@ -734,6 +735,74 @@ describe('AdminDataSubTab', () => {
     await waitFor(() => expect(list).toHaveTextContent('ab 15.07.2099: Routenplanung (BRouter) entfernen'))
     await userEvent.click(within(list).getByRole('button', { name: 'Geplante Änderung ab 15.07.2099 verwerfen' }))
     await waitFor(() => expect(mocks.discard).toHaveBeenCalledWith(change.id))
+  })
+
+  it('says that a planned change is gone when discarding it finds none, and reloads the areas', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    mocks.discard.mockRejectedValue(
+      new ApiError(404, '{}', { error: 'planned_change_not_found', message: 'planned change not found' }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    const fetches = vi.mocked(fetchGeoAreas).mock.calls.length
+    await userEvent.click(within(list).getByRole('button', { name: /^Geplante Änderung ab .* verwerfen$/ }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Geplante Änderung nicht verworfen',
+          message: 'Die geplante Änderung gibt es nicht mehr. Sie wurde schon ausgeführt oder verworfen.',
+        }),
+      ),
+    )
+    expect(vi.mocked(fetchGeoAreas).mock.calls.length).toBeGreaterThan(fetches)
+  })
+
+  it('says that a running planned change can no longer be discarded', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    mocks.discard.mockRejectedValue(new ApiError(409, '{}', { error: 'planned_change_running', message: 'x' }))
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    await userEvent.click(within(list).getByRole('button', { name: /^Geplante Änderung ab .* verwerfen$/ }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Die geplante Änderung wird gerade ausgeführt und lässt sich nicht mehr verwerfen.',
+        }),
+      ),
+    )
+  })
+
+  it('keeps the discard button locked until the areas are reloaded', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    let finishReload!: () => void
+    vi.mocked(fetchGeoAreas).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishReload = () => resolve(mocks.areas as GeoArea[])
+        }),
+    )
+    const button = within(list).getByRole('button', { name: /^Geplante Änderung ab .* verwerfen$/ })
+    await userEvent.click(button)
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(vi.mocked(fetchGeoAreas)).toHaveBeenCalled())
+    expect(button).toBeDisabled()
+    expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Geplante Änderung verworfen.' }))
+    finishReload()
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Geplante Änderung verworfen.' })),
+    )
   })
 
   it('names the area that keeps a shared map file', async () => {

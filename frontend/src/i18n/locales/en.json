@@ -10669,7 +10669,9 @@
       "nothing_planned": "The change does not change anything about the area.",
       "suggestions_timeout": "The calculation took too long. Try again in a few minutes.",
       "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”.",
-      "feature_not_offeredNamed": "This server does not offer “{{feature}}”."
+      "feature_not_offeredNamed": "This server does not offer “{{feature}}”.",
+      "planned_change_not_found": "The planned change no longer exists. It has already run or been discarded.",
+      "planned_change_running": "The planned change is running right now and can no longer be discarded."
     },
     "storage": {
       "label": "Storage:",
@@ -10942,7 +10944,9 @@
         "confirm": "Plan deletion on {{date}}"
       },
       "todayState": "The details about the files describe the state of today.",
-      "addAndRemoveConfirm": "Add and plan removal on {{date}}"
+      "addAndRemoveConfirm": "Add and plan removal on {{date}}",
+      "lineWaiting": "from {{date}}: {{change}} – waiting to run",
+      "discardFailed": "Planned change not discarded"
     },
     "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”.",
     "actionErrors": {

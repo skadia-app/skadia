@@ -10669,7 +10669,9 @@
       "nothing_planned": "La modifica non cambia nulla della zona.",
       "suggestions_timeout": "Il calcolo ha richiesto troppo tempo. Riprova tra qualche minuto.",
       "requirement_missingNamed": "«{{feature}}» richiede «{{requires}}». Aggiungi «{{requires}}» o rimuovi «{{feature}}».",
-      "feature_not_offeredNamed": "Questo server non offre «{{feature}}»."
+      "feature_not_offeredNamed": "Questo server non offre «{{feature}}».",
+      "planned_change_not_found": "La modifica pianificata non esiste più. È già stata eseguita o scartata.",
+      "planned_change_running": "La modifica pianificata è in esecuzione e non si può più scartare."
     },
     "storage": {
       "label": "Spazio:",
@@ -10942,7 +10944,9 @@
         "confirm": "Pianifica eliminazione il {{date}}"
       },
       "todayState": "Le indicazioni sui file descrivono lo stato di oggi.",
-      "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}"
+      "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}",
+      "lineWaiting": "dal {{date}}: {{change}} – in attesa di esecuzione",
+      "discardFailed": "Modifica pianificata non scartata"
     },
     "prefillInvalid": "Il ritaglio del link non è valido. Aggiungi la zona con «Aggiungi regione».",
     "actionErrors": {

@@ -230,8 +230,15 @@ export interface GeoArea extends GeoAreaNaming {
 export interface GeoPlannedChange {
   /** Id of the schedule; discarding the change deletes it. */
   id: string
-  /** Start of the planned day (00:00 in the zone of `tasks.timezone`). */
+  /** Start of the planned day (00:00 in `timezone`). */
   run_at: string
+  /** The planned day as planned, `YYYY-MM-DD` in `timezone` (absent from older servers). */
+  date?: string | null
+  /**
+   * Zone of the tasks the change was planned in; a later change of
+   * `tasks.timezone` does not move the day (absent from older servers).
+   */
+  timezone?: string | null
   add_features?: GeoFeature[] | null
   remove_features?: GeoFeature[] | null
   /** New value of automatic updates; null or absent leaves them as they are. */
@@ -614,6 +621,10 @@ export const GEO_PLANNED_CHANGE_ERRORS = {
   runAtInPast: 'run_at_in_past',
   /** The request changes nothing (422). */
   nothingPlanned: 'nothing_planned',
+  /** Discarding: the change is unknown, discarded or has run already (404). */
+  notFound: 'planned_change_not_found',
+  /** Discarding: the change is being applied right now (409). */
+  running: 'planned_change_running',
 } as const
 
 /** A planned change must be confirmed when it removes the area or its map data. */
