@@ -145,7 +145,7 @@ function writeCalls() {
     .map(([path, opts]) => [opts?.method, path, opts?.body])
 }
 
-const PREVIEW_COUNTS: ValueMetricCounts = { device_rule: 3, auto: 0, hints: 1, removals: 2 }
+const PREVIEW_COUNTS: ValueMetricCounts = { device_rule: 3, auto: 0, hints: 1, new_hints: 0, removals: 2 }
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
@@ -230,7 +230,9 @@ describe('DeviceValueRulesSection', () => {
   })
 
   it('DELETEs the rule on "No rule" and offers the apply as well', async () => {
-    server.jobs['job-dry'] = [doneCheckJob('job-dry', { device_rule: 0, auto: 1, hints: 0, removals: 2 }, true)]
+    server.jobs['job-dry'] = [
+      doneCheckJob('job-dry', { device_rule: 0, auto: 1, hints: 0, new_hints: 0, removals: 2 }, true),
+    ]
     renderSection()
     await advance(0)
 

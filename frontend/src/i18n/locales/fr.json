@@ -1282,7 +1282,8 @@
       "running": "En cours",
       "completed": "Terminé",
       "failed": "Erreur",
-      "unknownCode": "Statut inconnu"
+      "unknownCode": "Statut inconnu",
+      "cancelled": "Annulé"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1339,7 +1340,8 @@
       "dataImportHealth": "Import des données de santé",
       "dataImportPhase": "Import de la phase {{phase}}",
       "generic": "Traitement",
-      "unknownCode": "Phase inconnue"
+      "unknownCode": "Phase inconnue",
+      "valueCheckPreview": "Aperçu"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -4026,6 +4028,10 @@
       "running_form": {
         "label": "Analyse de foulée",
         "description": "Recalculer Duty Factor, Vertical Ratio et Fatigue Index."
+      },
+      "value_check": {
+        "label": "Vérifier les valeurs de l'appareil",
+        "description": "Vérifie la distance, le dénivelé et le temps de déplacement des activités enregistrées pour détecter des valeurs d'appareil invraisemblables, sans relire les fichiers. Tu vois d'abord un aperçu ; tes propres décisions restent inchangées."
       }
     }
   },
@@ -10512,6 +10518,54 @@
       "generic": "La valeur n'a pas pu être modifiée.",
       "alreadyRunning": "Une tâche de ce type est déjà en cours.",
       "splitInProgress": "L'activité est en cours de division ; le dénivelé pourra être modifié ensuite."
+    },
+    "workshop": {
+      "exclusiveNote": "S'exécute seule ; les autres zones sont désactivées pendant ce temps.",
+      "previewButton": "Calculer l'aperçu",
+      "dialogTitle": "Vérifier les valeurs de l'appareil",
+      "previewRunning": "Calcul de l'aperçu … {{current}} sur {{total}} activités",
+      "previewSummary_one": "{{count}} activité vérifiée.",
+      "previewSummary_other": "{{count}} activités vérifiées.",
+      "startButton": "Lancer la vérification",
+      "applying": "Vérification des valeurs … {{current}} sur {{total}}",
+      "applyingBackground": "Tu peux quitter la page ; la progression s'affiche dans l'indicateur de tâches.",
+      "done": "Vérification terminée.",
+      "cancel": "Annuler",
+      "cancelling": "Arrêt après l'activité en cours …",
+      "cancelled": "Vérification annulée. Les activités déjà vérifiées conservent leur résultat.",
+      "previewCancelled": "Aperçu annulé.",
+      "busyWorkshop": "Une vérification de l'atelier est déjà en cours.",
+      "busyDeviceRule": "Une règle d'appareil est en cours d'application aux activités existantes.",
+      "cancelOtherTitle": "Annuler l'autre vérification ?",
+      "cancelOtherMessage": "Les activités déjà vérifiées conservent leur résultat, le reste ne sera plus vérifié.",
+      "failed": "La vérification a échoué.",
+      "none": "Aucune activité ne correspond à la sélection.",
+      "noChanges": "Rien ne change pour les activités sélectionnées.",
+      "autoOff": "Les nouvelles corrections automatiques sont désactivées ; les règles d'appareil et les corrections existantes restent appliquées.",
+      "tooMany": "{{max}} activités au maximum à la fois — sélectionne-en moins ou utilise les filtres.",
+      "attachedRunning": "Vérification des valeurs : {{current}} sur {{total}}",
+      "attachedPreview": "Aperçu en cours : {{current}} sur {{total}}",
+      "attachedOpen": "Afficher",
+      "errors_one": "{{count}} activité n'a pas pu être vérifiée.",
+      "errors_other": "{{count}} activités n'ont pas pu être vérifiées.",
+      "invalidSelection": "La sélection n'est pas valide. Recharge la page et réessaie.",
+      "notRunning": "La vérification est déjà terminée."
+    },
+    "run": {
+      "count": {
+        "changed_one": "Au total, la distance, le dénivelé ou le temps de déplacement change pour {{count}} activité",
+        "changed_other": "Au total, la distance, le dénivelé ou le temps de déplacement change pour {{count}} activités",
+        "deviceRule_one": "dont {{count}} par règle d'appareil",
+        "deviceRule_other": "dont {{count}} par règle d'appareil",
+        "auto_one": "dont {{count}} corrigée automatiquement",
+        "auto_other": "dont {{count}} corrigées automatiquement",
+        "removals_one": "{{count}} activité est rétablie à la valeur importée",
+        "removals_other": "{{count}} activités sont rétablies à la valeur importée",
+        "newHints_one": "{{count}} activité reçoit un nouvel avertissement",
+        "newHints_other": "{{count}} activités reçoivent un nouvel avertissement",
+        "hints_one": "Ensuite, {{count}} activité affiche un avertissement",
+        "hints_other": "Ensuite, {{count}} activités affichent un avertissement"
+      }
     }
   },
   "placeSearch": {

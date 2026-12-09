@@ -112,6 +112,7 @@ export interface ValueMetricCounts {
   auto: number
   device_rule: number
   hints: number
+  new_hints: number
   removals: number
 }
 
@@ -135,6 +136,20 @@ export interface ValueBulkJobCounts {
   errors: number
 }
 
+export type ValueCheckJobOrigin = 'workshop' | 'device_rule'
+
+export interface ValueCheckRunFilter {
+  sport_types?: string[]
+  format?: string
+  after?: string
+  before?: string
+}
+
+export type ValueCheckJobSelection =
+  | { kind: 'ids'; activities: number }
+  | { kind: 'filter'; filter: ValueCheckRunFilter }
+  | { kind: 'all' }
+
 export interface ValueJob {
   id: string
   job_type: string
@@ -142,6 +157,11 @@ export interface ValueJob {
   progress_current: number
   progress_total: number
   error: string | null
+  dry_run?: boolean
+  origin?: ValueCheckJobOrigin
+  selection?: ValueCheckJobSelection
+  device_id?: string
+  cancel_requested?: boolean
   value_check?: ValueCheckJobCounts
   value_bulk?: ValueBulkJobCounts
 }
@@ -166,6 +186,15 @@ export interface ValueBulkRequest {
 }
 
 // An empty job_id with zero activities means nothing matched and no job started.
+// Select by ids or by filter, never both; `from_job` (real run only) confirms a
+// finished Workshop preview and takes its selection.
+export interface ValueCheckRunRequest {
+  dry_run: boolean
+  activity_ids?: string[]
+  filter?: ValueCheckRunFilter
+  from_job?: string
+}
+
 export interface ValueJobAccepted {
   job_id: string
   activities: number
@@ -246,6 +275,26 @@ export function acknowledgeValueDecision(id: string, metric: ValueMetricName, ve
 
 export function bulkValueDecisions(body: ValueBulkRequest): Promise<ValueJobAccepted> {
   return apiClient<ValueJobAccepted>('/activities/value-decisions/bulk', { method: 'POST', body })
+}
+
+export function startValueCheckRun(body: ValueCheckRunRequest): Promise<ValueJobAccepted> {
+  return apiClient<ValueJobAccepted>('/activities/value-check', { method: 'POST', body })
+}
+
+export function cancelValueJob(id: string): Promise<ValueJob> {
+  return apiClient<ValueJob>(`/value-jobs/${id}/cancel`, { method: 'POST' })
+}
+
+/** i18n key of the Workshop re-check message for a start/cancel problem code, or null if unmapped. */
+export function valueCheckRunErrorKey(code: string | null): string | null {
+  switch (code) {
+    case 'invalid_value_check_selection':
+      return 'valueCheck.workshop.invalidSelection'
+    case 'value_job_not_running':
+      return 'valueCheck.workshop.notRunning'
+    default:
+      return null
+  }
 }
 
 export function fetchValueJob(id: string): Promise<ValueJob> {

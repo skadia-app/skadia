@@ -36,6 +36,7 @@ const VALUE_CHECK_READERS = new Set(['api/valueCheck.ts', 'hooks/useActivityValu
 const JOB_TYPE_LINES: Record<string, RegExp> = {
   'api/jobs.ts': /^\s*\|\s*'value_check'\s*$/,
   'lib/jobLabels.ts': /^\s*value_check:\s*'valueCheck',\s*$/,
+  'lib/reprocessScopes.ts': /^export const VALUE_CHECK_SCOPE = 'value_check'$/,
 }
 
 describe('activity detail cache guard', () => {

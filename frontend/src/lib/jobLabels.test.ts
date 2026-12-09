@@ -124,4 +124,19 @@ describe('jobLabels', () => {
       }),
     ).toBe('OSM update region europe_alps is not in the catalog')
   })
+
+  it('labels the cancelled status and the value check preview phase in all locales', async () => {
+    const expected: Record<string, [string, string]> = {
+      de: ['Abgebrochen', 'Vorschau'],
+      en: ['Cancelled', 'Preview'],
+      fr: ['Annulé', 'Aperçu'],
+      it: ['Annullato', 'Anteprima'],
+      es: ['Cancelado', 'Vista previa'],
+    }
+    for (const [locale, [status, phase]] of Object.entries(expected)) {
+      await i18n.changeLanguage(locale)
+      expect(getJobStatusLabel('cancelled'), locale).toBe(status)
+      expect(getJobPhaseLabel('value_check_preview'), locale).toBe(phase)
+    }
+  })
 })

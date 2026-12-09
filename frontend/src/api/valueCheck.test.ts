@@ -6,6 +6,7 @@ import {
   acknowledgeValueDecision,
   applyDeviceValueRules,
   bulkValueDecisions,
+  cancelValueJob,
   deleteDeviceValueRule,
   deleteValueDecision,
   fetchValueCheck,
@@ -15,6 +16,8 @@ import {
   listDeviceValueRules,
   putDeviceValueRule,
   putValueDecision,
+  startValueCheckRun,
+  valueCheckRunErrorKey,
   valueErrorCode,
 } from '@/api/valueCheck'
 
@@ -136,5 +139,60 @@ describe('helpers', () => {
       expect(isTerminalJobStatus(s)).toBe(true)
     }
     for (const s of ['pending', 'running', 'started']) expect(isTerminalJobStatus(s)).toBe(false)
+  })
+})
+
+describe('value re-check run', () => {
+  it('starts a run with the given selection', async () => {
+    setToken('t')
+    const spy = mockFetch(() => jsonResponse({ job_id: 'job-1', activities: 3 }, { status: 202 }))
+    const res = await startValueCheckRun({ dry_run: true, filter: { sport_types: ['running'], after: '2026-01-01' } })
+    const { url, init } = lastRequest(spy)
+    expect(res).toEqual({ job_id: 'job-1', activities: 3 })
+    expect(url).toContain('/activities/value-check')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({
+      dry_run: true,
+      filter: { sport_types: ['running'], after: '2026-01-01' },
+    })
+  })
+
+  it('confirms a preview with from_job', async () => {
+    setToken('t')
+    const spy = mockFetch(() => jsonResponse({ job_id: 'job-2', activities: 3 }, { status: 202 }))
+    await startValueCheckRun({ dry_run: false, from_job: 'job-1' })
+    expect(JSON.parse(lastRequest(spy).init.body as string)).toEqual({ dry_run: false, from_job: 'job-1' })
+  })
+
+  it('cancels a job by id', async () => {
+    setToken('t')
+    const spy = mockFetch(() =>
+      jsonResponse({ id: 'job-1', job_type: 'value_check', status: 'running', cancel_requested: true }),
+    )
+    const job = await cancelValueJob('job-1')
+    const { url, init } = lastRequest(spy)
+    expect(url).toContain('/value-jobs/job-1/cancel')
+    expect(init.method).toBe('POST')
+    expect(job.cancel_requested).toBe(true)
+  })
+
+  it('reports a not-running conflict by its problem code', async () => {
+    setToken('t')
+    mockFetch(() =>
+      jsonResponse(
+        { code: 'value_job_not_running', status: 409, job_status: 'cancelled' },
+        { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    )
+    const err = await cancelValueJob('job-1').catch(e => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(valueErrorCode(err)).toBe('value_job_not_running')
+  })
+
+  it('maps the run problem codes to message keys', () => {
+    expect(valueCheckRunErrorKey('invalid_value_check_selection')).toBe('valueCheck.workshop.invalidSelection')
+    expect(valueCheckRunErrorKey('value_job_not_running')).toBe('valueCheck.workshop.notRunning')
+    expect(valueCheckRunErrorKey('other')).toBeNull()
+    expect(valueCheckRunErrorKey(null)).toBeNull()
   })
 })

@@ -1282,7 +1282,8 @@
       "running": "Running",
       "completed": "Completed",
       "failed": "Failed",
-      "unknownCode": "Unknown status"
+      "unknownCode": "Unknown status",
+      "cancelled": "Cancelled"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1339,7 +1340,8 @@
       "dataImportHealth": "Importing health data",
       "dataImportPhase": "Importing phase {{phase}}",
       "generic": "Processing",
-      "unknownCode": "Unknown phase"
+      "unknownCode": "Unknown phase",
+      "valueCheckPreview": "Preview"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -4026,6 +4028,10 @@
       "running_form": {
         "label": "Running form analysis",
         "description": "Recompute Duty Factor, Vertical Ratio, and Fatigue Index."
+      },
+      "value_check": {
+        "label": "Check device values",
+        "description": "Checks distance, elevation gain and moving time of stored activities for implausible device values without re-reading files. You see a preview first; your own decisions stay unchanged."
       }
     }
   },
@@ -10512,6 +10518,54 @@
       "generic": "The value could not be changed.",
       "alreadyRunning": "A job of this kind is already running.",
       "splitInProgress": "The activity is currently being split; the elevation can be changed again afterwards."
+    },
+    "workshop": {
+      "exclusiveNote": "Runs on its own; the other areas are disabled while it is selected.",
+      "previewButton": "Calculate preview",
+      "dialogTitle": "Check device values",
+      "previewRunning": "Calculating preview … {{current}} of {{total}} activities",
+      "previewSummary_one": "{{count}} activity checked.",
+      "previewSummary_other": "{{count}} activities checked.",
+      "startButton": "Start check",
+      "applying": "Checking device values … {{current}} of {{total}}",
+      "applyingBackground": "You can leave this page; progress is shown in the task indicator.",
+      "done": "Check finished.",
+      "cancel": "Cancel",
+      "cancelling": "Stops after the current activity …",
+      "cancelled": "Check cancelled. Activities already checked keep their result.",
+      "previewCancelled": "Preview cancelled.",
+      "busyWorkshop": "A check from the Workshop is already running.",
+      "busyDeviceRule": "A device rule is currently being applied to existing activities.",
+      "cancelOtherTitle": "Cancel the other check?",
+      "cancelOtherMessage": "Activities already checked keep their result; the rest will no longer be checked.",
+      "failed": "The check failed.",
+      "none": "No activity matches the selection.",
+      "noChanges": "Nothing changes for the selected activities.",
+      "autoOff": "New automatic corrections are switched off; device rules and existing corrections still apply.",
+      "tooMany": "At most {{max}} activities at once — select fewer or use the filters.",
+      "attachedRunning": "Checking device values: {{current}} of {{total}}",
+      "attachedPreview": "Preview running: {{current}} of {{total}}",
+      "attachedOpen": "Show",
+      "errors_one": "{{count}} activity could not be checked.",
+      "errors_other": "{{count}} activities could not be checked.",
+      "invalidSelection": "The selection is invalid. Reload the page and try again.",
+      "notRunning": "The check has already finished."
+    },
+    "run": {
+      "count": {
+        "changed_one": "Distance, elevation gain or moving time changes for {{count}} activity in total",
+        "changed_other": "Distance, elevation gain or moving time changes for {{count}} activities in total",
+        "deviceRule_one": "{{count}} of them by device rule",
+        "deviceRule_other": "{{count}} of them by device rule",
+        "auto_one": "{{count}} of them corrected automatically",
+        "auto_other": "{{count}} of them corrected automatically",
+        "removals_one": "{{count}} activity is reset to the imported value",
+        "removals_other": "{{count}} activities are reset to the imported value",
+        "newHints_one": "{{count}} activity gets a new hint",
+        "newHints_other": "{{count}} activities get a new hint",
+        "hints_one": "Afterwards {{count}} activity shows a hint",
+        "hints_other": "Afterwards {{count}} activities show a hint"
+      }
     }
   },
   "placeSearch": {
