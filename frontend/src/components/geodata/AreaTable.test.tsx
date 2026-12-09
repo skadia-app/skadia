@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { GeoArea } from '@/api/geodata'
 import type { ActiveJob } from '@/api/jobs'
 import AreaTable, { type AreaTableProps } from './AreaTable'
-import { ALL_CATEGORIES, makeArea } from './geodataTestData'
+import { ALL_CATEGORIES, makeArea, plannedChange } from './geodataTestData'
 
 const NOW = new Date('2026-12-08T12:00:00Z')
 
@@ -352,5 +352,55 @@ describe('AreaTable', () => {
     const r = row('Region A')
     expect(within(r).getByText('wird entfernt')).toBeInTheDocument()
     expect(within(r).queryByRole('button', { name: 'Aktualisieren' })).not.toBeInTheDocument()
+  })
+
+  it('offers to plan a change from the row menu', async () => {
+    const onPlanChange = vi.fn()
+    renderTable([makeArea()], { onPlanChange })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    const menu = screen.getByRole('menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map(i => i.textContent),
+    ).toEqual(['Funktionen ändern', 'Automatische Updates aus', 'Änderung planen …', 'Neu importieren', 'Entfernen'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Änderung planen …' }))
+    expect(onPlanChange).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }))
+  })
+
+  it('lists the planned changes of a row, earliest first, and discards one', async () => {
+    const onDiscardPlannedChange = vi.fn()
+    const removal = plannedChange({ id: 'later', run_at: '2027-08-31T22:00:00Z', remove_features: [], delete: true })
+    const change = plannedChange()
+    renderTable(
+      [
+        makeArea({
+          planned_changes: [
+            removal,
+            change,
+            plannedChange({ id: 'auto', run_at: '2027-07-31T22:00:00Z', remove_features: [], auto_update: true }),
+          ],
+        }),
+      ],
+      { onDiscardPlannedChange, timeZone: 'Europe/Berlin', now: new Date('2027-03-01T12:00:00Z') },
+    )
+    const list = within(row('Region A')).getByRole('list', { name: 'Geplante Änderungen' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map(li => li.textContent),
+    ).toEqual([
+      'ab 15.07.: Routenplanung (BRouter) entfernen Verwerfen',
+      'ab 01.08.: automatische Updates einschalten Verwerfen',
+      'ab 01.09.: Gebiet entfernen Verwerfen',
+    ])
+    await userEvent.click(within(list).getByRole('button', { name: 'Geplante Änderung ab 15.07. verwerfen' }))
+    expect(onDiscardPlannedChange).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), change)
+  })
+
+  it('lists planned changes without the discard action when none is given', () => {
+    renderTable([makeArea({ planned_changes: [plannedChange()] })], { timeZone: 'Europe/Berlin' })
+    const list = within(row('Region A')).getByRole('list', { name: 'Geplante Änderungen' })
+    expect(within(list).queryByRole('button')).not.toBeInTheDocument()
   })
 })

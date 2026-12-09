@@ -199,4 +199,33 @@ describe('localizeNotification', () => {
       expect(localizeNotification(multiple).title, `${lang} plural`).toBe(expectedMultiple)
     }
   })
+
+  it('names the change of a planned geodata area change with its features', async () => {
+    const item: NotificationItem = {
+      id: 'n9',
+      category: 'geodata',
+      title: 'Planned change applied',
+      read: false,
+      created_at: '2026-12-09T00:00:00Z',
+      data: {
+        key: 'notifications.geodata.plannedChangeApplied',
+        params: {
+          label: 'Region B',
+          add_features: ['elevation'],
+          remove_features: ['routing_brouter'],
+          auto_update: false,
+          delete: false,
+        },
+      },
+    }
+    expect(localizeNotification(item)).toEqual({
+      title: 'Geplante Änderung ausgeführt: Region B',
+      body: 'Änderung: Höhendaten hinzufügen, Routenplanung (BRouter) entfernen und automatische Updates ausschalten. Sie wird im Hintergrund angewendet.',
+    })
+    await i18n.changeLanguage('en')
+    expect(localizeNotification(item)).toEqual({
+      title: 'Planned change made: Region B',
+      body: 'Change: add Elevation data, remove Route planning (BRouter), and turn automatic updates off. It is applied in the background.',
+    })
+  })
 })
