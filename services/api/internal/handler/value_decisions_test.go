@@ -28,6 +28,7 @@ func (e *rvtEnv) valueRouter() http.Handler {
 	r.Put("/api/v1/activities/{id}/value-decisions/{metric}", e.h.PutActivityValueDecision)
 	r.Delete("/api/v1/activities/{id}/value-decisions/{metric}", e.h.DeleteActivityValueDecision)
 	r.Post("/api/v1/activities/{id}/value-decisions/{metric}/acknowledge", e.h.AcknowledgeActivityValueDecision)
+	r.Delete("/api/v1/activities/{id}/value-decisions/{metric}/transition", e.h.DismissActivityValueTransition)
 	return r
 }
 
