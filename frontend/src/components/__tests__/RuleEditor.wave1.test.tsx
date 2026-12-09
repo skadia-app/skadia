@@ -6,7 +6,8 @@ import RuleEditor from '../RuleEditor'
 import type { AutomationRule, RuleCondition } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
-vi.mock('@/providers/UserProvider', () => ({
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
   useUser: () => ({ locale: 'de', units: 'metric' }),
   useCurrentUserId: () => 'user-1',
 }))
