@@ -10936,6 +10936,16 @@
         "area_deleting": "La zona è in fase di rimozione; le sue celle non vengono più ricostruite.",
         "nothing_to_build": "La zona non ha dati da ricostruire: né dati ambientali né dati di routing."
       }
+    },
+    "landmarks": {
+      "label": "Punti di riferimento del routing:",
+      "current": "aggiornati, calcolati il {{time}}.",
+      "currentNoTime": "aggiornati.",
+      "outdated": "obsoleti, perché i dati di routing sono cambiati. Un’esecuzione automatica nella finestra di manutenzione li ricalcola.",
+      "failed": "Il calcolo non è riuscito.",
+      "failuresInRow_one": "Finora {{count}} errore.",
+      "failuresInRow_other": "{{count}} errori di seguito.",
+      "retryAt": "Prossimo tentativo non prima di {{time}}."
     }
   }
 }

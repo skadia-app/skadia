@@ -10936,6 +10936,16 @@
         "area_deleting": "The area is being removed; its cells are no longer rebuilt.",
         "nothing_to_build": "The area has no data that is rebuilt: neither surroundings data nor routing data."
       }
+    },
+    "landmarks": {
+      "label": "Routing landmarks:",
+      "current": "current, computed on {{time}}.",
+      "currentNoTime": "current.",
+      "outdated": "outdated because routing data changed. An automatic run in the maintenance window computes them again.",
+      "failed": "Computing them failed.",
+      "failuresInRow_one": "{{count}} failure so far.",
+      "failuresInRow_other": "{{count}} failures in a row.",
+      "retryAt": "Next attempt no earlier than {{time}}."
     }
   }
 }
