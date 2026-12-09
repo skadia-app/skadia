@@ -449,7 +449,7 @@ export default function WorkshopReprocessPage() {
                             filteredActivities.length > 0 && filteredActivities.every(a => selectedIds.has(a.id))
                           }
                           onChange={() => toggleAll(filteredActivities)}
-                          className="rounded"
+                          className="rounded accent-accent-DEFAULT"
                         />
                       </th>
                       <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">
@@ -477,7 +477,7 @@ export default function WorkshopReprocessPage() {
                             type="checkbox"
                             checked={selectedIds.has(a.id)}
                             onChange={() => toggleId(a.id)}
-                            className="rounded"
+                            className="rounded accent-accent-DEFAULT"
                           />
                         </td>
                         <td className="px-3 py-1.5 text-neutral-600 dark:text-neutral-300 whitespace-nowrap">

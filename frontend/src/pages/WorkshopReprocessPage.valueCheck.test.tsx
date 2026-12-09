@@ -248,6 +248,17 @@ describe('Workshop value check scope', () => {
     expect(previewButton()).toBeDisabled()
     expect(screen.getByText(tr('valueCheck.workshop.tooMany', { max: 5000 }))).toBeInTheDocument()
   }, 60_000)
+
+  it('selection mode: the table checkboxes follow the accent colour', async () => {
+    const some = Array.from({ length: 2 }, (_, i) => makeActivity(i))
+    mocks.fetchActivities.mockResolvedValue({ activities: some, next_cursor: null, total: some.length })
+    await enterValueCheckMode()
+    fireEvent.click(screen.getByRole('button', { name: tr('workshopOperations.reprocess.modeSelection') }))
+    await advance(0)
+    const tableBoxes = screen.getAllByRole('checkbox').filter(b => b.closest('table'))
+    expect(tableBoxes).toHaveLength(3)
+    for (const box of tableBoxes) expect(box).toHaveClass('accent-accent-DEFAULT')
+  })
 })
 
 // ── Requests ────────────────────────────────────────────────────────────────
