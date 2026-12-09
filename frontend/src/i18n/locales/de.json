@@ -2396,8 +2396,12 @@
         "timeoutDescription": "Setz die Wegpunkte näher zusammen oder versuch es noch einmal.",
         "errorTitle": "Route konnte nicht berechnet werden",
         "errorDescription": "Versuch es noch einmal oder verbinde die Wegpunkte mit einem Offroad-Segment.",
-        "savedRouteKept": "Die gespeicherte Strecke wird unverändert angezeigt."
-      }
+        "savedRouteKept": "Die gespeicherte Strecke wird unverändert angezeigt.",
+        "noDataTitle": "Für dieses Gebiet sind keine Routing-Daten vorhanden",
+        "noDataDescription": "Die Verwaltung dieses Servers kann Routing-Daten für das Gebiet hinzufügen.",
+        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Daten</a> hinzu, dann lässt sich hier eine Route berechnen."
+      },
+      "waypointNoRoutingData": "Keine Routing-Daten"
     },
     "hook": {
       "profileDefaultsLoadFailed": "Profil-Defaults konnten nicht geladen werden",

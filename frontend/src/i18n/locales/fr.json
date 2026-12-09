@@ -2396,8 +2396,12 @@
         "timeoutDescription": "Rapproche les points de passage ou réessaie.",
         "errorTitle": "L'itinéraire n'a pas pu être calculé",
         "errorDescription": "Réessaie ou relie les points de passage par un segment offroad.",
-        "savedRouteKept": "Le tracé enregistré reste affiché tel quel."
-      }
+        "savedRouteKept": "Le tracé enregistré reste affiché tel quel.",
+        "noDataTitle": "Aucune donnée de routage n'est disponible pour cette zone",
+        "noDataDescription": "L'administration de ce serveur peut ajouter des données de routage pour cette zone.",
+        "noDataAdminDescription": "Ajoute la zone sous <a>Admin › Données</a>, puis un itinéraire pourra être calculé ici."
+      },
+      "waypointNoRoutingData": "Aucune donnée de routage"
     },
     "hook": {
       "profileDefaultsLoadFailed": "Les valeurs par défaut du profil n'ont pas pu être chargées",

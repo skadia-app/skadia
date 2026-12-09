@@ -2396,8 +2396,12 @@
         "timeoutDescription": "Avvicina i waypoint tra loro o riprova.",
         "errorTitle": "Impossibile calcolare il percorso",
         "errorDescription": "Riprova o collega i waypoint con un segmento offroad.",
-        "savedRouteKept": "Il tracciato salvato resta visualizzato senza modifiche."
-      }
+        "savedRouteKept": "Il tracciato salvato resta visualizzato senza modifiche.",
+        "noDataTitle": "Per questa zona non sono disponibili dati di routing",
+        "noDataDescription": "L'amministrazione di questo server può aggiungere dati di routing per la zona.",
+        "noDataAdminDescription": "Aggiungi la zona in <a>Admin › Dati</a>, poi qui si potrà calcolare un percorso."
+      },
+      "waypointNoRoutingData": "Nessun dato di routing"
     },
     "hook": {
       "profileDefaultsLoadFailed": "Impossibile caricare i default del profilo",

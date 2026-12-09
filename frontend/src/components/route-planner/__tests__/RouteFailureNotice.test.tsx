@@ -1,9 +1,17 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RouteWaypoint } from '@/api/routes'
+import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
 import type { RouteCalculationError, RoutingFailureStatus } from '@/hooks/useRoutePlanner'
 import RouteFailureNotice from '../RouteFailureNotice'
+
+const mockUser = vi.hoisted(() => ({ isAdmin: false }))
+
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => mockUser,
+}))
 
 const waypoints: RouteWaypoint[] = [
   { id: 'a', latlng: [47.0, 11.0], type: 'start' },
@@ -31,19 +39,26 @@ function renderNotice(error: RouteCalculationError) {
   const onMakeSegmentOffroad = vi.fn()
   const onDismiss = vi.fn()
   const view = render(
-    <RouteFailureNotice
-      error={error}
-      waypoints={waypoints}
-      onMakeSegmentOffroad={onMakeSegmentOffroad}
-      onDismiss={onDismiss}
-    />,
+    <MemoryRouter>
+      <RouteFailureNotice
+        error={error}
+        waypoints={waypoints}
+        onMakeSegmentOffroad={onMakeSegmentOffroad}
+        onDismiss={onDismiss}
+      />
+    </MemoryRouter>,
   )
   return { ...view, onMakeSegmentOffroad, onDismiss }
 }
 
 describe('RouteFailureNotice', () => {
+  beforeEach(() => {
+    mockUser.isAdmin = false
+  })
+
   it.each([
     ['no_route', 'Keine Route gefunden'],
+    ['no_data', 'Für dieses Gebiet sind keine Routing-Daten vorhanden'],
     ['brouter_unavailable', 'Routing-Dienst nicht erreichbar'],
     ['timeout', 'Berechnung hat zu lange gedauert'],
     ['error', 'Route konnte nicht berechnet werden'],
@@ -74,6 +89,62 @@ describe('RouteFailureNotice', () => {
     const { onDismiss } = renderNotice(routingError('timeout'))
     fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
     expect(onDismiss).toHaveBeenCalled()
+  })
+
+  describe('no routing data', () => {
+    const noData = (overrides: Partial<Extract<RouteCalculationError, { kind: 'routing' }>> = {}) =>
+      routingError('no_data', { noDataWaypointIds: ['b'], noDataPoints: [[47.1, 11.1]], ...overrides })
+
+    it('tells other users that the administrators can add the data, without a link', () => {
+      renderNotice(noData())
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Die Verwaltung dieses Servers kann Routing-Daten für das Gebiet hinzufügen.',
+      )
+      expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    })
+
+    it('links admins to the Daten tab with the rectangle around the points', () => {
+      mockUser.isAdmin = true
+      renderNotice(noData())
+      const link = screen.getByRole('link', { name: 'Admin › Daten' })
+      expect(link).toHaveAttribute('href', `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3`)
+    })
+
+    it('covers every named point, also on a saved line', () => {
+      mockUser.isAdmin = true
+      renderNotice(
+        noData({
+          source: 'saved_route',
+          noDataPoints: [
+            [47.1, 11.1],
+            [47.5, 11.8],
+          ],
+        }),
+      )
+      expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
+        'href',
+        `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,12,47.7`,
+      )
+    })
+
+    it('still offers the offroad segment', () => {
+      const { onMakeSegmentOffroad } = renderNotice(noData())
+      fireEvent.click(screen.getByRole('button', { name: 'Offroad-Segment anlegen' }))
+      expect(onMakeSegmentOffroad).toHaveBeenCalledWith({ from: 'a', to: 'b' })
+    })
+
+    it('shows no link to admins when no point is named', () => {
+      mockUser.isAdmin = true
+      renderNotice(noData({ noDataWaypointIds: [], noDataPoints: [] }))
+      expect(screen.queryByRole('link')).not.toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet sind keine Routing-Daten vorhanden')
+    })
+  })
+
+  it('shows no link to admins for other failures', () => {
+    mockUser.isAdmin = true
+    renderNotice(routingError('no_route', { noDataPoints: [[47.1, 11.1]] }))
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('shows a message error as its title', () => {

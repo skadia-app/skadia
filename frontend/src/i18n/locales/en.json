@@ -2396,8 +2396,12 @@
         "timeoutDescription": "Place the waypoints closer together or try again.",
         "errorTitle": "Route could not be calculated",
         "errorDescription": "Try again or connect the waypoints with an offroad segment.",
-        "savedRouteKept": "The saved line is shown unchanged."
-      }
+        "savedRouteKept": "The saved line is shown unchanged.",
+        "noDataTitle": "No routing data is available for this area",
+        "noDataDescription": "The administrators of this server can add routing data for the area.",
+        "noDataAdminDescription": "Add the area under <a>Admin › Data</a>, then a route can be calculated here."
+      },
+      "waypointNoRoutingData": "No routing data"
     },
     "hook": {
       "profileDefaultsLoadFailed": "Profile defaults could not be loaded",
