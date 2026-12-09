@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -382,29 +381,42 @@ func (c *outdatedCountCache) put(key string, counts map[string]map[geodata.CellK
 // outdatedKey returns the key of the outdated cell counts: everything they
 // are computed from that the database holds. geodata.version (bumped after
 // every run that changed data), the policy (the segment mode decides the
-// segment versions), a digest of all areas (generations, features, bboxes,
-// pending work) and a digest of the cell rows (state, stored version, built
-// time; changed by steps during a run, by the inventory and the cleanup
-// without a bump).
+// segment versions), a digest of the areas (id, creation and last change:
+// every write of an area sets updated_at) and a digest of the cell rows
+// (count and an order-independent sum of a hash of each row's identity,
+// state, stored version and built time; changed by steps during a run, by
+// the inventory and the cleanup without a bump). Both
+// digests are exact for every row, unlike a maximum of updated_at, which
+// a transaction that started earlier but commits later would not raise,
+// and neither sorts nor builds a string of all rows.
 func outdatedKey(ctx context.Context, q geodata.Querier, p geodata.Policy, all []geodata.Area) (string, error) {
 	version, err := geodata.ReadVersion(ctx, q)
 	if err != nil {
 		return "", err
 	}
-	areas, err := json.Marshal(all)
-	if err != nil {
-		return "", err
+	h := sha256.New()
+	for _, a := range all {
+		var b []byte
+		b = append(b, a.ID...)
+		b = append(b, '|')
+		b = a.CreatedAt.UTC().AppendFormat(b, time.RFC3339Nano)
+		b = append(b, '|')
+		b = a.UpdatedAt.UTC().AppendFormat(b, time.RFC3339Nano)
+		b = append(b, '\n')
+		h.Write(b)
 	}
-	var cells string
+	var (
+		count int64
+		sum   string
+	)
 	if err := q.QueryRow(ctx, `
-		SELECT count(*) || ':' || COALESCE(md5(string_agg(
+		SELECT count(*), COALESCE(sum(hashtextextended(
 		           kind || '/' || cell || '/' || state || '/' || COALESCE(input_version, '') || '/' ||
-		           COALESCE(built_at::text, ''), ',' ORDER BY kind, cell)), '')
-		  FROM geo_artifacts`).Scan(&cells); err != nil {
+		           COALESCE(built_at::text, ''), 0)), 0)::text
+		  FROM geo_artifacts`).Scan(&count, &sum); err != nil {
 		return "", fmt.Errorf("digest of the cell rows: %w", err)
 	}
-	sum := sha256.Sum256(areas)
-	return fmt.Sprintf("%d|%s|%s|%x|%s", version, p.DerivedRebuild, p.BRouterMode, sum, cells), nil
+	return fmt.Sprintf("%d|%s|%s|%d:%x|%d:%s", version, p.DerivedRebuild, p.BRouterMode, len(all), h.Sum(nil), count, sum), nil
 }
 
 // loadAreaArtifacts reads the cell rows of kinds, by kind and cell: only
