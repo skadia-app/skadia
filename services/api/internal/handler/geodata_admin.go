@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -56,6 +57,12 @@ type GeodataHandler struct {
 	Replication geodata.ReplicationProber
 	// CheckDisk is the disk check of plans; nil: tasks.CheckDisk.
 	CheckDisk func(ctx context.Context, need tasks.DiskNeed) tasks.DiskCheck
+	// FirstRunChecks are the checks of features other tasks serve that
+	// geodata.reconcile applies before it tells a requester that the area
+	// finished its first run (ReconcileConfig.FirstRunChecks); the request
+	// lists derive the state of a linked area with them. nil: reconcile
+	// work only.
+	FirstRunChecks []geodata.FirstRunCheck
 	// RequestRun asks for a run of geodata.reconcile after an admin action;
 	// nil: a manual request through the process-wide engine.
 	RequestRun func(ctx context.Context) error
@@ -124,6 +131,18 @@ func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Delete("/geodata/cleanup-intermediate", g.WithdrawCleanupIntermediate)
 	r.Get("/geodata/defaults", g.GetDefaults)
 	r.Put("/geodata/defaults", g.PutDefaults)
+	r.Get("/geodata/requests", g.ListRequests)
+	r.Post("/geodata/requests/{id}/approve", g.ApproveRequest)
+	r.Post("/geodata/requests/{id}/decline", g.DeclineRequest)
+}
+
+// UserRoutes registers the routes every signed-in user reaches on r, the
+// router of /api/v1 (session only: not registered for API keys).
+func (g *GeodataHandler) UserRoutes(r chi.Router) {
+	r.Get("/geodata/areas", g.ListAvailableAreas)
+	r.Get("/geodata/requests", g.ListOwnRequests)
+	r.Post("/geodata/requests", g.CreateOwnRequest)
+	r.Delete("/geodata/requests/{id}", g.WithdrawOwnRequest)
 }
 
 func (g *GeodataHandler) now() time.Time {
@@ -265,6 +284,13 @@ func writeGeodataError(w http.ResponseWriter, r *http.Request, err error) {
 			map[string]any{"category": ce.Category})
 		return
 	}
+	if re, ok := errors.AsType[*geodata.RequestRateError](err); ok {
+		retryAfter := int(re.RetryAfter.Seconds())
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		httputil.WriteMachineError(w, http.StatusTooManyRequests, geodataErrRequestRate, re.Error(),
+			map[string]any{"max_per_day": geodata.MaxAreaRequestsPerDay, "retry_after": retryAfter})
+		return
+	}
 	type mapping struct {
 		target error
 		status int
@@ -281,6 +307,12 @@ func writeGeodataError(w http.ResponseWriter, r *http.Request, err error) {
 		{geodata.ErrNothingToBuild, http.StatusUnprocessableEntity, geodataErrNothingToBuild},
 		{geodata.ErrUnknownRegion, http.StatusUnprocessableEntity, geodataErrUnknownRegion},
 		{geodata.ErrInvalidArea, http.StatusUnprocessableEntity, geodataErrInvalidArea},
+		{geodata.ErrRequestNotFound, http.StatusNotFound, geodataErrRequestNotFound},
+		{geodata.ErrRequestNotPending, http.StatusConflict, geodataErrRequestNotPending},
+		{geodata.ErrRequestLimit, http.StatusConflict, geodataErrRequestLimit},
+		{geodata.ErrRequestRate, http.StatusTooManyRequests, geodataErrRequestRate},
+		{geodata.ErrRequestDuplicate, http.StatusConflict, geodataErrRequestDuplicate},
+		{geodata.ErrRequestAreaMissing, http.StatusUnprocessableEntity, geodataErrAreaNotFound},
 	} {
 		if errors.Is(err, m.target) {
 			httputil.WriteMachineError(w, m.status, m.code, err.Error(), nil)
@@ -449,6 +481,12 @@ type createAreaRequest struct {
 	Categories      *[]string     `json:"categories"`
 	AutoUpdate      *bool         `json:"auto_update"`
 	IgnoreDiskCheck bool          `json:"ignore_disk_check"`
+	// RequestID approves this pending area request with the new area in
+	// the same transaction.
+	RequestID string `json:"request_id"`
+	// RequestNote is the optional note to the requester with that
+	// approval.
+	RequestNote string `json:"request_note"`
 }
 
 // offeredRegion returns the catalogue region an add names. A region that
@@ -477,7 +515,10 @@ func (g *GeodataHandler) missingBBox() error {
 // POST /api/v1/admin/geodata/areas → 201 Area (a rectangle's also carries
 // warnings, the source choice's plan warnings); 409 id exists or adoption
 // pending; 422 rules (bbox_invalid, no_source, unknown_region, the feature
-// and category codes).
+// and category codes). With request_id the area approves that request in
+// the same transaction, with request_note as the note to the requester:
+// 404 request_not_found, 409 request_not_pending, 422 note_too_long
+// (nothing is created).
 func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -529,6 +570,11 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 		cats = *req.Categories
 	}
 	opts := geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck}
+	var approve *geodata.RequestApproval
+	if req.RequestID != "" {
+		approve = &geodata.RequestApproval{RequestID: req.RequestID, AdminID: middleware.GetUserID(r.Context()),
+			Note: req.RequestNote}
+	}
 	if req.Kind == geodata.AreaKindBBox {
 		if req.BBox == nil {
 			writeGeodataError(w, r, g.missingBBox())
@@ -536,6 +582,7 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 		}
 		a, warns, err := geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
 			Label: req.Label, BBox: *req.BBox, Features: fs, Categories: cats, AutoUpdate: autoUpdate,
+			Approve: approve,
 		}, g.maxBBoxSqDeg(), opts)
 		if err != nil {
 			writeGeodataError(w, r, err)
@@ -550,7 +597,7 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	a, err := geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
 		ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
 		Features: fs, Categories: cats, AutoUpdate: autoUpdate,
-		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
+		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}}, Approve: approve,
 	}, opts)
 	if err != nil {
 		writeGeodataError(w, r, err)

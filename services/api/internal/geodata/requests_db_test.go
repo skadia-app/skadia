@@ -228,7 +228,7 @@ func TestAreaRequests_LifecycleAndIsolation(t *testing.T) {
 	}
 
 	// The admin list holds both with their requesters, pending first.
-	all, err := ListAreaRequests(ctx, tx, "")
+	all, _, err := ListAreaRequests(ctx, tx, AreaRequestListOptions{Limit: MaxAreaRequestPage})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestAreaRequests_LifecycleAndIsolation(t *testing.T) {
 	}
 
 	// Status filter of the admin list.
-	pending, err := ListAreaRequests(ctx, tx, RequestPending)
+	pending, _, err := ListAreaRequests(ctx, tx, AreaRequestListOptions{Status: RequestPending, Limit: MaxAreaRequestPage})
 	if err != nil {
 		t.Fatal(err)
 	}
