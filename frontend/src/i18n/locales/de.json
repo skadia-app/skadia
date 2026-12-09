@@ -10816,9 +10816,16 @@
         "desired": "Die Zelle {{cell}} braucht inzwischen ein Gebiet und wird nicht gelöscht. Die Liste wird neu geladen.",
         "confirm_required": "Das Löschen muss bestätigt werden."
       },
-      "skipped_desired": "Nicht gelöscht, weil ein Gebiet diese Zellen inzwischen braucht: {{cells}}",
-      "files_kept": "Diese Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}. Fehler: {{error}}",
-      "intermediate_kept": "Die Zwischendateien ({{kind}}) konnten nicht vollständig gelöscht werden; der nächste Lauf versucht es erneut. Fehler: {{error}}"
+      "skipped_desired_one": "Eine Zelle wurde nicht gelöscht, weil ein Gebiet sie inzwischen braucht: {{cells}}",
+      "skipped_desired_other": "{{count}} Zellen wurden nicht gelöscht, weil ein Gebiet sie inzwischen braucht: {{cells}}",
+      "files_kept_one": "Eine Zelle konnte nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}",
+      "files_kept_other": "{{count}} Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: Das Verzeichnis fehlt oder ist nicht eingerichtet, deshalb wurde nichts gelöscht. Die Löschanfrage bleibt bestehen; der nächste Lauf versucht es erneut.",
+      "intermediate_kept_one": "{{kind}}: Eine Datei konnte nicht gelöscht werden; der nächste Lauf versucht es erneut.",
+      "intermediate_kept_other": "{{kind}}: {{count}} Dateien konnten nicht gelöscht werden; der nächste Lauf versucht es erneut.",
+      "intermediate_changed_zero": "{{kind}}: Löschen erledigt. Bestätigte Dateien, die inzwischen wieder gebraucht werden oder schon fehlten, blieben unberührt.",
+      "intermediate_changed_one": "{{kind}}: Löschen erledigt, soweit bestätigt. Eine Datei ({{size}}) kam nach deiner Bestätigung hinzu und bleibt erhalten; lösche sie bei Bedarf erneut.",
+      "intermediate_changed_other": "{{kind}}: Löschen erledigt, soweit bestätigt. {{count}} Dateien ({{size}}) kamen nach deiner Bestätigung hinzu und bleiben erhalten; lösche sie bei Bedarf erneut."
     },
     "derivedSettings": {
       "rebuildLabel": "Abgeleitete Daten neu bauen",

@@ -215,6 +215,32 @@ describe('AdminTasksSubTab', () => {
     expect(screen.getByText('database unreachable')).toBeInTheDocument()
   })
 
+  it('shows the note of a completed run with its technical detail apart', async () => {
+    mocks.schedules = [
+      sched({
+        last_status: 'completed',
+        last_message_code: 'geodata.cleanup.files_kept',
+        last_params: { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' },
+      }),
+    ]
+    mocks.runs = [
+      run({
+        id: 'run-3',
+        status: 'completed',
+        finished_at: '2026-12-08T10:05:00Z',
+        message_code: 'geodata.cleanup.files_kept',
+        params: { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' },
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    const notes = await screen.findAllByText(
+      /Eine Zelle konnte nicht gelöscht werden; der nächste Lauf versucht es erneut: routing_tile\/47_11/,
+    )
+    expect(notes.length).toBe(2)
+    expect(screen.getAllByText('permission denied')).toHaveLength(2)
+    for (const code of screen.getAllByText('permission denied')) expect(code.tagName).toBe('CODE')
+  })
+
   it('notes geodata schedules outside an enabled maintenance window', async () => {
     mocks.settings = {
       ...baseSettings,

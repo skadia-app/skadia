@@ -107,6 +107,14 @@ describe('jobLabels', () => {
       }),
     ).toBe('OSM-Update-Patch für europe_alps fehlgeschlagen')
     expect(getJobMessageLabel({ ...baseJob, message_code: 'admin.private.raw_code' })).toBeNull()
+    // A message with plural forms only: the count picks the form, the detail stays out.
+    expect(
+      getJobMessageLabel({
+        ...baseJob,
+        message_code: 'geodata.cleanup.files_kept',
+        params: { cells: 'a, b', count: 2, detail: 'permission denied' },
+      }),
+    ).toBe('2 Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: a, b')
 
     await i18n.changeLanguage('en')
 

@@ -10816,9 +10816,16 @@
         "desired": "Une zone a désormais besoin de la cellule {{cell}} ; elle n'est pas supprimée. La liste est rechargée.",
         "confirm_required": "La suppression doit être confirmée."
       },
-      "skipped_desired": "Non supprimées, car une zone a désormais besoin de ces cellules : {{cells}}",
-      "files_kept": "Ces cellules n’ont pas pu être supprimées ; la prochaine exécution réessaie : {{cells}}. Erreur : {{error}}",
-      "intermediate_kept": "Les fichiers intermédiaires ({{kind}}) n’ont pas pu être entièrement supprimés ; la prochaine exécution réessaie. Erreur : {{error}}"
+      "skipped_desired_one": "Une cellule n’a pas été supprimée, car une zone en a désormais besoin : {{cells}}",
+      "skipped_desired_other": "{{count}} cellules n’ont pas été supprimées, car une zone en a désormais besoin : {{cells}}",
+      "files_kept_one": "Une cellule n’a pas pu être supprimée ; la prochaine exécution réessaie : {{cells}}",
+      "files_kept_other": "{{count}} cellules n’ont pas pu être supprimées ; la prochaine exécution réessaie : {{cells}}",
+      "intermediate_kept_zero": "{{kind}} : le répertoire manque ou n’est pas configuré, rien n’a donc été supprimé. La demande de suppression reste ; la prochaine exécution réessaie.",
+      "intermediate_kept_one": "{{kind}} : un fichier n’a pas pu être supprimé ; la prochaine exécution réessaie.",
+      "intermediate_kept_other": "{{kind}} : {{count}} fichiers n’ont pas pu être supprimés ; la prochaine exécution réessaie.",
+      "intermediate_changed_zero": "{{kind}} : suppression effectuée. Les fichiers confirmés qui sont de nouveau nécessaires ou qui manquaient déjà n’ont pas été touchés.",
+      "intermediate_changed_one": "{{kind}} : suppression effectuée dans la limite de ta confirmation. Un fichier ({{size}}) est apparu après ta confirmation et reste en place ; supprime-le à nouveau si besoin.",
+      "intermediate_changed_other": "{{kind}} : suppression effectuée dans la limite de ta confirmation. {{count}} fichiers ({{size}}) sont apparus après ta confirmation et restent en place ; supprime-les à nouveau si besoin."
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruire les données dérivées",

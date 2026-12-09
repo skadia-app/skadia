@@ -10816,9 +10816,16 @@
         "desired": "Ora una zona ha bisogno della cella {{cell}}, che quindi non viene eliminata. L'elenco viene ricaricato.",
         "confirm_required": "L'eliminazione deve essere confermata."
       },
-      "skipped_desired": "Non eliminate perché ora una zona ha bisogno di queste celle: {{cells}}",
-      "files_kept": "Non è stato possibile eliminare queste celle; la prossima esecuzione riprova: {{cells}}. Errore: {{error}}",
-      "intermediate_kept": "Non è stato possibile eliminare del tutto i file intermedi ({{kind}}); la prossima esecuzione riprova. Errore: {{error}}"
+      "skipped_desired_one": "Una cella non è stata eliminata perché ora serve a una zona: {{cells}}",
+      "skipped_desired_other": "{{count}} celle non sono state eliminate perché ora servono a una zona: {{cells}}",
+      "files_kept_one": "Non è stato possibile eliminare una cella; la prossima esecuzione riprova: {{cells}}",
+      "files_kept_other": "Non è stato possibile eliminare {{count}} celle; la prossima esecuzione riprova: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: la cartella manca o non è configurata, quindi non è stato eliminato nulla. La richiesta di eliminazione resta; la prossima esecuzione riprova.",
+      "intermediate_kept_one": "{{kind}}: non è stato possibile eliminare un file; la prossima esecuzione riprova.",
+      "intermediate_kept_other": "{{kind}}: non è stato possibile eliminare {{count}} file; la prossima esecuzione riprova.",
+      "intermediate_changed_zero": "{{kind}}: eliminazione eseguita. I file confermati che servono di nuovo o che mancavano già non sono stati toccati.",
+      "intermediate_changed_one": "{{kind}}: eliminazione eseguita nei limiti della tua conferma. Un file ({{size}}) è comparso dopo la tua conferma e resta; eliminalo di nuovo se serve.",
+      "intermediate_changed_other": "{{kind}}: eliminazione eseguita nei limiti della tua conferma. {{count}} file ({{size}}) sono comparsi dopo la tua conferma e restano; eliminali di nuovo se serve."
     },
     "derivedSettings": {
       "rebuildLabel": "Ricostruisci i dati derivati",

@@ -10816,9 +10816,16 @@
         "desired": "Ahora una zona necesita la celda {{cell}}, así que no se elimina. La lista se vuelve a cargar.",
         "confirm_required": "La eliminación debe confirmarse."
       },
-      "skipped_desired": "No se borraron porque ahora una zona necesita estas celdas: {{cells}}",
-      "files_kept": "No se pudieron borrar estas celdas; la próxima ejecución lo vuelve a intentar: {{cells}}. Error: {{error}}",
-      "intermediate_kept": "No se pudieron borrar por completo los archivos intermedios ({{kind}}); la próxima ejecución lo vuelve a intentar. Error: {{error}}"
+      "skipped_desired_one": "Una celda no se borró porque ahora la necesita una zona: {{cells}}",
+      "skipped_desired_other": "{{count}} celdas no se borraron porque ahora las necesita una zona: {{cells}}",
+      "files_kept_one": "No se pudo borrar una celda; la próxima ejecución lo vuelve a intentar: {{cells}}",
+      "files_kept_other": "No se pudieron borrar {{count}} celdas; la próxima ejecución lo vuelve a intentar: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: el directorio falta o no está configurado, así que no se borró nada. La solicitud de borrado sigue en pie; la próxima ejecución lo vuelve a intentar.",
+      "intermediate_kept_one": "{{kind}}: no se pudo borrar un archivo; la próxima ejecución lo vuelve a intentar.",
+      "intermediate_kept_other": "{{kind}}: no se pudieron borrar {{count}} archivos; la próxima ejecución lo vuelve a intentar.",
+      "intermediate_changed_zero": "{{kind}}: borrado hecho. Los archivos confirmados que vuelven a necesitarse o que ya faltaban no se tocaron.",
+      "intermediate_changed_one": "{{kind}}: borrado hecho dentro de lo que confirmaste. Un archivo ({{size}}) apareció después de tu confirmación y se conserva; bórralo de nuevo si hace falta.",
+      "intermediate_changed_other": "{{kind}}: borrado hecho dentro de lo que confirmaste. {{count}} archivos ({{size}}) aparecieron después de tu confirmación y se conservan; bórralos de nuevo si hace falta."
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruir datos derivados",
