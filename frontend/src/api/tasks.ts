@@ -105,6 +105,11 @@ export interface TaskSchedule<P extends object = ScheduleParams> {
   owner_user_id?: string | null
   /** Owner of a user-scope schedule (admin views only). */
   owner?: TaskOwner | null
+  /**
+   * The schedule of a user's direct start ("Starten"), which only carries
+   * that one run; the user's own list leaves it out, the admin list shows it.
+   */
+  interactive?: boolean
 }
 
 /** A schedule of the signed-in user. */

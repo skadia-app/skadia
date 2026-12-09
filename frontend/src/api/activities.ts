@@ -227,40 +227,6 @@ export async function fetchRecomputeStatus(scheduleId?: string): Promise<Recompu
   return apiClient<RecomputeStatus>(`/activities/recompute-status${qs}`)
 }
 
-/** @deprecated Answer shape before recomputes ran as background runs; use {@link RecomputeStartResult}. */
-export interface ReprocessAccepted {
-  job_id: string
-  status: 'running'
-  total: number
-}
-
-/** @deprecated Answer shape before recomputes ran as background runs; use {@link RecomputeStartResult}. */
-export interface ReprocessCompleted {
-  status?: 'already_running'
-  processed: number
-  errors: number
-  total: number
-}
-
-/** @deprecated Use {@link RecomputeStartResult}. */
-export type ReprocessResult = ReprocessAccepted | ReprocessCompleted
-
-/** @deprecated Use {@link RecomputeStartResult}. */
-export function isReprocessAccepted(r: ReprocessResult): r is ReprocessAccepted {
-  return 'job_id' in r
-}
-
-/**
- * @deprecated Admin alias of {@link startRecomputeAll}; the server answers
- * with {@link RecomputeStartResult}. Kept until its callers move over.
- */
-export async function reprocessAllActivities(filter?: ReprocessFilter): Promise<ReprocessResult> {
-  return apiClient<ReprocessResult>('/admin/activities/recompute-all', {
-    method: 'POST',
-    body: filter ?? undefined,
-  })
-}
-
 export type ExportFormat = 'original' | 'gpx' | 'tcx' | 'fit' | 'zip'
 
 /**
