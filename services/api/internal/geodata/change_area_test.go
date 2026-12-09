@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 func TestParseChangeAreaParams(t *testing.T) {
@@ -88,5 +90,19 @@ func TestChangeAreaNotificationParams(t *testing.T) {
 	}
 	if got := string(raw); got != `{"add_features":[],"auto_update":null,"delete":true,"label":"Testland","reason":"area_gone","remove_features":[]}` {
 		t.Fatalf("skipped params = %s", got)
+	}
+}
+
+// A planned change runs once: the definition offers admins once schedules
+// only.
+func TestChangeAreaDefinition_OnceOnly(t *testing.T) {
+	def := ChangeAreaDefinition(NewAreaChanger(ChangeAreaConfig{}), NewAdoptionGate(nil))
+	if !slices.Equal(def.ScheduleKinds, []string{tasks.KindOnce}) {
+		t.Fatalf("schedule kinds = %v", def.ScheduleKinds)
+	}
+	for _, k := range []string{tasks.KindInterval, tasks.KindCalendar} {
+		if def.OffersKind(k) {
+			t.Errorf("offers %s", k)
+		}
 	}
 }
