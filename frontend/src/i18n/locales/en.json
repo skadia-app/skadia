@@ -10093,7 +10093,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Rebuild derived data monthly",
-        "description": "Marks areas with outdated routing and surroundings data for a rebuild when Data is set to \"Monthly\"; \"Apply areas\" carries it out."
+        "description": "Marks areas with outdated routing and surroundings data for a rebuild: on schedule only when Data is set to \"Monthly\", when started by hand always. \"Apply areas\" carries it out."
       },
       "geodata_change_area": {
         "label": "Planned area change",
@@ -10254,7 +10254,7 @@
       "refresh": "Update",
       "retry": "Try again",
       "reimport": "Import again",
-      "rebuild": "Rebuild derived data",
+      "rebuild": "Rebuild all derived data",
       "redownload": "Download again",
       "redownloadSize": "Download again ({{size}})",
       "editFeatures": "Change functions",
@@ -10264,7 +10264,10 @@
       "allCategories": "all categories",
       "more": "More actions for {{label}}",
       "cancelRun": "Cancel",
-      "planChange": "Plan a change …"
+      "planChange": "Plan a change …",
+      "rebuildOutdated": "Rebuild only outdated cells",
+      "rebuildOutdatedCount_one": "Rebuild only outdated cells ({{count}})",
+      "rebuildOutdatedCount_other": "Rebuild only outdated cells ({{count}})"
     },
     "steps": {
       "source_fetch": "Load map file",
@@ -10582,7 +10585,7 @@
       "titles": {
         "refresh": "Update {{label}}",
         "redownload": "Download the map file of {{label}} again",
-        "rebuild": "Rebuild derived data of {{label}}",
+        "rebuild": "Rebuild all derived data of {{label}}",
         "reimport": "Import {{label}} again",
         "all_categories": "All categories for {{label}}",
         "retry": "Try {{label}} again"
@@ -10917,6 +10920,13 @@
       "todayState": "The details about the files describe the state of today.",
       "addAndRemoveConfirm": "Add and plan removal on {{date}}"
     },
-    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”."
+    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”.",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "The area is being applied right now. Rebuild the outdated cells after this run.",
+        "area_deleting": "The area is being removed; its cells are no longer rebuilt.",
+        "nothing_to_build": "The area has no data that is rebuilt: neither surroundings data nor routing data."
+      }
+    }
   }
 }

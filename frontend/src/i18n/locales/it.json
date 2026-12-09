@@ -10093,7 +10093,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Ricostruisci i dati derivati ogni mese",
-        "description": "Segna per la ricostruzione le zone con dati di routing e ambientali obsoleti, quando in Dati è impostato «Mensilmente»; «Applica zone» la esegue."
+        "description": "Segna per la ricostruzione le zone con dati di routing e ambientali obsoleti: secondo la pianificazione solo quando in Dati è impostato «Mensilmente», sempre se avviato a mano. «Applica zone» la esegue."
       },
       "geodata_change_area": {
         "label": "Modifica di zona pianificata",
@@ -10254,7 +10254,7 @@
       "refresh": "Aggiorna",
       "retry": "Riprova",
       "reimport": "Reimporta",
-      "rebuild": "Ricostruisci i dati derivati",
+      "rebuild": "Ricostruisci tutti i dati derivati",
       "redownload": "Scarica di nuovo",
       "redownloadSize": "Scarica di nuovo ({{size}})",
       "editFeatures": "Modifica funzioni",
@@ -10264,7 +10264,10 @@
       "allCategories": "tutte le categorie",
       "more": "Altre azioni per {{label}}",
       "cancelRun": "Annulla",
-      "planChange": "Pianifica una modifica …"
+      "planChange": "Pianifica una modifica …",
+      "rebuildOutdated": "Ricostruisci solo le celle obsolete",
+      "rebuildOutdatedCount_one": "Ricostruisci solo le celle obsolete ({{count}})",
+      "rebuildOutdatedCount_other": "Ricostruisci solo le celle obsolete ({{count}})"
     },
     "steps": {
       "source_fetch": "Caricare il file cartografico",
@@ -10582,7 +10585,7 @@
       "titles": {
         "refresh": "Aggiorna {{label}}",
         "redownload": "Scarica di nuovo il file cartografico di {{label}}",
-        "rebuild": "Ricostruisci i dati derivati di {{label}}",
+        "rebuild": "Ricostruisci tutti i dati derivati di {{label}}",
         "reimport": "Reimporta {{label}}",
         "all_categories": "Tutte le categorie per {{label}}",
         "retry": "Riprova {{label}}"
@@ -10917,6 +10920,13 @@
       "todayState": "Le indicazioni sui file descrivono lo stato di oggi.",
       "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}"
     },
-    "prefillInvalid": "Il ritaglio del link non è valido. Aggiungi la zona con «Aggiungi regione»."
+    "prefillInvalid": "Il ritaglio del link non è valido. Aggiungi la zona con «Aggiungi regione».",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "La zona è in fase di applicazione. Ricostruisci le celle obsolete dopo questa esecuzione.",
+        "area_deleting": "La zona è in fase di rimozione; le sue celle non vengono più ricostruite.",
+        "nothing_to_build": "La zona non ha dati da ricostruire: né dati ambientali né dati di routing."
+      }
+    }
   }
 }

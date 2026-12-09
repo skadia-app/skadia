@@ -37,7 +37,14 @@ export const GEO_FEATURE_CAPABILITY: Readonly<Record<GeoFeature, string>> = {
 }
 
 /** Requested operation on an area (`geo_areas.requested_ops`). */
-export type GeoOp = 'reimport' | 'rebuild' | 'redownload' | 'redownload_if_too_old' | 'delete' | 'remove_osm'
+export type GeoOp =
+  | 'reimport'
+  | 'rebuild'
+  | 'rebuild_outdated'
+  | 'redownload'
+  | 'redownload_if_too_old'
+  | 'delete'
+  | 'remove_osm'
 
 export type GeoAreaKind = 'catalog' | 'bbox'
 
@@ -486,8 +493,33 @@ export interface UpdateGeoAreaRequest {
   ignore_disk_check?: boolean
 }
 
-/** Row actions that only request work (202). */
-export type GeoAreaAction = 'refresh' | 'redownload' | 'rebuild' | 'reimport' | 'retry'
+/**
+ * Row actions that only request work (202). `rebuild` rebuilds every derived
+ * cell of the area; `rebuild_outdated` only the cells whose inputs changed
+ * (409 while the area is worked on or removed, 422 `nothing_to_build`
+ * without derived data).
+ */
+export type GeoAreaAction = 'refresh' | 'redownload' | 'rebuild' | 'rebuild_outdated' | 'reimport' | 'retry'
+
+/** Area features whose cells are derived and can be outdated. */
+export const GEO_DERIVED_FEATURES: readonly GeoFeature[] = ['routing_brouter', 'routing_badrouter', 'coverage']
+
+/**
+ * Whether derived cells of the area are outdated, and how many (0 when the
+ * server reports the state without counts).
+ */
+export function outdatedCells(area: Pick<GeoArea, 'features_status'>): { outdated: boolean; count: number } {
+  let outdated = false
+  let count = 0
+  for (const f of GEO_DERIVED_FEATURES) {
+    const st = area.features_status[f]
+    if (!st) continue
+    const n = st.cells_outdated ?? 0
+    if (st.state === 'outdated' || n > 0) outdated = true
+    count += n
+  }
+  return { outdated, count }
+}
 
 export interface GeoActionOptions {
   ignore_disk_check?: boolean

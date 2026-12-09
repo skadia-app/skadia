@@ -10093,7 +10093,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Reconstruire les données dérivées chaque mois",
-        "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes, lorsque Données est réglé sur « Mensuellement » ; « Appliquer les zones » s’en charge."
+        "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes : selon le planning seulement lorsque Données est réglé sur « Mensuellement », toujours en cas de lancement manuel. « Appliquer les zones » s’en charge."
       },
       "geodata_change_area": {
         "label": "Modification de zone planifiée",
@@ -10254,7 +10254,7 @@
       "refresh": "Mettre à jour",
       "retry": "Réessayer",
       "reimport": "Réimporter",
-      "rebuild": "Reconstruire les données dérivées",
+      "rebuild": "Reconstruire toutes les données dérivées",
       "redownload": "Retélécharger",
       "redownloadSize": "Retélécharger ({{size}})",
       "editFeatures": "Modifier les fonctions",
@@ -10264,7 +10264,10 @@
       "allCategories": "toutes les catégories",
       "more": "Autres actions pour {{label}}",
       "cancelRun": "Annuler",
-      "planChange": "Planifier une modification …"
+      "planChange": "Planifier une modification …",
+      "rebuildOutdated": "Reconstruire uniquement les cellules obsolètes",
+      "rebuildOutdatedCount_one": "Reconstruire uniquement les cellules obsolètes ({{count}})",
+      "rebuildOutdatedCount_other": "Reconstruire uniquement les cellules obsolètes ({{count}})"
     },
     "steps": {
       "source_fetch": "Charger le fichier cartographique",
@@ -10582,7 +10585,7 @@
       "titles": {
         "refresh": "Mettre à jour {{label}}",
         "redownload": "Retélécharger le fichier cartographique de {{label}}",
-        "rebuild": "Reconstruire les données dérivées de {{label}}",
+        "rebuild": "Reconstruire toutes les données dérivées de {{label}}",
         "reimport": "Réimporter {{label}}",
         "all_categories": "Toutes les catégories pour {{label}}",
         "retry": "Réessayer {{label}}"
@@ -10917,6 +10920,13 @@
       "todayState": "Les indications sur les fichiers décrivent l'état d'aujourd'hui.",
       "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}"
     },
-    "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région »."
+    "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région ».",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "La zone est en cours d’application. Reconstruis les cellules obsolètes après cette exécution.",
+        "area_deleting": "La zone est en cours de suppression ; ses cellules ne sont plus reconstruites.",
+        "nothing_to_build": "La zone n’a aucune donnée à reconstruire : ni données d’environnement ni données de routage."
+      }
+    }
   }
 }
