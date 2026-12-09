@@ -327,6 +327,10 @@ func TestCleanupDB_PhaseKeepsCellsItCannotDelete(t *testing.T) {
 	if len(rep.messages) != 1 || rep.messages[0] != MessageCleanupFilesKept || rep.params[0]["count"] != 2 {
 		t.Fatalf("messages = %v %v", rep.messages, rep.params)
 	}
+	// The error of the file system is a detail beside the text.
+	if _, ok := rep.params[0]["error"]; ok || rep.params[0]["detail"] == "" || rep.params[0]["detail"] == nil {
+		t.Fatalf("params = %v, want the error as detail", rep.params[0])
+	}
 	if len(f.reloads) != 0 {
 		t.Fatalf("reloads = %v", f.reloads)
 	}
@@ -426,5 +430,45 @@ func TestCleanupDB_IntermediateRequestStaysWhenTheDirectoryIsMissing(t *testing.
 	}
 	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateKept}) {
 		t.Fatalf("messages = %v", rep.messages)
+	}
+	p := rep.params[0]
+	if p["kind"] != "filtered" || p["kind_key"] != "geodata.cleanup.intermediate.filtered.label" || p["count"] != 0 ||
+		p["detail"] == nil {
+		t.Fatalf("params = %v", p)
+	}
+	if _, ok := p["error"]; ok {
+		t.Fatalf("params carry the raw error: %v", p)
+	}
+}
+
+// Files that cannot be deleted are counted in the message (for its plural
+// form); the request stays.
+func TestCleanupDB_IntermediateKeptCountsFilesLeft(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes files in read-only directories")
+	}
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	tifDir := filepath.Join(f.dirs.DEM, demTempSubdir)
+	for _, n := range []string{"a.tif", "b.tif"} {
+		writeFile(t, filepath.Join(tifDir, n), "tif")
+	}
+	if err := os.Chmod(tifDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tifDir, 0o755) })
+	if err := RequestIntermediateCleanup(ctx, f.tx, string(IntermediateDEMSource)); err != nil {
+		t.Fatal(err)
+	}
+	rep := &cleanupReporter{}
+	if _, err := f.cl.Phase(ctx, rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateKept}) || rep.params[0]["count"] != 2 ||
+		rep.params[0]["kind_key"] != "geodata.cleanup.intermediate.dem_source.label" {
+		t.Fatalf("messages = %v %v", rep.messages, rep.params)
+	}
+	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateDEMSource)}) {
+		t.Fatalf("requests = %v", got)
 	}
 }
