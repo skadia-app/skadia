@@ -5,19 +5,33 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import type { TaskDefinition, TaskRun, TaskSchedule, TaskSettings, TaskWorker } from '@/api/tasks'
+import type {
+  TaskDbJob,
+  TaskDefinition,
+  TaskRun,
+  TaskSchedule,
+  TaskSettings,
+  TaskWorker,
+  UserTaskSchedule,
+} from '@/api/tasks'
 import { getTaskLabel } from '@/lib/taskLabels'
-import AdminTasksSubTab from './AdminTasksSubTab'
+import AdminTasksSubTab, { dbJobRunStatus, isListedUserSchedule } from './AdminTasksSubTab'
 
 const mocks = vi.hoisted(() => ({
   tasks: [] as unknown[],
   schedules: [] as unknown[],
+  userSchedules: [] as unknown[],
   runs: [] as unknown[],
+  userRuns: [] as unknown[],
+  dbJobs: [] as unknown[],
   workers: [] as unknown[],
   settings: null as unknown,
   cancelTaskRun: vi.fn(),
   runTaskScheduleNow: vi.fn(),
   fetchTaskRuns: vi.fn(),
+  fetchTaskSchedules: vi.fn(),
+  fetchTaskDbJobs: vi.fn(),
+  updateTaskSchedule: vi.fn(),
   putTaskSettings: vi.fn(),
   addToast: vi.fn(),
 }))
@@ -25,8 +39,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/tasks', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/tasks')>()),
   fetchTasks: vi.fn(async () => mocks.tasks),
-  fetchTaskSchedules: vi.fn(async () => mocks.schedules),
+  fetchTaskSchedules: mocks.fetchTaskSchedules,
   fetchTaskRuns: mocks.fetchTaskRuns,
+  fetchTaskDbJobs: mocks.fetchTaskDbJobs,
+  updateTaskSchedule: mocks.updateTaskSchedule,
   fetchTaskWorkers: vi.fn(async () => mocks.workers),
   fetchTaskSettings: vi.fn(async () => mocks.settings),
   putTaskSettings: mocks.putTaskSettings,
@@ -103,6 +119,37 @@ function run(overrides: Partial<TaskRun>): TaskRun {
   }
 }
 
+/** A user's monthly recompute of one sport. */
+function userSched(overrides: Partial<UserTaskSchedule & { interactive?: boolean }>): UserTaskSchedule {
+  return {
+    ...(sched({}) as unknown as UserTaskSchedule),
+    id: 'us-1',
+    task_key: 'activities.recompute',
+    builtin: false,
+    params: { sport_types: ['cycling'] },
+    timing: { kind: 'calendar', frequency: 'monthly', every: 1, day: 1, time: '04:00', timezone: 'Europe/Berlin' },
+    next_run_at: '2027-01-01T03:00:00Z',
+    owner_user_id: 'u-anna',
+    owner: { id: 'u-anna', username: 'anna', display_name: 'Anna Beispiel' },
+    ...overrides,
+  }
+}
+
+function dbJob(overrides: Partial<TaskDbJob>): TaskDbJob {
+  return {
+    job_id: 1000,
+    name: 'Compression Policy [1000]',
+    proc_name: 'policy_compression',
+    hypertable_name: 'activity_streams',
+    schedule_interval_s: 43200,
+    next_start: '2026-12-09T12:00:00Z',
+    last_run_started_at: '2026-12-09T00:00:00Z',
+    last_run_status: 'Success',
+    total_failures: 0,
+    ...overrides,
+  }
+}
+
 const aliveWorker: TaskWorker = {
   worker_id: 'aaaaaaaa-1111',
   hostname: 'api-host',
@@ -149,10 +196,22 @@ describe('AdminTasksSubTab', () => {
       }),
     ]
     mocks.runs = []
+    mocks.userSchedules = []
+    mocks.userRuns = []
+    mocks.dbJobs = []
     mocks.workers = [aliveWorker]
     mocks.settings = baseSettings
     mocks.fetchTaskRuns.mockReset()
-    mocks.fetchTaskRuns.mockImplementation(async () => mocks.runs)
+    mocks.fetchTaskRuns.mockImplementation(async (q: { scope?: string }) =>
+      q.scope === 'user' ? mocks.userRuns : mocks.runs,
+    )
+    mocks.fetchTaskSchedules.mockReset()
+    mocks.fetchTaskSchedules.mockImplementation(async (scope?: string) =>
+      scope === 'user' ? mocks.userSchedules : mocks.schedules,
+    )
+    mocks.fetchTaskDbJobs.mockReset()
+    mocks.fetchTaskDbJobs.mockImplementation(async () => mocks.dbJobs)
+    mocks.updateTaskSchedule.mockReset()
     mocks.cancelTaskRun.mockReset()
     mocks.runTaskScheduleNow.mockReset()
     mocks.putTaskSettings.mockReset()
@@ -582,5 +641,202 @@ describe('AdminTasksSubTab', () => {
         expect.objectContaining({ message: 'Unerwarteter Fehler. Bitte versuche es erneut.', duration: 0 }),
       ),
     )
+  })
+
+  it('shows only system runs in the history of the system tab', async () => {
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByRole('tab', { name: 'System-Aufgaben', selected: true })).toBeInTheDocument()
+    await waitFor(() => expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ scope: 'system' })))
+    expect(mocks.fetchTaskSchedules).toHaveBeenCalledWith('system')
+    // Users' schedules load only when their tab is opened.
+    expect(mocks.fetchTaskSchedules).not.toHaveBeenCalledWith('user')
+    expect(mocks.fetchTaskRuns).not.toHaveBeenCalledWith(expect.objectContaining({ scope: 'user' }))
+  })
+
+  it("lists users' schedules with their owner and leaves out direct starts and finished one-offs", async () => {
+    mocks.userSchedules = [
+      userSched({}),
+      userSched({
+        id: 'us-2',
+        owner_user_id: 'u-ben',
+        owner: { id: 'u-ben', username: 'ben', display_name: null },
+        timing: { kind: 'event', event_key: 'geodata.changed' },
+        next_run_at: null,
+      }),
+      userSched({ id: 'us-start', interactive: true, label: 'direct start' }),
+      userSched({
+        id: 'us-done',
+        label: 'finished one-off',
+        timing: { kind: 'once', run_at: '2026-12-01T10:00:00Z' },
+        enabled: false,
+        last_run_at: '2026-12-01T10:00:00Z',
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    expect(mocks.fetchTaskSchedules).toHaveBeenCalledWith('user')
+    const anna = (await screen.findByText('Anna Beispiel')).closest('tr') as HTMLElement
+    expect(within(anna).getByRole('rowheader', { name: 'Aktivitäten neu verarbeiten' })).toBeInTheDocument()
+    expect(within(anna).getByText('anna')).toBeInTheDocument()
+    expect(within(anna).getByText('monatlich am 1. 04:00 Europe/Berlin')).toBeInTheDocument()
+    const ben = screen.getByText('ben').closest('tr') as HTMLElement
+    expect(within(ben).getByText('bei Ereignis')).toBeInTheDocument()
+    expect(screen.queryByText('direct start')).not.toBeInTheDocument()
+    expect(screen.queryByText('finished one-off')).not.toBeInTheDocument()
+    // Admins can only disable users' schedules.
+    expect(
+      within(anna)
+        .getAllByRole('button')
+        .map(b => b.textContent),
+    ).toEqual(['Deaktivieren'])
+    expect(
+      screen.getByText(
+        'Zeitpläne, die Nutzer für ihre eigenen Daten angelegt haben. Du kannst sie hier nur deaktivieren.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it("disables a user's schedule after confirmation", async () => {
+    mocks.userSchedules = [userSched({})]
+    mocks.updateTaskSchedule.mockImplementationOnce(async () => {
+      mocks.userSchedules = [userSched({ enabled: false })]
+      return userSched({ enabled: false })
+    })
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Deaktivieren: Aktivitäten neu verarbeiten von Anna Beispiel' }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Zeitplan deaktivieren?')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Der Zeitplan „Aktivitäten neu verarbeiten“ von Anna Beispiel startet dann nicht mehr von selbst.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Wieder einschalten, ändern oder löschen kann ihn nur Anna Beispiel.'),
+    ).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Deaktivieren' }))
+    expect(mocks.updateTaskSchedule).toHaveBeenCalledWith('us-1', { enabled: false })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'success', title: 'Zeitplan von Anna Beispiel deaktiviert' }),
+    )
+    const row = screen.getByText('Anna Beispiel').closest('tr') as HTMLElement
+    expect(within(row).getByText('Deaktiviert')).toBeInTheDocument()
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('keeps the dialog open and explains a refused disable', async () => {
+    mocks.userSchedules = [userSched({})]
+    mocks.updateTaskSchedule.mockRejectedValueOnce(new ApiError(409, '{"error":"user_scope"}', { error: 'user_scope' }))
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Deaktivieren: Aktivitäten neu verarbeiten/ }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Deaktivieren' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Zeitplan konnte nicht deaktiviert werden',
+          message: 'Zeitpläne von Nutzern lassen sich hier nur deaktivieren.',
+          duration: 0,
+        }),
+      ),
+    )
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it("explains an empty users' list", async () => {
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    expect(await screen.findByText('Keine Nutzer haben Aufgaben geplant.')).toBeInTheDocument()
+    expect(await screen.findByText('Noch keine Läufe.')).toBeInTheDocument()
+  })
+
+  it("lists runs of users' tasks with their owner and cancels them as admin", async () => {
+    mocks.userRuns = [
+      run({
+        id: 'ur-1',
+        task_key: 'activities.recompute',
+        schedule_id: 'us-1',
+        triggered_by: 'schedule',
+        owner: { id: 'u-anna', username: 'anna', display_name: 'Anna Beispiel' },
+      }),
+    ]
+    mocks.cancelTaskRun.mockResolvedValueOnce(undefined)
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    await waitFor(() => expect(mocks.fetchTaskRuns).toHaveBeenCalledWith(expect.objectContaining({ scope: 'user' })))
+    const row = (await screen.findByText('Anna Beispiel')).closest('tr') as HTMLElement
+    expect(within(row).getByRole('rowheader', { name: 'Aktivitäten neu verarbeiten' })).toBeInTheDocument()
+    await userEvent.click(
+      within(row).getByRole('button', { name: 'Lauf abbrechen: Aktivitäten neu verarbeiten von Anna Beispiel' }),
+    )
+    expect(mocks.cancelTaskRun).toHaveBeenCalledWith('ur-1')
+    expect(await within(row).findByText('Abbruch angefordert')).toBeInTheDocument()
+  })
+
+  it('lists the database jobs read-only', async () => {
+    mocks.dbJobs = [
+      dbJob({}),
+      dbJob({
+        job_id: 1001,
+        name: 'Retention Policy [1001]',
+        proc_name: 'policy_retention',
+        hypertable_name: null,
+        schedule_interval_s: 86400,
+        next_start: null,
+        last_run_started_at: null,
+        last_run_status: null,
+        total_failures: 3,
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    const compression = (await screen.findByRole('rowheader', { name: /Compression Policy \[1000\]/ })).closest(
+      'tr',
+    ) as HTMLElement
+    expect(within(compression).getByText('policy_compression').tagName).toBe('CODE')
+    expect(within(compression).getByText('activity_streams').tagName).toBe('CODE')
+    expect(within(compression).getByText('alle 12 Stunden')).toBeInTheDocument()
+    expect(within(compression).getByText('Erfolgreich')).toBeInTheDocument()
+    const retention = screen.getByRole('rowheader', { name: /Retention Policy/ }).closest('tr') as HTMLElement
+    expect(within(retention).getByText('alle 24 Stunden')).toBeInTheDocument()
+    expect(within(retention).getByText('Noch nie')).toBeInTheDocument()
+    expect(within(retention).getByText('3')).toBeInTheDocument()
+    expect(within(retention).queryByRole('button')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Nur zur Ansicht: Diese Aufgaben plant und startet die Datenbank selbst/),
+    ).toBeInTheDocument()
+  })
+
+  it('explains an empty list of database jobs', async () => {
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByText('Die Datenbank hat keine eigenen Hintergrundaufgaben.')).toBeInTheDocument()
+  })
+})
+
+describe('admin task helpers', () => {
+  it("leaves direct starts and finished one-offs out of the users' list", () => {
+    expect(isListedUserSchedule(userSched({}))).toBe(true)
+    expect(isListedUserSchedule({ ...userSched({}), interactive: true })).toBe(false)
+    const once = { kind: 'once' as const, run_at: '2026-12-20T10:00:00Z' }
+    expect(isListedUserSchedule(userSched({ timing: once }))).toBe(true)
+    expect(isListedUserSchedule(userSched({ timing: once, enabled: false }))).toBe(true)
+    expect(isListedUserSchedule(userSched({ timing: once, enabled: false, last_run_at: '2026-12-20T10:00:00Z' }))).toBe(
+      false,
+    )
+    // A disabled recurring schedule that ran stays listed.
+    expect(isListedUserSchedule(userSched({ enabled: false, last_run_at: '2026-12-01T03:00:00Z' }))).toBe(true)
+  })
+
+  it('maps the database job status to the run status words', () => {
+    expect(dbJobRunStatus('Success')).toBe('completed')
+    expect(dbJobRunStatus('Failed')).toBe('failed')
+    expect(dbJobRunStatus(null)).toBeNull()
   })
 })

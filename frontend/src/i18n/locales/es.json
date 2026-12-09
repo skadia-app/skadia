@@ -10171,11 +10171,22 @@
       "server_config": "Desactivada por la configuración del servidor.",
       "unknown": "Desactivada por la configuración del servidor."
     },
+    "systemTasks": {
+      "tab": "Tareas del sistema"
+    },
     "userTasks": {
       "tab": "Tareas de los usuarios",
       "owner": "Usuario",
       "disable": "Desactivar",
-      "empty": "Ningún usuario ha programado tareas."
+      "empty": "Ningún usuario ha programado tareas.",
+      "description": "Programaciones que los usuarios han creado para sus propios datos. Aquí solo puedes desactivarlas.",
+      "disableFor": "Desactivar: {{name}} de {{owner}}",
+      "disableTitle": "¿Desactivar la programación?",
+      "disableMessage": "La programación «{{name}}» de {{owner}} ya no se iniciará por sí sola.",
+      "disableHint": "Solo {{owner}} puede volver a activarla, cambiarla o eliminarla.",
+      "disabled": "Programación de {{owner}} desactivada",
+      "disableFailed": "No se pudo desactivar la programación",
+      "cancelRunFor": "Cancelar ejecución: {{name}} de {{owner}}"
     },
     "dbJobs": {
       "title": "Tareas de la base de datos",
@@ -10184,7 +10195,8 @@
       "nextStart": "Próximo inicio",
       "lastRun": "Última ejecución",
       "failures": "Fallos",
-      "empty": "La base de datos no tiene tareas en segundo plano propias."
+      "empty": "La base de datos no tiene tareas en segundo plano propias.",
+      "description": "Solo lectura: la base de datos programa e inicia estas tareas por sí misma, por ejemplo la compresión de datos antiguos."
     }
   },
   "geodata": {
