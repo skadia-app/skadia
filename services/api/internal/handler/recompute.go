@@ -289,7 +289,7 @@ func writeRecomputeStartError(w http.ResponseWriter, r *http.Request, userID str
 
 // recomputeStatusResponse is the answer of RecomputeStatus for a run.
 type recomputeStatusResponse struct {
-	Status      string     `json:"status"` // running | completed | failed
+	Status      string     `json:"status"` // running | completed | failed | skipped
 	JobID       string     `json:"job_id"`
 	ScheduleID  *string    `json:"schedule_id"`
 	Processed   int64      `json:"processed"`
@@ -300,6 +300,26 @@ type recomputeStatusResponse struct {
 	MessageCode *string    `json:"message_code,omitempty"`
 }
 
+// recomputeWaitingResponse is the answer of RecomputeStatus while a
+// schedule of the caller waits for its run. WaitReason is retry while a
+// failed attempt waits for its retry at DueAt, else queued (not run yet,
+// requested again, or started again after a server restart); DueAt is when
+// the run became or becomes due. A start that waits long past DueAt waits
+// for a task worker that can take it; the owner may withdraw it with
+// DELETE /api/v1/task-schedules/{schedule_id}.
+type recomputeWaitingResponse struct {
+	Status     string     `json:"status"` // waiting
+	ScheduleID string     `json:"schedule_id"`
+	DueAt      *time.Time `json:"due_at,omitempty"`
+	WaitReason string     `json:"wait_reason"` // queued | retry
+}
+
+// Wait reasons of recomputeWaitingResponse.
+const (
+	recomputeWaitQueued = "queued"
+	recomputeWaitRetry  = "retry"
+)
+
 // recomputeEngineFailureCodes are the error codes the scheduler stores for a
 // run it ended itself; for such a run the code is its message, not the
 // progress message the run set before (as in the scheduler's run list).
@@ -307,12 +327,27 @@ var recomputeEngineFailureCodes = []string{
 	tasks.CodeCancelled, tasks.CodeTimeout, tasks.CodeDiskLow, tasks.CodeInterrupted, tasks.CodeShutdown, tasks.CodePanic,
 }
 
-// RecomputeStatus reports the caller's bulk recompute from background_jobs:
-// with ?schedule_id= the latest run of that schedule of the caller, or
-// {"status":"waiting"} while the schedule has no run yet (404 for a schedule
-// that is not the caller's); without it the caller's running recompute, a
-// direct start that waits for its run, else the latest recompute, else
-// {"status":"idle"}.
+// recomputeRequeueTriggers are the next_trigger values of a schedule whose
+// run the scheduler starts again by itself: a retry after a failed attempt,
+// a restart after an orderly shutdown (start, or manual for a requested
+// run), a run requested again.
+var recomputeRequeueTriggers = []string{tasks.TriggerRetry, tasks.TriggerStart, tasks.TriggerManual}
+
+// RecomputeStatus reports the caller's bulk recompute from background_jobs.
+//
+// With ?schedule_id= it reports that schedule of the caller (404 for a
+// schedule that is not the caller's): its running run; waiting while it has
+// no run yet, or while the scheduler starts it again by itself (a retry, a
+// restart after a shutdown, a direct start or run-now requested again);
+// else its latest run, or idle.
+//
+// Without it: the caller's running recompute; a direct start that waits for
+// its run; else the latest recompute, reported as waiting when its schedule
+// is started again by itself; else idle.
+//
+// A run that ended without work (a final skip, e.g. a map update in an area
+// without activities) is reported as skipped with the skip reason as
+// message_code.
 //
 // GET /api/v1/activities/recompute-status
 func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
@@ -332,22 +367,20 @@ func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
 			h.writeRecomputeStatusError(w, r, userID, err)
 			return
 		}
-		if run != nil {
+		if run != nil && run.Status == "running" {
 			httputil.WriteJSON(w, http.StatusOK, run)
 			return
 		}
-		var enabled bool
-		err = h.DB.Pool.QueryRow(ctx, `
-			SELECT enabled FROM task_schedules
-			 WHERE id = $1::uuid AND scope = 'user' AND user_id = $2::uuid AND task_key = $3`,
-			scheduleID, userID, RecomputeTaskKey).Scan(&enabled)
+		waiting, found, err := h.recomputeScheduleWaiting(ctx, userID, scheduleID, run == nil)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "schedule not found", r.URL.Path)
 		case err != nil:
 			h.writeRecomputeStatusError(w, r, userID, err)
-		case enabled:
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "waiting", "schedule_id": scheduleID})
+		case !found:
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "schedule not found", r.URL.Path)
+		case waiting != nil:
+			httputil.WriteJSON(w, http.StatusOK, waiting)
+		case run != nil:
+			httputil.WriteJSON(w, http.StatusOK, run)
 		default:
 			httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "idle"})
 		}
@@ -363,15 +396,21 @@ func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusOK, run)
 		return
 	}
-	var waitingID string
+	// A direct start that waits: not run yet, waiting for its retry, or
+	// started again after a shutdown. A finished one is disabled.
+	var (
+		waitingID   string
+		dueAt       *time.Time
+		nextTrigger *string
+	)
 	err = h.DB.Pool.QueryRow(ctx, `
-		SELECT id::text FROM task_schedules
+		SELECT id::text, next_run_at, next_trigger FROM task_schedules
 		 WHERE scope = 'user' AND user_id = $1::uuid AND task_key = $2
-		   AND interactive AND enabled AND NOT retired AND last_run_at IS NULL
-		 ORDER BY created_at LIMIT 1`, userID, RecomputeTaskKey).Scan(&waitingID)
+		   AND interactive AND enabled AND NOT retired AND next_run_at IS NOT NULL
+		 ORDER BY created_at LIMIT 1`, userID, RecomputeTaskKey).Scan(&waitingID, &dueAt, &nextTrigger)
 	switch {
 	case err == nil:
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "waiting", "schedule_id": waitingID})
+		httputil.WriteJSON(w, http.StatusOK, newRecomputeWaiting(waitingID, dueAt, nextTrigger))
 		return
 	case !errors.Is(err, pgx.ErrNoRows):
 		h.writeRecomputeStatusError(w, r, userID, err)
@@ -386,7 +425,60 @@ func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "idle"})
 		return
 	}
+	if run.ScheduleID != nil {
+		waiting, _, err := h.recomputeScheduleWaiting(ctx, userID, *run.ScheduleID, false)
+		if err != nil {
+			h.writeRecomputeStatusError(w, r, userID, err)
+			return
+		}
+		if waiting != nil {
+			httputil.WriteJSON(w, http.StatusOK, waiting)
+			return
+		}
+	}
 	httputil.WriteJSON(w, http.StatusOK, run)
+}
+
+func newRecomputeWaiting(scheduleID string, dueAt *time.Time, nextTrigger *string) recomputeWaitingResponse {
+	reason := recomputeWaitQueued
+	if nextTrigger != nil && *nextTrigger == tasks.TriggerRetry {
+		reason = recomputeWaitRetry
+	}
+	return recomputeWaitingResponse{Status: "waiting", ScheduleID: scheduleID, DueAt: dueAt, WaitReason: reason}
+}
+
+// recomputeScheduleWaiting reports whether the caller's bulk recompute
+// schedule scheduleID waits for a run that no run row shows yet (found is
+// false for a schedule that is not the caller's). It waits when it is
+// enabled and either has no run yet (neverRan) or is due again by itself: a
+// direct start that is due (only a once run that has not ended for good
+// keeps it enabled), or a schedule whose run the scheduler starts again
+// (recomputeRequeueTriggers). The caller has checked that no run of it
+// runs.
+func (h *Handler) recomputeScheduleWaiting(ctx context.Context, userID, scheduleID string, neverRan bool) (*recomputeWaitingResponse, bool, error) {
+	var (
+		waits       bool
+		dueAt       *time.Time
+		nextTrigger *string
+	)
+	err := h.DB.Pool.QueryRow(ctx, `
+		SELECT enabled AND NOT retired
+		       AND ($4 OR (next_run_at IS NOT NULL AND (interactive OR COALESCE(next_trigger = ANY($5::text[]), false)))),
+		       next_run_at, next_trigger
+		  FROM task_schedules
+		 WHERE id = $1::uuid AND scope = 'user' AND user_id = $2::uuid AND task_key = $3`,
+		scheduleID, userID, RecomputeTaskKey, neverRan, recomputeRequeueTriggers).Scan(&waits, &dueAt, &nextTrigger)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read recompute schedule: %w", err)
+	}
+	if !waits {
+		return nil, true, nil
+	}
+	out := newRecomputeWaiting(scheduleID, dueAt, nextTrigger)
+	return &out, true, nil
 }
 
 func (h *Handler) writeRecomputeStatusError(w http.ResponseWriter, r *http.Request, userID string, err error) {
@@ -397,18 +489,22 @@ func (h *Handler) writeRecomputeStatusError(w http.ResponseWriter, r *http.Reque
 // latestRecomputeRun returns the caller's latest bulk recompute run (of the
 // schedule scheduleID when it is set; only a running one when runningOnly),
 // or nil. Single-activity rows that older versions wrote with the bulk job
-// type carry an entity and are left out.
+// type carry an entity and are left out. A run that ended without work is
+// reported as skipped with its skip reason as message code.
 func (h *Handler) latestRecomputeRun(ctx context.Context, userID, scheduleID string, runningOnly bool) (*recomputeStatusResponse, error) {
 	var (
-		out       recomputeStatusResponse
-		current   int64
-		errText   *string
-		msgCode   *string
-		rawParams []byte
+		out        recomputeStatusResponse
+		current    int64
+		errText    *string
+		msgCode    *string
+		rawParams  []byte
+		skipped    bool
+		skipReason *string
 	)
 	err := h.DB.Pool.QueryRow(ctx, `
 		SELECT id::text, schedule_id::text, status, progress_current, progress_total, started_at, finished_at,
-		       error, metadata->>'message_code', metadata->'params'
+		       error, metadata->>'message_code', metadata->'params',
+		       COALESCE(metadata->'skipped' = 'true'::jsonb, false), metadata->>'skip_reason'
 		  FROM background_jobs
 		 WHERE user_id = $1 AND job_type = $2 AND entity_id IS NULL
 		   AND ($3 = '' OR schedule_id = NULLIF($3, '')::uuid)
@@ -416,7 +512,7 @@ func (h *Handler) latestRecomputeRun(ctx context.Context, userID, scheduleID str
 		 ORDER BY started_at DESC, id DESC
 		 LIMIT 1`, userID, recomputeAllJobType, scheduleID, runningOnly).Scan(
 		&out.JobID, &out.ScheduleID, &out.Status, &current, &out.Total, &out.StartedAt, &out.FinishedAt,
-		&errText, &msgCode, &rawParams)
+		&errText, &msgCode, &rawParams, &skipped, &skipReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -429,6 +525,10 @@ func (h *Handler) latestRecomputeRun(ctx context.Context, userID, scheduleID str
 	out.MessageCode = msgCode
 	if out.Status == "failed" && errText != nil && slices.Contains(recomputeEngineFailureCodes, *errText) {
 		out.MessageCode = errText
+	}
+	if out.Status == "completed" && skipped {
+		out.Status = "skipped"
+		out.MessageCode = skipReason
 	}
 	// The run keeps {processed, failed, total} in its message params; rows
 	// without them (written before runs reported them) count every handled
