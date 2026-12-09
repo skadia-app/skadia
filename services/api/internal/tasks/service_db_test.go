@@ -384,3 +384,62 @@ func TestService_RetiredScheduleOfUnregisteredTask(t *testing.T) {
 		t.Fatalf("schedule after requests = %+v", s)
 	}
 }
+
+// The admin run list filters by scope and by user and names the owner of
+// user runs.
+func TestService_ListRunsScopeAndOwner(t *testing.T) {
+	env := newEngineTestEnv(t)
+	sys := env.register("scopesys", func(context.Context, RunContext) error { return nil })
+	usr := env.registerUserTask("scopeusr", func(context.Context, RunContext) error { return nil })
+	a := env.engine("a")
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	if _, err := env.pool.Exec(ctx, `UPDATE users SET display_name = 'Synthetic Owner' WHERE id = $1::uuid`, u); err != nil {
+		t.Fatal(err)
+	}
+	sysRun := env.insertEngineRun(a.WorkerID(), sys.Key, env.insertSchedule(sys.Key, Timing{}, nil))
+	usrRun := env.insertEngineRun(a.WorkerID(), usr.Key, env.insertSchedule(usr.Key, Timing{}, nil))
+	if _, err := env.pool.Exec(ctx, `UPDATE background_jobs SET user_id = $2 WHERE id = $1::uuid`, usrRun, u); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = env.pool.Exec(context.Background(), `UPDATE background_jobs SET status = 'failed' WHERE id = ANY($1::uuid[])`,
+			[]string{sysRun, usrRun})
+	})
+	ids := func(f RunFilter) map[string]*Owner {
+		t.Helper()
+		f.IncludeHidden, f.Limit = true, 200
+		runs, err := a.ListRuns(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]*Owner{}
+		for _, r := range runs {
+			if r.ID == sysRun || r.ID == usrRun {
+				out[r.ID] = r.Owner
+			}
+		}
+		return out
+	}
+	all := ids(RunFilter{})
+	if len(all) != 2 || all[sysRun] != nil {
+		t.Fatalf("all runs = %v", all)
+	}
+	if o := all[usrRun]; o == nil || o.ID != u || o.Username != env.prefix+"_"+u[:8] || o.DisplayName == nil || *o.DisplayName != "Synthetic Owner" {
+		t.Fatalf("owner = %+v", o)
+	}
+	if got := ids(RunFilter{Scope: ScopeSystem}); len(got) != 1 || !mapHas(got, sysRun) {
+		t.Fatalf("system scope = %v", got)
+	}
+	if got := ids(RunFilter{Scope: ScopeUser}); len(got) != 1 || !mapHas(got, usrRun) {
+		t.Fatalf("user scope = %v", got)
+	}
+	if got := ids(RunFilter{UserID: u}); len(got) != 1 || !mapHas(got, usrRun) {
+		t.Fatalf("user filter = %v", got)
+	}
+	if _, err := a.ListRuns(ctx, RunFilter{Scope: "nobody"}); errCode(err) != ErrCodeInvalidRequest {
+		t.Fatalf("invalid scope = %v", err)
+	}
+}
+
+func mapHas(m map[string]*Owner, k string) bool { _, ok := m[k]; return ok }

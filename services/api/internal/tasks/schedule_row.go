@@ -33,7 +33,10 @@ type scheduleRow struct {
 	LastError           *string
 	LastJobID           *string
 	ConsecutiveFailures int
-	RunningJobID        *string
+	// Interactive marks the once schedule of a run its owner started
+	// directly (StartUserRun).
+	Interactive  bool
+	RunningJobID *string
 }
 
 // scheduleCols selects a scheduleRow from task_schedules aliased s.
@@ -42,7 +45,7 @@ const scheduleCols = `s.id::text, s.task_key, s.scope, s.user_id::text, s.builti
 	s.cal_weekday, s.cal_day, to_char(s.cal_time, 'HH24:MI'), s.timezone, s.run_at, s.event_key,
 	s.pending_event, s.enabled, s.next_run_at, s.rerun_requested, s.ignore_window_once, s.next_trigger,
 	s.requested_by::text, s.retry_attempt, s.last_run_at, s.last_status, s.last_error, s.last_job_id::text,
-	s.consecutive_failures`
+	s.consecutive_failures, s.interactive`
 
 // runningJobCol is appended to scheduleCols where the running job id is
 // needed for display. It must not decide a write on a row locked by the same
@@ -74,7 +77,7 @@ func scanSchedule(row rowScanner, extra ...any) (scheduleRow, error) {
 		&t.weekday, &t.day, &t.clock, &t.tz, &r.Timing.RunAt, &t.eventKey,
 		&r.PendingEvent, &r.Enabled, &r.NextRunAt, &r.RerunRequested, &r.IgnoreWindowOnce, &r.NextTrigger,
 		&r.RequestedBy, &r.RetryAttempt, &r.LastRunAt, &r.LastStatus, &r.LastError, &r.LastJobID,
-		&r.ConsecutiveFailures,
+		&r.ConsecutiveFailures, &r.Interactive,
 	}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return r, err

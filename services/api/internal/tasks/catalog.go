@@ -164,9 +164,13 @@ type Definition struct {
 	// savepoint, and a failure is logged without rolling the completion back.
 	Ended            func(ctx context.Context, tx pgx.Tx) error
 	EventMinInterval time.Duration
-	Run              func(ctx context.Context, rc RunContext) error
-	Builtin          *BuiltinSchedule
-	InstanceEvery    time.Duration // Locality Instance only
+	// EventKeys are the events (e.g. "geodata.changed") its owners may let a
+	// user-scope task follow with an event schedule; one such schedule per
+	// user and key. Empty: no event schedules can be created.
+	EventKeys     []string
+	Run           func(ctx context.Context, rc RunContext) error
+	Builtin       *BuiltinSchedule
+	InstanceEvery time.Duration // Locality Instance only
 }
 
 // BuiltinSchedule is the schedule the engine seeds for a task.
@@ -427,6 +431,14 @@ func normalizeDefinition(def *Definition) error {
 		default:
 			return fmt.Errorf("param field %q: unknown kind %q", f.Key, f.Kind)
 		}
+	}
+	for _, k := range def.EventKeys {
+		if k == "" {
+			return errors.New("empty event key")
+		}
+	}
+	if len(def.EventKeys) > 0 && def.Scope != ScopeUser {
+		return errors.New("event keys are for user-scope tasks")
 	}
 	for _, k := range def.ScheduleKinds {
 		if !slices.Contains(AdminScheduleKinds, k) {
