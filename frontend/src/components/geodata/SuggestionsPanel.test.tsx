@@ -112,12 +112,14 @@ describe('SuggestionsPanel', () => {
   it('adds a country and offers a rectangle only around the own activities', async () => {
     const h = renderPanel()
     await screen.findByText('Region C')
-    expect(within(item('Region B')).queryByRole('button', { name: 'Ausschnitt um meine Aktivitäten' })).toBeNull()
+    expect(within(item('Region B')).queryByRole('button', { name: /Ausschnitt um meine Aktivitäten/ })).toBeNull()
 
-    await userEvent.click(within(item('Region B')).getByRole('button', { name: 'Land hinzufügen' }))
+    await userEvent.click(within(item('Region B')).getByRole('button', { name: 'Region B: Land hinzufügen' }))
     expect(h.onAddCountry).toHaveBeenCalledWith(OTHERS_ONLY)
 
-    await userEvent.click(within(item('Region C')).getByRole('button', { name: 'Ausschnitt um meine Aktivitäten' }))
+    await userEvent.click(
+      within(item('Region C')).getByRole('button', { name: 'Region C: Ausschnitt um meine Aktivitäten' }),
+    )
     expect(h.onAddRectangle).toHaveBeenCalledWith(
       OWN_ONLY,
       { min_lon: 83.9, min_lat: 27.4, max_lon: 85.6, max_lat: 28.5 },
@@ -130,9 +132,15 @@ describe('SuggestionsPanel', () => {
     await screen.findByText('Region D')
     const row = item('Region D')
     expect(within(row).getByText('Als Gebiet ohne Kartendaten vorhanden.')).toBeInTheDocument()
-    expect(within(row).queryByRole('button', { name: 'Land hinzufügen' })).toBeNull()
-    await userEvent.click(within(row).getByRole('button', { name: 'Funktionen ändern' }))
+    expect(within(row).queryByRole('button', { name: /Land hinzufügen/ })).toBeNull()
+    await userEvent.click(within(row).getByRole('button', { name: 'Region D: Funktionen ändern' }))
     expect(h.onEditArea).toHaveBeenCalledWith('region-d')
+  })
+
+  it('opens by itself on a general load failure', async () => {
+    mocks.suggestions.mockRejectedValueOnce(new Error('offline'))
+    renderPanel()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Vorschläge konnten nicht geladen werden.')
   })
 
   it('blocks the actions while areas cannot be added', async () => {
@@ -156,10 +164,11 @@ describe('SuggestionsPanel', () => {
       new ApiError(503, 'Service Unavailable', { error: 'suggestions_timeout', message: 'too long' }),
     )
     renderPanel()
-    await userEvent.click(screen.getByRole('button', { name: /Vorschläge aus Aktivitäten/ }))
+    // The section opens by itself: a closed one would hide the failure.
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Die Berechnung der Vorschläge hat zu lange gedauert. Versuche es in ein paar Minuten erneut.',
     )
+    expect(screen.getByRole('button', { name: /Vorschläge aus Aktivitäten/ })).toHaveAttribute('aria-expanded', 'true')
     await userEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
     expect(await screen.findByText('Region C')).toBeInTheDocument()
     expect(mocks.suggestions).toHaveBeenCalledTimes(2)

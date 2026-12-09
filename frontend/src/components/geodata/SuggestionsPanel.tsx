@@ -3,7 +3,7 @@
 // analysis preset (or, when an area of it without map data exists, to change
 // that area), and a rectangle around the admin's own activities there. The
 // list is computed on the server and can take a while, so the section loads
-// in the background and opens by itself once it has suggestions.
+// in the background and opens by itself once it has suggestions or failed.
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -95,12 +95,19 @@ function SuggestionRow({
             type="button"
             className={buttonClass}
             disabled={!canAdd}
+            aria-label={t('geodata.suggestions.editFeaturesFor', { region: name })}
             onClick={() => s.area_id && onEditArea(s.area_id)}
           >
             {t('geodata.actions.editFeatures')}
           </button>
         ) : (
-          <button type="button" className={buttonClass} disabled={!canAdd} onClick={() => onAddCountry(s)}>
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={!canAdd}
+            aria-label={t('geodata.suggestions.addCountryFor', { region: name })}
+            onClick={() => onAddCountry(s)}
+          >
             {t('geodata.suggestions.addCountry')}
           </button>
         )}
@@ -109,6 +116,7 @@ function SuggestionRow({
             type="button"
             className={buttonClass}
             disabled={!canAdd}
+            aria-label={t('geodata.suggestions.aroundOwnFor', { region: name })}
             onClick={() => onAddRectangle(s, rectangle.bbox, rectangle.clamped)}
           >
             {t('geodata.suggestions.aroundOwn')}
@@ -122,7 +130,9 @@ function SuggestionRow({
 export default function SuggestionsPanel(props: SuggestionsPanelProps) {
   const { t } = useTranslation()
   const contentId = useId()
-  // null: not toggled yet, the section opens by itself once it has suggestions.
+  // null: not toggled yet, the section opens by itself once it has
+  // suggestions or its computation failed (the failure and the retry are
+  // inside; a closed section would hide them).
   const [toggled, setToggled] = useState<boolean | null>(null)
   const query = useQuery({
     queryKey: GEODATA_SUGGESTIONS_KEY,
@@ -133,7 +143,7 @@ export default function SuggestionsPanel(props: SuggestionsPanelProps) {
     retry: false,
   })
   const suggestions = query.data ?? []
-  const open = toggled ?? suggestions.length > 0
+  const open = toggled ?? (suggestions.length > 0 || query.isError)
   const timedOut = query.isError && geodataApiErrorCode(query.error) === GEO_SUGGESTIONS_TIMEOUT
 
   return (

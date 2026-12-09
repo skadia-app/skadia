@@ -288,7 +288,7 @@ describe('AdminDataSubTab', () => {
     ]
     render(<AdminDataSubTab />, { wrapper })
     const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
-    const add = within(list).getByRole('button', { name: 'Land hinzufügen' })
+    const add = within(list).getByRole('button', { name: 'Region C: Land hinzufügen' })
     await waitFor(() => expect(add).toBeEnabled())
     await userEvent.click(add)
     const dialog = await screen.findByRole('dialog')
@@ -312,7 +312,7 @@ describe('AdminDataSubTab', () => {
     ]
     render(<AdminDataSubTab />, { wrapper })
     const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
-    const around = within(list).getByRole('button', { name: 'Ausschnitt um meine Aktivitäten' })
+    const around = within(list).getByRole('button', { name: 'Region C: Ausschnitt um meine Aktivitäten' })
     await waitFor(() => expect(around).toBeEnabled())
     await userEvent.click(around)
     const dialog = await screen.findByRole('dialog')
@@ -340,7 +340,7 @@ describe('AdminDataSubTab', () => {
     ]
     render(<AdminDataSubTab />, { wrapper })
     const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
-    const edit = within(list).getByRole('button', { name: 'Funktionen ändern' })
+    const edit = within(list).getByRole('button', { name: 'Region C: Funktionen ändern' })
     await waitFor(() => expect(edit).toBeEnabled())
     await userEvent.click(edit)
     const dialog = await screen.findByRole('dialog')

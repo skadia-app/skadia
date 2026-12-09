@@ -246,7 +246,7 @@ export function FeatureList({ listed, selected, offered, brouterMode, onToggle }
             <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
               <input
                 type="checkbox"
-                className="mt-1"
+                className="mt-1 accent-accent-DEFAULT"
                 checked={selected.includes(f)}
                 disabled={locked || (notOffered && !selected.includes(f))}
                 onChange={e => onToggle(f, e.target.checked)}
@@ -786,7 +786,13 @@ export default function AreaDialog({
 
           {hasOSM ? (
             <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
-              <input id={autoId} type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} />
+              <input
+                id={autoId}
+                type="checkbox"
+                className="accent-accent-DEFAULT"
+                checked={autoUpdate}
+                onChange={e => setAutoUpdate(e.target.checked)}
+              />
               <label htmlFor={autoId}>{t('geodata.dialog.autoUpdate')}</label>
             </div>
           ) : (
@@ -801,6 +807,7 @@ export default function AreaDialog({
                 <input
                   id={removeLaterId}
                   type="checkbox"
+                  className="accent-accent-DEFAULT"
                   checked={removeLater}
                   onChange={e => setRemoveLater(e.target.checked)}
                 />
@@ -857,6 +864,7 @@ export default function AreaDialog({
                     <input
                       id={allCatsId}
                       type="checkbox"
+                      className="accent-accent-DEFAULT"
                       checked={explicitCategories === null}
                       onChange={e => setExplicitCategories(e.target.checked ? null : [...allCategories])}
                     />
@@ -885,6 +893,7 @@ export default function AreaDialog({
                                 <label key={c} className="flex items-center gap-1.5 text-sm">
                                   <input
                                     type="checkbox"
+                                    className="accent-accent-DEFAULT"
                                     checked={selectedCats.includes(c)}
                                     onChange={e => toggleCategory(c, e.target.checked)}
                                   />

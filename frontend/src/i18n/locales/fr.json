@@ -10907,7 +10907,10 @@
       "areaWithoutMapData": "Existe déjà comme zone sans données cartographiques.",
       "addCountry": "Ajouter le pays",
       "aroundOwn": "Extrait autour de mes activités",
-      "rectName": "{{region}} (extrait)"
+      "rectName": "{{region}} (extrait)",
+      "addCountryFor": "{{region}} : Ajouter le pays",
+      "aroundOwnFor": "{{region}} : Extrait autour de mes activités",
+      "editFeaturesFor": "{{region}} : Modifier les fonctions"
     },
     "planned": {
       "line": "à partir du {{date}} : {{change}}",

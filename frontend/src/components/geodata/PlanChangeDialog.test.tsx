@@ -45,6 +45,13 @@ function checkbox(name: RegExp) {
 describe('plannedChangeRequest', () => {
   const area = makeArea({ features: ['osm_data', 'elevation', 'routing_brouter'], auto_update: true })
 
+  it('colours every checkbox with the chosen accent', () => {
+    renderDialog()
+    const boxes = screen.getAllByRole('checkbox')
+    expect(boxes.length).toBeGreaterThan(0)
+    for (const box of boxes) expect(box).toHaveClass('accent-accent-DEFAULT')
+  })
+
   it('sends the feature delta against the area and automatic updates only when they change', () => {
     expect(plannedChangeRequest(area, '2027-07-15', 'features', ['osm_data', 'elevation', 'coverage'], true)).toEqual({
       date: '2027-07-15',

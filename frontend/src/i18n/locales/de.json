@@ -10907,7 +10907,10 @@
       "areaWithoutMapData": "Als Gebiet ohne Kartendaten vorhanden.",
       "addCountry": "Land hinzufügen",
       "aroundOwn": "Ausschnitt um meine Aktivitäten",
-      "rectName": "{{region}} (Ausschnitt)"
+      "rectName": "{{region}} (Ausschnitt)",
+      "addCountryFor": "{{region}}: Land hinzufügen",
+      "aroundOwnFor": "{{region}}: Ausschnitt um meine Aktivitäten",
+      "editFeaturesFor": "{{region}}: Funktionen ändern"
     },
     "planned": {
       "line": "ab {{date}}: {{change}}",
