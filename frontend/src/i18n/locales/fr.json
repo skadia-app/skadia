@@ -11090,7 +11090,62 @@
       "stopped": "Le calcul a été interrompu. La prochaine exécution le poursuit."
     },
     "prefillFeatureNotOffered_one": "Ce serveur ne propose pas la fonction « {{features}} ». Une nouvelle zone ne fournit donc pas ses données.",
-    "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données."
+    "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données.",
+    "requests": {
+      "rectangle": "Extrait",
+      "bboxText": "de {{minLon}}, {{minLat}} à {{maxLon}}, {{maxLat}} (longitude, latitude)",
+      "status": {
+        "pending": "En attente",
+        "approved": "Acceptée",
+        "declined": "Refusée"
+      },
+      "button": "Demander une zone",
+      "section": {
+        "title": "Demander une zone",
+        "description": "Il te manque une zone pour tes analyses ou la planification d'itinéraires ? Demande-la aux administrateurs de ce serveur. Ils décident et mettent la zone en place.",
+        "pendingCount": "Demandes en attente : {{pending}} sur {{max}}",
+        "limitReached": "Tu as {{max}} demandes en attente. Retires-en une ou attends la décision des administrateurs avant d'en faire une autre.",
+        "disabled": "Les nouvelles demandes sont actuellement désactivées sur ce serveur.",
+        "listTitle": "Tes demandes",
+        "loadError": "Impossible de charger les demandes."
+      },
+      "list": {
+        "createdAt": "Demandée le {{date}}",
+        "decidedAt": "Décidée le {{date}}",
+        "features": "Fonctions : {{features}}",
+        "yourNote": "Ta note : {{note}}",
+        "decisionNote": "Remarque des administrateurs : {{note}}",
+        "approvedPreparing": "La zone « {{label}} » est en cours de mise en place.",
+        "approvedReady": "La zone « {{label}} » est en place.",
+        "approvedFailed": "La zone « {{label}} » n'a pas pu être mise en place. Les administrateurs peuvent réessayer ; contacte-les si besoin.",
+        "approvedNoArea": "Les administrateurs ont accepté la demande.",
+        "withdraw": "Retirer",
+        "withdrawLabel": "Retirer la demande pour {{name}}",
+        "withdrawn": "Demande retirée",
+        "withdrawFailed": "Impossible de retirer la demande."
+      },
+      "dialog": {
+        "title": "Demander une région",
+        "intro": "Dessine l'extrait pour lequel tu as besoin de géodonnées. Les administrateurs décident, et tu recevras une notification.",
+        "note": "Note pour les administrateurs (facultative)",
+        "notePlaceholder": "Pourquoi as-tu besoin de ces données ?",
+        "noteHint": "Seuls les administrateurs voient l'extrait et la note.",
+        "submit": "Envoyer la demande",
+        "sent": "Demande envoyée",
+        "sentMessage": "Tu recevras une notification dès que les administrateurs auront décidé."
+      },
+      "errors": {
+        "limit": "Tu as déjà {{max}} demandes en attente. Retires-en une ou attends la décision des administrateurs.",
+        "duplicate": "Tu as déjà une demande en attente pour cette région ou cet extrait.",
+        "featuresAvailable": "Cette zone a déjà tout ce que tu as demandé : {{features}}. Choisis une fonction qui manque encore.",
+        "rate": "Tu as fait beaucoup de demandes au cours des dernières 24 heures. Réessaie plus tard.",
+        "disabled": "Les nouvelles demandes sont actuellement désactivées sur ce serveur.",
+        "notFound": "Cette demande n'existe plus.",
+        "notPending": "La demande a entre-temps été décidée ou retirée.",
+        "areaNotFound": "Cette zone n'existe plus ou est en cours de suppression. Choisis-en une autre.",
+        "noteTooLong": "La note est trop longue. Elle ne peut pas dépasser {{max}} caractères."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Tâches planifiées",
