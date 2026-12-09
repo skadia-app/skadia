@@ -32,6 +32,9 @@ const (
 	CleanupWrongKind   = "wrong_kind"   // unknown kind, a kind without files, or an id of another kind
 	CleanupNoRow       = "no_row"       // no geo_artifacts row for the cell
 	CleanupDesired     = "desired"      // an area needs the cell
+	// CleanupCellsRequired: the request names no cell (the API checks this
+	// before ValidateCleanup, which accepts an empty list).
+	CleanupCellsRequired = "cells_required"
 )
 
 // CleanupError rejects a cleanup request; it names the first cell that
