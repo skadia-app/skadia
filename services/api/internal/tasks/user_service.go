@@ -509,9 +509,15 @@ func (e *Engine) CancelUserRun(ctx context.Context, userID, id string) error {
 // instance is not one).
 //
 // While a run of the task's job type of the user runs, or a direct start
-// of the task still waits for its run, nothing is created and the answer
-// is StatusAlreadyRunning with that schedule and job. A direct start whose
+// of the task still waits for its run (also one the scheduler starts again
+// after a server shutdown), nothing is created and the answer is
+// StatusAlreadyRunning with that schedule and job. A direct start whose
 // run failed and waits for its retry is started again now with params.
+//
+// The user keeps one direct-start schedule per task: a finished one (its
+// once run ended, so it is disabled) is enabled again with params instead
+// of adding a row per start, and its runs stay linked to it. The owner may
+// withdraw a waiting direct start with DeleteUserSchedule.
 func (e *Engine) StartUserRun(ctx context.Context, userID, taskKey string, params json.RawMessage) (StartResult, error) {
 	if !isUUID(userID) {
 		return StartResult{}, invalid(ErrCodeInvalidRequest, "invalid user")
@@ -553,26 +559,18 @@ func (e *Engine) StartUserRun(ctx context.Context, userID, taskKey string, param
 	case !errors.Is(err, pgx.ErrNoRows):
 		return StartResult{}, err
 	}
-	var pendingID string
-	var neverRan bool
+	var (
+		pendingID   string
+		enabled     bool
+		due         bool
+		nextTrigger *string
+	)
 	err = tx.QueryRow(ctx, `
-		SELECT id::text, last_run_at IS NULL FROM task_schedules
-		 WHERE scope = 'user' AND user_id = $1::uuid AND task_key = $2 AND interactive AND enabled AND NOT retired
-		 ORDER BY created_at LIMIT 1
-		 FOR UPDATE`, userID, def.Key).Scan(&pendingID, &neverRan)
+		SELECT id::text, enabled, next_run_at IS NOT NULL, next_trigger FROM task_schedules
+		 WHERE scope = 'user' AND user_id = $1::uuid AND task_key = $2 AND interactive AND NOT retired
+		 ORDER BY enabled DESC, created_at DESC LIMIT 1
+		 FOR UPDATE`, userID, def.Key).Scan(&pendingID, &enabled, &due, &nextTrigger)
 	switch {
-	case err == nil && neverRan:
-		return StartResult{Status: StatusAlreadyRunning, ScheduleID: pendingID}, nil
-	case err == nil:
-		// The direct start's run failed and waits for its retry: start it
-		// again now, as a fresh start with the new params.
-		if _, err := tx.Exec(ctx, `
-			UPDATE task_schedules
-			   SET params = $2::jsonb, next_run_at = now(), next_trigger = 'manual', ignore_window_once = true,
-			       requested_by = $3::uuid, retry_attempt = 0, rerun_requested = false, updated_at = now()
-			 WHERE id = $1::uuid`, pendingID, params, userID); err != nil {
-			return StartResult{}, err
-		}
 	case errors.Is(err, pgx.ErrNoRows):
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO task_schedules (task_key, scope, user_id, params, interactive, kind, run_at, next_run_at,
@@ -581,8 +579,32 @@ func (e *Engine) StartUserRun(ctx context.Context, userID, taskKey string, param
 			RETURNING id::text`, def.Key, userID, params).Scan(&pendingID); err != nil {
 			return StartResult{}, fmt.Errorf("create direct start: %w", err)
 		}
-	default:
+	case err != nil:
 		return StartResult{}, err
+	default:
+		// A claim that committed after the check above has started a run
+		// of this schedule: the lock waited for it, the row is current.
+		running, err := ActiveRunID(ctx, tx, pendingID)
+		if err != nil {
+			return StartResult{}, err
+		}
+		if running != nil {
+			return StartResult{Status: StatusAlreadyRunning, ScheduleID: pendingID, JobID: *running}, nil
+		}
+		retryWait := nextTrigger != nil && *nextTrigger == TriggerRetry
+		if enabled && due && !retryWait {
+			return StartResult{Status: StatusAlreadyRunning, ScheduleID: pendingID}, nil
+		}
+		// A failed run that waits for its retry, or a finished direct
+		// start: start it again now, as a fresh start with the new params.
+		if _, err := tx.Exec(ctx, `
+			UPDATE task_schedules
+			   SET params = $2::jsonb, enabled = true, run_at = now(), next_run_at = now(), next_trigger = 'manual',
+			       ignore_window_once = true, requested_by = $3::uuid, retry_attempt = 0, rerun_requested = false,
+			       updated_at = now()
+			 WHERE id = $1::uuid`, pendingID, params, userID); err != nil {
+			return StartResult{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return StartResult{}, err
