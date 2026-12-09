@@ -1,11 +1,12 @@
-import { useState } from 'react'
-import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
 import { Link } from 'react-router-dom'
 import { fmtDateCompact } from '@/lib/format'
-import { fetchActivities, reprocessAllActivities, isReprocessAccepted } from '@/api/activities'
-import type { ReprocessFilter, ReprocessCompleted } from '@/api/activities'
+import { fetchActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
+import type { RecomputeStartResult, RecomputeStatus, ReprocessFilter } from '@/api/activities'
+import { fetchUserTasks, type UserScheduleParams } from '@/api/tasks'
 import type { Activity } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
@@ -19,13 +20,43 @@ import {
 import { analysisModuleLabelKeyForScope, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { ModalShell } from '@/components/ui/ModalShell'
+import { Spinner } from '@/components/ui/Spinner'
+import PlanRecomputeDialog, {
+  browserTimeZone,
+  RECOMPUTE_TASK_KEY,
+  USER_TASK_SCHEDULES_QUERY_KEY,
+} from '@/components/tasks/PlanRecomputeDialog'
+import TaskScheduleEditor from '@/pages/settings/TaskScheduleEditor'
+import { useCurrentUserId } from '@/providers/UserProvider'
+import { getTaskApiErrorText } from '@/lib/taskLabels'
+import type { ScheduleFrequency } from '@/lib/taskSchedule'
 
 type ReprocessMode = 'all' | 'selection'
 const SELECTION_PAGE_SIZE = 100
 
+/** Status refresh while a started recompute waits for a worker or runs. */
+export const RECOMPUTE_STATUS_POLL_MS = 2000
+
+/** Users plan recurring recomputes weekly or monthly. */
+const RECURRING_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly']
+
+/** Which recompute the page follows: one started here (`scheduleId`), or the user's latest. */
+type Tracking = { scheduleId?: string } | null
+
+type PlanState = { kind: 'once' | 'recurring'; params: UserScheduleParams } | null
+
+function isActive(status: RecomputeStatus | undefined): boolean {
+  return status?.status === 'waiting' || status?.status === 'running'
+}
+
+const secondaryButtonClass =
+  'px-3 py-2 rounded-lg text-sm border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer'
+
 export default function WorkshopReprocessPage() {
   const { t, i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
+  const idBase = useId()
   const [mode, setMode] = useState<ReprocessMode>('all')
   const [sportFilter, setSportFilter] = useState('')
   const [formatFilter, setFormatFilter] = useState('')
@@ -34,7 +65,8 @@ export default function WorkshopReprocessPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
   const [showConfirm, setShowConfirm] = useState(false)
-  const [result, setResult] = useState<ReprocessCompleted | null>(null)
+  const [tracking, setTracking] = useState<Tracking>(null)
+  const [plan, setPlan] = useState<PlanState>(null)
   const [scope, setScope] = useState<Set<AnyReprocessKey>>(new Set(DEFAULT_SCOPES))
   const searchQuery = search.trim()
   const { data: capabilities } = useCapabilities()
@@ -63,30 +95,67 @@ export default function WorkshopReprocessPage() {
   })
 
   const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const userId = useCurrentUserId()
+
+  // The recompute this page follows. Without a start here it shows the
+  // user's latest one while it waits or runs (e.g. after coming back).
+  const { data: recomputeStatus } = useQuery({
+    queryKey: ['recompute-status', userId, tracking?.scheduleId ?? 'latest'],
+    queryFn: () => fetchRecomputeStatus(tracking?.scheduleId),
+    refetchInterval: query => (isActive(query.state.data) ? RECOMPUTE_STATUS_POLL_MS : false),
+    staleTime: 0,
+    retry: false,
+  })
+  const recomputeActive = isActive(recomputeStatus)
+  const showStatus =
+    recomputeStatus !== undefined &&
+    (recomputeActive ||
+      (tracking !== null && (recomputeStatus.status === 'completed' || recomputeStatus.status === 'failed')))
+
+  // Minimum rhythm and timing kinds of the recompute users schedule.
+  const { data: userTasks } = useQuery({
+    queryKey: ['user-tasks', userId],
+    queryFn: fetchUserTasks,
+    retry: false,
+  })
+  const recomputeTask = userTasks?.find(task => task.key === RECOMPUTE_TASK_KEY)
+
+  function follow(scheduleId: string | undefined) {
+    setTracking({ scheduleId })
+    // A status cached under the same key (e.g. the latest one) is out of date now.
+    void queryClient.invalidateQueries({ queryKey: ['recompute-status', userId, scheduleId ?? 'latest'], exact: true })
+  }
 
   const mutation = useMutation({
-    mutationFn: (filter?: ReprocessFilter) => reprocessAllActivities(filter),
-    onSuccess: data => {
+    mutationFn: (filter?: ReprocessFilter) => startRecomputeAll(filter),
+    onSuccess: (data: RecomputeStartResult) => {
       setShowConfirm(false)
-      if (isReprocessAccepted(data)) {
-        // 202: background job started — progress tracked via global job banner
+      if (data.status === 'requested') {
+        follow(data.schedule_id)
         addToast({
           type: 'info',
-          title: t('workshopOperations.reprocess.toasts.startedTitle'),
-          message: t('workshopOperations.reprocess.toasts.startedMessage', { count: data.total }),
+          title: t('workshopOperations.reprocess.toasts.requestedTitle'),
+          message: t('workshopOperations.reprocess.toasts.requestedMessage'),
         })
-      } else if (data.status === 'already_running') {
+      } else {
+        // One recompute per user at a time: show the one that waits or runs.
+        follow(data.schedule_id)
         addToast({
           type: 'warning',
           title: t('workshopOperations.reprocess.toasts.alreadyRunningTitle'),
           message: t('workshopOperations.reprocess.toasts.alreadyRunningMessage'),
         })
-      } else {
-        setResult(data)
       }
     },
-    onError: () => {
+    onError: err => {
       setShowConfirm(false)
+      addToast({
+        type: 'error',
+        title: t('workshopOperations.reprocess.toasts.startFailedTitle'),
+        message: getTaskApiErrorText(err),
+        duration: 0,
+      })
     },
   })
 
@@ -112,15 +181,25 @@ export default function WorkshopReprocessPage() {
     return Object.keys(filter).length > 0 ? filter : undefined
   }
 
+  const selectionIncomplete = selectedScopeKeys.length === 0 || (mode === 'selection' && selectedIds.size === 0)
+
   function handleStart() {
-    if (selectedScopeKeys.length === 0) return
-    if (mode === 'selection' && selectedIds.size === 0) return
+    if (selectionIncomplete) return
     setShowConfirm(true)
   }
 
   function handleConfirm() {
-    setResult(null)
     mutation.mutate(buildFilter())
+  }
+
+  function openPlan(kind: 'once' | 'recurring') {
+    if (selectionIncomplete) return
+    // The plan keeps the filter of the moment it was opened.
+    setPlan({ kind, params: buildFilter() ?? {} })
+  }
+
+  function closePlan() {
+    setPlan(null)
   }
 
   function reprocessScopeLabel(key: string): string {
@@ -158,6 +237,22 @@ export default function WorkshopReprocessPage() {
   const filteredActivities = activities
   const tagsReprocessed = selectedScopeKeys.includes('tags')
   const reprocessPreservationCopy = t('workshopOperations.reprocess.preservationCopy')
+
+  const selectionSummary = (
+    <>
+      <p>
+        {mode === 'selection'
+          ? t('workshopOperations.reprocess.confirmSelection', { count: selectedIds.size })
+          : t('workshopOperations.reprocess.confirmAll')}
+      </p>
+      <p>
+        {t('workshopOperations.reprocess.scopeSummary')}:{' '}
+        {selectedScopeKeys.length === 0
+          ? t('workshopOperations.reprocess.noScopeSelected')
+          : selectedScopeKeys.map(key => reprocessScopeLabel(key)).join(', ')}
+      </p>
+    </>
+  )
 
   return (
     <div className="space-y-6">
@@ -206,10 +301,11 @@ export default function WorkshopReprocessPage() {
         {mode === 'all' && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              <label htmlFor={`${idBase}-sport`} className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
                 {t('workshopOperations.reprocess.filters.sport')}
               </label>
               <select
+                id={`${idBase}-sport`}
                 value={sportFilter}
                 onChange={e => setSportFilter(e.target.value)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900
@@ -226,10 +322,14 @@ export default function WorkshopReprocessPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              <label
+                htmlFor={`${idBase}-fileFormat`}
+                className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1"
+              >
                 {t('workshopOperations.reprocess.filters.fileFormat')}
               </label>
               <select
+                id={`${idBase}-fileFormat`}
                 value={formatFilter}
                 onChange={e => setFormatFilter(e.target.value)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900
@@ -242,11 +342,12 @@ export default function WorkshopReprocessPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              <label htmlFor={`${idBase}-after`} className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
                 {t('workshopOperations.reprocess.filters.after')}
               </label>
               <input
                 type="date"
+                id={`${idBase}-after`}
                 value={afterFilter}
                 onChange={e => setAfterFilter(e.target.value)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900
@@ -254,11 +355,12 @@ export default function WorkshopReprocessPage() {
               />
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              <label htmlFor={`${idBase}-before`} className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
                 {t('workshopOperations.reprocess.filters.before')}
               </label>
               <input
                 type="date"
+                id={`${idBase}-before`}
                 value={beforeFilter}
                 onChange={e => setBeforeFilter(e.target.value)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900
@@ -398,75 +500,162 @@ export default function WorkshopReprocessPage() {
         </div>
 
         {/* Action */}
-        <div className="flex items-center gap-4">
-          <button
-            onClick={handleStart}
-            disabled={
-              mutation.isPending || selectedScopeKeys.length === 0 || (mode === 'selection' && selectedIds.size === 0)
-            }
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
-                       hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed
-                       transition-colors cursor-pointer"
-          >
-            {mutation.isPending
-              ? t('workshopOperations.reprocess.processing')
-              : t('workshopOperations.reprocess.startButton')}
-          </button>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleStart}
+              disabled={mutation.isPending || recomputeActive || selectionIncomplete}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
+                         hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed
+                         transition-colors cursor-pointer"
+            >
+              {mutation.isPending && <Spinner className="h-3.5 w-3.5" />}
+              {mutation.isPending
+                ? t('workshopOperations.reprocess.processing')
+                : t('workshopOperations.reprocess.startButton')}
+            </button>
+            <button
+              type="button"
+              onClick={() => openPlan('once')}
+              disabled={selectionIncomplete}
+              className={secondaryButtonClass}
+            >
+              {t('workshopOperations.reprocess.planOnce')}
+            </button>
+            <button
+              type="button"
+              onClick={() => openPlan('recurring')}
+              disabled={selectionIncomplete}
+              className={secondaryButtonClass}
+            >
+              {t('workshopOperations.reprocess.planRecurring')}
+            </button>
+          </div>
 
-          {result && (
-            <span className="text-sm text-neutral-600 dark:text-neutral-300">
-              {t('workshopOperations.reprocess.processedResult', { processed: result.processed, total: result.total })}
-              {result.errors > 0 && (
-                <span className="text-red-500 ml-2">
-                  ({t('workshopOperations.reprocess.errorCount', { count: result.errors })})
-                </span>
-              )}
-            </span>
-          )}
+          {showStatus && recomputeStatus && <RecomputeStatusNote status={recomputeStatus} />}
         </div>
 
         {/* Confirmation dialog */}
         {showConfirm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-            <div className="bg-white dark:bg-neutral-900 rounded-xl shadow-xl p-6 max-w-sm w-full mx-4 space-y-4">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                {t('workshopOperations.reprocess.confirmTitle')}
-              </h3>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                {mode === 'selection'
-                  ? t('workshopOperations.reprocess.confirmSelection', { count: selectedIds.size })
-                  : t('workshopOperations.reprocess.confirmAll')}
-              </p>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                {t('workshopOperations.reprocess.scopeSummary')}:{' '}
-                {selectedScopeKeys.length === 0
-                  ? t('workshopOperations.reprocess.noScopeSelected')
-                  : [...selectedScopeKeys.map(key => reprocessScopeLabel(key))].join(', ')}
-              </p>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                {tagsReprocessed
-                  ? reprocessPreservationCopy
-                  : t('workshopOperations.reprocess.preservationWithoutTags')}
-              </p>
-              <div className="flex justify-end gap-3">
-                <button
-                  onClick={() => setShowConfirm(false)}
-                  className="px-4 py-2 rounded-lg text-sm text-neutral-600 dark:text-neutral-400
-                             hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  onClick={handleConfirm}
-                  className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
-                             hover:bg-accent-600 transition-colors cursor-pointer"
-                >
-                  {t('common.confirm')}
-                </button>
-              </div>
+          <ModalShell
+            onClose={() => setShowConfirm(false)}
+            maxWidth="max-w-sm"
+            className="w-full mx-4 space-y-4"
+            ariaLabelledBy="reprocess-confirm-title"
+          >
+            <h3 id="reprocess-confirm-title" className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('workshopOperations.reprocess.confirmTitle')}
+            </h3>
+            <div className="space-y-4 text-sm text-neutral-500 dark:text-neutral-400">{selectionSummary}</div>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">
+              {tagsReprocessed ? reprocessPreservationCopy : t('workshopOperations.reprocess.preservationWithoutTags')}
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowConfirm(false)}
+                className="px-4 py-2 rounded-lg text-sm text-neutral-600 dark:text-neutral-400
+                           hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirm}
+                disabled={mutation.isPending}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
+                           hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                {t('common.confirm')}
+              </button>
             </div>
-          </div>
+          </ModalShell>
         )}
+
+        {plan?.kind === 'once' && (
+          <PlanRecomputeDialog
+            params={plan.params}
+            summary={<div className="space-y-1">{selectionSummary}</div>}
+            onClose={closePlan}
+          />
+        )}
+
+        {plan?.kind === 'recurring' && (
+          <TaskScheduleEditor
+            client="user"
+            draft={{ task_key: RECOMPUTE_TASK_KEY, params: plan.params }}
+            task={recomputeTask}
+            frequencies={RECURRING_FREQUENCIES}
+            defaultZone={browserTimeZone()}
+            title={t('workshopOperations.reprocess.planRecurringTitle')}
+            description={
+              <div className="space-y-1">
+                <p>{t('workshopOperations.reprocess.planDialog.recurringDescription')}</p>
+                {selectionSummary}
+              </div>
+            }
+            savedMessage={t('workshopOperations.reprocess.planned.recurringMessage', {
+              page: t('workshopTasks.title'),
+            })}
+            onClose={closePlan}
+            onSaved={() => {
+              void queryClient.invalidateQueries({ queryKey: USER_TASK_SCHEDULES_QUERY_KEY })
+              closePlan()
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** State of the followed recompute: waiting for a worker, its progress, or its outcome. */
+function RecomputeStatusNote({ status }: { status: RecomputeStatus }) {
+  const { t, i18n } = useTranslation()
+  if (status.status === 'idle') return null
+
+  let state: string
+  let detail: string | null = null
+  if (status.status === 'waiting') {
+    state = t('workshopOperations.reprocess.waitingForStart')
+    detail = t('workshopOperations.reprocess.status.waitingHint')
+  } else {
+    const params = { processed: status.processed, failed: status.errors, total: status.total }
+    const runMessage = status.message_code && i18n.exists(status.message_code) ? t(status.message_code, params) : null
+    if (status.status === 'running') {
+      state =
+        status.total > 0
+          ? t('workshopOperations.reprocess.status.running', params)
+          : t('workshopOperations.reprocess.status.runningPreparing')
+      if (status.errors > 0) detail = t('workshopOperations.reprocess.errorCount', { count: status.errors })
+    } else if (status.status === 'completed') {
+      state = t('workshopOperations.reprocess.status.completed')
+      detail = runMessage ?? t('workshopOperations.reprocess.run.done', params)
+    } else {
+      state = t('workshopOperations.reprocess.status.failed')
+      detail = runMessage
+    }
+  }
+
+  const busy = status.status === 'waiting' || status.status === 'running'
+  const failed = status.status === 'failed'
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
+        failed
+          ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+          : 'bg-neutral-50 dark:bg-neutral-800/50 border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300'
+      }`}
+    >
+      {busy && <Spinner className="h-4 w-4 shrink-0 mt-0.5" />}
+      <div className="space-y-0.5">
+        <p>
+          <span className="font-medium">{t('workshopOperations.reprocess.status.title')}</span> <span>{state}</span>
+        </p>
+        {detail && <p className={failed ? undefined : 'text-neutral-500 dark:text-neutral-400'}>{detail}</p>}
       </div>
     </div>
   )

@@ -24,8 +24,13 @@ vi.mock('@/hooks/useCapabilities', () => ({
 
 vi.mock('@/api/activities', () => ({
   fetchActivities: vi.fn(),
-  reprocessAllActivities: vi.fn(),
-  isReprocessAccepted: vi.fn(),
+  startRecomputeAll: vi.fn(),
+  fetchRecomputeStatus: vi.fn().mockResolvedValue({ status: 'idle' }),
+}))
+
+vi.mock('@/api/tasks', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tasks')>()),
+  fetchUserTasks: vi.fn().mockResolvedValue([]),
 }))
 
 function wrapper({ children }: { children: ReactNode }) {

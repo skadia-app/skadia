@@ -8435,7 +8435,6 @@
       "scopeLabel": "¿Qué recalcular?",
       "processing": "Procesando...",
       "startButton": "Reprocesar",
-      "processedResult": "{{processed}} / {{total}} procesadas",
       "errorCount_one": "{{count}} error",
       "errorCount_other": "{{count}} errores",
       "confirmTitle": "¿Reprocesar actividades?",
@@ -8465,13 +8464,11 @@
         "strengthTraining": "Fuerza"
       },
       "toasts": {
-        "startedTitle": "Procesamiento iniciado",
-        "startedMessage_one": "Se está reprocesando {{count}} actividad.",
-        "startedMessage_other": "Se están reprocesando {{count}} actividades.",
-        "alreadyRunningTitle": "Job ya en curso",
-        "alreadyRunningMessage": "Ya hay un job Recompute activo.",
+        "alreadyRunningTitle": "Reprocesamiento ya en curso",
+        "alreadyRunningMessage": "Ya hay un reprocesamiento esperando o en curso. Inicia el siguiente cuando haya terminado.",
         "requestedTitle": "Reprocesamiento solicitado",
-        "requestedMessage": "La ejecución empieza en cuanto el servidor tenga capacidad libre. Puedes seguir su progreso en los jobs."
+        "requestedMessage": "La ejecución empieza en cuanto el servidor tenga capacidad libre. Puedes seguir su progreso en los jobs.",
+        "startFailedTitle": "No se pudo iniciar el reprocesamiento"
       },
       "run": {
         "done": "Reprocesadas: {{processed}} de {{total}}. Fallidas: {{failed}}.",
@@ -8482,7 +8479,26 @@
       "planOnce": "Programar una vez …",
       "planRecurring": "Programar con regularidad …",
       "planOnceTitle": "Programar el reprocesamiento una vez",
-      "planRecurringTitle": "Programar el reprocesamiento con regularidad"
+      "planRecurringTitle": "Programar el reprocesamiento con regularidad",
+      "status": {
+        "title": "Reprocesamiento",
+        "waitingHint": "Empieza en cuanto el servidor tenga capacidad libre. Normalmente tarda unos segundos; si hay otros reprocesamientos en curso, espera a que termine uno.",
+        "running": "en curso – {{processed}} de {{total}} procesadas",
+        "runningPreparing": "en curso – buscando actividades …",
+        "completed": "terminado",
+        "failed": "fallido"
+      },
+      "planDialog": {
+        "onceDescription": "El reprocesamiento se ejecuta una vez a la hora elegida, con los ajustes de esta página.",
+        "recurringDescription": "El reprocesamiento se ejecuta con regularidad con los ajustes de esta página.",
+        "zone": "Zona horaria: {{zone}}",
+        "submit": "Programar"
+      },
+      "planned": {
+        "title": "Reprocesamiento programado",
+        "onceMessage": "Inicio: {{time}}. Lo encuentras en el Taller, en «{{page}}».",
+        "recurringMessage": "Encuentras la programación en el Taller, en «{{page}}»."
+      }
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} grabación",
