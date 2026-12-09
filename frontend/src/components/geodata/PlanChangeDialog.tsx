@@ -46,8 +46,11 @@ export interface PlanChangeDialogProps {
   /** Features this server offers, in canonical order. */
   offered: readonly GeoFeature[]
   brouterMode?: GeoBRouterMode
-  /** Zone of the tasks (`tasks.timezone`); the day starts there. */
-  timeZone?: string | null
+  /**
+   * Zone of the tasks (`tasks.timezone`); the day starts there. Required: the
+   * browser's zone could name a day that has begun for the server already.
+   */
+  timeZone: string
   now?: Date
   onClose: () => void
 }
@@ -169,7 +172,7 @@ export default function PlanChangeDialog({
               className={inputClass}
             />
             <p id={dateHintId} className="text-xs text-neutral-500 dark:text-neutral-400">
-              {timeZone ? t('geodata.planned.dateHintZone', { zone: timeZone }) : t('geodata.planned.dateHint')}
+              {t('geodata.planned.dateHintZone', { zone: timeZone })}
             </p>
             {!dateValid && (
               <p role="alert" className="text-xs text-red-700 dark:text-red-400">

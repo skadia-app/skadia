@@ -10924,7 +10924,6 @@
       "dialogTitle": "Planifier une modification – {{label}}",
       "intro": "La modification est effectuée un jour ultérieur, par exemple à la fin d'un voyage. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
       "date": "Jour",
-      "dateHint": "La modification est effectuée au début de la journée.",
       "dateHintZone": "La modification est effectuée au début de la journée (0 h 00, fuseau horaire {{zone}}).",
       "dateInvalid": "Choisis un jour à partir du {{date}}.",
       "kind": "Que faut-il modifier ?",

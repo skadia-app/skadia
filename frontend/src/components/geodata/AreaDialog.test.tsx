@@ -83,6 +83,7 @@ function renderDialog(
     initialRegionIds?: string[]
     initialPreset?: 'all' | 'analysis' | 'routing'
     brouterMode?: 'download' | 'build'
+    timeZone?: string | null
   } = {},
 ) {
   const onClose = vi.fn()
@@ -104,6 +105,7 @@ function renderDialog(
       initialRectLabel={props.initialRectLabel}
       initialRegionIds={props.initialRegionIds}
       initialPreset={props.initialPreset}
+      timeZone={props.timeZone === undefined ? 'Europe/Berlin' : props.timeZone}
       onClose={onClose}
     />,
     { wrapper },
@@ -468,6 +470,12 @@ describe('AreaDialog', () => {
         duration: 0,
       }),
     )
+  })
+
+  it('does not offer a later removal while the zone of the tasks is unknown', async () => {
+    renderDialog({ timeZone: null })
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    expect(screen.queryByRole('checkbox', { name: 'Später wieder entfernen' })).not.toBeInTheDocument()
   })
 
   it('blocks adding with a removal day that has begun already', async () => {

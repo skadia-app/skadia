@@ -10924,7 +10924,6 @@
       "dialogTitle": "Änderung planen – {{label}}",
       "intro": "Die Änderung wird an einem späteren Tag ausgeführt, zum Beispiel am Ende einer Reise. Bis dahin kannst du sie in der Zeile des Gebiets verwerfen.",
       "date": "Tag",
-      "dateHint": "Die Änderung wird zu Beginn des Tages ausgeführt.",
       "dateHintZone": "Die Änderung wird zu Beginn des Tages ausgeführt (0:00 Uhr, Zeitzone {{zone}}).",
       "dateInvalid": "Wähle einen Tag ab {{date}}.",
       "kind": "Was soll sich ändern?",
