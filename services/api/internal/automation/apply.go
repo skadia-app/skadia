@@ -352,6 +352,8 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 //
 // Webhooks only fire for import/enrichment triggers; bulk or manual apply
 // (triggerEvent "" or "on_manual_apply") never fans out webhook deliveries.
+// run_task fires only for on_import and on_enrichment_complete
+// (runTaskFires). Each action clears only the rule warnings of its own code.
 func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, triggerEvent string) {
 	for _, change := range rules.Apply(ruleActions) {
 		val := change.Value
@@ -380,6 +382,10 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			sendWebhookChange(userID, activityID, rule, change)
 			continue
 		}
+		if change.Field == "run_task" {
+			runTaskChange(ctx, db, activityID, userID, rule, change, triggerEvent)
+			continue
+		}
 		if change.Field == "gear_id" {
 			gearID, _ := val.(string)
 			valid, reason, err := db.ValidateRuleGearAssignment(ctx, activityID, userID, gearID)
@@ -391,7 +397,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				warnSkippedGearAction(ctx, db, rule, userID, gearID, reason)
 				continue
 			}
-			if err := db.ClearRuleWarning(ctx, rule.ID, userID); err != nil {
+			if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, ruleWarningGearReferenceInvalid); err != nil {
 				slog.Warn("clear rule warning", "rule_id", rule.ID, "error", err)
 			}
 		}

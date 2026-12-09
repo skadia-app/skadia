@@ -229,6 +229,14 @@ func validateRuleActionParams(action ruleActionMap, surface string) error {
 		if _, isBool := rawValue.(bool); !isBool {
 			return invalidParams("%s: set_field params.value must be a boolean", surface)
 		}
+	case "run_task":
+		if !nonEmptyStringParam(params, "schedule_id") {
+			return invalidParams("%s: run_task requires params.schedule_id", surface)
+		}
+		scheduleID, _ := params["schedule_id"].(string)
+		if !isCanonicalUUID(scheduleID) {
+			return invalidParams("%s: run_task params.schedule_id %q is not a canonical UUID", surface, scheduleID)
+		}
 	case "notify", "webhook":
 		if !nonEmptyStringParam(params, "template") && actionName == "notify" {
 			return invalidParams("%s: notify requires params.template", surface)
@@ -265,6 +273,16 @@ func validateWebhookURLSyntax(raw string) error {
 		return errors.New("must not contain credentials")
 	}
 	return nil
+}
+
+// isCanonicalUUID accepts only the hyphenated 36-character form (either
+// case); uuid.Parse also takes braced, urn:uuid: and bare 32-hex forms.
+func isCanonicalUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	_, err := uuid.Parse(s)
+	return err == nil
 }
 
 func nonEmptyStringParam(params map[string]any, key string) bool {
@@ -418,19 +436,19 @@ func decodeActionLists(actions, branches json.RawMessage) (flat []ruleActionMap,
 	return flat, perBranch, nil
 }
 
-// ExtractReferencedActionIDs collects the distinct tag IDs (add_tag, remove_tag)
-// and gear IDs (set_gear) referenced by the actions and every branch's actions.
-// IDs are returned as canonical lowercase UUIDs; a malformed or non-canonical
-// UUID (braced, urn:uuid:, unhyphenated) yields ErrInvalidActionParams. Missing or empty IDs are skipped here because
+// ExtractReferencedActionIDs collects the distinct tag IDs (add_tag, remove_tag),
+// gear IDs (set_gear) and schedule IDs (run_task) referenced by the actions
+// and every branch's actions. IDs are returned as canonical lowercase UUIDs; a
+// malformed or non-canonical UUID (braced, urn:uuid:, unhyphenated) yields
+// ErrInvalidActionParams. Missing or empty IDs are skipped here because
 // validateRuleActionParams already rejects them (set_gear has no "clear gear"
 // form: gear_id is required and non-empty).
-func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs []string, gearIDs []string, err error) {
+func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs, gearIDs, scheduleIDs []string, err error) {
 	flat, perBranch, err := decodeActionLists(actions, branches)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	seenTags := map[string]struct{}{}
-	seenGear := map[string]struct{}{}
+	seen := map[string]map[string]struct{}{"tag_id": {}, "gear_id": {}, "schedule_id": {}}
 	collect := func(list []ruleActionMap) error {
 		for _, action := range list {
 			name, _ := action["action"].(string)
@@ -441,6 +459,8 @@ func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs []str
 				key = "tag_id"
 			case "set_gear":
 				key = "gear_id"
+			case "run_task":
+				key = "schedule_id"
 			default:
 				continue
 			}
@@ -459,27 +479,30 @@ func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs []str
 				return fmt.Errorf("%w: %s %q is not a valid UUID", ErrInvalidActionParams, key, raw)
 			}
 			canonical := parsed.String()
-			if key == "tag_id" {
-				if _, dup := seenTags[canonical]; !dup {
-					seenTags[canonical] = struct{}{}
-					tagIDs = append(tagIDs, canonical)
-				}
-			} else if _, dup := seenGear[canonical]; !dup {
-				seenGear[canonical] = struct{}{}
+			if _, dup := seen[key][canonical]; dup {
+				continue
+			}
+			seen[key][canonical] = struct{}{}
+			switch key {
+			case "tag_id":
+				tagIDs = append(tagIDs, canonical)
+			case "gear_id":
 				gearIDs = append(gearIDs, canonical)
+			default:
+				scheduleIDs = append(scheduleIDs, canonical)
 			}
 		}
 		return nil
 	}
 	if err := collect(flat); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, list := range perBranch {
 		if err := collect(list); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return tagIDs, gearIDs, nil
+	return tagIDs, gearIDs, scheduleIDs, nil
 }
 
 // CountWebhookActions counts webhook actions over the flat actions and all

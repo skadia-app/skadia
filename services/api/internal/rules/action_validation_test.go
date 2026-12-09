@@ -243,6 +243,14 @@ func TestValidateRuleActionParamsJSON(t *testing.T) {
 		{"webhook count 3 flat", `[` + strings.Repeat(`{"action":"webhook","params":{"url":"https://e.org"}},`, 2) + `{"action":"webhook","params":{"url":"https://e.org"}}]`, ``, nil},
 		{"webhook count 4 split", `[{"action":"webhook","params":{"url":"https://e.org"}},{"action":"webhook","params":{"url":"https://e.org"}}]`,
 			`[{"actions":[{"action":"webhook","params":{"url":"https://e.org"}}]},{"actions":[{"action":"webhook","params":{"url":"https://e.org"}}]}]`, ErrWebhookLimitExceeded},
+		{"run_task valid", `[{"action":"run_task","params":{"schedule_id":"0a1b2c3d-0000-4000-8000-000000000009"}}]`, ``, nil},
+		{"run_task missing schedule", `[{"action":"run_task","params":{}}]`, ``, ErrInvalidActionParams},
+		{"run_task no params", `[{"action":"run_task"}]`, ``, ErrInvalidActionParams},
+		{"run_task empty schedule", `[{"action":"run_task","params":{"schedule_id":""}}]`, ``, ErrInvalidActionParams},
+		{"run_task numeric schedule", `[{"action":"run_task","params":{"schedule_id":7}}]`, ``, ErrInvalidActionParams},
+		{"run_task invalid schedule", `[{"action":"run_task","params":{"schedule_id":"not-a-uuid"}}]`, ``, ErrInvalidActionParams},
+		{"run_task braced schedule", `[{"action":"run_task","params":{"schedule_id":"{0a1b2c3d-0000-4000-8000-000000000009}"}}]`, ``, ErrInvalidActionParams},
+		{"run_task in branch", ``, `[{"actions":[{"action":"run_task","params":{"schedule_id":"x"}}]}]`, ErrInvalidActionParams},
 		{"null inputs", `null`, `null`, nil},
 		{"empty inputs", ``, ``, nil},
 		{"invalid json", `{`, ``, ErrInvalidActionParams},
@@ -279,16 +287,19 @@ func TestExtractReferencedActionIDs(t *testing.T) {
 	tagA := "0A1B2C3D-0000-4000-8000-000000000001"
 	tagB := "0a1b2c3d-0000-4000-8000-000000000002"
 	gear := "0a1b2c3d-0000-4000-8000-000000000003"
+	sched := "0a1b2c3d-0000-4000-8000-000000000004"
 	actions := json.RawMessage(`[
 		{"action":"add_tag","params":{"tag_id":"` + tagA + `"}},
 		{"action":"remove_tag","params":{"tag_id":"` + strings.ToLower(tagA) + `"}},
-		{"action":"set_gear","params":{"gear_id":"` + gear + `"}}
+		{"action":"set_gear","params":{"gear_id":"` + gear + `"}},
+		{"action":"run_task","params":{"schedule_id":"` + strings.ToUpper(sched) + `"}}
 	]`)
 	branches := json.RawMessage(`[{"actions":[
 		{"action":"add_tag","params":{"tag_id":"` + tagB + `"}},
-		{"action":"set_gear","params":{"gear_id":"` + strings.ToUpper(gear) + `"}}
+		{"action":"set_gear","params":{"gear_id":"` + strings.ToUpper(gear) + `"}},
+		{"action":"run_task","params":{"schedule_id":"` + sched + `"}}
 	]}]`)
-	tags, gears, err := ExtractReferencedActionIDs(actions, branches)
+	tags, gears, scheds, err := ExtractReferencedActionIDs(actions, branches)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,12 +309,19 @@ func TestExtractReferencedActionIDs(t *testing.T) {
 	if len(gears) != 1 || gears[0] != gear {
 		t.Fatalf("gears = %v", gears)
 	}
+	if len(scheds) != 1 || scheds[0] != sched {
+		t.Fatalf("schedules = %v", scheds)
+	}
+	_, _, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"run_task","params":{"schedule_id":"x"}}]`), nil)
+	if !errors.Is(err, ErrInvalidActionParams) {
+		t.Fatalf("invalid schedule uuid err = %v", err)
+	}
 
-	_, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"not-a-uuid"}}]`), nil)
+	_, _, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"not-a-uuid"}}]`), nil)
 	if !errors.Is(err, ErrInvalidActionParams) {
 		t.Fatalf("invalid tag uuid err = %v", err)
 	}
-	_, _, err = ExtractReferencedActionIDs(nil, json.RawMessage(`[{"actions":[{"action":"set_gear","params":{"gear_id":"x"}}]}]`))
+	_, _, _, err = ExtractReferencedActionIDs(nil, json.RawMessage(`[{"actions":[{"action":"set_gear","params":{"gear_id":"x"}}]}]`))
 	if !errors.Is(err, ErrInvalidActionParams) {
 		t.Fatalf("invalid gear uuid err = %v", err)
 	}
@@ -313,18 +331,18 @@ func TestExtractReferencedActionIDs(t *testing.T) {
 		"0a1b2c3d000040008000000000000001",
 		" 0a1b2c3d-0000-4000-8000-000000000001",
 	} {
-		_, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"`+nonCanonical+`"}}]`), nil)
+		_, _, _, err = ExtractReferencedActionIDs(json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"`+nonCanonical+`"}}]`), nil)
 		if !errors.Is(err, ErrInvalidActionParams) {
 			t.Fatalf("non-canonical tag uuid %q err = %v", nonCanonical, err)
 		}
-		_, _, err = ExtractReferencedActionIDs(nil, json.RawMessage(`[{"actions":[{"action":"set_gear","params":{"gear_id":"`+nonCanonical+`"}}]}]`))
+		_, _, _, err = ExtractReferencedActionIDs(nil, json.RawMessage(`[{"actions":[{"action":"set_gear","params":{"gear_id":"`+nonCanonical+`"}}]}]`))
 		if !errors.Is(err, ErrInvalidActionParams) {
 			t.Fatalf("non-canonical gear uuid %q err = %v", nonCanonical, err)
 		}
 	}
-	tags, gears, err = ExtractReferencedActionIDs(nil, nil)
-	if err != nil || len(tags) != 0 || len(gears) != 0 {
-		t.Fatalf("nil inputs: %v %v %v", tags, gears, err)
+	tags, gears, scheds, err = ExtractReferencedActionIDs(nil, nil)
+	if err != nil || len(tags) != 0 || len(gears) != 0 || len(scheds) != 0 {
+		t.Fatalf("nil inputs: %v %v %v %v", tags, gears, scheds, err)
 	}
 }
 

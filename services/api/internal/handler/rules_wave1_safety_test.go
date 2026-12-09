@@ -214,3 +214,55 @@ func TestRuleDryRunCapsScannedActivities(t *testing.T) {
 	h.ApplySingleRule(rr, ruleSafetyRequest(http.MethodPost, fmt.Sprintf("/api/v1/automation-rules/%s/apply?dry_run=true", ruleID), owner, ruleID, ""))
 	check("single rule", rr)
 }
+
+// run_task actions are checked when the rule is saved: params, then the
+// owner's own startable user schedule; failures answer 400 naming the
+// reference, an own schedule is created.
+func TestCreateRuleRunTaskValidation(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	other := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	schedule := func(userID, kind string) string {
+		t.Helper()
+		var eventKey any
+		if kind == "event" {
+			eventKey = "handler.rules.changed"
+		}
+		var id string
+		if err := pool.QueryRow(context.Background(), `
+			INSERT INTO task_schedules (task_key, scope, user_id, kind, event_key)
+			VALUES ('handlertest.run_task', 'user', $1::uuid, $2, $3) RETURNING id::text`, userID, kind, eventKey).Scan(&id); err != nil {
+			t.Fatalf("insert schedule: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM task_schedules WHERE id = $1::uuid`, id)
+		})
+		return id
+	}
+	body := func(params string) string {
+		return `{"name":"start","trigger_event":"on_import","conditions":` + ruleSafetyConditions +
+			`,"actions":[{"action":"run_task","params":` + params + `}]}`
+	}
+	for name, tc := range map[string]struct {
+		params, wantInBody string
+	}{
+		"missing schedule": {`{}`, "schedule_id"},
+		"invalid schedule": {`{"schedule_id":"abc"}`, "schedule_id"},
+		"foreign schedule": {`{"schedule_id":"` + schedule(other, "manual") + `"}`, "task_schedule"},
+		"event schedule":   {`{"schedule_id":"` + schedule(owner, "event") + `"}`, "task_schedule"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules", owner, "", body(tc.params)))
+			if rr.Code != http.StatusBadRequest || !bytes.Contains(rr.Body.Bytes(), []byte(tc.wantInBody)) {
+				t.Fatalf("status = %d, body = %s, want 400 naming %s", rr.Code, rr.Body.String(), tc.wantInBody)
+			}
+		})
+	}
+	rr := httptest.NewRecorder()
+	h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules", owner, "", body(`{"schedule_id":"`+schedule(owner, "manual")+`"}`)))
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("own schedule: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+}
