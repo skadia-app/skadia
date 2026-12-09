@@ -144,6 +144,17 @@ function routingCalculationError(
   }
 }
 
+/** Options of a single segment calculation. */
+interface SegmentCalculationOptions {
+  /**
+   * A waypoint of the segment moved since its line was computed. If the
+   * calculation fails, the old line is removed: it no longer reaches the
+   * waypoint, and keeping it would carry a wrong line into the map, the
+   * distance, the elevation and a save.
+   */
+  endpointsMoved?: boolean
+}
+
 /** Whether `err` is a routing failure that involves waypoint `wpId`. */
 function errorInvolvesWaypoint(err: RouteCalculationError | null, wpId: string): boolean {
   return err?.kind === 'routing' && (err.fromWaypointId === wpId || err.toWaypointId === wpId)
@@ -260,6 +271,26 @@ const INITIAL_STATE: RoutePlannerState = {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/**
+ * State without the segment between `fromId` and `toId`, with its cached
+ * stats. The aggregate stats follow the remaining segments when all of them
+ * are cached; otherwise they are dropped, since their ranges point into the
+ * line of the removed segment.
+ */
+function withoutSegment(s: RoutePlannerState, fromId: string, toId: string): RoutePlannerState {
+  const segments = s.segments.filter(seg => !(seg.from_waypoint === fromId && seg.to_waypoint === toId))
+  if (segments.length === s.segments.length) return s
+  const _statsCache = { ...s._statsCache }
+  delete _statsCache[`${fromId}:${toId}`]
+  const allCached = segments.every(seg => _statsCache[`${seg.from_waypoint}:${seg.to_waypoint}`])
+  return {
+    ...s,
+    segments,
+    _statsCache,
+    routeStats: allCached ? mergeSegmentStatsForState(segments, _statsCache) : null,
+  }
+}
 
 // localStorage key for the last selected routing profile. Read on mount to
 // hydrate defaults, written whenever the user switches profiles. Convention
@@ -1060,6 +1091,7 @@ export function useRoutePlanner() {
       profileConfig: ProfileConfig,
       engine: RoutingEngine = 'badrouter',
       brouterProf: string = 'hiking-mountain',
+      options: SegmentCalculationOptions = {},
     ): Promise<void> => {
       if (engine === 'badrouter' && capabilitiesQuery.data && !featureAvailable(capabilitiesQuery.data, 'badrouter')) {
         const reason = featureReason(capabilitiesQuery.data, 'badrouter') ?? t('routePlanner.hook.notAvailable')
@@ -1095,10 +1127,12 @@ export function useRoutePlanner() {
             : await computeInternalRoute(from.latlng, to.latlng, profileConfig)
         const failure = routingFailureOf(result)
         if (failure) {
-          // A failed segment is not stored: an existing segment between the
-          // two waypoints stays as it was, a missing one stays missing.
+          // A failed segment is not stored. An existing segment between the
+          // two waypoints stays when it still ends on them (new profile or
+          // router); after a waypoint moved it is removed, so no line ends at
+          // the old position. A missing one stays missing.
           setState(s => ({
-            ...s,
+            ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
             isCalculating: false,
             calculationError: routingCalculationError(failure, 'segment', from, to, points, i => waypointIds[i]),
           }))
@@ -1183,7 +1217,7 @@ export function useRoutePlanner() {
       } catch {
         // Transport or HTTP failure: the panel shows a general routing error.
         setState(s => ({
-          ...s,
+          ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
           isCalculating: false,
           calculationError: routingCalculationError(
             { status: 'error', pointIndices: [] },
@@ -1313,7 +1347,7 @@ export function useRoutePlanner() {
             const config = s.profileConfig
             void Promise.resolve().then(async () => {
               for (const [from, to] of pairs) {
-                await _calculateSegment(from, to, config, s.routingEngine, s.brouterProfile)
+                await _calculateSegment(from, to, config, s.routingEngine, s.brouterProfile, { endpointsMoved: true })
               }
             })
           }
