@@ -10166,7 +10166,7 @@
       "not_running": "Der Lauf ist bereits beendet.",
       "not_cancellable": "Dieser Lauf kann nicht abgebrochen werden.",
       "run_now_refused": "Die Aufgabe kann gerade nicht gestartet werden.",
-      "run_now_not_offered": "Dieser Zeitplan läuft nur nach Kartenupdates und lässt sich nicht von Hand starten.",
+      "run_now_not_offered": "Dieser Zeitplan läuft nur bei seinem Ereignis und lässt sich nicht von Hand starten.",
       "run_at_in_past": "Der Zeitpunkt liegt in der Vergangenheit. Wähle einen späteren.",
       "engine_unavailable": "Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.",
       "body_too_large": "Die Anfrage ist zu groß.",
@@ -11074,7 +11074,9 @@
     "afterMapUpdates": {
       "label": "Nach Kartenupdates betroffene Aktivitäten neu auswerten",
       "hint": "Wenn der Server neue Kartendaten lädt, werden deine Aktivitäten in den geänderten Gebieten aus den Originaldateien neu ausgewertet, höchstens einmal am Tag. Erneuert werden nur die kartenbezogenen Auswertungen, etwa Gipfel, Orte und Wegoberflächen. Bei vielen Aktivitäten kann das eine Weile dauern.",
-      "saveFailed": "Die Einstellung konnte nicht gespeichert werden."
+      "saveFailed": "Die Einstellung konnte nicht gespeichert werden.",
+      "lastRunTime": "Letzter Lauf: {{time}}",
+      "lastRunStatus": "Letzter Lauf: {{time}} · {{status}}"
     },
     "errors": {
       "schedule_limit": "Du hast die Höchstzahl geplanter Aufgaben erreicht. Lösche eine, bevor du eine neue planst.",
@@ -11086,7 +11088,7 @@
       "once_too_close": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Wähle einen späteren.",
       "once_too_close_one": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Halte mindestens {{count}} Stunde Abstand.",
       "once_too_close_other": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Halte mindestens {{count}} Stunden Abstand.",
-      "event_schedule_exists": "Das Neuauswerten nach Kartenupdates ist bereits eingeschaltet.",
+      "event_schedule_exists": "Das Neuauswerten nach Kartenupdates gibt es schon. Die Seite wurde aktualisiert.",
       "rate_limited": "Diese Aufgabe lief gerade erst. Bitte versuche es später erneut."
     }
   }

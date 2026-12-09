@@ -2,7 +2,7 @@
 // recurring recomputes) with their next and last run, the switch that
 // recomputes affected activities after map data updates (an event schedule),
 // and the history of the user's runs.
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -27,6 +27,7 @@ import {
   fetchUserTaskSchedules,
   fetchUserTasks,
   runUserTaskScheduleNow,
+  taskApiErrorCode,
   taskRunCursor,
   updateUserTaskSchedule,
   userTaskErrorText,
@@ -60,9 +61,25 @@ export const USER_TASK_RUNS_QUERY_KEY = ['user-task-runs'] as const
 /** Event of the switch: the server loaded new map data for some areas. */
 export const GEODATA_CHANGED_EVENT = 'geodata.changed'
 
-/** Refresh while a run of the user is active, and otherwise. */
+/**
+ * Refresh while a run of the user is active. Without an active run nothing
+ * polls: the start and end of a run refresh the lists (see useActiveJobs),
+ * and so does returning to the tab.
+ */
 export const ACTIVE_POLL_MS = 5_000
-export const IDLE_POLL_MS = 30_000
+/** Retry rhythm after a failed refresh of an active run's state. */
+export const ERROR_POLL_MS = 30_000
+
+/**
+ * Interval of the next refresh: while a run is active, scaled by the pages
+ * the query loads so that the request rate stays the same however far the
+ * history was loaded; after a failed refresh of an active view, slow; else none.
+ */
+export function pollInterval(active: boolean, failed: boolean, pages = 1): number | false {
+  if (!active) return false
+  if (failed) return ERROR_POLL_MS
+  return ACTIVE_POLL_MS * Math.max(1, pages)
+}
 
 /** Users edit recurring recomputes weekly or monthly. */
 const USER_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly']
@@ -314,9 +331,16 @@ interface AfterMapUpdatesProps {
 
 function AfterMapUpdatesSwitch({ task, schedule, ready, pending, onChange }: AfterMapUpdatesProps) {
   const { t } = useTranslation()
+  const idBase = useId()
+  const hintId = `${idBase}-hint`
+  const reasonId = `${idBase}-reason`
   const on = Boolean(schedule?.enabled)
   const taskOff = !task.enabled
   const running = Boolean(schedule?.running_job_id)
+  // Why the last run ended as it did: its failure, or the reason it skipped.
+  const lastFailure = schedule?.last_status === 'failed' ? getScheduleFailure(schedule) : null
+  const lastSkipNote = schedule?.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const lastTime = running ? t('tasks.scheduled.running') : formatRunTime(schedule?.last_run_at)
   return (
     <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5">
       <div className="flex items-start gap-4">
@@ -324,14 +348,27 @@ function AfterMapUpdatesSwitch({ task, schedule, ready, pending, onChange }: Aft
           <h2 className="text-base font-medium text-neutral-900 dark:text-neutral-100">
             {t('workshopTasks.afterMapUpdates.label')}
           </h2>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshopTasks.afterMapUpdates.hint')}</p>
-          {taskOff && <p className="text-sm text-amber-700 dark:text-amber-400">{getDisabledReason(task).text}</p>}
-          {schedule && (running || schedule.last_run_at) && (
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('workshopTasks.lastRun')}:{' '}
-              {running ? t('tasks.scheduled.running') : formatRunTime(schedule.last_run_at)}
-              {!running && schedule.last_status && <> · {getRunStatusLabel(schedule.last_status)}</>}
+          <p id={hintId} className="text-sm text-neutral-500 dark:text-neutral-400">
+            {t('workshopTasks.afterMapUpdates.hint')}
+          </p>
+          {taskOff && (
+            <p id={reasonId} className="text-sm text-amber-700 dark:text-amber-400">
+              {getDisabledReason(task).text}
             </p>
+          )}
+          {schedule && (running || schedule.last_run_at) && (
+            <div className="text-xs text-neutral-500 dark:text-neutral-400">
+              <p>
+                {!running && schedule.last_status
+                  ? t('workshopTasks.afterMapUpdates.lastRunStatus', {
+                      time: lastTime,
+                      status: getRunStatusLabel(schedule.last_status),
+                    })
+                  : t('workshopTasks.afterMapUpdates.lastRunTime', { time: lastTime })}
+              </p>
+              {!running && lastFailure && <MessageLine message={lastFailure} tone="error" />}
+              {!running && lastSkipNote && <p>{lastSkipNote}</p>}
+            </div>
           )}
         </div>
         <div className="flex items-center gap-2 pt-0.5">
@@ -341,6 +378,7 @@ function AfterMapUpdatesSwitch({ task, schedule, ready, pending, onChange }: Aft
             onChange={onChange}
             disabled={!ready || pending || (taskOff && !on)}
             aria-label={t('workshopTasks.afterMapUpdates.label')}
+            aria-describedby={taskOff ? `${hintId} ${reasonId}` : hintId}
           />
         </div>
       </div>
@@ -495,12 +533,16 @@ export default function WorkshopTasksPage() {
   const [cancelPending, setCancelPending] = useState<string | null>(null)
   const [cancelRequested, setCancelRequested] = useState<ReadonlySet<string>>(() => new Set())
 
-  const tasksQuery = useQuery({ queryKey: ['user-tasks', userId], queryFn: fetchUserTasks, retry: false })
+  const tasksQuery = useQuery({ queryKey: ['user-tasks', userId], queryFn: fetchUserTasks })
   const schedulesQuery = useQuery({
     queryKey: schedulesKey,
     queryFn: fetchUserTaskSchedules,
     staleTime: 0,
-    refetchInterval: query => ((query.state.data ?? []).some(s => s.running_job_id) ? ACTIVE_POLL_MS : IDLE_POLL_MS),
+    refetchInterval: query =>
+      pollInterval(
+        (query.state.data ?? []).some(s => s.running_job_id),
+        query.state.status === 'error',
+      ),
   })
   const runsQuery = useInfiniteQuery({
     queryKey: runsKey,
@@ -509,10 +551,14 @@ export default function WorkshopTasksPage() {
     getNextPageParam: lastPage =>
       lastPage.length >= TASK_RUNS_PAGE_SIZE ? taskRunCursor(lastPage[lastPage.length - 1]) : undefined,
     staleTime: 0,
-    refetchInterval: query =>
-      (query.state.data?.pages ?? []).some(page => page.some(run => run.status === 'running'))
-        ? ACTIVE_POLL_MS
-        : IDLE_POLL_MS,
+    refetchInterval: query => {
+      const pages = query.state.data?.pages ?? []
+      return pollInterval(
+        pages.some(page => page.some(run => run.status === 'running')),
+        query.state.status === 'error',
+        pages.length,
+      )
+    },
   })
 
   const tasksByKey = useMemo(() => new Map((tasksQuery.data ?? []).map(task => [task.key, task])), [tasksQuery.data])
@@ -577,6 +623,27 @@ export default function WorkshopTasksPage() {
     }
   }
 
+  /**
+   * The server already holds the event schedule that this page did not know
+   * (changed in another tab): load the list and switch that one on. False
+   * when it cannot be found or switched on.
+   */
+  async function adoptExistingSwitchSchedule(): Promise<boolean> {
+    try {
+      const fresh = await queryClient.fetchQuery({
+        queryKey: schedulesKey,
+        queryFn: fetchUserTaskSchedules,
+        staleTime: 0,
+      })
+      const existing = fresh.find(isAfterMapUpdatesSchedule)
+      if (!existing) return false
+      if (!existing.enabled) storeSchedule(await updateUserTaskSchedule(existing.id, { enabled: true }))
+      return true
+    } catch {
+      return false
+    }
+  }
+
   async function handleSwitch(on: boolean) {
     setSwitchPending(true)
     try {
@@ -593,6 +660,7 @@ export default function WorkshopTasksPage() {
           : null
       if (saved) storeSchedule(saved)
     } catch (err) {
+      if (on && taskApiErrorCode(err) === 'event_schedule_exists' && (await adoptExistingSwitchSchedule())) return
       addToast({
         type: 'error',
         title: t('workshopTasks.afterMapUpdates.saveFailed'),
@@ -643,6 +711,7 @@ export default function WorkshopTasksPage() {
         <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshopTasks.description')}</p>
       </div>
 
+      {tasksQuery.isError && <LoadError onRetry={() => void tasksQuery.refetch()} />}
       {recomputeTask && offersAfterMapUpdates(recomputeTask) && (
         <AfterMapUpdatesSwitch
           task={recomputeTask}

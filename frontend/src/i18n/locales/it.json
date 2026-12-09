@@ -10166,7 +10166,7 @@
       "not_running": "L'esecuzione è già terminata.",
       "not_cancellable": "Questa esecuzione non può essere annullata.",
       "run_now_refused": "L'attività non può essere avviata in questo momento.",
-      "run_now_not_offered": "Questa pianificazione viene eseguita solo dopo gli aggiornamenti dei dati cartografici e non si può avviare manualmente.",
+      "run_now_not_offered": "Questa pianificazione viene eseguita solo in occasione del suo evento e non si può avviare manualmente.",
       "run_at_in_past": "L'orario è già passato. Scegline uno successivo.",
       "engine_unavailable": "Su questo server al momento non girano job in background. Riprova più tardi.",
       "body_too_large": "La richiesta è troppo grande.",
@@ -11074,7 +11074,9 @@
     "afterMapUpdates": {
       "label": "Rielabora le attività interessate dopo gli aggiornamenti dei dati cartografici",
       "hint": "Quando il server carica nuovi dati cartografici, le tue attività nelle zone modificate vengono rielaborate dai file originali, al massimo una volta al giorno. Vengono rinnovate solo le analisi legate alla mappa, come cime, località e fondi stradali. Con molte attività può richiedere un po’ di tempo.",
-      "saveFailed": "Non è stato possibile salvare l’impostazione."
+      "saveFailed": "Non è stato possibile salvare l’impostazione.",
+      "lastRunTime": "Ultima esecuzione: {{time}}",
+      "lastRunStatus": "Ultima esecuzione: {{time}} · {{status}}"
     },
     "errors": {
       "schedule_limit": "Hai raggiunto il numero massimo di operazioni pianificate. Eliminane una prima di pianificarne una nuova.",
@@ -11086,7 +11088,7 @@
       "once_too_close": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Scegline uno successivo.",
       "once_too_close_one": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Lascia almeno {{count}} ora di distanza.",
       "once_too_close_other": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Lascia almeno {{count}} ore di distanza.",
-      "event_schedule_exists": "La rielaborazione dopo gli aggiornamenti dei dati cartografici è già attiva.",
+      "event_schedule_exists": "La rielaborazione dopo gli aggiornamenti dei dati cartografici esiste già. La pagina è stata aggiornata.",
       "rate_limited": "Questa operazione è stata eseguita da poco. Riprova più tardi."
     }
   }
