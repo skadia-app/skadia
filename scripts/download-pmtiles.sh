@@ -9,6 +9,11 @@
 #
 # Requires pmtiles or go-pmtiles CLI:
 #   go install github.com/protomaps/go-pmtiles@latest
+#
+# Note: an offline map managed under Settings > Admin > Daten (area function
+# "Offline-Karte") takes precedence over the file written here as soon as an
+# area with that function has been built. The file then only serves as a
+# fallback, used again when no offline-map area is left.
 set -euo pipefail
 
 usage() {
@@ -129,6 +134,11 @@ resolve_latest_build() {
     done
     return 1
 }
+
+echo "Note: an offline map managed in the admin tab 'Daten' takes precedence over this file" >&2
+echo "      once an area with the function 'Offline-Karte' is built. The file is then only a" >&2
+echo "      fallback, used when no offline-map area is left." >&2
+echo "" >&2
 
 echo "Resolving latest Protomaps daily build..."
 if ! SOURCE="$(resolve_latest_build)"; then
