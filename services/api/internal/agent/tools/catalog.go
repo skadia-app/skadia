@@ -19,6 +19,10 @@ var toolDependencies = map[string][]string{
 	"bulk_tag_activities":        {"preview_activity_selection"},
 	"batch_set_activity_gear":    {"preview_activity_selection"},
 	"start_recompute_activities": {"preview_activity_selection"},
+	// Component writes need component ids, which the component list gives.
+	"update_gear_component_status": {"gear_component_detail"},
+	"record_gear_service_event":    {"gear_component_detail"},
+	"create_chain_rotation":        {"gear_component_detail"},
 	// Retroactive rule application follows a dry run.
 	"apply_automation_rule_retroactively": {"dry_run_rule"},
 	// Routing workflow: service status, place/feature resolution, coverage

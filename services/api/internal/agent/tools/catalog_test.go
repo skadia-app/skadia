@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"unicode/utf8"
@@ -140,5 +141,35 @@ func TestToolSummaryIsShortFirstSentence(t *testing.T) {
 	}
 	if got := toolSummary("Find gear. Returns IDs."); got != "Find gear." {
 		t.Errorf("toolSummary = %q", got)
+	}
+}
+
+// TestComponentWritesLoadTheComponentList checks that every write tool whose
+// arguments require component ids loads gear_component_detail with it: the
+// component list is the only tool that returns those ids.
+func TestComponentWritesLoadTheComponentList(t *testing.T) {
+	reg := catalogTestRegistry()
+	checked := 0
+	for _, name := range reg.Names() {
+		tool, _ := reg.Get(name)
+		if tool.Permission == PermissionRead {
+			continue
+		}
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+			t.Fatalf("%s: schema: %v", name, err)
+		}
+		if !slices.Contains(schema.Required, "component_id") && !slices.Contains(schema.Required, "component_ids") {
+			continue
+		}
+		checked++
+		if !slices.Contains(reg.RequiresClosure(name), "gear_component_detail") {
+			t.Errorf("%s requires component ids but does not load gear_component_detail", name)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no write tool requires component ids")
 	}
 }
