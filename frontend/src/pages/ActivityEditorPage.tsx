@@ -12,6 +12,7 @@ import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { EditorMap } from '@/components/editor/EditorMap'
 import { TrimSplitControls } from '@/components/editor/TrimSplitControls'
 import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
+import { invalidateAfterEditApply } from '@/lib/valueCheckInvalidation'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -447,6 +448,18 @@ export default function ActivityEditorPage() {
     }
   }
 
+  // Applying or discarding edits rewrites the activity's window and its
+  // governed totals (file values of the value check, effective values, lists,
+  // group and parent), like a value decision.
+  function invalidateAfterEdits() {
+    if (!id) return
+    invalidateAfterEditApply(queryClient, id, {
+      groupId: activity?.recording_group_id,
+      memberIds: recordingGroup?.members.map(m => m.activity_id),
+      parentId: activity?.parent_id,
+    })
+  }
+
   // Apply edits (trigger recompute)
   async function handleApply() {
     if (!id) return
@@ -456,9 +469,7 @@ export default function ActivityEditorPage() {
       setDetectedSpikes([])
       setDetectedGPSOutliers([])
       setShowPreview(false)
-      queryClient.invalidateQueries({ queryKey: ['activity', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-streams', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
+      invalidateAfterEdits()
       await refetchSidecar()
       showStatus(t('activityEditor.status.applied'), 5000)
     } catch (err) {
@@ -487,9 +498,7 @@ export default function ActivityEditorPage() {
       await refetchSidecar()
       didInitTrim.current = false
       // Discarding a trim rebuilds the activity's values from the whole recording.
-      queryClient.invalidateQueries({ queryKey: ['activity', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-streams', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
+      invalidateAfterEdits()
       showStatus(t('activityEditor.status.resetDone'))
     } catch {
       showStatus(t('activityEditor.status.resetFailed'))

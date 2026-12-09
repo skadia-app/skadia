@@ -73,6 +73,17 @@ export function invalidateAfterValueDecision(qc: QueryClient, id: string, ctx: V
 }
 
 /**
+ * After the editor applied or discarded edits: applying the draft records its
+ * trim and discarding removes the trims, so the window, the file values of
+ * the value check and the effective totals change as after a decision. The
+ * track summary of the window changes too.
+ */
+export function invalidateAfterEditApply(qc: QueryClient, id: string, ctx: ValueInvalidationContext = {}): void {
+  invalidateAfterValueDecision(qc, id, ctx)
+  qc.invalidateQueries({ queryKey: ['activity-track', id] })
+}
+
+/**
  * Activity lists that show the totals: the list page, the calendar (month and
  * year), the dashboard, a device's activities, the fusion queue and group
  * members, the activities of a tag, a summit or a workout.
