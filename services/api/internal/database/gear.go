@@ -2123,8 +2123,9 @@ func validateSportTaxonomyRuleJSON(input rules.SportTaxonomyRuleJSON) error {
 }
 
 var (
-	// ErrInvalidRuleReference marks a rule action referencing a tag or gear
-	// that does not exist or belongs to another user.
+	// ErrInvalidRuleReference marks a rule action referencing a tag, gear or
+	// task schedule that does not exist or belongs to another user, or a
+	// schedule a rule cannot start.
 	ErrInvalidRuleReference = errors.New("invalid rule reference")
 	// ErrSystemRuleActionsImmutable marks an attempt to change the actions or
 	// branches of an editable system rule.
@@ -2132,9 +2133,13 @@ var (
 )
 
 // validateRuleReferences checks that every tag_id and gear_id referenced by
-// the given actions and branches belongs to userID.
+// the given actions and branches belongs to userID, and that every
+// schedule_id (run_task) names a schedule a rule of userID may start: the
+// user's own user-scope schedule, not the hidden schedule of a direct start
+// and not an event schedule. Disabled schedules are accepted; the run is
+// refused when the rule fires.
 func validateRuleReferences(ctx context.Context, q Querier, userID string, actions, branches json.RawMessage) error {
-	tagIDs, gearIDs, err := rules.ExtractReferencedActionIDs(actions, branches)
+	tagIDs, gearIDs, scheduleIDs, err := rules.ExtractReferencedActionIDs(actions, branches)
 	if err != nil {
 		return fmt.Errorf("validate rule: %w", err)
 	}
@@ -2160,6 +2165,20 @@ func validateRuleReferences(ctx context.Context, q Querier, userID string, actio
 		}
 		if n != len(gearIDs) {
 			return fmt.Errorf("%w: gear", ErrInvalidRuleReference)
+		}
+	}
+	if len(scheduleIDs) > 0 {
+		var n int
+		if err := q.QueryRow(ctx,
+			`SELECT COUNT(*) FROM task_schedules
+			  WHERE id = ANY($2::uuid[]) AND scope = 'user' AND user_id = $1::uuid
+			    AND NOT interactive AND kind <> 'event'`,
+			userID, scheduleIDs,
+		).Scan(&n); err != nil {
+			return fmt.Errorf("validate rule schedule references: %w", err)
+		}
+		if n != len(scheduleIDs) {
+			return fmt.Errorf("%w: task_schedule", ErrInvalidRuleReference)
 		}
 	}
 	return nil
@@ -2400,13 +2419,18 @@ func (db *DB) SetRuleWarning(ctx context.Context, ruleID, userID, code, message 
 	return nil
 }
 
-func (db *DB) ClearRuleWarning(ctx context.Context, ruleID, userID string) error {
+// ClearRuleWarningCode clears the rule's warning when its code is one of
+// codes, so that an action clears only the warnings it sets itself.
+func (db *DB) ClearRuleWarningCode(ctx context.Context, ruleID, userID string, codes ...string) error {
+	if len(codes) == 0 {
+		return nil
+	}
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE automation_rules
 			SET last_warning_at = NULL, last_warning_code = NULL, last_warning_message = NULL
-			WHERE id = $1 AND user_id = $2`,
-			ruleID, userID)
+			WHERE id = $1 AND user_id = $2 AND last_warning_code = ANY($3::text[])`,
+			ruleID, userID, codes)
 		return err
 	})
 	if err != nil {
