@@ -36,7 +36,7 @@ github.com/fogleman/delaunay	v0.0.0-20180910191513-63f09b4c883d	direct	LICENSE.m
 github.com/frankban/quicktest	v1.14.6	transitive	LICENSE
 github.com/fsnotify/fsnotify	v1.10.1	direct	LICENSE
 github.com/go-chi/chi/v5	v5.5.0	direct	LICENSE
-github.com/gogo/protobuf	v1.3.2	transitive	-
+github.com/gogo/protobuf	v1.3.2	transitive	LICENSE
 github.com/golang-jwt/jwt/v5	v5.3.1	transitive	-
 github.com/golang/protobuf	v1.5.0	transitive	-
 github.com/google/go-cmp	v0.7.0	transitive	LICENSE
@@ -52,6 +52,8 @@ github.com/jackc/puddle/v2	v2.2.3	transitive	LICENSE
 github.com/jpillora/backoff	v1.0.0	transitive	-
 github.com/json-iterator/go	v1.1.12	transitive	-
 github.com/julienschmidt/httprouter	v1.3.0	transitive	-
+github.com/kisielk/errcheck	v1.5.0	transitive	-
+github.com/kisielk/gotool	v1.0.0	transitive	-
 github.com/klauspost/compress	v1.20.2	transitive	LICENSE; gzhttp/LICENSE; internal/lz4ref/LICENSE; internal/snapref/LICENSE; s2/LICENSE; s2/cmd/internal/filepathx/LICENSE; s2/cmd/internal/readahead/LICENSE; snappy/LICENSE; snappy/xerial/LICENSE; zstd/internal/xxhash/LICENSE.txt
 github.com/klauspost/cpuid/v2	v2.2.10	transitive	LICENSE
 github.com/kr/pretty	v0.3.1	transitive	License
@@ -74,7 +76,7 @@ github.com/nats-io/nkeys	v0.4.16	transitive	LICENSE
 github.com/nats-io/nuid	v1.0.1	transitive	LICENSE
 github.com/nfnt/resize	v0.0.0-20180221191011-83c6a9932646	transitive	LICENSE
 github.com/paulmach/orb	v0.14.0	direct	LICENSE.md
-github.com/paulmach/protoscan	v0.2.1	transitive	-
+github.com/paulmach/protoscan	v0.2.1	transitive	LICENSE.md
 github.com/pdfcpu/pdfcpu	v0.16.4	direct	LICENSE.txt; internal/filter/lzw/LICENSE; pkg/pdfcpu/pkcs7/LICENSE
 github.com/pmezard/go-difflib	v1.0.0	transitive	-
 github.com/prometheus/client_golang	v1.25.0	direct	LICENSE; NOTICE; internal/github.com/golang/gddo/LICENSE
@@ -122,7 +124,7 @@ golang.org/x/term	v0.48.0	transitive	-
 golang.org/x/text	v0.44.0	direct	LICENSE
 golang.org/x/time	v0.16.0	direct	LICENSE
 golang.org/x/tools	v0.52.0	transitive	-
-golang.org/x/xerrors	v0.0.0-20190717185122-a985d3407aa7	transitive	-
+golang.org/x/xerrors	v0.0.0-20200804184101-5ec99f83aff1	transitive	-
 google.golang.org/protobuf	v1.36.12	direct	LICENSE
 gopkg.in/check.v1	v1.0.0-20201130134442-10cb98267c6c	transitive	LICENSE
 gopkg.in/yaml.v3	v3.0.1	direct	LICENSE; NOTICE
