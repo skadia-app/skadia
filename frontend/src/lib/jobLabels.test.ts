@@ -3,6 +3,7 @@ import { i18n } from '@/i18n/i18n'
 import {
   getJobMessageLabel,
   getJobPhaseLabel,
+  getJobRowPhaseLabel,
   getJobStatusLabel,
   getJobTypeLabel,
   getJobNotificationTitle,
@@ -138,5 +139,12 @@ describe('jobLabels', () => {
       expect(getJobStatusLabel('cancelled'), locale).toBe(status)
       expect(getJobPhaseLabel('value_check_preview'), locale).toBe(phase)
     }
+  })
+
+  it('names the value check preview phase in job rows and no other phase', async () => {
+    await i18n.changeLanguage('de')
+    expect(getJobRowPhaseLabel({ phase: 'value_check_preview' })).toBe('Vorschau')
+    expect(getJobRowPhaseLabel({ phase: 'download' })).toBeNull()
+    expect(getJobRowPhaseLabel({ phase: undefined })).toBeNull()
   })
 })

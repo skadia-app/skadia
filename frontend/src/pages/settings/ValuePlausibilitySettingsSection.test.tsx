@@ -30,6 +30,7 @@ interface Server {
   settings: Record<string, unknown>
   bulk: () => Promise<unknown>
   jobs: ValueJob[]
+  activeJobs: Array<{ id: string; job_type: string; status: string }>
   jobCalls: number
 }
 
@@ -55,6 +56,7 @@ function routeApi(path: string, opts?: { method?: string; body?: Record<string, 
     return Promise.resolve(server.settings)
   }
   if (path === '/activities/value-decisions/bulk' && method === 'POST') return server.bulk()
+  if (path === '/jobs/active') return Promise.resolve({ jobs: server.activeJobs })
   if (path.startsWith('/value-jobs/')) {
     const answer = server.jobs[Math.min(server.jobCalls++, server.jobs.length - 1)]
     return Promise.resolve(answer)
@@ -109,6 +111,7 @@ beforeEach(async () => {
     settings: { enable_value_auto_correction: true, route_duplicate_hausdorff_m: 100 },
     bulk: () => Promise.resolve({ job_id: 'job-revert', activities: 3 }),
     jobs: [bulkJob()],
+    activeJobs: [],
     jobCalls: 0,
   }
   mocks.apiClient.mockImplementation(routeApi)
@@ -135,6 +138,21 @@ describe('ValuePlausibilitySettingsSection', () => {
       'aria-checked',
       'false',
     )
+  })
+
+  it('keeps the switch disabled when the settings failed to load', async () => {
+    mocks.apiClient.mockImplementation((path: string, opts?: { method?: string }) =>
+      path === '/settings/enrichment' && (opts?.method ?? 'GET') === 'GET'
+        ? Promise.reject(new ApiError(500, 'boom'))
+        : routeApi(path, opts as never),
+    )
+    renderSection()
+    await advance(0)
+    const toggle = screen.getByRole('switch', { name: 'Correct impossible values automatically' })
+    expect(toggle).toBeDisabled()
+    fireEvent.click(toggle)
+    await advance(0)
+    expect(mocks.apiClient.mock.calls.filter(([, o]) => o?.method === 'PUT')).toEqual([])
   })
 
   it('reverts after confirmation, follows the job and reports the reset values', async () => {
@@ -225,6 +243,17 @@ describe('ValuePlausibilitySettingsSection', () => {
     })
   })
 
+  it('a revert that ends failed shows the error and still refreshes what it changed', async () => {
+    server.jobs = [bulkJob({ status: 'failed', error: 'boom' })]
+    const qc = renderSection()
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    await advance(0)
+    await confirmRevert()
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', duration: 0 }))
+    const keys = spy.mock.calls.map(c => (c[0] as { queryKey: string[] }).queryKey[0])
+    expect(keys).toEqual(expect.arrayContaining(['activities', 'activity-value-check-status']))
+  })
+
   it('reports a running bulk job on 409', async () => {
     server.bulk = () => Promise.reject(new ApiError(409, 'conflict', { code: 'already_running', job_id: 'job-other' }))
     renderSection()
@@ -243,5 +272,38 @@ describe('ValuePlausibilitySettingsSection', () => {
     await advance(0)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(bulkCalls()).toHaveLength(0)
+  })
+
+  it('re-attaches to a running revert after mount and reports its count', async () => {
+    server.activeJobs = [{ id: 'job-revert', job_type: 'value_bulk', status: 'running' }]
+    server.jobs = [
+      bulkJob({ action: 'revert_auto' }),
+      bulkJob({ action: 'revert_auto' }),
+      bulkJob({
+        action: 'revert_auto',
+        status: 'completed',
+        value_bulk: { action: 'revert_auto', processed: 3, changed: 2, queued: 1, skipped: 0, errors: 0 },
+      }),
+    ]
+    renderSection()
+    await advance(0)
+    await advance(0)
+    expect(screen.getByRole('button', { name: 'Undoing corrections …' })).toBeDisabled()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+    await advance(2_000)
+    expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '3 values reset' })
+    expect(screen.getByRole('button', { name: 'Undo automatic corrections' })).toBeEnabled()
+  })
+
+  it('does not re-attach to another running bulk action', async () => {
+    server.activeJobs = [{ id: 'job-ack', job_type: 'value_bulk', status: 'running' }]
+    server.jobs = [bulkJob({ id: 'job-ack', action: 'acknowledge' })]
+    renderSection()
+    await advance(0)
+    await advance(0)
+    expect(server.jobCalls).toBe(1)
+    expect(screen.getByRole('button', { name: 'Undo automatic corrections' })).toBeEnabled()
+    await advance(10_000)
+    expect(server.jobCalls).toBe(1)
   })
 })

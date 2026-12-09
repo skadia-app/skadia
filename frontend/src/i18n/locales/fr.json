@@ -368,8 +368,7 @@
       "skippedWarning_other": "{{count}} activités n'ont pas été exportées (pas de fichier d'origine ou export impossible). Détails dans missing.txt à l'intérieur du ZIP.",
       "originalFiles": "fichiers originaux",
       "loading": "Chargement...",
-      "download": "Télécharger",
-      "downloadZip": "Télécharger en ZIP"
+      "download": "Télécharger"
     },
     "openTabsDialog": {
       "title_one": "Ouvrir 1 activité",
@@ -3650,7 +3649,6 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (fichiers originaux)",
       "downloadOriginal": "Télécharger l'original",
-      "exportAs": "Exporter en {{format}}",
       "downloadOriginalFormat": "Fichier d'origine ({{format}})",
       "exportAsCorrected": "Exporter en {{format}} (avec corrections)"
     },
@@ -4031,7 +4029,7 @@
       },
       "value_check": {
         "label": "Vérifier les valeurs de l'appareil",
-        "description": "Vérifie la distance, le dénivelé et le temps de déplacement des activités enregistrées pour détecter des valeurs d'appareil invraisemblables, sans relire les fichiers. Tu vois d'abord un aperçu ; tes propres décisions restent inchangées."
+        "description": "Vérifie la distance, le dénivelé et le temps en mouvement des activités enregistrées pour détecter des valeurs d'appareil peu plausibles, sans relire les fichiers. Tu vois d'abord un aperçu ; tes propres décisions restent inchangées."
       }
     }
   },
@@ -10288,18 +10286,6 @@
       "moving_time_device_speed": "Déduit de la vitesse de l'appareil",
       "unknownCode": "Remarque inconnue"
     },
-    "eligibility": {
-      "no_streams": "Aucune donnée d'enregistrement disponible",
-      "manual": "Activité créée manuellement",
-      "multisport_parent": "Activité multisport ; les valeurs se trouvent sur ses parties",
-      "pool_swim": "La natation en piscine n'est pas vérifiée",
-      "open_water": "Eau libre : les valeurs ne sont vérifiées que sous forme de suggestions",
-      "virtual_or_indoor": "Activité virtuelle ou en salle",
-      "no_gps": "Aucune donnée GPS",
-      "no_altitude": "Aucune donnée d'altitude",
-      "distance_sensor": "La distance provient d'un capteur, pas du GPS",
-      "unknownCode": "Non vérifié"
-    },
     "notice": {
       "title": {
         "auto": "{{metric}} : correction automatique, {{from}} → {{to}}",
@@ -10322,9 +10308,13 @@
         "reapplyDem": "Réappliquer le modèle d'élévation",
         "openEditor": "Ouvrir dans l'éditeur",
         "refreshStatus": "Actualiser l'état",
-        "openPart2": "Ouvrir la partie 2"
+        "openPart2": "Ouvrir la partie 2",
+        "dismiss": "Masquer"
       },
       "liftIncluded": "Les valeurs incluent le tronçon de remontée ; les indicateurs ci-dessus en déduisent {{lift}}.",
+      "liftIncludedElevation": "Les valeurs incluent la montée et la descente en remontée mécanique ; les indicateurs ci-dessus en déduisent {{ascent}} de montée et {{descent}} de descente.",
+      "liftIncludedAscent": "Les valeurs incluent la montée en remontée mécanique ; les indicateurs ci-dessus en déduisent {{ascent}} de montée.",
+      "liftIncludedDescent": "Les valeurs incluent la descente en remontée mécanique ; les indicateurs ci-dessus en déduisent {{descent}} de descente.",
       "started": "{{metric}} : changement en cours en arrière-plan.",
       "lossLine": "Descente : {{from}} → {{to}}"
     },
@@ -10428,16 +10418,6 @@
       "applyDone": "La règle a été appliquée.",
       "applyBusy": "Une vérification est déjà en cours. Attends qu'elle soit terminée.",
       "noActivities": "Cet appareil n'a aucune activité.",
-      "count": {
-        "deviceRule_one": "{{count}} activité sera corrigée par la règle",
-        "deviceRule_other": "{{count}} activités seront corrigées par la règle",
-        "auto_one": "{{count}} activité sera corrigée automatiquement",
-        "auto_other": "{{count}} activités seront corrigées automatiquement",
-        "hints_one": "{{count}} activité recevra une suggestion",
-        "hints_other": "{{count}} activités recevront une suggestion",
-        "removals_one": "{{count}} activité sera rétablie à la valeur importée",
-        "removals_other": "{{count}} activités seront rétablies à la valeur importée"
-      },
       "noChanges": "Rien ne change pour les activités existantes.",
       "applyFailed": "La règle n'a pas pu être appliquée aux activités existantes.",
       "saveFailed": "La règle d'appareil n'a pas pu être enregistrée.",
@@ -10455,9 +10435,9 @@
       "policyHelp": {
         "none": "Suit le réglage général de la correction automatique.",
         "strict": "Corrige automatiquement les valeurs impossibles et peu plausibles vers la source calculée si sa qualité est bonne, même si la correction automatique est désactivée en général.",
-        "trust": "Ne corrige rien automatiquement et n'affiche une suggestion que pour les valeurs impossibles."
+        "trust": "Ne corrige rien automatiquement et n'affiche une remarque que pour les valeurs impossibles."
       },
-      "firmware": "Firmware",
+      "firmware": "Firmware : <version>{{version}}</version>",
       "loadFailed": "Les règles de l'appareil n'ont pas pu être chargées.",
       "applyOffer": "Enregistré. Les activités existantes de cet appareil ne changent que lorsque tu leur appliques les règles.",
       "applyOpen": "Appliquer aux activités existantes …"
@@ -10466,7 +10446,7 @@
       "title": "Vérification des valeurs",
       "description": "Vérifie la distance, le dénivelé et le temps en mouvement des activités importées pour détecter des valeurs impossibles.",
       "autoCorrection": "Corriger automatiquement les valeurs impossibles",
-      "autoCorrectionHelp": "Si l'option est désactivée, seules des suggestions apparaissent. Chaque correction peut être annulée dans l'activité.",
+      "autoCorrectionHelp": "Si l'option est désactivée, seules des remarques apparaissent. Chaque correction peut être annulée dans l'activité.",
       "revertAll": "Annuler les corrections automatiques",
       "revertAllConfirm": "Rétablir toutes les valeurs corrigées automatiquement à la valeur importée ? Tes propres décisions et les règles d'appareil sont conservées.",
       "revertAllRunning": "Annulation des corrections …",
@@ -10478,19 +10458,21 @@
       "revertAllErrors_other": "{{count}} valeurs n'ont pas pu être rétablies."
     },
     "list": {
-      "filter": "Vérification des valeurs en attente",
       "bulkConfirm": "Confirmer les corrections automatiques",
-      "bulkConfirmHelp": "Confirme toutes les corrections automatiques en attente ; les suggestions restent inchangées.",
+      "bulkConfirmHelp": "Confirme toutes les corrections automatiques en attente ; les remarques restent inchangées.",
       "bulkApply": "Appliquer les suggestions",
       "bulkApplyHelp": "Applique la suggestion de chaque remarque en attente ; les corrections automatiques restent inchangées.",
-      "bulkIgnore": "Ignorer les suggestions",
-      "bulkIgnoreHelp": "Conserve la valeur importée pour chaque suggestion en attente ; les corrections automatiques restent inchangées.",
+      "bulkIgnore": "Ignorer les remarques",
+      "bulkIgnoreHelp": "Conserve la valeur importée pour chaque remarque en attente ; les corrections automatiques restent inchangées.",
       "bulkRunning": "Traitement des valeurs …",
       "bulkNone": "Il n'y a rien à traiter.",
       "allOpen": "Tous les éléments en attente (toutes les activités)",
       "bulkDone_one": "{{count}} valeur traitée",
       "bulkDone_other": "{{count}} valeurs traitées",
-      "bulkSkipped": "{{count}} ignoré(s)",
+      "bulkSkipped_one": "{{count}} valeur a été laissée de côté.",
+      "bulkSkipped_other": "{{count}} valeurs ont été laissées de côté.",
+      "bulkErrors_one": "{{count}} valeur n'a pas pu être traitée.",
+      "bulkErrors_other": "{{count}} valeurs n'ont pas pu être traitées.",
       "allOpenScope": "Concerne toutes les activités de ton compte ; les autres filtres de la liste ne sont pas pris en compte.",
       "selectionLabel": "Vérification des valeurs des activités sélectionnées",
       "bulkConfirmHelpSelected": "Confirme les corrections automatiques en attente des activités sélectionnées ; les remarques restent inchangées.",
@@ -10523,11 +10505,13 @@
       "exclusiveNote": "S'exécute seule ; les autres zones sont désactivées pendant ce temps.",
       "previewButton": "Calculer l'aperçu",
       "dialogTitle": "Vérifier les valeurs de l'appareil",
-      "previewRunning": "Calcul de l'aperçu … {{current}} sur {{total}} activités",
+      "previewRunning": "Calcul de l'aperçu …",
       "previewSummary_one": "{{count}} activité vérifiée.",
       "previewSummary_other": "{{count}} activités vérifiées.",
+      "filterPart": "{{label}} : {{value}}",
       "startButton": "Lancer la vérification",
-      "applying": "Vérification des valeurs … {{current}} sur {{total}}",
+      "applying": "Vérification des valeurs …",
+      "progressCount": "{{current}} sur {{total}} activités",
       "applyingBackground": "Tu peux quitter la page ; la progression s'affiche dans l'indicateur de tâches.",
       "done": "Vérification terminée.",
       "cancel": "Annuler",
@@ -10536,6 +10520,7 @@
       "previewCancelled": "Aperçu annulé.",
       "busyWorkshop": "Une vérification de l'atelier est déjà en cours.",
       "busyDeviceRule": "Une règle d'appareil est en cours d'application aux activités existantes.",
+      "busyOther": "Une autre vérification est déjà en cours.",
       "cancelOtherTitle": "Annuler l'autre vérification ?",
       "cancelOtherMessage": "Les activités déjà vérifiées conservent leur résultat, le reste ne sera plus vérifié.",
       "failed": "La vérification a échoué.",
@@ -10553,18 +10538,18 @@
     },
     "run": {
       "count": {
-        "changed_one": "Au total, la distance, le dénivelé ou le temps de déplacement change pour {{count}} activité",
-        "changed_other": "Au total, la distance, le dénivelé ou le temps de déplacement change pour {{count}} activités",
+        "changed_one": "Au total, la distance, le dénivelé ou le temps en mouvement change pour {{count}} activité",
+        "changed_other": "Au total, la distance, le dénivelé ou le temps en mouvement change pour {{count}} activités",
         "deviceRule_one": "dont {{count}} par règle d'appareil",
         "deviceRule_other": "dont {{count}} par règle d'appareil",
         "auto_one": "dont {{count}} corrigée automatiquement",
         "auto_other": "dont {{count}} corrigées automatiquement",
         "removals_one": "{{count}} activité est rétablie à la valeur importée",
         "removals_other": "{{count}} activités sont rétablies à la valeur importée",
-        "newHints_one": "{{count}} activité reçoit un nouvel avertissement",
-        "newHints_other": "{{count}} activités reçoivent un nouvel avertissement",
-        "hints_one": "Ensuite, {{count}} activité affiche un avertissement",
-        "hints_other": "Ensuite, {{count}} activités affichent un avertissement"
+        "newHints_one": "{{count}} activité reçoit une nouvelle remarque",
+        "newHints_other": "{{count}} activités reçoivent une nouvelle remarque",
+        "hints_one": "Ensuite, {{count}} activité affiche une remarque",
+        "hints_other": "Ensuite, {{count}} activités affichent une remarque"
       }
     }
   },

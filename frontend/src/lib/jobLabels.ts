@@ -120,6 +120,15 @@ export function getJobPhaseLabel(phase: string): string {
   return i18n.t('jobs.phase.unknownCode')
 }
 
+// Phases the job list names for every job type: a value re-check preview
+// must not read as a run that changes data.
+const JOB_ROW_PHASES = new Set(['value_check_preview'])
+
+/** The phase label a job row shows under its type label, or null. */
+export function getJobRowPhaseLabel(job: Pick<ActiveJob, 'phase'>): string | null {
+  return job.phase && JOB_ROW_PHASES.has(job.phase) ? getJobPhaseLabel(job.phase) : null
+}
+
 export function getJobMessageLabel(job: Pick<ActiveJob, 'message_code' | 'params'>): string | null {
   if (!job.message_code || !i18n.exists(job.message_code)) {
     return null

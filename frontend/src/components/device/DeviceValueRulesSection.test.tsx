@@ -6,6 +6,7 @@ import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import type { Device } from '@/api/hardware'
 import type { DeviceValueRule, ValueJob, ValueMetricCounts } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
@@ -60,11 +61,11 @@ function checkJob(id: string, overrides: Partial<ValueJob> = {}): ValueJob {
   }
 }
 
-function doneCheckJob(id: string, activities: ValueMetricCounts, dryRun: boolean): ValueJob {
+function doneCheckJob(id: string, activities: ValueMetricCounts, dryRun: boolean, changed: number): ValueJob {
   return checkJob(id, {
     status: 'completed',
     progress_current: 4,
-    value_check: { dry_run: dryRun, processed: 4, changed: 0, errors: 0, activities },
+    value_check: { dry_run: dryRun, processed: 4, changed, errors: 0, activities },
   })
 }
 
@@ -88,6 +89,8 @@ function routeApi(path: string, opts?: { method?: string; body?: Record<string, 
     server.rules = server.rules.filter(r => r.metric !== ruleMatch[1])
     return Promise.resolve(null)
   }
+  const cancel = path.match(/^\/value-jobs\/([^/]+)\/cancel$/)
+  if (cancel && method === 'POST') return Promise.resolve(checkJob(cancel[1], { status: 'cancelled' }))
   if (path.startsWith('/value-jobs/')) {
     const id = path.slice('/value-jobs/'.length)
     const answers = server.jobs[id] ?? []
@@ -145,6 +148,13 @@ function writeCalls() {
     .map(([path, opts]) => [opts?.method, path, opts?.body])
 }
 
+/** Picks a policy and saves it (picking alone only stages it). */
+function choose(label: string, value: string) {
+  const select = screen.getByLabelText(label)
+  fireEvent.change(select, { target: { value } })
+  fireEvent.click(within(select.parentElement as HTMLElement).getByRole('button', { name: 'Save' }))
+}
+
 const PREVIEW_COUNTS: ValueMetricCounts = { device_rule: 3, auto: 0, hints: 1, new_hints: 0, removals: 2 }
 
 beforeEach(async () => {
@@ -156,8 +166,8 @@ beforeEach(async () => {
     rules: [rule('elevation', 'trust')],
     applyJob: { dry: 'job-dry', real: 'job-real' },
     jobs: {
-      'job-dry': [checkJob('job-dry'), doneCheckJob('job-dry', PREVIEW_COUNTS, true)],
-      'job-real': [doneCheckJob('job-real', PREVIEW_COUNTS, false)],
+      'job-dry': [checkJob('job-dry'), doneCheckJob('job-dry', PREVIEW_COUNTS, true, 5)],
+      'job-real': [doneCheckJob('job-real', PREVIEW_COUNTS, false, 5)],
     },
     jobCalls: {},
   }
@@ -194,7 +204,7 @@ describe('DeviceValueRulesSection', () => {
     renderSection()
     await advance(0)
 
-    fireEvent.change(screen.getByLabelText('Distance'), { target: { value: 'strict' } })
+    choose('Distance', 'strict')
     await advance(0)
 
     // The change itself starts no job: a keyboard user may be stepping through the options.
@@ -215,9 +225,10 @@ describe('DeviceValueRulesSection', () => {
     await advance(2_000)
     const lines = Array.from(screen.getByRole('dialog').querySelectorAll('li')).map(li => li.textContent)
     expect(lines).toEqual([
-      '3 activities will be corrected by the rule',
-      '1 activity will get a hint',
-      '2 activities will be reset to the imported value',
+      'Distance, elevation or moving time changes for 5 activities in total',
+      '3 of them by device rule',
+      '2 activities are reset to the imported value',
+      'Afterwards 1 activity shows a hint',
     ])
     expect(screen.getByLabelText('Distance')).toHaveValue('strict')
 
@@ -231,12 +242,12 @@ describe('DeviceValueRulesSection', () => {
 
   it('DELETEs the rule on "No rule" and offers the apply as well', async () => {
     server.jobs['job-dry'] = [
-      doneCheckJob('job-dry', { device_rule: 0, auto: 1, hints: 0, new_hints: 0, removals: 2 }, true),
+      doneCheckJob('job-dry', { device_rule: 0, auto: 1, hints: 0, new_hints: 0, removals: 2 }, true, 3),
     ]
     renderSection()
     await advance(0)
 
-    fireEvent.change(screen.getByLabelText('Elevation'), { target: { value: 'none' } })
+    choose('Elevation', 'none')
     await advance(0)
 
     expect(writeCalls()).toEqual([['DELETE', `${BASE}/value-rules/elevation`, undefined]])
@@ -245,8 +256,9 @@ describe('DeviceValueRulesSection', () => {
     await advance(0)
     const lines = Array.from(screen.getByRole('dialog').querySelectorAll('li')).map(li => li.textContent)
     expect(lines).toEqual([
-      '1 activity will be corrected automatically',
-      '2 activities will be reset to the imported value',
+      'Distance, elevation or moving time changes for 3 activities in total',
+      '1 of them corrected automatically',
+      '2 activities are reset to the imported value',
     ])
     expect(screen.getByLabelText('Elevation')).toHaveValue('none')
   })
@@ -254,13 +266,13 @@ describe('DeviceValueRulesSection', () => {
   it('dismisses the offer, and cancelling the dialog applies nothing', async () => {
     renderSection()
     await advance(0)
-    fireEvent.change(screen.getByLabelText('Moving time'), { target: { value: 'trust' } })
+    choose('Moving time', 'trust')
     await advance(0)
     fireEvent.click(screen.getByRole('button', { name: 'No, thanks' }))
     await advance(0)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Distance'), { target: { value: 'trust' } })
+    choose('Distance', 'trust')
     await advance(0)
     fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
     await advance(2_000)
@@ -273,11 +285,42 @@ describe('DeviceValueRulesSection', () => {
     ])
   })
 
+  it('offers the apply when only the total changes, and not for the hint state alone', async () => {
+    const none = { device_rule: 0, auto: 0, hints: 0, new_hints: 0, removals: 0 }
+    server.jobs['job-dry'] = [doneCheckJob('job-dry', none, true, 2)]
+    renderSection()
+    await advance(0)
+    choose('Distance', 'strict')
+    await advance(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
+    await advance(0)
+    let dialog = screen.getByRole('dialog')
+    expect(Array.from(dialog.querySelectorAll('li')).map(li => li.textContent)).toEqual([
+      'Distance, elevation or moving time changes for 2 activities in total',
+    ])
+    expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await advance(0)
+
+    server.applyJob.dry = 'job-dry-2'
+    server.jobs['job-dry-2'] = [doneCheckJob('job-dry-2', { ...none, hints: 3 }, true, 0)]
+    choose('Distance', 'trust')
+    await advance(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
+    await advance(0)
+    dialog = screen.getByRole('dialog')
+    expect(Array.from(dialog.querySelectorAll('li')).map(li => li.textContent)).toEqual([
+      'Afterwards 3 activities show a hint',
+    ])
+    expect(within(dialog).queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Nothing changes for the existing activities.')
+  })
+
   it('says so when the device has no activities', async () => {
     server.applyJob = { dry: '', real: '' }
     renderSection()
     await advance(0)
-    fireEvent.change(screen.getByLabelText('Distance'), { target: { value: 'trust' } })
+    choose('Distance', 'trust')
     await advance(0)
     fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
     await advance(0)
@@ -291,7 +334,7 @@ describe('DeviceValueRulesSection', () => {
     )
     renderSection()
     await advance(0)
-    fireEvent.change(screen.getByLabelText('Distance'), { target: { value: 'strict' } })
+    choose('Distance', 'strict')
     await advance(0)
     expect(mocks.addToast).toHaveBeenCalledWith({
       type: 'error',
@@ -299,7 +342,92 @@ describe('DeviceValueRulesSection', () => {
       duration: 0,
     })
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Distance')).toHaveValue('none')
+    // The choice stays staged with its save button, ready for another try.
+    expect(screen.getByLabelText('Distance')).toHaveValue('strict')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+  })
+
+  it('stages a picked policy: stepping through the options stores nothing until saved', async () => {
+    renderSection()
+    await advance(0)
+    const select = screen.getByLabelText('Distance')
+    fireEvent.change(select, { target: { value: 'strict' } })
+    fireEvent.change(select, { target: { value: 'trust' } })
+    await advance(0)
+    expect(writeCalls()).toEqual([])
+    expect(mocks.addToast).not.toHaveBeenCalled()
+    // The help text explains the staged policy.
+    expect(
+      screen.getAllByText('Corrects nothing automatically and only shows a hint for impossible values.'),
+    ).toHaveLength(2)
+    // Back to the stored policy: nothing to save.
+    fireEvent.change(select, { target: { value: 'none' } })
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: 'trust' } })
+    const save = screen.getByRole('button', { name: 'Save' })
+    save.focus()
+    fireEvent.click(save)
+    // Pressed again while saving: ignored.
+    fireEvent.click(save)
+    await advance(0)
+    expect(writeCalls()).toEqual([['PUT', `${BASE}/value-rules/distance`, { policy: 'trust' }]])
+    expect(screen.getByLabelText('Distance')).toHaveValue('trust')
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+    // The save button is gone: the focus moved to the select of the row.
+    expect(screen.getByLabelText('Distance')).toHaveFocus()
+  })
+
+  it('keeps the apply action available while the device has a rule', async () => {
+    renderSection()
+    await advance(0)
+    // No change in this visit: the stored elevation rule can still be applied.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
+    await advance(0)
+    expect(writeCalls()).toEqual([['POST', `${BASE}/value-rules/apply`, { dry_run: true }]])
+    expect(screen.getByRole('dialog')).toHaveTextContent('Apply rule to existing activities')
+  })
+
+  it('offers no apply action for a device without rules', async () => {
+    server.rules = []
+    renderSection()
+    await advance(0)
+    expect(screen.queryByRole('button', { name: 'Apply to existing activities …' })).not.toBeInTheDocument()
+  })
+
+  it('cancelling during the dry run stops the job, which holds the value-check slot', async () => {
+    renderSection()
+    await advance(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
+    await advance(0)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('Checking activities …')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await advance(0)
+    expect(writeCalls().at(-1)).toEqual(['POST', '/value-jobs/job-dry/cancel', undefined])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('a busy slot closes the dialog for good: it does not come back when the other job ends', async () => {
+    mocks.apiClient.mockImplementation((path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
+      if (path === `${BASE}/value-rules/apply`) {
+        return Promise.reject(new ApiError(409, '', { code: 'already_running', job_id: 'other-1' }))
+      }
+      return routeApi(path, opts)
+    })
+    server.jobs['other-1'] = [checkJob('other-1'), checkJob('other-1', { status: 'completed' })]
+    renderSection()
+    await advance(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
+    await advance(0)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('A check is already running.')
+    await advance(2_000)
+    await advance(2_000)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
 

@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useEffect, useRef, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import {
+  type DeviceValueRule,
   deleteDeviceValueRule,
   listDeviceValueRules,
   putDeviceValueRule,
@@ -14,8 +15,9 @@ import { linkButtonXs, noticeFrame, primaryButtonXs } from '@/components/activit
 import {
   DeviceRuleApplyDialog,
   DeviceRuleApplyStatus,
-  deviceRuleDialogPhase,
+  useDeviceRuleDialog,
 } from '@/components/device/DeviceRuleApplyDialog'
+import { Spinner } from '@/components/ui/Spinner'
 import { useDeviceRuleApply } from '@/hooks/useActivityValueCheck'
 import { metricKey } from '@/lib/valueCheckLabels'
 import { useToast } from '@/lib/toast'
@@ -25,27 +27,42 @@ type PolicyChoice = ValuePolicy | 'none'
 
 const POLICY_CHOICES: readonly PolicyChoice[] = ['none', 'strict', 'trust']
 
+// aria-disabled controls keep the keyboard focus; they ignore input themselves.
+const lockable = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50'
+
 interface DeviceValueRulesSectionProps {
   /** A recording device (`type === 'recorder'`); rules key on the recording device. */
   deviceId: string
 }
 
+interface RuleChange {
+  metric: ValueMetricName
+  choice: PolicyChoice
+}
+
 /**
  * Per-metric value rules of a recording device (none / strict / trust).
- * A stored or removed rule changes no activity by itself: every change offers
- * to apply the rules to the device's existing activities. The offer opens a
- * dialog that runs a dry run (one count line per kind) and applies on
- * confirm. The dialog opens only on that explicit click, never from the
- * select, so changing a rule with the keyboard starts no job.
+ * Picking a policy only stages it: "Speichern" stores it, so stepping
+ * through the options with the arrow keys stores nothing. A stored or
+ * removed rule changes no activity by itself: the section offers to apply
+ * the rules to the device's existing activities, and keeps that action
+ * available while the device has a rule. The action opens a dialog that runs
+ * a dry run (its counts, total first) and applies on confirm.
  */
 export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const { addToast } = useToast()
   const apply = useDeviceRuleApply(deviceId)
-  // After a change: the offer to apply the rules, then the dialog.
+  const dialog = useDeviceRuleDialog(apply)
+  // After a change: the offer to apply the rules.
   const [offerOpen, setOfferOpen] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
+  // Staged policy per metric, until saved or set back to the stored one.
+  const [drafts, setDrafts] = useState<Partial<Record<ValueMetricName, PolicyChoice>>>({})
+  const selectRefs = useRef<Partial<Record<ValueMetricName, HTMLSelectElement | null>>>({})
+  const saveRefs = useRef<Partial<Record<ValueMetricName, HTMLButtonElement | null>>>({})
+  // Set at once on save: the mutation's pending state renders a tick later.
+  const savingRef = useRef(false)
 
   const rules = useQuery({
     queryKey: deviceValueRulesQueryKey(deviceId),
@@ -53,15 +70,26 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
   })
 
   const change = useMutation({
-    mutationFn: async ({ metric, choice }: { metric: ValueMetricName; choice: PolicyChoice }) => {
+    mutationFn: async ({ metric, choice }: RuleChange): Promise<DeviceValueRule | null> => {
       if (choice === 'none') {
         await deleteDeviceValueRule(deviceId, metric)
-      } else {
-        await putDeviceValueRule(deviceId, metric, choice)
+        return null
       }
-      return choice
+      return putDeviceValueRule(deviceId, metric, choice)
     },
-    onSuccess: choice => {
+    onSuccess: (stored, { metric, choice }) => {
+      // Show the stored rule at once; the refetch in onSettled confirms it.
+      qc.setQueryData<DeviceValueRule[]>(deviceValueRulesQueryKey(deviceId), old => [
+        ...(old ?? []).filter(r => r.metric !== metric),
+        ...(stored ? [stored] : []),
+      ])
+      // The save button goes away with the draft: keep the focus on the row.
+      if (document.activeElement === saveRefs.current[metric]) selectRefs.current[metric]?.focus()
+      setDrafts(d => {
+        const next = { ...d }
+        delete next[metric]
+        return next
+      })
       addToast({
         type: 'success',
         title: t(choice === 'none' ? 'valueCheck.deviceRule.deleted' : 'valueCheck.deviceRule.created'),
@@ -74,6 +102,7 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
       addToast({ type: 'error', title: t('valueCheck.deviceRule.saveFailed'), duration: 0 })
     },
     onSettled: () => {
+      savingRef.current = false
       qc.invalidateQueries({ queryKey: deviceValueRulesQueryKey(deviceId) })
     },
   })
@@ -82,22 +111,20 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
   const { phase } = apply
   useEffect(() => {
     if (phase === 'done') qc.invalidateQueries({ queryKey: ['device-activities', deviceId] })
-    // The dialog covers the dry run only; the outcome shows in the section.
-    if (!deviceRuleDialogPhase(phase)) setDialogOpen(false)
   }, [phase, qc, deviceId])
 
   const openDialog = () => {
     setOfferOpen(false)
-    setDialogOpen(true)
-    void apply.start()
-  }
-  const closeDialog = () => {
-    setDialogOpen(false)
-    apply.reset()
+    dialog.openAndStart()
   }
 
   const jobActive = phase === 'checking' || phase === 'applying'
-  const disabled = !rules.isSuccess || change.isPending || jobActive
+  // Rules stay as they are while a check or apply runs on them.
+  const selectsDisabled = !rules.isSuccess || jobActive
+  const saving = change.isPending
+  const offerShown = offerOpen && phase === 'idle'
+  const hasRules = (rules.data?.length ?? 0) > 0
+  const applyLocked = !rules.isSuccess || jobActive || saving
 
   return (
     <section
@@ -121,36 +148,72 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
           {VALUE_METRICS.map(metric => {
             const rule = rules.data?.find(r => r.metric === metric)
             const current: PolicyChoice = rule?.policy ?? 'none'
+            const draft = drafts[metric] ?? current
+            const dirty = draft !== current
+            const savingThis = saving && change.variables?.metric === metric
             const selectId = `device-value-rule-${metric}`
+            const save = () => {
+              if (savingRef.current || !dirty) return
+              savingRef.current = true
+              change.mutate({ metric, choice: draft })
+            }
             return (
               <div key={metric} className="grid gap-x-6 gap-y-1.5 py-3 first:pt-0 last:pb-0 sm:grid-cols-[10rem_1fr]">
                 <label htmlFor={selectId} className="pt-1.5 text-sm font-medium text-neutral-800 dark:text-neutral-200">
                   {t(metricKey(metric))}
                 </label>
                 <div className="min-w-0">
-                  <select
-                    id={selectId}
-                    value={current}
-                    disabled={disabled}
-                    onChange={e => {
-                      const choice = e.target.value as PolicyChoice
-                      if (choice === current) return
-                      change.mutate({ metric, choice })
-                    }}
-                    className="block w-full max-w-xs cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {POLICY_CHOICES.map(choice => (
-                      <option key={choice} value={choice}>
-                        {t(`valueCheck.deviceRules.policy.${choice}`)}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      id={selectId}
+                      ref={el => {
+                        selectRefs.current[metric] = el
+                      }}
+                      value={draft}
+                      disabled={selectsDisabled}
+                      aria-disabled={saving || undefined}
+                      onChange={e => {
+                        if (saving) return
+                        const choice = e.target.value as PolicyChoice
+                        setDrafts(d => ({ ...d, [metric]: choice }))
+                      }}
+                      className={cn(
+                        'block w-full max-w-xs cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed',
+                        lockable,
+                      )}
+                    >
+                      {POLICY_CHOICES.map(choice => (
+                        <option key={choice} value={choice}>
+                          {t(`valueCheck.deviceRules.policy.${choice}`)}
+                        </option>
+                      ))}
+                    </select>
+                    {dirty && !selectsDisabled && (
+                      <button
+                        type="button"
+                        ref={el => {
+                          saveRefs.current[metric] = el
+                        }}
+                        className={cn(primaryButtonXs, lockable, 'inline-flex items-center gap-1.5')}
+                        aria-disabled={saving || undefined}
+                        onClick={save}
+                      >
+                        {savingThis && <Spinner className="h-3.5 w-3.5" />}
+                        {t('common.save')}
+                      </button>
+                    )}
+                  </div>
                   <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                    {t(`valueCheck.deviceRules.policyHelp.${current}`)}
+                    {t(`valueCheck.deviceRules.policyHelp.${draft}`)}
                   </p>
                   {rule?.firmware != null && (
                     <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-                      {t('valueCheck.deviceRules.firmware')}: <span className="font-mono">{rule.firmware}</span>
+                      <Trans
+                        t={t}
+                        i18nKey="valueCheck.deviceRules.firmware"
+                        values={{ version: rule.firmware }}
+                        components={{ version: <span className="font-mono" /> }}
+                      />
                     </p>
                   )}
                 </div>
@@ -160,21 +223,36 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
         </div>
       )}
 
-      {offerOpen && phase === 'idle' && (
-        <div role="status" className={cn(noticeFrame.neutral, 'mt-4 px-3 py-2 text-sm')}>
-          <p className="text-neutral-800 dark:text-neutral-200">{t('valueCheck.deviceRules.applyOffer')}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <button type="button" className={primaryButtonXs} disabled={disabled} onClick={openDialog}>
+      {(offerShown || hasRules) && (
+        // One action, quiet while the rules are unchanged; framed as an offer
+        // right after a change. The same button in both states keeps the focus.
+        <div className={cn('mt-4', offerShown && cn(noticeFrame.neutral, 'px-3 py-2 text-sm'))}>
+          {offerShown && (
+            <p role="status" className="text-neutral-800 dark:text-neutral-200">
+              {t('valueCheck.deviceRules.applyOffer')}
+            </p>
+          )}
+          <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2', offerShown && 'mt-2')}>
+            <button
+              type="button"
+              className={cn(offerShown ? primaryButtonXs : linkButtonXs, lockable)}
+              aria-disabled={applyLocked || undefined}
+              onClick={() => {
+                if (!applyLocked) openDialog()
+              }}
+            >
               {t('valueCheck.deviceRules.applyOpen')}
             </button>
-            <button type="button" className={linkButtonXs} onClick={() => setOfferOpen(false)}>
-              {t('valueCheck.deviceRule.dismiss')}
-            </button>
+            {offerShown && (
+              <button type="button" className={linkButtonXs} onClick={() => setOfferOpen(false)}>
+                {t('valueCheck.deviceRule.dismiss')}
+              </button>
+            )}
           </div>
         </div>
       )}
       <DeviceRuleApplyStatus apply={apply} className="mt-4" />
-      {dialogOpen && deviceRuleDialogPhase(phase) && <DeviceRuleApplyDialog apply={apply} onClose={closeDialog} />}
+      {dialog.open && <DeviceRuleApplyDialog apply={apply} onClose={dialog.close} />}
     </section>
   )
 }

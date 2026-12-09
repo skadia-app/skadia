@@ -368,8 +368,7 @@
       "skippedWarning_other": "{{count}} actividades no se exportaron (sin archivo original o no exportables). Los detalles están en missing.txt dentro del ZIP.",
       "originalFiles": "archivos originales",
       "loading": "Cargando...",
-      "download": "Descargar",
-      "downloadZip": "Descargar como ZIP"
+      "download": "Descargar"
     },
     "openTabsDialog": {
       "title_one": "Abrir 1 actividad",
@@ -3650,7 +3649,6 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (archivos originales)",
       "downloadOriginal": "Descargar original",
-      "exportAs": "Exportar como {{format}}",
       "downloadOriginalFormat": "Archivo original ({{format}})",
       "exportAsCorrected": "Exportar como {{format}} (con correcciones)"
     },
@@ -10288,18 +10286,6 @@
       "moving_time_device_speed": "Derivado de la velocidad del dispositivo",
       "unknownCode": "Nota desconocida"
     },
-    "eligibility": {
-      "no_streams": "No hay datos de grabación disponibles",
-      "manual": "Actividad creada manualmente",
-      "multisport_parent": "Actividad multideporte; los valores están en sus partes",
-      "pool_swim": "La natación en piscina no se comprueba",
-      "open_water": "Aguas abiertas: los valores solo se comprueban como avisos",
-      "virtual_or_indoor": "Actividad virtual o en interior",
-      "no_gps": "Sin datos GPS",
-      "no_altitude": "Sin datos de altitud",
-      "distance_sensor": "La distancia procede de un sensor, no del GPS",
-      "unknownCode": "No se comprueba"
-    },
     "notice": {
       "title": {
         "auto": "{{metric}}: corrección automática, {{from}} → {{to}}",
@@ -10322,9 +10308,13 @@
         "reapplyDem": "Volver a aplicar el modelo de elevación",
         "openEditor": "Abrir en el editor",
         "refreshStatus": "Actualizar estado",
-        "openPart2": "Abrir la parte 2"
+        "openPart2": "Abrir la parte 2",
+        "dismiss": "Ocultar"
       },
       "liftIncluded": "Los valores incluyen el tramo en remonte; los indicadores de arriba descuentan {{lift}}.",
+      "liftIncludedElevation": "Los valores incluyen el ascenso y el descenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso y {{descent}} de descenso.",
+      "liftIncludedAscent": "Los valores incluyen el ascenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso.",
+      "liftIncludedDescent": "Los valores incluyen el descenso en remonte; los indicadores de arriba descuentan {{descent}} de descenso.",
       "started": "{{metric}}: cambio en curso en segundo plano.",
       "lossLine": "Descenso: {{from}} → {{to}}"
     },
@@ -10428,16 +10418,6 @@
       "applyDone": "La regla se ha aplicado.",
       "applyBusy": "Ya hay una comprobación en curso. Espera a que termine.",
       "noActivities": "Este dispositivo no tiene actividades.",
-      "count": {
-        "deviceRule_one": "{{count}} actividad se corregirá con la regla",
-        "deviceRule_other": "{{count}} actividades se corregirán con la regla",
-        "auto_one": "{{count}} actividad se corregirá automáticamente",
-        "auto_other": "{{count}} actividades se corregirán automáticamente",
-        "hints_one": "{{count}} actividad recibirá un aviso",
-        "hints_other": "{{count}} actividades recibirán un aviso",
-        "removals_one": "{{count}} actividad volverá al valor importado",
-        "removals_other": "{{count}} actividades volverán al valor importado"
-      },
       "noChanges": "Nada cambia en las actividades existentes.",
       "applyFailed": "No se pudo aplicar la regla a las actividades existentes.",
       "saveFailed": "No se pudo guardar la regla del dispositivo.",
@@ -10457,7 +10437,7 @@
         "strict": "Corrige automáticamente los valores imposibles y poco plausibles con la fuente calculada si su calidad es buena, aunque la corrección automática esté desactivada en general.",
         "trust": "No corrige nada automáticamente y solo muestra un aviso para valores imposibles."
       },
-      "firmware": "Firmware",
+      "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "No se pudieron cargar las reglas del dispositivo.",
       "applyOffer": "Guardado. Las actividades existentes de este dispositivo solo cambian cuando les aplicas las reglas.",
       "applyOpen": "Aplicar a las actividades existentes …"
@@ -10478,7 +10458,6 @@
       "revertAllErrors_other": "No se pudieron restablecer {{count}} valores."
     },
     "list": {
-      "filter": "Comprobación de valores abierta",
       "bulkConfirm": "Confirmar las correcciones automáticas",
       "bulkConfirmHelp": "Confirma todas las correcciones automáticas abiertas; los avisos no cambian.",
       "bulkApply": "Aplicar las sugerencias",
@@ -10490,7 +10469,10 @@
       "allOpen": "Todos los elementos abiertos (todas las actividades)",
       "bulkDone_one": "{{count}} valor procesado",
       "bulkDone_other": "{{count}} valores procesados",
-      "bulkSkipped": "{{count}} omitidos",
+      "bulkSkipped_one": "Se omitió {{count}} valor.",
+      "bulkSkipped_other": "Se omitieron {{count}} valores.",
+      "bulkErrors_one": "No se pudo procesar {{count}} valor.",
+      "bulkErrors_other": "No se pudieron procesar {{count}} valores.",
       "allOpenScope": "Afecta a todas las actividades de tu cuenta; los demás filtros de la lista no se tienen en cuenta.",
       "selectionLabel": "Comprobación de valores de las actividades seleccionadas",
       "bulkConfirmHelpSelected": "Confirma las correcciones automáticas abiertas de las actividades seleccionadas; los avisos no cambian.",
@@ -10523,11 +10505,13 @@
       "exclusiveNote": "Se ejecuta por sí sola; las demás áreas quedan desactivadas.",
       "previewButton": "Calcular vista previa",
       "dialogTitle": "Comprobar valores del dispositivo",
-      "previewRunning": "Calculando vista previa … {{current}} de {{total}} actividades",
+      "previewRunning": "Calculando vista previa …",
       "previewSummary_one": "{{count}} actividad comprobada.",
       "previewSummary_other": "{{count}} actividades comprobadas.",
+      "filterPart": "{{label}}: {{value}}",
       "startButton": "Iniciar comprobación",
-      "applying": "Comprobando valores … {{current}} de {{total}}",
+      "applying": "Comprobando valores …",
+      "progressCount": "{{current}} de {{total}} actividades",
       "applyingBackground": "Puedes salir de la página; el progreso aparece en el indicador de tareas.",
       "done": "Comprobación terminada.",
       "cancel": "Cancelar",
@@ -10536,6 +10520,7 @@
       "previewCancelled": "Vista previa cancelada.",
       "busyWorkshop": "Ya hay una comprobación del taller en curso.",
       "busyDeviceRule": "Se está aplicando una regla de dispositivo a las actividades existentes.",
+      "busyOther": "Ya hay otra comprobación en curso.",
       "cancelOtherTitle": "¿Cancelar la otra comprobación?",
       "cancelOtherMessage": "Las actividades ya comprobadas conservan su resultado; el resto ya no se comprobará.",
       "failed": "La comprobación ha fallado.",

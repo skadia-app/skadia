@@ -1,9 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Undo2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
-import { bulkValueDecisions, isTerminalJobStatus } from '@/api/valueCheck'
+import { bulkValueDecisions, fetchValueJob, isTerminalJobStatus } from '@/api/valueCheck'
 import ConfirmModal from '@/components/ConfirmModal'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
@@ -11,6 +11,8 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useValueJob } from '@/hooks/useActivityValueCheck'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
 import { useToast } from '@/lib/toast'
+import { useActiveJobs } from '@/lib/useActiveJobs'
+import { invalidateAfterValueRun } from '@/lib/valueCheckInvalidation'
 
 /**
  * Value check settings: the global switch for automatic corrections (affects
@@ -22,13 +24,35 @@ export function ValuePlausibilitySettingsSection() {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const { addToast } = useToast()
-  const { settings, isLoading, mutation } = useEnrichmentSettings()
+  const { settings, isLoading, isError, mutation } = useEnrichmentSettings()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [starting, setStarting] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const job = useValueJob(jobId)
 
-  // Default on (spec §8.1) until the settings have loaded.
+  // Re-attach once on mount to a revert that is still running (e.g. after
+  // navigating away). Other bulk actions are not followed here.
+  const { jobs: activeJobs, loaded: activeJobsLoaded } = useActiveJobs()
+  const attachCheckedRef = useRef(false)
+  useEffect(() => {
+    if (attachCheckedRef.current || !activeJobsLoaded) return
+    attachCheckedRef.current = true
+    const running = activeJobs.find(j => j.job_type === 'value_bulk' && j.status === 'running')
+    if (!running) return
+    fetchValueJob(running.id)
+      .then(found => {
+        if (found.action !== 'revert_auto' || found.status !== 'running') return
+        setJobId(current => current ?? found.id)
+      })
+      .catch(() => {
+        // The job indicator still shows it; this section simply does not follow it.
+      })
+  }, [activeJobs, activeJobsLoaded])
+
+  // Automatic correction is on unless the user switched it off, so it reads as
+  // on until the settings have loaded. The switch stays disabled until then,
+  // and when they failed to load: flipping a state the user has never seen
+  // would overwrite the stored one blindly.
   const enabled = settings?.enable_value_auto_correction ?? true
 
   const data = job.data
@@ -37,6 +61,8 @@ export function ValuePlausibilitySettingsSection() {
     setJobId(null)
     if (data.status !== 'completed') {
       addToast({ type: 'error', title: t('valueCheck.settings.revertAllFailed'), duration: 0 })
+      // Items reverted before the job stopped changed.
+      invalidateAfterValueRun(qc)
       return
     }
     const counts = data.value_bulk
@@ -53,9 +79,7 @@ export function ValuePlausibilitySettingsSection() {
       addToast({ type: 'warning', title: t('valueCheck.settings.revertAllErrors', { count: errors }), duration: 0 })
     }
     // Totals of any number of activities may have changed.
-    for (const key of ['activities', 'activities-infinite', 'analytics', 'gear', 'activity', 'activity-value-check']) {
-      qc.invalidateQueries({ queryKey: [key] })
-    }
+    invalidateAfterValueRun(qc)
   }, [jobId, data, addToast, t, qc])
 
   async function startRevert() {
@@ -96,7 +120,7 @@ export function ValuePlausibilitySettingsSection() {
         <Toggle
           checked={enabled}
           onChange={checked => mutation.mutate({ enable_value_auto_correction: checked })}
-          disabled={isLoading || mutation.isPending}
+          disabled={isLoading || isError || mutation.isPending}
           aria-label={t('valueCheck.settings.autoCorrection')}
         />
       </div>

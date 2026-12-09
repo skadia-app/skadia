@@ -368,8 +368,7 @@
       "skippedWarning_other": "{{count}} activities were not exported (no original file or not exportable). Details are in missing.txt inside the ZIP.",
       "originalFiles": "original files",
       "loading": "Loading...",
-      "download": "Download",
-      "downloadZip": "Download as ZIP"
+      "download": "Download"
     },
     "openTabsDialog": {
       "title_one": "Open 1 activity",
@@ -3650,7 +3649,6 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (original files)",
       "downloadOriginal": "Download original",
-      "exportAs": "Export as {{format}}",
       "downloadOriginalFormat": "Original file ({{format}})",
       "exportAsCorrected": "Export as {{format}} (with corrections)"
     },
@@ -4031,7 +4029,7 @@
       },
       "value_check": {
         "label": "Check device values",
-        "description": "Checks distance, elevation gain and moving time of stored activities for implausible device values without re-reading files. You see a preview first; your own decisions stay unchanged."
+        "description": "Checks distance, elevation and moving time of stored activities for implausible device values without re-reading files. You see a preview first; your own decisions stay unchanged."
       }
     }
   },
@@ -10288,18 +10286,6 @@
       "moving_time_device_speed": "Derived from the device speed",
       "unknownCode": "Unknown note"
     },
-    "eligibility": {
-      "no_streams": "No recording data available",
-      "manual": "Manually created activity",
-      "multisport_parent": "Multisport activity; the values are on its parts",
-      "pool_swim": "Pool swimming is not checked",
-      "open_water": "Open water: values are only checked as hints",
-      "virtual_or_indoor": "Virtual or indoor activity",
-      "no_gps": "No GPS data",
-      "no_altitude": "No altitude data",
-      "distance_sensor": "The distance comes from a sensor, not from GPS",
-      "unknownCode": "Not checked"
-    },
     "notice": {
       "title": {
         "auto": "{{metric}} corrected automatically: {{from}} → {{to}}",
@@ -10322,9 +10308,13 @@
         "reapplyDem": "Apply elevation model again",
         "openEditor": "Open in editor",
         "refreshStatus": "Refresh status",
-        "openPart2": "Open part 2"
+        "openPart2": "Open part 2",
+        "dismiss": "Dismiss"
       },
       "liftIncluded": "Values include the lift section; the figures above subtract {{lift}}.",
+      "liftIncludedElevation": "Values include the lift ascent and descent; the figures above subtract {{ascent}} ascent and {{descent}} descent.",
+      "liftIncludedAscent": "Values include the lift ascent; the figures above subtract {{ascent}} ascent.",
+      "liftIncludedDescent": "Values include the lift descent; the figures above subtract {{descent}} descent.",
       "started": "{{metric}} is being changed in the background.",
       "lossLine": "Descent: {{from}} → {{to}}"
     },
@@ -10428,16 +10418,6 @@
       "applyDone": "The rule has been applied.",
       "applyBusy": "A check is already running. Please wait until it has finished.",
       "noActivities": "There are no activities for this device.",
-      "count": {
-        "deviceRule_one": "{{count}} activity will be corrected by the rule",
-        "deviceRule_other": "{{count}} activities will be corrected by the rule",
-        "auto_one": "{{count}} activity will be corrected automatically",
-        "auto_other": "{{count}} activities will be corrected automatically",
-        "hints_one": "{{count}} activity will get a hint",
-        "hints_other": "{{count}} activities will get a hint",
-        "removals_one": "{{count}} activity will be reset to the imported value",
-        "removals_other": "{{count}} activities will be reset to the imported value"
-      },
       "noChanges": "Nothing changes for the existing activities.",
       "applyFailed": "The rule could not be applied to the existing activities.",
       "saveFailed": "The device rule could not be saved.",
@@ -10457,7 +10437,7 @@
         "strict": "Corrects impossible and implausible values automatically to the computed source when its quality is good, even if automatic correction is switched off in general.",
         "trust": "Corrects nothing automatically and only shows a hint for impossible values."
       },
-      "firmware": "Firmware",
+      "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "The device rules could not be loaded.",
       "applyOffer": "Saved. The device's existing activities change only when you apply the rules to them.",
       "applyOpen": "Apply to existing activities …"
@@ -10478,7 +10458,6 @@
       "revertAllErrors_other": "{{count}} values could not be reset."
     },
     "list": {
-      "filter": "Value check open",
       "bulkConfirm": "Confirm automatic corrections",
       "bulkConfirmHelp": "Confirms all open automatic corrections; hints stay unchanged.",
       "bulkApply": "Apply suggestions",
@@ -10490,7 +10469,10 @@
       "allOpen": "All open items (all activities)",
       "bulkDone_one": "{{count}} value processed",
       "bulkDone_other": "{{count}} values processed",
-      "bulkSkipped": "{{count}} skipped",
+      "bulkSkipped_one": "{{count}} value was skipped.",
+      "bulkSkipped_other": "{{count}} values were skipped.",
+      "bulkErrors_one": "{{count}} value could not be processed.",
+      "bulkErrors_other": "{{count}} values could not be processed.",
       "allOpenScope": "Covers every activity in your account; the other list filters are not applied.",
       "selectionLabel": "Value check for the selected activities",
       "bulkConfirmHelpSelected": "Confirms the open automatic corrections of the selected activities; hints stay unchanged.",
@@ -10523,11 +10505,13 @@
       "exclusiveNote": "Runs on its own; the other areas are disabled while it is selected.",
       "previewButton": "Calculate preview",
       "dialogTitle": "Check device values",
-      "previewRunning": "Calculating preview … {{current}} of {{total}} activities",
+      "previewRunning": "Calculating preview …",
       "previewSummary_one": "{{count}} activity checked.",
       "previewSummary_other": "{{count}} activities checked.",
+      "filterPart": "{{label}}: {{value}}",
       "startButton": "Start check",
-      "applying": "Checking device values … {{current}} of {{total}}",
+      "applying": "Checking device values …",
+      "progressCount": "{{current}} of {{total}} activities",
       "applyingBackground": "You can leave this page; progress is shown in the task indicator.",
       "done": "Check finished.",
       "cancel": "Cancel",
@@ -10536,6 +10520,7 @@
       "previewCancelled": "Preview cancelled.",
       "busyWorkshop": "A check from the Workshop is already running.",
       "busyDeviceRule": "A device rule is currently being applied to existing activities.",
+      "busyOther": "Another check is already running.",
       "cancelOtherTitle": "Cancel the other check?",
       "cancelOtherMessage": "Activities already checked keep their result; the rest will no longer be checked.",
       "failed": "The check failed.",
@@ -10553,8 +10538,8 @@
     },
     "run": {
       "count": {
-        "changed_one": "Distance, elevation gain or moving time changes for {{count}} activity in total",
-        "changed_other": "Distance, elevation gain or moving time changes for {{count}} activities in total",
+        "changed_one": "Distance, elevation or moving time changes for {{count}} activity in total",
+        "changed_other": "Distance, elevation or moving time changes for {{count}} activities in total",
         "deviceRule_one": "{{count}} of them by device rule",
         "deviceRule_other": "{{count}} of them by device rule",
         "auto_one": "{{count}} of them corrected automatically",

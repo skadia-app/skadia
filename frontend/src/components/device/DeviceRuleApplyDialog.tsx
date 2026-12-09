@@ -1,37 +1,77 @@
 import { X } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ValueMetricCounts } from '@/api/valueCheck'
 import { type NoticeTone, noticeFrame } from '@/components/activity/valueCheckStyles'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
+import { ValueCheckCountList } from '@/components/valueCheck/ValueCheckCountList'
 import type { useDeviceRuleApply } from '@/hooks/useActivityValueCheck'
+import { useToast } from '@/lib/toast'
+import { canStartValueCheck } from '@/lib/valueCheckCounts'
 import { cn } from '@/lib/utils'
 
 type DeviceRuleApply = ReturnType<typeof useDeviceRuleApply>
-
-const COUNT_KEYS: { field: keyof ValueMetricCounts; key: string }[] = [
-  { field: 'device_rule', key: 'deviceRule' },
-  { field: 'auto', key: 'auto' },
-  { field: 'hints', key: 'hints' },
-  { field: 'removals', key: 'removals' },
-]
 
 /** Phases in which the dialog is shown; the others are reported next to the trigger. */
 export function deviceRuleDialogPhase(phase: DeviceRuleApply['phase']): boolean {
   return phase === 'idle' || phase === 'checking' || phase === 'preview'
 }
 
+/**
+ * Open state of the apply dialog, shared by the device page and the offer at
+ * the activity. The dialog covers the dry run only: once the phase leaves the
+ * dialog phases (busy, none, failed, applying) it is closed for good, so a
+ * later `idle` (another job freed the slot) does not bring it back.
+ */
+export function useDeviceRuleDialog(apply: DeviceRuleApply) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const [open, setOpen] = useState(false)
+  const { phase, requesting, reset, start, cancel } = apply
+
+  useEffect(() => {
+    if (!deviceRuleDialogPhase(phase)) setOpen(false)
+  }, [phase])
+
+  /** Opens the dialog and starts the dry run. */
+  const openAndStart = useCallback(() => {
+    reset()
+    setOpen(true)
+    void start()
+  }, [reset, start])
+
+  /**
+   * Closes without applying. A running dry run holds the user's single
+   * value-check slot, so it is cancelled first (it writes nothing, no
+   * confirmation needed). Ignored while the start request is in flight: its
+   * job is not known yet and could not be cancelled. Returns whether it closed.
+   */
+  const close = useCallback((): boolean => {
+    if (requesting) return false
+    if (phase === 'checking') {
+      void cancel().then(result => {
+        if (result === 'failed') addToast({ type: 'error', title: t('common.unknownError'), duration: 0 })
+      })
+    }
+    setOpen(false)
+    reset()
+    return true
+  }, [requesting, phase, cancel, reset, addToast, t])
+
+  return { open: open && deviceRuleDialogPhase(phase), openAndStart, close }
+}
+
 interface DeviceRuleApplyDialogProps {
   apply: DeviceRuleApply
-  /** Closes the dialog without applying (the dry run changed nothing). */
+  /** Closes the dialog without applying (`useDeviceRuleDialog().close`). */
   onClose: () => void
 }
 
 /**
  * Confirmation for applying a device's value rules to its existing
  * activities. The caller starts the dry run; the dialog shows its progress,
- * then one line per count kind (never summed) and applies on confirm.
+ * then its counts (the total of changed activities first) and applies on
+ * confirm when anything would change.
  * Built on `ModalShell` because `ConfirmModal` takes a plain string message
  * and cannot show the asynchronous counts.
  */
@@ -39,10 +79,13 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
   const counts = apply.phase === 'preview' ? apply.counts : null
-  const countLines = counts ? COUNT_KEYS.filter(c => counts[c.field] > 0) : []
-  const canApply = apply.phase === 'preview' && countLines.length > 0
+  const canApply = canStartValueCheck(counts)
+  // Pressed buttons stay focusable (aria-disabled, not disabled): a disabled
+  // button would drop the keyboard focus out of the dialog.
+  const busy = confirming || apply.requesting
 
   const confirm = async () => {
+    if (busy) return
     setConfirming(true)
     try {
       await apply.confirm()
@@ -54,7 +97,7 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
   return (
     <ModalShell
       onClose={() => {
-        if (!confirming) onClose()
+        if (!busy) onClose()
       }}
       maxWidth="max-w-sm"
     >
@@ -64,15 +107,10 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
         </h2>
         <div className="text-sm text-neutral-600 dark:text-neutral-400" aria-live="polite">
           {apply.phase === 'preview' ? (
-            countLines.length > 0 ? (
-              <ul className="list-disc space-y-1 pl-5">
-                {countLines.map(c => (
-                  <li key={c.field}>{t(`valueCheck.deviceRule.count.${c.key}`, { count: counts?.[c.field] ?? 0 })}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>{t('valueCheck.deviceRule.noChanges')}</p>
-            )
+            <div className="space-y-2">
+              {counts && <ValueCheckCountList counts={counts} />}
+              {!canApply && <p>{t('valueCheck.deviceRule.noChanges')}</p>}
+            </div>
           ) : (
             <p className="flex items-center gap-2">
               <Spinner className="h-4 w-4 text-accent-DEFAULT" />
@@ -82,19 +120,23 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button
+            key="close"
             type="button"
-            onClick={onClose}
-            disabled={confirming}
-            className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+            onClick={() => {
+              if (!busy) onClose()
+            }}
+            aria-disabled={busy || undefined}
+            className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 transition-colors"
           >
             {canApply || apply.phase !== 'preview' ? t('common.cancel') : t('valueCheck.deviceRule.close')}
           </button>
           {canApply && (
             <button
+              key="apply"
               type="button"
               onClick={() => void confirm()}
-              disabled={confirming}
-              className="cursor-pointer flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              aria-disabled={busy || undefined}
+              className="cursor-pointer flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors"
             >
               {confirming && <Spinner className="h-4 w-4" />}
               {t('valueCheck.deviceRule.applyConfirm')}
@@ -139,6 +181,10 @@ export function DeviceRuleApplyStatus({
       break
     case 'none':
       body = t('valueCheck.deviceRule.noActivities')
+      break
+    case 'cancelled':
+      // Only another flow cancels a device-rule run (the Workshop's cancel of a busy run).
+      body = t('valueCheck.workshop.cancelled')
       break
     case 'busy':
       tone = 'warning'

@@ -10,6 +10,7 @@ import { useToast } from '@/lib/toast'
 import { updateActivity, reprocessActivity, ungroupActivity, type ExportFormat } from '@/api/activities'
 import { revertFusion } from '@/api/fusion'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
+import { invalidateValueCheck } from '@/lib/valueCheckInvalidation'
 import { getRouteDraftFromActivity } from '@/api/routes'
 import { apiDownload } from '@/api/client'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -177,6 +178,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['lift-candidates', activity.id] })
+      invalidateValueCheck(queryClient, activity.id)
       setReprocessState('success')
       setTimeout(() => setReprocessState('idle'), 2000)
     },

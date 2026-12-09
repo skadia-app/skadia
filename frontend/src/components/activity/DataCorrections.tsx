@@ -210,6 +210,38 @@ export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }:
   )
 }
 
+/**
+ * Request that keeps the current source of a metric and only clears its
+ * failed change: a decision answered at once cancels the metric's failed
+ * transition. Null when keeping the source would itself start a job (the
+ * recorded altitude under the elevation model, the elevation model before it
+ * is applied, an unknown imported distance) or needs a sibling not known.
+ */
+export function keepCurrentRequest(
+  metric: ValueMetricName,
+  state: ValueMetricState,
+): { source: ValueSource; source_activity_id?: string } | null {
+  const source = state.effective_source
+  const demApplied = state.dem_availability?.applied ?? false
+  if (source === 'group') {
+    const sibling = state.decision?.source === 'group' ? state.decision.source_activity_id : undefined
+    return sibling ? { source, source_activity_id: sibling } : null
+  }
+  if (metric === 'elevation' && (source === 'dem' ? !demApplied : demApplied)) return null
+  if (metric === 'distance' && source === 'file' && state.file_origin == null) return null
+  return { source }
+}
+
+/**
+ * Sibling a failed change to the group pointed at: the transition does not
+ * name it, so only the decided sibling or the group's only candidate qualify.
+ */
+export function failedGroupTarget(state: ValueMetricState): string | null {
+  if (state.decision?.source === 'group' && state.decision.source_activity_id) return state.decision.source_activity_id
+  const siblings = state.candidates.filter(c => c.source === 'group' && c.source_activity_id)
+  return siblings.length === 1 ? (siblings[0].source_activity_id ?? null) : null
+}
+
 /** Key of the option a source points at (group options by sibling id). */
 function optionKeyFor(options: SourceOption[], source: ValueSource, sourceActivityId?: string): string {
   return (
@@ -236,34 +268,62 @@ function SourceSelector({
     memberIds: recordingGroup?.members.map(m => m.activity_id),
     parentId: activity.parent_id,
   })
-  // Option the request in flight goes to, for its spinner ('' for none).
-  const [requested, setRequested] = useState<{ metric: ValueMetricName; key: string } | null>(null)
+  // Option each request in flight goes to, for its spinner ('' for none).
+  const [requested, setRequested] = useState<Partial<Record<ValueMetricName, string>>>({})
   // Option marked per metric and not applied yet.
   const [marked, setMarked] = useState<Partial<Record<ValueMetricName, string>>>({})
   const groupRefs = useRef<Partial<Record<ValueMetricName, HTMLFieldSetElement | null>>>({})
-  const inFlightMetric = decision.pendingMetric
-  const lastInFlight = useRef<ValueMetricName | null>(null)
-  // When a request settles, the marked option is done (applied, or reported
-  // by a toast) and the apply button goes away: keep the keyboard focus in
-  // the metric's group instead of letting it fall back to the page.
+  // Metrics with a request in flight, as a stable key for the effect below.
+  const inFlightKey = VALUE_METRICS.filter(m => decision.pendingMetrics.has(m)).join(',')
+  const lastInFlight = useRef<ReadonlySet<string>>(new Set())
+  // When a metric's request settles, its marked option is done (applied, or
+  // reported by a toast) and the apply button goes away: keep the keyboard
+  // focus in the metric's group instead of letting it fall back to the page.
+  // Each metric settles on its own; another metric still in flight stays locked.
   useEffect(() => {
-    const settled = lastInFlight.current
-    lastInFlight.current = inFlightMetric
-    if (!settled || settled === inFlightMetric) return
+    const now = new Set(inFlightKey ? inFlightKey.split(',') : [])
+    const settled = VALUE_METRICS.filter(m => lastInFlight.current.has(m) && !now.has(m))
+    lastInFlight.current = now
+    if (settled.length === 0) return
     setMarked(prev => {
       const next = { ...prev }
-      delete next[settled]
+      for (const m of settled) delete next[m]
       return next
     })
-    const group = groupRefs.current[settled]
+    setRequested(prev => {
+      const next = { ...prev }
+      for (const m of settled) delete next[m]
+      return next
+    })
     const active = document.activeElement
-    if (group && (!active || active === document.body || group.contains(active))) {
-      group.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus()
+    for (const m of settled) {
+      const group = groupRefs.current[m]
+      if (group && (!active || active === document.body || group.contains(active))) {
+        group.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus()
+      }
     }
-  }, [inFlightMetric])
-  const [offer, setOffer] = useState<{ metric: ValueMetricName; policy: ValuePolicy } | null>(null)
+  }, [inFlightKey])
+  // Device-rule offer per metric, after that metric's user decision.
+  const [offers, setOffers] = useState<Partial<Record<ValueMetricName, ValuePolicy>>>({})
   const [dismissed, setDismissed] = useState<ReadonlySet<ValueMetricName>>(new Set())
   const deviceId = activity.recording_device_id ?? null
+  // A closed offer (dismissed, or its apply dialog or status closed) takes
+  // its focused control with it: put the focus back on the metric's choice
+  // instead of letting it fall to the page.
+  const refocusAfterOffer = useRef<ValueMetricName | null>(null)
+  useEffect(() => {
+    const m = refocusAfterOffer.current
+    if (!m || offers[m]) return
+    refocusAfterOffer.current = null
+    const group = groupRefs.current[m]
+    const active = document.activeElement
+    if (group && (!active || active === document.body)) {
+      ;(
+        group.querySelector<HTMLInputElement>('input[type="radio"]:checked') ??
+        group.querySelector<HTMLInputElement>('input[type="radio"]')
+      )?.focus()
+    }
+  }, [offers])
 
   const text = {
     groupName: (aid: string | undefined) =>
@@ -290,11 +350,19 @@ function SourceSelector({
   if (groups.length === 0 && !valueCheck.recompute_pending && !polling.stopped) return null
 
   // After a user decision: offer the matching device rule once per metric.
+  // Each request carries its own callback, so the offer of a metric whose
+  // request ends first survives another metric's request.
   const offerAfter = (metric: ValueMetricName, action: UserDecisionAction) => () => {
     const policy = offeredDevicePolicy(metric, action)
-    if (deviceId && policy && !dismissed.has(metric)) setOffer({ metric, policy })
-    else setOffer(prev => (prev?.metric === metric ? null : prev))
+    setOffers(prev => {
+      const next = { ...prev }
+      if (deviceId && policy && !dismissed.has(metric)) next[metric] = policy
+      else delete next[metric]
+      return next
+    })
   }
+
+  const request = (metric: ValueMetricName, key: string) => setRequested(prev => ({ ...prev, [metric]: key }))
 
   const put = (
     metric: ValueMetricName,
@@ -302,7 +370,7 @@ function SourceSelector({
     body: { source: ValueSource; source_activity_id?: string },
     action?: UserDecisionAction,
   ) => {
-    setRequested({ metric, key })
+    request(metric, key)
     decision.put(metric, body, action ? { onSuccess: offerAfter(metric, action) } : undefined)
   }
 
@@ -316,9 +384,14 @@ function SourceSelector({
       { kind: 'choose', source: o.source },
     )
 
-  const dismissOffer = () => {
-    if (offer) setDismissed(prev => new Set(prev).add(offer.metric))
-    setOffer(null)
+  const dismissOffer = (metric: ValueMetricName) => {
+    refocusAfterOffer.current = metric
+    setDismissed(prev => new Set(prev).add(metric))
+    setOffers(prev => {
+      const next = { ...prev }
+      delete next[metric]
+      return next
+    })
   }
 
   const mark = (metric: ValueMetricName, key: string | null) =>
@@ -392,6 +465,16 @@ function SourceSelector({
       s.file_value == null ? t(sourceKey(m, 'file', null)) : fmt.value(m, s.file_value)
     const reasonText = (s: ValueMetricState) =>
       t(reasonKey(s.reason_code, s.reason_params), fmt.reasonParams(m, s.reason_params))
+    // Hides a failed change by keeping the current source (when that needs no job).
+    const dismissFailure = () => {
+      const keep = keepCurrentRequest(m, valueCheck[m])
+      if (!keep) return
+      actions.push(
+        button(linkButtonXs, 'dismiss', t('valueCheck.notice.actions.dismiss'), () =>
+          put(m, optionKeyFor(options, keep.source, keep.source_activity_id), keep),
+        ),
+      )
+    }
 
     switch (item.kind) {
       case 'split':
@@ -425,6 +508,7 @@ function SourceSelector({
               {t('valueCheck.notice.actions.openEditor')}
             </Link>,
           )
+          dismissFailure()
         }
         break
       }
@@ -438,15 +522,25 @@ function SourceSelector({
           // Repeats the failed removal of the decision.
           actions.push(
             button(linkButtonXs, 'retry', retry, () => {
-              setRequested({ metric: m, key: 'file' })
+              request(m, 'file')
               decision.clear(m)
             }),
           )
-        } else if (tr.target_source && tr.target_source !== 'group') {
-          // A group target needs the sibling, which the transition does not name.
+        } else if (tr.target_source === 'group') {
+          // The transition does not name the sibling: retry only when it is unambiguous.
+          const sibling = failedGroupTarget(valueCheck[m])
+          if (sibling) {
+            actions.push(
+              button(linkButtonXs, 'retry', retry, () =>
+                put(m, optionKeyFor(options, 'group', sibling), { source: 'group', source_activity_id: sibling }),
+              ),
+            )
+          }
+        } else if (tr.target_source) {
           const source = tr.target_source
           actions.push(button(linkButtonXs, 'retry', retry, () => put(m, optionKeyFor(options, source), { source })))
         }
+        dismissFailure()
         break
       }
       case 'fallback': {
@@ -457,7 +551,7 @@ function SourceSelector({
         withLift = true
         actions.push(
           button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
-            setRequested({ metric: m, key: '' })
+            request(m, '')
             decision.acknowledge(m)
           }),
         )
@@ -485,7 +579,7 @@ function SourceSelector({
         withLift = true
         actions.push(
           button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
-            setRequested({ metric: m, key: '' })
+            request(m, '')
             decision.acknowledge(m)
           }),
         )
@@ -543,8 +637,8 @@ function SourceSelector({
       }
     }
 
-    const lift = withLift ? fmt.liftAmount(activity, m) : null
-    if (lift) lines.push(t('valueCheck.notice.liftIncluded', { lift }))
+    const lift = withLift ? fmt.liftNote(activity, m) : null
+    if (lift) lines.push(lift)
 
     return (
       <div className="flex items-start gap-2 px-2 pb-2" data-kind={item.kind}>
@@ -591,14 +685,12 @@ function SourceSelector({
         {groups.map(({ metric, state, item, options }) => {
           const tr = state.transition
           const pendingTransition = tr?.state === 'pending'
-          const inFlight = decision.pendingMetric === metric
+          const inFlight = decision.pendingMetrics.has(metric)
           const locked = state.split_pending || pendingTransition || inFlight
           const markedOption = options.find(o => o.key === marked[metric] && !isSelected(state, o)) ?? null
           // Spinner on the option the change goes to.
           const spinnerKey = inFlight
-            ? requested?.metric === metric
-              ? requested.key
-              : null
+            ? (requested[metric] ?? null)
             : pendingTransition
               ? (options.find(o => o.source === (tr.clear ? 'file' : tr.target_source))?.key ?? null)
               : null
@@ -614,17 +706,16 @@ function SourceSelector({
               </p>,
             )
           }
-          const lift = fmt.liftAmount(activity, metric)
+          const lift = fmt.liftNote(activity, metric)
           const liftInState = item?.kind === 'fallback' || item?.kind === 'correction' || item?.kind === 'hint'
-          if (lift && !liftInState) notes.push(<p key="lift">{t('valueCheck.notice.liftIncluded', { lift })}</p>)
+          if (lift && !liftInState) notes.push(<p key="lift">{lift}</p>)
 
           return (
+            // Focus target of the summary link; the fieldset below names the group once.
             <div
               key={metric}
               id={valueReviewGroupId(metric)}
-              role="group"
               tabIndex={-1}
-              aria-labelledby={legendId}
               className="scroll-mt-20 px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4"
               data-metric={metric}
             >
@@ -670,6 +761,8 @@ function SourceSelector({
                                 : 'hover:bg-neutral-100 dark:hover:bg-neutral-800',
                               o.disabled || locked ? 'cursor-not-allowed' : 'cursor-pointer',
                               o.disabled && 'hover:bg-transparent dark:hover:bg-transparent',
+                              // Locked options are only aria-disabled (focus stays): look disabled anyway.
+                              locked && 'opacity-60',
                             )}
                           >
                             <input
@@ -765,14 +858,13 @@ function SourceSelector({
                 {notes.length > 0 && (
                   <div className="space-y-1 px-2 text-xs text-neutral-500 dark:text-neutral-400">{notes}</div>
                 )}
-                {offer?.metric === metric && deviceId && (
+                {offers[metric] && deviceId && (
                   <DeviceRuleOffer
-                    key={`${offer.metric}-${offer.policy}`}
+                    key={`${metric}-${offers[metric]}`}
                     deviceId={deviceId}
-                    metric={offer.metric}
-                    policy={offer.policy}
-                    activityId={id}
-                    onDismiss={dismissOffer}
+                    metric={metric}
+                    policy={offers[metric]}
+                    onDismiss={() => dismissOffer(metric)}
                   />
                 )}
               </div>

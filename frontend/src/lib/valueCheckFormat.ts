@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { Activity, RecordingGroupMember } from '@/api/types'
 import type {
   ValueCandidate,
@@ -32,12 +33,16 @@ export interface ValueFormatters {
   value: (metric: ValueMetricName, v: number | null | undefined) => string
   /** `reason_params` as interpolation values for the reason text. */
   reasonParams: (metric: ValueMetricName, params: Record<string, number> | undefined) => Record<string, string>
-  /** Lift amount the headline metrics subtract from this metric, or null. */
-  liftAmount: (activity: Activity, metric: ValueMetricName) => string | null
+  /**
+   * Note that the metric's values include the lift and the headline metrics
+   * subtract it (unsigned amounts, ascent and descent named), or null.
+   */
+  liftNote: (activity: Activity, metric: ValueMetricName) => string | null
 }
 
 export function useValueFormatters(): ValueFormatters {
   const fmt = useUnitFormatters()
+  const { t } = useTranslation()
   return useMemo(() => {
     const value = (metric: ValueMetricName, v: number | null | undefined): string => {
       if (v == null || Number.isNaN(v)) return '—'
@@ -56,23 +61,25 @@ export function useValueFormatters(): ValueFormatters {
       }
       return out
     }
-    const liftAmount = (activity: Activity, metric: ValueMetricName): string | null => {
+    const liftNote = (activity: Activity, metric: ValueMetricName): string | null => {
       if (activity.exclude_lift_subtraction) return null
       if (metric === 'distance') {
         const d = activity.lift_distance_m ?? 0
-        return d > 0 ? fmt.formatDistance(d) : null
+        return d > 0 ? t('valueCheck.notice.liftIncluded', { lift: fmt.formatDistance(d) }) : null
       }
       if (metric === 'elevation') {
-        const parts = [
-          fmt.formatElevationGain(activity.lift_ascent_m),
-          fmt.formatElevationLoss(activity.lift_descent_m),
-        ].filter((p): p is string => p !== null)
-        return parts.length > 0 ? parts.join(' / ') : null
+        const up = activity.lift_ascent_m ?? 0
+        const down = activity.lift_descent_m ?? 0
+        const ascent = up > 0 ? fmt.formatElevation(up) : null
+        const descent = down > 0 ? fmt.formatElevation(down) : null
+        if (ascent && descent) return t('valueCheck.notice.liftIncludedElevation', { ascent, descent })
+        if (ascent) return t('valueCheck.notice.liftIncludedAscent', { ascent })
+        if (descent) return t('valueCheck.notice.liftIncludedDescent', { descent })
       }
       return null
     }
-    return { value, reasonParams, liftAmount }
-  }, [fmt])
+    return { value, reasonParams, liftNote }
+  }, [fmt, t])
 }
 
 /** The candidate a suggestion points at (group candidates by sibling id). */

@@ -8,6 +8,7 @@ import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
+import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { EditorMap } from '@/components/editor/EditorMap'
 import { TrimSplitControls } from '@/components/editor/TrimSplitControls'
 import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
@@ -248,12 +249,14 @@ export default function ActivityEditorPage() {
     enabled: !!id,
   })
 
-  // Value check of the edited activity: settles the split in one step (the
-  // transition is followed by status polling) and invalidates both parts.
+  // Value check of the edited activity: status polling follows a split in
+  // one step, which the split controls report and invalidate.
   const valueCheck = useActivityValueCheck(id)
-  useValueCheckSettle(id, valueCheck, {
-    groupId: activity?.recording_group_id,
-    parentId: activity?.parent_id,
+  const { data: recordingGroup } = useQuery({
+    queryKey: ['recording-group', activity?.recording_group_id],
+    queryFn: () => fetchRecordingGroup(activity!.recording_group_id!),
+    enabled: !!activity?.recording_group_id,
+    staleTime: 5 * 60 * 1000,
   })
 
   const { data: streams = [], isLoading: streamsLoading } = useQuery({
@@ -281,6 +284,20 @@ export default function ActivityEditorPage() {
       coordinates: gpsPoints.map(s => [s.lng!, s.lat!]),
     }
   }, [streams])
+
+  // Other value changes settle here (detail, lists, group members, parent).
+  // Splits are followed by the split controls, mounted with the track: they
+  // report the outcome and invalidate both parts, so only one toast shows.
+  useValueCheckSettle(
+    id,
+    valueCheck,
+    {
+      groupId: activity?.recording_group_id,
+      memberIds: recordingGroup?.members.map(m => m.activity_id),
+      parentId: activity?.parent_id,
+    },
+    { splitsFollowed: !!trackGeoJSON },
+  )
 
   // Saved GPS outlier timestamps from sidecar
   const savedGPSOutlierTimestamps = useMemo(
