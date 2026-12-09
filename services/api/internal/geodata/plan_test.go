@@ -314,10 +314,17 @@ func TestPlan_Removal(t *testing.T) {
 	if p.Seconds != 0 || p.Basis != BasisMeasured {
 		t.Fatalf("removal duration = %v %s", p.Seconds, p.Basis)
 	}
-	other := Area{ID: "other", SourceIDs: []string{"tl"}}
+	other := Area{ID: "other", SourceIDs: []string{"tl"}, Features: []Feature{FeatureOSMData}}
 	p, warns = planSteps(a, planTestInputs(true), rates{}, []Area{a, other})
 	if len(warns) != 1 || warns[0].Code != WarnSourceShared || findStep(t, p, StepSourceRemove).FreedBytes != 0 {
 		t.Fatalf("shared source: %v", warns)
+	}
+	// A map-only area lists the source without using the file: the removal
+	// deletes it (as sourceRemove does), so nothing is shared.
+	mapOnly := Area{ID: "maponly", SourceIDs: []string{"tl"}, Features: []Feature{FeatureOfflineMap}}
+	p, warns = planSteps(a, planTestInputs(true), rates{}, []Area{a, mapOnly})
+	if len(warns) != 0 || findStep(t, p, StepSourceRemove).FreedBytes != 100*mb {
+		t.Fatalf("source listed by a map-only area: %v freed %d", warns, findStep(t, p, StepSourceRemove).FreedBytes)
 	}
 
 	// A rectangle frees its extract with its unshared sources.

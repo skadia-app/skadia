@@ -1661,8 +1661,10 @@ func (b *stepBuilder) enrichStep(a Area, sourceBytes int64) {
 }
 
 // removalStep estimates osm_remove and source_remove: the source files no
-// other area lists are freed, each once per preview. others are the areas
-// that remain (without those being deleted).
+// other area with osm_data lists are freed, each once per preview. others
+// are the areas that remain (without those being deleted). An area without
+// osm_data (map only) lists sources it never downloads; like the removal
+// step itself (sourceRemove), it does not keep a file.
 func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []Area) []PlanWarning {
 	st := PlanStep{Step: step, sizeMeasured: true, dbMeasured: true, removal: true}
 	if step != StepSourceRemove {
@@ -1673,7 +1675,7 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 	for _, id := range a.SourceIDs {
 		var users []string
 		for _, o := range others {
-			if o.ID != a.ID && slices.Contains(o.SourceIDs, id) {
+			if o.ID != a.ID && o.HasFeature(FeatureOSMData) && slices.Contains(o.SourceIDs, id) {
 				users = append(users, o.ID)
 			}
 		}
