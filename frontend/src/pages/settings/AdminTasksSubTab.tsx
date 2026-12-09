@@ -743,27 +743,21 @@ function WorkersTable({ workers }: { workers: TaskWorker[] }) {
 // ── Users' tasks ─────────────────────────────────────────────────────────────
 
 /**
- * A user's schedule in the admin list. `interactive` marks the schedule of a
- * direct start ("Starten"), which only carries that one run.
- */
-type AdminUserSchedule = UserTaskSchedule & { interactive?: boolean }
-
-/**
  * Whether the users' list shows the schedule: as in a user's own list, direct
  * starts and one-off schedules that already ran are left out; their runs are
  * in the history below.
  */
-export function isListedUserSchedule(schedule: AdminUserSchedule): boolean {
+export function isListedUserSchedule(schedule: UserTaskSchedule): boolean {
   if (schedule.interactive) return false
   return !(schedule.timing.kind === 'once' && !schedule.enabled && schedule.last_run_at !== null)
 }
 
 interface UserScheduleRowProps {
-  schedule: AdminUserSchedule
+  schedule: UserTaskSchedule
   task: TaskDefinition | undefined
   lastRun: TaskRun | undefined
   fallbackZone: string
-  onDisable: (schedule: AdminUserSchedule) => void
+  onDisable: (schedule: UserTaskSchedule) => void
 }
 
 function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: UserScheduleRowProps) {
@@ -849,7 +843,7 @@ function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTasksPanelP
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
-  const [confirming, setConfirming] = useState<AdminUserSchedule | null>(null)
+  const [confirming, setConfirming] = useState<UserTaskSchedule | null>(null)
   const [disabling, setDisabling] = useState(false)
 
   const schedulesQuery = useQuery({
@@ -870,7 +864,7 @@ function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTasksPanelP
   const runs = useMemo(() => (runsQuery.data?.pages ?? []).flat(), [runsQuery.data])
   const runsById = useMemo(() => new Map(runs.map(run => [run.id, run])), [runs])
   const schedules = useMemo(() => {
-    const listed: AdminUserSchedule[] = (schedulesQuery.data ?? []).filter(isListedUserSchedule)
+    const listed: UserTaskSchedule[] = (schedulesQuery.data ?? []).filter(isListedUserSchedule)
     const empty = t('tasks.empty')
     return listed.sort(
       (a, b) =>
@@ -879,12 +873,12 @@ function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTasksPanelP
     )
   }, [schedulesQuery.data, t])
 
-  async function disable(schedule: AdminUserSchedule) {
+  async function disable(schedule: UserTaskSchedule) {
     const owner = ownerLabel(schedule.owner, t('tasks.empty'))
     setDisabling(true)
     try {
       await updateTaskSchedule(schedule.id, { enabled: false })
-      queryClient.setQueryData<AdminUserSchedule[]>(USER_SCHEDULES_KEY, prev =>
+      queryClient.setQueryData<UserTaskSchedule[]>(USER_SCHEDULES_KEY, prev =>
         prev?.map(s => (s.id === schedule.id ? { ...s, enabled: false } : s)),
       )
       addToast({ type: 'success', title: t('tasks.userTasks.disabled', { owner }) })
