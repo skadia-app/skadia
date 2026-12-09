@@ -10442,7 +10442,9 @@
       "groupOther": "Altre",
       "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici.",
       "createWarnings": "Avvisi sulla nuova zona",
-      "prefillClamped": "I dati esistenti si estendono oltre la dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario."
+      "prefillClamped": "I dati esistenti si estendono oltre la dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario.",
+      "prefillClampedActivities": "Le tue attività sono più sparse della dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario.",
+      "prefillClampedLink": "Il ritaglio proposto è più grande della dimensione consentita per una zona. È stato ridotto alla dimensione consentita attorno al suo centro. Spostalo o modificalo se necessario."
     },
     "bboxPicker": {
       "mapLabel": "Mappa per disegnare il ritaglio",

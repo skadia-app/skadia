@@ -76,6 +76,10 @@ function renderDialog(
     offered?: GeoFeature[]
     initialBBox?: typeof SMALL_RECT
     initialBBoxClamped?: boolean
+    initialBBoxOrigin?: 'data' | 'activities' | 'link'
+    initialRectLabel?: string
+    initialRegionIds?: string[]
+    initialPreset?: 'all' | 'analysis' | 'routing'
     brouterMode?: 'download' | 'build'
   } = {},
 ) {
@@ -94,6 +98,10 @@ function renderDialog(
       allCategories={ALL_CATEGORIES}
       initialBBox={props.initialBBox}
       initialBBoxClamped={props.initialBBoxClamped}
+      initialBBoxOrigin={props.initialBBoxOrigin}
+      initialRectLabel={props.initialRectLabel}
+      initialRegionIds={props.initialRegionIds}
+      initialPreset={props.initialPreset}
       onClose={onClose}
     />,
     { wrapper },
@@ -217,6 +225,48 @@ describe('AreaDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Alles (Server-Standard)' }))
     expect(checkbox(/^Umgebungsdaten/)).toBeChecked()
     expect(checkbox(/^Automatisch aktuell halten/)).toBeChecked()
+  })
+
+  it('starts with the given regions selected and the given preset', async () => {
+    renderDialog({ initialRegionIds: ['region-c'], initialPreset: 'analysis' })
+    expect(screen.getByRole('tab', { name: 'Land wählen' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('checkbox', { name: /Region C/ })).toBeChecked()
+    expect(screen.getByText('Ausgewählt: Region C')).toBeInTheDocument()
+    expect(checkbox(/^Kartendaten/)).toBeChecked()
+    expect(checkbox(/^Höhendaten/)).toBeChecked()
+    expect(checkbox(/^Routenplanung \(BRouter\)/)).not.toBeChecked()
+    expect(checkbox(/^Automatisch aktuell halten/)).not.toBeChecked()
+    await waitFor(
+      () =>
+        expect(mocks.plan).toHaveBeenLastCalledWith([
+          {
+            op: 'add',
+            id: 'region-c',
+            area: { kind: 'catalog', region_id: 'region-c', features: ['osm_data', 'elevation'], auto_update: false },
+          },
+        ]),
+      PLAN_WAIT,
+    )
+  })
+
+  it('adds the preset to the features of an area it edits', async () => {
+    const area = makeArea({ id: 'region-c', label: 'Region C', features: ['routing_brouter'], auto_update: true })
+    renderDialog({ mode: 'edit', area, initialPreset: 'analysis' })
+    expect(checkbox(/^Kartendaten/)).toBeChecked()
+    expect(checkbox(/^Höhendaten/)).toBeChecked()
+    expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
+    // The area gains map data: it takes the preset's choice for automatic updates.
+    expect(checkbox(/^Automatisch aktuell halten/)).not.toBeChecked()
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    await waitFor(() => expect(save).toBeEnabled(), PLAN_WAIT)
+    await userEvent.click(save)
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith(
+        'region-c',
+        { features: ['osm_data', 'elevation', 'routing_brouter'], auto_update: false },
+        false,
+      ),
+    )
   })
 
   it('adds requirements and locks a required feature while a dependent one is selected', async () => {
@@ -588,6 +638,22 @@ describe('AreaDialog', () => {
     it('says when the prefilled rectangle was cut to the size limit', () => {
       renderDialog({ initialBBox: SMALL_RECT, initialBBoxClamped: true })
       expect(screen.getByRole('note')).toHaveTextContent('Der Ausschnitt ist auf die erlaubte Größe verkleinert')
+    })
+
+    it('names the activities when a rectangle around them was cut, and starts with the given name', () => {
+      renderDialog({
+        initialBBox: SMALL_RECT,
+        initialBBoxClamped: true,
+        initialBBoxOrigin: 'activities',
+        initialRectLabel: 'Region C (Ausschnitt)',
+      })
+      expect(screen.getByRole('note')).toHaveTextContent(/^Deine Aktivitäten liegen weiter verteilt/)
+      expect(screen.getByLabelText('Name')).toHaveValue('Region C (Ausschnitt)')
+    })
+
+    it('names a link as the origin of a cut rectangle', () => {
+      renderDialog({ initialBBox: SMALL_RECT, initialBBoxClamped: true, initialBBoxOrigin: 'link' })
+      expect(screen.getByRole('note')).toHaveTextContent(/^Der vorgeschlagene Ausschnitt ist größer/)
     })
 
     it('shows the warnings of a created rectangle', async () => {
