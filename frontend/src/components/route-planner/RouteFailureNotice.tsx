@@ -1,0 +1,91 @@
+// Notice of the route planner panel when a route could not be calculated:
+// says why (no way, routing service down, took too long, other error) and,
+// for a failed segment, offers to draw it offroad instead.
+import { useTranslation } from 'react-i18next'
+import type { RouteWaypoint } from '@/api/routes'
+import type { RouteCalculationError, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
+
+/** i18n keys of the title and the explanation per failure. */
+const FAILURE_TEXT: Record<RoutingFailureStatus, { title: string; description: string }> = {
+  no_route: { title: 'routePlanner.panel.noRouteFound', description: 'routePlanner.panel.noRouteDescription' },
+  no_data: { title: 'routePlanner.panel.noRouteFound', description: 'routePlanner.panel.noRouteDescription' },
+  brouter_unavailable: {
+    title: 'routePlanner.panel.failure.unavailableTitle',
+    description: 'routePlanner.panel.failure.unavailableDescription',
+  },
+  timeout: {
+    title: 'routePlanner.panel.failure.timeoutTitle',
+    description: 'routePlanner.panel.failure.timeoutDescription',
+  },
+  error: {
+    title: 'routePlanner.panel.failure.errorTitle',
+    description: 'routePlanner.panel.failure.errorDescription',
+  },
+}
+
+export interface RouteFailureNoticeProps {
+  error: RouteCalculationError
+  waypoints: RouteWaypoint[]
+  onMakeSegmentOffroad: (key: SegmentKey) => void
+  onDismiss?: () => void
+}
+
+/** Whether `key` still names two neighbouring waypoints. */
+function isCurrentSegment(waypoints: RouteWaypoint[], key: SegmentKey): boolean {
+  const i = waypoints.findIndex(w => w.id === key.from)
+  return i >= 0 && waypoints[i + 1]?.id === key.to
+}
+
+export default function RouteFailureNotice({
+  error,
+  waypoints,
+  onMakeSegmentOffroad,
+  onDismiss,
+}: RouteFailureNoticeProps) {
+  const { t } = useTranslation()
+  // The router being unavailable is announced by a toast already.
+  if (error.kind === 'unavailable') return null
+
+  const text =
+    error.kind === 'routing'
+      ? { title: t(FAILURE_TEXT[error.status].title), description: t(FAILURE_TEXT[error.status].description) }
+      : { title: error.message, description: null }
+  const segment: SegmentKey | null =
+    error.kind === 'routing' && error.source === 'segment'
+      ? { from: error.fromWaypointId, to: error.toWaypointId }
+      : null
+  const offroadSegment = segment && isCurrentSegment(waypoints, segment) ? segment : null
+
+  return (
+    <div
+      role="alert"
+      className="mx-3 mb-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5"
+    >
+      <p className="text-xs text-amber-800 dark:text-amber-300 font-medium mb-2">{text.title}</p>
+      {text.description && <p className="text-[10px] text-amber-600 dark:text-amber-400 mb-2.5">{text.description}</p>}
+      {error.kind === 'routing' && error.source === 'saved_route' && (
+        <p className="text-[10px] text-amber-600 dark:text-amber-400 mb-2.5">
+          {t('routePlanner.panel.failure.savedRouteKept')}
+        </p>
+      )}
+      <div className="flex gap-2">
+        {offroadSegment && (
+          <button
+            type="button"
+            onClick={() => onMakeSegmentOffroad(offroadSegment)}
+            className="flex-1 px-2 py-1.5 rounded-md bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 transition-colors cursor-pointer"
+          >
+            {t('routePlanner.panel.createOffroadSegment')}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onDismiss?.()}
+          className="px-2 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-400 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors cursor-pointer"
+        >
+          {offroadSegment ? t('routePlanner.panel.cancel') : t('routePlanner.panel.close')}
+        </button>
+      </div>
+    </div>
+  )
+}
