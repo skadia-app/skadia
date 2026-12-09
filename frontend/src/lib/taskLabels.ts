@@ -85,7 +85,7 @@ export function getDisabledReason(task: Pick<TaskDefinition, 'disabled_reason' |
 
 function messageFromCode(code: string, params?: Record<string, unknown> | null): string | null {
   if (!code) return null
-  const prepared = prepareMessageParams(params).params
+  const prepared = prepareMessageParams(params, code).params
   // Full i18n keys (as written by the job pipelines) first, then the engine's bare codes.
   // The params go to exists as well: a text with plural forms only exists for a count.
   if (code.includes('.') && i18n.exists(code, prepared)) return i18n.t(code, prepared)
@@ -122,7 +122,7 @@ export function getRunMessage(run: Pick<TaskRun, 'message_code' | 'params'> | nu
   if (!run?.message_code) return null
   const text = messageFromCode(run.message_code, run.params)
   if (!text) return null
-  return { text, detail: prepareMessageParams(run.params).detail }
+  return { text, detail: prepareMessageParams(run.params, run.message_code).detail }
 }
 
 /**
@@ -138,22 +138,9 @@ export function getRunNote(
   return getRunMessage(run)
 }
 
-/**
- * Failure codes whose plural form follows a param other than `count`
- * (geodata.errors.areas_failed: failed of total areas;
- * geodata.errors.landmarks_failed: failures on the same routing tiles).
- */
-const FAILURE_COUNT_PARAM: Readonly<Record<string, string>> = {
-  'geodata.errors.areas_failed': 'failed',
-  'geodata.errors.landmarks_failed': 'failures',
-}
-
 /** Localized text of a failure code with its params; null when the catalogue has none. */
 function failureCodeText(code: string, params: Record<string, unknown> | null | undefined): string | null {
-  const countParam = FAILURE_COUNT_PARAM[code]
-  const withCount =
-    countParam && typeof params?.[countParam] === 'number' ? { ...params, count: params[countParam] } : params
-  const text = messageFromCode(code, withCount)
+  const text = messageFromCode(code, params)
   if (!text) return null
   // Areas failed and the landmark preprocessing as well: one code, the landmarks as a flag.
   if (code === 'geodata.errors.areas_failed' && params?.landmarks_failed === true) {
