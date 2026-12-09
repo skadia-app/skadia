@@ -10171,11 +10171,22 @@
       "server_config": "Disattivata dalla configurazione del server.",
       "unknown": "Disattivata dalla configurazione del server."
     },
+    "systemTasks": {
+      "tab": "Attività di sistema"
+    },
     "userTasks": {
       "tab": "Attività degli utenti",
       "owner": "Utente",
       "disable": "Disattiva",
-      "empty": "Nessun utente ha pianificato attività."
+      "empty": "Nessun utente ha pianificato attività.",
+      "description": "Pianificazioni che gli utenti hanno creato per i propri dati. Qui puoi solo disattivarle.",
+      "disableFor": "Disattiva: {{name}} di {{owner}}",
+      "disableTitle": "Disattivare la pianificazione?",
+      "disableMessage": "La pianificazione «{{name}}» di {{owner}} non partirà più da sola.",
+      "disableHint": "Solo {{owner}} può riattivarla, modificarla o eliminarla.",
+      "disabled": "Pianificazione di {{owner}} disattivata",
+      "disableFailed": "Impossibile disattivare la pianificazione",
+      "cancelRunFor": "Annulla esecuzione: {{name}} di {{owner}}"
     },
     "dbJobs": {
       "title": "Attività del database",
@@ -10184,7 +10195,8 @@
       "nextStart": "Prossimo avvio",
       "lastRun": "Ultima esecuzione",
       "failures": "Errori",
-      "empty": "Il database non ha attività in background proprie."
+      "empty": "Il database non ha attività in background proprie.",
+      "description": "Sola lettura: queste attività le pianifica e le avvia il database stesso, ad esempio la compressione dei dati meno recenti."
     }
   },
   "geodata": {

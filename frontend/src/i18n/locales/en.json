@@ -10171,11 +10171,22 @@
       "server_config": "Switched off by the server configuration.",
       "unknown": "Switched off by the server configuration."
     },
+    "systemTasks": {
+      "tab": "System tasks"
+    },
     "userTasks": {
       "tab": "Users' tasks",
       "owner": "User",
       "disable": "Disable",
-      "empty": "No user has scheduled any tasks."
+      "empty": "No user has scheduled any tasks.",
+      "description": "Schedules that users created for their own data. You can only disable them here.",
+      "disableFor": "Disable: {{name}} of {{owner}}",
+      "disableTitle": "Disable schedule?",
+      "disableMessage": "The schedule “{{name}}” of {{owner}} will then no longer start on its own.",
+      "disableHint": "Only {{owner}} can turn it back on, change or delete it.",
+      "disabled": "Schedule of {{owner}} disabled",
+      "disableFailed": "Schedule could not be disabled",
+      "cancelRunFor": "Cancel run: {{name}} of {{owner}}"
     },
     "dbJobs": {
       "title": "Database tasks",
@@ -10184,7 +10195,8 @@
       "nextStart": "Next start",
       "lastRun": "Last run",
       "failures": "Failures",
-      "empty": "The database has no background tasks of its own."
+      "empty": "The database has no background tasks of its own.",
+      "description": "Read-only: the database schedules and starts these tasks itself, for example compressing older data."
     }
   },
   "geodata": {

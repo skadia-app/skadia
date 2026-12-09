@@ -1,15 +1,19 @@
-// Admin sub-tab "Aufgaben": scheduled tasks, run history, engine settings and
-// the instances that execute tasks.
+// Admin sub-tab "Aufgaben": system tasks (scheduled tasks, run history,
+// database jobs, engine settings and the instances that execute tasks) and
+// users' tasks (all users' schedules with their owner, and their runs).
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, CircleMinus, RefreshCw, X } from 'lucide-react'
+import ConfirmModal from '@/components/ConfirmModal'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import {
   TASK_RUNS_PAGE_SIZE,
   cancelTaskRun,
+  fetchTaskDbJobs,
   fetchTaskRuns,
   fetchTaskSchedules,
   fetchTaskSettings,
@@ -18,13 +22,16 @@ import {
   putTaskSettings,
   runTaskScheduleNow,
   taskRunCursor,
+  updateTaskSchedule,
   type MaintenanceWindow,
   type RunNowResponse,
   type TaskDefinition,
+  type TaskOwner,
   type TaskRun,
   type TaskSchedule,
   type TaskSettings,
   type TaskWorker,
+  type UserTaskSchedule,
 } from '@/api/tasks'
 import {
   describeTiming,
@@ -57,6 +64,10 @@ import TaskScheduleEditor from './TaskScheduleEditor'
 
 const SCHEDULES_KEY = ['admin-task-schedules'] as const
 const RUNS_KEY = ['admin-task-runs'] as const
+const USER_SCHEDULES_KEY = ['admin-user-task-schedules'] as const
+const DB_JOBS_KEY = ['admin-task-db-jobs'] as const
+
+type TasksView = 'system' | 'user'
 
 const thClass =
   'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 whitespace-nowrap'
@@ -130,6 +141,25 @@ function RunMessageNote({ message }: { message: RunMessage }) {
         </>
       )}
     </div>
+  )
+}
+
+/** Name an owner goes by: the display name, else the username; `fallback` without an owner. */
+function ownerLabel(owner: TaskOwner | null | undefined, fallback: string): string {
+  return owner?.display_name?.trim() || owner?.username || fallback
+}
+
+/** Owner of a user's schedule or run, with the username below a differing display name. */
+function OwnerName({ owner }: { owner: TaskOwner | null | undefined }) {
+  const { t } = useTranslation()
+  const label = ownerLabel(owner, t('tasks.empty'))
+  return (
+    <>
+      <div>{label}</div>
+      {owner && label !== owner.username && (
+        <div className="text-xs text-neutral-500 dark:text-neutral-400">{owner.username}</div>
+      )}
+    </>
   )
 }
 
@@ -310,6 +340,117 @@ function TableFrame({ children }: { children: ReactNode }) {
     <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
       <table className="min-w-full">{children}</table>
     </div>
+  )
+}
+
+// ── Run history ──────────────────────────────────────────────────────────────
+
+interface RunCancelProps {
+  /** Id of the run whose cancel request is in flight. */
+  cancelPending: string | null
+  /** Runs whose cancel this view requested, until the server reports it too. */
+  cancelRequested: ReadonlySet<string>
+  onCancel: (run: TaskRun) => void
+}
+
+interface RunHistoryTableProps extends RunCancelProps {
+  runs: TaskRun[]
+  /** Adds the owner column for runs of users' tasks. */
+  showOwner?: boolean
+}
+
+function RunHistoryTable({ runs, showOwner = false, cancelPending, cancelRequested, onCancel }: RunHistoryTableProps) {
+  const { t } = useTranslation()
+  return (
+    <TableFrame>
+      <thead className="bg-neutral-50 dark:bg-neutral-800/50">
+        <tr>
+          <th scope="col" className={thClass}>
+            {t('tasks.history.columns.task')}
+          </th>
+          {showOwner && (
+            <th scope="col" className={thClass}>
+              {t('tasks.userTasks.owner')}
+            </th>
+          )}
+          <th scope="col" className={thClass}>
+            {t('tasks.history.columns.start')}
+          </th>
+          <th scope="col" className={thClass}>
+            {t('tasks.history.columns.duration')}
+          </th>
+          <th scope="col" className={thClass}>
+            {t('tasks.history.columns.result')}
+          </th>
+          <th scope="col" className={thClass}>
+            {t('tasks.history.columns.trigger')}
+          </th>
+          <th scope="col" className={thClass}>
+            {t('tasks.history.columns.actions')}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {runs.map(run => {
+          const name = getTaskLabel(run.task_key)
+          const status = runDisplayStatus(run)
+          const failure = run.status === 'failed' ? getFailure(run) : null
+          const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
+          const note = status === 'completed' || status === 'failed' ? getRunNote(run) : null
+          const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
+          return (
+            <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
+              <th scope="row" className={`${tdClass} text-left font-medium`}>
+                {name}
+              </th>
+              {showOwner && (
+                <td className={tdClass}>
+                  <OwnerName owner={run.owner} />
+                </td>
+              )}
+              <td className={`${tdClass} whitespace-nowrap`}>{formatRunTime(run.started_at)}</td>
+              <td className={`${tdClass} whitespace-nowrap`}>{formatDuration(run.started_at, run.finished_at)}</td>
+              <td className={tdClass}>
+                <StatusBadge status={status} />
+                {failure && <FailureNote failure={failure} />}
+                {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
+                {note && <RunMessageNote message={note} />}
+                {cancelling && (
+                  <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('tasks.cancel.requested')}
+                  </div>
+                )}
+              </td>
+              <td className={tdClass}>
+                {getTriggeredByLabel(run.triggered_by)}
+                {run.attempt > 1 && (
+                  <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('tasks.history.attempt', { attempt: run.attempt })}
+                  </div>
+                )}
+              </td>
+              <td className={tdClass}>
+                {run.status === 'running' && run.cancellable && (
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    onClick={() => onCancel(run)}
+                    disabled={cancelPending === run.id || cancelling}
+                    aria-label={
+                      showOwner
+                        ? t('tasks.userTasks.cancelRunFor', { name, owner: ownerLabel(run.owner, t('tasks.empty')) })
+                        : t('tasks.actions.cancelRunFor', { name })
+                    }
+                  >
+                    {t('tasks.actions.cancelRun')}
+                  </button>
+                )}
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </TableFrame>
   )
 }
 
@@ -599,6 +740,349 @@ function WorkersTable({ workers }: { workers: TaskWorker[] }) {
   )
 }
 
+// ── Users' tasks ─────────────────────────────────────────────────────────────
+
+/**
+ * A user's schedule in the admin list. `interactive` marks the schedule of a
+ * direct start ("Starten"), which only carries that one run.
+ */
+type AdminUserSchedule = UserTaskSchedule & { interactive?: boolean }
+
+/**
+ * Whether the users' list shows the schedule: as in a user's own list, direct
+ * starts and one-off schedules that already ran are left out; their runs are
+ * in the history below.
+ */
+export function isListedUserSchedule(schedule: AdminUserSchedule): boolean {
+  if (schedule.interactive) return false
+  return !(schedule.timing.kind === 'once' && !schedule.enabled && schedule.last_run_at !== null)
+}
+
+interface UserScheduleRowProps {
+  schedule: AdminUserSchedule
+  task: TaskDefinition | undefined
+  lastRun: TaskRun | undefined
+  fallbackZone: string
+  onDisable: (schedule: AdminUserSchedule) => void
+}
+
+function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: UserScheduleRowProps) {
+  const { t } = useTranslation()
+  const name = getTaskLabel(schedule.task_key)
+  const running = Boolean(schedule.running_job_id)
+  const failure = schedule.last_status === 'failed' ? getScheduleFailure(schedule, lastRun) : null
+  const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const note =
+    schedule.last_status === 'completed' || schedule.last_status === 'failed'
+      ? getRunNote({
+          status: schedule.last_status,
+          message_code: schedule.last_message_code ?? null,
+          params: schedule.last_params ?? null,
+        })
+      : null
+
+  return (
+    <tr className="border-t border-neutral-100 dark:border-neutral-800">
+      <th scope="row" className={`${tdClass} text-left font-medium`}>
+        <div>{name}</div>
+        {schedule.label && (
+          <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">{schedule.label}</div>
+        )}
+        {task && !task.enabled && <DisabledByConfigNote task={task} />}
+      </th>
+      <td className={tdClass}>
+        <OwnerName owner={schedule.owner} />
+      </td>
+      <td className={tdClass}>{describeTiming(schedule.timing, fallbackZone)}</td>
+      <td className={`${tdClass} whitespace-nowrap`}>
+        {!schedule.enabled
+          ? t('tasks.scheduled.disabled')
+          : running
+            ? t('tasks.scheduled.running')
+            : formatRunTime(schedule.next_run_at)}
+      </td>
+      <td className={`${tdClass} whitespace-nowrap`}>
+        {schedule.last_run_at ? formatRunTime(schedule.last_run_at) : t('tasks.scheduled.never')}
+      </td>
+      <td className={tdClass}>
+        {running ? (
+          <StatusBadge status="running" />
+        ) : schedule.last_status ? (
+          <StatusBadge status={schedule.last_status} />
+        ) : (
+          t('tasks.empty')
+        )}
+        {failure && <FailureNote failure={failure} />}
+        {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
+        {note && <RunMessageNote message={note} />}
+      </td>
+      <td className={tdClass}>
+        {schedule.enabled && (
+          <button
+            type="button"
+            className={buttonClass}
+            onClick={() => onDisable(schedule)}
+            aria-label={t('tasks.userTasks.disableFor', {
+              name,
+              owner: ownerLabel(schedule.owner, t('tasks.empty')),
+            })}
+          >
+            {t('tasks.userTasks.disable')}
+          </button>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+interface UserTasksPanelProps extends RunCancelProps {
+  tasksByKey: ReadonlyMap<string, TaskDefinition>
+  fallbackZone: string
+}
+
+/**
+ * Schedules all users made for their own data, with their owner, and the
+ * runs of users' tasks. Admins can only switch such a schedule off; switching
+ * it on again, editing and deleting stay with its owner.
+ */
+function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTasksPanelProps) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<AdminUserSchedule | null>(null)
+  const [disabling, setDisabling] = useState(false)
+
+  const schedulesQuery = useQuery({
+    queryKey: USER_SCHEDULES_KEY,
+    queryFn: () => fetchTaskSchedules('user'),
+    refetchInterval: 15_000,
+  })
+  const runsQuery = useInfiniteQuery({
+    queryKey: [...RUNS_KEY, 'user'],
+    queryFn: ({ pageParam }) =>
+      fetchTaskRuns({ scope: 'user', limit: TASK_RUNS_PAGE_SIZE, before: pageParam || undefined }),
+    initialPageParam: '',
+    getNextPageParam: lastPage =>
+      lastPage.length >= TASK_RUNS_PAGE_SIZE ? taskRunCursor(lastPage[lastPage.length - 1]) : undefined,
+    refetchInterval: 15_000,
+  })
+
+  const runs = useMemo(() => (runsQuery.data?.pages ?? []).flat(), [runsQuery.data])
+  const runsById = useMemo(() => new Map(runs.map(run => [run.id, run])), [runs])
+  const schedules = useMemo(() => {
+    const listed: AdminUserSchedule[] = (schedulesQuery.data ?? []).filter(isListedUserSchedule)
+    const empty = t('tasks.empty')
+    return listed.sort(
+      (a, b) =>
+        ownerLabel(a.owner, empty).localeCompare(ownerLabel(b.owner, empty)) ||
+        getTaskLabel(a.task_key).localeCompare(getTaskLabel(b.task_key)),
+    )
+  }, [schedulesQuery.data, t])
+
+  async function disable(schedule: AdminUserSchedule) {
+    const owner = ownerLabel(schedule.owner, t('tasks.empty'))
+    setDisabling(true)
+    try {
+      await updateTaskSchedule(schedule.id, { enabled: false })
+      queryClient.setQueryData<AdminUserSchedule[]>(USER_SCHEDULES_KEY, prev =>
+        prev?.map(s => (s.id === schedule.id ? { ...s, enabled: false } : s)),
+      )
+      addToast({ type: 'success', title: t('tasks.userTasks.disabled', { owner }) })
+      setConfirming(null)
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: t('tasks.userTasks.disableFailed'),
+        message: getTaskApiErrorText(err),
+        duration: 0,
+      })
+    } finally {
+      setDisabling(false)
+      void queryClient.invalidateQueries({ queryKey: USER_SCHEDULES_KEY })
+    }
+  }
+
+  const confirmingName = confirming ? getTaskLabel(confirming.task_key) : ''
+  const confirmingOwner = confirming ? ownerLabel(confirming.owner, t('tasks.empty')) : ''
+
+  return (
+    <div className="space-y-6">
+      <SettingsSection title={t('tasks.scheduled.title')} description={t('tasks.userTasks.description')}>
+        {schedulesQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+        {schedulesQuery.isSuccess && schedules.length === 0 && (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.userTasks.empty')}</p>
+        )}
+        {schedules.length > 0 && (
+          <TableFrame>
+            <thead className="bg-neutral-50 dark:bg-neutral-800/50">
+              <tr>
+                <th scope="col" className={thClass}>
+                  {t('tasks.scheduled.columns.name')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('tasks.userTasks.owner')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('tasks.scheduled.columns.schedule')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('tasks.scheduled.columns.nextRun')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('tasks.scheduled.columns.lastRun')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('tasks.scheduled.columns.result')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('tasks.scheduled.columns.actions')}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {schedules.map(schedule => (
+                <UserScheduleRow
+                  key={schedule.id}
+                  schedule={schedule}
+                  task={tasksByKey.get(schedule.task_key)}
+                  lastRun={schedule.last_job_id ? runsById.get(schedule.last_job_id) : undefined}
+                  fallbackZone={fallbackZone}
+                  onDisable={setConfirming}
+                />
+              ))}
+            </tbody>
+          </TableFrame>
+        )}
+      </SettingsSection>
+
+      <SettingsSection
+        title={t('tasks.history.title')}
+        description={t('tasks.history.description', { count: TASK_RUNS_PAGE_SIZE })}
+      >
+        {runsQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+        {runsQuery.isSuccess && runs.length === 0 && (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.history.emptyList')}</p>
+        )}
+        {runs.length > 0 && <RunHistoryTable runs={runs} showOwner {...cancel} />}
+        {runsQuery.hasNextPage && (
+          <button
+            type="button"
+            className={buttonClass}
+            onClick={() => void runsQuery.fetchNextPage()}
+            disabled={runsQuery.isFetchingNextPage}
+          >
+            {t('tasks.actions.loadMore')}
+          </button>
+        )}
+      </SettingsSection>
+
+      {confirming && (
+        <ConfirmModal
+          title={t('tasks.userTasks.disableTitle')}
+          message={[
+            t('tasks.userTasks.disableMessage', { name: confirmingName, owner: confirmingOwner }),
+            t('tasks.userTasks.disableHint', { owner: confirmingOwner }),
+          ]}
+          confirmLabel={t('tasks.userTasks.disable')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          isPending={disabling}
+          onConfirm={() => void disable(confirming)}
+          onClose={() => setConfirming(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+// ── Database jobs ────────────────────────────────────────────────────────────
+
+/** Run status of a database job in the run status vocabulary (`Success` → `completed`). */
+export function dbJobRunStatus(status: string | null): string | null {
+  if (!status) return null
+  const lower = status.toLowerCase()
+  return lower === 'success' ? 'completed' : lower
+}
+
+/** Read-only list of the jobs the database schedules and runs itself. */
+function DbJobsSection() {
+  const { t } = useTranslation()
+  const query = useQuery({ queryKey: DB_JOBS_KEY, queryFn: fetchTaskDbJobs, refetchInterval: 60_000 })
+  const jobs = useMemo(
+    () => [...(query.data ?? [])].sort((a, b) => a.name.localeCompare(b.name) || a.job_id - b.job_id),
+    [query.data],
+  )
+
+  return (
+    <SettingsSection title={t('tasks.dbJobs.title')} description={t('tasks.dbJobs.description')}>
+      {query.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+      {query.isSuccess && jobs.length === 0 && (
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.dbJobs.empty')}</p>
+      )}
+      {jobs.length > 0 && (
+        <TableFrame>
+          <thead className="bg-neutral-50 dark:bg-neutral-800/50">
+            <tr>
+              <th scope="col" className={thClass}>
+                {t('tasks.dbJobs.name')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('tasks.dbJobs.interval')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('tasks.dbJobs.nextStart')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('tasks.dbJobs.lastRun')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('tasks.dbJobs.failures')}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {jobs.map(job => {
+              const status = dbJobRunStatus(job.last_run_status)
+              return (
+                <tr key={job.job_id} className="border-t border-neutral-100 dark:border-neutral-800">
+                  <th scope="row" className={`${tdClass} text-left font-medium`}>
+                    <div>{job.name || job.proc_name}</div>
+                    <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">
+                      <code className="break-all font-mono">{job.proc_name}</code>
+                      {job.hypertable_name && (
+                        <>
+                          {' · '}
+                          <code className="break-all font-mono">{job.hypertable_name}</code>
+                        </>
+                      )}
+                    </div>
+                  </th>
+                  <td className={`${tdClass} whitespace-nowrap`}>
+                    {job.schedule_interval_s > 0
+                      ? describeTiming({ kind: 'interval', interval_seconds: job.schedule_interval_s })
+                      : t('tasks.empty')}
+                  </td>
+                  <td className={`${tdClass} whitespace-nowrap`}>{formatRunTime(job.next_start)}</td>
+                  <td className={tdClass}>
+                    <div className="whitespace-nowrap">
+                      {job.last_run_started_at ? formatRunTime(job.last_run_started_at) : t('tasks.scheduled.never')}
+                    </div>
+                    {status && <StatusBadge status={status} />}
+                  </td>
+                  <td
+                    className={`${tdClass} tabular-nums ${job.total_failures > 0 ? 'text-red-700 dark:text-red-400' : ''}`}
+                  >
+                    {job.total_failures}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </TableFrame>
+      )}
+    </SettingsSection>
+  )
+}
+
 // ── Main component ───────────────────────────────────────────────────────────
 
 export default function AdminTasksSubTab() {
@@ -606,12 +1090,15 @@ export default function AdminTasksSubTab() {
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const idBase = useId()
+  const [view, setView] = useState<TasksView>('system')
+  // The system lists poll only while their tab is shown.
+  const systemPoll = view === 'system' ? 15_000 : false
 
   const tasksQuery = useQuery({ queryKey: ['admin-tasks'], queryFn: fetchTasks })
   const schedulesQuery = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: () => fetchTaskSchedules('system'),
-    refetchInterval: 15_000,
+    refetchInterval: systemPoll,
   })
   const workersQuery = useQuery({
     queryKey: ['admin-task-workers'],
@@ -622,13 +1109,18 @@ export default function AdminTasksSubTab() {
 
   const [includeHidden, setIncludeHidden] = useState(false)
   const runsQuery = useInfiniteQuery({
-    queryKey: [...RUNS_KEY, includeHidden],
+    queryKey: [...RUNS_KEY, 'system', includeHidden],
     queryFn: ({ pageParam }) =>
-      fetchTaskRuns({ include_hidden: includeHidden, limit: TASK_RUNS_PAGE_SIZE, before: pageParam || undefined }),
+      fetchTaskRuns({
+        scope: 'system',
+        include_hidden: includeHidden,
+        limit: TASK_RUNS_PAGE_SIZE,
+        before: pageParam || undefined,
+      }),
     initialPageParam: '',
     getNextPageParam: lastPage =>
       lastPage.length >= TASK_RUNS_PAGE_SIZE ? taskRunCursor(lastPage[lastPage.length - 1]) : undefined,
-    refetchInterval: 15_000,
+    refetchInterval: systemPoll,
   })
 
   const [maintenanceOpen, setMaintenanceOpen] = useState<boolean | null>(null)
@@ -762,189 +1254,137 @@ export default function AdminTasksSubTab() {
         </div>
       )}
 
-      <SettingsSection title={t('tasks.scheduled.title')}>
-        {loadFailed && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
-        {!loadFailed && schedules.length === 0 && !schedulesQuery.isLoading && (
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.scheduled.emptyList')}</p>
-        )}
-        {visibleSchedules.length > 0 && (
-          <TableFrame>
-            <ScheduleTableHead />
-            <tbody>{visibleSchedules.map(renderRow)}</tbody>
-          </TableFrame>
-        )}
-        {maintenanceCount > 0 && (
-          <div className="space-y-2">
-            <button
-              type="button"
-              aria-expanded={showMaintenance}
-              aria-controls={`${idBase}-maintenance`}
-              onClick={() => setMaintenanceOpen(!showMaintenance)}
-              className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-sm cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50"
-            >
-              {showMaintenance ? (
-                <ChevronDown size={14} aria-hidden="true" />
-              ) : (
-                <ChevronRight size={14} aria-hidden="true" />
-              )}
-              <span className="font-medium text-neutral-800 dark:text-neutral-200">
-                {t('tasks.scheduled.maintenanceGroup', { count: maintenanceCount })}
-              </span>
-              {hiddenFailed.length > 0 ? (
-                <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400">
-                  <X size={13} aria-hidden="true" />
-                  {t('tasks.scheduled.maintenanceFailed', { count: hiddenFailed.length })}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-neutral-500 dark:text-neutral-400">
-                  <Check size={13} aria-hidden="true" />
-                  {t('tasks.scheduled.maintenanceAllOk')}
-                </span>
-              )}
-            </button>
-            {showMaintenance && (
-              <div id={`${idBase}-maintenance`}>
-                <TableFrame>
-                  <ScheduleTableHead />
-                  <tbody>
-                    {hiddenSchedules.map(renderRow)}
-                    {instanceTasks.map(task => (
-                      <InstanceTaskRow key={task.key} task={task} />
-                    ))}
-                  </tbody>
-                </TableFrame>
+      <Tabs value={view} onValueChange={value => setView(value as TasksView)}>
+        <TabsList aria-label={t('settings.adminTabs.tasks')}>
+          <TabsTrigger value="system">{t('tasks.systemTasks.tab')}</TabsTrigger>
+          <TabsTrigger value="user">{t('tasks.userTasks.tab')}</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="system" className="mt-4 space-y-6">
+          <SettingsSection title={t('tasks.scheduled.title')}>
+            {loadFailed && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+            {!loadFailed && schedules.length === 0 && !schedulesQuery.isLoading && (
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.scheduled.emptyList')}</p>
+            )}
+            {visibleSchedules.length > 0 && (
+              <TableFrame>
+                <ScheduleTableHead />
+                <tbody>{visibleSchedules.map(renderRow)}</tbody>
+              </TableFrame>
+            )}
+            {maintenanceCount > 0 && (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  aria-expanded={showMaintenance}
+                  aria-controls={`${idBase}-maintenance`}
+                  onClick={() => setMaintenanceOpen(!showMaintenance)}
+                  className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-sm cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50"
+                >
+                  {showMaintenance ? (
+                    <ChevronDown size={14} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={14} aria-hidden="true" />
+                  )}
+                  <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                    {t('tasks.scheduled.maintenanceGroup', { count: maintenanceCount })}
+                  </span>
+                  {hiddenFailed.length > 0 ? (
+                    <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400">
+                      <X size={13} aria-hidden="true" />
+                      {t('tasks.scheduled.maintenanceFailed', { count: hiddenFailed.length })}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-neutral-500 dark:text-neutral-400">
+                      <Check size={13} aria-hidden="true" />
+                      {t('tasks.scheduled.maintenanceAllOk')}
+                    </span>
+                  )}
+                </button>
+                {showMaintenance && (
+                  <div id={`${idBase}-maintenance`}>
+                    <TableFrame>
+                      <ScheduleTableHead />
+                      <tbody>
+                        {hiddenSchedules.map(renderRow)}
+                        {instanceTasks.map(task => (
+                          <InstanceTaskRow key={task.key} task={task} />
+                        ))}
+                      </tbody>
+                    </TableFrame>
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        )}
-      </SettingsSection>
+          </SettingsSection>
 
-      <SettingsSection
-        title={t('tasks.history.title')}
-        description={t('tasks.history.description', { count: TASK_RUNS_PAGE_SIZE })}
-      >
-        <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
-          <input type="checkbox" checked={includeHidden} onChange={e => setIncludeHidden(e.target.checked)} />
-          {t('tasks.history.showMaintenance')}
-        </label>
-        {runsQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
-        {runsQuery.isSuccess && runs.length === 0 && (
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.history.emptyList')}</p>
-        )}
-        {runs.length > 0 && (
-          <TableFrame>
-            <thead className="bg-neutral-50 dark:bg-neutral-800/50">
-              <tr>
-                <th scope="col" className={thClass}>
-                  {t('tasks.history.columns.task')}
-                </th>
-                <th scope="col" className={thClass}>
-                  {t('tasks.history.columns.start')}
-                </th>
-                <th scope="col" className={thClass}>
-                  {t('tasks.history.columns.duration')}
-                </th>
-                <th scope="col" className={thClass}>
-                  {t('tasks.history.columns.result')}
-                </th>
-                <th scope="col" className={thClass}>
-                  {t('tasks.history.columns.trigger')}
-                </th>
-                <th scope="col" className={thClass}>
-                  {t('tasks.history.columns.actions')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map(run => {
-                const name = getTaskLabel(run.task_key)
-                const status = runDisplayStatus(run)
-                const failure = run.status === 'failed' ? getFailure(run) : null
-                const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
-                const note = status === 'completed' || status === 'failed' ? getRunNote(run) : null
-                const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
-                return (
-                  <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
-                    <th scope="row" className={`${tdClass} text-left font-medium`}>
-                      {name}
-                    </th>
-                    <td className={`${tdClass} whitespace-nowrap`}>{formatRunTime(run.started_at)}</td>
-                    <td className={`${tdClass} whitespace-nowrap`}>
-                      {formatDuration(run.started_at, run.finished_at)}
-                    </td>
-                    <td className={tdClass}>
-                      <StatusBadge status={status} />
-                      {failure && <FailureNote failure={failure} />}
-                      {skipNote && (
-                        <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>
-                      )}
-                      {note && <RunMessageNote message={note} />}
-                      {cancelling && (
-                        <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-                          {t('tasks.cancel.requested')}
-                        </div>
-                      )}
-                    </td>
-                    <td className={tdClass}>
-                      {getTriggeredByLabel(run.triggered_by)}
-                      {run.attempt > 1 && (
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                          {t('tasks.history.attempt', { attempt: run.attempt })}
-                        </div>
-                      )}
-                    </td>
-                    <td className={tdClass}>
-                      {run.status === 'running' && run.cancellable && (
-                        <button
-                          type="button"
-                          className={buttonClass}
-                          onClick={() => handleCancel(run)}
-                          disabled={cancelPending === run.id || cancelling}
-                          aria-label={t('tasks.actions.cancelRunFor', { name })}
-                        >
-                          {t('tasks.actions.cancelRun')}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </TableFrame>
-        )}
-        {runsQuery.hasNextPage && (
-          <button
-            type="button"
-            className={buttonClass}
-            onClick={() => void runsQuery.fetchNextPage()}
-            disabled={runsQuery.isFetchingNextPage}
+          <SettingsSection
+            title={t('tasks.history.title')}
+            description={t('tasks.history.description', { count: TASK_RUNS_PAGE_SIZE })}
           >
-            {t('tasks.actions.loadMore')}
-          </button>
-        )}
-      </SettingsSection>
+            <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+              <input type="checkbox" checked={includeHidden} onChange={e => setIncludeHidden(e.target.checked)} />
+              {t('tasks.history.showMaintenance')}
+            </label>
+            {runsQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+            {runsQuery.isSuccess && runs.length === 0 && (
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.history.emptyList')}</p>
+            )}
+            {runs.length > 0 && (
+              <RunHistoryTable
+                runs={runs}
+                cancelPending={cancelPending}
+                cancelRequested={cancelRequested}
+                onCancel={handleCancel}
+              />
+            )}
+            {runsQuery.hasNextPage && (
+              <button
+                type="button"
+                className={buttonClass}
+                onClick={() => void runsQuery.fetchNextPage()}
+                disabled={runsQuery.isFetchingNextPage}
+              >
+                {t('tasks.actions.loadMore')}
+              </button>
+            )}
+          </SettingsSection>
 
-      <SettingsSection title={t('tasks.settings.title')}>
-        {settingsQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
-        {settings && (
-          <TaskSettingsForm
-            settings={settings}
-            affectedFor={affectedFor}
+          <DbJobsSection />
+
+          <SettingsSection title={t('tasks.settings.title')}>
+            {settingsQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+            {settings && (
+              <TaskSettingsForm
+                settings={settings}
+                affectedFor={affectedFor}
+                fallbackZone={windowZone}
+                onSaved={saved => {
+                  queryClient.setQueryData(['admin-task-settings'], saved)
+                }}
+              />
+            )}
+          </SettingsSection>
+
+          <SettingsSection
+            title={t('tasks.workers.title')}
+            description={workersQuery.isSuccess ? t('tasks.workers.summary', { count: aliveRunners }) : undefined}
+          >
+            {workersQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
+            {workersQuery.data && <WorkersTable workers={workersQuery.data} />}
+          </SettingsSection>
+        </TabsContent>
+
+        <TabsContent value="user" className="mt-4">
+          <UserTasksPanel
+            tasksByKey={tasksByKey}
             fallbackZone={windowZone}
-            onSaved={saved => {
-              queryClient.setQueryData(['admin-task-settings'], saved)
-            }}
+            cancelPending={cancelPending}
+            cancelRequested={cancelRequested}
+            onCancel={handleCancel}
           />
-        )}
-      </SettingsSection>
-
-      <SettingsSection
-        title={t('tasks.workers.title')}
-        description={workersQuery.isSuccess ? t('tasks.workers.summary', { count: aliveRunners }) : undefined}
-      >
-        {workersQuery.isError && <p className="text-sm text-red-600 dark:text-red-400">{t('tasks.loadError')}</p>}
-        {workersQuery.data && <WorkersTable workers={workersQuery.data} />}
-      </SettingsSection>
+        </TabsContent>
+      </Tabs>
 
       {editing && (
         <TaskScheduleEditor
