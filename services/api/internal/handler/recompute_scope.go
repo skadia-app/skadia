@@ -87,6 +87,54 @@ func parseRecomputeScopeValues(values []string) (map[string]bool, error) {
 	return scope, nil
 }
 
+// geoLeafRecomputeScopes are the leaf scopes that read map data: the members
+// of the "geo" group (buildRecomputeScopeFlags), stops included. Only they
+// can change when the map data of an area changes.
+var geoLeafRecomputeScopes = []string{"summits", "settlements", "forests", "water", "borders", "surfaces", "lifts", "stops"}
+
+// expandRecomputeScopeLeaves returns the leaf scopes a scope set selects: an
+// empty set selects every leaf of a full recompute (speed_smooth is never
+// part of it), the "geo" group stands for its members.
+func expandRecomputeScopeLeaves(scope map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	if len(scope) == 0 {
+		for s := range validRecomputeScopes {
+			if s != "geo" && s != "speed_smooth" {
+				out[s] = true
+			}
+		}
+		return out
+	}
+	for s, on := range scope {
+		if !on {
+			continue
+		}
+		if s == "geo" {
+			for _, leaf := range geoLeafRecomputeScopes {
+				out[leaf] = true
+			}
+			continue
+		}
+		out[s] = true
+	}
+	return out
+}
+
+// geoRecomputeScope returns the leaf scopes of scope that read map data
+// (expandRecomputeScopeLeaves intersected with geoLeafRecomputeScopes). The
+// result is never empty-as-all: an empty map means that no scope of the set
+// reads map data.
+func geoRecomputeScope(scope map[string]bool) map[string]bool {
+	leaves := expandRecomputeScopeLeaves(scope)
+	out := map[string]bool{}
+	for _, leaf := range geoLeafRecomputeScopes {
+		if leaves[leaf] {
+			out[leaf] = true
+		}
+	}
+	return out
+}
+
 func validRecomputeScopeList() []string {
 	out := make([]string, 0, len(validRecomputeScopes))
 	for scope := range validRecomputeScopes {

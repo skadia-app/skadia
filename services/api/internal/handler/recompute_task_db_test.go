@@ -1,0 +1,408 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// Boxes of the synthetic test areas (no real places).
+var (
+	recomputeBoxP = [4]float64{10, 10, 11, 11}
+	recomputeBoxQ = [4]float64{20, 20, 21, 21}
+)
+
+// recomputeActivitySeq gives every test activity its own start time.
+var recomputeActivitySeq atomic.Int64
+
+type recomputeFixture struct {
+	pool *pgxpool.Pool
+	h    *Handler
+}
+
+func newRecomputeFixture(t *testing.T) recomputeFixture {
+	t.Helper()
+	pool := fusionTestPool(t)
+	return recomputeFixture{pool: pool, h: newTestHandler(t, pool)}
+}
+
+// user inserts a user; its schedules and jobs are removed before the user.
+func (f recomputeFixture) user(t *testing.T) string {
+	t.Helper()
+	userID := insertTestUser(t, f.pool)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = f.pool.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+		_, _ = f.pool.Exec(ctx, `DELETE FROM task_schedules WHERE user_id = $1::uuid`, userID)
+	})
+	return userID
+}
+
+// activity inserts an activity without an original file; at is its start
+// point (lon, lat), nil for none.
+func (f recomputeFixture) activity(t *testing.T, userID string, at *[2]float64) string {
+	t.Helper()
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Duration(recomputeActivitySeq.Add(1)) * time.Hour)
+	a, err := f.h.DB.InsertActivity(ctx, userID, &model.ActivityData{
+		SportType: "cycling",
+		StartedAt: start,
+		EndedAt:   start.Add(30 * time.Minute),
+		FileHash:  uuid.NewString(),
+	})
+	if err != nil {
+		t.Fatalf("InsertActivity: %v", err)
+	}
+	if at != nil {
+		if _, err := f.pool.Exec(ctx,
+			`UPDATE activities SET start_location = ST_SetSRID(ST_MakePoint($2, $3), 4326) WHERE id = $1`,
+			a.ID, at[0], at[1]); err != nil {
+			t.Fatalf("set start: %v", err)
+		}
+	}
+	return a.ID
+}
+
+func (f recomputeFixture) run(t *testing.T, userID, params, event string) (*recordingReporter, error) {
+	t.Helper()
+	rep := &recordingReporter{}
+	err := f.h.runRecomputeTask(context.Background(), tasks.RunContext{
+		JobID: uuid.NewString(), UserID: userID,
+		Params: json.RawMessage(params), Event: json.RawMessage(event), Reporter: rep,
+	})
+	return rep, err
+}
+
+func boxJSON(boxes ...[4]float64) string {
+	b, _ := json.Marshal(boxes)
+	return string(b)
+}
+
+func pointIn(b [4]float64) *[2]float64 { return &[2]float64{(b[0] + b[2]) / 2, (b[1] + b[3]) / 2} }
+
+func wantCounts(t *testing.T, rep *recordingReporter, code string, processed, failed, total float64) {
+	t.Helper()
+	gotCode, params := rep.message(t)
+	if gotCode != code || params["processed"] != processed || params["failed"] != failed || params["total"] != total {
+		t.Fatalf("message = %q %v, want %q {processed:%v failed:%v total:%v}", gotCode, params, code, processed, failed, total)
+	}
+	if rep.total != int64(total) || rep.progress != int64(processed+failed) {
+		t.Fatalf("reported total/progress = %d/%d, want %v/%v", rep.total, rep.progress, total, processed+failed)
+	}
+}
+
+// A run recomputes the activities of its filter and ends with
+// {processed, failed, total}.
+func TestRecomputeTaskDB_RunSucceeds(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user, other := f.user(t), f.user(t)
+	for range 3 {
+		f.activity(t, user, nil)
+	}
+	f.activity(t, other, nil)
+
+	rep, err := f.run(t, user, `{"scope":["auto_title"]}`, "")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	wantCounts(t, rep, recomputeMsgDone, 3, 0, 3)
+}
+
+// More than 10 % failed activities fail the run without a retry.
+func TestRecomputeTaskDB_TooManyFailuresIsPermanent(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	for range 3 {
+		f.activity(t, user, nil)
+	}
+	// Activities without an original file cannot be re-parsed.
+	rep, err := f.run(t, user, `{"scope":["streams"]}`, "")
+	if err == nil || !tasks.IsPermanent(err) || !strings.Contains(err.Error(), "3 of 3 activities failed") {
+		t.Fatalf("err = %v, want permanent failure", err)
+	}
+	wantCounts(t, rep, recomputeMsgTooManyFailures, 0, 3, 3)
+}
+
+// A filter without matching activities completes with zero counts.
+func TestRecomputeTaskDB_NoActivities(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	rep, err := f.run(t, user, `{"scope":["auto_title"]}`, "")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	wantCounts(t, rep, recomputeMsgDone, 0, 0, 0)
+}
+
+// The box restriction also holds when ids are given.
+func TestRecomputeTaskDB_BBoxWithIDs(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	inP := f.activity(t, user, pointIn(recomputeBoxP))
+	inQ := f.activity(t, user, pointIn(recomputeBoxQ))
+	f.activity(t, user, pointIn(recomputeBoxP)) // in P, but not among the ids
+
+	rep, err := f.run(t, user, `{"scope":["auto_title"],"ids":["`+inP+`","`+inQ+`"],"bbox":`+boxJSON(recomputeBoxP)+`}`, "")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	wantCounts(t, rep, recomputeMsgDone, 1, 0, 1)
+
+	rep, err = f.run(t, user, `{"scope":["auto_title"],"bbox":`+boxJSON(recomputeBoxP)+`}`, "")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	wantCounts(t, rep, recomputeMsgDone, 2, 0, 2)
+}
+
+// An event run recomputes only the activities in the changed areas, and
+// with its own boxes only those in both lists.
+func TestRecomputeTaskDB_EventRestrictsToChangedAreas(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	f.activity(t, user, pointIn(recomputeBoxP))
+	f.activity(t, user, pointIn(recomputeBoxP))
+	f.activity(t, user, pointIn(recomputeBoxQ))
+	f.activity(t, user, nil)
+	f.activity(t, f.user(t), pointIn(recomputeBoxP)) // another user's
+
+	// "lifts" is a map-data scope that needs no optional feature; without
+	// originals every selected activity fails, and the total tells which
+	// were selected.
+	rep, err := f.run(t, user, `{"scope":["lifts"]}`, `{"bboxes":`+boxJSON(recomputeBoxP)+`}`)
+	if err == nil || !tasks.IsPermanent(err) {
+		t.Fatalf("err = %v, want the failure of the two selected activities", err)
+	}
+	wantCounts(t, rep, recomputeMsgTooManyFailures, 0, 2, 2)
+
+	rep, err = f.run(t, user, `{"scope":["lifts"]}`, `{"bboxes":`+boxJSON(recomputeBoxP, recomputeBoxQ)+`}`)
+	if err == nil {
+		t.Fatal("run over P and Q succeeded, want failures")
+	}
+	wantCounts(t, rep, recomputeMsgTooManyFailures, 0, 3, 3)
+
+	// Own box Q and changed area P: no activity lies in both.
+	_, err = f.run(t, user, `{"scope":["lifts"],"bbox":`+boxJSON(recomputeBoxQ)+`}`, `{"bboxes":`+boxJSON(recomputeBoxP)+`}`)
+	wantFinalSkip(t, err, recomputeSkipNoMatchingActivities)
+
+	// Own boxes P and Q and changed area Q: only the activity in Q.
+	rep, err = f.run(t, user, `{"scope":["lifts"],"bbox":`+boxJSON(recomputeBoxP, recomputeBoxQ)+`}`, `{"bboxes":`+boxJSON(recomputeBoxQ)+`}`)
+	if err == nil {
+		t.Fatal("run succeeded, want a failure")
+	}
+	wantCounts(t, rep, recomputeMsgTooManyFailures, 0, 1, 1)
+}
+
+// An event in an area without the user's activities is skipped for good;
+// so is one for a schedule without map-data scopes.
+func TestRecomputeTaskDB_EventSkips(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	f.activity(t, user, pointIn(recomputeBoxQ))
+
+	_, err := f.run(t, user, `{"scope":["lifts"]}`, `{"bboxes":`+boxJSON(recomputeBoxP)+`}`)
+	wantFinalSkip(t, err, recomputeSkipNoMatchingActivities)
+	_, err = f.run(t, user, `{"scope":["streams"]}`, `{"bboxes":`+boxJSON(recomputeBoxQ)+`}`)
+	wantFinalSkip(t, err, recomputeSkipNoMatchingScope)
+}
+
+// A cancelled run stops and returns the cause, so that the scheduler does
+// not count it as a success.
+func TestRecomputeTaskDB_CancelReturnsCause(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	f.activity(t, user, nil)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(tasks.ErrCauseShutdown)
+	// The listing fails on the cancelled context or the run stops before
+	// dispatching; either way it reports an error.
+	_, _, err := f.h.runBulkRecompute(ctx, user, database.ReprocessFilter{Scope: []string{"auto_title"}}, map[string]bool{"auto_title": true}, &recordingReporter{})
+	if err == nil {
+		t.Fatal("cancelled run returned nil")
+	}
+}
+
+// startRecomputeEngine installs a scheduler engine whose catalogue holds
+// the bulk recompute of f.h; its loops do not run, so started runs wait.
+func startRecomputeEngine(t *testing.T, f recomputeFixture) *tasks.Engine {
+	t.Helper()
+	cat := tasks.NewCatalog()
+	cat.Register(f.h.RecomputeTaskDefinition())
+	return startTestEngine(t, f.pool, cat, tasks.Hooks{})
+}
+
+func decodeBody(t *testing.T, body string) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	return out
+}
+
+// The start goes through the scheduler; a second start while the first
+// waits is refused; the status endpoint reports per user.
+func TestRecomputeTaskDB_StartAndStatus(t *testing.T) {
+	f := newRecomputeFixture(t)
+	startRecomputeEngine(t, f)
+	u1, u2 := f.user(t), f.user(t)
+	const startPath, statusPath = "/api/v1/activities/recompute-all", "/api/v1/activities/recompute-status"
+
+	rec := recomputeRequest(t, f.h, http.MethodGet, statusPath, "", u1)
+	if rec.Code != http.StatusOK || decodeBody(t, rec.Body.String())["status"] != "idle" {
+		t.Fatalf("status before start = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = recomputeRequest(t, f.h, http.MethodPost, startPath, `{"scope":["auto_title"],"sport_types":["cycling"]}`, u1)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start = %d %s, want 202", rec.Code, rec.Body.String())
+	}
+	started := decodeBody(t, rec.Body.String())
+	scheduleID, _ := started["schedule_id"].(string)
+	if started["status"] != "requested" || scheduleID == "" || started["job_id"] != nil {
+		t.Fatalf("start body = %v", started)
+	}
+	var params []byte
+	var interactive bool
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT params, interactive FROM task_schedules WHERE id = $1::uuid AND user_id = $2::uuid AND task_key = $3`,
+		scheduleID, u1, RecomputeTaskKey).Scan(&params, &interactive); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
+	if !interactive || !strings.Contains(string(params), `"auto_title"`) || !strings.Contains(string(params), `"cycling"`) {
+		t.Fatalf("schedule params = %s interactive = %v", params, interactive)
+	}
+
+	rec = recomputeRequest(t, f.h, http.MethodPost, startPath, `{"scope":["auto_title"]}`, u1)
+	again := decodeBody(t, rec.Body.String())
+	if rec.Code != http.StatusOK || again["status"] != "already_running" || again["schedule_id"] != scheduleID {
+		t.Fatalf("second start = %d %v", rec.Code, again)
+	}
+
+	for _, target := range []string{statusPath, statusPath + "?schedule_id=" + scheduleID} {
+		rec = recomputeRequest(t, f.h, http.MethodGet, target, "", u1)
+		body := decodeBody(t, rec.Body.String())
+		if rec.Code != http.StatusOK || body["status"] != "waiting" || body["schedule_id"] != scheduleID {
+			t.Fatalf("%s = %d %v, want waiting", target, rec.Code, body)
+		}
+	}
+	// Another user neither sees the run nor the schedule.
+	rec = recomputeRequest(t, f.h, http.MethodGet, statusPath+"?schedule_id="+scheduleID, "", u2)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("foreign schedule = %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	rec = recomputeRequest(t, f.h, http.MethodGet, statusPath, "", u2)
+	if decodeBody(t, rec.Body.String())["status"] != "idle" {
+		t.Fatalf("other user status = %s, want idle", rec.Body.String())
+	}
+
+	// The run exists: the status reads it from background_jobs.
+	jobID, err := f.h.DB.InsertBackgroundJob(context.Background(), u1, recomputeAllJobType, nil, nil, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(context.Background(), `
+		UPDATE background_jobs
+		   SET task_key = $2, schedule_id = $3::uuid, progress_current = 7,
+		       metadata = jsonb_build_object('message_code', $4::text, 'params', '{"processed":5,"failed":2,"total":10}'::jsonb)
+		 WHERE id = $1::uuid`, jobID, RecomputeTaskKey, scheduleID, recomputeMsgDone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE task_schedules SET last_run_at = now(), enabled = false WHERE id = $1::uuid`, scheduleID); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{statusPath, statusPath + "?schedule_id=" + scheduleID} {
+		rec = recomputeRequest(t, f.h, http.MethodGet, target, "", u1)
+		body := decodeBody(t, rec.Body.String())
+		if body["status"] != "running" || body["job_id"] != jobID || body["schedule_id"] != scheduleID ||
+			body["processed"] != 5.0 || body["errors"] != 2.0 || body["total"] != 10.0 || body["message_code"] != recomputeMsgDone {
+			t.Fatalf("%s = %v, want the running run", target, body)
+		}
+	}
+	rec = recomputeRequest(t, f.h, http.MethodGet, statusPath, "", u2)
+	if decodeBody(t, rec.Body.String())["status"] != "idle" {
+		t.Fatalf("other user status = %s, want idle", rec.Body.String())
+	}
+
+	// A start while the run runs answers with the run.
+	rec = recomputeRequest(t, f.h, http.MethodPost, startPath, `{"scope":["auto_title"]}`, u1)
+	again = decodeBody(t, rec.Body.String())
+	if rec.Code != http.StatusOK || again["status"] != "already_running" || again["job_id"] != jobID {
+		t.Fatalf("start during run = %d %v", rec.Code, again)
+	}
+
+	// The run was cancelled: failed, with the scheduler's code as message.
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE background_jobs SET status = 'failed', error = 'cancelled', finished_at = now() WHERE id = $1::uuid`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	rec = recomputeRequest(t, f.h, http.MethodGet, statusPath, "", u1)
+	body := decodeBody(t, rec.Body.String())
+	if body["status"] != "failed" || body["message_code"] != tasks.CodeCancelled || body["finished_at"] == nil {
+		t.Fatalf("status after cancel = %v", body)
+	}
+}
+
+// A single-activity recompute writes its own job type, so it runs while the
+// same user's bulk recompute is active.
+func TestRecomputeTaskDB_SingleRecomputeDuringBulk(t *testing.T) {
+	f := newRecomputeFixture(t)
+	user := f.user(t)
+	activityID := f.activity(t, user, nil)
+	bulkID, err := f.h.DB.InsertBackgroundJob(context.Background(), user, recomputeAllJobType, nil, nil, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+activityID+"/recompute?scope=streams", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", activityID)
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+	ctx = context.WithValue(ctx, middleware.UserIDKey, user)
+	rec := httptest.NewRecorder()
+	f.h.RecomputeActivity(rec, req.WithContext(ctx))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("recompute = %d %s", rec.Code, rec.Body.String())
+	}
+	jobID, _ := decodeBody(t, rec.Body.String())["job_id"].(string)
+
+	var jobType, entity string
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT job_type, entity_id::text FROM background_jobs WHERE id = $1::uuid AND user_id = $2`, jobID, user).Scan(&jobType, &entity); err != nil {
+		t.Fatalf("single recompute has no job row while the bulk run %s runs: %v", bulkID, err)
+	}
+	if jobType != "activity_recompute" || entity != activityID {
+		t.Fatalf("job = %s/%s", jobType, entity)
+	}
+	// Wait for the background work (it fails: no original file) so that it
+	// does not outlive the test's pool.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var status string
+		if err := f.pool.QueryRow(context.Background(), `SELECT status FROM background_jobs WHERE id = $1::uuid`, jobID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if status != "running" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("single recompute did not finish")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
