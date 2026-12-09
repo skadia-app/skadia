@@ -1719,6 +1719,44 @@ func TestAgentStreamStopReasonHopLimitWhenModelKeepsCallingTools(t *testing.T) {
 	}
 }
 
+// TestAgentStreamChoosesToolsInAStepOfTheirOwnByDefault checks the default
+// first step outside full mode: the first request offers only the meta tools
+// and requires a call, the request after load_tools requires a call from the
+// whole offer, and the request after the data call leaves the choice to the
+// model.
+func TestAgentStreamChoosesToolsInAStepOfTheirOwnByDefault(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{
+		{loopCall("load", MetaToolLoadTools, `{"names":["query_activities"]}`)},
+		{loopCall("q", "query_activities", `{"limit":1}`)},
+	}}
+	sink := runLoopTest(t, newLoopTestAgent(`{"tool_exposure":"index"}`, runtime, lm))
+
+	if len(lm.requests) != 3 {
+		t.Fatalf("model requests = %d, want 3", len(lm.requests))
+	}
+	if got := toolDefinitionNames(lm.requests[0].Tools); !slices.Equal(got, []string{MetaToolLoadTools, MetaToolAnswerWithoutTools}) || lm.requests[0].ToolChoice != "required" {
+		t.Fatalf("choice step offers %v with tool_choice %q", got, lm.requests[0].ToolChoice)
+	}
+	if got := toolDefinitionNames(lm.requests[1].Tools); !slices.Contains(got, "query_activities") || lm.requests[1].ToolChoice != "required" {
+		t.Fatalf("step after the choice offers %v with tool_choice %q", got, lm.requests[1].ToolChoice)
+	}
+	if lm.requests[2].ToolChoice != "" {
+		t.Fatalf("step after the data call has tool_choice %q, want none set", lm.requests[2].ToolChoice)
+	}
+	if len(runtime.calls) != 1 || runtime.calls[0].ToolName != "query_activities" {
+		t.Fatalf("runtime calls = %#v, want one query_activities call", runtime.calls)
+	}
+	for _, event := range sink.events {
+		if event.Type == EventToolsLoaded {
+			if event.FirstStep != FirstStepRoute {
+				t.Fatalf("tools_loaded first_step %q, want %q", event.FirstStep, FirstStepRoute)
+			}
+			break
+		}
+	}
+}
+
 // TestAgentStreamChoiceStepRunsOnlyItsOffer checks that a call in the choice
 // step to a tool that is loaded but not offered there (core fill) is refused
 // with a hint to load it, while a tool loaded by load_tools in the same step
@@ -1730,9 +1768,7 @@ func TestAgentStreamChoiceStepRunsOnlyItsOffer(t *testing.T) {
 		loopCall("load", MetaToolLoadTools, `{"names":["query_activities"]}`),
 		loopCall("q", "query_activities", `{"limit":1}`),
 	}}}
-	a := newLoopTestAgent(`{"tool_exposure":"index"}`, runtime, lm)
-	a.firstStep = FirstStepRoute
-	sink := runLoopTest(t, a)
+	sink := runLoopTest(t, newLoopTestAgent(`{"tool_exposure":"index"}`, runtime, lm))
 
 	if got := toolDefinitionNames(lm.requests[0].Tools); slices.Contains(got, "aggregate_stats") {
 		t.Fatalf("choice step offers %v; the core fill is not part of it", got)

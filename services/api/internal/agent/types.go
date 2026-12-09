@@ -94,7 +94,8 @@ type SSEEvent struct {
 	Mode            string            `json:"mode,omitempty"`
 	PreselectedFrom map[string]string `json:"preselected_from,omitempty"`
 	Evicted         []string          `json:"evicted,omitempty"`
-	// FirstStep is the first-step policy in effect (index/domains).
+	// FirstStep is the first-step policy in effect (index/domains), which
+	// can fall back from route to tool when the window is tight.
 	FirstStep string   `json:"first_step,omitempty"`
 	Sources   []string `json:"sources,omitempty"`
 	Hops      int      `json:"hops,omitempty"`

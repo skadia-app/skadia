@@ -48,13 +48,17 @@ const (
 	// from the whole offer, including answer_without_tools.
 	FirstStepTool = "tool"
 	// FirstStepRoute makes choosing tools a step of its own: the first step
-	// offers only load_tools and answer_without_tools, the step after it
-	// requires a call from the offer.
+	// offers load_tools and answer_without_tools (plus the tools carried over
+	// from the previous answer), the step after it requires a call from the
+	// offer.
 	FirstStepRoute = "route"
 )
 
-// defaultFirstStep is the policy used when none is configured.
-const defaultFirstStep = FirstStepTool
+// defaultFirstStep is the policy used when none is configured. Choosing
+// tools in a step of its own lets models with a small context window, which
+// see only a directory, name the tools they need before they act; full mode
+// is not affected.
+const defaultFirstStep = FirstStepRoute
 
 func normalizeFirstStep(policy string) string {
 	switch policy {
@@ -233,25 +237,48 @@ func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *Mode
 		return state, nil
 	}
 	if requested != ExposureAuto {
-		if state.modeFits(requested, firstStep) {
+		if policy, ok := state.fittingFirstStep(requested, firstStep); ok {
 			state.mode = requested
 			state.reason = "profile_setting"
-			state.initKit(firstStep)
+			state.initKit(policy)
 			return state, nil
 		}
 		state.reason = "profile_setting_does_not_fit"
 	}
 	for _, mode := range []string{ExposureFull, ExposureIndex, ExposureDomains} {
-		if state.modeFits(mode, firstStep) {
+		if policy, ok := state.fittingFirstStep(mode, firstStep); ok {
 			state.mode = mode
 			if state.reason == "" {
 				state.reason = "budget"
 			}
-			state.initKit(firstStep)
+			state.initKit(policy)
 			return state, nil
 		}
 	}
-	return nil, &ContextWindowTooSmallError{Required: state.requiredTokens(ExposureDomains, firstStep), Configured: window}
+	return nil, &ContextWindowTooSmallError{Required: state.requiredTokens(ExposureDomains, fallbackFirstStep(firstStep)), Configured: window}
+}
+
+// fittingFirstStep returns the first-step policy a mode fits with: the
+// requested one, or for the tool-choice step, whose instruction takes room
+// in the fixed prompt, the plain required first call. A window too small
+// for the choice step thus keeps the mode it had without it.
+func (s *exposureState) fittingFirstStep(mode, firstStep string) (string, bool) {
+	if s.modeFits(mode, firstStep) {
+		return firstStep, true
+	}
+	if fallback := fallbackFirstStep(firstStep); fallback != firstStep && s.modeFits(mode, fallback) {
+		return fallback, true
+	}
+	return "", false
+}
+
+// fallbackFirstStep is the policy tried when a mode does not fit with the
+// requested one.
+func fallbackFirstStep(firstStep string) string {
+	if firstStep == FirstStepRoute {
+		return FirstStepTool
+	}
+	return firstStep
 }
 
 func (s *exposureState) responseTokens() int {
