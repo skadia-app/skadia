@@ -470,6 +470,10 @@ describe('AreaDialog', () => {
         duration: 0,
       }),
     )
+    // The success toast does not claim the removal is planned.
+    const success = mocks.addToast.mock.calls.map(c => c[0]).find(toast => toast.type === 'success')
+    expect(success).toBeDefined()
+    expect(success?.message).toBeUndefined()
   })
 
   it('does not offer a later removal while the zone of the tasks is unknown', async () => {
