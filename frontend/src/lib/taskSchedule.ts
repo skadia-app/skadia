@@ -3,6 +3,7 @@
 import type {
   MaintenanceWindow,
   RunNowResponse,
+  ScheduleKind,
   ScheduleParams,
   ScheduleTiming,
   TaskDefinition,
@@ -11,6 +12,28 @@ import type {
 } from '@/api/tasks'
 
 export type ScheduleFrequency = 'once' | 'interval' | 'daily' | 'weekly' | 'monthly'
+
+/** Every frequency of the editor, in its order. */
+export const SCHEDULE_FREQUENCIES: readonly ScheduleFrequency[] = ['once', 'interval', 'daily', 'weekly', 'monthly']
+
+/** Timing kind of a frequency. */
+export function frequencyKind(f: ScheduleFrequency): ScheduleKind {
+  return f === 'once' || f === 'interval' ? f : 'calendar'
+}
+
+/**
+ * Frequencies the editor offers for `task`: those of the timing kinds the
+ * task allows (`schedule_kinds`; all when the server does not say), plus
+ * `current` so that a schedule always shows its own frequency.
+ */
+export function offeredFrequencies(
+  task: Pick<TaskDefinition, 'schedule_kinds'> | undefined,
+  current: ScheduleFrequency,
+): ScheduleFrequency[] {
+  const kinds = task?.schedule_kinds
+  if (!kinds || kinds.length === 0) return [...SCHEDULE_FREQUENCIES]
+  return SCHEDULE_FREQUENCIES.filter(f => f === current || kinds.includes(frequencyKind(f)))
+}
 export type IntervalUnit = 'minutes' | 'hours' | 'days'
 
 export interface ScheduleForm {

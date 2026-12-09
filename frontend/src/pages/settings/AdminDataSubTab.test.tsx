@@ -5,8 +5,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GeoArea, GeoStorage } from '@/api/geodata'
-import type { TaskSchedule } from '@/api/tasks'
+import { ApiError } from '@/api/client'
+import { fetchGeoAreas, type GeoArea, type GeoStorage } from '@/api/geodata'
+import { fetchTaskSettings, type TaskSchedule } from '@/api/tasks'
 import {
   CATALOG,
   capabilitiesWith,
@@ -287,7 +288,7 @@ describe('AdminDataSubTab', () => {
     ]
     render(<AdminDataSubTab />, { wrapper })
     const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
-    const add = within(list).getByRole('button', { name: 'Land hinzufügen' })
+    const add = within(list).getByRole('button', { name: 'Region C: Land hinzufügen' })
     await waitFor(() => expect(add).toBeEnabled())
     await userEvent.click(add)
     const dialog = await screen.findByRole('dialog')
@@ -311,7 +312,7 @@ describe('AdminDataSubTab', () => {
     ]
     render(<AdminDataSubTab />, { wrapper })
     const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
-    const around = within(list).getByRole('button', { name: 'Ausschnitt um meine Aktivitäten' })
+    const around = within(list).getByRole('button', { name: 'Region C: Ausschnitt um meine Aktivitäten' })
     await waitFor(() => expect(around).toBeEnabled())
     await userEvent.click(around)
     const dialog = await screen.findByRole('dialog')
@@ -339,7 +340,7 @@ describe('AdminDataSubTab', () => {
     ]
     render(<AdminDataSubTab />, { wrapper })
     const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
-    const edit = within(list).getByRole('button', { name: 'Funktionen ändern' })
+    const edit = within(list).getByRole('button', { name: 'Region C: Funktionen ändern' })
     await waitFor(() => expect(edit).toBeEnabled())
     await userEvent.click(edit)
     const dialog = await screen.findByRole('dialog')
@@ -360,6 +361,40 @@ describe('AdminDataSubTab', () => {
       JSON.stringify({ min_lon: 10.5, min_lat: 45.5, max_lon: 11.2, max_lat: 46.1 }),
     )
     expect(within(dialog).queryByRole('note')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('selects the feature a link names in addition to the standard, with its requirements', async () => {
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt(
+        '/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1&features=routing_badrouter',
+      ),
+    })
+    const dialog = await screen.findByRole('dialog')
+    // Standard: map and elevation data; the routing feature adds its requirement Umgebungsdaten.
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung mit Vorschlägen \(BadRouter\)/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Umgebungsdaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Kartendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).not.toBeChecked()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('warns when the feature a link names is not offered on this server', async () => {
+    mocks.caps = capabilitiesWith(['osm_import', 'dem_correction', 'coverage'])
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt(
+        '/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1&features=routing_brouter,unknown',
+      ),
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).not.toBeInTheDocument()
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'warning',
+        title:
+          'Dieser Server bietet die Funktion „Routenplanung (BRouter)“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.',
+      }),
+    )
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
   })
 
@@ -403,7 +438,7 @@ describe('AdminDataSubTab', () => {
     }
     render(<AdminDataSubTab />, { wrapper })
     expect(await screen.findByTestId('landmarks-status')).toHaveTextContent(
-      /^Routing-Landmarken: Das Berechnen der Landmarken ist fehlgeschlagen\./,
+      'Routing-Landmarken: Das Berechnen ist fehlgeschlagen. Der nächste Lauf versucht es erneut.',
     )
   })
 
@@ -700,6 +735,93 @@ describe('AdminDataSubTab', () => {
     await waitFor(() => expect(list).toHaveTextContent('ab 15.07.2099: Routenplanung (BRouter) entfernen'))
     await userEvent.click(within(list).getByRole('button', { name: 'Geplante Änderung ab 15.07.2099 verwerfen' }))
     await waitFor(() => expect(mocks.discard).toHaveBeenCalledWith(change.id))
+  })
+
+  it('says that a planned change is gone when discarding it finds none, and reloads the areas', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    mocks.discard.mockRejectedValue(
+      new ApiError(404, '{}', { error: 'planned_change_not_found', message: 'planned change not found' }),
+    )
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    const fetches = vi.mocked(fetchGeoAreas).mock.calls.length
+    await userEvent.click(within(list).getByRole('button', { name: /^Geplante Änderung ab .* verwerfen$/ }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Geplante Änderung nicht verworfen',
+          message: 'Die geplante Änderung gibt es nicht mehr. Sie wurde schon ausgeführt oder verworfen.',
+        }),
+      ),
+    )
+    expect(vi.mocked(fetchGeoAreas).mock.calls.length).toBeGreaterThan(fetches)
+  })
+
+  it('says that a running planned change can no longer be discarded', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    mocks.discard.mockRejectedValue(new ApiError(409, '{}', { error: 'planned_change_running', message: 'x' }))
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    await userEvent.click(within(list).getByRole('button', { name: /^Geplante Änderung ab .* verwerfen$/ }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Die geplante Änderung wird gerade ausgeführt und lässt sich nicht mehr verwerfen.',
+        }),
+      ),
+    )
+  })
+
+  it('keeps the discard button locked until the areas are reloaded', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    let finishReload!: () => void
+    vi.mocked(fetchGeoAreas).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishReload = () => resolve(mocks.areas as GeoArea[])
+        }),
+    )
+    const button = within(list).getByRole('button', { name: /^Geplante Änderung ab .* verwerfen$/ })
+    await userEvent.click(button)
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(vi.mocked(fetchGeoAreas)).toHaveBeenCalled())
+    expect(button).toBeDisabled()
+    expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Geplante Änderung verworfen.' }))
+    finishReload()
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Geplante Änderung verworfen.' })),
+    )
+  })
+
+  it('offers planning a change only once the zone of the tasks is known', async () => {
+    vi.mocked(fetchTaskSettings).mockImplementationOnce(() => new Promise(() => {}))
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    expect(screen.getByRole('menuitem', { name: 'Funktionen ändern' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Änderung planen …' })).not.toBeInTheDocument()
+  })
+
+  it('offers planning a removal on a server that offers no feature', async () => {
+    mocks.caps = capabilitiesWith([])
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Änderung planen …' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Änderung planen – Region A' })
+    expect(within(dialog).getByRole('radio', { name: 'Gebiet entfernen' })).toBeInTheDocument()
   })
 
   it('names the area that keeps a shared map file', async () => {

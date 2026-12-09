@@ -1,13 +1,26 @@
 // Notice of the route planner panel when a route could not be calculated:
 // says why (no way, no routing data, routing service down, took too long,
 // other error) and, for a failed segment, offers to draw it offroad instead.
-// Without routing data, admins get a link that adds the area in the Daten tab.
+// Without routing data, the notice names the router that has none, and
+// admins get a link (in a new tab, so the planning stays) that adds the area
+// with that router's feature in the Daten tab.
+import { useQuery } from '@tanstack/react-query'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { getAdminSettings } from '@/api/adminSettings'
+import { maxBBoxSqDegFrom } from '@/api/geodata'
 import type { RouteWaypoint } from '@/api/routes'
-import type { RouteCalculationError, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
+import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
+import { featureLabel } from '@/components/geodata/geodataLabels'
+import type { RouteCalculationError, RoutingEngine, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
 import { useUser } from '@/providers/UserProvider'
-import { routingDataAdminLink } from './routingDataLink'
+import { ROUTING_ENGINE_FEATURE, routingDataAdminLink } from './routingDataLink'
+
+/** Query key of the admin settings (shared with the settings pages). */
+const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
+
+/** Names of the routers, as on the router switch of the panel. */
+const ROUTER_NAME: Record<RoutingEngine, string> = { badrouter: 'BadRouter', brouter: 'BRouter' }
 
 /** i18n keys of the title and the explanation per failure. */
 const FAILURE_TEXT: Record<RoutingFailureStatus, { title: string; description: string }> = {
@@ -35,6 +48,11 @@ export interface RouteFailureNoticeProps {
   waypoints: RouteWaypoint[]
   onMakeSegmentOffroad: (key: SegmentKey) => void
   onDismiss?: () => void
+  /**
+   * BadRouter is offered here: with it the planner offers two routers, and
+   * an unreachable BRouter can be replaced by the other one.
+   */
+  badRouterAvailable?: boolean
 }
 
 /** Whether `key` still names two neighbouring waypoints. */
@@ -48,19 +66,43 @@ export default function RouteFailureNotice({
   waypoints,
   onMakeSegmentOffroad,
   onDismiss,
+  badRouterAvailable = false,
 }: RouteFailureNoticeProps) {
   const { t } = useTranslation()
   const { isAdmin } = useUser()
+  const offersAdminLink = isAdmin && error.kind === 'routing' && error.status === 'no_data'
+  // The largest rectangle an area may have: the link's rectangle keeps to it,
+  // so the Daten tab need not shrink it away from the points.
+  const { data: adminSettings } = useQuery({
+    queryKey: ADMIN_SETTINGS_KEY,
+    queryFn: getAdminSettings,
+    enabled: offersAdminLink,
+    staleTime: 60_000,
+  })
   // The router being unavailable is announced by a toast already.
   if (error.kind === 'unavailable') return null
 
-  // Admins can add the missing area: the link opens the Daten tab on it.
-  const adminLink =
-    isAdmin && error.kind === 'routing' && error.status === 'no_data' ? routingDataAdminLink(error.noDataPoints) : null
+  // Admins can add the missing area: the link opens the add dialog of the
+  // Daten tab on it, or the Daten tab itself when no point is named. Until
+  // the limit is known, the rectangle holds only the first point.
+  const prefillLink =
+    offersAdminLink && error.kind === 'routing'
+      ? routingDataAdminLink(error.noDataPoints, error.engine, adminSettings ? maxBBoxSqDegFrom(adminSettings) : 0)
+      : null
+  const adminLink = offersAdminLink ? (prefillLink ?? GEODATA_ADMIN_PATH) : null
 
+  // The other router is suggested only when the planner offers two.
+  const otherRouterOffered = error.kind === 'routing' && (error.engine === 'badrouter' || badRouterAvailable)
+  const description = (status: RoutingFailureStatus) =>
+    status === 'brouter_unavailable' && otherRouterOffered
+      ? t('routePlanner.panel.failure.unavailableSwitchDescription')
+      : t(FAILURE_TEXT[status].description)
   const text =
     error.kind === 'routing'
-      ? { title: t(FAILURE_TEXT[error.status].title), description: t(FAILURE_TEXT[error.status].description) }
+      ? {
+          title: t(FAILURE_TEXT[error.status].title, { router: ROUTER_NAME[error.engine] }),
+          description: description(error.status),
+        }
       : { title: error.message, description: null }
   const segment: SegmentKey | null =
     error.kind === 'routing' && error.source === 'segment'
@@ -74,11 +116,27 @@ export default function RouteFailureNotice({
       className="mx-3 mb-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5"
     >
       <p className="text-xs text-amber-800 dark:text-amber-300 font-medium mb-2">{text.title}</p>
-      {adminLink ? (
+      {adminLink && error.kind === 'routing' ? (
         <p className="text-[10px] text-amber-600 dark:text-amber-400 mb-2.5">
           <Trans
-            i18nKey="routePlanner.panel.failure.noDataAdminDescription"
-            components={{ a: <Link to={adminLink} className="text-accent-DEFAULT hover:underline" /> }}
+            i18nKey={
+              prefillLink
+                ? 'routePlanner.panel.failure.noDataAdminDescription'
+                : 'routePlanner.panel.failure.noDataAdminGeneralDescription'
+            }
+            values={{ feature: featureLabel(ROUTING_ENGINE_FEATURE[error.engine]) }}
+            components={{
+              // A new tab: the planning lives only in this page and would be
+              // lost by leaving it.
+              a: (
+                <Link
+                  to={adminLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent-DEFAULT hover:underline"
+                />
+              ),
+            }}
           />
         </p>
       ) : (

@@ -949,6 +949,7 @@ export default function RoutePlannerPanel({
               waypoints={waypoints}
               onMakeSegmentOffroad={onMakeSegmentOffroad}
               onDismiss={onClearError}
+              badRouterAvailable={badRouterAvailable}
             />
           )}
         </div>

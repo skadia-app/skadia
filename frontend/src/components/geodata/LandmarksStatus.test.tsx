@@ -42,9 +42,25 @@ describe('LandmarksStatus', () => {
     )
     const status = screen.getByTestId('landmarks-status')
     expect(status).toHaveTextContent(
-      /^Routing-Landmarken: Das Berechnen der Landmarken ist fehlgeschlagen\. .* 3 Fehlschläge hintereinander\. Nächster Versuch frühestens .+\.$/,
+      /^Routing-Landmarken: Das Berechnen ist 3-mal hintereinander fehlgeschlagen\. Der nächste Versuch folgt frühestens .+; prüfe das Server-Log\.$/,
     )
     expect(status).not.toHaveTextContent('out of memory')
+    expect(status).not.toHaveTextContent('nächste Lauf')
+  })
+
+  it('says that the next run tries again while no backoff holds it back', () => {
+    render(
+      <LandmarksStatus
+        landmarks={{
+          state: 'failed',
+          outdated: false,
+          error: { code: 'routing_landmarks_failed', params: { failures: 1 } },
+        }}
+      />,
+    )
+    expect(screen.getByTestId('landmarks-status')).toHaveTextContent(
+      'Routing-Landmarken: Das Berechnen ist fehlgeschlagen. Der nächste Lauf versucht es erneut.',
+    )
   })
 
   it('names a stopped computation and a failure without details', () => {
@@ -58,20 +74,24 @@ describe('LandmarksStatus', () => {
       />,
     )
     expect(screen.getByTestId('landmarks-status')).toHaveTextContent(
-      'Routing-Landmarken: Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort.',
+      'Routing-Landmarken: Das Berechnen wurde unterbrochen. Der nächste Lauf setzt es fort.',
     )
     rerender(<LandmarksStatus landmarks={{ state: 'failed', outdated: false, error: null }} />)
     expect(screen.getByTestId('landmarks-status')).toHaveTextContent(
-      'Routing-Landmarken: Das Berechnen ist fehlgeschlagen.',
+      'Routing-Landmarken: Das Berechnen ist fehlgeschlagen. Der nächste Lauf versucht es erneut.',
     )
   })
 
   it('has its texts in every locale', () => {
     for (const lng of ['de', 'en', 'fr', 'it', 'es']) {
-      for (const key of ['label', 'current', 'currentNoTime', 'outdated', 'failed', 'retryAt']) {
+      for (const key of ['label', 'current', 'currentNoTime', 'outdated', 'stopped']) {
         expect(i18n.exists(`geodata.landmarks.${key}`, { lng }), `${lng} ${key}`).toBe(true)
       }
-      expect(i18n.exists('geodata.landmarks.failuresInRow', { lng, count: 2 })).toBe(true)
+      for (const key of ['failedNext', 'failedRetry']) {
+        for (const count of [1, 2]) {
+          expect(i18n.exists(`geodata.landmarks.${key}`, { lng, count }), `${lng} ${key} ${count}`).toBe(true)
+        }
+      }
     }
   })
 })

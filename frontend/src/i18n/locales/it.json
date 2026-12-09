@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Modifica pianificata eseguita: {{label}}",
-        "body": "Modifica: {{change}}. Viene applicata in background."
+        "body": "Modifica: {{change}}.",
+        "bodyRunRequested": "Modifica: {{change}}. Viene applicata in background.",
+        "bodyUnchanged": "La zona era già in questo stato, non c'era nulla da modificare."
       },
       "plannedChangeSkipped": {
         "title": "Modifica pianificata saltata: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "La zona è già in fase di rimozione.",
           "unknown": "La modifica non era più possibile."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Modifica pianificata non possibile: {{label}}",
+        "body": "{{reason}} Era previsto: {{change}}."
       }
     }
   },
@@ -2376,15 +2382,17 @@
       "emptyHint": "Clicca sulla mappa per impostare partenza e arrivo. Oppure usa \"Suggerisci percorso\" per un percorso generato dall'IA.",
       "failure": {
         "unavailableTitle": "Servizio di routing non raggiungibile",
-        "unavailableDescription": "Riprova più tardi o scegli l'altro router.",
+        "unavailableDescription": "Riprova più tardi.",
         "timeoutTitle": "Il calcolo ha richiesto troppo tempo",
         "timeoutDescription": "Avvicina i waypoint tra loro o riprova.",
         "errorTitle": "Impossibile calcolare il percorso",
         "errorDescription": "Riprova o collega i waypoint con un segmento offroad.",
         "savedRouteKept": "Il tracciato salvato resta visualizzato senza modifiche.",
-        "noDataTitle": "Per questa zona non sono disponibili dati di routing",
+        "noDataTitle": "Per questa zona mancano i dati di routing per {{router}}",
         "noDataDescription": "L'amministrazione di questo server può aggiungere dati di routing per la zona.",
-        "noDataAdminDescription": "Aggiungi la zona in <a>Admin › Dati</a>, poi qui si potrà calcolare un percorso."
+        "noDataAdminDescription": "Aggiungi la zona con la funzione «{{feature}}» in <a>Admin › Dati</a>. Il link apre una nuova scheda, la tua pianificazione resta qui. Poi qui si potrà ricalcolare il percorso.",
+        "unavailableSwitchDescription": "Riprova più tardi o scegli l'altro router.",
+        "noDataAdminGeneralDescription": "Crea in <a>Admin › Dati</a> una zona con la funzione «{{feature}}» che contenga i tuoi waypoint. Il link apre una nuova scheda, la tua pianificazione resta qui."
       },
       "waypointNoRoutingData": "Nessun dato di routing"
     },
@@ -10122,7 +10130,8 @@
       "run_at_in_past": "L'orario è già passato. Scegline uno successivo.",
       "engine_unavailable": "Su questo server al momento non girano job in background. Riprova più tardi.",
       "body_too_large": "La richiesta è troppo grande.",
-      "unexpected": "Errore imprevisto. Riprova."
+      "unexpected": "Errore imprevisto. Riprova.",
+      "schedule_kind_not_offered": "Questa attività non si può pianificare così. Scegli una delle frequenze proposte."
     },
     "skipReasons": {
       "locked": "Un'altra istanza sta svolgendo questo lavoro.",
@@ -10373,10 +10382,13 @@
       "routing_landmarks_stopped": "Il calcolo dei punti di riferimento è stato interrotto. La prossima esecuzione lo riprende.",
       "areas_failed_one": "{{count}} zona su {{total}} non è riuscita; la zona in Dati mostra il motivo.",
       "areas_failed_other": "{{count}} zone su {{total}} non sono riuscite; le zone in Dati mostrano il motivo.",
-      "areasFailedLandmarksToo": "Anche il calcolo dei punti di riferimento non è riuscito; la prossima esecuzione riprova.",
       "landmarks_failed_zero": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
       "landmarks_failed_one": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
-      "landmarks_failed_other": "Il calcolo dei punti di riferimento non è riuscito {{count}} volte di seguito. I prossimi tentativi saranno più distanziati; controlla il log del server."
+      "landmarks_failed_other": "Il calcolo dei punti di riferimento non è riuscito {{count}} volte di seguito. I prossimi tentativi saranno più distanziati; controlla il log del server.",
+      "planned_change_refused": "La modifica pianificata della zona «{{label}}» non era possibile. {{reason}}",
+      "plannedChangeRefusedUnknown": "Il server l'ha rifiutata senza indicare un motivo noto.",
+      "areas_failedLandmarksToo_one": "{{count}} zona su {{total}} non è riuscita, e nemmeno il calcolo dei punti di riferimento; i motivi sono in Dati.",
+      "areas_failedLandmarksToo_other": "{{count}} zone su {{total}} non sono riuscite, e nemmeno il calcolo dei punti di riferimento; i motivi sono in Dati."
     },
     "plan": {
       "title": "Cosa succede",
@@ -10464,7 +10476,6 @@
       "addedMany_one": "{{count}} zona aggiunta; viene applicata in background.",
       "addedMany_other": "{{count}} zone aggiunte; vengono applicate in background.",
       "addFailed": "Impossibile aggiungere {{label}}: {{reason}}",
-      "addedBefore": "Già aggiunte: {{labels}}.",
       "selectVisible": "Seleziona tutte quelle mostrate",
       "clearSelection": "Annulla selezione",
       "showSubdivisions": "Mostra le sottoregioni di {{name}}",
@@ -10481,7 +10492,8 @@
       "removeOn": "Rimuovi il",
       "removeLaterHint": "Ad esempio per un viaggio: la zona viene rimossa con i suoi dati cartografici in quel giorno. Fino ad allora puoi scartare la rimozione nella riga della zona.",
       "removalPlanned": "La rimozione il {{date}} è pianificata.",
-      "removalNotPlanned": "{{label}} è stata aggiunta, ma la rimozione non è stata pianificata"
+      "removalNotPlanned": "{{label}} è stata aggiunta, ma la rimozione non è stata pianificata",
+      "addFailedAfterOthers": "Già aggiunte: {{labels}}. Impossibile aggiungere {{label}}: {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Mappa per disegnare il ritaglio",
@@ -10657,7 +10669,10 @@
       "run_at_in_past": "Questo giorno è già iniziato. Scegli un giorno a partire da domani.",
       "nothing_planned": "La modifica non cambia nulla della zona.",
       "suggestions_timeout": "Il calcolo ha richiesto troppo tempo. Riprova tra qualche minuto.",
-      "requirement_missingNamed": "«{{feature}}» richiede «{{requires}}». Aggiungi «{{requires}}» o rimuovi «{{feature}}»."
+      "requirement_missingNamed": "«{{feature}}» richiede «{{requires}}». Aggiungi «{{requires}}» o rimuovi «{{feature}}».",
+      "feature_not_offeredNamed": "Questo server non offre «{{feature}}».",
+      "planned_change_not_found": "La modifica pianificata non esiste più. È già stata eseguita o scartata.",
+      "planned_change_running": "La modifica pianificata è in esecuzione e non si può più scartare."
     },
     "storage": {
       "label": "Spazio:",
@@ -10851,7 +10866,10 @@
       "withdrawGroupLabel_other": "{{kind}}: annulla l’eliminazione di {{count}} celle",
       "withdrawIntermediateLabel": "{{label}}: annulla l’eliminazione",
       "withdrawn": "Eliminazione annullata.",
-      "withdrawFailed": "Non è stato possibile annullare l’eliminazione"
+      "withdrawFailed": "Non è stato possibile annullare l’eliminazione",
+      "withdrawnNothing": "Nulla annullato: l'eliminazione era già stata eseguita o non era più richiesta.",
+      "withdrawnPartly_one": "Eliminazione annullata per {{count}} cella su {{total}}. Le altre erano già eliminate o non più richieste.",
+      "withdrawnPartly_other": "Eliminazione annullata per {{count}} celle su {{total}}. Le altre erano già eliminate o non più richieste."
     },
     "derivedSettings": {
       "rebuildLabel": "Ricostruisci i dati derivati",
@@ -10889,7 +10907,10 @@
       "areaWithoutMapData": "Esiste già come zona senza dati cartografici.",
       "addCountry": "Aggiungi paese",
       "aroundOwn": "Ritaglio attorno alle mie attività",
-      "rectName": "{{region}} (ritaglio)"
+      "rectName": "{{region}} (ritaglio)",
+      "addCountryFor": "{{region}}: Aggiungi paese",
+      "aroundOwnFor": "{{region}}: Ritaglio attorno alle mie attività",
+      "editFeaturesFor": "{{region}}: Modifica funzioni"
     },
     "planned": {
       "line": "dal {{date}}: {{change}}",
@@ -10907,7 +10928,6 @@
       "dialogTitle": "Pianifica una modifica – {{label}}",
       "intro": "La modifica viene eseguita in un giorno successivo, ad esempio alla fine di un viaggio. Fino ad allora puoi scartarla nella riga della zona.",
       "date": "Giorno",
-      "dateHint": "La modifica viene eseguita all'inizio della giornata.",
       "dateHintZone": "La modifica viene eseguita all'inizio della giornata (00:00, fuso orario {{zone}}).",
       "dateInvalid": "Scegli un giorno a partire dal {{date}}.",
       "kind": "Cosa deve cambiare?",
@@ -10927,7 +10947,9 @@
         "confirm": "Pianifica eliminazione il {{date}}"
       },
       "todayState": "Le indicazioni sui file descrivono lo stato di oggi.",
-      "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}"
+      "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}",
+      "lineWaiting": "dal {{date}}: {{change}} – in attesa di esecuzione",
+      "discardFailed": "Modifica pianificata non scartata"
     },
     "prefillInvalid": "Il ritaglio del link non è valido. Aggiungi la zona con «Aggiungi regione».",
     "actionErrors": {
@@ -10942,10 +10964,13 @@
       "current": "aggiornati, calcolati il {{time}}.",
       "currentNoTime": "aggiornati.",
       "outdated": "obsoleti, perché i dati di routing sono cambiati. Un’esecuzione automatica nella finestra di manutenzione li ricalcola.",
-      "failed": "Il calcolo non è riuscito.",
-      "failuresInRow_one": "Finora {{count}} errore.",
-      "failuresInRow_other": "{{count}} errori di seguito.",
-      "retryAt": "Prossimo tentativo non prima di {{time}}."
-    }
+      "failedNext_one": "Il calcolo non è riuscito. La prossima esecuzione riprova.",
+      "failedNext_other": "Il calcolo non è riuscito {{count}} volte di seguito. La prossima esecuzione riprova; controlla il log del server.",
+      "failedRetry_one": "Il calcolo non è riuscito. Il prossimo tentativo avviene non prima di {{time}}.",
+      "failedRetry_other": "Il calcolo non è riuscito {{count}} volte di seguito. Il prossimo tentativo avviene non prima di {{time}}; controlla il log del server.",
+      "stopped": "Il calcolo è stato interrotto. La prossima esecuzione lo riprende."
+    },
+    "prefillFeatureNotOffered_one": "Questo server non offre la funzione «{{features}}». Una nuova zona quindi non ne fornisce i dati.",
+    "prefillFeatureNotOffered_other": "Questo server non offre queste funzioni: {{features}}. Una nuova zona quindi non ne fornisce i dati."
   }
 }

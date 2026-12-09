@@ -95,11 +95,15 @@ export function routingFailureOf(result: unknown): RoutingFailure | null {
   return null
 }
 
+/** Router of the planner: the built-in one (BadRouter) or BRouter. */
+export type RoutingEngine = 'badrouter' | 'brouter'
+
 /**
  * Why the last route calculation failed, as shown in the planner panel.
- * - `routing`: a routing request failed. `source` is `segment` for the
- *   segment between `fromWaypointId` and `toWaypointId`, `saved_route` when
- *   a loaded route's line could not be recomputed (the saved line stays).
+ * - `routing`: a routing request failed. `engine` is the router that was
+ *   asked. `source` is `segment` for the segment between `fromWaypointId`
+ *   and `toWaypointId`, `saved_route` when a loaded route's line could not be
+ *   recomputed (the saved line stays; always with the built-in router).
  *   For `no_data`, `noDataWaypointIds` names the affected waypoints and
  *   `noDataPoints` holds every affected request point as [lat, lng].
  * - `unavailable`: the router is not available (already announced by a toast).
@@ -109,6 +113,7 @@ export type RouteCalculationError =
   | {
       kind: 'routing'
       status: RoutingFailureStatus
+      engine: RoutingEngine
       source: 'segment' | 'saved_route'
       fromWaypointId: string
       toWaypointId: string
@@ -125,6 +130,7 @@ export type RouteCalculationError =
  */
 function routingCalculationError(
   failure: RoutingFailure,
+  engine: RoutingEngine,
   source: 'segment' | 'saved_route',
   from: RouteWaypoint,
   to: RouteWaypoint,
@@ -136,12 +142,24 @@ function routingCalculationError(
   return {
     kind: 'routing',
     status: failure.status,
+    engine,
     source,
     fromWaypointId: from.id,
     toWaypointId: to.id,
     noDataWaypointIds: [...new Set(ids)],
     noDataPoints: indices.map(i => points[i]),
   }
+}
+
+/** Options of a single segment calculation. */
+interface SegmentCalculationOptions {
+  /**
+   * A waypoint of the segment moved since its line was computed. If the
+   * calculation fails, the old line is removed: it no longer reaches the
+   * waypoint, and keeping it would carry a wrong line into the map, the
+   * distance, the elevation and a save.
+   */
+  endpointsMoved?: boolean
 }
 
 /** Whether `err` is a routing failure that involves waypoint `wpId`. */
@@ -182,8 +200,6 @@ export type RoutePlannerProfileState =
     }
 
 // ─── Internal state ───────────────────────────────────────────────────────────
-
-type RoutingEngine = 'badrouter' | 'brouter'
 
 interface RoutePlannerState {
   waypoints: RouteWaypoint[]
@@ -260,6 +276,26 @@ const INITIAL_STATE: RoutePlannerState = {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/**
+ * State without the segment between `fromId` and `toId`, with its cached
+ * stats. The aggregate stats follow the remaining segments when all of them
+ * are cached; otherwise they are dropped, since their ranges point into the
+ * line of the removed segment.
+ */
+function withoutSegment(s: RoutePlannerState, fromId: string, toId: string): RoutePlannerState {
+  const segments = s.segments.filter(seg => !(seg.from_waypoint === fromId && seg.to_waypoint === toId))
+  if (segments.length === s.segments.length) return s
+  const _statsCache = { ...s._statsCache }
+  delete _statsCache[`${fromId}:${toId}`]
+  const allCached = segments.every(seg => _statsCache[`${seg.from_waypoint}:${seg.to_waypoint}`])
+  return {
+    ...s,
+    segments,
+    _statsCache,
+    routeStats: allCached ? mergeSegmentStatsForState(segments, _statsCache) : null,
+  }
+}
 
 // localStorage key for the last selected routing profile. Read on mount to
 // hydrate defaults, written whenever the user switches profiles. Convention
@@ -1060,6 +1096,7 @@ export function useRoutePlanner() {
       profileConfig: ProfileConfig,
       engine: RoutingEngine = 'badrouter',
       brouterProf: string = 'hiking-mountain',
+      options: SegmentCalculationOptions = {},
     ): Promise<void> => {
       if (engine === 'badrouter' && capabilitiesQuery.data && !featureAvailable(capabilitiesQuery.data, 'badrouter')) {
         const reason = featureReason(capabilitiesQuery.data, 'badrouter') ?? t('routePlanner.hook.notAvailable')
@@ -1095,12 +1132,22 @@ export function useRoutePlanner() {
             : await computeInternalRoute(from.latlng, to.latlng, profileConfig)
         const failure = routingFailureOf(result)
         if (failure) {
-          // A failed segment is not stored: an existing segment between the
-          // two waypoints stays as it was, a missing one stays missing.
+          // A failed segment is not stored. An existing segment between the
+          // two waypoints stays when it still ends on them (new profile or
+          // router); after a waypoint moved it is removed, so no line ends at
+          // the old position. A missing one stays missing.
           setState(s => ({
-            ...s,
+            ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
             isCalculating: false,
-            calculationError: routingCalculationError(failure, 'segment', from, to, points, i => waypointIds[i]),
+            calculationError: routingCalculationError(
+              failure,
+              engine,
+              'segment',
+              from,
+              to,
+              points,
+              i => waypointIds[i],
+            ),
           }))
           return
         }
@@ -1183,10 +1230,11 @@ export function useRoutePlanner() {
       } catch {
         // Transport or HTTP failure: the panel shows a general routing error.
         setState(s => ({
-          ...s,
+          ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
           isCalculating: false,
           calculationError: routingCalculationError(
             { status: 'error', pointIndices: [] },
+            engine,
             'segment',
             from,
             to,
@@ -1313,7 +1361,7 @@ export function useRoutePlanner() {
             const config = s.profileConfig
             void Promise.resolve().then(async () => {
               for (const [from, to] of pairs) {
-                await _calculateSegment(from, to, config, s.routingEngine, s.brouterProfile)
+                await _calculateSegment(from, to, config, s.routingEngine, s.brouterProfile, { endpointsMoved: true })
               }
             })
           }
@@ -1785,6 +1833,8 @@ export function useRoutePlanner() {
                   lazyFillInProgress: false,
                   calculationError: routingCalculationError(
                     failure,
+                    // A saved line is always recomputed with the built-in router.
+                    'badrouter',
                     'saved_route',
                     from,
                     to,

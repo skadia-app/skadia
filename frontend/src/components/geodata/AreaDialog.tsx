@@ -160,7 +160,16 @@ export interface AreaDialogProps {
    * standard; in the edit dialog its features are added to the area's.
    */
   initialPreset?: PresetKey
-  /** Zone of the tasks (`tasks.timezone`): a planned removal runs at the start of its day there. */
+  /**
+   * Features the add dialog selects in addition to its start (preset or
+   * server standard), with their requirements; only offered ones count.
+   */
+  initialFeatures?: readonly GeoFeature[]
+  /**
+   * Zone of the tasks (`tasks.timezone`): a planned removal runs at the start
+   * of its day there. Without it, the removal is not offered: the browser's
+   * zone could name a day that has begun for the server already.
+   */
   timeZone?: string | null
   now?: Date
   onClose: () => void
@@ -237,7 +246,7 @@ export function FeatureList({ listed, selected, offered, brouterMode, onToggle }
             <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
               <input
                 type="checkbox"
-                className="mt-1"
+                className="mt-1 accent-accent-DEFAULT"
                 checked={selected.includes(f)}
                 disabled={locked || (notOffered && !selected.includes(f))}
                 onChange={e => onToggle(f, e.target.checked)}
@@ -291,6 +300,7 @@ export default function AreaDialog({
   initialRectLabel = '',
   initialRegionIds,
   initialPreset,
+  initialFeatures,
   timeZone,
   now,
   onClose,
@@ -334,7 +344,12 @@ export default function AreaDialog({
   // The preset to start from; an empty preset (nothing of it offered) falls back to the standard.
   const startPreset = presets.find(p => p.key === initialPreset && p.features.length > 0)
   const [features, setFeatures] = useState<GeoFeature[]>(() => {
-    if (!area) return (startPreset ?? presets[0]).features
+    if (!area) {
+      const start = (startPreset ?? presets[0]).features
+      const extra = (initialFeatures ?? []).filter(f => offered.includes(f))
+      if (extra.length === 0) return start
+      return withRequirements([...start, ...extra], brouterMode).filter(f => offered.includes(f))
+    }
     if (!startPreset) return sortFeatures(area.features)
     return withRequirements([...area.features, ...startPreset.features], brouterMode)
   })
@@ -353,7 +368,10 @@ export default function AreaDialog({
   // A trip in one step: the new areas are removed again on a later day.
   const earliestRemoval = earliestPlanDay(now ?? new Date(), timeZone)
   const [removeLater, setRemoveLater] = useState(false)
-  const [removeDate, setRemoveDate] = useState(earliestRemoval)
+  // Null until the admin picks a day: the default follows the earliest day,
+  // which moves when the zone of the tasks arrives after the dialog opened.
+  const [pickedRemoveDate, setRemoveDate] = useState<string | null>(null)
+  const removeDate = pickedRemoveDate ?? earliestRemoval
   const [confirmRemoval, setConfirmRemoval] = useState(false)
 
   const { data: catalog, isLoading: catalogLoading } = useQuery({
@@ -460,13 +478,18 @@ export default function AreaDialog({
 
   const removeDateValid = /^\d{4}-\d{2}-\d{2}$/.test(removeDate) && removeDate >= earliestRemoval
   /** Day the new areas are removed again; null when none is chosen. */
-  const removeOn = mode === 'add' && removeLater && removeDateValid ? removeDate : null
+  const offersRemoval = mode === 'add' && !!timeZone
+  const removeOn = offersRemoval && removeLater && removeDateValid ? removeDate : null
 
-  /** Plans the removal of a new area; a refusal is reported, the area stays. */
-  const planRemoval = async (id: string, label: string) => {
-    if (!removeOn) return
+  /**
+   * Plans the removal of a new area; a refusal is reported, the area stays.
+   * True when the removal is planned (or none was asked for).
+   */
+  const planRemoval = async (id: string, label: string): Promise<boolean> => {
+    if (!removeOn) return true
     try {
       await planGeoAreaChange(id, { date: removeOn, delete: true })
+      return true
     } catch (err) {
       addToast({
         type: 'warning',
@@ -474,23 +497,25 @@ export default function AreaDialog({
         message: geodataApiErrorText(err),
         duration: 0,
       })
+      return false
     }
   }
 
   const saveMutation = useMutation({
-    mutationFn: async (): Promise<{ count: number; warnings: string[] }> => {
+    mutationFn: async (): Promise<{ count: number; warnings: string[]; removalsPlanned: boolean }> => {
       const override = plan && !plan.ok && ignoreDisk ? { ignore_disk_check: true } : {}
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
         const created = await createGeoArea({ ...rectangleBody(), ...override })
-        await planRemoval(created.id, rectName)
+        const removalsPlanned = await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
-        return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)) }
+        return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)), removalsPlanned }
       }
       if (mode === 'add') {
         if (regionIds.length === 0) throw new Error('no region')
         // One request per region, in order; the first refusal stops the rest.
         const created: string[] = []
+        let removalsPlanned = true
         for (const id of regionIds) {
           let createdArea: GeoArea
           try {
@@ -499,15 +524,15 @@ export default function AreaDialog({
             throw new AddRegionError(id, created, err)
           }
           created.push(id)
-          await planRemoval(createdArea.id, regionLabel(id))
+          if (!(await planRemoval(createdArea.id, regionLabel(id)))) removalsPlanned = false
         }
-        return { count: created.length, warnings: [] }
+        return { count: created.length, warnings: [], removalsPlanned }
       }
       if (!area) throw new Error('no area')
       await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
-      return { count: 1, warnings: [] }
+      return { count: 1, warnings: [], removalsPlanned: true }
     },
-    onSuccess: ({ count, warnings }) => {
+    onSuccess: ({ count, warnings, removalsPlanned }) => {
       invalidateAreas()
       addToast({
         type: 'success',
@@ -517,7 +542,10 @@ export default function AreaDialog({
               ? t('geodata.dialog.addedMany', { count })
               : t('geodata.dialog.added')
             : t('geodata.dialog.saved'),
-        ...(removeOn ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) } : {}),
+        // Only when every removal is planned; a refused one has its own warning.
+        ...(removeOn && removalsPlanned
+          ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) }
+          : {}),
       })
       if (warnings.length > 0) {
         addToast({
@@ -536,17 +564,19 @@ export default function AreaDialog({
         setSubmitError(errorText(err))
         return
       }
-      const reason = geodataApiErrorText(err.reason)
-      const failedText = t('geodata.dialog.addFailed', { label: regionLabel(err.regionId), reason })
+      const failed = { label: regionLabel(err.regionId), reason: geodataApiErrorText(err.reason) }
       if (err.created.length === 0) {
-        setSubmitError(failedText)
+        setSubmitError(t('geodata.dialog.addFailed', failed))
         return
       }
       // Keep only the regions that were not added; the added ones are areas now.
       invalidateAreas()
       setRegionIds(prev => prev.filter(id => !err.created.includes(id)))
       setSubmitError(
-        `${t('geodata.dialog.addedBefore', { labels: listFormat.format(err.created.map(regionLabel)) })} ${failedText}`,
+        t('geodata.dialog.addFailedAfterOthers', {
+          ...failed,
+          labels: listFormat.format(err.created.map(regionLabel)),
+        }),
       )
     },
   })
@@ -599,7 +629,7 @@ export default function AreaDialog({
     !planBlocks &&
     !planPending &&
     !planRefused &&
-    !(mode === 'add' && removeLater && !removeDateValid) &&
+    !(offersRemoval && removeLater && !removeDateValid) &&
     !saveMutation.isPending
 
   return (
@@ -759,7 +789,13 @@ export default function AreaDialog({
 
           {hasOSM ? (
             <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
-              <input id={autoId} type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} />
+              <input
+                id={autoId}
+                type="checkbox"
+                className="accent-accent-DEFAULT"
+                checked={autoUpdate}
+                onChange={e => setAutoUpdate(e.target.checked)}
+              />
               <label htmlFor={autoId}>{t('geodata.dialog.autoUpdate')}</label>
             </div>
           ) : (
@@ -768,12 +804,13 @@ export default function AreaDialog({
             </p>
           )}
 
-          {mode === 'add' && (
+          {offersRemoval && (
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
                 <input
                   id={removeLaterId}
                   type="checkbox"
+                  className="accent-accent-DEFAULT"
                   checked={removeLater}
                   onChange={e => setRemoveLater(e.target.checked)}
                 />
@@ -830,6 +867,7 @@ export default function AreaDialog({
                     <input
                       id={allCatsId}
                       type="checkbox"
+                      className="accent-accent-DEFAULT"
                       checked={explicitCategories === null}
                       onChange={e => setExplicitCategories(e.target.checked ? null : [...allCategories])}
                     />
@@ -858,6 +896,7 @@ export default function AreaDialog({
                                 <label key={c} className="flex items-center gap-1.5 text-sm">
                                   <input
                                     type="checkbox"
+                                    className="accent-accent-DEFAULT"
                                     checked={selectedCats.includes(c)}
                                     onChange={e => toggleCategory(c, e.target.checked)}
                                   />
@@ -943,7 +982,7 @@ export default function AreaDialog({
       {confirmRemoval && removeOn && (
         <ConfirmModal
           title={t('geodata.planned.deleteConfirm.title', { label: addedNames(), date: formatDay(removeOn) })}
-          message={`${t('geodata.delete.message')} ${t('geodata.delete.gridsKept')}`}
+          message={[t('geodata.delete.message'), t('geodata.delete.gridsKept')]}
           confirmLabel={t('geodata.planned.addAndRemoveConfirm', { date: formatDay(removeOn) })}
           isPending={saveMutation.isPending}
           onConfirm={() => saveMutation.mutate()}

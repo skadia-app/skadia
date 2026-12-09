@@ -40,6 +40,7 @@ const API_ERROR_CODES = [
   'run_at_in_past',
   'engine_unavailable',
   'body_too_large',
+  'schedule_kind_not_offered',
 ]
 
 function apiError(status: number, code: string): ApiError {
@@ -264,8 +265,44 @@ describe('getFailure', () => {
         params: { failed: 3, total: 3, landmarks_failed: true },
         error: rawError,
       })?.text,
+    ).toBe('3 von 3 Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.')
+  })
+
+  it('resolves the plural param of a code wherever the message is shown', () => {
+    const params = { failed: 2, total: 3 }
+    const text = '2 von 3 Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten.'
+    expect(getRunMessage({ message_code: 'geodata.errors.areas_failed', params })?.text).toBe(text)
+    expect(getRunNote({ status: 'completed', message_code: 'geodata.errors.areas_failed', params })?.text).toBe(text)
+    expect(getRunMessage({ message_code: 'geodata.errors.landmarks_failed', params: { failures: 4 } })?.text).toMatch(
+      /4-mal hintereinander/,
+    )
+  })
+
+  it('names the area and the reason of a refused planned change', () => {
+    const failure = getFailure({
+      message_code: 'geodata.errors.planned_change_refused',
+      params: {
+        label: 'Europe',
+        area_id: 'area-eu',
+        kind: 'catalog',
+        region_id: 'europe',
+        reason: 'requirement_missing',
+        feature: 'routing_brouter',
+        requires: 'osm_data',
+      },
+      error: 'planned change of area area-eu: requirement missing',
+    })
+    expect(failure?.text).toBe(
+      'Die geplante Änderung am Gebiet „Europa“ war nicht möglich. „Routenplanung (BRouter)“ braucht „Kartendaten“. Wähle „Kartendaten“ dazu oder entferne „Routenplanung (BRouter)“.',
+    )
+    expect(
+      getFailure({
+        message_code: 'geodata.errors.planned_change_refused',
+        params: { label: 'My section', kind: 'bbox', reason: 'something_new' },
+        error: null,
+      })?.text,
     ).toBe(
-      '3 von 3 Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten. Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.',
+      'Die geplante Änderung am Gebiet „My section“ war nicht möglich. Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen.',
     )
   })
 
@@ -312,7 +349,9 @@ describe('getFailure', () => {
         expect(i18n.exists('geodata.errors.areas_failed', { lng, count }), `${lng} areas ${count}`).toBe(true)
         expect(i18n.exists('geodata.errors.landmarks_failed', { lng, count }), `${lng} landmarks ${count}`).toBe(true)
       }
-      expect(i18n.exists('geodata.errors.areasFailedLandmarksToo', { lng })).toBe(true)
+      for (const count of [1, 2]) {
+        expect(i18n.exists('geodata.errors.areas_failedLandmarksToo', { lng, count }), `${lng} ${count}`).toBe(true)
+      }
       expect(i18n.exists('tasks.messages.failedWithoutReason', { lng })).toBe(true)
     }
   })

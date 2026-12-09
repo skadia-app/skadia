@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Geplante Änderung ausgeführt: {{label}}",
-        "body": "Änderung: {{change}}. Sie wird im Hintergrund angewendet."
+        "body": "Änderung: {{change}}.",
+        "bodyRunRequested": "Änderung: {{change}}. Sie wird im Hintergrund angewendet.",
+        "bodyUnchanged": "Das Gebiet hatte diesen Stand schon, es war nichts zu ändern."
       },
       "plannedChangeSkipped": {
         "title": "Geplante Änderung übersprungen: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "Das Gebiet wird bereits entfernt.",
           "unknown": "Die Änderung war nicht mehr möglich."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Geplante Änderung nicht möglich: {{label}}",
+        "body": "{{reason}} Geplant war: {{change}}."
       }
     }
   },
@@ -2376,15 +2382,17 @@
       "emptyHint": "Klicke auf die Karte um Start und Ziel zu setzen. Oder nutze \"Route vorschlagen\" für eine KI-generierte Route.",
       "failure": {
         "unavailableTitle": "Routing-Dienst nicht erreichbar",
-        "unavailableDescription": "Versuch es später noch einmal oder wähle den anderen Router.",
+        "unavailableDescription": "Versuche es später noch einmal.",
         "timeoutTitle": "Berechnung hat zu lange gedauert",
-        "timeoutDescription": "Setz die Wegpunkte näher zusammen oder versuch es noch einmal.",
+        "timeoutDescription": "Setze die Wegpunkte näher zusammen oder versuche es noch einmal.",
         "errorTitle": "Route konnte nicht berechnet werden",
-        "errorDescription": "Versuch es noch einmal oder verbinde die Wegpunkte mit einem Offroad-Segment.",
+        "errorDescription": "Versuche es noch einmal oder verbinde die Wegpunkte mit einem Offroad-Segment.",
         "savedRouteKept": "Die gespeicherte Strecke wird unverändert angezeigt.",
-        "noDataTitle": "Für dieses Gebiet sind keine Routing-Daten vorhanden",
+        "noDataTitle": "Für dieses Gebiet fehlen die Routing-Daten für {{router}}",
         "noDataDescription": "Die Verwaltung dieses Servers kann Routing-Daten für das Gebiet hinzufügen.",
-        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Daten</a> hinzu, dann lässt sich hier eine Route berechnen."
+        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Daten</a> mit der Funktion „{{feature}}“ hinzu. Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten. Danach lässt sich die Route hier neu berechnen.",
+        "unavailableSwitchDescription": "Versuche es später noch einmal oder wähle den anderen Router.",
+        "noDataAdminGeneralDescription": "Lege unter <a>Admin › Daten</a> ein Gebiet mit der Funktion „{{feature}}“ an, das deine Wegpunkte enthält. Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten."
       },
       "waypointNoRoutingData": "Keine Routing-Daten"
     },
@@ -10122,7 +10130,8 @@
       "run_at_in_past": "Der Zeitpunkt liegt in der Vergangenheit. Wähle einen späteren.",
       "engine_unavailable": "Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.",
       "body_too_large": "Die Anfrage ist zu groß.",
-      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut."
+      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut.",
+      "schedule_kind_not_offered": "Diese Aufgabe lässt sich so nicht planen. Wähle eine der angebotenen Häufigkeiten."
     },
     "skipReasons": {
       "locked": "Eine andere Instanz führt diese Arbeit gerade aus.",
@@ -10373,10 +10382,13 @@
       "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort.",
       "areas_failed_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten.",
       "areas_failed_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten.",
-      "areasFailedLandmarksToo": "Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.",
       "landmarks_failed_zero": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "landmarks_failed_one": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
-      "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log."
+      "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log.",
+      "planned_change_refused": "Die geplante Änderung am Gebiet „{{label}}“ war nicht möglich. {{reason}}",
+      "plannedChangeRefusedUnknown": "Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen.",
+      "areas_failedLandmarksToo_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.",
+      "areas_failedLandmarksToo_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten."
     },
     "plan": {
       "title": "Was passiert",
@@ -10464,7 +10476,6 @@
       "addedMany_one": "{{count}} Gebiet hinzugefügt; es wird im Hintergrund angewendet.",
       "addedMany_other": "{{count}} Gebiete hinzugefügt; sie werden im Hintergrund angewendet.",
       "addFailed": "{{label}} konnte nicht hinzugefügt werden: {{reason}}",
-      "addedBefore": "Bereits hinzugefügt: {{labels}}.",
       "selectVisible": "Alle angezeigten auswählen",
       "clearSelection": "Auswahl aufheben",
       "showSubdivisions": "Teilregionen von {{name}} anzeigen",
@@ -10481,7 +10492,8 @@
       "removeOn": "Entfernen am",
       "removeLaterHint": "Zum Beispiel für eine Reise: Das Gebiet wird an diesem Tag mit seinen Kartendaten entfernt. Bis dahin kannst du das in der Zeile des Gebiets verwerfen.",
       "removalPlanned": "Das Entfernen am {{date}} ist geplant.",
-      "removalNotPlanned": "{{label}} wurde hinzugefügt, das Entfernen aber nicht geplant"
+      "removalNotPlanned": "{{label}} wurde hinzugefügt, das Entfernen aber nicht geplant",
+      "addFailedAfterOthers": "Bereits hinzugefügt: {{labels}}. {{label}} konnte nicht hinzugefügt werden: {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",
@@ -10657,7 +10669,10 @@
       "run_at_in_past": "Dieser Tag hat schon begonnen. Wähle einen Tag ab morgen.",
       "nothing_planned": "Die Änderung ändert nichts am Gebiet.",
       "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
-      "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“."
+      "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“.",
+      "feature_not_offeredNamed": "Dieser Server bietet „{{feature}}“ nicht an.",
+      "planned_change_not_found": "Die geplante Änderung gibt es nicht mehr. Sie wurde schon ausgeführt oder verworfen.",
+      "planned_change_running": "Die geplante Änderung wird gerade ausgeführt und lässt sich nicht mehr verwerfen."
     },
     "storage": {
       "label": "Speicher:",
@@ -10851,7 +10866,10 @@
       "withdrawGroupLabel_other": "{{kind}}: Löschen von {{count}} Zellen zurücknehmen",
       "withdrawIntermediateLabel": "{{label}}: Löschen zurücknehmen",
       "withdrawn": "Löschen zurückgenommen.",
-      "withdrawFailed": "Löschen konnte nicht zurückgenommen werden"
+      "withdrawFailed": "Löschen konnte nicht zurückgenommen werden",
+      "withdrawnNothing": "Nichts zurückgenommen: Die Löschung war schon ausgeführt oder nicht mehr angefragt.",
+      "withdrawnPartly_one": "Löschen für {{count}} von {{total}} Zellen zurückgenommen. Die übrigen waren schon gelöscht oder nicht mehr angefragt.",
+      "withdrawnPartly_other": "Löschen für {{count}} von {{total}} Zellen zurückgenommen. Die übrigen waren schon gelöscht oder nicht mehr angefragt."
     },
     "derivedSettings": {
       "rebuildLabel": "Abgeleitete Daten neu bauen",
@@ -10889,7 +10907,10 @@
       "areaWithoutMapData": "Als Gebiet ohne Kartendaten vorhanden.",
       "addCountry": "Land hinzufügen",
       "aroundOwn": "Ausschnitt um meine Aktivitäten",
-      "rectName": "{{region}} (Ausschnitt)"
+      "rectName": "{{region}} (Ausschnitt)",
+      "addCountryFor": "{{region}}: Land hinzufügen",
+      "aroundOwnFor": "{{region}}: Ausschnitt um meine Aktivitäten",
+      "editFeaturesFor": "{{region}}: Funktionen ändern"
     },
     "planned": {
       "line": "ab {{date}}: {{change}}",
@@ -10907,7 +10928,6 @@
       "dialogTitle": "Änderung planen – {{label}}",
       "intro": "Die Änderung wird an einem späteren Tag ausgeführt, zum Beispiel am Ende einer Reise. Bis dahin kannst du sie in der Zeile des Gebiets verwerfen.",
       "date": "Tag",
-      "dateHint": "Die Änderung wird zu Beginn des Tages ausgeführt.",
       "dateHintZone": "Die Änderung wird zu Beginn des Tages ausgeführt (0:00 Uhr, Zeitzone {{zone}}).",
       "dateInvalid": "Wähle einen Tag ab {{date}}.",
       "kind": "Was soll sich ändern?",
@@ -10927,7 +10947,9 @@
         "confirm": "Löschen am {{date}} planen"
       },
       "todayState": "Die Angaben zu den Dateien beschreiben den heutigen Stand.",
-      "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen"
+      "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen",
+      "lineWaiting": "ab {{date}}: {{change}} – wartet auf Ausführung",
+      "discardFailed": "Geplante Änderung nicht verworfen"
     },
     "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an.",
     "actionErrors": {
@@ -10942,10 +10964,13 @@
       "current": "aktuell, berechnet am {{time}}.",
       "currentNoTime": "aktuell.",
       "outdated": "veraltet, weil sich Routing-Daten geändert haben. Ein automatischer Lauf im Wartungsfenster berechnet sie neu.",
-      "failed": "Das Berechnen ist fehlgeschlagen.",
-      "failuresInRow_one": "Bisher {{count}} Fehlschlag.",
-      "failuresInRow_other": "{{count}} Fehlschläge hintereinander.",
-      "retryAt": "Nächster Versuch frühestens {{time}}."
-    }
+      "failedNext_one": "Das Berechnen ist fehlgeschlagen. Der nächste Lauf versucht es erneut.",
+      "failedNext_other": "Das Berechnen ist {{count}}-mal hintereinander fehlgeschlagen. Der nächste Lauf versucht es erneut; prüfe das Server-Log.",
+      "failedRetry_one": "Das Berechnen ist fehlgeschlagen. Der nächste Versuch folgt frühestens {{time}}.",
+      "failedRetry_other": "Das Berechnen ist {{count}}-mal hintereinander fehlgeschlagen. Der nächste Versuch folgt frühestens {{time}}; prüfe das Server-Log.",
+      "stopped": "Das Berechnen wurde unterbrochen. Der nächste Lauf setzt es fort."
+    },
+    "prefillFeatureNotOffered_one": "Dieser Server bietet die Funktion „{{features}}“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
+    "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht."
   }
 }

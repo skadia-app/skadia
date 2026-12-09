@@ -2844,6 +2844,7 @@ describe('useRoutePlanner routing failures', () => {
       expect(result.current.calculationError).toEqual<RouteCalculationError>({
         kind: 'routing',
         status,
+        engine: 'badrouter',
         source: 'segment',
         fromWaypointId: a.id,
         toWaypointId: b.id,
@@ -2903,6 +2904,7 @@ describe('useRoutePlanner routing failures', () => {
       expect(result.current.calculationError).toMatchObject({
         kind: 'routing',
         status,
+        engine: 'brouter',
         source: 'segment',
         noDataWaypointIds: noDataIdx.map(i => wps[i].id),
         noDataPoints: noDataIdx.map(i => wps[i].latlng),
@@ -2912,7 +2914,7 @@ describe('useRoutePlanner routing failures', () => {
     }
   })
 
-  it('keeps an existing segment and the failure of another segment while computing the next', async () => {
+  it('removes the old line when a moved waypoint cannot be routed and keeps the failure while computing the next', async () => {
     const { result } = await renderReady()
     computeInternalRouteMock.mockResolvedValue(
       okRoute([
@@ -2956,10 +2958,71 @@ describe('useRoutePlanner routing failures', () => {
       fromWaypointId: a.id,
       toWaypointId: b.id,
     })
-    // The failed segment is not replaced by an empty one.
-    expect(result.current.segments[0]).toBe(before[0])
-    expect(result.current.segments[1].from_waypoint).toBe(b.id)
-    expect(result.current.segments[1].to_waypoint).toBe(c.id)
+    // The old line ended at the old position of b: it is removed, not kept
+    // and not replaced by an empty segment. The panel offers offroad for it.
+    expect(before[0].from_waypoint).toBe(a.id)
+    expect(result.current.segments).toHaveLength(1)
+    expect(result.current.segments).not.toContain(before[0])
+    expect(result.current.segments[0].from_waypoint).toBe(b.id)
+    expect(result.current.segments[0].to_waypoint).toBe(c.id)
+  })
+
+  it('removes the old line when a moved waypoint hits a transport error', async () => {
+    const { result } = await renderReady()
+    computeInternalRouteMock.mockResolvedValue(
+      okRoute([
+        [11.0, 47.0],
+        [11.1, 47.1],
+      ]),
+    )
+    await act(async () => {
+      await result.current.addWaypoint([47.0, 11.0])
+    })
+    await act(async () => {
+      await result.current.addWaypoint([47.1, 11.1])
+    })
+    await waitFor(() => {
+      expect(result.current.segments).toHaveLength(1)
+      expect(result.current.isCalculating).toBe(false)
+    })
+    const [, b] = result.current.waypoints
+
+    computeInternalRouteMock.mockReset()
+    computeInternalRouteMock.mockRejectedValue(new Error('HTTP 500'))
+    await act(async () => {
+      await result.current.moveWaypoint(b.id, [47.15, 11.15])
+    })
+    await waitFor(() => {
+      expect(result.current.calculationError).toMatchObject({ kind: 'routing', status: 'error', source: 'segment' })
+    })
+    expect(result.current.segments).toHaveLength(0)
+  })
+
+  it('keeps an existing line when recomputing it for a new profile fails', async () => {
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    act(() => {
+      result.current.loadRoute(route)
+    })
+    expect(result.current.segments).toHaveLength(1)
+    const before = result.current.segments[0]
+
+    computeInternalRouteMock.mockResolvedValue({ status: 'no_route', error: 'x' })
+    const profile = result.current.profile
+    if (profile.status !== 'ready') throw new Error('profile not ready')
+    await act(async () => {
+      await profile.setAndRecalculate({ profile: 'mtb', uphill_cost: 4 } as any)
+    })
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+
+    // The waypoints did not move: the old line still ends on them.
+    expect(result.current.calculationError).toMatchObject({ kind: 'routing', status: 'no_route' })
+    expect(result.current.segments).toHaveLength(1)
+    expect(result.current.segments[0]).toMatchObject({
+      from_waypoint: before.from_waypoint,
+      to_waypoint: before.to_waypoint,
+      geometry: before.geometry,
+    })
   })
 
   it('makeSegmentOffroad draws the failed segment offroad and clears the failure', async () => {
@@ -3046,6 +3109,7 @@ describe('useRoutePlanner routing failures', () => {
       expect(result.current.calculationError).toEqual<RouteCalculationError>({
         kind: 'routing',
         status,
+        engine: 'badrouter',
         source: 'saved_route',
         fromWaypointId: a.id,
         toWaypointId: b.id,
