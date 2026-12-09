@@ -16,11 +16,13 @@ import {
   GEODATA_CATALOG_KEY,
   GEODATA_PLAN_KEY,
   GEODATA_STORAGE_KEY,
+  GEODATA_SUGGESTIONS_KEY,
   type CreateGeoAreaRequest,
   type CreateGeoBBoxAreaRequest,
   GEO_BBOX_API_ERRORS,
   type GeoArea,
   type GeoBBox,
+  type GeoBRouterMode,
   type GeoCatalogEntry,
   type GeoDefaults,
   type GeoFeature,
@@ -119,11 +121,30 @@ export interface AreaDialogProps {
   initialBBox?: GeoBBox
   /** `initialBBox` was cut to the size limits: the dialog says so. */
   initialBBoxClamped?: boolean
+  /**
+   * What `initialBBox` was drawn around, for the note on a cut rectangle:
+   * data without an area (default), the admin's own activities, or a link.
+   */
+  initialBBoxOrigin?: PrefillOrigin
+  /** Name the rectangle starts with. */
+  initialRectLabel?: string
+  /** Catalogue regions the add dialog starts with selected. */
+  initialRegionIds?: readonly string[]
+  /**
+   * Preset the features start from: in the add dialog instead of the server
+   * standard; in the edit dialog its features are added to the area's.
+   */
+  initialPreset?: PresetKey
   onClose: () => void
 }
 
+/** What a prefilled rectangle was drawn around. */
+export type PrefillOrigin = 'data' | 'activities' | 'link'
+
+export type PresetKey = 'all' | 'analysis' | 'routing'
+
 interface Preset {
-  key: 'all' | 'analysis' | 'routing'
+  key: PresetKey
   features: GeoFeature[]
   autoUpdate?: boolean
 }
@@ -159,6 +180,64 @@ function planRejected(err: unknown): boolean {
   return !TRANSIENT_PLAN_ERRORS.has(geodataApiErrorCode(err) ?? '')
 }
 
+export interface FeatureListProps {
+  /** Features shown, in canonical order. */
+  listed: readonly GeoFeature[]
+  selected: readonly GeoFeature[]
+  /** Features this server offers; one not offered can be removed but not added. */
+  offered: readonly GeoFeature[]
+  brouterMode?: GeoBRouterMode
+  onToggle: (feature: GeoFeature, checked: boolean) => void
+}
+
+/**
+ * Checkboxes of the features with their help, the features that require a
+ * selected one (it is locked while they are selected) and the note for
+ * features this server does not offer.
+ */
+export function FeatureList({ listed, selected, offered, brouterMode, onToggle }: FeatureListProps) {
+  const { t } = useTranslation()
+  return (
+    <ul className="space-y-1.5">
+      {listed.map(f => {
+        const dependents = dependentsOf(f, selected, brouterMode)
+        const locked = selected.includes(f) && dependents.length > 0
+        const notOffered = !offered.includes(f)
+        const help = featureHelp(f)
+        return (
+          <li key={f}>
+            <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={selected.includes(f)}
+                disabled={locked || (notOffered && !selected.includes(f))}
+                onChange={e => onToggle(f, e.target.checked)}
+              />
+              <span>
+                {featureLabel(f)}
+                {help && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{help}</span>}
+                {locked && (
+                  <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('geodata.dialog.requiredBy', {
+                      features: dependents.map(featureLabel).join(', '),
+                    })}
+                  </span>
+                )}
+                {notOffered && (
+                  <span className="block text-xs text-amber-700 dark:text-amber-400">
+                    {t('geodata.dialog.notOffered')}
+                  </span>
+                )}
+              </span>
+            </label>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** Adding one of several regions failed; `created` were added before it. */
 class AddRegionError extends Error {
   constructor(
@@ -180,6 +259,10 @@ export default function AreaDialog({
   initialTab,
   initialBBox,
   initialBBoxClamped = false,
+  initialBBoxOrigin = 'data',
+  initialRectLabel = '',
+  initialRegionIds,
+  initialPreset,
   onClose,
 }: AreaDialogProps) {
   const { t, i18n } = useTranslation()
@@ -212,15 +295,23 @@ export default function AreaDialog({
     setTab(next)
     tabRefs.current[next]?.focus()
   }
-  const [regionIds, setRegionIds] = useState<string[]>([])
+  const [regionIds, setRegionIds] = useState<string[]>(() => [...(initialRegionIds ?? [])])
   const [bbox, setBBox] = useState<GeoBBox | null>(initialBBox ?? null)
-  const [rectLabel, setRectLabel] = useState('')
-  const [features, setFeatures] = useState<GeoFeature[]>(() =>
-    area ? sortFeatures(area.features) : presets[0].features,
-  )
-  const [autoUpdate, setAutoUpdate] = useState<boolean>(() =>
-    area ? area.auto_update : (presets[0].autoUpdate ?? true),
-  )
+  const [rectLabel, setRectLabel] = useState(initialRectLabel)
+  // The preset to start from; an empty preset (nothing of it offered) falls back to the standard.
+  const startPreset = presets.find(p => p.key === initialPreset && p.features.length > 0)
+  const [features, setFeatures] = useState<GeoFeature[]>(() => {
+    if (!area) return (startPreset ?? presets[0]).features
+    if (!startPreset) return sortFeatures(area.features)
+    return withRequirements([...area.features, ...startPreset.features], brouterMode)
+  })
+  const [autoUpdate, setAutoUpdate] = useState<boolean>(() => {
+    if (!area) return (startPreset ?? presets[0]).autoUpdate ?? true
+    // Automatic updates only refresh map data: an area that gains map data
+    // takes the preset's choice, one that had map data keeps its own.
+    if (startPreset?.autoUpdate !== undefined && !area.features.includes('osm_data')) return startPreset.autoUpdate
+    return area.auto_update
+  })
   const [explicitCategories, setExplicitCategories] = useState<string[] | null>(initialCategories)
   const [showCategories, setShowCategories] = useState(initialCategories !== null)
   const [ignoreDisk, setIgnoreDisk] = useState(false)
@@ -324,6 +415,7 @@ export default function AreaDialog({
     queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_SUGGESTIONS_KEY })
   }
 
   const saveMutation = useMutation({
@@ -521,7 +613,11 @@ export default function AreaDialog({
                 >
                   {initialBBoxClamped && (
                     <p role="note" className="text-xs text-amber-700 dark:text-amber-400">
-                      {t('geodata.dialog.prefillClamped')}
+                      {initialBBoxOrigin === 'activities'
+                        ? t('geodata.dialog.prefillClampedActivities')
+                        : initialBBoxOrigin === 'link'
+                          ? t('geodata.dialog.prefillClampedLink')
+                          : t('geodata.dialog.prefillClamped')}
                     </p>
                   )}
                   <BBoxPicker
@@ -576,43 +672,13 @@ export default function AreaDialog({
               ))}
             </div>
             {offered.length === 0 && <p className="text-xs text-amber-700">{t('geodata.dialog.noFeatureOffered')}</p>}
-            <ul className="space-y-1.5">
-              {listedFeatures.map(f => {
-                const dependents = dependentsOf(f, features, brouterMode)
-                const locked = features.includes(f) && dependents.length > 0
-                const notOffered = !offered.includes(f)
-                const help = featureHelp(f)
-                return (
-                  <li key={f}>
-                    <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={features.includes(f)}
-                        disabled={locked || (notOffered && !features.includes(f))}
-                        onChange={e => toggleFeature(f, e.target.checked)}
-                      />
-                      <span>
-                        {featureLabel(f)}
-                        {help && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{help}</span>}
-                        {locked && (
-                          <span className="block text-xs text-neutral-500 dark:text-neutral-400">
-                            {t('geodata.dialog.requiredBy', {
-                              features: dependents.map(featureLabel).join(', '),
-                            })}
-                          </span>
-                        )}
-                        {notOffered && (
-                          <span className="block text-xs text-amber-700 dark:text-amber-400">
-                            {t('geodata.dialog.notOffered')}
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  </li>
-                )
-              })}
-            </ul>
+            <FeatureList
+              listed={listedFeatures}
+              selected={features}
+              offered={offered}
+              brouterMode={brouterMode}
+              onToggle={toggleFeature}
+            />
             {removesOSM && (
               <p role="alert" className="text-xs text-red-700 dark:text-red-400">
                 {t('geodata.dialog.removesMapData')}

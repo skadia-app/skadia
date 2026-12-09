@@ -10442,7 +10442,9 @@
       "groupOther": "Weitere",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten.",
       "createWarnings": "Hinweise zum neuen Gebiet",
-      "prefillClamped": "Die vorhandenen Daten reichen weiter, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf."
+      "prefillClamped": "Die vorhandenen Daten reichen weiter, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf.",
+      "prefillClampedActivities": "Deine Aktivitäten liegen weiter verteilt, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf.",
+      "prefillClampedLink": "Der vorgeschlagene Ausschnitt ist größer, als ein Gebiet sein darf. Er ist auf die erlaubte Größe verkleinert, um seine Mitte herum. Verschiebe oder ändere ihn bei Bedarf."
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",

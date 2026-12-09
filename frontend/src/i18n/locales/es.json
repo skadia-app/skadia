@@ -10442,7 +10442,9 @@
       "groupOther": "Otras",
       "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos.",
       "createWarnings": "Avisos sobre la nueva zona",
-      "prefillClamped": "Los datos existentes se extienden más allá de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario."
+      "prefillClamped": "Los datos existentes se extienden más allá de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario.",
+      "prefillClampedActivities": "Tus actividades están más repartidas de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario.",
+      "prefillClampedLink": "El recorte propuesto es más grande de lo que puede ser una zona. Se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario."
     },
     "bboxPicker": {
       "mapLabel": "Mapa para dibujar el recorte",

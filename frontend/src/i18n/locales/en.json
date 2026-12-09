@@ -10442,7 +10442,9 @@
       "groupOther": "Other",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data.",
       "createWarnings": "Notes on the new area",
-      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed."
+      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed.",
+      "prefillClampedActivities": "Your activities are spread further than an area may be. The section has been reduced to the allowed size around their centre. Move or change it as needed.",
+      "prefillClampedLink": "The suggested section is larger than an area may be. It has been reduced to the allowed size around its centre. Move or change it as needed."
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
