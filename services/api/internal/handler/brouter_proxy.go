@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/routing/brouterenrich"
@@ -84,6 +86,13 @@ func isSafeBRouterProfileName(name string) bool {
 	}
 	return true
 }
+
+// brouterRequestTimeout bounds one request to the BRouter service.
+var brouterRequestTimeout = 30 * time.Second
+
+// brouterErrorBodyLimit caps the error text read from a failed BRouter
+// response (BRouter answers failures with one short text line).
+const brouterErrorBodyLimit = 64 << 10
 
 // RouteRequest is the request body for POST /api/v1/routing/route.
 type RouteRequest struct {
@@ -200,8 +209,14 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 		RawQuery: rawQuery.String(),
 	}
 
+	// Waypoints in request order, for the routing data lookup after a failure.
+	points := make([]routePoint, len(req.Waypoints))
+	for i, wp := range req.Waypoints {
+		points[i] = routePoint{Lat: wp[0], Lon: wp[1]}
+	}
+
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout: brouterRequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -221,24 +236,33 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"url", targetURL.String(),
 		)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status": "brouter_unavailable",
-			"error":  "BRouter nicht erreichbar",
-		})
+		failure := routeFailure{Status: "brouter_unavailable", Error: "BRouter nicht erreichbar"}
+		// BRouter was reached but did not answer in time: a waypoint in a
+		// segment without data still means no route, so the segments are
+		// looked up. A refused or failed connection stays
+		// brouter_unavailable without a lookup: the service is down, and
+		// that must stay visible.
+		if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() && r.Context().Err() == nil {
+			failure = h.routeFailureWithData(r.Context(), failure, geodata.KindBRouterSegment, points)
+		}
+		httputil.WriteJSON(w, http.StatusOK, failure)
 		return
 	}
 	defer resp.Body.Close()
 
+	// BRouter answers every failure with a non-200 status and a text line,
+	// a missing segment file ("datafile … not found") as well as a point it
+	// cannot map; the text is not parsed: the segment rows decide whether
+	// the failure is missing data.
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, brouterErrorBodyLimit))
 		slog.Warn("BRouter returned non-200",
 			"status", resp.StatusCode,
 			"body", string(body),
 		)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status": "no_route",
-			"error":  string(body),
-		})
+		failure := routeFailure{Status: routeStatusNoRoute, Error: string(body)}
+		failure = h.routeFailureWithData(r.Context(), failure, geodata.KindBRouterSegment, points)
+		httputil.WriteJSON(w, http.StatusOK, failure)
 		return
 	}
 
