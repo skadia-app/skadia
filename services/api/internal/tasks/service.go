@@ -663,6 +663,13 @@ func planPatch(s scheduleRow, timing Timing, enabled, timingChanged, active bool
 			} else {
 				st.next = nil
 			}
+		case KindManual:
+			// No timing of its own: a time the old timing planned is
+			// dropped, a pending request (next_trigger set) stays. Enabling
+			// alone leaves next_run_at as it is.
+			if timingChanged && s.NextTrigger == nil {
+				st.next = nil
+			}
 		}
 		if becameEnabled {
 			st.nextTrigger = nil

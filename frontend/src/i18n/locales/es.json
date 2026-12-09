@@ -3076,7 +3076,8 @@
       "setIntensity": "Definir intensidad",
       "setExcludeFromStats": "Excluir de estadísticas",
       "setExcludeFromHeatmap": "Excluir de Heatmap",
-      "setHideMap": "Ocultar mapa"
+      "setHideMap": "Ocultar mapa",
+      "runTask": "Iniciar tarea"
     },
     "actionParams": {
       "chooseGear": "Elegir equipo...",
@@ -3096,7 +3097,18 @@
       "noInclude": "No (incluir)",
       "yesHideMap": "Sí (ocultar mapa)",
       "noShowMap": "No (mostrar mapa)",
-      "hideMapWarning": "Atención: esta acción oculta el mapa de forma permanente. Comprueba que las condiciones sean correctas."
+      "hideMapWarning": "Atención: esta acción oculta el mapa de forma permanente. Comprueba que las condiciones sean correctas.",
+      "runTaskSchedule": "Tarea programada",
+      "chooseSchedule": "Elegir tarea programada...",
+      "scheduleMissingOption": "Ya no disponible",
+      "scheduleMissingWarning": "Esta tarea programada ya no existe. Elige otra; de lo contrario la regla no inicia nada.",
+      "scheduleUnusableOption": "{{name}} (no se puede iniciar)",
+      "scheduleUnusableWarning": "«{{name}}» no puede ser iniciada por una regla, porque su programación es única, por evento o está retirada. Elige otra programación, de lo contrario la regla no inicia nada.",
+      "scheduleDisabledOption": "{{name}} (desactivada)",
+      "scheduleDisabledWarning": "«{{name}}» está desactivada. La regla solo la inicia cuando la vuelvas a activar en el Taller.",
+      "noSchedules": "Todavía no tienes ninguna tarea programada que una regla pueda iniciar. En «{{page}}» elige «Programar con regularidad» y crea una programación «solo mediante reglas o a mano».",
+      "runTaskHint": "Inicia la tarea al importar y después de Enrichment, no con «Aplicar reglas» ni al reprocesar. La regla lo intenta como máximo una vez por hora; la tarea en sí solo se vuelve a ejecutar tras su intervalo mínimo. Si ya hay una ejecución pendiente de la misma tarea, la regla no inicia otra.",
+      "runTaskNeverFires": "Esta regla se ejecuta «{{trigger}}». Entonces la acción nunca inicia una tarea, solo al importar y después de Enrichment."
     },
     "validation": {
       "chooseGear": "elegir equipo",
@@ -3112,7 +3124,8 @@
       "taxonomyConditionValueRequired": "La condición de taxonomía necesita al menos un valor en el grupo {{index}}",
       "numericConditionValueRequired": "La condición numérica necesita un valor numérico válido en el grupo {{index}}",
       "numericConditionValueRequiredInBranch": "La condición numérica necesita un valor numérico válido en la rama «Si no, si» {{branch}}, grupo {{index}}",
-      "duplicateSportSelection": "La selección de deporte contiene duplicados en el grupo {{index}}"
+      "duplicateSportSelection": "La selección de deporte contiene duplicados en el grupo {{index}}",
+      "chooseSchedule": "Elegir una tarea programada"
     },
     "errors": {
       "actionsConflict": "Las acciones se contradicen",
@@ -3145,6 +3158,8 @@
       "rulesCouldNotBeEvaluated": "No se pudieron evaluar las reglas",
       "ruleCouldNotBeEvaluated": "No se pudo evaluar la regla",
       "deleteFailed": "No se pudo eliminar la regla",
+      "saveFailed": "No se pudo guardar la regla",
+      "scheduleUnavailable": "La programación elegida ya no está disponible. Elige otra programación en la acción «Tarea programada».",
       "ruleWillBeApplied": "La regla \"{{name}}\" se está aplicando",
       "backfillFailed": "Error en backfill",
       "ruleCouldNotBeApplied": "No se pudo aplicar la regla"
@@ -3187,7 +3202,8 @@
       "applyToAllTitle": "Aplicar la regla a todas las actividades",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Las reglas del sistema no se pueden eliminar",
-      "deleteRule": "Eliminar regla"
+      "deleteRule": "Eliminar regla",
+      "warningAt": "última: {{time}}"
     },
     "summary": {
       "if": "SI",
@@ -3214,7 +3230,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtual",
         "set_commute": "Desplazamiento",
-        "set_field": "Definir campo"
+        "set_field": "Definir campo",
+        "run_task": "Iniciar tarea"
       },
       "fields": {
         "sport_type": "Tipo de deporte",
@@ -3338,7 +3355,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Sensación"
-      }
+      },
+      "unknownSchedule": "programación no encontrada"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Un equipo de esta regla se omitió porque ya no está disponible. Revisa la acción.",
+      "task_not_found": "La tarea programada de esta regla ya no existe o no pertenece a tu cuenta. Elige otra.",
+      "task_disabled": "La tarea programada de esta regla está desactivada. Actívala en el Taller; de lo contrario la regla no inicia nada.",
+      "task_not_startable": "La tarea de esta regla no se puede iniciar (por eventos, retirada o desactivada en el servidor). Elige otra programación.",
+      "unknown": "La regla notificó un aviso en su última ejecución."
     }
   },
   "tagsPage": {
@@ -8485,7 +8510,7 @@
       "planOnce": "Programar una vez …",
       "planRecurring": "Programar con regularidad …",
       "planOnceTitle": "Programar el reprocesamiento una vez",
-      "planRecurringTitle": "Programar el reprocesamiento con regularidad",
+      "planRecurringTitle": "Reprocesar según una programación",
       "status": {
         "title": "Reprocesamiento",
         "waitingHint": "Empieza en cuanto el servidor tenga capacidad libre. Normalmente tarda unos segundos; si hay otros reprocesamientos en curso, espera a que termine uno.",
@@ -8501,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "El reprocesamiento se ejecuta una vez a la hora elegida, con los ajustes de esta página.",
         "recurringDescription": "El reprocesamiento se ejecuta con regularidad con los ajustes de esta página.",
+        "manualDescription": "El reprocesamiento se ejecuta con los ajustes de esta página y no tiene una hora fija. Solo se inicia cuando lo activa una regla o cuando lo inicias tú.",
         "zone": "Zona horaria: {{zone}}",
         "submit": "Programar"
       },
@@ -9964,7 +9990,8 @@
         "geodata_changed": "tras las actualizaciones de los datos cartográficos"
       },
       "since": "{{schedule}} desde el {{date}}",
-      "perInstance": "en cada instancia {{interval}}"
+      "perInstance": "en cada instancia {{interval}}",
+      "manual": "solo mediante reglas o a mano"
     },
     "window": {
       "note": "El trabajo empieza en la ventana de mantenimiento a partir de las {{time}} ({{zone}})",
@@ -10018,7 +10045,8 @@
         "interval": "Intervalo",
         "daily": "Diaria",
         "weekly": "Semanal",
-        "monthly": "Mensual"
+        "monthly": "Mensual",
+        "manual": "Solo mediante reglas o a mano"
       },
       "every": "Cada",
       "everyUnit": {
@@ -10068,7 +10096,8 @@
         "intervalMin": "El intervalo debe ser de al menos un minuto.",
         "onceDate": "Introduce una fecha.",
         "belowMinInterval": "Este ritmo es demasiado corto. Elige, por ejemplo, semanal o mensual."
-      }
+      },
+      "manualHint": "Esta programación no tiene hora fija. La tarea solo se ejecuta cuando una regla la inicia o eliges «Ejecutar ahora»."
     },
     "messages": {
       "cancelled": "Cancelada",

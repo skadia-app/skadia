@@ -28,6 +28,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Starting a map data job (expert actions such as rebuilding landmarks or repeating the enrichment) while another map job runs is refused with a clear message instead of queueing a second one. Areas queue up instead and are applied one after another.
 - Cancelling map work now stops it at its next heartbeat and answers that the cancellation is requested; the job is then reported as cancelled. Steps an area has finished stay done.
 - Failure notifications for system jobs go to each administrator at most once per job type and day; cancelled jobs and jobs stopped by a restart send none.
+- Automation rule cards now show the rule's warning, including older warnings about a gear a rule could not set, which were stored before but not shown.
+- When many activities are imported at once, a rule with the action "Start task" starts the task with the first matching activity; the activities imported after it do not start it again until the task's minimum gap has passed.
 
 ### Removed
 

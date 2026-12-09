@@ -14,6 +14,9 @@ const (
 	KindCalendar = "calendar"
 	KindOnce     = "once"
 	KindEvent    = "event"
+	// KindManual has no timing of its own: its next_run_at is set only by
+	// a request (run-now, or a rule action that starts the schedule).
+	KindManual = "manual"
 )
 
 // Calendar frequencies.
@@ -86,6 +89,8 @@ func (t Timing) Normalize(defaultZone string, now time.Time) Timing {
 		out.Timezone = t.Timezone
 	case KindEvent:
 		out.EventKey = t.EventKey
+	case KindManual:
+		// No timing fields.
 	}
 	return out
 }
@@ -146,8 +151,9 @@ func (t Timing) Validate() error {
 		if t.EventKey == "" {
 			return timingErr("event_key is required")
 		}
+	case KindManual:
 	default:
-		return timingErr("kind must be interval, calendar, once or event")
+		return timingErr("kind must be interval, calendar, once, event or manual")
 	}
 	return nil
 }
@@ -163,8 +169,8 @@ func parseClock(s string) (hour, minute int, err error) {
 }
 
 // NextRun returns the first run time of spec strictly after after. The zero
-// time means "no next run" (once already past, event schedules). spec must be
-// valid (Validate).
+// time means "no next run" (once already past, event and manual schedules).
+// spec must be valid (Validate).
 //
 // Calendar rules work by local calendar date: each candidate date yields one
 // instant; a local time skipped by a DST change moves to the first valid
@@ -181,7 +187,7 @@ func NextRun(spec Timing, after time.Time) (time.Time, error) {
 			return *spec.RunAt, nil
 		}
 		return time.Time{}, nil
-	case KindEvent:
+	case KindEvent, KindManual:
 		return time.Time{}, nil
 	case KindCalendar:
 		return nextCalendar(spec, after)

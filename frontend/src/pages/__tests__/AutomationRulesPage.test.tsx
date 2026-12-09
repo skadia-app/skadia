@@ -4,15 +4,25 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
-import { dryRunAllRules } from '@/api/rules'
+import { ApiError } from '@/api/client'
+import { dryRunAllRules, updateRule } from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
-import { ToastProvider } from '@/lib/toast'
+import { ToastProvider, useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
 
 const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' | 'imperial' }))
 
-vi.mock('@/providers/UserProvider', () => ({
+const schedules = vi.hoisted(() => ({ list: [] as unknown[] }))
+
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
   useUser: () => userPrefs,
+  useCurrentUserId: () => 'user-1',
+}))
+
+vi.mock('@/api/tasks', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tasks')>()),
+  fetchUserTaskSchedules: vi.fn(async () => schedules.list),
 }))
 
 const rules: AutomationRule[] = [
@@ -87,6 +97,17 @@ function rule(overrides: Partial<AutomationRule>): AutomationRule {
   }
 }
 
+function ToastList() {
+  const { toasts } = useToast()
+  return (
+    <ul>
+      {toasts.map(toast => (
+        <li key={toast.id}>{`${toast.title} | ${toast.message ?? ''}`}</li>
+      ))}
+    </ul>
+  )
+}
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -95,6 +116,7 @@ function renderPage() {
         <MemoryRouter>
           <AutomationRulesPage />
         </MemoryRouter>
+        <ToastList />
       </ToastProvider>
     </QueryClientProvider>,
   )
@@ -103,6 +125,7 @@ function renderPage() {
 describe('AutomationRulesPage rule summaries', () => {
   beforeEach(async () => {
     rules.splice(baseRuleCount)
+    schedules.list = []
     userPrefs.locale = 'de'
     userPrefs.units = 'metric'
     await i18n.changeLanguage('de')
@@ -224,5 +247,164 @@ describe('AutomationRulesPage rule summaries', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
 
     expect(await screen.findByText(/Only the newest 500 of 1200 activities were checked\./)).toBeInTheDocument()
+  })
+
+  describe('rule warnings and the start-task action', () => {
+    const SCHEDULE_ID = '11111111-1111-4111-8111-111111111111'
+
+    function runTaskRule(overrides: Partial<AutomationRule>) {
+      return rule({
+        id: 'run-task-rule',
+        name: 'Nach dem Import starten',
+        actions: [{ action: 'run_task', params: { schedule_id: SCHEDULE_ID } }],
+        ...overrides,
+      })
+    }
+
+    function scheduleOf(overrides: Record<string, unknown> = {}) {
+      return {
+        id: SCHEDULE_ID,
+        task_key: 'activities.recompute',
+        label: 'Nur Klettern',
+        timing: { kind: 'manual' },
+        enabled: true,
+        ...overrides,
+      }
+    }
+
+    it.each([
+      ['gear_reference_invalid', /Eine Ausrüstung dieser Regel wurde übersprungen/],
+      ['task_not_found', /Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto/],
+      ['task_disabled', /Die geplante Aufgabe dieser Regel ist deaktiviert/],
+      ['task_not_startable', /Die Aufgabe dieser Regel lässt sich nicht starten/],
+    ])('shows the %s warning in the user language, not the server message', async (code, text) => {
+      rules.push(
+        runTaskRule({
+          last_warning_at: '2026-12-09T10:30:00Z',
+          last_warning_code: code,
+          last_warning_message: 'Aufgabe 123 ist deaktiviert',
+        }),
+      )
+
+      renderPage()
+
+      const note = await screen.findByRole('status')
+      expect(note).toHaveTextContent(text)
+      expect(note).toHaveTextContent(/zuletzt .*2026/)
+      expect(screen.queryByText(/Aufgabe 123 ist deaktiviert/)).not.toBeInTheDocument()
+    })
+
+    it('localizes the warning', async () => {
+      await i18n.changeLanguage('en')
+      rules.push(runTaskRule({ last_warning_at: '2026-12-09T10:30:00Z', last_warning_code: 'task_disabled' }))
+
+      renderPage()
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.',
+      )
+    })
+
+    it('words a code it does not know generically and never shows its message', async () => {
+      rules.push(
+        runTaskRule({
+          last_warning_at: '2026-12-09T10:30:00Z',
+          last_warning_code: 'future_code',
+          last_warning_message: 'internal detail',
+        }),
+      )
+
+      renderPage()
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Die Regel hat beim letzten Lauf einen Hinweis gemeldet.',
+      )
+      expect(screen.queryByText(/future_code|internal detail/)).not.toBeInTheDocument()
+    })
+
+    it('shows the warning without a time when the server sends none', async () => {
+      rules.push(runTaskRule({ last_warning_code: 'task_disabled', last_warning_at: null }))
+
+      renderPage()
+
+      const note = await screen.findByRole('status')
+      expect(note).toHaveTextContent(/ist deaktiviert/)
+      expect(note).not.toHaveTextContent('zuletzt')
+    })
+
+    it('shows no note for a rule without a warning', async () => {
+      rules.push(runTaskRule({ last_warning_code: null }))
+
+      renderPage()
+
+      await waitFor(() => expect(screen.getByText('Nach dem Import starten')).toBeInTheDocument())
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
+    it('names the schedule an action starts in the rule summary', async () => {
+      schedules.list = [scheduleOf()]
+      rules.push(runTaskRule({}))
+
+      renderPage()
+
+      expect(await screen.findByText(/Aufgabe starten\("Nur Klettern"\)/)).toBeInTheDocument()
+    })
+
+    describe('saving a rule fails', () => {
+      async function saveEditedRule() {
+        rules.push(runTaskRule({ conditions: [{ field: 'sport_type', op: 'eq', value: 'cycling' }] }))
+        renderPage()
+        fireEvent.click(await screen.findByText('Nach dem Import starten'))
+        fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }))
+      }
+
+      it('explains a schedule the server refuses in the user language', async () => {
+        vi.mocked(updateRule).mockRejectedValueOnce(
+          new ApiError(400, '', {
+            title: 'Bad Request',
+            detail: 'invalid rule reference: task_schedule',
+          }),
+        )
+
+        await saveEditedRule()
+
+        const toast = await screen.findByText(/Regel konnte nicht gespeichert werden/)
+        expect(toast).toHaveTextContent('Der gewählte Zeitplan ist nicht mehr verfügbar')
+        expect(toast).not.toHaveTextContent('invalid rule reference')
+        expect(screen.getByLabelText('Geplante Aufgabe')).toBeInTheDocument()
+      })
+
+      it('shows the server detail for any other refusal', async () => {
+        vi.mocked(updateRule).mockRejectedValueOnce(
+          new ApiError(400, '', { title: 'Bad Request', detail: 'invalid rule reference: tag' }),
+        )
+
+        await saveEditedRule()
+
+        expect(await screen.findByText(/Regel konnte nicht gespeichert werden/)).toHaveTextContent(
+          'invalid rule reference: tag',
+        )
+      })
+    })
+
+    it('names the schedule whatever the case of the stored id', async () => {
+      rules.push(
+        runTaskRule({ actions: [{ action: 'run_task', params: { schedule_id: SCHEDULE_ID.replace(/1/g, 'A') } }] }),
+      )
+      schedules.list = [scheduleOf({ id: SCHEDULE_ID.replace(/1/g, 'a') })]
+
+      renderPage()
+
+      expect(await screen.findByText(/Aufgabe starten\("Nur Klettern"\)/)).toBeInTheDocument()
+    })
+
+    it('says so when the schedule of an action no longer exists', async () => {
+      rules.push(runTaskRule({}))
+
+      renderPage()
+
+      expect(await screen.findByText(/Aufgabe starten\(Zeitplan nicht gefunden\)/)).toBeInTheDocument()
+      expect(screen.queryByText(new RegExp(SCHEDULE_ID))).not.toBeInTheDocument()
+    })
   })
 })

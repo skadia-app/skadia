@@ -78,7 +78,7 @@ func TestApplyChangesSkipsInvalidGearActionAndRecordsWarning(t *testing.T) {
 	applyChanges(ctx, db, activityID, userID, rule, []rules.Action{{
 		Action: "set_gear",
 		Params: json.RawMessage(`{"gear_id":"` + gearID + `"}`),
-	}}, map[string]any{}, "on_import")
+	}}, map[string]any{}, applyContext{trigger: "on_import"})
 
 	var assignmentCount int
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activity_gear_assignments WHERE activity_id = $1 AND gear_id = $2`, activityID, gearID).Scan(&assignmentCount); err != nil {

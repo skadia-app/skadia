@@ -470,3 +470,120 @@ describe('TaskScheduleEditor for users', () => {
     expect(mocks.updateTaskSchedule).not.toHaveBeenCalled()
   })
 })
+
+describe('TaskScheduleEditor manual frequency', () => {
+  const manualTask: UserTaskInfo = { ...userTask, schedule_kinds: ['once', 'calendar', 'manual'] }
+
+  beforeEach(() => {
+    mocks.previewUserTaskSchedule.mockReset()
+    mocks.previewUserTaskSchedule.mockResolvedValue({ next_runs: [] })
+    mocks.createUserTaskSchedule.mockReset()
+    mocks.createUserTaskSchedule.mockImplementation(async req => ({ ...userSched(), ...req, id: 'new' }))
+    mocks.updateUserTaskSchedule.mockReset()
+    mocks.updateUserTaskSchedule.mockImplementation(async (_id: string, patch: Partial<UserTaskSchedule>) => ({
+      ...userSched(),
+      ...patch,
+    }))
+    mocks.addToast.mockReset()
+  })
+
+  function renderManualDraft(def: UserTaskInfo | undefined) {
+    render(
+      <TaskScheduleEditor
+        client="user"
+        draft={draft}
+        task={def}
+        frequencies={['weekly', 'monthly', 'manual']}
+        defaultZone="Europe/Berlin"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+  }
+
+  it('offers the frequency only when the task lists the manual kind', () => {
+    renderManualDraft(manualTask)
+    expect(frequencyOptions()).toEqual(['weekly', 'monthly', 'manual'])
+    expect(screen.getByRole('option', { name: 'Nur durch Regeln oder von Hand' })).toBeInTheDocument()
+  })
+
+  it('leaves it out when the task does not list the manual kind', () => {
+    renderManualDraft(userTask)
+    expect(frequencyOptions()).toEqual(['weekly', 'monthly'])
+  })
+
+  it('leaves it out while the task is unknown', () => {
+    renderManualDraft(undefined)
+    expect(frequencyOptions()).not.toContain('manual')
+  })
+
+  it('shows no zone, time or preview for it, and does not ask the server for one', async () => {
+    renderManualDraft(manualTask)
+    await waitFor(() => expect(mocks.previewUserTaskSchedule).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('Zeitzone')).toBeInTheDocument()
+    expect(screen.getByText('Nächste Läufe')).toBeInTheDocument()
+    mocks.previewUserTaskSchedule.mockClear()
+
+    await userEvent.selectOptions(screen.getByLabelText('Häufigkeit'), 'manual')
+
+    expect(
+      screen.getByText(
+        /Dieser Zeitplan hat keinen festen Zeitpunkt\. Die Aufgabe läuft nur, wenn eine Regel sie startet/,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Zeitzone')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Uhrzeit')).not.toBeInTheDocument()
+    expect(screen.queryByText('Nächste Läufe')).not.toBeInTheDocument()
+    expect(screen.queryByText('Kein weiterer Lauf.')).not.toBeInTheDocument()
+    await new Promise(resolve => setTimeout(resolve, 600))
+    expect(mocks.previewUserTaskSchedule).not.toHaveBeenCalled()
+  })
+
+  it('creates a schedule whose timing is only its kind', async () => {
+    renderManualDraft(manualTask)
+    await userEvent.selectOptions(screen.getByLabelText('Häufigkeit'), 'manual')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.createUserTaskSchedule).toHaveBeenCalledWith({
+        task_key: 'activities.recompute',
+        params: { sport_types: ['running'], scope: ['climbs'] },
+        timing: { kind: 'manual' },
+      }),
+    )
+  })
+
+  it('changes a weekly schedule to manual and keeps a manual schedule selectable', async () => {
+    const { unmount } = render(
+      <TaskScheduleEditor
+        client="user"
+        schedule={userSched()}
+        task={manualTask}
+        frequencies={['weekly', 'monthly', 'manual']}
+        defaultZone="UTC"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Häufigkeit'), 'manual')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.updateUserTaskSchedule).toHaveBeenCalledWith('mine', { timing: { kind: 'manual' } }),
+    )
+    unmount()
+
+    render(
+      <TaskScheduleEditor
+        client="user"
+        schedule={userSched({ timing: { kind: 'manual' } })}
+        task={userTask}
+        frequencies={['weekly', 'monthly']}
+        defaultZone="UTC"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+    // Even where the task no longer lists the kind, the schedule shows its own frequency.
+    expect((screen.getByLabelText('Häufigkeit') as HTMLSelectElement).value).toBe('manual')
+    expect(screen.queryByLabelText('Zeitzone')).not.toBeInTheDocument()
+  })
+})
