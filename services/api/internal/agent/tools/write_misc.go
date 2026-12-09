@@ -270,7 +270,7 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 	scope := recomputeScopeSet(args.Scope)
 	ids := append([]string(nil), args.ActivityIDs...)
 	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, "activity_recompute_all", nil, &jobName, int64(len(ids))); err != nil {
+		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, "activity_derived_refresh", nil, &jobName, int64(len(ids))); err != nil {
 			slog.Warn("agent activity recompute: insert job failed", "job_id", jobID, "error", err)
 			return
 		}
