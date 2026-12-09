@@ -5,6 +5,7 @@ import type { ActiveJob } from '@/api/jobs'
 import {
   ACCOUNT_WIDE_INVALIDATION_GAP_MS,
   invalidateAfterDerivedRecompute,
+  invalidateAfterEditApply,
   invalidateAfterSplit,
   invalidateAfterValueDecision,
   invalidateAfterValueRun,
@@ -72,6 +73,20 @@ describe('value check invalidation', () => {
         ['activity-children', 'p'],
       ]),
     )
+  })
+
+  it('after the editor applied or discarded edits: everything a decision touches and the track', () => {
+    const { qc, keys } = setup()
+    const ctx = { groupId: 'g', memberIds: ['a', 'm1'], parentId: 'p' }
+    invalidateAfterEditApply(qc, 'a', ctx)
+    const edit = keys()
+
+    const ref = setup()
+    invalidateAfterValueDecision(ref.qc, 'a', ctx)
+    expect(edit).toEqual(sorted([...ref.keys().map(k => JSON.parse(k) as unknown[]), ['activity-track', 'a']]))
+    // The value check of the trimmed window is refetched.
+    expect(edit).toContain(JSON.stringify(['activity-value-check', 'a']))
+    expect(edit).toContain(JSON.stringify(['activity-value-check-status', 'a']))
   })
 
   it('without context only the activity and the lists are touched', () => {
