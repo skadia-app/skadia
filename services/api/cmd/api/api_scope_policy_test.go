@@ -70,6 +70,9 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		if rk.Pattern == "/api/v1/files/{fileID}" {
 			t.Errorf("forbidden generic file route in API-key policy: %s %s", rk.Method, rk.Pattern)
 		}
+		if strings.HasPrefix(rk.Pattern, "/api/v1/chat/") {
+			t.Errorf("forbidden chat route (including write-trust settings) in API-key policy: %s %s", rk.Method, rk.Pattern)
+		}
 		if strings.HasPrefix(rk.Pattern, "/api/v1/routes/from-activity") ||
 			strings.HasSuffix(rk.Pattern, "/publish-course") ||
 			strings.HasSuffix(rk.Pattern, "/publication-privacy-review") ||

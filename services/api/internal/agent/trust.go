@@ -443,3 +443,32 @@ func capLevelFromSetting(raw string, encrypted bool) TrustLevel {
 	}
 	return level
 }
+
+// StoreMaxAutoConfirmLevel writes the instance cap to server_settings,
+// unencrypted, bypassing the cached settings store: PostgresTrustStore reads
+// the row directly on every decision, so the new cap applies at once on all
+// replicas. updatedBy is the admin's user ID or "".
+func StoreMaxAutoConfirmLevel(ctx context.Context, db *database.DB, level TrustLevel, updatedBy string) error {
+	if _, ok := ParseTrustLevel(string(level)); !ok {
+		return ErrInvalidTrustLevel
+	}
+	if db == nil || db.Pool == nil {
+		return fmt.Errorf("store max auto-confirm level: database is not configured")
+	}
+	var updatedByArg any
+	if _, err := uuid.Parse(updatedBy); err == nil {
+		updatedByArg = updatedBy
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO server_settings (key, value, encrypted, updated_at, updated_by)
+		VALUES ($1, $2, false, now(), $3)
+		ON CONFLICT (key) DO UPDATE
+		SET value = EXCLUDED.value,
+		    encrypted = false,
+		    updated_at = EXCLUDED.updated_at,
+		    updated_by = EXCLUDED.updated_by
+	`, MaxAutoConfirmLevelSettingKey, string(level), updatedByArg); err != nil {
+		return fmt.Errorf("store max auto-confirm level: %w", err)
+	}
+	return nil
+}

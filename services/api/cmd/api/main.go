@@ -968,6 +968,7 @@ func main() {
 		Preferences:        agentPrefs,
 	}
 	toolEnvelope := agenttools.NewExecutionEnvelope(toolRegistry, toolDeps)
+	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{
 		DB:             db,
 		LLMResolver:    llmResolver,
@@ -976,7 +977,7 @@ func main() {
 		Skills:         agentSkills,
 		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
 		DefaultProfile: "auto",
-		TrustStore:     agent.NewPostgresTrustStore(db),
+		TrustStore:     chatTrustStore,
 	})
 
 	h := &handler.Handler{
@@ -984,6 +985,7 @@ func main() {
 		MartinBaseURL:           cfg.MartinURL,
 		Confirm:                 confirmMgr,
 		Agent:                   chatAgent,
+		WriteTrust:              chatTrustStore,
 		LLMResolver:             llmResolver,
 		PMC:                     pmcService,
 		BestEfforts:             bestEffortsService,
