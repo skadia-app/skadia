@@ -121,6 +121,45 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 			t.Errorf("admin route %s %s must be satisfiable by admin:full", rk.Method, rk.Pattern)
 		}
 	}
+
+	// 5. Background jobs: the bulk recompute is a user route next to its
+	// admin alias; the user's schedules and runs are registered but stay
+	// out of the policy (session only, 403 for API keys).
+	route := func(method, pattern string) middleware.RouteKey {
+		return middleware.RouteKey{Method: method, Pattern: middleware.NormalizeChiPattern(pattern)}
+	}
+	for _, rk := range []middleware.RouteKey{
+		route(http.MethodPost, "/api/v1/activities/recompute-all"),
+		route(http.MethodGet, "/api/v1/activities/recompute-status"),
+		route(http.MethodPost, "/api/v1/admin/activities/recompute-all"),
+		route(http.MethodGet, "/api/v1/admin/activities/recompute-status"),
+		route(http.MethodGet, "/api/v1/admin/task-db-jobs"),
+	} {
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("route %s %s is not registered", rk.Method, rk.Pattern)
+		}
+		if _, ok := policy[rk]; !ok {
+			t.Errorf("route %s %s is missing from DefaultAPIScopePolicy", rk.Method, rk.Pattern)
+		}
+	}
+	for _, rk := range []middleware.RouteKey{
+		route(http.MethodGet, "/api/v1/tasks"),
+		route(http.MethodGet, "/api/v1/task-schedules"),
+		route(http.MethodPost, "/api/v1/task-schedules"),
+		route(http.MethodPost, "/api/v1/task-schedules/preview"),
+		route(http.MethodPatch, "/api/v1/task-schedules/{id}"),
+		route(http.MethodDelete, "/api/v1/task-schedules/{id}"),
+		route(http.MethodPost, "/api/v1/task-schedules/{id}/run-now"),
+		route(http.MethodGet, "/api/v1/task-runs"),
+		route(http.MethodPost, "/api/v1/task-runs/{id}/cancel"),
+	} {
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("user job route %s %s is not registered", rk.Method, rk.Pattern)
+		}
+		if _, ok := policy[rk]; ok {
+			t.Errorf("user job route %s %s must stay session only", rk.Method, rk.Pattern)
+		}
+	}
 }
 
 func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
@@ -269,6 +308,32 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 		r.ServeHTTP(rr, req)
 		if rr.Code == http.StatusUnauthorized || rr.Code == http.StatusForbidden {
 			t.Fatalf("%s %s with admin:ops key rejected: status=%d body=%s", rt.method, rt.path, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 4. Background jobs: an activities:write key starts the bulk recompute
+	// (an invalid filter answers 400 behind the scope gate), but the
+	// user's schedules and runs need a session.
+	activitiesWriteKey := createKey("activities-write", []string{middleware.ScopeActivitiesWrite})
+	reqRecompute := httptest.NewRequest(http.MethodPost, "/api/v1/activities/recompute-all", strings.NewReader(`{"unknown":1}`))
+	reqRecompute.Header.Set("Authorization", "Bearer "+activitiesWriteKey)
+	rrRecompute := httptest.NewRecorder()
+	r.ServeHTTP(rrRecompute, reqRecompute)
+	if rrRecompute.Code != http.StatusBadRequest {
+		t.Fatalf("POST /activities/recompute-all with activities:write key status=%d, want 400 (passed scope gate); body=%s", rrRecompute.Code, rrRecompute.Body.String())
+	}
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/tasks"},
+		{http.MethodGet, "/api/v1/task-schedules"},
+		{http.MethodPost, "/api/v1/task-schedules"},
+		{http.MethodGet, "/api/v1/task-runs"},
+	} {
+		req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+activitiesWriteKey)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("%s %s with activities:write key status=%d, want 403; body=%s", rt.method, rt.path, rr.Code, rr.Body.String())
 		}
 	}
 

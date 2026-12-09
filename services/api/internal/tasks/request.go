@@ -117,8 +117,10 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 	return res, nil
 }
 
-// RunNow is the admin's run-now (POST …/run-now): it refuses disabled and
-// retired schedules and tasks the server configuration switched off
+// RunNow is the run-now of an admin or a schedule's owner (POST
+// …/run-now): it refuses retired schedules, event schedules (they run when
+// their event arrives; without one a run would have nothing to follow),
+// disabled schedules and tasks the server configuration switched off
 // (Definition.Enabled), calls the task's RunNow hook, then requests a manual
 // run with requested_by. User-scope schedules are refused within
 // MinInterval/4 of their last start (429), measured on the database clock.
@@ -129,6 +131,9 @@ func (e *Engine) RunNow(ctx context.Context, scheduleID, requestedBy string) (Re
 	}
 	if s.Retired {
 		return RequestResult{}, conflict(ErrCodeRetired, "schedule is retired")
+	}
+	if s.Timing.Kind == KindEvent {
+		return RequestResult{}, conflict(ErrCodeRunNowNotOffered, "an event schedule runs when its event arrives")
 	}
 	if !s.Enabled {
 		return RequestResult{}, conflict(ErrCodeDisabled, "schedule is disabled")

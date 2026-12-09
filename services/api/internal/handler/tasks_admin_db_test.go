@@ -110,6 +110,23 @@ func TestTasksAdminDB_ScheduleLifecycle(t *testing.T) {
 	}
 }
 
+// An event schedule runs when its event arrives: run-now answers 409
+// run_now_not_offered on the admin path too.
+func TestTasksAdminDB_RunNowRefusedOnEventSchedule(t *testing.T) {
+	e, key := newTasksAdminTestEngine(t)
+	h := tasksAdminTestRouter(&TasksAdminHandler{Service: e}, true)
+	var id string
+	if err := testdb.Open(t).QueryRow(context.Background(), `
+		INSERT INTO task_schedules (task_key, scope, kind, event_key)
+		VALUES ($1, 'system', 'event', $1 || '.changed') RETURNING id::text`, key).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	rec := doTasksAdmin(t, h, http.MethodPost, "/api/v1/admin/task-schedules/"+id+"/run-now", "")
+	if rec.Code != http.StatusConflict || tasksErrorCode(t, rec) != tasks.ErrCodeRunNowNotOffered {
+		t.Fatalf("run-now on an event schedule: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestTasksAdminDB_ScopeAndOwner(t *testing.T) {
 	e, key := newTasksAdminTestEngine(t)
 	pool := testdb.Open(t)

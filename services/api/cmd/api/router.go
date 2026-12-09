@@ -60,7 +60,14 @@ func mountAPIRoutes(
 	// Single shared authenticator instance for JWTs and scoped personal API keys.
 	authMW := middleware.NewAuthMiddleware(cfg.JWTSecretBytes, db, settingsStore, authRL, shutdownCtx)
 	apiScopeEnforcer := middleware.NewAPIScopeEnforcer(r, middleware.DefaultAPIScopePolicy())
+	// Without a Service the job handlers use the installed engine
+	// (tasks.Default()), looked up per request.
 	tasksAdmin := &handler.TasksAdminHandler{}
+	if db != nil {
+		// Not a typed nil: without a database the route answers 503.
+		tasksAdmin.DBJobs = db
+	}
+	tasksUser := &handler.TasksUserHandler{}
 	geodataH := h.Geodata
 	if geodataH == nil {
 		// Without the geodata wiring (tests, tools) the routes exist and
@@ -265,6 +272,8 @@ func mountAPIRoutes(
 				r.Post("/backfill-developer-apps", h.BackfillDeveloperApps)
 				r.Post("/backfill-developer-field-columns", h.BackfillDeveloperFieldColumns)
 				r.Post("/detect-max-hr", h.DetectMaxHR)
+				// Former paths of the bulk recompute; the same handlers as
+				// the user routes, acting for the calling admin.
 				r.Post("/activities/recompute-all", h.RecomputeAllActivities)
 				r.Get("/activities/recompute-status", h.RecomputeStatus)
 				r.Post("/recompute-tss", h.RecomputeAllTSS)
@@ -395,6 +404,9 @@ func mountAPIRoutes(
 			r.Delete("/activities/{id}/gear-assignments/{assignmentID}", h.RemoveActivityGearAssignment)
 			r.Delete("/activities", h.DeleteActivities)
 			r.Post("/activities/{id}/recompute", h.RecomputeActivity)
+			// Bulk recompute of the caller's activities (a scheduled job).
+			r.Post("/activities/recompute-all", h.RecomputeAllActivities)
+			r.Get("/activities/recompute-status", h.RecomputeStatus)
 			r.Patch("/activities/{id}/resolve-sport-conflict", h.ResolveSportConflict)
 			r.Post("/activities/{id}/correct-elevation", h.CorrectActivityElevation)
 			r.Post("/activities/{id}/reset-elevation", h.ResetActivityElevation)
@@ -566,6 +578,10 @@ func mountAPIRoutes(
 			r.Delete("/automation-rules/{id}", h.DeleteRule)
 			r.Post("/automation-rules/apply", h.ApplyRules)
 			r.Post("/automation-rules/{id}/apply", h.ApplySingleRule)
+
+			// The caller's schedules and runs of background jobs (session
+			// only: not in the API-key scope policy).
+			tasksUser.Routes(r)
 
 			// Map layers — public read (authenticated users)
 			r.Get("/map-layers", h.GetMapLayers)

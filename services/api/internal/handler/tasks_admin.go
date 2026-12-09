@@ -93,14 +93,16 @@ func (t *TasksAdminHandler) service(w http.ResponseWriter) TasksAdminService {
 	return nil
 }
 
-// writeTasksError maps a typed engine error to its status and code; any
-// other error is logged and answered with 500.
+// writeTasksError maps a typed engine error to its status, code and
+// details (e.g. {"limit": 10} for schedule_limit), which a client needs to
+// explain a refused request; any other error is logged and answered with
+// 500. The admin and the user API share it.
 func writeTasksError(w http.ResponseWriter, r *http.Request, err error) {
 	if te, ok := tasks.AsError(err); ok {
 		httputil.WriteMachineError(w, te.HTTPStatus(), te.Code, te.Message, te.Details)
 		return
 	}
-	slog.Error("tasks admin: request failed", "error", err, "method", r.Method, "path", r.URL.Path)
+	slog.Error("tasks: request failed", "error", err, "method", r.Method, "path", r.URL.Path)
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "internal error", r.URL.Path)
 }
 
