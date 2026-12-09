@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
 import type { TaskDefinition, TaskSchedule } from '@/api/tasks'
 import TaskScheduleEditor from './TaskScheduleEditor'
 
@@ -33,6 +34,7 @@ const task: TaskDefinition = {
   min_interval_s: 0,
   enabled: true,
   param_fields: [],
+  schedule_kinds: ['once', 'interval', 'calendar'],
 }
 
 function sched(overrides: Partial<TaskSchedule> = {}): TaskSchedule {
@@ -193,6 +195,33 @@ describe('TaskScheduleEditor', () => {
     })
     const options = within(screen.getByLabelText('Häufigkeit')).getAllByRole('option')
     expect(options.map(o => (o as HTMLOptionElement).value)).toEqual(['once'])
+  })
+
+  it('offers once, interval and the calendar frequencies when the task allows all three kinds', () => {
+    renderEditor(sched())
+    const options = within(screen.getByLabelText('Häufigkeit')).getAllByRole('option')
+    expect(options.map(o => (o as HTMLOptionElement).value)).toEqual(['once', 'interval', 'daily', 'weekly', 'monthly'])
+  })
+
+  it('names the reason when the server refuses a timing kind the task does not offer', async () => {
+    mocks.updateTaskSchedule.mockRejectedValue(
+      new ApiError(422, JSON.stringify({ error: 'schedule_kind_not_offered', message: 'english server text' }), {
+        error: 'schedule_kind_not_offered',
+        message: 'english server text',
+      }),
+    )
+    renderEditor(sched())
+    await userEvent.selectOptions(screen.getByLabelText('Häufigkeit'), 'daily')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Zeitplan konnte nicht gespeichert werden',
+          message: 'Diese Aufgabe lässt sich so nicht planen. Wähle eine der angebotenen Häufigkeiten.',
+        }),
+      ),
+    )
   })
 
   it('shows where a locked timing is configured instead of the editor', () => {
