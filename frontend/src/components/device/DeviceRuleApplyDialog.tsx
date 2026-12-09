@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type NoticeTone, noticeFrame } from '@/components/activity/valueCheckStyles'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -77,6 +77,7 @@ interface DeviceRuleApplyDialogProps {
  */
 export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogProps) {
   const { t } = useTranslation()
+  const titleId = useId()
   const [confirming, setConfirming] = useState(false)
   const counts = apply.phase === 'preview' ? apply.counts : null
   const canApply = canStartValueCheck(counts)
@@ -100,9 +101,10 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
         if (!busy) onClose()
       }}
       maxWidth="max-w-sm"
+      labelledBy={titleId}
     >
       <div className="space-y-4">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+        <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {t('valueCheck.deviceRule.applyTitle')}
         </h2>
         <div className="text-sm text-neutral-600 dark:text-neutral-400" aria-live="polite">

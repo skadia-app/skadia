@@ -471,6 +471,26 @@ describe('Workshop value check dialog', () => {
     expect(screen.getByRole('button', { name: tr('valueCheck.workshop.attachedOpen') })).toHaveFocus()
   })
 
+  it('keeps the keyboard focus inside the dialog when the pressed start button gives way to the run', async () => {
+    server.jobs['dry-1'] = [job('dry-1', { status: 'completed', value_check: counts(2) })]
+    server.jobs['real-1'] = [job('real-1', { dry_run: false, progress_current: 3 })]
+    const dialog = await openPreview()
+    await advance(0)
+    expect(screen.getByRole('dialog', { name: tr('valueCheck.workshop.dialogTitle') })).toBe(dialog)
+    const start = within(dialog).getByRole('button', { name: tr('valueCheck.workshop.startButton') })
+    start.focus()
+    fireEvent.click(start)
+    await advance(0)
+    const running = screen.getByRole('dialog')
+    expect(running).toHaveTextContent(tr('valueCheck.workshop.applying'))
+    // Not on the page behind, and not on the cancel button that took the start button's place.
+    expect(running).toContainElement(document.activeElement as HTMLElement)
+    expect(within(running).getByRole('button', { name: tr('valueCheck.workshop.cancel') })).not.toHaveFocus()
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(cancelCalls()).toEqual([])
+  })
+
   it('409 before the other job is read: a neutral busy text, no cancel', async () => {
     server.start.dry = new ApiError(409, '', { code: 'already_running', job_id: 'other-9' })
     server.jobs['other-9'] = []

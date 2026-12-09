@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ValueCheckJobSelection } from '@/api/valueCheck'
 import ConfirmModal from '@/components/ConfirmModal'
@@ -82,6 +82,7 @@ function useSelectionSummary(selection: ValueCheckJobSelection | null): string |
 export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, onClose }: ValueCheckRunDialogProps) {
   const { t } = useTranslation()
   const { addToast } = useToast()
+  const titleId = useId()
   const [confirmingOther, setConfirmingOther] = useState(false)
   const [cancelPending, setCancelPending] = useState(false)
   const selectionSummary = useSelectionSummary(run.selection)
@@ -279,9 +280,9 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
 
   return (
     <>
-      <ModalShell onClose={onClose} maxWidth="max-w-md" className="mx-4 w-full">
+      <ModalShell onClose={onClose} maxWidth="max-w-md" className="mx-4 w-full" labelledBy={titleId}>
         <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
             {t('valueCheck.workshop.dialogTitle')}
           </h2>
           <div className="space-y-3 text-sm text-neutral-600 dark:text-neutral-400">
