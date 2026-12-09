@@ -163,23 +163,78 @@ export async function reprocessActivity(
   return apiClient<Activity | { job_id: string }>(`/activities/${id}/recompute${qs}`, { method: 'POST' })
 }
 
+/** Rectangle `[minLon, minLat, maxLon, maxLat]` in degrees (WGS 84); min below max, no antimeridian crossing. */
+export type ReprocessBBox = [number, number, number, number]
+
+/**
+ * Which activities a recompute covers and what it recomputes; also the
+ * params of a scheduled recompute (`activities.recompute`). Without `ids`
+ * the other filters combine; with `ids` only `scope` (and `bbox`) apply.
+ */
 export interface ReprocessFilter {
   sport_types?: string[]
   format?: string
   before?: string
   after?: string
+  /** At most 5,000 activity ids. */
   ids?: string[]
   scope?: string[]
+  /** Activities whose track (or, without one, start point) lies in one of the boxes; at most 50. */
+  bbox?: ReprocessBBox[]
 }
 
-// 202 Accepted response (background job started)
+/**
+ * Answer of a recompute start: `requested` with the schedule that carries
+ * the run (it starts as soon as a worker has room), or `already_running`
+ * when the user has a recompute waiting or running.
+ */
+export type RecomputeStartResult =
+  | { status: 'requested'; schedule_id: string }
+  | { status: 'already_running'; schedule_id?: string; job_id?: string }
+
+/** Starts a recompute of the user's activities as a background run. */
+export async function startRecomputeAll(filter?: ReprocessFilter): Promise<RecomputeStartResult> {
+  return apiClient<RecomputeStartResult>('/activities/recompute-all', {
+    method: 'POST',
+    body: filter ?? undefined,
+  })
+}
+
+/** Progress of the user's latest recompute (or of the run of `schedule_id`). */
+export interface RecomputeRunStatus {
+  status: 'running' | 'completed' | 'failed'
+  job_id: string
+  schedule_id: string | null
+  /** Activities recomputed so far. */
+  processed: number
+  /** Activities whose recompute failed. */
+  errors: number
+  total: number
+  started_at: string
+  finished_at?: string | null
+  /** i18n key of the run's message, e.g. `workshopOperations.reprocess.run.tooManyFailures`. */
+  message_code?: string | null
+}
+
+/**
+ * `idle` without any recompute, `waiting` while a started recompute waits
+ * for a worker, else the state of the run.
+ */
+export type RecomputeStatus = { status: 'idle' } | { status: 'waiting'; schedule_id: string } | RecomputeRunStatus
+
+export async function fetchRecomputeStatus(scheduleId?: string): Promise<RecomputeStatus> {
+  const qs = scheduleId ? `?schedule_id=${encodeURIComponent(scheduleId)}` : ''
+  return apiClient<RecomputeStatus>(`/activities/recompute-status${qs}`)
+}
+
+/** @deprecated Answer shape before recomputes ran as background runs; use {@link RecomputeStartResult}. */
 export interface ReprocessAccepted {
   job_id: string
   status: 'running'
   total: number
 }
 
-// 200 OK response (synchronous completion — rare, legacy fallback)
+/** @deprecated Answer shape before recomputes ran as background runs; use {@link RecomputeStartResult}. */
 export interface ReprocessCompleted {
   status?: 'already_running'
   processed: number
@@ -187,12 +242,18 @@ export interface ReprocessCompleted {
   total: number
 }
 
+/** @deprecated Use {@link RecomputeStartResult}. */
 export type ReprocessResult = ReprocessAccepted | ReprocessCompleted
 
+/** @deprecated Use {@link RecomputeStartResult}. */
 export function isReprocessAccepted(r: ReprocessResult): r is ReprocessAccepted {
   return 'job_id' in r
 }
 
+/**
+ * @deprecated Admin alias of {@link startRecomputeAll}; the server answers
+ * with {@link RecomputeStartResult}. Kept until its callers move over.
+ */
 export async function reprocessAllActivities(filter?: ReprocessFilter): Promise<ReprocessResult> {
   return apiClient<ReprocessResult>('/admin/activities/recompute-all', {
     method: 'POST',
