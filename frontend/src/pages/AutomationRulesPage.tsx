@@ -21,7 +21,7 @@ import type { ApplyResult, DryRunAllResult, DryRunSingleResult } from '@/api/rul
 import RuleEditor from '@/components/RuleEditor'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
-import { scheduleName, useRuleTargetSchedules } from '@/lib/ruleSchedules'
+import { sameId, scheduleName, useRuleTargetSchedules } from '@/lib/ruleSchedules'
 import { sportDetailLabel, sportLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -197,11 +197,11 @@ function formatActionParams(
   if (action === 'run_task') {
     // Without the list (not loaded yet) the schedule cannot be named, and is not called unknown either.
     if (!schedules) return ''
-    const schedule = schedules.find(s => s.id === params.schedule_id)
+    const schedule = schedules.find(s => sameId(s.id, String(params.schedule_id ?? '')))
     return schedule ? `"${scheduleName(schedule)}"` : t('automationRules.summary.unknownSchedule')
   }
   if ((action === 'add_tag' || action === 'remove_tag') && params.tag_id) {
-    const tag = tags?.find(t => t.id === params.tag_id)
+    const tag = tags?.find(t => sameId(t.id, String(params.tag_id)))
     return tag ? `"${displayTagName(tag, t)}"` : String(params.tag_id)
   }
   if (action === 'set_field' && params.field) {
@@ -995,12 +995,7 @@ function ruleSaveErrorMessage(err: unknown, t: TFunction): string {
 }
 
 /** Codes of rule warnings that have their own text under `automationRules.warnings`. */
-const RULE_WARNING_CODES = [
-  'gear_reference_invalid',
-  'task_not_found',
-  'task_disabled',
-  'task_not_startable',
-] as const
+const RULE_WARNING_CODES = ['gear_reference_invalid', 'task_not_found', 'task_disabled', 'task_not_startable'] as const
 
 /** Localized text of a rule warning by its code; unknown codes get a generic text. */
 function ruleWarningText(code: string, t: TFunction): string {

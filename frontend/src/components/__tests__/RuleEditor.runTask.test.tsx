@@ -30,6 +30,9 @@ const ID_MANUAL_OFF = '22222222-2222-4222-8222-222222222222'
 const ID_EVENT = '33333333-3333-4333-8333-333333333333'
 const ID_DIRECT = '44444444-4444-4444-8444-444444444444'
 const ID_GONE = '55555555-5555-4555-8555-555555555555'
+const ID_ONCE = '66666666-6666-4666-8666-666666666666'
+const ID_RETIRED = '77777777-7777-4777-8777-777777777777'
+const ID_INTERVAL = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
 function userSchedule(overrides: Partial<UserTaskSchedule>): UserTaskSchedule {
   return {
@@ -60,6 +63,13 @@ const SCHEDULES: UserTaskSchedule[] = [
   userSchedule({ id: ID_MANUAL_OFF, label: 'Nur Klettern', timing: { kind: 'manual' }, enabled: false }),
   userSchedule({ id: ID_EVENT, timing: { kind: 'event', event_key: 'geodata.changed' } }),
   userSchedule({ id: ID_DIRECT, interactive: true }),
+  userSchedule({
+    id: ID_ONCE,
+    label: 'Einmalig',
+    timing: { kind: 'once', run_at: '2027-01-01T03:00:00Z' },
+  }),
+  userSchedule({ id: ID_RETIRED, label: 'Ausgelaufen', retired: true }),
+  userSchedule({ id: ID_INTERVAL, label: 'Alle zwei Tage', timing: { kind: 'interval', interval_seconds: 172800 } }),
 ]
 
 function renderEditor(seed: Partial<AutomationRule>, onSave = vi.fn()) {
@@ -104,16 +114,18 @@ describe('RuleEditor action "Aufgabe starten"', () => {
     expect(within(actionSelect).getByRole('option', { name: 'Aufgabe starten' })).toBeInTheDocument()
   })
 
-  it('offers only own schedules that are neither direct starts nor event schedules, named with their timing', async () => {
+  it('offers only own schedules a rule can start, named with their timing', async () => {
     renderEditor({})
 
-    await waitFor(() => expect(optionTexts(scheduleSelect())).toHaveLength(3))
+    await waitFor(() => expect(optionTexts(scheduleSelect())).toHaveLength(4))
     expect(optionTexts(scheduleSelect())).toEqual([
       'Geplante Aufgabe wählen...',
       'Aktivitäten neu verarbeiten · wöchentlich Mo 03:00 UTC',
       'Nur Klettern · nur durch Regeln oder von Hand (deaktiviert)',
+      expect.stringMatching(/^Alle zwei Tage · /),
     ])
     expect(within(scheduleSelect()).queryByRole('option', { name: /bei Ereignis|nach Kartenupdates/ })).toBeNull()
+    expect(within(scheduleSelect()).queryByRole('option', { name: /Einmalig|Ausgelaufen/ })).toBeNull()
   })
 
   it('says that the action fires only on import and after Enrichment', async () => {
@@ -139,7 +151,7 @@ describe('RuleEditor action "Aufgabe starten"', () => {
 
   it('blocks saving without a schedule and saves the chosen one', async () => {
     const onSave = renderEditor({})
-    await waitFor(() => expect(optionTexts(scheduleSelect())).toHaveLength(3))
+    await waitFor(() => expect(optionTexts(scheduleSelect())).toHaveLength(4))
 
     submit()
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Geplante Aufgabe wählen'))
@@ -167,10 +179,42 @@ describe('RuleEditor action "Aufgabe starten"', () => {
     expect(within(scheduleSelect()).getByRole('option', { name: 'Nicht mehr vorhanden' })).toBeInTheDocument()
     expect(scheduleSelect()).toHaveAttribute('aria-invalid', 'true')
 
-    // Not dropped silently: the reference stays until the user picks another schedule.
+    // Not dropped silently: the reference stays until the user picks another
+    // schedule, and the server accepts an unchanged stored reference.
     submit()
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'run_task', params: { schedule_id: ID_GONE } }])
+  })
+
+  it.each([
+    ['one-off', ID_ONCE, 'Einmalig'],
+    ['retired', ID_RETIRED, 'Ausgelaufen'],
+    ['event-driven', ID_EVENT, 'Aktivitäten neu verarbeiten'],
+  ])('marks a stored %s schedule as not startable, keeps it selected and keeps saving it', async (_kind, id, name) => {
+    const onSave = renderEditor({ actions: [{ action: 'run_task', params: { schedule_id: id } }] })
+
+    expect(await screen.findByText(new RegExp(`„${name}“ kann keine Regel starten`))).toBeInTheDocument()
+    expect(scheduleSelect().value).toBe(id)
+    expect(within(scheduleSelect()).getByRole('option', { name: /\(nicht startbar\)/ })).toBeInTheDocument()
+    expect(screen.queryByText(/gibt es nicht mehr/)).not.toBeInTheDocument()
+    expect(scheduleSelect()).toHaveAttribute('aria-invalid', 'true')
+
+    submit()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'run_task', params: { schedule_id: id } }])
+  })
+
+  it('finds a stored schedule id whatever its case and saves it unchanged', async () => {
+    const stored = ID_INTERVAL.toUpperCase()
+    const onSave = renderEditor({ actions: [{ action: 'run_task', params: { schedule_id: stored } }] })
+
+    await waitFor(() => expect(scheduleSelect().value).toBe(ID_INTERVAL))
+    expect(screen.queryByText(/gibt es nicht mehr/)).not.toBeInTheDocument()
+    expect(scheduleSelect()).not.toHaveAttribute('aria-invalid')
+
+    submit()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'run_task', params: { schedule_id: stored } }])
   })
 
   it('does not call a schedule missing while the list is not loaded', async () => {

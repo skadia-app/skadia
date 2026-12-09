@@ -3102,6 +3102,8 @@
       "chooseSchedule": "Geplante Aufgabe wählen...",
       "scheduleMissingOption": "Nicht mehr vorhanden",
       "scheduleMissingWarning": "Diese geplante Aufgabe gibt es nicht mehr. Wähle eine andere, sonst startet die Regel nichts.",
+      "scheduleUnusableOption": "{{name}} (nicht startbar)",
+      "scheduleUnusableWarning": "„{{name}}“ kann keine Regel starten, weil der Zeitplan einmalig, ereignisgesteuert oder eingestellt ist. Wähle einen anderen Zeitplan, sonst startet die Regel nichts.",
       "scheduleDisabledOption": "{{name}} (deaktiviert)",
       "scheduleDisabledWarning": "„{{name}}“ ist deaktiviert. Die Regel startet sie erst, wenn du sie in der Werkstatt wieder aktivierst.",
       "noSchedules": "Du hast noch keine geplante Aufgabe, die eine Regel starten kann. Wähle unter „{{page}}“ die Option „Regelmäßig planen“ und lege einen Zeitplan „nur durch Regeln oder von Hand“ an.",
