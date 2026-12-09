@@ -11,18 +11,15 @@ import ConfirmModal from '@/components/ConfirmModal'
 import Toggle from '@/components/Toggle'
 import { Spinner } from '@/components/ui/Spinner'
 import { analysisModuleLabelKeyForScope } from '@/components/ScopeCheckboxList'
-import {
-  browserTimeZone,
-  RECOMPUTE_TASK_KEY,
-  USER_TASK_SCHEDULES_QUERY_KEY,
-} from '@/components/tasks/PlanRecomputeDialog'
 import TaskScheduleEditor from '@/pages/settings/TaskScheduleEditor'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useToast } from '@/lib/toast'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import {
+  RECOMPUTE_TASK_KEY,
   TASK_RUNS_PAGE_SIZE,
+  USER_TASK_SCHEDULES_QUERY_KEY,
   cancelUserTaskRun,
   createUserTaskSchedule,
   deleteUserTaskSchedule,
@@ -55,7 +52,7 @@ import {
   runDisplayStatus,
   type RunMessage,
 } from '@/lib/taskLabels'
-import { pendingRunNowStatus, type RunNowSnapshot, type ScheduleFrequency } from '@/lib/taskSchedule'
+import { browserTimeZone, pendingRunNowStatus, type RunNowSnapshot, type ScheduleFrequency } from '@/lib/taskSchedule'
 
 /** Query key prefix of the user's own runs. */
 export const USER_TASK_RUNS_QUERY_KEY = ['user-task-runs'] as const

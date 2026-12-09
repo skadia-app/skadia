@@ -7,8 +7,16 @@ import { useTranslation } from 'react-i18next'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { useToast } from '@/lib/toast'
-import { createUserTaskSchedule, userTaskErrorText, type UserScheduleParams, type UserTaskSchedule } from '@/api/tasks'
 import {
+  createUserTaskSchedule,
+  RECOMPUTE_TASK_KEY,
+  USER_TASK_SCHEDULES_QUERY_KEY,
+  userTaskErrorText,
+  type UserScheduleParams,
+  type UserTaskSchedule,
+} from '@/api/tasks'
+import {
+  browserTimeZone,
   buildTiming,
   defaultScheduleForm,
   isValidTimeZone,
@@ -17,28 +25,12 @@ import {
 } from '@/lib/taskSchedule'
 import { formatRunTime, getTaskApiErrorText } from '@/lib/taskLabels'
 
-/** Key of the recompute job users schedule. */
-export const RECOMPUTE_TASK_KEY = 'activities.recompute'
-
-/** Query key of the user's own schedules; refreshed after a schedule was planned. */
-export const USER_TASK_SCHEDULES_QUERY_KEY = ['user-task-schedules'] as const
-
 const DEFAULT_TIME = '03:00'
 const DAY_MS = 86_400_000
 
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
 const labelClass = 'block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1'
-
-/** The browser's time zone, UTC when it has none the scheduler knows. */
-export function browserTimeZone(): string {
-  try {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    return zone && isValidTimeZone(zone) ? zone : 'UTC'
-  } catch {
-    return 'UTC'
-  }
-}
 
 export interface PlanRecomputeDialogProps {
   /** Filter and scope the planned run uses (the page's current selection). */
