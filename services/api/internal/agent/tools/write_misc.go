@@ -273,7 +273,7 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 	if running, err := deps.DB.HasRunningJob(ctx, userID, derivedRefreshJobType); err != nil {
 		return nil, err
 	} else if running {
-		return nil, fmt.Errorf("Eine Auffrischung läuft bereits. Bitte nach ihrem Ende erneut versuchen.")
+		return nil, errors.New("an activity refresh is already running; try again after it has finished")
 	}
 	jobName := "Agent-Aktivitäts-Recompute"
 	jobID := uuid.NewString()
