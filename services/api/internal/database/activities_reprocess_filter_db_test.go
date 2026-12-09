@@ -115,6 +115,17 @@ func TestListActivityIDsFiltered_BBox(t *testing.T) {
 	if got, want := list(&ReprocessFilter{BBox: [][4]float64{boxA, boxB}}), sorted(inA, inB, nullTrack, noTrack); !slices.Equal(got, want) {
 		t.Fatalf("boxes A+B: got %v, want %v", got, want)
 	}
+	// More boxes than the filter tests one by one: the extra boxes merge
+	// among themselves (far from A and B), and the match stays the same.
+	many := [][4]float64{boxA, boxB}
+	for i := range maxBBoxFilterBoxes + 20 {
+		x := -60 + float64(i%10)*0.5
+		y := -30 + float64(i/10)*0.5
+		many = append(many, [4]float64{x, y, x + 0.25, y + 0.25})
+	}
+	if got, want := list(&ReprocessFilter{BBox: many}), sorted(inA, inB, nullTrack, noTrack); !slices.Equal(got, want) {
+		t.Fatalf("many boxes: got %v, want %v", got, want)
+	}
 	// Combined with another filter in the non-ids branch.
 	after := now.Add(-30 * time.Minute)
 	if got, want := list(&ReprocessFilter{BBox: [][4]float64{boxA, boxB}, After: &after}), sorted(inA); !slices.Equal(got, want) {
