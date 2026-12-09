@@ -8486,7 +8486,10 @@
         "running": "en curso – {{processed}} de {{total}} procesadas",
         "runningPreparing": "en curso – buscando actividades …",
         "completed": "terminado",
-        "failed": "fallido"
+        "failed": "fallido",
+        "cancelled": "cancelado",
+        "skipped": "omitido",
+        "loadError": "No se pudo cargar el estado del reprocesamiento."
       },
       "planDialog": {
         "onceDescription": "El reprocesamiento se ejecuta una vez a la hora elegida, con los ajustes de esta página.",
@@ -10171,7 +10174,9 @@
       "engine_unavailable": "En este servidor no se están ejecutando jobs en segundo plano. Inténtalo de nuevo más tarde.",
       "body_too_large": "La solicitud es demasiado grande.",
       "unexpected": "Error inesperado. Inténtalo de nuevo.",
-      "schedule_kind_not_offered": "Esta tarea no se puede programar así. Elige una de las frecuencias ofrecidas."
+      "schedule_kind_not_offered": "Esta tarea no se puede programar así. Elige una de las frecuencias ofrecidas.",
+      "feature_unavailable": "Esta función no está disponible ahora en este servidor. Elige otro alcance.",
+      "invalid_selection": "La selección no es válida o es demasiado grande. Elige menos actividades u otro filtro."
     },
     "skipReasons": {
       "locked": "Otra instancia está haciendo este trabajo ahora.",
