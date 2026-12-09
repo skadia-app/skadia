@@ -51,7 +51,8 @@ func (db *DB) notifyValueTotalsChanged(ctx context.Context, ch TotalsChange) {
 // enqueueValueRecheckTx queues a re-check of the governed totals of the
 // activities whose ids the query sel returns (sel takes args), in tx. A
 // queued row of an activity keeps its derived recompute request, gets its
-// re-check set, a fresh requested_at (a running worker then keeps the row)
+// re-check set, a fresh requested_at (clock_timestamp, as in
+// enqueueDerivedRecomputeTx; a running worker then keeps the row)
 // and fresh attempts; bulk is AND-merged (a request from a single change
 // wins over a batch). The activity rows are key-share locked in id order
 // before the queue rows are written, so the enqueue waits for a running
@@ -62,14 +63,14 @@ func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string
 	rows, err := tx.Query(ctx, `
 		WITH queued AS (
 			INSERT INTO activity_derived_recompute_queue AS q
-			       (activity_id, user_id, bulk, recheck_totals, recompute_derived)
-			SELECT a.id, a.user_id, `+strconv.FormatBool(bulk)+`, true, false
+			       (activity_id, user_id, bulk, recheck_totals, recompute_derived, requested_at)
+			SELECT a.id, a.user_id, `+strconv.FormatBool(bulk)+`, true, false, clock_timestamp()
 			  FROM activities a
 			 WHERE a.id IN (`+sel+`)
 			 ORDER BY a.id
 			   FOR KEY SHARE OF a
 			ON CONFLICT (activity_id) DO UPDATE
-			SET requested_at = now(),
+			SET requested_at = clock_timestamp(),
 			    bulk = q.bulk AND EXCLUDED.bulk,
 			    attempts = 0,
 			    last_error = NULL,
@@ -136,10 +137,11 @@ func enqueueValueDecisionDependentsTx(ctx context.Context, tx pgx.Tx, userID str
 		   AND d.activity_id <> ALL($2::uuid[])`, userID, ids)
 }
 
-// StartQueuedRecompute inserts the stream_recompute job of each user (or
-// leaves it to the running one) and wakes this process's lease runner. Call
-// it after the commit of a transaction that queued rows for the users. A
-// failure is logged only: the runner's sweep starts the job within a tick.
+// StartQueuedRecompute inserts the stream_recompute job of each user and
+// wakes this process's lease runner (or leaves the rows to the running
+// job). Call it after the commit of a transaction that queued rows for
+// the users. A failure is logged only: the runner's sweep starts the job
+// within a tick.
 func (db *DB) StartQueuedRecompute(ctx context.Context, userIDs ...string) {
 	for _, u := range userIDs {
 		if u == "" {
@@ -148,11 +150,14 @@ func (db *DB) StartQueuedRecompute(ctx context.Context, userIDs ...string) {
 		if skipStreamRecomputeJobInsert != nil && skipStreamRecomputeJobInsert() {
 			continue
 		}
-		if _, err := db.InsertStreamRecomputeJob(context.WithoutCancel(ctx), u); err != nil {
+		started, err := db.InsertStreamRecomputeJob(context.WithoutCancel(ctx), u)
+		if err != nil {
 			slog.Warn("queued recompute: job insert failed; the sweep starts it", "user_id", u, "error", err)
 			continue
 		}
-		db.wakeDerivedRecompute(u)
+		if started {
+			db.wakeDerivedRecompute(u)
+		}
 	}
 }
 

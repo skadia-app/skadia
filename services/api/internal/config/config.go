@@ -166,6 +166,15 @@ type Config struct {
 	// for example when an operator schedules `api ensure-osm-indexes`).
 	OSMIndexMaintenance bool
 
+	// LeaseJobConcurrency is the number of lease jobs (resumable background
+	// jobs any API process may run, such as value re-checks and derived
+	// recomputes) one API process runs at once. One slot always stays free
+	// for short jobs, so long jobs use at most LeaseJobConcurrency − 1.
+	// The process runs at most a quarter of its database pool size
+	// (MaxConns) at once and logs a warning when that lowers the value.
+	// Env: LEASE_JOB_CONCURRENCY (default 2, 2..MaxLeaseJobConcurrency).
+	LeaseJobConcurrency int
+
 	// GeosearchOnlineURL is the endpoint of the optional online place
 	// search (a Photon-compatible /api endpoint); "" when the instance
 	// turned online search off. Users still opt in per account.
@@ -183,6 +192,12 @@ const (
 	// DefaultBackgroundJobReportRetentionDays is the retention for finished
 	// report jobs when BACKGROUND_JOB_REPORT_RETENTION_DAYS is unset.
 	DefaultBackgroundJobReportRetentionDays = 365
+	// DefaultLeaseJobConcurrency is LeaseJobConcurrency when
+	// LEASE_JOB_CONCURRENCY is unset; MinLeaseJobConcurrency and
+	// MaxLeaseJobConcurrency bound it.
+	DefaultLeaseJobConcurrency = 2
+	MinLeaseJobConcurrency     = 2
+	MaxLeaseJobConcurrency     = 64
 	// MaxBackgroundJobRetentionDays (100 years) bounds both retention
 	// settings so the cutoff stays a valid timestamp.
 	MaxBackgroundJobRetentionDays = 36500
@@ -388,6 +403,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg.BackgroundJobReportRetentionDays = reportRetentionDays
+	leaseJobs, err := parseLeaseJobConcurrency()
+	if err != nil {
+		return nil, err
+	}
+	cfg.LeaseJobConcurrency = leaseJobs
 	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("SKADIA_OSM_INDEX_MAINTENANCE"))); v {
 	case "", "on", "true":
 		cfg.OSMIndexMaintenance = true
@@ -763,6 +783,22 @@ func parseRetentionDays(key string, def int) (int, error) {
 		return 0, fmt.Errorf("%s must be a whole number of days from 0 (disabled) to %d, got %q", key, MaxBackgroundJobRetentionDays, raw)
 	}
 	return days, nil
+}
+
+// parseLeaseJobConcurrency reads LEASE_JOB_CONCURRENCY: unset means
+// DefaultLeaseJobConcurrency; values outside
+// MinLeaseJobConcurrency..MaxLeaseJobConcurrency are rejected.
+func parseLeaseJobConcurrency() (int, error) {
+	const key = "LEASE_JOB_CONCURRENCY"
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return DefaultLeaseJobConcurrency, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < MinLeaseJobConcurrency || n > MaxLeaseJobConcurrency {
+		return 0, fmt.Errorf("%s must be a whole number from %d to %d, got %q", key, MinLeaseJobConcurrency, MaxLeaseJobConcurrency, raw)
+	}
+	return n, nil
 }
 
 func parseInt64Default(s string, defaultVal int64) int64 {

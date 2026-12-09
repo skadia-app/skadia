@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,88 +73,16 @@ func streamRecomputeCountsFromMetadata(meta []byte) streamRecomputeCounts {
 	return *m.StreamRecompute
 }
 
-// streamRecomputeLease holds the job's progress and renews its lease. The
-// job loop and the heartbeat share it; mu serialises the renewals.
-type streamRecomputeLease struct {
-	db       *database.DB
-	job      *database.LeaseJob
-	workerID string
-	ttl      time.Duration
-
-	mu       sync.Mutex
-	cursor   string
-	counts   streamRecomputeCounts
-	retries  *int
-	lastSeen time.Time
-}
-
-func (l *streamRecomputeLease) metadataLocked() []byte {
-	c := l.counts
-	b, _ := json.Marshal(streamRecomputeMetadata{StreamRecompute: &c})
-	return b
-}
-
-// advance stores cursor, progress and counts and renews the lease;
-// database.ErrLeaseLost when another worker holds the job now.
-func (l *streamRecomputeLease) advance(ctx context.Context) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	err := l.db.AdvanceLeaseJobMetadata(ctx, l.job.ID, l.workerID, l.cursor, l.counts.Processed, l.metadataLocked(), l.ttl)
-	if err == nil {
-		*l.retries = 0
-		l.lastSeen = time.Now()
-	}
-	return err
-}
-
 // record counts one finished queue row.
-func (l *streamRecomputeLease) record(activityID string, failed, dropped, bulk bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.cursor = activityID
-	l.counts.Processed++
+func (c *streamRecomputeCounts) record(failed, dropped, bulk bool) {
+	c.Processed++
 	if failed {
-		l.counts.Failed++
+		c.Failed++
 	}
 	if dropped {
-		l.counts.Dropped++
+		c.Dropped++
 		if !bulk {
-			l.counts.DroppedNonBulk++
-		}
-	}
-}
-
-func (l *streamRecomputeLease) snapshot() (streamRecomputeCounts, []byte) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.counts, l.metadataLocked()
-}
-
-// heartbeat renews the lease every third of its length while a long step
-// runs; it cancels the run when the lease is lost.
-func (l *streamRecomputeLease) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) {
-	t := time.NewTicker(max(l.ttl/3, time.Second))
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		l.mu.Lock()
-		due := time.Since(l.lastSeen) >= l.ttl/3
-		l.mu.Unlock()
-		if !due {
-			continue
-		}
-		if err := l.advance(ctx); err != nil {
-			if errors.Is(err, database.ErrLeaseLost) {
-				cancel(database.ErrLeaseLost)
-				return
-			}
-			if ctx.Err() == nil {
-				slog.Warn("stream_recompute job: lease renewal failed", "job_id", l.job.ID, "error", err)
-			}
+			c.DroppedNonBulk++
 		}
 	}
 }
@@ -166,19 +93,22 @@ func (l *streamRecomputeLease) heartbeat(ctx context.Context, cancel context.Can
 // (database.RecheckQueuedTotals), recomputes each activity whose derived
 // results are due (recomputeStreamDerived), refreshes segment
 // ranks, the PMC and the analytics cache once per batch, and records each
-// row's outcome. A row that fails is retried by the next run, up to the
-// queue's attempt limit. The lease is checked before every write; once it
-// is lost the job stops and the remaining rows stay queued for the worker
-// that took it over.
+// row's outcome. A row that fails is retried by a later run, up to the
+// queue's attempt limit; a panic in a row counts as its failure, and a row
+// the workers' process died on repeatedly (LeaseJob.Crashed) is dropped.
+// The lease is checked before every write; once it is lost the job stops
+// and the remaining rows stay queued for the worker that took it over.
+//
+// A run is bounded (leaseShortRun): once its budget is spent it finishes
+// the activities it processed and yields the job, so the short-job slot
+// goes to the job that has waited longest, of any user, before this queue
+// continues.
 //
 // It returns database.ErrLeaseLost when another worker took the job over,
 // ctx.Err() when ctx ended (the caller releases the lease), and nil once
-// the job is completed or failed, or released for a later retry after a
-// transient database failure.
+// the job is completed, failed or yielded, or released for a later retry
+// after a transient database failure.
 func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
-	}
 	db := h.DB
 	// A failed job leaves its rows queued; the sweep starts the next one.
 	// Notifying each of them would repeat every tick.
@@ -198,49 +128,50 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		return fail("invalid user")
 	}
 
-	retries := database.LeaseJobRetries(job.Metadata)
-	lease := &streamRecomputeLease{
-		db: db, job: job, workerID: workerID, ttl: ttl,
-		cursor:   job.Cursor,
-		counts:   streamRecomputeCountsFromMetadata(job.Metadata),
-		retries:  &retries,
-		lastSeen: time.Now(),
+	cursor := job.Cursor
+	counts := streamRecomputeCountsFromMetadata(job.Metadata)
+	metadata := func() []byte {
+		c := counts
+		b, _ := json.Marshal(streamRecomputeMetadata{StreamRecompute: &c})
+		return b
+	}
+	run := db.StartLeaseRun(ctx, job, workerID, ttl, func() database.LeaseState {
+		return database.LeaseState{Cursor: cursor, Progress: counts.Processed, Metadata: metadata()}
+	})
+	defer run.Close()
+	runCtx := run.Ctx()
+	onErr := func(err error) error { return run.Error(err, silentFail) }
+	record := func(activityID string, failed, dropped, bulk bool) {
+		run.Lock()
+		cursor = activityID
+		counts.record(failed, dropped, bulk)
+		run.Unlock()
 	}
 
-	runCtx, cancel := context.WithCancelCause(ctx)
-	var hb sync.WaitGroup
-	hb.Go(func() { lease.heartbeat(runCtx, cancel) })
-	defer func() {
-		cancel(nil)
-		hb.Wait()
-	}()
-
-	// stop maps an ended run: a lost lease or the caller's ctx.
-	stop := func() error {
-		if errors.Is(context.Cause(runCtx), database.ErrLeaseLost) {
-			return database.ErrLeaseLost
+	if job.Crashed() {
+		if job.Item == "" {
+			// The process ended outside a row (a batch's shared refresh);
+			// the sweep starts the next job.
+			return fail(database.LeaseItemCrashedError())
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		found, bulk, err := db.DropDerivedRecompute(runCtx, job.UserID, job.Item, database.LeaseItemCrashedError())
+		if err != nil {
+			return onErr(err)
 		}
-		return runCtx.Err()
-	}
-	onErr := func(err error) error {
-		if runCtx.Err() != nil {
-			return stop()
+		record(job.Item, found, found, bulk)
+		if err := run.Advance(); err != nil {
+			return onErr(err)
 		}
-		lease.mu.Lock()
-		defer lease.mu.Unlock()
-		return db.LeaseJobLoopError(ctx, job, workerID, &retries, err, silentFail)
 	}
 
+	budget := newLeaseShortRun()
 	// failedHere: rows that failed in this run (not claimed again by it);
 	// keptFailures: those of them still queued.
 	var failedHere []string
 	keptFailures := 0
-	for {
+	for !budget.spent() {
 		if runCtx.Err() != nil {
-			return stop()
+			return run.Stopped()
 		}
 		items, err := db.ClaimDerivedRecompute(runCtx, job.UserID, streamRecomputeBatch, failedHere)
 		if err != nil {
@@ -254,32 +185,25 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		var earliest time.Time
 		errs := make([]error, len(items))
 		for i, it := range items {
+			if i > 0 && budget.spent() {
+				// The rest stays queued for the next run.
+				items, errs = items[:i], errs[:i]
+				break
+			}
 			// Lease check before the step's writes.
-			if err := lease.advance(runCtx); err != nil {
+			if _, err := run.Begin(it.ActivityID); err != nil {
 				return onErr(err)
 			}
-			derive := it.RecomputeDerived
-			if it.RecheckTotals {
-				err := streamRecomputeFault("recheck", it.ActivityID)
-				if err == nil {
-					derive, err = db.RecheckQueuedTotals(runCtx, it)
-				}
-				if runCtx.Err() != nil {
-					return stop()
-				}
-				if err != nil {
-					errs[i] = err
-					continue
-				}
-			}
-			if !derive {
-				continue
-			}
-			res, err := h.recomputeStreamDerived(runCtx, it.ActivityID, job.UserID)
+			var res streamDerivedResult
+			errs[i] = database.RecoverLeaseItem(job, it.ActivityID, func() error {
+				var err error
+				res, err = h.streamRecomputeItem(runCtx, job.UserID, it)
+				return err
+			})
+			budget.items++
 			if runCtx.Err() != nil {
-				return stop()
+				return run.Stopped()
 			}
-			errs[i] = err
 			for _, s := range res.SegmentIDs {
 				segments[s] = struct{}{}
 			}
@@ -288,12 +212,12 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			}
 		}
 
-		if err := lease.advance(runCtx); err != nil {
+		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
 		if err := h.finishStreamRecomputeBatch(runCtx, job.UserID, segments, earliest); err != nil {
 			if runCtx.Err() != nil {
-				return stop()
+				return run.Stopped()
 			}
 			// The batch's shared results may be stale: its rows run again.
 			for i := range errs {
@@ -303,7 +227,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			}
 		}
 
-		if err := lease.advance(runCtx); err != nil {
+		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
 		for i, it := range items {
@@ -322,35 +246,41 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			if errText != "" && !dropped {
 				keptFailures++
 			}
-			lease.record(it.ActivityID, errText != "", dropped, it.Bulk)
+			record(it.ActivityID, errText != "", dropped, it.Bulk)
 		}
-		if err := lease.advance(runCtx); err != nil {
+		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
 	}
+	if budget.spent() {
+		// Rows may be left: give the slot to the job that waited longest.
+		return run.Yield()
+	}
 
-	counts, meta := lease.snapshot()
+	run.Lock()
+	c, meta := counts, metadata()
+	run.Unlock()
 	completion := database.LeaseJobCompletion{
 		Metadata: meta,
 		// A recompute after a change is silent; rows given up notify
 		// unless only batch runs had queued them.
 		Notify: database.CompleteJobOptions{
 			SuppressSuccessNotification: true,
-			SuppressFailureNotification: counts.DroppedNonBulk == 0,
+			SuppressFailureNotification: c.DroppedNonBulk == 0,
 		},
 	}
-	if counts.Dropped > 0 {
+	if c.Dropped > 0 {
 		completion.Failed = true
-		completion.Error = fmt.Sprintf("%d activities could not be recomputed", counts.Dropped)
+		completion.Error = fmt.Sprintf("%d activities could not be recomputed", c.Dropped)
 	}
-	bg := context.WithoutCancel(ctx)
-	if err := db.CompleteLeaseJob(bg, job.ID, workerID, completion); err != nil {
+	if err := run.Complete(completion); err != nil {
 		return err
 	}
 
 	// A row queued after the last claim found this job still running and
 	// inserted none: start the next job (Ruling R45). Rows that failed in
 	// this run wait for the next tick; newer rows wake the runner.
+	bg := context.WithoutCancel(ctx)
 	n, err := db.CountDerivedRecompute(bg, job.UserID)
 	if err != nil {
 		slog.Warn("stream_recompute job: queue re-check failed; the sweep restores the job", "user_id", job.UserID, "error", err)
@@ -368,6 +298,26 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		h.wakeLeaseJobs()
 	}
 	return nil
+}
+
+// streamRecomputeItem runs one claimed queue row: the queued re-check of
+// the totals first, then the derived recompute when the row asks for it or
+// the re-check changed the totals.
+func (h *Handler) streamRecomputeItem(ctx context.Context, userID string, it database.DerivedRecomputeItem) (streamDerivedResult, error) {
+	derive := it.RecomputeDerived
+	if it.RecheckTotals {
+		err := streamRecomputeFault("recheck", it.ActivityID)
+		if err == nil {
+			derive, err = h.DB.RecheckQueuedTotals(ctx, it)
+		}
+		if err != nil {
+			return streamDerivedResult{}, err
+		}
+	}
+	if !derive {
+		return streamDerivedResult{}, nil
+	}
+	return h.recomputeStreamDerived(ctx, it.ActivityID, userID)
 }
 
 // wakeLeaseJobs wakes this process's lease runner when it runs.

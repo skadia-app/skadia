@@ -1014,6 +1014,7 @@ func main() {
 			RoutingGraphPath:            cfg.RoutingGraphPath,
 			RoutingTimeout:              parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
 			MaxUploadSize:               cfg.MaxUploadSize,
+			LeaseJobConcurrency:         cfg.LeaseJobConcurrency,
 			ImportAllowedDirs:           cfg.ImportAllowedDirs,
 			OSMDataDir:                  cfg.OSMDataDir,
 			GeosearchOnlineURL:          cfg.GeosearchOnlineURL,

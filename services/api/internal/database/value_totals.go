@@ -218,8 +218,8 @@ func (db *DB) ApplyActivityTotals(ctx context.Context, activityID string, opt To
 // activity once the transaction that changed them has committed: gear
 // usage, the user's analytics cache and, for a multisport child, the
 // parent's aggregate. When the change queued the stream-only recompute it
-// inserts the user's stream_recompute job (or leaves it to the running
-// one) and wakes the lease runner. It does nothing when no effective value
+// inserts the user's stream_recompute job and wakes the lease runner (or
+// leaves the row to the running job). It does nothing when no effective value
 // changed.
 //
 // No step here notifies the user. A gear notifier added to this path (a
@@ -230,10 +230,14 @@ func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 		return nil
 	}
 	if ch.RecomputeQueued && (skipStreamRecomputeJobInsert == nil || !skipStreamRecomputeJobInsert()) {
-		if _, err := db.InsertStreamRecomputeJob(ctx, ch.UserID); err != nil {
+		started, err := db.InsertStreamRecomputeJob(ctx, ch.UserID)
+		if err != nil {
 			return err
 		}
-		db.wakeDerivedRecompute(ch.UserID)
+		if started {
+			// A running job drains the new row without a wake-up.
+			db.wakeDerivedRecompute(ch.UserID)
+		}
 	}
 	if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, ch.ActivityID, ch.UserID); err != nil {
 		return fmt.Errorf("refresh gear usage: %w", err)

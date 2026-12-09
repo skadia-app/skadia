@@ -35,12 +35,16 @@ type DerivedRecomputeItem struct {
 // recompute in tx. A re-enqueue bumps requested_at (a running worker then
 // keeps the row), resets the attempts, keeps a pending re-check and
 // AND-merges bulk: a request from a single change wins over a batch run.
+// requested_at is the statement's clock time (clock_timestamp), not the
+// transaction start: a re-enqueue in a transaction that began before the
+// previous request committed still gets a later, distinct value, so it
+// supersedes a claimed row and sorts after it.
 func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userID string, bulk bool) error {
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO activity_derived_recompute_queue (activity_id, user_id, bulk, recompute_derived)
-		VALUES ($1, $2, $3, true)
+		INSERT INTO activity_derived_recompute_queue (activity_id, user_id, bulk, recompute_derived, requested_at)
+		VALUES ($1, $2, $3, true, clock_timestamp())
 		ON CONFLICT (activity_id) DO UPDATE
-		SET requested_at = now(),
+		SET requested_at = clock_timestamp(),
 		    bulk = activity_derived_recompute_queue.bulk AND EXCLUDED.bulk,
 		    attempts = 0,
 		    last_error = NULL,
@@ -140,6 +144,27 @@ func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeI
 	slog.Error("derived recompute failed permanently; dropped from the queue",
 		"activity_id", item.ActivityID, "attempts", attempts, "error", errText)
 	return true, nil
+}
+
+// DropDerivedRecompute deletes the user's queue row of the activity after
+// the workers processing it died repeatedly (LeaseJob.Crashed), whatever
+// its attempts and request time, and logs errText. found is false when
+// there is no such row; bulk is the row's bulk flag.
+func (db *DB) DropDerivedRecompute(ctx context.Context, userID, activityID, errText string) (found, bulk bool, err error) {
+	err = db.Pool.QueryRow(ctx, `
+		DELETE FROM activity_derived_recompute_queue
+		WHERE activity_id = $1::uuid AND user_id = $2
+		RETURNING bulk
+	`, activityID, userID).Scan(&bulk)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("drop derived recompute: %w", err)
+	}
+	slog.Error("derived recompute failed permanently; dropped from the queue",
+		"activity_id", activityID, "error", errText)
+	return true, bulk, nil
 }
 
 // CountDerivedRecompute returns the number of queued activities of the

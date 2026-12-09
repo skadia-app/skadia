@@ -348,13 +348,23 @@ func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobTy
 	return exists, err
 }
 
+// collapsedCompletionJobTypes are internal job types that complete often
+// in the background: ListActiveBackgroundJobs lists only the most recent
+// completion of each, within 30 seconds. A stream_recompute job completes
+// whenever the user's derived recompute queue runs empty and the next
+// changed activity starts a new one, so a value re-check over many
+// activities completes one per few activities; value_transition likewise
+// for bulk value changes.
+var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeValueTransition}
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
 // completed, failed or cancelled jobs for one user (a cancelled job stays
 // listed like a completed one, so clients watching the list see it end).
-// Completed internal fusion_queue_compute cache refreshes are capped to the
-// single most recent completion within 30s so
-// SSE clients still observe completion for query invalidation without flooding
-// the Jobs popover; shutdown-cancelled and restart-interrupted
+// Completions of the internal job types in collapsedCompletionJobTypes
+// (fusion queue cache refreshes, derived recomputes, value transitions)
+// are capped to the single most recent completion per type within 30s so
+// SSE clients still observe completion for query invalidation without
+// flooding the Jobs popover; shutdown-cancelled and restart-interrupted
 // fusion_queue_compute rows are omitted from the 5-minute failure display.
 func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
@@ -374,12 +384,12 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			            AND finished_at > NOW() - INTERVAL '5 minutes'
 			            AND NOT (job_type = 'fusion_queue_compute' AND COALESCE(error, '') IN ('cancelled', 'interrupted')))
 			        OR (status = 'completed'
-			            AND job_type != 'fusion_queue_compute'
+			            AND NOT (job_type = ANY($2::text[]))
 			            AND finished_at > NOW() - INTERVAL '5 minutes')
 			        OR (status = 'cancelled'
 			            AND finished_at > NOW() - INTERVAL '5 minutes')
 			        OR (status = 'completed'
-			            AND job_type = 'fusion_queue_compute'
+			            AND job_type = ANY($2::text[])
 			            AND finished_at > NOW() - INTERVAL '30 seconds')
 			      )
 		)
@@ -387,14 +397,14 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 		       progress_current, progress_total, started_at, finished_at, error, metadata
 		FROM ranked
 		WHERE status != 'completed'
-		   OR job_type != 'fusion_queue_compute'
+		   OR NOT (job_type = ANY($2::text[]))
 		   OR status_rank = 1
 		ORDER BY
 			CASE WHEN status = 'running' THEN 0 ELSE 1 END,
 			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,
 			started_at DESC,
 			id ASC
-	`, userID)
+	`, userID, collapsedCompletionJobTypes)
 	if err != nil {
 		return nil, err
 	}

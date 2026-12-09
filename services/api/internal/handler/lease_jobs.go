@@ -4,44 +4,89 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // Lease jobs (database/jobs_lease.go) run in whichever API process claims
 // them. Every process runs one lease runner: on start, every minute, when
-// a job is enqueued and when one of its jobs ends it claims lease jobs
-// whose lease is absent or expired, up to leaseJobConcurrency at a time. A
+// a job is inserted and when one of its jobs ends it claims lease jobs
+// whose lease is absent or expired, the one that has waited longest first,
+// up to its concurrency (LEASE_JOB_CONCURRENCY, at least 2) at a time. A
 // job abandoned by a dead process is taken over once its lease expires; a
-// job with a live lease is never claimed.
+// job with a live lease is never claimed. On start and every minute it
+// also inserts the jobs that pending queue rows lack (ensureJobs).
 //
 // Long jobs (leaseJobLongTypes) walk a whole selection of a user's
 // activities and can run for many minutes. They may hold at most
-// leaseJobConcurrency − 1 of a process's slots, so one slot always stays
-// free for the short jobs (stream_recompute, value_transition) that follow
-// a single user action, such as an elevation switch or a split, of any
-// user. Without that reserve two account-wide re-checks would block every
-// short job on a single-process deployment until both end. A long job that
-// finds no slot stays unclaimed and is taken by the next tick or wake
-// after a slot frees, in this process or another.
+// concurrency − 1 of a process's slots, so one slot always stays free for
+// the short jobs (stream_recompute, value_transition) that follow a single
+// user action, such as an elevation switch or a split, of any user.
+// Without that reserve two account-wide re-checks would block every short
+// job on a single-process deployment until both end. A long job that finds
+// no slot stays unclaimed and is taken by the next tick or wake after a
+// slot frees, in this process or another.
+//
+// A short job's queue can be long and refilled while it runs (a re-check
+// over many activities feeds the user's derived recompute queue), so a
+// short job runs in bounded runs (leaseShortRun): after its budget it
+// yields the job, which joins the end of the claim order. The free slot
+// then goes to the short job that has waited longest, of any user, and a
+// waiting job is claimed within one run budget of the running one.
+//
+// A worker that panics fails its job instead of ending the process
+// (recoverLeaseJob); each worker also recovers a panic of a single item
+// and counts that item as failed. A job whose workers' process keeps dying
+// (killed, or a crash no recover catches) is recognised by its claim count
+// (database.LeaseJob.Crashed): its next worker skips the item in progress,
+// so the job cannot crash every process in turn.
 
 const (
 	// leaseJobTTL is the lease length; workers renew it at least every
 	// third of it.
 	leaseJobTTL = 5 * time.Minute
-	// leaseJobTick is how often a process looks for claimable jobs.
+	// leaseJobTick is how often a process looks for claimable jobs and
+	// restores the jobs pending queue rows lack.
 	leaseJobTick = time.Minute
-	// leaseJobConcurrency caps the lease jobs one process runs at once.
-	leaseJobConcurrency = 2
+	// leaseJobConnsPerSlot is the share of the connection pool one lease
+	// job slot may take: a stream_recompute item holds a pinned connection
+	// for the post-process lock and opens its transactions on another, and
+	// the heartbeat and the API requests share the pool, so the slots are
+	// bounded to a quarter of the pool (half of it in use at most).
+	leaseJobConnsPerSlot = 4
 )
+
+// leaseShortRunTime and leaseShortRunItems bound one run of a short lease
+// job (stream_recompute, value_transition): after either the job yields.
+// Variables for tests.
+var (
+	leaseShortRunTime  = 30 * time.Second
+	leaseShortRunItems = 500
+)
+
+// leaseShortRun is the budget of one short-job run.
+type leaseShortRun struct {
+	start time.Time
+	items int
+}
+
+func newLeaseShortRun() *leaseShortRun { return &leaseShortRun{start: time.Now()} }
+
+// spent reports whether the run has used its time or items.
+func (b *leaseShortRun) spent() bool {
+	return b.items >= leaseShortRunItems || time.Since(b.start) >= leaseShortRunTime
+}
 
 // leaseJobRunFunc runs a claimed job until it is finished, its lease is
 // lost (database.ErrLeaseLost) or ctx ends.
@@ -69,10 +114,6 @@ var leaseJobLongTypes = map[string]bool{
 	database.JobTypeValueCheck: true,
 	database.JobTypeValueBulk:  true,
 }
-
-// leaseJobMaxLong caps the long jobs one process runs at once: one slot
-// stays free for short jobs.
-const leaseJobMaxLong = leaseJobConcurrency - 1
 
 func leaseJobTypes() []string {
 	out := make([]string, 0, len(leaseJobHandlers))
@@ -102,6 +143,9 @@ type leaseJobRunner struct {
 	process string
 	slots   chan struct{}
 	kick    chan struct{}
+	// maxLong caps the long jobs the runner runs at once: one slot (of
+	// cap(slots)) stays free for short jobs.
+	maxLong int
 	// long counts the running long jobs (leaseJobLongTypes). claimAll is
 	// its only incrementer and runs on the loop goroutine alone; workers
 	// decrement it when they end, which only frees capacity.
@@ -118,17 +162,53 @@ var (
 	leaseRunner     *leaseJobRunner
 )
 
+// leaseJobConcurrency is the number of lease job slots of this process:
+// configured (HandlerConfig.LeaseJobConcurrency, default
+// config.DefaultLeaseJobConcurrency) bounded by the connection pool size
+// maxConns (0 without a pool) through boundLeaseJobConcurrency. It needs
+// neither Config nor a pool.
+func (h *Handler) leaseJobConcurrency() (n, configured int, maxConns int32) {
+	configured = config.DefaultLeaseJobConcurrency
+	if h.Config != nil && h.Config.LeaseJobConcurrency > 0 {
+		configured = h.Config.LeaseJobConcurrency
+	}
+	if h.DB != nil && h.DB.Pool != nil {
+		maxConns = h.DB.Pool.Config().MaxConns
+	}
+	return boundLeaseJobConcurrency(configured, maxConns), configured, maxConns
+}
+
+// boundLeaseJobConcurrency limits configured slots to maxConns /
+// leaseJobConnsPerSlot (no limit without a pool size), and to at least
+// config.MinLeaseJobConcurrency (one slot for long jobs, one kept for
+// short jobs). The pool bound lowered the value when the result is below
+// configured.
+func boundLeaseJobConcurrency(configured int, maxConns int32) int {
+	n := configured
+	if maxConns > 0 {
+		n = min(n, int(maxConns)/leaseJobConnsPerSlot)
+	}
+	return max(n, config.MinLeaseJobConcurrency)
+}
+
 func newLeaseJobRunner(h *Handler) *leaseJobRunner {
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "api"
 	}
+	n, configured, maxConns := h.leaseJobConcurrency()
+	if n < configured {
+		slog.Warn("lease jobs: LEASE_JOB_CONCURRENCY exceeds what the database pool can serve; running fewer",
+			"configured", configured, "effective", n,
+			"pool_max_conns", maxConns, "conns_per_slot", leaseJobConnsPerSlot)
+	}
 	return &leaseJobRunner{
 		h:        h,
 		db:       h.DB,
 		process:  host + "/" + uuid.NewString(),
-		slots:    make(chan struct{}, leaseJobConcurrency),
+		slots:    make(chan struct{}, n),
 		kick:     make(chan struct{}, 1),
+		maxLong:  n - 1,
 		claim:    h.DB.ClaimLeaseJob,
 		handlers: leaseJobHandlers,
 	}
@@ -179,17 +259,25 @@ func (r *leaseJobRunner) wake() {
 	}
 }
 
+// loop restores missing jobs and claims on start and every tick, and only
+// claims on a wake-up: a wake-up follows a job insert or a freed slot,
+// which the account-wide sweeps of ensureJobs do not need to see.
 func (r *leaseJobRunner) loop(ctx context.Context) {
 	t := time.NewTicker(leaseJobTick)
 	defer t.Stop()
+	sweep := true
 	for {
-		r.ensureJobs(ctx)
+		if sweep {
+			r.ensureJobs(ctx)
+		}
 		r.claimAll(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			sweep = true
 		case <-r.kick:
+			sweep = false
 		}
 	}
 }
@@ -220,8 +308,8 @@ func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 }
 
 // claimAll claims jobs while a slot is free and a job is claimable. While
-// leaseJobMaxLong long jobs run it offers only the short types, so the
-// last free slot goes to a short job; the oldest-first order of
+// maxLong long jobs run it offers only the short types, so the last free
+// slot goes to a short job; the longest-waiting-first order of
 // ClaimLeaseJob applies within the offered types.
 func (r *leaseJobRunner) claimAll(ctx context.Context) {
 	for ctx.Err() == nil {
@@ -231,7 +319,7 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 			return
 		}
 		types := leaseJobTypes()
-		if int(r.long.Load()) >= leaseJobMaxLong {
+		if int(r.long.Load()) >= r.maxLong {
 			types = leaseJobShortTypes()
 		}
 		workerID := r.process + "/" + uuid.NewString()
@@ -247,7 +335,7 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 		if long {
 			r.long.Add(1)
 		}
-		slog.Info("lease jobs: claimed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "worker", workerID, "cursor", job.Cursor)
+		slog.Info("lease jobs: claimed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "worker", workerID, "cursor", job.Cursor, "claims", job.Claims)
 		shutdown.Go("lease-job-"+job.ID, func(ctx context.Context) {
 			defer func() {
 				if long {
@@ -264,6 +352,7 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 }
 
 func (r *leaseJobRunner) run(ctx context.Context, job *database.LeaseJob, workerID string) {
+	defer r.recoverLeaseJob(ctx, job, workerID)
 	run := r.handlers[job.JobType]
 	err := run(ctx, r.h, job, workerID, leaseJobTTL)
 	switch {
@@ -279,5 +368,28 @@ func (r *leaseJobRunner) run(ctx context.Context, job *database.LeaseJob, worker
 		}
 	default:
 		slog.Error("lease jobs: job ended with error", "job_id", job.ID, "job_type", job.JobType, "error", err)
+	}
+}
+
+// recoverLeaseJob fails a job whose worker panicked outside an item (the
+// workers recover each item themselves), like the other recovered
+// background jobs, instead of letting the panic end the process. A short
+// job fails silently: its queue rows stay, and the sweep starts the next
+// job.
+func (r *leaseJobRunner) recoverLeaseJob(ctx context.Context, job *database.LeaseJob, workerID string) {
+	rec := recover()
+	if rec == nil {
+		return
+	}
+	slog.Error("lease jobs: worker panicked", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID,
+		"worker", workerID, "panic", rec, "stack", string(debug.Stack()))
+	c := database.LeaseJobCompletion{Failed: true, Error: fmt.Sprintf("panic: %v", rec)}
+	if !leaseJobLongTypes[job.JobType] {
+		c.Notify = database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := r.db.CompleteLeaseJob(cctx, job.ID, workerID, c); err != nil && !errors.Is(err, database.ErrLeaseLost) {
+		slog.Warn("lease jobs: failing a panicked job failed", "job_id", job.ID, "error", err)
 	}
 }
