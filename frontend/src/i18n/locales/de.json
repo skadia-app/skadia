@@ -10382,12 +10382,13 @@
       "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort.",
       "areas_failed_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten.",
       "areas_failed_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten.",
-      "areasFailedLandmarksToo": "Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.",
       "landmarks_failed_zero": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "landmarks_failed_one": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log.",
       "planned_change_refused": "Die geplante Änderung am Gebiet „{{label}}“ war nicht möglich. {{reason}}",
-      "plannedChangeRefusedUnknown": "Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen."
+      "plannedChangeRefusedUnknown": "Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen.",
+      "areas_failedLandmarksToo_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.",
+      "areas_failedLandmarksToo_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten."
     },
     "plan": {
       "title": "Was passiert",
@@ -10475,7 +10476,6 @@
       "addedMany_one": "{{count}} Gebiet hinzugefügt; es wird im Hintergrund angewendet.",
       "addedMany_other": "{{count}} Gebiete hinzugefügt; sie werden im Hintergrund angewendet.",
       "addFailed": "{{label}} konnte nicht hinzugefügt werden: {{reason}}",
-      "addedBefore": "Bereits hinzugefügt: {{labels}}.",
       "selectVisible": "Alle angezeigten auswählen",
       "clearSelection": "Auswahl aufheben",
       "showSubdivisions": "Teilregionen von {{name}} anzeigen",
@@ -10492,7 +10492,8 @@
       "removeOn": "Entfernen am",
       "removeLaterHint": "Zum Beispiel für eine Reise: Das Gebiet wird an diesem Tag mit seinen Kartendaten entfernt. Bis dahin kannst du das in der Zeile des Gebiets verwerfen.",
       "removalPlanned": "Das Entfernen am {{date}} ist geplant.",
-      "removalNotPlanned": "{{label}} wurde hinzugefügt, das Entfernen aber nicht geplant"
+      "removalNotPlanned": "{{label}} wurde hinzugefügt, das Entfernen aber nicht geplant",
+      "addFailedAfterOthers": "Bereits hinzugefügt: {{labels}}. {{label}} konnte nicht hinzugefügt werden: {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",
@@ -10960,10 +10961,11 @@
       "current": "aktuell, berechnet am {{time}}.",
       "currentNoTime": "aktuell.",
       "outdated": "veraltet, weil sich Routing-Daten geändert haben. Ein automatischer Lauf im Wartungsfenster berechnet sie neu.",
-      "failed": "Das Berechnen ist fehlgeschlagen.",
-      "failuresInRow_one": "Bisher {{count}} Fehlschlag.",
-      "failuresInRow_other": "{{count}} Fehlschläge hintereinander.",
-      "retryAt": "Nächster Versuch frühestens {{time}}."
+      "failedNext_one": "Das Berechnen ist fehlgeschlagen. Der nächste Lauf versucht es erneut.",
+      "failedNext_other": "Das Berechnen ist {{count}}-mal hintereinander fehlgeschlagen. Der nächste Lauf versucht es erneut; prüfe das Server-Log.",
+      "failedRetry_one": "Das Berechnen ist fehlgeschlagen. Der nächste Versuch folgt frühestens {{time}}.",
+      "failedRetry_other": "Das Berechnen ist {{count}}-mal hintereinander fehlgeschlagen. Der nächste Versuch folgt frühestens {{time}}; prüfe das Server-Log.",
+      "stopped": "Das Berechnen wurde unterbrochen. Der nächste Lauf setzt es fort."
     },
     "prefillFeatureNotOffered_one": "Dieser Server bietet die Funktion „{{features}}“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
     "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht."

@@ -127,7 +127,9 @@ describe('PlanChangeDialog', () => {
     expect(screen.getByText('Am 15.07.2027: Gebiet entfernen')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Änderung planen …' }))
     expect(screen.getByRole('heading', { name: 'Region A am 15.07.2027 entfernen?' })).toBeInTheDocument()
-    expect(screen.getByText(/Die Kartendatei \(690,5 MB\) wird gelöscht\..*heutigen Stand\./)).toBeInTheDocument()
+    // Each sentence group is a paragraph of its own, never one joined string.
+    expect(screen.getByText('Die Kartendatei (690,5 MB) wird gelöscht.').tagName).toBe('P')
+    expect(screen.getByText('Die Angaben zu den Dateien beschreiben den heutigen Stand.').tagName).toBe('P')
     expect(mocks.plan).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Entfernen am 15.07.2027 planen' }))
     await waitFor(() => expect(mocks.plan).toHaveBeenCalledWith('region-a', { date: '2027-07-15', delete: true }))

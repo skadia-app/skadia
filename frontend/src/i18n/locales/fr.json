@@ -10382,12 +10382,13 @@
       "routing_landmarks_stopped": "Le calcul des repères a été interrompu. La prochaine exécution le poursuit.",
       "areas_failed_one": "{{count}} zone sur {{total}} a échoué ; la zone sous Données indique pourquoi.",
       "areas_failed_other": "{{count}} zones sur {{total}} ont échoué ; les zones sous Données indiquent pourquoi.",
-      "areasFailedLandmarksToo": "Le calcul des repères a également échoué ; la prochaine exécution réessaie.",
       "landmarks_failed_zero": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
       "landmarks_failed_one": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
       "landmarks_failed_other": "Le calcul des repères a échoué {{count}} fois de suite. Les prochaines tentatives seront plus espacées ; consulte le journal du serveur.",
       "planned_change_refused": "La modification planifiée de la zone « {{label}} » n'était pas possible. {{reason}}",
-      "plannedChangeRefusedUnknown": "Le serveur l'a refusée sans donner de raison connue."
+      "plannedChangeRefusedUnknown": "Le serveur l'a refusée sans donner de raison connue.",
+      "areas_failedLandmarksToo_one": "{{count}} zone sur {{total}} a échoué, ainsi que le calcul des repères ; les raisons figurent sous Données.",
+      "areas_failedLandmarksToo_other": "{{count}} zones sur {{total}} ont échoué, ainsi que le calcul des repères ; les raisons figurent sous Données."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10475,7 +10476,6 @@
       "addedMany_one": "{{count}} zone ajoutée ; elle est appliquée en arrière-plan.",
       "addedMany_other": "{{count}} zones ajoutées ; elles sont appliquées en arrière-plan.",
       "addFailed": "{{label}} n'a pas pu être ajoutée : {{reason}}",
-      "addedBefore": "Déjà ajoutées : {{labels}}.",
       "selectVisible": "Tout sélectionner (affichées)",
       "clearSelection": "Effacer la sélection",
       "showSubdivisions": "Afficher les sous-régions de {{name}}",
@@ -10492,7 +10492,8 @@
       "removeOn": "Supprimer le",
       "removeLaterHint": "Par exemple pour un voyage : la zone est supprimée avec ses données cartographiques ce jour-là. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
       "removalPlanned": "La suppression le {{date}} est planifiée.",
-      "removalNotPlanned": "{{label}} a été ajoutée, mais sa suppression n'a pas été planifiée"
+      "removalNotPlanned": "{{label}} a été ajoutée, mais sa suppression n'a pas été planifiée",
+      "addFailedAfterOthers": "Déjà ajoutées : {{labels}}. {{label}} n'a pas pu être ajoutée : {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Carte pour dessiner l'extrait",
@@ -10960,10 +10961,11 @@
       "current": "à jour, calculés le {{time}}.",
       "currentNoTime": "à jour.",
       "outdated": "obsolètes, car des données de routage ont changé. Une exécution automatique pendant la fenêtre de maintenance les recalcule.",
-      "failed": "Le calcul a échoué.",
-      "failuresInRow_one": "{{count}} échec jusqu’ici.",
-      "failuresInRow_other": "{{count}} échecs de suite.",
-      "retryAt": "Prochaine tentative au plus tôt le {{time}}."
+      "failedNext_one": "Le calcul a échoué. La prochaine exécution réessaie.",
+      "failedNext_other": "Le calcul a échoué {{count}} fois de suite. La prochaine exécution réessaie ; consulte le journal du serveur.",
+      "failedRetry_one": "Le calcul a échoué. La prochaine tentative a lieu au plus tôt le {{time}}.",
+      "failedRetry_other": "Le calcul a échoué {{count}} fois de suite. La prochaine tentative a lieu au plus tôt le {{time}} ; consulte le journal du serveur.",
+      "stopped": "Le calcul a été interrompu. La prochaine exécution le poursuit."
     },
     "prefillFeatureNotOffered_one": "Ce serveur ne propose pas la fonction « {{features}} ». Une nouvelle zone ne fournit donc pas ses données.",
     "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données."

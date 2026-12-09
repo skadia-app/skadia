@@ -265,9 +265,7 @@ describe('getFailure', () => {
         params: { failed: 3, total: 3, landmarks_failed: true },
         error: rawError,
       })?.text,
-    ).toBe(
-      '3 von 3 Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten. Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.',
-    )
+    ).toBe('3 von 3 Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.')
   })
 
   it('resolves the plural param of a code wherever the message is shown', () => {
@@ -351,7 +349,9 @@ describe('getFailure', () => {
         expect(i18n.exists('geodata.errors.areas_failed', { lng, count }), `${lng} areas ${count}`).toBe(true)
         expect(i18n.exists('geodata.errors.landmarks_failed', { lng, count }), `${lng} landmarks ${count}`).toBe(true)
       }
-      expect(i18n.exists('geodata.errors.areasFailedLandmarksToo', { lng })).toBe(true)
+      for (const count of [1, 2]) {
+        expect(i18n.exists('geodata.errors.areas_failedLandmarksToo', { lng, count }), `${lng} ${count}`).toBe(true)
+      }
       expect(i18n.exists('tasks.messages.failedWithoutReason', { lng })).toBe(true)
     }
   })

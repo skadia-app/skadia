@@ -83,9 +83,16 @@ export function getDisabledReason(task: Pick<TaskDefinition, 'disabled_reason' |
   return { text, detail: task.disabled_reason || null }
 }
 
+const AREAS_FAILED_CODE = 'geodata.errors.areas_failed'
+
 function messageFromCode(code: string, params?: Record<string, unknown> | null): string | null {
   if (!code) return null
   const prepared = prepareMessageParams(params, code).params
+  // Areas failed and the landmark preprocessing as well: one code, the
+  // landmarks as a flag, one sentence for both.
+  if (code === AREAS_FAILED_CODE && params?.landmarks_failed === true) {
+    return i18n.t('geodata.errors.areas_failedLandmarksToo', prepared)
+  }
   // Full i18n keys (as written by the job pipelines) first, then the engine's bare codes.
   // The params go to exists as well: a text with plural forms only exists for a count.
   if (code.includes('.') && i18n.exists(code, prepared)) return i18n.t(code, prepared)
@@ -138,17 +145,6 @@ export function getRunNote(
   return getRunMessage(run)
 }
 
-/** Localized text of a failure code with its params; null when the catalogue has none. */
-function failureCodeText(code: string, params: Record<string, unknown> | null | undefined): string | null {
-  const text = messageFromCode(code, params)
-  if (!text) return null
-  // Areas failed and the landmark preprocessing as well: one code, the landmarks as a flag.
-  if (code === 'geodata.errors.areas_failed' && params?.landmarks_failed === true) {
-    return `${text} ${i18n.t('geodata.errors.areasFailedLandmarksToo')}`
-  }
-  return text
-}
-
 /**
  * Failure of a run or schedule from its message code and stored error. The
  * code (no note, see RUN_NOTE_CODES) gives the text; the stored English
@@ -162,7 +158,7 @@ function failureOf(
   error: string | null | undefined,
 ): RunMessage | null {
   if (code && !RUN_NOTE_CODES.has(code)) {
-    const text = failureCodeText(code, params)
+    const text = messageFromCode(code, params)
     if (text) {
       const detail = prepareMessageParams(params).detail ?? (error && error !== code ? error : null)
       return { text, detail }
@@ -192,7 +188,7 @@ export function getScheduleFailure(
   lastRun?: Pick<TaskRun, 'message_code' | 'params' | 'error'> | null,
 ): RunMessage | null {
   const code = schedule.last_message_code
-  if (code && !RUN_NOTE_CODES.has(code) && failureCodeText(code, schedule.last_params)) {
+  if (code && !RUN_NOTE_CODES.has(code) && messageFromCode(code, schedule.last_params)) {
     return failureOf(code, schedule.last_params, schedule.last_error ?? lastRun?.error)
   }
   return getFailure(lastRun, schedule.last_error)
