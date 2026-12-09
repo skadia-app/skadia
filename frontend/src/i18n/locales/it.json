@@ -8468,6 +8468,8 @@
         "alreadyRunningMessage": "Una rielaborazione è già in attesa o in corso. Avvia la prossima quando è terminata.",
         "requestedTitle": "Rielaborazione richiesta",
         "requestedMessage": "L'esecuzione parte non appena il server ha capacità libera. Puoi seguirne l'avanzamento nei job.",
+        "withdrawnTitle": "Avvio ritirato",
+        "withdrawFailedTitle": "Impossibile ritirare l'avvio",
         "startFailedTitle": "Non è stato possibile avviare la rielaborazione"
       },
       "run": {
@@ -8476,6 +8478,10 @@
         "scopeUnavailable": "Non è stato possibile rielaborare: l’arricchimento con geodati o fondi stradali al momento non è disponibile su questo server."
       },
       "waitingForStart": "in attesa di avvio",
+      "waitingQueued": "in attesa di un server libero",
+      "waitingRetryAt": "nuovo tentativo alle {{time}}",
+      "waitingRetryOn": "nuovo tentativo il {{time}}",
+      "withdrawStart": "Ritira l'avvio",
       "planOnce": "Pianifica una volta …",
       "planRecurring": "Pianifica regolarmente …",
       "planOnceTitle": "Pianifica la rielaborazione una volta",
@@ -8484,6 +8490,7 @@
         "title": "Rielaborazione",
         "waitingHint": "Parte non appena il server ha capacità libera. Di solito bastano pochi secondi; se sono in corso altre rielaborazioni, attende che una finisca.",
         "running": "in corso – {{processed}} su {{total}} elaborate",
+        "waitingRetryHint": "Il tentativo precedente non è stato completato. L'esecuzione viene ritentata automaticamente.",
         "runningPreparing": "in corso – ricerca delle attività …",
         "completed": "completata",
         "failed": "non riuscita",
