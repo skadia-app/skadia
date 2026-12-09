@@ -10907,7 +10907,10 @@
       "areaWithoutMapData": "Esiste già come zona senza dati cartografici.",
       "addCountry": "Aggiungi paese",
       "aroundOwn": "Ritaglio attorno alle mie attività",
-      "rectName": "{{region}} (ritaglio)"
+      "rectName": "{{region}} (ritaglio)",
+      "addCountryFor": "{{region}}: Aggiungi paese",
+      "aroundOwnFor": "{{region}}: Ritaglio attorno alle mie attività",
+      "editFeaturesFor": "{{region}}: Modifica funzioni"
     },
     "planned": {
       "line": "dal {{date}}: {{change}}",

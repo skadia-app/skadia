@@ -476,6 +476,13 @@ describe('AreaDialog', () => {
     expect(success?.message).toBeUndefined()
   })
 
+  it('colours every checkbox with the chosen accent', async () => {
+    renderDialog()
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    await userEvent.click(checkbox('Später wieder entfernen'))
+    for (const box of screen.getAllByRole('checkbox')) expect(box).toHaveClass('accent-accent-DEFAULT')
+  })
+
   it('does not offer a later removal while the zone of the tasks is unknown', async () => {
     renderDialog({ timeZone: null })
     await screen.findByRole('checkbox', { name: /Region B/ })

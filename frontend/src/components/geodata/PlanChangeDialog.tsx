@@ -222,6 +222,7 @@ export default function PlanChangeDialog({
                   <input
                     id={autoId}
                     type="checkbox"
+                    className="accent-accent-DEFAULT"
                     checked={autoUpdate}
                     onChange={e => setAutoUpdate(e.target.checked)}
                   />

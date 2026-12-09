@@ -10907,7 +10907,10 @@
       "areaWithoutMapData": "Exists as an area without map data.",
       "addCountry": "Add country",
       "aroundOwn": "Section around my activities",
-      "rectName": "{{region}} (section)"
+      "rectName": "{{region}} (section)",
+      "addCountryFor": "{{region}}: Add country",
+      "aroundOwnFor": "{{region}}: Section around my activities",
+      "editFeaturesFor": "{{region}}: Change functions"
     },
     "planned": {
       "line": "from {{date}}: {{change}}",

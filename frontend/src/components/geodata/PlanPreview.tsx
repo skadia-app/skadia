@@ -224,7 +224,7 @@ export default function PlanPreview({
           <input
             id={overrideId}
             type="checkbox"
-            className="mt-0.5"
+            className="mt-0.5 accent-accent-DEFAULT"
             checked={ignoreDisk ?? false}
             onChange={e => onIgnoreDiskChange(e.target.checked)}
           />
