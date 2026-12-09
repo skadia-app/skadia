@@ -28,6 +28,9 @@ type outcome struct {
 	code string // engine error code for failures (cancelled, timeout, …); "" for an ordinary error
 	text string // error text of an ordinary failure
 	skip *SkippedError
+	// permanent marks an ordinary failure the task reported as
+	// PermanentError: never retried.
+	permanent bool
 }
 
 func (o outcome) errorText() string {
@@ -108,7 +111,7 @@ func classify(runErr error, panicked bool, ctx context.Context) outcome {
 			return outcome{kind: outcomeFailed, code: CodeCancelled}
 		}
 	}
-	return outcome{kind: outcomeFailed, text: runErr.Error()}
+	return outcome{kind: outcomeFailed, text: runErr.Error(), permanent: IsPermanent(runErr)}
 }
 
 // runInfo is what completion knows about the run row it ended.
@@ -140,7 +143,7 @@ type schedUpdate struct {
 
 // retryAllowed reports whether a failed attempt gets another one.
 func retryAllowed(def *Definition, o outcome, attempt int) bool {
-	if def == nil || o.kind != outcomeFailed || o.code == CodeCancelled {
+	if def == nil || o.kind != outcomeFailed || o.code == CodeCancelled || o.permanent {
 		return false
 	}
 	if o.code == CodeInterrupted && !def.RetryInterrupted {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -53,6 +54,33 @@ func structuredNotificationData(messageKey string, params map[string]any) map[st
 // CreateNotificationKeyed inserts a notification with a stable frontend message key.
 func (db *DB) CreateNotificationKeyed(ctx context.Context, userID, category, title, body, messageKey string, params map[string]any) error {
 	return db.CreateNotificationWithData(ctx, userID, category, title, body, structuredNotificationData(messageKey, params))
+}
+
+// notificationExecer is what NotifyAdminsKeyed needs of a pool or a
+// transaction.
+type notificationExecer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+// NotifyAdminsKeyed creates the same keyed notification (CreateNotificationKeyed)
+// for every active admin (users.is_admin AND deleted_at IS NULL) in one
+// statement and returns how many it created. Unlike the system failure
+// notifications it is not deduplicated: each call reports its own event. q
+// may be a transaction, so that the notification is stored together with the
+// change it reports.
+func NotifyAdminsKeyed(ctx context.Context, q notificationExecer, category, title, body, messageKey string, params map[string]any) (int, error) {
+	payload, err := json.Marshal(structuredNotificationData(messageKey, params))
+	if err != nil {
+		return 0, fmt.Errorf("marshal notification data: %w", err)
+	}
+	tag, err := q.Exec(ctx, `
+		INSERT INTO notifications (user_id, category, title, body, data)
+		SELECT id, $1, $2, $3, $4 FROM users WHERE is_admin AND deleted_at IS NULL`,
+		category, title, body, payload)
+	if err != nil {
+		return 0, fmt.Errorf("notify admins: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // ListNotifications returns up to limit recent notifications for a user, newest first.

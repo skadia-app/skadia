@@ -224,6 +224,34 @@ func (e *SkippedError) Error() string {
 	return fmt.Sprintf("skipped: %s (retry after %s)", e.Reason, e.RetryAfter)
 }
 
+// PermanentError marks err as a failure that trying again cannot cure, for
+// example a change the rules refuse. The run skips the task's Retry policy
+// (also when it is itself a retry) and ends exactly like a final failure
+// after the last retry: the run row is failed with err's text as its error,
+// the schedule gets last_status failed, last_error and consecutive_failures
+// + 1, retry_attempt 0 and its regular next run (a once schedule is
+// disabled), and admins are notified of a system run as for any final
+// failure. A request made during the run still wins as after any failure.
+// A cancellation or another cause the engine set on the run's context wins
+// over the mark. Nil stays nil.
+func PermanentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &permanentError{err: err}
+}
+
+// IsPermanent reports whether err carries the mark of PermanentError.
+func IsPermanent(err error) bool {
+	_, ok := errors.AsType[*permanentError](err)
+	return ok
+}
+
+type permanentError struct{ err error }
+
+func (e *permanentError) Error() string { return e.err.Error() }
+func (e *permanentError) Unwrap() error { return e.err }
+
 // Catalog holds task definitions. The package-level Register uses the
 // default catalogue; tests build their own.
 type Catalog struct {

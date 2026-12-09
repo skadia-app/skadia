@@ -526,7 +526,7 @@ func InsertAreaRow(ctx context.Context, q Querier, a Area) error {
 	return nil
 }
 
-// ActionOptions are the options of an admin action on an area.
+// ActionOptions are the options of an action on an area.
 type ActionOptions struct {
 	// IgnoreDisk is the request's ignore_disk_check: stored as
 	// manual_ignore_disk when the action sets the manual marker.
@@ -535,6 +535,15 @@ type ActionOptions struct {
 	// in build mode the rebuild also has work for an area with BRouter
 	// routing only.
 	BuildsSegments bool
+	// Automatic marks an action no admin waits for (a planned change): it
+	// never sets the manual marker, so its work waits for the maintenance
+	// window and the disk rules like any automatic work. A marker an admin
+	// set before stays.
+	Automatic bool
+	// CreatedAt, when set, binds the action to the area created at this
+	// instant: an area stored under the same id but created at another time
+	// (deleted and added again) counts as missing (ErrNotFound).
+	CreatedAt *time.Time
 }
 
 // NewArea is an area an admin adds.
@@ -718,6 +727,9 @@ func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 		if err != nil {
 			return err
 		}
+		if opts.CreatedAt != nil && !a.CreatedAt.Equal(*opts.CreatedAt) {
+			return ErrNotFound
+		}
 		var now time.Time
 		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 			return err
@@ -740,7 +752,7 @@ func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 			a.LastError = nil
 			a.NextAttemptAt = nil
 		}
-		if res.work && a.Pending() {
+		if res.work && a.Pending() && !opts.Automatic {
 			a.ManualRequestedAt = &now
 			a.ManualIgnoreDisk = opts.IgnoreDisk
 		}
@@ -856,80 +868,200 @@ func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 // with ErrAreaWorking while a running attempt already removes the data.
 // Changed features must fit the stored segment mode (CheckSegmentMode).
 // Label and auto_update never bump and never set the manual marker.
+// Low-level: it does not check whether added features are offered; the API
+// and planned changes edit areas through EditArea.
 func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
-	var cats []string
-	if p.Categories != nil {
-		var err error
-		if cats, err = NormalizeCategories(*p.Categories); err != nil {
-			return Area{}, err
-		}
-	}
-	if p.Label != nil {
-		if err := validLabel(*p.Label); err != nil {
-			return Area{}, err
-		}
-	}
-	if p.Features != nil {
-		if len(p.Features) == 0 {
-			return Area{}, &FeatureError{Code: CodeNoFeature}
-		}
-		if err := CheckRequirements(p.Features); err != nil {
-			return Area{}, err
-		}
+	cats, err := checkPatch(p)
+	if err != nil {
+		return Area{}, err
 	}
 	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
-		var res actionResult
-		if p.Label != nil {
-			a.Label = strings.TrimSpace(*p.Label)
+		return patchLocked(ctx, tx, a, p, cats)
+	})
+}
+
+// checkPatch validates the parts of a patch that do not depend on the
+// stored area and returns the normalized categories (nil when unchanged).
+func checkPatch(p AreaPatch) ([]string, error) {
+	var cats []string
+	if p.Categories != nil {
+		var err error
+		if cats, err = NormalizeCategories(*p.Categories); err != nil {
+			return nil, err
 		}
-		if p.AutoUpdate != nil {
-			a.AutoUpdate = *p.AutoUpdate
+	}
+	if p.Label != nil {
+		if err := validLabel(*p.Label); err != nil {
+			return nil, err
 		}
-		if p.Features != nil && !SameFeatures(a.Features, p.Features) {
-			mode, err := lockedSegmentMode(ctx, tx)
+	}
+	if p.Features != nil {
+		if len(p.Features) == 0 {
+			return nil, &FeatureError{Code: CodeNoFeature}
+		}
+		if err := CheckRequirements(p.Features); err != nil {
+			return nil, err
+		}
+	}
+	return cats, nil
+}
+
+// patchLocked applies p (checked by checkPatch, cats its normalized
+// categories) to the locked area a and returns the change for applyAction.
+func patchLocked(ctx context.Context, tx pgx.Tx, a *Area, p AreaPatch, cats []string) (actionResult, error) {
+	var res actionResult
+	if p.Label != nil {
+		a.Label = strings.TrimSpace(*p.Label)
+	}
+	if p.AutoUpdate != nil {
+		a.AutoUpdate = *p.AutoUpdate
+	}
+	if p.Features != nil && !SameFeatures(a.Features, p.Features) {
+		mode, err := lockedSegmentMode(ctx, tx)
+		if err != nil {
+			return actionResult{}, err
+		}
+		if err := CheckSegmentMode(p.Features, mode); err != nil {
+			return actionResult{}, err
+		}
+		had, wants := a.HasFeature(FeatureOSMData), slices.Contains(p.Features, FeatureOSMData)
+		if had != wants {
+			running, err := runningAttempt(ctx, tx, *a)
 			if err != nil {
 				return actionResult{}, err
 			}
-			if err := CheckSegmentMode(p.Features, mode); err != nil {
-				return actionResult{}, err
-			}
-			had, wants := a.HasFeature(FeatureOSMData), slices.Contains(p.Features, FeatureOSMData)
-			if had != wants {
-				running, err := runningAttempt(ctx, tx, *a)
+			if had {
+				own, err := ownSourcePresent(ctx, tx, *a)
 				if err != nil {
 					return actionResult{}, err
 				}
-				if had {
-					own, err := ownSourcePresent(ctx, tx, *a)
-					if err != nil {
-						return actionResult{}, err
+				if removeOSMNeeded(*a, running != nil, own) {
+					if !p.ConfirmRemoveOSM {
+						return actionResult{}, ErrConfirmRequired
 					}
-					if removeOSMNeeded(*a, running != nil, own) {
-						if !p.ConfirmRemoveOSM {
-							return actionResult{}, ErrConfirmRequired
-						}
-						res.addOps = append(res.addOps, OpRemoveOSM)
-					}
-				} else {
-					if reRequested(running, OpRemoveOSM, false) {
-						return actionResult{}, ErrAreaWorking
-					}
-					res.removeOps = append(res.removeOps, OpRemoveOSM)
+					res.addOps = append(res.addOps, OpRemoveOSM)
 				}
+			} else {
+				if reRequested(running, OpRemoveOSM, false) {
+					return actionResult{}, ErrAreaWorking
+				}
+				res.removeOps = append(res.removeOps, OpRemoveOSM)
 			}
-			a.Features = SortFeatures(p.Features)
+		}
+		a.Features = SortFeatures(p.Features)
+		res.bump, res.work = true, true
+	}
+	if p.Categories != nil {
+		if !SameCategories(a.Categories, cats) {
 			res.bump, res.work = true, true
 		}
-		if p.Categories != nil {
-			if !SameCategories(a.Categories, cats) {
-				res.bump, res.work = true, true
-			}
-			a.Categories = cats
+		a.Categories = cats
+	}
+	return res, nil
+}
+
+// EditRequest is an edit of an area as the API and planned changes ask for
+// it; nil fields stay unchanged. The features are given either as the new
+// set (Features) or as a change of the stored set (AddFeatures,
+// RemoveFeatures), never both.
+type EditRequest struct {
+	// Features is the new feature set (feature keys); nil = unchanged.
+	Features []string
+	// AddFeatures and RemoveFeatures change the stored set: the new set is
+	// (stored ∪ AddFeatures) \ RemoveFeatures, computed on the locked row.
+	// A feature the area has already, or lacks already, is no change.
+	AddFeatures    []string
+	RemoveFeatures []string
+	Categories     *[]string // requested list; empty = all
+	AutoUpdate     *bool
+	Label          *string
+	// ConfirmRemoveOSM confirms that removing osm_data deletes the area's
+	// map data (AreaPatch.ConfirmRemoveOSM).
+	ConfirmRemoveOSM bool
+}
+
+// featureChange reports whether the request asks for a change of features.
+func (r EditRequest) featureChange() bool {
+	return r.Features != nil || len(r.AddFeatures) > 0 || len(r.RemoveFeatures) > 0
+}
+
+// ChangesFeatures reports whether the request touches the features or the
+// categories, so that work may be pending after it (label and auto_update
+// alone never leave work).
+func (r EditRequest) ChangesFeatures() bool { return r.featureChange() || r.Categories != nil }
+
+// EditArea is the one path that edits an area for the API (PATCH) and for a
+// planned change. It parses the feature keys and, on the locked row,
+// computes the new feature set, checks that every feature the area gains is
+// offered by this server (configured is capabilities' Configured lookup;
+// nil skips the check), that the set is not empty and its requirements are
+// complete, and then applies the edit as PatchArea does: the desired_rev and
+// requested_ops rules, the confirmation for removing osm_data, the segment
+// mode. Features the area keeps are accepted although no longer offered.
+// Errors: ErrNotFound, ErrAreaDeleting, ErrAreaWorking, ErrConfirmRequired,
+// *FeatureError, *CategoryError, ErrInvalidArea (label; both a set and a
+// change of features).
+func EditArea(ctx context.Context, db DB, id string, r EditRequest, configured func(capability string) bool,
+	opts ActionOptions) (Area, error) {
+	var set, add, remove []Feature
+	var err error
+	if r.Features != nil {
+		if len(r.AddFeatures) > 0 || len(r.RemoveFeatures) > 0 {
+			return Area{}, fmt.Errorf("%w: features given both as a set and as a change", ErrInvalidArea)
 		}
-		return res, nil
+		if set, err = ParseFeatures(r.Features); err != nil {
+			return Area{}, err
+		}
+	}
+	if add, err = ParseFeatures(r.AddFeatures); err != nil {
+		return Area{}, err
+	}
+	if remove, err = ParseFeatures(r.RemoveFeatures); err != nil {
+		return Area{}, err
+	}
+	for _, f := range add {
+		if slices.Contains(remove, f) {
+			return Area{}, &FeatureError{Code: CodeDuplicateFeature, Feature: f}
+		}
+	}
+	// The stored set is not known yet: a given set is checked here as
+	// PatchArea checks it, a change after the row is locked.
+	p := AreaPatch{Features: set, Categories: r.Categories, AutoUpdate: r.AutoUpdate, Label: r.Label,
+		ConfirmRemoveOSM: r.ConfirmRemoveOSM}
+	cats, err := checkPatch(p)
+	if err != nil {
+		return Area{}, err
+	}
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		if len(add) > 0 || len(remove) > 0 {
+			next := slices.DeleteFunc(append(slices.Clone(a.Features), add...),
+				func(f Feature) bool { return slices.Contains(remove, f) })
+			p.Features = SortFeatures(next)
+			if len(p.Features) == 0 {
+				return actionResult{}, &FeatureError{Code: CodeNoFeature}
+			}
+			if err := CheckRequirements(p.Features); err != nil {
+				return actionResult{}, err
+			}
+		}
+		if p.Features != nil && configured != nil {
+			var gained []Feature
+			for _, f := range p.Features {
+				if !a.HasFeature(f) {
+					gained = append(gained, f)
+				}
+			}
+			if err := CheckOffered(gained, configured); err != nil {
+				return actionResult{}, err
+			}
+		}
+		return patchLocked(ctx, tx, a, p, cats)
 	})
 }
 
@@ -1013,9 +1145,14 @@ func RequestReimport(ctx context.Context, db DB, id string, opts ActionOptions) 
 }
 
 // RequestDelete asks for the removal of the area: it adds delete and bumps
-// the revision. ErrAreaWorking while a run is applying the area.
+// the revision. ErrAreaWorking while a run is applying the area. Asked again
+// while the removal waits, an admin's request renews the manual marker; an
+// automatic one has nothing to do and gets ErrAreaDeleting.
 func RequestDelete(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
 	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
+		if a.HasOp(OpDelete) && opts.Automatic {
+			return actionResult{}, ErrAreaDeleting
+		}
 		working, err := AreaWorking(ctx, tx, *a)
 		if err != nil {
 			return actionResult{}, err

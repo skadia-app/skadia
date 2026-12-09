@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -415,5 +416,54 @@ func TestSkippedErrorText(t *testing.T) {
 	}
 	if got := (&SkippedError{Reason: "busy", RetryAfter: time.Minute}).Error(); got != "skipped: busy (retry after 1m0s)" {
 		t.Fatalf("not final = %q", got)
+	}
+}
+
+func TestPermanentFailureIsNotRetried(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	bg := context.Background()
+	if PermanentError(nil) != nil {
+		t.Fatal("PermanentError(nil) is not nil")
+	}
+	inner := errors.New("feature not offered")
+	runErr := fmt.Errorf("change: %w", PermanentError(inner))
+	o := classify(runErr, false, bg)
+	if o.kind != outcomeFailed || !o.permanent || o.code != "" || o.text != "change: feature not offered" ||
+		o.runStatus() != "failed" || o.errorText() != "change: feature not offered" {
+		t.Fatalf("classify = %+v", o)
+	}
+	if !errors.Is(runErr, inner) || !IsPermanent(runErr) || IsPermanent(inner) {
+		t.Fatal("PermanentError hides the wrapped error or its mark")
+	}
+	if o := classify(inner, false, bg); o.permanent {
+		t.Fatal("an ordinary error counts as permanent")
+	}
+	// An engine cause on the context wins.
+	ctx, cancel := context.WithCancelCause(bg)
+	cancel(ErrCauseCancelled)
+	if o := classify(PermanentError(inner), false, ctx); o.code != CodeCancelled || o.permanent {
+		t.Fatalf("cancelled permanent = %+v", o)
+	}
+
+	def := &Definition{Key: "t", Retry: []time.Duration{5 * time.Minute, 30 * time.Minute}}
+	once := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindOnce, RunAt: new(now.Add(-time.Minute))}}
+	u := planCompletion(once, def, o, runInfo{}, now)
+	if u.enabled || u.next != nil || u.retryAttempt != 0 || !u.notify || u.consecutiveFailures != 1 {
+		t.Fatalf("once after a permanent failure = %+v", u)
+	}
+	if u.lastStatus == nil || *u.lastStatus != "failed" || u.lastError == nil || *u.lastError != "change: feature not offered" {
+		t.Fatalf("status = %v, error = %v", u.lastStatus, u.lastError)
+	}
+	// The same failure without the mark is retried.
+	u = planCompletion(once, def, classify(inner, false, bg), runInfo{}, now)
+	if !u.enabled || u.retryAttempt != 1 || u.nextTrigger == nil || *u.nextTrigger != TriggerRetry || u.notify {
+		t.Fatalf("once after an ordinary failure = %+v", u)
+	}
+	// A permanent failure in a retry run ends the chain.
+	retry := once
+	retry.RetryAttempt = 1
+	u = planCompletion(retry, def, o, runInfo{}, now)
+	if u.enabled || u.retryAttempt != 0 || !u.notify {
+		t.Fatalf("retry run after a permanent failure = %+v", u)
 	}
 }

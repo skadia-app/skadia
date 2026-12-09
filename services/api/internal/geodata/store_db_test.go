@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
@@ -674,5 +675,118 @@ func TestStore_ArtifactCleanupAndVersions(t *testing.T) {
 	arts, _ = ListArtifacts(ctx, tx, KindCoverageTile, []string{"88_170"})
 	if len(arts) != 1 {
 		t.Fatal("deleting a routing tile row removed the coverage row")
+	}
+}
+
+func TestStore_EditArea(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	if _, err := CreateArea(ctx, tx, newTestArea("st-edit", FeatureOSMData, FeatureElevation), ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, tx, "st-edit")
+	notOffered := map[string]bool{}
+	configured := func(c string) bool { return !notOffered[c] }
+
+	// A set and a change of features together are refused.
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{Features: []string{"osm_data"}, AddFeatures: []string{"coverage"}},
+		configured, ActionOptions{}); !errors.Is(err, ErrInvalidArea) {
+		t.Fatalf("set and change = %v", err)
+	}
+	var fe *FeatureError
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{Features: []string{"osm_data", "sea"}}, configured,
+		ActionOptions{}); !errors.As(err, &fe) || fe.Code != CodeUnknownFeature {
+		t.Fatalf("unknown feature = %v", err)
+	}
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{Features: []string{}}, configured,
+		ActionOptions{}); !errors.As(err, &fe) || fe.Code != CodeNoFeature {
+		t.Fatalf("empty set = %v", err)
+	}
+
+	// A feature the area gains must be offered; one it keeps need not be.
+	notOffered[capabilities.KeyCoverage] = true
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{Features: []string{"osm_data", "elevation", "coverage"}},
+		configured, ActionOptions{}); !errors.As(err, &fe) || fe.Code != CodeFeatureNotOffered || fe.Feature != FeatureCoverage {
+		t.Fatalf("not offered = %v", err)
+	}
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{AddFeatures: []string{"coverage"}},
+		configured, ActionOptions{}); !errors.As(err, &fe) || fe.Code != CodeFeatureNotOffered {
+		t.Fatalf("not offered as a change = %v", err)
+	}
+	// nil configured skips the check.
+	a, err := EditArea(ctx, tx, "st-edit", EditRequest{AddFeatures: []string{"coverage"}}, nil, ActionOptions{IgnoreDisk: true})
+	if err != nil || !slices.Equal(a.Features, []Feature{FeatureOSMData, FeatureElevation, FeatureCoverage}) {
+		t.Fatalf("add without check: %+v, %v", a.Features, err)
+	}
+	// An admin's edit sets the manual marker.
+	if a.ManualRequestedAt == nil || !a.ManualIgnoreDisk || a.DesiredRev != 2 {
+		t.Fatalf("admin edit: marker %v/%v, rev %d", a.ManualRequestedAt, a.ManualIgnoreDisk, a.DesiredRev)
+	}
+	a, err = EditArea(ctx, tx, "st-edit", EditRequest{Features: []string{"osm_data", "elevation", "coverage"}, Label: new("Kept")},
+		configured, ActionOptions{})
+	if err != nil || a.Label != "Kept" || a.DesiredRev != 2 {
+		t.Fatalf("keeping a feature no longer offered: %+v, %v", a, err)
+	}
+
+	// The change is computed on the stored set: removing osm_data while
+	// coverage stays breaks a requirement.
+	settle(t, tx, "st-edit")
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{RemoveFeatures: []string{"osm_data"}, ConfirmRemoveOSM: true},
+		configured, ActionOptions{}); !errors.As(err, &fe) || fe.Code != CodeRequirementMissing {
+		t.Fatalf("requirement = %v", err)
+	}
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{AddFeatures: []string{"elevation"}, RemoveFeatures: []string{"elevation"}},
+		configured, ActionOptions{}); !errors.As(err, &fe) || fe.Code != CodeDuplicateFeature {
+		t.Fatalf("added and removed = %v", err)
+	}
+	// An automatic edit bumps without the marker.
+	a, err = EditArea(ctx, tx, "st-edit", EditRequest{RemoveFeatures: []string{"coverage", "routing_brouter"}}, configured,
+		ActionOptions{Automatic: true, IgnoreDisk: true})
+	if err != nil || !slices.Equal(a.Features, []Feature{FeatureOSMData, FeatureElevation}) || a.DesiredRev != 3 ||
+		!a.Pending() || a.ManualRequestedAt != nil || a.ManualIgnoreDisk {
+		t.Fatalf("automatic edit: %+v, %v", a, err)
+	}
+	// Removing osm_data needs the confirmation (the area has no data, but
+	// its source file is its own and present).
+	if _, err := tx.Exec(ctx, `UPDATE geo_sources SET state = 'present' WHERE id = 'st-edit'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{RemoveFeatures: []string{"osm_data"}}, configured,
+		ActionOptions{Automatic: true}); !errors.Is(err, ErrConfirmRequired) {
+		t.Fatalf("remove osm_data without confirmation = %v", err)
+	}
+	a, err = EditArea(ctx, tx, "st-edit", EditRequest{RemoveFeatures: []string{"osm_data"}, ConfirmRemoveOSM: true}, configured,
+		ActionOptions{Automatic: true})
+	if err != nil || !a.HasOp(OpRemoveOSM) || a.ManualRequestedAt != nil {
+		t.Fatalf("remove osm_data: %+v, %v", a, err)
+	}
+
+	// Automatic removal: no marker; asked again while it waits it is
+	// refused, while an admin's request renews the marker.
+	a, err = RequestDelete(ctx, tx, "st-edit", ActionOptions{Automatic: true})
+	if err != nil || !a.HasOp(OpDelete) || a.ManualRequestedAt != nil {
+		t.Fatalf("automatic delete: %+v, %v", a, err)
+	}
+	if _, err := RequestDelete(ctx, tx, "st-edit", ActionOptions{Automatic: true}); !errors.Is(err, ErrAreaDeleting) {
+		t.Fatalf("automatic delete twice = %v", err)
+	}
+	if a, err = RequestDelete(ctx, tx, "st-edit", ActionOptions{}); err != nil || a.ManualRequestedAt == nil {
+		t.Fatalf("admin delete after automatic: %+v, %v", a, err)
+	}
+	if _, err := EditArea(ctx, tx, "st-edit", EditRequest{Label: new("x")}, configured, ActionOptions{}); !errors.Is(err, ErrAreaDeleting) {
+		t.Fatalf("edit while deleting = %v", err)
+	}
+
+	// Bound to a creation time: another one counts as missing.
+	created := a.CreatedAt
+	other := created.Add(time.Second)
+	if _, err := Retry(ctx, tx, "st-edit", ActionOptions{CreatedAt: &other}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bound to another creation = %v", err)
+	}
+	if _, err := Retry(ctx, tx, "st-edit", ActionOptions{CreatedAt: &created}); err != nil {
+		t.Fatalf("bound to its creation = %v", err)
+	}
+	if _, err := EditArea(ctx, tx, "st-missing", EditRequest{Label: new("x")}, configured, ActionOptions{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing area = %v", err)
 	}
 }
