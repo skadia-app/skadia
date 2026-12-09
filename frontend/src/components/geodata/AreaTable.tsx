@@ -397,11 +397,16 @@ function AreaRow({
     )
   }
   if (derived.outdated && area.state !== 'working') {
+    // A build date equal to the current map data date explains nothing: the inputs changed instead.
+    const builtFrom = derived.date ? formatDate(derived.date) : null
+    const derivedHint = !builtFrom
+      ? t('geodata.hints.derivedOutdated')
+      : area.osm.source_timestamp && formatDate(area.osm.source_timestamp) === builtFrom
+        ? t('geodata.hints.derivedInputsChanged')
+        : t('geodata.hints.derivedFrom', { date: builtFrom })
     hints.push(
       <span key="derived">
-        {derived.date
-          ? t('geodata.hints.derivedFrom', { date: formatDate(derived.date) })
-          : t('geodata.hints.derivedOutdated')}{' '}
+        {derivedHint}{' '}
         <button
           type="button"
           className={linkButtonClass}

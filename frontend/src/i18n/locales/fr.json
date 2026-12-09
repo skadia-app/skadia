@@ -10279,6 +10279,7 @@
       "oldAutoOff": "Données cartographiques vieilles de {{age}}, mises à jour automatiques désactivées",
       "derivedFrom": "Les données de routage reposent sur les données cartographiques du {{date}}",
       "derivedOutdated": "Les données de routage reposent sur des données cartographiques plus anciennes",
+      "derivedInputsChanged": "Les données de routage sont obsolètes, car leurs entrées ont changé, p. ex. à cause d'une zone qui se chevauche",
       "slowUpdate": "Une mise à jour dure environ {{duration}}, plus que la planification (tous les {{period}}) : mise à jour environ tous les {{every}}",
       "nextAttempt": "prochaine tentative automatique : {{time}}",
       "timeLimit": "Limite de durée du travail cartographique :",
