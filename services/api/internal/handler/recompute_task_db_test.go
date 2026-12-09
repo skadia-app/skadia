@@ -406,3 +406,56 @@ func TestRecomputeTaskDB_SingleRecomputeDuringBulk(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// The switch "after map updates" of the Werkstatt creates the event schedule
+// with empty params: the recompute task offers the event, accepts {} and
+// reads it as every scope without a filter.
+func TestRecomputeTaskDB_EventScheduleWithEmptyParams(t *testing.T) {
+	f := newRecomputeFixture(t)
+	e := startRecomputeEngine(t, f)
+	userID := f.user(t)
+	h := tasksUserTestRouter(&TasksUserHandler{Service: e}, userID)
+
+	rec := doTasksUser(t, h, http.MethodGet, "/api/v1/tasks", "")
+	var infos []tasks.UserTaskInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &infos); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("tasks: %d %s", rec.Code, rec.Body.String())
+	}
+	var offered bool
+	for _, ti := range infos {
+		if ti.Key == RecomputeTaskKey {
+			offered = len(ti.EventKeys) == 1 && ti.EventKeys[0] == RecomputeEventKey
+		}
+	}
+	if !offered {
+		t.Fatalf("recompute task does not offer %s: %s", RecomputeEventKey, rec.Body.String())
+	}
+
+	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules",
+		`{"task_key":"activities.recompute","params":{},"timing":{"kind":"event","event_key":"geodata.changed"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create event schedule: %d %s", rec.Code, rec.Body.String())
+	}
+	var s tasks.Schedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Timing.Kind != tasks.KindEvent || s.Timing.EventKey != RecomputeEventKey || !s.Enabled || s.NextRunAt != nil {
+		t.Fatalf("event schedule = %s", rec.Body.String())
+	}
+	var stored []byte
+	if err := f.pool.QueryRow(context.Background(), `SELECT params FROM task_schedules WHERE id = $1::uuid`, s.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	filter, err := parseRecomputeParams(stored)
+	if err != nil {
+		t.Fatalf("stored params %s: %v", stored, err)
+	}
+	if filter.SportTypes != nil || filter.Format != "" || filter.Before != nil || filter.After != nil ||
+		filter.IDs != nil || filter.Scope != nil || filter.BBox != nil {
+		t.Fatalf("stored params %s = filter %+v, want no filter", stored, filter)
+	}
+	if scope, err := parseRecomputeScopeValues(filter.Scope); err != nil || scope != nil {
+		t.Fatalf("scope of %s = %v, %v; want all scopes", stored, scope, err)
+	}
+}

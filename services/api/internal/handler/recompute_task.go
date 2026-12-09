@@ -84,12 +84,29 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 		EventMinInterval: recomputeEventMinInterval,
 		EventKeys:        []string{RecomputeEventKey},
 		ScheduleKinds:    []string{tasks.KindOnce, tasks.KindCalendar},
+		NeedsVolumes:     h.recomputeVolumes(),
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := parseRecomputeParams(raw)
 			return err
 		},
 		Run: h.runRecomputeTask,
 	}
+}
+
+// recomputeVolumes returns the shared volumes a worker needs for a bulk
+// recompute. Every activity's original is read through ShadowFS
+// (loadOriginalActivityFile), which serves a file stored with
+// storage_backend 'local' from the library directory, and the run refreshes
+// the library paths of the activities there (refreshActivityFilePathBestEffort).
+// Local files exist whenever a library directory is configured, also next to
+// an object store (files written before a switch of the storage backend).
+// Without one every original lives in the object store, which every worker
+// reaches.
+func (h *Handler) recomputeVolumes() []string {
+	if h.Config != nil && (h.Config.LibraryBasePath != "" || h.Config.StorageBackend == "local") {
+		return []string{tasks.VolumeLibrary}
+	}
+	return nil
 }
 
 // recomputeParams is the JSON shape of database.ReprocessFilter as a user
