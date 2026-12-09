@@ -196,7 +196,7 @@ func storedTaskZone(ctx context.Context, q Querier) (string, *time.Location, err
 // where it is needed.
 func plannedParams(a Area, add, remove []Feature, in PlannedChangeInput) (ChangeAreaParams, error) {
 	p := ChangeAreaParams{
-		AreaID: a.ID, AreaCreatedAt: a.CreatedAt, Label: a.Label,
+		AreaID: a.ID, AreaCreatedAt: a.CreatedAt, Label: a.Label, Kind: a.Kind,
 		AddFeatures: add, RemoveFeatures: remove, AutoUpdate: in.AutoUpdate, Delete: in.Delete,
 		Confirmed: in.Confirmed && (in.Delete || slices.Contains(remove, FeatureOSMData)),
 	}

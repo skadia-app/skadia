@@ -26,11 +26,27 @@ type changeHarness struct {
 	requests   []tasks.RequestMode
 	notOffered map[string]bool
 	changer    *AreaChanger
+	reporter   *messageReporter
+}
+
+// messageReporter records the last message a run set.
+type messageReporter struct {
+	code   string
+	params map[string]any
+}
+
+func (r *messageReporter) SetPhase(string)                 {}
+func (r *messageReporter) SetTotal(int64)                  {}
+func (r *messageReporter) SetProgress(int64)               {}
+func (r *messageReporter) BeginUnit(string, time.Duration) {}
+func (r *messageReporter) PauseDiskGuard(bool)             {}
+func (r *messageReporter) SetMessage(code string, params map[string]any) {
+	r.code, r.params = code, params
 }
 
 func newChangeHarness(t *testing.T) *changeHarness {
 	t.Helper()
-	h := &changeHarness{t: t, tx: storeTestTx(t), notOffered: map[string]bool{}}
+	h := &changeHarness{t: t, tx: storeTestTx(t), notOffered: map[string]bool{}, reporter: &messageReporter{}}
 	ctx := context.Background()
 	for _, admin := range []bool{true, false} {
 		id := uuid.NewString()
@@ -66,8 +82,15 @@ func (h *changeHarness) area(id string, fs ...Feature) Area {
 	return mustArea(h.t, h.tx, id)
 }
 
-// run runs the task with params p and returns its result.
+// run runs the task with params p, as a run without a row, and returns its
+// result.
 func (h *changeHarness) run(p ChangeAreaParams) error {
+	h.t.Helper()
+	return h.runJob(uuid.NewString(), p)
+}
+
+// runJob runs the task with params p as run jobID and returns its result.
+func (h *changeHarness) runJob(jobID string, p ChangeAreaParams) error {
 	h.t.Helper()
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -77,8 +100,39 @@ func (h *changeHarness) run(p ChangeAreaParams) error {
 		h.t.Fatalf("params %s refused: %v", raw, err)
 	}
 	return h.changer.Run(context.Background(), tasks.RunContext{
-		JobID: uuid.NewString(), UserID: tasks.SystemUserID, Params: raw, TriggeredBy: tasks.TriggerSchedule,
+		JobID: jobID, UserID: tasks.SystemUserID, Params: raw, TriggeredBy: tasks.TriggerSchedule, Reporter: h.reporter,
 	})
+}
+
+// schedule stores a once schedule of the task with params p and returns
+// its id.
+func (h *changeHarness) schedule(p ChangeAreaParams) string {
+	h.t.Helper()
+	raw, err := json.Marshal(p)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var id string
+	if err := h.tx.QueryRow(context.Background(), `
+		INSERT INTO task_schedules (task_key, scope, params, kind, timezone, run_at, next_run_at)
+		VALUES ($1, 'system', $2::jsonb, 'once', 'UTC', now(), now()) RETURNING id::text`, ChangeAreaKey, raw).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}
+
+// job stores a run of schedule scheduleID with metadata meta and returns
+// its id.
+func (h *changeHarness) job(scheduleID, status, meta string) string {
+	h.t.Helper()
+	var id string
+	if err := h.tx.QueryRow(context.Background(), `
+		INSERT INTO background_jobs (user_id, job_type, status, task_key, schedule_id, triggered_by, attempt, metadata)
+		VALUES ('system', $1, $2, $1, $3::uuid, 'schedule', 1, $4::jsonb) RETURNING id::text`,
+		ChangeAreaKey, status, scheduleID, meta).Scan(&id); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
 }
 
 type changeNote struct {
@@ -175,12 +229,16 @@ func TestChangeArea_FeaturesWithoutManualMarker(t *testing.T) {
 	if fs, _ := n.Params["remove_features"].([]any); len(fs) != 1 || fs[0] != "routing_brouter" {
 		t.Errorf("remove_features = %v", n.Params["remove_features"])
 	}
-	if n.Params["auto_update"] != nil || n.Params["delete"] != false {
+	if n.Params["auto_update"] != nil || n.Params["delete"] != false || n.Params["run_requested"] != true ||
+		n.Params["area_id"] != a.ID || n.Params["kind"] != a.Kind {
 		t.Errorf("params = %v", n.Params)
+	}
+	if _, ok := n.Params["region_id"]; !ok {
+		t.Errorf("params lack region_id: %v", n.Params)
 	}
 
 	// A change that is in place already changes nothing and requests no
-	// run, but is reported as applied.
+	// run; it is reported as applied with an empty change.
 	settle(t, h.tx, a.ID)
 	h.requests = nil
 	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AddFeatures: []Feature{FeatureCoverage}}); err != nil {
@@ -189,7 +247,24 @@ func TestChangeArea_FeaturesWithoutManualMarker(t *testing.T) {
 	if again := mustArea(t, h.tx, a.ID); again.DesiredRev != got.DesiredRev || again.Pending() || len(h.requests) != 0 {
 		t.Fatalf("no-op change: rev %d, pending %v, requests %v", again.DesiredRev, again.Pending(), h.requests)
 	}
-	h.expectNote(NotifyPlannedChangeApplied, a.Label, "")
+	n = h.expectNote(NotifyPlannedChangeApplied, a.Label, "")
+	if fs, _ := n.Params["add_features"].([]any); len(fs) != 0 || n.Params["run_requested"] != false {
+		t.Errorf("no-op params = %v", n.Params)
+	}
+
+	// Only the part of a change that is not in place is reported.
+	h.requests = nil
+	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt,
+		AddFeatures: []Feature{FeatureCoverage, FeatureRoutingBRouter}, RemoveFeatures: []Feature{FeatureRoutingBadRouter}}); err != nil {
+		t.Fatal(err)
+	}
+	n = h.expectNote(NotifyPlannedChangeApplied, a.Label, "")
+	if fs, _ := n.Params["add_features"].([]any); len(fs) != 1 || fs[0] != "routing_brouter" {
+		t.Errorf("add_features = %v", n.Params["add_features"])
+	}
+	if fs, _ := n.Params["remove_features"].([]any); len(fs) != 0 || n.Params["run_requested"] != true {
+		t.Errorf("params = %v", n.Params)
+	}
 }
 
 func TestChangeArea_AutoUpdateOnlyAndAdminMarkerKept(t *testing.T) {
@@ -203,8 +278,16 @@ func TestChangeArea_AutoUpdateOnlyAndAdminMarkerKept(t *testing.T) {
 	if got.AutoUpdate || got.DesiredRev != a.DesiredRev || got.Pending() || len(h.requests) != 0 {
 		t.Fatalf("auto_update only: %+v, requests %v", got, h.requests)
 	}
-	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["auto_update"] != false {
-		t.Fatalf("auto_update = %v", n.Params["auto_update"])
+	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["auto_update"] != false ||
+		n.Params["run_requested"] != false {
+		t.Fatalf("params = %v", n.Params)
+	}
+	// Automatic updates already as planned: reported as unchanged.
+	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AutoUpdate: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["auto_update"] != nil {
+		t.Fatalf("unchanged auto_update = %v", n.Params["auto_update"])
 	}
 
 	// A marker an admin set stays.
@@ -235,8 +318,8 @@ func TestChangeArea_PlannedRemoval(t *testing.T) {
 	if !slices.Equal(h.requests, []tasks.RequestMode{tasks.Automatic}) {
 		t.Fatalf("requests = %v", h.requests)
 	}
-	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["delete"] != true {
-		t.Fatalf("delete = %v", n.Params["delete"])
+	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["delete"] != true || n.Params["run_requested"] != true {
+		t.Fatalf("params = %v", n.Params)
 	}
 
 	// A second plan for the same area now ends for good: it is being
@@ -302,12 +385,16 @@ func TestChangeArea_AreaGoneOrAddedAgain(t *testing.T) {
 	h := newChangeHarness(t)
 	ctx := context.Background()
 
-	// Never existed (or deleted): the planned label is used.
-	err := h.run(ChangeAreaParams{AreaID: "ca-none", AreaCreatedAt: time.Now(), Label: "Planned land", Delete: true, Confirmed: true})
+	// Never existed (or deleted): the planned label and kind are used.
+	err := h.run(ChangeAreaParams{AreaID: "andorra", AreaCreatedAt: time.Now(), Label: "Planned land", Kind: AreaKindCatalog,
+		Delete: true, Confirmed: true})
 	if se := skipOf(err); se == nil || !se.Final || se.Reason != SkipAreaGone {
 		t.Fatalf("missing area = %v", err)
 	}
-	h.expectNote(NotifyPlannedChangeSkipped, "Planned land", SkipAreaGone)
+	if n := h.expectNote(NotifyPlannedChangeSkipped, "Planned land", SkipAreaGone); n.Params["area_id"] != "andorra" ||
+		n.Params["kind"] != AreaKindCatalog || n.Params["region_id"] != "andorra" {
+		t.Errorf("params = %v", n.Params)
+	}
 	// Without a planned label the id stands in.
 	err = h.run(ChangeAreaParams{AreaID: "ca-none", AreaCreatedAt: time.Now(), AddFeatures: []Feature{FeatureElevation}})
 	if se := skipOf(err); se == nil || !se.Final || se.Reason != SkipAreaGone {
@@ -345,34 +432,51 @@ func TestChangeArea_RefusedChangeFailsWithoutRetry(t *testing.T) {
 	h := newChangeHarness(t)
 	a := h.area("ca-refuse", FeatureOSMData, FeatureCoverage)
 
+	// refused checks a refusal: permanent and notified, the run's message
+	// and exactly one admin notification with the same params.
+	refused := func(what string, err error, reason string, feature, requires any) {
+		t.Helper()
+		if fe, ok := errors.AsType[*FeatureError](err); !tasks.IsPermanent(err) || !tasks.IsNotified(err) || !ok || fe.Code != reason {
+			t.Fatalf("%s = %v", what, err)
+		}
+		if h.reporter.code != MessagePlannedChangeRefused {
+			t.Fatalf("%s: message %q", what, h.reporter.code)
+		}
+		want := map[string]any{"label": a.Label, "area_id": a.ID, "kind": a.Kind, "region_id": nil,
+			"reason": reason, "feature": feature, "requires": requires}
+		n := h.expectNote(NotifyPlannedChangeFailed, a.Label, reason)
+		for k, v := range want {
+			if h.reporter.params[k] != v || n.Params[k] != v {
+				t.Errorf("%s: %s = %v (message) / %v (notification), want %v", what, k, h.reporter.params[k], n.Params[k], v)
+			}
+		}
+		if len(h.reporter.params) != len(want) || len(n.Params) != len(want) {
+			t.Errorf("%s: params %v / %v", what, h.reporter.params, n.Params)
+		}
+		h.reporter.code, h.reporter.params = "", nil
+	}
 	// A feature this server no longer offers.
 	h.notOffered[capabilities.KeyDEMCorrection] = true
 	err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AddFeatures: []Feature{FeatureElevation}})
-	var fe *FeatureError
-	if !tasks.IsPermanent(err) || !errors.As(err, &fe) || fe.Code != CodeFeatureNotOffered {
-		t.Fatalf("not offered = %v", err)
-	}
+	refused("not offered", err, CodeFeatureNotOffered, "elevation", nil)
 	// A broken requirement: coverage needs osm_data.
 	err = h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, RemoveFeatures: []Feature{FeatureOSMData}, Confirmed: true})
-	if !tasks.IsPermanent(err) || !errors.As(err, &fe) || fe.Code != CodeRequirementMissing {
-		t.Fatalf("requirement = %v", err)
-	}
+	refused("requirement", err, CodeRequirementMissing, "coverage", "osm_data")
 	// Nothing left.
 	err = h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt,
 		RemoveFeatures: []Feature{FeatureOSMData, FeatureCoverage}, Confirmed: true})
-	if !tasks.IsPermanent(err) || !errors.As(err, &fe) || fe.Code != CodeNoFeature {
-		t.Fatalf("empty set = %v", err)
-	}
-	// Params the engine would refuse fail without retry as well.
+	refused("empty set", err, CodeNoFeature, nil, nil)
+	// Params the engine would refuse fail without retry as well; the engine
+	// reports that failure.
 	err = h.changer.Run(context.Background(), tasks.RunContext{Params: json.RawMessage(`{"area_id":"ca-refuse"}`)})
-	if !tasks.IsPermanent(err) || !errors.Is(err, ErrInvalidArea) {
+	if !tasks.IsPermanent(err) || tasks.IsNotified(err) || !errors.Is(err, ErrInvalidArea) {
 		t.Fatalf("invalid params = %v", err)
 	}
 	if got := mustArea(t, h.tx, a.ID); got.DesiredRev != a.DesiredRev || !slices.Equal(got.Features, a.Features) {
 		t.Fatalf("refused change was stored: %+v", got)
 	}
 	if n := h.notes(h.admin); len(n) != 0 || len(h.requests) != 0 {
-		t.Fatalf("a failure notified (%v) or requested (%v); the engine reports failures", n, h.requests)
+		t.Fatalf("invalid params notified (%v) or requested (%v)", n, h.requests)
 	}
 
 	// The feature the area keeps is accepted although no longer offered.
@@ -380,5 +484,84 @@ func TestChangeArea_RefusedChangeFailsWithoutRetry(t *testing.T) {
 	off := false
 	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AutoUpdate: &off}); err != nil {
 		t.Fatalf("change keeping a feature no longer offered: %v", err)
+	}
+}
+
+// A retry of a run whose change was committed (its completion failed after
+// the commit) neither applies nor reports the change again: the first run
+// marked itself in the same transaction.
+func TestChangeArea_RetryAfterCommitIsIdempotent(t *testing.T) {
+	h := newChangeHarness(t)
+	ctx := context.Background()
+	a := h.area("ca-retry", FeatureOSMData)
+	p := ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, Delete: true, Confirmed: true}
+	sid := h.schedule(p)
+	first := h.job(sid, "running", "{}")
+	if err := h.runJob(first, p); err != nil {
+		t.Fatal(err)
+	}
+	h.expectNote(NotifyPlannedChangeApplied, a.Label, "")
+	var marked bool
+	if err := h.tx.QueryRow(ctx, `SELECT metadata->'planned_change_applied' = 'true'::jsonb FROM background_jobs WHERE id = $1::uuid`,
+		first).Scan(&marked); err != nil || !marked {
+		t.Fatalf("first run not marked: %v, %v", marked, err)
+	}
+	if _, err := h.tx.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = 'interrupted' WHERE id = $1::uuid`, first); err != nil {
+		t.Fatal(err)
+	}
+	h.requests = nil
+	retry := h.job(sid, "running", "{}")
+	if err := h.runJob(retry, p); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if n := h.notes(h.admin); len(n) != 0 || len(h.requests) != 0 {
+		t.Fatalf("retry notified (%v) or requested (%v)", n, h.requests)
+	}
+
+	if _, err := h.tx.Exec(ctx, `UPDATE background_jobs SET status = 'completed' WHERE id = $1::uuid`, retry); err != nil {
+		t.Fatal(err)
+	}
+
+	// A run of another schedule is not affected.
+	b := h.area("ca-retry-b", FeatureOSMData)
+	q := ChangeAreaParams{AreaID: b.ID, AreaCreatedAt: b.CreatedAt, AddFeatures: []Feature{FeatureElevation}}
+	if err := h.runJob(h.job(h.schedule(q), "running", "{}"), q); err != nil {
+		t.Fatal(err)
+	}
+	if !mustArea(t, h.tx, b.ID).HasFeature(FeatureElevation) {
+		t.Fatal("change of another schedule not applied")
+	}
+	h.expectNote(NotifyPlannedChangeApplied, b.Label, "")
+}
+
+// A planned removal that keeps waiting for a run backs off: 10 min, 30 min,
+// 1 h, then 2 h, counted from the schedule's earlier area_working skips.
+func TestChangeArea_WorkingRetryBacksOff(t *testing.T) {
+	h := newChangeHarness(t)
+	ctx := context.Background()
+	a := h.area("ca-backoff", FeatureOSMData)
+	busy := uuid.NewString()
+	if _, err := h.tx.Exec(ctx, `INSERT INTO background_jobs (id, user_id, job_type, status) VALUES ($1, 'system', 'ca_geodata_test', 'running')`, busy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.tx.Exec(ctx, `UPDATE geo_areas SET working_job_id = $2 WHERE id = $1`, a.ID, busy); err != nil {
+		t.Fatal(err)
+	}
+	p := ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, Delete: true, Confirmed: true}
+	sid := h.schedule(p)
+	for i, want := range []time.Duration{10 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 2 * time.Hour} {
+		run := h.job(sid, "running", "{}")
+		se := skipOf(h.runJob(run, p))
+		if se == nil || se.Reason != SkipAreaWorking || se.RetryAfter != want {
+			t.Fatalf("skip %d = %+v, want retry after %s", i+1, se, want)
+		}
+		// What the engine records for the skipped run.
+		if _, err := h.tx.Exec(ctx, `UPDATE background_jobs SET status = 'completed',
+			metadata = metadata || '{"skipped": true, "skip_reason": "area_working"}'::jsonb WHERE id = $1::uuid`, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := h.notes(h.admin); len(n) != 0 {
+		t.Fatalf("waiting removal notified: %v", n)
 	}
 }
