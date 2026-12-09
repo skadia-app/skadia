@@ -1226,7 +1226,7 @@
       "segmentPublish": "Segment veröffentlichen",
       "segmentMatching": "Segment-Matching",
       "activityRecompute": "Aktivität neu berechnen",
-      "activityRecomputeAll": "Alle Aktivitäten neu berechnen",
+      "activityRecomputeAll": "Aktivitäten neu berechnen",
       "activityReEnrich": "Enrichment-Update",
       "backfillActivityEnrichments": "Track-Anreicherungen nachfüllen",
       "recomputeMultisport": "Multisport neu berechnen",
@@ -8468,6 +8468,8 @@
         "alreadyRunningMessage": "Es wartet oder läuft schon eine Neuverarbeitung. Starte die nächste, wenn sie fertig ist.",
         "requestedTitle": "Neu verarbeiten angefordert",
         "requestedMessage": "Der Lauf beginnt, sobald der Server Kapazität frei hat. Den Fortschritt siehst du bei den Jobs.",
+        "withdrawnTitle": "Start zurückgezogen",
+        "withdrawFailedTitle": "Start konnte nicht zurückgezogen werden",
         "startFailedTitle": "Neuverarbeitung konnte nicht gestartet werden"
       },
       "run": {
@@ -8476,6 +8478,10 @@
         "scopeUnavailable": "Neu verarbeiten war nicht möglich: Die Anreicherung mit Geodaten oder Wegoberflächen ist auf diesem Server gerade nicht verfügbar."
       },
       "waitingForStart": "wartet auf Start",
+      "waitingQueued": "wartet auf einen freien Server",
+      "waitingRetryAt": "neuer Versuch um {{time}}",
+      "waitingRetryOn": "neuer Versuch am {{time}}",
+      "withdrawStart": "Start zurückziehen",
       "planOnce": "Einmalig planen …",
       "planRecurring": "Regelmäßig planen …",
       "planOnceTitle": "Neu verarbeiten einmalig planen",
@@ -8484,6 +8490,7 @@
         "title": "Neuverarbeitung",
         "waitingHint": "Sie beginnt, sobald der Server Kapazität frei hat. Meist dauert das nur einige Sekunden; laufen gerade andere Neuverarbeitungen, wartet sie, bis eine fertig ist.",
         "running": "läuft – {{processed}} von {{total}} verarbeitet",
+        "waitingRetryHint": "Der vorige Versuch wurde nicht abgeschlossen. Der Lauf wird automatisch erneut versucht.",
         "runningPreparing": "läuft – Aktivitäten werden gesucht …",
         "completed": "abgeschlossen",
         "failed": "fehlgeschlagen",
@@ -9880,6 +9887,7 @@
       "running": "Läuft",
       "completed": "Erfolgreich",
       "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen",
       "queued": "Wartet",
       "pending": "Wartet",
       "unknown": "Unbekannt",
@@ -9921,7 +9929,10 @@
       "event": "Ereignis",
       "start": "Serverstart",
       "task": "Andere Aufgabe",
-      "unknown": "Unbekannt"
+      "unknown": "Unbekannt",
+      "events": {
+        "geodata_changed": "Kartenupdate"
+      }
     },
     "cancel": {
       "requested": "Abbruch angefordert",
@@ -10068,6 +10079,7 @@
       "interrupted": "Unterbrochen, weil die Instanz beendet wurde",
       "panic": "Interner Fehler",
       "insufficient_disk": "Nicht genug Speicherplatz",
+      "owner_not_permitted": "Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf",
       "failedWithoutReason": "Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter."
     },
     "catalog": {
@@ -10576,6 +10588,9 @@
       "mapUnavailable": "Die Karte kann in diesem Browser nicht angezeigt werden. Gib die Koordinaten in die Felder ein.",
       "draw": "Rechteck zeichnen",
       "drawHint": "Ziehe auf der Karte ein Rechteck auf.",
+      "fullscreenEnter": "Karte im Vollbild anzeigen",
+      "fullscreenExit": "Vollbild beenden",
+      "fullscreenLabel": "Karte im Vollbild",
       "existingArea": "Vorhandenes Gebiet: {{label}}",
       "fieldsLegend": "Koordinaten in Grad",
       "west": "West – kleinster Längengrad",
@@ -11066,7 +11081,6 @@
     "schedules": "Zeitpläne",
     "openReprocess": "Zu „Neu verarbeiten“",
     "progress": "{{current}} von {{total}}",
-    "triggerMapUpdate": "Kartenupdate",
     "covers": {
       "all": "Alle Aktivitäten",
       "selection_one": "{{count}} ausgewählte Aktivität",

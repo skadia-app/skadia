@@ -222,10 +222,25 @@ export interface RecomputeRunStatus {
 }
 
 /**
+ * A recompute that waits for its run. `wait_reason` is `retry` while a
+ * failed attempt waits for its retry at `due_at`, else `queued` (not run yet,
+ * requested again, or started again after a server shutdown); `due_at` is
+ * when the run became or becomes due. A direct start that waits can be
+ * withdrawn by deleting its schedule (`deleteUserTaskSchedule`).
+ */
+export interface RecomputeWaitingStatus {
+  status: 'waiting'
+  schedule_id: string
+  /** RFC 3339 instant. */
+  due_at?: string | null
+  wait_reason?: 'queued' | 'retry'
+}
+
+/**
  * `idle` without any recompute, `waiting` while a started recompute waits
  * for a worker, else the state of the run.
  */
-export type RecomputeStatus = { status: 'idle' } | { status: 'waiting'; schedule_id: string } | RecomputeRunStatus
+export type RecomputeStatus = { status: 'idle' } | RecomputeWaitingStatus | RecomputeRunStatus
 
 export async function fetchRecomputeStatus(scheduleId?: string): Promise<RecomputeStatus> {
   const qs = scheduleId ? `?schedule_id=${encodeURIComponent(scheduleId)}` : ''

@@ -43,20 +43,54 @@ export function getTaskParamOptionLabel(taskKey: string, field: string, option: 
 
 const TRIGGERS = new Set(['schedule', 'manual', 'retry', 'event', 'start', 'task'])
 
-export function getTriggeredByLabel(triggeredBy: string | null | undefined): string {
+/**
+ * Label of what started a run. A run started by an event is named after the
+ * event when `eventKey` (the event of its schedule) has a text of its own,
+ * e.g. a map data update; otherwise it is the generic event label.
+ */
+export function getTriggeredByLabel(triggeredBy: string | null | undefined, eventKey?: string | null): string {
   const value = triggeredBy ?? 'schedule'
+  if (value === 'event' && eventKey) {
+    const key = `tasks.triggeredBy.events.${eventKey.replace(/\./g, '_')}`
+    if (i18n.exists(key)) return i18n.t(key)
+  }
   return TRIGGERS.has(value) ? i18n.t(`tasks.triggeredBy.${value}`) : i18n.t('tasks.triggeredBy.unknown')
 }
 
-const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'skipped', 'queued', 'pending'])
+const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'cancelled', 'skipped', 'queued', 'pending'])
 
 export function getRunStatusLabel(status: string | null | undefined): string {
   return status && RUN_STATUSES.has(status) ? i18n.t(`tasks.status.${status}`) : i18n.t('tasks.status.unknown')
 }
 
-/** Display status of a run: a completed run that skipped its work shows as `skipped`. */
-export function runDisplayStatus(run: Pick<TaskRun, 'status' | 'skipped'>): string {
-  return run.status === 'completed' && run.skipped ? 'skipped' : run.status
+/** Code (stored as the error and as the message code) of a run that was stopped on request. */
+export const CANCELLED_CODE = 'cancelled'
+
+/**
+ * Display status of a run: a completed run that skipped its work shows as
+ * `skipped`, and a run that was stopped on request (stored as failed with
+ * the code `cancelled`) as `cancelled`, not as a failure.
+ */
+export function runDisplayStatus(
+  run: Pick<TaskRun, 'status' | 'skipped'> & Partial<Pick<TaskRun, 'error' | 'message_code'>>,
+): string {
+  if (run.status === 'completed' && run.skipped) return 'skipped'
+  if (run.status === 'failed' && (run.error === CANCELLED_CODE || run.message_code === CANCELLED_CODE)) {
+    return 'cancelled'
+  }
+  return run.status
+}
+
+/** Display status of a schedule's last run (see runDisplayStatus); null when it never ran. */
+export function scheduleDisplayStatus(
+  schedule: Pick<TaskSchedule, 'last_status' | 'last_error'> & { last_message_code?: string | null },
+): string | null {
+  if (!schedule.last_status) return null
+  return runDisplayStatus({
+    status: schedule.last_status,
+    error: schedule.last_error,
+    message_code: schedule.last_message_code,
+  })
 }
 
 /**
@@ -67,6 +101,20 @@ export function getSkipReasonText(reason: string | null | undefined): string | n
   if (!reason) return null
   const key = `tasks.skipReasons.${reason}`
   return i18n.exists(key) ? i18n.t(key) : reason
+}
+
+/** Code the engine stores as a schedule's error when it switched the schedule off because its owner may no longer run the task. */
+export const OWNER_NOT_PERMITTED_CODE = 'owner_not_permitted'
+
+/**
+ * Why the engine switched a schedule off by itself (its owner may no longer
+ * run the task), localized; null for a schedule that is on or was switched
+ * off otherwise. The code is stored as the schedule's last error, so the
+ * error is not a failure of the last run then.
+ */
+export function getScheduleOffReason(schedule: Pick<TaskSchedule, 'enabled' | 'last_error'>): string | null {
+  if (schedule.enabled || schedule.last_error !== OWNER_NOT_PERMITTED_CODE) return null
+  return i18n.t(`tasks.messages.${OWNER_NOT_PERMITTED_CODE}`)
 }
 
 /**
@@ -220,6 +268,22 @@ export function formatRunTime(iso: string | null | undefined, options: FormatRun
     minute: '2-digit',
     timeZoneName: options.withZone ? 'short' : undefined,
   }).format(d)
+}
+
+/**
+ * A due time for "at {{time}}" / "on {{time}}" texts in the viewer's zone:
+ * the time alone for today, else weekday, date and time. Null for no valid instant.
+ */
+export function formatDueTime(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+): { time: string; sameDay: boolean } | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  const sameDay = d.toDateString() === now.toDateString()
+  if (!sameDay) return { time: formatRunTime(iso, { now }), sameDay }
+  return { time: new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(d), sameDay }
 }
 
 /** Duration between two instants, `end` defaulting to now. */

@@ -4,7 +4,7 @@
 // keyboard alternative to drawing.
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Square, SquareDashed } from 'lucide-react'
+import { Maximize2, Minimize2, Square, SquareDashed } from 'lucide-react'
 import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
@@ -293,6 +293,9 @@ const inputClass =
 const inputOkClass = 'border-neutral-300 dark:border-neutral-700'
 const inputErrClass = 'border-red-500 dark:border-red-500'
 
+// Focusable elements of the fullscreen map, for the Tab loop.
+const FOCUSABLE = 'button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled = false }: BBoxPickerProps) {
   const { t, i18n } = useTranslation()
   const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
@@ -352,6 +355,9 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   const [mapFailed, setMapFailed] = useState(false)
   const [drawMode, setDrawMode] = useState(false)
   const [hoveredArea, setHoveredArea] = useState<string | null>(null)
+  const [fullscreen, setFullscreen] = useState(false)
+  const mapBoxRef = useRef<HTMLDivElement>(null)
+  const fullscreenToggleRef = useRef<HTMLButtonElement>(null)
 
   // Map event handlers are registered once; they read the latest props here.
   const valueRef = useRef(value)
@@ -576,6 +582,47 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
     if (disabled) setDrawMode(false)
   }, [disabled])
 
+  // The map box changes size with fullscreen: the map takes the new size.
+  const wasFullscreenRef = useRef(false)
+  useEffect(() => {
+    mapRef.current?.resize()
+    // The toggle takes the focus back when fullscreen ends (also after Escape).
+    if (wasFullscreenRef.current && !fullscreen) fullscreenToggleRef.current?.focus()
+    wasFullscreenRef.current = fullscreen
+  }, [fullscreen])
+
+  // Escape ends fullscreen and nothing else: the dialog around the picker
+  // must not see it, so it is taken before any other handler.
+  useEffect(() => {
+    if (!fullscreen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      e.preventDefault()
+      setFullscreen(false)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [fullscreen])
+
+  // The dialog around the picker keeps Tab inside the dialog, which would
+  // reach the fields behind the fullscreen map; Tab loops over the map box.
+  const onFullscreenKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!fullscreen || e.key !== 'Tab') return
+    e.stopPropagation()
+    const items = Array.from(mapBoxRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
+    if (items.length === 0) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
   /** Commit of typed coordinates (blur or Enter): fit the map to a usable rectangle. */
   const revealValue = () => {
     const map = mapRef.current
@@ -626,7 +673,18 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
 
   return (
     <div className="flex flex-col gap-2" data-testid="bbox-picker">
-      <div className="relative h-72 sm:h-80 overflow-hidden rounded-md border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800">
+      <div
+        ref={mapBoxRef}
+        onKeyDown={onFullscreenKeyDown}
+        role={fullscreen ? 'dialog' : undefined}
+        aria-modal={fullscreen || undefined}
+        aria-label={fullscreen ? t('geodata.bboxPicker.fullscreenLabel') : undefined}
+        className={
+          fullscreen
+            ? 'fixed inset-0 z-20 overflow-hidden bg-neutral-100 dark:bg-neutral-800'
+            : 'relative h-72 sm:h-80 overflow-hidden rounded-md border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800'
+        }
+      >
         <div ref={containerRef} className="h-full w-full" role="region" aria-label={t('geodata.bboxPicker.mapLabel')} />
         {(!hasStyle || mapFailed) && (
           <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-neutral-500 dark:text-neutral-400">
@@ -656,9 +714,35 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
             )}
           </div>
         )}
-        {hoveredArea && (
-          <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-white/90 dark:bg-neutral-900/90 px-2 py-0.5 text-xs text-neutral-700 dark:text-neutral-200">
-            {t('geodata.bboxPicker.existingArea', { label: hoveredArea })}
+        {hasStyle && !mapFailed && (
+          <button
+            ref={fullscreenToggleRef}
+            type="button"
+            onClick={() => setFullscreen(f => !f)}
+            aria-pressed={fullscreen}
+            aria-label={t(fullscreen ? 'geodata.bboxPicker.fullscreenExit' : 'geodata.bboxPicker.fullscreenEnter')}
+            title={t(fullscreen ? 'geodata.bboxPicker.fullscreenExit' : 'geodata.bboxPicker.fullscreenEnter')}
+            className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 shadow-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+          >
+            {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+        )}
+        {(hoveredArea || fullscreen) && (
+          <div className="pointer-events-none absolute bottom-2 left-2 flex flex-col items-start gap-1">
+            {fullscreen && (
+              // The fields are behind the map: the size and the rule it breaks stay in view.
+              <span className="rounded bg-white/90 dark:bg-neutral-900/90 px-2 py-0.5 text-xs text-neutral-700 dark:text-neutral-200">
+                {message ??
+                  (value
+                    ? t('geodata.bboxPicker.size', { area: fmtSize(bboxAreaSqDeg(value)), max: fmt(maxSqDeg, 1) })
+                    : t('geodata.bboxPicker.empty'))}
+              </span>
+            )}
+            {hoveredArea && (
+              <span className="rounded bg-white/90 dark:bg-neutral-900/90 px-2 py-0.5 text-xs text-neutral-700 dark:text-neutral-200">
+                {t('geodata.bboxPicker.existingArea', { label: hoveredArea })}
+              </span>
+            )}
           </div>
         )}
       </div>

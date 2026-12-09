@@ -491,6 +491,63 @@ describe('AdminTasksSubTab', () => {
     expect(screen.queryByText('Unbekannt')).not.toBeInTheDocument()
   })
 
+  it('shows runs and schedules stopped on request as cancelled, not as failed', async () => {
+    mocks.schedules = [
+      sched({ last_status: 'failed', last_error: 'cancelled', last_message_code: 'cancelled', last_job_id: 'r-c' }),
+    ]
+    mocks.runs = [
+      run({
+        id: 'r-c',
+        status: 'failed',
+        finished_at: '2026-12-08T10:01:00Z',
+        error: 'cancelled',
+        message_code: 'cancelled',
+        cancellable: false,
+      }),
+    ]
+    const { container } = render(<AdminTasksSubTab />, { wrapper })
+    expect((await screen.findAllByText('Abgebrochen')).length).toBe(2)
+    expect(screen.queryByText('Fehlgeschlagen')).not.toBeInTheDocument()
+    expect(container.querySelector('.text-red-600, .text-red-700, .text-red-400')).toBeNull()
+  })
+
+  it('names why the engine switched a schedule off when its owner may no longer run it', async () => {
+    mocks.schedules = [
+      sched({ enabled: false, next_run_at: null, last_status: 'failed', last_error: 'owner_not_permitted' }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(
+      await screen.findByText('Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/technische Meldung/)).not.toBeInTheDocument()
+  })
+
+  it('names the map data update that started a run, and keeps "Ereignis" for other events', async () => {
+    mocks.schedules = [
+      sched({ id: 'ev-geo', timing: { kind: 'event', event_key: 'geodata.changed' }, next_run_at: null }),
+      sched({ id: 'ev-other', timing: { kind: 'event', event_key: 'other.event' }, next_run_at: null }),
+    ]
+    mocks.runs = [
+      run({
+        id: 'r-geo',
+        schedule_id: 'ev-geo',
+        triggered_by: 'event',
+        status: 'completed',
+        finished_at: '2026-12-08T10:01:00Z',
+      }),
+      run({
+        id: 'r-other',
+        schedule_id: 'ev-other',
+        triggered_by: 'event',
+        status: 'completed',
+        finished_at: '2026-12-08T10:01:00Z',
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(await screen.findByText('Kartenupdate')).toBeInTheDocument()
+    expect(screen.getAllByText('Ereignis')).toHaveLength(1)
+  })
+
   it('takes the failure text from the schedule when the run is not loaded', async () => {
     mocks.schedules = [
       sched({
@@ -693,6 +750,16 @@ describe('AdminTasksSubTab', () => {
       screen.getByText(
         'Zeitpläne, die Nutzer für ihre eigenen Daten angelegt haben. Du kannst sie hier nur deaktivieren.',
       ),
+    ).toBeInTheDocument()
+  })
+
+  it("names why a user's schedule was switched off because its owner may no longer run it", async () => {
+    mocks.userSchedules = [userSched({ enabled: false, next_run_at: null, last_error: 'owner_not_permitted' })]
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Nutzer-Aufgaben' }))
+    const row = (await screen.findByText('Anna Beispiel')).closest('tr') as HTMLElement
+    expect(
+      within(row).getByText('Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf'),
     ).toBeInTheDocument()
   })
 

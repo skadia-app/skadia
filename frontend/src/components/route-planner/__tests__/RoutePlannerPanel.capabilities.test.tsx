@@ -186,6 +186,7 @@ describe('RoutePlannerPanel capability gates', () => {
         toWaypointId: 'b',
         noDataWaypointIds: [],
         noDataPoints: [],
+        segments: [{ fromWaypointId: 'a', toWaypointId: 'b', noDataWaypointIds: [], noDataPoints: [] }],
       },
       onMakeSegmentOffroad,
       onClearError,
@@ -213,6 +214,7 @@ describe('RoutePlannerPanel capability gates', () => {
         toWaypointId: 'b',
         noDataWaypointIds: ['b'],
         noDataPoints: [[1, 1]],
+        segments: [{ fromWaypointId: 'a', toWaypointId: 'b', noDataWaypointIds: ['b'], noDataPoints: [[1, 1]] }],
       },
     })
 

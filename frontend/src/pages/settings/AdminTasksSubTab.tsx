@@ -4,7 +4,7 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, CircleMinus, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, Ban, Check, ChevronDown, ChevronRight, CircleMinus, RefreshCw, X } from 'lucide-react'
 import ConfirmModal from '@/components/ConfirmModal'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -43,12 +43,14 @@ import {
   getRunNote,
   getRunStatusLabel,
   getScheduleFailure,
+  getScheduleOffReason,
   getSkipReasonText,
   getTaskApiErrorText,
   getTaskDescription,
   getTaskLabel,
   getTriggeredByLabel,
   runDisplayStatus,
+  scheduleDisplayStatus,
   type RunMessage,
 } from '@/lib/taskLabels'
 import {
@@ -86,6 +88,8 @@ function StatusBadge({ status }: { status: string | null | undefined }) {
       <Check size={13} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
     ) : status === 'failed' ? (
       <X size={13} className="text-red-600 dark:text-red-400" aria-hidden="true" />
+    ) : status === 'cancelled' ? (
+      <Ban size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
     ) : status === 'skipped' ? (
       <CircleMinus size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
     ) : status === 'running' ? (
@@ -196,10 +200,13 @@ function ScheduleRow({
   const description = getTaskDescription(schedule.task_key)
   const running = Boolean(schedule.running_job_id)
   const taskOff = task?.enabled === false
-  const failure = schedule.last_status === 'failed' ? getScheduleFailure(schedule, lastRun) : null
-  const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const lastStatus = scheduleDisplayStatus(schedule)
+  // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
+  const offReason = getScheduleOffReason(schedule)
+  const failure = lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule, lastRun) : null
+  const skipNote = lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
   const note =
-    schedule.last_status === 'completed' || schedule.last_status === 'failed'
+    schedule.last_status && (lastStatus === 'completed' || lastStatus === 'failed' || lastStatus === 'cancelled')
       ? getRunNote({
           status: schedule.last_status,
           message_code: schedule.last_message_code ?? null,
@@ -233,6 +240,9 @@ function ScheduleRow({
           : running
             ? t('tasks.scheduled.running')
             : formatRunTime(schedule.next_run_at)}
+        {offReason && (
+          <div className="mt-0.5 whitespace-normal text-xs text-neutral-500 dark:text-neutral-400">{offReason}</div>
+        )}
       </td>
       <td className={`${tdClass} whitespace-nowrap`}>
         {schedule.last_run_at ? formatRunTime(schedule.last_run_at) : t('tasks.scheduled.never')}
@@ -240,8 +250,8 @@ function ScheduleRow({
       <td className={tdClass}>
         {running ? (
           <StatusBadge status="running" />
-        ) : schedule.last_status ? (
-          <StatusBadge status={schedule.last_status} />
+        ) : lastStatus ? (
+          <StatusBadge status={lastStatus} />
         ) : (
           t('tasks.empty')
         )}
@@ -355,12 +365,25 @@ interface RunCancelProps {
 
 interface RunHistoryTableProps extends RunCancelProps {
   runs: TaskRun[]
+  /** The schedules of the runs, to name the event that started a run. */
+  schedules?: readonly Pick<TaskSchedule, 'id' | 'timing'>[]
   /** Adds the owner column for runs of users' tasks. */
   showOwner?: boolean
 }
 
-function RunHistoryTable({ runs, showOwner = false, cancelPending, cancelRequested, onCancel }: RunHistoryTableProps) {
+function RunHistoryTable({
+  runs,
+  schedules = [],
+  showOwner = false,
+  cancelPending,
+  cancelRequested,
+  onCancel,
+}: RunHistoryTableProps) {
   const { t } = useTranslation()
+  const eventKeyBySchedule = useMemo(
+    () => new Map(schedules.map(s => [s.id, s.timing.event_key] as const)),
+    [schedules],
+  )
   return (
     <TableFrame>
       <thead className="bg-neutral-50 dark:bg-neutral-800/50">
@@ -394,9 +417,9 @@ function RunHistoryTable({ runs, showOwner = false, cancelPending, cancelRequest
         {runs.map(run => {
           const name = getTaskLabel(run.task_key)
           const status = runDisplayStatus(run)
-          const failure = run.status === 'failed' ? getFailure(run) : null
+          const failure = status === 'failed' ? getFailure(run) : null
           const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
-          const note = status === 'completed' || status === 'failed' ? getRunNote(run) : null
+          const note = status === 'completed' || status === 'failed' || status === 'cancelled' ? getRunNote(run) : null
           const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
           return (
             <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
@@ -422,7 +445,10 @@ function RunHistoryTable({ runs, showOwner = false, cancelPending, cancelRequest
                 )}
               </td>
               <td className={tdClass}>
-                {getTriggeredByLabel(run.triggered_by)}
+                {getTriggeredByLabel(
+                  run.triggered_by,
+                  run.schedule_id ? eventKeyBySchedule.get(run.schedule_id) : null,
+                )}
                 {run.attempt > 1 && (
                   <div className="text-xs text-neutral-500 dark:text-neutral-400">
                     {t('tasks.history.attempt', { attempt: run.attempt })}
@@ -764,10 +790,13 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
   const { t } = useTranslation()
   const name = getTaskLabel(schedule.task_key)
   const running = Boolean(schedule.running_job_id)
-  const failure = schedule.last_status === 'failed' ? getScheduleFailure(schedule, lastRun) : null
-  const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const lastStatus = scheduleDisplayStatus(schedule)
+  // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
+  const offReason = getScheduleOffReason(schedule)
+  const failure = lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule, lastRun) : null
+  const skipNote = lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
   const note =
-    schedule.last_status === 'completed' || schedule.last_status === 'failed'
+    schedule.last_status && (lastStatus === 'completed' || lastStatus === 'failed' || lastStatus === 'cancelled')
       ? getRunNote({
           status: schedule.last_status,
           message_code: schedule.last_message_code ?? null,
@@ -794,6 +823,9 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
           : running
             ? t('tasks.scheduled.running')
             : formatRunTime(schedule.next_run_at)}
+        {offReason && (
+          <div className="mt-0.5 whitespace-normal text-xs text-neutral-500 dark:text-neutral-400">{offReason}</div>
+        )}
       </td>
       <td className={`${tdClass} whitespace-nowrap`}>
         {schedule.last_run_at ? formatRunTime(schedule.last_run_at) : t('tasks.scheduled.never')}
@@ -801,8 +833,8 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
       <td className={tdClass}>
         {running ? (
           <StatusBadge status="running" />
-        ) : schedule.last_status ? (
-          <StatusBadge status={schedule.last_status} />
+        ) : lastStatus ? (
+          <StatusBadge status={lastStatus} />
         ) : (
           t('tasks.empty')
         )}
@@ -957,7 +989,7 @@ function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTasksPanelP
         {runsQuery.isSuccess && runs.length === 0 && (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.history.emptyList')}</p>
         )}
-        {runs.length > 0 && <RunHistoryTable runs={runs} showOwner {...cancel} />}
+        {runs.length > 0 && <RunHistoryTable runs={runs} schedules={schedules} showOwner {...cancel} />}
         {runsQuery.hasNextPage && (
           <button
             type="button"
@@ -1156,7 +1188,7 @@ export default function AdminTasksSubTab() {
     [tasksQuery.data],
   )
   const maintenanceCount = hiddenSchedules.length + instanceTasks.length
-  const hiddenFailed = hiddenSchedules.filter(s => s.last_status === 'failed')
+  const hiddenFailed = hiddenSchedules.filter(s => scheduleDisplayStatus(s) === 'failed')
   const showMaintenance = maintenanceOpen ?? hiddenFailed.length > 0
 
   function windowNoteFor(schedule: TaskSchedule, win: MaintenanceWindow | null, zone: string): string | null {
@@ -1327,6 +1359,7 @@ export default function AdminTasksSubTab() {
             {runs.length > 0 && (
               <RunHistoryTable
                 runs={runs}
+                schedules={schedules}
                 cancelPending={cancelPending}
                 cancelRequested={cancelRequested}
                 onCancel={handleCancel}
