@@ -385,11 +385,15 @@ func mountAPIRoutes(
 			r.Get("/jobs/active", h.ListActiveJobs)
 			r.Get("/jobs/stream", h.StreamJobProgress)
 			r.Get("/value-jobs/{id}", h.GetValueJob)
+			r.With(middleware.RateLimitPerUser(authRL, "value-job-cancel:", 20.0/60, 5)).
+				Post("/value-jobs/{id}/cancel", h.CancelValueJob)
 			r.Get("/activities/sport-type-stats", h.GetSportTypeStats)
 			r.Get("/activities", h.ListActivities)
 			r.Post("/activities/track-previews", h.GetTrackPreviews)
 			r.Post("/activities/export-zip", h.ExportActivitiesZip)
 			r.Post("/activities/value-decisions/bulk", h.BulkValueDecisions)
+			r.With(middleware.RateLimitPerUser(authRL, "value-check-start:", 10.0/60, 3)).
+				Post("/activities/value-check", h.StartValueCheckRun)
 			r.Get("/activities/{id}", h.GetActivity)
 			r.Patch("/activities/{id}", h.UpdateActivity)
 			r.Delete("/activities/{id}", h.DeleteActivity)

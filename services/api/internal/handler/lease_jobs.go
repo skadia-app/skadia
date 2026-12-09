@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,11 +17,21 @@ import (
 )
 
 // Lease jobs (database/jobs_lease.go) run in whichever API process claims
-// them. Every process runs one lease runner: on start, every minute and
-// when a job is enqueued it claims lease jobs whose lease is absent or
-// expired, up to leaseJobConcurrency at a time. A job abandoned by a dead
-// process is taken over once its lease expires; a job with a live lease is
-// never claimed.
+// them. Every process runs one lease runner: on start, every minute, when
+// a job is enqueued and when one of its jobs ends it claims lease jobs
+// whose lease is absent or expired, up to leaseJobConcurrency at a time. A
+// job abandoned by a dead process is taken over once its lease expires; a
+// job with a live lease is never claimed.
+//
+// Long jobs (leaseJobLongTypes) walk a whole selection of a user's
+// activities and can run for many minutes. They may hold at most
+// leaseJobConcurrency − 1 of a process's slots, so one slot always stays
+// free for the short jobs (stream_recompute, value_transition) that follow
+// a single user action, such as an elevation switch or a split, of any
+// user. Without that reserve two account-wide re-checks would block every
+// short job on a single-process deployment until both end. A long job that
+// finds no slot stays unclaimed and is taken by the next tick or wake
+// after a slot frees, in this process or another.
 
 const (
 	// leaseJobTTL is the lease length; workers renew it at least every
@@ -52,10 +63,32 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	},
 }
 
+// leaseJobLongTypes are the lease job types that walk a selection of a
+// user's activities (see the package comment above on fair scheduling).
+var leaseJobLongTypes = map[string]bool{
+	database.JobTypeValueCheck: true,
+	database.JobTypeValueBulk:  true,
+}
+
+// leaseJobMaxLong caps the long jobs one process runs at once: one slot
+// stays free for short jobs.
+const leaseJobMaxLong = leaseJobConcurrency - 1
+
 func leaseJobTypes() []string {
 	out := make([]string, 0, len(leaseJobHandlers))
 	for t := range leaseJobHandlers {
 		out = append(out, t)
+	}
+	return out
+}
+
+// leaseJobShortTypes are the lease job types that are not long.
+func leaseJobShortTypes() []string {
+	out := make([]string, 0, len(leaseJobHandlers))
+	for t := range leaseJobHandlers {
+		if !leaseJobLongTypes[t] {
+			out = append(out, t)
+		}
 	}
 	return out
 }
@@ -69,6 +102,15 @@ type leaseJobRunner struct {
 	process string
 	slots   chan struct{}
 	kick    chan struct{}
+	// long counts the running long jobs (leaseJobLongTypes). claimAll is
+	// its only incrementer and runs on the loop goroutine alone; workers
+	// decrement it when they end, which only frees capacity.
+	long atomic.Int32
+	// claim and handlers are ClaimLeaseJob and leaseJobHandlers in
+	// production; tests replace them to stay within their own user and to
+	// block a worker.
+	claim    func(ctx context.Context, workerID string, types []string, ttl time.Duration) (*database.LeaseJob, error)
+	handlers map[string]leaseJobRunFunc
 }
 
 var (
@@ -82,11 +124,13 @@ func newLeaseJobRunner(h *Handler) *leaseJobRunner {
 		host = "api"
 	}
 	return &leaseJobRunner{
-		h:       h,
-		db:      h.DB,
-		process: host + "/" + uuid.NewString(),
-		slots:   make(chan struct{}, leaseJobConcurrency),
-		kick:    make(chan struct{}, 1),
+		h:        h,
+		db:       h.DB,
+		process:  host + "/" + uuid.NewString(),
+		slots:    make(chan struct{}, leaseJobConcurrency),
+		kick:     make(chan struct{}, 1),
+		claim:    h.DB.ClaimLeaseJob,
+		handlers: leaseJobHandlers,
 	}
 }
 
@@ -101,18 +145,26 @@ func (h *Handler) StartLeaseJobRunner() {
 	})
 }
 
-// EnqueueValueCheckJob inserts a value_check job for the user and wakes
-// this process's lease runner (started by the server; any process's runner
-// claims the job within a tick otherwise). It returns started = false and
-// no id when a value_check job is already running for the user. Only the
-// device value rules apply starts it; nothing starts a value_check run
-// automatically.
-func (h *Handler) EnqueueValueCheckJob(ctx context.Context, userID string, activityIDs []string, dryRun bool) (string, bool, error) {
-	params, err := json.Marshal(database.ValueCheckJobParams{UserID: userID, ActivityIDs: activityIDs, DryRun: dryRun})
+// EnqueueValueCheckJob inserts a value_check job for the user with params
+// p (UserID is set to userID) and wakes this process's lease runner
+// (started by the server; any process's runner claims the job within a
+// tick otherwise). A dry run carries the phase value_check_preview from
+// its insert on. It returns started = false and no id when a value_check
+// job is already running for the user. Two requests start it, both
+// through startValueCheck: the device value rules apply and the re-check
+// the user starts over a selection of their activities; nothing starts a
+// value_check run automatically for a whole account.
+func (h *Handler) EnqueueValueCheckJob(ctx context.Context, userID string, p database.ValueCheckJobParams) (string, bool, error) {
+	p.UserID = userID
+	params, err := json.Marshal(p)
 	if err != nil {
 		return "", false, err
 	}
-	id, started, err := h.DB.InsertLeaseJob(ctx, userID, database.JobTypeValueCheck, params)
+	phase := ""
+	if p.DryRun {
+		phase = database.JobPhaseValueCheckPreview
+	}
+	id, started, err := h.DB.InsertLeaseJobWithPhase(ctx, userID, database.JobTypeValueCheck, phase, params)
 	if err != nil || !started {
 		return id, started, err
 	}
@@ -167,7 +219,10 @@ func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	}
 }
 
-// claimAll claims jobs while a slot is free and a job is claimable.
+// claimAll claims jobs while a slot is free and a job is claimable. While
+// leaseJobMaxLong long jobs run it offers only the short types, so the
+// last free slot goes to a short job; the oldest-first order of
+// ClaimLeaseJob applies within the offered types.
 func (r *leaseJobRunner) claimAll(ctx context.Context) {
 	for ctx.Err() == nil {
 		select {
@@ -175,8 +230,12 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 		default:
 			return
 		}
+		types := leaseJobTypes()
+		if int(r.long.Load()) >= leaseJobMaxLong {
+			types = leaseJobShortTypes()
+		}
 		workerID := r.process + "/" + uuid.NewString()
-		job, err := r.db.ClaimLeaseJob(ctx, workerID, leaseJobTypes(), leaseJobTTL)
+		job, err := r.claim(ctx, workerID, types, leaseJobTTL)
 		if err != nil || job == nil {
 			<-r.slots
 			if err != nil && ctx.Err() == nil {
@@ -184,16 +243,28 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 			}
 			return
 		}
+		long := leaseJobLongTypes[job.JobType]
+		if long {
+			r.long.Add(1)
+		}
 		slog.Info("lease jobs: claimed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "worker", workerID, "cursor", job.Cursor)
 		shutdown.Go("lease-job-"+job.ID, func(ctx context.Context) {
-			defer func() { <-r.slots }()
+			defer func() {
+				if long {
+					r.long.Add(-1)
+				}
+				<-r.slots
+				// Offer the freed slot at once: a long job may be waiting
+				// for it (fair scheduling above).
+				r.wake()
+			}()
 			r.run(ctx, job, workerID)
 		})
 	}
 }
 
 func (r *leaseJobRunner) run(ctx context.Context, job *database.LeaseJob, workerID string) {
-	run := leaseJobHandlers[job.JobType]
+	run := r.handlers[job.JobType]
 	err := run(ctx, r.h, job, workerID, leaseJobTTL)
 	switch {
 	case err == nil:

@@ -63,9 +63,9 @@ type applyDeviceValueRulesResponse struct {
 	Activities int    `json:"activities"`
 }
 
-// deviceValueRulesBeforeRunningLookup is a test seam: it runs after an
-// insert found a running value_check job and before that job's id is read.
-var deviceValueRulesBeforeRunningLookup func()
+// valueCheckBeforeRunningLookup is a test seam: it runs after an insert
+// found a running value_check job and before that job's id is read.
+var valueCheckBeforeRunningLookup func()
 
 // valueRulesDevice resolves {id} to the user's recording device. It writes
 // 404 for a malformed id, an unknown device or another user's device, and
@@ -210,7 +210,9 @@ func (h *Handler) ApplyDeviceValueRules(w http.ResponseWriter, r *http.Request) 
 		httputil.WriteJSON(w, http.StatusOK, applyDeviceValueRulesResponse{JobID: "", Activities: 0})
 		return
 	}
-	jobID, started, err := h.startDeviceValueCheck(r.Context(), userID, ids, *req.DryRun)
+	jobID, started, err := h.startValueCheck(r.Context(), userID, database.ValueCheckJobParams{
+		Origin: database.ValueCheckOriginDeviceRule, DeviceID: device.ID, ActivityIDs: ids, DryRun: *req.DryRun,
+	})
 	if err != nil {
 		slog.Error("start value check job failed", "error", err, "device_id", device.ID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start value check", r.URL.Path)
@@ -224,17 +226,19 @@ func (h *Handler) ApplyDeviceValueRules(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusAccepted, applyDeviceValueRulesResponse{JobID: jobID, Activities: len(ids)})
 }
 
-// startDeviceValueCheck inserts the value_check job. When a job is already
-// running it returns that job's id with started = false; a running job
-// that completes between the insert and the lookup leaves no id, so the
-// insert is tried once more.
-func (h *Handler) startDeviceValueCheck(ctx context.Context, userID string, ids []string, dryRun bool) (jobID string, started bool, err error) {
+// startValueCheck inserts the user's value_check job with params p; the
+// device value rules apply and the re-check of a selection both start it
+// here, and they share the user's one running value_check job. When a job
+// is already running it returns that job's id with started = false; a
+// running job that completes between the insert and the lookup leaves no
+// id, so the insert is tried once more.
+func (h *Handler) startValueCheck(ctx context.Context, userID string, p database.ValueCheckJobParams) (jobID string, started bool, err error) {
 	for range 2 {
-		jobID, started, err = h.EnqueueValueCheckJob(ctx, userID, ids, dryRun)
+		jobID, started, err = h.EnqueueValueCheckJob(ctx, userID, p)
 		if err != nil || started {
 			return jobID, started, err
 		}
-		if hook := deviceValueRulesBeforeRunningLookup; hook != nil {
+		if hook := valueCheckBeforeRunningLookup; hook != nil {
 			hook()
 		}
 		running, err := h.DB.GetRunningBackgroundJobID(ctx, userID, database.JobTypeValueCheck)

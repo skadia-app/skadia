@@ -49,6 +49,10 @@ const (
 	// ValueCheckOriginDeviceRule: applying a device's value rules to the
 	// device's activities.
 	ValueCheckOriginDeviceRule = "device_rule"
+	// ValueCheckOriginSystem: a re-check the server schedules itself after
+	// a change that affects the listed activities (a device merge); no
+	// user request and no device rule apply stands behind it.
+	ValueCheckOriginSystem = "system"
 )
 
 // ValueCheckJobParams are the run_params of a value_check job.
@@ -56,8 +60,8 @@ type ValueCheckJobParams struct {
 	// UserID must equal the job's user (a job never touches another
 	// user's activities).
 	UserID string `json:"user_id"`
-	// Origin is ValueCheckOriginWorkshop or ValueCheckOriginDeviceRule.
-	// Jobs stored before the field existed carry none; they read as a
+	// Origin is ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule or
+	// ValueCheckOriginSystem. Jobs stored before the field existed carry none; they read as a
 	// device rule run when they list activities, else as a Workshop run.
 	Origin string `json:"origin"`
 	// DeviceID is the device whose rules a device rule run applies.
@@ -107,7 +111,7 @@ func (p *ValueCheckJobParams) normalize(userID string) error {
 		if len(p.ActivityIDs) > 0 {
 			p.Origin = ValueCheckOriginDeviceRule
 		}
-	case ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule:
+	case ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule, ValueCheckOriginSystem:
 	default:
 		return errors.New("invalid params")
 	}
@@ -117,6 +121,21 @@ func (p *ValueCheckJobParams) normalize(userID string) error {
 		}
 	}
 	return nil
+}
+
+// ParseValueCheckJobParams reads the run_params of userID's value_check
+// job as the job itself reads them: the origin of a job stored before
+// origins existed is filled in. Params the job would refuse return an
+// error wrapping ErrInvalidValueCheckParams.
+func ParseValueCheckJobParams(userID string, raw []byte) (ValueCheckJobParams, error) {
+	var p ValueCheckJobParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return ValueCheckJobParams{}, fmt.Errorf("%w: %v", ErrInvalidValueCheckParams, err)
+	}
+	if err := p.normalize(userID); err != nil {
+		return ValueCheckJobParams{}, fmt.Errorf("%w: %v", ErrInvalidValueCheckParams, err)
+	}
+	return p, nil
 }
 
 // valueCheckSelection is the one predicate on activities that selects the
