@@ -2844,6 +2844,7 @@ describe('useRoutePlanner routing failures', () => {
       expect(result.current.calculationError).toEqual<RouteCalculationError>({
         kind: 'routing',
         status,
+        engine: 'badrouter',
         source: 'segment',
         fromWaypointId: a.id,
         toWaypointId: b.id,
@@ -2903,6 +2904,7 @@ describe('useRoutePlanner routing failures', () => {
       expect(result.current.calculationError).toMatchObject({
         kind: 'routing',
         status,
+        engine: 'brouter',
         source: 'segment',
         noDataWaypointIds: noDataIdx.map(i => wps[i].id),
         noDataPoints: noDataIdx.map(i => wps[i].latlng),
@@ -3107,6 +3109,7 @@ describe('useRoutePlanner routing failures', () => {
       expect(result.current.calculationError).toEqual<RouteCalculationError>({
         kind: 'routing',
         status,
+        engine: 'badrouter',
         source: 'saved_route',
         fromWaypointId: a.id,
         toWaypointId: b.id,

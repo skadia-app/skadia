@@ -2382,9 +2382,9 @@
         "errorTitle": "Route konnte nicht berechnet werden",
         "errorDescription": "Versuch es noch einmal oder verbinde die Wegpunkte mit einem Offroad-Segment.",
         "savedRouteKept": "Die gespeicherte Strecke wird unverändert angezeigt.",
-        "noDataTitle": "Für dieses Gebiet sind keine Routing-Daten vorhanden",
+        "noDataTitle": "Für dieses Gebiet fehlen die Routing-Daten für {{router}}",
         "noDataDescription": "Die Verwaltung dieses Servers kann Routing-Daten für das Gebiet hinzufügen.",
-        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Daten</a> hinzu, dann lässt sich hier eine Route berechnen."
+        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Daten</a> mit der Funktion „{{feature}}“ hinzu, dann lässt sich hier eine Route berechnen."
       },
       "waypointNoRoutingData": "Keine Routing-Daten"
     },
@@ -10946,6 +10946,8 @@
       "failuresInRow_one": "Bisher {{count}} Fehlschlag.",
       "failuresInRow_other": "{{count}} Fehlschläge hintereinander.",
       "retryAt": "Nächster Versuch frühestens {{time}}."
-    }
+    },
+    "prefillFeatureNotOffered_one": "Dieser Server bietet die Funktion „{{features}}“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
+    "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht."
   }
 }

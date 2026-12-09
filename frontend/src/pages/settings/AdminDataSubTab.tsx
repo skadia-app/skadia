@@ -307,9 +307,21 @@ function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
 
 // ── Prefill from the address ─────────────────────────────────────────────────
 
-/** Address parameters that open the add dialog on a rectangle: `add=bbox&bbox=w,s,e,n`. */
+/**
+ * Address parameters that open the add dialog on a rectangle:
+ * `add=bbox&bbox=w,s,e,n`, optionally `&features=a,b` for features selected
+ * in addition to the server standard (e.g. the routing feature a route
+ * needs).
+ */
 export const PREFILL_ADD_PARAM = 'add'
 export const PREFILL_BBOX_PARAM = 'bbox'
+export const PREFILL_FEATURES_PARAM = 'features'
+
+/** Known features of a `features=a,b` parameter, in canonical order; unknown names are ignored. */
+export function parseFeaturesParam(raw: string | null): GeoFeature[] {
+  const names = (raw ?? '').split(',').map(f => f.trim())
+  return GEO_FEATURES.filter(f => names.includes(f))
+}
 
 /** Rectangle of a `bbox=w,s,e,n` parameter; null when it is not four numbers. */
 export function parseBBoxParam(raw: string | null): GeoBBox | null {
@@ -329,6 +341,8 @@ type DialogState =
       bbox?: GeoBBox
       clamped?: boolean
       origin?: PrefillOrigin
+      /** Features selected in addition to the server standard. */
+      features?: GeoFeature[]
       rectLabel?: string
       regionIds?: string[]
       preset?: PresetKey
@@ -607,26 +621,58 @@ export default function AdminDataSubTab() {
   // the parameters are removed so that reloading does not open it again.
   const prefillRequested = searchParams.get(PREFILL_ADD_PARAM) === 'bbox'
   const prefillRaw = searchParams.get(PREFILL_BBOX_PARAM)
+  const prefillFeaturesRaw = searchParams.get(PREFILL_FEATURES_PARAM)
   const prefillReady = caps !== undefined && !defaultsPending && !storagePending && !settingsPending
   useEffect(() => {
     if (!prefillRequested || !prefillReady) return
     const parsed = parseBBoxParam(prefillRaw)
     const fitted = parsed ? fitPrefillRectangle(parsed, maxSqDeg) : null
+    const wanted = parseFeaturesParam(prefillFeaturesRaw)
+    const missing = wanted.filter(f => !offered.includes(f))
     if (fitted && canOpenDialog) {
-      setDialog({ mode: 'add', bbox: fitted.bbox, clamped: fitted.clamped, origin: 'link' })
+      setDialog({
+        mode: 'add',
+        bbox: fitted.bbox,
+        clamped: fitted.clamped,
+        origin: 'link',
+        features: wanted.filter(f => offered.includes(f)),
+      })
     } else if (!fitted) {
       addToast({ type: 'warning', title: t('geodata.prefillInvalid') })
+    }
+    if (missing.length > 0) {
+      // An area without the feature would not give the link's purpose (e.g. a route) its data.
+      addToast({
+        type: 'warning',
+        title: t('geodata.prefillFeatureNotOffered', {
+          count: missing.length,
+          features: missing.map(featureLabel).join(', '),
+        }),
+        duration: 0,
+      })
     }
     setSearchParams(
       prev => {
         const next = new URLSearchParams(prev)
         next.delete(PREFILL_ADD_PARAM)
         next.delete(PREFILL_BBOX_PARAM)
+        next.delete(PREFILL_FEATURES_PARAM)
         return next
       },
       { replace: true },
     )
-  }, [prefillRequested, prefillReady, prefillRaw, maxSqDeg, canOpenDialog, setSearchParams, addToast, t])
+  }, [
+    prefillRequested,
+    prefillReady,
+    prefillRaw,
+    prefillFeaturesRaw,
+    offered,
+    maxSqDeg,
+    canOpenDialog,
+    setSearchParams,
+    addToast,
+    t,
+  ])
 
   const openTasks = () =>
     setSearchParams(prev => {
@@ -803,6 +849,7 @@ export default function AdminDataSubTab() {
           initialBBox={dialog.mode === 'add' ? dialog.bbox : undefined}
           initialBBoxClamped={dialog.mode === 'add' ? dialog.clamped : undefined}
           initialBBoxOrigin={dialog.mode === 'add' ? dialog.origin : undefined}
+          initialFeatures={dialog.mode === 'add' ? dialog.features : undefined}
           initialRectLabel={dialog.mode === 'add' ? dialog.rectLabel : undefined}
           initialRegionIds={dialog.mode === 'add' ? dialog.regionIds : undefined}
           initialPreset={dialog.preset}

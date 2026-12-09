@@ -180,6 +180,7 @@ describe('RoutePlannerPanel capability gates', () => {
       calculationError: {
         kind: 'routing',
         status: 'no_route',
+        engine: 'badrouter',
         source: 'segment',
         fromWaypointId: 'a',
         toWaypointId: 'b',
@@ -206,6 +207,7 @@ describe('RoutePlannerPanel capability gates', () => {
       calculationError: {
         kind: 'routing',
         status: 'no_data',
+        engine: 'badrouter',
         source: 'segment',
         fromWaypointId: 'a',
         toWaypointId: 'b',
@@ -214,7 +216,7 @@ describe('RoutePlannerPanel capability gates', () => {
       },
     })
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet sind keine Routing-Daten vorhanden')
+    expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BadRouter')
     const marks = screen.getAllByText('Keine Routing-Daten')
     expect(marks).toHaveLength(1)
     expect(screen.getByText('1.0000, 1.0000').parentElement?.parentElement).toContainElement(marks[0])

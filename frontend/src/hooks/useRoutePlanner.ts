@@ -95,11 +95,15 @@ export function routingFailureOf(result: unknown): RoutingFailure | null {
   return null
 }
 
+/** Router of the planner: the built-in one (BadRouter) or BRouter. */
+export type RoutingEngine = 'badrouter' | 'brouter'
+
 /**
  * Why the last route calculation failed, as shown in the planner panel.
- * - `routing`: a routing request failed. `source` is `segment` for the
- *   segment between `fromWaypointId` and `toWaypointId`, `saved_route` when
- *   a loaded route's line could not be recomputed (the saved line stays).
+ * - `routing`: a routing request failed. `engine` is the router that was
+ *   asked. `source` is `segment` for the segment between `fromWaypointId`
+ *   and `toWaypointId`, `saved_route` when a loaded route's line could not be
+ *   recomputed (the saved line stays; always with the built-in router).
  *   For `no_data`, `noDataWaypointIds` names the affected waypoints and
  *   `noDataPoints` holds every affected request point as [lat, lng].
  * - `unavailable`: the router is not available (already announced by a toast).
@@ -109,6 +113,7 @@ export type RouteCalculationError =
   | {
       kind: 'routing'
       status: RoutingFailureStatus
+      engine: RoutingEngine
       source: 'segment' | 'saved_route'
       fromWaypointId: string
       toWaypointId: string
@@ -125,6 +130,7 @@ export type RouteCalculationError =
  */
 function routingCalculationError(
   failure: RoutingFailure,
+  engine: RoutingEngine,
   source: 'segment' | 'saved_route',
   from: RouteWaypoint,
   to: RouteWaypoint,
@@ -136,6 +142,7 @@ function routingCalculationError(
   return {
     kind: 'routing',
     status: failure.status,
+    engine,
     source,
     fromWaypointId: from.id,
     toWaypointId: to.id,
@@ -193,8 +200,6 @@ export type RoutePlannerProfileState =
     }
 
 // ─── Internal state ───────────────────────────────────────────────────────────
-
-type RoutingEngine = 'badrouter' | 'brouter'
 
 interface RoutePlannerState {
   waypoints: RouteWaypoint[]
@@ -1134,7 +1139,15 @@ export function useRoutePlanner() {
           setState(s => ({
             ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
             isCalculating: false,
-            calculationError: routingCalculationError(failure, 'segment', from, to, points, i => waypointIds[i]),
+            calculationError: routingCalculationError(
+              failure,
+              engine,
+              'segment',
+              from,
+              to,
+              points,
+              i => waypointIds[i],
+            ),
           }))
           return
         }
@@ -1221,6 +1234,7 @@ export function useRoutePlanner() {
           isCalculating: false,
           calculationError: routingCalculationError(
             { status: 'error', pointIndices: [] },
+            engine,
             'segment',
             from,
             to,
@@ -1819,6 +1833,8 @@ export function useRoutePlanner() {
                   lazyFillInProgress: false,
                   calculationError: routingCalculationError(
                     failure,
+                    // A saved line is always recomputed with the built-in router.
+                    'badrouter',
                     'saved_route',
                     from,
                     to,

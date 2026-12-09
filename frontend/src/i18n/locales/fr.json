@@ -2382,9 +2382,9 @@
         "errorTitle": "L'itinéraire n'a pas pu être calculé",
         "errorDescription": "Réessaie ou relie les points de passage par un segment offroad.",
         "savedRouteKept": "Le tracé enregistré reste affiché tel quel.",
-        "noDataTitle": "Aucune donnée de routage n'est disponible pour cette zone",
+        "noDataTitle": "Aucune donnée de routage pour {{router}} dans cette zone",
         "noDataDescription": "L'administration de ce serveur peut ajouter des données de routage pour cette zone.",
-        "noDataAdminDescription": "Ajoute la zone sous <a>Admin › Données</a>, puis un itinéraire pourra être calculé ici."
+        "noDataAdminDescription": "Ajoute la zone avec la fonction « {{feature}} » sous <a>Admin › Données</a>, puis un itinéraire pourra être calculé ici."
       },
       "waypointNoRoutingData": "Aucune donnée de routage"
     },
@@ -10946,6 +10946,8 @@
       "failuresInRow_one": "{{count}} échec jusqu’ici.",
       "failuresInRow_other": "{{count}} échecs de suite.",
       "retryAt": "Prochaine tentative au plus tôt le {{time}}."
-    }
+    },
+    "prefillFeatureNotOffered_one": "Ce serveur ne propose pas la fonction « {{features}} ». Une nouvelle zone ne fournit donc pas ses données.",
+    "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données."
   }
 }

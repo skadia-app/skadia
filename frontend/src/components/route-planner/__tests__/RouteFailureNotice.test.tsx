@@ -26,6 +26,7 @@ function routingError(
   return {
     kind: 'routing',
     status,
+    engine: 'badrouter',
     source: 'segment',
     fromWaypointId: 'a',
     toWaypointId: 'b',
@@ -58,7 +59,7 @@ describe('RouteFailureNotice', () => {
 
   it.each([
     ['no_route', 'Keine Route gefunden'],
-    ['no_data', 'Für dieses Gebiet sind keine Routing-Daten vorhanden'],
+    ['no_data', 'Für dieses Gebiet fehlen die Routing-Daten für BadRouter'],
     ['brouter_unavailable', 'Routing-Dienst nicht erreichbar'],
     ['timeout', 'Berechnung hat zu lange gedauert'],
     ['error', 'Route konnte nicht berechnet werden'],
@@ -107,7 +108,23 @@ describe('RouteFailureNotice', () => {
       mockUser.isAdmin = true
       renderNotice(noData())
       const link = screen.getByRole('link', { name: 'Admin › Daten' })
-      expect(link).toHaveAttribute('href', `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3`)
+      expect(link).toHaveAttribute(
+        'href',
+        `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3&features=routing_badrouter`,
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'mit der Funktion „Routenplanung mit Vorschlägen (BadRouter)“',
+      )
+    })
+
+    it('names the router and its feature for BRouter', () => {
+      mockUser.isAdmin = true
+      renderNotice(noData({ engine: 'brouter' }))
+      expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BRouter')
+      expect(screen.getByRole('alert')).toHaveTextContent('mit der Funktion „Routenplanung (BRouter)“')
+      expect(screen.getByRole('link', { name: 'Admin › Daten' }).getAttribute('href')).toMatch(
+        /&features=routing_brouter$/,
+      )
     })
 
     it('covers every named point, also on a saved line', () => {
@@ -123,7 +140,7 @@ describe('RouteFailureNotice', () => {
       )
       expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
         'href',
-        `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,12,47.7`,
+        `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,12,47.7&features=routing_badrouter`,
       )
     })
 
@@ -137,7 +154,7 @@ describe('RouteFailureNotice', () => {
       mockUser.isAdmin = true
       renderNotice(noData({ noDataWaypointIds: [], noDataPoints: [] }))
       expect(screen.queryByRole('link')).not.toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet sind keine Routing-Daten vorhanden')
+      expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BadRouter')
     })
   })
 
