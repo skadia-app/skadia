@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
 )
 
 // reachabilityMessages carry no keyword for the write tool the test loads.
@@ -205,6 +206,37 @@ func TestFollowUpWriteToolsAreRegisteredWrites(t *testing.T) {
 		for _, name := range names {
 			if isWrite, ok := writes[name]; !ok || !isWrite {
 				t.Errorf("area %s: %q is not a registered write tool", area, name)
+			}
+		}
+	}
+}
+
+// TestEntityReadToolsMatchResolveEntity checks the entity lists against the
+// registry: entity types resolve_entity accepts and registered read tools.
+func TestEntityReadToolsMatchResolveEntity(t *testing.T) {
+	reg := newFixtureRegistry()
+	resolve, ok := reg.Get("resolve_entity")
+	if !ok {
+		t.Fatal("resolve_entity not registered")
+	}
+	var schema struct {
+		Properties struct {
+			EntityType struct {
+				Enum []string `json:"enum"`
+			} `json:"entity_type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(resolve.InputSchema, &schema); err != nil || len(schema.Properties.EntityType.Enum) == 0 {
+		t.Fatalf("resolve_entity schema without entity types: %v", err)
+	}
+	for entity, names := range agent.EntityReadTools() {
+		if !slices.Contains(schema.Properties.EntityType.Enum, entity) {
+			t.Errorf("entity type %q is not accepted by resolve_entity", entity)
+		}
+		for _, name := range names {
+			tool, ok := reg.Get(name)
+			if !ok || tool.Permission != tools.PermissionRead {
+				t.Errorf("entity %s: %q is not a registered read tool", entity, name)
 			}
 		}
 	}

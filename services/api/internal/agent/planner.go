@@ -12,6 +12,25 @@ var followUpWriteTools = map[string][]string{
 	"routing":         {"save_planned_route"},
 }
 
+// entityReadTools lists, per entity type of resolve_entity, read tools that
+// work on a resolved entity. Once resolve_entity has run for a type, they are
+// loaded for the following steps, so the model can look the entity up
+// without loading tools first.
+var entityReadTools = map[string][]string{
+	"activity": {"get_activity_detail", "get_gear_for_activity"},
+	"gear":     {"get_gear_stats", "gear_component_detail", "query_gear_maintenance"},
+	"segment":  {"query_segments"},
+}
+
+// EntityReadTools returns a copy of the read tools per entity type.
+func EntityReadTools() map[string][]string {
+	out := make(map[string][]string, len(entityReadTools))
+	for entity, names := range entityReadTools {
+		out[entity] = append([]string(nil), names...)
+	}
+	return out
+}
+
 // FollowUpWriteTools returns a copy of the follow-up write tools per area.
 func FollowUpWriteTools() map[string][]string {
 	out := make(map[string][]string, len(followUpWriteTools))
