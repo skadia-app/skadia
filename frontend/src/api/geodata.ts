@@ -806,6 +806,18 @@ export const GEO_REQUEST_API_ERRORS = {
 /** Longest note of a request or a decision, in characters. */
 export const GEO_REQUEST_NOTE_MAX = 1000
 
+/** A catalogue region as every signed-in user may request it (`GET /geodata/catalog`). */
+export type GeoUserCatalogEntry = Omit<GeoCatalogEntry, 'size_mb' | 'source_missing'> & {
+  /** Functions the region's area has or is being prepared for; empty when it is no area. */
+  area_features: GeoFeature[]
+}
+
+export const GEODATA_USER_CATALOG_KEY = ['geodata-user-catalog'] as const
+
+export async function fetchRequestableRegions(): Promise<GeoUserCatalogEntry[]> {
+  return (await apiClient<GeoUserCatalogEntry[] | null>('/geodata/catalog')) ?? []
+}
+
 export const GEODATA_REQUESTS_KEY = ['geodata-requests'] as const
 export const GEODATA_ADMIN_REQUESTS_KEY = ['geodata-admin-requests'] as const
 

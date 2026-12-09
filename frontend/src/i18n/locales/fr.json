@@ -11157,14 +11157,16 @@
         "withdrawFailed": "Impossible de retirer la demande."
       },
       "dialog": {
-        "title": "Demander une région",
-        "intro": "Dessine l'extrait pour lequel tu as besoin de géodonnées. Les administrateurs décident, et tu recevras une notification.",
+        "title": "Demander une zone",
+        "intro": "Choisis une région dans la liste ou dessine l'extrait pour lequel tu as besoin de géodonnées. Les administrateurs décident, et tu recevras une notification.",
         "note": "Note pour les administrateurs (facultative)",
         "notePlaceholder": "Pourquoi as-tu besoin de ces données ?",
         "noteHint": "Seuls les administrateurs voient l'extrait et la note.",
         "submit": "Envoyer la demande",
         "sent": "Demande envoyée",
-        "sentMessage": "Tu recevras une notification dès que les administrateurs auront décidé."
+        "sentMessage": "Tu recevras une notification dès que les administrateurs auront décidé.",
+        "installed": "déjà une zone",
+        "present": "Cette zone a déjà : {{features}}. Demande au moins une fonction qui manque encore."
       },
       "errors": {
         "limit": "Tu as déjà {{max}} demandes en attente. Retires-en une ou attends la décision des administrateurs.",
