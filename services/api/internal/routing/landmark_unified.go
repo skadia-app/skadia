@@ -3,6 +3,7 @@ package routing
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -207,6 +208,10 @@ func cleanupCheckpoints(tileDir string) {
 // runs budget Dijkstras, places flank landmarks.
 // pool is required for OSM crossing queries. Pass nil to skip crossing detection
 // (falls back to legacy BBox+Farthest strategy).
+//
+// Tiles a set cannot be written to do not stop the other tiles or sets; the
+// function then returns an error after the last set and keeps the
+// checkpoints, so that a retry on the same tiles only writes again.
 func RunUnifiedLandmarkPreprocessing(
 	ctx context.Context,
 	tileDir string,
@@ -387,7 +392,11 @@ func RunUnifiedLandmarkPreprocessing(
 	totalDijkstras := NumLandmarkSets * meta.LandmarkCount
 	var globalDone atomic.Int64
 
-	// 3. Process each set SEQUENTIALLY
+	// 3. Process each set SEQUENTIALLY. A set whose write leaves tiles
+	// without it does not stop the later sets: the tiles written so far
+	// keep all sets that could be written (a rewrite replaces the whole
+	// file), and the failures are returned after the last set.
+	var writeErrs []error
 	for setIdx := range NumLandmarkSets {
 		lcfg := LandmarkCostConfigs[setIdx]
 		setCfg := BuildLandmarkCostConfig(lcfg, BuildLandmarkEdgeCostClosure())
@@ -475,7 +484,8 @@ func RunUnifiedLandmarkPreprocessing(
 
 		progressFn(fmt.Sprintf("writing set %d", setIdx), setIdx, NumLandmarkSets)
 		if err := graph.WriteLandmarkSectionsForSet(tileDir, tiles, meta, sectionID, tileDistArrays); err != nil {
-			return nil, fmt.Errorf("write sections set %d: %w", setIdx, err)
+			slog.Warn("landmark set not written to every tile", "set", setIdx, "error", err)
+			writeErrs = append(writeErrs, fmt.Errorf("write sections set %d: %w", setIdx, err))
 		}
 		tileDistArrays = nil
 		debug.FreeOSMemory()
@@ -486,6 +496,13 @@ func RunUnifiedLandmarkPreprocessing(
 
 	// 4. Cleanup
 	csr.Close()
+	if len(writeErrs) > 0 {
+		// The checkpoints stay: a retry on the same tiles only writes them
+		// again instead of repeating the Dijkstras.
+		slog.Warn("unified landmark preprocessing incomplete: checkpoints kept for the retry",
+			"failed_sets", len(writeErrs), "elapsed", time.Since(t0).Round(time.Second))
+		return nil, errors.Join(writeErrs...)
+	}
 	cleanupCheckpoints(tileDir)
 
 	slog.Info("unified landmark preprocessing complete",
