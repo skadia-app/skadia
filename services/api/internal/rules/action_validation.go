@@ -142,6 +142,7 @@ func normalizeActionMaps(actions []ruleActionMap, tagNameByID map[string]string)
 		if err := validateRuleActionParams(action, fmt.Sprintf("actions[%d]", i)); err != nil {
 			return nil, err
 		}
+		lowercaseReferenceID(action)
 		actionName, _ := action["action"].(string)
 		if modifier, stateKey, value, ok := modifierWriteFromAction(action); ok {
 			if state := states[stateKey]; state.seen && state.value != value {
@@ -273,6 +274,27 @@ func validateWebhookURLSyntax(raw string) error {
 		return errors.New("must not contain credentials")
 	}
 	return nil
+}
+
+// referenceParams names the id parameter of each action that references a
+// row of the user.
+var referenceParams = map[string]string{
+	"add_tag": "tag_id", "remove_tag": "tag_id", "set_gear": "gear_id", "run_task": "schedule_id",
+}
+
+// lowercaseReferenceID stores a canonical UUID reference in lower case, the
+// form the database returns, so that comparisons with stored ids and the
+// text search for tag ids match whatever case the client sent.
+func lowercaseReferenceID(action ruleActionMap) {
+	name, _ := action["action"].(string)
+	key, ok := referenceParams[name]
+	if !ok {
+		return
+	}
+	params, _ := action["params"].(map[string]any)
+	if id, ok := params[key].(string); ok && isCanonicalUUID(id) {
+		params[key] = strings.ToLower(id)
+	}
 }
 
 // isCanonicalUUID accepts only the hyphenated 36-character form (either
@@ -453,15 +475,8 @@ func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs, gear
 		for _, action := range list {
 			name, _ := action["action"].(string)
 			params, _ := action["params"].(map[string]any)
-			var key string
-			switch name {
-			case "add_tag", "remove_tag":
-				key = "tag_id"
-			case "set_gear":
-				key = "gear_id"
-			case "run_task":
-				key = "schedule_id"
-			default:
+			key, ok := referenceParams[name]
+			if !ok {
 				continue
 			}
 			raw, _ := params[key].(string)
