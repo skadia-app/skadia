@@ -10310,8 +10310,6 @@
       "actions": {
         "confirm": "Bestätigen",
         "undo": "Rückgängig",
-        "details": "Details",
-        "hideDetails": "Details ausblenden",
         "apply": "Übernehmen",
         "ignore": "Ignorieren",
         "retry": "Erneut versuchen",
@@ -10373,16 +10371,6 @@
       "applyDem": "Höhenmodell anwenden",
       "applyRecording": "Aufgezeichnete Höhe wiederherstellen"
     },
-    "details": {
-      "title": "Details zur Prüfung",
-      "source": "Quelle",
-      "value": "Wert",
-      "quality": "Qualität",
-      "reasons": "Hinweise",
-      "fileOrigin": "Herkunft des importierten Werts",
-      "current": "Aktuell",
-      "method": "Berechnung"
-    },
     "derived": {
       "charts_one": "Diagramme: {{fields}} folgt der gewählten Quelle.",
       "charts_other": "Diagramme: {{fields}} folgen der gewählten Quelle.",
@@ -10400,7 +10388,25 @@
     "badge": {
       "computed": "berechnet"
     },
-    "recomputePending": "Abgeleitete Werte (Bestzeiten, Segmente, Anstiege) werden neu berechnet …",
+    "marker": {
+      "hint": "Wert wirkt unplausibel",
+      "fallback": "Gewählte Quelle nicht verfügbar",
+      "auto": "Automatisch korrigiert",
+      "deviceRule": "Per Geräteregel korrigiert"
+    },
+    "summary": {
+      "hints_one": "{{count}} Wert wirkt unplausibel",
+      "hints_other": "{{count}} Werte wirken unplausibel",
+      "fallback_one": "{{count}} gewählte Quelle nicht verfügbar",
+      "fallback_other": "{{count}} gewählte Quellen nicht verfügbar",
+      "auto_one": "{{count}} automatisch korrigiert",
+      "auto_other": "{{count}} automatisch korrigiert",
+      "deviceRule_one": "{{count}} per Geräteregel korrigiert",
+      "deviceRule_other": "{{count}} per Geräteregel korrigiert",
+      "recompute": "Werte werden aktualisiert …",
+      "review": "Prüfen"
+    },
+    "recomputePending": "Die Werte der Aktivität werden aktualisiert …",
     "pollingStopped": "Status wird nicht mehr automatisch aktualisiert",
     "deviceRule": {
       "offerStrict": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden?",

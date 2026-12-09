@@ -2,7 +2,9 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
 import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
+import { ValueReviewMarker } from '@/components/activity/ValueReviewSummary'
 import { sourceKey } from '@/lib/valueCheckLabels'
+import { valueReviewItem } from '@/lib/valueReview'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
@@ -30,6 +32,8 @@ interface StatItem {
   /** Smaller secondary value shown below the primary (e.g. speed below pace) */
   secondary?: string
   badge?: ReactNode
+  /** Value check state marker next to the label. */
+  marker?: ReactNode
   title?: string
 }
 
@@ -80,6 +84,13 @@ export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGr
       </span>
     )
   }
+  // Open item or running change of the metric: a small marker next to the
+  // label; the reasons and actions are in the source selection.
+  const reviewMarker = (metric: ValueMetricName): ReactNode => {
+    const state = valueCheck?.[metric]
+    const item = state ? valueReviewItem(metric, state) : null
+    return item ? <ValueReviewMarker item={item} /> : undefined
+  }
   const elevationBadge = isDEM ? (
     <span
       className="text-xs text-emerald-600 dark:text-emerald-400 ml-1 font-normal"
@@ -91,24 +102,39 @@ export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGr
     computedBadge('elevation')
   )
 
+  const elevationMarker = reviewMarker('elevation')
+  const ascent = gain ?? (loss == null && elevationMarker ? `+${formatElevation(0, unitOptions)}` : null)
+
   const stats: (StatItem | null)[] = [
     {
       label: t('activityStats.distance'),
       value: formatDistance(net.distanceM, unitOptions),
       badge: computedBadge('distance'),
+      marker: reviewMarker('distance'),
     },
     { label: t('activityStats.duration'), value: formatDuration(activity.elapsed_time_s ?? 0) },
     {
       label: t('activityStats.movingTime'),
       value: activity.moving_time_s ? formatDuration(activity.moving_time_s) : null,
       badge: computedBadge('moving_time'),
+      marker: reviewMarker('moving_time'),
     },
+    // One elevation marker: at the ascent, or at the descent when the ascent
+    // tile is hidden (no net ascent), so it is shown and announced once. With
+    // neither tile to show, a zero ascent stays visible as long as the marker
+    // has something to say. The DEM label follows the marker's tile.
     {
       label: t('activityStats.ascent'),
-      value: gain,
+      value: ascent,
       badge: elevationBadge,
+      marker: ascent ? elevationMarker : undefined,
     },
-    { label: t('activityStats.descent'), value: loss, badge: isDEM ? undefined : computedBadge('elevation') },
+    {
+      label: t('activityStats.descent'),
+      value: loss,
+      badge: ascent ? (isDEM ? undefined : computedBadge('elevation')) : elevationBadge,
+      marker: ascent ? undefined : elevationMarker,
+    },
 
     // Pace-native sports show pace primary plus speed secondary.
     activity.avg_speed_ms != null
@@ -358,10 +384,11 @@ export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGr
           : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4'
       }
     >
-      {visible.map(({ label, value, secondary, badge, title }) => (
+      {visible.map(({ label, value, secondary, badge, marker, title }) => (
         <div key={label} className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-          <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1" title={title}>
-            {label}
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1 flex items-center gap-1.5">
+            <span title={title}>{label}</span>
+            {marker}
           </div>
           <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
             {value}

@@ -6,7 +6,7 @@ import ActivityActionBar from '@/components/activity/ActivityActionBar'
 import ActivityContextCard from '@/components/activity/ActivityContextCard'
 import ActivitySourceTabs from '@/components/activity/ActivitySourceTabs'
 import { StatsGrid } from '@/components/activity/StatsGrid'
-import { ValueCheckNotice } from '@/components/activity/ValueCheckNotice'
+import { ValueReviewSummary } from '@/components/activity/ValueReviewSummary'
 
 interface ActivityOverviewProps {
   activity: Activity
@@ -68,14 +68,8 @@ export default function ActivityOverview({
           </div>
         )}
 
-        {valueCheck && (
-          <ValueCheckNotice
-            key={activity.id}
-            activity={activity}
-            valueCheck={valueCheck}
-            recordingGroup={recordingGroup}
-          />
-        )}
+        {/* Reasons and actions are in the source selection further down. */}
+        {valueCheck && <ValueReviewSummary valueCheck={valueCheck} />}
       </div>
     </section>
   )

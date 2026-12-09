@@ -11,8 +11,8 @@ import type {
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatDuration } from '@/lib/utils'
 
-// Formatting helpers shared by the value notice (activity overview) and the
-// source selector (data corrections). Values are the stored totals: for
+// Formatting helpers of the source selector (data corrections) and the
+// value check summary at the activity metrics. Values are the stored totals: for
 // distance and elevation they include lift distance/ascent, which the
 // headline metrics subtract.
 
@@ -107,7 +107,7 @@ export const NATURAL_SOURCE: Record<ValueMetricName, ValueSource> = {
 
 /** A user decision as far as the device-rule offer is concerned. */
 export type UserDecisionAction =
-  /** A source chosen in the notice (Übernehmen) or the selector. */
+  /** A source chosen in the selector (Übernehmen of a hint, or an option). */
   | { kind: 'choose'; source: ValueSource }
   /** Ignorieren of a hint with this verdict. */
   | { kind: 'ignore'; verdict: ValueVerdict | null }

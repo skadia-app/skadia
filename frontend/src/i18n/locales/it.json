@@ -10310,8 +10310,6 @@
       "actions": {
         "confirm": "Conferma",
         "undo": "Annulla",
-        "details": "Dettagli",
-        "hideDetails": "Nascondi dettagli",
         "apply": "Applica",
         "ignore": "Ignora",
         "retry": "Riprova",
@@ -10373,16 +10371,6 @@
       "applyDem": "Applica il modello altimetrico",
       "applyRecording": "Ripristina l'altitudine registrata"
     },
-    "details": {
-      "title": "Dettagli del controllo",
-      "source": "Fonte",
-      "value": "Valore",
-      "quality": "Qualità",
-      "reasons": "Note",
-      "fileOrigin": "Origine del valore importato",
-      "current": "Attuale",
-      "method": "Metodo"
-    },
     "derived": {
       "charts_one": "Grafici: {{fields}} segue la fonte scelta.",
       "charts_other": "Grafici: {{fields}} seguono la fonte scelta.",
@@ -10400,7 +10388,25 @@
     "badge": {
       "computed": "calcolato"
     },
-    "recomputePending": "I valori derivati (migliori prestazioni, segmenti, salite) vengono ricalcolati …",
+    "marker": {
+      "hint": "Il valore sembra poco plausibile",
+      "fallback": "Fonte scelta non disponibile",
+      "auto": "Correzione automatica",
+      "deviceRule": "Correzione tramite regola del dispositivo"
+    },
+    "summary": {
+      "hints_one": "{{count}} valore sembra poco plausibile",
+      "hints_other": "{{count}} valori sembrano poco plausibili",
+      "fallback_one": "{{count}} fonte scelta non disponibile",
+      "fallback_other": "{{count}} fonti scelte non disponibili",
+      "auto_one": "{{count}} valore corretto automaticamente",
+      "auto_other": "{{count}} valori corretti automaticamente",
+      "deviceRule_one": "{{count}} valore corretto tramite regola del dispositivo",
+      "deviceRule_other": "{{count}} valori corretti tramite regola del dispositivo",
+      "recompute": "Aggiornamento dei valori in corso …",
+      "review": "Verifica"
+    },
+    "recomputePending": "I valori dell'attività vengono aggiornati …",
     "pollingStopped": "Lo stato non viene più aggiornato automaticamente",
     "deviceRule": {
       "offerStrict": "Applicare questa correzione a tutte le future attività di questo dispositivo?",

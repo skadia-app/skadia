@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity } from '@/api/types'
 import type { ValueCheck, ValueMetricState, ValueSource } from '@/api/valueCheck'
@@ -162,5 +162,93 @@ describe('StatsGrid value sources', () => {
     rerender(<StatsGrid activity={activity()} valueCheck={valueCheck({ elevation: 'dem' })} />)
     expect(screen.getByText('DEM')).toBeInTheDocument()
     expect(screen.queryByText('computed')).not.toBeInTheDocument()
+  })
+})
+
+describe('StatsGrid value check markers', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+
+  const tile = (label: string) => screen.getByText(label).closest('div.rounded-lg') as HTMLElement
+
+  it('shows no marker while nothing is open or running', () => {
+    render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} />)
+    expect(document.querySelector('[data-review]')).toBeNull()
+  })
+
+  it('marks each affected tile with a quiet dot or spinner and the state as its label', () => {
+    const vc = valueCheck({ distance: 'gps' })
+    vc.distance = { ...vc.distance, decision: { source: 'gps', origin: 'auto' }, review_state: 'open' }
+    vc.moving_time = { ...vc.moving_time, verdict: 'notable', review_state: 'open' }
+    vc.elevation = {
+      ...vc.elevation,
+      transition: { target_source: 'dem', clear: false, state: 'pending', failed_code: null, requested_at: 'x' },
+    }
+    render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={vc} />)
+
+    const distance = within(tile('Distance')).getByRole('img', { name: 'Corrected automatically' })
+    expect(distance).toHaveAttribute('title', 'Corrected automatically')
+    expect(distance.querySelector('.border-accent-DEFAULT')).not.toBeNull()
+    const moving = within(tile('Moving time')).getByRole('img', { name: 'Value looks implausible' })
+    expect(moving.querySelector('.bg-amber-600')).not.toBeNull()
+    // Elevation covers ascent and descent: one marker, at the ascent.
+    expect(within(tile('Ascent')).getByRole('img', { name: 'Elevation is being changed …' })).toBeInTheDocument()
+    expect(within(tile('Descent')).queryByRole('img')).toBeNull()
+    // No marker on unrelated tiles, no tinted tile.
+    expect(within(tile('Duration')).queryByRole('img')).toBeNull()
+    expect(tile('Distance').className).not.toMatch(/bg-/)
+  })
+
+  it('puts the elevation marker at the descent when there is no ascent tile', () => {
+    const vc = valueCheck({})
+    vc.elevation = { ...vc.elevation, verdict: 'notable', review_state: 'open' }
+    // Lift ascent covers the whole gain: no net ascent, the ascent tile is hidden.
+    render(
+      <StatsGrid
+        activity={activity({ elevation_gain_m: 300, lift_ascent_m: 300, elevation_loss_m: 120 })}
+        valueCheck={vc}
+      />,
+    )
+    expect(screen.queryByText('Ascent')).not.toBeInTheDocument()
+    expect(within(tile('Descent')).getAllByRole('img', { name: 'Value looks implausible' })).toHaveLength(1)
+  })
+
+  it('keeps the elevation marker when neither ascent nor descent has a value', () => {
+    const vc = valueCheck({})
+    vc.elevation = { ...vc.elevation, verdict: 'notable', review_state: 'open' }
+    render(<StatsGrid activity={activity({ elevation_gain_m: 0, elevation_loss_m: 0 })} valueCheck={vc} />)
+    const ascent = within(tile('Ascent'))
+    expect(ascent.getAllByRole('img', { name: 'Value looks implausible' })).toHaveLength(1)
+    expect(ascent.getByText('+0 ft')).toBeInTheDocument()
+    expect(screen.queryByText('Descent')).not.toBeInTheDocument()
+  })
+
+  it('shows no ascent tile without a marker when there is no elevation at all', () => {
+    render(<StatsGrid activity={activity({ elevation_gain_m: 0, elevation_loss_m: 0 })} valueCheck={valueCheck({})} />)
+    expect(screen.queryByText('Ascent')).not.toBeInTheDocument()
+    expect(screen.queryByText('Descent')).not.toBeInTheDocument()
+  })
+
+  it('carries the DEM label to the descent when the ascent tile is hidden', () => {
+    render(
+      <StatsGrid
+        activity={activity({ elevation_gain_m: 300, lift_ascent_m: 300, elevation_loss_m: 120 })}
+        valueCheck={valueCheck({ elevation: 'dem' })}
+      />,
+    )
+    expect(screen.queryByText('Ascent')).not.toBeInTheDocument()
+    expect(within(tile('Descent')).getByText('DEM')).toBeInTheDocument()
+  })
+
+  it('marks a failed change in red', () => {
+    const vc = valueCheck({})
+    vc.distance = {
+      ...vc.distance,
+      transition: { target_source: 'gps', clear: false, state: 'failed', failed_code: 'no_gps', requested_at: 'x' },
+    }
+    render(<StatsGrid activity={activity()} valueCheck={vc} />)
+    const marker = within(tile('Distance')).getByRole('img', { name: 'Distance could not be changed' })
+    expect(marker.querySelector('.bg-red-500')).not.toBeNull()
   })
 })

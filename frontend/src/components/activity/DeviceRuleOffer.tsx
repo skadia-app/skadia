@@ -3,7 +3,7 @@ import { Cpu } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { listDeviceValueRules, putDeviceValueRule, type ValueMetricName, type ValuePolicy } from '@/api/valueCheck'
-import { linkButtonXs, noticeFrame, primaryButtonXs } from '@/components/activity/valueCheckStyles'
+import { linkButtonXs, primaryButtonXs } from '@/components/activity/valueCheckStyles'
 import {
   DeviceRuleApplyDialog,
   DeviceRuleApplyStatus,
@@ -89,8 +89,9 @@ export function DeviceRuleOffer({ deviceId, metric, policy, activityId, onDismis
 
   const offer = t(policy === 'strict' ? 'valueCheck.deviceRule.offerStrict' : 'valueCheck.deviceRule.offerTrust')
   return (
-    <div className={cn(noticeFrame.neutral, 'flex items-start gap-2.5 px-3 py-2 text-sm')}>
-      <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-accent-DEFAULT" aria-hidden="true" />
+    // A quiet line inside the metric group, no frame: the group already is the card.
+    <div className="flex items-start gap-2 px-2 pt-1 text-sm">
+      <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="text-neutral-800 dark:text-neutral-200">{offer}</p>
         {replaced && (
