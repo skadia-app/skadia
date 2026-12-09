@@ -194,6 +194,27 @@ func CellsFor(kind CellKind, b BBox) []Cell {
 	return cells
 }
 
+// CellAt returns the cell of kind that contains the point (lon, lat): per
+// axis the corner is floor(v/step)·step, so a point on a cell border belongs
+// to the cell north or east of it, the cell the routers open for it. The
+// north pole and the antimeridian (lat 90, lon 180) fall into the last cell
+// of their axis. ok is false for routing_landmarks, an unknown kind, NaN, and
+// coordinates outside −180 … 180 / −90 … 90.
+func CellAt(kind CellKind, lon, lat float64) (Cell, bool) {
+	step := kind.StepDegrees()
+	if step == 0 || !(lon >= -180 && lon <= 180) || !(lat >= -90 && lat <= 90) {
+		return Cell{}, false
+	}
+	return Cell{Kind: kind, Lat: gridCorner(lat, step, 90), Lon: gridCorner(lon, step, 180)}, true
+}
+
+// gridCorner returns the corner of the cell on a grid of step degrees that
+// contains v, at most limit−step.
+func gridCorner(v float64, step, limit int) int {
+	s := float64(step)
+	return int(math.Min(math.Floor(v/s)*s, float64(limit-step)))
+}
+
 // gridRange returns the first and last cell corner on a grid of step
 // degrees whose cells intersect the open interval (lo, hi), clamped to
 // [min, max−step].
