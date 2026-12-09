@@ -104,18 +104,12 @@ func (s *steps) landmarks(ctx context.Context, rep tasks.Reporter, wrote map[Cel
 	if err != nil {
 		return false, err
 	}
-	// Checkpoints of a stopped preprocessing are reused only for the same
-	// tiles: the failed row names the version it was computing.
 	row, ok := rows[LandmarksCell]
-	sameTiles := ok && row.State == ArtifactFailed && row.InputVersion != nil && *row.InputVersion == version
-	fresh := !sameTiles
-	failures := 0
-	if sameTiles {
-		failures = landmarkFailures(row.Error)
-	}
-	if retryAt, wait := landmarkRetryAt(row.Error, failures); wait && !run.forced() && time.Now().Before(retryAt) {
+	next := nextLandmarkAttempt(row, ok, version)
+	fresh, failures := !next.sameTiles, next.failures
+	if next.waiting(time.Now()) && !run.forced() {
 		slog.Info("geodata: landmark preprocessing backs off after repeated failures",
-			"failures", failures, "retry_at", retryAt)
+			"failures", failures, "retry_at", next.retryAt)
 		return false, nil
 	}
 
@@ -184,6 +178,110 @@ const (
 	landmarkMaxBackoff   = 16 * 24 * time.Hour
 	landmarkBackoffSlack = 12 * time.Hour
 )
+
+// landmarkAttempt is what the routing_landmarks row tells the next
+// preprocessing over the present tiles.
+type landmarkAttempt struct {
+	// sameTiles: the row failed on the present tiles (its version is the
+	// current one), so the checkpoints of a stopped preprocessing are
+	// reused and its failures count.
+	sameTiles bool
+	failures  int       // failures on the present tiles
+	retryAt   time.Time // the backoff ends (zero: no backoff)
+}
+
+// nextLandmarkAttempt reads row (ok false: no row) for the present tiles,
+// whose input version is version.
+func nextLandmarkAttempt(row Artifact, ok bool, version string) landmarkAttempt {
+	var a landmarkAttempt
+	a.sameTiles = ok && row.State == ArtifactFailed && row.InputVersion != nil && *row.InputVersion == version
+	if a.sameTiles {
+		a.failures = landmarkFailures(row.Error)
+	}
+	if t, wait := landmarkRetryAt(row.Error, a.failures); wait {
+		a.retryAt = t
+	}
+	return a
+}
+
+// waiting reports whether the preprocessing backs off at now.
+func (a landmarkAttempt) waiting(now time.Time) bool {
+	return !a.retryAt.IsZero() && now.Before(a.retryAt)
+}
+
+// LandmarkState is the state of the landmark data in the storage summary.
+type LandmarkState struct {
+	State string `json:"state"` // ArtifactPresent or ArtifactFailed
+	// Outdated: the present tiles changed since the data was computed (a
+	// failed row: since the failed attempt), as the landmark phase sees it.
+	Outdated bool       `json:"outdated"`
+	BuiltAt  *time.Time `json:"built_at"`
+	// Error is the last failure (CodeLandmarksFailed) or stop
+	// (CodeLandmarksStopped); nil while the data is present.
+	Error *LandmarkError `json:"error"`
+	// RetryAt is when an automatic run may try again after repeated
+	// failures; nil when it does not back off.
+	RetryAt *time.Time `json:"retry_at"`
+}
+
+// LandmarkError is the failure of the landmark data.
+type LandmarkError struct {
+	Code string `json:"code"`
+	// Params carries "failures": the failures on the same tiles, which
+	// the backoff counts.
+	Params map[string]any `json:"params"`
+	At     *time.Time     `json:"at"`
+}
+
+// landmarkState returns the state of the landmark data, nil when the
+// routing_landmarks row does not exist (never computed). Outdated and the
+// backoff follow the landmark phase (CellsToBuild, nextLandmarkAttempt);
+// the input version of the landmark data reads only the database, so the
+// environment of the versions does not matter.
+func landmarkState(ctx context.Context, q Querier) (*LandmarkState, error) {
+	cells := []string{LandmarksCell}
+	rows, err := ListArtifacts(ctx, q, KindRoutingLandmarks, cells)
+	if err != nil {
+		return nil, fmt.Errorf("landmark state: %w", err)
+	}
+	row, ok := rows[LandmarksCell]
+	if !ok {
+		return nil, nil
+	}
+	out := &LandmarkState{State: ArtifactPresent, BuiltAt: utcTime(row.BuiltAt)}
+	if row.State != ArtifactFailed {
+		st, err := CellsToBuild(ctx, q, VersionEnv{}, KindRoutingLandmarks, cells, nil)
+		if err != nil {
+			return nil, fmt.Errorf("landmark state: %w", err)
+		}
+		out.Outdated = len(st.Outdated) > 0
+		return out, nil
+	}
+	out.State = ArtifactFailed
+	vers, err := InputVersions(ctx, q, VersionEnv{}, KindRoutingLandmarks, cells, nil)
+	if err != nil {
+		return nil, fmt.Errorf("landmark state: %w", err)
+	}
+	next := nextLandmarkAttempt(row, true, vers[LandmarksCell])
+	out.Outdated = !next.sameTiles
+	if next.waiting(time.Now()) {
+		out.RetryAt = utcTime(&next.retryAt)
+	}
+	if row.Error != nil {
+		out.Error = &LandmarkError{Code: row.Error.Code, At: utcTime(row.Error.At),
+			Params: map[string]any{"failures": landmarkFailures(row.Error)}}
+	}
+	return out, nil
+}
+
+// utcTime returns t in UTC (nil for nil), so that the JSON times carry Z.
+func utcTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
 
 // landmarkFailures returns the failures on the same tiles that e counts
 // (its "failures" parameter); 0 when it has none.

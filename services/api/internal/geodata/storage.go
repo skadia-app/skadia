@@ -122,14 +122,17 @@ type StorageSummary struct {
 	// Intermediate is the space of the intermediate files per kind
 	// (ListIntermediate).
 	Intermediate []StorageIntermediate `json:"intermediate"`
+	// Landmarks is the state of the landmark data over all routing tiles;
+	// nil when it was never computed (no routing_landmarks row).
+	Landmarks *LandmarkState `json:"landmarks"`
 }
 
 // Storage summarises where the geodata space goes: free and total space per
 // file system, the present cells per kind, the present source files, the
 // extracts of rectangle areas, the size of the OSM tables, the OSM rows
-// without an area, the cells no area desires and the intermediate files. It
-// reads geo_artifacts as it is; files not recorded yet appear after an
-// InventoryPass.
+// without an area, the cells no area desires, the intermediate files and
+// the state of the landmark data. It reads geo_artifacts as it is; files
+// not recorded yet appear after an InventoryPass.
 func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) {
 	out := StorageSummary{FileSystems: v.FileSystems(), Kinds: []StorageKind{}}
 	if out.FileSystems == nil {
@@ -201,6 +204,9 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 	}
 	out.Unassigned = UnassignedGroups(arts, areas)
 	out.Intermediate = SummarizeIntermediate(ListIntermediate(v.Dirs, areas))
+	if out.Landmarks, err = landmarkState(ctx, q); err != nil {
+		return StorageSummary{}, fmt.Errorf("storage: %w", err)
+	}
 	return out, nil
 }
 
