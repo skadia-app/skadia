@@ -167,7 +167,8 @@ func TestStorage_UnassignedAndIntermediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{`"unassigned":[{"kind":"dem_cell","groups":[]}`,
-		`{"cells":["50_13","51_14"],"bytes":50,"adopted":true,"bbox":{"min_lon":13,"min_lat":50,"max_lon":15,"max_lat":52}}`,
+		`{"cells":["50_13","51_14"],"bytes":50,"adopted":true,"bbox":{"min_lon":13,"min_lat":50,"max_lon":15,"max_lat":52},` +
+			`"cleanup_requested":[],"cleanup_requested_at":null}`,
 		`"intermediate":[{"kind":"source","count":1,"bytes":70,"deletable":true}`} {
 		if !strings.Contains(string(b), key) {
 			t.Fatalf("JSON lacks %s: %s", key, b)

@@ -219,6 +219,13 @@ type UnassignedGroup struct {
 	Adopted bool `json:"adopted"`
 	// BBox is the union of the cells' boxes.
 	BBox BBox `json:"bbox"`
+	// CleanupRequested are the cells of the group an admin asked to delete
+	// that the next reconcile run has not deleted yet (in the order of
+	// Cells; empty when none).
+	CleanupRequested []string `json:"cleanup_requested"`
+	// CleanupRequestedAt is the time of the earliest of those requests;
+	// null when no cell of the group is requested.
+	CleanupRequestedAt *time.Time `json:"cleanup_requested_at"`
 }
 
 // UnassignedKind lists the unassigned groups of one kind.
@@ -295,7 +302,7 @@ func groupUnassigned(kind CellKind, arts []Artifact, desired map[string][]string
 			}
 		}
 		slices.SortFunc(members, cmpPos)
-		g := UnassignedGroup{Cells: make([]string, 0, len(members))}
+		g := UnassignedGroup{Cells: make([]string, 0, len(members)), CleanupRequested: []string{}}
 		for i, p := range members {
 			uc := cells[p]
 			g.Cells = append(g.Cells, uc.cell.ID())
@@ -304,6 +311,12 @@ func groupUnassigned(kind CellKind, arts []Artifact, desired map[string][]string
 			}
 			if uc.art.Origin != nil && *uc.art.Origin == OriginAdopted {
 				g.Adopted = true
+			}
+			if at := uc.art.CleanupRequestedAt; at != nil {
+				g.CleanupRequested = append(g.CleanupRequested, uc.cell.ID())
+				if g.CleanupRequestedAt == nil || at.Before(*g.CleanupRequestedAt) {
+					g.CleanupRequestedAt = at
+				}
 			}
 			b := uc.cell.BBox()
 			if i == 0 {

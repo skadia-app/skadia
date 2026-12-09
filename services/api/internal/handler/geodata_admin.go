@@ -116,6 +116,7 @@ func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Post("/geodata/areas/{id}/{action}", g.AreaAction)
 	r.Get("/geodata/storage", g.GetStorage)
 	r.Post("/geodata/cleanup", g.Cleanup)
+	r.Delete("/geodata/cleanup", g.WithdrawCleanup)
 	r.Post("/geodata/cleanup-intermediate", g.CleanupIntermediate)
 	r.Get("/geodata/defaults", g.GetDefaults)
 	r.Put("/geodata/defaults", g.PutDefaults)
@@ -1137,6 +1138,52 @@ func (g *GeodataHandler) Cleanup(w http.ResponseWriter, r *http.Request) {
 	}
 	g.requestRun(r.Context())
 	httputil.WriteJSON(w, http.StatusAccepted, cleanupRequested{Requested: n})
+}
+
+// withdrawCleanupRequest is the body of DELETE /cleanup.
+type withdrawCleanupRequest struct {
+	Kind  string   `json:"kind"`
+	Cells []string `json:"cells"`
+}
+
+// cleanupWithdrawn is the 200 body of DELETE /cleanup.
+type cleanupWithdrawn struct {
+	Withdrawn int `json:"withdrawn"`
+}
+
+// WithdrawCleanup takes back cleanup requests of cells of one kind that
+// the reconcile run has not carried out yet. Cells without a request are
+// skipped.
+// DELETE /api/v1/admin/geodata/cleanup {kind, cells} → 200 {withdrawn};
+// 422 cells_required for an empty list, invalid_cell or wrong_kind with
+// details.cell; 409 adoption pending.
+func (g *GeodataHandler) WithdrawCleanup(w http.ResponseWriter, r *http.Request) {
+	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
+		return
+	}
+	var req withdrawCleanupRequest
+	if !decodeGeodataBody(w, r, &req, false) {
+		return
+	}
+	if len(req.Cells) == 0 {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupCellsRequired,
+			"cells must name at least one cell", map[string]any{"kind": req.Kind})
+		return
+	}
+	n, err := geodata.WithdrawCellCleanup(r.Context(), g.DB, geodata.CellKind(req.Kind), req.Cells)
+	if ce, ok := errors.AsType[*geodata.CleanupError](err); ok {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, ce.Code, ce.Error(),
+			map[string]any{"cell": ce.Cell, "kind": req.Kind})
+		return
+	}
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, cleanupWithdrawn{Withdrawn: n})
 }
 
 // cleanupIntermediateRequest is the body of POST /cleanup-intermediate.
