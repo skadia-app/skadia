@@ -232,7 +232,12 @@ describe('BBoxPicker', () => {
     expect(south()).toHaveValue('46,2')
     expect(east()).toHaveValue('12,4')
     expect(north()).toHaveValue('46,9')
-    expect(screen.getByText(/Größe: 0,8 Quadratgrad \(höchstens 25\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Größe: 0,77 Quadratgrad \(höchstens 25\)/)).toBeInTheDocument()
+  })
+
+  it('keeps two significant digits for rectangles smaller than one square degree', () => {
+    render(<Controlled initial={{ min_lon: 11, min_lat: 46, max_lon: 11.1, max_lat: 46.1 }} />)
+    expect(screen.getByText(/Größe: 0,01 Quadratgrad \(höchstens 25\)/)).toBeInTheDocument()
   })
 
   it('emits a rectangle once all four fields parse, keeping the typed text', async () => {

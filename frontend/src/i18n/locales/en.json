@@ -10291,6 +10291,7 @@
       "oldAutoOff": "Map data {{age}} old, automatic updates off",
       "derivedFrom": "Routing data is based on map data from {{date}}",
       "derivedOutdated": "Routing data is based on older map data",
+      "derivedInputsChanged": "Routing data is outdated because its inputs changed, e.g. through an overlapping area",
       "slowUpdate": "An update takes about {{duration}}, longer than the schedule (every {{period}}): updated about every {{every}}",
       "nextAttempt": "next automatic attempt: {{time}}",
       "timeLimit": "Time limit for map work:",

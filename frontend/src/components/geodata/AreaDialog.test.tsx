@@ -739,6 +739,13 @@ describe('AreaDialog', () => {
       expect(screen.getByRole('note')).toHaveTextContent('Der Ausschnitt ist auf die erlaubte Größe verkleinert')
     })
 
+    it('drops the cut note once another rectangle is drawn', async () => {
+      renderDialog({ initialBBox: SMALL_RECT, initialBBoxClamped: true })
+      expect(screen.getByRole('note')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'draw large' }))
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    })
+
     it('names the activities when a rectangle around them was cut, and starts with the given name', () => {
       renderDialog({
         initialBBox: SMALL_RECT,

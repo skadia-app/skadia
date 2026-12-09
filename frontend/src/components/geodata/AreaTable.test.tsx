@@ -180,7 +180,10 @@ describe('AreaTable', () => {
     ])
     const r = row('Region A')
     expect(within(r).getByText('Kartendaten 7 Monate alt, automatische Updates aus')).toBeInTheDocument()
-    expect(within(r).getByText(/Routing-Daten basieren auf Kartendaten vom 21.04.2026/)).toBeInTheDocument()
+    expect(
+      within(r).getByText(/Routing-Daten sind veraltet, weil sich die Eingaben geändert haben/),
+    ).toBeInTheDocument()
+    expect(within(r).queryByText(/Kartendaten vom/)).not.toBeInTheDocument()
     expect(within(r).getByText(/2 von 28 Kategorien/)).toBeInTheDocument()
     await userEvent.click(within(r).getByRole('button', { name: 'alle Kategorien' }))
     expect(h.onAction).toHaveBeenCalledWith(expect.anything(), 'all_categories')

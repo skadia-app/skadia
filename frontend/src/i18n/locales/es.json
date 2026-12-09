@@ -10291,6 +10291,7 @@
       "oldAutoOff": "Datos cartográficos de hace {{age}}, actualizaciones automáticas desactivadas",
       "derivedFrom": "Los datos de enrutamiento se basan en los datos cartográficos del {{date}}",
       "derivedOutdated": "Los datos de enrutamiento se basan en datos cartográficos más antiguos",
+      "derivedInputsChanged": "Los datos de enrutamiento están desactualizados porque sus entradas han cambiado, p. ej. por un área superpuesta",
       "slowUpdate": "Una actualización tarda unos {{duration}}, más que la programación (cada {{period}}): se actualiza aproximadamente cada {{every}}",
       "nextAttempt": "próximo intento automático: {{time}}",
       "timeLimit": "Límite de tiempo del trabajo cartográfico:",
