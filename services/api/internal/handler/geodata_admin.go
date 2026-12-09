@@ -263,6 +263,20 @@ func (g *GeodataHandler) requestRun(ctx context.Context) {
 	}
 }
 
+// offlineSettings reads the offline map settings from g.Settings (the
+// registered defaults without one).
+func (g *GeodataHandler) offlineSettings() geodata.OfflineSettings {
+	if g.Settings == nil {
+		return geodata.OfflineSettings{}
+	}
+	return geodata.OfflineSettings{Source: g.Settings}
+}
+
+// offlineStorageEnv is the environment of the offline map's storage view.
+func (g *GeodataHandler) offlineStorageEnv() geodata.OfflineStorageEnv {
+	return geodata.OfflineStorageEnv{Store: g.Offline.Store, Legacy: g.Offline.Legacy, Settings: g.offlineSettings()}
+}
+
 // requestOfflineRun asks for a run of geodata.offline_map.
 func (g *GeodataHandler) requestOfflineRun(ctx context.Context, mode tasks.RequestMode) (tasks.RequestResult, error) {
 	if g.Offline.RequestRun != nil {
@@ -956,6 +970,12 @@ func (g *GeodataHandler) GetStorage(w http.ResponseWriter, r *http.Request) {
 		writeGeodataError(w, r, err)
 		return
 	}
+	off, err := geodata.LoadOfflineStorage(ctx, g.DB, g.offlineStorageEnv())
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	s.Offline = &off
 	adopted, err := g.adopted(ctx)
 	if err != nil {
 		writeGeodataError(w, r, fmt.Errorf("read geodata adoption: %w", err))
