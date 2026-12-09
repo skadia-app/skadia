@@ -55,9 +55,11 @@ const (
 )
 
 // Notification keys and category of a planned change. Every one names the
-// area with {label, area_id, kind, region_id} (kind and region_id null when
-// unknown; region_id is the catalogue region of a catalogue area, so that
-// the area can be shown by its localized name). Applied and skipped add
+// area with {label, area_id, kind, region_id, iso, label_default} (kind and
+// region_id null when unknown; region_id, iso and label_default name the
+// catalogue region of a catalogue area as the area view does, so that the
+// area can be shown by its localized name while it keeps the default
+// label). Applied and skipped add
 // {add_features, remove_features, auto_update, delete, reason}; applied
 // carries the effective change (what the area did not have or keep
 // already; auto_update null when unchanged) and run_requested (whether a
@@ -72,7 +74,7 @@ const (
 
 // MessagePlannedChangeRefused is the message of a run whose planned change
 // the rules of areas refused; params {label, area_id, kind, region_id,
-// reason, feature, requires}: reason is the code the API answers for the
+// iso, label_default, reason, feature, requires}: reason is the code the API answers for the
 // same edit (requirement_missing, feature_not_offered, no_feature, …),
 // feature and requires those of a feature refusal, else null.
 const MessagePlannedChangeRefused = "geodata.errors.planned_change_refused"
@@ -180,14 +182,26 @@ type changeSubject struct {
 	label, areaID, kind string
 }
 
-// subject names the area of p as planned: its label (the id without one)
-// and kind.
+// subject names the area of p as planned: its label and kind. Without a
+// planned label a catalogue area is named by its region's default label,
+// any other area by its id.
 func (p ChangeAreaParams) subject() changeSubject {
 	label := p.Label
 	if label == "" {
 		label = p.AreaID
+		if r, ok := subjectRegion(p.AreaID, p.Kind); ok {
+			label = r.Label
+		}
 	}
 	return changeSubject{label: label, areaID: p.AreaID, kind: p.Kind}
+}
+
+// subjectRegion is the catalogue region of a catalogue area.
+func subjectRegion(areaID, kind string) (osm.Region, bool) {
+	if kind != AreaKindCatalog {
+		return osm.Region{}, false
+	}
+	return osm.RegionByID(areaID)
 }
 
 // of names the area as it is now.
@@ -195,15 +209,21 @@ func (s changeSubject) of(a Area) changeSubject {
 	return changeSubject{label: a.Label, areaID: a.ID, kind: a.Kind}
 }
 
-// params returns {label, area_id, kind, region_id}.
+// params returns {label, area_id, kind, region_id, iso, label_default},
+// the naming fields of the area view: region_id, iso and label_default
+// (the label is the region's default, not one an admin gave) come from the
+// catalogue region of a catalogue area; null, [] and false without one.
 func (s changeSubject) params() map[string]any {
-	params := map[string]any{"label": s.label, "area_id": s.areaID, "kind": nil, "region_id": nil}
+	params := map[string]any{"label": s.label, "area_id": s.areaID, "kind": nil, "region_id": nil,
+		"iso": []string{}, "label_default": false}
 	if s.kind != "" {
 		params["kind"] = s.kind
 	}
-	if s.kind == AreaKindCatalog {
-		if r, ok := osm.RegionByID(s.areaID); ok {
-			params["region_id"] = r.ID
+	if r, ok := subjectRegion(s.areaID, s.kind); ok {
+		params["region_id"] = r.ID
+		params["label_default"] = s.label == r.Label
+		if r.ISO != nil {
+			params["iso"] = slices.Clone(r.ISO)
 		}
 	}
 	return params
