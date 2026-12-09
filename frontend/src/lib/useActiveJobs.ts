@@ -38,6 +38,22 @@ export function invalidateGeodataAreaQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['dem-region-status'] })
 }
 
+/** Whether the job is a run of the recompute that users start or schedule. */
+export function isUserRecomputeJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
+  return job.job_type === 'activity_recompute_all' || job.task_key === 'activities.recompute'
+}
+
+/**
+ * Refreshes what shows a user's recompute runs (the status of the reprocess
+ * page, the schedules and the run history); those views do not poll while
+ * nothing runs, so a run that starts or ends is announced here.
+ */
+export function invalidateRecomputeRunQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: ['recompute-status'] })
+  queryClient.invalidateQueries({ queryKey: ['user-task-schedules'] })
+  queryClient.invalidateQueries({ queryKey: ['user-task-runs'] })
+}
+
 export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: ActiveJob) {
   if (isGeodataAreaJob(job)) {
     invalidateGeodataAreaQueries(queryClient)
@@ -203,6 +219,11 @@ export function useActiveJobs() {
         const started = job.status === 'running' && !wasRunning
         const failed = wasRunning && job.status === 'failed'
         if (started || failed) invalidateGeodataAreaQueries(queryClient)
+      }
+      if (initializedRef.current && isUserRecomputeJob(job)) {
+        const started = job.status === 'running' && !wasRunning
+        const ended = job.status !== 'running' && (wasRunning || !prevJob)
+        if (started || ended) invalidateRecomputeRunQueries(queryClient)
       }
     }
 

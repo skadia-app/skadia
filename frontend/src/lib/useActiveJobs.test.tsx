@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import type { ActiveJob } from '@/api/jobs'
-import { invalidateQueriesForCompletedJob, isGeodataAreaJob } from './useActiveJobs'
+import { invalidateQueriesForCompletedJob, isGeodataAreaJob, isUserRecomputeJob, useActiveJobs } from './useActiveJobs'
+
+const jobsApi = vi.hoisted(() => ({ fetchActiveJobs: vi.fn() }))
+
+vi.mock('@/api/jobs', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/jobs')>()),
+  fetchActiveJobs: jobsApi.fetchActiveJobs,
+}))
 
 function makeJob(overrides: Partial<ActiveJob>): ActiveJob {
   return {
@@ -204,5 +213,64 @@ describe('geodata area runs', () => {
     expect(isGeodataAreaJob({ job_type: 'other', task_key: 'geodata.refresh' })).toBe(true)
     expect(isGeodataAreaJob({ job_type: 'geodata.reconcile' })).toBe(true)
     expect(isGeodataAreaJob({ job_type: 'osm_import' })).toBe(false)
+  })
+})
+
+describe('user recompute runs', () => {
+  it('recognises the bulk recompute by job type or task key', () => {
+    expect(isUserRecomputeJob({ job_type: 'activity_recompute_all' })).toBe(true)
+    expect(isUserRecomputeJob({ job_type: 'other', task_key: 'activities.recompute' })).toBe(true)
+    expect(isUserRecomputeJob({ job_type: 'activity_recompute' })).toBe(false)
+  })
+
+  it('refreshes status, schedules and history when a run starts and when it ends', async () => {
+    jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: [] })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useActiveJobs(), { wrapper })
+    await waitFor(() => expect(jobsApi.fetchActiveJobs).toHaveBeenCalled())
+    await waitFor(() => expect(queryClient.getQueryData(['active-jobs'])).toBeDefined())
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    act(() => {
+      queryClient.setQueryData(['active-jobs'], {
+        jobs: [makeJob({ id: 'bulk-1', job_type: 'activity_recompute_all', status: 'running' })],
+      })
+    })
+    await waitFor(() => expect(result.current.isAnyActive).toBe(true))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recompute-status'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['user-task-schedules'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['user-task-runs'] })
+
+    invalidateSpy.mockClear()
+    act(() => {
+      queryClient.setQueryData(['active-jobs'], {
+        jobs: [makeJob({ id: 'bulk-1', job_type: 'activity_recompute_all', status: 'completed' })],
+      })
+    })
+    await waitFor(() => expect(result.current.isAnyActive).toBe(false))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recompute-status'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['user-task-runs'] })
+  })
+
+  it('leaves the run views alone for other jobs', async () => {
+    jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: [] })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useActiveJobs(), { wrapper })
+    await waitFor(() => expect(queryClient.getQueryData(['active-jobs'])).toBeDefined())
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    act(() => {
+      queryClient.setQueryData(['active-jobs'], {
+        jobs: [makeJob({ id: 'osm-1', job_type: 'osm_import', status: 'running' })],
+      })
+    })
+    await waitFor(() => expect(result.current.isAnyActive).toBe(true))
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['recompute-status'] })
   })
 })
