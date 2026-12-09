@@ -254,9 +254,23 @@ func TestContinueOrBegin(t *testing.T) {
 		"new op":       {Rev: 3, RefreshAt: w.RefreshAt, Ops: append(slices.Clone(w.Ops), OpRedownloadIfTooOld)},
 	} {
 		got, cont := continueOrBegin(stored, w2)
-		if cont || len(got.Done) != 0 || got.Rev != w2.Rev || !slices.Equal(got.Ops, SortOps(w2.Ops)) {
+		if cont || len(got.Done) != 0 || got.Rev != w2.Rev || !slices.Equal(got.Ops, SortOps(w2.Ops)) || got.OSMChanged {
 			t.Fatalf("%s: %+v continued=%v", name, got, cont)
 		}
+	}
+
+	// An OSM change not reported yet stays with a continued attempt and
+	// carries over to a new one; an attempt not begun has none.
+	changed := stored
+	changed.OSMChanged = true
+	if got, _ := continueOrBegin(changed, w); !got.OSMChanged {
+		t.Fatalf("continued attempt lost the change: %+v", got)
+	}
+	if got, cont := continueOrBegin(changed, Work{Rev: 4}); cont || !got.OSMChanged || len(got.Done) != 0 {
+		t.Fatalf("new attempt: %+v continued=%v", got, cont)
+	}
+	if got, _ := continueOrBegin(Attempt{OSMChanged: true}, Work{Rev: 4}); got.OSMChanged {
+		t.Fatalf("change of an attempt not begun carried over: %+v", got)
 	}
 }
 
