@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -820,6 +822,49 @@ func TestUserService_StartUserRunAfterConcurrentClaim(t *testing.T) {
 	s := env.schedule(first.ScheduleID)
 	if string(s.Params) != `{"scope": ["geo"]}` || s.NextRunAt != nil {
 		t.Fatalf("running schedule changed: %+v params %s", s, s.Params)
+	}
+}
+
+// A direct start whose run an orderly shutdown stopped is due again at
+// once and keeps its params: a new start answers already_running, and the
+// next worker runs it again without notifying the owner of the stop.
+func TestUserService_DirectStartAfterShutdown(t *testing.T) {
+	env := newEngineTestEnv(t)
+	b := newBlocker(true)
+	def := env.registerUserTask("startsd", b.run, func(d *Definition) { d.Retry = []time.Duration{time.Hour} })
+	var notified atomic.Int32
+	a := env.engine("a")
+	a.hooks.NotifyUserRun = func(context.Context, pgx.Tx, UserRun) error { notified.Add(1); return nil }
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	start, err := a.StartUserRun(ctx, u, def.Key, []byte(`{"scope":["geo"]}`))
+	if err != nil || start.Status != StatusRequested {
+		t.Fatalf("start = %+v %v", start, err)
+	}
+	a.claimPass(ctx)
+	first := b.waitStart(t)
+	a.BeginShutdown(ctx)
+	waitFor(t, "shutdown completion", func() bool { st, _, _ := env.jobStatus(first); return st == "failed" })
+	s := env.schedule(start.ScheduleID)
+	if !s.Enabled || s.NextRunAt == nil || time.Since(*s.NextRunAt) > time.Minute || s.NextTrigger == nil ||
+		*s.NextTrigger != TriggerManual || s.RetryAttempt != 0 || string(s.Params) != `{"scope": ["geo"]}` {
+		t.Fatalf("direct start after shutdown = %+v params %s", s, s.Params)
+	}
+	other := env.engine("b")
+	other.hooks.NotifyUserRun = a.hooks.NotifyUserRun
+	res, err := other.StartUserRun(ctx, u, def.Key, []byte(`{"scope":["lifts"]}`))
+	if err != nil || res.Status != StatusAlreadyRunning || res.ScheduleID != start.ScheduleID {
+		t.Fatalf("start after shutdown = %+v %v", res, err)
+	}
+	other.claimPass(ctx)
+	second := b.waitStart(t)
+	if r := env.runs(start.ScheduleID); len(r) != 2 || r[1].id != second || r[1].triggeredBy != TriggerManual {
+		t.Fatalf("runs = %+v", r)
+	}
+	close(b.release)
+	waitFor(t, "second run done", func() bool { r := env.runs(start.ScheduleID); return r[1].status == "completed" })
+	if notified.Load() != 1 {
+		t.Fatalf("owner notices = %d, want 1 (the success, not the stop)", notified.Load())
 	}
 }
 
