@@ -479,7 +479,7 @@ func (r *UnifiedRouter) RouteVia(ctx context.Context, waypoints []LatLon,
 	for i, wp := range waypoints {
 		ve, err := r.snapToEdge(wp.Lat, wp.Lon, cfg)
 		if err != nil {
-			return nil, fmt.Errorf("waypoint %d: no passable edge within range", i)
+			return nil, fmt.Errorf("waypoint %d: no passable edge within range: %w", i, ErrNoRoute)
 		}
 		ves[i] = ve
 	}
