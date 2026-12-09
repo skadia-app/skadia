@@ -994,6 +994,42 @@ func TestOfflineRun_DiskCheckCountsArchivesInTheGrace(t *testing.T) {
 	}
 }
 
+// An admin's move request lifts the budget only while its move runs: a
+// request whose move could not start leaves the other work bounded.
+func TestOfflineRun_BudgetStaysWhileTheAdminMoveCannotStart(t *testing.T) {
+	h := newOmHarness(t)
+	h.area("om-row", omRow, 8, true)
+	h.mustRun(false)
+	// The target is the newest build; after the request the Monday build
+	// a move would take gets another schema major, so the move cannot
+	// start.
+	h.exec(`UPDATE geo_offline_state SET target_build = $1`, h.latest)
+	if err := RequestOfflineMove(h.ctx, h.tx, h.up); err != nil {
+		t.Fatal(err)
+	}
+	h.host.set(h.monday, synthOfflineArchive(t, []offlinemap.CellID{cellW, cellE, cellF}, 10, "5.0.0"))
+	fingerprint := func(c offlinemap.CellID) string { return *h.row(c.String()).Fingerprint }
+	old := map[offlinemap.CellID]string{cellW: fingerprint(cellW), cellE: fingerprint(cellE), cellF: fingerprint(cellF)}
+
+	// A shape change of the area (cause refresh) within a budget of one
+	// byte: one cell per run.
+	h.b.budgetBytes = 1
+	h.exec(`UPDATE geo_areas SET min_lon = 12.5 WHERE id = 'om-row'`)
+	h.mustRun(false)
+	n := 0
+	for c, fp := range old {
+		if fingerprint(c) != fp {
+			n++
+		}
+	}
+	if st := h.state(); st.MoveSince != nil || st.MoveRequestedAt == nil {
+		t.Fatalf("state = %+v, want the request kept and no move", st)
+	}
+	if n != 1 {
+		t.Fatalf("run rebuilt %d cells with the move not started, want 1", n)
+	}
+}
+
 func TestOfflineRun_WindowDefersAutomaticRuns(t *testing.T) {
 	h := newOmHarness(t)
 	h.area("om-wide", omWide, 9, true)
