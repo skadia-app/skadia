@@ -10166,7 +10166,7 @@
       "not_running": "La ejecución ya ha terminado.",
       "not_cancellable": "Esta ejecución no se puede cancelar.",
       "run_now_refused": "La tarea no se puede iniciar en este momento.",
-      "run_now_not_offered": "Esta programación solo se ejecuta tras las actualizaciones de los datos cartográficos y no se puede iniciar manualmente.",
+      "run_now_not_offered": "Esta programación solo se ejecuta con su evento y no se puede iniciar manualmente.",
       "run_at_in_past": "La hora ya ha pasado. Elige una posterior.",
       "engine_unavailable": "En este servidor no se están ejecutando jobs en segundo plano. Inténtalo de nuevo más tarde.",
       "body_too_large": "La solicitud es demasiado grande.",
@@ -11074,7 +11074,9 @@
     "afterMapUpdates": {
       "label": "Reprocesar las actividades afectadas tras las actualizaciones de los datos cartográficos",
       "hint": "Cuando el servidor carga nuevos datos cartográficos, tus actividades en las zonas modificadas se reprocesan a partir de los archivos originales, como mucho una vez al día. Solo se renuevan los análisis relacionados con el mapa, como cimas, lugares y superficies del camino. Con muchas actividades puede tardar un rato.",
-      "saveFailed": "No se pudo guardar el ajuste."
+      "saveFailed": "No se pudo guardar el ajuste.",
+      "lastRunTime": "Última ejecución: {{time}}",
+      "lastRunStatus": "Última ejecución: {{time}} · {{status}}"
     },
     "errors": {
       "schedule_limit": "Has alcanzado el número máximo de tareas programadas. Elimina una antes de programar otra.",
@@ -11086,7 +11088,7 @@
       "once_too_close": "Este momento está demasiado cerca de otra ejecución de esta tarea. Elige uno posterior.",
       "once_too_close_one": "Este momento está demasiado cerca de otra ejecución de esta tarea. Deja al menos {{count}} hora de margen.",
       "once_too_close_other": "Este momento está demasiado cerca de otra ejecución de esta tarea. Deja al menos {{count}} horas de margen.",
-      "event_schedule_exists": "El reprocesamiento tras las actualizaciones de los datos cartográficos ya está activado.",
+      "event_schedule_exists": "El reprocesamiento tras las actualizaciones de los datos cartográficos ya existe. La página se ha actualizado.",
       "rate_limited": "Esta tarea se ejecutó hace muy poco. Inténtalo de nuevo más tarde."
     }
   }
