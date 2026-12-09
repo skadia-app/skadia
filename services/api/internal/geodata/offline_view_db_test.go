@@ -148,7 +148,7 @@ func TestOfflineAreaStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("working", "vs-a", OfflineStateWorking, true, 1)
-	if s := states()["vs-a"]; s.Failed != 1 || s.Working != 1 {
+	if s := states()["vs-a"]; s.Failed != 1 || s.Working != 1 || s.Err == nil || s.Err.Code != CodeUpstreamUnavailable {
 		t.Fatalf("counts = %+v", s)
 	}
 
