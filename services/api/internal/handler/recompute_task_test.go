@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -308,13 +309,14 @@ func TestRunRecomputeTask_EventWithoutBoxesSkips(t *testing.T) {
 	wantFinalSkip(t, err, "no_matching_activities")
 }
 
-// A scope that needs a feature the server cannot serve fails the run once,
-// without a retry, with the reason as the run's message.
+// A scope the params name that needs a feature the server cannot serve
+// fails the run once, without a retry, with the reason as the run's
+// message.
 func TestRunRecomputeTask_ScopeUnavailableFailsPermanently(t *testing.T) {
 	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
 	for _, tc := range []struct{ params, event, feature string }{
-		{params: `{}`, feature: capabilities.KeyGeoPOIEnrichment},
 		{params: `{"scope":["surfaces"]}`, feature: capabilities.KeySurfaceEnrichment},
+		{params: `{"scope":["streams","summits"]}`, feature: capabilities.KeyGeoPOIEnrichment},
 		// An event run of a full recompute checks the map-data scopes.
 		{params: `{"scope":["streams","geo"]}`, event: `{"bboxes":[[1,2,3,4]]}`, feature: capabilities.KeyGeoPOIEnrichment},
 	} {
@@ -327,6 +329,60 @@ func TestRunRecomputeTask_ScopeUnavailableFailsPermanently(t *testing.T) {
 			t.Fatalf("%s: message = %q %v", tc.params, code, params)
 		}
 	}
+}
+
+// Params that name no scope mean every scope the server can serve: scopes
+// whose feature is unavailable are left out instead of failing the run,
+// for a run that follows a map update too. Named scopes stay as named.
+func TestRecomputeRunScope(t *testing.T) {
+	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
+	ctx := context.Background()
+	unavailable := []string{"summits", "settlements", "forests", "water", "borders", "surfaces", "stops"}
+
+	// No scope named: the scopes the server can serve.
+	scope, ok, key, _ := h.recomputeRunScope(ctx, nil, false)
+	if !ok || key != "" || len(scope) == 0 {
+		t.Fatalf("all scopes on core = %v %v %q", scope, ok, key)
+	}
+	want := expandRecomputeScopeLeaves(nil)
+	for _, leaf := range unavailable {
+		delete(want, leaf)
+	}
+	if !maps.Equal(scope, want) {
+		t.Fatalf("all scopes on core = %v, want %v", scope, want)
+	}
+	if key, _ := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+		t.Fatalf("the kept scopes still need %s", key)
+	}
+	// A map update: the map-data scopes the server can serve (lifts need
+	// no feature of their own).
+	scope, ok, key, _ = h.recomputeRunScope(ctx, nil, true)
+	if !ok || key != "" || !maps.Equal(scope, map[string]bool{"lifts": true}) {
+		t.Fatalf("event, all scopes on core = %v %v %q", scope, ok, key)
+	}
+
+	// Named scopes: an unavailable one fails, others pass as named.
+	if _, ok, key, reason := h.recomputeRunScope(ctx, map[string]bool{"streams": true, "surfaces": true}, false); ok ||
+		key != capabilities.KeySurfaceEnrichment || reason != capabilities.ReasonCoreProfile {
+		t.Fatalf("named surfaces on core = %v %q %q", ok, key, reason)
+	}
+	if scope, ok, key, _ := h.recomputeRunScope(ctx, map[string]bool{"streams": true, "lifts": true}, true); !ok || key != "" ||
+		!maps.Equal(scope, map[string]bool{"lifts": true}) {
+		t.Fatalf("event, named lifts = %v %v %q", scope, ok, key)
+	}
+	if _, ok, key, _ := h.recomputeRunScope(ctx, map[string]bool{"streams": true}, true); ok || key != "" {
+		t.Fatalf("event without a named map-data scope = %v %q, want nothing left", ok, key)
+	}
+}
+
+// An event run of a schedule without named scopes on a server that cannot
+// serve the map-data features is not a failure.
+func TestRunRecomputeTask_EventWithoutNamedScopesOnCore(t *testing.T) {
+	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
+	// Lifts remain, so the run goes on to the changed areas; without boxes
+	// nothing matches.
+	_, err := runRecomputeForTest(t, h, `{}`, `{}`)
+	wantFinalSkip(t, err, "no_matching_activities")
 }
 
 func TestRunRecomputeTask_InvalidParamsFailPermanently(t *testing.T) {
@@ -377,6 +433,17 @@ func TestRecomputeAllActivities_FeatureUnavailable(t *testing.T) {
 	rec := recomputeRequest(t, h, http.MethodPost, "/api/v1/activities/recompute-all", `{"scope":["geo"]}`, uuid.NewString())
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "feature_unavailable") {
 		t.Fatalf("status = %d %s, want 503 feature_unavailable", rec.Code, rec.Body.String())
+	}
+	// A filter without scopes recomputes what the server can serve: it is
+	// not refused for a feature (here it reaches the missing engine).
+	prev := tasks.Default()
+	tasks.SetDefault(nil)
+	t.Cleanup(func() { tasks.SetDefault(prev) })
+	for _, body := range []string{``, `{}`, `{"sport_types":["cycling"]}`} {
+		rec = recomputeRequest(t, h, http.MethodPost, "/api/v1/activities/recompute-all", body, uuid.NewString())
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"error":"engine_unavailable"`) {
+			t.Fatalf("%q: status = %d %s, want 503 engine_unavailable", body, rec.Code, rec.Body.String())
+		}
 	}
 }
 
