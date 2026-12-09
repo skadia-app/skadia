@@ -386,7 +386,7 @@ describe('DeviceValueRulesSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
     await advance(0)
     expect(writeCalls()).toEqual([['POST', `${BASE}/value-rules/apply`, { dry_run: true }]])
-    expect(screen.getByRole('dialog')).toHaveTextContent('Apply rule to existing activities')
+    expect(screen.getByRole('dialog', { name: 'Apply rule to existing activities' })).toBeInTheDocument()
   })
 
   it('offers no apply action for a device without rules', async () => {
