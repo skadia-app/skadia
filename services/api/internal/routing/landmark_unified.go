@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -157,29 +158,107 @@ func checkpointPath(tileDir string, setIdx, lk int) string {
 	return filepath.Join(tileDir, fmt.Sprintf("landmark_checkpoint_S%d_L%02d.bin", setIdx, lk))
 }
 
-func saveDijkstraCheckpoint(path string, costs []float32) error {
+// A checkpoint file starts with checkpointMagic and the checkpointKey of the
+// Dijkstra it holds, followed by one little-endian float32 per dense node.
+const checkpointMagic = "LMCKPT02"
+
+const checkpointHeaderSize = len(checkpointMagic) + sha256.Size
+
+// checkpointKey identifies the input of one landmark Dijkstra: the unified
+// graph (graphFingerprint), the cost set and the source node. A checkpoint
+// is reused only under the same key, so a retry after the tiles were rebuilt
+// with the same node count but other edges or costs runs the Dijkstra again
+// instead of writing distances of the old graph.
+type checkpointKey [sha256.Size]byte
+
+// errCheckpointStale reports a checkpoint written for another input (or in
+// an older file format).
+var errCheckpointStale = errors.New("checkpoint belongs to another graph, cost set or landmark")
+
+// graphFingerprint hashes everything the landmark Dijkstras read from the
+// unified graph: the node and edge counts, the offsets and every edge's
+// target, distance, cost factor and elevation step. The tile files cannot
+// serve: the landmark write rewrites them, so their sizes and times change
+// between a failed write and its retry although the graph did not.
+func graphFingerprint(csr *graph.UnifiedCSR) [sha256.Size]byte {
+	h := sha256.New()
+	buf := make([]byte, 0, 1<<16)
+	flush := func() {
+		h.Write(buf)
+		buf = buf[:0]
+	}
+	buf = binary.LittleEndian.AppendUint32(buf, csr.NodeCount)
+	buf = binary.LittleEndian.AppendUint32(buf, csr.EdgeCount)
+	for _, o := range csr.Offsets {
+		if len(buf)+4 > cap(buf) {
+			flush()
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, o)
+	}
+	for i := range csr.Edges {
+		if len(buf)+14 > cap(buf) {
+			flush()
+		}
+		e := &csr.Edges[i]
+		buf = binary.LittleEndian.AppendUint32(buf, e.Target)
+		buf = binary.LittleEndian.AppendUint32(buf, e.Dist)
+		buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(e.CostFactor))
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(e.DeltaEle))
+	}
+	flush()
+	var fp [sha256.Size]byte
+	h.Sum(fp[:0])
+	return fp
+}
+
+// landmarkCheckpointKey returns the key of the Dijkstra of cost set cfg from
+// the dense node src on the graph with fingerprint graphFP.
+func landmarkCheckpointKey(graphFP [sha256.Size]byte, cfg LandmarkCostConfig, src uint32) checkpointKey {
+	h := sha256.New()
+	h.Write(graphFP[:])
+	fmt.Fprintf(h, "%+v", cfg)
+	h.Write(binary.LittleEndian.AppendUint32(nil, src))
+	var k checkpointKey
+	h.Sum(k[:0])
+	return k
+}
+
+func saveDijkstraCheckpoint(path string, key checkpointKey, costs []float32) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "lm_ckpt_*.tmp")
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, len(costs)*4)
+	buf := make([]byte, checkpointHeaderSize+len(costs)*4)
+	copy(buf, checkpointMagic)
+	copy(buf[len(checkpointMagic):], key[:])
 	for i, c := range costs {
-		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(c))
+		binary.LittleEndian.PutUint32(buf[checkpointHeaderSize+i*4:], math.Float32bits(c))
 	}
 	if _, err := f.Write(buf); err != nil {
 		f.Close()
 		os.Remove(f.Name())
 		return err
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
 	return os.Rename(f.Name(), path)
 }
 
-func loadDijkstraCheckpoint(path string, nodeCount uint32) ([]float32, error) {
+// loadDijkstraCheckpoint reads the checkpoint at path. It returns
+// errCheckpointStale when the file was written for another key or in
+// another format, and an error when its size does not fit nodeCount.
+func loadDijkstraCheckpoint(path string, key checkpointKey, nodeCount uint32) ([]float32, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	if len(data) < checkpointHeaderSize || string(data[:len(checkpointMagic)]) != checkpointMagic ||
+		checkpointKey(data[len(checkpointMagic):checkpointHeaderSize]) != key {
+		return nil, errCheckpointStale
+	}
+	data = data[checkpointHeaderSize:]
 	expected := int(nodeCount) * 4
 	if len(data) != expected {
 		return nil, fmt.Errorf("checkpoint size mismatch: got %d, want %d", len(data), expected)
@@ -211,7 +290,8 @@ func cleanupCheckpoints(tileDir string) {
 //
 // Tiles a set cannot be written to do not stop the other tiles or sets; the
 // function then returns an error after the last set and keeps the
-// checkpoints, so that a retry on the same tiles only writes again.
+// checkpoints, so that a retry on the same graph only writes again (a
+// checkpoint of another graph, cost set or landmark is computed anew).
 func RunUnifiedLandmarkPreprocessing(
 	ctx context.Context,
 	tileDir string,
@@ -390,6 +470,9 @@ func RunUnifiedLandmarkPreprocessing(
 	)
 
 	totalDijkstras := NumLandmarkSets * meta.LandmarkCount
+	// The checkpoints of an earlier run are reused only on the same graph.
+	progressFn("fingerprinting graph", 0, 0)
+	graphFP := graphFingerprint(csr)
 	var globalDone atomic.Int64
 
 	// 3. Process each set SEQUENTIALLY. A set whose write leaves tiles
@@ -409,25 +492,36 @@ func RunUnifiedLandmarkPreprocessing(
 		eg, egCtx := errgroup.WithContext(ctx)
 		eg.SetLimit(2)
 
+		keys := make([]checkpointKey, meta.LandmarkCount)
 		for lk := range meta.LandmarkCount {
 			eg.Go(func() error {
+				srcTileID, srcLocalID := graph.SplitGlobalNodeID(meta.NodeIDs[lk])
+				mapping := nodeMapping[srcTileID]
+				if mapping == nil || uint32(len(mapping)) <= srcLocalID {
+					return fmt.Errorf("set %d landmark %d: node not in mapping", setIdx, lk)
+				}
+				src := mapping[srcLocalID]
+				keys[lk] = landmarkCheckpointKey(graphFP, lcfg, src)
+
 				ckptPath := checkpointPath(tileDir, setIdx, lk)
-				if _, loadErr := loadDijkstraCheckpoint(ckptPath, csr.NodeCount); loadErr == nil {
+				_, loadErr := loadDijkstraCheckpoint(ckptPath, keys[lk], csr.NodeCount)
+				if loadErr == nil {
 					done := globalDone.Add(1)
 					slog.Info("landmark dijkstra resumed from checkpoint",
 						"set", setIdx, "landmark", lk, "run", done, "total", totalDijkstras)
 					progressFn("dijkstra runs", int(done), totalDijkstras)
 					return nil
 				}
-
-				srcTileID, srcLocalID := graph.SplitGlobalNodeID(meta.NodeIDs[lk])
-				mapping := nodeMapping[srcTileID]
-				if mapping == nil || uint32(len(mapping)) <= srcLocalID {
-					return fmt.Errorf("set %d landmark %d: node not in mapping", setIdx, lk)
+				if !errors.Is(loadErr, os.ErrNotExist) {
+					// Written for another graph (or broken): dropped, so that
+					// it cannot be read back should the new one not be saved.
+					slog.Info("landmark checkpoint dropped", "set", setIdx, "landmark", lk, "reason", loadErr)
+					os.Remove(ckptPath)
 				}
-				costs := landmarkDijkstraUnified(egCtx, csr, mapping[srcLocalID], setCfg)
 
-				if saveErr := saveDijkstraCheckpoint(ckptPath, costs); saveErr != nil {
+				costs := landmarkDijkstraUnified(egCtx, csr, src, setCfg)
+
+				if saveErr := saveDijkstraCheckpoint(ckptPath, keys[lk], costs); saveErr != nil {
 					slog.Warn("checkpoint save failed", "set", setIdx, "landmark", lk, "error", saveErr)
 				}
 
@@ -450,7 +544,7 @@ func RunUnifiedLandmarkPreprocessing(
 		allCosts := make([][]float32, meta.LandmarkCount)
 		for lk := range meta.LandmarkCount {
 			ckptPath := checkpointPath(tileDir, setIdx, lk)
-			costs, loadErr := loadDijkstraCheckpoint(ckptPath, csr.NodeCount)
+			costs, loadErr := loadDijkstraCheckpoint(ckptPath, keys[lk], csr.NodeCount)
 			if loadErr != nil {
 				return nil, fmt.Errorf("load checkpoint set %d lm %d: %w", setIdx, lk, loadErr)
 			}
@@ -497,7 +591,7 @@ func RunUnifiedLandmarkPreprocessing(
 	// 4. Cleanup
 	csr.Close()
 	if len(writeErrs) > 0 {
-		// The checkpoints stay: a retry on the same tiles only writes them
+		// The checkpoints stay: a retry on the same graph only writes them
 		// again instead of repeating the Dijkstras.
 		slog.Warn("unified landmark preprocessing incomplete: checkpoints kept for the retry",
 			"failed_sets", len(writeErrs), "elapsed", time.Since(t0).Round(time.Second))
