@@ -500,6 +500,8 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPatch, "/api/v1/admin/geodata/areas/{id}", adminScope(ScopeAdminOps))
 	add(http.MethodDelete, "/api/v1/admin/geodata/areas/{id}", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/geodata/areas/{id}/{action}", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/areas/{id}/planned-changes", adminScope(ScopeAdminOps))
+	add(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/{id}", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/storage", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
 	add(http.MethodDelete, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
