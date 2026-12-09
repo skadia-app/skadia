@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -128,7 +129,8 @@ func normalizeEventPayload(payload json.RawMessage) ([]byte, error) {
 }
 
 // EmitEvent records the event key with payload for every enabled event
-// schedule of key whose task is in the catalogue (§10.4): the payload is
+// schedule of key whose task is in the catalogue and lists key in its
+// EventKeys (§10.4): the payload is
 // merged into the schedule's pending_event, and a schedule without a due
 // time and without an active run becomes due at
 // greatest(now + 10 minutes, last run + the task's EventMinInterval), so
@@ -150,7 +152,7 @@ func (e *Engine) EmitEvent(ctx context.Context, key string, payload json.RawMess
 	var keys []string
 	var minSecs []float64
 	for _, def := range e.cat.All() {
-		if def.Locality != Cluster {
+		if def.Locality != Cluster || !slices.Contains(def.EventKeys, key) {
 			continue
 		}
 		keys = append(keys, def.Key)
