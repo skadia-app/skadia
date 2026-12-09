@@ -365,12 +365,25 @@ interface RunCancelProps {
 
 interface RunHistoryTableProps extends RunCancelProps {
   runs: TaskRun[]
+  /** The schedules of the runs, to name the event that started a run. */
+  schedules?: readonly Pick<TaskSchedule, 'id' | 'timing'>[]
   /** Adds the owner column for runs of users' tasks. */
   showOwner?: boolean
 }
 
-function RunHistoryTable({ runs, showOwner = false, cancelPending, cancelRequested, onCancel }: RunHistoryTableProps) {
+function RunHistoryTable({
+  runs,
+  schedules = [],
+  showOwner = false,
+  cancelPending,
+  cancelRequested,
+  onCancel,
+}: RunHistoryTableProps) {
   const { t } = useTranslation()
+  const eventKeyBySchedule = useMemo(
+    () => new Map(schedules.map(s => [s.id, s.timing.event_key] as const)),
+    [schedules],
+  )
   return (
     <TableFrame>
       <thead className="bg-neutral-50 dark:bg-neutral-800/50">
@@ -432,7 +445,10 @@ function RunHistoryTable({ runs, showOwner = false, cancelPending, cancelRequest
                 )}
               </td>
               <td className={tdClass}>
-                {getTriggeredByLabel(run.triggered_by)}
+                {getTriggeredByLabel(
+                  run.triggered_by,
+                  run.schedule_id ? eventKeyBySchedule.get(run.schedule_id) : null,
+                )}
                 {run.attempt > 1 && (
                   <div className="text-xs text-neutral-500 dark:text-neutral-400">
                     {t('tasks.history.attempt', { attempt: run.attempt })}
@@ -973,7 +989,7 @@ function UserTasksPanel({ tasksByKey, fallbackZone, ...cancel }: UserTasksPanelP
         {runsQuery.isSuccess && runs.length === 0 && (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.history.emptyList')}</p>
         )}
-        {runs.length > 0 && <RunHistoryTable runs={runs} showOwner {...cancel} />}
+        {runs.length > 0 && <RunHistoryTable runs={runs} schedules={schedules} showOwner {...cancel} />}
         {runsQuery.hasNextPage && (
           <button
             type="button"
@@ -1343,6 +1359,7 @@ export default function AdminTasksSubTab() {
             {runs.length > 0 && (
               <RunHistoryTable
                 runs={runs}
+                schedules={schedules}
                 cancelPending={cancelPending}
                 cancelRequested={cancelRequested}
                 onCancel={handleCancel}

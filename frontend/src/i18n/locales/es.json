@@ -1226,7 +1226,7 @@
       "segmentPublish": "Publicar segmento",
       "segmentMatching": "Segment-Matching",
       "activityRecompute": "Recalcular actividad",
-      "activityRecomputeAll": "Recalcular todas las actividades",
+      "activityRecomputeAll": "Recalcular actividades",
       "activityReEnrich": "Actualización Enrichment",
       "backfillActivityEnrichments": "Completar enriquecimientos de track",
       "recomputeMultisport": "Recalcular multisport",
@@ -9929,7 +9929,10 @@
       "event": "Evento",
       "start": "Inicio del servidor",
       "task": "Otra tarea",
-      "unknown": "Desconocido"
+      "unknown": "Desconocido",
+      "events": {
+        "geodata_changed": "Actualización de los datos cartográficos"
+      }
     },
     "cancel": {
       "requested": "Cancelación solicitada",
@@ -11078,7 +11081,6 @@
     "schedules": "Programaciones",
     "openReprocess": "Ir a «Reprocesar»",
     "progress": "{{current}} de {{total}}",
-    "triggerMapUpdate": "Actualización de los datos cartográficos",
     "covers": {
       "all": "Todas las actividades",
       "selection_one": "{{count}} actividad seleccionada",

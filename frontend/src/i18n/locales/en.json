@@ -1226,7 +1226,7 @@
       "segmentPublish": "Publish segment",
       "segmentMatching": "Segment matching",
       "activityRecompute": "Recompute activity",
-      "activityRecomputeAll": "Recompute all activities",
+      "activityRecomputeAll": "Recompute activities",
       "activityReEnrich": "Enrichment update",
       "backfillActivityEnrichments": "Backfill track enrichments",
       "recomputeMultisport": "Recompute multisport",
@@ -9929,7 +9929,10 @@
       "event": "Event",
       "start": "Server start",
       "task": "Another task",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "events": {
+        "geodata_changed": "Map data update"
+      }
     },
     "cancel": {
       "requested": "Cancellation requested",
@@ -11078,7 +11081,6 @@
     "schedules": "Schedules",
     "openReprocess": "Go to “Reprocess”",
     "progress": "{{current}} of {{total}}",
-    "triggerMapUpdate": "Map data update",
     "covers": {
       "all": "All activities",
       "selection_one": "{{count}} selected activity",

@@ -467,9 +467,7 @@ function RunHistory({ runs, cancelPending, cancelRequested, onCancel }: RunHisto
                   )}
                 </td>
                 <td className={tdClass}>
-                  {run.triggered_by === 'event'
-                    ? t('workshopTasks.triggerMapUpdate')
-                    : getTriggeredByLabel(run.triggered_by)}
+                  {getTriggeredByLabel(run.triggered_by, GEODATA_CHANGED_EVENT)}
                   {run.attempt > 1 && (
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
                       {t('tasks.history.attempt', { attempt: run.attempt })}
