@@ -47,7 +47,7 @@ func TestAdminSettings_GeodataPolicyCombination(t *testing.T) {
 	store, db := newPolicySettingsStore(t)
 	h := &Handler{DB: db, Settings: store}
 	ctx := context.Background()
-	if err := geodata.RecordSegmentBuild(ctx, db.Pool, true); err != nil {
+	if err := geodata.RecordSegmentBuild(ctx, db.Pool, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -77,7 +77,7 @@ func TestAdminSettings_GeodataBuildNeedsTheCapability(t *testing.T) {
 	if rr := putAdminSettings(h, `{"geodata.brouter_mode":"build"}`); rr.Code != http.StatusBadRequest {
 		t.Fatalf("no record: status %d, body %s", rr.Code, rr.Body.String())
 	}
-	if err := geodata.RecordSegmentBuild(ctx, db.Pool, false); err != nil {
+	if err := geodata.RecordSegmentBuild(ctx, db.Pool, "test-geodata-worker", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if rr := putAdminSettings(h, `{"geodata.brouter_mode":"build"}`); rr.Code != http.StatusBadRequest {
@@ -86,7 +86,7 @@ func TestAdminSettings_GeodataBuildNeedsTheCapability(t *testing.T) {
 	if got := store.Get(geodata.BRouterModeKey).Value; got != settings.BRouterModeDownload {
 		t.Fatalf("stored brouter_mode = %q", got)
 	}
-	if err := geodata.RecordSegmentBuild(ctx, db.Pool, true); err != nil {
+	if err := geodata.RecordSegmentBuild(ctx, db.Pool, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	build := settings.BRouterModeBuild
@@ -102,7 +102,7 @@ func TestAdminSettings_GeodataBuildNeedsTheCapability(t *testing.T) {
 func TestGeodataAPI_BuildModeNeedsMapData(t *testing.T) {
 	e := newGeoTestEnv(t)
 	ctx := context.Background()
-	if err := geodata.RecordSegmentBuild(ctx, e.tx, true); err != nil {
+	if err := geodata.RecordSegmentBuild(ctx, e.tx, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	e.create("liechtenstein", "routing_brouter")

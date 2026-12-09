@@ -80,7 +80,7 @@ func TestBuildMode_WriteNamesAreasOfPlannedChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := RecordSegmentBuild(ctx, h.tx, true); err != nil {
+	if err := RecordSegmentBuild(ctx, h.tx, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Date(2031, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -131,7 +131,7 @@ func TestBuildMode_PlannedChangeAndSwitchDoNotRace(t *testing.T) {
 	}
 	clear()
 	t.Cleanup(clear)
-	if err := RecordSegmentBuild(ctx, pool, true); err != nil {
+	if err := RecordSegmentBuild(ctx, pool, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := CreateArea(ctx, pool, newTestArea(id, FeatureOSMData, FeatureRoutingBRouter), ActionOptions{}); err != nil {
