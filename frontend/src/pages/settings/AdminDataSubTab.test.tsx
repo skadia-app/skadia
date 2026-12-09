@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoStorage } from '@/api/geodata'
 import type { TaskSchedule } from '@/api/tasks'
 import {
+  CATALOG,
   capabilitiesWith,
   emptyPlanArea,
   defaultsWithPolicy,
@@ -32,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   putSettings: vi.fn(async () => ({ status: 'ok', changed: [] })),
   defaults: null as unknown,
   putDefaults: vi.fn(),
+  catalog: [] as unknown[],
+  suggestions: [] as unknown[],
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
@@ -40,7 +43,8 @@ vi.mock('@/api/geodata', async importOriginal => ({
   fetchGeodataStorage: vi.fn(async () => mocks.storage),
   fetchGeodataDefaults: vi.fn(async () => mocks.defaults ?? { features: ['osm_data', 'elevation'], auto_update: true }),
   putGeodataDefaults: mocks.putDefaults,
-  fetchGeodataCatalog: vi.fn(async () => []),
+  fetchGeodataCatalog: vi.fn(async () => mocks.catalog),
+  fetchGeodataSuggestions: vi.fn(async () => mocks.suggestions),
   planGeodataChanges: mocks.plan,
   requestGeoAreaAction: mocks.action,
   updateGeoArea: mocks.update,
@@ -163,6 +167,8 @@ describe('AdminDataSubTab', () => {
     mocks.cancelRun.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
     mocks.defaults = null
+    mocks.catalog = []
+    mocks.suggestions = []
     mocks.putDefaults.mockReset()
     mocks.putDefaults.mockImplementation(async (u: object) => ({ ...defaultsWithPolicy(), ...u }))
   })
@@ -250,6 +256,83 @@ describe('AdminDataSubTab', () => {
       JSON.stringify({ min_lon: 1.875, min_lat: 50, max_lon: 8.125, max_lat: 54 }),
     )
     expect(within(dialog).getByRole('note')).toHaveTextContent(/auf die erlaubte Größe verkleinert/)
+  })
+
+  it('adds a suggested country with the analysis preset from the suggestions', async () => {
+    mocks.catalog = CATALOG
+    mocks.suggestions = [
+      {
+        region_id: 'region-c',
+        label: 'Region C',
+        iso: [],
+        own_activities: 0,
+        other_users: 3,
+        own_bbox: null,
+        area_id: null,
+      },
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
+    const add = within(list).getByRole('button', { name: 'Land hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled())
+    await userEvent.click(add)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Land wählen' })).toHaveAttribute('aria-selected', 'true')
+    expect(await within(dialog).findByText('Ausgewählt: Region C')).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: /^Höhendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).not.toBeChecked()
+  })
+
+  it('opens a named rectangle around the own activities from the suggestions', async () => {
+    mocks.suggestions = [
+      {
+        region_id: 'region-c',
+        label: 'Region C',
+        iso: [],
+        own_activities: 2,
+        other_users: 0,
+        own_bbox: { min_lon: 84, min_lat: 27.5, max_lon: 84.5, max_lat: 28 },
+        area_id: null,
+      },
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
+    const around = within(list).getByRole('button', { name: 'Ausschnitt um meine Aktivitäten' })
+    await waitFor(() => expect(around).toBeEnabled())
+    await userEvent.click(around)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('bbox-picker')).toHaveAttribute(
+      'data-value',
+      JSON.stringify({ min_lon: 83.8, min_lat: 27.3, max_lon: 84.7, max_lat: 28.2 }),
+    )
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Region C (Ausschnitt)')
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('changes the existing area of a suggested country instead of adding it', async () => {
+    mocks.areas = [makeArea(), makeArea({ id: 'region-c', label: 'Region C', features: ['routing_brouter'] })]
+    mocks.suggestions = [
+      {
+        region_id: 'region-c',
+        label: 'Region C',
+        iso: [],
+        own_activities: 1,
+        other_users: 0,
+        own_bbox: { min_lon: 84, min_lat: 27.5, max_lon: 84, max_lat: 27.5 },
+        area_id: 'region-c',
+      },
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
+    const edit = within(list).getByRole('button', { name: 'Funktionen ändern' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    await userEvent.click(edit)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Funktionen ändern – Region C' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: /^Kartendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Höhendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).toBeChecked()
   })
 
   it('shows the extracts of rectangle areas in the storage details', async () => {

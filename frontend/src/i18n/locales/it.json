@@ -10811,6 +10811,22 @@
       "combinationHint": "«A ogni aggiornamento dei dati cartografici» funziona solo con segmenti di routing scaricati: con segmenti costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte.",
       "saved": "Impostazioni dei dati derivati salvate",
       "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"
+    },
+    "suggestions": {
+      "title": "Suggerimenti dalle attività",
+      "description": "Paesi in cui le attività iniziano al di fuori di tutte le zone con dati cartografici. Le attività di altri utenti contano solo a partire da tre persone; dove si trovano esattamente resta nascosto.",
+      "loading": "Calcolo dei suggerimenti …",
+      "empty": "Tutte le attività iniziano in zone con dati cartografici.",
+      "loadError": "Impossibile caricare i suggerimenti.",
+      "timeout": "Il calcolo dei suggerimenti ha richiesto troppo tempo. Riprova tra qualche minuto.",
+      "own_one": "{{count}} attività tua",
+      "own_other": "{{count}} attività tue",
+      "others_one": "Attività di {{count}} altro utente",
+      "others_other": "Attività di {{count}} altri utenti",
+      "areaWithoutMapData": "Esiste già come zona senza dati cartografici.",
+      "addCountry": "Aggiungi paese",
+      "aroundOwn": "Ritaglio attorno alle mie attività",
+      "rectName": "{{region}} (ritaglio)"
     }
   }
 }

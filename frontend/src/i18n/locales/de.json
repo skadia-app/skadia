@@ -10811,6 +10811,22 @@
       "combinationHint": "„Mit jedem Update der Kartendaten“ geht nur mit heruntergeladenen Routing-Segmenten: Mit auf diesem Server gebauten Segmenten wäre die wöchentliche Aktualisierung zu lang für eine Nacht.",
       "saved": "Einstellungen für abgeleitete Daten gespeichert",
       "saveFailed": "Einstellungen für abgeleitete Daten konnten nicht gespeichert werden"
+    },
+    "suggestions": {
+      "title": "Vorschläge aus Aktivitäten",
+      "description": "Länder, in denen Aktivitäten außerhalb aller Gebiete mit Kartendaten beginnen. Aktivitäten anderer Nutzer zählen erst ab drei Personen; wo sie genau liegen, bleibt verborgen.",
+      "loading": "Vorschläge werden berechnet …",
+      "empty": "Alle Aktivitäten beginnen in Gebieten mit Kartendaten.",
+      "loadError": "Die Vorschläge konnten nicht geladen werden.",
+      "timeout": "Die Berechnung der Vorschläge hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
+      "own_one": "{{count}} eigene Aktivität",
+      "own_other": "{{count}} eigene Aktivitäten",
+      "others_one": "Aktivitäten von {{count}} anderen Nutzer",
+      "others_other": "Aktivitäten von {{count}} anderen Nutzern",
+      "areaWithoutMapData": "Als Gebiet ohne Kartendaten vorhanden.",
+      "addCountry": "Land hinzufügen",
+      "aroundOwn": "Ausschnitt um meine Aktivitäten",
+      "rectName": "{{region}} (Ausschnitt)"
     }
   }
 }

@@ -10811,6 +10811,22 @@
       "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
       "saved": "Settings for derived data saved",
       "saveFailed": "Settings for derived data could not be saved"
+    },
+    "suggestions": {
+      "title": "Suggestions from activities",
+      "description": "Countries where activities start outside every area with map data. Other users' activities only count from three people on; where exactly they are stays hidden.",
+      "loading": "Calculating suggestions …",
+      "empty": "All activities start in areas with map data.",
+      "loadError": "The suggestions could not be loaded.",
+      "timeout": "Calculating the suggestions took too long. Try again in a few minutes.",
+      "own_one": "{{count}} own activity",
+      "own_other": "{{count}} own activities",
+      "others_one": "Activities of {{count}} other user",
+      "others_other": "Activities of {{count}} other users",
+      "areaWithoutMapData": "Exists as an area without map data.",
+      "addCountry": "Add country",
+      "aroundOwn": "Section around my activities",
+      "rectName": "{{region}} (section)"
     }
   }
 }
