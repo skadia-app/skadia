@@ -1,16 +1,19 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap/pmtiles"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -405,4 +408,135 @@ func TestGeodataAPI_OfflineMapPlan(t *testing.T) {
 	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"add","area":{"kind":"catalog",
 		"region_id":"liechtenstein","features":["osm_data"],"offline_detail":12}}]}`),
 		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailWithoutFeature)
+}
+
+// offlineTestBuild is the one build of offlineTestUpstream, a Monday.
+const offlineTestBuild = "20261207"
+
+// offlineTestUpstream returns an upstream client of a synthetic build host
+// that serves offlineTestBuild as a minimal archive (one tile) whose
+// metadata carries the tile schema version.
+func offlineTestUpstream(t *testing.T, version string) *offlinemap.Upstream {
+	t.Helper()
+	root, err := pmtiles.SerializeEntries([]pmtiles.EntryV3{{TileID: 0, Offset: 0, Length: 4, RunLength: 1}}, pmtiles.Gzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := pmtiles.SerializeMetadata(map[string]any{"name": "synthetic", "version": version}, pmtiles.Gzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := pmtiles.HeaderV3{SpecVersion: 3, Clustered: true, InternalCompression: pmtiles.Gzip,
+		TileCompression: pmtiles.Gzip, TileType: pmtiles.Mvt, AddressedTilesCount: 1, TileEntriesCount: 1,
+		TileContentsCount: 1}
+	h.RootOffset, h.RootLength = pmtiles.HeaderV3LenBytes, uint64(len(root))
+	h.MetadataOffset, h.MetadataLength = h.RootOffset+h.RootLength, uint64(len(meta))
+	h.LeafDirectoryOffset = h.MetadataOffset + h.MetadataLength
+	h.TileDataOffset, h.TileDataLength = h.LeafDirectoryOffset, 4
+	archive := slices.Concat(pmtiles.SerializeHeader(h), root, meta, []byte("tile"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.TrimPrefix(r.URL.Path, "/") != offlineTestBuild+".pmtiles" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", `"`+offlineTestBuild+`"`)
+		http.ServeContent(w, r, offlineTestBuild+".pmtiles", time.Time{}, bytes.NewReader(archive))
+	}))
+	t.Cleanup(srv.Close)
+	now, _ := time.Parse("20060102", offlineTestBuild)
+	up, err := offlinemap.NewUpstream(offlinemap.UpstreamConfig{
+		BaseURL: srv.URL, Client: srv.Client(),
+		Now:         func() time.Time { return now.Add(12 * time.Hour) },
+		Sleep:       func(context.Context, time.Duration) error { return nil },
+		BackoffBase: time.Millisecond, BackoffMax: time.Millisecond, MaxAttempts: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return up
+}
+
+func TestGeodataAPI_OfflineMapUpdateAndRetry(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.clearOffline()
+	legacy, offlineRuns := false, 0
+	e.offlineGateEnv(&legacy, &offlineRuns)
+	post := func(path, body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodPost, "/api/v1/admin/geodata/offline/"+path, body)
+	}
+	e.expect(post("update", `{}`), http.StatusConflict, geodata.CodeOfflineNothingDesired)
+	e.expect(post("update", `{"dry_run":true}`), http.StatusConflict, geodata.CodeOfflineNothingDesired)
+	e.expect(post("retry", `{}`), http.StatusConflict, geodata.CodeOfflineNothingFailed)
+	e.expect(post("update", `{"dry":true}`), http.StatusBadRequest, "")
+	if offlineRuns != 0 {
+		t.Fatalf("runs = %d", offlineRuns)
+	}
+
+	e.createOfflineArea("ou-a", 10)
+	// This handler has no upstream: the dry run cannot size the move.
+	rr := post("update", `{"dry_run":true}`)
+	e.expect(rr, http.StatusServiceUnavailable, geodata.CodeOfflineUpstreamUnavailable)
+	if d := machineDetails(t, rr); d["reason"] != geodata.OfflineUpstreamNotConfigured {
+		t.Fatalf("details = %v", d)
+	}
+	requested := func() bool {
+		t.Helper()
+		var v bool
+		if err := e.tx.QueryRow(context.Background(),
+			`SELECT move_requested_at IS NOT NULL FROM geo_offline_state`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if requested() {
+		t.Fatal("dry run requested a move")
+	}
+	// A move that cannot start answers as the dry run and is not
+	// requested: no upstream, a build of another schema major.
+	rr = post("update", "")
+	e.expect(rr, http.StatusServiceUnavailable, geodata.CodeOfflineUpstreamUnavailable)
+	if d := machineDetails(t, rr); d["reason"] != geodata.OfflineUpstreamNotConfigured {
+		t.Fatalf("details = %v", d)
+	}
+	if requested() || offlineRuns != 0 {
+		t.Fatalf("update without upstream: requested %v, runs %d", requested(), offlineRuns)
+	}
+	e.h.Offline.Upstream = offlineTestUpstream(t, "5.0.0")
+	rr = post("update", "")
+	e.expect(rr, http.StatusConflict, geodata.CodeOfflineSchemaMismatch)
+	if d := machineDetails(t, rr); d["schema"] != "5.0.0" {
+		t.Fatalf("details = %v", d)
+	}
+	if requested() || offlineRuns != 0 {
+		t.Fatalf("update on another schema: requested %v, runs %d", requested(), offlineRuns)
+	}
+	// An empty body starts the move.
+	e.h.Offline.Upstream = offlineTestUpstream(t, "4.15.2")
+	rr = post("update", "")
+	e.expect(rr, http.StatusAccepted, "")
+	if v := decodeAs[OfflineRunView](t, rr); v.Status != tasks.StatusRequested || offlineRuns != 1 {
+		t.Fatalf("update = %+v, runs %d", v, offlineRuns)
+	}
+	if !requested() {
+		t.Fatal("move not requested")
+	}
+
+	_, cell := offlineRef(t, "ou-a", 10)
+	e.exec(`INSERT INTO geo_offline_cells (cell, error) VALUES ($1, '{"code":"timeout"}')`, cell.String())
+	rr = post("retry", `{}`)
+	e.expect(rr, http.StatusAccepted, "")
+	if offlineRuns != 2 {
+		t.Fatalf("retry runs = %d", offlineRuns)
+	}
+	var failed bool
+	if err := e.tx.QueryRow(context.Background(),
+		`SELECT EXISTS (SELECT 1 FROM geo_offline_cells WHERE error IS NOT NULL)`).Scan(&failed); err != nil || failed {
+		t.Fatalf("retry left failed cells: %v %v", failed, err)
+	}
+	// A refused run request answers with its own status.
+	e.exec(`UPDATE geo_offline_cells SET error = '{"code":"timeout"}' WHERE cell = $1`, cell.String())
+	e.h.Offline.RequestRun = func(context.Context, tasks.RequestMode) (tasks.RequestResult, error) {
+		return tasks.RequestResult{}, &tasks.Error{Class: tasks.ClassConflict, Code: "task_disabled"}
+	}
+	e.expect(post("retry", `{}`), http.StatusConflict, "task_disabled")
 }
