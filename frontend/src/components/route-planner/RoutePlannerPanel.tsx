@@ -1,4 +1,5 @@
 import { memo, useState, useCallback, useRef } from 'react'
+import { AlertTriangle } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment, PlannedRoute } from '@/api/routes'
@@ -80,6 +81,8 @@ interface WaypointItemProps {
   onDropAt: (e: React.DragEvent, index: number) => void
   onDragEnd: () => void
   segmentAfter?: RouteSegment
+  /** The waypoint lies where the server has no routing data. */
+  noRoutingData?: boolean
   formatDistanceCompact: (meters: number | null | undefined) => string
   formatElevation: (meters: number | null | undefined) => string
 }
@@ -97,6 +100,7 @@ const WaypointItem = memo(function WaypointItem({
   onDropAt,
   onDragEnd,
   segmentAfter,
+  noRoutingData = false,
   formatDistanceCompact,
   formatElevation,
 }: WaypointItemProps) {
@@ -158,6 +162,13 @@ const WaypointItem = memo(function WaypointItem({
             </button>
           )}
         </div>
+
+        {noRoutingData && (
+          <div className="flex items-center gap-1 mt-0.5 text-[10px] text-amber-700 dark:text-amber-400">
+            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>{t('routePlanner.panel.waypointNoRoutingData')}</span>
+          </div>
+        )}
 
         {/* Segment info between waypoints */}
         {segmentAfter && (
@@ -557,6 +568,13 @@ export default function RoutePlannerPanel({
 
   const anyElevationEstimated = segments.some(s => s.elevation_estimated === true)
 
+  // Waypoints in a place without routing data, marked in the list.
+  const noRoutingDataIds = new Set(
+    calculationError?.kind === 'routing' && calculationError.status === 'no_data'
+      ? calculationError.noDataWaypointIds
+      : [],
+  )
+
   // Find the segment between waypoint[i] and waypoint[i+1]
   function segmentAfterWaypoint(waypoint: RouteWaypoint, index: number): RouteSegment | undefined {
     if (index >= waypoints.length - 1) return undefined
@@ -915,6 +933,7 @@ export default function RoutePlannerPanel({
                     onDropAt={handleDrop}
                     onDragEnd={handleDragEnd}
                     segmentAfter={segmentAfterWaypoint(wp, i)}
+                    noRoutingData={noRoutingDataIds.has(wp.id)}
                     formatDistanceCompact={formatDistanceCompact}
                     formatElevation={formatElevation}
                   />

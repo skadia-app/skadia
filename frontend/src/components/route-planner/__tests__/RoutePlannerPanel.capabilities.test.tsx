@@ -197,6 +197,29 @@ describe('RoutePlannerPanel capability gates', () => {
     expect(onClearError).toHaveBeenCalled()
   })
 
+  it('marks the waypoints without routing data', () => {
+    renderPanel({
+      waypoints: [
+        { id: 'a', latlng: [0, 0], type: 'start' },
+        { id: 'b', latlng: [1, 1], type: 'end' },
+      ],
+      calculationError: {
+        kind: 'routing',
+        status: 'no_data',
+        source: 'segment',
+        fromWaypointId: 'a',
+        toWaypointId: 'b',
+        noDataWaypointIds: ['b'],
+        noDataPoints: [[1, 1]],
+      },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet sind keine Routing-Daten vorhanden')
+    const marks = screen.getAllByText('Keine Routing-Daten')
+    expect(marks).toHaveLength(1)
+    expect(screen.getByText('1.0000, 1.0000').parentElement?.parentElement).toContainElement(marks[0])
+  })
+
   it('formats route distances and elevation with the selected unit system', () => {
     mockUserPrefs.locale = 'en'
     mockUserPrefs.units = 'imperial'
