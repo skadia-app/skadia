@@ -8510,7 +8510,7 @@
       "planOnce": "Programar una vez …",
       "planRecurring": "Programar con regularidad …",
       "planOnceTitle": "Programar el reprocesamiento una vez",
-      "planRecurringTitle": "Programar el reprocesamiento con regularidad",
+      "planRecurringTitle": "Reprocesar según una programación",
       "status": {
         "title": "Reprocesamiento",
         "waitingHint": "Empieza en cuanto el servidor tenga capacidad libre. Normalmente tarda unos segundos; si hay otros reprocesamientos en curso, espera a que termine uno.",
@@ -8526,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "El reprocesamiento se ejecuta una vez a la hora elegida, con los ajustes de esta página.",
         "recurringDescription": "El reprocesamiento se ejecuta con regularidad con los ajustes de esta página.",
+        "manualDescription": "El reprocesamiento se ejecuta con los ajustes de esta página y no tiene una hora fija. Solo se inicia cuando lo activa una regla o cuando lo inicias tú.",
         "zone": "Zona horaria: {{zone}}",
         "submit": "Programar"
       },

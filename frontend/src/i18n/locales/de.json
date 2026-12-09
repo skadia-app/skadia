@@ -8510,7 +8510,7 @@
       "planOnce": "Einmalig planen …",
       "planRecurring": "Regelmäßig planen …",
       "planOnceTitle": "Neu verarbeiten einmalig planen",
-      "planRecurringTitle": "Neu verarbeiten regelmäßig planen",
+      "planRecurringTitle": "Neu verarbeiten nach Zeitplan",
       "status": {
         "title": "Neuverarbeitung",
         "waitingHint": "Sie beginnt, sobald der Server Kapazität frei hat. Meist dauert das nur einige Sekunden; laufen gerade andere Neuverarbeitungen, wartet sie, bis eine fertig ist.",
@@ -8526,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "Die Neuverarbeitung läuft einmal zum gewählten Zeitpunkt, mit den Einstellungen dieser Seite.",
         "recurringDescription": "Die Neuverarbeitung läuft regelmäßig mit den Einstellungen dieser Seite.",
+        "manualDescription": "Die Neuverarbeitung läuft mit den Einstellungen dieser Seite und hat keinen festen Zeitpunkt. Sie startet nur, wenn eine Regel sie auslöst oder du sie selbst startest.",
         "zone": "Zeitzone: {{zone}}",
         "submit": "Planen"
       },

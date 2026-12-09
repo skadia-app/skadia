@@ -8510,7 +8510,7 @@
       "planOnce": "Plan once …",
       "planRecurring": "Plan regularly …",
       "planOnceTitle": "Plan reprocessing once",
-      "planRecurringTitle": "Plan reprocessing regularly",
+      "planRecurringTitle": "Reprocess on a schedule",
       "status": {
         "title": "Reprocessing",
         "waitingHint": "It starts as soon as the server has capacity. This usually takes a few seconds; if other reprocessing runs are busy, it waits until one has finished.",
@@ -8526,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "Reprocessing runs once at the chosen time, with the settings of this page.",
         "recurringDescription": "Reprocessing runs regularly with the settings of this page.",
+        "manualDescription": "Reprocessing runs with the settings of this page and has no fixed time. It starts only when a rule triggers it or you start it yourself.",
         "zone": "Time zone: {{zone}}",
         "submit": "Plan"
       },

@@ -8510,7 +8510,7 @@
       "planOnce": "Pianifica una volta …",
       "planRecurring": "Pianifica regolarmente …",
       "planOnceTitle": "Pianifica la rielaborazione una volta",
-      "planRecurringTitle": "Pianifica la rielaborazione regolarmente",
+      "planRecurringTitle": "Rielabora secondo una pianificazione",
       "status": {
         "title": "Rielaborazione",
         "waitingHint": "Parte non appena il server ha capacità libera. Di solito bastano pochi secondi; se sono in corso altre rielaborazioni, attende che una finisca.",
@@ -8526,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "La rielaborazione viene eseguita una volta all'ora scelta, con le impostazioni di questa pagina.",
         "recurringDescription": "La rielaborazione viene eseguita regolarmente con le impostazioni di questa pagina.",
+        "manualDescription": "La rielaborazione viene eseguita con le impostazioni di questa pagina e non ha un orario fisso. Parte solo quando la avvia una regola o quando la avvii tu.",
         "zone": "Fuso orario: {{zone}}",
         "submit": "Pianifica"
       },
