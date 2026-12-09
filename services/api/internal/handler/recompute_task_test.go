@@ -81,8 +81,8 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if def.EventMinInterval != 24*time.Hour || def.MinInterval != 7*24*time.Hour || def.MaxRuntime != 12*time.Hour {
 		t.Fatalf("intervals = %v/%v/%v", def.EventMinInterval, def.MinInterval, def.MaxRuntime)
 	}
-	if !slices.Equal(def.Retry, []time.Duration{time.Hour}) || !def.RetryInterrupted {
-		t.Fatalf("retry = %v interrupted = %v", def.Retry, def.RetryInterrupted)
+	if !slices.Equal(def.Retry, []time.Duration{time.Hour}) || !def.RetryInterrupted || !def.TimeoutFinal {
+		t.Fatalf("retry = %v interrupted = %v timeout final = %v", def.Retry, def.RetryInterrupted, def.TimeoutFinal)
 	}
 	if !slices.Equal(def.ScheduleKinds, []string{tasks.KindOnce, tasks.KindCalendar}) {
 		t.Fatalf("schedule kinds = %v", def.ScheduleKinds)

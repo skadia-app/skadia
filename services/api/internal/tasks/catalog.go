@@ -142,6 +142,7 @@ type Definition struct {
 	MaxRuntime        time.Duration                               // required for Cluster tasks; default limit of a unit of work
 	Retry             []time.Duration                             // backoff after a failed attempt; nil = none
 	RetryInterrupted  bool                                        // may an attempt killed with its worker be retried
+	TimeoutFinal      bool                                        // a run stopped at its time limit fails for good: it would take as long again
 	UserSchedulable   bool
 	MinInterval       time.Duration // lower bound for user schedules and user run-now
 	Hidden            bool          // grouped under "System maintenance"
