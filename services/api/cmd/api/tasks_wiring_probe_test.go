@@ -69,12 +69,21 @@ func TestProbeOfflineMap(t *testing.T) {
 func TestTaskVolumeProbesStore(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	local := taskVolumeProbes(&config.Config{OfflineMapDir: dir, OfflineMapStore: "local"})
+	upstream := config.DefaultOfflineMapUpstreamURL
+	local := taskVolumeProbes(&config.Config{OfflineMapDir: dir, OfflineMapStore: "local", OfflineMapUpstreamURL: upstream})
 	if err := local[tasks.VolumeOfflineMap].Probe(ctx); err != nil {
 		t.Fatalf("local store probe: %v", err)
 	}
+	// Without a usable upstream URL the process builds nothing: the probe
+	// fails, so the worker does not list the volume.
+	for _, u := range []string{"", "ftp://tiles.example.invalid"} {
+		p := taskVolumeProbes(&config.Config{OfflineMapDir: dir, OfflineMapStore: "local", OfflineMapUpstreamURL: u})
+		if err := p[tasks.VolumeOfflineMap].Probe(ctx); probeCode(t, err) != offlineProbeUpstreamUnusable {
+			t.Fatalf("upstream %q: code = %q", u, probeCode(t, err))
+		}
+	}
 	// A bucket store that cannot be built fails its probe as unwritable.
-	s3 := taskVolumeProbes(&config.Config{OfflineMapDir: dir, OfflineMapStore: "s3"})
+	s3 := taskVolumeProbes(&config.Config{OfflineMapDir: dir, OfflineMapStore: "s3", OfflineMapUpstreamURL: upstream})
 	if err := s3[tasks.VolumeOfflineMap].Probe(ctx); probeCode(t, err) != offlineProbeStoreUnwritable {
 		t.Fatalf("unbuildable store code = %q", probeCode(t, err))
 	}
@@ -141,6 +150,18 @@ func TestRecordOfflineMapProbe(t *testing.T) {
 	}
 	if got := load(); got[me].Code != offlineProbeStoreUnwritable {
 		t.Fatalf("own entry = %+v", got[me])
+	}
+
+	// An unusable upstream URL is no fault of the store: no entry.
+	upstreamErr := &offlineProbeError{code: offlineProbeUpstreamUnusable, err: errors.New("no URL")}
+	if err := recordOfflineMapProbe(ctx, tx, me, upstreamErr); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(); !slices.Equal(keys(got), []string{peer}) {
+		t.Fatalf("entries after an unusable upstream = %v, want only %s", keys(got), peer)
+	}
+	if err := recordOfflineMapProbe(ctx, tx, me, scratchErr); err != nil {
+		t.Fatal(err)
 	}
 
 	// A success removes the own entry and keeps the peer's.
