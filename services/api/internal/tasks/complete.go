@@ -2,11 +2,9 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"time"
 	"unicode/utf8"
 
@@ -180,23 +178,6 @@ func regularNext(s scheduleRow, def *Definition, now time.Time) *time.Time {
 	return nil // once
 }
 
-// mergeEvents merges the payload of a stopped run with one that arrived
-// meanwhile (object keys of the newer win; non-objects: the newer wins).
-func mergeEvents(stopped, arrived []byte) []byte {
-	if len(stopped) == 0 || string(stopped) == "null" {
-		return nilIfNull(arrived)
-	}
-	if len(arrived) == 0 || string(arrived) == "null" {
-		return stopped
-	}
-	var a, b map[string]any
-	if json.Unmarshal(stopped, &a) != nil || json.Unmarshal(arrived, &b) != nil {
-		return arrived
-	}
-	maps.Copy(a, b)
-	return mustJSON(a)
-}
-
 func nilIfNull(b []byte) []byte {
 	if len(b) == 0 || string(b) == "null" {
 		return nil
@@ -255,6 +236,10 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 				}
 				n := now.Add(max(after, minSkipRetry))
 				u.next = &n
+				// The run that is due again works on the same event.
+				if ev := nilIfNull(run.event); ev != nil {
+					u.pendingEvent = mergeEvents(ev, s.PendingEvent)
+				}
 			}
 		} else {
 			u.lastStatus = new("completed")
@@ -282,6 +267,11 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 			u.notify = o.code != CodeCancelled && !o.notified
 		}
 	}
+	// The regular next run of an event schedule is due because an event
+	// arrived during the run.
+	if final && s.Timing.Kind == KindEvent && u.next != nil {
+		u.nextTrigger = new(TriggerEvent)
+	}
 	// A request made during the run wins in every branch but shutdown,
 	// which has already folded it in.
 	if o.kind != outcomeShutdown && s.RerunRequested {
@@ -305,6 +295,11 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 		u.next = nil
 		u.nextTrigger = nil
 		u.rerunRequested = false
+		// An event kept for a schedule switched off during its run must
+		// not start a run when it is switched on again.
+		if s.Timing.Kind == KindEvent {
+			u.pendingEvent = nil
+		}
 	}
 	if u.nextTrigger == nil || *u.nextTrigger != TriggerManual {
 		u.requestedBy = nil
