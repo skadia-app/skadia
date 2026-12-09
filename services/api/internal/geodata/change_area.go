@@ -189,18 +189,20 @@ func NewAreaChanger(cfg ChangeAreaConfig) *AreaChanger {
 // it edits or removes one area as the API would, without the manual marker,
 // and requests an automatic run of geodata.reconcile. No resource: it only
 // edits rows. It has no built-in schedule; planned changes create once
-// schedules with ChangeAreaParams.
+// schedules with ChangeAreaParams. Admins may give it once schedules only:
+// a change applied in every period would notify every admin each time.
 func ChangeAreaDefinition(c *AreaChanger, gate *AdoptionGate) tasks.Definition {
 	return tasks.Definition{
-		Key:          ChangeAreaKey,
-		Scope:        tasks.ScopeSystem,
-		Locality:     tasks.Cluster,
-		Resource:     tasks.ResourceNone,
-		MaxRuntime:   changeAreaMaxRuntime,
-		Retry:        changeAreaRetry,
-		Enabled:      gate.Enabled,
-		DisabledCode: DisabledNotAdopted,
-		Requests:     []string{ReconcileKey},
+		Key:           ChangeAreaKey,
+		Scope:         tasks.ScopeSystem,
+		Locality:      tasks.Cluster,
+		Resource:      tasks.ResourceNone,
+		MaxRuntime:    changeAreaMaxRuntime,
+		Retry:         changeAreaRetry,
+		Enabled:       gate.Enabled,
+		DisabledCode:  DisabledNotAdopted,
+		Requests:      []string{ReconcileKey},
+		ScheduleKinds: []string{tasks.KindOnce},
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := ParseChangeAreaParams(raw)
 			return err
