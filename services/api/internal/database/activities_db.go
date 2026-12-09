@@ -3120,7 +3120,10 @@ type ReprocessFilter struct {
 // any of the boxes, with placeholders numbered from argIdx (four per box), and
 // the matching arguments. The bounding-box test `&&` uses the GiST index on
 // track_full; activities without track geometry fall back to start_location.
+// More than maxBBoxFilterBoxes boxes are first merged into that many
+// (boundBBoxes): the clause then matches a superset, never fewer activities.
 func bboxActivityClause(boxes [][4]float64, argIdx int) (string, []any) {
+	boxes = boundBBoxes(boxes, maxBBoxFilterBoxes)
 	parts := make([]string, 0, len(boxes))
 	args := make([]any, 0, len(boxes)*4)
 	for _, b := range boxes {

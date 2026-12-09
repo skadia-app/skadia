@@ -80,8 +80,8 @@ func TestExecuteStartRecomputeActivitiesRejectsWhileRefreshRunning(t *testing.T)
 
 	var after []func(context.Context)
 	_, err := executeStartRecomputeActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}, AfterCommit: &after}, userID, startRefreshRaw(t, activityID))
-	if err == nil || !strings.Contains(err.Error(), "läuft bereits") {
-		t.Fatalf("err = %v, want 'läuft bereits'", err)
+	if err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("err = %v, want 'already running'", err)
 	}
 	if len(after) != 0 {
 		t.Fatalf("after-commit hooks registered despite rejection: %d", len(after))

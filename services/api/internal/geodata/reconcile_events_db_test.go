@@ -18,7 +18,8 @@ import (
 type emitCall struct {
 	key       string
 	event     ChangedEvent
-	cancelled bool // the hook's context was already done
+	cancelled bool     // the hook's context was already done
+	before    []string // the steps the run had called when it emitted ("area:step")
 }
 
 // emitHarness runs the reconcile harness with an EmitEvent hook that records
@@ -50,7 +51,7 @@ func (h *emitHarness) runEmit(ctx context.Context) error {
 		if err := json.Unmarshal(payload, &ev); err != nil {
 			h.t.Errorf("payload %s: %v", payload, err)
 		}
-		h.emits = append(h.emits, emitCall{key: key, event: ev, cancelled: ctx.Err() != nil})
+		h.emits = append(h.emits, emitCall{key: key, event: ev, cancelled: ctx.Err() != nil, before: callOrder(h.calls)})
 		return h.emitErr
 	}
 	return r.Run(ctx, tasks.RunContext{JobID: h.jobID, UserID: tasks.SystemUserID, Reporter: h.rep, TriggeredBy: tasks.TriggerManual})
@@ -151,20 +152,56 @@ func TestReconcileEvents_DeletedAreaIsEmitted(t *testing.T) {
 	h.wantOneEmit(emitBBoxB)
 }
 
-// A run stopped in order emits what it changed before the stop, on a context
-// that is not cancelled: a step stopped after its rows changed, an area whose
-// import was done before a later step was stopped, and a stop in the grid
-// pass, which comes after the map-data steps of every area.
-func TestReconcileEvents_StoppedRunEmitsWhatItChanged(t *testing.T) {
+// The run emits after the grid pass: the grid steps of a changed area have
+// run when the event is emitted, so what the event triggers reads the new
+// routing tiles and coverage.
+func TestReconcileEvents_EmittedAfterTheGridPass(t *testing.T) {
+	h := newEmitHarness(t)
+	h.addArea("ev-grid-a", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	h.addArea("ev-grid-b", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	h.moveTo("ev-grid-b", emitBBoxB)
+
+	if err := h.runEmit(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	h.wantOneEmit(recBBox, emitBBoxB)
+	for _, want := range []string{
+		"ev-grid-a:" + string(StepCoverageBuild), "ev-grid-a:" + string(StepRoutingTiles),
+		"ev-grid-b:" + string(StepCoverageBuild), "ev-grid-b:" + string(StepRoutingTiles),
+	} {
+		if !slices.Contains(h.emits[0].before, want) {
+			t.Fatalf("emitted before %s: steps before the emit %v", want, h.emits[0].before)
+		}
+	}
+	if got := callOrder(h.calls); !slices.Equal(got, h.emits[0].before) {
+		t.Fatalf("steps after the emit: %v, before %v", got, h.emits[0].before)
+	}
+}
+
+// A run stopped in order emits, on a context that is not cancelled, the
+// changes of the areas it ended. An area it releases for a later run (an
+// orderly shutdown keeps the attempt, a stop before the grid pass releases
+// the waiting areas) is not emitted yet: its routing tiles are not rebuilt.
+// The later run that applies it emits it, also when that run changes no
+// OSM rows itself. A stop that records an error (cancelled) ends the area
+// and emits it at once.
+func TestReconcileEvents_StoppedRunEmitsWhatItEnded(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		stop StepID
-		// laterRan: the later area's map-data steps ran before the stop.
+		name  string
+		stop  StepID
+		cause error
+		// laterRan: the later area's map-data steps ran before the stop
+		// (it has no grid steps, so it is applied in the map-data pass).
 		laterRan bool
+		// now: the bboxes the stopped run emits, in the order it ended the
+		// areas; next: those the run after it emits for the stopped area.
+		now, next []BBox
 	}{
-		{"within the import", StepOSMImport, false},
-		{"after the import", StepOSMEnrich, false},
-		{"in the grid pass", StepCoverageBuild, true},
+		{"shutdown within the import", StepOSMImport, tasks.ErrCauseShutdown, false, nil, []BBox{recBBox}},
+		{"shutdown after the import", StepOSMEnrich, tasks.ErrCauseShutdown, false, nil, []BBox{recBBox}},
+		{"shutdown in the grid pass", StepCoverageBuild, tasks.ErrCauseShutdown, true, []BBox{emitBBoxB}, []BBox{recBBox}},
+		{"cancelled within the import", StepOSMImport, tasks.ErrCauseCancelled, false, []BBox{recBBox}, nil},
+		{"cancelled in the grid pass", StepCoverageBuild, tasks.ErrCauseCancelled, true, []BBox{emitBBoxB, recBBox}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newEmitHarness(t)
@@ -173,8 +210,9 @@ func TestReconcileEvents_StoppedRunEmitsWhatItChanged(t *testing.T) {
 			h.moveTo("ev-z-later", emitBBoxB)
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
+			restore := h.override[tc.stop]
 			h.override[tc.stop] = func(ctx context.Context, in StepInput) (StepResult, error) {
-				cancel(tasks.ErrCauseShutdown)
+				cancel(tc.cause)
 				res := StepResult{}
 				if tc.stop == StepOSMImport {
 					res = StepResult{Wrote: true, OSMChanged: true}
@@ -182,26 +220,109 @@ func TestReconcileEvents_StoppedRunEmitsWhatItChanged(t *testing.T) {
 				return res, ctx.Err()
 			}
 
-			if err := h.runEmit(ctx); !errors.Is(err, tasks.ErrCauseShutdown) {
+			if err := h.runEmit(ctx); !errors.Is(err, tc.cause) {
 				t.Fatalf("run = %v", err)
 			}
-			if !tc.laterRan {
-				if got := h.stepsOf("ev-z-later"); len(got) != 0 {
-					t.Fatalf("the area after the stop ran: %v", got)
+			if got := h.stepsOf("ev-z-later"); tc.laterRan != slices.Contains(got, StepOSMImport) {
+				t.Fatalf("later area's steps %v, ran before the stop: %v", got, tc.laterRan)
+			}
+			if tc.now == nil {
+				if len(h.emits) != 0 {
+					t.Fatalf("emits = %+v, want none", h.emits)
 				}
-				h.wantOneEmit(recBBox)
+			} else {
+				h.wantOneEmit(tc.now...)
+			}
+			if tc.next == nil {
 				return
 			}
-			if got := h.stepsOf("ev-z-later"); !slices.Contains(got, StepOSMImport) {
-				t.Fatalf("the later area's map-data steps did not run: %v", got)
+			if a := h.area("ev-a-stop"); a.LastError != nil || !a.Attempt.OSMChanged {
+				t.Fatalf("released area: error %+v attempt %+v", a.LastError, a.Attempt)
 			}
-			h.wantOneEmit(recBBox, emitBBoxB)
+
+			// The next run applies the released area (and the later one).
+			if restore == nil {
+				delete(h.override, tc.stop)
+			} else {
+				h.override[tc.stop] = restore
+			}
+			if err := h.runEmit(context.Background()); err != nil {
+				t.Fatalf("next run: %v", err)
+			}
+			if a := h.area("ev-a-stop"); a.Pending() || a.Attempt.OSMChanged {
+				t.Fatalf("released area after the next run: pending %v attempt %+v", a.Pending(), a.Attempt)
+			}
+			// The bboxes come in the order the run ends the areas: the
+			// later one in the map-data pass, the stopped one after its grid
+			// step.
+			want := tc.next
+			if !tc.laterRan {
+				want = append([]BBox{emitBBoxB}, want...)
+			}
+			h.wantOneEmit(want...)
 		})
 	}
 }
 
+// A run that changed areas but stopped before the grid pass emits only the
+// areas it ended: the waiting areas it released are emitted by the run that
+// applies them, after their grid steps; a waiting area whose map-data steps
+// failed after a change records the failure and is emitted at once.
+func TestReconcileEvents_ReleasedWaitingAreasAreEmittedByTheRunThatAppliesThem(t *testing.T) {
+	h := newEmitHarness(t)
+	h.addArea("ev-w-a", FeatureOSMData, FeatureCoverage)
+	h.addArea("ev-w-b", FeatureOSMData, FeatureCoverage, FeatureElevation)
+	h.addArea("ev-w-c", FeatureOSMData, FeatureCoverage)
+	emitBBoxC := BBox{MinLon: 12.1, MinLat: 47.6, MaxLon: 12.5, MaxLat: 47.9}
+	h.moveTo("ev-w-b", emitBBoxB)
+	h.moveTo("ev-w-c", emitBBoxC)
+	// Area b's elevation fails after its import changed rows; its coverage
+	// still waits for the grid pass.
+	h.override[StepDEMDownload] = func(ctx context.Context, in StepInput) (StepResult, error) {
+		if in.Area.ID == "ev-w-b" {
+			return StepResult{}, &StepError{Code: CodeCellsFailed, Message: "elevation broke"}
+		}
+		return h.defaultStep(ctx, StepDEMDownload, in)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	imp := h.override[StepOSMImport]
+	h.override[StepOSMImport] = func(ctx context.Context, in StepInput) (StepResult, error) {
+		if in.Area.ID == "ev-w-c" {
+			cancel(tasks.ErrCauseShutdown)
+			return StepResult{}, ctx.Err()
+		}
+		return imp(ctx, in)
+	}
+
+	if err := h.runEmit(ctx); !errors.Is(err, tasks.ErrCauseShutdown) {
+		t.Fatalf("run = %v", err)
+	}
+	if a := h.area("ev-w-a"); a.WorkingJobID != nil || a.LastError != nil || !a.Attempt.OSMChanged {
+		t.Fatalf("released area: working %v error %+v attempt %+v", a.WorkingJobID, a.LastError, a.Attempt)
+	}
+	if b := h.area("ev-w-b"); b.LastError == nil || b.LastError.Code != CodeCellsFailed {
+		t.Fatalf("waiting area with a failure: %+v", b.LastError)
+	}
+	h.wantOneEmit(emitBBoxB)
+
+	h.override[StepOSMImport] = imp
+	if err := h.runEmit(context.Background()); err != nil {
+		t.Fatalf("next run: %v", err)
+	}
+	if got := h.stepsOf("ev-w-a"); !slices.Equal(got, []StepID{StepCoverageBuild}) {
+		t.Fatalf("released area in the next run: %v", got)
+	}
+	// Area a: handed on by the first run; area c: imported in this run.
+	h.wantOneEmit(recBBox, emitBBoxC)
+	if !slices.Contains(h.emits[0].before, "ev-w-a:"+string(StepCoverageBuild)) {
+		t.Fatalf("emitted before the released area's grid step: %v", h.emits[0].before)
+	}
+}
+
 // An area that failed after its import wrote is emitted; one that failed
-// before it wrote is not.
+// before it wrote is not. The run that later applies the failed area emits
+// it again.
 func TestReconcileEvents_FailedAreaIsEmittedOnlyAfterAChange(t *testing.T) {
 	h := newEmitHarness(t)
 	h.addArea("ev-fail-late", FeatureOSMData)
@@ -225,6 +346,26 @@ func TestReconcileEvents_FailedAreaIsEmittedOnlyAfterAChange(t *testing.T) {
 		if h.area(id).LastError == nil {
 			t.Fatalf("%s did not fail", id)
 		}
+	}
+	h.wantOneEmit(recBBox)
+	if a := h.area("ev-fail-late"); !a.Attempt.OSMChanged {
+		t.Fatalf("failed area's attempt lost the change: %+v", a.Attempt)
+	}
+
+	// The retry that applies the failed area emits it again, although its
+	// own steps change no OSM rows: the derived data is complete only now.
+	h.exec(`UPDATE geo_areas SET next_attempt_at = now() - interval '1 minute' WHERE id = 'ev-fail-late'`)
+	h.override[StepOSMEnrich] = func(context.Context, StepInput) (StepResult, error) {
+		return StepResult{Wrote: true}, nil
+	}
+	if err := h.runEmit(context.Background()); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := h.stepsOf("ev-fail-late"); !slices.Equal(got, []StepID{StepOSMEnrich}) {
+		t.Fatalf("retry steps %v", got)
+	}
+	if a := h.area("ev-fail-late"); a.Pending() || a.LastError != nil {
+		t.Fatalf("retried area: pending %v error %+v", a.Pending(), a.LastError)
 	}
 	h.wantOneEmit(recBBox)
 }

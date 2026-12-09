@@ -107,11 +107,11 @@ type ReconcileConfig struct {
 	// before the areas, so that the run and the storage view see the files
 	// as they are; nil skips it. A failure is logged.
 	InventoryPass *InventoryPass
-	// EmitEvent emits a scheduler event (tasks.EmitEvent). When the map-data
-	// steps of the run's areas are done (before the grid pass, which never
-	// changes OSM rows), the run emits EventChanged once with the bboxes of
-	// the areas whose OSM rows changed, also when it was stopped in order;
-	// nil emits nothing. A failure is logged and does not fail the run.
+	// EmitEvent emits a scheduler event (tasks.EmitEvent). After the grid
+	// pass (and before the run phases), the run emits EventChanged once with
+	// the bboxes of the areas whose OSM rows changed (osmChanges.areaEnded),
+	// also when it failed or was stopped in order; nil emits nothing. A
+	// failure is logged and does not fail the run.
 	EmitEvent func(ctx context.Context, key string, payload json.RawMessage) error
 }
 
@@ -542,6 +542,7 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 		if run != nil {
 			attempted[run.area.ID] = run.work
 		}
+		changes.areaEnded(run, out == outcomeApplied)
 		switch out {
 		case outcomeApplied:
 			applied++
@@ -558,7 +559,7 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 		if ctx.Err() != nil {
 			break
 		}
-		out, run, err := r.startArea(ctx, rc, rep, a.ID, policy, versions, wrote, changes)
+		out, run, err := r.startArea(ctx, rc, rep, a.ID, policy, versions, wrote)
 		if out == outcomeWaiting {
 			waiting = append(waiting, run)
 			progress()
@@ -573,11 +574,6 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 			break
 		}
 	}
-	// The OSM tables change only in the map-data pass (the grid pass and the
-	// phases write files): the change is reported as soon as it is done, also
-	// after a failure or a stop.
-	r.emitChanged(ctx, changes)
-
 	// Grid pass: the grid steps of the waiting areas, each on what is left
 	// of its time limit, then their finalize. It does not depend on the
 	// maintenance window: the run finishes the areas it started.
@@ -597,6 +593,17 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 	// Areas the grid pass did not get to (a stop, a failure that stops the
 	// run) are released and continue in a later run.
 	r.releaseWaiting(ctx, waiting)
+	for _, run := range waiting {
+		changes.areaEnded(run, false)
+	}
+	// The change is reported once, after the grid pass: the routing tiles
+	// and coverage of the changed areas are rebuilt by then, so what the
+	// event triggers reads the new data. It is reported also after a
+	// failure or a stop, for the areas the run ended (osmChanges.areaEnded);
+	// an area released for a later run is reported by the run that applies
+	// it. The run phases (landmarks) do not change what the event's
+	// consumers read.
+	r.emitChanged(ctx, changes)
 
 	var phaseErr error
 	if runErr == nil && ctx.Err() == nil {
@@ -743,7 +750,8 @@ type areaRun struct {
 	broken     map[StepID]bool   // failed, or skipped because a prerequisite failed
 	kinds      []CellKind        // grid kinds of the steps executed in this pass
 	runWrote   map[CellKind]bool // grid kinds written in this run (shared by its areas; nil: not tracked)
-	changes    *osmChanges       // areas of this run whose OSM rows changed (shared; nil: not tracked)
+	osmChanged bool              // a step of this run changed the area's OSM rows
+	handedOn   bool              // released for a later run with its attempt (and its OSM change) written
 	policy     Policy            // derived data policy of the run
 	versions   VersionEnv        // version environment of the run (Snapshot)
 }
@@ -814,7 +822,7 @@ func (r *Reconciler) claimArea(ctx context.Context, jobID, id string, windowOpen
 // for failures that stop the run (database errors outside an area's steps, a
 // lost area).
 func (r *Reconciler) startArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string,
-	policy Policy, versions VersionEnv, wrote map[CellKind]bool, changes *osmChanges) (areaOutcome, *areaRun, error) {
+	policy Policy, versions VersionEnv, wrote map[CellKind]bool) (areaOutcome, *areaRun, error) {
 	run, out, err := r.claimArea(ctx, rc.JobID, id, r.cfg.WindowOpen())
 	if err != nil {
 		if ctx.Err() != nil {
@@ -828,7 +836,7 @@ func (r *Reconciler) startArea(ctx context.Context, rc tasks.RunContext, rep tas
 		}
 		return out, nil, nil
 	}
-	run.runWrote, run.changes = wrote, changes
+	run.runWrote = wrote
 	run.policy, run.versions = policy, versions
 
 	// The estimate is computed once: it bounds the area in time and, after
@@ -1096,16 +1104,24 @@ func (r *Reconciler) releaseWaitingArea(ctx context.Context, run *areaRun) {
 }
 
 // releaseArea ends the run's hold on the area without recording an outcome:
-// the attempt is written, the manual marker stays.
+// the attempt is written, the manual marker stays. The area is then handed
+// on: its attempt carries its OSM change to the run that applies it.
 func (r *Reconciler) releaseArea(ctx context.Context, run *areaRun) error {
 	attempt, err := marshalJSON(run.attempt, "{}")
 	if err != nil {
 		return err
 	}
-	_, err = r.cfg.DB.Exec(ctx, `
+	tag, err := r.cfg.DB.Exec(ctx, `
 		UPDATE geo_areas SET attempt = $3, working_job_id = NULL, working_step = NULL, updated_at = now()
 		 WHERE id = $1 AND working_job_id = $2::uuid`, run.area.ID, run.jobID, attempt)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errAreaLost
+	}
+	run.handedOn = true
+	return nil
 }
 
 // removal runs the removal steps with the disk guard paused. After both
@@ -1302,8 +1318,9 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 			run.runWrote[k] = true
 		}
 	}
-	if res.OSMChanged && run.changes != nil {
-		run.changes.add(run.area.BBox)
+	if res.OSMChanged {
+		run.osmChanged = true
+		run.attempt.OSMChanged = true
 	}
 	if res.CellsAdded > 0 {
 		run.attempt.DEMAdded = true
