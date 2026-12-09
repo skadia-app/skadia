@@ -8486,7 +8486,10 @@
         "running": "läuft – {{processed}} von {{total}} verarbeitet",
         "runningPreparing": "läuft – Aktivitäten werden gesucht …",
         "completed": "abgeschlossen",
-        "failed": "fehlgeschlagen"
+        "failed": "fehlgeschlagen",
+        "cancelled": "abgebrochen",
+        "skipped": "übersprungen",
+        "loadError": "Der Stand der Neuverarbeitung konnte nicht geladen werden."
       },
       "planDialog": {
         "onceDescription": "Die Neuverarbeitung läuft einmal zum gewählten Zeitpunkt, mit den Einstellungen dieser Seite.",
@@ -10171,7 +10174,9 @@
       "engine_unavailable": "Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.",
       "body_too_large": "Die Anfrage ist zu groß.",
       "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut.",
-      "schedule_kind_not_offered": "Diese Aufgabe lässt sich so nicht planen. Wähle eine der angebotenen Häufigkeiten."
+      "schedule_kind_not_offered": "Diese Aufgabe lässt sich so nicht planen. Wähle eine der angebotenen Häufigkeiten.",
+      "feature_unavailable": "Diese Funktion ist auf diesem Server gerade nicht verfügbar. Wähle einen anderen Umfang.",
+      "invalid_selection": "Die Auswahl ist ungültig oder zu groß. Wähle weniger Aktivitäten oder einen anderen Filter."
     },
     "skipReasons": {
       "locked": "Eine andere Instanz führt diese Arbeit gerade aus.",

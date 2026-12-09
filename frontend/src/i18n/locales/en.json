@@ -8486,7 +8486,10 @@
         "running": "running – {{processed}} of {{total}} processed",
         "runningPreparing": "running – finding activities …",
         "completed": "finished",
-        "failed": "failed"
+        "failed": "failed",
+        "cancelled": "cancelled",
+        "skipped": "skipped",
+        "loadError": "The state of the reprocessing could not be loaded."
       },
       "planDialog": {
         "onceDescription": "Reprocessing runs once at the chosen time, with the settings of this page.",
@@ -10171,7 +10174,9 @@
       "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
       "body_too_large": "The request is too large.",
       "unexpected": "Unexpected error. Please try again.",
-      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies."
+      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies.",
+      "feature_unavailable": "This feature is currently not available on this server. Choose a different scope.",
+      "invalid_selection": "The selection is invalid or too large. Choose fewer activities or a different filter."
     },
     "skipReasons": {
       "locked": "Another instance is doing this work right now.",

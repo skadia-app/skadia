@@ -1,4 +1,5 @@
 // Localized labels and formatting for the admin tasks view.
+import { ApiError } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
 import { prepareMessageParams } from '@/lib/messageParams'
 import {
@@ -313,6 +314,19 @@ export function getTaskApiErrorText(err: unknown): string {
   const code = taskApiErrorCode(err)
   if (code && i18n.exists(`tasks.errors.${code}`)) return i18n.t(`tasks.errors.${code}`)
   return i18n.t('tasks.errors.unexpected')
+}
+
+/**
+ * Localized text for a refused start of a recompute that has a reason of its
+ * own: a feature the server lacks (`feature_unavailable`), an invalid or too
+ * large selection (400 without a code), or any code with a `tasks.errors`
+ * text. Null for an error without one (network failure, server error).
+ */
+export function getRecomputeStartErrorText(err: unknown): string | null {
+  const code = taskApiErrorCode(err)
+  if (code && i18n.exists(`tasks.errors.${code}`)) return i18n.t(`tasks.errors.${code}`)
+  if (!code && err instanceof ApiError && err.status === 400) return i18n.t('tasks.errors.invalid_selection')
+  return null
 }
 
 export interface CancelErrorToast {

@@ -8486,7 +8486,10 @@
         "running": "in corso – {{processed}} su {{total}} elaborate",
         "runningPreparing": "in corso – ricerca delle attività …",
         "completed": "completata",
-        "failed": "non riuscita"
+        "failed": "non riuscita",
+        "cancelled": "annullata",
+        "skipped": "saltata",
+        "loadError": "Non è stato possibile caricare lo stato della rielaborazione."
       },
       "planDialog": {
         "onceDescription": "La rielaborazione viene eseguita una volta all'ora scelta, con le impostazioni di questa pagina.",
@@ -10171,7 +10174,9 @@
       "engine_unavailable": "Su questo server al momento non girano job in background. Riprova più tardi.",
       "body_too_large": "La richiesta è troppo grande.",
       "unexpected": "Errore imprevisto. Riprova.",
-      "schedule_kind_not_offered": "Questa attività non si può pianificare così. Scegli una delle frequenze proposte."
+      "schedule_kind_not_offered": "Questa attività non si può pianificare così. Scegli una delle frequenze proposte.",
+      "feature_unavailable": "Questa funzione al momento non è disponibile su questo server. Scegli un altro ambito.",
+      "invalid_selection": "La selezione non è valida o è troppo grande. Scegli meno attività o un altro filtro."
     },
     "skipReasons": {
       "locked": "Un'altra istanza sta svolgendo questo lavoro.",
