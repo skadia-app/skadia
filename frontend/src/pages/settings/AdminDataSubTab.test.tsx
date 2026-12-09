@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +16,7 @@ import {
   makeArea,
   makePlan,
   planFilesystem,
+  plannedChange,
 } from '@/components/geodata/geodataTestData'
 import AdminDataSubTab from './AdminDataSubTab'
 
@@ -35,6 +36,8 @@ const mocks = vi.hoisted(() => ({
   putDefaults: vi.fn(),
   catalog: [] as unknown[],
   suggestions: [] as unknown[],
+  planChange: vi.fn(),
+  discard: vi.fn(),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
@@ -49,6 +52,8 @@ vi.mock('@/api/geodata', async importOriginal => ({
   requestGeoAreaAction: mocks.action,
   updateGeoArea: mocks.update,
   deleteGeoArea: mocks.remove,
+  planGeoAreaChange: mocks.planChange,
+  discardGeoPlannedChange: mocks.discard,
 }))
 
 vi.mock('@/api/adminSettings', () => ({
@@ -61,6 +66,7 @@ vi.mock('@/api/adminSettings', () => ({
 vi.mock('@/api/tasks', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/tasks')>()),
   fetchTaskSchedules: vi.fn(async () => mocks.schedules),
+  fetchTaskSettings: vi.fn(async () => ({ 'tasks.timezone': 'Europe/Berlin' })),
   cancelTaskRun: mocks.cancelRun,
 }))
 
@@ -169,6 +175,10 @@ describe('AdminDataSubTab', () => {
     mocks.defaults = null
     mocks.catalog = []
     mocks.suggestions = []
+    mocks.planChange.mockReset()
+    mocks.planChange.mockResolvedValue({ id: 'pc-1', run_at: '2099-07-14T22:00:00Z', delete: true })
+    mocks.discard.mockReset()
+    mocks.discard.mockResolvedValue(undefined)
     mocks.putDefaults.mockReset()
     mocks.putDefaults.mockImplementation(async (u: object) => ({ ...defaultsWithPolicy(), ...u }))
   })
@@ -546,6 +556,34 @@ describe('AdminDataSubTab', () => {
     expect(screen.getByText(/Die Kartendatei \(690,5 MB\) wird gelöscht\./)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Entfernen' }))
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('region-a'))
+  })
+
+  it('plans the removal of an area from the row menu', async () => {
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Änderung planen …' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Änderung planen – Region A' })
+    await waitFor(() => expect(within(dialog).getByText(/Zeitzone Europe\/Berlin/)).toBeInTheDocument())
+    fireEvent.change(within(dialog).getByLabelText('Tag'), { target: { value: '2099-07-15' } })
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Gebiet entfernen' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Änderung planen …' }))
+    expect(screen.getByText(/Die Kartendatei \(690,5 MB\) wird gelöscht\./)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Entfernen am 15.07.2099 planen' }))
+    await waitFor(() => expect(mocks.planChange).toHaveBeenCalledWith('region-a', { date: '2099-07-15', delete: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows the planned changes of an area in the zone of the tasks and discards one', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    await waitFor(() => expect(list).toHaveTextContent('ab 15.07.2099: Routenplanung (BRouter) entfernen'))
+    await userEvent.click(within(list).getByRole('button', { name: 'Geplante Änderung ab 15.07.2099 verwerfen' }))
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledWith(change.id))
   })
 
   it('names the area that keeps a shared map file', async () => {
