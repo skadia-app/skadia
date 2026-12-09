@@ -4,6 +4,7 @@ import { resources } from '@/i18n/resources'
 import { i18n } from '@/i18n/i18n'
 import {
   describeTiming,
+  formatDueTime,
   formatRunTime,
   getCancelErrorToast,
   getDisabledReason,
@@ -12,10 +13,13 @@ import {
   getRunMessage,
   getRunNote,
   getScheduleFailure,
+  getScheduleOffReason,
+  getTriggeredByLabel,
   getRunStatusLabel,
   getSkipReasonText,
   getTaskApiErrorText,
   runDisplayStatus,
+  scheduleDisplayStatus,
 } from './taskLabels'
 
 // Every code the admin API of the background job engine can answer with:
@@ -119,6 +123,20 @@ describe('run status', () => {
     expect(runDisplayStatus({ status: 'failed', skipped: true })).toBe('failed')
   })
 
+  it('shows a run stopped on request as cancelled, not as failed', () => {
+    expect(getRunStatusLabel('cancelled')).toBe('Abgebrochen')
+    expect(runDisplayStatus({ status: 'failed', error: 'cancelled', message_code: 'cancelled' })).toBe('cancelled')
+    expect(runDisplayStatus({ status: 'failed', error: 'cancelled' })).toBe('cancelled')
+    expect(runDisplayStatus({ status: 'failed', error: 'boom', message_code: 'timeout' })).toBe('failed')
+    expect(runDisplayStatus({ status: 'completed', error: 'cancelled' })).toBe('completed')
+    expect(scheduleDisplayStatus({ last_status: 'failed', last_error: 'cancelled' })).toBe('cancelled')
+    expect(scheduleDisplayStatus({ last_status: 'failed', last_error: null, last_message_code: 'cancelled' })).toBe(
+      'cancelled',
+    )
+    expect(scheduleDisplayStatus({ last_status: 'failed', last_error: 'x' })).toBe('failed')
+    expect(scheduleDisplayStatus({ last_status: null, last_error: null })).toBeNull()
+  })
+
   it('localizes known skip reasons and shows unknown ones as written', () => {
     expect(getSkipReasonText('lock_busy')).toBe('Eine andere Instanz räumt gerade auf.')
     expect(getSkipReasonText('quota_reached')).toBe('quota_reached')
@@ -159,6 +177,59 @@ describe('formatRunTime', () => {
     const zoned = formatRunTime('2026-03-01T12:00:00Z', { now, withZone: true })
     expect(zoned.length).toBeGreaterThan(plain.length)
     expect(zoned.startsWith(plain)).toBe(true)
+  })
+})
+
+describe('getTriggeredByLabel', () => {
+  it('names the map data update for runs started by that event', () => {
+    expect(getTriggeredByLabel('event', 'geodata.changed')).toBe('Kartenupdate')
+  })
+
+  it('keeps the generic label for other or unknown events', () => {
+    expect(getTriggeredByLabel('event', 'other.event')).toBe('Ereignis')
+    expect(getTriggeredByLabel('event')).toBe('Ereignis')
+    expect(getTriggeredByLabel('event', null)).toBe('Ereignis')
+  })
+
+  it('ignores the event for runs that other things started', () => {
+    expect(getTriggeredByLabel('schedule', 'geodata.changed')).toBe('Zeitplan')
+    expect(getTriggeredByLabel(null)).toBe('Zeitplan')
+    expect(getTriggeredByLabel('something')).toBe('Unbekannt')
+  })
+})
+
+describe('getScheduleOffReason', () => {
+  it('names the engine switching a schedule off because its owner may no longer run it', () => {
+    expect(getScheduleOffReason({ enabled: false, last_error: 'owner_not_permitted' })).toBe(
+      'Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf',
+    )
+  })
+
+  it('has nothing for a schedule that is on or was switched off otherwise', () => {
+    expect(getScheduleOffReason({ enabled: true, last_error: 'owner_not_permitted' })).toBeNull()
+    expect(getScheduleOffReason({ enabled: false, last_error: null })).toBeNull()
+    expect(getScheduleOffReason({ enabled: false, last_error: 'timeout' })).toBeNull()
+  })
+})
+
+describe('formatDueTime', () => {
+  const now = new Date(2026, 11, 9, 10, 0)
+
+  it('gives the time alone for today', () => {
+    const due = formatDueTime(new Date(2026, 11, 9, 14, 30).toISOString(), now)
+    expect(due).toEqual({ time: '14:30', sameDay: true })
+  })
+
+  it('adds the day for another day', () => {
+    const due = formatDueTime(new Date(2026, 11, 10, 14, 30).toISOString(), now)
+    expect(due?.sameDay).toBe(false)
+    expect(due?.time).toContain('14:30')
+    expect(due?.time).toContain('10.12.')
+  })
+
+  it('has nothing for a missing or invalid instant', () => {
+    expect(formatDueTime(null, now)).toBeNull()
+    expect(formatDueTime('not a date', now)).toBeNull()
   })
 })
 

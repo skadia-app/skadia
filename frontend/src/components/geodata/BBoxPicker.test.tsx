@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { useState } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
+import { ModalShell } from '@/components/ui/ModalShell'
 
 type Handler = (e: unknown) => void
 
@@ -343,6 +344,113 @@ describe('BBoxPicker', () => {
     await user.clear(east())
     await user.type(east(), '5')
     expect(screen.queryByText(/Quadratgrad groß/)).not.toBeInTheDocument()
+  })
+
+  describe('fullscreen', () => {
+    const enter = () => screen.getByRole('button', { name: 'Karte im Vollbild anzeigen' })
+    const exit = () => screen.getByRole('button', { name: 'Vollbild beenden' })
+
+    it('fills the viewport, resizes the map and leaves with the button, focus on the toggle', async () => {
+      const user = userEvent.setup()
+      render(<Controlled initial={DOLO} />)
+      const map = lastMap()
+      map.resize.mockClear()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      await user.click(enter())
+      const box = screen.getByRole('dialog', { name: 'Karte im Vollbild' })
+      expect(box).toHaveClass('fixed', 'inset-0')
+      expect(exit()).toHaveAttribute('aria-pressed', 'true')
+      expect(map.resize).toHaveBeenCalledTimes(1)
+      // The size stays in view while the fields are behind the map.
+      expect(within(box).getByText(/Größe: 0,77 Quadratgrad/)).toBeInTheDocument()
+
+      await user.click(exit())
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(map.resize).toHaveBeenCalledTimes(2)
+      expect(enter()).toHaveFocus()
+    })
+
+    it('draws and keeps the value binding in fullscreen', async () => {
+      const onChange = vi.fn()
+      const user = userEvent.setup()
+      render(<Controlled onChange={onChange} />)
+      const map = lastMap()
+      act(() => map.emit('load'))
+      await user.click(enter())
+      await user.click(screen.getByRole('button', { name: 'Rechteck zeichnen' }))
+      act(() => {
+        map.emit('mousedown', { lngLat: { lng: 12.4, lat: 46.9 }, preventDefault: () => {} })
+        map.emit('mousemove', { lngLat: { lng: 11.3, lat: 46.2 } })
+        map.emit('mouseup')
+      })
+      expect(onChange).toHaveBeenLastCalledWith(DOLO)
+      expect(map.data['bbox-picker-selection']).toBeDefined()
+
+      await user.click(exit())
+      expect(west()).toHaveValue('11,3')
+    })
+
+    it('ends on Escape without the dialog around it seeing the key', async () => {
+      const outer = vi.fn()
+      const dialogEscape = vi.fn()
+      document.addEventListener('keydown', outer)
+      const user = userEvent.setup()
+      render(
+        <div onKeyDown={e => e.key === 'Escape' && dialogEscape()}>
+          <Controlled />
+        </div>,
+      )
+      try {
+        await user.click(enter())
+        await user.keyboard('{Escape}')
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        expect(enter()).toHaveFocus()
+        expect(outer).not.toHaveBeenCalled()
+        expect(dialogEscape).not.toHaveBeenCalled()
+
+        // Out of fullscreen the key reaches the dialog again.
+        await user.keyboard('{Escape}')
+        expect(outer).toHaveBeenCalled()
+        expect(dialogEscape).toHaveBeenCalled()
+      } finally {
+        document.removeEventListener('keydown', outer)
+      }
+    })
+
+    it('leaves a modal dialog around the picker open on the first Escape', async () => {
+      const onClose = vi.fn()
+      const user = userEvent.setup()
+      render(
+        <ModalShell onClose={onClose} ariaLabel="Gebiet">
+          <Controlled />
+        </ModalShell>,
+      )
+      await user.click(enter())
+      await user.keyboard('{Escape}')
+      expect(onClose).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog', { name: 'Gebiet' })).toBeInTheDocument()
+
+      await user.keyboard('{Escape}')
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps Tab on the map while it is fullscreen', async () => {
+      const user = userEvent.setup()
+      render(<Controlled />)
+      await user.click(enter())
+      const box = screen.getByRole('dialog', { name: 'Karte im Vollbild' })
+      for (let i = 0; i < 6; i++) {
+        await user.tab()
+        expect(box).toContainElement(document.activeElement as HTMLElement)
+      }
+    })
+
+    it('is not offered without a map', () => {
+      mockState.style = null
+      render(<Controlled />)
+      expect(screen.queryByRole('button', { name: 'Karte im Vollbild anzeigen' })).not.toBeInTheDocument()
+    })
   })
 
   it('draw toggle switches dragPan off and on again', async () => {

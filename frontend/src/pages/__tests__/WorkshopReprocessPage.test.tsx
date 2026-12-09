@@ -14,6 +14,8 @@ const {
   startRecomputeAllMock,
   fetchRecomputeStatusMock,
   fetchUserTasksMock,
+  fetchUserTaskSchedulesMock,
+  deleteUserTaskScheduleMock,
   createUserTaskScheduleMock,
   addToastMock,
 } = vi.hoisted(() => ({
@@ -21,6 +23,8 @@ const {
   startRecomputeAllMock: vi.fn(),
   fetchRecomputeStatusMock: vi.fn(),
   fetchUserTasksMock: vi.fn(),
+  fetchUserTaskSchedulesMock: vi.fn(),
+  deleteUserTaskScheduleMock: vi.fn(),
   createUserTaskScheduleMock: vi.fn(),
   addToastMock: vi.fn(),
 }))
@@ -34,6 +38,8 @@ vi.mock('@/api/activities', () => ({
 vi.mock('@/api/tasks', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/tasks')>()),
   fetchUserTasks: fetchUserTasksMock,
+  fetchUserTaskSchedules: fetchUserTaskSchedulesMock,
+  deleteUserTaskSchedule: deleteUserTaskScheduleMock,
   createUserTaskSchedule: createUserTaskScheduleMock,
   userTaskScheduleClient: {
     create: createUserTaskScheduleMock,
@@ -88,6 +94,10 @@ function resetApiMocks() {
   fetchRecomputeStatusMock.mockResolvedValue({ status: 'idle' })
   fetchUserTasksMock.mockReset()
   fetchUserTasksMock.mockResolvedValue([])
+  fetchUserTaskSchedulesMock.mockReset()
+  fetchUserTaskSchedulesMock.mockResolvedValue([])
+  deleteUserTaskScheduleMock.mockReset()
+  deleteUserTaskScheduleMock.mockResolvedValue(undefined)
   createUserTaskScheduleMock.mockReset()
   addToastMock.mockReset()
 }
@@ -231,6 +241,86 @@ describe('WorkshopReprocessPage start', () => {
     const calls = fetchRecomputeStatusMock.mock.calls.length
     await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS * 3))
     expect(fetchRecomputeStatusMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('names a start that waits for a free server', async () => {
+    fetchRecomputeStatusMock.mockResolvedValue({
+      status: 'waiting',
+      schedule_id: 'sched-1',
+      due_at: '2026-12-09T10:00:00Z',
+      wait_reason: 'queued',
+    })
+    renderPage()
+    const status = await screen.findByRole('status')
+    expect(within(status).getByText('wartet auf einen freien Server')).toBeInTheDocument()
+    expect(within(status).getByText(/sobald der Server Kapazität frei hat/)).toBeInTheDocument()
+  })
+
+  it('names the time of the new attempt while a failed start waits for its retry', async () => {
+    const soon = new Date()
+    soon.setHours(soon.getHours() < 22 ? soon.getHours() + 1 : 23, 15, 0, 0)
+    fetchRecomputeStatusMock.mockResolvedValue({
+      status: 'waiting',
+      schedule_id: 'sched-1',
+      due_at: soon.toISOString(),
+      wait_reason: 'retry',
+    })
+    renderPage()
+    const status = await screen.findByRole('status')
+    const hhmm = `${String(soon.getHours()).padStart(2, '0')}:15`
+    expect(within(status).getByText(`neuer Versuch um ${hhmm}`)).toBeInTheDocument()
+    expect(within(status).getByText(/automatisch erneut versucht/)).toBeInTheDocument()
+  })
+
+  it('names the day of a new attempt that is not today', async () => {
+    const later = new Date()
+    later.setDate(later.getDate() + 2)
+    later.setHours(9, 30, 0, 0)
+    fetchRecomputeStatusMock.mockResolvedValue({
+      status: 'waiting',
+      schedule_id: 'sched-1',
+      due_at: later.toISOString(),
+      wait_reason: 'retry',
+    })
+    renderPage()
+    const status = await screen.findByRole('status')
+    expect(within(status).getByText(/^neuer Versuch am .*09:30/)).toBeInTheDocument()
+  })
+
+  it('withdraws a waiting direct start and shows the state afterwards', async () => {
+    fetchRecomputeStatusMock.mockResolvedValue({ status: 'waiting', schedule_id: 'sched-1', wait_reason: 'queued' })
+    renderPage()
+    const withdraw = await screen.findByRole('button', { name: 'Start zurückziehen' })
+    fetchRecomputeStatusMock.mockResolvedValue({ status: 'idle' })
+
+    fireEvent.click(withdraw)
+
+    await waitFor(() => expect(deleteUserTaskScheduleMock).toHaveBeenCalledWith('sched-1'))
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    expect(addToastMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'info', title: 'Start zurückgezogen' }))
+  })
+
+  it('does not offer to withdraw a schedule the user planned', async () => {
+    fetchRecomputeStatusMock.mockResolvedValue({ status: 'waiting', schedule_id: 'sched-1', wait_reason: 'retry' })
+    fetchUserTaskSchedulesMock.mockResolvedValue([{ id: 'sched-1' }])
+    renderPage()
+    await screen.findByRole('status')
+    await waitFor(() => expect(fetchUserTaskSchedulesMock).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Start zurückziehen' })).not.toBeInTheDocument()
+  })
+
+  it('reports a withdraw that was refused and reads the state again', async () => {
+    fetchRecomputeStatusMock.mockResolvedValue({ status: 'waiting', schedule_id: 'sched-1', wait_reason: 'queued' })
+    deleteUserTaskScheduleMock.mockRejectedValue(new ApiError(404, ''))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start zurückziehen' }))
+
+    await waitFor(() =>
+      expect(addToastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'error', title: 'Start konnte nicht zurückgezogen werden', duration: 0 }),
+      ),
+    )
+    await waitFor(() => expect(fetchRecomputeStatusMock.mock.calls.length).toBeGreaterThan(1))
   })
 
   it('shows the recompute that already waits or runs instead of starting another', async () => {

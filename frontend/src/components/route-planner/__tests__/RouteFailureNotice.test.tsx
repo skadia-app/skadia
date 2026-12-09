@@ -30,7 +30,7 @@ function routingError(
   status: RoutingFailureStatus,
   overrides: Partial<Extract<RouteCalculationError, { kind: 'routing' }>> = {},
 ): RouteCalculationError {
-  return {
+  const error: Extract<RouteCalculationError, { kind: 'routing' }> = {
     kind: 'routing',
     status,
     engine: 'badrouter',
@@ -39,8 +39,20 @@ function routingError(
     toWaypointId: 'b',
     noDataWaypointIds: [],
     noDataPoints: [],
+    segments: [],
     ...overrides,
   }
+  if (error.segments.length === 0) {
+    error.segments = [
+      {
+        fromWaypointId: error.fromWaypointId,
+        toWaypointId: error.toWaypointId,
+        noDataWaypointIds: error.noDataWaypointIds,
+        noDataPoints: error.noDataPoints,
+      },
+    ]
+  }
+  return error
 }
 
 function renderNotice(error: RouteCalculationError, props: { badRouterAvailable?: boolean } = {}) {

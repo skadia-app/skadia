@@ -2850,6 +2850,7 @@ describe('useRoutePlanner routing failures', () => {
         toWaypointId: b.id,
         noDataWaypointIds: [],
         noDataPoints: [],
+        segments: [{ fromWaypointId: a.id, toWaypointId: b.id, noDataWaypointIds: [], noDataPoints: [] }],
       })
     },
   )
@@ -2866,6 +2867,86 @@ describe('useRoutePlanner routing failures', () => {
       status: 'no_data',
       noDataWaypointIds: [b.id],
       noDataPoints: [[47.1, 11.1]],
+    })
+  })
+
+  describe('several segments without routing data', () => {
+    // A → B and C → D find no data (at B and at C, far apart); B → C routes.
+    async function recalculateWithTwoGaps() {
+      const { result } = await renderReady()
+      computeInternalRouteMock.mockResolvedValue(
+        okRoute([
+          [11.0, 47.0],
+          [11.1, 47.1],
+        ]),
+      )
+      for (const point of [
+        [47.0, 11.0],
+        [47.1, 11.1],
+        [-30.0, 150.0],
+        [-30.1, 150.1],
+      ] as [number, number][]) {
+        await act(async () => {
+          await result.current.addWaypoint(point)
+        })
+      }
+      await waitFor(() => {
+        expect(result.current.segments).toHaveLength(3)
+        expect(result.current.isCalculating).toBe(false)
+      })
+      const waypoints = result.current.waypoints
+
+      computeInternalRouteMock.mockReset()
+      computeInternalRouteMock.mockImplementation(async (from: [number, number]) => {
+        if (from[0] === 47.0) return { status: 'no_data', error: 'x', waypoints: [1] }
+        if (from[0] === -30.0) return { status: 'no_data', error: 'x', waypoints: [0] }
+        return okRoute([
+          [11.1, 47.1],
+          [150.0, -30.0],
+        ])
+      })
+      const profile = result.current.profile
+      if (profile.status !== 'ready') throw new Error('profile not ready')
+      await act(async () => {
+        await profile.recalculate()
+      })
+      return { result, waypoints }
+    }
+
+    it('names the places of every failed segment of one calculation', async () => {
+      const { result, waypoints } = await recalculateWithTwoGaps()
+      const [, b, c, d] = waypoints
+
+      const error = result.current.calculationError
+      expect(error).toMatchObject({
+        kind: 'routing',
+        status: 'no_data',
+        // The latest failed segment names the error, the points are all of them.
+        fromWaypointId: c.id,
+        toWaypointId: d.id,
+        noDataWaypointIds: [b.id, c.id],
+        noDataPoints: [
+          [47.1, 11.1],
+          [-30.0, 150.0],
+        ],
+      })
+      expect(error?.kind === 'routing' ? error.segments : []).toHaveLength(2)
+    })
+
+    it('drops the places of a segment whose waypoint was removed', async () => {
+      const { result, waypoints } = await recalculateWithTwoGaps()
+      const [a, , c, d] = waypoints
+
+      act(() => {
+        result.current.removeWaypoint(a.id)
+      })
+
+      expect(result.current.calculationError).toMatchObject({
+        status: 'no_data',
+        fromWaypointId: c.id,
+        toWaypointId: d.id,
+        noDataPoints: [[-30.0, 150.0]],
+      })
     })
   })
 
@@ -3115,6 +3196,7 @@ describe('useRoutePlanner routing failures', () => {
         toWaypointId: b.id,
         noDataWaypointIds: [],
         noDataPoints: [],
+        segments: [{ fromWaypointId: a.id, toWaypointId: b.id, noDataWaypointIds: [], noDataPoints: [] }],
       })
     })
 

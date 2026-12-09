@@ -6,7 +6,7 @@ import { useId, useMemo, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { Check, CircleMinus, RefreshCw, X } from 'lucide-react'
+import { Ban, Check, CircleMinus, RefreshCw, X } from 'lucide-react'
 import ConfirmModal from '@/components/ConfirmModal'
 import Toggle from '@/components/Toggle'
 import { Spinner } from '@/components/ui/Spinner'
@@ -46,11 +46,13 @@ import {
   getRunNote,
   getRunStatusLabel,
   getScheduleFailure,
+  getScheduleOffReason,
   getSkipReasonText,
   getTaskApiErrorText,
   getTaskLabel,
   getTriggeredByLabel,
   runDisplayStatus,
+  scheduleDisplayStatus,
   type RunMessage,
 } from '@/lib/taskLabels'
 import { browserTimeZone, pendingRunNowStatus, type RunNowSnapshot, type ScheduleFrequency } from '@/lib/taskSchedule'
@@ -131,6 +133,8 @@ function StatusBadge({ status }: { status: string | null | undefined }) {
       <Check size={13} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
     ) : status === 'failed' ? (
       <X size={13} className="text-red-600 dark:text-red-400" aria-hidden="true" />
+    ) : status === 'cancelled' ? (
+      <Ban size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
     ) : status === 'skipped' ? (
       <CircleMinus size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
     ) : status === 'running' ? (
@@ -221,10 +225,13 @@ function ScheduleItem({
   const name = schedule.label || getTaskLabel(schedule.task_key)
   const running = Boolean(schedule.running_job_id)
   const taskOff = task?.enabled === false
-  const failure = schedule.last_status === 'failed' ? getScheduleFailure(schedule, lastRun) : null
-  const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const lastStatus = scheduleDisplayStatus(schedule)
+  // The engine's reason for switching the schedule off is its stored error, not a failure of the last run.
+  const offReason = getScheduleOffReason(schedule)
+  const failure = lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule, lastRun) : null
+  const skipNote = lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
   const note =
-    schedule.last_status === 'completed' || schedule.last_status === 'failed'
+    schedule.last_status && (lastStatus === 'completed' || lastStatus === 'failed' || lastStatus === 'cancelled')
       ? getRunNote({
           status: schedule.last_status,
           message_code: schedule.last_message_code ?? null,
@@ -285,6 +292,7 @@ function ScheduleItem({
               : running
                 ? t('tasks.scheduled.running')
                 : formatRunTime(schedule.next_run_at)}
+            {offReason && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{offReason}</div>}
           </dd>
         </div>
         <div>
@@ -298,8 +306,8 @@ function ScheduleItem({
           <dd className="text-neutral-800 dark:text-neutral-200">
             {running ? (
               <StatusBadge status="running" />
-            ) : schedule.last_status ? (
-              <StatusBadge status={schedule.last_status} />
+            ) : lastStatus ? (
+              <StatusBadge status={lastStatus} />
             ) : (
               t('tasks.empty')
             )}
@@ -338,8 +346,11 @@ function AfterMapUpdatesSwitch({ task, schedule, ready, pending, onChange }: Aft
   const taskOff = !task.enabled
   const running = Boolean(schedule?.running_job_id)
   // Why the last run ended as it did: its failure, or the reason it skipped.
-  const lastFailure = schedule?.last_status === 'failed' ? getScheduleFailure(schedule) : null
-  const lastSkipNote = schedule?.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const lastStatus = schedule ? scheduleDisplayStatus(schedule) : null
+  const offReason = schedule ? getScheduleOffReason(schedule) : null
+  const lastFailure = schedule && lastStatus === 'failed' && !offReason ? getScheduleFailure(schedule) : null
+  const lastSkipNote =
+    schedule && lastStatus === 'skipped' && !offReason ? getSkipReasonText(schedule.last_error) : null
   const lastTime = running ? t('tasks.scheduled.running') : formatRunTime(schedule?.last_run_at)
   return (
     <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5">
@@ -356,13 +367,14 @@ function AfterMapUpdatesSwitch({ task, schedule, ready, pending, onChange }: Aft
               {getDisabledReason(task).text}
             </p>
           )}
+          {offReason && <p className="text-sm text-neutral-500 dark:text-neutral-400">{offReason}</p>}
           {schedule && (running || schedule.last_run_at) && (
             <div className="text-xs text-neutral-500 dark:text-neutral-400">
               <p>
-                {!running && schedule.last_status
+                {!running && lastStatus
                   ? t('workshopTasks.afterMapUpdates.lastRunStatus', {
                       time: lastTime,
-                      status: getRunStatusLabel(schedule.last_status),
+                      status: getRunStatusLabel(lastStatus),
                     })
                   : t('workshopTasks.afterMapUpdates.lastRunTime', { time: lastTime })}
               </p>
@@ -426,9 +438,10 @@ function RunHistory({ runs, cancelPending, cancelRequested, onCancel }: RunHisto
           {runs.map(run => {
             const name = getTaskLabel(run.task_key)
             const status = runDisplayStatus(run)
-            const failure = run.status === 'failed' ? getFailure(run) : null
+            const failure = status === 'failed' ? getFailure(run) : null
             const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
-            const note = status === 'completed' || status === 'failed' ? getRunNote(run) : null
+            const note =
+              status === 'completed' || status === 'failed' || status === 'cancelled' ? getRunNote(run) : null
             const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
             return (
               <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
@@ -454,9 +467,7 @@ function RunHistory({ runs, cancelPending, cancelRequested, onCancel }: RunHisto
                   )}
                 </td>
                 <td className={tdClass}>
-                  {run.triggered_by === 'event'
-                    ? t('workshopTasks.triggerMapUpdate')
-                    : getTriggeredByLabel(run.triggered_by)}
+                  {getTriggeredByLabel(run.triggered_by, GEODATA_CHANGED_EVENT)}
                   {run.attempt > 1 && (
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
                       {t('tasks.history.attempt', { attempt: run.attempt })}

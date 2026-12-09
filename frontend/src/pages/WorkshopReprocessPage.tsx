@@ -1,12 +1,20 @@
 import { useId, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useToast } from '@/lib/toast'
 import { Link } from 'react-router-dom'
 import { fmtDateCompact } from '@/lib/format'
 import { fetchActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
-import type { RecomputeStartResult, RecomputeStatus, ReprocessFilter } from '@/api/activities'
-import { fetchUserTasks, RECOMPUTE_TASK_KEY, USER_TASK_SCHEDULES_QUERY_KEY, type UserScheduleParams } from '@/api/tasks'
+import type { RecomputeStartResult, RecomputeStatus, RecomputeWaitingStatus, ReprocessFilter } from '@/api/activities'
+import {
+  deleteUserTaskSchedule,
+  fetchUserTaskSchedules,
+  fetchUserTasks,
+  RECOMPUTE_TASK_KEY,
+  USER_TASK_SCHEDULES_QUERY_KEY,
+  type UserScheduleParams,
+} from '@/api/tasks'
 import type { Activity } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
@@ -25,7 +33,13 @@ import { Spinner } from '@/components/ui/Spinner'
 import PlanRecomputeDialog from '@/components/tasks/PlanRecomputeDialog'
 import TaskScheduleEditor from '@/pages/settings/TaskScheduleEditor'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { getRecomputeStartErrorText, getRunMessage, getSkipReasonText, getTaskApiErrorText } from '@/lib/taskLabels'
+import {
+  formatDueTime,
+  getRecomputeStartErrorText,
+  getRunMessage,
+  getSkipReasonText,
+  getTaskApiErrorText,
+} from '@/lib/taskLabels'
 import { browserTimeZone, type ScheduleFrequency } from '@/lib/taskSchedule'
 
 type ReprocessMode = 'all' | 'selection'
@@ -132,6 +146,42 @@ export default function WorkshopReprocessPage() {
     retry: false,
   })
   const recomputeTask = userTasks?.find(task => task.key === RECOMPUTE_TASK_KEY)
+
+  // A waiting direct start can be withdrawn. The user's own schedules (a
+  // recurring plan, a planned one-off) must stay: the list leaves direct
+  // starts out, so only a waiting schedule that is not in it is offered.
+  const waitingScheduleId = recomputeStatus?.status === 'waiting' ? recomputeStatus.schedule_id : undefined
+  const { data: userSchedules } = useQuery({
+    queryKey: [...USER_TASK_SCHEDULES_QUERY_KEY, userId],
+    queryFn: fetchUserTaskSchedules,
+    enabled: waitingScheduleId !== undefined,
+    retry: false,
+  })
+  const canWithdraw =
+    waitingScheduleId !== undefined &&
+    userSchedules !== undefined &&
+    !userSchedules.some(schedule => schedule.id === waitingScheduleId)
+
+  const withdraw = useMutation({
+    mutationFn: (scheduleId: string) => deleteUserTaskSchedule(scheduleId),
+    onSuccess: () => {
+      setTracking(null)
+      addToast({ type: 'info', title: t('workshopOperations.reprocess.toasts.withdrawnTitle') })
+    },
+    onError: err => {
+      addToast({
+        type: 'error',
+        title: t('workshopOperations.reprocess.toasts.withdrawFailedTitle'),
+        message: getTaskApiErrorText(err),
+        duration: 0,
+      })
+    },
+    // Withdrawn or not (it may have started meanwhile): the state is read again.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['recompute-status'] })
+      void queryClient.invalidateQueries({ queryKey: USER_TASK_SCHEDULES_QUERY_KEY })
+    },
+  })
 
   function follow(scheduleId: string | undefined) {
     setTracking({ scheduleId })
@@ -545,7 +595,17 @@ export default function WorkshopReprocessPage() {
             </button>
           </div>
 
-          {showStatus && recomputeStatus && <RecomputeStatusNote status={recomputeStatus} />}
+          {showStatus && recomputeStatus && (
+            <RecomputeStatusNote
+              status={recomputeStatus}
+              onWithdraw={
+                canWithdraw && recomputeStatus.status === 'waiting'
+                  ? () => withdraw.mutate(recomputeStatus.schedule_id)
+                  : undefined
+              }
+              withdrawing={withdraw.isPending}
+            />
+          )}
           {showStatusError && <RecomputeStatusError onRetry={() => void statusQuery.refetch()} />}
         </div>
 
@@ -642,12 +702,49 @@ function RecomputeStatusError({ onRetry }: { onRetry: () => void }) {
 /** Run code with which the scheduler ends a run that was stopped on request. */
 const CANCELLED_CODE = 'cancelled'
 
+/** State text and hint of a recompute that waits, by what it waits for. */
+function waitingTexts(status: RecomputeWaitingStatus, t: TFunction): { state: string; detail: string } {
+  if (status.wait_reason === 'queued') {
+    return {
+      state: t('workshopOperations.reprocess.waitingQueued'),
+      detail: t('workshopOperations.reprocess.status.waitingHint'),
+    }
+  }
+  if (status.wait_reason === 'retry') {
+    const due = formatDueTime(status.due_at)
+    return {
+      state: due
+        ? t(
+            due.sameDay ? 'workshopOperations.reprocess.waitingRetryAt' : 'workshopOperations.reprocess.waitingRetryOn',
+            {
+              time: due.time,
+            },
+          )
+        : t('workshopOperations.reprocess.waitingForStart'),
+      detail: t('workshopOperations.reprocess.status.waitingRetryHint'),
+    }
+  }
+  return {
+    state: t('workshopOperations.reprocess.waitingForStart'),
+    detail: t('workshopOperations.reprocess.status.waitingHint'),
+  }
+}
+
 /**
- * State of the followed recompute: waiting for a worker, its progress, or
- * its outcome. A stopped run reads as cancelled and a skipped one gives its
- * reason; neither is shown as a failure.
+ * State of the followed recompute: waiting for a worker or a retry, its
+ * progress, or its outcome. A stopped run reads as cancelled and a skipped
+ * one gives its reason; neither is shown as a failure. A waiting start
+ * offers to be withdrawn when `onWithdraw` is given.
  */
-function RecomputeStatusNote({ status }: { status: RecomputeStatus }) {
+function RecomputeStatusNote({
+  status,
+  onWithdraw,
+  withdrawing = false,
+}: {
+  status: RecomputeStatus
+  onWithdraw?: () => void
+  withdrawing?: boolean
+}) {
   const { t } = useTranslation()
   if (status.status === 'idle') return null
 
@@ -655,8 +752,7 @@ function RecomputeStatusNote({ status }: { status: RecomputeStatus }) {
   let detail: string | null = null
   let tone: 'neutral' | 'failed' = 'neutral'
   if (status.status === 'waiting') {
-    state = t('workshopOperations.reprocess.waitingForStart')
-    detail = t('workshopOperations.reprocess.status.waitingHint')
+    ;({ state, detail } = waitingTexts(status, t))
   } else {
     const params = { processed: status.processed, failed: status.errors, total: status.total }
     const message = getRunMessage({ message_code: status.message_code ?? null, params })?.text ?? null
@@ -699,6 +795,16 @@ function RecomputeStatusNote({ status }: { status: RecomputeStatus }) {
           <span className="font-medium">{t('workshopOperations.reprocess.status.title')}</span> <span>{state}</span>
         </p>
         {detail && <p className={failed ? undefined : 'text-neutral-500 dark:text-neutral-400'}>{detail}</p>}
+        {onWithdraw && (
+          <button
+            type="button"
+            onClick={onWithdraw}
+            disabled={withdrawing}
+            className="text-accent-DEFAULT hover:underline disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {t('workshopOperations.reprocess.withdrawStart')}
+          </button>
+        )}
       </div>
     </div>
   )
