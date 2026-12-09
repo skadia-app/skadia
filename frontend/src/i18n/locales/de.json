@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Geplante Änderung ausgeführt: {{label}}",
-        "body": "Änderung: {{change}}. Sie wird im Hintergrund angewendet."
+        "body": "Änderung: {{change}}.",
+        "bodyRunRequested": "Änderung: {{change}}. Sie wird im Hintergrund angewendet.",
+        "bodyUnchanged": "Das Gebiet hatte diesen Stand schon, es war nichts zu ändern."
       },
       "plannedChangeSkipped": {
         "title": "Geplante Änderung übersprungen: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "Das Gebiet wird bereits entfernt.",
           "unknown": "Die Änderung war nicht mehr möglich."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Geplante Änderung nicht möglich: {{label}}",
+        "body": "{{reason}} Geplant war: {{change}}."
       }
     }
   },
@@ -10379,7 +10385,9 @@
       "areasFailedLandmarksToo": "Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.",
       "landmarks_failed_zero": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "landmarks_failed_one": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
-      "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log."
+      "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log.",
+      "planned_change_refused": "Die geplante Änderung am Gebiet „{{label}}“ war nicht möglich. {{reason}}",
+      "plannedChangeRefusedUnknown": "Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen."
     },
     "plan": {
       "title": "Was passiert",
@@ -10660,7 +10668,8 @@
       "run_at_in_past": "Dieser Tag hat schon begonnen. Wähle einen Tag ab morgen.",
       "nothing_planned": "Die Änderung ändert nichts am Gebiet.",
       "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
-      "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“."
+      "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“.",
+      "feature_not_offeredNamed": "Dieser Server bietet „{{feature}}“ nicht an."
     },
     "storage": {
       "label": "Speicher:",

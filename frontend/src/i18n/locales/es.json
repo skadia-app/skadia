@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Cambio programado realizado: {{label}}",
-        "body": "Cambio: {{change}}. Se aplica en segundo plano."
+        "body": "Cambio: {{change}}.",
+        "bodyRunRequested": "Cambio: {{change}}. Se aplica en segundo plano.",
+        "bodyUnchanged": "La zona ya estaba en ese estado, no había nada que cambiar."
       },
       "plannedChangeSkipped": {
         "title": "Cambio programado omitido: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "La zona ya se está eliminando.",
           "unknown": "El cambio ya no era posible."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Cambio programado no posible: {{label}}",
+        "body": "{{reason}} Estaba previsto: {{change}}."
       }
     }
   },
@@ -10379,7 +10385,9 @@
       "areasFailedLandmarksToo": "También falló el cálculo de los puntos de referencia; la próxima ejecución lo vuelve a intentar.",
       "landmarks_failed_zero": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
       "landmarks_failed_one": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
-      "landmarks_failed_other": "El cálculo de los puntos de referencia ha fallado {{count}} veces seguidas. Los próximos intentos serán más espaciados; revisa el registro del servidor."
+      "landmarks_failed_other": "El cálculo de los puntos de referencia ha fallado {{count}} veces seguidas. Los próximos intentos serán más espaciados; revisa el registro del servidor.",
+      "planned_change_refused": "El cambio programado de la zona «{{label}}» no era posible. {{reason}}",
+      "plannedChangeRefusedUnknown": "El servidor lo rechazó sin indicar un motivo conocido."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -10660,7 +10668,8 @@
       "run_at_in_past": "Este día ya ha comenzado. Elige un día a partir de mañana.",
       "nothing_planned": "El cambio no modifica nada de la zona.",
       "suggestions_timeout": "El cálculo tardó demasiado. Inténtalo de nuevo en unos minutos.",
-      "requirement_missingNamed": "«{{feature}}» necesita «{{requires}}». Añade «{{requires}}» o quita «{{feature}}»."
+      "requirement_missingNamed": "«{{feature}}» necesita «{{requires}}». Añade «{{requires}}» o quita «{{feature}}».",
+      "feature_not_offeredNamed": "Este servidor no ofrece «{{feature}}»."
     },
     "storage": {
       "label": "Almacenamiento:",

@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Planned change made: {{label}}",
-        "body": "Change: {{change}}. It is applied in the background."
+        "body": "Change: {{change}}.",
+        "bodyRunRequested": "Change: {{change}}. It is applied in the background.",
+        "bodyUnchanged": "The area was already in this state; there was nothing to change."
       },
       "plannedChangeSkipped": {
         "title": "Planned change skipped: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "The area is already being removed.",
           "unknown": "The change was no longer possible."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Planned change not possible: {{label}}",
+        "body": "{{reason}} It was planned to {{change}}."
       }
     }
   },
@@ -10379,7 +10385,9 @@
       "areasFailedLandmarksToo": "Computing the landmarks failed as well; the next run tries again.",
       "landmarks_failed_zero": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
       "landmarks_failed_one": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
-      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log."
+      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log.",
+      "planned_change_refused": "The planned change of the area “{{label}}” was not possible. {{reason}}",
+      "plannedChangeRefusedUnknown": "The server refused it without giving a known reason."
     },
     "plan": {
       "title": "What happens",
@@ -10660,7 +10668,8 @@
       "run_at_in_past": "This day has already begun. Choose a day from tomorrow on.",
       "nothing_planned": "The change does not change anything about the area.",
       "suggestions_timeout": "The calculation took too long. Try again in a few minutes.",
-      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”."
+      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”.",
+      "feature_not_offeredNamed": "This server does not offer “{{feature}}”."
     },
     "storage": {
       "label": "Storage:",

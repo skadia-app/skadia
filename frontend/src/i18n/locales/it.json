@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Modifica pianificata eseguita: {{label}}",
-        "body": "Modifica: {{change}}. Viene applicata in background."
+        "body": "Modifica: {{change}}.",
+        "bodyRunRequested": "Modifica: {{change}}. Viene applicata in background.",
+        "bodyUnchanged": "La zona era già in questo stato, non c'era nulla da modificare."
       },
       "plannedChangeSkipped": {
         "title": "Modifica pianificata saltata: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "La zona è già in fase di rimozione.",
           "unknown": "La modifica non era più possibile."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Modifica pianificata non possibile: {{label}}",
+        "body": "{{reason}} Era previsto: {{change}}."
       }
     }
   },
@@ -10379,7 +10385,9 @@
       "areasFailedLandmarksToo": "Anche il calcolo dei punti di riferimento non è riuscito; la prossima esecuzione riprova.",
       "landmarks_failed_zero": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
       "landmarks_failed_one": "Il calcolo dei punti di riferimento non è riuscito. La prossima esecuzione riprova; se continua a fallire, controlla il log del server.",
-      "landmarks_failed_other": "Il calcolo dei punti di riferimento non è riuscito {{count}} volte di seguito. I prossimi tentativi saranno più distanziati; controlla il log del server."
+      "landmarks_failed_other": "Il calcolo dei punti di riferimento non è riuscito {{count}} volte di seguito. I prossimi tentativi saranno più distanziati; controlla il log del server.",
+      "planned_change_refused": "La modifica pianificata della zona «{{label}}» non era possibile. {{reason}}",
+      "plannedChangeRefusedUnknown": "Il server l'ha rifiutata senza indicare un motivo noto."
     },
     "plan": {
       "title": "Cosa succede",
@@ -10660,7 +10668,8 @@
       "run_at_in_past": "Questo giorno è già iniziato. Scegli un giorno a partire da domani.",
       "nothing_planned": "La modifica non cambia nulla della zona.",
       "suggestions_timeout": "Il calcolo ha richiesto troppo tempo. Riprova tra qualche minuto.",
-      "requirement_missingNamed": "«{{feature}}» richiede «{{requires}}». Aggiungi «{{requires}}» o rimuovi «{{feature}}»."
+      "requirement_missingNamed": "«{{feature}}» richiede «{{requires}}». Aggiungi «{{requires}}» o rimuovi «{{feature}}».",
+      "feature_not_offeredNamed": "Questo server non offre «{{feature}}»."
     },
     "storage": {
       "label": "Spazio:",

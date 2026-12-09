@@ -211,10 +211,14 @@ describe('localizeNotification', () => {
         key: 'notifications.geodata.plannedChangeApplied',
         params: {
           label: 'Region B',
+          area_id: 'area-b',
+          kind: 'bbox',
+          region_id: null,
           add_features: ['elevation'],
           remove_features: ['routing_brouter'],
           auto_update: false,
           delete: false,
+          run_requested: true,
         },
       },
     }
@@ -226,6 +230,36 @@ describe('localizeNotification', () => {
     expect(localizeNotification(item)).toEqual({
       title: 'Planned change made: Region B',
       body: 'Change: add Elevation data, remove Route planning (BRouter), and turn automatic updates off. It is applied in the background.',
+    })
+  })
+
+  it('names a refused planned change with its area and reason', () => {
+    const item: NotificationItem = {
+      id: 'n10',
+      category: 'geodata',
+      title: 'Planned change not possible',
+      read: false,
+      created_at: '2026-12-09T00:00:00Z',
+      data: {
+        key: 'notifications.geodata.plannedChangeFailed',
+        params: {
+          label: 'Europe',
+          area_id: 'area-eu',
+          kind: 'catalog',
+          region_id: 'europe',
+          reason: 'feature_not_offered',
+          feature: 'routing_badrouter',
+          requires: null,
+          add_features: ['routing_badrouter'],
+          remove_features: [],
+          auto_update: null,
+          delete: false,
+        },
+      },
+    }
+    expect(localizeNotification(item)).toEqual({
+      title: 'Geplante Änderung nicht möglich: Europa',
+      body: 'Dieser Server bietet „Routenplanung mit Vorschlägen (BadRouter)“ nicht an. Geplant war: Routenplanung mit Vorschlägen (BadRouter) hinzufügen.',
     })
   })
 })
