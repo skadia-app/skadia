@@ -9946,6 +9946,9 @@
       "monthly_other": "ogni {{count}} mesi il giorno {{day}} {{time}} {{zone}}",
       "once": "una volta {{datetime}} {{zone}}",
       "event": "su evento",
+      "events": {
+        "geodata_changed": "dopo gli aggiornamenti dei dati cartografici"
+      },
       "since": "{{schedule}} dal {{date}}",
       "perInstance": "su ogni istanza {{interval}}"
     },
