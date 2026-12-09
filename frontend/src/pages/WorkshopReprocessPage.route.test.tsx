@@ -26,6 +26,7 @@ vi.mock('@/providers/UserProvider', () => ({
 vi.mock('@/components/Layout', () => ({ default: () => <Outlet /> }))
 vi.mock('@/pages/DashboardPage', () => ({ default: () => <div>Dashboard Page</div> }))
 vi.mock('@/pages/WorkshopReprocessPage', () => ({ default: () => <div>Reprocess Page</div> }))
+vi.mock('@/pages/WorkshopTasksPage', () => ({ default: () => <div>Scheduled Tasks Page</div> }))
 
 function renderAppAt(path: string) {
   return render(
@@ -35,20 +36,25 @@ function renderAppAt(path: string) {
   )
 }
 
-describe('bulk reprocess route', () => {
+describe('workshop reprocess and scheduled tasks routes', () => {
   beforeEach(() => {
     user.isAdmin = false
   })
 
-  it('sends non-admins away from a deep link', async () => {
+  it('opens the reprocess page for non-admins', async () => {
     renderAppAt('/workshop/reprocess')
-    expect(await screen.findByText('Dashboard Page')).toBeInTheDocument()
-    expect(screen.queryByText('Reprocess Page')).not.toBeInTheDocument()
+    expect(await screen.findByText('Reprocess Page')).toBeInTheDocument()
+    expect(screen.queryByText('Dashboard Page')).not.toBeInTheDocument()
   })
 
-  it('opens for admins', async () => {
+  it('opens the reprocess page for admins', async () => {
     user.isAdmin = true
     renderAppAt('/workshop/reprocess')
     expect(await screen.findByText('Reprocess Page')).toBeInTheDocument()
+  })
+
+  it('opens the scheduled tasks page for non-admins', async () => {
+    renderAppAt('/workshop/tasks')
+    expect(await screen.findByText('Scheduled Tasks Page')).toBeInTheDocument()
   })
 })

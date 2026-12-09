@@ -283,8 +283,11 @@ export function describeTiming(timing: ScheduleTiming, fallbackZone = 'UTC'): st
       }).format(at)
       return i18n.t('tasks.timing.once', { datetime, zone })
     }
-    case 'event':
-      return i18n.t('tasks.timing.event')
+    case 'event': {
+      // A known event has its own text (dots become underscores in the key).
+      const key = timing.event_key ? `tasks.timing.events.${timing.event_key.replace(/\./g, '_')}` : ''
+      return key && i18n.exists(key) ? i18n.t(key) : i18n.t('tasks.timing.event')
+    }
     default:
       return i18n.t('tasks.empty')
   }

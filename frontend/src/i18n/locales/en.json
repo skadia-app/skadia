@@ -9946,6 +9946,9 @@
       "monthly_other": "every {{count}} months on day {{day}} {{time}} {{zone}}",
       "once": "once {{datetime}} {{zone}}",
       "event": "on event",
+      "events": {
+        "geodata_changed": "after map data updates"
+      },
       "since": "{{schedule}} from {{date}}",
       "perInstance": "on every instance {{interval}}"
     },
@@ -11041,6 +11044,7 @@
   },
   "workshopTasks": {
     "title": "Scheduled tasks",
+    "description": "Your scheduled reprocessing and its runs. Plan new ones under “Reprocess”.",
     "empty": "You have nothing scheduled yet. Under “Reprocess” you can plan reprocessing once or regularly.",
     "nextRun": "Next run",
     "lastRun": "Last run",
@@ -11049,9 +11053,27 @@
     "edit": "Edit",
     "delete": "Delete",
     "deleteConfirm": "Delete this scheduled task? It will no longer run.",
+    "deleteTitle": "Delete scheduled task?",
+    "deleteFor": "Delete: {{name}}",
+    "deleted": "Scheduled task deleted",
+    "deleteFailed": "Delete failed",
+    "schedules": "Schedules",
+    "openReprocess": "Go to “Reprocess”",
+    "progress": "{{current}} of {{total}}",
+    "triggerMapUpdate": "Map data update",
+    "covers": {
+      "all": "All activities",
+      "selection_one": "{{count}} selected activity",
+      "selection_other": "{{count}} selected activities",
+      "after": "from {{date}}",
+      "before": "until {{date}}",
+      "allScopes": "all analyses",
+      "scope": "Scope: {{scopes}}"
+    },
     "afterMapUpdates": {
       "label": "Reprocess affected activities after map data updates",
-      "hint": "When the server loads new map data, your activities in the changed areas are reprocessed, at most once a day. With many activities this can take a long time."
+      "hint": "When the server loads new map data, your activities in the changed areas are reprocessed from their original files, at most once a day. Only the map-related analyses are renewed, such as summits, places and path surfaces. With many activities this can take a while.",
+      "saveFailed": "The setting could not be saved."
     },
     "errors": {
       "schedule_limit": "You have reached the maximum number of scheduled tasks. Delete one before you plan a new one.",

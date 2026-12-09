@@ -114,6 +114,12 @@ describe('describeTiming', () => {
     expect(once).toContain('03:00')
     expect(once).toContain('Europe/Berlin')
   })
+
+  it('names map data updates and falls back for other events', () => {
+    expect(describeTiming({ kind: 'event', event_key: 'geodata.changed' })).toBe('nach Kartenupdates')
+    expect(describeTiming({ kind: 'event', event_key: 'other.event' })).toBe('bei Ereignis')
+    expect(describeTiming({ kind: 'event' })).toBe('bei Ereignis')
+  })
 })
 
 describe('formatRunTime', () => {

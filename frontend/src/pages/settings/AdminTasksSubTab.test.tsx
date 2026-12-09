@@ -680,7 +680,7 @@ describe('AdminTasksSubTab', () => {
     expect(within(anna).getByText('anna')).toBeInTheDocument()
     expect(within(anna).getByText('monatlich am 1. 04:00 Europe/Berlin')).toBeInTheDocument()
     const ben = screen.getByText('ben').closest('tr') as HTMLElement
-    expect(within(ben).getByText('bei Ereignis')).toBeInTheDocument()
+    expect(within(ben).getByText('nach Kartenupdates')).toBeInTheDocument()
     expect(screen.queryByText('direct start')).not.toBeInTheDocument()
     expect(screen.queryByText('finished one-off')).not.toBeInTheDocument()
     // Admins can only disable users' schedules.

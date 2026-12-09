@@ -9946,6 +9946,9 @@
       "monthly_other": "cada {{count}} meses el día {{day}} {{time}} {{zone}}",
       "once": "una vez {{datetime}} {{zone}}",
       "event": "por evento",
+      "events": {
+        "geodata_changed": "tras las actualizaciones de los datos cartográficos"
+      },
       "since": "{{schedule}} desde el {{date}}",
       "perInstance": "en cada instancia {{interval}}"
     },
@@ -11041,6 +11044,7 @@
   },
   "workshopTasks": {
     "title": "Tareas programadas",
+    "description": "Tus reprocesamientos programados y sus ejecuciones. Los nuevos los programas en «Reprocesar».",
     "empty": "Todavía no has programado nada. En «Reprocesar» puedes programar un reprocesamiento una vez o con regularidad.",
     "nextRun": "Próxima ejecución",
     "lastRun": "Última ejecución",
@@ -11049,9 +11053,27 @@
     "edit": "Editar",
     "delete": "Eliminar",
     "deleteConfirm": "¿Eliminar esta tarea programada? Ya no se ejecutará.",
+    "deleteTitle": "¿Eliminar la tarea programada?",
+    "deleteFor": "Eliminar: {{name}}",
+    "deleted": "Tarea programada eliminada",
+    "deleteFailed": "No se pudo eliminar",
+    "schedules": "Programaciones",
+    "openReprocess": "Ir a «Reprocesar»",
+    "progress": "{{current}} de {{total}}",
+    "triggerMapUpdate": "Actualización de los datos cartográficos",
+    "covers": {
+      "all": "Todas las actividades",
+      "selection_one": "{{count}} actividad seleccionada",
+      "selection_other": "{{count}} actividades seleccionadas",
+      "after": "desde el {{date}}",
+      "before": "hasta el {{date}}",
+      "allScopes": "todos los análisis",
+      "scope": "Alcance: {{scopes}}"
+    },
     "afterMapUpdates": {
       "label": "Reprocesar las actividades afectadas tras las actualizaciones de los datos cartográficos",
-      "hint": "Cuando el servidor carga nuevos datos cartográficos, tus actividades en las zonas modificadas se reprocesan, como mucho una vez al día. Con muchas actividades puede tardar bastante."
+      "hint": "Cuando el servidor carga nuevos datos cartográficos, tus actividades en las zonas modificadas se reprocesan a partir de los archivos originales, como mucho una vez al día. Solo se renuevan los análisis relacionados con el mapa, como cimas, lugares y superficies del camino. Con muchas actividades puede tardar un rato.",
+      "saveFailed": "No se pudo guardar el ajuste."
     },
     "errors": {
       "schedule_limit": "Has alcanzado el número máximo de tareas programadas. Elimina una antes de programar otra.",
