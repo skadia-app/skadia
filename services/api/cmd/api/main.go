@@ -1159,6 +1159,7 @@ func main() {
 		tileCacheBytes: tileCacheBytes,
 		coverage:       coverageHandle,
 		pngCache:       h.PNGCache,
+		offlineStore:   offlineMapStore,
 	})
 	h.Geodata = geo.handler
 	h.GeodataReloader = geo.reloader
@@ -1258,7 +1259,7 @@ func main() {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.changer, geo.gate)
+	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.changer, geo.offline, geo.gate)
 	// The bulk recompute users start, plan or let follow map updates.
 	tasks.Register(h.RecomputeTaskDefinition())
 	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
