@@ -10863,7 +10863,10 @@
       "withdrawGroupLabel_other": "{{kind}}: withdraw the deletion of {{count}} cells",
       "withdrawIntermediateLabel": "{{label}}: withdraw deletion",
       "withdrawn": "Deletion withdrawn.",
-      "withdrawFailed": "The deletion could not be withdrawn"
+      "withdrawFailed": "The deletion could not be withdrawn",
+      "withdrawnNothing": "Nothing withdrawn: the deletion had already been carried out or was no longer requested.",
+      "withdrawnPartly_one": "Deletion withdrawn for {{count}} of {{total}} cells. The others had already been deleted or were no longer requested.",
+      "withdrawnPartly_other": "Deletion withdrawn for {{count}} of {{total}} cells. The others had already been deleted or were no longer requested."
     },
     "derivedSettings": {
       "rebuildLabel": "Rebuild derived data",

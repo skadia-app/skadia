@@ -10863,7 +10863,10 @@
       "withdrawGroupLabel_other": "{{kind}}: annulla l’eliminazione di {{count}} celle",
       "withdrawIntermediateLabel": "{{label}}: annulla l’eliminazione",
       "withdrawn": "Eliminazione annullata.",
-      "withdrawFailed": "Non è stato possibile annullare l’eliminazione"
+      "withdrawFailed": "Non è stato possibile annullare l’eliminazione",
+      "withdrawnNothing": "Nulla annullato: l'eliminazione era già stata eseguita o non era più richiesta.",
+      "withdrawnPartly_one": "Eliminazione annullata per {{count}} cella su {{total}}. Le altre erano già eliminate o non più richieste.",
+      "withdrawnPartly_other": "Eliminazione annullata per {{count}} celle su {{total}}. Le altre erano già eliminate o non più richieste."
     },
     "derivedSettings": {
       "rebuildLabel": "Ricostruisci i dati derivati",

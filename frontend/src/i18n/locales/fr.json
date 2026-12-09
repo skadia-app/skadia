@@ -10863,7 +10863,10 @@
       "withdrawGroupLabel_other": "{{kind}} : annuler la suppression de {{count}} cellules",
       "withdrawIntermediateLabel": "{{label}} : annuler la suppression",
       "withdrawn": "Suppression annulée.",
-      "withdrawFailed": "La suppression n’a pas pu être annulée"
+      "withdrawFailed": "La suppression n’a pas pu être annulée",
+      "withdrawnNothing": "Rien n'a été annulé : la suppression avait déjà été effectuée ou n'était plus demandée.",
+      "withdrawnPartly_one": "Suppression annulée pour {{count}} cellule sur {{total}}. Les autres étaient déjà supprimées ou n'étaient plus demandées.",
+      "withdrawnPartly_other": "Suppression annulée pour {{count}} cellules sur {{total}}. Les autres étaient déjà supprimées ou n'étaient plus demandées."
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruire les données dérivées",

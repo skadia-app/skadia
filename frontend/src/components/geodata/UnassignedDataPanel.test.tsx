@@ -72,7 +72,7 @@ describe('UnassignedDataPanel', () => {
     mocks.cleanupIntermediate.mockReset()
     mocks.cleanupIntermediate.mockResolvedValue({ kind: 'dem_source', count: 618, bytes: 20 * 1024 ** 3 })
     mocks.withdraw.mockReset()
-    mocks.withdraw.mockResolvedValue({ withdrawn: 1 })
+    mocks.withdraw.mockImplementation(async (_kind: string, cells: string[]) => ({ withdrawn: cells.length }))
     mocks.withdrawIntermediate.mockReset()
     mocks.withdrawIntermediate.mockResolvedValue({ kind: 'source', withdrawn: true })
     mocks.addToast.mockReset()
@@ -243,6 +243,79 @@ describe('UnassignedDataPanel', () => {
       within(item).getByRole('button', { name: 'Routing-Kacheln: Löschen von 1 Zelle zurücknehmen' }),
     )
     await waitFor(() => expect(mocks.withdraw).toHaveBeenCalledWith('routing_tile', ['46_10']))
+  })
+
+  it('says when nothing or only part was taken back, since a run deleted it meanwhile', async () => {
+    const storage = storageWithCleanup()
+    const group = storage.unassigned?.[0].groups[0]
+    if (!group) throw new Error('fixture')
+    group.cleanup_requested = [...group.cells]
+    group.cleanup_requested_at = '2026-12-09T03:12:00Z'
+    mocks.withdraw.mockResolvedValueOnce({ withdrawn: 0 }).mockResolvedValueOnce({ withdrawn: 3 })
+    renderPanel(storage)
+    const button = screen.getByRole('button', { name: 'Routing-Kacheln: Löschen von 4 Zellen zurücknehmen' })
+    await userEvent.click(button)
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({
+        type: 'warning',
+        title: 'Nichts zurückgenommen: Die Löschung war schon ausgeführt oder nicht mehr angefragt.',
+      }),
+    )
+    await waitFor(() => expect(button).toBeEnabled())
+    await userEvent.click(button)
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({
+        type: 'warning',
+        title: 'Löschen für 3 von 4 Zellen zurückgenommen. Die übrigen waren schon gelöscht oder nicht mehr angefragt.',
+      }),
+    )
+    expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Löschen zurückgenommen.' }))
+  })
+
+  it('says when a requested intermediate deletion was no longer pending', async () => {
+    mocks.withdrawIntermediate.mockResolvedValue({ kind: 'source', withdrawn: false })
+    const storage = storageWithCleanup({
+      intermediate: [
+        {
+          kind: 'source',
+          count: 2,
+          bytes: 900 * 1024 ** 2,
+          deletable: true,
+          cleanup_request: { requested_at: '2026-12-09T03:12:00Z', count: 2, bytes: 900 * 1024 ** 2 },
+        },
+      ],
+    })
+    renderPanel(storage)
+    await userEvent.click(screen.getByRole('button', { name: 'Kartendateien ohne Gebiet: Löschen zurücknehmen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'warning', title: expect.stringMatching(/^Nichts zurückgenommen/) }),
+      ),
+    )
+  })
+
+  it('keeps the withdraw button locked until the storage is reloaded', async () => {
+    const storage = storageWithCleanup()
+    const group = storage.unassigned?.[0].groups[0]
+    if (!group) throw new Error('fixture')
+    group.cleanup_requested = [...group.cells]
+    group.cleanup_requested_at = '2026-12-09T03:12:00Z'
+    let finishReload!: () => void
+    vi.spyOn(queryClient, 'invalidateQueries').mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          finishReload = resolve
+        }),
+    )
+    renderPanel(storage)
+    const button = screen.getByRole('button', { name: 'Routing-Kacheln: Löschen von 4 Zellen zurücknehmen' })
+    await userEvent.click(button)
+    await waitFor(() => expect(mocks.withdraw).toHaveBeenCalledTimes(1))
+    expect(button).toBeDisabled()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+    finishReload()
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(mocks.addToast).toHaveBeenCalledWith({ type: 'info', title: 'Löschen zurückgenommen.' })
   })
 
   it('reports a withdrawal the server refused', async () => {
