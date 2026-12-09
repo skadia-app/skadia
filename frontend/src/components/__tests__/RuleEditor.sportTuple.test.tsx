@@ -12,6 +12,11 @@ const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' 
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => userPrefs,
+  useCurrentUserId: () => 'user-1',
+}))
+vi.mock('@/api/tasks', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tasks')>()),
+  fetchUserTaskSchedules: vi.fn(async () => []),
 }))
 
 vi.mock('@/api/gear', () => ({

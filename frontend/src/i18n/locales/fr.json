@@ -3076,7 +3076,8 @@
       "setIntensity": "Définir l'intensité",
       "setExcludeFromStats": "Exclure des statistiques",
       "setExcludeFromHeatmap": "Exclure de la Heatmap",
-      "setHideMap": "Masquer la carte"
+      "setHideMap": "Masquer la carte",
+      "runTask": "Démarrer la tâche"
     },
     "actionParams": {
       "chooseGear": "Choisir un équipement...",
@@ -3096,7 +3097,16 @@
       "noInclude": "Non (inclure)",
       "yesHideMap": "Oui (masquer la carte)",
       "noShowMap": "Non (afficher la carte)",
-      "hideMapWarning": "Attention : cette action masque la carte de façon permanente. Vérifiez que les conditions sont correctes."
+      "hideMapWarning": "Attention : cette action masque la carte de façon permanente. Vérifiez que les conditions sont correctes.",
+      "runTaskSchedule": "Tâche planifiée",
+      "chooseSchedule": "Choisir une tâche planifiée...",
+      "scheduleMissingOption": "Plus disponible",
+      "scheduleMissingWarning": "Cette tâche planifiée n'existe plus. Choisis-en une autre, sinon la règle ne démarre rien.",
+      "scheduleDisabledOption": "{{name}} (désactivée)",
+      "scheduleDisabledWarning": "« {{name}} » est désactivée. La règle ne la démarre que lorsque tu la réactives dans l'Atelier.",
+      "noSchedules": "Tu n'as pas encore de tâche planifiée qu'une règle puisse démarrer. Sous « {{page}} », choisis « Planifier régulièrement » et ajoute un planning « uniquement par des règles ou manuellement ».",
+      "runTaskHint": "Démarre la tâche à l'import et après Enrichment, pas avec « Appliquer les règles » ni lors d'un reprocessing. La règle n'essaie de la démarrer qu'une fois par heure au plus ; la tâche elle-même ne se relance qu'après son intervalle minimal. Si une exécution de la même tâche est déjà prévue, la règle n'en lance pas d'autre.",
+      "runTaskNeverFires": "Cette règle s'exécute « {{trigger}} ». L'action ne démarre alors jamais de tâche, seulement à l'import et après Enrichment."
     },
     "validation": {
       "chooseGear": "choisir un équipement",
@@ -3112,7 +3122,8 @@
       "taxonomyConditionValueRequired": "La condition de taxonomie nécessite au moins une valeur dans le groupe {{index}}",
       "numericConditionValueRequired": "La condition numérique nécessite une valeur numérique valide dans le groupe {{index}}",
       "numericConditionValueRequiredInBranch": "La condition numérique nécessite une valeur numérique valide dans la branche « Sinon si » {{branch}}, groupe {{index}}",
-      "duplicateSportSelection": "La sélection de sport contient des doublons dans le groupe {{index}}"
+      "duplicateSportSelection": "La sélection de sport contient des doublons dans le groupe {{index}}",
+      "chooseSchedule": "Choisir une tâche planifiée"
     },
     "errors": {
       "actionsConflict": "Les actions se contredisent",

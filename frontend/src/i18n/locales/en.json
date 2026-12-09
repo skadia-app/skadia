@@ -3076,7 +3076,8 @@
       "setIntensity": "Set intensity",
       "setExcludeFromStats": "Exclude from statistics",
       "setExcludeFromHeatmap": "Exclude from Heatmap",
-      "setHideMap": "Hide map"
+      "setHideMap": "Hide map",
+      "runTask": "Start task"
     },
     "actionParams": {
       "chooseGear": "Choose gear...",
@@ -3096,7 +3097,16 @@
       "noInclude": "No (include)",
       "yesHideMap": "Yes (hide map)",
       "noShowMap": "No (show map)",
-      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct."
+      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct.",
+      "runTaskSchedule": "Scheduled task",
+      "chooseSchedule": "Choose scheduled task...",
+      "scheduleMissingOption": "No longer available",
+      "scheduleMissingWarning": "This scheduled task no longer exists. Choose another one, otherwise the rule starts nothing.",
+      "scheduleDisabledOption": "{{name}} (disabled)",
+      "scheduleDisabledWarning": "“{{name}}” is disabled. The rule only starts it once you enable it again in the Workshop.",
+      "noSchedules": "You have no scheduled task a rule can start yet. Under “{{page}}”, choose “Plan regularly” and add a schedule “only by rules or manually”.",
+      "runTaskHint": "Starts the task on import and after Enrichment, not on “Apply rules” and not when reprocessing. The rule tries this at most once per hour; the task itself runs again only after its minimum interval. If a run of the same task is already due, the rule starts no further one.",
+      "runTaskNeverFires": "This rule runs on “{{trigger}}”. The action never starts a task then, only on import and after Enrichment."
     },
     "validation": {
       "chooseGear": "choose gear",
@@ -3112,7 +3122,8 @@
       "taxonomyConditionValueRequired": "Taxonomy condition needs at least one value in group {{index}}",
       "numericConditionValueRequired": "Numeric condition needs a valid number in group {{index}}",
       "numericConditionValueRequiredInBranch": "Numeric condition needs a valid number in “Else if” branch {{branch}}, group {{index}}",
-      "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}"
+      "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}",
+      "chooseSchedule": "Choose a scheduled task"
     },
     "errors": {
       "actionsConflict": "Actions conflict with each other",
