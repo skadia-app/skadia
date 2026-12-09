@@ -290,6 +290,15 @@ export default function AutomationRulesPage() {
     }
   }
 
+  function showSaveError(err: unknown) {
+    addToast({
+      type: 'error',
+      title: t('automationRules.toasts.saveFailed'),
+      message: ruleSaveErrorMessage(err, t),
+      duration: 0,
+    })
+  }
+
   const createMutation = useMutation({
     mutationFn: (data: Partial<AutomationRule>) => createRule(data),
     onSuccess: () => {
@@ -297,6 +306,7 @@ export default function AutomationRulesPage() {
       setCreating(false)
       clearUrlParams()
     },
+    onError: showSaveError,
   })
 
   const updateMutation = useMutation({
@@ -305,6 +315,7 @@ export default function AutomationRulesPage() {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
       setEditingId(null)
     },
+    onError: showSaveError,
   })
 
   const deleteMutation = useMutation({
@@ -965,6 +976,22 @@ function RuleCard({
       )}
     </div>
   )
+}
+
+/**
+ * Reason a rule could not be saved. The server's 400 for a start-job action
+ * that points at a schedule the user cannot use gets its own localized text;
+ * other errors show the server's detail, like a failed delete.
+ */
+function ruleSaveErrorMessage(err: unknown, t: TFunction): string {
+  if (err instanceof ApiError) {
+    const detail = typeof err.json?.detail === 'string' ? err.json.detail : err.body
+    if (err.status === 400 && detail.includes('invalid rule reference: task_schedule')) {
+      return t('automationRules.toasts.scheduleUnavailable')
+    }
+    return detail
+  }
+  return err instanceof Error ? err.message : t('tagsPage.unknownError')
 }
 
 /** Codes of rule warnings that have their own text under `automationRules.warnings`. */

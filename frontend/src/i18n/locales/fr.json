@@ -3156,6 +3156,8 @@
       "rulesCouldNotBeEvaluated": "Les règles n'ont pas pu être évaluées",
       "ruleCouldNotBeEvaluated": "La règle n'a pas pu être évaluée",
       "deleteFailed": "La règle n'a pas pu être supprimée",
+      "saveFailed": "La règle n'a pas pu être enregistrée",
+      "scheduleUnavailable": "La planification choisie n'est plus disponible. Choisis une autre planification dans l'action « Tâche planifiée ».",
       "ruleWillBeApplied": "La règle \"{{name}}\" est appliquée",
       "backfillFailed": "Échec du backfill",
       "ruleCouldNotBeApplied": "La règle n'a pas pu être appliquée"

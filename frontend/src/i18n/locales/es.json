@@ -3156,6 +3156,8 @@
       "rulesCouldNotBeEvaluated": "No se pudieron evaluar las reglas",
       "ruleCouldNotBeEvaluated": "No se pudo evaluar la regla",
       "deleteFailed": "No se pudo eliminar la regla",
+      "saveFailed": "No se pudo guardar la regla",
+      "scheduleUnavailable": "La programación elegida ya no está disponible. Elige otra programación en la acción «Tarea programada».",
       "ruleWillBeApplied": "La regla \"{{name}}\" se está aplicando",
       "backfillFailed": "Error en backfill",
       "ruleCouldNotBeApplied": "No se pudo aplicar la regla"
