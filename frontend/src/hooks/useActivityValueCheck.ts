@@ -16,6 +16,7 @@ import {
   applyDeviceValueRules,
   cancelValueJob,
   deleteValueDecision,
+  dismissValueTransition,
   fetchValueCheck,
   fetchValueCheckStatus,
   fetchValueJob,
@@ -351,6 +352,7 @@ type DecisionRequest = (
   | { kind: 'put'; metric: ValueMetricName; body: { source: ValueSource; source_activity_id?: string } }
   | { kind: 'clear'; metric: ValueMetricName }
   | { kind: 'acknowledge'; metric: ValueMetricName }
+  | { kind: 'dismiss'; metric: ValueMetricName }
 ) &
   ValueDecisionCallOptions
 
@@ -387,6 +389,8 @@ export function useValueDecision(
           return deleteValueDecision(id, req.metric, version)
         case 'acknowledge':
           return acknowledgeValueDecision(id, req.metric, version)
+        case 'dismiss':
+          return dismissValueTransition(id, req.metric, version)
       }
     },
     onSuccess: (result, req) => {
@@ -411,6 +415,11 @@ export function useValueDecision(
       if (status === 409 && code === 'split_in_progress') {
         invalidateValueCheck(qc, id)
         addToast({ type: 'info', title: t('valueCheck.errors.splitInProgress') })
+        return
+      }
+      if (status === 409 && code === 'value_transition_pending') {
+        invalidateValueCheck(qc, id)
+        addToast({ type: 'info', title: t('valueCheck.errors.transitionPending') })
         return
       }
       if (status === 422 && code === 'dem_unavailable') {
@@ -458,6 +467,12 @@ export function useValueDecision(
     [mutate],
   )
 
+  const dismiss = useCallback(
+    (metric: ValueMetricName, options?: ValueDecisionCallOptions) =>
+      mutate({ kind: 'dismiss', metric, onSuccess: options?.onSuccess }),
+    [mutate],
+  )
+
   // Every request of this activity still in flight, not only the latest one.
   const pending = useMutationState({
     filters: { mutationKey: decisionMutationKey(id), status: 'pending' },
@@ -470,6 +485,8 @@ export function useValueDecision(
     put,
     clear,
     acknowledge,
+    /** Removes the metric's failed change; the decision stays. */
+    dismiss,
     /** Metrics with a request in flight. */
     pendingMetrics: pendingMetrics as ReadonlySet<ValueMetricName>,
   }

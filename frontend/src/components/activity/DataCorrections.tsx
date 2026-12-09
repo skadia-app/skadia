@@ -211,28 +211,6 @@ export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }:
 }
 
 /**
- * Request that keeps the current source of a metric and only clears its
- * failed change: a decision answered at once cancels the metric's failed
- * transition. Null when keeping the source would itself start a job (the
- * recorded altitude under the elevation model, the elevation model before it
- * is applied, an unknown imported distance) or needs a sibling not known.
- */
-export function keepCurrentRequest(
-  metric: ValueMetricName,
-  state: ValueMetricState,
-): { source: ValueSource; source_activity_id?: string } | null {
-  const source = state.effective_source
-  const demApplied = state.dem_availability?.applied ?? false
-  if (source === 'group') {
-    const sibling = state.decision?.source === 'group' ? state.decision.source_activity_id : undefined
-    return sibling ? { source, source_activity_id: sibling } : null
-  }
-  if (metric === 'elevation' && (source === 'dem' ? !demApplied : demApplied)) return null
-  if (metric === 'distance' && source === 'file' && state.file_origin == null) return null
-  return { source }
-}
-
-/**
  * Sibling a failed change to the group pointed at: the transition does not
  * name it, so only the decided sibling or the group's only candidate qualify.
  */
@@ -465,16 +443,14 @@ function SourceSelector({
       s.file_value == null ? t(sourceKey(m, 'file', null)) : fmt.value(m, s.file_value)
     const reasonText = (s: ValueMetricState) =>
       t(reasonKey(s.reason_code, s.reason_params), fmt.reasonParams(m, s.reason_params))
-    // Hides a failed change by keeping the current source (when that needs no job).
-    const dismissFailure = () => {
-      const keep = keepCurrentRequest(m, valueCheck[m])
-      if (!keep) return
+    // Removes the failed change only: the decision and its origin stay.
+    const dismissFailure = () =>
       actions.push(
-        button(linkButtonXs, 'dismiss', t('valueCheck.notice.actions.dismiss'), () =>
-          put(m, optionKeyFor(options, keep.source, keep.source_activity_id), keep),
-        ),
+        button(linkButtonXs, 'dismiss', t('valueCheck.notice.actions.dismiss'), () => {
+          request(m, '')
+          decision.dismiss(m)
+        }),
       )
-    }
 
     switch (item.kind) {
       case 'split':
@@ -501,6 +477,7 @@ function SourceSelector({
               {t('valueCheck.notice.actions.openPart2')}
             </Link>,
           )
+          dismissFailure()
         } else {
           heading = t('valueCheck.notice.title.splitFailedBefore')
           actions.push(

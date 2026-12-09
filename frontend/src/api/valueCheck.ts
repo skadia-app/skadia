@@ -278,6 +278,18 @@ export function acknowledgeValueDecision(id: string, metric: ValueMetricName, ve
   })
 }
 
+/**
+ * Removes the metric's failed value change and nothing else: the decision,
+ * its origin and the totals stay. 409 value_transition_pending while the
+ * change has not failed yet.
+ */
+export function dismissValueTransition(id: string, metric: ValueMetricName, version: number): Promise<ValueCheck> {
+  return apiClient<ValueCheck>(`${decisionPath(id, metric)}/transition`, {
+    method: 'DELETE',
+    headers: ifMatch(version),
+  })
+}
+
 export function bulkValueDecisions(body: ValueBulkRequest): Promise<ValueJobAccepted> {
   return apiClient<ValueJobAccepted>('/activities/value-decisions/bulk', { method: 'POST', body })
 }
