@@ -28,21 +28,18 @@ func TestPolicy_ValuesMatchTheSettings(t *testing.T) {
 }
 
 func TestPolicy_Offered(t *testing.T) {
-	all := func(string) bool { return true }
-	none := func(c string) bool { return c != capabilities.KeyBRouterSegmentBuild }
-	if got := BRouterModesOffered(all); !slices.Equal(got, []string{BRouterModeDownload, BRouterModeBuild}) {
-		t.Fatalf("with build capability = %v", got)
+	if got := BRouterModesOffered(true); !slices.Equal(got, []string{BRouterModeDownload, BRouterModeBuild}) {
+		t.Fatalf("with build in the cluster = %v", got)
 	}
-	if got := BRouterModesOffered(none); !slices.Equal(got, []string{BRouterModeDownload}) {
-		t.Fatalf("without build capability = %v", got)
+	if got := BRouterModesOffered(false); !slices.Equal(got, []string{BRouterModeDownload}) {
+		t.Fatalf("without build in the cluster = %v", got)
 	}
-	if got := BRouterModesOffered(nil); len(got) != 2 {
-		t.Fatalf("nil configured = %v", got)
+	// The value check is the version's; the cluster's capability is checked
+	// when build is stored.
+	if err := CheckBRouterMode(BRouterModeBuild); err != nil {
+		t.Fatalf("build: %v", err)
 	}
-	if err := CheckBRouterMode(BRouterModeBuild, none); !errors.Is(err, ErrNotOffered) {
-		t.Fatalf("build without capability: %v", err)
-	}
-	if err := CheckBRouterMode("x", all); !errors.Is(err, ErrNotOffered) {
+	if err := CheckBRouterMode("x"); !errors.Is(err, ErrNotOffered) {
 		t.Fatalf("unknown mode: %v", err)
 	}
 	if err := CheckDerivedRebuild(DerivedRebuildWithUpdates); err != nil {
@@ -86,12 +83,16 @@ func TestReadPolicy(t *testing.T) {
 		// reads as manual, the segment mode stays.
 		{"combination not offered", policySettings{DerivedRebuildKey: DerivedRebuildWithUpdates, BRouterModeKey: BRouterModeBuild}, all,
 			Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}},
-		// Without the capability build reads as download, which with_updates
-		// may go with.
+		// A process without the capability reads the stored values as every
+		// process does; only SegmentBuildUnavailable tells it apart.
 		{"combination without capability", policySettings{DerivedRebuildKey: DerivedRebuildWithUpdates, BRouterModeKey: BRouterModeBuild}, none,
-			Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}},
+			Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild, SegmentBuildUnavailable: true}},
 		{"build without capability", policySettings{DerivedRebuildKey: DerivedRebuildMonthly, BRouterModeKey: BRouterModeBuild}, none,
-			Policy{DerivedRebuild: DerivedRebuildMonthly, BRouterMode: BRouterModeDownload}},
+			Policy{DerivedRebuild: DerivedRebuildMonthly, BRouterMode: BRouterModeBuild, SegmentBuildUnavailable: true}},
+		{"defaults without capability", nil, none,
+			Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload, SegmentBuildUnavailable: true}},
+		{"nil configured", policySettings{BRouterModeKey: BRouterModeBuild}, nil,
+			Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}},
 		{"unknown values", policySettings{DerivedRebuildKey: "weekly", BRouterModeKey: "local"}, all, def},
 	} {
 		var got Policy
@@ -114,14 +115,12 @@ func TestReadPolicy(t *testing.T) {
 }
 
 func TestPolicy_Exclusions(t *testing.T) {
-	all := func(string) bool { return true }
-	none := func(c string) bool { return c != capabilities.KeyBRouterSegmentBuild }
 	pair := settings.GeodataPolicyPair{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeBuild}
-	if got := PolicyExclusions(all); !slices.Equal(got, []settings.GeodataPolicyPair{pair}) {
+	if got := PolicyExclusions(true); !slices.Equal(got, []settings.GeodataPolicyPair{pair}) {
 		t.Fatalf("exclusions = %v", got)
 	}
 	// A combination with a value not offered on its own is not listed.
-	if got := PolicyExclusions(none); got == nil || len(got) != 0 {
+	if got := PolicyExclusions(false); got == nil || len(got) != 0 {
 		t.Fatalf("exclusions without build capability = %#v, want empty", got)
 	}
 	if err := CheckPolicyCombination(DerivedRebuildWithUpdates, BRouterModeBuild); !errors.Is(err, ErrCombinationNotOffered) {

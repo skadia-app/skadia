@@ -105,11 +105,25 @@ func readEnvSecret(key string) string {
 // loadCache rebuilds the in-memory cache from DB + env vars.
 // The caller must NOT hold mu when calling loadCache.
 func (s *SettingsStore) loadCache(ctx context.Context) error {
-	// Fetch all rows from server_settings in one round-trip.
-	rows, err := s.db.Pool.Query(ctx,
-		`SELECT key, value, encrypted FROM server_settings`)
+	fresh, err := s.resolveStored(ctx, s.db.Pool)
 	if err != nil {
-		return fmt.Errorf("settings: query server_settings: %w", err)
+		return err
+	}
+	s.mu.Lock()
+	s.cache = fresh
+	s.lastLoad = time.Now()
+	s.mu.Unlock()
+	return nil
+}
+
+// resolveStored reads every server_settings row through q in one round-trip
+// and resolves each registered key (env > DB > default). A value that
+// cannot be resolved (it fails validation or decryption) falls back to the
+// default with a warning rather than poisoning the whole result.
+func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[string]CachedSetting, error) {
+	rows, err := q.Query(ctx, `SELECT key, value, encrypted FROM server_settings`)
+	if err != nil {
+		return nil, fmt.Errorf("settings: query server_settings: %w", err)
 	}
 	defer rows.Close()
 
@@ -121,7 +135,7 @@ func (s *SettingsStore) loadCache(ctx context.Context) error {
 		var key, raw string
 		var enc bool
 		if err := rows.Scan(&key, &raw, &enc); err != nil {
-			return fmt.Errorf("settings: scan row: %w", err)
+			return nil, fmt.Errorf("settings: scan row: %w", err)
 		}
 		dbRows[key] = struct {
 			raw       string
@@ -129,15 +143,13 @@ func (s *SettingsStore) loadCache(ctx context.Context) error {
 		}{raw, enc}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("settings: iterate rows: %w", err)
+		return nil, fmt.Errorf("settings: iterate rows: %w", err)
 	}
 
 	fresh := make(map[string]CachedSetting, len(AllKeys))
-
 	for _, kd := range AllKeys {
 		cs, buildErr := s.buildCachedSetting(kd, dbRows)
 		if buildErr != nil {
-			// Log and fall back to default rather than poisoning the whole cache.
 			slog.Warn("settings: could not resolve setting, using default",
 				"key", kd.Key, "error", buildErr)
 			cs = CachedSetting{
@@ -148,12 +160,7 @@ func (s *SettingsStore) loadCache(ctx context.Context) error {
 		}
 		fresh[kd.Key] = cs
 	}
-
-	s.mu.Lock()
-	s.cache = fresh
-	s.lastLoad = time.Now()
-	s.mu.Unlock()
-	return nil
+	return fresh, nil
 }
 
 // buildCachedSetting resolves a single key's value from env > db > default.
@@ -288,89 +295,84 @@ func (s *SettingsStore) GetAll() map[string]map[string]CachedSetting {
 //   - any string → new value
 //
 // adminID is recorded in server_settings.updated_by (may be empty string).
-// Returns a map of actually changed keys → new plaintext values.
+// Returns a map of actually changed keys → new plaintext values. The rules
+// over several keys are checked against the stored values inside the write
+// (Update).
 func (s *SettingsStore) Put(ctx context.Context, updates map[string]*string, adminID string) (changed map[string]string, err error) {
 	if len(updates) == 0 {
 		return nil, nil
 	}
-
-	// --- Phase 1: validate all inputs before touching the DB ---
-
-	// Resolve the effective value of every key after applying updates (for
-	// cross-field validation we need the full picture).
-	effective := make(map[string]string, len(AllKeys))
+	// The per-key rules do not depend on stored values: an invalid input
+	// fails before the write takes the lock.
 	s.mu.RLock()
-	for _, kd := range AllKeys {
-		effective[kd.Key] = s.cache[kd.Key].Value
-	}
+	locked := func(key string) bool { return s.cache[key].Locked }
+	err = validateKeys(updates, locked, s.encryptionKey)
 	s.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Update(ctx, adminID, func(Current) (map[string]*string, error) { return updates, nil })
+}
 
+// Update is a read-modify-write of settings in one transaction under the
+// exclusive settings write lock: fn gets the values as stored when the
+// write starts and returns the updates (as for Put; nil or empty writes
+// nothing). The updates are validated per key, then the cross-field rules
+// and the registered write checks (RegisterWriteCheck) run against the
+// stored values plus the updates, so two concurrent writes neither lose a
+// change nor store a combination the rules refuse. An error of fn is
+// returned as it is.
+func (s *SettingsStore) Update(ctx context.Context, adminID string,
+	fn func(cur Current) (map[string]*string, error)) (changed map[string]string, err error) {
+	tx, err := s.db.Pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("settings: begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := lockWrite(ctx, tx); err != nil {
+		return nil, fmt.Errorf("settings: lock settings write: %w", err)
+	}
+	stored, err := s.resolveStored(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	updates, err := fn(func(key string) string { return stored[key].Value })
+	if err != nil {
+		return nil, err
+	}
+	if len(updates) == 0 {
+		return nil, nil
+	}
+	if err := validateKeys(updates, func(key string) bool { return stored[key].Locked }, s.encryptionKey); err != nil {
+		return nil, err
+	}
+	w := Write{
+		Before:  make(map[string]string, len(stored)),
+		After:   make(map[string]string, len(stored)),
+		Updated: make(map[string]bool, len(updates)),
+	}
+	for key, cs := range stored {
+		w.Before[key], w.After[key] = cs.Value, cs.Value
+	}
 	for key, valPtr := range updates {
-		kd, ok := KeysByKey[key]
-		if !ok {
-			return nil, fmt.Errorf("unknown settings key %q: %w", key, ErrValidation)
-		}
-
-		// Locked (env-overridden) fields cannot be changed via the API.
-		s.mu.RLock()
-		locked := s.cache[key].Locked
-		s.mu.RUnlock()
-		if locked {
-			return nil, fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, kd.EnvVar, ErrValidation)
-		}
-
-		if valPtr == nil {
-			// Delete → revert to default.
-			effective[key] = kd.Default
-			continue
-		}
-
-		v := *valPtr
-
-		// Masked sentinel for encrypted fields = keep current value.
-		if v == sentinelMasked && kd.Encrypted {
-			// effective[key] already contains current value — nothing to do.
-			continue
-		}
-
-		// Per-key validation.
-		if kd.Validate != nil {
-			if err := kd.Validate(v); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrValidation, err)
-			}
-		}
-
-		// Encryption requirement check.
-		if kd.Encrypted && s.encryptionKey == "" {
-			return nil, fmt.Errorf("cannot store encrypted setting %q: SETTINGS_ENCRYPTION_KEY is not configured: %w", key, ErrValidation)
-		}
-
-		effective[key] = v
-	}
-
-	// --- Phase 2: cross-field validation ---
-
-	if effective["registration.mode"] == "open" {
-		if err := validateSMTPDeliverySettings(effective); err != nil {
-			return nil, fmt.Errorf("registration.mode=open requires complete SMTP delivery settings: %w", err)
+		w.Updated[key] = true
+		kd := KeysByKey[key]
+		switch {
+		case valPtr == nil:
+			w.After[key] = kd.Default
+		case *valPtr == sentinelMasked && kd.Encrypted:
+			// The stored value stays.
+		default:
+			w.After[key] = *valPtr
 		}
 	}
-	if effective["library.sync_auto_import"] == "true" && effective["library.sync_enabled"] != "true" {
-		return nil, fmt.Errorf("library.sync_auto_import=true requires library.sync_enabled=true: %w", ErrValidation)
+	if err := s.validateCrossField(w.After, updates); err != nil {
+		return nil, err
 	}
-	if effective["hotfolder.mode"] != "disabled" && os.Getenv("HOTFOLDER_PATH") == "" {
-		return nil, fmt.Errorf("hotfolder.mode requires the HOTFOLDER_PATH environment variable to be set: %w", ErrValidation)
+	if err := CheckWrite(ctx, tx, w); err != nil {
+		return nil, err
 	}
-	if s.storageBackend == "s3" {
-		if v, ok := updates["library.sync_enabled"]; ok && v != nil && *v == "true" {
-			return nil, fmt.Errorf("library.sync_enabled requires local storage backend (current: s3): %w", ErrValidation)
-		}
-		if v, ok := updates["library.sync_auto_import"]; ok && v != nil && *v == "true" {
-			return nil, fmt.Errorf("library.sync_auto_import requires local storage backend (current: s3): %w", ErrValidation)
-		}
-	}
-
-	// --- Phase 3: write to DB (single transaction for atomicity) ---
 
 	changed = make(map[string]string)
 
@@ -379,12 +381,6 @@ func (s *SettingsStore) Put(ctx context.Context, updates map[string]*string, adm
 	if adminID != "" {
 		adminIDParam = adminID
 	}
-
-	tx, err := s.db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("settings: begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
 
 	for key, valPtr := range updates {
 		kd := KeysByKey[key]
@@ -436,13 +432,71 @@ func (s *SettingsStore) Put(ctx context.Context, updates map[string]*string, adm
 		return nil, fmt.Errorf("settings: commit: %w", err)
 	}
 
-	// --- Phase 4: invalidate cache ---
+	// Invalidate the cache.
 	if reloadErr := s.loadCache(ctx); reloadErr != nil {
 		slog.Error("settings: cache reload after Put failed", "error", reloadErr)
 		// Don't return the reload error — the DB write succeeded.
 	}
 
 	return changed, nil
+}
+
+// validateKeys checks each update on its own: a registered key, not locked
+// by an environment variable, a valid value, and an encryption key for an
+// encrypted value.
+func validateKeys(updates map[string]*string, locked func(key string) bool, encryptionKey string) error {
+	for key, valPtr := range updates {
+		kd, ok := KeysByKey[key]
+		if !ok {
+			return fmt.Errorf("unknown settings key %q: %w", key, ErrValidation)
+		}
+		// Locked (env-overridden) fields cannot be changed via the API.
+		if locked(key) {
+			return fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, kd.EnvVar, ErrValidation)
+		}
+		if valPtr == nil {
+			continue // delete → revert to default
+		}
+		v := *valPtr
+		// Masked sentinel for encrypted fields = keep current value.
+		if v == sentinelMasked && kd.Encrypted {
+			continue
+		}
+		if kd.Validate != nil {
+			if err := kd.Validate(v); err != nil {
+				return fmt.Errorf("%w: %w", ErrValidation, err)
+			}
+		}
+		if kd.Encrypted && encryptionKey == "" {
+			return fmt.Errorf("cannot store encrypted setting %q: SETTINGS_ENCRYPTION_KEY is not configured: %w", key, ErrValidation)
+		}
+	}
+	return nil
+}
+
+// validateCrossField checks the rules over several keys of this package on
+// the values after a write (effective) and the updates it makes.
+func (s *SettingsStore) validateCrossField(effective map[string]string, updates map[string]*string) error {
+	if effective["registration.mode"] == "open" {
+		if err := validateSMTPDeliverySettings(effective); err != nil {
+			return fmt.Errorf("registration.mode=open requires complete SMTP delivery settings: %w", err)
+		}
+	}
+	if effective["library.sync_auto_import"] == "true" && effective["library.sync_enabled"] != "true" {
+		return fmt.Errorf("library.sync_auto_import=true requires library.sync_enabled=true: %w", ErrValidation)
+	}
+	if effective["hotfolder.mode"] != "disabled" && os.Getenv("HOTFOLDER_PATH") == "" {
+		return fmt.Errorf("hotfolder.mode requires the HOTFOLDER_PATH environment variable to be set: %w", ErrValidation)
+	}
+	if s.storageBackend == "s3" {
+		if v, ok := updates["library.sync_enabled"]; ok && v != nil && *v == "true" {
+			return fmt.Errorf("library.sync_enabled requires local storage backend (current: s3): %w", ErrValidation)
+		}
+		if v, ok := updates["library.sync_auto_import"]; ok && v != nil && *v == "true" {
+			return fmt.Errorf("library.sync_auto_import requires local storage backend (current: s3): %w", ErrValidation)
+		}
+	}
+	return nil
 }
 
 // Reload re-reads all rows from the DB and rebuilds the in-memory cache.

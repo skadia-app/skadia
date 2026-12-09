@@ -10338,6 +10338,7 @@
       "cancelledNoStep": "Annullata",
       "step_failedNoStep": "Un passaggio non è riuscito. I dettagli sono nel log del server.",
       "step_unavailableNoStep": "Un passaggio non è disponibile su questo server, perché questa istanza funziona senza la funzione necessaria. Esegui l’aggiornamento su un’istanza che la offre.",
+      "build_unavailable": "Secondo lo standard del server i segmenti di routing vengono costruiti su questo server, ma l’istanza che esegue il lavoro cartografico non può costruire segmenti. I segmenti esistenti restano. Passa a «Scarica» in Standard del server, oppure esegui il lavoro cartografico su un’istanza in grado di costruire segmenti.",
       "osm_import_failed": "Importazione dei dati cartografici non riuscita. I dettagli sono nel log del server.",
       "categories_unknown": "Nessuna delle categorie scelte esiste in questa versione. Scegli di nuovo le categorie in «Modifica funzioni».",
       "sources_invalid": "I file cartografici di questa zona non corrispondono al suo tipo, quindi non viene più applicata. Rimuovi la zona e aggiungila di nuovo.",
@@ -10611,7 +10612,8 @@
       "body_too_large": "La richiesta è troppo grande.",
       "settings_unavailable": "Non è stato possibile leggere le impostazioni dei geodati.",
       "value_not_offered": "Questo server non offre questo valore. Ricarica la pagina e scegli un valore offerto.",
-      "value_combination_not_offered": "Questa combinazione non è offerta: con segmenti di routing costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte. Ricarica la pagina e scegli un'altra impostazione."
+      "value_combination_not_offered": "Questa combinazione non è offerta: con segmenti di routing costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte. Ricarica la pagina e scegli un'altra impostazione.",
+      "build_needs_map_data": "I segmenti di routing possono essere costruiti su questo server solo quando ogni zona con «Pianificazione percorsi (BRouter)» ha dati cartografici. Senza dati cartografici: {{areas}}."
     },
     "storage": {
       "label": "Spazio:",
@@ -10801,6 +10803,9 @@
       },
       "notOffered": "{{label}} (non più offerto)",
       "buildWarning": "I segmenti scaricati vengono sostituiti da segmenti costruiti qui. Questi contengono solo i dati cartografici delle zone di questo server; i percorsi oltre i loro confini possono mancare.",
+      "buildUnavailable": "Al momento nessuna istanza che esegue il lavoro cartografico può costruire segmenti di routing. Finché nessuna può farlo, la costruzione dei segmenti fallisce; i segmenti esistenti restano. Passa a «Scarica» per caricare invece i segmenti.",
+      "buildNeedsMapData_one": "La zona {{areas}} ha «Pianificazione percorsi (BRouter)» senza dati cartografici. I segmenti costruiti qui nascono dai dati cartografici delle zone: aggiungi prima i dati cartografici alla zona oppure togli «Pianificazione percorsi (BRouter)».",
+      "buildNeedsMapData_other": "Queste zone hanno «Pianificazione percorsi (BRouter)» senza dati cartografici: {{areas}}. I segmenti costruiti qui nascono dai dati cartografici delle zone: aggiungi prima i dati cartografici oppure togli «Pianificazione percorsi (BRouter)».",
       "combinationHint": "«A ogni aggiornamento dei dati cartografici» funziona solo con segmenti di routing scaricati: con segmenti costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte.",
       "saved": "Impostazioni dei dati derivati salvate",
       "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"

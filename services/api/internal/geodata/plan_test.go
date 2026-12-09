@@ -887,3 +887,30 @@ func TestPlan_GenerationOnlyStep(t *testing.T) {
 		t.Fatalf("duration = %v", p.Seconds)
 	}
 }
+
+// In build mode the preview refuses what adding or editing would refuse:
+// routing_brouter without osm_data.
+func TestPlan_ApplyChangesBuildModeNeedsMapData(t *testing.T) {
+	areas := []Area{adoptedArea(FeatureOSMData, FeatureRoutingBRouter)}
+	now := time.Now()
+	build := planRules{buildsSegments: true}
+	routeOnly := []string{"routing_brouter"}
+	for name, changes := range map[string][]PlanChange{
+		"add":           {{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "liechtenstein", Features: routeOnly}}},
+		"drop map data": {{Op: ChangeUpdate, ID: "tl", Area: &PlanAreaInput{Features: routeOnly}}},
+	} {
+		_, _, err := applyChanges(areas, changes, now, build)
+		fe, ok := errors.AsType[*FeatureError](err)
+		if !ok || fe.Code != CodeRequirementMissing || fe.Feature != FeatureRoutingBRouter || fe.Requires != FeatureOSMData {
+			t.Errorf("%s in build mode: %v", name, err)
+		}
+		if _, _, err := applyChanges(areas, changes, now, planRules{}); err != nil {
+			t.Errorf("%s in download mode: %v", name, err)
+		}
+	}
+	// With map data it passes.
+	if _, _, err := applyChanges(areas, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{RegionID: "liechtenstein",
+		Features: []string{"osm_data", "routing_brouter"}}}}, now, build); err != nil {
+		t.Errorf("add with map data: %v", err)
+	}
+}

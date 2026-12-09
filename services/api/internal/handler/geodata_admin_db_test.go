@@ -28,14 +28,47 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// fakeGeodataSettings is an in-memory GeodataSettings.
-type fakeGeodataSettings struct{ values map[string]string }
+// fakeGeodataSettings is an in-memory GeodataSettings. Update applies the
+// registered settings write checks (settings.CheckWrite) in q, as the real
+// store does in its transaction.
+type fakeGeodataSettings struct {
+	values map[string]string
+	q      settings.Querier
+}
 
 func (f *fakeGeodataSettings) Get(key string) settings.CachedSetting {
 	return settings.CachedSetting{Value: f.values[key]}
 }
 
-func (f *fakeGeodataSettings) Put(_ context.Context, updates map[string]*string, _ string) (map[string]string, error) {
+// stored returns the value of key as the store resolves it: the stored
+// value, else the registered default.
+func (f *fakeGeodataSettings) stored(key string) string {
+	if v, ok := f.values[key]; ok {
+		return v
+	}
+	return settings.KeysByKey[key].Default
+}
+
+func (f *fakeGeodataSettings) Update(ctx context.Context, _ string,
+	fn func(cur settings.Current) (map[string]*string, error)) (map[string]string, error) {
+	updates, err := fn(f.stored)
+	if err != nil || len(updates) == 0 {
+		return nil, err
+	}
+	w := settings.Write{Before: map[string]string{}, After: map[string]string{}, Updated: map[string]bool{}}
+	for _, kd := range settings.AllKeys {
+		w.Before[kd.Key], w.After[kd.Key] = f.stored(kd.Key), f.stored(kd.Key)
+	}
+	for k, v := range updates {
+		w.Updated[k] = true
+		w.After[k] = settings.KeysByKey[k].Default
+		if v != nil {
+			w.After[k] = *v
+		}
+	}
+	if err := settings.CheckWrite(ctx, f.q, w); err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for k, v := range updates {
 		if v == nil {
@@ -81,7 +114,7 @@ func newGeoTestEnv(t *testing.T) *geoTestEnv {
 		Routing: filepath.Join(base, "tiles"), Coverage: filepath.Join(base, "coverage"),
 	}
 	e := &geoTestEnv{t: t, tx: tx, notOffered: map[string]bool{}, dirs: dirs,
-		settings: &fakeGeodataSettings{values: map[string]string{}}}
+		settings: &fakeGeodataSettings{values: map[string]string{}, q: tx}}
 	weekly := tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Weekday: 1, Time: "03:00"}
 	e.h = &GeodataHandler{
 		DB:         tx,
@@ -544,6 +577,30 @@ func TestGeodataAPI_RowActions(t *testing.T) {
 		http.StatusBadRequest, geodataErrInvalidRequest)
 }
 
+// rebuild_outdated asks for the outdated derived cells of an area without
+// forcing every cell: it adds the op, sets the manual marker and requests a
+// run; an area without derived data is refused.
+func TestGeodataAPI_RebuildOutdatedAction(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.create("liechtenstein", "osm_data", "elevation", "coverage")
+	e.settle("liechtenstein")
+	e.create("slovenia", "elevation")
+	e.settle("slovenia")
+
+	runs := e.runs
+	rr := e.do(http.MethodPost, "/api/v1/admin/geodata/areas/liechtenstein/rebuild_outdated", "{}")
+	e.expect(rr, http.StatusAccepted, "")
+	a := decodeAs[GeodataAreaView](t, rr)
+	if !a.ManualRequest || a.State != areaStatePending || !slices.Equal(a.RequestedOps, []string{"rebuild_outdated"}) {
+		t.Fatalf("after rebuild_outdated: manual %v, state %q, ops %v", a.ManualRequest, a.State, a.RequestedOps)
+	}
+	if e.runs != runs+1 {
+		t.Errorf("runs = %d, want %d", e.runs, runs+1)
+	}
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/slovenia/rebuild_outdated", "{}"),
+		http.StatusUnprocessableEntity, geodataErrNothingToBuild)
+}
+
 func TestGeodataAPI_Plan(t *testing.T) {
 	e := newGeoTestEnv(t)
 	e.create("liechtenstein", "osm_data")
@@ -651,9 +708,22 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	put := func(body string) *httptest.ResponseRecorder {
 		return e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", body)
 	}
+	recordBuild := func(available bool) {
+		t.Helper()
+		if err := geodata.RecordSegmentBuild(context.Background(), e.tx, available); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The geodata worker recorded that it can build segments; this
+	// process's own capability does not count.
+	recordBuild(true)
+	e.notOffered[capabilities.KeyBRouterSegmentBuild] = true
 
 	// Nothing stored: manual, download; build offered with the capability.
 	d := decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
+	if !d.SegmentBuild.Available || d.SegmentBuild.RecordedAt == nil {
+		t.Fatalf("segment build = %+v", d.SegmentBuild)
+	}
 	if d.DerivedRebuild != geodata.DerivedRebuildManual || d.BRouterMode != settings.BRouterModeDownload ||
 		!slices.Equal(d.Offered.DerivedRebuild, geodata.DerivedRebuildOffered()) ||
 		!slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload, settings.BRouterModeBuild}) {
@@ -708,7 +778,7 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		t.Helper()
 		stored := maps.Clone(e.settings.values)
 		rr := put(body)
-		e.expect(rr, http.StatusUnprocessableEntity, geodataErrCombinationNotOffered)
+		e.expect(rr, http.StatusUnprocessableEntity, geodata.CodeCombinationNotOffered)
 		var me struct {
 			Details map[string]any `json:"details"`
 		}
@@ -734,8 +804,9 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		d.BRouterMode != settings.BRouterModeBuild {
 		t.Errorf("stored combination = %+v", d)
 	}
-	// Its segment mode alone may be sent again; the derived data policy is
-	// then chosen anew.
+	// The rule is judged on the stored values: sending its segment mode
+	// again leaves the stored combination as it is and passes; changing
+	// either value must resolve it.
 	e.expect(put(`{"brouter_mode":"build"}`), http.StatusOK, "")
 	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
 
@@ -759,19 +830,24 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	}
 	notOffered(`{"derived_rebuild":"weekly"}`, "derived_rebuild")
 	notOffered(`{"auto_update":true,"brouter_mode":"local"}`, "brouter_mode")
-	// Without the segment build capability build is neither offered nor
-	// accepted, and a stored build reads as download.
-	e.notOffered[capabilities.KeyBRouterSegmentBuild] = true
+	// The geodata worker restarted without the capability: build is no
+	// longer offered, but the stored build is shown as stored (the runs
+	// fail its cells with build_unavailable instead of downloading).
+	recordBuild(false)
 	d = decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
-	if !slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload}) ||
-		d.BRouterMode != settings.BRouterModeDownload || d.Offered.Excluded == nil || len(d.Offered.Excluded) != 0 {
+	if !slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload}) || d.SegmentBuild.Available ||
+		d.BRouterMode != settings.BRouterModeBuild || d.Offered.Excluded == nil || len(d.Offered.Excluded) != 0 {
 		t.Errorf("without capability = %+v", d)
 	}
-	// The stored build reads as download, which with_updates may go with.
-	e.expect(put(`{"derived_rebuild":"with_updates"}`), http.StatusOK, "")
-	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
-	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
+	// The combination rule is judged on the stored values: with build
+	// stored, with_updates is refused; other values may still be written.
+	combination(`{"derived_rebuild":"with_updates"}`)
+	e.expect(put(`{"derived_rebuild":"manual","auto_update":false}`), http.StatusOK, "")
 	e.expect(put(`{"brouter_mode":"download"}`), http.StatusOK, "")
+	// Back to build needs the capability.
+	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
+	recordBuild(true)
+	e.expect(put(`{"brouter_mode":"build"}`), http.StatusOK, "")
 }
 
 // seedGeoArtifacts inserts present rows of kind.
