@@ -204,8 +204,16 @@ type Area struct {
 	NextAttemptAt      *time.Time
 	LastError          *ErrorInfo
 	LastRunStats       map[string]StepStats
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// OfflineMaxZoom is the area's detail level in the offline map, set
+	// exactly when the area has offline_map (MinOfflineDetail to
+	// MaxOfflineDetail).
+	OfflineMaxZoom *int
+	// OfflineRefreshRequestedAt is the last "Aktualisieren" of the area's
+	// offline cells: a cell counts as refreshed once it was built at or
+	// after it. Never cleared.
+	OfflineRefreshRequestedAt *time.Time
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 // Pending reports whether work is waiting for the area.
@@ -327,7 +335,8 @@ const areaCols = `a.id, a.kind, a.label, a.min_lon, a.min_lat, a.max_lon, a.max_
 	a.source_ids, a.auto_update, a.desired_rev, a.applied_rev, a.refresh_requested_at, a.requested_ops,
 	a.manual_requested_at, a.manual_ignore_disk, a.attempt, a.osm_generation, a.enriched_generation,
 	a.osm_source_timestamp, a.osm_imported_sources, a.derived_generation, a.working_job_id::text,
-	a.working_step, a.next_attempt_at, a.last_error, a.last_run_stats, a.created_at, a.updated_at`
+	a.working_step, a.next_attempt_at, a.last_error, a.last_run_stats, a.offline_max_zoom,
+	a.offline_refresh_requested_at, a.created_at, a.updated_at`
 
 func scanArea(row pgx.Row) (Area, error) {
 	var (
@@ -339,7 +348,8 @@ func scanArea(row pgx.Row) (Area, error) {
 		&features, &a.Categories, &a.SourceIDs, &a.AutoUpdate, &a.DesiredRev, &a.AppliedRev,
 		&a.RefreshRequestedAt, &ops, &a.ManualRequestedAt, &a.ManualIgnoreDisk, &attempt,
 		&a.OSMGeneration, &a.EnrichedGeneration, &a.OSMSourceTimestamp, &imported, &derived,
-		&a.WorkingJobID, &a.WorkingStep, &a.NextAttemptAt, &lastErr, &stats, &a.CreatedAt, &a.UpdatedAt)
+		&a.WorkingJobID, &a.WorkingStep, &a.NextAttemptAt, &lastErr, &stats, &a.OfflineMaxZoom,
+		&a.OfflineRefreshRequestedAt, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Area{}, ErrNotFound
 	}
@@ -454,9 +464,10 @@ func opStrings(ops []Op) []string {
 }
 
 // InsertAreaRow inserts a complete area row as given (adoption and tests).
-// It validates the id, kind, label, bbox and features; it does not set the
-// manual marker or touch geo_sources. CreatedAt and UpdatedAt are set by the
-// database. ErrAreaExists when the id is taken.
+// It validates the id, kind, label, bbox, features and the offline detail
+// (set exactly with offline_map); it does not set the manual marker or touch
+// geo_sources. CreatedAt and UpdatedAt are set by the database.
+// ErrAreaExists when the id is taken.
 func InsertAreaRow(ctx context.Context, q Querier, a Area) error {
 	if !ValidID(a.ID) {
 		return fmt.Errorf("%w: id %q", ErrInvalidArea, a.ID)
@@ -477,6 +488,15 @@ func InsertAreaRow(ctx context.Context, q Querier, a Area) error {
 	}
 	if err := CheckRequirements(a.Features); err != nil {
 		return err
+	}
+	if err := checkOfflineDetail(a.OfflineMaxZoom); err != nil {
+		return err
+	}
+	if a.HasFeature(FeatureOfflineMap) != (a.OfflineMaxZoom != nil) {
+		if a.OfflineMaxZoom != nil {
+			return errOfflineDetailWithoutFeature()
+		}
+		return fmt.Errorf("%w: area %s has offline_map without a detail", ErrInvalidArea, a.ID)
 	}
 	attempt, err := marshalJSON(a.Attempt, "{}")
 	if err != nil {
@@ -514,15 +534,16 @@ func InsertAreaRow(ctx context.Context, q Querier, a Area) error {
 		                       requested_ops, manual_requested_at, manual_ignore_disk, attempt,
 		                       osm_generation, enriched_generation, osm_source_timestamp,
 		                       osm_imported_sources, derived_generation, working_job_id, working_step,
-		                       next_attempt_at, last_error, last_run_stats)
+		                       next_attempt_at, last_error, last_run_stats, offline_max_zoom,
+		                       offline_refresh_requested_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-		        $19, $20, $21, $22, $23, $24::uuid, $25, $26, $27, $28)
+		        $19, $20, $21, $22, $23, $24::uuid, $25, $26, $27, $28, $29, $30)
 		ON CONFLICT (id) DO NOTHING`,
 		a.ID, a.Kind, strings.TrimSpace(a.Label), a.BBox.MinLon, a.BBox.MinLat, a.BBox.MaxLon, a.BBox.MaxLat,
 		FeatureStrings(SortFeatures(a.Features)), categories, sourceIDs, a.AutoUpdate, a.DesiredRev, a.AppliedRev,
 		a.RefreshRequestedAt, opStrings(SortOps(a.RequestedOps)), a.ManualRequestedAt, a.ManualIgnoreDisk, attempt,
 		a.OSMGeneration, a.EnrichedGeneration, a.OSMSourceTimestamp, imported, derived, a.WorkingJobID,
-		a.WorkingStep, a.NextAttemptAt, lastErr, stats)
+		a.WorkingStep, a.NextAttemptAt, lastErr, stats, a.OfflineMaxZoom, a.OfflineRefreshRequestedAt)
 	if err != nil {
 		return fmt.Errorf("insert area %s: %w", a.ID, err)
 	}
@@ -550,6 +571,16 @@ type ActionOptions struct {
 	// instant: an area stored under the same id but created at another time
 	// (deleted and added again) counts as missing (ErrNotFound).
 	CreatedAt *time.Time
+	// Offline is the state an area that gains offline_map is checked against
+	// (checkOfflineGain: CodeOfflineUnavailable,
+	// CodeOfflineLegacyConfirmRequired). nil skips both checks: callers that
+	// cannot tell (adoption, tests). The API and planned changes pass it.
+	Offline *OfflineGate
+	// Effect, when set, receives the work the action left for the tasks
+	// (ActionEffect). It is written only when the action succeeds; a caller
+	// that runs the action inside its own transaction requests the runs
+	// after that transaction committed.
+	Effect *ActionEffect
 }
 
 // NewArea is an area an admin adds.
@@ -564,6 +595,12 @@ type NewArea struct {
 	// Sources are the source files of the area; a catalogue area has one,
 	// itself. A missing geo_sources row is created in state 'known'.
 	Sources []NewSource
+	// OfflineMaxZoom is the detail level of offline_map; nil takes
+	// DefaultOfflineDetail. Refused without offline_map.
+	OfflineMaxZoom *int
+	// ConfirmLegacyReplace is the admin's confirmation that the managed
+	// offline map replaces the manually placed archive (checkOfflineGain).
+	ConfirmLegacyReplace bool
 }
 
 // NewSource names a source file and where it is downloaded from.
@@ -573,13 +610,19 @@ type NewSource struct {
 }
 
 // CreateArea adds an area: desired_rev 1, nothing applied, and the manual
-// marker (adding is an admin action that leaves work pending). Missing
-// geo_sources rows are created. The sources must fit the kind
-// (ValidateAreaSources, every source an offered catalogue entry; else an
-// *AreaError CodeSourcesInvalid), and the features must fit the stored
-// segment mode (CheckSegmentMode: in build mode routing_brouter needs
-// osm_data; else a *FeatureError CodeRequirementMissing). ErrAreaExists
-// when the id is taken.
+// marker (adding is an admin action that leaves work pending). A map-only
+// area (IsMapOnly) leaves geodata.reconcile nothing to do: it is inserted
+// applied (applied_rev = desired_rev) and without the manual marker. Missing
+// geo_sources rows are created; a map-only area keeps its sources too. The
+// sources must fit the kind (ValidateAreaSources, every source an offered
+// catalogue entry; else an *AreaError CodeSourcesInvalid), and the features
+// must fit the stored segment mode (CheckSegmentMode: in build mode
+// routing_brouter needs osm_data; else a *FeatureError
+// CodeRequirementMissing). With offline_map the detail is checked
+// (CodeOfflineDetailInvalid; CodeOfflineDetailWithoutFeature without the
+// feature) and the area must be allowed to gain the feature
+// (checkOfflineGain with opts.Offline, in the transaction that inserts the
+// area). ErrAreaExists when the id is taken.
 func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
 	cats, err := NormalizeCategories(n.Categories)
 	if err != nil {
@@ -587,6 +630,13 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 	}
 	if len(n.Features) == 0 {
 		return Area{}, &FeatureError{Code: CodeNoFeature}
+	}
+	if err := checkOfflineDetail(n.OfflineMaxZoom); err != nil {
+		return Area{}, err
+	}
+	detail, err := offlineDetail(n.Features, n.OfflineMaxZoom, nil)
+	if err != nil {
+		return Area{}, err
 	}
 	sourceIDs := make([]string, 0, len(n.Sources))
 	for _, s := range n.Sources {
@@ -609,6 +659,11 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		if err := CheckSegmentMode(n.Features, mode); err != nil {
 			return err
 		}
+		if detail != nil {
+			if err := checkOfflineGain(ctx, tx, opts.Offline, n.ConfirmLegacyReplace); err != nil {
+				return err
+			}
+		}
 		var now time.Time
 		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 			return err
@@ -616,7 +671,12 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		a := Area{
 			ID: n.ID, Kind: n.Kind, Label: n.Label, BBox: n.BBox, Features: n.Features, Categories: cats,
 			SourceIDs: sourceIDs, AutoUpdate: n.AutoUpdate, DesiredRev: 1, AppliedRev: 0,
-			ManualRequestedAt: &now, ManualIgnoreDisk: opts.IgnoreDisk,
+			ManualRequestedAt: &now, ManualIgnoreDisk: opts.IgnoreDisk, OfflineMaxZoom: detail,
+		}
+		if IsMapOnly(SortFeatures(n.Features)) {
+			// Nothing for geodata.reconcile: the offline map is built by its
+			// own task.
+			a.AppliedRev, a.ManualRequestedAt, a.ManualIgnoreDisk = a.DesiredRev, nil, false
 		}
 		if err := InsertAreaRow(ctx, tx, a); err != nil {
 			return err
@@ -633,6 +693,9 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		out, err = GetArea(ctx, tx, n.ID)
 		return err
 	})
+	if err == nil && opts.Effect != nil {
+		*opts.Effect = ActionEffect{Reconcile: out.Pending(), Offline: out.HasFeature(FeatureOfflineMap)}
+	}
 	return out, err
 }
 
@@ -643,6 +706,9 @@ type NewRectangle struct {
 	Features   []Feature // validated by the caller (ValidateFeatures with the server's capabilities)
 	Categories []string  // requested list; normalized by CreateArea (empty = all)
 	AutoUpdate bool
+	// OfflineMaxZoom and ConfirmLegacyReplace as in NewArea.
+	OfflineMaxZoom       *int
+	ConfirmLegacyReplace bool
 }
 
 // rectangleIDAttempts bounds the retries of CreateRectangleArea when a
@@ -687,6 +753,7 @@ func CreateRectangleArea(ctx context.Context, db DB, n NewRectangle, maxSqDeg fl
 		a, err := CreateArea(ctx, db, NewArea{
 			ID: NewRectangleID(), Kind: AreaKindBBox, Label: n.Label, BBox: n.BBox, Features: n.Features,
 			Categories: n.Categories, AutoUpdate: n.AutoUpdate, Sources: sources,
+			OfflineMaxZoom: n.OfflineMaxZoom, ConfirmLegacyReplace: n.ConfirmLegacyReplace,
 		}, opts)
 		if errors.Is(err, ErrAreaExists) {
 			continue
@@ -708,6 +775,14 @@ type AreaPatch struct {
 	// ConfirmRemoveOSM confirms that removing osm_data deletes the area's
 	// map data; without it such a patch fails with ErrConfirmRequired.
 	ConfirmRemoveOSM bool
+	// OfflineMaxZoom is the new detail level of offline_map; nil keeps the
+	// stored one (DefaultOfflineDetail when the area gains the feature).
+	// Refused when the area has not and does not gain offline_map.
+	OfflineMaxZoom *int
+	// ConfirmLegacyReplace confirms that the managed offline map replaces
+	// the manually placed archive when the area gains offline_map
+	// (checkOfflineGain).
+	ConfirmLegacyReplace bool
 }
 
 // actionResult is the change an admin action makes to a locked area.
@@ -721,13 +796,20 @@ type actionResult struct {
 	// auto_update): only such an action sets the manual marker, and only
 	// when work is pending afterwards.
 	work bool
+	// offline marks a change that gives geodata.offline_map work
+	// (ActionEffect.Offline); offlineRefresh sets
+	// offline_refresh_requested_at = now().
+	offline, offlineRefresh bool
 }
 
 // applyAction locks the area, lets fn decide the change, writes it and
 // returns the area as stored.
 func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 	fn func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error)) (Area, error) {
-	var out Area
+	var (
+		out    Area
+		effect ActionEffect
+	)
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		a, err := GetAreaForUpdate(ctx, tx, id)
 		if err != nil {
@@ -754,6 +836,9 @@ func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 		if res.refresh {
 			a.RefreshRequestedAt = &now
 		}
+		if res.offlineRefresh {
+			a.OfflineRefreshRequestedAt = &now
+		}
 		if res.clearError {
 			a.LastError = nil
 			a.NextAttemptAt = nil
@@ -772,11 +857,12 @@ func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 			UPDATE geo_areas
 			   SET label = $2, features = $3, categories = $4, auto_update = $5, desired_rev = $6,
 			       refresh_requested_at = $7, requested_ops = $8, manual_requested_at = $9,
-			       manual_ignore_disk = $10, last_error = $11, next_attempt_at = $12, updated_at = now()
+			       manual_ignore_disk = $10, last_error = $11, next_attempt_at = $12, offline_max_zoom = $13,
+			       offline_refresh_requested_at = $14, updated_at = now()
 			 WHERE id = $1`,
 			a.ID, a.Label, FeatureStrings(SortFeatures(a.Features)), a.Categories, a.AutoUpdate, a.DesiredRev,
 			a.RefreshRequestedAt, opStrings(a.RequestedOps), a.ManualRequestedAt, a.ManualIgnoreDisk,
-			lastErr, a.NextAttemptAt); err != nil {
+			lastErr, a.NextAttemptAt, a.OfflineMaxZoom, a.OfflineRefreshRequestedAt); err != nil {
 			return fmt.Errorf("update area %s: %w", a.ID, err)
 		}
 		if res.bump {
@@ -787,8 +873,14 @@ func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 			}
 		}
 		out, err = GetArea(ctx, tx, id)
+		if err == nil {
+			effect = ActionEffect{Reconcile: res.work && out.Pending(), Offline: res.offline}
+		}
 		return err
 	})
+	if err == nil && opts.Effect != nil {
+		*opts.Effect = effect
+	}
 	return out, err
 }
 
@@ -849,7 +941,9 @@ func runningAttempt(ctx context.Context, q Querier, a Area) (*Attempt, error) {
 }
 
 // ownSourcePresent reports whether one of the area's sources is on disk and
-// listed by no other area (the source removal would delete its file).
+// listed by no other area with osm_data (the source removal would delete its
+// file). Areas without osm_data (a map-only area, for example) list sources
+// but never use their files.
 func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 	if len(a.SourceIDs) == 0 {
 		return false, nil
@@ -859,8 +953,9 @@ func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 		SELECT EXISTS (
 		    SELECT 1 FROM geo_sources s
 		     WHERE s.id = ANY($2::text[]) AND s.state = 'present'
-		       AND NOT EXISTS (SELECT 1 FROM geo_areas o WHERE o.id <> $1 AND s.id = ANY(o.source_ids)))`,
-		a.ID, a.SourceIDs).Scan(&ok); err != nil {
+		       AND NOT EXISTS (SELECT 1 FROM geo_areas o
+			                    WHERE o.id <> $1 AND s.id = ANY(o.source_ids) AND $3 = ANY(o.features)))`,
+		a.ID, a.SourceIDs, string(FeatureOSMData)).Scan(&ok); err != nil {
 		return false, fmt.Errorf("sources of area %s: %w", a.ID, err)
 	}
 	return ok, nil
@@ -873,7 +968,11 @@ func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 // selecting osm_data again takes a waiting remove_osm back, and is refused
 // with ErrAreaWorking while a running attempt already removes the data.
 // Changed features must fit the stored segment mode (CheckSegmentMode).
-// Label and auto_update never bump and never set the manual marker.
+// Label and auto_update never bump and never set the manual marker. Adding
+// or removing offline_map, or changing its detail, does not bump either when
+// it is the only change; it gives geodata.offline_map work (ActionEffect)
+// and, when the area gains the feature, is checked with opts.Offline
+// (checkOfflineGain).
 // Low-level: it does not check whether added features are offered; the API
 // and planned changes edit areas through EditArea.
 func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
@@ -885,7 +984,7 @@ func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOp
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
-		return patchLocked(ctx, tx, a, p, cats)
+		return patchLocked(ctx, tx, a, p, cats, opts.Offline)
 	})
 }
 
@@ -912,13 +1011,25 @@ func checkPatch(p AreaPatch) ([]string, error) {
 			return nil, err
 		}
 	}
+	if err := checkOfflineDetail(p.OfflineMaxZoom); err != nil {
+		return nil, err
+	}
 	return cats, nil
 }
 
 // patchLocked applies p (checked by checkPatch, cats its normalized
 // categories) to the locked area a and returns the change for applyAction.
-func patchLocked(ctx context.Context, tx pgx.Tx, a *Area, p AreaPatch, cats []string) (actionResult, error) {
+// gate is ActionOptions.Offline.
+func patchLocked(ctx context.Context, tx pgx.Tx, a *Area, p AreaPatch, cats []string, gate *OfflineGate) (actionResult, error) {
 	var res actionResult
+	next := a.Features
+	if p.Features != nil {
+		next = p.Features
+	}
+	detail, err := offlineDetail(next, p.OfflineMaxZoom, a.OfflineMaxZoom)
+	if err != nil {
+		return actionResult{}, err
+	}
 	if p.Label != nil {
 		a.Label = strings.TrimSpace(*p.Label)
 	}
@@ -957,8 +1068,23 @@ func patchLocked(ctx context.Context, tx pgx.Tx, a *Area, p AreaPatch, cats []st
 				res.removeOps = append(res.removeOps, OpRemoveOSM)
 			}
 		}
+		hadOffline, wantsOffline := a.HasFeature(FeatureOfflineMap), slices.Contains(p.Features, FeatureOfflineMap)
+		if wantsOffline && !hadOffline {
+			if err := checkOfflineGain(ctx, tx, gate, p.ConfirmLegacyReplace); err != nil {
+				return actionResult{}, err
+			}
+		}
+		// offline_map is built by geodata.offline_map: a change of it alone
+		// leaves geodata.reconcile nothing to do.
+		if !SameFeatures(withoutOfflineMap(a.Features), withoutOfflineMap(p.Features)) {
+			res.bump, res.work = true, true
+		}
+		res.offline = hadOffline != wantsOffline
 		a.Features = SortFeatures(p.Features)
-		res.bump, res.work = true, true
+	}
+	if !sameDetail(a.OfflineMaxZoom, detail) {
+		res.offline = true
+		a.OfflineMaxZoom = detail
 	}
 	if p.Categories != nil {
 		if !SameCategories(a.Categories, cats) {
@@ -987,6 +1113,12 @@ type EditRequest struct {
 	// ConfirmRemoveOSM confirms that removing osm_data deletes the area's
 	// map data (AreaPatch.ConfirmRemoveOSM).
 	ConfirmRemoveOSM bool
+	// OfflineMaxZoom is the new detail level of offline_map
+	// (AreaPatch.OfflineMaxZoom); given alone it changes the detail of an
+	// area that has the feature.
+	OfflineMaxZoom *int
+	// ConfirmLegacyReplace is AreaPatch.ConfirmLegacyReplace.
+	ConfirmLegacyReplace bool
 }
 
 // featureChange reports whether the request asks for a change of features.
@@ -1006,10 +1138,12 @@ func (r EditRequest) ChangesFeatures() bool { return r.featureChange() || r.Cate
 // nil skips the check), that the set is not empty and its requirements are
 // complete, and then applies the edit as PatchArea does: the desired_rev and
 // requested_ops rules, the confirmation for removing osm_data, the segment
-// mode. Features the area keeps are accepted although no longer offered.
-// Errors: ErrNotFound, ErrAreaDeleting, ErrAreaWorking, ErrConfirmRequired,
-// *FeatureError, *CategoryError, ErrInvalidArea (label; both a set and a
-// change of features).
+// mode, the offline detail and the checks of an area gaining offline_map
+// (opts.Offline). Features the area keeps are accepted although no longer
+// offered. Errors: ErrNotFound, ErrAreaDeleting, ErrAreaWorking,
+// ErrConfirmRequired, *FeatureError, *CategoryError, *AreaError (the
+// offline codes), ErrInvalidArea (label; both a set and a change of
+// features).
 func EditArea(ctx context.Context, db DB, id string, r EditRequest, configured func(capability string) bool,
 	opts ActionOptions) (Area, error) {
 	var set, add, remove []Feature
@@ -1036,7 +1170,8 @@ func EditArea(ctx context.Context, db DB, id string, r EditRequest, configured f
 	// The stored set is not known yet: a given set is checked here as
 	// PatchArea checks it, a change after the row is locked.
 	p := AreaPatch{Features: set, Categories: r.Categories, AutoUpdate: r.AutoUpdate, Label: r.Label,
-		ConfirmRemoveOSM: r.ConfirmRemoveOSM}
+		ConfirmRemoveOSM: r.ConfirmRemoveOSM, OfflineMaxZoom: r.OfflineMaxZoom,
+		ConfirmLegacyReplace: r.ConfirmLegacyReplace}
 	cats, err := checkPatch(p)
 	if err != nil {
 		return Area{}, err
@@ -1067,25 +1202,39 @@ func EditArea(ctx context.Context, db DB, id string, r EditRequest, configured f
 				return actionResult{}, err
 			}
 		}
-		return patchLocked(ctx, tx, a, p, cats)
+		return patchLocked(ctx, tx, a, p, cats, opts.Offline)
 	})
 }
 
-// RequestRefresh is the row action "Aktualisieren": it flags the area for
-// a refresh now, whatever auto_update says, and sets the manual marker.
-// ErrAreaWorking while a running attempt serves a refresh already.
+// RequestRefresh is the row action "Aktualisieren", split per feature:
+//   - osm_data: it flags the area for a refresh now, whatever auto_update
+//     says, and sets the manual marker; ErrAreaWorking while a running
+//     attempt serves a refresh already, which refuses the whole action;
+//   - offline_map: it sets offline_refresh_requested_at = now(), so that
+//     geodata.offline_map rebuilds the area's cells from the newest served
+//     build (ActionEffect.Offline); no reconcile flag, no manual marker.
+//
+// An area with both gets both. ErrNoOSMData for an area with neither.
 func RequestRefresh(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
 	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
-		if !a.HasFeature(FeatureOSMData) {
+		osmData, offline := a.HasFeature(FeatureOSMData), a.HasFeature(FeatureOfflineMap)
+		if !osmData && !offline {
 			return actionResult{}, ErrNoOSMData
 		}
-		if err := refuseReRequest(ctx, tx, a, "", true); err != nil {
-			return actionResult{}, err
+		var res actionResult
+		if osmData {
+			if err := refuseReRequest(ctx, tx, a, "", true); err != nil {
+				return actionResult{}, err
+			}
+			res.refresh, res.work = true, true
 		}
-		return actionResult{refresh: true, work: true}, nil
+		if offline {
+			res.offline, res.offlineRefresh = true, true
+		}
+		return res, nil
 	})
 }
 
@@ -1153,7 +1302,10 @@ func RequestReimport(ctx context.Context, db DB, id string, opts ActionOptions) 
 // RequestDelete asks for the removal of the area: it adds delete and bumps
 // the revision. ErrAreaWorking while a run is applying the area. Asked again
 // while the removal waits, an admin's request renews the manual marker; an
-// automatic one has nothing to do and gets ErrAreaDeleting.
+// automatic one has nothing to do and gets ErrAreaDeleting. An area with
+// offline_map leaves the offline map at once (its cells shrink or go before
+// geodata.reconcile removes the row), so the removal gives
+// geodata.offline_map work (ActionEffect.Offline).
 func RequestDelete(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
 	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if a.HasOp(OpDelete) && opts.Automatic {
@@ -1166,11 +1318,12 @@ func RequestDelete(ctx context.Context, db DB, id string, opts ActionOptions) (A
 		if working {
 			return actionResult{}, ErrAreaWorking
 		}
+		offline := a.HasFeature(FeatureOfflineMap)
 		if a.HasOp(OpDelete) {
 			// Asked again: only the marker is renewed.
-			return actionResult{work: true}, nil
+			return actionResult{work: true, offline: offline}, nil
 		}
-		return actionResult{addOps: []Op{OpDelete}, bump: true, work: true}, nil
+		return actionResult{addOps: []Op{OpDelete}, bump: true, work: true, offline: offline}, nil
 	})
 }
 

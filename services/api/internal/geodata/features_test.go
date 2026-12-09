@@ -26,6 +26,10 @@ func TestFeatureTable(t *testing.T) {
 		FeatureRoutingBRouter:   {capabilities.KeyBRouterSegmentDownload, tasks.VolumeBRouter, []CellKind{KindBRouterSegment}},
 		FeatureRoutingBadRouter: {capabilities.KeyRoutingTiles, tasks.VolumeRouting, []CellKind{KindRoutingTile, KindRoutingLandmarks}},
 		FeatureCoverage:         {capabilities.KeyCoverage, tasks.VolumeCoverage, []CellKind{KindCoverageTile}},
+		FeatureOfflineMap:       {capabilities.KeyOfflineMap, "", nil},
+	}
+	if len(want) != len(AllFeatures) {
+		t.Fatalf("table covers %d features, AllFeatures has %d", len(want), len(AllFeatures))
 	}
 	for _, f := range AllFeatures {
 		w := want[f]
@@ -104,10 +108,44 @@ func TestParseAndValidateFeatures(t *testing.T) {
 	}
 }
 
+// A feature without a volume (offline_map, built by its own task) adds no
+// volume: an "" entry would keep geodata.reconcile from being claimed (no
+// worker lists it) and every worker from adopting (VolumesFor(AllFeatures)).
+func TestVolumesForSkipsFeaturesWithoutVolume(t *testing.T) {
+	all := VolumesFor(AllFeatures)
+	if slices.Contains(all, "") {
+		t.Fatalf("VolumesFor(AllFeatures) = %q contains an empty volume", all)
+	}
+	want := []string{tasks.VolumeOSM, tasks.VolumeDEM, tasks.VolumeBRouter, tasks.VolumeRouting, tasks.VolumeCoverage}
+	if !slices.Equal(all, want) {
+		t.Fatalf("VolumesFor(AllFeatures) = %v, want %v", all, want)
+	}
+	if got := VolumesFor([]Feature{FeatureOfflineMap}); len(got) != 0 {
+		t.Fatalf("VolumesFor(offline_map) = %q, want none", got)
+	}
+	if got := VolumesFor([]Feature{FeatureOfflineMap, FeatureElevation}); !slices.Equal(got, []string{tasks.VolumeDEM}) {
+		t.Fatalf("VolumesFor(offline_map, elevation) = %q", got)
+	}
+	for _, f := range AllFeatures {
+		if slices.Contains(VolumesFor([]Feature{f}), "") {
+			t.Errorf("VolumesFor(%s) contains an empty volume", f)
+		}
+	}
+	if _, ok := FeatureOfflineMap.CellKind(); ok || len(FeatureOfflineMap.CellKinds()) != 0 || len(FeatureOfflineMap.Requires()) != 0 {
+		t.Fatalf("offline_map has a grid or requirements: %v %v", FeatureOfflineMap.CellKinds(), FeatureOfflineMap.Requires())
+	}
+}
+
 func TestDefaultsAndPresets(t *testing.T) {
+	// Every feature except offline_map: a new area gets no offline map
+	// unless an admin makes it part of the server standard.
 	d, err := ParseDefaults(settings.DefaultGeodataDefaults, nil)
-	if err != nil || !d.AutoUpdate || !slices.Equal(d.Features, AllFeatures) {
+	if err != nil || !d.AutoUpdate || !slices.Equal(d.Features, withoutOfflineMap(AllFeatures)) {
 		t.Fatalf("built-in default = %+v, %v", d, err)
+	}
+	d, err = ParseDefaults(`{"features":["offline_map"],"auto_update":true}`, nil)
+	if err != nil || !slices.Equal(d.Features, []Feature{FeatureOfflineMap}) {
+		t.Fatalf("map-only default = %+v, %v", d, err)
 	}
 	// Requirements are added.
 	d, err = ParseDefaults(`{"features":["routing_badrouter"],"auto_update":false}`, nil)
