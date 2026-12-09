@@ -415,7 +415,7 @@ func (e *Engine) Poke() {
 // WindowOpen reports whether the maintenance window is open now (always
 // true when it is disabled).
 func (e *Engine) WindowOpen() bool {
-	_, loc := effectiveTimezone(e.cfg.Settings)
+	_, loc := EffectiveTimezone(e.cfg.Settings)
 	return WindowOpenAt(effectiveWindow(e.cfg.Settings), loc, e.dbNow())
 }
 

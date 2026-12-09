@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,5 +159,46 @@ func TestEngine_FinalAndRetryableSkipPerKind(t *testing.T) {
 		if n := len(env.runs(s.id)); n != 1 {
 			t.Errorf("%s final=%v: %d runs after a second claim pass", s.kind, s.final, n)
 		}
+	}
+}
+
+// A permanent failure the run notified itself ends without the generic
+// failure notification; the same failure without the mark sends it.
+func TestEngine_NotifiedFailureSkipsGenericNotification(t *testing.T) {
+	env := newEngineTestEnv(t)
+	notified := env.register("notified", func(context.Context, RunContext) error {
+		return NotifiedError(PermanentError(errors.New("refused")))
+	})
+	plain := env.register("plainperm", func(context.Context, RunContext) error {
+		return PermanentError(errors.New("refused"))
+	})
+	at := time.Now().Add(-time.Second)
+	nID := env.insertSchedule(notified.Key, Timing{Kind: KindOnce, RunAt: &at}, dueNow())
+	pID := env.insertSchedule(plain.Key, Timing{Kind: KindOnce, RunAt: &at}, dueNow())
+	a := env.engine("a")
+	var mu sync.Mutex
+	sent := map[string]int{}
+	a.hooks.NotifySystemFailure = func(_ context.Context, _ pgx.Tx, f SystemFailure) error {
+		mu.Lock()
+		defer mu.Unlock()
+		sent[f.TaskKey]++
+		return nil
+	}
+	a.claimPass(context.Background())
+	a.claimPass(context.Background())
+	waitFor(t, "failed runs", func() bool {
+		n, p := env.runs(nID), env.runs(pID)
+		return len(n) == 1 && n[0].status == "failed" && len(p) == 1 && p[0].status == "failed"
+	})
+	waitFor(t, "completions", func() bool {
+		return !env.schedule(nID).Enabled && !env.schedule(pID).Enabled
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if sent[notified.Key] != 0 || sent[plain.Key] != 1 {
+		t.Fatalf("notifications = %v", sent)
+	}
+	if s := env.schedule(nID); s.ConsecutiveFailures != 1 || s.LastError == nil || *s.LastError != "refused" {
+		t.Fatalf("schedule = %+v", s)
 	}
 }

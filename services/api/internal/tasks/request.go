@@ -61,7 +61,7 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 	// The active run is read in a statement of its own, after the lock: a
 	// statement that waited for the lock keeps its old snapshot and would
 	// miss a claim or a completion that committed meanwhile.
-	running, err := activeRunID(ctx, tx, s.ID)
+	running, err := ActiveRunID(ctx, tx, s.ID)
 	if err != nil {
 		return RequestResult{}, err
 	}

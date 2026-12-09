@@ -21,3 +21,10 @@ ALTER TABLE geo_artifacts DROP COLUMN IF EXISTS cleanup_requested_at;
 
 -- Waiting requests to delete intermediate files go with the cell requests.
 DELETE FROM server_settings WHERE starts_with(key, 'geodata.cleanup_intermediate.');
+
+-- The segment build capability per geodata worker and the planned area
+-- changes (one-time schedules of geodata.change_area) are unknown before.
+-- Runs of the planned changes keep their history; their schedule link is
+-- cleared by the foreign key.
+DELETE FROM server_settings WHERE key = 'geodata.segment_build_available';
+DELETE FROM task_schedules WHERE task_key = 'geodata.change_area';

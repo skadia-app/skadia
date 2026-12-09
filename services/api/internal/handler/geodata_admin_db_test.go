@@ -710,7 +710,7 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 	}
 	recordBuild := func(available bool) {
 		t.Helper()
-		if err := geodata.RecordSegmentBuild(context.Background(), e.tx, available); err != nil {
+		if err := geodata.RecordSegmentBuild(context.Background(), e.tx, "test-geodata-worker", "", available); err != nil {
 			t.Fatal(err)
 		}
 	}

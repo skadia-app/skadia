@@ -905,10 +905,11 @@ type geodataDefaultsView struct {
 	AutoUpdate     bool     `json:"auto_update"`
 	DerivedRebuild string   `json:"derived_rebuild"`
 	BRouterMode    string   `json:"brouter_mode"`
-	// SegmentBuild is the segment build capability the task worker that
-	// runs the geodata work recorded: build is offered only when it is
-	// available. A stored build stays stored when it is not; the segment
-	// step then fails its cells with build_unavailable.
+	// SegmentBuild is the segment build capability the geodata workers
+	// recorded: available only when every geodata worker seen within a week
+	// can build, and build is offered only then. workers lists them. A
+	// stored build stays stored when it is not; the segment step then fails
+	// its cells with build_unavailable.
 	SegmentBuild geodata.SegmentBuildState `json:"segment_build"`
 	Offered      geodataDefaultsOffered    `json:"offered"`
 }

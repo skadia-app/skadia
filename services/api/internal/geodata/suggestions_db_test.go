@@ -64,6 +64,9 @@ type activityOpts struct {
 	virtual, indoor bool
 	parent          string
 	noLocation      bool
+	// excludeHeatmap, excludeStats: the owner excluded the activity from
+	// the heatmap or the stats.
+	excludeHeatmap, excludeStats bool
 }
 
 // activity inserts an activity of user starting at lon, lat and returns
@@ -76,15 +79,118 @@ func (f *suggestionFixture) activity(user string, lon, lat float64, o activityOp
 	}
 	var id string
 	if err := f.tx.QueryRow(context.Background(), `
-		INSERT INTO activities (user_id, sport_type, started_at, start_location, is_virtual, is_indoor, parent_id)
-		VALUES ($1, 'cycling', now(), CASE WHEN $6 THEN NULL ELSE ST_SetSRID(ST_MakePoint($2, $3), 4326) END, $4, $5, $7)
-		RETURNING id`, user, lon, lat, o.virtual, o.indoor, o.noLocation, parent).Scan(&id); err != nil {
+		INSERT INTO activities (user_id, sport_type, started_at, start_location, is_virtual, is_indoor, parent_id,
+		                        exclude_from_heatmap, exclude_from_stats)
+		VALUES ($1, 'cycling', now(), CASE WHEN $6 THEN NULL ELSE ST_SetSRID(ST_MakePoint($2, $3), 4326) END, $4, $5, $7, $8, $9)
+		RETURNING id`, user, lon, lat, o.virtual, o.indoor, o.noLocation, parent, o.excludeHeatmap, o.excludeStats).Scan(&id); err != nil {
 		f.t.Fatalf("insert activity: %v", err)
 	}
 	return id
 }
 
+// circleZone adds a privacy zone of user: a circle of radiusM metres
+// around lon, lat.
+func (f *suggestionFixture) circleZone(user string, lon, lat float64, radiusM int, active bool) {
+	f.t.Helper()
+	if _, err := f.tx.Exec(context.Background(), `
+		INSERT INTO user_privacy_zones (user_id, name, center, radius_m, is_active, zone_type)
+		VALUES ($1, 'Zone', ST_SetSRID(ST_MakePoint($2, $3), 4326), $4, $5, 'circle')`,
+		user, lon, lat, radiusM, active); err != nil {
+		f.t.Fatalf("insert zone: %v", err)
+	}
+}
+
+// boxZone adds a polygon privacy zone of user: the box w, s, e, n. Its
+// centre and radius lie elsewhere, so only the polygon can hold a point.
+func (f *suggestionFixture) boxZone(user string, w, s, e, n float64) {
+	f.t.Helper()
+	if _, err := f.tx.Exec(context.Background(), `
+		INSERT INTO user_privacy_zones (user_id, name, center, radius_m, is_active, zone_type, polygon)
+		VALUES ($1, 'Zone', ST_SetSRID(ST_MakePoint(0, 0), 4326), 1, true, 'polygon', ST_MakeEnvelope($2, $3, $4, $5, 4326))`,
+		user, w, s, e, n); err != nil {
+		f.t.Fatalf("insert zone: %v", err)
+	}
+}
+
 func strPtr(s string) *string { return &s }
+
+// The owners' privacy settings hold for every user, the asking admin
+// included: an activity excluded from the heatmap or the stats and a start
+// inside an active privacy zone of its owner (circle or polygon) do not
+// count, and the admin's box spans only the points that count. An inactive
+// zone and another user's zone hide nothing. Each region has two other
+// users that count; the third decides whether it is listed.
+func TestSuggestions_OwnersPrivacySettings(t *testing.T) {
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	polys := map[string]json.RawMessage{}
+	var regions []string
+	// One 2° square per case along -40..-38.
+	square := func(id string, i int) (float64, float64) {
+		w := -170 + 3*float64(i)
+		polys[id] = squarePolygon(w, -40, w+2, -38)
+		regions = append(regions, id)
+		return w + 1, -39 // centre
+	}
+	admin, b, c := f.user(false), f.user(false), f.user(false)
+	third := func(id string, i int, place func(user string, lon, lat float64)) {
+		lon, lat := square(id, i)
+		f.activity(b, lon-0.5, lat, activityOpts{})
+		f.activity(c, lon+0.5, lat, activityOpts{})
+		place(f.user(false), lon, lat)
+	}
+	third("p-heatmap", 0, func(u string, lon, lat float64) {
+		f.activity(u, lon, lat, activityOpts{excludeHeatmap: true})
+	})
+	third("p-stats", 1, func(u string, lon, lat float64) {
+		f.activity(u, lon, lat, activityOpts{excludeStats: true})
+	})
+	third("p-circle", 2, func(u string, lon, lat float64) {
+		f.circleZone(u, lon+0.001, lat, 500, true) // about 90 m away
+		f.activity(u, lon, lat, activityOpts{})
+	})
+	third("p-polygon", 3, func(u string, lon, lat float64) {
+		f.boxZone(u, lon-0.01, lat-0.01, lon+0.01, lat+0.01)
+		f.activity(u, lon, lat, activityOpts{})
+	})
+	third("c-inactive", 4, func(u string, lon, lat float64) {
+		f.circleZone(u, lon, lat, 500, false)
+		f.activity(u, lon, lat, activityOpts{})
+	})
+	third("c-outside", 5, func(u string, lon, lat float64) {
+		f.circleZone(u, lon+0.01, lat, 500, true) // about 900 m away
+		f.activity(u, lon, lat, activityOpts{})
+	})
+	third("c-foreign", 6, func(u string, lon, lat float64) {
+		f.circleZone(b, lon, lat, 500, true) // another user's zone
+		f.activity(u, lon, lat, activityOpts{})
+	})
+	// The admin's own points: two count, three do not.
+	lon, lat := square("own", 7)
+	f.activity(admin, lon-0.5, lat-0.5, activityOpts{})
+	f.activity(admin, lon+0.2, lat+0.2, activityOpts{})
+	f.activity(admin, lon+0.9, lat+0.9, activityOpts{excludeHeatmap: true})
+	f.activity(admin, lon-0.9, lat+0.9, activityOpts{excludeStats: true})
+	f.circleZone(admin, lon+0.9, lat-0.9, 300, true)
+	f.activity(admin, lon+0.9, lat-0.9, activityOpts{})
+
+	got, err := suggestionsFrom(ctx, f.tx, admin, nil, suggestionTestCatalogue(regions, polys))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Suggestion{
+		{RegionID: "own", OwnActivities: 2, OtherUsers: 0,
+			OwnBBox: &BBox{MinLon: lon - 0.5, MinLat: lat - 0.5, MaxLon: lon + 0.2, MaxLat: lat + 0.2}},
+		{RegionID: "c-foreign", OtherUsers: 3},
+		{RegionID: "c-inactive", OtherUsers: 3},
+		{RegionID: "c-outside", OtherUsers: 3},
+	}
+	if !reflect.DeepEqual(got, want) {
+		gj, _ := json.Marshal(got)
+		wj, _ := json.Marshal(want)
+		t.Fatalf("suggestions\n got %s\nwant %s", gj, wj)
+	}
+}
 
 func TestSuggestions_CountsThresholdAndPrivacy(t *testing.T) {
 	f := newSuggestionFixture(t)
