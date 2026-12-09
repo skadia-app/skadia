@@ -3,6 +3,7 @@
   "upstreamRepo": "protomaps/basemaps-assets",
   "commit": "028c18f713baecad011301ff7a69acc39bcc2ae7",
   "spriteVersion": "v4",
+  "tilesSchemaMajor": 4,
   "spriteFlavors": [
     "dark",
     "light"
