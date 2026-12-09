@@ -4,6 +4,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-09
+
+### Security
+
+- The activity list filter for activities without a location only shows your own activities. Before, it could also list and count other users' activities without a location, as well as parts of your multisport, grouped or merged activities that the list normally hides (#277).
+
 ## 2026-12-07
 
 ### Added

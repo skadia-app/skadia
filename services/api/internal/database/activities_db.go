@@ -1060,7 +1060,7 @@ var allowedSortColumns = map[string]string{
 
 // buildFilterSQL constructs dynamic WHERE conditions from ActivityFilters.
 // startIdx is the first $N placeholder index to use for filter args.
-// Returns the SQL fragment (e.g. "AND sport_type = ANY($2) AND ...") and args slice.
+// Returns the SQL fragment (e.g. "AND (sport_type = ANY($2)) AND (...)") and args slice.
 func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any) {
 	var conds []string
 	var args []any
@@ -1138,7 +1138,7 @@ func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any)
 		if *filters.HasLocation {
 			conds = append(conds, "location_lat IS NOT NULL AND location_lng IS NOT NULL")
 		} else {
-			conds = append(conds, "location_lat IS NULL OR location_lng IS NULL")
+			conds = append(conds, "(location_lat IS NULL OR location_lng IS NULL)")
 		}
 	}
 	if len(filters.CountryCodes) > 0 {
@@ -1234,7 +1234,10 @@ func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any)
 	if len(conds) == 0 {
 		return "", nil
 	}
-	return "AND " + strings.Join(conds, " AND "), args
+	// The fragment is spliced after the caller's user_id and visibility
+	// predicates. Wrap every condition so a top-level OR inside one of them
+	// can never escape that scope through operator precedence.
+	return "AND (" + strings.Join(conds, ") AND (") + ")", args
 }
 
 func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, limit int, sortBy string, sortDir string, filters model.ActivityFilters) (*model.ActivityList, error) {
