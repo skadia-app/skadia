@@ -480,7 +480,7 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 	if err != nil {
 		return Schedule{}, err
 	}
-	running, err := activeRunID(ctx, tx, s.ID)
+	running, err := ActiveRunID(ctx, tx, s.ID)
 	if err != nil {
 		return Schedule{}, err
 	}

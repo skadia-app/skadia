@@ -46,7 +46,7 @@ const scheduleCols = `s.id::text, s.task_key, s.scope, s.user_id::text, s.builti
 
 // runningJobCol is appended to scheduleCols where the running job id is
 // needed for display. It must not decide a write on a row locked by the same
-// statement (see activeRunID).
+// statement (see ActiveRunID).
 const runningJobCol = `(SELECT j.id::text FROM background_jobs j WHERE j.schedule_id = s.id AND j.status = 'running' ORDER BY j.started_at LIMIT 1)`
 
 // scanTmp holds nullable timing columns until finish() copies them into Timing.
@@ -167,11 +167,11 @@ func timingValuesClause(n int) string {
 		`::timestamptz, ` + p(10) + `::text`
 }
 
-// activeRunID returns the id of the running job of schedule id, or nil. Call
+// ActiveRunID returns the id of the running job of schedule id, or nil. Call
 // it in a statement of its own after the schedule row is locked: a statement
 // that waited for the row lock re-checks only the locked row, so a subquery
 // in it would still see the state before a concurrent claim or completion.
-func activeRunID(ctx context.Context, tx pgx.Tx, id string) (*string, error) {
+func ActiveRunID(ctx context.Context, tx pgx.Tx, id string) (*string, error) {
 	var running string
 	err := tx.QueryRow(ctx, `SELECT id::text FROM background_jobs WHERE schedule_id = $1::uuid AND status = 'running'
 		ORDER BY started_at LIMIT 1`, id).Scan(&running)
