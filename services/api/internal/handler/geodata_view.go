@@ -158,6 +158,9 @@ type GeodataFeatureStatus struct {
 	// from inputs that changed since (they need a rebuild).
 	CellsOutdated      int        `json:"cells_outdated"`
 	BuiltFromTimestamp *time.Time `json:"built_from_timestamp,omitempty"`
+	// Error is the newest error among the area's cells (offline_map only;
+	// a code of the offline map runs with its params).
+	Error *geodata.ErrorInfo `json:"error,omitempty"`
 }
 
 // GeodataAreaUpdate are the figures of the update hint.
@@ -713,7 +716,7 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 // present cells hold the area's tiles.
 func offlineFeatureStatus(s geodata.OfflineAreaState) GeodataFeatureStatus {
 	st := GeodataFeatureStatus{State: featureStateOK, CellsPresent: s.Present, CellsFailed: s.Failed,
-		CellsTotal: s.Cells}
+		CellsTotal: s.Cells, Error: s.Err}
 	switch s.State {
 	case geodata.OfflineStateWorking:
 		st.State = featureStateWorking

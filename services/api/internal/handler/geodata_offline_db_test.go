@@ -143,7 +143,8 @@ func TestGeodataAPI_OfflineMapViews(t *testing.T) {
 	}
 	// A failed rebuild keeps the tiles served and shows the failure.
 	e.exec(`UPDATE geo_offline_cells SET error = '{"code":"upstream_unavailable"}' WHERE cell = $1`, cell.String())
-	if st := e.area("ov-map").FeaturesStatus["offline_map"]; st.State != featureStateFailed || st.CellsFailed != 1 {
+	if st := e.area("ov-map").FeaturesStatus["offline_map"]; st.State != featureStateFailed || st.CellsFailed != 1 ||
+		st.Error == nil || st.Error.Code != geodata.CodeUpstreamUnavailable {
 		t.Fatalf("failed status = %+v", st)
 	}
 	list = decodeAs[[]AvailableGeodataArea](t, e.do(http.MethodGet, "/api/v1/geodata/areas", ""))

@@ -46,6 +46,11 @@ type OfflineAreaState struct {
 	// area's cells (a cell shared with other areas counts in full).
 	Cells, Present, Failed, Working int
 	Bytes                           int64
+	// Err is the newest error among the area's cells (a code of the
+	// offline map runs: CodeUpstreamUnavailable, CodeUpstreamBuildGone,
+	// CodeSchemaMismatch, CodeVerifyFailed, CodeStoreFailed, CodeTimeout,
+	// CodeDiskLow, ...); nil without one.
+	Err *ErrorInfo
 }
 
 // offlineCellsCacheMax bounds the entries of offlineCellsCache; when it is
@@ -193,6 +198,9 @@ func (d offlineViewData) cellsState(ref offlinemap.InputRef, cells []offlinemap.
 		}
 		if r.Err != nil {
 			s.Failed++
+			if s.Err == nil || newerError(r.Err, s.Err) {
+				s.Err = r.Err
+			}
 		}
 		if r.Key == nil {
 			continue
@@ -223,6 +231,18 @@ func (d offlineViewData) cellsState(ref offlinemap.InputRef, cells []offlinemap.
 		s.State = OfflineStateOK
 	}
 	return s
+}
+
+// newerError reports whether a was recorded after b (an error without a
+// time is the older one).
+func newerError(a, b *ErrorInfo) bool {
+	switch {
+	case a.At == nil:
+		return false
+	case b.At == nil:
+		return true
+	}
+	return a.At.After(*b.At)
 }
 
 // OfflineAreaStates returns the offline map state of each of areas that has
