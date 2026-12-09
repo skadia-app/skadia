@@ -10093,7 +10093,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Reconstruir datos derivados cada mes",
-        "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno obsoletos cuando en Datos está ajustado «Mensualmente»; «Aplicar zonas» lo lleva a cabo."
+        "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno desactualizados: según la programación solo cuando en Datos está ajustado «Mensualmente», siempre al iniciarlo a mano. «Aplicar zonas» lo lleva a cabo."
       },
       "geodata_change_area": {
         "label": "Cambio de zona programado",
@@ -10254,7 +10254,7 @@
       "refresh": "Actualizar",
       "retry": "Reintentar",
       "reimport": "Volver a importar",
-      "rebuild": "Reconstruir datos derivados",
+      "rebuild": "Reconstruir todos los datos derivados",
       "redownload": "Volver a descargar",
       "redownloadSize": "Volver a descargar ({{size}})",
       "editFeatures": "Cambiar funciones",
@@ -10264,7 +10264,10 @@
       "allCategories": "todas las categorías",
       "more": "Más acciones para {{label}}",
       "cancelRun": "Cancelar",
-      "planChange": "Programar un cambio …"
+      "planChange": "Programar un cambio …",
+      "rebuildOutdated": "Reconstruir solo las celdas desactualizadas",
+      "rebuildOutdatedCount_one": "Reconstruir solo las celdas desactualizadas ({{count}})",
+      "rebuildOutdatedCount_other": "Reconstruir solo las celdas desactualizadas ({{count}})"
     },
     "steps": {
       "source_fetch": "Cargar el archivo cartográfico",
@@ -10582,7 +10585,7 @@
       "titles": {
         "refresh": "Actualizar {{label}}",
         "redownload": "Volver a descargar el archivo cartográfico de {{label}}",
-        "rebuild": "Reconstruir los datos derivados de {{label}}",
+        "rebuild": "Reconstruir todos los datos derivados de {{label}}",
         "reimport": "Volver a importar {{label}}",
         "all_categories": "Todas las categorías para {{label}}",
         "retry": "Reintentar {{label}}"
@@ -10917,6 +10920,13 @@
       "todayState": "Los datos sobre los archivos describen el estado de hoy.",
       "addAndRemoveConfirm": "Añadir y programar la eliminación el {{date}}"
     },
-    "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región»."
+    "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región».",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "La zona se está aplicando ahora mismo. Reconstruye las celdas desactualizadas después de esta ejecución.",
+        "area_deleting": "La zona se está quitando; sus celdas ya no se reconstruyen.",
+        "nothing_to_build": "La zona no tiene datos que reconstruir: ni datos del entorno ni datos de enrutamiento."
+      }
+    }
   }
 }

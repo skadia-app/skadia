@@ -26,6 +26,7 @@ import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
+  areaActionErrorText,
   areaDeleteMessage,
   areaName,
   featureLabel,
@@ -426,7 +427,13 @@ export default function AdminDataSubTab() {
       setPending(null)
       invalidate()
     },
-    onError: failed,
+    onError: (err, { action }) =>
+      addToast({
+        type: 'error',
+        title: t('geodata.toasts.actionFailed'),
+        message: areaActionErrorText(action, err),
+        duration: 0,
+      }),
     onSettled: () => setBusyAreaId(null),
   })
 
@@ -476,6 +483,13 @@ export default function AdminDataSubTab() {
   async function startAction(area: GeoArea, action: AreaRowAction) {
     if (action === 'cancel') {
       setCancelling(area)
+      return
+    }
+    if (action === 'rebuild_outdated') {
+      // Rebuilds only what changed and waits for no decision; the plan
+      // preview has no estimate for it.
+      setBusyAreaId(area.id)
+      actionMutation.mutate({ area, action, ignoreDisk: false })
       return
     }
     setBusyAreaId(area.id)

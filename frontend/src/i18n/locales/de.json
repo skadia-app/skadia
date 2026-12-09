@@ -10093,7 +10093,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Abgeleitete Daten monatlich neu bauen",
-        "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau, wenn unter Daten „Monatlich“ eingestellt ist; angewendet werden sie von „Gebiete anwenden“."
+        "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau: nach Zeitplan nur, wenn unter Daten „Monatlich“ eingestellt ist, beim Start von Hand immer. Angewendet wird das von „Gebiete anwenden“."
       },
       "geodata_change_area": {
         "label": "Geplante Gebietsänderung",
@@ -10254,7 +10254,7 @@
       "refresh": "Aktualisieren",
       "retry": "Erneut versuchen",
       "reimport": "Neu importieren",
-      "rebuild": "Abgeleitete Daten neu bauen",
+      "rebuild": "Alle abgeleiteten Daten neu bauen",
       "redownload": "Neu laden",
       "redownloadSize": "Neu laden ({{size}})",
       "editFeatures": "Funktionen ändern",
@@ -10264,7 +10264,10 @@
       "allCategories": "alle Kategorien",
       "more": "Weitere Aktionen für {{label}}",
       "cancelRun": "Abbrechen",
-      "planChange": "Änderung planen …"
+      "planChange": "Änderung planen …",
+      "rebuildOutdated": "Nur veraltete Zellen neu bauen",
+      "rebuildOutdatedCount_one": "Nur veraltete Zellen neu bauen ({{count}})",
+      "rebuildOutdatedCount_other": "Nur veraltete Zellen neu bauen ({{count}})"
     },
     "steps": {
       "source_fetch": "Kartendatei laden",
@@ -10582,7 +10585,7 @@
       "titles": {
         "refresh": "{{label}} aktualisieren",
         "redownload": "Kartendatei für {{label}} neu laden",
-        "rebuild": "Abgeleitete Daten für {{label}} neu bauen",
+        "rebuild": "Alle abgeleiteten Daten für {{label}} neu bauen",
         "reimport": "{{label}} neu importieren",
         "all_categories": "Alle Kategorien für {{label}}",
         "retry": "{{label}} erneut versuchen"
@@ -10917,6 +10920,13 @@
       "todayState": "Die Angaben zu den Dateien beschreiben den heutigen Stand.",
       "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen"
     },
-    "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an."
+    "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an.",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "Das Gebiet wird gerade angewendet. Baue die veralteten Zellen nach diesem Lauf neu.",
+        "area_deleting": "Das Gebiet wird gerade entfernt; seine Zellen werden nicht mehr neu gebaut.",
+        "nothing_to_build": "Das Gebiet hat keine Daten, die neu gebaut werden: weder Umgebungsdaten noch Routing-Daten."
+      }
+    }
   }
 }

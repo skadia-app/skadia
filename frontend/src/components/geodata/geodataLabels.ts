@@ -629,6 +629,17 @@ export function geodataApiErrorText(err: unknown): string {
 }
 
 /**
+ * Localized reason why the server refused a row action: a text of its own
+ * for the action where the generic one would mislead, else the generic text.
+ */
+export function areaActionErrorText(action: string, err: unknown): string {
+  const code = geodataApiErrorCode(err)
+  const key = code ? `geodata.actionErrors.${action}.${code}` : ''
+  if (key && i18n.exists(key)) return i18n.t(key)
+  return geodataApiErrorText(err)
+}
+
+/**
  * Localized reason of a failed expert action: the job message code of the
  * response (e.g. a job of this type already runs), a geodata API code, or
  * the server's diagnostic message.
