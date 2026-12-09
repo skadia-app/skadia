@@ -10863,7 +10863,10 @@
       "withdrawGroupLabel_other": "{{kind}}: anular la eliminación de {{count}} celdas",
       "withdrawIntermediateLabel": "{{label}}: anular la eliminación",
       "withdrawn": "Eliminación anulada.",
-      "withdrawFailed": "No se pudo anular la eliminación"
+      "withdrawFailed": "No se pudo anular la eliminación",
+      "withdrawnNothing": "No se ha anulado nada: la eliminación ya se había realizado o ya no estaba solicitada.",
+      "withdrawnPartly_one": "Eliminación anulada para {{count}} de {{total}} celdas. Las demás ya estaban eliminadas o ya no estaban solicitadas.",
+      "withdrawnPartly_other": "Eliminación anulada para {{count}} de {{total}} celdas. Las demás ya estaban eliminadas o ya no estaban solicitadas."
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruir datos derivados",

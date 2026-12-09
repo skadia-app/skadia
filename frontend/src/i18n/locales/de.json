@@ -10863,7 +10863,10 @@
       "withdrawGroupLabel_other": "{{kind}}: Löschen von {{count}} Zellen zurücknehmen",
       "withdrawIntermediateLabel": "{{label}}: Löschen zurücknehmen",
       "withdrawn": "Löschen zurückgenommen.",
-      "withdrawFailed": "Löschen konnte nicht zurückgenommen werden"
+      "withdrawFailed": "Löschen konnte nicht zurückgenommen werden",
+      "withdrawnNothing": "Nichts zurückgenommen: Die Löschung war schon ausgeführt oder nicht mehr angefragt.",
+      "withdrawnPartly_one": "Löschen für {{count}} von {{total}} Zellen zurückgenommen. Die übrigen waren schon gelöscht oder nicht mehr angefragt.",
+      "withdrawnPartly_other": "Löschen für {{count}} von {{total}} Zellen zurückgenommen. Die übrigen waren schon gelöscht oder nicht mehr angefragt."
     },
     "derivedSettings": {
       "rebuildLabel": "Abgeleitete Daten neu bauen",

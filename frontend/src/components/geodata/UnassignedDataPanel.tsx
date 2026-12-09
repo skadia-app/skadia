@@ -60,6 +60,12 @@ type Withdrawal =
   | { type: 'cells'; kind: string; cells: string[] }
   | { type: 'intermediate'; kind: GeoCleanupIntermediateKind }
 
+/** How much a withdrawal took back: cells (or 1 for an intermediate kind) of those requested. */
+interface WithdrawResult {
+  withdrawn: number
+  requested: number
+}
+
 const requestedClass =
   'inline-flex items-center gap-1 rounded bg-amber-50 dark:bg-amber-950/30 px-1.5 py-0.5 text-amber-800 dark:text-amber-200'
 
@@ -87,12 +93,33 @@ export default function UnassignedDataPanel({
   const [target, setTarget] = useState<CleanupTarget | null>(null)
   const fmt = new Intl.NumberFormat(i18n.language || 'de', { maximumFractionDigits: 3, useGrouping: false })
 
+  // The storage is reloaded inside the mutation, also after a failure (the
+  // request may have been carried out meanwhile): the buttons stay locked
+  // until the list shows the new state, so a second click cannot follow.
+  const reloadStorage = () => queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
   const withdraw = useMutation({
-    mutationFn: async (w: Withdrawal) => {
-      if (w.type === 'cells') await withdrawGeodataCleanup(w.kind, w.cells)
-      else await withdrawGeodataIntermediateCleanup(w.kind)
+    mutationFn: async (w: Withdrawal): Promise<WithdrawResult> => {
+      try {
+        if (w.type === 'cells') {
+          const res = await withdrawGeodataCleanup(w.kind, w.cells)
+          return { withdrawn: typeof res?.withdrawn === 'number' ? res.withdrawn : 0, requested: w.cells.length }
+        }
+        const res = await withdrawGeodataIntermediateCleanup(w.kind)
+        return { withdrawn: res?.withdrawn === true ? 1 : 0, requested: 1 }
+      } finally {
+        await reloadStorage()
+      }
     },
-    onSuccess: () => addToast({ type: 'info', title: t('geodata.cleanup.withdrawn') }),
+    onSuccess: ({ withdrawn, requested }) => {
+      // Nothing taken back: a run deleted the files already, or the request was gone.
+      if (withdrawn === 0) addToast({ type: 'warning', title: t('geodata.cleanup.withdrawnNothing') })
+      else if (withdrawn < requested) {
+        addToast({
+          type: 'warning',
+          title: t('geodata.cleanup.withdrawnPartly', { count: withdrawn, total: requested }),
+        })
+      } else addToast({ type: 'info', title: t('geodata.cleanup.withdrawn') })
+    },
     onError: err =>
       addToast({
         type: 'error',
@@ -100,8 +127,6 @@ export default function UnassignedDataPanel({
         message: cleanupErrorText(err),
         duration: 0,
       }),
-    // Also after a failure: the request may have been carried out meanwhile.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY }),
   })
 
   const kinds = (storage.unassigned ?? []).filter(k => k.groups.length > 0)
