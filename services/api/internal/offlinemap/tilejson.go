@@ -42,7 +42,8 @@ type tileJSON struct {
 // TileJSON returns the TileJSON document of the basemap. tileBase is the
 // public base URL of the tile routes ("https://host/api/v1/tiles"); the tile
 // URL is tileBase + "/basemap/{z}/{x}/{y}?mr=<rev>", rev being
-// "m<manifest_rev>" (managed) or "l<mtime unix>-<size>" (legacy).
+// "m<manifest_rev>.<OutputVersion>" (managed) or
+// "l<mtime unix nanoseconds>-<size>.<OutputVersion>" (legacy).
 // vector_layers, attribution, description and version come from the
 // metadata of the overview (managed) or the legacy archive. Bounds are the
 // world (managed) or the legacy archive's header bounds. Errors:

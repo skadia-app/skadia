@@ -31,7 +31,7 @@ func TestServer_TileJSONManaged(t *testing.T) {
 		"tilejson":      "3.0.0",
 		"name":          "basemap",
 		"scheme":        "xyz",
-		"tiles":         []any{"https://maps.example.test/api/v1/tiles/basemap/{z}/{x}/{y}?mr=m1"},
+		"tiles":         []any{"https://maps.example.test/api/v1/tiles/basemap/{z}/{x}/{y}?mr=" + managedRev(1)},
 		"minzoom":       float64(0),
 		"maxzoom":       float64(8), // highest cell max zoom
 		"bounds":        []any{-180.0, -85.05113, 180.0, 85.05113},
@@ -52,7 +52,7 @@ func TestServer_TileJSONManaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc = decodeTileJSON(t, b)
-	if doc["maxzoom"] != float64(6) || doc["tiles"].([]any)[0] != "http://h/api/v1/tiles/basemap/{z}/{x}/{y}?mr=m2" {
+	if doc["maxzoom"] != float64(6) || doc["tiles"].([]any)[0] != "http://h/api/v1/tiles/basemap/{z}/{x}/{y}?mr="+managedRev(2) {
 		t.Fatalf("overview only: %v", doc)
 	}
 }
@@ -125,7 +125,7 @@ func TestServer_TileJSONOverviewVanished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc := decodeTileJSON(t, b); doc["tiles"].([]any)[0] != "http://h/api/v1/tiles/basemap/{z}/{x}/{y}?mr=m2" {
+	if doc := decodeTileJSON(t, b); doc["tiles"].([]any)[0] != "http://h/api/v1/tiles/basemap/{z}/{x}/{y}?mr="+managedRev(2) {
 		t.Fatalf("after reload: %v", doc)
 	}
 }

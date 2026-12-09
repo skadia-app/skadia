@@ -53,6 +53,23 @@ var (
 // unavailableLogInterval limits the log lines of one failing archive.
 const unavailableLogInterval = time.Minute
 
+// OutputVersion identifies how the router turns stored tiles into answers:
+// overzoom (scaling, buffer, rounding, cleanup), decompression and
+// encoding. Increase it with every change that alters the bytes of a tile
+// answer. It is part of the TileJSON's cache-busting value and of every
+// ETag, so browsers stop using tiles cached for a year under the previous
+// output.
+const OutputVersion = 1
+
+// outputSuffix is appended to every cache-busting value.
+var outputSuffix = "." + strconv.Itoa(OutputVersion)
+
+// managedRev is the cache-busting value of the managed map at manifest
+// revision rev: "m<rev>.<OutputVersion>".
+func managedRev(rev int64) string {
+	return "m" + strconv.FormatInt(rev, 10) + outputSuffix
+}
+
 // ServerConfig configures a Server. Zero cache sizes take the defaults.
 type ServerConfig struct {
 	DB         Querier // manifest source; nil disables the managed mode
@@ -158,7 +175,7 @@ type serveState struct {
 func (st serveState) rev() string {
 	switch st.mode {
 	case ModeManaged:
-		return "m" + strconv.FormatInt(st.manifest.Rev, 10)
+		return managedRev(st.manifest.Rev)
 	case ModeLegacy:
 		return st.legacy.Rev()
 	default:
@@ -440,10 +457,18 @@ func storedRepresentation(raw []byte, c pmtiles.Compression, acceptGzip bool) ([
 	}
 }
 
-// tileETag is "<16 hex>" over the archive identity, the stored tile's id and
-// the target id, suffixed "-gz" for the gzip representation.
+// tileETag is "<16 hex>" over the output version, the archive identity, the
+// stored tile's id and the target id, suffixed "-gz" for the gzip
+// representation.
 func tileETag(archiveID string, ancestorID, targetID uint64, gz bool) string {
+	return versionedTileETag(OutputVersion, archiveID, ancestorID, targetID, gz)
+}
+
+func versionedTileETag(outputVersion uint32, archiveID string, ancestorID, targetID uint64, gz bool) string {
 	h := sha256.New()
+	var version [4]byte
+	binary.BigEndian.PutUint32(version[:], outputVersion)
+	h.Write(version[:])
 	h.Write([]byte(archiveID))
 	var ids [17]byte
 	binary.BigEndian.PutUint64(ids[1:9], ancestorID)

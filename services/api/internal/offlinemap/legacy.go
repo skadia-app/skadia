@@ -46,9 +46,10 @@ func (l LegacyInfo) ID() string {
 }
 
 // Rev is the cache-busting value of the TileJSON tile URL in legacy mode:
-// "l<mtime unix>-<size>".
+// "l<mtime unix nanoseconds>-<size>.<OutputVersion>". The nanoseconds tell
+// apart a file replaced within the same second with the same size.
 func (l LegacyInfo) Rev() string {
-	return "l" + strconv.FormatInt(l.ModTime.Unix(), 10) + "-" + strconv.FormatInt(l.Size, 10)
+	return "l" + strconv.FormatInt(l.ModTime.UnixNano(), 10) + "-" + strconv.FormatInt(l.Size, 10) + outputSuffix
 }
 
 // CheckLegacyFile reports whether path is an archive the router can serve:

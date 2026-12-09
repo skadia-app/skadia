@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -260,7 +261,7 @@ func TestServer_ResolutionOrderManaged(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Tile: %v", err)
 			}
-			if tile.Rev != "m1" {
+			if tile.Rev != managedRev(1) {
 				t.Errorf("Rev = %q, want m1", tile.Rev)
 			}
 			if tile.ETag == "" {
@@ -425,7 +426,7 @@ func TestServer_ManifestReloadOnChangedRevision(t *testing.T) {
 
 	// Within the check interval the old manifest is served.
 	f.clock.Advance(5 * time.Second)
-	if tile, err := f.s.Tile(ctx, 8, 132, 88, true); err != nil || tileSrc(t, tile) != "cell-z8" || tile.Rev != "m1" {
+	if tile, err := f.s.Tile(ctx, 8, 132, 88, true); err != nil || tileSrc(t, tile) != "cell-z8" || tile.Rev != managedRev(1) {
 		t.Fatalf("within interval: %+v %v", tile, err)
 	}
 	f.clock.Advance(6 * time.Second)
@@ -433,7 +434,7 @@ func TestServer_ManifestReloadOnChangedRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tileSrc(t, tile); got != "cell2-z8" || tile.Rev != "m2" {
+	if got := tileSrc(t, tile); got != "cell2-z8" || tile.Rev != managedRev(2) {
 		t.Fatalf("after interval: src %q rev %q", got, tile.Rev)
 	}
 }
@@ -458,7 +459,7 @@ func TestServer_VanishedKeyReloadsManifestOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tile after a superseded key: %v", err)
 	}
-	if got := tileSrc(t, tile); got != "cell2-z8" || tile.Rev != "m2" {
+	if got := tileSrc(t, tile); got != "cell2-z8" || tile.Rev != managedRev(2) {
 		t.Fatalf("src %q rev %q", got, tile.Rev)
 	}
 	if n := f.src.revCalls.Load() - before; n != 1 {
@@ -505,7 +506,7 @@ func TestServer_ManifestUnreadable(t *testing.T) {
 	}
 	f.src.fail(errors.New("database down"))
 	f.clock.Advance(11 * time.Second)
-	if tile, err := f.s.Tile(ctx, 8, 132, 88, true); err != nil || tile.Rev != "m1" {
+	if tile, err := f.s.Tile(ctx, 8, 132, 88, true); err != nil || tile.Rev != managedRev(1) {
 		t.Fatalf("stale manifest: %+v %v", tile, err)
 	}
 	// No state row: nothing is published, the legacy archive serves.
@@ -647,5 +648,29 @@ func TestServer_CancelledRequest(t *testing.T) {
 	// The cancellation did not poison anything.
 	if _, err := f.s.Tile(context.Background(), 8, 132, 88, true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOutputVersionInRevAndETag(t *testing.T) {
+	v := strconv.Itoa(OutputVersion)
+	if got := managedRev(17); got != "m17."+v {
+		t.Fatalf("managedRev(17) = %q, want m17.%s", got, v)
+	}
+	sec := time.Unix(1_800_000_000, 0)
+	a := LegacyInfo{Size: 100, ModTime: sec.Add(100 * time.Millisecond)}
+	b := LegacyInfo{Size: 100, ModTime: sec.Add(200 * time.Millisecond)}
+	if a.Rev() == b.Rev() {
+		t.Fatalf("files replaced within one second share the revision %q", a.Rev())
+	}
+	if !strings.HasSuffix(a.Rev(), "."+v) {
+		t.Fatalf("legacy revision %q lacks the output version", a.Rev())
+	}
+
+	const id = "overview/20261207-1.pmtiles"
+	if tileETag(id, 1, 2, true) != versionedTileETag(OutputVersion, id, 1, 2, true) {
+		t.Fatal("tileETag does not use the output version")
+	}
+	if versionedTileETag(OutputVersion, id, 1, 2, true) == versionedTileETag(OutputVersion+1, id, 1, 2, true) {
+		t.Fatal("a new output version keeps the ETag")
 	}
 }
