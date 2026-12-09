@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -29,6 +30,28 @@ func TestAdoptsGeodata(t *testing.T) {
 	} {
 		if got := adoptsGeodata(tc.runsTasks, tc.volumes); got != tc.want {
 			t.Errorf("%s: adoptsGeodata = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The storage view runs the inventory pass only on the process that adopts
+// the installation; elsewhere it reads the recorded cells.
+func TestStorageInventory(t *testing.T) {
+	p := geodata.NewInventoryPass(nil, geodata.Dirs{})
+	for _, tc := range []struct {
+		name            string
+		worker, volumes string
+		want            bool
+	}{
+		{"defaults: every task, every volume", "", "", true},
+		{"every geodata volume", "all", "osm,dem,routing,brouter,coverage", true},
+		{"no task worker", "none", "", false},
+		{"missing coverage", "all", "osm,dem,routing,brouter", false},
+		{"invalid worker mode", "sometimes", "", false},
+	} {
+		cfg := &config.Config{TaskWorker: tc.worker, TaskVolumes: tc.volumes}
+		if got := storageInventory(cfg, p) == p; got != tc.want {
+			t.Errorf("%s: pass wired = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

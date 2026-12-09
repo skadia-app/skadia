@@ -606,6 +606,10 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		if err := InsertAreaRow(ctx, tx, a); err != nil {
 			return err
 		}
+		// The new area may need cells an admin asked to delete.
+		if _, err := ClearDesiredCleanupRequests(ctx, tx); err != nil {
+			return err
+		}
 		for _, s := range n.Sources {
 			if err := EnsureSource(ctx, tx, s.ID, s.PBFURL); err != nil {
 				return err
@@ -756,6 +760,13 @@ func applyAction(ctx context.Context, db DB, id string, opts ActionOptions,
 			a.RefreshRequestedAt, opStrings(a.RequestedOps), a.ManualRequestedAt, a.ManualIgnoreDisk,
 			lastErr, a.NextAttemptAt); err != nil {
 			return fmt.Errorf("update area %s: %w", a.ID, err)
+		}
+		if res.bump {
+			// A change of features can make cells desired again: their
+			// cleanup requests are taken back.
+			if _, err := ClearDesiredCleanupRequests(ctx, tx); err != nil {
+				return err
+			}
 		}
 		out, err = GetArea(ctx, tx, id)
 		return err
@@ -1423,7 +1434,8 @@ func SetInputVersions(ctx context.Context, q Querier, kind CellKind, versions ma
 }
 
 // UpsertArtifacts writes artifact rows (UpdatedAt is set by the database).
-// Every cell id is checked against its kind's pattern.
+// Every cell id is checked against its kind's pattern. A written row loses
+// its cleanup request: a step wrote the cell because an area needs it.
 func UpsertArtifacts(ctx context.Context, q Querier, arts []Artifact) error {
 	if len(arts) == 0 {
 		return nil
@@ -1464,7 +1476,7 @@ func UpsertArtifacts(ctx context.Context, q Querier, arts []Artifact) error {
 		ON CONFLICT (kind, cell) DO UPDATE SET
 		    state = EXCLUDED.state, origin = EXCLUDED.origin, input_version = EXCLUDED.input_version,
 		    built_at = EXCLUDED.built_at, size_bytes = EXCLUDED.size_bytes, error = EXCLUDED.error,
-		    updated_at = now()`,
+		    cleanup_requested_at = NULL, updated_at = now()`,
 		kinds, cells, states, origins, inputs, built, sizes, errs); err != nil {
 		return fmt.Errorf("upsert artifacts: %w", err)
 	}
