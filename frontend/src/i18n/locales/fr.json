@@ -10021,7 +10021,8 @@
       "shutdown": "Interrompue par un redémarrage ; reprend ensuite",
       "interrupted": "Interrompue car l'instance s'est arrêtée",
       "panic": "Erreur interne",
-      "insufficient_disk": "Espace disque insuffisant"
+      "insufficient_disk": "Espace disque insuffisant",
+      "failedWithoutReason": "L’exécution a échoué. Le message technique figure ci-dessous."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10368,7 +10369,13 @@
       "sources_invalid": "Les fichiers cartographiques de cette zone ne correspondent pas à son type ; elle n'est donc plus appliquée. Supprime la zone et ajoute-la de nouveau.",
       "source_gone": "La région n'est plus proposée : le fichier cartographique présent est conservé, mais ne peut plus être mis à jour. Remplace la zone par un rectangle ou une autre région.",
       "routing_landmarks_failed": "Le calcul des points de repère a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
-      "routing_landmarks_stopped": "Le calcul des points de repère a été interrompu. La prochaine exécution le poursuit."
+      "routing_landmarks_stopped": "Le calcul des points de repère a été interrompu. La prochaine exécution le poursuit.",
+      "areas_failed_one": "{{count}} zone sur {{total}} a échoué ; la zone sous Données indique pourquoi.",
+      "areas_failed_other": "{{count}} zones sur {{total}} ont échoué ; les zones sous Données indiquent pourquoi.",
+      "areasFailedLandmarksToo": "Le calcul des repères a également échoué ; la prochaine exécution réessaie.",
+      "landmarks_failed_zero": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "landmarks_failed_one": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "landmarks_failed_other": "Le calcul des repères a échoué {{count}} fois de suite. Les prochaines tentatives seront plus espacées ; consulte le journal du serveur."
     },
     "plan": {
       "title": "Ce qui va se passer",

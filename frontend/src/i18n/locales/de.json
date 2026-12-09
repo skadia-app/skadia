@@ -10021,7 +10021,8 @@
       "shutdown": "Durch einen Neustart unterbrochen; wird danach fortgesetzt",
       "interrupted": "Unterbrochen, weil die Instanz beendet wurde",
       "panic": "Interner Fehler",
-      "insufficient_disk": "Nicht genug Speicherplatz"
+      "insufficient_disk": "Nicht genug Speicherplatz",
+      "failedWithoutReason": "Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10368,7 +10369,13 @@
       "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an.",
       "source_gone": "Die Region wird nicht mehr angeboten: Die vorhandene Kartendatei bleibt, kann aber nicht mehr aktualisiert werden. Ersetze das Gebiet durch ein Rechteck oder eine andere Region.",
       "routing_landmarks_failed": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
-      "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort."
+      "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort.",
+      "areas_failed_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten.",
+      "areas_failed_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten.",
+      "areasFailedLandmarksToo": "Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.",
+      "landmarks_failed_zero": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "landmarks_failed_one": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log."
     },
     "plan": {
       "title": "Was passiert",

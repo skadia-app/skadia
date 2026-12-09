@@ -10021,7 +10021,8 @@
       "shutdown": "Interrupted by a restart; continues afterwards",
       "interrupted": "Interrupted because the instance stopped",
       "panic": "Internal error",
-      "insufficient_disk": "Not enough disk space"
+      "insufficient_disk": "Not enough disk space",
+      "failedWithoutReason": "The run failed. The technical message is shown below."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10368,7 +10369,13 @@
       "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again.",
       "source_gone": "The region is no longer offered: the present map file is kept but can no longer be updated. Replace the area with a rectangle or another region.",
       "routing_landmarks_failed": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
-      "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it."
+      "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it.",
+      "areas_failed_one": "{{count}} of {{total}} areas failed; the area under Data shows why.",
+      "areas_failed_other": "{{count}} of {{total}} areas failed; the areas under Data show why.",
+      "areasFailedLandmarksToo": "Computing the landmarks failed as well; the next run tries again.",
+      "landmarks_failed_zero": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "landmarks_failed_one": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log."
     },
     "plan": {
       "title": "What happens",

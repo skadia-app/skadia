@@ -10021,7 +10021,8 @@
       "shutdown": "Interrumpida por un reinicio; continúa después",
       "interrupted": "Interrumpida porque la instancia se detuvo",
       "panic": "Error interno",
-      "insufficient_disk": "No hay suficiente espacio en disco"
+      "insufficient_disk": "No hay suficiente espacio en disco",
+      "failedWithoutReason": "La ejecución ha fallado. El mensaje técnico aparece debajo."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10368,7 +10369,13 @@
       "sources_invalid": "Los archivos cartográficos de esta zona no corresponden a su tipo, por lo que ya no se aplica. Elimina la zona y vuelve a añadirla.",
       "source_gone": "La región ya no se ofrece: el archivo cartográfico presente se conserva, pero ya no se puede actualizar. Sustituye la zona por un rectángulo u otra región.",
       "routing_landmarks_failed": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
-      "routing_landmarks_stopped": "Se interrumpió el cálculo de los puntos de referencia. La próxima ejecución lo continúa."
+      "routing_landmarks_stopped": "Se interrumpió el cálculo de los puntos de referencia. La próxima ejecución lo continúa.",
+      "areas_failed_one": "{{count}} de {{total}} zonas ha fallado; la zona en Datos muestra el motivo.",
+      "areas_failed_other": "{{count}} de {{total}} zonas han fallado; las zonas en Datos muestran el motivo.",
+      "areasFailedLandmarksToo": "También falló el cálculo de los puntos de referencia; la próxima ejecución lo vuelve a intentar.",
+      "landmarks_failed_zero": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
+      "landmarks_failed_one": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
+      "landmarks_failed_other": "El cálculo de los puntos de referencia ha fallado {{count}} veces seguidas. Los próximos intentos serán más espaciados; revisa el registro del servidor."
     },
     "plan": {
       "title": "Qué va a pasar",

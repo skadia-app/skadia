@@ -101,6 +101,19 @@ export interface RunMessage {
 }
 
 /**
+ * Message codes a run leaves as a note on what it did (files a cleanup
+ * kept, a map file that stayed). They never stand for a failure: a failed
+ * run with such a note shows its failure, and the note beside it.
+ */
+export const RUN_NOTE_CODES: ReadonlySet<string> = new Set([
+  'geodata.cleanup.skipped_desired',
+  'geodata.cleanup.files_kept',
+  'geodata.cleanup.intermediate_kept',
+  'geodata.cleanup.intermediate_changed',
+  'geodata.source_remove.file_kept',
+])
+
+/**
  * Message a run left (e.g. files a cleanup kept), localized; null when the
  * run has none or its code has no text. The technical detail (an operating
  * system error) is never part of the text.
@@ -113,35 +126,89 @@ export function getRunMessage(run: Pick<TaskRun, 'message_code' | 'params'> | nu
 }
 
 /**
- * Failure text of a run: the localized message for its code when the
- * catalogue has one, else the stored error (itself localized when it is an
- * engine code such as `interrupted`).
+ * Note of a run shown beside its result: any message of a run that did not
+ * fail, and a note (RUN_NOTE_CODES) of a failed one, whose message is
+ * otherwise its failure.
  */
-export function getFailureText(
-  run: Pick<TaskRun, 'message_code' | 'params' | 'error'> | null | undefined,
-  fallbackError?: string | null,
-): string | null {
-  const fromCode = run?.message_code ? messageFromCode(run.message_code, run.params) : null
-  if (fromCode) return fromCode
-  const error = run?.error ?? fallbackError ?? null
-  if (!error) return null
-  return messageFromCode(error) ?? error
+export function getRunNote(
+  run: Pick<TaskRun, 'status' | 'message_code' | 'params'> | null | undefined,
+): RunMessage | null {
+  if (!run?.message_code) return null
+  if (run.status === 'failed' && !RUN_NOTE_CODES.has(run.message_code)) return null
+  return getRunMessage(run)
 }
 
 /**
- * Failure text of a schedule's last run: the schedule's own message code
- * first (always present, unlike the run in the loaded history pages), then
- * the run, then the stored error.
+ * Failure codes whose plural form follows a param other than `count`
+ * (geodata.errors.areas_failed: failed of total areas;
+ * geodata.errors.landmarks_failed: failures on the same routing tiles).
  */
-export function getScheduleFailureText(
+const FAILURE_COUNT_PARAM: Readonly<Record<string, string>> = {
+  'geodata.errors.areas_failed': 'failed',
+  'geodata.errors.landmarks_failed': 'failures',
+}
+
+/** Localized text of a failure code with its params; null when the catalogue has none. */
+function failureCodeText(code: string, params: Record<string, unknown> | null | undefined): string | null {
+  const countParam = FAILURE_COUNT_PARAM[code]
+  const withCount =
+    countParam && typeof params?.[countParam] === 'number' ? { ...params, count: params[countParam] } : params
+  const text = messageFromCode(code, withCount)
+  if (!text) return null
+  // Areas failed and the landmark preprocessing as well: one code, the landmarks as a flag.
+  if (code === 'geodata.errors.areas_failed' && params?.landmarks_failed === true) {
+    return `${text} ${i18n.t('geodata.errors.areasFailedLandmarksToo')}`
+  }
+  return text
+}
+
+/**
+ * Failure of a run or schedule from its message code and stored error. The
+ * code (no note, see RUN_NOTE_CODES) gives the text; the stored English
+ * error is never parsed and only shown as technical detail. Without a code
+ * the error is localized when it is an engine code (`interrupted`), else a
+ * general text stands with the error as detail.
+ */
+function failureOf(
+  code: string | null | undefined,
+  params: Record<string, unknown> | null | undefined,
+  error: string | null | undefined,
+): RunMessage | null {
+  if (code && !RUN_NOTE_CODES.has(code)) {
+    const text = failureCodeText(code, params)
+    if (text) {
+      const detail = prepareMessageParams(params).detail ?? (error && error !== code ? error : null)
+      return { text, detail }
+    }
+  }
+  if (!error) return null
+  const engine = messageFromCode(error)
+  if (engine) return { text: engine, detail: null }
+  return { text: i18n.t('tasks.messages.failedWithoutReason'), detail: error }
+}
+
+/** Failure of a run: see failureOf. */
+export function getFailure(
+  run: Pick<TaskRun, 'message_code' | 'params' | 'error'> | null | undefined,
+  fallbackError?: string | null,
+): RunMessage | null {
+  return failureOf(run?.message_code, run?.params, run?.error ?? fallbackError)
+}
+
+/**
+ * Failure of a schedule's last run: the schedule's own message code first
+ * (always present, unlike the run in the loaded history pages), then the
+ * run, then the stored error.
+ */
+export function getScheduleFailure(
   schedule: Pick<TaskSchedule, 'last_message_code' | 'last_params' | 'last_error'>,
   lastRun?: Pick<TaskRun, 'message_code' | 'params' | 'error'> | null,
-): string | null {
-  if (schedule.last_message_code) {
-    const fromCode = messageFromCode(schedule.last_message_code, schedule.last_params)
-    if (fromCode) return fromCode
+): RunMessage | null {
+  const code = schedule.last_message_code
+  if (code && !RUN_NOTE_CODES.has(code) && failureCodeText(code, schedule.last_params)) {
+    return failureOf(code, schedule.last_params, schedule.last_error ?? lastRun?.error)
   }
-  return getFailureText(lastRun, schedule.last_error)
+  return getFailure(lastRun, schedule.last_error)
 }
 
 function locale(): string {
