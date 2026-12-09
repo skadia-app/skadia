@@ -23,7 +23,8 @@ import (
 var valueTransitionWriters = map[string]string{
 	// Primitives: the split check is part of the statement or the row lock.
 	"internal/database/value_transitions.go:enqueueValueTransitionTx": "ON CONFLICT DO UPDATE ... WHERE t.split_at IS NULL OR t.failed_code IS NOT NULL; no row → ErrValueSplitInProgress",
-	"internal/database/value_transitions.go:CancelValueTransitionTx":  "reads the row FOR UPDATE and refuses a pending split before the DELETE",
+	"internal/database/value_transitions.go:CancelValueTransitionTx":  "reads the row FOR UPDATE and refuses a pending split before deleteValueTransitionTx",
+	"internal/database/value_transitions.go:deleteValueTransitionTx":  "the unguarded DELETE; every caller is classified here by its own split check",
 	"internal/database/value_transitions.go:EnqueueValueTransitionTx": "wrapper of enqueueValueTransitionTx",
 	"internal/database/value_transitions.go:EnqueueSplitTransitionTx": "wrapper of enqueueValueTransitionTx; never replaces another pending split",
 	"internal/database/value_transitions.go:FinishValueTransition":    "the worker's own claimed row (matched by requested_at): ends the split itself",
@@ -32,8 +33,7 @@ var valueTransitionWriters = map[string]string{
 	// Request paths (PUT/DELETE value-decisions/elevation, correct-elevation,
 	// reset-elevation through the handler's requestValueDecision).
 	"internal/database/value_decisions_api.go:RequestActivityValueDecision": "requireNoPendingSplitTx first under the stream lock, then the guarded primitives",
-	"internal/database/value_decisions_api.go:SetActivityValueDecision":     "requireNoPendingSplitTx under the stream lock, then the guarded CancelValueTransitionTx",
-	"internal/database/value_decisions_api.go:DismissFailedValueTransition": "reads the row FOR UPDATE and refuses any pending row (a split with ErrValueSplitInProgress) before the guarded CancelValueTransitionTx",
+	"internal/database/value_decisions_api.go:DismissFailedValueTransition": "reads the row FOR UPDATE and refuses any pending row (a split with ErrValueSplitInProgress) before deleteValueTransitionTx",
 
 	// The split endpoint.
 	"internal/handler/activity_edit_ops.go:SplitActivity": "a pending split answers a retry (same split_at, flag) with 202 and refuses every other split with ErrValueSplitInProgress before EnqueueSplitTransitionTx",
@@ -46,6 +46,7 @@ var valueTransitionWritePrimitives = map[string]bool{
 	"EnqueueSplitTransitionTx": true,
 	"enqueueValueTransitionTx": true,
 	"CancelValueTransitionTx":  true,
+	"deleteValueTransitionTx":  true,
 }
 
 // TestEveryValueTransitionWriterKeepsPendingSplit requires every writer of

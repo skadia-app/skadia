@@ -254,6 +254,12 @@ func CancelValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID string, 
 	if ps := transitionSplit(splitAt, splitID); ps != nil && failedCode == nil {
 		return &SplitInProgressError{Split: *ps}
 	}
+	return deleteValueTransitionTx(ctx, tx, activityID, m)
+}
+
+// deleteValueTransitionTx deletes the metric's transition row of the
+// activity in tx.
+func deleteValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID string, m valuecheck.Metric) error {
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM activity_value_transitions WHERE activity_id = $1 AND metric = $2
 	`, activityID, string(m)); err != nil {
