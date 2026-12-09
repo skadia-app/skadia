@@ -429,8 +429,11 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 
 	// Create the tracked job before the destructive reset. If the INSERT cannot
 	// be guaranteed, the existing candidates and lift aggregates must remain
-	// untouched so the user can retry without data loss.
-	jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "lift_recompute", &activityID, nil, 1)
+	// untouched so the user can retry without data loss. The INSERT runs on a
+	// context the client cannot cancel: a disconnect right after the commit
+	// would otherwise report an error for a row that exists and leave the job
+	// without anyone to finish it.
+	jobID, jobErr := h.DB.InsertBackgroundJob(context.WithoutCancel(r.Context()), userID, "lift_recompute", &activityID, nil, 1)
 	if jobErr != nil {
 		if isLiftRecomputeUniqueViolation(jobErr) {
 			// Race-loser path: the lift-recompute unique index rejected the
