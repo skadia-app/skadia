@@ -674,3 +674,100 @@ func TestOutputVersionInRevAndETag(t *testing.T) {
 		t.Fatal("a new output version keeps the ETag")
 	}
 }
+
+// failingReadStore opens objects of its store whose reads past the first
+// byte fail, like a store that went away after the archive was opened.
+type failingReadStore struct{ *memStore }
+
+func (s failingReadStore) Open(ctx context.Context, key string) (Object, error) {
+	obj, err := s.memStore.Open(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return failingReadObject{obj}, nil
+}
+
+type failingReadObject struct{ Object }
+
+func (o failingReadObject) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
+	if off > 0 {
+		return 0, errors.New("connection reset")
+	}
+	return o.Object.ReadAtContext(ctx, p, off)
+}
+
+func TestServer_UndecodableTileIsEmpty(t *testing.T) {
+	f := newServerFixture(t)
+	ctx := context.Background()
+	// Cell archive with an undecodable z7 tile; its z8 tile is fine.
+	key := cellKey(testCell, 1).String()
+	f.store.set(key, buildTestArchive(t, map[uint64][]byte{
+		tid(7, 66, 44):  []byte("not a gzip tile"),
+		tid(8, 132, 88): srcTile(t, "cell-z8", fullTile),
+	}, testArchiveOptions{compression: pmtiles.Gzip}))
+
+	for _, c := range []struct {
+		name    string
+		z, x, y uint32
+		gzip    bool
+	}{
+		{"cut from the defective ancestor", 8, 133, 88, true},
+		{"deeper cut from the defective ancestor", 10, 533, 354, false},
+		{"stored tile decompressed for the client", 7, 66, 44, false},
+	} {
+		tile, err := f.s.Tile(ctx, c.z, c.x, c.y, c.gzip)
+		if err != nil {
+			t.Fatalf("%s: %v, want an empty tile", c.name, err)
+		}
+		if !tile.Empty || tile.Data != nil || tile.ETag == "" || tile.Rev != managedRev(1) {
+			t.Fatalf("%s: %+v, want an empty tile with ETag and revision", c.name, tile)
+		}
+	}
+	// A client that takes gzip gets the stored bytes as they are.
+	if tile, err := f.s.Tile(ctx, 7, 66, 44, true); err != nil || tile.Empty || string(tile.Data) != "not a gzip tile" {
+		t.Fatalf("stored bytes for a gzip client: %+v %v", tile, err)
+	}
+	// The archive stayed open, and its intact tiles are served.
+	if n := f.store.openCount(key); n != 1 {
+		t.Fatalf("archive opened %d times, want 1 (no forget)", n)
+	}
+	if tile, err := f.s.Tile(ctx, 8, 132, 88, true); err != nil || tileSrc(t, tile) != "cell-z8" {
+		t.Fatalf("intact tile: %v", err)
+	}
+	// One log line per defective tile and minute.
+	f.s.logMu.Lock()
+	logged := 0
+	for k := range f.s.logged {
+		if strings.HasPrefix(k, "tile:") {
+			logged++
+		}
+	}
+	f.s.logMu.Unlock()
+	if logged != 1 {
+		t.Fatalf("%d undecodable tiles logged, want 1", logged)
+	}
+}
+
+func TestServer_TileReadFailureIsUnavailable(t *testing.T) {
+	f := newServerFixture(t)
+	s := NewServer(ServerConfig{Store: failingReadStore{f.store}, Now: f.clock.Now})
+	f.src.install(s, f.clock)
+	defer s.Close()
+	ctx := context.Background()
+	for _, c := range []struct {
+		name    string
+		z, x, y uint32
+	}{
+		{"stored tile", 8, 132, 88},
+		{"cut from an ancestor", 9, 265, 176},
+	} {
+		_, err := s.Tile(ctx, c.z, c.x, c.y, true)
+		if !errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrUndecodableTile) {
+			t.Fatalf("%s: %v, want ErrStoreUnavailable", c.name, err)
+		}
+	}
+	// The failing archive is forgotten and opened again.
+	if n := f.store.openCount(cellKey(testCell, 1).String()); n != 2 {
+		t.Fatalf("archive opened %d times, want 2", n)
+	}
+}

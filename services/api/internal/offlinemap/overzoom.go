@@ -40,6 +40,23 @@ const (
 // above MaxTileZoom, or x or y not below 2^z.
 var ErrOutOfRange = errors.New("offlinemap: tile out of range")
 
+// ErrUndecodableTile is returned when one stored tile cannot be
+// decompressed, decoded, cut or encoded again. It concerns that tile only:
+// the archive stays readable.
+var ErrUndecodableTile = errors.New("offlinemap: undecodable tile")
+
+// guardTile runs fn, turning a panic into ErrUndecodableTile: a defective
+// tile can drive the decoder or the clipping into one.
+func guardTile[T any](fn func() (T, error)) (v T, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			var zero T
+			v, err = zero, fmt.Errorf("%w: %v", ErrUndecodableTile, r)
+		}
+	}()
+	return fn()
+}
+
 // CheckTile reports ErrOutOfRange unless z <= MaxTileZoom and x, y < 2^z.
 func CheckTile(z, x, y uint32) error {
 	if z > MaxTileZoom {
@@ -148,7 +165,7 @@ func (o *Overzoomer) OverzoomSource(ctx context.Context, src OverzoomSource, tar
 				return nil, 0, err
 			}
 			defer o.release()
-			dec, err := decodeTile(raw, src.Compression)
+			dec, err := guardTile(func() (*decodedTile, error) { return decodeTile(raw, src.Compression) })
 			if err != nil {
 				return nil, 0, err
 			}
@@ -161,7 +178,7 @@ func (o *Overzoomer) OverzoomSource(ctx context.Context, src OverzoomSource, tar
 			return OverzoomResult{}, 0, err
 		}
 		defer o.release()
-		res, err := dec.cut(src.Ancestor, target, gzipOut)
+		res, err := guardTile(func() (OverzoomResult, error) { return dec.cut(src.Ancestor, target, gzipOut) })
 		if err != nil {
 			return OverzoomResult{}, 0, err
 		}
@@ -186,16 +203,13 @@ func OverzoomBytes(data []byte, compression pmtiles.Compression, ancestor, targe
 	if err := checkDescendant(ancestor, target); err != nil {
 		return OverzoomResult{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			res, err = OverzoomResult{}, fmt.Errorf("offlinemap: overzoom %d/%d/%d: %v", target.Z, target.X, target.Y, r)
+	return guardTile(func() (OverzoomResult, error) {
+		dec, err := decodeTile(data, compression)
+		if err != nil {
+			return OverzoomResult{}, err
 		}
-	}()
-	dec, err := decodeTile(data, compression)
-	if err != nil {
-		return OverzoomResult{}, err
-	}
-	return dec.cut(ancestor, target, gzipOut)
+		return dec.cut(ancestor, target, gzipOut)
+	})
 }
 
 func checkDescendant(ancestor, target pmtiles.Zxy) error {
@@ -241,15 +255,15 @@ func decodeTile(data []byte, compression pmtiles.Compression) (*decodedTile, err
 	case pmtiles.Gzip:
 		zr, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {
-			return nil, fmt.Errorf("offlinemap: ancestor tile: %w", err)
+			return nil, fmt.Errorf("%w: ancestor tile: %w", ErrUndecodableTile, err)
 		}
 		raw, err := io.ReadAll(io.LimitReader(zr, maxDecodedTileBytes+1))
 		_ = zr.Close()
 		if err != nil {
-			return nil, fmt.Errorf("offlinemap: ancestor tile: %w", err)
+			return nil, fmt.Errorf("%w: ancestor tile: %w", ErrUndecodableTile, err)
 		}
 		if len(raw) > maxDecodedTileBytes {
-			return nil, fmt.Errorf("offlinemap: ancestor tile decodes to more than %d bytes", maxDecodedTileBytes)
+			return nil, fmt.Errorf("%w: ancestor tile decodes to more than %d bytes", ErrUndecodableTile, maxDecodedTileBytes)
 		}
 		data = raw
 	case pmtiles.NoCompression, pmtiles.UnknownCompression:
@@ -258,7 +272,7 @@ func decodeTile(data []byte, compression pmtiles.Compression) (*decodedTile, err
 	}
 	layers, err := mvt.Unmarshal(data)
 	if err != nil {
-		return nil, fmt.Errorf("offlinemap: decode ancestor tile: %w", err)
+		return nil, fmt.Errorf("%w: decode ancestor tile: %w", ErrUndecodableTile, err)
 	}
 	t := &decodedTile{layers: make([]decodedLayer, 0, len(layers)), size: 256}
 	for _, l := range layers {
@@ -316,6 +330,9 @@ func (t *decodedTile) cut(ancestor, target pmtiles.Zxy, gzipOut bool) (OverzoomR
 			if g == nil {
 				continue
 			}
+			// Properties are passed on as decoded: the decoder yields every
+			// integer value as a float64, so integers are written back as
+			// doubles. Their values are unchanged.
 			features = append(features, &geojson.Feature{Type: "Feature", ID: f.id, Geometry: g, Properties: f.props})
 		}
 		if len(features) == 0 {
@@ -336,7 +353,7 @@ func (t *decodedTile) cut(ancestor, target pmtiles.Zxy, gzipOut bool) (OverzoomR
 		data, err = mvt.Marshal(out)
 	}
 	if err != nil {
-		return OverzoomResult{}, fmt.Errorf("offlinemap: encode overzoomed tile: %w", err)
+		return OverzoomResult{}, fmt.Errorf("%w: encode overzoomed tile: %w", ErrUndecodableTile, err)
 	}
 	return OverzoomResult{Data: data, Gzip: gzipOut}, nil
 }

@@ -287,14 +287,16 @@ func TestOverzoomBytes_Errors(t *testing.T) {
 	if _, err := OverzoomBytes(data, pmtiles.NoCompression, zxy(15, 0, 0), zxy(16, 0, 0), false); !errors.Is(err, ErrOutOfRange) {
 		t.Fatalf("z16: %v", err)
 	}
-	if _, err := OverzoomBytes(data, pmtiles.Brotli, zxy(5, 0, 0), zxy(6, 0, 0), false); !errors.Is(err, pmtiles.ErrUnsupportedCompression) {
+	// An unsupported compression is a property of the archive, not of one
+	// tile.
+	if _, err := OverzoomBytes(data, pmtiles.Brotli, zxy(5, 0, 0), zxy(6, 0, 0), false); !errors.Is(err, pmtiles.ErrUnsupportedCompression) || errors.Is(err, ErrUndecodableTile) {
 		t.Fatalf("brotli: %v", err)
 	}
-	if _, err := OverzoomBytes(data, pmtiles.Gzip, zxy(5, 0, 0), zxy(6, 0, 0), false); err == nil {
-		t.Fatal("raw bytes declared gzip accepted")
+	if _, err := OverzoomBytes(data, pmtiles.Gzip, zxy(5, 0, 0), zxy(6, 0, 0), false); !errors.Is(err, ErrUndecodableTile) {
+		t.Fatalf("raw bytes declared gzip: %v, want ErrUndecodableTile", err)
 	}
-	if _, err := OverzoomBytes([]byte{0xff, 0xff, 0xff}, pmtiles.NoCompression, zxy(5, 0, 0), zxy(6, 0, 0), false); err == nil {
-		t.Fatal("garbage decoded")
+	if _, err := OverzoomBytes([]byte{0xff, 0xff, 0xff}, pmtiles.NoCompression, zxy(5, 0, 0), zxy(6, 0, 0), false); !errors.Is(err, ErrUndecodableTile) {
+		t.Fatalf("garbage: %v, want ErrUndecodableTile", err)
 	}
 }
 
@@ -513,5 +515,15 @@ func TestOverzoomer_DedupesConcurrentRequests(t *testing.T) {
 	wg.Wait()
 	if n := loads.Load(); n != 1 {
 		t.Fatalf("ancestor loaded %d times", n)
+	}
+}
+
+func TestGuardTile(t *testing.T) {
+	v, err := guardTile(func() (int, error) { panic("broken geometry") })
+	if v != 0 || !errors.Is(err, ErrUndecodableTile) {
+		t.Fatalf("panic: %v, %v; want ErrUndecodableTile", v, err)
+	}
+	if v, err := guardTile(func() (int, error) { return 3, nil }); v != 3 || err != nil {
+		t.Fatalf("no panic: %v, %v", v, err)
 	}
 }
