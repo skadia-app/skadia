@@ -218,18 +218,23 @@ type AreaRef struct {
 
 // checkBuildMapData returns a *PolicyError CodeBuildNeedsMapData naming the
 // areas (not being deleted) that build mode would leave without segments:
-// those with routing_brouter but without osm_data (CheckSegmentMode). Areas
-// are created and edited under the shared settings lock
-// (lockedSegmentMode), so none slips in while the write holds the
-// exclusive one.
+// those with routing_brouter but without osm_data (CheckSegmentMode), now or
+// after any of their pending planned changes, applied in order (a change
+// accepted in download mode would be refused on its day). Areas and planned
+// changes are written under the shared settings lock (lockedSegmentMode),
+// so none slips in while the write holds the exclusive one.
 func checkBuildMapData(ctx context.Context, q Querier) error {
 	areas, err := ListAreas(ctx, q)
 	if err != nil {
 		return err
 	}
+	planned, err := ListPlannedChanges(ctx, q, areas)
+	if err != nil {
+		return err
+	}
 	var refs []AreaRef
 	for _, a := range areas {
-		if a.HasOp(OpDelete) || CheckSegmentMode(a.Features, BRouterModeBuild) == nil {
+		if a.HasOp(OpDelete) || buildKeepsMapData(a.Features, planned[a.ID]) {
 			continue
 		}
 		refs = append(refs, AreaRef{ID: a.ID, Label: a.Label})
@@ -245,6 +250,25 @@ func checkBuildMapData(ctx context.Context, q Querier) error {
 		Message: fmt.Sprintf("%s %q: segments are built from the areas' map data; add %s to %s first",
 			BRouterModeKey, BRouterModeBuild, FeatureOSMData, strings.Join(ids, ", ")),
 		Params: map[string]any{"areas": refs}}
+}
+
+// buildKeepsMapData reports whether an area with features fs passes
+// CheckSegmentMode in build mode now and after each of its planned changes,
+// earliest first, until a planned removal of the area.
+func buildKeepsMapData(fs []Feature, changes []PlannedChange) bool {
+	if CheckSegmentMode(fs, BRouterModeBuild) != nil {
+		return false
+	}
+	for _, c := range changes {
+		if c.Params.Delete {
+			return true
+		}
+		fs = c.Params.features(fs)
+		if CheckSegmentMode(fs, BRouterModeBuild) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // lockedSegmentMode takes the settings write lock shared in the transaction

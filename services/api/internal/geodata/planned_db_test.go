@@ -235,13 +235,13 @@ func TestCheckPlannedChange(t *testing.T) {
 		{"removal", ChangeAreaParams{Delete: true}, offeredAll, ""},
 		{"auto update", ChangeAreaParams{AutoUpdate: new(true)}, noCoverage, ""},
 	} {
-		if got := code(CheckPlannedChange(a, tc.p, tc.configured)); got != tc.want {
+		if got := code(CheckPlannedChange(a, tc.p, BRouterModeDownload, tc.configured)); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	deleting := a
 	deleting.RequestedOps = []Op{OpDelete}
-	if err := CheckPlannedChange(deleting, ChangeAreaParams{AutoUpdate: new(true)}, nil); !errors.Is(err, ErrAreaDeleting) {
+	if err := CheckPlannedChange(deleting, ChangeAreaParams{AutoUpdate: new(true)}, BRouterModeDownload, nil); !errors.Is(err, ErrAreaDeleting) {
 		t.Errorf("deleting: %v", err)
 	}
 }
