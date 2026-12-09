@@ -14,7 +14,9 @@ func continueOrBegin(stored Attempt, w Work) (Attempt, bool) {
 	if stored.Matches(w.Rev, w.RefreshAt, w.Ops) {
 		return cloneAttempt(stored), true
 	}
-	return Attempt{Rev: w.Rev, RefreshAt: w.RefreshAt, Ops: SortOps(w.Ops)}, false
+	// An OSM change of the replaced attempt that was not reported yet
+	// carries over: the new attempt reports it once it is applied.
+	return Attempt{Rev: w.Rev, RefreshAt: w.RefreshAt, Ops: SortOps(w.Ops), OSMChanged: stored.Begun() && stored.OSMChanged}, false
 }
 
 func cloneAttempt(a Attempt) Attempt {
