@@ -9887,6 +9887,7 @@
       "running": "En curso",
       "completed": "Correcta",
       "failed": "Con error",
+      "cancelled": "Cancelada",
       "queued": "En espera",
       "pending": "En espera",
       "unknown": "Desconocido",
@@ -10075,6 +10076,7 @@
       "interrupted": "Interrumpida porque la instancia se detuvo",
       "panic": "Error interno",
       "insufficient_disk": "No hay suficiente espacio en disco",
+      "owner_not_permitted": "Desactivada porque el propietario ya no puede ejecutar esta tarea",
       "failedWithoutReason": "La ejecución ha fallado. El mensaje técnico aparece debajo."
     },
     "catalog": {

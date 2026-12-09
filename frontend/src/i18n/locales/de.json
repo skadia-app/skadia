@@ -9887,6 +9887,7 @@
       "running": "Läuft",
       "completed": "Erfolgreich",
       "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen",
       "queued": "Wartet",
       "pending": "Wartet",
       "unknown": "Unbekannt",
@@ -10075,6 +10076,7 @@
       "interrupted": "Unterbrochen, weil die Instanz beendet wurde",
       "panic": "Interner Fehler",
       "insufficient_disk": "Nicht genug Speicherplatz",
+      "owner_not_permitted": "Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf",
       "failedWithoutReason": "Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter."
     },
     "catalog": {

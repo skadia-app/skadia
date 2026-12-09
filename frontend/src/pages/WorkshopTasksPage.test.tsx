@@ -152,6 +152,45 @@ describe('WorkshopTasksPage', () => {
     expect(screen.queryByText('Direkter Start')).not.toBeInTheDocument()
   })
 
+  it('shows a schedule whose last run was stopped on request as cancelled, not as failed', async () => {
+    api.fetchUserTaskSchedules.mockResolvedValue([
+      schedule({
+        last_run_at: '2025-12-01T03:00:00Z',
+        last_status: 'failed',
+        last_error: 'cancelled',
+        last_message_code: 'cancelled',
+      }),
+    ])
+    renderPage()
+
+    const item = (await screen.findByRole('heading', { name: 'Aktivitäten neu verarbeiten', level: 3 })).closest('li')
+    const scope = within(item as HTMLElement)
+    expect(scope.getByText('Abgebrochen')).toBeInTheDocument()
+    expect(scope.queryByText('Fehlgeschlagen')).not.toBeInTheDocument()
+    expect(scope.queryByText(/fehlgeschlagen/)).not.toBeInTheDocument()
+    expect((item as HTMLElement).querySelector('.text-red-600, .text-red-700')).toBeNull()
+  })
+
+  it('names why the engine switched a schedule off when its owner may no longer run it', async () => {
+    api.fetchUserTaskSchedules.mockResolvedValue([
+      schedule({
+        enabled: false,
+        next_run_at: null,
+        last_run_at: '2025-12-01T03:00:00Z',
+        last_status: 'failed',
+        last_error: 'owner_not_permitted',
+      }),
+      schedule({ id: 'sched-2', label: 'Andere', enabled: false, next_run_at: null, last_error: null }),
+    ])
+    renderPage()
+
+    const reason = await screen.findByText('Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf')
+    // Once, with the schedule it belongs to; the stored code is no failure of the last run.
+    expect(screen.getAllByText(/Abgeschaltet, weil/)).toHaveLength(1)
+    expect(within(reason.closest('li') as HTMLElement).getByText('Deaktiviert')).toBeInTheDocument()
+    expect(screen.queryByText('Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter.')).toBeNull()
+  })
+
   it('shows an empty state that points to planning on the reprocess page', async () => {
     renderPage()
 
@@ -415,6 +454,22 @@ describe('WorkshopTasksPage', () => {
       expect(screen.getByText(/Neu verarbeiten war nicht möglich/)).toBeInTheDocument()
     })
 
+    it('shows a run that was stopped on request as cancelled, not as a failure', async () => {
+      api.fetchUserTaskSchedules.mockResolvedValue([
+        {
+          ...EVENT_SCHEDULE,
+          last_run_at: '2025-12-01T03:00:00Z',
+          last_status: 'failed',
+          last_error: 'cancelled',
+          last_message_code: 'cancelled',
+        },
+      ])
+      renderPage()
+
+      expect(await screen.findByText(/Letzter Lauf: .* · Abgebrochen/)).toBeInTheDocument()
+      expect(screen.queryByText(/Fehlgeschlagen/)).not.toBeInTheDocument()
+    })
+
     it('links the hint and, when the task is off, the reason to the switch', async () => {
       api.fetchUserTasks.mockResolvedValue([
         { ...RECOMPUTE_TASK, enabled: false, disabled_reason_code: 'server_config' },
@@ -489,6 +544,22 @@ describe('WorkshopTasksPage', () => {
       expect(within(table).getByText('Kartenupdate')).toBeInTheDocument()
       expect(within(table).getByText('Neu verarbeitet: 40 von 40. Fehlgeschlagen: 0.')).toBeInTheDocument()
       expect(api.fetchUserTaskRuns).toHaveBeenCalledWith({ limit: 50, before: undefined })
+    })
+
+    it('shows a cancelled run in a neutral state and a failed one in red', async () => {
+      api.fetchUserTaskRuns.mockResolvedValue([
+        run({ id: 'run-c', status: 'failed', error: 'cancelled', message_code: 'cancelled' }),
+        run({ id: 'run-f', status: 'failed', error: 'boom', message_code: 'timeout' }),
+      ])
+      renderPage()
+
+      const table = await screen.findByRole('table')
+      const [, cancelledRow, failedRow] = within(table).getAllByRole('row')
+      expect(within(cancelledRow).getByText('Abgebrochen')).toBeInTheDocument()
+      expect(within(cancelledRow).queryByText('Fehlgeschlagen')).not.toBeInTheDocument()
+      expect(cancelledRow.querySelector('.text-red-600, .text-red-700')).toBeNull()
+      expect(within(failedRow).getByText('Fehlgeschlagen')).toBeInTheDocument()
+      expect(failedRow.querySelector('.text-red-600')).not.toBeNull()
     })
 
     it('cancels a running run of the user', async () => {

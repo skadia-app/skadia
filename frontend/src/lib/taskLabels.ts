@@ -48,15 +48,40 @@ export function getTriggeredByLabel(triggeredBy: string | null | undefined): str
   return TRIGGERS.has(value) ? i18n.t(`tasks.triggeredBy.${value}`) : i18n.t('tasks.triggeredBy.unknown')
 }
 
-const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'skipped', 'queued', 'pending'])
+const RUN_STATUSES = new Set(['running', 'completed', 'failed', 'cancelled', 'skipped', 'queued', 'pending'])
 
 export function getRunStatusLabel(status: string | null | undefined): string {
   return status && RUN_STATUSES.has(status) ? i18n.t(`tasks.status.${status}`) : i18n.t('tasks.status.unknown')
 }
 
-/** Display status of a run: a completed run that skipped its work shows as `skipped`. */
-export function runDisplayStatus(run: Pick<TaskRun, 'status' | 'skipped'>): string {
-  return run.status === 'completed' && run.skipped ? 'skipped' : run.status
+/** Code (stored as the error and as the message code) of a run that was stopped on request. */
+export const CANCELLED_CODE = 'cancelled'
+
+/**
+ * Display status of a run: a completed run that skipped its work shows as
+ * `skipped`, and a run that was stopped on request (stored as failed with
+ * the code `cancelled`) as `cancelled`, not as a failure.
+ */
+export function runDisplayStatus(
+  run: Pick<TaskRun, 'status' | 'skipped'> & Partial<Pick<TaskRun, 'error' | 'message_code'>>,
+): string {
+  if (run.status === 'completed' && run.skipped) return 'skipped'
+  if (run.status === 'failed' && (run.error === CANCELLED_CODE || run.message_code === CANCELLED_CODE)) {
+    return 'cancelled'
+  }
+  return run.status
+}
+
+/** Display status of a schedule's last run (see runDisplayStatus); null when it never ran. */
+export function scheduleDisplayStatus(
+  schedule: Pick<TaskSchedule, 'last_status' | 'last_error'> & { last_message_code?: string | null },
+): string | null {
+  if (!schedule.last_status) return null
+  return runDisplayStatus({
+    status: schedule.last_status,
+    error: schedule.last_error,
+    message_code: schedule.last_message_code,
+  })
 }
 
 /**
@@ -67,6 +92,20 @@ export function getSkipReasonText(reason: string | null | undefined): string | n
   if (!reason) return null
   const key = `tasks.skipReasons.${reason}`
   return i18n.exists(key) ? i18n.t(key) : reason
+}
+
+/** Code the engine stores as a schedule's error when it switched the schedule off because its owner may no longer run the task. */
+export const OWNER_NOT_PERMITTED_CODE = 'owner_not_permitted'
+
+/**
+ * Why the engine switched a schedule off by itself (its owner may no longer
+ * run the task), localized; null for a schedule that is on or was switched
+ * off otherwise. The code is stored as the schedule's last error, so the
+ * error is not a failure of the last run then.
+ */
+export function getScheduleOffReason(schedule: Pick<TaskSchedule, 'enabled' | 'last_error'>): string | null {
+  if (schedule.enabled || schedule.last_error !== OWNER_NOT_PERMITTED_CODE) return null
+  return i18n.t(`tasks.messages.${OWNER_NOT_PERMITTED_CODE}`)
 }
 
 /**

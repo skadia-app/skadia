@@ -9887,6 +9887,7 @@
       "running": "Running",
       "completed": "Succeeded",
       "failed": "Failed",
+      "cancelled": "Cancelled",
       "queued": "Waiting",
       "pending": "Waiting",
       "unknown": "Unknown",
@@ -10075,6 +10076,7 @@
       "interrupted": "Interrupted because the instance stopped",
       "panic": "Internal error",
       "insufficient_disk": "Not enough disk space",
+      "owner_not_permitted": "Switched off because the owner is no longer allowed to run this task",
       "failedWithoutReason": "The run failed. The technical message is shown below."
     },
     "catalog": {
