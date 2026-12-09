@@ -30,10 +30,67 @@ export function frequencyKind(f: ScheduleFrequency): ScheduleKind {
 export function offeredFrequencies(
   task: Pick<TaskDefinition, 'schedule_kinds'> | undefined,
   current: ScheduleFrequency,
+  options: FrequencyOptions = {},
 ): ScheduleFrequency[] {
   const kinds = task?.schedule_kinds
-  if (!kinds || kinds.length === 0) return [...SCHEDULE_FREQUENCIES]
-  return SCHEDULE_FREQUENCIES.filter(f => f === current || kinds.includes(frequencyKind(f)))
+  const minIntervalS = options.minIntervalS ?? 0
+  return SCHEDULE_FREQUENCIES.filter(
+    f =>
+      f === current ||
+      ((!kinds || kinds.length === 0 || kinds.includes(frequencyKind(f))) &&
+        frequencyMeetsMinInterval(f, minIntervalS)),
+  )
+}
+
+export interface FrequencyOptions {
+  /**
+   * Shortest rhythm the server accepts (`min_interval_s` of a task users
+   * schedule); leaves out the calendar frequencies whose single step is
+   * shorter. Admin schedules have no minimum.
+   */
+  minIntervalS?: number
+}
+
+const DAY_SECONDS = 86400
+
+/** Nominal period of one step of a calendar frequency: a month counts 30 days, as on the server. */
+const CALENDAR_STEP_SECONDS: Record<'daily' | 'weekly' | 'monthly', number> = {
+  daily: DAY_SECONDS,
+  weekly: 7 * DAY_SECONDS,
+  monthly: 30 * DAY_SECONDS,
+}
+
+/**
+ * Whether a frequency with one step (every 1) meets the minimum rhythm.
+ * `once` has no rhythm (its spacing is checked by the server) and
+ * `interval` takes any length, so both always pass.
+ */
+function frequencyMeetsMinInterval(f: ScheduleFrequency, minIntervalS: number): boolean {
+  if (minIntervalS <= 0 || f === 'once' || f === 'interval') return true
+  return CALENDAR_STEP_SECONDS[f] >= minIntervalS
+}
+
+/**
+ * Nominal period of a timing in seconds, as the server computes it: the
+ * interval, or the calendar rhythm (every × day, week or 30-day month);
+ * 0 for `once` and `event`, which have none.
+ */
+export function timingPeriodSeconds(
+  timing: Pick<ScheduleTiming, 'kind' | 'interval_seconds' | 'frequency' | 'every'>,
+): number {
+  if (timing.kind === 'interval') return timing.interval_seconds ?? 0
+  if (timing.kind !== 'calendar' || !timing.frequency) return 0
+  return Math.max(timing.every ?? 1, 1) * CALENDAR_STEP_SECONDS[timing.frequency]
+}
+
+/**
+ * Whether a timing keeps the minimum rhythm: calendar and interval timings
+ * need a period of at least `minIntervalS` (daily therefore only every 7
+ * days or more for a 7-day minimum); `once` and `event` have no rhythm.
+ */
+export function meetsMinInterval(timing: ScheduleTiming, minIntervalS: number): boolean {
+  if (minIntervalS <= 0 || (timing.kind !== 'calendar' && timing.kind !== 'interval')) return true
+  return timingPeriodSeconds(timing) >= minIntervalS
 }
 export type IntervalUnit = 'minutes' | 'hours' | 'days'
 
@@ -66,6 +123,7 @@ export type ScheduleFormError =
   | 'interval'
   | 'intervalMin'
   | 'onceDate'
+  | 'belowMinInterval'
 
 const UNIT_SECONDS: Record<IntervalUnit, number> = { minutes: 60, hours: 3600, days: 86400 }
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -287,8 +345,18 @@ export function formFromTiming(timing: ScheduleTiming, fallbackZone: string): Sc
 
 export type BuildTimingResult = { ok: true; timing: ScheduleTiming } | { ok: false; errors: ScheduleFormError[] }
 
-/** Validate the form and build the API timing object. */
-export function buildTiming(form: ScheduleForm): BuildTimingResult {
+/**
+ * Validate the form and build the API timing object. With `minIntervalS`
+ * a calendar or interval rhythm shorter than that fails with
+ * `belowMinInterval`.
+ */
+export function buildTiming(form: ScheduleForm, options: FrequencyOptions = {}): BuildTimingResult {
+  const built = buildTimingUnchecked(form)
+  if (!built.ok || meetsMinInterval(built.timing, options.minIntervalS ?? 0)) return built
+  return { ok: false, errors: ['belowMinInterval'] }
+}
+
+function buildTimingUnchecked(form: ScheduleForm): BuildTimingResult {
   const errors: ScheduleFormError[] = []
   if (!isValidTimeZone(form.timezone)) errors.push('timezone')
 
@@ -404,18 +472,20 @@ export function initialParams(
 /**
  * PATCH body for the editor state: only what changed, and only what the
  * schedule lets an admin change (no timing when locked, no `enabled` for a
- * required schedule, params limited to the task's `param_fields`).
+ * required schedule, params limited to the task's `param_fields`). With
+ * `minIntervalS` the new timing must keep that rhythm (see buildTiming).
  */
 export function buildSchedulePatch(
   schedule: TaskSchedule,
   task: TaskDefinition | undefined,
   state: ScheduleEditState,
   fallbackZone: string,
+  options: FrequencyOptions = {},
 ): BuildPatchResult {
   const patch: UpdateTaskScheduleRequest = {}
 
   if (timingEditable(schedule)) {
-    const built = buildTiming(state.form)
+    const built = buildTiming(state.form, options)
     if (!built.ok) return built
     const original = buildTiming(formFromTiming(schedule.timing, fallbackZone))
     if (!original.ok || JSON.stringify(original.timing) !== JSON.stringify(built.timing)) {
