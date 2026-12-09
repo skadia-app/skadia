@@ -10924,7 +10924,6 @@
       "dialogTitle": "Programar un cambio – {{label}}",
       "intro": "El cambio se realiza un día posterior, por ejemplo al final de un viaje. Hasta entonces puedes descartarlo en la fila de la zona.",
       "date": "Día",
-      "dateHint": "El cambio se realiza al comienzo del día.",
       "dateHintZone": "El cambio se realiza al comienzo del día (00:00, zona horaria {{zone}}).",
       "dateInvalid": "Elige un día a partir del {{date}}.",
       "kind": "¿Qué debe cambiar?",

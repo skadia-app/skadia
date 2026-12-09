@@ -10924,7 +10924,6 @@
       "dialogTitle": "Pianifica una modifica – {{label}}",
       "intro": "La modifica viene eseguita in un giorno successivo, ad esempio alla fine di un viaggio. Fino ad allora puoi scartarla nella riga della zona.",
       "date": "Giorno",
-      "dateHint": "La modifica viene eseguita all'inizio della giornata.",
       "dateHintZone": "La modifica viene eseguita all'inizio della giornata (00:00, fuso orario {{zone}}).",
       "dateInvalid": "Scegli un giorno a partire dal {{date}}.",
       "kind": "Cosa deve cambiare?",

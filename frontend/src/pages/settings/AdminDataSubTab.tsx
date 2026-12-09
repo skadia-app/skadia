@@ -634,6 +634,10 @@ export default function AdminDataSubTab() {
   const canAdd = offered.length > 0
   // Areas can be added or changed right now: the dialog starts from the server standard.
   const canOpenDialog = canAdd && !defaultsPending && !adoptionPending
+  // Changes can be planned once the zone of the tasks is known (the day
+  // starts there). No offered feature is needed: removing an area or
+  // features is possible without one.
+  const canPlan = !defaultsPending && !adoptionPending && tasksTimeZone !== null
   const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
 
   // A link (e.g. from the route planner) opens the add dialog on a rectangle
@@ -767,7 +771,7 @@ export default function AdminDataSubTab() {
             onDelete={area => setDeleting(area)}
             onOpenTasks={openTasks}
             actionsDisabled={adoptionPending}
-            onPlanChange={canOpenDialog ? area => setPlanning(area) : undefined}
+            onPlanChange={canPlan ? area => setPlanning(area) : undefined}
             onDiscardPlannedChange={(_, change) => discardMutation.mutate(change)}
             discardingId={discardMutation.isPending ? discardMutation.variables?.id : null}
             timeZone={tasksTimeZone}
@@ -877,7 +881,7 @@ export default function AdminDataSubTab() {
           onClose={() => setDialog(null)}
         />
       )}
-      {planning && (
+      {planning && tasksTimeZone && (
         <PlanChangeDialog
           area={planning}
           areas={areas}

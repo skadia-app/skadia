@@ -7,7 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { fetchGeoAreas, type GeoArea, type GeoStorage } from '@/api/geodata'
-import type { TaskSchedule } from '@/api/tasks'
+import { fetchTaskSettings, type TaskSchedule } from '@/api/tasks'
 import {
   CATALOG,
   capabilitiesWith,
@@ -803,6 +803,25 @@ describe('AdminDataSubTab', () => {
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Geplante Änderung verworfen.' })),
     )
+  })
+
+  it('offers planning a change only once the zone of the tasks is known', async () => {
+    vi.mocked(fetchTaskSettings).mockImplementationOnce(() => new Promise(() => {}))
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    expect(screen.getByRole('menuitem', { name: 'Funktionen ändern' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Änderung planen …' })).not.toBeInTheDocument()
+  })
+
+  it('offers planning a removal on a server that offers no feature', async () => {
+    mocks.caps = capabilitiesWith([])
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Änderung planen …' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Änderung planen – Region A' })
+    expect(within(dialog).getByRole('radio', { name: 'Gebiet entfernen' })).toBeInTheDocument()
   })
 
   it('names the area that keeps a shared map file', async () => {

@@ -10924,7 +10924,6 @@
       "dialogTitle": "Plan a change – {{label}}",
       "intro": "The change is made on a later day, for example at the end of a trip. Until then you can discard it in the area's row.",
       "date": "Day",
-      "dateHint": "The change is made at the start of the day.",
       "dateHintZone": "The change is made at the start of the day (00:00, time zone {{zone}}).",
       "dateInvalid": "Choose a day from {{date}} on.",
       "kind": "What should change?",

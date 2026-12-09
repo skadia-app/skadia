@@ -165,7 +165,11 @@ export interface AreaDialogProps {
    * server standard), with their requirements; only offered ones count.
    */
   initialFeatures?: readonly GeoFeature[]
-  /** Zone of the tasks (`tasks.timezone`): a planned removal runs at the start of its day there. */
+  /**
+   * Zone of the tasks (`tasks.timezone`): a planned removal runs at the start
+   * of its day there. Without it, the removal is not offered: the browser's
+   * zone could name a day that has begun for the server already.
+   */
   timeZone?: string | null
   now?: Date
   onClose: () => void
@@ -471,7 +475,8 @@ export default function AreaDialog({
 
   const removeDateValid = /^\d{4}-\d{2}-\d{2}$/.test(removeDate) && removeDate >= earliestRemoval
   /** Day the new areas are removed again; null when none is chosen. */
-  const removeOn = mode === 'add' && removeLater && removeDateValid ? removeDate : null
+  const offersRemoval = mode === 'add' && !!timeZone
+  const removeOn = offersRemoval && removeLater && removeDateValid ? removeDate : null
 
   /** Plans the removal of a new area; a refusal is reported, the area stays. */
   const planRemoval = async (id: string, label: string) => {
@@ -610,7 +615,7 @@ export default function AreaDialog({
     !planBlocks &&
     !planPending &&
     !planRefused &&
-    !(mode === 'add' && removeLater && !removeDateValid) &&
+    !(offersRemoval && removeLater && !removeDateValid) &&
     !saveMutation.isPending
 
   return (
@@ -779,7 +784,7 @@ export default function AreaDialog({
             </p>
           )}
 
-          {mode === 'add' && (
+          {offersRemoval && (
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
                 <input
