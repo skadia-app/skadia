@@ -3,6 +3,7 @@ package offlinemap
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -171,5 +172,62 @@ func TestByteLRU_WaiterStopsWithOwnContext(t *testing.T) {
 	defer cancel()
 	if _, err := c.getOrLoad(ctx, 1, func(context.Context) (int, int64, error) { return 2, 1, nil }); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want deadline exceeded", err)
+	}
+}
+
+func TestByteLRU_CloseHandsLaterInsertsToOnEvict(t *testing.T) {
+	var mu sync.Mutex
+	var evicted []string
+	c := newByteLRU[string, int](100, func(k string, _ int) {
+		mu.Lock()
+		defer mu.Unlock()
+		evicted = append(evicted, k)
+	})
+	c.add("cached", 1, 1)
+
+	// A load is running while the cache closes.
+	started, finish := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.getOrLoad(context.Background(), "loading", func(context.Context) (int, int64, error) {
+			close(started)
+			<-finish
+			return 2, 1, nil
+		})
+		done <- err
+	}()
+	<-started
+	c.close()
+	close(finish)
+	if err := <-done; err != nil {
+		t.Fatalf("running load: %v", err)
+	}
+
+	if n, b := c.stats(); n != 0 || b != 0 {
+		t.Fatalf("closed cache holds %d entries / %d bytes", n, b)
+	}
+	mu.Lock()
+	got := slices.Clone(evicted)
+	mu.Unlock()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"cached", "loading"}) {
+		t.Fatalf("evicted = %v, want the cached entry and the late insert", got)
+	}
+
+	// Later loads and adds are not cached.
+	if _, err := c.getOrLoad(context.Background(), "later", func(context.Context) (int, int64, error) {
+		t.Error("load ran after close")
+		return 0, 0, nil
+	}); !errors.Is(err, errCacheClosed) {
+		t.Fatalf("getOrLoad after close: %v, want errCacheClosed", err)
+	}
+	c.add("added", 3, 1)
+	if _, ok := c.get("added"); ok {
+		t.Fatal("add after close was cached")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if evicted[len(evicted)-1] != "added" {
+		t.Fatalf("add after close not handed to onEvict: %v", evicted)
 	}
 }
