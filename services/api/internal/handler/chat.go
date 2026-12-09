@@ -165,6 +165,10 @@ func (h *Handler) ChatRoutes() http.Handler {
 	r.Delete("/sessions/{id}", h.DeleteChatSession)
 	r.Post("/sessions/{id}/send", h.SendChatMessage)
 	r.Post("/sessions/{id}/confirm", h.ConfirmChatToolCall)
+	r.Put("/sessions/{id}/write-trust", h.PutChatSessionWriteTrust)
+	r.Get("/write-trust", h.GetChatWriteTrust)
+	r.Put("/write-trust", h.PutChatWriteTrust)
+	r.Delete("/write-trust/models/{identity_hash}", h.DeleteChatWriteTrustModel)
 	return r
 }
 
