@@ -107,6 +107,10 @@ describe('jobLabels', () => {
       }),
     ).toBe('OSM-Update-Patch für europe_alps fehlgeschlagen')
     expect(getJobMessageLabel({ ...baseJob, message_code: 'admin.private.raw_code' })).toBeNull()
+    // A code whose plural follows another param than count reads the same as in the tasks view.
+    expect(
+      getJobMessageLabel({ ...baseJob, message_code: 'geodata.errors.areas_failed', params: { failed: 1, total: 2 } }),
+    ).toBe('1 von 2 Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten.')
     // A message with plural forms only: the count picks the form, the detail stays out.
     expect(
       getJobMessageLabel({

@@ -130,7 +130,7 @@ export function getJobPhaseLabel(phase: string): string {
 
 export function getJobMessageLabel(job: Pick<ActiveJob, 'message_code' | 'params'>): string | null {
   if (!job.message_code) return null
-  const params = prepareMessageParams(job.params).params
+  const params = prepareMessageParams(job.params, job.message_code).params
   // With the params: a text with plural forms only exists for a count.
   if (!i18n.exists(job.message_code, params)) return null
   return i18n.t(job.message_code, params)

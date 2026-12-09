@@ -270,6 +270,16 @@ describe('getFailure', () => {
     )
   })
 
+  it('resolves the plural param of a code wherever the message is shown', () => {
+    const params = { failed: 2, total: 3 }
+    const text = '2 von 3 Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten.'
+    expect(getRunMessage({ message_code: 'geodata.errors.areas_failed', params })?.text).toBe(text)
+    expect(getRunNote({ status: 'completed', message_code: 'geodata.errors.areas_failed', params })?.text).toBe(text)
+    expect(getRunMessage({ message_code: 'geodata.errors.landmarks_failed', params: { failures: 4 } })?.text).toMatch(
+      /4-mal hintereinander/,
+    )
+  })
+
   it('never parses the stored error', () => {
     // A code at the start of the error is no message code: the general text stands, the error is the detail.
     expect(getFailure({ message_code: null, params: null, error: rawError })).toEqual({
