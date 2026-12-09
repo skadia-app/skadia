@@ -1270,7 +1270,8 @@
       "geodataReconcile": "Applica le zone dei geodati",
       "geodataRefresh": "Aggiorna i geodati",
       "geodataRebuildDerived": "Ricostruisci i dati derivati",
-      "geodataChangeArea": "Modifica di zona pianificata"
+      "geodataChangeArea": "Modifica di zona pianificata",
+      "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift"
     },
     "status": {
       "running": "In esecuzione",
@@ -8411,7 +8412,9 @@
         "fusionTitle": "Candidati Fusion",
         "fusionDescription": "Rileva e fondi attività da più dispositivi",
         "reviewTitle": "Da verificare",
-        "reviewDescription": "Verifica, assegna o scarta file importati che richiedono intervento manuale"
+        "reviewDescription": "Verifica, assegna o scarta file importati che richiedono intervento manuale",
+        "tasksTitle": "Operazioni pianificate",
+        "tasksDescription": "Visualizza, modifica ed esegui subito le rielaborazioni pianificate e regolari"
       }
     },
     "reprocess": {
@@ -8466,8 +8469,20 @@
         "startedMessage_one": "{{count}} attività viene rielaborata.",
         "startedMessage_other": "{{count}} attività vengono rielaborate.",
         "alreadyRunningTitle": "Job già in esecuzione",
-        "alreadyRunningMessage": "Un job Recompute è già attivo."
-      }
+        "alreadyRunningMessage": "Un job Recompute è già attivo.",
+        "requestedTitle": "Rielaborazione richiesta",
+        "requestedMessage": "L'esecuzione parte non appena il server ha capacità libera. Puoi seguirne l'avanzamento nei job."
+      },
+      "run": {
+        "done": "Rielaborate: {{processed}} su {{total}}. Non riuscite: {{failed}}.",
+        "tooManyFailures": "Troppe attività non sono state rielaborate ({{failed}} su {{total}}), quindi l'esecuzione è considerata non riuscita.",
+        "scopeUnavailable": "Non è stato possibile rielaborare: l’arricchimento con geodati o fondi stradali al momento non è disponibile su questo server."
+      },
+      "waitingForStart": "in attesa di avvio",
+      "planOnce": "Pianifica una volta …",
+      "planRecurring": "Pianifica regolarmente …",
+      "planOnceTitle": "Pianifica la rielaborazione una volta",
+      "planRecurringTitle": "Pianifica la rielaborazione regolarmente"
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} registrazione",
@@ -10018,7 +10033,8 @@
         "timezone": "Fuso orario sconosciuto.",
         "interval": "Inserisci un numero intero maggiore o uguale a 1.",
         "intervalMin": "L'intervallo deve essere di almeno un minuto.",
-        "onceDate": "Inserisci una data."
+        "onceDate": "Inserisci una data.",
+        "belowMinInterval": "Questo ritmo è troppo breve. Scegli ad esempio settimanale o mensile."
       }
     },
     "messages": {
@@ -10107,6 +10123,10 @@
       "geodata_change_area": {
         "label": "Modifica di zona pianificata",
         "description": "Modifica o rimuove una zona nel giorno per cui la modifica è stata pianificata nella scheda Dati. Viene poi applicata da «Applica zone»."
+      },
+      "activities_recompute": {
+        "label": "Rielabora attività",
+        "description": "Rielabora le attività con l'ambito scelto: subito, una volta all'ora pianificata, regolarmente o dopo gli aggiornamenti dei dati cartografici."
       }
     },
     "errors": {
@@ -10140,7 +10160,9 @@
       "lock_busy": "Un'altra istanza sta facendo pulizia.",
       "area_gone": "La zona non esiste più.",
       "area_deleting": "La zona è già in fase di rimozione.",
-      "area_working": "La zona è in fase di applicazione; l'esecuzione verrà ripetuta più tardi."
+      "area_working": "La zona è in fase di applicazione; l'esecuzione verrà ripetuta più tardi.",
+      "no_matching_scope": "L'ambito scelto non usa dati cartografici; dopo l'aggiornamento non c'era nulla da rielaborare.",
+      "no_matching_activities": "Nessuna attività corrispondeva al filtro; non c'era nulla da fare."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Disattivata dalla configurazione del server (la manutenzione degli indici dei dati cartografici è spenta).",
@@ -10148,6 +10170,21 @@
       "geodata_not_adopted": "Attende che i geodati esistenti siano stati acquisiti. Avviene all'avvio di un server che esegue le attività e dispone di tutte le cartelle dei geodati.",
       "server_config": "Disattivata dalla configurazione del server.",
       "unknown": "Disattivata dalla configurazione del server."
+    },
+    "userTasks": {
+      "tab": "Attività degli utenti",
+      "owner": "Utente",
+      "disable": "Disattiva",
+      "empty": "Nessun utente ha pianificato attività."
+    },
+    "dbJobs": {
+      "title": "Attività del database",
+      "name": "Nome",
+      "interval": "Intervallo",
+      "nextStart": "Prossimo avvio",
+      "lastRun": "Ultima esecuzione",
+      "failures": "Errori",
+      "empty": "Il database non ha attività in background proprie."
     }
   },
   "geodata": {
@@ -10972,5 +11009,33 @@
     },
     "prefillFeatureNotOffered_one": "Questo server non offre la funzione «{{features}}». Una nuova zona quindi non ne fornisce i dati.",
     "prefillFeatureNotOffered_other": "Questo server non offre queste funzioni: {{features}}. Una nuova zona quindi non ne fornisce i dati."
+  },
+  "workshopTasks": {
+    "title": "Operazioni pianificate",
+    "empty": "Non hai ancora pianificato nulla. In «Rielabora» puoi pianificare una rielaborazione una volta o regolarmente.",
+    "nextRun": "Prossima esecuzione",
+    "lastRun": "Ultima esecuzione",
+    "history": "Cronologia",
+    "runNow": "Esegui ora",
+    "edit": "Modifica",
+    "delete": "Elimina",
+    "deleteConfirm": "Eliminare questa operazione pianificata? Non verrà più eseguita.",
+    "afterMapUpdates": {
+      "label": "Rielabora le attività interessate dopo gli aggiornamenti dei dati cartografici",
+      "hint": "Quando il server carica nuovi dati cartografici, le tue attività nelle zone modificate vengono rielaborate, al massimo una volta al giorno. Con molte attività può richiedere molto tempo."
+    },
+    "errors": {
+      "schedule_limit": "Hai raggiunto il numero massimo di operazioni pianificate. Eliminane una prima di pianificarne una nuova.",
+      "schedule_limit_one": "Puoi pianificare al massimo {{count}} operazione. Eliminala prima di pianificarne una nuova.",
+      "schedule_limit_other": "Puoi pianificare al massimo {{count}} operazioni. Eliminane una prima di pianificarne una nuova.",
+      "interval_below_minimum": "Questo ritmo è troppo breve. Scegli ad esempio settimanale o mensile.",
+      "interval_below_minimum_one": "Questo ritmo è troppo breve. Tra due esecuzioni deve passare almeno {{count}} giorno.",
+      "interval_below_minimum_other": "Questo ritmo è troppo breve. Tra due esecuzioni devono passare almeno {{count}} giorni, ad esempio settimanale o mensile.",
+      "once_too_close": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Scegline uno successivo.",
+      "once_too_close_one": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Lascia almeno {{count}} ora di distanza.",
+      "once_too_close_other": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Lascia almeno {{count}} ore di distanza.",
+      "event_schedule_exists": "La rielaborazione dopo gli aggiornamenti dei dati cartografici è già attiva.",
+      "rate_limited": "Questa operazione è stata eseguita da poco. Riprova più tardi."
+    }
   }
 }

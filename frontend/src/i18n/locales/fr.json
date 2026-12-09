@@ -1270,7 +1270,8 @@
       "geodataReconcile": "Appliquer les zones de géodonnées",
       "geodataRefresh": "Mettre à jour les géodonnées",
       "geodataRebuildDerived": "Reconstruire les données dérivées",
-      "geodataChangeArea": "Modification de zone planifiée"
+      "geodataChangeArea": "Modification de zone planifiée",
+      "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées"
     },
     "status": {
       "running": "En cours",
@@ -8411,7 +8412,9 @@
         "fusionTitle": "Candidats Fusion",
         "fusionDescription": "Détecter et fusionner des activités de plusieurs appareils",
         "reviewTitle": "À vérifier",
-        "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle"
+        "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle",
+        "tasksTitle": "Tâches planifiées",
+        "tasksDescription": "Voir, modifier et lancer tout de suite tes reprocessings planifiés et réguliers"
       }
     },
     "reprocess": {
@@ -8466,8 +8469,20 @@
         "startedMessage_one": "{{count}} activité est reprocessée.",
         "startedMessage_other": "{{count}} activités sont reprocessées.",
         "alreadyRunningTitle": "Job déjà en cours",
-        "alreadyRunningMessage": "Un job Recompute est déjà actif."
-      }
+        "alreadyRunningMessage": "Un job Recompute est déjà actif.",
+        "requestedTitle": "Reprocessing demandé",
+        "requestedMessage": "L'exécution démarre dès que le serveur a de la capacité libre. Tu peux suivre sa progression dans les jobs."
+      },
+      "run": {
+        "done": "Reprocessées : {{processed}} sur {{total}}. Échecs : {{failed}}.",
+        "tooManyFailures": "Trop d'activités n'ont pas pu être reprocessées ({{failed}} sur {{total}}) : l'exécution est donc considérée comme échouée.",
+        "scopeUnavailable": "Le reprocessing n'a pas été possible : l'enrichissement par géodonnées ou revêtements des chemins n'est pas disponible sur ce serveur pour le moment."
+      },
+      "waitingForStart": "en attente de démarrage",
+      "planOnce": "Planifier une fois …",
+      "planRecurring": "Planifier régulièrement …",
+      "planOnceTitle": "Planifier le reprocessing une fois",
+      "planRecurringTitle": "Planifier le reprocessing régulièrement"
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} enregistrement",
@@ -10018,7 +10033,8 @@
         "timezone": "Fuseau horaire inconnu.",
         "interval": "Saisis un nombre entier supérieur ou égal à 1.",
         "intervalMin": "L'intervalle doit être d'au moins une minute.",
-        "onceDate": "Saisis une date."
+        "onceDate": "Saisis une date.",
+        "belowMinInterval": "Ce rythme est trop court. Choisis par exemple hebdomadaire ou mensuel."
       }
     },
     "messages": {
@@ -10107,6 +10123,10 @@
       "geodata_change_area": {
         "label": "Modification de zone planifiée",
         "description": "Modifie ou supprime une zone le jour pour lequel la modification a été planifiée dans l'onglet Données. Elle est ensuite appliquée par « Appliquer les zones »."
+      },
+      "activities_recompute": {
+        "label": "Reprocesser les activités",
+        "description": "Reprocesse les activités avec le périmètre choisi : tout de suite, une fois à une heure planifiée, régulièrement ou après les mises à jour des données cartographiques."
       }
     },
     "errors": {
@@ -10140,7 +10160,9 @@
       "lock_busy": "Une autre instance fait le nettoyage en ce moment.",
       "area_gone": "La zone n'existe plus.",
       "area_deleting": "La zone est déjà en cours de suppression.",
-      "area_working": "La zone est en cours d'application ; l'exécution sera répétée plus tard."
+      "area_working": "La zone est en cours d'application ; l'exécution sera répétée plus tard.",
+      "no_matching_scope": "Le périmètre choisi n'utilise pas de données cartographiques ; il n'y avait rien à reprocesser après la mise à jour.",
+      "no_matching_activities": "Aucune activité ne correspondait au filtre ; il n'y avait rien à faire."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Désactivée par la configuration du serveur (l'entretien des index des données cartographiques est coupé).",
@@ -10148,6 +10170,21 @@
       "geodata_not_adopted": "Attend que les géodonnées existantes soient reprises. Cela se fait au démarrage d'un serveur qui exécute les tâches et dispose de tous les répertoires de géodonnées.",
       "server_config": "Désactivée par la configuration du serveur.",
       "unknown": "Désactivée par la configuration du serveur."
+    },
+    "userTasks": {
+      "tab": "Tâches des utilisateurs",
+      "owner": "Utilisateur",
+      "disable": "Désactiver",
+      "empty": "Aucun utilisateur n'a planifié de tâche."
+    },
+    "dbJobs": {
+      "title": "Tâches de la base de données",
+      "name": "Nom",
+      "interval": "Intervalle",
+      "nextStart": "Prochain démarrage",
+      "lastRun": "Dernière exécution",
+      "failures": "Échecs",
+      "empty": "La base de données n'a pas de tâches d'arrière-plan propres."
     }
   },
   "geodata": {
@@ -10972,5 +11009,33 @@
     },
     "prefillFeatureNotOffered_one": "Ce serveur ne propose pas la fonction « {{features}} ». Une nouvelle zone ne fournit donc pas ses données.",
     "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données."
+  },
+  "workshopTasks": {
+    "title": "Tâches planifiées",
+    "empty": "Tu n'as encore rien planifié. Sous « Reprocesser », tu peux planifier un reprocessing une fois ou régulièrement.",
+    "nextRun": "Prochaine exécution",
+    "lastRun": "Dernière exécution",
+    "history": "Historique",
+    "runNow": "Exécuter maintenant",
+    "edit": "Modifier",
+    "delete": "Supprimer",
+    "deleteConfirm": "Supprimer cette tâche planifiée ? Elle ne sera plus exécutée.",
+    "afterMapUpdates": {
+      "label": "Reprocesser les activités concernées après les mises à jour des données cartographiques",
+      "hint": "Quand le serveur charge de nouvelles données cartographiques, tes activités dans les zones modifiées sont reprocessées, au plus une fois par jour. Avec beaucoup d’activités, cela peut prendre longtemps."
+    },
+    "errors": {
+      "schedule_limit": "Tu as atteint le nombre maximal de tâches planifiées. Supprimes-en une avant d’en planifier une nouvelle.",
+      "schedule_limit_one": "Tu peux planifier au plus {{count}} tâche. Supprime-la avant d’en planifier une nouvelle.",
+      "schedule_limit_other": "Tu peux planifier au plus {{count}} tâches. Supprimes-en une avant d’en planifier une nouvelle.",
+      "interval_below_minimum": "Ce rythme est trop court. Choisis par exemple hebdomadaire ou mensuel.",
+      "interval_below_minimum_one": "Ce rythme est trop court. Il faut au moins {{count}} jour entre deux exécutions.",
+      "interval_below_minimum_other": "Ce rythme est trop court. Il faut au moins {{count}} jours entre deux exécutions, par exemple hebdomadaire ou mensuel.",
+      "once_too_close": "Ce moment est trop proche d’une autre exécution de cette tâche. Choisis-en un plus tard.",
+      "once_too_close_one": "Ce moment est trop proche d’une autre exécution de cette tâche. Garde au moins {{count}} heure d’écart.",
+      "once_too_close_other": "Ce moment est trop proche d’une autre exécution de cette tâche. Garde au moins {{count}} heures d’écart.",
+      "event_schedule_exists": "Le reprocessing après les mises à jour des données cartographiques est déjà activé.",
+      "rate_limited": "Cette tâche vient de s’exécuter. Réessaie plus tard."
+    }
   }
 }
