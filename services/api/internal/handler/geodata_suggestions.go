@@ -29,7 +29,8 @@ type GeodataSuggestion struct {
 	// own activities.
 	OwnBBox *geodata.BBox `json:"own_bbox"`
 	// AreaID names an existing area of the region without OSM data, which
-	// can be changed instead of added; null when there is none.
+	// can be changed instead of added; null when there is none. A region
+	// whose area is being deleted is not listed.
 	AreaID *string `json:"area_id"`
 }
 

@@ -41,8 +41,9 @@ type Suggestion struct {
 	// OwnBBox is the extent of the admin's own start points there; nil
 	// without own activities.
 	OwnBBox *BBox
-	// AreaID names an existing area of the region without OSM data (it can
-	// be changed instead of added); nil when there is none.
+	// AreaID names an existing area of the region without OSM data that is
+	// not being deleted (it can be changed instead of added); nil when there
+	// is none.
 	AreaID *string
 }
 
@@ -74,9 +75,12 @@ func catalogueSuggestions() suggestionCatalogue {
 // Suggestions returns the catalogue countries and territories in which
 // activities start outside every area that has OSM data, given the current
 // areas. An area covers its catalogue polygon, else its stored bbox; an
-// area that is being deleted covers nothing. Only activities with a start
-// position count that are not virtual, not indoor and not the child of
-// another activity, and whose owner is not deleted. A point in two
+// area that is being deleted covers nothing, and a region whose own
+// catalogue area is being deleted is not listed (a change would answer
+// area_deleting, an add area_exists; it is listed again once the deletion
+// has finished). Only activities with a start position count that are not
+// virtual, not indoor and not the child of another activity, and whose
+// owner is not deleted. A point in two
 // polygons (the polygons are buffers and overlap at borders) belongs to
 // the one it lies deepest in, then to the lowest id; a point in none is
 // not counted.
@@ -248,16 +252,20 @@ func suggestionsFrom(ctx context.Context, db DB, adminID string, areas []Area, c
 		coverPolys       []string
 		ws, ss, es, ns   []float64
 		changeable       = map[string]string{}
+		deleting         = map[string]bool{} // catalogue areas being deleted, by region id
 		regionIDs, polys []string
 	)
 	for _, a := range areas {
+		if a.HasOp(OpDelete) {
+			if a.Kind == AreaKindCatalog {
+				deleting[a.ID] = true
+			}
+			continue
+		}
 		if !a.HasFeature(FeatureOSMData) {
 			if a.Kind == AreaKindCatalog {
 				changeable[a.ID] = a.ID
 			}
-			continue
-		}
-		if a.HasOp(OpDelete) {
 			continue
 		}
 		if a.Kind == AreaKindCatalog {
@@ -301,6 +309,9 @@ func suggestionsFrom(ctx context.Context, db DB, adminID string, areas []Area, c
 		)
 		if err := rows.Scan(&s.RegionID, &s.OwnActivities, &s.OtherUsers, &w, &so, &e, &n); err != nil {
 			return nil, fmt.Errorf("suggestions: %w", err)
+		}
+		if deleting[s.RegionID] {
+			continue
 		}
 		if w != nil && so != nil && e != nil && n != nil {
 			s.OwnBBox = &BBox{MinLon: *w, MinLat: *so, MaxLon: *e, MaxLat: *n}
