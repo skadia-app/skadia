@@ -2,7 +2,6 @@ package capabilities
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"maps"
@@ -16,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 )
 
 const (
@@ -190,7 +191,6 @@ type DetectInput struct {
 	StorageMode                 string
 	StorageBackend              string
 	BRouterURL                  string
-	MartinURL                   string
 	TileDir                     string
 	PMTilesDir                  string
 	CoverageDir                 string
@@ -231,7 +231,6 @@ func (in DetectInput) CacheKey() string {
 		"storage_mode=" + in.StorageMode,
 		"storage_backend=" + in.StorageBackend,
 		"brouter_url=" + in.BRouterURL,
-		"martin_url=" + in.MartinURL,
 		"tile_dir=" + in.TileDir,
 		"pmtiles_dir=" + in.PMTilesDir,
 		"coverage_dir=" + in.CoverageDir,
@@ -415,11 +414,15 @@ func probeRuntime(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Ru
 			runtime.BRouter = true
 		}
 	}
-	if hasBasemapPMTiles(input.PMTilesDir) && input.MartinURL != "" {
-		client := &http.Client{Timeout: 2 * time.Second}
-		if martinBasemapAvailable(ctx, client, input.MartinURL) {
-			runtime.OfflineMap = true
+	// The offline map is served by the API's tile router: a published
+	// overview (read from the database, so every instance agrees) or a valid
+	// legacy archive in the tiles directory. The tile server is not involved.
+	if input.DeploymentProfile != "core" {
+		var q offlinemap.Querier
+		if pool != nil {
+			q = pool
 		}
+		runtime.OfflineMap = offlinemap.Available(ctx, q, input.PMTilesDir)
 	}
 	if hasBadRouterTileFile(input.TileDir) {
 		runtime.BadRouterTiles = true
@@ -485,47 +488,6 @@ func brouterProbeURL(baseURL string) (string, error) {
 func brouterMissingDatafileResponse(body string) bool {
 	body = strings.ToLower(body)
 	return strings.Contains(body, "datafile ") && strings.Contains(body, ".rd5 not found")
-}
-
-func hasBasemapPMTiles(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	info, err := os.Stat(filepath.Join(dir, "basemap.pmtiles"))
-	return err == nil && !info.IsDir() && info.Size() > 0
-}
-
-func martinBasemapAvailable(ctx context.Context, client *http.Client, baseURL string) bool {
-	catalogURL := strings.TrimRight(baseURL, "/") + "/catalog"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogURL, nil)
-	if err != nil {
-		slog.Warn("Martin catalog probe request invalid", "url", catalogURL, "error", err)
-		return false
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		slog.Warn("Martin catalog not reachable", "error", err)
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		slog.Warn("Martin catalog probe returned unusable status", "status", resp.StatusCode)
-		return false
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		slog.Warn("Martin catalog probe read failed", "error", err)
-		return false
-	}
-	var catalog struct {
-		Tiles map[string]json.RawMessage `json:"tiles"`
-	}
-	if err := json.Unmarshal(body, &catalog); err != nil {
-		slog.Warn("Martin catalog probe returned invalid JSON", "error", err)
-		return false
-	}
-	_, ok := catalog.Tiles["basemap"]
-	return ok
 }
 
 func hasBadRouterTileFile(dir string) bool {
