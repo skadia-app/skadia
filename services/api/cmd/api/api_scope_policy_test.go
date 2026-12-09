@@ -168,6 +168,7 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 	// session only; a request's rectangle and note never reach an API key.
 	for _, rk := range []middleware.RouteKey{
 		route(http.MethodGet, "/api/v1/geodata/areas"),
+		route(http.MethodGet, "/api/v1/geodata/catalog"),
 		route(http.MethodGet, "/api/v1/geodata/requests"),
 		route(http.MethodPost, "/api/v1/geodata/requests"),
 		route(http.MethodDelete, "/api/v1/geodata/requests/{id}"),
