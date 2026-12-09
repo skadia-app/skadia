@@ -368,8 +368,7 @@
       "skippedWarning_other": "{{count}} Aktivitäten wurden nicht exportiert (keine Originaldatei oder nicht exportierbar). Details stehen in missing.txt in der ZIP-Datei.",
       "originalFiles": "Originaldateien",
       "loading": "Lädt...",
-      "download": "Herunterladen",
-      "downloadZip": "Als ZIP herunterladen"
+      "download": "Herunterladen"
     },
     "openTabsDialog": {
       "title_one": "1 Aktivität öffnen",
@@ -3650,7 +3649,6 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (Originaldateien)",
       "downloadOriginal": "Original herunterladen",
-      "exportAs": "Als {{format}} exportieren",
       "downloadOriginalFormat": "Originaldatei ({{format}})",
       "exportAsCorrected": "Als {{format}} exportieren (mit Korrekturen)"
     },
@@ -10288,27 +10286,15 @@
       "moving_time_device_speed": "Aus der Gerätegeschwindigkeit abgeleitet",
       "unknownCode": "Unbekannter Hinweis"
     },
-    "eligibility": {
-      "no_streams": "Keine Aufzeichnungsdaten vorhanden",
-      "manual": "Manuell angelegte Aktivität",
-      "multisport_parent": "Multisport-Aktivität; die Werte stehen an den Teilaktivitäten",
-      "pool_swim": "Beckenschwimmen wird nicht geprüft",
-      "open_water": "Freiwasser: Die Werte werden nur als Hinweis geprüft",
-      "virtual_or_indoor": "Virtuelle oder Indoor-Aktivität",
-      "no_gps": "Keine GPS-Daten",
-      "no_altitude": "Keine Höhendaten",
-      "distance_sensor": "Die Distanz stammt von einem Sensor, nicht aus dem GPS",
-      "unknownCode": "Wird nicht geprüft"
-    },
     "notice": {
       "title": {
         "auto": "{{metric}} automatisch korrigiert: {{from}} → {{to}}",
         "deviceRule": "{{metric}} per Geräteregel korrigiert: {{from}} → {{to}}",
-        "hint": "{{metric}} wirkt unplausibel: {{from}}, Vorschlag {{to}}",
-        "hintNoSuggestion": "{{metric}} wirkt unplausibel: {{from}}",
+        "hint": "{{metric}}: {{from}} wirkt unplausibel, Vorschlag {{to}}",
+        "hintNoSuggestion": "{{metric}}: {{from}} wirkt unplausibel",
         "fallback": "{{metric}}: gewählte Quelle nicht verfügbar, importierter Wert gilt",
-        "pending": "{{metric}} wird umgestellt …",
-        "failed": "{{metric}} konnte nicht umgestellt werden",
+        "pending": "{{metric}}: Umstellung läuft …",
+        "failed": "{{metric}}: Umstellung fehlgeschlagen",
         "split": "Aktivität wird geteilt …",
         "splitFailedBefore": "Teilen fehlgeschlagen, die Aktivität ist unverändert",
         "splitFailedAfter": "Geteilt, das Höhenmodell konnte auf Teil 1 nicht erneut angewendet werden"
@@ -10322,10 +10308,14 @@
         "reapplyDem": "Höhenmodell erneut anwenden",
         "openEditor": "Im Editor öffnen",
         "refreshStatus": "Status aktualisieren",
-        "openPart2": "Teil 2 öffnen"
+        "openPart2": "Teil 2 öffnen",
+        "dismiss": "Ausblenden"
       },
       "liftIncluded": "Werte inklusive Liftstrecke; die Kennzahlen oben ziehen {{lift}} ab.",
-      "started": "{{metric}} wird im Hintergrund umgestellt.",
+      "liftIncludedElevation": "Werte inklusive Liftaufstieg und -abstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg und {{descent}} Abstieg ab.",
+      "liftIncludedAscent": "Werte inklusive Liftaufstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg ab.",
+      "liftIncludedDescent": "Werte inklusive Liftabstieg; die Kennzahlen oben ziehen {{descent}} Abstieg ab.",
+      "started": "{{metric}}: Umstellung läuft im Hintergrund.",
       "lossLine": "Abstieg: {{from}} → {{to}}"
     },
     "reason": {
@@ -10428,16 +10418,6 @@
       "applyDone": "Die Regel wurde angewendet.",
       "applyBusy": "Es läuft bereits eine Prüfung. Bitte warte, bis sie fertig ist.",
       "noActivities": "Für dieses Gerät gibt es keine Aktivitäten.",
-      "count": {
-        "deviceRule_one": "{{count}} Aktivität wird per Regel korrigiert",
-        "deviceRule_other": "{{count}} Aktivitäten werden per Regel korrigiert",
-        "auto_one": "{{count}} Aktivität wird automatisch korrigiert",
-        "auto_other": "{{count}} Aktivitäten werden automatisch korrigiert",
-        "hints_one": "{{count}} Aktivität erhält einen Hinweis",
-        "hints_other": "{{count}} Aktivitäten erhalten einen Hinweis",
-        "removals_one": "{{count}} Aktivität wird auf den importierten Wert zurückgesetzt",
-        "removals_other": "{{count}} Aktivitäten werden auf den importierten Wert zurückgesetzt"
-      },
       "noChanges": "An den vorhandenen Aktivitäten ändert sich nichts.",
       "applyFailed": "Die Regel konnte nicht auf die vorhandenen Aktivitäten angewendet werden.",
       "saveFailed": "Die Geräteregel konnte nicht gespeichert werden.",
@@ -10457,7 +10437,7 @@
         "strict": "Korrigiert unmögliche und unplausible Werte automatisch auf die berechnete Quelle, wenn deren Qualität gut ist, auch wenn die automatische Korrektur allgemein ausgeschaltet ist.",
         "trust": "Korrigiert nichts automatisch und zeigt nur bei unmöglichen Werten einen Hinweis."
       },
-      "firmware": "Firmware",
+      "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "Die Geräteregeln konnten nicht geladen werden.",
       "applyOffer": "Gespeichert. Vorhandene Aktivitäten dieses Geräts ändern sich erst, wenn du die Regeln auf sie anwendest.",
       "applyOpen": "Auf vorhandene Aktivitäten anwenden …"
@@ -10478,7 +10458,6 @@
       "revertAllErrors_other": "{{count}} Werte konnten nicht zurückgesetzt werden."
     },
     "list": {
-      "filter": "Wertprüfung offen",
       "bulkConfirm": "Automatische Korrekturen bestätigen",
       "bulkConfirmHelp": "Bestätigt alle offenen automatischen Korrekturen; Hinweise bleiben unverändert.",
       "bulkApply": "Vorschläge übernehmen",
@@ -10490,7 +10469,10 @@
       "allOpen": "Alle offenen Einträge (alle Aktivitäten)",
       "bulkDone_one": "{{count}} Wert verarbeitet",
       "bulkDone_other": "{{count}} Werte verarbeitet",
-      "bulkSkipped": "{{count}} übersprungen",
+      "bulkSkipped_one": "{{count}} Wert wurde übersprungen.",
+      "bulkSkipped_other": "{{count}} Werte wurden übersprungen.",
+      "bulkErrors_one": "{{count}} Wert konnte nicht verarbeitet werden.",
+      "bulkErrors_other": "{{count}} Werte konnten nicht verarbeitet werden.",
       "allOpenScope": "Gilt für alle Aktivitäten deines Kontos; die übrigen Listenfilter werden nicht berücksichtigt.",
       "selectionLabel": "Wertprüfung der ausgewählten Aktivitäten",
       "bulkConfirmHelpSelected": "Bestätigt die offenen automatischen Korrekturen der ausgewählten Aktivitäten; Hinweise bleiben unverändert.",
@@ -10523,11 +10505,13 @@
       "exclusiveNote": "Läuft für sich allein; die anderen Bereiche sind dafür deaktiviert.",
       "previewButton": "Vorschau berechnen",
       "dialogTitle": "Gerätewerte prüfen",
-      "previewRunning": "Vorschau wird berechnet … {{current}} von {{total}} Aktivitäten",
+      "previewRunning": "Vorschau wird berechnet …",
       "previewSummary_one": "{{count}} Aktivität geprüft.",
       "previewSummary_other": "{{count}} Aktivitäten geprüft.",
+      "filterPart": "{{label}}: {{value}}",
       "startButton": "Prüfung starten",
-      "applying": "Gerätewerte werden geprüft … {{current}} von {{total}}",
+      "applying": "Gerätewerte werden geprüft …",
+      "progressCount": "{{current}} von {{total}} Aktivitäten",
       "applyingBackground": "Du kannst die Seite verlassen; der Fortschritt steht in der Aufgabenanzeige.",
       "done": "Prüfung abgeschlossen.",
       "cancel": "Abbrechen",
@@ -10536,6 +10520,7 @@
       "previewCancelled": "Vorschau abgebrochen.",
       "busyWorkshop": "Es läuft bereits eine Prüfung aus der Werkstatt.",
       "busyDeviceRule": "Gerade wird eine Geräteregel auf vorhandene Aktivitäten angewendet.",
+      "busyOther": "Es läuft bereits eine andere Prüfung.",
       "cancelOtherTitle": "Andere Prüfung abbrechen?",
       "cancelOtherMessage": "Bereits geprüfte Aktivitäten behalten ihr Ergebnis, der Rest wird nicht mehr geprüft.",
       "failed": "Die Prüfung ist fehlgeschlagen.",

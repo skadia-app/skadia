@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cpu } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { listDeviceValueRules, putDeviceValueRule, type ValueMetricName, type ValuePolicy } from '@/api/valueCheck'
 import { linkButtonXs, primaryButtonXs } from '@/components/activity/valueCheckStyles'
 import {
   DeviceRuleApplyDialog,
   DeviceRuleApplyStatus,
-  deviceRuleDialogPhase,
+  useDeviceRuleDialog,
 } from '@/components/device/DeviceRuleApplyDialog'
 import { Spinner } from '@/components/ui/Spinner'
 import { useDeviceRuleApply } from '@/hooks/useActivityValueCheck'
@@ -22,8 +22,6 @@ interface DeviceRuleOfferProps {
   metric: ValueMetricName
   /** From `offeredDevicePolicy` (`lib/valueCheckFormat.ts`). */
   policy: ValuePolicy
-  /** Activity whose value check is refreshed after applying the rule. */
-  activityId: string
   /** Hides the offer (the caller keeps it hidden for this activity and metric). */
   onDismiss: () => void
 }
@@ -31,17 +29,29 @@ interface DeviceRuleOfferProps {
 /**
  * Offers a device value rule after a user decision: create the rule, then
  * apply it to the device's existing activities in a dialog (dry-run counts
- * first, one line per kind, then confirm). Renders nothing while the rules load or when
+ * first, then confirm). Renders nothing while the rules load or when
  * the device already has a rule of this policy for the metric; says so when
  * accepting replaces the device's other rule for the metric.
  */
-export function DeviceRuleOffer({ deviceId, metric, policy, activityId, onDismiss }: DeviceRuleOfferProps) {
+export function DeviceRuleOffer({ deviceId, metric, policy, onDismiss }: DeviceRuleOfferProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const { addToast } = useToast()
   const [created, setCreated] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const apply = useDeviceRuleApply(deviceId, activityId)
+  const apply = useDeviceRuleApply(deviceId)
+  const dialog = useDeviceRuleDialog(apply)
+  // The dialog's trigger (Accept) is gone once the rule is saved, so the
+  // dialog cannot hand the focus back: when it closes into the status line
+  // (applying, done, failed), that line takes the focus.
+  const statusRef = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !dialog.open) {
+      const active = document.activeElement
+      if (!active || active === document.body) statusRef.current?.focus()
+    }
+    wasOpen.current = dialog.open
+  }, [dialog.open])
 
   const rules = useQuery({
     queryKey: deviceValueRulesQueryKey(deviceId),
@@ -56,8 +66,7 @@ export function DeviceRuleOffer({ deviceId, metric, policy, activityId, onDismis
       qc.invalidateQueries({ queryKey: deviceValueRulesQueryKey(deviceId) })
       addToast({ type: 'success', title: t('valueCheck.deviceRule.created') })
       // Accepting is the explicit request to apply: the dialog runs the dry run.
-      setDialogOpen(true)
-      void apply.start()
+      dialog.openAndStart()
     },
     onError: () => {
       addToast({ type: 'error', title: t('valueCheck.deviceRule.saveFailed'), duration: 0 })
@@ -75,14 +84,14 @@ export function DeviceRuleOffer({ deviceId, metric, policy, activityId, onDismis
 
   if (created) {
     const close = () => {
-      setDialogOpen(false)
-      apply.reset()
-      onDismiss()
+      if (dialog.close()) onDismiss()
     }
     return (
       <>
-        <DeviceRuleApplyStatus apply={apply} onClose={close} />
-        {dialogOpen && deviceRuleDialogPhase(apply.phase) && <DeviceRuleApplyDialog apply={apply} onClose={close} />}
+        <div ref={statusRef} tabIndex={-1} className="focus:outline-none">
+          <DeviceRuleApplyStatus apply={apply} onClose={close} />
+        </div>
+        {dialog.open && <DeviceRuleApplyDialog apply={apply} onClose={close} />}
       </>
     )
   }

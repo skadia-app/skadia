@@ -368,8 +368,7 @@
       "skippedWarning_other": "{{count}} attività non sono state esportate (nessun file originale o non esportabili). I dettagli sono in missing.txt nello ZIP.",
       "originalFiles": "file originali",
       "loading": "Caricamento...",
-      "download": "Scarica",
-      "downloadZip": "Scarica come ZIP"
+      "download": "Scarica"
     },
     "openTabsDialog": {
       "title_one": "Apri 1 attività",
@@ -3650,7 +3649,6 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (file originali)",
       "downloadOriginal": "Scarica originale",
-      "exportAs": "Esporta come {{format}}",
       "downloadOriginalFormat": "File originale ({{format}})",
       "exportAsCorrected": "Esporta come {{format}} (con correzioni)"
     },
@@ -10288,18 +10286,6 @@
       "moving_time_device_speed": "Dedotto dalla velocità del dispositivo",
       "unknownCode": "Nota sconosciuta"
     },
-    "eligibility": {
-      "no_streams": "Nessun dato di registrazione disponibile",
-      "manual": "Attività creata manualmente",
-      "multisport_parent": "Attività multisport; i valori si trovano sulle sue parti",
-      "pool_swim": "Il nuoto in piscina non viene controllato",
-      "open_water": "Acque libere: i valori vengono controllati solo come segnalazioni",
-      "virtual_or_indoor": "Attività virtuale o indoor",
-      "no_gps": "Nessun dato GPS",
-      "no_altitude": "Nessun dato di altitudine",
-      "distance_sensor": "La distanza proviene da un sensore, non dal GPS",
-      "unknownCode": "Non controllato"
-    },
     "notice": {
       "title": {
         "auto": "{{metric}}: correzione automatica, {{from}} → {{to}}",
@@ -10311,7 +10297,7 @@
         "failed": "{{metric}}: la modifica non è riuscita",
         "split": "Divisione dell'attività in corso …",
         "splitFailedBefore": "Divisione non riuscita, l'attività è invariata",
-        "splitFailedAfter": "Attività divisa, ma il modello altimetrico non ha potuto essere riapplicato alla parte 1"
+        "splitFailedAfter": "Attività divisa, ma non è stato possibile riapplicare il modello altimetrico alla parte 1"
       },
       "actions": {
         "confirm": "Conferma",
@@ -10322,9 +10308,13 @@
         "reapplyDem": "Riapplica il modello altimetrico",
         "openEditor": "Apri nell'editor",
         "refreshStatus": "Aggiorna stato",
-        "openPart2": "Apri la parte 2"
+        "openPart2": "Apri la parte 2",
+        "dismiss": "Nascondi"
       },
       "liftIncluded": "I valori includono il tratto in impianto; gli indicatori sopra ne sottraggono {{lift}}.",
+      "liftIncludedElevation": "I valori includono la salita e la discesa in impianto; gli indicatori sopra ne sottraggono {{ascent}} di salita e {{descent}} di discesa.",
+      "liftIncludedAscent": "I valori includono la salita in impianto; gli indicatori sopra ne sottraggono {{ascent}} di salita.",
+      "liftIncludedDescent": "I valori includono la discesa in impianto; gli indicatori sopra ne sottraggono {{descent}} di discesa.",
       "started": "{{metric}}: modifica in corso in background.",
       "lossLine": "Discesa: {{from}} → {{to}}"
     },
@@ -10354,7 +10344,7 @@
       "source_unavailable": "La fonte scelta non è più disponibile.",
       "not_applicable": "Non applicabile a questa attività.",
       "no_original_file": "Il file originale manca.",
-      "parse_failed": "Il file originale non ha potuto essere letto.",
+      "parse_failed": "Non è stato possibile leggere il file originale.",
       "unsupported": "Questa modifica non è supportata.",
       "split_invalid": "L'attività non consente più la divisione in questo punto.",
       "unknownCode": "La modifica non è riuscita."
@@ -10428,16 +10418,6 @@
       "applyDone": "La regola è stata applicata.",
       "applyBusy": "Un controllo è già in corso. Attendi che sia terminato.",
       "noActivities": "Questo dispositivo non ha attività.",
-      "count": {
-        "deviceRule_one": "{{count}} attività verrà corretta dalla regola",
-        "deviceRule_other": "{{count}} attività verranno corrette dalla regola",
-        "auto_one": "{{count}} attività verrà corretta automaticamente",
-        "auto_other": "{{count}} attività verranno corrette automaticamente",
-        "hints_one": "{{count}} attività riceverà una segnalazione",
-        "hints_other": "{{count}} attività riceveranno una segnalazione",
-        "removals_one": "{{count}} attività verrà riportata al valore importato",
-        "removals_other": "{{count}} attività verranno riportate al valore importato"
-      },
       "noChanges": "Per le attività esistenti non cambia nulla.",
       "applyFailed": "Non è stato possibile applicare la regola alle attività esistenti.",
       "saveFailed": "Non è stato possibile salvare la regola del dispositivo.",
@@ -10457,7 +10437,7 @@
         "strict": "Corregge automaticamente i valori impossibili e poco plausibili con la fonte calcolata se la sua qualità è buona, anche se la correzione automatica è disattivata in generale.",
         "trust": "Non corregge nulla automaticamente e mostra una segnalazione solo per i valori impossibili."
       },
-      "firmware": "Firmware",
+      "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "Non è stato possibile caricare le regole del dispositivo.",
       "applyOffer": "Salvato. Le attività esistenti di questo dispositivo cambiano solo quando applichi loro le regole.",
       "applyOpen": "Applica alle attività esistenti …"
@@ -10478,7 +10458,6 @@
       "revertAllErrors_other": "Non è stato possibile ripristinare {{count}} valori."
     },
     "list": {
-      "filter": "Controllo dei valori aperto",
       "bulkConfirm": "Conferma le correzioni automatiche",
       "bulkConfirmHelp": "Conferma tutte le correzioni automatiche aperte; le segnalazioni restano invariate.",
       "bulkApply": "Applica i suggerimenti",
@@ -10490,7 +10469,10 @@
       "allOpen": "Tutte le voci aperte (tutte le attività)",
       "bulkDone_one": "{{count}} valore elaborato",
       "bulkDone_other": "{{count}} valori elaborati",
-      "bulkSkipped": "{{count}} saltati",
+      "bulkSkipped_one": "{{count}} valore è stato saltato.",
+      "bulkSkipped_other": "{{count}} valori sono stati saltati.",
+      "bulkErrors_one": "Non è stato possibile elaborare {{count}} valore.",
+      "bulkErrors_other": "Non è stato possibile elaborare {{count}} valori.",
       "allOpenScope": "Vale per tutte le attività del tuo account; gli altri filtri dell'elenco non vengono considerati.",
       "selectionLabel": "Controllo dei valori delle attività selezionate",
       "bulkConfirmHelpSelected": "Conferma le correzioni automatiche aperte delle attività selezionate; le segnalazioni restano invariate.",
@@ -10515,7 +10497,7 @@
       "noOriginalFile": "Il file originale manca.",
       "sourceUnavailable": "La fonte scelta non è disponibile.",
       "notApplicable": "Per questa attività non viene eseguito alcun controllo dei valori.",
-      "generic": "Il valore non ha potuto essere modificato.",
+      "generic": "Non è stato possibile modificare il valore.",
       "alreadyRunning": "Un'operazione di questo tipo è già in corso.",
       "splitInProgress": "L'attività è in fase di divisione; il dislivello potrà essere modificato in seguito."
     },
@@ -10523,11 +10505,13 @@
       "exclusiveNote": "Viene eseguito da solo; le altre aree sono disattivate.",
       "previewButton": "Calcola anteprima",
       "dialogTitle": "Controlla i valori del dispositivo",
-      "previewRunning": "Calcolo dell'anteprima … {{current}} di {{total}} attività",
+      "previewRunning": "Calcolo dell'anteprima …",
       "previewSummary_one": "{{count}} attività controllata.",
       "previewSummary_other": "{{count}} attività controllate.",
+      "filterPart": "{{label}}: {{value}}",
       "startButton": "Avvia controllo",
-      "applying": "Controllo dei valori … {{current}} di {{total}}",
+      "applying": "Controllo dei valori …",
+      "progressCount": "{{current}} di {{total}} attività",
       "applyingBackground": "Puoi lasciare la pagina; l'avanzamento è visibile nell'indicatore delle attività.",
       "done": "Controllo completato.",
       "cancel": "Annulla",
@@ -10536,6 +10520,7 @@
       "previewCancelled": "Anteprima annullata.",
       "busyWorkshop": "È già in corso un controllo dall'officina.",
       "busyDeviceRule": "Una regola del dispositivo è in corso di applicazione alle attività esistenti.",
+      "busyOther": "È già in corso un altro controllo.",
       "cancelOtherTitle": "Annullare l'altro controllo?",
       "cancelOtherMessage": "Le attività già controllate mantengono il risultato, il resto non verrà più controllato.",
       "failed": "Il controllo non è riuscito.",
@@ -10546,8 +10531,8 @@
       "attachedRunning": "Controllo dei valori: {{current}} di {{total}}",
       "attachedPreview": "Anteprima in corso: {{current}} di {{total}}",
       "attachedOpen": "Mostra",
-      "errors_one": "{{count}} attività non ha potuto essere controllata.",
-      "errors_other": "{{count}} attività non hanno potuto essere controllate.",
+      "errors_one": "Non è stato possibile controllare {{count}} attività.",
+      "errors_other": "Non è stato possibile controllare {{count}} attività.",
       "invalidSelection": "La selezione non è valida. Ricarica la pagina e riprova.",
       "notRunning": "Il controllo è già terminato."
     },
@@ -10561,10 +10546,10 @@
         "auto_other": "di cui {{count}} corrette automaticamente",
         "removals_one": "{{count}} attività viene riportata al valore importato",
         "removals_other": "{{count}} attività vengono riportate al valore importato",
-        "newHints_one": "{{count}} attività riceve un nuovo avviso",
-        "newHints_other": "{{count}} attività ricevono un nuovo avviso",
-        "hints_one": "Dopo, {{count}} attività mostra un avviso",
-        "hints_other": "Dopo, {{count}} attività mostrano un avviso"
+        "newHints_one": "{{count}} attività riceve una nuova segnalazione",
+        "newHints_other": "{{count}} attività ricevono una nuova segnalazione",
+        "hints_one": "Dopo, {{count}} attività mostra una segnalazione",
+        "hints_other": "Dopo, {{count}} attività mostrano una segnalazione"
       }
     }
   },

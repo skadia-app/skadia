@@ -161,6 +161,8 @@ export interface ValueJob {
   origin?: ValueCheckJobOrigin
   selection?: ValueCheckJobSelection
   device_id?: string
+  /** value_bulk only: the decision the job applies. */
+  action?: ValueBulkAction
   cancel_requested?: boolean
   value_check?: ValueCheckJobCounts
   value_bulk?: ValueBulkJobCounts
@@ -184,6 +186,9 @@ export interface ValueBulkRequest {
   activity_ids?: string[]
   metrics?: ValueMetricName[]
 }
+
+/** Most activity ids one re-check or bulk request may name (the server refuses more). */
+export const MAX_VALUE_RUN_ACTIVITY_IDS = 5000
 
 // An empty job_id with zero activities means nothing matched and no job started.
 // Select by ids or by filter, never both; `from_job` (real run only) confirms a

@@ -1,4 +1,11 @@
-import { type QueryClient, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  type QueryClient,
+  skipToken,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -7,6 +14,7 @@ import {
   type ActivityDetail,
   acknowledgeValueDecision,
   applyDeviceValueRules,
+  cancelValueJob,
   deleteValueDecision,
   fetchValueCheck,
   fetchValueCheckStatus,
@@ -16,9 +24,11 @@ import {
   putValueDecision,
   VALUE_METRICS,
   type ValueCheck,
+  type ValueCheckJobCounts,
+  type ValueCheckJobSelection,
   type ValueJob,
+  type ValueJobAccepted,
   type ValueJobStarted,
-  type ValueMetricCounts,
   type ValueMetricName,
   type ValueSource,
   valueErrorCode,
@@ -29,6 +39,7 @@ import {
   invalidateAfterDerivedRecompute,
   invalidateAfterSplit,
   invalidateAfterValueDecision,
+  invalidateAfterValueRun,
   invalidateValueCheck,
   type ValueInvalidationContext,
 } from '@/lib/valueCheckInvalidation'
@@ -43,6 +54,12 @@ export const STATUS_POLL_LIMIT_MS = 15 * 60_000
 /** After a 202 the transition may not be visible yet: poll this long regardless. */
 export const EXPECT_CHANGE_WINDOW_MS = 15_000
 export const VALUE_JOB_INTERVAL_MS = 2_000
+/**
+ * How long the value check carried by a detail response counts as current:
+ * the detail and the value-check read compute the same thing, so a page load
+ * reads it once.
+ */
+export const DETAIL_SEED_FRESH_MS = 10_000
 
 export const valueCheckQueryKey = (id: string | undefined) => ['activity-value-check', id] as const
 export const valueCheckStatusQueryKey = (id: string | undefined) => ['activity-value-check-status', id] as const
@@ -96,12 +113,49 @@ function seedFromDetail(qc: QueryClient, id: string | undefined): { data: ValueC
   return { data: data.value_check ?? null, at: qc.getQueryState(['activity', id])?.dataUpdatedAt ?? 0 }
 }
 
+/** Resolves when the detail query of `id` is not fetching (at once when it is not). */
+function detailFetchSettled(qc: QueryClient, id: string): Promise<void> | null {
+  const cache = qc.getQueryCache()
+  const detail = cache.find({ queryKey: ['activity', id], exact: true })
+  if (detail?.state.fetchStatus !== 'fetching') return null
+  return new Promise(resolve => {
+    const unsubscribe = cache.subscribe(event => {
+      if (event.query === detail && detail.state.fetchStatus !== 'fetching') {
+        unsubscribe()
+        resolve()
+      }
+    })
+  })
+}
+
+/**
+ * Reads the value check, or takes it from the detail when a detail fetch is
+ * running and this query was never read itself (a first load: the detail
+ * computes the same value check). Waiting is safe for an invalidation too: the
+ * detail that lands after the wait is at least as new as a read now. A detail
+ * that failed or carries no value check falls back to the read.
+ */
+async function readValueCheck(qc: QueryClient, id: string): Promise<ValueCheck | null> {
+  const neverRead = (qc.getQueryState(valueCheckQueryKey(id))?.dataUpdateCount ?? 0) === 0
+  const settled = neverRead ? detailFetchSettled(qc, id) : null
+  if (settled) {
+    const waitedFrom = Date.now()
+    await settled
+    const seed = seedFromDetail(qc, id)
+    if (seed && seed.at >= waitedFrom) return seed.data
+  }
+  return fetchValueCheck(id)
+}
+
 /**
  * The value check of one activity (`null` for a multisport parent,
- * `undefined` while not loaded yet). Seeded from the cached detail when that
- * carries the value check, always refetched on mount. While a transition or
- * the derived recompute is pending, or shortly after a 202, the light status
- * read is polled and the full read refetched once per change.
+ * `undefined` while not loaded yet). Seeded from a cached detail that carries
+ * the value check; a seed younger than `DETAIL_SEED_FRESH_MS` is not read
+ * again on mount, every other mount refetches. A first load waits for a
+ * detail fetch that is running and takes its value check (one computation per
+ * page load). While a transition or the derived recompute is pending, or
+ * shortly after a 202, the light status read is polled and the full read
+ * refetched once per change.
  *
  * Call once per page and pass the result down: each call runs its own polling
  * bookkeeping.
@@ -110,9 +164,11 @@ export function useActivityValueCheck(id: string | undefined): ValueCheck | null
   const qc = useQueryClient()
   const full = useQuery({
     queryKey: valueCheckQueryKey(id),
-    queryFn: () => fetchValueCheck(id as string),
+    queryFn: () => readValueCheck(qc, id as string),
     enabled: !!id,
-    staleTime: 0,
+    // A seed (never read here) stays current briefly; read data is stale at
+    // once, so a later mount refetches. Invalidations fetch regardless.
+    staleTime: query => (query.state.dataUpdateCount === 0 ? DETAIL_SEED_FRESH_MS : 0),
     initialData: () => seedFromDetail(qc, id)?.data,
     initialDataUpdatedAt: () => seedFromDetail(qc, id)?.at,
   })
@@ -215,11 +271,16 @@ export function useValueCheckPolling(id: string | undefined): { stopped: boolean
  * produces no edge. The first snapshot may come from the cache and the
  * refetch on mount then produces the edge for a change that finished while
  * the page was closed.
+ *
+ * `options.splitsFollowed`: the caller follows a split in one step itself
+ * (the editor's split flow reports its outcome and invalidates both parts),
+ * so split transitions are left out here: one toast and one invalidation.
  */
 export function useValueCheckSettle(
   id: string | undefined,
   valueCheck: ValueCheck | null | undefined,
   ctx: ValueInvalidationContext = {},
+  options: { splitsFollowed?: boolean } = {},
 ): void {
   const qc = useQueryClient()
   const { t } = useTranslation()
@@ -230,6 +291,7 @@ export function useValueCheckSettle(
   })
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
+  const splitsFollowed = options.splitsFollowed ?? false
 
   useEffect(() => {
     if (prev.current.id !== id) {
@@ -248,6 +310,7 @@ export function useValueCheckSettle(
       const is = valueCheck[m]
       const wasT = was.transition
       const isT = is.transition
+      if (splitsFollowed && (wasT?.split || isT?.split)) continue
 
       if (wasT && !isT) decisionSettled = true
       if (wasT?.state === 'pending' && isT?.state === 'failed') {
@@ -272,20 +335,32 @@ export function useValueCheckSettle(
     }
     if (decisionSettled) invalidateAfterValueDecision(qc, id, context)
     if (before.recompute_pending && !valueCheck.recompute_pending) invalidateAfterDerivedRecompute(qc, id)
-  }, [qc, id, valueCheck, t, addToast])
+  }, [qc, id, valueCheck, t, addToast, splitsFollowed])
 }
-
-type DecisionRequest =
-  | { kind: 'put'; metric: ValueMetricName; body: { source: ValueSource; source_activity_id?: string } }
-  | { kind: 'clear'; metric: ValueMetricName }
-  | { kind: 'acknowledge'; metric: ValueMetricName }
 
 export interface ValueDecisionCallOptions {
   /** Called with the new value check (200) or the started job (202). */
   onSuccess?: (result: ValueCheck | ValueJobStarted) => void
 }
 
-/** Decision calls of one activity, each with the metric's current version as `If-Match`. */
+// The per-call callback travels with the request: TanStack runs the callbacks
+// passed to `mutate` only for the latest call, but the hook-level ones for
+// every call, so requests for different metrics in flight together each keep
+// their own.
+type DecisionRequest = (
+  | { kind: 'put'; metric: ValueMetricName; body: { source: ValueSource; source_activity_id?: string } }
+  | { kind: 'clear'; metric: ValueMetricName }
+  | { kind: 'acknowledge'; metric: ValueMetricName }
+) &
+  ValueDecisionCallOptions
+
+const decisionMutationKey = (id: string) => ['activity-value-decision', id] as const
+
+/**
+ * Decision calls of one activity, each with the metric's current version as
+ * `If-Match`. Requests for different metrics may be in flight together; each
+ * is tracked on its own.
+ */
 export function useValueDecision(
   id: string,
   valueCheck: ValueCheck | null | undefined,
@@ -300,6 +375,7 @@ export function useValueDecision(
   ctxRef.current = ctx
 
   const mutation = useMutation({
+    mutationKey: decisionMutationKey(id),
     mutationFn: (req: DecisionRequest): Promise<ValueCheck | ValueJobStarted> => {
       const vc = latest.current
       if (!vc) return Promise.reject(new Error('value check not loaded'))
@@ -318,10 +394,11 @@ export function useValueDecision(
         expectChange(qc, id)
         invalidateValueCheck(qc, id)
         addToast({ type: 'info', title: t('valueCheck.notice.started', { metric: t(metricKey(req.metric)) }) })
-        return
+      } else {
+        qc.setQueryData(valueCheckQueryKey(id), result)
+        invalidateAfterValueDecision(qc, id, ctxRef.current)
       }
-      qc.setQueryData(valueCheckQueryKey(id), result)
-      invalidateAfterValueDecision(qc, id, ctxRef.current)
+      req.onSuccess?.(result)
     },
     onError: err => {
       const status = err instanceof ApiError ? err.status : 0
@@ -367,26 +444,34 @@ export function useValueDecision(
       metric: ValueMetricName,
       body: { source: ValueSource; source_activity_id?: string },
       options?: ValueDecisionCallOptions,
-    ) => mutate({ kind: 'put', metric, body }, { onSuccess: options?.onSuccess }),
+    ) => mutate({ kind: 'put', metric, body, onSuccess: options?.onSuccess }),
     [mutate],
   )
   const clear = useCallback(
     (metric: ValueMetricName, options?: ValueDecisionCallOptions) =>
-      mutate({ kind: 'clear', metric }, { onSuccess: options?.onSuccess }),
+      mutate({ kind: 'clear', metric, onSuccess: options?.onSuccess }),
     [mutate],
   )
   const acknowledge = useCallback(
     (metric: ValueMetricName, options?: ValueDecisionCallOptions) =>
-      mutate({ kind: 'acknowledge', metric }, { onSuccess: options?.onSuccess }),
+      mutate({ kind: 'acknowledge', metric, onSuccess: options?.onSuccess }),
     [mutate],
   )
+
+  // Every request of this activity still in flight, not only the latest one.
+  const pending = useMutationState({
+    filters: { mutationKey: decisionMutationKey(id), status: 'pending' },
+    select: m => (m.state.variables as DecisionRequest | undefined)?.metric,
+  })
+  const pendingMetrics = new Set<ValueMetricName>()
+  for (const m of pending) if (m) pendingMetrics.add(m)
 
   return {
     put,
     clear,
     acknowledge,
-    /** Metric of the request in flight, else null. */
-    pendingMetric: mutation.isPending ? (mutation.variables?.metric ?? null) : null,
+    /** Metrics with a request in flight. */
+    pendingMetrics: pendingMetrics as ReadonlySet<ValueMetricName>,
   }
 }
 
@@ -408,74 +493,227 @@ export function useValueJob(jobId: string | null | undefined) {
   })
 }
 
-export type DeviceRuleApplyPhase = 'idle' | 'checking' | 'preview' | 'none' | 'applying' | 'done' | 'busy' | 'failed'
+export type ValueCheckRunPhase =
+  | 'idle'
+  | 'checking'
+  | 'preview'
+  | 'none'
+  | 'applying'
+  | 'done'
+  | 'busy'
+  | 'failed'
+  | 'cancelled'
 
-export interface DeviceRuleApplyState {
-  phase: DeviceRuleApplyPhase
-  /** Dry-run counts per activity (`preview`, `done`): one line each, never summed. */
-  counts: ValueMetricCounts | null
-  /** Running job: the dry run, the apply, or the other job when `busy`. */
-  jobId: string | null
+/** What a value re-check flow asks its start route for. */
+export interface ValueCheckRunStart {
+  dryRun: boolean
+  /** The completed dry run whose selection the real run takes (Workshop confirm). */
+  fromJob?: string
 }
 
-const IDLE_APPLY: DeviceRuleApplyState = { phase: 'idle', counts: null, jobId: null }
+export interface ValueCheckRunOptions {
+  /** `confirm()` starts the real run from the completed preview (`fromJob`) instead of a plain real run. */
+  confirmFromPreview?: boolean
+}
+
+/** Outcome of `cancel()`: requested (or done), the job had already ended, or the request failed. */
+export type ValueCheckCancelResult = 'requested' | 'notRunning' | 'failed'
+
+interface ValueCheckRunState {
+  phase: ValueCheckRunPhase
+  /** Counts of the finished dry run (`preview`) or real run (`done`, `cancelled`). */
+  counts: ValueCheckJobCounts | null
+  /** The running dry run or real run, or the other job when `busy`. */
+  jobId: string | null
+  /** The completed dry run (`preview`), kept for the confirm. */
+  previewJobId: string | null
+  /** Activity count the start route answered, the progress total until the job reports one. */
+  total: number
+  /** Whether the last started or attached run is a dry run (`cancelled` texts). */
+  dryRun: boolean
+  /** Selection of the running or previewed Workshop job (`GET /value-jobs/{id}`). */
+  selection: ValueCheckJobSelection | null
+  /** A cancel was requested for `jobId` and the worker has not stopped yet. */
+  cancelRequested: boolean
+  /** Problem code of a failed start, if any. */
+  errorCode: string | null
+}
+
+const IDLE_RUN: ValueCheckRunState = {
+  phase: 'idle',
+  counts: null,
+  jobId: null,
+  previewJobId: null,
+  total: 0,
+  dryRun: false,
+  selection: null,
+  cancelRequested: false,
+  errorCode: null,
+}
 
 /**
- * Applying a device's value rules to its existing activities: a dry run
- * first (`preview` with separate counts), then `confirm()` applies.
- * `none`: the device has no activities; `busy`: a value check job of the
- * user is running already.
+ * A value re-check over many activities: a dry run first (`checking` →
+ * `preview` with its counts), then `confirm()` starts the real run
+ * (`applying` → `done`). `none`: nothing matched; `busy`: another value
+ * re-check of the user holds the slot (`busyJob` names it, with its origin);
+ * `cancelled`: the run stopped on request, finished activities keep their
+ * result. A real run that ends (done or cancelled) refreshes everything
+ * account-wide; dry runs write nothing and refresh nothing.
  */
-export function useDeviceRuleApply(deviceId: string, openActivityId?: string) {
+export function useValueCheckRun(
+  start: (req: ValueCheckRunStart) => Promise<ValueJobAccepted>,
+  options: ValueCheckRunOptions = {},
+) {
   const qc = useQueryClient()
-  const [state, setState] = useState<DeviceRuleApplyState>(IDLE_APPLY)
-  const job = useValueJob(state.phase === 'checking' || state.phase === 'applying' ? state.jobId : null)
+  const [state, setState] = useState<ValueCheckRunState>(IDLE_RUN)
+  const [requesting, setRequesting] = useState(false)
+  // The caller's start function may close over changing page state; always use the latest.
+  const startRef = useRef(start)
+  startRef.current = start
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const confirmFromPreview = options.confirmFromPreview ?? false
 
-  const startJob = useCallback(
-    async (dryRun: boolean) => {
-      try {
-        const accepted = await applyDeviceValueRules(deviceId, dryRun)
-        if (!accepted.job_id) {
-          setState({ phase: 'none', counts: null, jobId: null })
-          return
-        }
-        setState(s => ({ phase: dryRun ? 'checking' : 'applying', counts: s.counts, jobId: accepted.job_id }))
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
-          const runningId = err.json?.job_id
-          const running = typeof runningId === 'string' && runningId !== '' ? runningId : null
-          setState({ phase: 'busy', counts: null, jobId: running })
-          return
-        }
-        setState({ phase: 'failed', counts: null, jobId: null })
+  const polled = state.phase === 'checking' || state.phase === 'applying' || state.phase === 'busy'
+  const job = useValueJob(polled ? state.jobId : null)
+  const data = job.data?.id === state.jobId ? job.data : undefined
+
+  const run = useCallback(async (req: ValueCheckRunStart) => {
+    setRequesting(true)
+    try {
+      const accepted = await startRef.current(req)
+      if (!accepted.job_id) {
+        setState({ ...IDLE_RUN, phase: 'none' })
+        return
       }
-    },
-    [deviceId],
-  )
+      setState(s => ({
+        ...IDLE_RUN,
+        phase: req.dryRun ? 'checking' : 'applying',
+        jobId: accepted.job_id,
+        total: accepted.activities,
+        dryRun: req.dryRun,
+        // The real run keeps the preview's counts and selection until its own arrive.
+        counts: req.dryRun ? null : s.counts,
+        selection: req.dryRun ? null : s.selection,
+        previewJobId: req.dryRun ? null : s.previewJobId,
+      }))
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        const runningId = err.json?.job_id
+        const running = typeof runningId === 'string' && runningId !== '' ? runningId : null
+        setState({ ...IDLE_RUN, phase: 'busy', jobId: running })
+        return
+      }
+      setState({ ...IDLE_RUN, phase: 'failed', errorCode: valueErrorCode(err) })
+    } finally {
+      setRequesting(false)
+    }
+  }, [])
 
-  const data = job.data
   useEffect(() => {
-    if (!data || data.id !== state.jobId || !isTerminalJobStatus(data.status)) return
-    if (data.status === 'failed' || data.status === 'cancelled') {
-      setState({ phase: 'failed', counts: null, jobId: null })
+    if (!data || !isTerminalJobStatus(data.status)) return
+    const { phase } = state
+    if (phase === 'busy') {
+      // The other run ended: the slot is free again.
+      setState(IDLE_RUN)
       return
     }
-    if (state.phase === 'checking') {
-      setState({ phase: 'preview', counts: data.value_check?.activities ?? null, jobId: null })
-    } else if (state.phase === 'applying') {
-      setState(s => ({ phase: 'done', counts: data.value_check?.activities ?? s.counts, jobId: null }))
-      // Totals of the device's activities may have changed.
-      for (const key of ['activities', 'activities-infinite', 'analytics', 'gear']) {
-        qc.invalidateQueries({ queryKey: [key] })
-      }
-      if (openActivityId) invalidateValueCheck(qc, openActivityId)
+    if (phase !== 'checking' && phase !== 'applying') return
+    const dryRun = phase === 'checking'
+    const counts = data.value_check ?? null
+    if (data.status === 'cancelled') {
+      setState(s => ({ ...IDLE_RUN, phase: 'cancelled', counts: counts ?? s.counts, dryRun }))
+      if (!dryRun) invalidateAfterValueRun(qc)
+      return
     }
-  }, [data, state.jobId, state.phase, qc, openActivityId])
+    if (data.status === 'failed') {
+      setState({ ...IDLE_RUN, phase: 'failed', dryRun })
+      // Items written before the run failed changed.
+      if (!dryRun) invalidateAfterValueRun(qc)
+      return
+    }
+    if (dryRun) {
+      setState(s => ({
+        ...IDLE_RUN,
+        phase: 'preview',
+        counts,
+        previewJobId: data.id,
+        dryRun: true,
+        selection: data.selection ?? s.selection,
+        total: s.total,
+      }))
+    } else {
+      setState(s => ({ ...IDLE_RUN, phase: 'done', counts: counts ?? s.counts, selection: s.selection }))
+      invalidateAfterValueRun(qc)
+    }
+  }, [data, state, qc])
 
+  const cancel = useCallback(async (): Promise<ValueCheckCancelResult> => {
+    const id = stateRef.current.jobId
+    if (!id) return 'notRunning'
+    setState(s => (s.jobId === id ? { ...s, cancelRequested: true } : s))
+    try {
+      const answered = await cancelValueJob(id)
+      // The answer is the job itself: a cancelled job ends the phase at once,
+      // a running one keeps polling until the worker stops. A poll still in
+      // flight must not overwrite it with the older state.
+      await qc.cancelQueries({ queryKey: ['value-job', id] })
+      qc.setQueryData(['value-job', id], answered)
+      return 'requested'
+    } catch (err) {
+      setState(s => (s.jobId === id ? { ...s, cancelRequested: false } : s))
+      if (valueErrorCode(err) === 'value_job_not_running') {
+        // Already ended: the next poll reports how.
+        qc.invalidateQueries({ queryKey: ['value-job', id] })
+        return 'notRunning'
+      }
+      return 'failed'
+    }
+  }, [qc])
+
+  const attach = useCallback(
+    (running: ValueJob) => {
+      qc.setQueryData(['value-job', running.id], running)
+      setState({
+        ...IDLE_RUN,
+        phase: running.dry_run ? 'checking' : 'applying',
+        jobId: running.id,
+        total: running.progress_total,
+        dryRun: !!running.dry_run,
+        selection: running.selection ?? null,
+        cancelRequested: !!running.cancel_requested,
+      })
+    },
+    [qc],
+  )
+
+  const progressTotal = data && data.progress_total > 0 ? data.progress_total : state.total
   return {
     ...state,
-    start: useCallback(() => startJob(true), [startJob]),
-    confirm: useCallback(() => startJob(false), [startJob]),
-    reset: useCallback(() => setState(IDLE_APPLY), []),
+    cancelRequested: polled && (state.cancelRequested || !!data?.cancel_requested),
+    selection: state.selection ?? (state.phase === 'busy' ? null : (data?.selection ?? null)),
+    /** A start or confirm request is in flight. */
+    requesting,
+    progress: polled ? { current: data?.progress_current ?? 0, total: progressTotal } : null,
+    /** The other job while `busy` (with `origin` and `dry_run`), once read. */
+    busyJob: state.phase === 'busy' ? (data ?? null) : null,
+    start: useCallback(() => run({ dryRun: true }), [run]),
+    confirm: useCallback(() => {
+      const fromJob = confirmFromPreview ? (stateRef.current.previewJobId ?? undefined) : undefined
+      return run({ dryRun: false, fromJob })
+    }, [run, confirmFromPreview]),
+    cancel,
+    attach,
+    reset: useCallback(() => setState(IDLE_RUN), []),
   }
+}
+
+/**
+ * Applying a device's value rules to its existing activities: the value
+ * re-check run started through the device-rule route (dry run first, then a
+ * plain real run on confirm).
+ */
+export function useDeviceRuleApply(deviceId: string) {
+  const start = useCallback(({ dryRun }: ValueCheckRunStart) => applyDeviceValueRules(deviceId, dryRun), [deviceId])
+  return useValueCheckRun(start)
 }

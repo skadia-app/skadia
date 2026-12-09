@@ -1,13 +1,21 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
-import { bulkValueDecisions, isTerminalJobStatus } from '@/api/valueCheck'
+import { fetchActiveJobs } from '@/api/jobs'
+import { bulkValueDecisions, fetchValueJob, isTerminalJobStatus } from '@/api/valueCheck'
 import type { ValueBulkAction } from '@/api/valueCheck'
 import { primaryButtonXs, secondaryButtonXs } from '@/components/activity/valueCheckStyles'
 import { Spinner } from '@/components/ui/Spinner'
 import { useValueJob } from '@/hooks/useActivityValueCheck'
 import { useToast } from '@/lib/toast'
+import { invalidateAfterValueRun } from '@/lib/valueCheckInvalidation'
+
+// The bulk job the list follows, kept in the query cache (never fetched): the
+// bar renders as two instances (on its own without a selection, inside the
+// selection bar with one), and a running job must survive the switch between
+// them and the bar being hidden for a while.
+const BULK_JOB_KEY = ['value-review-bulk-job'] as const
 
 const ACTIONS: {
   action: Exclude<ValueBulkAction, 'revert_auto'>
@@ -61,36 +69,77 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
   const qc = useQueryClient()
   const { addToast } = useToast()
   const [starting, setStarting] = useState(false)
-  const [jobId, setJobId] = useState<string | null>(null)
+  const { data: followed } = useQuery<string | null>({
+    queryKey: BULK_JOB_KEY,
+    queryFn: skipToken,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const jobId = followed ?? null
   const job = useValueJob(jobId)
   const data = job.data
 
+  // Re-attach once per mount to a bulk job that is still running (started
+  // here before a reload, in another tab, or the settings reset): it holds the
+  // user's single bulk slot, so the actions wait for it. Reads the shared
+  // active-jobs cache without becoming a second completion observer.
+  const { data: active } = useQuery({
+    queryKey: ['active-jobs'],
+    queryFn: fetchActiveJobs,
+    staleTime: 30_000,
+  })
+  const attachChecked = useRef(false)
+  useEffect(() => {
+    if (attachChecked.current || !active) return
+    attachChecked.current = true
+    if (qc.getQueryData(BULK_JOB_KEY)) return
+    const running = active.jobs.find(j => j.job_type === 'value_bulk' && j.status === 'running')
+    if (!running) return
+    // The list may lag: follow only a job that is still running, so a job
+    // this bar has already reported is not reported twice.
+    fetchValueJob(running.id)
+      .then(found => {
+        if (found.status !== 'running' || qc.getQueryData(BULK_JOB_KEY)) return
+        qc.setQueryData(['value-job', found.id], found)
+        qc.setQueryData(BULK_JOB_KEY, found.id)
+      })
+      .catch(() => {
+        // The job indicator still shows it; a start answers 409 and attaches then.
+      })
+  }, [active, qc])
+
   useEffect(() => {
     if (!jobId || !data || data.id !== jobId || !isTerminalJobStatus(data.status)) return
-    setJobId(null)
+    qc.setQueryData(BULK_JOB_KEY, null)
     if (data.status !== 'completed') {
       addToast({
         type: 'error',
         title: t('valueCheck.errors.generic'),
         duration: 0,
       })
+      // Items decided before the job stopped changed.
+      invalidateAfterValueRun(qc)
       return
     }
     const counts = data.value_bulk
-    const changed = counts?.changed ?? 0
+    // Queued items are changed by the follow-up transition job; they count as
+    // processed as much as the ones written at once.
+    const processed = (counts?.changed ?? 0) + (counts?.queued ?? 0)
     const skipped = counts?.skipped ?? 0
-    if (changed + skipped === 0) {
-      addToast({ type: 'info', title: t('valueCheck.list.bulkNone') })
-    } else {
-      const done = t('valueCheck.list.bulkDone', { count: changed })
+    const errors = counts?.errors ?? 0
+    if (processed + skipped > 0) {
+      // Two counts, each with its own plural form: the skipped ones in the message.
       addToast({
         type: 'success',
-        title: skipped > 0 ? `${done} (${t('valueCheck.list.bulkSkipped', { count: skipped })})` : done,
+        title: t('valueCheck.list.bulkDone', { count: processed }),
+        ...(skipped > 0 ? { message: t('valueCheck.list.bulkSkipped', { count: skipped }) } : {}),
       })
+    } else if (errors === 0) {
+      addToast({ type: 'info', title: t('valueCheck.list.bulkNone') })
     }
-    for (const key of ['activities', 'activities-infinite', 'analytics', 'gear', 'activity', 'activity-value-check']) {
-      qc.invalidateQueries({ queryKey: [key] })
+    if (errors > 0) {
+      addToast({ type: 'warning', title: t('valueCheck.list.bulkErrors', { count: errors }), duration: 0 })
     }
+    invalidateAfterValueRun(qc)
     onDone?.()
   }, [jobId, data, addToast, t, qc, onDone])
 
@@ -104,9 +153,14 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
         addToast({ type: 'info', title: t('valueCheck.list.bulkNone') })
         return
       }
-      setJobId(accepted.job_id)
+      qc.setQueryData(BULK_JOB_KEY, accepted.job_id)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
+        const running = err.json?.job_id
+        if (typeof running === 'string' && running !== '') {
+          // Another bulk job holds the slot: follow it and report when it ends.
+          qc.setQueryData(BULK_JOB_KEY, running)
+        }
         addToast({
           type: 'info',
           title: t('valueCheck.errors.alreadyRunning'),

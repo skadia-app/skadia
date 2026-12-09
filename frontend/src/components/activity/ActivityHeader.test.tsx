@@ -77,7 +77,13 @@ vi.mock('@/components/SportIcon', () => ({ SportIcon: () => <span /> }))
 vi.mock('@/components/SportConflictBadge', () => ({ default: () => null }))
 vi.mock('@/components/SportConflictModal', () => ({ default: () => null }))
 vi.mock('@/components/activity/ActivityQuickEditModal', () => ({ default: () => null }))
-vi.mock('@/components/activity/ReprocessScopeModal', () => ({ default: () => null }))
+vi.mock('@/components/activity/ReprocessScopeModal', () => ({
+  default: ({ onConfirm }: { onConfirm: (scope: string[]) => void }) => (
+    <button type="button" onClick={() => onConfirm(['streams'])}>
+      confirm-scope
+    </button>
+  ),
+}))
 
 function activity(): Activity {
   return {
@@ -204,6 +210,30 @@ describe('ActivityHeader capability gates', () => {
     expect(scope).not.toContain('summits')
     expect(scope).not.toContain('stops')
     expect(scope).not.toContain('surfaces')
+  })
+
+  it('refreshes the value check after a scoped reprocess answered synchronously', async () => {
+    mockReprocessActivity.mockResolvedValue({ id: 'act-1' })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries')
+    const withClient = ({ children }: { children: ReactNode }) => (
+      <MemoryRouter>
+        <ToastProvider>
+          <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+
+    render(<ActivityHeader activity={activity()} childCount={0} />, { wrapper: withClient })
+
+    fireEvent.click(screen.getByTitle('Aktivität neu verarbeiten'))
+    fireEvent.click(await screen.findByText('Details auswählen'))
+    fireEvent.click(await screen.findByText('confirm-scope'))
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check', 'act-1'] })
+    })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check-status', 'act-1'] })
   })
 
   it('formats GPS accuracy with user units while keeping VO2 units fixed', async () => {

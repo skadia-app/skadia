@@ -1,11 +1,17 @@
 import { QueryClient } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ActiveJob } from '@/api/jobs'
 import {
+  ACCOUNT_WIDE_INVALIDATION_GAP_MS,
   invalidateAfterDerivedRecompute,
   invalidateAfterSplit,
   invalidateAfterValueDecision,
+  invalidateAfterValueRun,
+  invalidateForFinishedValueJob,
   invalidateValueCheck,
+  resetAccountWideInvalidationThrottle,
+  VALUE_CHECK_PREVIEW_PHASE,
 } from './valueCheckInvalidation'
 
 function setup() {
@@ -47,11 +53,17 @@ describe('value check invalidation', () => {
         ['activity-value-check-status', 'a'],
         ['activities'],
         ['activities-infinite'],
+        ['calendar-activities'],
+        ['activities-year'],
+        ['dashboard-activities'],
+        ['activities-this-week'],
+        ['device-activities'],
         ['recording-group', 'g'],
         ['activity', 'm1'],
         ['activity', 'm2'],
         ['activity', 'p'],
         ['multisport-streams', 'p'],
+        ['activity-children', 'p'],
       ]),
     )
   })
@@ -59,8 +71,9 @@ describe('value check invalidation', () => {
   it('without context only the activity and the lists are touched', () => {
     const { qc, keys } = setup()
     invalidateAfterValueDecision(qc, 'a')
-    expect(keys()).toHaveLength(13)
+    expect(keys()).toHaveLength(18)
     expect(keys()).not.toContain(JSON.stringify(['recording-group', undefined]))
+    expect(keys().some(k => k.includes('activity-children'))).toBe(false)
   })
 
   it('covers the derived readers and cross-activity aggregates after the recompute', () => {
@@ -100,5 +113,145 @@ describe('value check invalidation', () => {
     }
     expect(k).toContain(JSON.stringify(['recording-group', 'g']))
     expect(k).toContain(JSON.stringify(['activities-infinite']))
+  })
+})
+
+const ACCOUNT_WIDE = sorted([
+  ['activity'],
+  ['activity-value-check'],
+  ['activity-value-check-status'],
+  ['activity-children'],
+  ['activities'],
+  ['activities-infinite'],
+  ['calendar-activities'],
+  ['activities-year'],
+  ['dashboard-activities'],
+  ['activities-this-week'],
+  ['device-activities'],
+  ['analytics'],
+  ['gear'],
+  ['yearly-overview'],
+  ['sport-type-stats'],
+  ['streaks'],
+  ['personal-records'],
+  ['segment-performances'],
+])
+
+function activeJob(overrides: Partial<ActiveJob>): ActiveJob {
+  return {
+    id: 'job-1',
+    job_type: 'value_check',
+    status: 'completed',
+    progress_current: 1,
+    progress_total: 1,
+    started_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+describe('account-wide invalidation after value runs', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T12:00:00Z'))
+    resetAccountWideInvalidationThrottle()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('invalidates every detail, value-check read, list and aggregate', () => {
+    const { qc, keys } = setup()
+    invalidateAfterValueRun(qc)
+    expect(keys()).toEqual(ACCOUNT_WIDE)
+  })
+
+  it.each([
+    ['value_check', 'completed'],
+    ['value_check', 'cancelled'],
+    ['value_check', 'failed'],
+    ['value_bulk', 'completed'],
+    ['value_bulk', 'cancelled'],
+    ['value_bulk', 'failed'],
+  ] as const)('a real %s that ended %s invalidates account-wide', (jobType, status) => {
+    const { qc, keys } = setup()
+    expect(invalidateForFinishedValueJob(qc, activeJob({ job_type: jobType, status }), [])).toBe(true)
+    expect(keys()).toEqual(ACCOUNT_WIDE)
+  })
+
+  it('a dry run invalidates nothing, however it ended', () => {
+    const { qc, keys } = setup()
+    for (const status of ['completed', 'cancelled', 'failed'] as const) {
+      invalidateForFinishedValueJob(qc, activeJob({ status, phase: VALUE_CHECK_PREVIEW_PHASE }), [])
+    }
+    expect(keys()).toEqual([])
+  })
+
+  it('stream_recompute: only without a running real value run, at most once per gap', () => {
+    const { qc, keys } = setup()
+    const done = activeJob({ id: 's1', job_type: 'stream_recompute' })
+    const realRun = activeJob({ id: 'v1', status: 'running' })
+    const dryRun = activeJob({ id: 'v2', status: 'running', phase: VALUE_CHECK_PREVIEW_PHASE })
+
+    // A real run still going: its own end refreshes everything.
+    invalidateForFinishedValueJob(qc, done, [done, realRun])
+    expect(keys()).toEqual([])
+
+    // A running dry run does not hold it back.
+    invalidateForFinishedValueJob(qc, done, [done, dryRun])
+    expect(keys()).toEqual(ACCOUNT_WIDE)
+
+    // After the gap a completion invalidates at once.
+    vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS)
+    invalidateForFinishedValueJob(qc, done, [done])
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length * 2)
+  })
+
+  it('stream_recompute inside the gap: caught up once at the end of the gap', () => {
+    const { qc, keys } = setup()
+    const done = activeJob({ id: 's1', job_type: 'stream_recompute' })
+    invalidateForFinishedValueJob(qc, done, [done])
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length)
+
+    // Two more completions inside the gap: nothing yet …
+    vi.advanceTimersByTime(10_000)
+    invalidateForFinishedValueJob(qc, done, [done])
+    vi.advanceTimersByTime(5_000)
+    invalidateForFinishedValueJob(qc, done, [done])
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length)
+
+    // … then one deferred invalidation exactly at the end of the gap.
+    vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS - 15_000 - 1)
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length)
+    vi.advanceTimersByTime(1)
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length * 2)
+    vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS * 2)
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length * 2)
+  })
+
+  it('a value run end inside the gap replaces the deferred invalidation', () => {
+    const { qc, keys } = setup()
+    const done = activeJob({ id: 's1', job_type: 'stream_recompute' })
+    invalidateForFinishedValueJob(qc, done, [done])
+    vi.advanceTimersByTime(1_000)
+    invalidateForFinishedValueJob(qc, done, [done])
+    invalidateAfterValueRun(qc)
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length * 2)
+    vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS * 2)
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length * 2)
+  })
+
+  it('a value run end also counts as the last account-wide invalidation', () => {
+    const { qc, keys } = setup()
+    invalidateAfterValueRun(qc)
+    invalidateForFinishedValueJob(qc, activeJob({ job_type: 'stream_recompute' }), [])
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length)
+    vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS)
+    expect(keys()).toHaveLength(ACCOUNT_WIDE.length * 2)
+  })
+
+  it('leaves other job types to the caller', () => {
+    const { qc, keys } = setup()
+    expect(invalidateForFinishedValueJob(qc, activeJob({ job_type: 'activity_recompute' }), [])).toBe(false)
+    expect(keys()).toEqual([])
   })
 })

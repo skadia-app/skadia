@@ -4,10 +4,22 @@ import { useEffect, useRef } from 'react'
 import { fetchActiveJobs } from '@/api/jobs'
 import type { ActiveJob } from '@/api/jobs'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
+import { invalidateForFinishedValueJob, invalidateValueCheck } from '@/lib/valueCheckInvalidation'
 
 export type { ActiveJob }
 
-export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: ActiveJob) {
+/**
+ * Query invalidation for a job that just finished. `jobs` is the active-jobs
+ * list the job was read from; value-related jobs look at it to decide whether
+ * an account-wide refresh is due.
+ */
+export function invalidateQueriesForCompletedJob(
+  queryClient: QueryClient,
+  job: ActiveJob,
+  jobs: readonly ActiveJob[] = [],
+) {
+  if (invalidateForFinishedValueJob(queryClient, job, jobs)) return
+
   if ((job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation') && job.entity_id) {
     queryClient.invalidateQueries({ queryKey: ['segment', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['segment-performances', job.entity_id] })
@@ -26,6 +38,9 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
     // Re-enrichment recreates the activity's summit and pass visits.
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    // The reprocess re-checks the totals even when no effective value changed
+    // (so no derived recompute follows).
+    invalidateValueCheck(queryClient, job.entity_id)
     return
   }
 
@@ -69,6 +84,9 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
       queryClient.invalidateQueries({ queryKey: ['activity-track-summary', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['lift-candidates-inspector', job.entity_id] })
+      // A single-activity reprocess re-checks the totals even when no
+      // effective value changed (so no derived recompute follows).
+      invalidateValueCheck(queryClient, job.entity_id)
     }
     return
   }
@@ -115,6 +133,14 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
   }
 }
 
+/**
+ * Background jobs the server starts on its own that can start and finish
+ * between two job snapshots: one first seen completed still refreshes its
+ * queries (without a desktop notification). A derived recompute after a tag,
+ * group or sport change re-checks the totals of a few activities in seconds.
+ */
+const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set(['fusion_queue_compute', 'stream_recompute'])
+
 export function useActiveJobs() {
   const queryClient = useQueryClient()
   const prevJobsRef = useRef<ActiveJob[]>([])
@@ -141,7 +167,7 @@ export function useActiveJobs() {
       const prevJob = prev.find(j => j.id === job.id)
       const wasRunning = prevJob?.status === 'running'
       const newlyCompletedSilentRefresh =
-        initializedRef.current && !prevJob && job.job_type === 'fusion_queue_compute' && job.status === 'completed'
+        initializedRef.current && !prevJob && SILENT_REFRESH_JOB_TYPES.has(job.job_type) && job.status === 'completed'
 
       if (wasRunning && (job.status === 'completed' || job.status === 'failed')) {
         const suppressDesktopNotification = job.job_type === 'fusion_queue_compute' && job.status === 'completed'
@@ -155,8 +181,10 @@ export function useActiveJobs() {
           new Notification(title, { icon: '/favicon.ico' })
         }
       }
-      if ((wasRunning && job.status === 'completed') || newlyCompletedSilentRefresh) {
-        invalidateQueriesForCompletedJob(queryClient, job)
+      // A user-cancelled job notifies nobody (the user asked for it) but may
+      // have changed data up to the point it stopped.
+      if ((wasRunning && (job.status === 'completed' || job.status === 'cancelled')) || newlyCompletedSilentRefresh) {
+        invalidateQueriesForCompletedJob(queryClient, job, current)
       }
     }
 
@@ -175,5 +203,5 @@ export function useActiveJobs() {
     return jobs.find(j => j.entity_id === entityId)
   }
 
-  return { jobs, isAnyActive, isJobActiveForEntity, getJobForEntity }
+  return { jobs, loaded: data !== undefined, isAnyActive, isJobActiveForEntity, getJobForEntity }
 }

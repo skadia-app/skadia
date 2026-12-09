@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { act, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
@@ -6,21 +6,32 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { ApiError } from '@/api/client'
 import type { Activity } from '@/api/types'
-import type { ValueCheck, ValueCheckStatus, ValueJob, ValueMetricState, ValueTransition } from '@/api/valueCheck'
+import type {
+  ValueCheck,
+  ValueCheckJobCounts,
+  ValueCheckStatus,
+  ValueJob,
+  ValueJobAccepted,
+  ValueMetricState,
+  ValueTransition,
+} from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 import { setActivityDetail } from '@/lib/activityDetailCache'
 import {
   invalidateAfterDerivedRecompute,
   invalidateAfterSplit,
   invalidateAfterValueDecision,
+  invalidateAfterValueRun,
   invalidateValueCheck,
 } from '@/lib/valueCheckInvalidation'
 import {
+  DETAIL_SEED_FRESH_MS,
   STATUS_POLL_LIMIT_MS,
   useActivityValueCheck,
   useDeviceRuleApply,
   useValueCheckPolling,
   useValueCheckSettle,
+  useValueCheckRun,
   useValueDecision,
   useValueJob,
 } from './useActivityValueCheck'
@@ -47,6 +58,7 @@ vi.mock('@/lib/valueCheckInvalidation', async importOriginal => {
     invalidateAfterValueDecision: vi.fn(actual.invalidateAfterValueDecision),
     invalidateAfterDerivedRecompute: vi.fn(actual.invalidateAfterDerivedRecompute),
     invalidateAfterSplit: vi.fn(actual.invalidateAfterSplit),
+    invalidateAfterValueRun: vi.fn(actual.invalidateAfterValueRun),
   }
 })
 
@@ -207,10 +219,78 @@ describe('useActivityValueCheck seed', () => {
     expect(result.current).toBeUndefined()
   })
 
-  it('refetches a seeded value check on mount', async () => {
+  it('a detail read just now is not read again', async () => {
     const qc = newClient()
     qc.setQueryData(['activity', 'a1'], { id: 'a1', value_check: check() })
     renderHook(() => useActivityValueCheck('a1'), { wrapper: wrapperFor(qc) })
+    await advance(0)
+    expect(server.fullCalls).toBe(0)
+  })
+
+  it('refetches on mount when the seeding detail is older than the freshness', async () => {
+    const qc = newClient()
+    qc.setQueryData(
+      ['activity', 'a1'],
+      { id: 'a1', value_check: check() },
+      { updatedAt: Date.now() - DETAIL_SEED_FRESH_MS - 1 },
+    )
+    renderHook(() => useActivityValueCheck('a1'), { wrapper: wrapperFor(qc) })
+    await advance(0)
+    expect(server.fullCalls).toBe(1)
+  })
+
+  it('refetches on every later mount once it has been read', async () => {
+    const qc = newClient()
+    qc.setQueryData(['activity-value-check', 'a1'], check())
+    renderHook(() => useActivityValueCheck('a1'), { wrapper: wrapperFor(qc) })
+    await advance(0)
+    expect(server.fullCalls).toBe(1)
+  })
+
+  it('a cold load waits for the detail and takes its value check', async () => {
+    const qc = newClient()
+    let answer: (v: unknown) => void = () => {}
+    const detail = new Promise(resolve => {
+      answer = resolve
+    })
+    const seeded = check({ distance: metric({ version: 6 }) })
+    const { result } = renderHook(
+      () => {
+        useQuery({ queryKey: ['activity', 'a1'], queryFn: () => detail })
+        return useActivityValueCheck('a1')
+      },
+      { wrapper: wrapperFor(qc) },
+    )
+    await advance(0)
+    expect(server.fullCalls).toBe(0)
+    answer({ id: 'a1', value_check: seeded })
+    await advance(0)
+    expect(result.current).toEqual(seeded)
+    expect(server.fullCalls).toBe(0)
+  })
+
+  it('a cold load reads the value check when the detail does not carry it', async () => {
+    const qc = newClient()
+    const { result } = renderHook(
+      () => {
+        useQuery({ queryKey: ['activity', 'a1'], queryFn: () => Promise.resolve({ id: 'a1', title: 'Synthetic' }) })
+        return useActivityValueCheck('a1')
+      },
+      { wrapper: wrapperFor(qc) },
+    )
+    await advance(0)
+    expect(server.fullCalls).toBe(1)
+    expect(result.current).toEqual(server.full)
+  })
+
+  it('an invalidation fetches even while the seed is current', async () => {
+    const qc = newClient()
+    qc.setQueryData(['activity', 'a1'], { id: 'a1', value_check: check() })
+    renderHook(() => useActivityValueCheck('a1'), { wrapper: wrapperFor(qc) })
+    await advance(0)
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ['activity-value-check', 'a1'] })
+    })
     await advance(0)
     expect(server.fullCalls).toBe(1)
   })
@@ -405,6 +485,35 @@ describe('useValueCheckSettle', () => {
     expect(invalidateAfterValueDecision).toHaveBeenCalledTimes(1)
   })
 
+  it('splits followed by the caller: no toast and no invalidation for a split, other metrics still settle', () => {
+    const qc = newClient()
+    const split = { split_at: '2026-01-02T10:30:00Z', new_activity_id: 'b2', done: false }
+    const view = renderHook(
+      (props: { vc: ValueCheck }) => useValueCheckSettle('a1', props.vc, {}, { splitsFollowed: true }),
+      {
+        wrapper: wrapperFor(qc),
+        initialProps: {
+          vc: check({
+            distance: metric({ transition: pending() }),
+            elevation: metric({ split_pending: true, transition: pending({ target_source: 'dem', split }) }),
+          }),
+        },
+      },
+    )
+    view.rerender({
+      vc: check({
+        distance: metric({ version: 2 }),
+        elevation: metric({
+          transition: pending({ target_source: 'dem', state: 'failed', failed_code: 'coverage_partial', split }),
+        }),
+      }),
+    })
+    expect(mocks.addToast).not.toHaveBeenCalled()
+    expect(invalidateAfterSplit).not.toHaveBeenCalled()
+    // The distance change still settles, once.
+    expect(invalidateAfterValueDecision).toHaveBeenCalledTimes(1)
+  })
+
   it('recompute_pending true → false invalidates the derived readers', () => {
     const { qc, rerender } = renderSettle(check({ recompute_pending: true }))
     rerender({ id: 'a1', vc: check({ recompute_pending: false }) })
@@ -465,7 +574,7 @@ describe('useValueDecision', () => {
     const { qc, result } = renderDecision()
     act(() => result.current.put('distance', { source: 'gps' }))
     await advance(0)
-    expect(result.current.pendingMetric).toBe('distance')
+    expect([...result.current.pendingMetrics]).toEqual(['distance'])
     respond(body)
     await advance(0)
     expect(mocks.apiClient).toHaveBeenCalledWith('/activities/a1/value-decisions/distance', {
@@ -475,7 +584,36 @@ describe('useValueDecision', () => {
     })
     expect(qc.getQueryData(['activity-value-check', 'a1'])).toEqual(body)
     expect(invalidateAfterValueDecision).toHaveBeenCalledWith(qc, 'a1', { groupId: 'g1' })
-    expect(result.current.pendingMetric).toBeNull()
+    expect(result.current.pendingMetrics.size).toBe(0)
+  })
+
+  it('tracks requests for two metrics in flight on their own, each with its own callback', async () => {
+    const answers: Array<(v: ValueCheck) => void> = []
+    mocks.apiClient.mockImplementation(
+      () =>
+        new Promise<ValueCheck>(resolve => {
+          answers.push(resolve)
+        }),
+    )
+    const { result } = renderDecision(check({ distance: metric({ version: 7 }), elevation: metric({ version: 4 }) }))
+    const onDistance = vi.fn()
+    const onElevation = vi.fn()
+    act(() => result.current.put('distance', { source: 'gps' }, { onSuccess: onDistance }))
+    act(() => result.current.put('elevation', { source: 'recording' }, { onSuccess: onElevation }))
+    await advance(0)
+    expect([...result.current.pendingMetrics].sort()).toEqual(['distance', 'elevation'])
+
+    // The later request ends first: the earlier one stays in flight.
+    answers[1](check({ elevation: metric({ version: 5 }) }))
+    await advance(0)
+    expect([...result.current.pendingMetrics]).toEqual(['distance'])
+    expect(onElevation).toHaveBeenCalledTimes(1)
+    expect(onDistance).not.toHaveBeenCalled()
+
+    answers[0](check({ distance: metric({ version: 8 }) }))
+    await advance(0)
+    expect(result.current.pendingMetrics.size).toBe(0)
+    expect(onDistance).toHaveBeenCalledTimes(1)
   })
 
   it('acknowledge and clear carry the version too', async () => {
@@ -622,7 +760,7 @@ describe('useDeviceRuleApply', () => {
           job({
             id,
             status: 'completed',
-            value_check: { dry_run: id === dryRunJob, processed: 5, changed: 0, errors: 0, activities: counts },
+            value_check: { dry_run: id === dryRunJob, processed: 5, changed: 4, errors: 0, activities: counts },
           }),
         )
       }
@@ -630,18 +768,26 @@ describe('useDeviceRuleApply', () => {
     })
   }
 
-  it('dry run → preview with separate counts → confirm → done with invalidations', async () => {
+  it('dry run → preview with the job counts → confirm → done with account-wide invalidation', async () => {
     stubApply('dry-1', 'apply-1')
     const qc = newClient()
     const invalidate = vi.spyOn(qc, 'invalidateQueries')
-    const { result } = renderHook(() => useDeviceRuleApply('d1', 'a1'), { wrapper: wrapperFor(qc) })
+    const { result } = renderHook(() => useDeviceRuleApply('d1'), { wrapper: wrapperFor(qc) })
     await act(async () => {
       await result.current.start()
     })
     expect(result.current.phase).toBe('checking')
     await advance(0)
     expect(result.current.phase).toBe('preview')
-    expect(result.current.counts).toEqual(counts)
+    expect(result.current.counts).toEqual({
+      dry_run: true,
+      processed: 5,
+      changed: 4,
+      errors: 0,
+      activities: counts,
+    })
+    // A dry run writes nothing.
+    expect(invalidateAfterValueRun).not.toHaveBeenCalled()
 
     await act(async () => {
       await result.current.confirm()
@@ -656,7 +802,9 @@ describe('useDeviceRuleApply', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activities-infinite'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['analytics'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gear'] })
-    expect(invalidateValueCheck).toHaveBeenCalledWith(qc, 'a1')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activity'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
+    expect(invalidateAfterValueRun).toHaveBeenCalledTimes(1)
   })
 
   it('no activities → none', async () => {
@@ -678,5 +826,210 @@ describe('useDeviceRuleApply', () => {
     })
     expect(result.current.phase).toBe('busy')
     expect(result.current.jobId).toBe('other-1')
+  })
+})
+
+describe('useValueCheckRun', () => {
+  const counts = (overrides: Partial<ValueCheckJobCounts> = {}): ValueCheckJobCounts => ({
+    dry_run: true,
+    processed: 8,
+    changed: 3,
+    errors: 0,
+    activities: { auto: 2, device_rule: 1, hints: 4, new_hints: 1, removals: 0 },
+    ...overrides,
+  })
+
+  /** Jobs answered by GET /value-jobs/{id}, one answer per poll (the last repeats). */
+  let jobs: Record<string, ValueJob[]>
+  let cancelAnswer: Record<string, ValueJob | ApiError>
+
+  beforeEach(() => {
+    jobs = {}
+    cancelAnswer = {}
+    mocks.apiClient.mockImplementation((path: string) => {
+      const cancel = path.match(/^\/value-jobs\/([^/]+)\/cancel$/)
+      if (cancel) {
+        const answer = cancelAnswer[cancel[1]]
+        return answer instanceof ApiError ? Promise.reject(answer) : Promise.resolve(answer)
+      }
+      if (path.startsWith('/value-jobs/')) {
+        const list = jobs[path.slice('/value-jobs/'.length)] ?? []
+        return Promise.resolve(list.length > 1 ? list.shift() : list[0])
+      }
+      return Promise.reject(new Error(`unexpected request ${path}`))
+    })
+  })
+
+  function renderRun(start: (req: { dryRun: boolean; fromJob?: string }) => Promise<ValueJobAccepted>) {
+    const qc = newClient()
+    const hook = renderHook(() => useValueCheckRun(start, { confirmFromPreview: true }), { wrapper: wrapperFor(qc) })
+    return { qc, ...hook }
+  }
+
+  it('confirms the completed preview with fromJob and shows progress meanwhile', async () => {
+    const start = vi.fn(({ dryRun }: { dryRun: boolean }) =>
+      Promise.resolve({ job_id: dryRun ? 'dry-1' : 'real-1', activities: 8 }),
+    )
+    jobs['dry-1'] = [
+      job({ id: 'dry-1', progress_current: 3, progress_total: 8, dry_run: true }),
+      job({
+        id: 'dry-1',
+        status: 'completed',
+        progress_current: 8,
+        progress_total: 8,
+        dry_run: true,
+        selection: { kind: 'filter', filter: { format: 'fit' } },
+        value_check: counts(),
+      }),
+    ]
+    jobs['real-1'] = [job({ id: 'real-1', status: 'completed', value_check: counts({ dry_run: false }) })]
+    const { result } = renderRun(start)
+
+    await act(async () => {
+      await result.current.start()
+    })
+    expect(start).toHaveBeenCalledWith({ dryRun: true })
+    expect(result.current.phase).toBe('checking')
+    expect(result.current.progress).toEqual({ current: 0, total: 8 })
+    await advance(0)
+    expect(result.current.progress).toEqual({ current: 3, total: 8 })
+    await advance(2_000)
+    expect(result.current.phase).toBe('preview')
+    expect(result.current.previewJobId).toBe('dry-1')
+    expect(result.current.selection).toEqual({ kind: 'filter', filter: { format: 'fit' } })
+    expect(invalidateAfterValueRun).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.confirm()
+    })
+    expect(start).toHaveBeenLastCalledWith({ dryRun: false, fromJob: 'dry-1' })
+    expect(result.current.phase).toBe('applying')
+    await advance(0)
+    expect(result.current.phase).toBe('done')
+    expect(result.current.counts?.dry_run).toBe(false)
+    expect(invalidateAfterValueRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancelling the dry run: cancelling until the worker stops, then cancelled without invalidation', async () => {
+    jobs['dry-1'] = [
+      job({ id: 'dry-1', dry_run: true }),
+      job({ id: 'dry-1', dry_run: true, cancel_requested: true }),
+      job({ id: 'dry-1', status: 'cancelled', dry_run: true, value_check: counts({ processed: 2 }) }),
+    ]
+    cancelAnswer['dry-1'] = job({ id: 'dry-1', dry_run: true, cancel_requested: true })
+    const { result } = renderRun(() => Promise.resolve({ job_id: 'dry-1', activities: 10 }))
+    await act(async () => {
+      await result.current.start()
+    })
+    await advance(0)
+
+    let outcome: string | undefined
+    await act(async () => {
+      outcome = await result.current.cancel()
+    })
+    expect(outcome).toBe('requested')
+    expect(mocks.apiClient).toHaveBeenCalledWith('/value-jobs/dry-1/cancel', { method: 'POST' })
+    expect(result.current.phase).toBe('checking')
+    expect(result.current.cancelRequested).toBe(true)
+
+    await advance(2_000)
+    await advance(2_000)
+    expect(result.current.phase).toBe('cancelled')
+    expect(result.current.dryRun).toBe(true)
+    expect(invalidateAfterValueRun).not.toHaveBeenCalled()
+  })
+
+  it('cancelling the real run answered as cancelled ends it at once and invalidates', async () => {
+    jobs['real-1'] = [job({ id: 'real-1' })]
+    cancelAnswer['real-1'] = job({ id: 'real-1', status: 'cancelled', value_check: counts({ dry_run: false }) })
+    const { result } = renderRun(() => Promise.resolve({ job_id: 'real-1', activities: 10 }))
+    act(() => {
+      result.current.attach(job({ id: 'real-1', dry_run: false, progress_total: 10 }))
+    })
+    expect(result.current.phase).toBe('applying')
+    await act(async () => {
+      await result.current.cancel()
+    })
+    await advance(0)
+    expect(result.current.phase).toBe('cancelled')
+    expect(result.current.dryRun).toBe(false)
+    expect(result.current.counts?.processed).toBe(8)
+    expect(invalidateAfterValueRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('a real run that ends failed still invalidates: items written before it stopped changed', async () => {
+    jobs['real-1'] = [job({ id: 'real-1', status: 'failed', dry_run: false, error: 'boom' })]
+    const { result } = renderRun(() => Promise.resolve({ job_id: 'real-1', activities: 10 }))
+    act(() => {
+      result.current.attach(job({ id: 'real-1', dry_run: false, progress_total: 10 }))
+    })
+    expect(result.current.phase).toBe('applying')
+    await advance(0)
+    expect(result.current.phase).toBe('failed')
+    expect(invalidateAfterValueRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('a dry run that ends failed invalidates nothing', async () => {
+    jobs['dry-1'] = [job({ id: 'dry-1', status: 'failed', dry_run: true, error: 'boom' })]
+    const { result } = renderRun(() => Promise.resolve({ job_id: 'dry-1', activities: 10 }))
+    act(() => {
+      result.current.attach(job({ id: 'dry-1', dry_run: true, progress_total: 10 }))
+    })
+    await advance(0)
+    expect(result.current.phase).toBe('failed')
+    expect(invalidateAfterValueRun).not.toHaveBeenCalled()
+  })
+
+  it('a cancel of a job that already ended reports notRunning', async () => {
+    jobs['real-1'] = [job({ id: 'real-1' })]
+    cancelAnswer['real-1'] = new ApiError(409, '', { code: 'value_job_not_running', job_status: 'completed' })
+    const { result } = renderRun(() => Promise.resolve({ job_id: 'real-1', activities: 10 }))
+    act(() => {
+      result.current.attach(job({ id: 'real-1', dry_run: false }))
+    })
+    let outcome: string | undefined
+    await act(async () => {
+      outcome = await result.current.cancel()
+    })
+    expect(outcome).toBe('notRunning')
+    expect(result.current.cancelRequested).toBe(false)
+  })
+
+  it('409 → busy with the other job (origin, progress); idle again when it ends', async () => {
+    jobs['other-1'] = [
+      job({ id: 'other-1', origin: 'device_rule', dry_run: false, progress_current: 4, progress_total: 9 }),
+      job({ id: 'other-1', status: 'completed', origin: 'device_rule', dry_run: false }),
+    ]
+    const { result } = renderRun(() =>
+      Promise.reject(new ApiError(409, '', { code: 'already_running', job_id: 'other-1' })),
+    )
+    await act(async () => {
+      await result.current.start()
+    })
+    expect(result.current.phase).toBe('busy')
+    expect(result.current.jobId).toBe('other-1')
+    await advance(0)
+    expect(result.current.busyJob?.origin).toBe('device_rule')
+    expect(result.current.progress).toEqual({ current: 4, total: 9 })
+    await advance(2_000)
+    expect(result.current.phase).toBe('idle')
+    expect(invalidateAfterValueRun).not.toHaveBeenCalled()
+  })
+
+  it('a failed start keeps the problem code', async () => {
+    const { result } = renderRun(() => Promise.reject(new ApiError(400, '', { code: 'invalid_value_check_selection' })))
+    await act(async () => {
+      await result.current.start()
+    })
+    expect(result.current.phase).toBe('failed')
+    expect(result.current.errorCode).toBe('invalid_value_check_selection')
+  })
+
+  it('nothing selected → none', async () => {
+    const { result } = renderRun(() => Promise.resolve({ job_id: '', activities: 0 }))
+    await act(async () => {
+      await result.current.start()
+    })
+    expect(result.current.phase).toBe('none')
   })
 })

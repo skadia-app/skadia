@@ -177,7 +177,7 @@ interface Call {
 let calls: Call[]
 let rules: { metric: string; policy: string }[]
 let decisionResult: ValueCheck | { job_id: string; status: 'started' }
-let jobCounts = { auto: 0, device_rule: 0, hints: 0, removals: 0 }
+let jobCounts = { auto: 0, device_rule: 0, hints: 0, new_hints: 0, removals: 0 }
 
 function route(path: string, opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
   const method = opts.method ?? 'GET'
@@ -235,7 +235,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   calls = []
   rules = []
-  jobCounts = { auto: 0, device_rule: 0, hints: 0, removals: 0 }
+  jobCounts = { auto: 0, device_rule: 0, hints: 0, new_hints: 0, removals: 0 }
   decisionResult = check()
   mocks.apiClient.mockReset()
   mocks.apiClient.mockImplementation(route)
@@ -520,7 +520,7 @@ describe('DataCorrectionsSection transitions', () => {
     })
   })
 
-  it('a failed change to the matching recording offers no retry: the transition does not name it', () => {
+  it('a failed change to the matching recording retries the only group candidate with its sibling id', async () => {
     renderSection(
       check({
         distance: metric({
@@ -530,11 +530,190 @@ describe('DataCorrectionsSection transitions', () => {
       }),
     )
     expect(within(metricBlock('distance')).getByText('Distance could not be changed')).toBeInTheDocument()
+    fireEvent.click(within(metricBlock('distance')).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      method: 'PUT',
+      body: { source: 'group', source_activity_id: SIBLING_ID },
+    })
+  })
+
+  it('a failed change to the group offers no retry when the sibling is ambiguous', () => {
+    renderSection(
+      check({
+        distance: metric({
+          candidates: [GROUP, { ...GROUP, source_activity_id: 'act-0009', value: 17140 }],
+          transition: transition({ target_source: 'group', state: 'failed', failed_code: 'source_unavailable' }),
+        }),
+      }),
+    )
     expect(within(metricBlock('distance')).queryByRole('button', { name: 'Try again' })).toBeNull()
+    // Dismissing stays possible: it keeps the current source.
+    expect(within(metricBlock('distance')).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+  })
+
+  it('Dismiss keeps the current source with one PUT, which clears the failed change', async () => {
+    renderSection(
+      check({
+        distance: metric({
+          version: 5,
+          effective_source: 'gps',
+          effective_value: 17240,
+          candidates: [GPS, GROUP],
+          decision: { source: 'gps', origin: 'user' },
+          transition: transition({ target_source: 'group', state: 'failed', failed_code: 'source_unavailable' }),
+        }),
+      }),
+    )
+    fireEvent.click(within(metricBlock('distance')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      method: 'PUT',
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance`,
+      body: { source: 'gps' },
+      headers: { 'If-Match': '5' },
+    })
+  })
+
+  it('Dismiss keeps a group source with its sibling', async () => {
+    renderSection(
+      check({
+        distance: metric({
+          effective_source: 'group',
+          effective_value: 17130,
+          candidates: [GPS, GROUP],
+          decision: { source: 'group', origin: 'user', source_activity_id: SIBLING_ID },
+          transition: transition({ target_source: 'gps', state: 'failed', failed_code: 'no_gps' }),
+        }),
+      }),
+    )
+    fireEvent.click(within(metricBlock('distance')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({ body: { source: 'group', source_activity_id: SIBLING_ID } })
+  })
+
+  it('Dismiss keeps the applied elevation model', async () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          effective_source: 'dem',
+          effective_value: 700,
+          candidates: [{ source: 'dem', value: 700, quality: { tier: 'good' } }],
+          decision: { source: 'dem', origin: 'user' },
+          dem_availability: { available: true, applied: true },
+          transition: transition({ target_source: 'recording', state: 'failed', failed_code: 'parse_failed' }),
+        }),
+      }),
+    )
+    fireEvent.click(within(metricBlock('elevation')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'dem' } })
+  })
+
+  it('no Dismiss where keeping the source would itself start a change', () => {
+    renderSection(
+      check({
+        // The imported distance is unknown: keeping it would re-read the original.
+        distance: metric({
+          file_value: null,
+          file_origin: null,
+          candidates: [GPS],
+          transition: transition({ target_source: 'gps', state: 'failed', failed_code: 'no_gps' }),
+        }),
+        // The recorded altitude under an applied model would be restored in a job.
+        elevation: elevation({
+          effective_source: 'recording',
+          candidates: [RECORDING],
+          dem_availability: { available: true, applied: true },
+          transition: transition({ target_source: 'dem', state: 'failed', failed_code: 'coverage_partial' }),
+        }),
+      }),
+    )
+    expect(within(metricBlock('distance')).queryByRole('button', { name: 'Dismiss' })).toBeNull()
+    expect(within(metricBlock('elevation')).queryByRole('button', { name: 'Dismiss' })).toBeNull()
+  })
+
+  it('locked options look disabled', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          candidates: [RECORDING],
+          dem_availability: { available: true, applied: false },
+          transition: transition({ target_source: 'dem' }),
+        }),
+        distance: metric({ candidates: [GPS] }),
+      }),
+    )
+    for (const radio of within(metricBlock('elevation')).getAllByRole('radio')) {
+      expect(radio.closest('label')).toHaveClass('opacity-60')
+    }
+    for (const radio of within(metricBlock('distance')).getAllByRole('radio')) {
+      expect(radio.closest('label')).not.toHaveClass('opacity-60')
+    }
+  })
+
+  it('names each metric group once', () => {
+    renderSection(check({ distance: metric({ candidates: [GPS] }) }))
+    const block = metricBlock('distance')
+    expect(block).not.toHaveAttribute('role')
+    expect(block).not.toHaveAttribute('aria-labelledby')
+    expect(within(block).getByRole('group', { name: 'Distance' })).toBeInTheDocument()
   })
 })
 
 describe('DataCorrectionsSection decisions', () => {
+  it('two metrics in flight: the first stays locked and keeps its device-rule offer', async () => {
+    const pending: Record<string, (v: ValueCheck) => void> = {}
+    mocks.apiClient.mockImplementation((path: string, opts: { method?: string; body?: unknown } = {}) => {
+      if (path.includes('/value-decisions/')) {
+        calls.push({ path, method: opts.method ?? 'GET', body: opts.body })
+        const m = path.split('/').pop() as string
+        return new Promise(r => {
+          pending[m] = r
+        })
+      }
+      return route(path, opts)
+    })
+    renderSection(
+      check({
+        distance: metric({ candidates: [GPS] }),
+        elevation: elevation({ candidates: [RECORDING] }),
+      }),
+    )
+    choose('distance', /GPS recording/)
+    choose('elevation', /Recorded altitude/)
+    await waitFor(() => expect(decisionCalls()).toHaveLength(2))
+
+    // Both locked while both are in flight.
+    for (const m of ['distance', 'elevation']) {
+      await waitFor(() => expect(within(metricBlock(m)).getByRole('group')).toHaveAttribute('aria-busy', 'true'))
+      for (const radio of within(metricBlock(m)).getAllByRole('radio')) {
+        expect(radio).toHaveAttribute('aria-disabled', 'true')
+      }
+    }
+    // The first one cannot be sent again with its old version.
+    const distanceApply = within(metricBlock('distance')).getByRole('button', { name: 'Apply' })
+    expect(distanceApply).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(distanceApply)
+    expect(decisionCalls()).toHaveLength(2)
+
+    // The first request ends: its offer shows, the second stays locked.
+    pending.distance(check({ distance: metric({ candidates: [GPS], effective_source: 'gps', version: 4 }) }))
+    expect(
+      await within(metricBlock('distance')).findByText(/Apply this correction to all future activities/),
+    ).toBeInTheDocument()
+    expect(within(metricBlock('elevation')).getByRole('group')).toHaveAttribute('aria-busy', 'true')
+
+    // The second ends: both offers are there, each in its group.
+    pending.elevation(check({ elevation: elevation({ candidates: [RECORDING], effective_source: 'recording' }) }))
+    expect(
+      await within(metricBlock('elevation')).findByText(/Apply this correction to all future activities/),
+    ).toBeInTheDocument()
+    expect(
+      within(metricBlock('distance')).getByText(/Apply this correction to all future activities/),
+    ).toBeInTheDocument()
+  })
+
   it('selecting a group candidate PUTs it with the sibling id', async () => {
     renderSection(check({ distance: metric({ candidates: [GPS, GROUP] }) }), activity(), group())
     choose('distance', /Value of the matching recording/)
@@ -832,6 +1011,29 @@ describe('DataCorrectionsSection review state', () => {
     expect(within(block).queryAllByRole('button')).toHaveLength(0)
   })
 
+  it('a split that failed before splitting can be dismissed by keeping the current source', async () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          version: 6,
+          transition: transition({
+            state: 'failed',
+            failed_code: 'parse_failed',
+            split: { split_at: '2026-01-02T10:00:00Z', new_activity_id: SIBLING_ID, done: false },
+          }),
+        }),
+      }),
+    )
+    fireEvent.click(within(metricBlock('elevation')).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      method: 'PUT',
+      path: `/activities/${ACTIVITY_ID}/value-decisions/elevation`,
+      body: { source: 'file' },
+      headers: { 'If-Match': '6' },
+    })
+  })
+
   it('a split that failed before splitting links to the editor and offers no retry', () => {
     renderSection(
       check({
@@ -1085,23 +1287,53 @@ describe('device-rule offer', () => {
     expect(screen.queryByText(/replaces the device's current rule/)).not.toBeInTheDocument()
   })
 
-  it('dismiss hides the offer for this metric', async () => {
+  it('dismiss hides the offer for this metric and keeps the focus on its choice', async () => {
     renderSection(check({ distance: distanceAuto() }))
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'No, thanks' }))
+    const no = await screen.findByRole('button', { name: 'No, thanks' })
+    no.focus()
+    fireEvent.click(no)
     expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(metricBlock('distance'))
+          .getAllByRole('radio')
+          .find(r => (r as HTMLInputElement).checked),
+      ),
+    )
+  })
+
+  it('closing the apply dialog puts the focus back on the metric choice', async () => {
+    jobCounts = { auto: 0, device_rule: 3, hints: 0, new_hints: 0, removals: 0 }
+    renderSection(check({ distance: distanceHint() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create rule' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('3 of them by device rule')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(metricBlock('distance'))
+          .getAllByRole('radio')
+          .find(r => (r as HTMLInputElement).checked),
+      ),
+    )
   })
 
   it('accepting creates the rule and shows the dry-run counts in a dialog, then applies', async () => {
-    jobCounts = { auto: 0, device_rule: 3, hints: 2, removals: 1 }
+    jobCounts = { auto: 0, device_rule: 3, hints: 2, new_hints: 0, removals: 1 }
     renderSection(check({ distance: distanceHint() }))
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Create rule' }))
 
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('3 activities will be corrected by the rule')).toBeInTheDocument()
-    expect(screen.getByText('2 activities will get a hint')).toBeInTheDocument()
-    expect(screen.getByText('1 activity will be reset to the imported value')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText('Distance, elevation or moving time changes for 5 activities in total'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('3 of them by device rule')).toBeInTheDocument()
+    expect(within(dialog).getByText('Afterwards 2 activities show a hint')).toBeInTheDocument()
+    expect(within(dialog).getByText('1 activity is reset to the imported value')).toBeInTheDocument()
     expect(within(dialog).queryByText(/corrected automatically/)).not.toBeInTheDocument()
     expect(
       calls.find(c => c.method === 'PUT' && c.path === `/hardware/${DEVICE_ID}/value-rules/distance`)?.body,
