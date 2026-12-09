@@ -7092,6 +7092,57 @@
         "saved": "Modelo de chat guardado",
         "saveFailed": "No se pudo guardar el modelo de chat"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Cambios sin preguntar",
+      "description": "Elige cuándo puede el asistente hacer cambios directamente, sin que confirmes cada uno. El ajuste se aplica por modelo de chat.",
+      "loadError": "No se pudo cargar el ajuste.",
+      "noModel": "No hay ningún modelo de chat configurado. Cuando haya uno disponible, podrás elegir aquí cuánta confianza darle.",
+      "levelLegend": "Nivel para el modelo {{model}}",
+      "levelNotAllowed": "No permitido en esta instancia",
+      "maxLevel": "Nivel máximo que permite esta instancia: {{level}}",
+      "effectiveLevel": "Vigente ahora: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Preguntar siempre",
+          "description": "Antes de cada cambio ves una vista previa y lo confirmas tú."
+        },
+        "auto_single": {
+          "label": "Cambios individuales automáticos",
+          "description": "Los cambios en un solo elemento se ejecutan sin preguntar. Eliminar, cambiar varios elementos y las reglas para datos futuros siguen preguntando."
+        },
+        "auto_all": {
+          "label": "Todos los cambios automáticos",
+          "description": "Los cambios habilitados se ejecutan sin preguntar, también las eliminaciones. Las acciones cuyo alcance no se conoce de antemano (por ejemplo, fusionar etiquetas o aplicar una regla con efecto retroactivo) y los cambios en más de 25 elementos siguen preguntando. Lo confirmas una vez al activarlo."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Esta instancia permite como máximo «{{level}}». Un nivel superior solo es posible si un administrador sube el límite.",
+        "foreign_content": "En esta sesión el asistente ha leído textos escritos por terceros. Por eso vuelve a preguntar por cada cambio hasta el final de la sesión."
+      },
+      "models": {
+        "title": "Modelos guardados",
+        "empty": "No hay ningún nivel guardado para ningún modelo. Los modelos nuevos empiezan siempre con «Preguntar siempre».",
+        "active": "activo",
+        "remove": "Quitar",
+        "removeAria": "Quitar {{model}} de la lista"
+      },
+      "dialog": {
+        "title": "¿Ejecutar todos los cambios automáticamente?",
+        "intro": "El asistente con el modelo {{model}} podrá entonces ejecutar los cambios habilitados sin tu confirmación.",
+        "pointDelete": "Esto incluye los cambios que eliminan datos, siempre que su alcance se conozca de antemano.",
+        "pointLimits": "Hay límites: como máximo 5 cambios automáticos por mensaje. Los cambios en más de 25 elementos y las acciones cuyo alcance no se conoce de antemano (por ejemplo, fusionar etiquetas o aplicar una regla con efecto retroactivo) siempre preguntan.",
+        "pointForeign": "Si el asistente ha leído textos de terceros (por ejemplo de documentos o fotos), vuelve a preguntar hasta el final de la sesión.",
+        "pointUndo": "Solo puedes deshacer los cambios a mano. Aquí puedes restablecer el nivel en cualquier momento.",
+        "confirm": "Permitir todo automáticamente"
+      },
+      "toasts": {
+        "saveFailed": "No se pudo guardar el nivel",
+        "removeFailed": "No se pudo quitar el modelo",
+        "instanceLimit": "Esta instancia no permite este nivel",
+        "modelChanged": "El modelo de chat ha cambiado. Los ajustes se han vuelto a cargar. Elige de nuevo el nivel.",
+        "modelUnavailable": "No hay ningún modelo de chat configurado"
+      }
     }
   },
   "adminUsers": {

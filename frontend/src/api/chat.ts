@@ -72,6 +72,43 @@ export interface ChatPreferences {
   chat_allowed_write_tools: string[]
 }
 
+// Ordered from least to most permissive.
+export const WRITE_TRUST_LEVELS = ['ask', 'auto_single', 'auto_all'] as const
+export type WriteTrustLevel = (typeof WRITE_TRUST_LEVELS)[number]
+// Levels that let changes run without asking; setting one needs the model hash.
+export type WriteTrustGrantLevel = Exclude<WriteTrustLevel, 'ask'>
+
+// Why the stored level is not (fully) in effect. foreign_content only appears
+// when the request names a session.
+export type WriteTrustInactiveReason = 'model_not_trusted' | 'instance_limit' | 'foreign_content' | 'model_unavailable'
+
+export interface WriteTrustModel {
+  identity_hash: string
+  model_label: string
+  level: WriteTrustGrantLevel
+  active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface WriteTrustSessionState {
+  session_id: string
+  auto_confirm_single: boolean
+  foreign_content: boolean
+}
+
+export interface ChatWriteTrust {
+  active_model_label: string | null
+  active_identity_hash: string | null
+  level: WriteTrustLevel
+  effective_level: WriteTrustLevel
+  inactive_reason: WriteTrustInactiveReason | null
+  max_level: WriteTrustLevel
+  auto_all_available: boolean
+  session?: WriteTrustSessionState
+  models: WriteTrustModel[]
+}
+
 export function listSessions(): Promise<ChatSession[]> {
   return apiClient<ChatSession[]>('/chat/sessions')
 }
@@ -107,4 +144,55 @@ export function confirmChatToolCall(
     method: 'POST',
     body: payload,
   })
+}
+
+export function getChatWriteTrust(sessionId?: string): Promise<ChatWriteTrust> {
+  const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+  return apiClient<ChatWriteTrust>(`/chat/write-trust${qs}`)
+}
+
+// The level always applies to the user's current chat model; ask removes the
+// stored level. auto_single and auto_all need expectedIdentityHash (the
+// active_identity_hash the user saw) and auto_all also confirmAutoAll; the
+// server rejects the change with model_changed when the active model differs.
+// For ask the hash is optional and guards the same way.
+export function setChatWriteTrustLevel(level: 'ask', expectedIdentityHash?: string | null): Promise<ChatWriteTrust>
+export function setChatWriteTrustLevel(
+  level: WriteTrustGrantLevel,
+  expectedIdentityHash: string,
+  confirmAutoAll?: boolean,
+): Promise<ChatWriteTrust>
+export function setChatWriteTrustLevel(
+  level: WriteTrustLevel,
+  expectedIdentityHash?: string | null,
+  confirmAutoAll = false,
+): Promise<ChatWriteTrust> {
+  return apiClient<ChatWriteTrust>('/chat/write-trust', {
+    method: 'PUT',
+    body: {
+      level,
+      confirm_auto_all: confirmAutoAll,
+      ...(expectedIdentityHash ? { expected_identity_hash: expectedIdentityHash } : {}),
+    },
+  })
+}
+
+export function removeChatWriteTrustModel(identityHash: string): Promise<ChatWriteTrust> {
+  return apiClient<ChatWriteTrust>(`/chat/write-trust/models/${encodeURIComponent(identityHash)}`, {
+    method: 'DELETE',
+  })
+}
+
+// Machine codes of the write-trust endpoints.
+export const WRITE_TRUST_INSTANCE_LIMIT = 'chat_write_trust.instance_limit'
+export const WRITE_TRUST_MODEL_UNAVAILABLE = 'chat_write_trust.model_unavailable'
+export const WRITE_TRUST_CONFIRMATION_REQUIRED = 'chat_write_trust.auto_all_confirmation_required'
+// The active chat model differs from the one the user saw.
+export const WRITE_TRUST_MODEL_CHANGED = 'chat_write_trust.model_changed'
+
+// writeTrustErrorCode returns the machine code of a write-trust API error
+// (for example chat_write_trust.instance_limit), or '' for other errors.
+export function writeTrustErrorCode(err: unknown): string {
+  const code = (err as { json?: { error?: unknown } } | null)?.json?.error
+  return typeof code === 'string' && code.startsWith('chat_write_trust.') ? code : ''
 }

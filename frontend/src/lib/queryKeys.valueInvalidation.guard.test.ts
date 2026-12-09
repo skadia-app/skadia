@@ -285,6 +285,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'auth-image',
     'capabilities',
     'chat-preferences',
+    'chat-write-trust',
     'llm-config',
     'user-llm-options',
     'weatherSettings',

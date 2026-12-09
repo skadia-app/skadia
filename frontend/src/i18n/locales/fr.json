@@ -7092,6 +7092,57 @@
         "saved": "Modèle de chat enregistré",
         "saveFailed": "Impossible d'enregistrer le modèle de chat"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Modifications sans demande",
+      "description": "Choisis quand l’assistant peut effectuer des modifications directement, sans que tu confirmes chacune. Le réglage s’applique par modèle de chat.",
+      "loadError": "Le réglage n’a pas pu être chargé.",
+      "noModel": "Aucun modèle de chat n’est configuré. Dès qu’un modèle est disponible, tu pourras choisir ici le niveau de confiance à lui accorder.",
+      "levelLegend": "Niveau pour le modèle {{model}}",
+      "levelNotAllowed": "Non autorisé sur cette instance",
+      "maxLevel": "Niveau maximal autorisé par cette instance : {{level}}",
+      "effectiveLevel": "Actuellement appliqué : {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Toujours demander",
+          "description": "Avant chaque modification, tu vois un aperçu et tu confirmes toi-même."
+        },
+        "auto_single": {
+          "label": "Modifications simples automatiques",
+          "description": "Les modifications d’un seul élément s’exécutent sans demande. Les suppressions, les modifications de plusieurs éléments et les règles pour des données futures demandent toujours."
+        },
+        "auto_all": {
+          "label": "Toutes les modifications automatiques",
+          "description": "Les modifications autorisées s’exécutent sans demande, y compris les suppressions. Les actions dont la portée n’est pas connue d’avance (par exemple fusionner des tags ou appliquer une règle rétroactivement) et les modifications de plus de 25 éléments demandent toujours. Tu le confirmes une fois à l’activation."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Cette instance autorise au maximum « {{level}} ». Un niveau plus élevé n’est possible que si un administrateur relève la limite.",
+        "foreign_content": "Dans cette session, l’assistant a lu des textes écrits par des tiers. Il demande donc à nouveau avant chaque modification jusqu’à la fin de la session."
+      },
+      "models": {
+        "title": "Modèles enregistrés",
+        "empty": "Aucun niveau n’est enregistré pour un modèle. Les nouveaux modèles commencent toujours par « Toujours demander ».",
+        "active": "actif",
+        "remove": "Retirer",
+        "removeAria": "Retirer {{model}} de la liste"
+      },
+      "dialog": {
+        "title": "Exécuter toutes les modifications automatiquement ?",
+        "intro": "L’assistant utilisant le modèle {{model}} pourra alors exécuter les modifications autorisées sans ta confirmation.",
+        "pointDelete": "Cela vaut aussi pour les modifications qui suppriment des données, tant que leur portée est connue d’avance.",
+        "pointLimits": "Il y a des limites : au maximum 5 modifications automatiques par message. Les modifications de plus de 25 éléments et les actions dont la portée n’est pas connue d’avance (par exemple fusionner des tags ou appliquer une règle rétroactivement) demandent toujours.",
+        "pointForeign": "Si l’assistant a lu des textes de tiers (par exemple dans des documents ou des photos), il redemande jusqu’à la fin de la session.",
+        "pointUndo": "Tu ne peux annuler les modifications qu’à la main. Tu peux réinitialiser le niveau ici à tout moment.",
+        "confirm": "Tout autoriser automatiquement"
+      },
+      "toasts": {
+        "saveFailed": "Le niveau n’a pas pu être enregistré",
+        "removeFailed": "Le modèle n’a pas pu être retiré",
+        "instanceLimit": "Cette instance n’autorise pas ce niveau",
+        "modelChanged": "Le modèle de chat a changé. Les réglages ont été rechargés. Choisis à nouveau le niveau.",
+        "modelUnavailable": "Aucun modèle de chat n’est configuré"
+      }
     }
   },
   "adminUsers": {

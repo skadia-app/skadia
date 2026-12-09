@@ -31,6 +31,7 @@ import LLMSettingsPage from './LLMSettingsPage'
 import ChatProfileSettings from '@/components/ChatProfileSettings'
 import UserLLMModelSettings from '@/components/UserLLMModelSettings'
 import ChatWriteToolSettings from '@/components/ChatWriteToolSettings'
+import ChatWriteTrustSettings from '@/components/ChatWriteTrustSettings'
 import { WeatherSettings } from '@/components/WeatherSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
@@ -1199,6 +1200,7 @@ export default function SettingsPage() {
           <UserLLMModelSettings />
           <ChatProfileSettings />
           <ChatWriteToolSettings />
+          <ChatWriteTrustSettings />
         </div>
       )}
 
