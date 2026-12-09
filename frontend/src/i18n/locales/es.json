@@ -10898,6 +10898,7 @@
       },
       "todayState": "Los datos sobre los archivos describen el estado de hoy.",
       "addAndRemoveConfirm": "Añadir y programar la eliminación el {{date}}"
-    }
+    },
+    "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región»."
   }
 }

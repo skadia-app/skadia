@@ -10898,6 +10898,7 @@
       },
       "todayState": "Die Angaben zu den Dateien beschreiben den heutigen Stand.",
       "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen"
-    }
+    },
+    "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an."
   }
 }

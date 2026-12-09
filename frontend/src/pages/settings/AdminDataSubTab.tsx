@@ -3,7 +3,7 @@
 // next scheduled update, free space, and the collapsible sections
 // Statistik, Dienste, Server-Standard, Daten ohne Gebiet, Höhendaten-Details and
 // Experten-Aktionen.
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import AreaDialog, { type PrefillOrigin, type PresetKey } from '@/components/geodata/AreaDialog'
+import AreaDialog, { fitPrefillRectangle, type PrefillOrigin, type PresetKey } from '@/components/geodata/AreaDialog'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
@@ -303,6 +303,21 @@ function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
   return { op: action as GeoPlanOp, id: area.id }
 }
 
+// ── Prefill from the address ─────────────────────────────────────────────────
+
+/** Address parameters that open the add dialog on a rectangle: `add=bbox&bbox=w,s,e,n`. */
+export const PREFILL_ADD_PARAM = 'add'
+export const PREFILL_BBOX_PARAM = 'bbox'
+
+/** Rectangle of a `bbox=w,s,e,n` parameter; null when it is not four numbers. */
+export function parseBBoxParam(raw: string | null): GeoBBox | null {
+  const parts = (raw ?? '').split(',')
+  if (parts.length !== 4 || parts.some(p => p.trim() === '')) return null
+  const [min_lon, min_lat, max_lon, max_lat] = parts.map(Number)
+  if (![min_lon, min_lat, max_lon, max_lat].every(Number.isFinite)) return null
+  return { min_lon, min_lat, max_lon, max_lat }
+}
+
 // ── Main component ───────────────────────────────────────────────────────────
 
 /** How the area dialog opens: adding (optionally prefilled) or editing an area. */
@@ -322,7 +337,7 @@ export default function AdminDataSubTab() {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
-  const [, setSearchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { data: caps } = useCapabilities()
   const { jobs } = useActiveJobs()
 
@@ -337,7 +352,7 @@ export default function AdminDataSubTab() {
         : false,
   })
   const areas = areasQuery.data ?? []
-  const { data: storage } = useQuery({
+  const { data: storage, isPending: storagePending } = useQuery({
     queryKey: GEODATA_STORAGE_KEY,
     queryFn: fetchGeodataStorage,
     // Watch for the takeover of the existing geodata to finish.
@@ -350,7 +365,7 @@ export default function AdminDataSubTab() {
     queryKey: GEODATA_DEFAULTS_KEY,
     queryFn: fetchGeodataDefaults,
   })
-  const { data: adminSettings } = useQuery({
+  const { data: adminSettings, isPending: settingsPending } = useQuery({
     queryKey: ['admin-settings'],
     queryFn: getAdminSettings,
     staleTime: 60_000,
@@ -571,6 +586,32 @@ export default function AdminDataSubTab() {
   // Areas can be added or changed right now: the dialog starts from the server standard.
   const canOpenDialog = canAdd && !defaultsPending && !adoptionPending
   const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
+
+  // A link (e.g. from the route planner) opens the add dialog on a rectangle
+  // once it is known whether areas can be added and how large they may be;
+  // the parameters are removed so that reloading does not open it again.
+  const prefillRequested = searchParams.get(PREFILL_ADD_PARAM) === 'bbox'
+  const prefillRaw = searchParams.get(PREFILL_BBOX_PARAM)
+  const prefillReady = caps !== undefined && !defaultsPending && !storagePending && !settingsPending
+  useEffect(() => {
+    if (!prefillRequested || !prefillReady) return
+    const parsed = parseBBoxParam(prefillRaw)
+    const fitted = parsed ? fitPrefillRectangle(parsed, maxSqDeg) : null
+    if (fitted && canOpenDialog) {
+      setDialog({ mode: 'add', bbox: fitted.bbox, clamped: fitted.clamped, origin: 'link' })
+    } else if (!fitted) {
+      addToast({ type: 'warning', title: t('geodata.prefillInvalid') })
+    }
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        next.delete(PREFILL_ADD_PARAM)
+        next.delete(PREFILL_BBOX_PARAM)
+        return next
+      },
+      { replace: true },
+    )
+  }, [prefillRequested, prefillReady, prefillRaw, maxSqDeg, canOpenDialog, setSearchParams, addToast, t])
 
   const openTasks = () =>
     setSearchParams(prev => {
