@@ -40,6 +40,26 @@ var ApplySteps = []StepID{
 	StepBRouterSegments, StepCoverageBuild, StepRoutingTiles,
 }
 
+// gridSteps are the steps whose cells are built from the map data of every
+// area around them (segments, coverage, routing tiles). A run applies them in
+// a pass of their own, after the map-data steps of all its areas
+// (Reconciler.Run): a cell shared by several areas of the run is then built
+// once, from all their imports, and a neighbour's import cannot make a cell
+// outdated that the run has just built.
+var gridSteps = []StepID{StepBRouterSegments, StepCoverageBuild, StepRoutingTiles}
+
+// passSteps returns the steps of ApplySteps of one pass of a run, in
+// execution order: the grid steps (grid) or the map-data steps before them.
+func passSteps(grid bool) []StepID {
+	var out []StepID
+	for _, s := range ApplySteps {
+		if slices.Contains(gridSteps, s) == grid {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // RemovalSteps lists the removal steps in execution order.
 var RemovalSteps = []StepID{StepOSMRemove, StepSourceRemove}
 
@@ -273,8 +293,7 @@ func HasWork(step StepID, s WorkState) bool {
 	}
 	a := s.Area
 	refreshOnly := s.Work.RefreshOnly(a.AppliedRev)
-	// derivedPass: steps 5–7 may work in this pass.
-	derivedPass := !refreshOnly || s.Policy.WithUpdates()
+	derived := derivedPass(s.Work, a, s.Policy)
 	switch step {
 	case StepOSMRemove, StepSourceRemove:
 		return s.Work.HasOp(OpDelete) || s.Work.HasOp(OpRemoveOSM)
@@ -314,21 +333,28 @@ func HasWork(step StepID, s WorkState) bool {
 	case StepDEMDownload:
 		return !refreshOnly && a.HasFeature(FeatureElevation) && !s.CellsComplete[KindDEMCell]
 	case StepBRouterSegments:
-		if !derivedPass || !a.HasFeature(FeatureRoutingBRouter) {
+		if !derived || !a.HasFeature(FeatureRoutingBRouter) {
 			return false
 		}
 		sc := StepCellScope(step, s.Work, a, s.Policy)
 		return sc.All || sc.CheckUpstream || !s.CellsComplete[KindBRouterSegment] || s.CellsOutdated[KindBRouterSegment]
 	case StepCoverageBuild:
-		return derivedPass && a.HasFeature(FeatureCoverage) &&
+		return derived && a.HasFeature(FeatureCoverage) &&
 			(a.DerivedGeneration[FeatureCoverage] < a.OSMGeneration || s.Work.HasOp(OpRebuild) ||
 				s.cellsDue(KindCoverageTile))
 	case StepRoutingTiles:
-		return derivedPass && a.HasFeature(FeatureRoutingBadRouter) &&
+		return derived && a.HasFeature(FeatureRoutingBadRouter) &&
 			(a.DerivedGeneration[FeatureRoutingBadRouter] < a.OSMGeneration || s.Attempt.DEMAdded ||
 				s.Work.HasOp(OpRebuild) || s.cellsDue(KindRoutingTile))
 	}
 	return false
+}
+
+// derivedPass reports whether the derived steps (5–7) may work in a pass of
+// w on a under p: in a pass with a pending revision always, in a refresh-only
+// pass only under the policy with_updates.
+func derivedPass(w Work, a Area, p Policy) bool {
+	return !w.RefreshOnly(a.AppliedRev) || p.WithUpdates()
 }
 
 // AreaCellStatus returns, per grid kind of the area's features (elevation,

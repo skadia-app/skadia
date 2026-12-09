@@ -152,15 +152,19 @@ func TestReconcileEvents_DeletedAreaIsEmitted(t *testing.T) {
 }
 
 // A run stopped in order emits what it changed before the stop, on a context
-// that is not cancelled: a step stopped after its rows changed, and an area
-// whose import was done before a later step was stopped.
+// that is not cancelled: a step stopped after its rows changed, an area whose
+// import was done before a later step was stopped, and a stop in the grid
+// pass, which comes after the map-data steps of every area.
 func TestReconcileEvents_StoppedRunEmitsWhatItChanged(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		stop StepID
+		// laterRan: the later area's map-data steps ran before the stop.
+		laterRan bool
 	}{
-		{"within the import", StepOSMImport},
-		{"after the import", StepCoverageBuild},
+		{"within the import", StepOSMImport, false},
+		{"after the import", StepOSMEnrich, false},
+		{"in the grid pass", StepCoverageBuild, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newEmitHarness(t)
@@ -181,10 +185,17 @@ func TestReconcileEvents_StoppedRunEmitsWhatItChanged(t *testing.T) {
 			if err := h.runEmit(ctx); !errors.Is(err, tasks.ErrCauseShutdown) {
 				t.Fatalf("run = %v", err)
 			}
-			if got := h.stepsOf("ev-z-later"); len(got) != 0 {
-				t.Fatalf("the area after the stop ran: %v", got)
+			if !tc.laterRan {
+				if got := h.stepsOf("ev-z-later"); len(got) != 0 {
+					t.Fatalf("the area after the stop ran: %v", got)
+				}
+				h.wantOneEmit(recBBox)
+				return
 			}
-			h.wantOneEmit(recBBox)
+			if got := h.stepsOf("ev-z-later"); !slices.Contains(got, StepOSMImport) {
+				t.Fatalf("the later area's map-data steps did not run: %v", got)
+			}
+			h.wantOneEmit(recBBox, emitBBoxB)
 		})
 	}
 }
