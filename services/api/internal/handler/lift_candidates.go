@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -429,11 +430,10 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 
 	// Create the tracked job before the destructive reset. If the INSERT cannot
 	// be guaranteed, the existing candidates and lift aggregates must remain
-	// untouched so the user can retry without data loss. The INSERT runs on a
-	// context the client cannot cancel: a disconnect right after the commit
-	// would otherwise report an error for a row that exists and leave the job
-	// without anyone to finish it.
-	jobID, jobErr := h.DB.InsertBackgroundJob(context.WithoutCancel(r.Context()), userID, "lift_recompute", &activityID, nil, 1)
+	// untouched so the user can retry without data loss.
+	insertCtx, cancelInsert := liftJobInsertContext(r.Context())
+	jobID, jobErr := h.DB.InsertBackgroundJob(insertCtx, userID, "lift_recompute", &activityID, nil, 1)
+	cancelInsert()
 	if jobErr != nil {
 		if isLiftRecomputeUniqueViolation(jobErr) {
 			// Race-loser path: the lift-recompute unique index rejected the
@@ -579,4 +579,17 @@ func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.reapplyRulesAfterLiftChange(r, activityID, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// liftJobInsertTimeout bounds the INSERT of a lift recompute job.
+const liftJobInsertTimeout = 10 * time.Second
+
+// liftJobInsertContext returns the context of the INSERT of a lift
+// recompute job: the client cannot cancel it, since a disconnect right
+// after the commit would otherwise report an error for a row that exists
+// and leave the job without anyone to finish it, and it ends after
+// liftJobInsertTimeout, so a stalled database does not hold the request
+// without bound.
+func liftJobInsertContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), liftJobInsertTimeout)
 }
