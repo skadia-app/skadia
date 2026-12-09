@@ -358,3 +358,30 @@ func TestNormalizeRuleActionsTrimsNullWhitespace(t *testing.T) {
 		}
 	}
 }
+
+// Reference ids are stored in lower case, in flat actions and in branches;
+// other parameters keep their case.
+func TestNormalizeRuleActionsLowercasesReferenceIDs(t *testing.T) {
+	const upper = "0A1B2C3D-0000-4000-8000-00000000ABCD"
+	lower := strings.ToLower(upper)
+	raw := json.RawMessage(`[
+		{"action":"run_task","params":{"schedule_id":"` + upper + `"}},
+		{"action":"set_gear","params":{"gear_id":"` + upper + `"}},
+		{"action":"add_tag","params":{"tag_id":"` + upper + `"}},
+		{"action":"set_name","params":{"template":"ABC"}}
+	]`)
+	out, err := NormalizeRuleActions(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), upper) || strings.Count(string(out), lower) != 3 || !strings.Contains(string(out), `"ABC"`) {
+		t.Fatalf("normalized actions = %s", out)
+	}
+	branches, err := NormalizeRuleBranches(json.RawMessage(`[{"type":"if","actions":[{"action":"run_task","params":{"schedule_id":"`+upper+`"}}]}]`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(branches), lower) {
+		t.Fatalf("normalized branches = %s", branches)
+	}
+}
