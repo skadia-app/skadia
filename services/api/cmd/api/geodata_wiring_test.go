@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,9 +57,9 @@ func TestStorageInventory(t *testing.T) {
 	}
 }
 
-// TestRegisterGeodataTasks_GatedUntilAdoption registers the two geodata
-// tasks and checks that neither is claimable before the existing
-// installation was adopted, and both are once the adoption ran.
+// TestRegisterGeodataTasks_GatedUntilAdoption registers the geodata tasks
+// and checks that none is claimable before the existing installation was
+// adopted, and all are once the adoption ran.
 func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
@@ -75,14 +76,15 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	rec := geodata.NewReconciler(geodata.ReconcileConfig{DB: tx, Steps: geodata.StepSet{}})
 	ref := geodata.NewRefresher(geodata.RefreshConfig{DB: tx})
 	reb := geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{DB: tx})
+	chg := geodata.NewAreaChanger(geodata.ChangeAreaConfig{DB: tx})
 	cat := tasks.NewCatalog()
-	registerGeodataTasks(cat.Register, rec, ref, reb, gate)
+	registerGeodataTasks(cat.Register, rec, ref, reb, chg, gate)
 
 	if _, ok := cat.Lookup("geodata.osm_update"); ok {
 		t.Error("the retired geodata.osm_update is still registered")
 	}
 	var defs []*tasks.Definition
-	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey} {
+	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey, geodata.ChangeAreaKey} {
 		def, ok := cat.Lookup(key)
 		if !ok {
 			t.Fatalf("%s not registered", key)
@@ -109,6 +111,14 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 		rd.Builtin.Timing.Frequency != tasks.FreqMonthly || rd.Builtin.Timing.Day != 1 || rd.Builtin.Timing.Time != "02:00" ||
 		len(rd.Requests) != 1 || rd.Requests[0] != geodata.ReconcileKey {
 		t.Errorf("rebuild_derived definition = resource %q, builtin %+v, requests %v", rd.Resource, rd.Builtin, rd.Requests)
+	}
+
+	ca, _ := cat.Lookup(geodata.ChangeAreaKey)
+	if ca.Resource != tasks.ResourceNone || ca.Builtin != nil || ca.MaxRuntime != 15*time.Minute ||
+		!slices.Equal(ca.Retry, []time.Duration{5 * time.Minute, 30 * time.Minute}) ||
+		!slices.Equal(ca.Requests, []string{geodata.ReconcileKey}) || ca.ValidateParams == nil || ca.Hidden {
+		t.Errorf("change_area definition = resource %q, builtin %+v, max %s, retry %v, requests %v, validate %v, hidden %v",
+			ca.Resource, ca.Builtin, ca.MaxRuntime, ca.Retry, ca.Requests, ca.ValidateParams != nil, ca.Hidden)
 	}
 
 	runGeodataAdoption(ctx, tx, geodata.AdoptEnv{}, gate, time.Millisecond)

@@ -1242,7 +1242,7 @@ func main() {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.gate)
+	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.changer, geo.gate)
 	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
 		// The worker that runs the geodata work tells every process whether
 		// segments can be built in this cluster.
