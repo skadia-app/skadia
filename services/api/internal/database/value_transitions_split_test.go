@@ -104,9 +104,6 @@ func TestValueTransition_PendingSplitKept(t *testing.T) {
 			t.Fatalf("request %+v: %v, want ErrValueSplitInProgress", ud, err)
 		}
 	}
-	if _, err := e.db.SetActivityValueDecision(e.ctx, id, UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile}); !errors.Is(err, ErrValueSplitInProgress) {
-		t.Fatalf("set elevation decision: %v, want ErrValueSplitInProgress", err)
-	}
 	vqSplitUnchanged(e, id, split, first.requestedAt)
 
 	// Distance: own row, unaffected.

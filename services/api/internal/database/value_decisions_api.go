@@ -300,42 +300,6 @@ func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, res *va
 	return out
 }
 
-// SetActivityValueDecision sets (or, with ud.Clear, removes) the user's
-// decision for one metric at once through ApplyActivityTotals, under the
-// stream lock, cancels the metric's pending or failed transition (the
-// synchronous decision is the user's latest request) and runs
-// AfterTotalsChange (ErrValueSplitInProgress for elevation while a split in one
-// step is pending). It is the synchronous core: it neither rewrites nor
-// restores stored altitude, so a request that needs either goes through
-// RequestActivityValueDecision. Besides the errors of ApplyActivityTotals
-// (ErrInvalidValueDecision, ErrValueSourceUnavailable,
-// ErrValueDecisionVersion) it returns ErrValueCheckNotApplicable for a
-// multisport parent.
-func (db *DB) SetActivityValueDecision(ctx context.Context, activityID string, ud UserDecision) (TotalsChange, error) {
-	var ch TotalsChange
-	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
-			return err
-		}
-		if err := requireNoPendingSplitTx(ctx, tx, activityID, ud.Metric); err != nil {
-			return err
-		}
-		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
-			return err
-		}
-		var err error
-		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud})
-		return err
-	})
-	if err != nil {
-		return TotalsChange{}, err
-	}
-	if err := db.AfterTotalsChange(ctx, ch); err != nil {
-		return ch, err
-	}
-	return ch, nil
-}
-
 // requireValueCheckTargetTx returns ErrActivityNotFound for a missing
 // activity and ErrValueCheckNotApplicable for a multisport parent.
 func requireValueCheckTargetTx(ctx context.Context, tx pgx.Tx, activityID string) error {
@@ -899,7 +863,8 @@ func (db *DB) DismissFailedValueTransition(ctx context.Context, activityID strin
 			}
 			return ErrValueTransitionPending
 		}
-		if err := CancelValueTransitionTx(ctx, tx, activityID, m); err != nil {
+		// The row is locked and failed: no split to keep.
+		if err := deleteValueTransitionTx(ctx, tx, activityID, m); err != nil {
 			return err
 		}
 		return bumpValueDecisionVersionTx(ctx, tx, activityID, m)
