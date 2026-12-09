@@ -111,7 +111,14 @@ func CreatePlannedChange(ctx context.Context, db DB, id string, in PlannedChange
 		if err != nil {
 			return err
 		}
-		if err := CheckPlannedChange(a, p, configured); err != nil {
+		// The segment mode as stored, under the shared settings lock: a
+		// switch to build waits for this transaction and then sees the
+		// planned change (checkBuildMapData), as for every area write.
+		mode, err := lockedSegmentMode(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := CheckPlannedChange(a, p, mode, configured); err != nil {
 			return err
 		}
 		zone, loc, err := storedTaskZone(ctx, tx)
@@ -195,24 +202,29 @@ func plannedParams(a Area, add, remove []Feature, in PlannedChangeInput) (Change
 // CheckPlannedChange checks planned change p against area a as it is now,
 // with the rules EditArea applies when the change runs: the area is not
 // being deleted, at least one feature stays, the requirements of the
-// resulting set are complete and every feature the area gains is offered
-// (configured is capabilities' Configured lookup; nil skips the check). It
-// gives the admin the answer when planning; the run checks again against
-// the area as it is then.
-func CheckPlannedChange(a Area, p ChangeAreaParams, configured func(capability string) bool) error {
+// resulting set are complete, also those of the segment mode mode
+// (CheckSegmentMode, as PATCH checks them), and every feature the area
+// gains is offered (configured is capabilities' Configured lookup; nil skips
+// the check). It gives the admin the answer when planning; the run checks
+// again against the area as it is then.
+func CheckPlannedChange(a Area, p ChangeAreaParams, mode string, configured func(capability string) bool) error {
 	if a.HasOp(OpDelete) {
 		return ErrAreaDeleting
 	}
 	if p.Delete || (len(p.AddFeatures) == 0 && len(p.RemoveFeatures) == 0) {
 		return nil
 	}
-	next := SortFeatures(slices.DeleteFunc(append(slices.Clone(a.Features), p.AddFeatures...),
-		func(f Feature) bool { return slices.Contains(p.RemoveFeatures, f) }))
+	next := p.features(a.Features)
 	if len(next) == 0 {
 		return &FeatureError{Code: CodeNoFeature}
 	}
 	if err := CheckRequirements(next); err != nil {
 		return err
+	}
+	if !SameFeatures(a.Features, next) {
+		if err := CheckSegmentMode(next, mode); err != nil {
+			return err
+		}
 	}
 	if configured == nil {
 		return nil
@@ -224,6 +236,13 @@ func CheckPlannedChange(a Area, p ChangeAreaParams, configured func(capability s
 		}
 	}
 	return CheckOffered(gained, configured)
+}
+
+// features returns the feature set fs after the change of p (not for a
+// removal of the area), in canonical order.
+func (p ChangeAreaParams) features(fs []Feature) []Feature {
+	return SortFeatures(slices.DeleteFunc(append(slices.Clone(fs), p.AddFeatures...),
+		func(f Feature) bool { return slices.Contains(p.RemoveFeatures, f) }))
 }
 
 // ListPlannedChanges returns the pending planned changes of areas, by area
