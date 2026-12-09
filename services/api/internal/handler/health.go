@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -80,6 +81,10 @@ type Handler struct {
 	PNGCache       *coverage.PNGCache // LRU cache for rendered PNG tiles
 
 	DEMSvc dem.Servicer // lazy mmap'd HGT service; nil when not configured
+
+	// OfflineMap serves the basemap TileJSON and tiles; nil proxies the
+	// basemap to the tile server like every other source.
+	OfflineMap *offlinemap.Server
 
 	// Geodata serves the geodata areas (admin API and the user list); nil
 	// answers 503 on those routes.
