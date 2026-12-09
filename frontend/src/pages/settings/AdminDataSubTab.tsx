@@ -11,7 +11,14 @@ import { AlertTriangle, ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import AreaDialog, { fitPrefillRectangle, type PrefillOrigin, type PresetKey } from '@/components/geodata/AreaDialog'
+import AreaDialog, {
+  type AddTab,
+  type AreaDialogRequest,
+  fitPrefillRectangle,
+  type PrefillOrigin,
+  type PresetKey,
+} from '@/components/geodata/AreaDialog'
+import AreaRequestsAdmin, { requestRegionArea, requesterName } from '@/components/geodata/AreaRequestsAdmin'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
@@ -46,6 +53,7 @@ import {
   GEODATA_SUGGESTIONS_KEY,
   GEO_FEATURE_CAPABILITY,
   GEO_FEATURES,
+  type GeoAdminAreaRequest,
   type GeoArea,
   type GeoBBox,
   type GeoDefaults,
@@ -347,8 +355,18 @@ type DialogState =
       rectLabel?: string
       regionIds?: string[]
       preset?: PresetKey
+      /** Tab the dialog opens on. */
+      tab?: AddTab
+      /** The request this add approves. */
+      request?: AreaDialogRequest
     }
-  | { mode: 'edit'; area: GeoArea; preset?: PresetKey }
+  | {
+      mode: 'edit'
+      area: GeoArea
+      preset?: PresetKey
+      /** The request whose functions this edit adds; the save links it to the area. */
+      request?: AreaDialogRequest
+    }
 
 export default function AdminDataSubTab() {
   const { t } = useTranslation()
@@ -698,6 +716,33 @@ export default function AdminDataSubTab() {
     t,
   ])
 
+  // "Annehmen": the area dialog starts from the request; its add also accepts the request.
+  // A requested region that is an area already opens that area with the
+  // requested functions added; its save links the request.
+  const openRequest = (r: GeoAdminAreaRequest) => {
+    const request: AreaDialogRequest = {
+      id: r.id,
+      features: r.features,
+      requester: requesterName(r),
+      note: r.note,
+    }
+    const existing = requestRegionArea(r, areas)
+    if (existing) {
+      setDialog({ mode: 'edit', area: existing, request })
+      return
+    }
+    if (r.kind === 'catalog' && r.region_id) {
+      setDialog({ mode: 'add', tab: 'catalog', regionIds: [r.region_id], request })
+      return
+    }
+    const fitted = r.bbox ? fitPrefillRectangle(r.bbox, maxSqDeg) : null
+    if (!fitted) {
+      addToast({ type: 'warning', title: t('geodata.requests.admin.rectangleInvalid'), duration: 0 })
+      return
+    }
+    setDialog({ mode: 'add', tab: 'bbox', bbox: fitted.bbox, clamped: fitted.clamped, origin: 'request', request })
+  }
+
   const openTasks = () =>
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
@@ -797,6 +842,8 @@ export default function AdminDataSubTab() {
         )}
       </SettingsSection>
 
+      <AreaRequestsAdmin areas={areas} canApprove={canOpenDialog} onApprove={openRequest} />
+
       <div className="space-y-3">
         {/* Suggestions are about areas with map data. */}
         {offered.includes('osm_data') && (
@@ -876,6 +923,8 @@ export default function AdminDataSubTab() {
           initialFeatures={dialog.mode === 'add' ? dialog.features : undefined}
           initialRectLabel={dialog.mode === 'add' ? dialog.rectLabel : undefined}
           initialRegionIds={dialog.mode === 'add' ? dialog.regionIds : undefined}
+          initialTab={dialog.mode === 'add' ? dialog.tab : undefined}
+          request={dialog.request}
           initialPreset={dialog.preset}
           timeZone={tasksTimeZone}
           onClose={() => setDialog(null)}

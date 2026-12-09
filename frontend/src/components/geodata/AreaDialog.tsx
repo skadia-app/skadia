@@ -12,6 +12,7 @@ import { useDebounce } from '@/lib/useDebounce'
 import { useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
 import {
+  GEODATA_ADMIN_REQUESTS_KEY,
   GEODATA_AREAS_KEY,
   GEODATA_CATALOG_KEY,
   GEODATA_PLAN_KEY,
@@ -20,6 +21,8 @@ import {
   type CreateGeoAreaRequest,
   type CreateGeoBBoxAreaRequest,
   GEO_BBOX_API_ERRORS,
+  GEO_REQUEST_API_ERRORS,
+  GEO_REQUEST_NOTE_MAX,
   type GeoArea,
   type GeoBBox,
   type GeoBRouterMode,
@@ -28,6 +31,7 @@ import {
   type GeoFeature,
   type GeoPlanChange,
   type UpdateGeoAreaRequest,
+  approveGeoAreaRequest,
   createGeoArea,
   dependentsOf,
   geodataApiErrorCode,
@@ -52,6 +56,7 @@ import BBoxPicker, {
   validateBBox,
 } from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
+import { areaRequestErrorText } from './areaRequestLabels'
 import PlanPreview from './PlanPreview'
 import {
   type CategoryGroup,
@@ -63,6 +68,7 @@ import {
   earliestPlanDay,
   featureHelp,
   featureLabel,
+  featureList,
   formatDay,
   geodataApiErrorText,
   planWarningText,
@@ -154,6 +160,17 @@ export interface AreaDialogProps {
   initialBBoxOrigin?: PrefillOrigin
   /** Name the rectangle starts with. */
   initialRectLabel?: string
+  /**
+   * The area request this dialog approves. Add mode: the region or
+   * rectangle is fixed by the request, its functions are the start, and the
+   * add carries the request id (and the note to the requester) so one
+   * transaction creates the area and accepts the request; the caller
+   * prefills `initialRegionIds` or `initialBBox` (origin `'request'`) and
+   * sets `initialTab` to the kind. Edit mode (the requested region is an
+   * area already): the functions asked for are added to the area's, and
+   * after the save the request is linked to the area.
+   */
+  request?: AreaDialogRequest
   /** Catalogue regions the add dialog starts with selected. */
   initialRegionIds?: readonly string[]
   /**
@@ -177,7 +194,18 @@ export interface AreaDialogProps {
 }
 
 /** What a prefilled rectangle was drawn around. */
-export type PrefillOrigin = 'data' | 'activities' | 'link'
+export type PrefillOrigin = 'data' | 'activities' | 'link' | 'request'
+
+/** The part of an area request the dialog shows and uses. */
+export interface AreaDialogRequest {
+  id: string
+  /** Functions the user asked for. */
+  features: readonly GeoFeature[]
+  /** Name of the requesting user. */
+  requester: string
+  /** Note of the requester; empty without one. */
+  note: string
+}
 
 export type PresetKey = 'all' | 'analysis' | 'routing'
 
@@ -299,6 +327,7 @@ export default function AreaDialog({
   initialBBoxClamped = false,
   initialBBoxOrigin = 'data',
   initialRectLabel = '',
+  request,
   initialRegionIds,
   initialPreset,
   initialFeatures,
@@ -345,6 +374,16 @@ export default function AreaDialog({
   // The preset to start from; an empty preset (nothing of it offered) falls back to the standard.
   const startPreset = presets.find(p => p.key === initialPreset && p.features.length > 0)
   const [features, setFeatures] = useState<GeoFeature[]>(() => {
+    if (!area && request) {
+      // The functions asked for (with what they require); the standard when none of them is offered.
+      const asked = withRequirements(request.features, brouterMode).filter(f => offered.includes(f))
+      return asked.length > 0 ? asked : presets[0].features
+    }
+    if (area && request) {
+      // The area's functions plus the offered ones the request asks for.
+      const asked = request.features.filter(f => offered.includes(f))
+      return withRequirements([...area.features, ...asked], brouterMode)
+    }
     if (!area) {
       const start = (startPreset ?? presets[0]).features
       const extra = (initialFeatures ?? []).filter(f => offered.includes(f))
@@ -366,6 +405,11 @@ export default function AreaDialog({
   const [ignoreDisk, setIgnoreDisk] = useState(false)
   const [confirmRemoveOSM, setConfirmRemoveOSM] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  // Note to the requester with the approval.
+  const [requestNote, setRequestNote] = useState('')
+  const requestNoteId = useId()
+  // Functions the request asks for that this server does not offer (any more).
+  const notOfferedAsked = request ? request.features.filter(f => !offered.includes(f)) : []
   // A trip in one step: the new areas are removed again on a later day.
   const earliestRemoval = earliestPlanDay(now ?? new Date(), timeZone)
   const [removeLater, setRemoveLater] = useState(false)
@@ -432,7 +476,8 @@ export default function AreaDialog({
     }
     if (hasOSM && autoUpdate !== area.auto_update) patchBody.auto_update = autoUpdate
   }
-  const hasChanges = mode === 'add' ? addReady : Object.keys(patchBody).length > 0
+  // Linking a request to an area is a change of its own, also without a change of the area.
+  const hasChanges = mode === 'add' ? addReady : Object.keys(patchBody).length > 0 || !!request
   // Only feature and category changes cause work; automatic updates alone need no plan.
   const planNeeded = mode === 'add' ? addReady : patchBody.features !== undefined || patchBody.categories !== undefined
   const changes: GeoPlanChange[] = !planNeeded
@@ -473,6 +518,7 @@ export default function AreaDialog({
     queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_SUGGESTIONS_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_ADMIN_REQUESTS_KEY })
     // A planned removal is a schedule of the tasks.
     queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
   }
@@ -502,12 +548,36 @@ export default function AreaDialog({
     }
   }
 
+  /**
+   * Links the request to the saved area. The area stays saved when the link
+   * fails: a request decided or withdrawn meanwhile, or another refusal, is
+   * reported on its own.
+   */
+  const linkRequest = async (saved: GeoArea, note: string) => {
+    if (!request) return
+    try {
+      await approveGeoAreaRequest(request.id, saved.id, note || undefined)
+    } catch (err) {
+      const code = geodataApiErrorCode(err)
+      const gone = code === GEO_REQUEST_API_ERRORS.notPending || code === GEO_REQUEST_API_ERRORS.notFound
+      addToast({
+        type: 'warning',
+        title: t(gone ? 'geodata.requests.admin.goneAreaSaved' : 'geodata.requests.admin.linkFailedAreaSaved'),
+        ...(gone ? {} : { message: areaRequestErrorText(err, 0) }),
+        duration: 0,
+      })
+    }
+  }
+
   const saveMutation = useMutation({
     mutationFn: async (): Promise<{ count: number; warnings: string[]; removalsPlanned: boolean }> => {
       const override = plan && !plan.ok && ignoreDisk ? { ignore_disk_check: true } : {}
+      // The plan never sees the request id: only the add itself accepts the request.
+      const note = requestNote.trim()
+      const accepting = request ? { request_id: request.id, ...(note ? { request_note: note } : {}) } : {}
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
-        const created = await createGeoArea({ ...rectangleBody(), ...override })
+        const created = await createGeoArea({ ...rectangleBody(), ...override, ...accepting })
         const removalsPlanned = await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
         return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)), removalsPlanned }
@@ -520,7 +590,7 @@ export default function AreaDialog({
         for (const id of regionIds) {
           let createdArea: GeoArea
           try {
-            createdArea = await createGeoArea({ ...createBodyFor(id), ...override })
+            createdArea = await createGeoArea({ ...createBodyFor(id), ...override, ...accepting })
           } catch (err) {
             throw new AddRegionError(id, created, err)
           }
@@ -530,7 +600,10 @@ export default function AreaDialog({
         return { count: created.length, warnings: [], removalsPlanned }
       }
       if (!area) throw new Error('no area')
-      await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
+      if (Object.keys(patchBody).length > 0) {
+        await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
+      }
+      if (request) await linkRequest(area, note)
       return { count: 1, warnings: [], removalsPlanned: true }
     },
     onSuccess: ({ count, warnings, removalsPlanned }) => {
@@ -539,10 +612,14 @@ export default function AreaDialog({
         type: 'success',
         title:
           mode === 'add'
-            ? count > 1
-              ? t('geodata.dialog.addedMany', { count })
-              : t('geodata.dialog.added')
-            : t('geodata.dialog.saved'),
+            ? request
+              ? t('geodata.dialog.addedForRequest')
+              : count > 1
+                ? t('geodata.dialog.addedMany', { count })
+                : t('geodata.dialog.added')
+            : request
+              ? t('geodata.dialog.savedForRequest')
+              : t('geodata.dialog.saved'),
         // Only when every removal is planned; a refused one has its own warning.
         ...(removeOn && removalsPlanned
           ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) }
@@ -561,6 +638,18 @@ export default function AreaDialog({
     onError: err => {
       setConfirmRemoveOSM(false)
       setConfirmRemoval(false)
+      const reason = err instanceof AddRegionError ? err.reason : err
+      const reasonCode = geodataApiErrorCode(reason)
+      if (
+        request &&
+        (reasonCode === GEO_REQUEST_API_ERRORS.notPending || reasonCode === GEO_REQUEST_API_ERRORS.notFound)
+      ) {
+        // The request was decided or withdrawn meanwhile; nothing was created.
+        queryClient.invalidateQueries({ queryKey: GEODATA_ADMIN_REQUESTS_KEY })
+        addToast({ type: 'warning', title: t('geodata.requests.admin.goneNothingCreated'), duration: 0 })
+        onClose()
+        return
+      }
       if (!(err instanceof AddRegionError)) {
         setSubmitError(errorText(err))
         return
@@ -638,9 +727,11 @@ export default function AreaDialog({
       <div className="flex max-h-[85vh] flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
           <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {mode === 'add'
-              ? t('geodata.dialog.addTitle')
-              : t('geodata.dialog.editTitle', { label: area ? areaName(area) : '' })}
+            {request
+              ? t('geodata.dialog.requestTitle')
+              : mode === 'add'
+                ? t('geodata.dialog.addTitle')
+                : t('geodata.dialog.editTitle', { label: area ? areaName(area) : '' })}
           </h2>
           <button
             type="button"
@@ -653,38 +744,76 @@ export default function AreaDialog({
         </div>
 
         <div className="space-y-5 overflow-y-auto pr-1">
+          {request && (
+            <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-2 text-sm text-neutral-800 dark:text-neutral-200">
+              <p>{t('geodata.dialog.requestFrom', { user: request.requester })}</p>
+              {mode === 'edit' && area && (
+                <p className="mt-1">{t('geodata.dialog.requestExtends', { label: areaName(area) })}</p>
+              )}
+              {request.note && (
+                <p className="mt-1 whitespace-pre-line text-neutral-600 dark:text-neutral-300">
+                  {t('geodata.dialog.requestNote', { note: request.note })}
+                </p>
+              )}
+              {notOfferedAsked.length > 0 && (
+                <p className="mt-1 text-amber-700 dark:text-amber-400">
+                  {t('geodata.dialog.requestNotOffered', { features: featureList(notOfferedAsked) })}
+                </p>
+              )}
+              <div className="mt-2 space-y-1">
+                <label htmlFor={requestNoteId} className="block font-medium">
+                  {t('geodata.dialog.requestReply', { user: request.requester })}
+                </label>
+                <textarea
+                  id={requestNoteId}
+                  rows={2}
+                  maxLength={GEO_REQUEST_NOTE_MAX}
+                  value={requestNote}
+                  onChange={e => setRequestNote(e.target.value)}
+                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 text-sm text-neutral-900 dark:text-neutral-100"
+                />
+              </div>
+            </div>
+          )}
           {mode === 'add' && (
             <div className="space-y-3">
-              <div
-                role="tablist"
-                aria-label={t('geodata.dialog.tabsLabel')}
-                className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800"
-              >
-                {ADD_TABS.map(key => (
-                  <button
-                    key={key}
-                    ref={el => {
-                      tabRefs.current[key] = el
-                    }}
-                    type="button"
-                    role="tab"
-                    tabIndex={tab === key ? 0 : -1}
-                    onKeyDown={e => onTabKeyDown(e, key)}
-                    id={`${tabsId}-tab-${key}`}
-                    aria-selected={tab === key}
-                    aria-controls={`${tabsId}-panel-${key}`}
-                    onClick={() => setTab(key)}
-                    className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium cursor-pointer ${
-                      tab === key
-                        ? 'border-accent-DEFAULT text-neutral-900 dark:text-neutral-100'
-                        : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
-                    }`}
-                  >
-                    {key === 'catalog' ? t('geodata.dialog.tabCatalog') : t('geodata.dialog.tabBBox')}
-                  </button>
-                ))}
-              </div>
-              {tab === 'catalog' ? (
+              {!request && (
+                <div
+                  role="tablist"
+                  aria-label={t('geodata.dialog.tabsLabel')}
+                  className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800"
+                >
+                  {ADD_TABS.map(key => (
+                    <button
+                      key={key}
+                      ref={el => {
+                        tabRefs.current[key] = el
+                      }}
+                      type="button"
+                      role="tab"
+                      tabIndex={tab === key ? 0 : -1}
+                      onKeyDown={e => onTabKeyDown(e, key)}
+                      id={`${tabsId}-tab-${key}`}
+                      aria-selected={tab === key}
+                      aria-controls={`${tabsId}-panel-${key}`}
+                      onClick={() => setTab(key)}
+                      className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium cursor-pointer ${
+                        tab === key
+                          ? 'border-accent-DEFAULT text-neutral-900 dark:text-neutral-100'
+                          : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      {key === 'catalog' ? t('geodata.dialog.tabCatalog') : t('geodata.dialog.tabBBox')}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {tab === 'catalog' && request ? (
+                // The request names the region: it is not chosen again.
+                <p className="text-sm text-neutral-800 dark:text-neutral-200">
+                  {t('geodata.dialog.requestedRegion', { label: listFormat.format(regionIds.map(regionLabel)) })}
+                </p>
+              ) : tab === 'catalog' ? (
                 <fieldset
                   id={`${tabsId}-panel-catalog`}
                   role="tabpanel"
@@ -709,8 +838,8 @@ export default function AreaDialog({
               ) : (
                 <div
                   id={`${tabsId}-panel-bbox`}
-                  role="tabpanel"
-                  aria-labelledby={`${tabsId}-tab-bbox`}
+                  role={request ? undefined : 'tabpanel'}
+                  aria-labelledby={request ? undefined : `${tabsId}-tab-bbox`}
                   className="space-y-3"
                 >
                   {initialBBoxClamped && sameBBox(bbox, initialBBox) && (
@@ -719,7 +848,9 @@ export default function AreaDialog({
                         ? t('geodata.dialog.prefillClampedActivities')
                         : initialBBoxOrigin === 'link'
                           ? t('geodata.dialog.prefillClampedLink')
-                          : t('geodata.dialog.prefillClamped')}
+                          : initialBBoxOrigin === 'request'
+                            ? t('geodata.dialog.prefillClampedRequest')
+                            : t('geodata.dialog.prefillClamped')}
                     </p>
                   )}
                   <BBoxPicker
@@ -975,7 +1106,13 @@ export default function AreaDialog({
             disabled={!canSubmit}
             className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {mode === 'add' ? t('geodata.dialog.add') : t('geodata.dialog.save')}
+            {mode === 'add'
+              ? request
+                ? t('geodata.dialog.addForRequest')
+                : t('geodata.dialog.add')
+              : request
+                ? t('geodata.dialog.saveForRequest')
+                : t('geodata.dialog.save')}
           </button>
         </div>
       </div>
