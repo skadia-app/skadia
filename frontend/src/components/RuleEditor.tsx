@@ -10,7 +10,7 @@ import type { Device } from '@/api/hardware'
 import { fetchSegments, type Segment } from '@/api/segments'
 import type { UserTaskSchedule } from '@/api/tasks'
 import type { AutomationRule, Gear, RuleCondition, RuleConditionGroup, RuleAction, RuleBranch } from '@/api/types'
-import { scheduleName, scheduleSummary, useRuleTargetSchedules } from '@/lib/ruleSchedules'
+import { sameId, scheduleName, scheduleSummary, useRuleTargetSchedules } from '@/lib/ruleSchedules'
 import { SPORT_DEFS, getSportDef, normalizeSportTuple, sportLabel } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple, ruleTraitConditionFields, ruleTupleOptions } from '@/lib/ruleSportProjection'
 import { GEAR_RULE_CONDITION_CATEGORY } from '@/lib/ruleGearProjection'
@@ -2120,6 +2120,7 @@ const RUN_TASK_TRIGGER_LABEL_KEYS: Record<AutomationRule['trigger_event'], strin
 function RunTaskParams({
   params,
   schedules,
+  unusableSchedules,
   schedulesLoaded,
   triggerEvent,
   onChange,
@@ -2127,26 +2128,35 @@ function RunTaskParams({
 }: {
   params: Record<string, any>
   schedules: UserTaskSchedule[]
+  unusableSchedules: UserTaskSchedule[]
   schedulesLoaded: boolean
   triggerEvent: AutomationRule['trigger_event']
   onChange: (params: Record<string, any>) => void
   t: TFunction
 }) {
   const scheduleId = typeof params.schedule_id === 'string' ? params.schedule_id : ''
-  const selected = schedules.find(s => s.id === scheduleId)
-  const missing = schedulesLoaded && scheduleId !== '' && !selected
+  const selected = schedules.find(s => sameId(s.id, scheduleId))
+  // A stored reference to a schedule a rule cannot start (one-off, event-driven,
+  // retired) stays selected and is marked, like one that is gone.
+  const unusable = selected ? undefined : unusableSchedules.find(s => sameId(s.id, scheduleId))
+  const missing = schedulesLoaded && scheduleId !== '' && !selected && !unusable
   const firesOnTrigger = RUN_TASK_TRIGGERS.includes(triggerEvent)
   return (
     <div className="flex-1 min-w-0 space-y-1">
       <select
         aria-label={t('ruleEditor.actionParams.runTaskSchedule')}
-        aria-invalid={missing || undefined}
-        value={scheduleId}
+        aria-invalid={missing || !!unusable || undefined}
+        value={selected?.id ?? scheduleId}
         onChange={e => onChange({ schedule_id: e.target.value })}
-        className={`${inputClass} w-full ${missing ? 'border-amber-400 dark:border-amber-600' : ''}`}
+        className={`${inputClass} w-full ${missing || unusable ? 'border-amber-400 dark:border-amber-600' : ''}`}
       >
         <option value="">{t('ruleEditor.actionParams.chooseSchedule')}</option>
         {missing && <option value={scheduleId}>{t('ruleEditor.actionParams.scheduleMissingOption')}</option>}
+        {unusable && (
+          <option value={scheduleId}>
+            {t('ruleEditor.actionParams.scheduleUnusableOption', { name: scheduleSummary(unusable) })}
+          </option>
+        )}
         {schedules.map(s => (
           <option key={s.id} value={s.id}>
             {s.enabled
@@ -2158,6 +2168,11 @@ function RunTaskParams({
       {missing && (
         <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
           {t('ruleEditor.actionParams.scheduleMissingWarning')}
+        </p>
+      )}
+      {unusable && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {t('ruleEditor.actionParams.scheduleUnusableWarning', { name: scheduleName(unusable) })}
         </p>
       )}
       {schedulesLoaded && schedules.length === 0 && (
@@ -2189,6 +2204,7 @@ function ActionParams({
   gearList,
   tags,
   schedules,
+  unusableSchedules,
   schedulesLoaded,
   triggerEvent,
   onChange,
@@ -2200,6 +2216,7 @@ function ActionParams({
   gearList: any[]
   tags: Array<{ id: string; name: string; color: string }>
   schedules: UserTaskSchedule[]
+  unusableSchedules: UserTaskSchedule[]
   schedulesLoaded: boolean
   triggerEvent: AutomationRule['trigger_event']
   onChange: (params: Record<string, any>) => void
@@ -2211,6 +2228,7 @@ function ActionParams({
       <RunTaskParams
         params={params}
         schedules={schedules}
+        unusableSchedules={unusableSchedules}
         schedulesLoaded={schedulesLoaded}
         triggerEvent={triggerEvent}
         onChange={onChange}
@@ -2714,7 +2732,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
     queryFn: () => fetchDevices('sensor'),
   })
 
-  const { schedules: targetSchedules, loaded: schedulesLoaded } = useRuleTargetSchedules()
+  const { schedules: targetSchedules, unusable: unusableSchedules, loaded: schedulesLoaded } = useRuleTargetSchedules()
 
   const tags = (tagList ?? []).map(t => ({ id: t.id, name: t.name, color: t.color }))
   const recorders = recorderList ?? []
@@ -3053,6 +3071,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                   gearList={gearList ?? []}
                   tags={tags}
                   schedules={targetSchedules}
+                  unusableSchedules={unusableSchedules}
                   schedulesLoaded={schedulesLoaded}
                   triggerEvent={triggerEvent}
                   onChange={params => updateAction(idx, act.action, params)}
@@ -3178,6 +3197,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                     gearList={gearList ?? []}
                     tags={tags}
                     schedules={targetSchedules}
+                    unusableSchedules={unusableSchedules}
                     schedulesLoaded={schedulesLoaded}
                     triggerEvent={triggerEvent}
                     onChange={params => updateBranchAction(branchIdx, actionIdx, act.action, params)}

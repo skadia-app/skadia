@@ -3102,6 +3102,8 @@
       "chooseSchedule": "Elegir tarea programada...",
       "scheduleMissingOption": "Ya no disponible",
       "scheduleMissingWarning": "Esta tarea programada ya no existe. Elige otra; de lo contrario la regla no inicia nada.",
+      "scheduleUnusableOption": "{{name}} (no se puede iniciar)",
+      "scheduleUnusableWarning": "«{{name}}» no puede ser iniciada por una regla, porque su programación es única, por evento o está retirada. Elige otra programación, de lo contrario la regla no inicia nada.",
       "scheduleDisabledOption": "{{name}} (desactivada)",
       "scheduleDisabledWarning": "«{{name}}» está desactivada. La regla solo la inicia cuando la vuelvas a activar en el Taller.",
       "noSchedules": "Todavía no tienes ninguna tarea programada que una regla pueda iniciar. En «{{page}}» elige «Programar con regularidad» y crea una programación «solo mediante reglas o a mano».",

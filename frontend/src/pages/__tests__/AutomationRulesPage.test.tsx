@@ -386,6 +386,17 @@ describe('AutomationRulesPage rule summaries', () => {
       })
     })
 
+    it('names the schedule whatever the case of the stored id', async () => {
+      rules.push(
+        runTaskRule({ actions: [{ action: 'run_task', params: { schedule_id: SCHEDULE_ID.replace(/1/g, 'A') } }] }),
+      )
+      schedules.list = [scheduleOf({ id: SCHEDULE_ID.replace(/1/g, 'a') })]
+
+      renderPage()
+
+      expect(await screen.findByText(/Aufgabe starten\("Nur Klettern"\)/)).toBeInTheDocument()
+    })
+
     it('says so when the schedule of an action no longer exists', async () => {
       rules.push(runTaskRule({}))
 

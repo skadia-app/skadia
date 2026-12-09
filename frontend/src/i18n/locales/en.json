@@ -3102,6 +3102,8 @@
       "chooseSchedule": "Choose scheduled task...",
       "scheduleMissingOption": "No longer available",
       "scheduleMissingWarning": "This scheduled task no longer exists. Choose another one, otherwise the rule starts nothing.",
+      "scheduleUnusableOption": "{{name}} (cannot be started)",
+      "scheduleUnusableWarning": "“{{name}}” cannot be started by a rule because its schedule is one-off, event-driven or retired. Choose another schedule, otherwise the rule starts nothing.",
       "scheduleDisabledOption": "{{name}} (disabled)",
       "scheduleDisabledWarning": "“{{name}}” is disabled. The rule only starts it once you enable it again in the Workshop.",
       "noSchedules": "You have no scheduled task a rule can start yet. Under “{{page}}”, choose “Plan regularly” and add a schedule “only by rules or manually”.",

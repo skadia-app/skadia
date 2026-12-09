@@ -3102,6 +3102,8 @@
       "chooseSchedule": "Choisir une tâche planifiée...",
       "scheduleMissingOption": "Plus disponible",
       "scheduleMissingWarning": "Cette tâche planifiée n'existe plus. Choisis-en une autre, sinon la règle ne démarre rien.",
+      "scheduleUnusableOption": "{{name}} (démarrage impossible)",
+      "scheduleUnusableWarning": "« {{name}} » ne peut pas être démarrée par une règle, car sa planification est unique, déclenchée par un événement ou retirée. Choisis une autre planification, sinon la règle ne démarre rien.",
       "scheduleDisabledOption": "{{name}} (désactivée)",
       "scheduleDisabledWarning": "« {{name}} » est désactivée. La règle ne la démarre que lorsque tu la réactives dans l'Atelier.",
       "noSchedules": "Tu n'as pas encore de tâche planifiée qu'une règle puisse démarrer. Sous « {{page}} », choisis « Planifier régulièrement » et ajoute un planning « uniquement par des règles ou manuellement ».",

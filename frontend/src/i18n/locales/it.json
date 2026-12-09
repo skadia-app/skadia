@@ -3102,6 +3102,8 @@
       "chooseSchedule": "Scegli un'operazione pianificata...",
       "scheduleMissingOption": "Non più disponibile",
       "scheduleMissingWarning": "Questa operazione pianificata non esiste più. Scegline un'altra, altrimenti la regola non avvia nulla.",
+      "scheduleUnusableOption": "{{name}} (non avviabile)",
+      "scheduleUnusableWarning": "«{{name}}» non può essere avviata da una regola, perché la sua pianificazione è singola, basata su un evento o ritirata. Scegli un'altra pianificazione, altrimenti la regola non avvia nulla.",
       "scheduleDisabledOption": "{{name}} (disattivata)",
       "scheduleDisabledWarning": "«{{name}}» è disattivata. La regola la avvia solo dopo che l'avrai riattivata nel Workshop.",
       "noSchedules": "Non hai ancora un'operazione pianificata che una regola possa avviare. In «{{page}}» scegli «Pianifica regolarmente» e crea una pianificazione «solo tramite regole o manualmente».",
