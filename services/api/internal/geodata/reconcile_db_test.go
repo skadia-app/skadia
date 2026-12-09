@@ -316,7 +316,10 @@ func TestReconcile_NewAreaRunsEveryStepAndFinalizes(t *testing.T) {
 	if len(h.versions) != 1 {
 		t.Fatalf("version bumps = %v", h.versions)
 	}
-	if len(h.rep.units) != 1 || h.rep.units[0] != "rc-new" || h.rep.limits[0] != 30*time.Hour {
+	// One unit for the map-data pass, one for the grid pass on what is left
+	// of the area's limit.
+	if len(h.rep.units) != 2 || h.rep.units[0] != "rc-new" || h.rep.units[1] != "rc-new" ||
+		h.rep.limits[0] != 30*time.Hour || h.rep.limits[1] <= 0 || h.rep.limits[1] > 30*time.Hour {
 		t.Fatalf("units %v limits %v", h.rep.units, h.rep.limits)
 	}
 

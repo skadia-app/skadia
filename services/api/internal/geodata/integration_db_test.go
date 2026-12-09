@@ -61,11 +61,11 @@ func TestReconcile_WiredRunRebuildsOutdatedCellsAndCleansUp(t *testing.T) {
 		}
 	}
 
-	// First run: both areas import. The second import changes the inputs of
-	// the shared cells the first area built, so they are built again for
-	// it; the landmark data is computed once, after both areas.
+	// First run: both areas import, then the grid steps build the shared
+	// cells once from both imports (area B finds them current); the landmark
+	// data is computed once, after both areas.
 	run("first run")
-	if len(e.covOpts) != 2 || len(e.tiles.opts) != 2 || len(lm.opts) != 1 {
+	if len(e.covOpts) != 1 || len(e.tiles.opts) != 1 || len(lm.opts) != 1 {
 		t.Fatalf("first run builds: coverage %d tiles %d landmarks %d", len(e.covOpts), len(e.tiles.opts), len(lm.opts))
 	}
 	for _, id := range []string{areaA, areaB} {
@@ -139,10 +139,10 @@ func TestReconcile_WiredRunRebuildsOutdatedCellsAndCleansUp(t *testing.T) {
 
 	// The outdated shared cells were built once (by area A; area B found
 	// them current), the landmark data once after them.
-	if len(e.covOpts) != 3 || len(e.tiles.opts) != 3 || len(lm.opts) != 2 {
+	if len(e.covOpts) != 2 || len(e.tiles.opts) != 2 || len(lm.opts) != 2 {
 		t.Fatalf("second run builds: coverage %d tiles %d landmarks %d", len(e.covOpts), len(e.tiles.opts), len(lm.opts))
 	}
-	if got := e.covOpts[2].Cells; len(got) != 1 {
+	if got := e.covOpts[1].Cells; len(got) != 1 {
 		t.Fatalf("coverage cells built = %v", got)
 	}
 	a := h.area(areaA)
