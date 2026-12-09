@@ -323,3 +323,51 @@ func TestGeodataAPI_OfflineMapRowActions(t *testing.T) {
 		`{"date":"2099-01-06","remove_features":["offline_map"],"offline_detail":14}`),
 		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailWithoutFeature)
 }
+
+func TestGeodataAPI_OfflineMapStorage(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.clearOffline()
+	e.h.Volumes.Dirs.OfflineMap = t.TempDir()
+	e.h.Offline.Store = offlinemap.StoreKindLocal
+	e.h.Offline.Legacy = func(context.Context) (offlinemap.LegacyInfo, bool) {
+		return offlinemap.LegacyInfo{Path: "/tiles/basemap.pmtiles", Size: 10}, true
+	}
+	e.createOfflineArea("os-a", 11)
+	refA, cell := offlineRef(t, "os-a", 11)
+	e.publishOffline(cell, "20261207", 7000, refA)
+
+	rr := e.do(http.MethodGet, "/api/v1/admin/geodata/storage", "")
+	e.expect(rr, http.StatusOK, "")
+	var body struct {
+		FileSystems []geodata.FileSystem `json:"filesystems"`
+		Offline     map[string]any       `json:"offline"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	hasVolume := false
+	for _, fs := range body.FileSystems {
+		hasVolume = hasVolume || slices.Contains(fs.Volumes, "offline_map")
+	}
+	if !hasVolume {
+		t.Errorf("filesystems = %+v, want the offline_map volume", body.FileSystems)
+	}
+	o := body.Offline
+	for _, k := range []string{"mode", "store", "available", "unavailable_reason", "target", "latest_build", "overview",
+		"cells", "move", "schemas", "legacy", "areas", "errors", "settings"} {
+		if _, ok := o[k]; !ok {
+			t.Errorf("offline has no %q: %v", k, o)
+		}
+	}
+	if o["mode"] != "managed" || o["store"] != "local" || o["available"] != false || o["unavailable_reason"] != "no_worker" ||
+		o["move"] != nil {
+		t.Errorf("offline = %v", o)
+	}
+	areas, _ := o["areas"].([]any)
+	if len(areas) != 1 || areas[0].(map[string]any)["cells_bytes"] != float64(7000) {
+		t.Errorf("areas = %v", o["areas"])
+	}
+	if l, _ := o["legacy"].(map[string]any); l["present"] != true || l["bytes"] != float64(10) {
+		t.Errorf("legacy = %v", o["legacy"])
+	}
+}

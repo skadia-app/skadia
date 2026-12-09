@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 )
@@ -163,6 +166,13 @@ func (d offlineViewData) areaState(a Area) OfflineAreaState {
 	if !ok {
 		return OfflineAreaState{State: OfflineStateOK}
 	}
+	return d.cellsState(ref, cells, a.OfflineRefreshRequestedAt)
+}
+
+// cellsState derives the offline map state of an area with the cell input
+// ref, the cells cells (at least one) and the last "Aktualisieren"
+// refreshAt.
+func (d offlineViewData) cellsState(ref offlinemap.InputRef, cells []offlinemap.CellID, refreshAt *time.Time) OfflineAreaState {
 	s := OfflineAreaState{Cells: len(cells)}
 	current, outdated := 0, false
 	for _, c := range cells {
@@ -185,7 +195,7 @@ func (d offlineViewData) areaState(a Area) OfflineAreaState {
 			continue
 		}
 		s.Present++
-		if at := a.OfflineRefreshRequestedAt; at == nil || (r.BuiltAt != nil && !r.BuiltAt.Before(*at)) {
+		if refreshAt == nil || (r.BuiltAt != nil && !r.BuiltAt.Before(*refreshAt)) {
 			current++
 		}
 		if d.offTarget(r) {
@@ -239,4 +249,317 @@ func OfflineReady(states map[string]OfflineAreaState) map[string]bool {
 		}
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// Storage view (GET /admin/geodata/storage, "offline")
+// ---------------------------------------------------------------------------
+
+// Modes of the offline map as the router serves it (OfflineStorage.Mode).
+const (
+	OfflineModeManaged = "managed" // the published overview and cells
+	OfflineModeLegacy  = "legacy"  // the manually placed archive
+	OfflineModeNone    = "none"
+)
+
+// offlineStorageErrorsMax bounds OfflineStorage.Errors.
+const offlineStorageErrorsMax = 20
+
+// OfflineStorage is the offline map part of the storage view.
+type OfflineStorage struct {
+	// Mode is what the router serves: OfflineModeManaged when the overview
+	// is published, else OfflineModeLegacy when a valid legacy archive lies
+	// in the tiles directory, else OfflineModeNone.
+	Mode string `json:"mode"`
+	// Store is the kind of the store: "local" or "s3".
+	Store string `json:"store"`
+	// Available reports that a worker lists the volume offline_map;
+	// UnavailableReason is OfflineNoWorker or OfflineStoreUnwritable
+	// otherwise, else null.
+	Available         bool    `json:"available"`
+	UnavailableReason *string `json:"unavailable_reason"`
+	// Target is the build new cells are cut from; null before the first
+	// overview build.
+	Target *OfflineStorageTarget `json:"target"`
+	// LatestBuild is the newest served build the last run saw; null before.
+	LatestBuild *string `json:"latest_build"`
+	// Overview is the published overview; null when none is.
+	Overview *OfflineStorageOverview `json:"overview"`
+	Cells    OfflineStorageCells     `json:"cells"`
+	// Move is the move in progress; null when none is.
+	Move *OfflineStorageMove `json:"move"`
+	// Schemas counts the published cells per schema major (a cell with an
+	// unreadable version counts under major 0).
+	Schemas []OfflineStorageSchema `json:"schemas"`
+	Legacy  OfflineStorageLegacy   `json:"legacy"`
+	// Areas are the offline areas in id order.
+	Areas []OfflineStorageArea `json:"areas"`
+	// Errors are the failed cells, newest first, at most 20.
+	Errors   []OfflineStorageError  `json:"errors"`
+	Settings OfflineStorageSettings `json:"settings"`
+}
+
+// OfflineStorageTarget is the target build of the offline map.
+type OfflineStorageTarget struct {
+	Build         string  `json:"build"`
+	SchemaVersion *string `json:"schema_version"`
+	// SchemaCompatible reports that the target's schema major is the one
+	// this version renders (offlinemap.SchemaMajor).
+	SchemaCompatible bool `json:"schema_compatible"`
+}
+
+// OfflineStorageOverview is the published overview.
+type OfflineStorageOverview struct {
+	Bytes   int64      `json:"bytes"`
+	Build   *string    `json:"build"`
+	BuiltAt *time.Time `json:"built_at"`
+}
+
+// OfflineStorageCells summarises the cells (the overview not included).
+type OfflineStorageCells struct {
+	// Desired counts the cells the offline areas touch; Present those of
+	// them that hold a published archive.
+	Desired int `json:"desired"`
+	Present int `json:"present"`
+	// Failed counts cells with an error, Working cells a run builds now.
+	Failed  int `json:"failed"`
+	Working int `json:"working"`
+	// Bytes is the size of every published cell archive, also of cells no
+	// area touches any more that wait for their removal.
+	Bytes int64 `json:"bytes"`
+	// Builds counts the published cells per build, newest first.
+	Builds []OfflineStorageBuild `json:"builds"`
+}
+
+// OfflineStorageBuild is the number of published cells of one build.
+type OfflineStorageBuild struct {
+	Build string `json:"build"`
+	Cells int    `json:"cells"`
+}
+
+// OfflineStorageMove is the progress of the move in progress, over the
+// overview and the desired cells: Done counts those built since the move
+// started, Total those plus the ones the move still has to build, Failed
+// those of the latter with an error.
+type OfflineStorageMove struct {
+	ToBuild *string   `json:"to_build"`
+	Since   time.Time `json:"since"`
+	Done    int       `json:"done"`
+	Total   int       `json:"total"`
+	Failed  int       `json:"failed"`
+}
+
+// OfflineStorageSchema is the number of published cells of one schema
+// major.
+type OfflineStorageSchema struct {
+	Major int `json:"major"`
+	Cells int `json:"cells"`
+}
+
+// OfflineStorageLegacy is the manually placed archive in the tiles
+// directory.
+type OfflineStorageLegacy struct {
+	Present    bool       `json:"present"`
+	Path       *string    `json:"path"`
+	Bytes      *int64     `json:"bytes"`
+	ModifiedAt *time.Time `json:"modified_at"`
+	// ReplaceConfirmed reports that an admin confirmed that the managed map
+	// replaces it.
+	ReplaceConfirmed bool `json:"replace_confirmed"`
+}
+
+// OfflineStorageArea is one offline area.
+type OfflineStorageArea struct {
+	ID      string `json:"id"`
+	MaxZoom int    `json:"max_zoom"`
+	// State is one of the OfflineState constants.
+	State string `json:"state"`
+	Cells int    `json:"cells"`
+	// CellsBytes is the size of the published archives of the area's cells;
+	// a cell shared with other areas counts in full for each of them.
+	CellsBytes int64 `json:"cells_bytes"`
+}
+
+// OfflineStorageError is the error of one cell ("overview" or "6/x/y").
+type OfflineStorageError struct {
+	Cell   string         `json:"cell"`
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params"`
+	At     *time.Time     `json:"at"`
+}
+
+// OfflineStorageSettings are the settings of the offline map.
+type OfflineStorageSettings struct {
+	RefreshDays  int   `json:"refresh_days"`
+	MoveBudgetGB int64 `json:"move_budget_gb"`
+}
+
+// OfflineStorageEnv is what LoadOfflineStorage needs beyond the database.
+type OfflineStorageEnv struct {
+	// Store is the kind of the store (offlinemap.StoreKindLocal or
+	// StoreKindS3).
+	Store string
+	// Legacy reports the valid legacy archive; nil: none.
+	Legacy func(ctx context.Context) (offlinemap.LegacyInfo, bool)
+	// Settings reads the offline map settings.
+	Settings OfflineSettings
+}
+
+// LoadOfflineStorage returns the offline map part of the storage view, read
+// in one pass over the state row, the cells and the offline areas.
+func LoadOfflineStorage(ctx context.Context, q Querier, env OfflineStorageEnv) (OfflineStorage, error) {
+	out := OfflineStorage{
+		Store: env.Store, Mode: OfflineModeNone,
+		Cells:    OfflineStorageCells{Builds: []OfflineStorageBuild{}},
+		Schemas:  []OfflineStorageSchema{},
+		Areas:    []OfflineStorageArea{},
+		Errors:   []OfflineStorageError{},
+		Settings: OfflineStorageSettings{RefreshDays: env.Settings.RefreshDays(), MoveBudgetGB: env.Settings.MoveBudgetBytes() >> 30},
+	}
+	if out.Store == "" {
+		out.Store = offlinemap.StoreKindLocal
+	}
+	reason, err := OfflineWorkerState(ctx, q)
+	if err != nil {
+		return out, err
+	}
+	out.Available = reason == ""
+	if reason != "" {
+		out.UnavailableReason = &reason
+	}
+	d, err := loadOfflineViewData(ctx, q)
+	if err != nil {
+		return out, err
+	}
+	desired, err := DesiredOffline(ctx, q)
+	if err != nil {
+		return out, err
+	}
+	var confirmedAt *time.Time
+	if err := q.QueryRow(ctx, `SELECT legacy_replace_confirmed_at FROM geo_offline_state`).Scan(&confirmedAt); err != nil {
+		return out, fmt.Errorf("read offline map legacy confirmation: %w", err)
+	}
+	out.Legacy.ReplaceConfirmed = confirmedAt != nil
+	if env.Legacy != nil {
+		if info, ok := env.Legacy(ctx); ok {
+			out.Legacy.Present = true
+			out.Legacy.Path, out.Legacy.Bytes, out.Legacy.ModifiedAt = &info.Path, &info.Size, &info.ModTime
+		}
+	}
+	switch {
+	case d.overviewPublished():
+		out.Mode = OfflineModeManaged
+	case out.Legacy.Present:
+		out.Mode = OfflineModeLegacy
+	}
+
+	st := d.state
+	if st.TargetBuild != nil {
+		out.Target = &OfflineStorageTarget{Build: *st.TargetBuild, SchemaVersion: st.TargetSchema,
+			SchemaCompatible: onSchemaMajor(st.TargetSchema)}
+	}
+	out.LatestBuild = st.LatestBuild
+	if r := d.rows[offlinemap.OverviewID]; r != nil && r.Key != nil {
+		out.Overview = &OfflineStorageOverview{Bytes: d.sizes[offlinemap.OverviewID], Build: r.Build, BuiltAt: r.BuiltAt}
+	}
+
+	builds, majors := map[string]int{}, map[int]int{}
+	for name, r := range d.rows {
+		if r.Err != nil {
+			out.Errors = append(out.Errors, OfflineStorageError{Cell: name, Code: r.Err.Code, Params: r.Err.Params, At: r.Err.At})
+		}
+		if name == offlinemap.OverviewID {
+			continue
+		}
+		if r.Err != nil {
+			out.Cells.Failed++
+		}
+		if r.WorkingJobID != nil {
+			out.Cells.Working++
+		}
+		if r.Key == nil {
+			continue
+		}
+		out.Cells.Bytes += d.sizes[name]
+		if r.Build != nil {
+			builds[*r.Build]++
+		}
+		major, _ := schemaMajorOf(r.Schema)
+		majors[major]++
+	}
+	out.Cells.Desired = len(desired.Cells)
+	for c := range desired.Cells {
+		if r := d.rows[c.String()]; r != nil && r.Key != nil {
+			out.Cells.Present++
+		}
+	}
+	for b, n := range builds {
+		out.Cells.Builds = append(out.Cells.Builds, OfflineStorageBuild{Build: b, Cells: n})
+	}
+	slices.SortFunc(out.Cells.Builds, func(a, b OfflineStorageBuild) int { return strings.Compare(b.Build, a.Build) })
+	for m, n := range majors {
+		out.Schemas = append(out.Schemas, OfflineStorageSchema{Major: m, Cells: n})
+	}
+	slices.SortFunc(out.Schemas, func(a, b OfflineStorageSchema) int { return b.Major - a.Major })
+	sort.SliceStable(out.Errors, func(i, j int) bool {
+		a, b := out.Errors[i].At, out.Errors[j].At
+		switch {
+		case a == nil || b == nil:
+			if (a == nil) != (b == nil) {
+				return b == nil
+			}
+			return out.Errors[i].Cell < out.Errors[j].Cell
+		case !a.Equal(*b):
+			return a.After(*b)
+		}
+		return out.Errors[i].Cell < out.Errors[j].Cell
+	})
+	if len(out.Errors) > offlineStorageErrorsMax {
+		out.Errors = out.Errors[:offlineStorageErrorsMax]
+	}
+
+	out.Move = offlineMoveProgress(desired, d)
+
+	for _, a := range desired.Areas {
+		sa := OfflineStorageArea{ID: a.ID, MaxZoom: a.Spec.MaxZoom, State: OfflineStateOK, Cells: len(a.Cells)}
+		if len(a.Cells) > 0 {
+			s := d.cellsState(a.Spec.Ref(), a.Cells, a.RefreshRequestedAt)
+			sa.State, sa.CellsBytes = s.State, s.Bytes
+		}
+		out.Areas = append(out.Areas, sa)
+	}
+	slices.SortFunc(out.Areas, func(a, b OfflineStorageArea) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+// offlineMoveProgress counts the progress of the move in progress over the
+// overview and the desired cells, with the membership rules of the runs
+// (offlinePlan.inMove); nil when no move is in progress.
+func offlineMoveProgress(desired OfflineDesired, d offlineViewData) *OfflineStorageMove {
+	st := d.state
+	if st.MoveSince == nil {
+		return nil
+	}
+	m := &OfflineStorageMove{ToBuild: st.TargetBuild, Since: *st.MoveSince}
+	p := newOfflinePlan(desired, st, d.rows, false)
+	count := func(r *offlineCellRow, spec *offlinemap.CellSpec) {
+		switch {
+		case r == nil || r.Key == nil:
+		case p.inMove(r, spec):
+			m.Total++
+			if r.Err != nil {
+				m.Failed++
+			}
+		case r.BuiltAt != nil && !r.BuiltAt.Before(*st.MoveSince):
+			m.Total++
+			m.Done++
+		}
+	}
+	if desired.Overview {
+		count(d.rows[offlinemap.OverviewID], nil)
+	}
+	for c, spec := range desired.Cells {
+		count(d.rows[c.String()], &spec)
+	}
+	return m
 }

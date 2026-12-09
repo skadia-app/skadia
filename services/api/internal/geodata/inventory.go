@@ -26,6 +26,10 @@ type Dirs struct {
 	BRouter  string // BROUTER_SEGMENTS_DIR: 5° segments <E10_N45>.rd5
 	Routing  string // routing tiles tile_<lat>_<lon>.bin
 	Coverage string // coverage grids, one directory per layer
+	// OfflineMap is OFFLINE_MAP_DIR: the offline map's local store and the
+	// scratch space of its builds. Only the storage view and the plan
+	// totals read it.
+	OfflineMap string
 }
 
 // DirsFromVolumes maps the tasks volume directories (tasks.Config.VolumeDirs)
@@ -37,6 +41,8 @@ func DirsFromVolumes(v map[string]string) Dirs {
 		BRouter:  v[tasks.VolumeBRouter],
 		Routing:  v[tasks.VolumeRouting],
 		Coverage: v[tasks.VolumeCoverage],
+
+		OfflineMap: v[tasks.VolumeOfflineMap],
 	}
 }
 
@@ -45,7 +51,7 @@ func (d Dirs) Volumes() map[string]string {
 	out := map[string]string{}
 	for v, dir := range map[string]string{
 		tasks.VolumeOSM: d.OSM, tasks.VolumeDEM: d.DEM, tasks.VolumeBRouter: d.BRouter,
-		tasks.VolumeRouting: d.Routing, tasks.VolumeCoverage: d.Coverage,
+		tasks.VolumeRouting: d.Routing, tasks.VolumeCoverage: d.Coverage, tasks.VolumeOfflineMap: d.OfflineMap,
 	} {
 		if dir != "" {
 			out[v] = dir
