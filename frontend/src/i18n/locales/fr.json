@@ -10403,6 +10403,16 @@
       "recompute": "Mise à jour des valeurs en cours …",
       "review": "Vérifier"
     },
+    "parts": {
+      "title_one": "{{count}} partie de cette activité a une vérification des valeurs en attente",
+      "title_other": "{{count}} parties de cette activité ont des vérifications des valeurs en attente",
+      "kind": {
+        "multisportChild": "Discipline multisport",
+        "groupSecondary": "Autre appareil",
+        "groupSecondaryChild": "Discipline d'un autre appareil",
+        "fusionSource": "Source de fusion"
+      }
+    },
     "recomputePending": "Les valeurs de l'activité sont en cours de mise à jour …",
     "pollingStopped": "L'état n'est plus actualisé automatiquement",
     "deviceRule": {

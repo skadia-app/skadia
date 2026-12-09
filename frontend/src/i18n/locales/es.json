@@ -10403,6 +10403,16 @@
       "recompute": "Actualizando los valores …",
       "review": "Revisar"
     },
+    "parts": {
+      "title_one": "{{count}} parte de esta actividad tiene una comprobación de valores abierta",
+      "title_other": "{{count}} partes de esta actividad tienen comprobaciones de valores abiertas",
+      "kind": {
+        "multisportChild": "Disciplina multideporte",
+        "groupSecondary": "Otro dispositivo",
+        "groupSecondaryChild": "Disciplina de otro dispositivo",
+        "fusionSource": "Origen de fusión"
+      }
+    },
     "recomputePending": "Se están actualizando los valores de la actividad …",
     "pollingStopped": "El estado ya no se actualiza automáticamente",
     "deviceRule": {
