@@ -160,6 +160,11 @@ export interface AreaDialogProps {
    * standard; in the edit dialog its features are added to the area's.
    */
   initialPreset?: PresetKey
+  /**
+   * Features the add dialog selects in addition to its start (preset or
+   * server standard), with their requirements; only offered ones count.
+   */
+  initialFeatures?: readonly GeoFeature[]
   /** Zone of the tasks (`tasks.timezone`): a planned removal runs at the start of its day there. */
   timeZone?: string | null
   now?: Date
@@ -291,6 +296,7 @@ export default function AreaDialog({
   initialRectLabel = '',
   initialRegionIds,
   initialPreset,
+  initialFeatures,
   timeZone,
   now,
   onClose,
@@ -334,7 +340,12 @@ export default function AreaDialog({
   // The preset to start from; an empty preset (nothing of it offered) falls back to the standard.
   const startPreset = presets.find(p => p.key === initialPreset && p.features.length > 0)
   const [features, setFeatures] = useState<GeoFeature[]>(() => {
-    if (!area) return (startPreset ?? presets[0]).features
+    if (!area) {
+      const start = (startPreset ?? presets[0]).features
+      const extra = (initialFeatures ?? []).filter(f => offered.includes(f))
+      if (extra.length === 0) return start
+      return withRequirements([...start, ...extra], brouterMode).filter(f => offered.includes(f))
+    }
     if (!startPreset) return sortFeatures(area.features)
     return withRequirements([...area.features, ...startPreset.features], brouterMode)
   })

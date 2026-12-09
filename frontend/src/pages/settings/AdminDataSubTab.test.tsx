@@ -363,6 +363,40 @@ describe('AdminDataSubTab', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
   })
 
+  it('selects the feature a link names in addition to the standard, with its requirements', async () => {
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt(
+        '/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1&features=routing_badrouter',
+      ),
+    })
+    const dialog = await screen.findByRole('dialog')
+    // Standard: map and elevation data; the routing feature adds its requirement Umgebungsdaten.
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung mit Vorschlägen \(BadRouter\)/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Umgebungsdaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Kartendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).not.toBeChecked()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('warns when the feature a link names is not offered on this server', async () => {
+    mocks.caps = capabilitiesWith(['osm_import', 'dem_correction', 'coverage'])
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt(
+        '/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1&features=routing_brouter,unknown',
+      ),
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).not.toBeInTheDocument()
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'warning',
+        title:
+          'Dieser Server bietet die Funktion „Routenplanung (BRouter)“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.',
+      }),
+    )
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
   it('shrinks a rectangle from a link to the allowed size and says it came from the link', async () => {
     render(<AdminDataSubTab />, { wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=0,40,10,44') })
     const dialog = await screen.findByRole('dialog')

@@ -1,8 +1,16 @@
 // Link from the route planner's "no routing data" notice to the Daten tab:
-// opens the add dialog on a rectangle around the points without data.
-import type { GeoBBox } from '@/api/geodata'
+// opens the add dialog on a rectangle around the points without data, with
+// the routing feature of the router that found no data.
+import type { GeoBBox, GeoFeature } from '@/api/geodata'
+import type { RoutingEngine } from '@/hooks/useRoutePlanner'
 import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
 import { clampBBox } from '@/components/geodata/BBoxPicker'
+
+/** Feature of an area that gives a router its routing data. */
+export const ROUTING_ENGINE_FEATURE: Readonly<Record<RoutingEngine, GeoFeature>> = {
+  badrouter: 'routing_badrouter',
+  brouter: 'routing_brouter',
+}
 
 /** Margin in degrees around the points without routing data. */
 export const ROUTING_DATA_MARGIN_DEG = 0.2
@@ -40,11 +48,16 @@ export function routingDataBBox(points: readonly (readonly [number, number])[]):
 
 /**
  * Address of the Daten tab that opens the add dialog on the rectangle around
- * `points` (parameters `add=bbox&bbox=w,s,e,n`, read by the Daten tab). Null
+ * `points`, with the routing feature of `engine` selected (parameters
+ * `add=bbox&bbox=w,s,e,n&features=<feature>`, read by the Daten tab). Null
  * when no rectangle results.
  */
-export function routingDataAdminLink(points: readonly (readonly [number, number])[]): string | null {
+export function routingDataAdminLink(
+  points: readonly (readonly [number, number])[],
+  engine: RoutingEngine,
+): string | null {
   const b = routingDataBBox(points)
   if (!b) return null
-  return `${GEODATA_ADMIN_PATH}&add=bbox&bbox=${[b.min_lon, b.min_lat, b.max_lon, b.max_lat].join(',')}`
+  const bbox = [b.min_lon, b.min_lat, b.max_lon, b.max_lat].join(',')
+  return `${GEODATA_ADMIN_PATH}&add=bbox&bbox=${bbox}&features=${ROUTING_ENGINE_FEATURE[engine]}`
 }

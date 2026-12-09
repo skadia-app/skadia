@@ -1,13 +1,19 @@
 // Notice of the route planner panel when a route could not be calculated:
 // says why (no way, no routing data, routing service down, took too long,
 // other error) and, for a failed segment, offers to draw it offroad instead.
-// Without routing data, admins get a link that adds the area in the Daten tab.
+// Without routing data, the notice names the router that has none, and
+// admins get a link that adds the area with that router's feature in the
+// Daten tab.
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { RouteWaypoint } from '@/api/routes'
-import type { RouteCalculationError, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
+import { featureLabel } from '@/components/geodata/geodataLabels'
+import type { RouteCalculationError, RoutingEngine, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
 import { useUser } from '@/providers/UserProvider'
-import { routingDataAdminLink } from './routingDataLink'
+import { ROUTING_ENGINE_FEATURE, routingDataAdminLink } from './routingDataLink'
+
+/** Names of the routers, as on the router switch of the panel. */
+const ROUTER_NAME: Record<RoutingEngine, string> = { badrouter: 'BadRouter', brouter: 'BRouter' }
 
 /** i18n keys of the title and the explanation per failure. */
 const FAILURE_TEXT: Record<RoutingFailureStatus, { title: string; description: string }> = {
@@ -56,11 +62,16 @@ export default function RouteFailureNotice({
 
   // Admins can add the missing area: the link opens the Daten tab on it.
   const adminLink =
-    isAdmin && error.kind === 'routing' && error.status === 'no_data' ? routingDataAdminLink(error.noDataPoints) : null
+    isAdmin && error.kind === 'routing' && error.status === 'no_data'
+      ? routingDataAdminLink(error.noDataPoints, error.engine)
+      : null
 
   const text =
     error.kind === 'routing'
-      ? { title: t(FAILURE_TEXT[error.status].title), description: t(FAILURE_TEXT[error.status].description) }
+      ? {
+          title: t(FAILURE_TEXT[error.status].title, { router: ROUTER_NAME[error.engine] }),
+          description: t(FAILURE_TEXT[error.status].description),
+        }
       : { title: error.message, description: null }
   const segment: SegmentKey | null =
     error.kind === 'routing' && error.source === 'segment'
@@ -74,10 +85,11 @@ export default function RouteFailureNotice({
       className="mx-3 mb-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5"
     >
       <p className="text-xs text-amber-800 dark:text-amber-300 font-medium mb-2">{text.title}</p>
-      {adminLink ? (
+      {adminLink && error.kind === 'routing' ? (
         <p className="text-[10px] text-amber-600 dark:text-amber-400 mb-2.5">
           <Trans
             i18nKey="routePlanner.panel.failure.noDataAdminDescription"
+            values={{ feature: featureLabel(ROUTING_ENGINE_FEATURE[error.engine]) }}
             components={{ a: <Link to={adminLink} className="text-accent-DEFAULT hover:underline" /> }}
           />
         </p>

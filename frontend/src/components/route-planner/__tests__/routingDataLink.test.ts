@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
+import { PREFILL_ADD_PARAM, PREFILL_FEATURES_PARAM, parseFeaturesParam } from '@/pages/settings/AdminDataSubTab'
 import { ROUTING_DATA_MARGIN_DEG, routingDataAdminLink, routingDataBBox } from '../routingDataLink'
 
 describe('routingDataBBox', () => {
@@ -43,11 +44,23 @@ describe('routingDataBBox', () => {
 })
 
 describe('routingDataAdminLink', () => {
-  it('opens the add dialog of the Daten tab on the rectangle', () => {
-    expect(routingDataAdminLink([[47.1, 11.1]])).toBe(`${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3`)
+  it('opens the add dialog of the Daten tab on the rectangle with the feature of the router', () => {
+    expect(routingDataAdminLink([[47.1, 11.1]], 'badrouter')).toBe(
+      `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3&features=routing_badrouter`,
+    )
+    expect(routingDataAdminLink([[47.1, 11.1]], 'brouter')).toBe(
+      `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3&features=routing_brouter`,
+    )
+  })
+
+  it('names features the Daten tab reads', () => {
+    const link = routingDataAdminLink([[47.1, 11.1]], 'brouter') ?? ''
+    const params = new URLSearchParams(link.slice(link.indexOf('?')))
+    expect(params.get(PREFILL_ADD_PARAM)).toBe('bbox')
+    expect(parseFeaturesParam(params.get(PREFILL_FEATURES_PARAM))).toEqual(['routing_brouter'])
   })
 
   it('is null when no rectangle results', () => {
-    expect(routingDataAdminLink([])).toBeNull()
+    expect(routingDataAdminLink([], 'badrouter')).toBeNull()
   })
 })
