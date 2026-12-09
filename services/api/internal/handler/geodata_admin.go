@@ -587,43 +587,20 @@ func (g *GeodataHandler) PatchArea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	p := geodata.AreaPatch{
+	edit := geodata.EditRequest{
+		Features:         req.Features,
 		Categories:       req.Categories,
 		AutoUpdate:       req.AutoUpdate,
 		Label:            req.Label,
 		ConfirmRemoveOSM: r.URL.Query().Get("confirm") == "true",
 	}
-	if req.Features != nil {
-		cur, err := geodata.GetArea(ctx, g.DB, id)
-		if err != nil {
-			writeGeodataError(w, r, err)
-			return
-		}
-		fs, err := geodata.ValidateFeatures(req.Features, nil)
-		if err != nil {
-			writeGeodataError(w, r, err)
-			return
-		}
-		var added []geodata.Feature
-		for _, f := range fs {
-			if !cur.HasFeature(f) {
-				added = append(added, f)
-			}
-		}
-		if g.Configured != nil {
-			if err := geodata.CheckOffered(added, g.Configured); err != nil {
-				writeGeodataError(w, r, err)
-				return
-			}
-		}
-		p.Features = fs
-	}
-	a, err := geodata.PatchArea(ctx, g.DB, id, p, geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck})
+	a, err := geodata.EditArea(ctx, g.DB, id, edit, g.Configured,
+		geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck})
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	if (req.Features != nil || req.Categories != nil) && a.Pending() {
+	if edit.ChangesFeatures() && a.Pending() {
 		g.requestRun(ctx)
 	}
 	g.writeArea(w, r, http.StatusOK, a.ID)

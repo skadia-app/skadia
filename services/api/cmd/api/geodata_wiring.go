@@ -55,6 +55,7 @@ type geodataRuntime struct {
 	reconciler *geodata.Reconciler
 	refresher  *geodata.Refresher
 	rebuilder  *geodata.DerivedRebuilder
+	changer    *geodata.AreaChanger
 	gate       *geodata.AdoptionGate
 	// inventory records grid files geo_artifacts does not know yet; one
 	// instance for the reconcile run start and, on the process that adopts
@@ -65,7 +66,7 @@ type geodataRuntime struct {
 }
 
 // newGeodataRuntime wires the reload hooks, the steps of applying areas,
-// the two geodata tasks and the API handler.
+// the geodata tasks and the API handler.
 func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	pool := d.db.Pool
 	dirs := geodata.DirsFromVolumes(taskVolumeDirs(d.cfg))
@@ -165,6 +166,7 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		rebuilder: geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{
 			DB: pool, Policy: policy, Versions: versions,
 		}),
+		changer:   geodata.NewAreaChanger(geodata.ChangeAreaConfig{DB: pool, Configured: configured}),
 		gate:      gate,
 		inventory: inventory,
 		handler: &handler.GeodataHandler{
@@ -203,14 +205,15 @@ func geodataAdopted(gate *geodata.AdoptionGate, q geodata.Querier) func(context.
 	}
 }
 
-// registerGeodataTasks registers geodata.reconcile, geodata.refresh and
-// geodata.rebuild_derived; all stay disabled until the existing
-// installation was adopted.
+// registerGeodataTasks registers geodata.reconcile, geodata.refresh,
+// geodata.rebuild_derived and geodata.change_area; all stay disabled until
+// the existing installation was adopted.
 func registerGeodataTasks(register func(tasks.Definition), rec *geodata.Reconciler, ref *geodata.Refresher,
-	reb *geodata.DerivedRebuilder, gate *geodata.AdoptionGate) {
+	reb *geodata.DerivedRebuilder, chg *geodata.AreaChanger, gate *geodata.AdoptionGate) {
 	register(geodata.ReconcileDefinition(rec, gate))
 	register(geodata.RefreshDefinition(ref, gate))
 	register(geodata.RebuildDerivedDefinition(reb, gate))
+	register(geodata.ChangeAreaDefinition(chg, gate))
 }
 
 // adoptsGeodata reports whether this process adopts the existing
