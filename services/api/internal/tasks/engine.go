@@ -180,6 +180,15 @@ type SystemFailure struct {
 	ErrorText string
 }
 
+// UserRun describes the end of a user-scope run its owner is told about.
+type UserRun struct {
+	JobID   string
+	UserID  string
+	TaskKey string
+	JobType string
+	Failed  bool // final failure; false = completed
+}
+
 // Hooks are injected by main.go.
 type Hooks struct {
 	// NotifySystemFailure runs inside the completion transaction on the
@@ -188,6 +197,13 @@ type Hooks struct {
 	// caller only through the reaper, so implementations should not fail
 	// for best-effort reasons.
 	NotifySystemFailure func(ctx context.Context, tx pgx.Tx, f SystemFailure) error
+	// NotifyUserRun runs inside the completion transaction when a user-scope
+	// run ends in a way its owner is told about: a success, unless an event
+	// started the run without the owner asking, and a final failure (not a
+	// cancellation, a retry, a skip or a shutdown, and not a failure the
+	// task reported as NotifiedError). It runs in a savepoint: an error is
+	// logged and rolled back without rolling back the completion.
+	NotifyUserRun func(ctx context.Context, tx pgx.Tx, r UserRun) error
 	// Resumable reports whether an orphaned legacy job may be resumed
 	// (type list, age limit, capabilities). nil = none.
 	Resumable func(job LegacyJob) bool

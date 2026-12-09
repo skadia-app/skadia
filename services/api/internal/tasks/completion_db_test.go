@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -201,4 +203,161 @@ func TestEngine_NotifiedFailureSkipsGenericNotification(t *testing.T) {
 	if s := env.schedule(nID); s.ConsecutiveFailures != 1 || s.LastError == nil || *s.LastError != "refused" {
 		t.Fatalf("schedule = %+v", s)
 	}
+}
+
+// The owner of a user-scope run hears of its success and of its final
+// failure, in the completion transaction; skips, cancellations and failures
+// the task notified itself stay silent, and user runs never reach the
+// admins' failure hook.
+func TestEngine_UserRunNotifiesOwner(t *testing.T) {
+	env := newEngineTestEnv(t)
+	user := func(d *Definition) { d.Scope = ScopeUser; d.UserSchedulable = true }
+	var gotUser sync.Map
+	ok := env.register("u_ok", func(_ context.Context, rc RunContext) error {
+		gotUser.Store(rc.JobID, rc.UserID)
+		return nil
+	}, user, func(d *Definition) { d.JobType = env.key("u_ok_job") })
+	fails := env.register("u_fail", func(context.Context, RunContext) error { return errors.New("boom") }, user)
+	skips := env.register("u_skip", func(context.Context, RunContext) error {
+		return &SkippedError{Reason: "no_matching_activities", Final: true}
+	}, user)
+	notified := env.register("u_notified", func(context.Context, RunContext) error {
+		return NotifiedError(errors.New("told"))
+	}, user)
+	cancelled := env.register("u_cancel", func(ctx context.Context, _ RunContext) error { <-ctx.Done(); return ctx.Err() }, user)
+	system := env.register("s_fail", func(context.Context, RunContext) error { return errors.New("boom") })
+
+	owner := env.evUser()
+	at := time.Now().Add(-time.Second)
+	once := Timing{Kind: KindOnce, RunAt: &at}
+	ids := map[string]string{}
+	for _, d := range []*Definition{ok, fails, skips, notified, cancelled} {
+		ids[d.Key] = env.evUserSchedule(owner, d.Key, once, dueNow())
+	}
+	sysID := env.insertSchedule(system.Key, Timing{}, dueNow())
+
+	a := env.engine("a")
+	var n notices
+	a.hooks.NotifyUserRun = n.hook
+	var sysMu sync.Mutex
+	var sys []SystemFailure
+	a.hooks.NotifySystemFailure = func(_ context.Context, _ pgx.Tx, f SystemFailure) error {
+		sysMu.Lock()
+		defer sysMu.Unlock()
+		sys = append(sys, f)
+		return nil
+	}
+	ctx := context.Background()
+	a.claimPass(ctx)
+	waitFor(t, "cancellable run", func() bool { return len(env.runs(ids[cancelled.Key])) == 1 })
+	if err := a.CancelRun(ctx, env.runs(ids[cancelled.Key])[0].id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "all runs ended", func() bool {
+		for _, id := range append([]string{sysID}, ids[ok.Key], ids[fails.Key], ids[skips.Key], ids[notified.Key], ids[cancelled.Key]) {
+			if r := env.runs(id); len(r) != 1 || r[0].status == "running" {
+				return false
+			}
+		}
+		return !env.schedule(ids[cancelled.Key]).Enabled && env.schedule(sysID).LastStatus != nil
+	})
+
+	okRun := env.runs(ids[ok.Key])[0].id
+	if v, _ := gotUser.Load(okRun); v != owner {
+		t.Fatalf("RunContext.UserID = %v, want %s", v, owner)
+	}
+	var rowUser string
+	if err := env.pool.QueryRow(ctx, `SELECT user_id FROM background_jobs WHERE id = $1::uuid`, okRun).Scan(&rowUser); err != nil || rowUser != owner {
+		t.Fatalf("run row user = %s, %v", rowUser, err)
+	}
+	byTask := map[string]UserRun{}
+	for _, r := range n.all() {
+		if _, dup := byTask[r.TaskKey]; dup {
+			t.Fatalf("notified twice for %s", r.TaskKey)
+		}
+		byTask[r.TaskKey] = r
+	}
+	if len(byTask) != 2 {
+		t.Fatalf("notices = %+v", n.all())
+	}
+	if r := byTask[ok.Key]; r.JobID != okRun || r.UserID != owner || r.JobType != ok.JobType || r.Failed {
+		t.Fatalf("success notice = %+v", r)
+	}
+	if r := byTask[fails.Key]; r.JobID != env.runs(ids[fails.Key])[0].id || r.UserID != owner || r.JobType != fails.JobType || !r.Failed {
+		t.Fatalf("failure notice = %+v", r)
+	}
+	sysMu.Lock()
+	defer sysMu.Unlock()
+	if len(sys) != 1 || sys[0].TaskKey != system.Key {
+		t.Fatalf("system notifications = %+v", sys)
+	}
+}
+
+// A failing owner notification is best effort: the completion commits.
+func TestEngine_UserNotificationFailureKeepsCompletion(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.register("u_notifyfail", func(context.Context, RunContext) error { return nil },
+		func(d *Definition) { d.Scope = ScopeUser; d.UserSchedulable = true })
+	at := time.Now().Add(-time.Second)
+	id := env.evUserSchedule(env.evUser(), def.Key, Timing{Kind: KindOnce, RunAt: &at}, dueNow())
+	a := env.engine("a")
+	var calls atomic.Int32
+	a.hooks.NotifyUserRun = func(ctx context.Context, tx pgx.Tx, _ UserRun) error {
+		calls.Add(1)
+		_, err := tx.Exec(ctx, `SELECT 1/0`)
+		return err
+	}
+	a.claimPass(context.Background())
+	waitFor(t, "completed run", func() bool { r := env.runs(id); return len(r) == 1 && r[0].status == "completed" })
+	if s := env.schedule(id); s.Enabled || s.LastStatus == nil || *s.LastStatus != "completed" || calls.Load() != 1 {
+		t.Fatalf("schedule = %+v, calls = %d", s, calls.Load())
+	}
+}
+
+// evUser inserts a user for user-scope schedules of this test; the cleanup
+// deletes it (and with it its schedules).
+func (env *engineTestEnv) evUser() string {
+	env.t.Helper()
+	id := uuid.NewString()
+	if _, err := env.pool.Exec(context.Background(),
+		`INSERT INTO users (id, username) VALUES ($1::uuid, $2)`, id, env.prefix+"-"+id[:8]); err != nil {
+		env.t.Fatalf("insert user: %v", err)
+	}
+	env.t.Cleanup(func() {
+		_, _ = env.pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1::uuid`, id)
+	})
+	return id
+}
+
+// evUserSchedule adds a user-scope schedule of key owned by userID.
+func (env *engineTestEnv) evUserSchedule(userID, key string, timing Timing, next *time.Time) string {
+	env.t.Helper()
+	timing = timing.Normalize("UTC", time.Now())
+	args := append([]any{key, userID, next}, timingArgs(timing)...)
+	var id string
+	if err := env.pool.QueryRow(context.Background(), `
+		INSERT INTO task_schedules (task_key, scope, user_id, next_run_at, `+timingColumns+`)
+		VALUES ($1, 'user', $2::uuid, $3, `+timingValuesClause(4)+`) RETURNING id::text`, args...).Scan(&id); err != nil {
+		env.t.Fatalf("insert user schedule: %v", err)
+	}
+	return id
+}
+
+// notices records NotifyUserRun calls.
+type notices struct {
+	mu   sync.Mutex
+	list []UserRun
+}
+
+func (n *notices) hook(_ context.Context, _ pgx.Tx, r UserRun) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.list = append(n.list, r)
+	return nil
+}
+
+func (n *notices) all() []UserRun {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]UserRun(nil), n.list...)
 }
