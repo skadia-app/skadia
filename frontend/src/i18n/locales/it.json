@@ -3076,7 +3076,8 @@
       "setIntensity": "Imposta intensità",
       "setExcludeFromStats": "Escludi dalle statistiche",
       "setExcludeFromHeatmap": "Escludi dalla Heatmap",
-      "setHideMap": "Nascondi mappa"
+      "setHideMap": "Nascondi mappa",
+      "runTask": "Avvia operazione"
     },
     "actionParams": {
       "chooseGear": "Scegli attrezzatura...",
@@ -3096,7 +3097,16 @@
       "noInclude": "No (includi)",
       "yesHideMap": "Sì (nascondi mappa)",
       "noShowMap": "No (mostra mappa)",
-      "hideMapWarning": "Attenzione: questa azione nasconde la mappa in modo permanente. Verifica che le condizioni siano corrette."
+      "hideMapWarning": "Attenzione: questa azione nasconde la mappa in modo permanente. Verifica che le condizioni siano corrette.",
+      "runTaskSchedule": "Operazione pianificata",
+      "chooseSchedule": "Scegli un'operazione pianificata...",
+      "scheduleMissingOption": "Non più disponibile",
+      "scheduleMissingWarning": "Questa operazione pianificata non esiste più. Scegline un'altra, altrimenti la regola non avvia nulla.",
+      "scheduleDisabledOption": "{{name}} (disattivata)",
+      "scheduleDisabledWarning": "«{{name}}» è disattivata. La regola la avvia solo dopo che l'avrai riattivata nel Workshop.",
+      "noSchedules": "Non hai ancora un'operazione pianificata che una regola possa avviare. In «{{page}}» scegli «Pianifica regolarmente» e crea una pianificazione «solo tramite regole o manualmente».",
+      "runTaskHint": "Avvia l'operazione all'import e dopo Enrichment, non con «Applica regole» né durante la rielaborazione. La regola ci prova al massimo una volta all'ora; l'operazione stessa riparte solo dopo il suo intervallo minimo. Se è già prevista un'esecuzione della stessa operazione, la regola non ne avvia un'altra.",
+      "runTaskNeverFires": "Questa regola viene eseguita «{{trigger}}». Così l'azione non avvia mai un'operazione, solo all'import e dopo Enrichment."
     },
     "validation": {
       "chooseGear": "scegli attrezzatura",
@@ -3112,7 +3122,8 @@
       "taxonomyConditionValueRequired": "La condizione di tassonomia richiede almeno un valore nel gruppo {{index}}",
       "numericConditionValueRequired": "La condizione numerica richiede un valore numerico valido nel gruppo {{index}}",
       "numericConditionValueRequiredInBranch": "La condizione numerica richiede un valore numerico valido nel ramo «Altrimenti se» {{branch}}, gruppo {{index}}",
-      "duplicateSportSelection": "La selezione sport contiene duplicati nel gruppo {{index}}"
+      "duplicateSportSelection": "La selezione sport contiene duplicati nel gruppo {{index}}",
+      "chooseSchedule": "Scegli un'operazione pianificata"
     },
     "errors": {
       "actionsConflict": "Le azioni sono in conflitto",

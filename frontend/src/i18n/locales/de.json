@@ -3076,7 +3076,8 @@
       "setIntensity": "Intensität setzen",
       "setExcludeFromStats": "Aus Statistiken ausschließen",
       "setExcludeFromHeatmap": "Aus Heatmap ausschließen",
-      "setHideMap": "Karte verstecken"
+      "setHideMap": "Karte verstecken",
+      "runTask": "Aufgabe starten"
     },
     "actionParams": {
       "chooseGear": "Ausrüstung wählen...",
@@ -3096,7 +3097,16 @@
       "noInclude": "Nein (einschließen)",
       "yesHideMap": "Ja (Karte verstecken)",
       "noShowMap": "Nein (Karte anzeigen)",
-      "hideMapWarning": "Achtung: Diese Aktion versteckt die Karte dauerhaft. Prüfe ob die Bedingungen korrekt sind."
+      "hideMapWarning": "Achtung: Diese Aktion versteckt die Karte dauerhaft. Prüfe ob die Bedingungen korrekt sind.",
+      "runTaskSchedule": "Geplante Aufgabe",
+      "chooseSchedule": "Geplante Aufgabe wählen...",
+      "scheduleMissingOption": "Nicht mehr vorhanden",
+      "scheduleMissingWarning": "Diese geplante Aufgabe gibt es nicht mehr. Wähle eine andere, sonst startet die Regel nichts.",
+      "scheduleDisabledOption": "{{name}} (deaktiviert)",
+      "scheduleDisabledWarning": "„{{name}}“ ist deaktiviert. Die Regel startet sie erst, wenn du sie in der Werkstatt wieder aktivierst.",
+      "noSchedules": "Du hast noch keine geplante Aufgabe, die eine Regel starten kann. Wähle unter „{{page}}“ die Option „Regelmäßig planen“ und lege einen Zeitplan „nur durch Regeln oder von Hand“ an.",
+      "runTaskHint": "Startet die Aufgabe beim Import und nach Enrichment, nicht bei „Regeln anwenden“ und nicht beim Neu verarbeiten. Die Regel versucht das höchstens einmal pro Stunde; die Aufgabe selbst läuft erst nach ihrem Mindestabstand wieder. Steht schon ein Lauf derselben Aufgabe an, startet die Regel keinen weiteren.",
+      "runTaskNeverFires": "Diese Regel läuft bei „{{trigger}}“. Dabei startet die Aktion nie eine Aufgabe, nur beim Import und nach Enrichment."
     },
     "validation": {
       "chooseGear": "Ausrüstung wählen",
@@ -3112,7 +3122,8 @@
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
       "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
       "numericConditionValueRequiredInBranch": "Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ {{branch}}, Gruppe {{index}}",
-      "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}"
+      "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}",
+      "chooseSchedule": "Geplante Aufgabe wählen"
     },
     "errors": {
       "actionsConflict": "Aktionen widersprechen sich",

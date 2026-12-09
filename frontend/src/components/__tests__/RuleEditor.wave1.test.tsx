@@ -8,6 +8,11 @@ import { i18n } from '@/i18n/i18n'
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'de', units: 'metric' }),
+  useCurrentUserId: () => 'user-1',
+}))
+vi.mock('@/api/tasks', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tasks')>()),
+  fetchUserTaskSchedules: vi.fn(async () => []),
 }))
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
 vi.mock('@/api/hardware', () => ({ fetchDevices: vi.fn(async () => []) }))

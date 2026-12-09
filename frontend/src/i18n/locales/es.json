@@ -3076,7 +3076,8 @@
       "setIntensity": "Definir intensidad",
       "setExcludeFromStats": "Excluir de estadísticas",
       "setExcludeFromHeatmap": "Excluir de Heatmap",
-      "setHideMap": "Ocultar mapa"
+      "setHideMap": "Ocultar mapa",
+      "runTask": "Iniciar tarea"
     },
     "actionParams": {
       "chooseGear": "Elegir equipo...",
@@ -3096,7 +3097,16 @@
       "noInclude": "No (incluir)",
       "yesHideMap": "Sí (ocultar mapa)",
       "noShowMap": "No (mostrar mapa)",
-      "hideMapWarning": "Atención: esta acción oculta el mapa de forma permanente. Comprueba que las condiciones sean correctas."
+      "hideMapWarning": "Atención: esta acción oculta el mapa de forma permanente. Comprueba que las condiciones sean correctas.",
+      "runTaskSchedule": "Tarea programada",
+      "chooseSchedule": "Elegir tarea programada...",
+      "scheduleMissingOption": "Ya no disponible",
+      "scheduleMissingWarning": "Esta tarea programada ya no existe. Elige otra; de lo contrario la regla no inicia nada.",
+      "scheduleDisabledOption": "{{name}} (desactivada)",
+      "scheduleDisabledWarning": "«{{name}}» está desactivada. La regla solo la inicia cuando la vuelvas a activar en el Taller.",
+      "noSchedules": "Todavía no tienes ninguna tarea programada que una regla pueda iniciar. En «{{page}}» elige «Programar con regularidad» y crea una programación «solo mediante reglas o a mano».",
+      "runTaskHint": "Inicia la tarea al importar y después de Enrichment, no con «Aplicar reglas» ni al reprocesar. La regla lo intenta como máximo una vez por hora; la tarea en sí solo se vuelve a ejecutar tras su intervalo mínimo. Si ya hay una ejecución pendiente de la misma tarea, la regla no inicia otra.",
+      "runTaskNeverFires": "Esta regla se ejecuta «{{trigger}}». Entonces la acción nunca inicia una tarea, solo al importar y después de Enrichment."
     },
     "validation": {
       "chooseGear": "elegir equipo",
@@ -3112,7 +3122,8 @@
       "taxonomyConditionValueRequired": "La condición de taxonomía necesita al menos un valor en el grupo {{index}}",
       "numericConditionValueRequired": "La condición numérica necesita un valor numérico válido en el grupo {{index}}",
       "numericConditionValueRequiredInBranch": "La condición numérica necesita un valor numérico válido en la rama «Si no, si» {{branch}}, grupo {{index}}",
-      "duplicateSportSelection": "La selección de deporte contiene duplicados en el grupo {{index}}"
+      "duplicateSportSelection": "La selección de deporte contiene duplicados en el grupo {{index}}",
+      "chooseSchedule": "Elegir una tarea programada"
     },
     "errors": {
       "actionsConflict": "Las acciones se contradicen",
