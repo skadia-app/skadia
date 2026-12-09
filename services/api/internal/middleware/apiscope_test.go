@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -277,6 +278,52 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 	} {
 		if _, ok := policy[key(rt.method, rt.pattern)]; !ok {
 			t.Errorf("kept endpoint %s %s is missing from the policy", rt.method, rt.pattern)
+		}
+	}
+}
+
+// TestDefaultAPIScopePolicy_BackgroundJobs checks the policy of the
+// background job routes: the bulk recompute of the caller's activities is
+// open to activities keys, the database job list needs admin:ops, and the
+// user's own schedules and runs stay reachable with a session only.
+func TestDefaultAPIScopePolicy_BackgroundJobs(t *testing.T) {
+	policy := middleware.DefaultAPIScopePolicy()
+	key := func(method, pattern string) middleware.RouteKey {
+		return middleware.RouteKey{Method: method, Pattern: middleware.NormalizeChiPattern(pattern)}
+	}
+	for _, rt := range []struct {
+		method, pattern string
+		scope           string
+		admin           bool
+	}{
+		{http.MethodPost, "/api/v1/activities/recompute-all", middleware.ScopeActivitiesWrite, false},
+		{http.MethodGet, "/api/v1/activities/recompute-status", middleware.ScopeActivitiesRead, false},
+		{http.MethodPost, "/api/v1/admin/activities/recompute-all", middleware.ScopeAdminOps, true},
+		{http.MethodGet, "/api/v1/admin/activities/recompute-status", middleware.ScopeAdminOps, true},
+		{http.MethodGet, "/api/v1/admin/task-db-jobs", middleware.ScopeAdminOps, true},
+	} {
+		rule, ok := policy[key(rt.method, rt.pattern)]
+		if !ok {
+			t.Errorf("%s %s missing from the policy", rt.method, rt.pattern)
+			continue
+		}
+		if rule.IsAdminRoute != rt.admin || !slices.Equal(rule.AnyOf, []string{rt.scope}) {
+			t.Errorf("%s %s = %+v, want %s (admin %v)", rt.method, rt.pattern, rule, rt.scope, rt.admin)
+		}
+	}
+	for _, rt := range []struct{ method, pattern string }{
+		{http.MethodGet, "/api/v1/tasks"},
+		{http.MethodGet, "/api/v1/task-schedules"},
+		{http.MethodPost, "/api/v1/task-schedules"},
+		{http.MethodPost, "/api/v1/task-schedules/preview"},
+		{http.MethodPatch, "/api/v1/task-schedules/{id}"},
+		{http.MethodDelete, "/api/v1/task-schedules/{id}"},
+		{http.MethodPost, "/api/v1/task-schedules/{id}/run-now"},
+		{http.MethodGet, "/api/v1/task-runs"},
+		{http.MethodPost, "/api/v1/task-runs/{id}/cancel"},
+	} {
+		if _, ok := policy[key(rt.method, rt.pattern)]; ok {
+			t.Errorf("%s %s must not be reachable with an API key", rt.method, rt.pattern)
 		}
 	}
 }

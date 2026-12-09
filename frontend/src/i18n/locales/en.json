@@ -10166,6 +10166,7 @@
       "not_running": "The run has already ended.",
       "not_cancellable": "This run cannot be cancelled.",
       "run_now_refused": "The task cannot be started right now.",
+      "run_now_not_offered": "This schedule only runs after map data updates and cannot be started by hand.",
       "run_at_in_past": "The time lies in the past. Choose a later one.",
       "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
       "body_too_large": "The request is too large.",

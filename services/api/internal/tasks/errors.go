@@ -107,4 +107,7 @@ const (
 	// of it; 422 with details {"min_gap_s", "conflict": "last_run" |
 	// "pending_once"}.
 	ErrCodeOnceTooClose = "once_too_close"
+	// ErrCodeRunNowNotOffered refuses run-now on an event schedule: it runs
+	// when its event arrives, a full run is a direct start; 409.
+	ErrCodeRunNowNotOffered = "run_now_not_offered"
 )

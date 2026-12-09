@@ -84,12 +84,41 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 		EventMinInterval: recomputeEventMinInterval,
 		EventKeys:        []string{RecomputeEventKey},
 		ScheduleKinds:    []string{tasks.KindOnce, tasks.KindCalendar},
+		NeedsVolumes:     h.recomputeVolumes(),
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := parseRecomputeParams(raw)
 			return err
 		},
 		Run: h.runRecomputeTask,
 	}
+}
+
+// recomputeVolumes returns the shared volumes a worker needs for a bulk
+// recompute, in the order of tasks.AllVolumes. A bulk recompute must give
+// the same result whichever worker runs it:
+//   - routing, when this server matches tracks against routing tiles
+//     (GraphManager): the track analysis (surfaces, difficulty) prefers the
+//     tiles and falls back to another match without them. The disk guard
+//     then also watches the tile volume, although the run writes nothing
+//     there; it stops a run only below half the reserve, an emergency for
+//     the whole host.
+//   - library, when originals can be stored locally: every activity's
+//     original is read through ShadowFS (loadOriginalActivityFile), which
+//     serves a file stored with storage_backend 'local' from the library
+//     directory, and the run refreshes the library paths of the activities
+//     there (refreshActivityFilePathBestEffort). Local files exist whenever a
+//     library directory is configured, also next to an object store (files
+//     written before a switch of the storage backend). Without one every
+//     original lives in the object store, which every worker reaches.
+func (h *Handler) recomputeVolumes() []string {
+	var vols []string
+	if h.GraphManager != nil {
+		vols = append(vols, tasks.VolumeRouting)
+	}
+	if h.Config != nil && (h.Config.LibraryBasePath != "" || h.Config.StorageBackend == "local") {
+		vols = append(vols, tasks.VolumeLibrary)
+	}
+	return vols
 }
 
 // recomputeParams is the JSON shape of database.ReprocessFilter as a user

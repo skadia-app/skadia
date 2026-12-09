@@ -17,6 +17,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -89,8 +90,52 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if def.ValidateParams == nil || def.Run == nil {
 		t.Fatal("ValidateParams or Run missing")
 	}
+	if def.NeedsVolumes != nil {
+		t.Fatalf("volumes without storage config = %v", def.NeedsVolumes)
+	}
 	// The catalogue accepts it.
 	tasks.NewCatalog().Register(def)
+}
+
+// A worker claims the bulk recompute only when it gives the same result as
+// any other: it can read the originals (with a local store, or a library
+// directory next to an object store, that is the library volume; originals
+// in the object store alone need none) and, when the server matches tracks
+// against routing tiles, it has the tiles.
+func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
+	library := &HandlerConfig{StorageBackend: "local", LibraryBasePath: "/data/library"}
+	objectStore := &HandlerConfig{StorageBackend: "s3"}
+	graph := &routing.GraphManager{}
+	for _, tc := range []struct {
+		name  string
+		cfg   *HandlerConfig
+		graph *routing.GraphManager
+		want  []string
+	}{
+		{"no config", nil, nil, nil},
+		{"object store only", objectStore, nil, nil},
+		{"local store", library, nil, []string{tasks.VolumeLibrary}},
+		{"object store with library", &HandlerConfig{StorageBackend: "s3", LibraryBasePath: "/data/library"}, nil, []string{tasks.VolumeLibrary}},
+		{"local store without path", &HandlerConfig{StorageBackend: "local"}, nil, []string{tasks.VolumeLibrary}},
+		{"routing tiles, object store", objectStore, graph, []string{tasks.VolumeRouting}},
+		{"routing tiles and library", library, graph, []string{tasks.VolumeRouting, tasks.VolumeLibrary}},
+	} {
+		def := (&Handler{Config: tc.cfg, GraphManager: tc.graph}).RecomputeTaskDefinition()
+		if !slices.Equal(def.NeedsVolumes, tc.want) {
+			t.Errorf("%s: volumes = %v, want %v", tc.name, def.NeedsVolumes, tc.want)
+		}
+		// Canonical order: a subsequence of tasks.AllVolumes.
+		i := 0
+		for _, v := range tasks.AllVolumes {
+			if i < len(def.NeedsVolumes) && def.NeedsVolumes[i] == v {
+				i++
+			}
+		}
+		if i != len(def.NeedsVolumes) {
+			t.Errorf("%s: volumes %v not in the order of %v", tc.name, def.NeedsVolumes, tasks.AllVolumes)
+		}
+		tasks.NewCatalog().Register(def)
+	}
 }
 
 func TestParseRecomputeParams(t *testing.T) {

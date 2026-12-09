@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -152,9 +154,15 @@ type legacyResumeHooks struct {
 	resume    func(tasks.LegacyJob)
 }
 
+// hooks returns the engine hooks of the server process: the notifications
+// of failed system runs and of ended user runs, the owner check at the
+// claim of a user schedule (an inactive or deleted account runs nothing),
+// and the forwarded resume hooks.
 func (l *legacyResumeHooks) hooks() tasks.Hooks {
 	return tasks.Hooks{
 		NotifySystemFailure: tasks.NotifyAdminsOfSystemFailure,
+		NotifyUserRun:       notifyUserRunOwner,
+		UserPermitted:       tasks.OwnerActive,
 		Resumable: func(j tasks.LegacyJob) bool {
 			return l.resumable != nil && l.resumable(j)
 		},
@@ -164,6 +172,13 @@ func (l *legacyResumeHooks) hooks() tasks.Hooks {
 			}
 		},
 	}
+}
+
+// notifyUserRunOwner is the production NotifyUserRun hook: the owner of a
+// user-scope run gets the completion notification of the run's job type,
+// the same notification a finished background job of the user produces.
+func notifyUserRunOwner(ctx context.Context, tx pgx.Tx, r tasks.UserRun) error {
+	return database.NotifyJobOwner(ctx, tx, r.UserID, r.JobType, nil, r.Failed)
 }
 
 // Builtin schedule helpers.

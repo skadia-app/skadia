@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -240,3 +245,64 @@ func (errorQuerier) QueryRow(context.Context, string, ...any) pgx.Row { return e
 type errorRow struct{}
 
 func (errorRow) Scan(...any) error { return errors.New("database unavailable") }
+
+// The reconcile run's change event reaches a user's "after map updates"
+// schedule of the bulk recompute through the installed engine.
+func TestEmitTaskEvent_ReachesTheRecomputeEventSchedule(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	cat := tasks.NewCatalog()
+	cat.Register((&handler.Handler{}).RecomputeTaskDefinition())
+	engine, err := tasks.New(pool, tasks.Config{
+		Catalog: cat,
+		Metrics: observability.NewTaskMetrics(prometheus.NewRegistry()),
+	}, tasks.Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prev := tasks.Default()
+	tasks.SetDefault(nil)
+	t.Cleanup(func() { tasks.SetDefault(prev) })
+	payload, err := json.Marshal(geodata.ChangedEvent{BBoxes: [][4]float64{{7.1, 46.1, 7.4, 46.3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := emitTaskEvent(ctx, geodata.EventChanged, payload); !errors.Is(err, tasks.ErrNoEngine) {
+		t.Fatalf("without engine: err = %v, want ErrNoEngine", err)
+	}
+	tasks.SetDefault(engine)
+
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, username, email, email_verified, registration_source)
+		VALUES ($1, $2, $3, true, 'test')`,
+		userID, "emit_"+userID[:8], "emit_"+userID[:8]+"@example.test"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
+	s, err := engine.CreateUserSchedule(ctx, userID, tasks.CreateScheduleInput{
+		TaskKey: handler.RecomputeTaskKey,
+		Timing:  tasks.Timing{Kind: tasks.KindEvent, EventKey: geodata.EventChanged},
+	})
+	if err != nil {
+		t.Fatalf("create event schedule: %v", err)
+	}
+
+	if err := emitTaskEvent(ctx, geodata.EventChanged, payload); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	var pending []byte
+	var trigger *string
+	if err := pool.QueryRow(ctx, `SELECT pending_event, next_trigger FROM task_schedules WHERE id = $1`, s.ID).
+		Scan(&pending, &trigger); err != nil {
+		t.Fatal(err)
+	}
+	var got geodata.ChangedEvent
+	if err := json.Unmarshal(pending, &got); err != nil {
+		t.Fatalf("pending event %s: %v", pending, err)
+	}
+	if len(got.BBoxes) != 1 || got.BBoxes[0] != [4]float64{7.1, 46.1, 7.4, 46.3} || trigger == nil || *trigger != tasks.TriggerEvent {
+		t.Fatalf("pending event = %s, trigger %v", pending, trigger)
+	}
+}

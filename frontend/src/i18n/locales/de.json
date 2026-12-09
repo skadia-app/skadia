@@ -10166,6 +10166,7 @@
       "not_running": "Der Lauf ist bereits beendet.",
       "not_cancellable": "Dieser Lauf kann nicht abgebrochen werden.",
       "run_now_refused": "Die Aufgabe kann gerade nicht gestartet werden.",
+      "run_now_not_offered": "Dieser Zeitplan läuft nur nach Kartenupdates und lässt sich nicht von Hand starten.",
       "run_at_in_past": "Der Zeitpunkt liegt in der Vergangenheit. Wähle einen späteren.",
       "engine_unavailable": "Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.",
       "body_too_large": "Die Anfrage ist zu groß.",

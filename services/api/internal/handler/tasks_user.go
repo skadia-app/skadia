@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -73,19 +72,6 @@ func (t *TasksUserHandler) begin(w http.ResponseWriter, r *http.Request) (TasksU
 	return svc, userID, true
 }
 
-// writeUserTasksError maps a typed engine error to its status, code and
-// details (e.g. {"limit": 10} for schedule_limit), which the client needs
-// to explain a refused schedule; any other error is logged and answered
-// with 500.
-func writeUserTasksError(w http.ResponseWriter, r *http.Request, err error) {
-	if te, ok := tasks.AsError(err); ok {
-		httputil.WriteMachineError(w, te.HTTPStatus(), te.Code, te.Message, te.Details)
-		return
-	}
-	slog.Error("tasks user: request failed", "error", err, "method", r.Method, "path", r.URL.Path)
-	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "internal error", r.URL.Path)
-}
-
 // ListTasks returns the tasks users may schedule.
 // GET /api/v1/tasks
 func (t *TasksUserHandler) ListTasks(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +91,7 @@ func (t *TasksUserHandler) ListSchedules(w http.ResponseWriter, r *http.Request)
 	}
 	out, err := svc.ListUserSchedules(r.Context(), userID)
 	if err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, out)
@@ -124,7 +110,7 @@ func (t *TasksUserHandler) CreateSchedule(w http.ResponseWriter, r *http.Request
 	}
 	out, err := svc.CreateUserSchedule(r.Context(), userID, in)
 	if err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, out)
@@ -147,7 +133,7 @@ func (t *TasksUserHandler) PatchSchedule(w http.ResponseWriter, r *http.Request)
 	}
 	out, err := svc.PatchUserSchedule(r.Context(), userID, id, in)
 	if err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, out)
@@ -165,7 +151,7 @@ func (t *TasksUserHandler) DeleteSchedule(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := svc.DeleteUserSchedule(r.Context(), userID, id); err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -184,7 +170,7 @@ func (t *TasksUserHandler) RunScheduleNow(w http.ResponseWriter, r *http.Request
 	}
 	res, err := svc.UserRunNow(r.Context(), userID, id)
 	if err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, res)
@@ -204,7 +190,7 @@ func (t *TasksUserHandler) PreviewSchedule(w http.ResponseWriter, r *http.Reques
 	}
 	runs, err := svc.PreviewUserTiming(r.Context(), userID, in.Timing)
 	if err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	if runs == nil {
@@ -237,7 +223,7 @@ func (t *TasksUserHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := svc.ListUserRuns(r.Context(), userID, f)
 	if err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, out)
@@ -255,7 +241,7 @@ func (t *TasksUserHandler) CancelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := svc.CancelUserRun(r.Context(), userID, id); err != nil {
-		writeUserTasksError(w, r, err)
+		writeTasksError(w, r, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, tasksCancelResponse{Status: "cancel_requested"})
