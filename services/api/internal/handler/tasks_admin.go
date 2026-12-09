@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -271,7 +272,8 @@ func (t *TasksAdminHandler) PreviewSchedule(w http.ResponseWriter, r *http.Reque
 // ListRuns returns engine runs newest first.
 // scope=system (default) lists runs of system schedules, scope=user the runs
 // of all users; each user run carries its owner. The default keeps the
-// history free of the users' own runs.
+// history free of the users' own runs. With schedule_id and no scope the
+// runs of that schedule are listed, whoever owns it.
 // GET /api/v1/admin/task-runs?task_key=&schedule_id=&status=&scope=&include_hidden=&limit=&before=
 func (t *TasksAdminHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	svc := t.service(w)
@@ -284,7 +286,9 @@ func (t *TasksAdminHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 		ScheduleID: q.Get("schedule_id"),
 		Status:     q.Get("status"),
 		Before:     q.Get("before"),
-		Scope:      tasks.ScopeSystem,
+	}
+	if f.ScheduleID == "" {
+		f.Scope = tasks.ScopeSystem
 	}
 	if v := q.Get("scope"); v != "" {
 		if v != tasks.ScopeSystem && v != tasks.ScopeUser {
@@ -344,8 +348,15 @@ func (t *TasksAdminHandler) cancel(w http.ResponseWriter, r *http.Request, param
 	httputil.WriteJSON(w, http.StatusAccepted, tasksCancelResponse{Status: "cancel_requested"})
 }
 
+// dbJobsErrorLogged makes the first failed read of the database jobs a
+// warning; later ones are logged at debug level.
+var dbJobsErrorLogged atomic.Bool
+
 // ListDBJobs returns the database-internal background jobs (read-only); an
-// empty list when the database has no TimescaleDB job views.
+// empty list when the database has no TimescaleDB job views, and also when
+// reading them fails (for example when another extension version names a
+// column differently): the overview is informational, so the failure is
+// logged instead of failing the admin view.
 // GET /api/v1/admin/task-db-jobs
 func (t *TasksAdminHandler) ListDBJobs(w http.ResponseWriter, r *http.Request) {
 	if t == nil || t.DBJobs == nil {
@@ -355,8 +366,14 @@ func (t *TasksAdminHandler) ListDBJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := t.DBJobs.ListTimescaleJobs(r.Context())
 	if err != nil {
-		writeTasksError(w, r, err)
-		return
+		if r.Context().Err() == nil {
+			if dbJobsErrorLogged.CompareAndSwap(false, true) {
+				slog.Warn("tasks: database job overview unavailable, answering an empty list", "error", err)
+			} else {
+				slog.Debug("tasks: database job overview unavailable", "error", err)
+			}
+		}
+		out = nil
 	}
 	if out == nil {
 		out = []database.TimescaleJob{}

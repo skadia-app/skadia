@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -81,8 +84,8 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if def.EventMinInterval != 24*time.Hour || def.MinInterval != 7*24*time.Hour || def.MaxRuntime != 12*time.Hour {
 		t.Fatalf("intervals = %v/%v/%v", def.EventMinInterval, def.MinInterval, def.MaxRuntime)
 	}
-	if !slices.Equal(def.Retry, []time.Duration{time.Hour}) || !def.RetryInterrupted {
-		t.Fatalf("retry = %v interrupted = %v", def.Retry, def.RetryInterrupted)
+	if !slices.Equal(def.Retry, []time.Duration{time.Hour}) || !def.RetryInterrupted || !def.TimeoutFinal {
+		t.Fatalf("retry = %v interrupted = %v timeout final = %v", def.Retry, def.RetryInterrupted, def.TimeoutFinal)
 	}
 	if !slices.Equal(def.ScheduleKinds, []string{tasks.KindOnce, tasks.KindCalendar}) {
 		t.Fatalf("schedule kinds = %v", def.ScheduleKinds)
@@ -90,22 +93,39 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if def.ValidateParams == nil || def.Run == nil {
 		t.Fatal("ValidateParams or Run missing")
 	}
-	if def.NeedsVolumes != nil {
-		t.Fatalf("volumes without storage config = %v", def.NeedsVolumes)
+	if vols, err := def.VolumesFn(context.Background()); err != nil || vols != nil {
+		t.Fatalf("volumes without storage config = %v %v", vols, err)
 	}
 	// The catalogue accepts it.
 	tasks.NewCatalog().Register(def)
 }
 
+// activeGraph returns a graph manager whose tiled reader is active: its
+// tile directory holds a (dummy) tile file.
+func activeGraph(t *testing.T) *routing.GraphManager {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tile_0_0.bin"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := &routing.GraphManager{}
+	if ok, err := g.InitTiledReader(dir, 1<<20); err != nil || !ok {
+		t.Fatalf("init tiled reader = %v %v", ok, err)
+	}
+	return g
+}
+
 // A worker claims the bulk recompute only when it gives the same result as
 // any other: it can read the originals (with a local store, or a library
 // directory next to an object store, that is the library volume; originals
-// in the object store alone need none) and, when the server matches tracks
-// against routing tiles, it has the tiles.
+// in the object store alone need none) and, when this process reads
+// routing tiles, it has the tile volume. The engine asks at every claim, so
+// tiles that appear after start-up count. (Installed tiles that this
+// process does not read: TestRecomputeTaskDB_VolumesFollowInstalledTiles.)
 func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
 	library := &HandlerConfig{StorageBackend: "local", LibraryBasePath: "/data/library"}
 	objectStore := &HandlerConfig{StorageBackend: "s3"}
-	graph := &routing.GraphManager{}
+	active := activeGraph(t)
 	for _, tc := range []struct {
 		name  string
 		cfg   *HandlerConfig
@@ -117,24 +137,47 @@ func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
 		{"local store", library, nil, []string{tasks.VolumeLibrary}},
 		{"object store with library", &HandlerConfig{StorageBackend: "s3", LibraryBasePath: "/data/library"}, nil, []string{tasks.VolumeLibrary}},
 		{"local store without path", &HandlerConfig{StorageBackend: "local"}, nil, []string{tasks.VolumeLibrary}},
-		{"routing tiles, object store", objectStore, graph, []string{tasks.VolumeRouting}},
-		{"routing tiles and library", library, graph, []string{tasks.VolumeRouting, tasks.VolumeLibrary}},
+		// A graph manager without tiles (profile core, no tiles yet) reads none.
+		{"graph without tiles", library, &routing.GraphManager{}, []string{tasks.VolumeLibrary}},
+		{"routing tiles, object store", objectStore, active, []string{tasks.VolumeRouting}},
+		{"routing tiles and library", library, active, []string{tasks.VolumeRouting, tasks.VolumeLibrary}},
 	} {
 		def := (&Handler{Config: tc.cfg, GraphManager: tc.graph}).RecomputeTaskDefinition()
-		if !slices.Equal(def.NeedsVolumes, tc.want) {
-			t.Errorf("%s: volumes = %v, want %v", tc.name, def.NeedsVolumes, tc.want)
+		if def.NeedsVolumes != nil || def.VolumesFn == nil {
+			t.Fatalf("%s: the volumes must be decided at claim", tc.name)
+		}
+		got, err := def.VolumesFn(context.Background())
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: volumes = %v %v, want %v", tc.name, got, err, tc.want)
 		}
 		// Canonical order: a subsequence of tasks.AllVolumes.
 		i := 0
 		for _, v := range tasks.AllVolumes {
-			if i < len(def.NeedsVolumes) && def.NeedsVolumes[i] == v {
+			if i < len(got) && got[i] == v {
 				i++
 			}
 		}
-		if i != len(def.NeedsVolumes) {
-			t.Errorf("%s: volumes %v not in the order of %v", tc.name, def.NeedsVolumes, tasks.AllVolumes)
+		if i != len(got) {
+			t.Errorf("%s: volumes %v not in the order of %v", tc.name, got, tasks.AllVolumes)
 		}
 		tasks.NewCatalog().Register(def)
+	}
+
+	// Tiles that appear after start-up: the next claim needs the tile volume.
+	dir := t.TempDir()
+	g := &routing.GraphManager{}
+	def := (&Handler{Config: objectStore, GraphManager: g}).RecomputeTaskDefinition()
+	if got, err := def.VolumesFn(context.Background()); err != nil || len(got) != 0 {
+		t.Fatalf("before tiles: %v %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tile_0_0.bin"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Reload(dir, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := def.VolumesFn(context.Background()); err != nil || !slices.Equal(got, []string{tasks.VolumeRouting}) {
+		t.Fatalf("after tiles appeared: %v %v", got, err)
 	}
 }
 
@@ -266,13 +309,14 @@ func TestRunRecomputeTask_EventWithoutBoxesSkips(t *testing.T) {
 	wantFinalSkip(t, err, "no_matching_activities")
 }
 
-// A scope that needs a feature the server cannot serve fails the run once,
-// without a retry, with the reason as the run's message.
+// A scope the params name that needs a feature the server cannot serve
+// fails the run once, without a retry, with the reason as the run's
+// message.
 func TestRunRecomputeTask_ScopeUnavailableFailsPermanently(t *testing.T) {
 	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
 	for _, tc := range []struct{ params, event, feature string }{
-		{params: `{}`, feature: capabilities.KeyGeoPOIEnrichment},
 		{params: `{"scope":["surfaces"]}`, feature: capabilities.KeySurfaceEnrichment},
+		{params: `{"scope":["streams","summits"]}`, feature: capabilities.KeyGeoPOIEnrichment},
 		// An event run of a full recompute checks the map-data scopes.
 		{params: `{"scope":["streams","geo"]}`, event: `{"bboxes":[[1,2,3,4]]}`, feature: capabilities.KeyGeoPOIEnrichment},
 	} {
@@ -285,6 +329,60 @@ func TestRunRecomputeTask_ScopeUnavailableFailsPermanently(t *testing.T) {
 			t.Fatalf("%s: message = %q %v", tc.params, code, params)
 		}
 	}
+}
+
+// Params that name no scope mean every scope the server can serve: scopes
+// whose feature is unavailable are left out instead of failing the run,
+// for a run that follows a map update too. Named scopes stay as named.
+func TestRecomputeRunScope(t *testing.T) {
+	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
+	ctx := context.Background()
+	unavailable := []string{"summits", "settlements", "forests", "water", "borders", "surfaces", "stops"}
+
+	// No scope named: the scopes the server can serve.
+	scope, ok, key, _ := h.recomputeRunScope(ctx, nil, false)
+	if !ok || key != "" || len(scope) == 0 {
+		t.Fatalf("all scopes on core = %v %v %q", scope, ok, key)
+	}
+	want := expandRecomputeScopeLeaves(nil)
+	for _, leaf := range unavailable {
+		delete(want, leaf)
+	}
+	if !maps.Equal(scope, want) {
+		t.Fatalf("all scopes on core = %v, want %v", scope, want)
+	}
+	if key, _ := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+		t.Fatalf("the kept scopes still need %s", key)
+	}
+	// A map update: the map-data scopes the server can serve (lifts need
+	// no feature of their own).
+	scope, ok, key, _ = h.recomputeRunScope(ctx, nil, true)
+	if !ok || key != "" || !maps.Equal(scope, map[string]bool{"lifts": true}) {
+		t.Fatalf("event, all scopes on core = %v %v %q", scope, ok, key)
+	}
+
+	// Named scopes: an unavailable one fails, others pass as named.
+	if _, ok, key, reason := h.recomputeRunScope(ctx, map[string]bool{"streams": true, "surfaces": true}, false); ok ||
+		key != capabilities.KeySurfaceEnrichment || reason != capabilities.ReasonCoreProfile {
+		t.Fatalf("named surfaces on core = %v %q %q", ok, key, reason)
+	}
+	if scope, ok, key, _ := h.recomputeRunScope(ctx, map[string]bool{"streams": true, "lifts": true}, true); !ok || key != "" ||
+		!maps.Equal(scope, map[string]bool{"lifts": true}) {
+		t.Fatalf("event, named lifts = %v %v %q", scope, ok, key)
+	}
+	if _, ok, key, _ := h.recomputeRunScope(ctx, map[string]bool{"streams": true}, true); ok || key != "" {
+		t.Fatalf("event without a named map-data scope = %v %q, want nothing left", ok, key)
+	}
+}
+
+// An event run of a schedule without named scopes on a server that cannot
+// serve the map-data features is not a failure.
+func TestRunRecomputeTask_EventWithoutNamedScopesOnCore(t *testing.T) {
+	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
+	// Lifts remain, so the run goes on to the changed areas; without boxes
+	// nothing matches.
+	_, err := runRecomputeForTest(t, h, `{}`, `{}`)
+	wantFinalSkip(t, err, "no_matching_activities")
 }
 
 func TestRunRecomputeTask_InvalidParamsFailPermanently(t *testing.T) {
@@ -335,6 +433,17 @@ func TestRecomputeAllActivities_FeatureUnavailable(t *testing.T) {
 	rec := recomputeRequest(t, h, http.MethodPost, "/api/v1/activities/recompute-all", `{"scope":["geo"]}`, uuid.NewString())
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "feature_unavailable") {
 		t.Fatalf("status = %d %s, want 503 feature_unavailable", rec.Code, rec.Body.String())
+	}
+	// A filter without scopes recomputes what the server can serve: it is
+	// not refused for a feature (here it reaches the missing engine).
+	prev := tasks.Default()
+	tasks.SetDefault(nil)
+	t.Cleanup(func() { tasks.SetDefault(prev) })
+	for _, body := range []string{``, `{}`, `{"sport_types":["cycling"]}`} {
+		rec = recomputeRequest(t, h, http.MethodPost, "/api/v1/activities/recompute-all", body, uuid.NewString())
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"error":"engine_unavailable"`) {
+			t.Fatalf("%q: status = %d %s, want 503 engine_unavailable", body, rec.Code, rec.Body.String())
+		}
 	}
 }
 

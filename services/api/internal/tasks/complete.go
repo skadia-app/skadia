@@ -150,6 +150,9 @@ func retryAllowed(def *Definition, o outcome, attempt int) bool {
 	if o.code == CodeInterrupted && !def.RetryInterrupted {
 		return false
 	}
+	if o.code == CodeTimeout && def.TimeoutFinal {
+		return false
+	}
 	return attempt < len(def.Retry)
 }
 
