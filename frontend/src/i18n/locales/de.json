@@ -1270,7 +1270,8 @@
       "geodataReconcile": "Geodaten-Gebiete anwenden",
       "geodataRefresh": "Geodaten aktualisieren",
       "geodataRebuildDerived": "Abgeleitete Daten neu bauen",
-      "geodataChangeArea": "Geplante Gebietsänderung"
+      "geodataChangeArea": "Geplante Gebietsänderung",
+      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren"
     },
     "status": {
       "running": "Läuft",
@@ -8411,7 +8412,9 @@
         "fusionTitle": "Fusionskandidaten",
         "fusionDescription": "Aktivitäten aus mehreren Geräten erkennen und zusammenführen",
         "reviewTitle": "Zu prüfen",
-        "reviewDescription": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen"
+        "reviewDescription": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen",
+        "tasksTitle": "Geplante Aufgaben",
+        "tasksDescription": "Geplante und regelmäßige Neuverarbeitungen ansehen, ändern und sofort ausführen"
       }
     },
     "reprocess": {
@@ -8466,8 +8469,20 @@
         "startedMessage_one": "{{count}} Aktivität wird neu verarbeitet.",
         "startedMessage_other": "{{count}} Aktivitäten werden neu verarbeitet.",
         "alreadyRunningTitle": "Job läuft bereits",
-        "alreadyRunningMessage": "Ein Recompute-Job ist bereits aktiv."
-      }
+        "alreadyRunningMessage": "Ein Recompute-Job ist bereits aktiv.",
+        "requestedTitle": "Neu verarbeiten angefordert",
+        "requestedMessage": "Der Lauf beginnt, sobald der Server Kapazität frei hat. Den Fortschritt siehst du bei den Jobs."
+      },
+      "run": {
+        "done": "Neu verarbeitet: {{processed}} von {{total}}. Fehlgeschlagen: {{failed}}.",
+        "tooManyFailures": "Zu viele Aktivitäten ließen sich nicht neu verarbeiten ({{failed}} von {{total}}), daher gilt der Lauf als fehlgeschlagen.",
+        "scopeUnavailable": "Neu verarbeiten war nicht möglich: Die Anreicherung mit Geodaten oder Wegoberflächen ist auf diesem Server gerade nicht verfügbar."
+      },
+      "waitingForStart": "wartet auf Start",
+      "planOnce": "Einmalig planen …",
+      "planRecurring": "Regelmäßig planen …",
+      "planOnceTitle": "Neu verarbeiten einmalig planen",
+      "planRecurringTitle": "Neu verarbeiten regelmäßig planen"
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} Aufnahme",
@@ -10018,7 +10033,8 @@
         "timezone": "Unbekannte Zeitzone.",
         "interval": "Bitte eine ganze Zahl ab 1 angeben.",
         "intervalMin": "Das Intervall muss mindestens eine Minute betragen.",
-        "onceDate": "Bitte ein Datum angeben."
+        "onceDate": "Bitte ein Datum angeben.",
+        "belowMinInterval": "Dieser Rhythmus ist zu kurz. Wähle zum Beispiel wöchentlich oder monatlich."
       }
     },
     "messages": {
@@ -10107,6 +10123,10 @@
       "geodata_change_area": {
         "label": "Geplante Gebietsänderung",
         "description": "Ändert oder entfernt ein Gebiet an dem Tag, für den die Änderung im Tab Daten geplant wurde. Angewendet wird sie danach von „Gebiete anwenden“."
+      },
+      "activities_recompute": {
+        "label": "Aktivitäten neu verarbeiten",
+        "description": "Verarbeitet Aktivitäten mit dem gewählten Umfang erneut: sofort, einmalig geplant, regelmäßig oder nach Kartenupdates."
       }
     },
     "errors": {
@@ -10140,7 +10160,9 @@
       "lock_busy": "Eine andere Instanz räumt gerade auf.",
       "area_gone": "Das Gebiet gibt es nicht mehr.",
       "area_deleting": "Das Gebiet wird bereits entfernt.",
-      "area_working": "Das Gebiet wird gerade angewendet; der Lauf wird später wiederholt."
+      "area_working": "Das Gebiet wird gerade angewendet; der Lauf wird später wiederholt.",
+      "no_matching_scope": "Der gewählte Umfang nutzt keine Kartendaten; nach dem Kartenupdate gab es nichts neu zu verarbeiten.",
+      "no_matching_activities": "Keine Aktivität passte zum Filter; es gab nichts zu tun."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Durch die Serverkonfiguration ausgeschaltet (Pflege der Kartendaten-Indizes ist aus).",
@@ -10148,6 +10170,21 @@
       "geodata_not_adopted": "Wartet, bis die vorhandenen Geodaten übernommen sind. Das geschieht beim Start eines Servers, der die Aufgaben ausführt und alle Geodaten-Verzeichnisse eingebunden hat.",
       "server_config": "Durch die Serverkonfiguration ausgeschaltet.",
       "unknown": "Durch die Serverkonfiguration ausgeschaltet."
+    },
+    "userTasks": {
+      "tab": "Nutzer-Aufgaben",
+      "owner": "Nutzer",
+      "disable": "Deaktivieren",
+      "empty": "Keine Nutzer haben Aufgaben geplant."
+    },
+    "dbJobs": {
+      "title": "Datenbank-Aufgaben",
+      "name": "Name",
+      "interval": "Intervall",
+      "nextStart": "Nächster Start",
+      "lastRun": "Letzter Lauf",
+      "failures": "Fehlschläge",
+      "empty": "Die Datenbank hat keine eigenen Hintergrundaufgaben."
     }
   },
   "geodata": {
@@ -10972,5 +11009,33 @@
     },
     "prefillFeatureNotOffered_one": "Dieser Server bietet die Funktion „{{features}}“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
     "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht."
+  },
+  "workshopTasks": {
+    "title": "Geplante Aufgaben",
+    "empty": "Du hast noch nichts geplant. Unter „Neu verarbeiten“ kannst du eine Neuverarbeitung einmalig oder regelmäßig planen.",
+    "nextRun": "Nächster Lauf",
+    "lastRun": "Letzter Lauf",
+    "history": "Verlauf",
+    "runNow": "Jetzt ausführen",
+    "edit": "Bearbeiten",
+    "delete": "Löschen",
+    "deleteConfirm": "Diese geplante Aufgabe löschen? Sie läuft danach nicht mehr.",
+    "afterMapUpdates": {
+      "label": "Nach Kartenupdates betroffene Aktivitäten neu auswerten",
+      "hint": "Wenn der Server neue Kartendaten lädt, werden deine Aktivitäten in den geänderten Gebieten neu ausgewertet, höchstens einmal am Tag. Bei vielen Aktivitäten kann das lange dauern."
+    },
+    "errors": {
+      "schedule_limit": "Du hast die Höchstzahl geplanter Aufgaben erreicht. Lösche eine, bevor du eine neue planst.",
+      "schedule_limit_one": "Du kannst höchstens {{count}} Aufgabe planen. Lösche sie, bevor du eine neue planst.",
+      "schedule_limit_other": "Du kannst höchstens {{count}} Aufgaben planen. Lösche eine, bevor du eine neue planst.",
+      "interval_below_minimum": "Dieser Rhythmus ist zu kurz. Wähle zum Beispiel wöchentlich oder monatlich.",
+      "interval_below_minimum_one": "Dieser Rhythmus ist zu kurz. Zwischen zwei Läufen muss mindestens {{count}} Tag liegen.",
+      "interval_below_minimum_other": "Dieser Rhythmus ist zu kurz. Zwischen zwei Läufen müssen mindestens {{count}} Tage liegen, zum Beispiel wöchentlich oder monatlich.",
+      "once_too_close": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Wähle einen späteren.",
+      "once_too_close_one": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Halte mindestens {{count}} Stunde Abstand.",
+      "once_too_close_other": "Dieser Zeitpunkt liegt zu nah an einem anderen Lauf dieser Aufgabe. Halte mindestens {{count}} Stunden Abstand.",
+      "event_schedule_exists": "Das Neuauswerten nach Kartenupdates ist bereits eingeschaltet.",
+      "rate_limited": "Diese Aufgabe lief gerade erst. Bitte versuche es später erneut."
+    }
   }
 }
