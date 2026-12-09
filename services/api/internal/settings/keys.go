@@ -190,6 +190,47 @@ func ParseGeodataDefaults(v string) (GeodataDefaults, error) {
 	return GeodataDefaults{Features: raw.Features, AutoUpdate: *raw.AutoUpdate}, nil
 }
 
+// Settings of the offline map (geodata.offline_map). The refresh age is the
+// age of the oldest build among the cells of areas with automatic updates
+// that starts an automatic move of the whole map to a newer build; the move
+// budget bounds the download bytes one run may spend beyond the overview and
+// the cells of an admin change or an area update, which are always built
+// (0 = no bound; not applied while an admin asked for a move).
+const (
+	GeodataOfflineRefreshDaysKey     = "geodata.offline_refresh_days"
+	DefaultGeodataOfflineRefreshDays = "30"
+	MinGeodataOfflineRefreshDays     = 7
+	MaxGeodataOfflineRefreshDays     = 365
+
+	GeodataOfflineMoveBudgetGBKey     = "geodata.offline_move_budget_gb"
+	DefaultGeodataOfflineMoveBudgetGB = "20"
+	MaxGeodataOfflineMoveBudgetGB     = 100000
+)
+
+// ParseGeodataOfflineRefreshDays parses and validates a
+// geodata.offline_refresh_days value: an integer within
+// [MinGeodataOfflineRefreshDays, MaxGeodataOfflineRefreshDays].
+func ParseGeodataOfflineRefreshDays(v string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < MinGeodataOfflineRefreshDays || n > MaxGeodataOfflineRefreshDays {
+		return 0, fmt.Errorf("%s must be an integer from %d to %d, got %q", GeodataOfflineRefreshDaysKey,
+			MinGeodataOfflineRefreshDays, MaxGeodataOfflineRefreshDays, v)
+	}
+	return n, nil
+}
+
+// ParseGeodataOfflineMoveBudgetGB parses and validates a
+// geodata.offline_move_budget_gb value: an integer within
+// [0, MaxGeodataOfflineMoveBudgetGB]; 0 means no bound.
+func ParseGeodataOfflineMoveBudgetGB(v string) (int64, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || n < 0 || n > MaxGeodataOfflineMoveBudgetGB {
+		return 0, fmt.Errorf("%s must be an integer from 0 to %d, got %q", GeodataOfflineMoveBudgetGBKey,
+			MaxGeodataOfflineMoveBudgetGB, v)
+	}
+	return n, nil
+}
+
 // Settings of the derived geodata: when coverage, routing tiles and segments
 // follow map data updates, and where segments come from.
 const (
@@ -560,6 +601,20 @@ var AllKeys = []KeyDef{
 		Key: GeodataBRouterModeKey, Default: BRouterModeDownload, Group: "geodata",
 		Validate: func(v string) error {
 			_, err := ParseGeodataBRouterMode(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataOfflineRefreshDaysKey, Default: DefaultGeodataOfflineRefreshDays, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataOfflineRefreshDays(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataOfflineMoveBudgetGBKey, Default: DefaultGeodataOfflineMoveBudgetGB, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataOfflineMoveBudgetGB(v)
 			return err
 		},
 	},
