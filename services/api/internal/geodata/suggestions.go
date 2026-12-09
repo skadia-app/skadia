@@ -80,9 +80,12 @@ func catalogueSuggestions() suggestionCatalogue {
 // area_deleting, an add area_exists; it is listed again once the deletion
 // has finished). Only activities with a start position count that are not
 // virtual, not indoor and not the child of another activity, and whose
-// owner is not deleted. A point in two
-// polygons (the polygons are buffers and overlap at borders) belongs to
-// the one it lies deepest in, then to the lowest id; a point in none is
+// owner is not deleted. The owner's privacy settings hold for every user,
+// adminID included: an activity excluded from the heatmap or the stats,
+// or one that starts in an active privacy zone of its owner, does not
+// count, and the admin's box spans only the points that count. A point in
+// two polygons (the polygons are buffers and overlap at borders) belongs
+// to the one it lies deepest in, then to the lowest id; a point in none is
 // not counted.
 //
 // A region is listed when adminID has activities there or at least
@@ -118,9 +121,22 @@ const (
 // estimate, and wrong estimates there turn the joins into nested loops
 // over all points.
 const (
-	// suggestionPtsSQL: the start points that count ($1 cell size).
+	// suggestionPtsSQL: the start points that count ($1 cell size). The
+	// owner's privacy settings apply to every user, the asking admin
+	// included: an activity excluded from the heatmap or the stats does
+	// not count, nor does a start inside one of the owner's active privacy
+	// zones (its polygon, else the circle of radius_m around its centre,
+	// as the track masking draws it). The zone shapes are built once, so
+	// that each point costs a box test against its owner's zones.
 	suggestionPtsSQL = `
 CREATE TEMP TABLE suggestion_pts ON COMMIT DROP AS
+WITH zone AS MATERIALIZED (
+	SELECT z.user_id,
+	       CASE WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL THEN z.polygon
+	            ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry END AS g
+	  FROM user_privacy_zones z
+	 WHERE z.is_active = true
+)
 SELECT a.id AS aid, a.user_id, a.start_location AS g,
        floor(ST_X(a.start_location) / $1::float8)::int AS cx, floor(ST_Y(a.start_location) / $1::float8)::int AS cy
   FROM activities a
@@ -128,7 +144,11 @@ SELECT a.id AS aid, a.user_id, a.start_location AS g,
  WHERE a.start_location IS NOT NULL
    AND NOT a.is_virtual
    AND a.is_indoor IS NOT TRUE
-   AND a.parent_id IS NULL`
+   AND a.parent_id IS NULL
+   AND NOT a.exclude_from_heatmap
+   AND NOT a.exclude_from_stats
+   AND NOT EXISTS (SELECT 1 FROM zone z
+                    WHERE z.user_id = a.user_id AND z.g && a.start_location AND ST_Intersects(z.g, a.start_location))`
 
 	// suggestionRegionSQL: the region polygons and their edges ($1 ids,
 	// $2 GeoJSON polygons).
