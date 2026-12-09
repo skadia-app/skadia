@@ -218,6 +218,9 @@ func TestS3Store_RangedReads(t *testing.T) {
 	if f.gets[0] != "bytes=0-16383" {
 		t.Fatalf("first range = %q", f.gets[0])
 	}
+	if _, counted := cache.Stats(); counted < s3HeadBlockBytes {
+		t.Fatalf("archive counted with %d bytes, less than its kept first block", counted)
+	}
 	pass := func() int {
 		before := f.getCount()
 		for id, want := range tiles {
@@ -306,6 +309,11 @@ func TestS3Store_OpenMissingAndSmallObjects(t *testing.T) {
 	}
 	if obj.Size() != int64(len(small)) {
 		t.Fatalf("size = %d, want %d", obj.Size(), len(small))
+	}
+	// The kept first block is the whole small object; the archive cache
+	// counts it.
+	if c := obj.(*s3Object).CachedBytes(); c != int64(len(small)) {
+		t.Fatalf("cached bytes = %d, want %d", c, len(small))
 	}
 	a, err := OpenArchive(ctx, "k", obj)
 	if err != nil {

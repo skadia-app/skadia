@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -201,7 +202,7 @@ func TestOpenArchive_RootOnly(t *testing.T) {
 	if a.Header().MaxZoom != 3 || a.Header().TileType != pmtiles.Mvt {
 		t.Fatalf("header = %+v", a.Header())
 	}
-	if a.Metadata()["name"] != "x" {
+	if string(a.Metadata().Name) != `"x"` {
 		t.Fatalf("metadata = %v", a.Metadata())
 	}
 	for id, want := range tiles {
@@ -222,8 +223,75 @@ func TestOpenArchive_MetadataOutsideFirstBlock(t *testing.T) {
 	if n := obj.reads.Load(); n != 2 {
 		t.Fatalf("open used %d reads, want 2", n)
 	}
-	if a.Metadata()["attribution"] != "a" {
+	if string(a.Metadata().Attribution) != `"a"` {
 		t.Fatalf("metadata = %v", a.Metadata())
+	}
+}
+
+// headCachingObject is a memObject that reports a kept first block, like
+// the bucket store's objects.
+type headCachingObject struct {
+	*memObject
+	cached int64
+}
+
+func (o headCachingObject) CachedBytes() int64 { return o.cached }
+
+func TestOpenArchive_CountsHeldBytes(t *testing.T) {
+	big := strings.Repeat("x", 50_000)
+	md := map[string]any{
+		"name":          "n",
+		"vector_layers": []any{map[string]any{"id": "roads"}},
+		"attribution":   nil,
+		"tilestats":     big, // not passed on, so not kept
+	}
+	b := buildTestArchive(t, zoomTiles(2, 0, 0, 0), testArchiveOptions{metadata: md})
+
+	a, err := OpenArchive(context.Background(), "plain", newMemObject(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := a.Metadata()
+	if string(m.Name) != `"n"` || string(m.VectorLayers) != `[{"id":"roads"}]` || m.Attribution != nil || m.Description != nil {
+		t.Fatalf("metadata = %+v", m)
+	}
+	want := int64(archiveOverheadBytes) + int64(len(a.root))*entryBytes + int64(len(`"n"`)+len(`[{"id":"roads"}]`))
+	if a.size != want {
+		t.Fatalf("size = %d, want %d (the unused metadata must not count)", a.size, want)
+	}
+
+	held, err := OpenArchive(context.Background(), "head", headCachingObject{memObject: newMemObject(b), cached: 16 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.size != want+16<<10 {
+		t.Fatalf("size with a kept first block = %d, want %d", held.size, want+16<<10)
+	}
+}
+
+func TestDecodeArchiveMetadata(t *testing.T) {
+	big := []byte(`{"name":"a","version":"4.1","attribution":null,"other":"` + strings.Repeat("y", 1000) + `"}`)
+	m, err := decodeArchiveMetadata(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(m.Name) != `"a"` || string(m.Version) != `"4.1"` || m.Attribution != nil {
+		t.Fatalf("metadata = %+v", m)
+	}
+	// The kept fields are copies: the document can go.
+	for i := range big {
+		big[i] = 'z'
+	}
+	if string(m.Name) != `"a"` {
+		t.Fatalf("kept field shares the document: %s", m.Name)
+	}
+	for _, bad := range []string{`[]`, `"x"`, `{"name":`, `{"name":"a"} trailing`} {
+		if _, err := decodeArchiveMetadata([]byte(bad)); err == nil {
+			t.Errorf("metadata %q accepted", bad)
+		}
+	}
+	if m, err := decodeArchiveMetadata([]byte(`null`)); err != nil || m.bytes() != 0 {
+		t.Fatalf("null metadata: %+v %v", m, err)
 	}
 }
 

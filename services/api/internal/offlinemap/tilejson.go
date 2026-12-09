@@ -26,17 +26,17 @@ var worldBounds = [4]float64{-180, -webMercatorMaxLat, 180, webMercatorMaxLat}
 // tileJSON is the TileJSON document of the basemap. Field order is the
 // document's order.
 type tileJSON struct {
-	TileJSON     string     `json:"tilejson"`
-	Name         string     `json:"name"`
-	Scheme       string     `json:"scheme"`
-	Tiles        []string   `json:"tiles"`
-	MinZoom      uint8      `json:"minzoom"`
-	MaxZoom      uint8      `json:"maxzoom"`
-	Bounds       [4]float64 `json:"bounds"`
-	VectorLayers any        `json:"vector_layers,omitempty"`
-	Attribution  any        `json:"attribution,omitempty"`
-	Description  any        `json:"description,omitempty"`
-	Version      any        `json:"version,omitempty"`
+	TileJSON     string          `json:"tilejson"`
+	Name         string          `json:"name"`
+	Scheme       string          `json:"scheme"`
+	Tiles        []string        `json:"tiles"`
+	MinZoom      uint8           `json:"minzoom"`
+	MaxZoom      uint8           `json:"maxzoom"`
+	Bounds       [4]float64      `json:"bounds"`
+	VectorLayers json.RawMessage `json:"vector_layers,omitempty"`
+	Attribution  json.RawMessage `json:"attribution,omitempty"`
+	Description  json.RawMessage `json:"description,omitempty"`
+	Version      json.RawMessage `json:"version,omitempty"`
 }
 
 // TileJSON returns the TileJSON document of the basemap. tileBase is the
@@ -70,16 +70,16 @@ func (s *Server) TileJSON(ctx context.Context, tileBase string) ([]byte, error) 
 	return json.Marshal(doc)
 }
 
-func buildTileJSON(st serveState, h pmtiles.HeaderV3, md map[string]any, tileBase string) tileJSON {
+func buildTileJSON(st serveState, h pmtiles.HeaderV3, md ArchiveMetadata, tileBase string) tileJSON {
 	doc := tileJSON{
 		TileJSON:     "3.0.0",
 		Name:         BasemapSource,
 		Scheme:       "xyz",
 		Tiles:        []string{strings.TrimRight(tileBase, "/") + "/" + BasemapSource + "/{z}/{x}/{y}?" + RevParam + "=" + url.QueryEscape(st.rev())},
-		VectorLayers: md["vector_layers"],
-		Attribution:  md["attribution"],
-		Description:  md["description"],
-		Version:      md["version"],
+		VectorLayers: md.VectorLayers,
+		Attribution:  md.Attribution,
+		Description:  md.Description,
+		Version:      md.Version,
 	}
 	if st.mode == ModeManaged {
 		doc.MinZoom = 0
