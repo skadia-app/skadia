@@ -75,6 +75,19 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
   })
 
+  it('invalidates activity, lift and gear lookups after a derived data refresh', async () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'activity_derived_refresh' }))
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['summit-tile-version'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['gear'] })
+  })
+
   it('invalidates multisport child lookups and all track summaries after multisport recompute', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
