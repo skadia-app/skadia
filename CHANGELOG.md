@@ -28,6 +28,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Starting a map data job (expert actions such as rebuilding landmarks or repeating the enrichment) while another map job runs is refused with a clear message instead of queueing a second one. Areas queue up instead and are applied one after another.
 - Cancelling map work now stops it at its next heartbeat and answers that the cancellation is requested; the job is then reported as cancelled. Steps an area has finished stay done.
 - Failure notifications for system jobs go to each administrator at most once per job type and day; cancelled jobs and jobs stopped by a restart send none.
+- The offline basemap is served by the API itself, no longer by the tile server. Its archives live in a store of their own: the directory `OFFLINE_MAP_DIR` (default `/data/offline-map`, mounted from `OFFLINE_MAP_HOST_PATH`, default `data/offline-map`, in the `api` service only) or the bucket `S3_BUCKET_OFFLINE_MAP` (default `skadia-offline-map`). `OFFLINE_MAP_STORE` chooses between them: `auto` (default) uses the bucket for the bundled object store and the directory otherwise, `local` and `s3` force one. `OFFLINE_MAP_UPSTREAM_URL` overrides the host of the daily archive builds. The tile server's `tiles` mount stays read-only.
+- Because the API serves the basemap now, also a manually placed `basemap.pmtiles`, the basemap needs the database the first time it is loaded after the API starts: while the database cannot be reached at that point, the map stays empty until it can. Once loaded, the basemap keeps working when the database is briefly unavailable.
 
 ### Removed
 
@@ -51,6 +53,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The geodata work starts external programs (`osm2pgsql`, `osmium`). They stop when the work is cancelled or the server shuts down in an orderly way. If the API process itself is killed, the programs only stop together with it when the container runtime or service manager kills the whole process group of the service (a container does; a service manager must be set to stop the whole control group).
 - Importing a mid-sized region needs far more temporary database space than the data keeps: the measured peak was about 2.8 times the size the imported tables end up with (about 12 times the size of the map file). Keep that much free space on the database drive, and expect a reimport to leave unused table space behind until the database vacuums it.
 - `scripts/import-osm.sh` is removed. Add regions under `Einstellungen` > `Admin` > `Daten`.
+- Installations on the bundled object store (Garage): run `scripts/init-garage.sh` once after the upgrade. It creates the new bucket `skadia-offline-map` and grants the access key on it; setup runs it only on the first setup.
+- Installations on an external S3 backend keep the offline map in the local directory. To use the bucket instead, create it, then set `OFFLINE_MAP_STORE=s3` and `S3_BUCKET_OFFLINE_MAP`; servers on several nodes without a shared directory need this setting.
+- Run `scripts/setup.sh` again (or create the directory yourself) so that `data/offline-map` exists and the API can write to it; with SELinux and several API containers on one host, set `SKADIA_VOLUME_OPTS_RW_PRIVATE` to `:z` for this mount.
 
 ### Breaking (API)
 

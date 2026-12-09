@@ -188,6 +188,7 @@ services:
       S3_BUCKET: ${S3_BUCKET:-skadia-originals}
       S3_BUCKET_EXPORTS: ${S3_BUCKET_EXPORTS:-skadia-exports}
       S3_BUCKET_IMPORTS: ${S3_BUCKET_IMPORTS:-skadia-imports}
+      S3_BUCKET_OFFLINE_MAP: ${S3_BUCKET_OFFLINE_MAP:-skadia-offline-map}
       S3_EXPORTS_PREFIX: ${S3_EXPORTS_PREFIX:-gdpr/exports}
       S3_IMPORTS_PREFIX: ${S3_IMPORTS_PREFIX:-gdpr/imports}
       S3_REGION: ${S3_REGION:-}
@@ -241,6 +242,11 @@ services:
       DEM_DATA_DIR: ${DEM_DATA_DIR:-/data/dem}
       BROUTER_PROFILES_DIR: /data/brouter/profiles
       TILES_DIR: ${TILES_DIR:-/data/tiles}
+      # Offline basemap store served by the API: scratch and local store root,
+      # store choice (auto|local|s3) and the archive build host (empty = built-in).
+      OFFLINE_MAP_DIR: ${OFFLINE_MAP_DIR:-/data/offline-map}
+      OFFLINE_MAP_STORE: ${OFFLINE_MAP_STORE:-auto}
+      OFFLINE_MAP_UPSTREAM_URL: ${OFFLINE_MAP_UPSTREAM_URL:-}
       ROUTING_GRAPH_PATH: ${ROUTING_GRAPH_PATH:-}
       LLM_ENCRYPTION_KEY: ${LLM_ENCRYPTION_KEY:-}
       LLM_ENCRYPTION_KEY_FILE: ${LLM_ENCRYPTION_KEY_FILE:-}
@@ -278,6 +284,8 @@ services:
       - ${DEM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/dem}:/data/dem${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       # ${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z} (shared) because martin container also mounts this path — ${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z} would cause SELinux permission denied
       - ${TILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/tiles}:/data/tiles${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z}
+      # Offline basemap store: only the API mounts it, so the private label applies.
+      - ${OFFLINE_MAP_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/offline-map}:/data/offline-map${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       # Shared with the ML container; ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} is required so both containers can read
       # document inputs and sidecars under rootless SELinux.
       - ${LIBRARY_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/library}:/data/library${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
