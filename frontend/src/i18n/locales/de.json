@@ -7497,6 +7497,8 @@
       "origin": {
         "core": "Immer dabei",
         "core_fill": "Vorab geladen",
+        "follow_up": "Für eine Änderung im Anschluss",
+        "entity": "Passend zum gefundenen Objekt",
         "previous_turn": "Aus der vorigen Antwort",
         "load_tools": "Nachgeladen"
       },

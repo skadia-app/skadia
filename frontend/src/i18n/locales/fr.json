@@ -7497,6 +7497,8 @@
       "origin": {
         "core": "Toujours inclus",
         "core_fill": "Préchargé",
+        "follow_up": "Pour une modification à la suite",
+        "entity": "Adapté à l'objet trouvé",
         "previous_turn": "Issu de la réponse précédente",
         "load_tools": "Chargé à la demande"
       },

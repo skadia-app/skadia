@@ -7497,6 +7497,8 @@
       "origin": {
         "core": "Siempre incluidas",
         "core_fill": "Precargado",
+        "follow_up": "Para un cambio a continuación",
+        "entity": "Acorde con el objeto encontrado",
         "previous_turn": "De la respuesta anterior",
         "load_tools": "Cargada bajo demanda"
       },
