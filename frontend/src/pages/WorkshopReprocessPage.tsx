@@ -662,12 +662,16 @@ export default function WorkshopReprocessPage() {
             frequencies={RECURRING_FREQUENCIES}
             defaultZone={browserTimeZone()}
             title={t('workshopOperations.reprocess.planRecurringTitle')}
-            description={
+            description={frequency => (
               <div className="space-y-1">
-                <p>{t('workshopOperations.reprocess.planDialog.recurringDescription')}</p>
+                <p>
+                  {frequency === 'manual'
+                    ? t('workshopOperations.reprocess.planDialog.manualDescription')
+                    : t('workshopOperations.reprocess.planDialog.recurringDescription')}
+                </p>
                 {selectionSummary}
               </div>
-            }
+            )}
             savedMessage={t('workshopOperations.reprocess.planned.recurringMessage', {
               page: t('workshopTasks.title'),
             })}

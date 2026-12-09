@@ -8510,7 +8510,7 @@
       "planOnce": "Planifier une fois …",
       "planRecurring": "Planifier régulièrement …",
       "planOnceTitle": "Planifier le reprocessing une fois",
-      "planRecurringTitle": "Planifier le reprocessing régulièrement",
+      "planRecurringTitle": "Reprocesser selon un planning",
       "status": {
         "title": "Reprocessing",
         "waitingHint": "Il démarre dès que le serveur a de la capacité libre. En général, cela ne prend que quelques secondes ; si d'autres reprocessings sont en cours, il attend que l'un d'eux soit terminé.",
@@ -8526,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "Le reprocessing s'exécute une fois à l'heure choisie, avec les réglages de cette page.",
         "recurringDescription": "Le reprocessing s'exécute régulièrement avec les réglages de cette page.",
+        "manualDescription": "Le reprocessing s'exécute avec les réglages de cette page et n'a pas d'heure fixe. Il ne démarre que lorsqu'une règle le déclenche ou que tu le lances toi-même.",
         "zone": "Fuseau horaire : {{zone}}",
         "submit": "Planifier"
       },

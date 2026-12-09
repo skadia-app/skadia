@@ -78,8 +78,11 @@ interface EditorBaseProps {
   frequencies?: readonly ScheduleFrequency[]
   /** Heading; defaults to "edit schedule". */
   title?: string
-  /** Shown under the task name, e.g. what the new schedule will cover. */
-  description?: ReactNode
+  /**
+   * Shown under the task name, e.g. what the new schedule will cover. A
+   * function gets the frequency currently chosen, for text that depends on it.
+   */
+  description?: ReactNode | ((frequency: ScheduleFrequency) => ReactNode)
   /** Extra text of the success toast. */
   savedMessage?: string
   onClose: () => void
@@ -307,6 +310,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
   const paramFields = props.client === 'user' ? [] : (props.task?.param_fields ?? [])
   const isCalendar = form.frequency === 'daily' || form.frequency === 'weekly' || form.frequency === 'monthly'
   const timingSource = getTaskTimingSource(taskKey)
+  const descriptionNode = typeof description === 'function' ? description(form.frequency) : description
 
   return (
     <ModalShell
@@ -322,7 +326,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
           </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{name}</p>
         </div>
-        {description && <div className="text-sm text-neutral-600 dark:text-neutral-300">{description}</div>}
+        {descriptionNode && <div className="text-sm text-neutral-600 dark:text-neutral-300">{descriptionNode}</div>}
 
         {editable ? (
           <fieldset className="space-y-4">
