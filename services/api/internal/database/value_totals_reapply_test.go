@@ -769,3 +769,205 @@ func TestValueRecheck_RuleChange(t *testing.T) {
 		t.Fatal("a foreign rule change queued a re-check")
 	}
 }
+
+// vtSystemTag returns the user's system tag name, creating it.
+func vtSystemTag(e *vtEnv, name string) string {
+	e.t.Helper()
+	var id string
+	if err := e.pool.QueryRow(e.ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
+		VALUES ($1, $2, '#3B82F6', '#FFFFFF', 'system', true, false)
+		ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name
+		RETURNING id`, e.user, name).Scan(&id); err != nil {
+		e.t.Fatalf("system tag %s: %v", name, err)
+	}
+	return id
+}
+
+// vtPlainTag creates a tag that is no system tag and returns its id.
+func vtPlainTag(e *vtEnv, name string) string {
+	e.t.Helper()
+	var id string
+	if err := e.pool.QueryRow(e.ctx, `
+		INSERT INTO tags (user_id, name, is_system) VALUES ($1, $2, false) RETURNING id`,
+		e.user, name).Scan(&id); err != nil {
+		e.t.Fatalf("tag %s: %v", name, err)
+	}
+	return id
+}
+
+// The other writers of a check input (system modifier tags assigned,
+// removed, merged into or cleaned up, and a sport conflict resolution)
+// queue the re-check in their transaction, through the same helper as a
+// manual update and a rule action.
+func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
+	// Each subtest has its own user, so a failing path does not hide the
+	// others.
+	setup := func(t *testing.T) (e *vtEnv, indoorTag, virtualTag string, newAct func() string, none func(string, ...string)) {
+		e = newRecheckEnv(t)
+		e.setSwitch(true)
+		indoorTag, virtualTag = vtSystemTag(e, "Indoor"), vtSystemTag(e, "virtuell")
+		newAct = func() string {
+			t.Helper()
+			id := e.activity(vtAct{})
+			recheckDrain(e)
+			return id
+		}
+		none = func(what string, ids ...string) {
+			t.Helper()
+			for _, id := range ids {
+				if r, ok := recheckLoad(e, id); ok {
+					t.Fatalf("%s queued %+v for %s", what, r, id)
+				}
+			}
+		}
+		return e, indoorTag, virtualTag, newAct, none
+	}
+
+	t.Run("assign and unassign a system modifier tag", func(t *testing.T) {
+		e, indoorTag, virtualTag, newAct, none := setup(t)
+		ref := vtReference(t, vtDefaultHike())
+		a, b := e.activity(vtAct{}), e.activity(vtAct{})
+		e.apply(a, TotalsOptions{File: vtImpossibleDistance(ref)})
+		recheckDrain(e)
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, indoorTag, e.user, []string{a, b}); err != nil {
+			t.Fatalf("assign: %v", err)
+		}
+		recheckQueued(e, true, a, b)
+		recheckDrain(e)
+		if d := e.rows(a)[valuecheck.MetricDistance]; d.Decision != nil || d.Verdict != valuecheck.VerdictUnknown {
+			t.Fatalf("indoor by tag: %s %s", vtDecision(d), d.Verdict)
+		}
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, indoorTag, e.user, []string{a}); err != nil {
+			t.Fatalf("assign again: %v", err)
+		}
+		none("an unchanged flag", a)
+		if _, err := e.db.UnassignActivitiesFromTag(e.ctx, indoorTag, e.user, []string{a}); err != nil {
+			t.Fatalf("unassign: %v", err)
+		}
+		recheckQueued(e, true, a)
+		none("unassigning another activity", b)
+		recheckDrain(e)
+		if d := e.rows(a)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
+			t.Fatalf("outdoor again: %s", vtDecision(d))
+		}
+		v := newAct()
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, virtualTag, e.user, []string{v}); err != nil {
+			t.Fatalf("assign virtual: %v", err)
+		}
+		recheckQueued(e, true, v)
+		recheckDrain(e)
+	})
+
+	t.Run("plain tag", func(t *testing.T) {
+		e, _, _, newAct, none := setup(t)
+		id := newAct()
+		tag := vtPlainTag(e, "plain-"+id[:8])
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, tag, e.user, []string{id}); err != nil {
+			t.Fatalf("assign: %v", err)
+		}
+		none("a plain tag", id)
+	})
+
+	// A tag that is no system tag but carries a reserved modifier name (a
+	// user tag created before the system tag was seeded) takes the plain
+	// branch, yet the tag trigger still derives the flag from the name.
+	t.Run("plain tag with a modifier name", func(t *testing.T) {
+		e := newRecheckEnv(t)
+		e.setSwitch(true)
+		indoor := func(id string) bool {
+			t.Helper()
+			var v bool
+			if err := e.pool.QueryRow(e.ctx, `SELECT COALESCE(is_indoor, false) FROM activities WHERE id = $1`, id).Scan(&v); err != nil {
+				t.Fatalf("is_indoor: %v", err)
+			}
+			return v
+		}
+		a, b := e.activity(vtAct{}), e.activity(vtAct{})
+		recheckDrain(e)
+		tag := vtPlainTag(e, "Indoor")
+
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, tag, e.user, []string{a}); err != nil {
+			t.Fatalf("assign: %v", err)
+		}
+		if !indoor(a) {
+			t.Fatal("the tag trigger did not set is_indoor; the case no longer applies")
+		}
+		recheckQueued(e, true, a)
+		recheckDrain(e)
+		if _, err := e.db.UnassignActivitiesFromTag(e.ctx, tag, e.user, []string{a}); err != nil {
+			t.Fatalf("unassign: %v", err)
+		}
+		if indoor(a) {
+			t.Fatal("unassign kept is_indoor")
+		}
+		recheckQueued(e, true, a)
+		recheckDrain(e)
+
+		// The agent tool's single-activity variant.
+		for _, mode := range []string{"add", "remove"} {
+			tx, err := e.pool.Begin(e.ctx)
+			if err != nil {
+				t.Fatalf("begin: %v", err)
+			}
+			if _, err := e.db.AssignActivityToTagTx(e.ctx, tx, tag, e.user, b, mode); err != nil {
+				_ = tx.Rollback(e.ctx)
+				t.Fatalf("agent %s: %v", mode, err)
+			}
+			if err := tx.Commit(e.ctx); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if indoor(b) != (mode == "add") {
+				t.Fatalf("agent %s: is_indoor = %v", mode, indoor(b))
+			}
+			recheckQueued(e, false, b)
+			recheckDrain(e)
+		}
+	})
+
+	t.Run("merge into a system modifier tag", func(t *testing.T) {
+		e, indoorTag, _, newAct, none := setup(t)
+		id, other := newAct(), newAct()
+		tag := vtPlainTag(e, "hall-"+id[:8])
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, tag, e.user, []string{id}); err != nil {
+			t.Fatalf("assign: %v", err)
+		}
+		if _, err := e.db.MergeTag(e.ctx, indoorTag, tag, e.user); err != nil {
+			t.Fatalf("merge: %v", err)
+		}
+		recheckQueued(e, true, id)
+		none("a merge into a tag the activity does not carry", other)
+		recheckDrain(e)
+	})
+
+	t.Run("orphan cleanup of a system modifier name", func(t *testing.T) {
+		e, indoorTag, _, newAct, _ := setup(t)
+		id := newAct()
+		if _, err := e.db.AssignActivitiesToTag(e.ctx, indoorTag, e.user, []string{id}); err != nil {
+			t.Fatalf("assign: %v", err)
+		}
+		recheckDrain(e)
+		if n, err := e.db.DeleteOrphanTag(e.ctx, e.user, "Indoor"); err != nil || n == 0 {
+			t.Fatalf("orphan cleanup: %d %v", n, err)
+		}
+		recheckQueued(e, true, id)
+		recheckDrain(e)
+	})
+
+	t.Run("sport conflict resolution", func(t *testing.T) {
+		e, _, _, newAct, none := setup(t)
+		id := newAct()
+		e.exec(`UPDATE activities SET sport_conflict_pending = true WHERE id = $1`, id)
+		if ok, err := e.db.ResolveSportConflict(e.ctx, id, e.user, nil); err != nil || !ok {
+			t.Fatalf("dismiss: %v %v", ok, err)
+		}
+		none("a dismissed conflict", id)
+		e.exec(`UPDATE activities SET sport_conflict_pending = true WHERE id = $1`, id)
+		indoor := true
+		if ok, err := e.db.ResolveSportConflict(e.ctx, id, e.user, &SportConflictResolution{SportType: "running", IsIndoor: &indoor}); err != nil || !ok {
+			t.Fatalf("resolve: %v %v", ok, err)
+		}
+		recheckQueued(e, false, id)
+		recheckDrain(e)
+	})
+}

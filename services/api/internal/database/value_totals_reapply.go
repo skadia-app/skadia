@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -91,9 +92,10 @@ func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string
 
 // valueCheckInputColumns are the activity columns that are check inputs
 // of the governed totals (sport context and the indoor and virtual flags,
-// see ValueCheckKeyTx). Every single-activity write path that can change
-// them (a manual activity update, a rule action) detects the change through
-// watchValueCheckInputsTx, which reads exactly these columns, so the paths
+// see ValueCheckKeyTx). Every write path that can change them (a manual
+// activity update, a rule action, a system modifier tag, a sport conflict
+// resolution) detects the change through watchValueCheckInputsTx or
+// watchValueCheckInputsOfTx, which read exactly these columns, so the paths
 // cannot drift apart.
 var valueCheckInputColumns = []string{"sport_type", "sub_type", "is_indoor", "is_virtual"}
 
@@ -103,10 +105,12 @@ func ValueCheckInputColumns() []string {
 	return append([]string(nil), valueCheckInputColumns...)
 }
 
-// valueCheckInputsSQL reads the check inputs of the user's activity as one
-// row value and locks the row for the write that follows.
-var valueCheckInputsSQL = `SELECT ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text
-	FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`
+// valueCheckInputsSQL reads the check inputs of the user's activities as
+// one row value each and locks the rows, in id order, for the write that
+// follows.
+var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text
+	FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2
+	ORDER BY id FOR NO KEY UPDATE`
 
 // watchValueCheckInputsTx runs write in tx and, when the user's activity
 // had another value of a check input afterwards (written directly or by a
@@ -116,36 +120,61 @@ var valueCheckInputsSQL = `SELECT ROW(` + strings.Join(valueCheckInputColumns, "
 // activity, write still runs (its own user scope makes it a no-op or an
 // error) and nothing is queued.
 func watchValueCheckInputsTx(ctx context.Context, tx pgx.Tx, id, userID string, write func() error) ([]string, error) {
-	before, found, err := valueCheckInputsTx(ctx, tx, id, userID)
+	return watchValueCheckInputsOfTx(ctx, tx, userID, []string{id}, false, write)
+}
+
+// watchValueCheckInputsOfTx is watchValueCheckInputsTx for a set of the
+// user's activities: ids must hold every activity write can change (ids of
+// other users are ignored). The activities whose check inputs changed are
+// queued with bulk (true for a batch change).
+func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, ids []string, bulk bool, write func() error) ([]string, error) {
+	before, err := valueCheckInputsTx(ctx, tx, userID, ids)
 	if err != nil {
 		return nil, err
 	}
 	if err := write(); err != nil {
 		return nil, err
 	}
-	if !found {
+	if len(before) == 0 {
 		return nil, nil
 	}
-	after, found, err := valueCheckInputsTx(ctx, tx, id, userID)
+	after, err := valueCheckInputsTx(ctx, tx, userID, ids)
 	if err != nil {
 		return nil, err
 	}
-	if !found || after == before {
-		return nil, nil
+	var changed []string
+	for id, b := range before {
+		if a, ok := after[id]; ok && a != b {
+			changed = append(changed, id)
+		}
 	}
-	return enqueueValueRecheckIDsTx(ctx, tx, []string{id}, false)
+	sort.Strings(changed)
+	return enqueueValueRecheckIDsTx(ctx, tx, changed, bulk)
 }
 
-// valueCheckInputsTx reads valueCheckInputsSQL; found is false when the
-// user has no such activity.
-func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, id, userID string) (inputs string, found bool, err error) {
-	if err := tx.QueryRow(ctx, valueCheckInputsSQL, id, userID).Scan(&inputs); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("read value check inputs: %w", err)
+// valueCheckInputsTx reads valueCheckInputsSQL for the user's activities
+// among ids, keyed by id.
+func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	return inputs, true, nil
+	rows, err := tx.Query(ctx, valueCheckInputsSQL, ids, userID)
+	if err != nil {
+		return nil, fmt.Errorf("read value check inputs: %w", err)
+	}
+	defer rows.Close()
+	inputs := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, v string
+		if err := rows.Scan(&id, &v); err != nil {
+			return nil, fmt.Errorf("read value check inputs: %w", err)
+		}
+		inputs[id] = v
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read value check inputs: %w", err)
+	}
+	return inputs, nil
 }
 
 // enqueueValueRecheckIDsTx queues a re-check of the activities ids (see
