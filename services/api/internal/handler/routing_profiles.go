@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -597,7 +599,21 @@ func (h *Handler) HandleExportProfile(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// Codes of the BRouter profile routes.
+const (
+	// brouterProfileProtected refuses deleting a profile the segment build
+	// reads (details: name, build_profiles); replacing it stays possible.
+	brouterProfileProtected = "build_profile_protected"
+	// brouterNoticeSegmentsOutdated is the upload's notice when it changed a
+	// profile the segment build reads: every segment built here now counts
+	// as outdated and is built again by the next run that rebuilds outdated
+	// cells.
+	brouterNoticeSegmentsOutdated = "built_segments_outdated"
+)
+
 // HandleUploadBrouterProfile uploads a .brf profile file to the BRouter profiles directory.
+// Replacing a profile the segment build reads (geodata.SegmentBuildProfile)
+// with other content answers with notice built_segments_outdated.
 // POST /admin/routing/brouter-profiles
 func (h *Handler) HandleUploadBrouterProfile(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureConfigured(w, r, capabilities.KeyBRouterSegmentBuild) {
@@ -645,6 +661,13 @@ func (h *Handler) HandleUploadBrouterProfile(w http.ResponseWriter, r *http.Requ
 	}
 
 	dest := filepath.Join(brouterDir, base)
+	buildProfile := geodata.SegmentBuildProfile(profileName)
+	changed := true
+	if buildProfile {
+		if old, err := os.ReadFile(dest); err == nil && bytes.Equal(old, data) {
+			changed = false
+		}
+	}
 	if err := os.WriteFile(dest, data, 0o644); err != nil {
 		slog.Error("HandleUploadBrouterProfile: write failed", "dest", dest, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to write profile file", r.URL.Path)
@@ -652,10 +675,17 @@ func (h *Handler) HandleUploadBrouterProfile(w http.ResponseWriter, r *http.Requ
 	}
 
 	slog.Info("BRouter profile uploaded", "filename", base, "bytes", len(data))
-	httputil.WriteJSON(w, http.StatusCreated, map[string]any{"name": profileName, "filename": base})
+	resp := map[string]any{"name": profileName, "filename": base, "build_profile": buildProfile}
+	if buildProfile && changed {
+		resp["notice"] = brouterNoticeSegmentsOutdated
+	}
+	httputil.WriteJSON(w, http.StatusCreated, resp)
 }
 
 // HandleDeleteBrouterProfile deletes a .brf profile file from the BRouter profiles directory.
+// A profile the segment build reads is refused with 409
+// build_profile_protected: without it no segment can be built, and the
+// segment mode can switch to build at any time.
 // DELETE /admin/routing/brouter-profiles/{name}
 func (h *Handler) HandleDeleteBrouterProfile(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureConfigured(w, r, capabilities.KeyBRouterSegmentBuild) {
@@ -666,6 +696,12 @@ func (h *Handler) HandleDeleteBrouterProfile(w http.ResponseWriter, r *http.Requ
 	// Reject path traversal
 	if name == "" || strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid profile name", r.URL.Path)
+		return
+	}
+	if geodata.SegmentBuildProfile(name) {
+		httputil.WriteMachineError(w, http.StatusConflict, brouterProfileProtected,
+			"the segment build reads this profile; it can be replaced but not deleted",
+			map[string]any{"name": name, "build_profiles": geodata.SegmentBuildProfiles()})
 		return
 	}
 
