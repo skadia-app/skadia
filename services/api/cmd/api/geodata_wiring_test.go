@@ -121,7 +121,7 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	ca, _ := cat.Lookup(geodata.ChangeAreaKey)
 	if ca.Resource != tasks.ResourceNone || ca.Builtin != nil || ca.MaxRuntime != 15*time.Minute ||
 		!slices.Equal(ca.Retry, []time.Duration{5 * time.Minute, 30 * time.Minute}) ||
-		!slices.Equal(ca.Requests, []string{geodata.ReconcileKey}) || ca.ValidateParams == nil || ca.Hidden {
+		!slices.Equal(ca.Requests, []string{geodata.ReconcileKey, geodata.OfflineMapKey}) || ca.ValidateParams == nil || ca.Hidden {
 		t.Errorf("change_area definition = resource %q, builtin %+v, max %s, retry %v, requests %v, validate %v, hidden %v",
 			ca.Resource, ca.Builtin, ca.MaxRuntime, ca.Retry, ca.Requests, ca.ValidateParams != nil, ca.Hidden)
 	}

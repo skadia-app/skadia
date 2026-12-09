@@ -1,6 +1,9 @@
 package settings
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestAllKeysIncludesLibraryKeys(t *testing.T) {
 	expected := []string{
@@ -98,9 +101,15 @@ func TestGeodataDefaultsValidation(t *testing.T) {
 	if err := kd.Validate(kd.Default); err != nil {
 		t.Fatalf("default invalid: %v", err)
 	}
+	// Every feature except offline_map: new areas get no offline map unless
+	// an admin changes the server standard.
 	d, err := ParseGeodataDefaults(kd.Default)
-	if err != nil || !d.AutoUpdate || len(d.Features) != len(GeodataFeatureKeys) {
-		t.Fatalf("parse default = %+v, %v", d, err)
+	wantFeatures := slices.DeleteFunc(slices.Clone(GeodataFeatureKeys), func(f string) bool { return f == "offline_map" })
+	if err != nil || !d.AutoUpdate || !slices.Equal(d.Features, wantFeatures) {
+		t.Fatalf("parse default = %+v, %v; want features %v", d, err, wantFeatures)
+	}
+	if err := kd.Validate(`{"features":["offline_map"],"auto_update":true}`); err != nil {
+		t.Fatalf("map only rejected: %v", err)
 	}
 	if err := kd.Validate(`{"features":["routing_brouter"],"auto_update":false}`); err != nil {
 		t.Fatalf("subset rejected: %v", err)
@@ -154,5 +163,36 @@ func TestGeodataDerivedSettingsValidation(t *testing.T) {
 			}
 		}
 		*tc.offered = saved
+	}
+}
+
+func TestGeodataOfflineSettings(t *testing.T) {
+	days, ok := KeysByKey[GeodataOfflineRefreshDaysKey]
+	if !ok || days.Group != "geodata" || days.Default != "30" || days.Encrypted || days.EnvVar != "" {
+		t.Fatalf("%s = %+v", GeodataOfflineRefreshDaysKey, days)
+	}
+	budget, ok := KeysByKey[GeodataOfflineMoveBudgetGBKey]
+	if !ok || budget.Group != "geodata" || budget.Default != "20" || budget.Encrypted || budget.EnvVar != "" {
+		t.Fatalf("%s = %+v", GeodataOfflineMoveBudgetGBKey, budget)
+	}
+	for _, tc := range []struct {
+		kd   KeyDef
+		v    string
+		want bool
+	}{
+		{days, "30", true}, {days, "7", true}, {days, "365", true},
+		{days, "6", false}, {days, "366", false}, {days, "0", false}, {days, "", false}, {days, "30.5", false}, {days, "x", false},
+		{budget, "20", true}, {budget, "0", true}, {budget, "100000", true},
+		{budget, "-1", false}, {budget, "100001", false}, {budget, "", false}, {budget, "1.5", false},
+	} {
+		if err := tc.kd.Validate(tc.v); (err == nil) != tc.want {
+			t.Errorf("%s %q: err %v, want ok %v", tc.kd.Key, tc.v, err, tc.want)
+		}
+	}
+	if n, err := ParseGeodataOfflineRefreshDays(" 45 "); err != nil || n != 45 {
+		t.Errorf("refresh days = %d, %v", n, err)
+	}
+	if n, err := ParseGeodataOfflineMoveBudgetGB("0"); err != nil || n != 0 {
+		t.Errorf("move budget = %d, %v", n, err)
 	}
 }

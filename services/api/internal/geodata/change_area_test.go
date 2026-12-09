@@ -35,6 +35,18 @@ func TestParseChangeAreaParams(t *testing.T) {
 		t.Fatalf("confirmed removal of osm_data: %v", err)
 	}
 
+	// The offline detail alone is a change.
+	if p, err := ParseChangeAreaParams(json.RawMessage(`{"area_id":"testland",` + at + `,"offline_detail":12}`)); err != nil ||
+		p.OfflineDetail == nil || *p.OfflineDetail != 12 || p.editRequest().OfflineMaxZoom != p.OfflineDetail ||
+		p.editRequest().ConfirmLegacyReplace {
+		t.Fatalf("detail alone: %+v, %v", p, err)
+	}
+	areaCode := func(err error) string {
+		if ae, ok := errors.AsType[*AreaError](err); ok {
+			return ae.Code
+		}
+		return ""
+	}
 	featureCode := func(err error) string {
 		var fe *FeatureError
 		if errors.As(err, &fe) {
@@ -67,6 +79,13 @@ func TestParseChangeAreaParams(t *testing.T) {
 			func(e error) bool { return errors.Is(e, ErrConfirmRequired) }},
 		{"osm_data removal without confirmation", `{"area_id":"testland",` + at + `,"remove_features":["osm_data"]}`,
 			func(e error) bool { return errors.Is(e, ErrConfirmRequired) }},
+		{"offline detail out of range", `{"area_id":"testland",` + at + `,"offline_detail":16}`,
+			func(e error) bool { return areaCode(e) == CodeOfflineDetailInvalid }},
+		{"offline detail with its feature removed", `{"area_id":"testland",` + at +
+			`,"remove_features":["offline_map"],"offline_detail":12}`,
+			func(e error) bool { return areaCode(e) == CodeOfflineDetailWithoutFeature }},
+		{"removal with an offline detail", `{"area_id":"testland",` + at + `,"delete":true,"confirmed":true,"offline_detail":12}`,
+			func(e error) bool { return errors.Is(e, ErrInvalidArea) && areaCode(e) == "" }},
 	} {
 		_, err := ParseChangeAreaParams(json.RawMessage(tc.raw))
 		if err == nil || !tc.check(err) {
@@ -84,8 +103,8 @@ func TestChangeAreaNotificationParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := string(raw); got != `{"add_features":["elevation"],"area_id":"andorra","auto_update":true,"delete":false,`+
-		`"iso":["AD"],"kind":"catalog","label":"Testland","label_default":false,"reason":null,"region_id":"andorra",`+
-		`"remove_features":[]}` {
+		`"iso":["AD"],"kind":"catalog","label":"Testland","label_default":false,"offline_detail":null,"reason":null,`+
+		`"region_id":"andorra","remove_features":[]}` {
 		t.Fatalf("applied params = %s", got)
 	}
 	// A rectangle has no region; without kind (planned before kinds were
@@ -96,9 +115,13 @@ func TestChangeAreaNotificationParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := string(raw); got != `{"add_features":[],"area_id":"rect-1","auto_update":null,"delete":true,`+
-		`"iso":[],"kind":"bbox","label":"rect-1","label_default":false,"reason":"area_gone","region_id":null,`+
-		`"remove_features":[]}` {
+		`"iso":[],"kind":"bbox","label":"rect-1","label_default":false,"offline_detail":null,"reason":"area_gone",`+
+		`"region_id":null,"remove_features":[]}` {
 		t.Fatalf("skipped params = %s", got)
+	}
+	detail := ChangeAreaParams{AreaID: "rect-2", Kind: AreaKindBBox, OfflineDetail: new(14)}
+	if got := detail.planned().notificationParams(detail.subject(), ""); got["offline_detail"] != 14 {
+		t.Fatalf("detail params = %v", got)
 	}
 	old := ChangeAreaParams{AreaID: "andorra", Label: "Andorra"}
 	if got := old.subject().params(); got["kind"] != nil || got["region_id"] != nil || got["label_default"] != false ||
