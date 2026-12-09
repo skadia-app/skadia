@@ -3145,3 +3145,298 @@ describe('useRoutePlanner routing failures', () => {
     })
   })
 })
+
+// ── Reading the current state in actions ─────────────────────────────────────
+//
+// React runs a state updater at call time only while no other update of the
+// component is queued. Actions that start a calculation must therefore not read
+// the route from inside a state updater: called in the same batch as another
+// update, the updater runs during the next render and the action sees nothing.
+
+describe('useRoutePlanner reads the current state in actions', () => {
+  let qc: QueryClient
+
+  const okRoute = (coords: number[][]) => ({
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: coords },
+        properties: { distance_m: 1000, ascent_m: 10, descent_m: 5 },
+      },
+    ],
+  })
+
+  beforeEach(async () => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    addToastMock.mockClear()
+    localStorage.removeItem('skadia-routing-profile')
+    clearMigrationCache()
+    getElevationAtVerticesChunkedMock.mockResolvedValue([])
+    computeInternalRouteMock.mockReset()
+    computeInternalRouteMock.mockResolvedValue(
+      okRoute([
+        [11.0, 47.0],
+        [11.1, 47.1],
+      ]),
+    )
+
+    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
+    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
+    vi.mocked(cacheServerDefaults).mockReset()
+
+    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
+    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'hiking', uphill_cost: 7 } as any)
+  })
+
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <ToastProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    </ToastProvider>
+  )
+
+  async function renderReady() {
+    const hook = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => {
+      expect(hook.result.current.profile.status).toBe('ready')
+    })
+    return hook
+  }
+
+  function readyProfile(result: { current: ReturnType<typeof useRoutePlanner> }) {
+    const profile = result.current.profile
+    if (profile.status !== 'ready') throw new Error('profile not ready')
+    return profile
+  }
+
+  it('recalculate recomputes every segment of a loaded route', async () => {
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    act(() => {
+      result.current.loadRoute(route)
+    })
+
+    await act(async () => {
+      await readyProfile(result).recalculate()
+    })
+
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    expect(computeInternalRouteMock).toHaveBeenCalledWith(
+      route.waypoints[0].latlng,
+      route.waypoints[1].latlng,
+      expect.objectContaining({ profile: 'hiking' }),
+    )
+    expect(result.current.isCalculating).toBe(false)
+  })
+
+  it('recalculate in the same batch as loading a route computes the loaded route', async () => {
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    const profile = readyProfile(result)
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      await profile.recalculate()
+    })
+
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    expect(computeInternalRouteMock).toHaveBeenCalledWith(
+      route.waypoints[0].latlng,
+      route.waypoints[1].latlng,
+      expect.objectContaining({ profile: 'hiking' }),
+    )
+    expect(result.current.isCalculating).toBe(false)
+  })
+
+  it('keeps an existing line when recalculating it fails', async () => {
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    act(() => {
+      result.current.loadRoute(route)
+    })
+    const before = result.current.segments[0]
+
+    computeInternalRouteMock.mockResolvedValue({ status: 'no_route', error: 'x' })
+    await act(async () => {
+      await readyProfile(result).recalculate()
+    })
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+
+    // The waypoints did not move: the old line still ends on them.
+    expect(result.current.calculationError).toMatchObject({ kind: 'routing', status: 'no_route' })
+    expect(result.current.segments).toHaveLength(1)
+    expect(result.current.segments[0]).toMatchObject({
+      from_waypoint: before.from_waypoint,
+      to_waypoint: before.to_waypoint,
+      geometry: before.geometry,
+    })
+  })
+
+  it('setAndRecalculate in the same batch as loading a route computes the loaded route', async () => {
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    const profile = readyProfile(result)
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      await profile.setAndRecalculate({ profile: 'mtb', uphill_cost: 4 } as any)
+    })
+
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    expect(computeInternalRouteMock).toHaveBeenCalledWith(
+      route.waypoints[0].latlng,
+      route.waypoints[1].latlng,
+      expect.objectContaining({ profile: 'mtb' }),
+    )
+  })
+
+  it('toggleOffroad back to routed in the same batch as loading a route computes the segment', async () => {
+    const route = makeTestRoute({
+      segments: [
+        {
+          from_waypoint: 'wp1',
+          to_waypoint: 'wp2',
+          mode: 'offroad',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11.0, 47.0],
+              [11.1, 47.1],
+            ],
+          },
+          control_points: [
+            [47.0, 11.0],
+            [47.1, 11.1],
+          ],
+          smooth: false,
+          distance_m: 14000,
+          elevation_gain: 0,
+          elevation_loss: 0,
+        },
+      ],
+    })
+    const { result } = await renderReady()
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      result.current.toggleOffroad({ from: 'wp1', to: 'wp2' })
+    })
+
+    await waitFor(() => {
+      expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(result.current.isCalculating).toBe(false)
+    })
+    expect(result.current.segments[0].mode).toBe('routed')
+  })
+
+  it('routes waypoints set before the profile defaults arrive once they arrive', async () => {
+    let resolveMount!: (v: any) => void
+    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
+    vi.mocked(fetchProfileDefaults).mockImplementationOnce(
+      () =>
+        new Promise<any>(r => {
+          resolveMount = r
+        }),
+    )
+
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => {
+      expect(vi.mocked(fetchProfileDefaults)).toHaveBeenCalled()
+    })
+    expect(result.current.profile.status).toBe('loading')
+
+    await act(async () => {
+      await result.current.addWaypoint([47.0, 11.0])
+    })
+    await act(async () => {
+      await result.current.addWaypoint([47.1, 11.1])
+    })
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveMount({ profile: 'hiking', uphill_cost: 7 })
+    })
+
+    await waitFor(() => {
+      expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(result.current.segments).toHaveLength(1)
+      expect(result.current.isCalculating).toBe(false)
+    })
+  })
+
+  it('saving in the same batch as loading a route saves the loaded route', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    const profile = readyProfile(result)
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      await profile.saveRouteAsync({})
+    })
+
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+    expect(updateRoute).toHaveBeenCalledWith(
+      route.id,
+      expect.objectContaining({
+        waypoints: route.waypoints,
+        segments: route.segments,
+        total_distance_m: 12000,
+        total_elevation_gain: 200,
+      }),
+    )
+  })
+
+  it('forceMigrateAndSave in the same batch as loading a route migrates and saves the loaded route', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const route = makeTestRoute({ route_schema_version: 0 })
+    const { result } = await renderReady()
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      await result.current.forceMigrateAndSave()
+    })
+
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+    const payload = vi.mocked(updateRoute).mock.calls[0][1]
+    expect(payload.route_schema_version).toBe(1)
+    expect(payload.waypoints).toEqual(route.waypoints)
+    expect(payload.segments).toHaveLength(1)
+    expect(payload.segments?.[0].elevation_profile?.length ?? 0).toBeGreaterThanOrEqual(2)
+  })
+
+  it('applies the elevation migration of a pre-T0 route also when it comes from the session cache', async () => {
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+
+    act(() => {
+      result.current.loadRoute(route)
+    })
+    await waitFor(() => {
+      expect(result.current.lazyFillInProgress).toBe(false)
+    })
+    expect(result.current.segments[0].elevation_profile?.length ?? 0).toBeGreaterThanOrEqual(2)
+
+    // Loading it again takes the migration from the session cache, so the
+    // result arrives before React renders the load.
+    act(() => {
+      result.current.loadRoute(makeTestRoute({ id: 'other-route' }))
+    })
+    await waitFor(() => {
+      expect(result.current.lazyFillInProgress).toBe(false)
+    })
+    // Outside act: React renders in a later task, as in the browser.
+    result.current.loadRoute(route)
+    await waitFor(() => {
+      expect(result.current.editingRouteId).toBe(route.id)
+      expect(result.current.lazyFillInProgress).toBe(false)
+    })
+    expect(result.current.segments[0].elevation_profile?.length ?? 0).toBeGreaterThanOrEqual(2)
+  })
+})
