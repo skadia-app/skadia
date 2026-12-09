@@ -162,6 +162,10 @@ describe('describeTiming', () => {
     expect(describeTiming({ kind: 'event', event_key: 'other.event' })).toBe('bei Ereignis')
     expect(describeTiming({ kind: 'event' })).toBe('bei Ereignis')
   })
+
+  it('describes a manual schedule without a time', () => {
+    expect(describeTiming({ kind: 'manual' })).toBe('nur durch Regeln oder von Hand')
+  })
 })
 
 describe('formatRunTime', () => {

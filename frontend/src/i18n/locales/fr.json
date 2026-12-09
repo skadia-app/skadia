@@ -9964,7 +9964,8 @@
         "geodata_changed": "après les mises à jour des données cartographiques"
       },
       "since": "{{schedule}} à partir du {{date}}",
-      "perInstance": "sur chaque instance {{interval}}"
+      "perInstance": "sur chaque instance {{interval}}",
+      "manual": "uniquement par des règles ou manuellement"
     },
     "window": {
       "note": "Le travail commence dans la fenêtre de maintenance à partir de {{time}} ({{zone}})",
@@ -10018,7 +10019,8 @@
         "interval": "Intervalle",
         "daily": "Quotidienne",
         "weekly": "Hebdomadaire",
-        "monthly": "Mensuelle"
+        "monthly": "Mensuelle",
+        "manual": "Uniquement par des règles ou manuellement"
       },
       "every": "Tous les",
       "everyUnit": {
@@ -10068,7 +10070,8 @@
         "intervalMin": "L'intervalle doit être d'au moins une minute.",
         "onceDate": "Saisis une date.",
         "belowMinInterval": "Ce rythme est trop court. Choisis par exemple hebdomadaire ou mensuel."
-      }
+      },
+      "manualHint": "Ce planning n'a pas d'heure fixe. La tâche ne s'exécute que lorsqu'une règle la démarre ou que tu choisis « Exécuter maintenant »."
     },
     "messages": {
       "cancelled": "Annulée",

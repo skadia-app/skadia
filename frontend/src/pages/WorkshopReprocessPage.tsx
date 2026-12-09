@@ -51,8 +51,8 @@ export const RECOMPUTE_STATUS_POLL_MS = 2000
 /** Retry rhythm after a failed status refresh of a recompute that was active. */
 export const RECOMPUTE_STATUS_ERROR_POLL_MS = 30_000
 
-/** Users plan recurring recomputes weekly or monthly. */
-const RECURRING_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly']
+/** Users plan recurring recomputes weekly or monthly, or without a time (rules and manual starts), where offered. */
+const RECURRING_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly', 'manual']
 
 /** Which recompute the page follows: one started here (`scheduleId`), or the user's latest. */
 type Tracking = { scheduleId?: string } | null
