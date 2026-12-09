@@ -10898,6 +10898,7 @@
       },
       "todayState": "The details about the files describe the state of today.",
       "addAndRemoveConfirm": "Add and plan removal on {{date}}"
-    }
+    },
+    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”."
   }
 }

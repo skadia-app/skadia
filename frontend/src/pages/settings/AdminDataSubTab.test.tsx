@@ -130,17 +130,21 @@ function LocationProbe() {
   return <div data-testid="location">{loc.search}</div>
 }
 
-function wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return (
-    <MemoryRouter initialEntries={['/settings?tab=admin&section=data']}>
-      <QueryClientProvider client={qc}>
-        {children}
-        <LocationProbe />
-      </QueryClientProvider>
-    </MemoryRouter>
-  )
+function wrapperAt(url: string) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    return (
+      <MemoryRouter initialEntries={[url]}>
+        <QueryClientProvider client={qc}>
+          {children}
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+  }
 }
+
+const wrapper = wrapperAt('/settings?tab=admin&section=data')
 
 function row(name: string) {
   return screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement
@@ -343,6 +347,49 @@ describe('AdminDataSubTab', () => {
     expect(within(dialog).getByRole('checkbox', { name: /^Kartendaten/ })).toBeChecked()
     expect(within(dialog).getByRole('checkbox', { name: /^Höhendaten/ })).toBeChecked()
     expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).toBeChecked()
+  })
+
+  it('opens the rectangle dialog from a link and removes the link parameters', async () => {
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1'),
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('bbox-picker')).toHaveAttribute(
+      'data-value',
+      JSON.stringify({ min_lon: 10.5, min_lat: 45.5, max_lon: 11.2, max_lat: 46.1 }),
+    )
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('shrinks a rectangle from a link to the allowed size and says it came from the link', async () => {
+    render(<AdminDataSubTab />, { wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=0,40,10,44') })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('note')).toHaveTextContent(/^Der vorgeschlagene Ausschnitt ist größer/)
+  })
+
+  it('warns about an invalid rectangle in a link and opens nothing', async () => {
+    render(<AdminDataSubTab />, { wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=10,abc,11') })
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'warning',
+          title: expect.stringMatching(/^Der Ausschnitt aus dem Link ist ungültig/),
+        }),
+      ),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('opens nothing from a link while the existing geodata is being taken over', async () => {
+    mocks.storage = { ...storage, adopted: false }
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1'),
+    })
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toMatch(/add=|bbox=/))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('shows the extracts of rectangle areas in the storage details', async () => {

@@ -10898,6 +10898,7 @@
       },
       "todayState": "Les indications sur les fichiers décrivent l'état d'aujourd'hui.",
       "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}"
-    }
+    },
+    "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région »."
   }
 }

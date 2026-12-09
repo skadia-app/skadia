@@ -42,7 +42,14 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { getAdminSettings } from '@/api/adminSettings'
-import BBoxPicker, { BBOX_MAX_LAT, BBOX_MAX_LON, BBOX_MIN_SIDE_DEG, bboxAreaSqDeg, validateBBox } from './BBoxPicker'
+import BBoxPicker, {
+  BBOX_MAX_LAT,
+  BBOX_MAX_LON,
+  BBOX_MIN_SIDE_DEG,
+  bboxAreaSqDeg,
+  clampBBox,
+  validateBBox,
+} from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
 import PlanPreview from './PlanPreview'
 import {
@@ -99,6 +106,18 @@ export function rectangleAwareErrorText(err: unknown, bbox: GeoBBox | null, loca
       break
   }
   return geodataApiErrorText(err)
+}
+
+/**
+ * A rectangle the add dialog can open with: as it is when it keeps the
+ * rules, else shrunk around its centre to the largest allowed size
+ * (`clamped`). Null when no valid rectangle results.
+ */
+export function fitPrefillRectangle(b: GeoBBox, maxSqDeg: number): { bbox: GeoBBox; clamped: boolean } | null {
+  if (validateBBox(b, maxSqDeg) === null) return { bbox: b, clamped: false }
+  const clamped = clampBBox(b, maxSqDeg)
+  if (!clamped || validateBBox(clamped, maxSqDeg) !== null) return null
+  return { bbox: clamped, clamped: true }
 }
 
 /** Delay between the last change in the dialog and the plan request. */

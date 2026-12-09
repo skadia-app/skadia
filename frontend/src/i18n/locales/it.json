@@ -10898,6 +10898,7 @@
       },
       "todayState": "Le indicazioni sui file descrivono lo stato di oggi.",
       "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}"
-    }
+    },
+    "prefillInvalid": "Il ritaglio del link non è valido. Aggiungi la zona con «Aggiungi regione»."
   }
 }

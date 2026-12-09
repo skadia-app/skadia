@@ -16,7 +16,8 @@ import {
   fetchGeodataSuggestions,
   geodataApiErrorCode,
 } from '@/api/geodata'
-import { BBOX_MAX_LAT, BBOX_MAX_LON, clampBBox, validateBBox } from './BBoxPicker'
+import { fitPrefillRectangle } from './AreaDialog'
+import { BBOX_MAX_LAT, BBOX_MAX_LON } from './BBoxPicker'
 import { regionName } from './geodataLabels'
 
 const buttonClass =
@@ -47,10 +48,7 @@ export function rectangleAround(own: GeoBBox, maxSqDeg: number): { bbox: GeoBBox
     max_lon: Math.min(BBOX_MAX_LON, ceilTo(own.max_lon + SUGGESTION_MARGIN_DEG)),
     max_lat: Math.min(BBOX_MAX_LAT, ceilTo(own.max_lat + SUGGESTION_MARGIN_DEG)),
   }
-  if (validateBBox(grown, maxSqDeg) === null) return { bbox: grown, clamped: false }
-  const clamped = clampBBox(grown, maxSqDeg)
-  if (!clamped || validateBBox(clamped, maxSqDeg) !== null) return null
-  return { bbox: clamped, clamped: true }
+  return fitPrefillRectangle(grown, maxSqDeg)
 }
 
 export interface SuggestionsPanelProps {
