@@ -148,6 +148,78 @@ func RequestCellCleanup(ctx context.Context, db DB, kind CellKind, cells []strin
 	return n, tx.Commit(ctx)
 }
 
+// WithdrawCellCleanup takes back the cleanup requests of cells of kind and
+// returns how many requests it took back. Every id must have the canonical
+// form of a grid kind with files (else a *CleanupError invalid_cell or
+// wrong_kind, as for a request); a cell without a row or without a request
+// is skipped. An empty list asks for nothing.
+func WithdrawCellCleanup(ctx context.Context, q Querier, kind CellKind, cells []string) (int, error) {
+	cells = uniqueCells(cells)
+	if len(cells) == 0 {
+		return 0, nil
+	}
+	if !slices.Contains(cleanupCellKinds, kind) {
+		return 0, &CleanupError{Cell: cells[0], Code: CleanupWrongKind}
+	}
+	for _, id := range cells {
+		if _, err := ParseCell(kind, id); err != nil {
+			code := CleanupInvalidCell
+			if cellOfOtherKind(kind, id) {
+				code = CleanupWrongKind
+			}
+			return 0, &CleanupError{Cell: id, Code: code}
+		}
+	}
+	tag, err := q.Exec(ctx, `
+		UPDATE geo_artifacts SET cleanup_requested_at = NULL, updated_at = now()
+		 WHERE kind = $1 AND cell = ANY($2::text[]) AND cleanup_requested_at IS NOT NULL`,
+		string(kind), cells)
+	if err != nil {
+		return 0, fmt.Errorf("withdraw cleanup of %s cells: %w", kind, err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// ClearDesiredCleanupRequests takes back the cleanup request of every cell
+// an area desires now (DesiredCells over the current areas) and returns how
+// many it took back. Call it in the transaction that adds an area or
+// changes what it desires: a request is about a cell no area needed, and a
+// cell that is needed again must not be deleted on that old request when it
+// later falls out of use again.
+func ClearDesiredCleanupRequests(ctx context.Context, q Querier) (int, error) {
+	flagged, err := flaggedCells(ctx, q)
+	if err != nil || len(flagged) == 0 {
+		return 0, err
+	}
+	areas, err := ListAreas(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	desired := map[CellKind]map[string][]string{}
+	byKind := map[CellKind][]string{}
+	for _, f := range flagged {
+		d, ok := desired[f.kind]
+		if !ok {
+			d = DesiredCells(areas, f.kind)
+			desired[f.kind] = d
+		}
+		if _, ok := d[f.cell]; ok {
+			byKind[f.kind] = append(byKind[f.kind], f.cell)
+		}
+	}
+	n := 0
+	for kind, cells := range byKind {
+		if _, err := q.Exec(ctx, `
+			UPDATE geo_artifacts SET cleanup_requested_at = NULL, updated_at = now()
+			 WHERE kind = $1 AND cell = ANY($2::text[])`, string(kind), cells); err != nil {
+			return n, fmt.Errorf("clear cleanup request of desired %s cells: %w", kind, err)
+		}
+		n += len(cells)
+		slog.Info("geodata: cleanup request of cells an area needs again taken back", "kind", kind, "cells", len(cells))
+	}
+	return n, nil
+}
+
 func uniqueCells(cells []string) []string {
 	out := make([]string, 0, len(cells))
 	for _, c := range cells {

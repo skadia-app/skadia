@@ -472,3 +472,71 @@ func TestCleanupDB_IntermediateKeptCountsFilesLeft(t *testing.T) {
 		t.Fatalf("requests = %v", got)
 	}
 }
+
+// A request can be taken back until the run carried it out; the ids are
+// checked as for a request, cells without a request are skipped.
+func TestCleanupDB_WithdrawCellCleanup(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	seedCleanupRows(t, tx, Artifact{Kind: KindRoutingTile, Cell: clTile}, Artifact{Kind: KindRoutingTile, Cell: clTile2})
+	if _, err := RequestCellCleanup(ctx, txDB{tx}, KindRoutingTile, []string{clTile, clTile2}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		kind  CellKind
+		cells []string
+		want  string
+	}{
+		{KindRoutingTile, []string{"../80_170"}, "invalid_cell:../80_170"},
+		{KindRoutingTile, []string{clDEM}, "wrong_kind:" + clDEM},
+		{KindRoutingLandmarks, []string{LandmarksCell}, "wrong_kind:" + LandmarksCell},
+	} {
+		if _, err := WithdrawCellCleanup(ctx, tx, c.kind, c.cells); cleanupCode(err) != c.want {
+			t.Errorf("%v %v: %q, want %q", c.kind, c.cells, cleanupCode(err), c.want)
+		}
+	}
+	n, err := WithdrawCellCleanup(ctx, tx, KindRoutingTile, []string{clTile, clTile, "80_179"})
+	if err != nil || n != 1 {
+		t.Fatalf("withdraw = %d %v, want 1", n, err)
+	}
+	arts, _ := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if arts[clTile].CleanupRequestedAt != nil || arts[clTile2].CleanupRequestedAt == nil {
+		t.Fatalf("requests after withdraw: %v %v", arts[clTile].CleanupRequestedAt, arts[clTile2].CleanupRequestedAt)
+	}
+	if n, err := WithdrawCellCleanup(ctx, tx, KindRoutingTile, []string{clTile}); err != nil || n != 0 {
+		t.Fatalf("second withdraw = %d %v", n, err)
+	}
+}
+
+// A cell an area needs again loses its request; others keep theirs.
+func TestCleanupDB_ClearDesiredCleanupRequests(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	seedCleanupRows(t, tx, Artifact{Kind: KindDEMCell, Cell: clDEM}, Artifact{Kind: KindDEMCell, Cell: "N80E175"},
+		Artifact{Kind: KindRoutingTile, Cell: clTile})
+	for kind, cells := range map[CellKind][]string{KindDEMCell: {clDEM, "N80E175"}, KindRoutingTile: {clTile}} {
+		if _, err := RequestCellCleanup(ctx, txDB{tx}, kind, cells); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := ClearDesiredCleanupRequests(ctx, tx); err != nil || n != 0 {
+		t.Fatalf("nothing desired: %d %v", n, err)
+	}
+	// An elevation area over N80E170: the elevation cell is desired, the
+	// routing tile of the same place is not (no routing feature).
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features)
+		VALUES ('cl-desired', 'catalog', 'A', 170.2, 80.2, 170.8, 80.8, '{elevation}')`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ClearDesiredCleanupRequests(ctx, tx); err != nil || n != 1 {
+		t.Fatalf("clear = %d %v, want 1", n, err)
+	}
+	dem, _ := ListArtifacts(ctx, tx, KindDEMCell, nil)
+	tiles, _ := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if dem[clDEM].CleanupRequestedAt != nil || dem["N80E175"].CleanupRequestedAt == nil ||
+		tiles[clTile].CleanupRequestedAt == nil {
+		t.Fatalf("requests: %v %v %v", dem[clDEM].CleanupRequestedAt, dem["N80E175"].CleanupRequestedAt,
+			tiles[clTile].CleanupRequestedAt)
+	}
+}

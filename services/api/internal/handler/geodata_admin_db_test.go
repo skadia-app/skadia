@@ -933,9 +933,42 @@ func TestGeodataAPI_Cleanup(t *testing.T) {
 		t.Errorf("cells not marked: %+v", rows)
 	}
 
+	// The storage view names the requested cells of each group.
+	st := decodeAs[GeodataStorageView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""))
+	groups := unassignedGroupsOf(st, geodata.KindRoutingTile)
+	if len(groups) != 1 || !slices.Equal(groups[0].CleanupRequested, []string{"80_170", "80_171"}) ||
+		groups[0].CleanupRequestedAt == nil {
+		t.Fatalf("storage groups = %+v", groups)
+	}
+
+	// A request can be taken back.
+	del := func(body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodDelete, "/api/v1/admin/geodata/cleanup", body)
+	}
+	e.expect(del(`{"kind":"routing_tile","cells":[]}`), http.StatusUnprocessableEntity, geodata.CleanupCellsRequired)
+	e.expectCleanupCell(del(`{"kind":"routing_tile","cells":["../80_170"]}`), geodata.CleanupInvalidCell, "../80_170")
+	e.expectCleanupCell(del(`{"kind":"routing_tile","cells":["N80E170"]}`), geodata.CleanupWrongKind, "N80E170")
+	e.expect(del(`{"kind":"routing_tile","cells":["80_170"],"confirm":true}`), http.StatusBadRequest,
+		geodataErrInvalidRequest)
+	runs = e.runs
+	rr = del(`{"kind":"routing_tile","cells":["80_170","80_172"]}`)
+	e.expect(rr, http.StatusOK, "")
+	if got := strings.TrimSpace(rr.Body.String()); got != `{"withdrawn":1}` {
+		t.Errorf("withdraw body = %s", got)
+	}
+	if e.runs != runs {
+		t.Errorf("withdrawing requested a run")
+	}
+	st = decodeAs[GeodataStorageView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""))
+	if groups = unassignedGroupsOf(st, geodata.KindRoutingTile); len(groups) != 1 ||
+		!slices.Equal(groups[0].CleanupRequested, []string{"80_171"}) {
+		t.Fatalf("storage groups after withdraw = %+v", groups)
+	}
+
 	// Before the adoption: 409, nothing marked.
 	e.h.Adopted = func(context.Context) (bool, error) { return false, nil }
 	e.expect(post(`{"kind":"dem_cell","cells":["N80E170"],"confirm":true}`), http.StatusConflict, geodataErrAdoptionPending)
+	e.expect(del(`{"kind":"routing_tile","cells":["80_171"]}`), http.StatusConflict, geodataErrAdoptionPending)
 }
 
 func TestGeodataAPI_CleanupIntermediate(t *testing.T) {
@@ -1015,7 +1048,8 @@ func TestGeodataAPI_StorageUnassigned(t *testing.T) {
 	e.expect(rr, http.StatusOK, "")
 	for _, key := range []string{
 		`{"kind":"routing_tile","groups":[{"cells":["80_170"],"bytes":40,"adopted":false,` +
-			`"bbox":{"min_lon":170,"min_lat":80,"max_lon":171,"max_lat":81}}]}`,
+			`"bbox":{"min_lon":170,"min_lat":80,"max_lon":171,"max_lat":81},` +
+			`"cleanup_requested":[],"cleanup_requested_at":null}]}`,
 		`{"kind":"tile_temp","count":1,"bytes":5,"deletable":false}`,
 		`{"kind":"source","count":0,"bytes":0,"deletable":true}`,
 	} {
