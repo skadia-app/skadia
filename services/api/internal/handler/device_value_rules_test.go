@@ -255,9 +255,10 @@ func TestDeviceValueRules_ApplyDryRun(t *testing.T) {
 		t.Fatalf("apply body %+v", body)
 	}
 	var jobType, status string
+	var phase *string
 	var raw []byte
-	if err := e.pool.QueryRow(e.ctx, `SELECT job_type, status, run_params FROM background_jobs WHERE id = $1 AND user_id = $2`,
-		body.JobID, e.userID).Scan(&jobType, &status, &raw); err != nil {
+	if err := e.pool.QueryRow(e.ctx, `SELECT job_type, status, phase, run_params FROM background_jobs WHERE id = $1 AND user_id = $2`,
+		body.JobID, e.userID).Scan(&jobType, &status, &phase, &raw); err != nil {
 		t.Fatalf("load job: %v", err)
 	}
 	var params database.ValueCheckJobParams
@@ -265,8 +266,9 @@ func TestDeviceValueRules_ApplyDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if jobType != database.JobTypeValueCheck || status != "running" || !params.DryRun || params.UserID != e.userID ||
-		!slices.Equal(params.ActivityIDs, want) {
-		t.Fatalf("job %s %s params %+v, want dry-run value_check over %v", jobType, status, params, want)
+		!slices.Equal(params.ActivityIDs, want) || params.Origin != database.ValueCheckOriginDeviceRule || params.DeviceID != dev ||
+		phase == nil || *phase != database.JobPhaseValueCheckPreview {
+		t.Fatalf("job %s %s phase %v params %+v, want dry-run value_check over %v", jobType, status, phase, params, want)
 	}
 
 	rec = e.dvrReq(e.userID, http.MethodPost, dvrPath(otherDev, "/apply"), map[string]bool{"dry_run": false})
@@ -298,11 +300,11 @@ func TestDeviceValueRules_ApplyRunningJobCompletes(t *testing.T) {
 		t.Fatalf("insert running job: %t, %v", ok, err)
 	}
 	calls := 0
-	deviceValueRulesBeforeRunningLookup = func() {
+	valueCheckBeforeRunningLookup = func() {
 		calls++
 		e.exec(`UPDATE background_jobs SET status = 'completed', finished_at = NOW() WHERE id = $1`, running)
 	}
-	t.Cleanup(func() { deviceValueRulesBeforeRunningLookup = nil })
+	t.Cleanup(func() { valueCheckBeforeRunningLookup = nil })
 
 	rec := e.dvrReq(e.userID, http.MethodPost, dvrPath(dev, "/apply"), map[string]bool{"dry_run": true})
 	if rec.Code != http.StatusAccepted {

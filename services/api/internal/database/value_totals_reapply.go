@@ -151,7 +151,9 @@ func (db *DB) ScheduleGroupTotalsReapply(ctx context.Context, groupID string) {
 // ScheduleActivityTotalsRecheck re-checks the activities after a change
 // that can affect an unbounded number of them (a device merge). Up to
 // valueRecheckInlineMax activities run as a detached batch; more are handed
-// to a resumable value_check job restricted to exactly these activities.
+// to a resumable value_check job restricted to exactly these activities,
+// with origin system, so it never reads as a device rule apply or a
+// re-check the user started.
 // The job never covers the whole account: ActivityIDs is non-empty on this
 // path, because an empty list means "every activity of the user" and starts
 // only on an explicit request. When a value_check job of the user is
@@ -168,7 +170,7 @@ func (db *DB) scheduleActivityTotalsRecheck(ctx context.Context, userID string, 
 		db.ScheduleActivityTotalsReapply(activityIDs)
 		return
 	}
-	params, err := json.Marshal(ValueCheckJobParams{UserID: userID, ActivityIDs: activityIDs})
+	params, err := json.Marshal(ValueCheckJobParams{UserID: userID, Origin: ValueCheckOriginSystem, ActivityIDs: activityIDs})
 	if err == nil {
 		var started bool
 		if _, started, err = db.InsertLeaseJob(ctx, userID, JobTypeValueCheck, params); err == nil && started {

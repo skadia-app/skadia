@@ -30,6 +30,10 @@ type BackgroundJob struct {
 	EntityKey       string         `json:"entity_key,omitempty"`
 	Params          map[string]any `json:"params,omitempty"`
 	Metadata        []byte         `json:"-"`
+	// RunParams are a lease job's run_params (nil for other jobs). Read
+	// only by GetBackgroundJobByType; never serialised, because they can
+	// hold long id lists.
+	RunParams []byte `json:"-"`
 }
 
 type backgroundJobI18nMetadata struct {
@@ -171,19 +175,20 @@ func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bo
 }
 
 // GetBackgroundJobByType loads a single background job by ID, scoped to
-// (userID, jobType). Returns (nil, nil) when no matching job exists.
+// (userID, jobType), including its run_params. Returns (nil, nil) when no
+// matching job exists.
 func (db *DB) GetBackgroundJobByType(ctx context.Context, userID, jobType, jobID string) (*BackgroundJob, error) {
 	var j BackgroundJob
 	err := db.Pool.QueryRow(ctx, `
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
 		       progress_current, progress_total, started_at, finished_at, error,
-		       COALESCE(metadata, '{}'::jsonb)
+		       COALESCE(metadata, '{}'::jsonb), run_params
 		FROM background_jobs
 		WHERE id = $1 AND user_id = $2 AND job_type = $3
 	`, jobID, userID, jobType).Scan(
 		&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
 		&j.Status, &j.Phase, &j.ProgressCurrent, &j.ProgressTotal,
-		&j.StartedAt, &j.FinishedAt, &j.Error, &j.Metadata,
+		&j.StartedAt, &j.FinishedAt, &j.Error, &j.Metadata, &j.RunParams,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

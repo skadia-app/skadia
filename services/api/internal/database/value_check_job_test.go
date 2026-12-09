@@ -57,6 +57,7 @@ func TestValueCheckJobParams_Normalize(t *testing.T) {
 		{"legacy ids", ValueCheckJobParams{ActivityIDs: []string{act}}, ValueCheckOriginDeviceRule, ""},
 		{"workshop filter", ValueCheckJobParams{Origin: ValueCheckOriginWorkshop, Filter: &ValueCheckFilter{Format: "gpx"}}, ValueCheckOriginWorkshop, ""},
 		{"device rule", ValueCheckJobParams{Origin: ValueCheckOriginDeviceRule, DeviceID: act, ActivityIDs: []string{act}}, ValueCheckOriginDeviceRule, ""},
+		{"system ids", ValueCheckJobParams{Origin: ValueCheckOriginSystem, ActivityIDs: []string{act}}, ValueCheckOriginSystem, ""},
 		{"ids and filter", ValueCheckJobParams{ActivityIDs: []string{act}, Filter: &ValueCheckFilter{}}, "", "invalid params"},
 		{"unknown origin", ValueCheckJobParams{Origin: "import"}, "", "invalid params"},
 		{"malformed id", ValueCheckJobParams{ActivityIDs: []string{"x"}}, "", "invalid activity id"},
@@ -72,6 +73,25 @@ func TestValueCheckJobParams_Normalize(t *testing.T) {
 		}
 		if err != nil || c.p.Origin != c.origin {
 			t.Errorf("%s: origin %q err %v, want %q", c.name, c.p.Origin, err, c.origin)
+		}
+	}
+}
+
+// ParseValueCheckJobParams reads stored run_params as the job does.
+func TestParseValueCheckJobParams(t *testing.T) {
+	const user = "00000000-0000-0000-0000-0000000000a1"
+	const act = "00000000-0000-0000-0000-0000000000b1"
+	p, err := ParseValueCheckJobParams(user, []byte(`{"user_id":"`+user+`","activity_ids":["`+act+`"],"dry_run":true}`))
+	if err != nil || p.Origin != ValueCheckOriginDeviceRule || !p.DryRun || len(p.ActivityIDs) != 1 {
+		t.Fatalf("legacy ids: %+v, %v", p, err)
+	}
+	p, err = ParseValueCheckJobParams(user, []byte(`{"origin":"workshop","filter":{"format":"fit"}}`))
+	if err != nil || p.Origin != ValueCheckOriginWorkshop || p.Filter == nil || p.Filter.Format != "fit" {
+		t.Fatalf("workshop filter: %+v, %v", p, err)
+	}
+	for _, raw := range []string{`not json`, `{"origin":"import"}`, `{"user_id":"` + act + `"}`} {
+		if _, err := ParseValueCheckJobParams(user, []byte(raw)); !errors.Is(err, ErrInvalidValueCheckParams) {
+			t.Errorf("%s: %v, want ErrInvalidValueCheckParams", raw, err)
 		}
 	}
 }

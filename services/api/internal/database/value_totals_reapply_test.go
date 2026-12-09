@@ -283,6 +283,11 @@ func TestScheduleActivityTotalsRecheck_LargeSetUsesBatchJob(t *testing.T) {
 	if jobs[0].UserID != e.user || jobs[0].DryRun || len(jobs[0].ActivityIDs) != len(ids) {
 		t.Fatalf("job params = user %q dry %v ids %d", jobs[0].UserID, jobs[0].DryRun, len(jobs[0].ActivityIDs))
 	}
+	// The server scheduled it: neither a device rule apply nor a re-check
+	// the user started, even though it lists activities.
+	if jobs[0].Origin != ValueCheckOriginSystem || jobs[0].DeviceID != "" {
+		t.Fatalf("job origin %q device %q, want %q without a device", jobs[0].Origin, jobs[0].DeviceID, ValueCheckOriginSystem)
+	}
 }
 
 func TestScheduleActivityTotalsRecheck_RunningJobFallsBackToDetached(t *testing.T) {
