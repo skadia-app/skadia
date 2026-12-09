@@ -851,10 +851,15 @@ func (db *DB) ConfirmLiftCandidate(ctx context.Context, userID, candidateID, act
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirm lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -890,10 +895,15 @@ func (db *DB) RejectLiftCandidate(ctx context.Context, userID, candidateID, acti
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("reject lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -932,10 +942,15 @@ func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, a
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("unconfirm lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -1552,12 +1567,20 @@ func (db *DB) ResetSoftRejectedLiftCandidates(ctx context.Context, userID string
 		}
 		gearByActivity[activityID] = gearIDs
 	}
+	// Lifts are check inputs of the governed totals; a reset can touch
+	// many activities (bulk).
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, affectedActivityIDs, true); err != nil {
+		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: %w", err)
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: commit: %w", err)
 	}
 	for _, activityID := range affectedActivityIDs {
 		db.afterLiftStatsCommit(ctx, userID, activityID, gearByActivity[activityID])
+	}
+	if len(affectedActivityIDs) > 0 {
+		db.StartQueuedRecompute(ctx, userID)
 	}
 	return cleared, activities, nil
 }
@@ -1605,10 +1628,15 @@ func (db *DB) ConfirmAllLiftCandidates(ctx context.Context, userID, activityID s
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirm-all lift candidates: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -1650,10 +1678,15 @@ func (db *DB) RejectAllLiftCandidates(ctx context.Context, userID, activityID st
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("reject-all lift candidates: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -1792,9 +1825,14 @@ func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID stri
 	if err != nil {
 		return "", err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return "", err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return "", fmt.Errorf("restore lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return activityID, nil
 }

@@ -2424,6 +2424,20 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fp.groupFlagsBefore = groupFlagsBefore
+	// Ad-hoc mode: the membership trigger takes the sources out of their
+	// recording groups, which changes the group candidates of every member
+	// of those groups. Queue their re-check while the memberships still
+	// show the groups.
+	adHocRecheck := false
+	if req.GroupID == nil || *req.GroupID == "" {
+		users, err := database.EnqueueGroupPeersValueRecheckTx(ctx, tx, req.Sources)
+		if err != nil {
+			slog.Error("fusion-merge: queue re-check of group members failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "queue group re-check: "+err.Error(), r.URL.Path)
+			return
+		}
+		adHocRecheck = len(users) > 0
+	}
 	memberships := deriveFusionMemberships(merged.ID, userID, req.FieldMap, req.Sources)
 	if err := database.InsertFusionMemberships(ctx, tx, memberships); err != nil {
 		slog.Error("fusion-merge: insert memberships failed", "error", err)
@@ -2472,11 +2486,12 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
 		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)
 	}
-	// In group mode the merged activity joined the recording group inside
-	// the transaction; the Tx group helpers leave re-checks to the caller,
-	// so the members are re-evaluated with the final sibling set now.
-	if req.GroupID != nil && *req.GroupID != "" {
-		h.DB.ScheduleGroupTotalsReapply(ctx, *req.GroupID)
+	// In group mode the merged activity joined the recording group and the
+	// group's sport tuple was synced inside the transaction; the Tx group
+	// helpers queued a re-check of the members there. In ad-hoc mode the
+	// members of the sources' groups were queued. Start the job now.
+	if (req.GroupID != nil && *req.GroupID != "") || adHocRecheck {
+		h.DB.StartQueuedRecompute(ctx, userID)
 	}
 
 	// Post-commit: FIT-level merge, sidecar write, candidate cache cleanup.
@@ -2961,23 +2976,16 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("revert-fusion: delete streams failed (continuing with activity delete)", "error", err)
 	}
 
-	// Activities whose group decision uses the fusion result as source are
-	// collected before the delete clears source_activity_id and re-evaluated
-	// after it.
-	revertDependents, err := h.DB.ValueDecisionDependents(deleteCtx, userID, []string{id})
-	if err != nil {
-		slog.Warn("revert-fusion: load value decision dependents failed", "id", id, "error", err)
-	}
-
-	// Delete the merged activity row. Treat ErrActivityNotFound as idempotent
-	// success in case an out-of-band deletion removed the row already.
+	// Delete the merged activity row; activities whose group decision uses
+	// it as source are queued for a re-check in the same transaction. Treat
+	// ErrActivityNotFound as idempotent success in case an out-of-band
+	// deletion removed the row already.
 	if err := h.DB.DeleteActivity(deleteCtx, userID, id); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
 		slog.Error("revert-fusion: delete result failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)
 		return
 	}
 	unlockPostProcess()
-	h.DB.ScheduleActivityTotalsReapply(revertDependents)
 
 	// Remove cached fusion candidate entries and invalidate heatmap coverage
 	// cache using a fresh short budget independent of deletion duration.

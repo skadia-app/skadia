@@ -1716,10 +1716,8 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 	}
 
 	if b.HasSets() {
-		args := append([]any{id, userID}, b.Args()...)
-		query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1 AND user_id = $2", b.Clause())
-		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
-			return nil, fmt.Errorf("update activity: %w", err)
+		if err := db.updateActivityColumns(ctx, id, userID, b); err != nil {
+			return nil, err
 		}
 		if clearSportConflict {
 			if err := db.ResolveImportQueueByActivity(ctx, userID, id); err != nil {
@@ -1760,6 +1758,64 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 	}
 
 	return db.GetActivity(ctx, id)
+}
+
+// updateActivityColumns writes the columns of b to the user's activity
+// (updateActivityColumnsTx) in its own transaction.
+func (db *DB) updateActivityColumns(ctx context.Context, id, userID string, b *setBuilder) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("update activity: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	recheckUsers, err := updateActivityColumnsTx(ctx, tx, id, userID, b)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("update activity: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
+}
+
+// updateActivityColumnsTx writes the columns of b to the user's activity in
+// tx. The sport tuple and the indoor and virtual flags are check inputs of
+// the governed totals: when the update changes one of them, a re-check of
+// the activity is queued in tx. It returns the users to pass to
+// StartQueuedRecompute after the commit (none when nothing was queued or
+// the user has no such activity).
+func updateActivityColumnsTx(ctx context.Context, tx pgx.Tx, id, userID string, b *setBuilder) ([]string, error) {
+	args := append([]any{id, userID}, b.Args()...)
+	// All parts of the statement see the same snapshot: old holds the
+	// values before the update.
+	query := fmt.Sprintf(`
+		WITH old AS (
+			SELECT sport_type, sub_type, is_indoor, is_virtual
+			FROM activities WHERE id = $1 AND user_id = $2
+		), upd AS (
+			UPDATE activities SET %s WHERE id = $1 AND user_id = $2
+			RETURNING sport_type, sub_type, is_indoor, is_virtual
+		)
+		SELECT (old.sport_type, old.sub_type, old.is_indoor, old.is_virtual)
+		       IS DISTINCT FROM (upd.sport_type, upd.sub_type, upd.is_indoor, upd.is_virtual)
+		FROM old, upd`, b.Clause())
+	var inputChanged bool
+	if err := tx.QueryRow(ctx, query, args...).Scan(&inputChanged); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// No such activity of the user: nothing was written.
+			return nil, nil
+		}
+		return nil, fmt.Errorf("update activity: %w", err)
+	}
+	if !inputChanged {
+		return nil, nil
+	}
+	users, err := enqueueValueRecheckIDsTx(ctx, tx, []string{id}, false)
+	if err != nil {
+		return nil, fmt.Errorf("update activity: %w", err)
+	}
+	return users, nil
 }
 
 func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userID string, update *model.ActivityUpdate) (*model.Activity, error) {
@@ -1815,9 +1871,9 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 		b.Set("sport_conflict_pending", false)
 	}
 	if b.HasSets() {
-		args := append([]any{id, userID}, b.Args()...)
-		query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1 AND user_id = $2", b.Clause())
-		if _, err := tx.Exec(ctx, query, args...); err != nil {
+		// A changed sport tuple queues a re-check of the totals in tx; the
+		// caller calls StartQueuedRecompute after the commit.
+		if _, err := updateActivityColumnsTx(ctx, tx, id, userID, b); err != nil {
 			return nil, fmt.Errorf("update activity metadata: %w", err)
 		}
 	}
@@ -1852,6 +1908,12 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 		return fmt.Errorf("delete activity: %w", err)
 	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
+	// Activities whose value decisions use the deleted one as group source
+	// are re-checked; queued before the delete clears the reference.
+	recheckUsers, err := enqueueValueDecisionDependentsTx(ctx, tx, userID, []string{id})
+	if err != nil {
+		return fmt.Errorf("delete activity: %w", err)
+	}
 	result, err := tx.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
 		return fmt.Errorf("delete activity: %w", err)
@@ -1863,6 +1925,7 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 		return fmt.Errorf("delete activity: commit: %w", err)
 	}
 	db.refreshGroupsAfterActivityDelete(userID, []string{id}, groupFlags)
+	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return nil
 }
 
@@ -2013,6 +2076,12 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
+	// Activities whose value decisions use a deleted one as group source
+	// are re-checked; queued before the delete clears the reference.
+	recheckUsers, err := enqueueValueDecisionDependentsTx(ctx, tx, userID, ids)
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: %w", err)
+	}
 
 	query := fmt.Sprintf(`DELETE FROM activities WHERE user_id = $1 AND id IN (%s)`,
 		strings.Join(placeholders, ", "))
@@ -2024,6 +2093,7 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		return 0, fmt.Errorf("delete activities: commit: %w", err)
 	}
 	db.refreshGroupsAfterActivityDelete(userID, ids, groupFlags)
+	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return result.RowsAffected(), nil
 }
 

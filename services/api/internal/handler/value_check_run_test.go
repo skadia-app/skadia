@@ -376,16 +376,9 @@ func TestValueJobs_RunDetails(t *testing.T) {
 	}
 	e.vcrunFinish(jobID, "completed")
 
-	// A device merge re-check: origin system, no device.
-	sysParams, _ := json.Marshal(database.ValueCheckJobParams{UserID: e.userID, Origin: database.ValueCheckOriginSystem, ActivityIDs: []string{a}})
-	jobID, ok, err := e.h.DB.InsertLeaseJob(e.ctx, e.userID, database.JobTypeValueCheck, sysParams)
-	if err != nil || !ok {
-		t.Fatalf("insert system job: %t, %v", ok, err)
-	}
-	_, body = e.vcrunGet(e.userID, jobID)
-	if body["origin"] != "system" || body["device_id"] != nil {
-		t.Fatalf("system job body %v", body)
-	}
+	// Re-checks the server schedules itself (a device merge) are no
+	// value_check jobs any more: they run from the derived recompute queue
+	// (TestValueRecheck_* in the database package).
 
 	bulkParams, _ := json.Marshal(database.ValueBulkJobParams{UserID: e.userID, Action: database.ValueBulkIgnore,
 		Metrics: []valuecheck.Metric{valuecheck.MetricDistance}, ActivityIDs: []string{a}})

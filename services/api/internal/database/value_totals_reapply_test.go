@@ -1,17 +1,85 @@
 package database
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
-func TestReapplyActivityTotals_LiftReview(t *testing.T) {
+// Queued re-checks after a change of a check input. The stream_recompute
+// job that drains the queue lives in the handler package; recheckDrain
+// runs its database part: the re-check of every queued row that asks for
+// one, then the row is finished as if the derived recompute had run.
+
+// recheckRow is the queue row of an activity.
+type recheckRow struct {
+	Recheck, Derived, Bulk bool
+}
+
+func recheckLoad(e *vtEnv, id string) (recheckRow, bool) {
+	e.t.Helper()
+	var r recheckRow
+	err := e.pool.QueryRow(e.ctx, `
+		SELECT recheck_totals, recompute_derived, bulk
+		FROM activity_derived_recompute_queue WHERE activity_id = $1`, id).Scan(&r.Recheck, &r.Derived, &r.Bulk)
+	if err != nil {
+		return r, false
+	}
+	return r, true
+}
+
+// recheckQueued asserts a pending re-check row for each id.
+func recheckQueued(e *vtEnv, bulk bool, ids ...string) {
+	e.t.Helper()
+	for _, id := range ids {
+		r, ok := recheckLoad(e, id)
+		if !ok || !r.Recheck || r.Bulk != bulk {
+			e.t.Fatalf("queue row of %s = %+v (exists %v), want a re-check with bulk %v", id, r, ok, bulk)
+		}
+	}
+}
+
+// recheckDrain re-checks the user's queued rows and finishes them, then
+// ends the user's stream_recompute jobs as the job would; it returns the
+// number of re-checks and fails on any error.
+func recheckDrain(e *vtEnv) int {
+	e.t.Helper()
+	n := 0
+	for range 100 {
+		items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 50, nil)
+		if err != nil {
+			e.t.Fatalf("claim: %v", err)
+		}
+		if len(items) == 0 {
+			e.exec(`DELETE FROM background_jobs WHERE user_id = $1 AND job_type = $2`, e.user, JobTypeStreamRecompute)
+			return n
+		}
+		for _, it := range items {
+			if it.RecheckTotals {
+				if _, err := e.db.RecheckQueuedTotals(e.ctx, it); err != nil {
+					e.t.Fatalf("re-check %s: %v", it.ActivityID, err)
+				}
+				n++
+			}
+			if _, err := e.db.FinishDerivedRecompute(e.ctx, it, ""); err != nil {
+				e.t.Fatalf("finish %s: %v", it.ActivityID, err)
+			}
+		}
+	}
+	e.t.Fatal("queue keeps refilling")
+	return n
+}
+
+func newRecheckEnv(t *testing.T) *vtEnv {
 	e := newVTEnv(t)
+	drqCleanupJobs(e)
+	return e
+}
+
+func TestValueRecheck_LiftRejectAndRestore(t *testing.T) {
+	e := newRecheckEnv(t)
 	e.setSwitch(true)
 	ref := vtReference(t, vtDefaultHike())
 	id := e.activity(vtAct{})
@@ -25,28 +93,39 @@ func TestReapplyActivityTotals_LiftReview(t *testing.T) {
 		t.Fatalf("insert lift: %v", err)
 	}
 	e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain/3, ref.Loss/3, ref.Moving)})
-	before := e.rows(id)[valuecheck.MetricElevation]
-	if vtDecision(before) == "auto/recording" && vtNear(e.cols(id).ElevationGainM, ref.Gain) {
-		t.Fatalf("lift did not change the elevation check: %s", vtDecision(before))
+	if vtDecision(e.rows(id)[valuecheck.MetricElevation]) == "auto/recording" {
+		t.Fatal("lift did not change the elevation check")
 	}
+	recheckDrain(e)
 
-	e.exec(`UPDATE activity_lift_candidates SET rejected_by_user = true WHERE id = $1`, liftID)
-	e.db.ReapplyActivityTotals(e.ctx, []string{id})
+	if err := e.db.RejectLiftCandidate(e.ctx, e.user, liftID, id); err != nil {
+		t.Fatalf("reject: %v", err)
+	}
+	recheckQueued(e, false, id)
+	if n := drqRunningJobs(e); n != 1 {
+		t.Fatalf("running stream_recompute jobs = %d, want 1", n)
+	}
+	if n := recheckDrain(e); n != 1 {
+		t.Fatalf("re-checks = %d, want 1", n)
+	}
 	after, cols := e.rows(id)[valuecheck.MetricElevation], e.cols(id)
 	if vtDecision(after) != "auto/recording" || !vtNear(cols.ElevationGainM, ref.Gain) {
 		t.Fatalf("after reject: %s gain %v want %v", vtDecision(after), cols.ElevationGainM, ref.Gain)
 	}
 
 	// Restoring the lift re-evaluates again.
-	e.exec(`UPDATE activity_lift_candidates SET rejected_by_user = false WHERE id = $1`, liftID)
-	e.db.ReapplyActivityTotals(e.ctx, []string{id})
+	if _, err := e.db.RestoreLiftCandidate(e.ctx, e.user, liftID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	recheckQueued(e, false, id)
+	recheckDrain(e)
 	if got := e.rows(id)[valuecheck.MetricElevation]; vtDecision(got) == "auto/recording" {
 		t.Fatalf("after restore the auto decision persists: %s", vtDecision(got))
 	}
 }
 
-func TestReapplyActivityTotals_IndoorChange(t *testing.T) {
-	e := newVTEnv(t)
+func TestValueRecheck_IndoorChange(t *testing.T) {
+	e := newRecheckEnv(t)
 	e.setSwitch(true)
 	ref := vtReference(t, vtDefaultHike())
 	id := e.activity(vtAct{})
@@ -54,9 +133,23 @@ func TestReapplyActivityTotals_IndoorChange(t *testing.T) {
 	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
 		t.Fatalf("setup: %s", vtDecision(d))
 	}
+	recheckDrain(e)
 
-	e.exec(`UPDATE activities SET is_indoor = true WHERE id = $1`, id)
-	e.db.ReapplyActivityTotals(e.ctx, []string{id})
+	// A title change is no check input: nothing queued.
+	title := "renamed"
+	if _, err := e.db.UpdateActivity(e.ctx, id, e.user, &model.ActivityUpdate{Title: &title}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	if _, ok := recheckLoad(e, id); ok {
+		t.Fatal("a title change queued a re-check")
+	}
+
+	indoor := true
+	if _, err := e.db.UpdateActivity(e.ctx, id, e.user, &model.ActivityUpdate{IsIndoor: &indoor}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	recheckQueued(e, false, id)
+	recheckDrain(e)
 	d := e.rows(id)[valuecheck.MetricDistance]
 	if d.Decision != nil || d.Verdict != valuecheck.VerdictUnknown {
 		t.Fatalf("indoor: %s %s", vtDecision(d), d.Verdict)
@@ -64,20 +157,26 @@ func TestReapplyActivityTotals_IndoorChange(t *testing.T) {
 	if c := e.cols(id); !vtNear(c.DistanceM, ref.GPS*0.5) {
 		t.Fatalf("distance column %v want file value", c.DistanceM)
 	}
+
+	// Setting the same flag again changes no check input.
+	if _, err := e.db.UpdateActivity(e.ctx, id, e.user, &model.ActivityUpdate{IsIndoor: &indoor}); err != nil {
+		t.Fatalf("update again: %v", err)
+	}
+	if _, ok := recheckLoad(e, id); ok {
+		t.Fatal("an unchanged flag queued a re-check")
+	}
 }
 
-func TestReapplyActivityTotals_SiblingDelete(t *testing.T) {
-	e := newVTEnv(t)
+// vtGroupWithDecision builds a group of own and a faster sibling, with
+// own's distance decided from the sibling.
+func vtGroupWithDecision(t *testing.T, e *vtEnv) (own, sib, groupID string, ref vtRef) {
+	t.Helper()
 	h := vtDefaultHike()
-	ref := vtReference(t, h)
-	devA := vcDevice(t, e.ctx, e.pool, e.user)
-	devB := vcDevice(t, e.ctx, e.pool, e.user)
-	own := e.activity(vtAct{deviceID: devA})
+	ref = vtReference(t, h)
+	own = e.activity(vtAct{deviceID: vcDevice(t, e.ctx, e.pool, e.user)})
 	sh := h
 	sh.SpeedMS = 1.4
-	sib := e.activity(vtAct{deviceID: devB, hike: sh})
-	sibRef := vtReference(t, sh)
-	var groupID string
+	sib = e.activity(vtAct{deviceID: vcDevice(t, e.ctx, e.pool, e.user), hike: sh})
 	if err := e.pool.QueryRow(e.ctx, `INSERT INTO recording_groups (user_id) VALUES ($1) RETURNING id`, e.user).Scan(&groupID); err != nil {
 		t.Fatalf("group: %v", err)
 	}
@@ -85,23 +184,15 @@ func TestReapplyActivityTotals_SiblingDelete(t *testing.T) {
 	        SELECT $1, m.id, false FROM unnest($2::uuid[]) AS m(id)`, groupID, []string{own, sib})
 	e.apply(own, TotalsOptions{File: vtPlausible(ref)})
 	e.apply(own, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricDistance, Source: valuecheck.SourceGroup, SourceActivityID: sib}})
-	if !vtNear(e.cols(own).DistanceM, sibRef.GPS) {
-		t.Fatalf("setup: group distance not applied")
+	if !vtNear(e.cols(own).DistanceM, vtReference(t, sh).GPS) {
+		t.Fatal("setup: group distance not applied")
 	}
+	recheckDrain(e)
+	return own, sib, groupID, ref
+}
 
-	deps, err := e.db.ValueDecisionDependents(e.ctx, e.user, []string{sib})
-	if err != nil || len(deps) != 1 || deps[0] != own {
-		t.Fatalf("dependents %v, %v", deps, err)
-	}
-	if deps, _ := e.db.ValueDecisionDependents(e.ctx, e.user, []string{sib, own}); len(deps) != 0 {
-		t.Fatalf("dependents of both: %v", deps)
-	}
-	if err := e.db.DeleteActivity(e.ctx, e.user, sib); err != nil {
-		t.Fatalf("delete sibling: %v", err)
-	}
-	if n := e.db.ReapplyActivityTotals(e.ctx, deps0(t, e, own)); n != 1 {
-		t.Fatalf("changed = %d", n)
-	}
+func vtAssertSourceUnavailable(t *testing.T, e *vtEnv, own string, ref vtRef) {
+	t.Helper()
 	d := e.rows(own)[valuecheck.MetricDistance]
 	if d.Decision == nil || d.ReasonCode != valueReasonSourceUnavailable || d.ReviewState != valueReviewOpen {
 		t.Fatalf("fallback: %s %q %q", vtDecision(d), d.ReasonCode, d.ReviewState)
@@ -111,43 +202,253 @@ func TestReapplyActivityTotals_SiblingDelete(t *testing.T) {
 	}
 }
 
-func deps0(t *testing.T, _ *vtEnv, ids ...string) []string { t.Helper(); return ids }
+func TestValueRecheck_SiblingDelete(t *testing.T) {
+	e := newRecheckEnv(t)
+	own, sib, _, ref := vtGroupWithDecision(t, e)
 
-func TestReapplyActivityTotals_GroupDissolveSchedulesReapply(t *testing.T) {
-	e := newVTEnv(t)
-	h := vtDefaultHike()
-	ref := vtReference(t, h)
-	own := e.activity(vtAct{deviceID: vcDevice(t, e.ctx, e.pool, e.user)})
-	sh := h
-	sh.SpeedMS = 1.4
-	sib := e.activity(vtAct{deviceID: vcDevice(t, e.ctx, e.pool, e.user), hike: sh})
-	var groupID string
-	if err := e.pool.QueryRow(e.ctx, `INSERT INTO recording_groups (user_id) VALUES ($1) RETURNING id`, e.user).Scan(&groupID); err != nil {
-		t.Fatalf("group: %v", err)
+	if err := e.db.DeleteActivity(e.ctx, e.user, sib); err != nil {
+		t.Fatalf("delete sibling: %v", err)
 	}
-	e.exec(`INSERT INTO recording_group_members (group_id, activity_id, is_fused)
-	        SELECT $1, m.id, false FROM unnest($2::uuid[]) AS m(id)`, groupID, []string{own, sib})
-	e.apply(own, TotalsOptions{File: vtPlausible(ref)})
-	e.apply(own, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricDistance, Source: valuecheck.SourceGroup, SourceActivityID: sib}})
+	recheckQueued(e, false, own)
+	if n := recheckDrain(e); n != 1 {
+		t.Fatalf("re-checks = %d, want 1", n)
+	}
+	vtAssertSourceUnavailable(t, e, own, ref)
+}
+
+func TestValueRecheck_DeleteSourceAndDependentTogether(t *testing.T) {
+	e := newRecheckEnv(t)
+	own, sib, _, _ := vtGroupWithDecision(t, e)
+	keep := e.activity(vtAct{noStream: true})
+
+	if n, err := e.db.DeleteActivities(e.ctx, e.user, []string{sib, own}); err != nil || n != 2 {
+		t.Fatalf("delete both = %d, %v", n, err)
+	}
+	if n := e.srCountQueue(); n != 0 {
+		t.Fatalf("%d queue rows after deleting source and dependent, want 0", n)
+	}
+	if _, ok := recheckLoad(e, keep); ok {
+		t.Fatal("an unrelated activity was queued")
+	}
+}
+
+func (e *vtEnv) srCountQueue() int {
+	e.t.Helper()
+	var n int
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FROM activity_derived_recompute_queue WHERE user_id = $1`, e.user).Scan(&n); err != nil {
+		e.t.Fatalf("count queue: %v", err)
+	}
+	return n
+}
+
+func TestValueRecheck_GroupDissolve(t *testing.T) {
+	e := newRecheckEnv(t)
+	own, sib, groupID, ref := vtGroupWithDecision(t, e)
 
 	if err := e.db.DissolveRecordingGroup(e.ctx, e.user, groupID); err != nil {
 		t.Fatalf("dissolve: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		d := e.rows(own)[valuecheck.MetricDistance]
-		if d.ReasonCode == valueReasonSourceUnavailable {
-			break
+	recheckQueued(e, false, own, sib)
+	if n := drqRunningJobs(e); n != 1 {
+		t.Fatalf("running stream_recompute jobs = %d, want 1", n)
+	}
+	recheckDrain(e)
+	vtAssertSourceUnavailable(t, e, own, ref)
+}
+
+// The input change and its queue rows commit together: a group whose
+// insert fails leaves no row.
+func TestValueRecheck_RollsBackWithTheInputChange(t *testing.T) {
+	e := newRecheckEnv(t)
+	a := e.activity(vtAct{noStream: true})
+	b := e.activity(vtAct{noStream: true})
+
+	if _, err := e.db.CreateRecordingGroup(e.ctx, e.user, []string{a, b}, "", ""); err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	recheckQueued(e, false, a, b)
+	recheckDrain(e)
+
+	// a is a member already: the second group fails at the member insert
+	// and rolls back; c gets no row.
+	c := e.activity(vtAct{noStream: true})
+	if _, err := e.db.CreateRecordingGroup(e.ctx, e.user, []string{c, a}, "", ""); err == nil {
+		t.Fatal("second group with a member of the first: want an error")
+	}
+	if n := e.srCountQueue(); n != 0 {
+		t.Fatalf("%d queue rows after the rolled-back group, want 0", n)
+	}
+
+	// Directly: a queued re-check in a rolled-back transaction is gone.
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enqueueValueRecheckIDsTx(e.ctx, tx, []string{c}, false); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if err := tx.Rollback(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := recheckLoad(e, c); ok {
+		t.Fatal("re-check row survived the rollback")
+	}
+}
+
+// A queued re-check survives the loss of its job (a crash after the
+// commit): the sweep restores the job and the re-check runs then.
+func TestValueRecheck_SurvivesLostJob(t *testing.T) {
+	e := newRecheckEnv(t)
+	e.setSwitch(true)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.activity(vtAct{})
+	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref)})
+	recheckDrain(e)
+
+	skipStreamRecomputeJobInsert = func() bool { return true }
+	t.Cleanup(func() { skipStreamRecomputeJobInsert = nil })
+	indoor := true
+	if _, err := e.db.UpdateActivity(e.ctx, id, e.user, &model.ActivityUpdate{IsIndoor: &indoor}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	skipStreamRecomputeJobInsert = nil
+	if n := drqRunningJobs(e); n != 0 {
+		t.Fatalf("running jobs = %d with the insert lost, want 0", n)
+	}
+	recheckQueued(e, false, id)
+	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
+		t.Fatalf("re-checked without a job: %s", vtDecision(d))
+	}
+
+	if n, err := e.db.EnsureDerivedRecomputeJobs(e.ctx); err != nil || n < 1 {
+		t.Fatalf("sweep = %d, %v; want the user's job", n, err)
+	}
+	if n := drqRunningJobs(e); n != 1 {
+		t.Fatalf("running jobs = %d after the sweep, want 1", n)
+	}
+	recheckDrain(e)
+	if d := e.rows(id)[valuecheck.MetricDistance]; d.Decision != nil {
+		t.Fatalf("after the restored job: %s", vtDecision(d))
+	}
+}
+
+// RecheckQueuedTotals records its outcome on the row: a change sets the
+// derived recompute, no change deletes a re-check-only row, and a row
+// re-enqueued since the claim keeps its re-check.
+func TestRecheckQueuedTotals_RecordsOutcome(t *testing.T) {
+	e := newRecheckEnv(t)
+	e.setSwitch(true)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.activity(vtAct{})
+	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref), SkipCheck: true})
+	recheckDrain(e)
+
+	claim := func() DerivedRecomputeItem {
+		t.Helper()
+		tx, err := e.pool.Begin(e.ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no re-check after dissolve: %s %q", vtDecision(d), d.ReasonCode)
+		if _, err := enqueueValueRecheckIDsTx(e.ctx, tx, []string{id}, false); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(100 * time.Millisecond)
+		if err := tx.Commit(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
+		if err != nil || len(items) != 1 || !items[0].RecheckTotals || items[0].RecomputeDerived {
+			t.Fatalf("claim = %+v, %v", items, err)
+		}
+		return items[0]
+	}
+
+	// The stored impossible value is corrected: the totals change.
+	it := claim()
+	derive, err := e.db.RecheckQueuedTotals(e.ctx, it)
+	if err != nil || !derive {
+		t.Fatalf("first re-check: derive %v, %v; want true", derive, err)
+	}
+	if r, ok := recheckLoad(e, id); !ok || r.Recheck || !r.Derived {
+		t.Fatalf("row after a changing re-check = %+v (exists %v), want the derived recompute only", r, ok)
+	}
+	if _, err := e.db.FinishDerivedRecompute(e.ctx, it, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nothing changes now: the re-check-only row is gone.
+	it = claim()
+	if derive, err := e.db.RecheckQueuedTotals(e.ctx, it); err != nil || derive {
+		t.Fatalf("second re-check: derive %v, %v; want false", derive, err)
+	}
+	if _, ok := recheckLoad(e, id); ok {
+		t.Fatal("row kept after a re-check without change")
+	}
+
+	// Re-enqueued during the run: the re-check stays requested.
+	it = claim()
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enqueueValueRecheckIDsTx(e.ctx, tx, []string{id}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.RecheckQueuedTotals(e.ctx, it); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := recheckLoad(e, id); !ok || !r.Recheck {
+		t.Fatalf("re-enqueued row = %+v (exists %v), want the re-check kept", r, ok)
+	}
+	recheckDrain(e)
+
+	// A deleted activity needs nothing.
+	it = claim()
+	e.exec(`DELETE FROM activities WHERE id = $1`, id)
+	if derive, err := e.db.RecheckQueuedTotals(e.ctx, it); err != nil || derive {
+		t.Fatalf("deleted activity: derive %v, %v", derive, err)
+	}
+}
+
+// A derived recompute request and a re-check merge into one row; the
+// derived request survives the re-check.
+func TestValueRecheck_MergesWithDerivedRequest(t *testing.T) {
+	e := newRecheckEnv(t)
+	id := e.activity(vtAct{})
+	e.apply(id, TotalsOptions{File: vtPlausible(vtReference(t, vtDefaultHike()))})
+	recheckDrain(e)
+
+	drqEnqueue(e, id, true)
+	tx, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enqueueValueRecheckIDsTx(e.ctx, tx, []string{id}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := recheckLoad(e, id); !ok || !r.Recheck || !r.Derived || r.Bulk {
+		t.Fatalf("merged row = %+v (exists %v), want re-check, derived and non-bulk", r, ok)
+	}
+	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("claim = %+v, %v", items, err)
+	}
+	derive, err := e.db.RecheckQueuedTotals(e.ctx, items[0])
+	if err != nil || !derive {
+		t.Fatalf("re-check of a row with a derived request: derive %v, %v; want true", derive, err)
+	}
+	if r, ok := recheckLoad(e, id); !ok || r.Recheck || !r.Derived {
+		t.Fatalf("row after re-check = %+v (exists %v), want the derived recompute only", r, ok)
 	}
 }
 
 func TestMergeHWDevices_MovesValueRules(t *testing.T) {
-	e := newVTEnv(t)
+	e := newRecheckEnv(t)
 	src := vcDevice(t, e.ctx, e.pool, e.user)
 	dst := vcDevice(t, e.ctx, e.pool, e.user)
 	e.setRule(src, valuecheck.MetricDistance, valuecheck.PolicyStrict)
@@ -181,10 +482,11 @@ func TestMergeHWDevices_MovesValueRules(t *testing.T) {
 	if err := e.pool.QueryRow(e.ctx, `SELECT rule_device_id FROM activity_value_decisions WHERE activity_id = $1 AND metric = 'elevation'`, id).Scan(&ruleDev); err != nil || ruleDev != dst {
 		t.Fatalf("rule_device_id %q, %v; want %q", ruleDev, err, dst)
 	}
+	recheckQueued(e, true, id)
 }
 
-func TestMergeHWDevices_ReappliesAffectedActivities(t *testing.T) {
-	e := newVTEnv(t)
+func TestMergeHWDevices_RechecksAffectedActivities(t *testing.T) {
+	e := newRecheckEnv(t)
 	e.setSwitch(false)
 	ref := vtReference(t, vtDefaultHike())
 	src := vcDevice(t, e.ctx, e.pool, e.user)
@@ -198,126 +500,144 @@ func TestMergeHWDevices_ReappliesAffectedActivities(t *testing.T) {
 	if d := e.rows(id)[valuecheck.MetricDistance]; d.Decision != nil {
 		t.Fatalf("setup: %s", vtDecision(d))
 	}
+	recheckDrain(e)
 	e.setRule(src, valuecheck.MetricDistance, valuecheck.PolicyStrict)
 
 	if err := e.db.MergeHWDevices(e.ctx, e.user, src, dst); err != nil {
 		t.Fatalf("merge: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		d := e.rows(id)[valuecheck.MetricDistance]
-		if vtDecision(d) == "device_rule/gps" && d.Decision.RuleDeviceID == dst {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no re-check after merge: %s", vtDecision(d))
-		}
-		time.Sleep(100 * time.Millisecond)
+	recheckQueued(e, true, id)
+	if _, ok := recheckLoad(e, other); ok {
+		t.Fatal("an activity of another device was queued")
+	}
+	if n := drqRunningJobs(e); n != 1 {
+		t.Fatalf("running stream_recompute jobs = %d, want 1", n)
+	}
+	recheckDrain(e)
+	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "device_rule/gps" || d.Decision.RuleDeviceID != dst {
+		t.Fatalf("after merge: %s", vtDecision(d))
 	}
 	if d := e.rows(other)[valuecheck.MetricDistance]; d.Decision != nil {
 		t.Fatalf("unrelated activity changed: %s", vtDecision(d))
 	}
 }
 
-func (e *vtEnv) valueCheckJobs() []ValueCheckJobParams {
-	e.t.Helper()
-	rows, err := e.pool.Query(e.ctx, `
-		SELECT run_params FROM background_jobs
-		WHERE user_id = $1 AND job_type = $2 AND status = 'running'`, e.user, JobTypeValueCheck)
-	if err != nil {
-		e.t.Fatalf("query jobs: %v", err)
-	}
-	defer rows.Close()
-	var out []ValueCheckJobParams
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			e.t.Fatal(err)
-		}
-		var p ValueCheckJobParams
-		if err := json.Unmarshal(raw, &p); err != nil {
-			e.t.Fatal(err)
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
-func TestScheduleActivityTotalsRecheck_SmallSetRunsDetached(t *testing.T) {
-	e := newVTEnv(t)
-	e.setSwitch(false)
-	ref := vtReference(t, vtDefaultHike())
-	dev := vcDevice(t, e.ctx, e.pool, e.user)
-	id := e.activity(vtAct{deviceID: dev})
-	e.apply(id, TotalsOptions{File: vtNotableDistance(ref)})
-	e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
-
-	e.db.ScheduleActivityTotalsRecheck(e.ctx, e.user, []string{id})
-	if jobs := e.valueCheckJobs(); len(jobs) != 0 {
-		t.Fatalf("small set enqueued a job: %+v", jobs)
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		d := e.rows(id)[valuecheck.MetricDistance]
-		if vtDecision(d) == "device_rule/gps" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no detached re-check: %s", vtDecision(d))
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-func TestScheduleActivityTotalsRecheck_LargeSetUsesBatchJob(t *testing.T) {
-	e := newVTEnv(t)
-	ids := make([]string, valueRecheckInlineMax+1)
+// A merge over many activities while a value_check job of the user runs
+// queues every activity; no value_check job and no id list are stored.
+func TestMergeHWDevices_ManyActivitiesWhileValueCheckRuns(t *testing.T) {
+	e := newRecheckEnv(t)
+	src := vcDevice(t, e.ctx, e.pool, e.user)
+	dst := vcDevice(t, e.ctx, e.pool, e.user)
+	e.setRule(dst, valuecheck.MetricDistance, valuecheck.PolicyTrust)
+	const n = 230
+	ids := make([]string, n)
 	for i := range ids {
-		ids[i] = uuid.NewString()
+		ids[i] = e.activity(vtAct{deviceID: src, noStream: true})
 	}
-	e.db.ScheduleActivityTotalsRecheck(e.ctx, e.user, ids)
-	jobs := e.valueCheckJobs()
-	if len(jobs) != 1 {
-		t.Fatalf("jobs = %d, want 1", len(jobs))
+	running := e.valueCheckJob(ValueCheckJobParams{})
+
+	if err := e.db.MergeHWDevices(e.ctx, e.user, src, dst); err != nil {
+		t.Fatalf("merge: %v", err)
 	}
-	if jobs[0].UserID != e.user || jobs[0].DryRun || len(jobs[0].ActivityIDs) != len(ids) {
-		t.Fatalf("job params = user %q dry %v ids %d", jobs[0].UserID, jobs[0].DryRun, len(jobs[0].ActivityIDs))
+	recheckQueued(e, true, ids...)
+	var vcJobs int
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FROM background_jobs WHERE user_id = $1 AND job_type = $2`,
+		e.user, JobTypeValueCheck).Scan(&vcJobs); err != nil || vcJobs != 1 {
+		t.Fatalf("value_check jobs = %d, %v; want only the running one (%s)", vcJobs, err, running)
 	}
-	// The server scheduled it: neither a device rule apply nor a re-check
-	// the user started, even though it lists activities.
-	if jobs[0].Origin != ValueCheckOriginSystem || jobs[0].DeviceID != "" {
-		t.Fatalf("job origin %q device %q, want %q without a device", jobs[0].Origin, jobs[0].DeviceID, ValueCheckOriginSystem)
+	if got := recheckDrain(e); got != n {
+		t.Fatalf("re-checks = %d, want %d", got, n)
+	}
+	if q := e.srCountQueue(); q != 0 {
+		t.Fatalf("%d queue rows left", q)
 	}
 }
 
-func TestScheduleActivityTotalsRecheck_RunningJobFallsBackToDetached(t *testing.T) {
-	e := newVTEnv(t)
+// Deleting a device rule re-checks the activities with a device_rule
+// decision of it: without the rule the decision counts as auto, so with the
+// switch off an impossible value stays corrected and a
+// notable one returns to the file value.
+func TestDeleteDeviceValueRule_RechecksRuleDecisions(t *testing.T) {
+	e := newRecheckEnv(t)
 	e.setSwitch(false)
 	ref := vtReference(t, vtDefaultHike())
 	dev := vcDevice(t, e.ctx, e.pool, e.user)
-	id := e.activity(vtAct{deviceID: dev})
-	e.apply(id, TotalsOptions{File: vtNotableDistance(ref)})
 	e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+	e.setRule(dev, valuecheck.MetricElevation, valuecheck.PolicyStrict)
+	impossible := e.activity(vtAct{deviceID: dev})
+	notable := e.activity(vtAct{deviceID: dev})
+	plain := e.activity(vtAct{deviceID: dev})
+	e.apply(impossible, TotalsOptions{File: vtImpossibleDistance(ref)})
+	e.apply(notable, TotalsOptions{File: vtNotableDistance(ref)})
+	e.apply(plain, TotalsOptions{File: vtPlausible(ref)})
+	for _, id := range []string{impossible, notable} {
+		if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "device_rule/gps" {
+			t.Fatalf("setup %s: %s", id, vtDecision(d))
+		}
+	}
+	recheckDrain(e)
 
-	existing, started, err := e.db.InsertLeaseJob(e.ctx, e.user, JobTypeValueCheck, []byte(`{}`))
-	if err != nil || !started {
-		t.Fatalf("setup job: %v started=%v", err, started)
+	// The elevation rule has no decisions: nothing queued.
+	if ok, err := e.db.DeleteDeviceValueRule(e.ctx, e.user, dev, valuecheck.MetricElevation); err != nil || !ok {
+		t.Fatalf("delete elevation rule = %v, %v", ok, err)
 	}
-	// Bound of zero sends the single activity down the batch-job branch.
-	e.db.scheduleActivityTotalsRecheck(e.ctx, e.user, []string{id}, 0)
-	jobs := e.valueCheckJobs()
-	if len(jobs) != 1 {
-		t.Fatalf("jobs = %d, want only the existing one (%s)", len(jobs), existing)
+	if q := e.srCountQueue(); q != 0 {
+		t.Fatalf("%d queue rows after deleting a rule without decisions", q)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		d := e.rows(id)[valuecheck.MetricDistance]
-		if vtDecision(d) == "device_rule/gps" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no fallback re-check: %s", vtDecision(d))
-		}
-		time.Sleep(100 * time.Millisecond)
+
+	if ok, err := e.db.DeleteDeviceValueRule(e.ctx, e.user, dev, valuecheck.MetricDistance); err != nil || !ok {
+		t.Fatalf("delete distance rule = %v, %v", ok, err)
+	}
+	recheckQueued(e, true, impossible, notable)
+	if _, ok := recheckLoad(e, plain); ok {
+		t.Fatal("an activity without a decision of the rule was queued")
+	}
+	recheckDrain(e)
+	if d := e.rows(impossible)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" || !vtNear(e.cols(impossible).DistanceM, ref.GPS) {
+		t.Fatalf("impossible after rule delete: %s %v", vtDecision(d), e.cols(impossible).DistanceM)
+	}
+	if d := e.rows(notable)[valuecheck.MetricDistance]; d.Decision != nil || !vtNear(e.cols(notable).DistanceM, ref.GPS*1.2) {
+		t.Fatalf("notable after rule delete: %s", vtDecision(d))
+	}
+
+	// A rule that does not exist: false, nothing queued.
+	if ok, err := e.db.DeleteDeviceValueRule(e.ctx, e.user, dev, valuecheck.MetricDistance); err != nil || ok {
+		t.Fatalf("second delete = %v, %v; want false", ok, err)
+	}
+}
+
+// Deleting a device queues its activities when it has rules, and every
+// activity with a decision citing it.
+func TestDeleteHWDevice_RechecksAffectedActivities(t *testing.T) {
+	e := newRecheckEnv(t)
+	e.setSwitch(false)
+	ref := vtReference(t, vtDefaultHike())
+	dev := vcDevice(t, e.ctx, e.pool, e.user)
+	bare := vcDevice(t, e.ctx, e.pool, e.user)
+	e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+	ruled := e.activity(vtAct{deviceID: dev})
+	e.apply(ruled, TotalsOptions{File: vtNotableDistance(ref)})
+	plain := e.activity(vtAct{deviceID: bare})
+	e.apply(plain, TotalsOptions{File: vtNotableDistance(ref)})
+	recheckDrain(e)
+
+	if ok, err := e.db.DeleteHWDevice(e.ctx, e.user, bare); err != nil || !ok {
+		t.Fatalf("delete device without rules = %v, %v", ok, err)
+	}
+	if q := e.srCountQueue(); q != 0 {
+		t.Fatalf("%d queue rows after deleting a device without rules", q)
+	}
+	other := vcUser(t, e.ctx, e.pool)
+	if ok, err := e.db.DeleteHWDevice(e.ctx, other, dev); err != nil || ok {
+		t.Fatalf("delete by another user = %v, %v; want false", ok, err)
+	}
+
+	if ok, err := e.db.DeleteHWDevice(e.ctx, e.user, dev); err != nil || !ok {
+		t.Fatalf("delete device = %v, %v", ok, err)
+	}
+	recheckQueued(e, true, ruled)
+	recheckDrain(e)
+	if d := e.rows(ruled)[valuecheck.MetricDistance]; d.Decision != nil || !vtNear(e.cols(ruled).DistanceM, ref.GPS*1.2) {
+		t.Fatalf("after device delete: %s", vtDecision(d))
 	}
 }

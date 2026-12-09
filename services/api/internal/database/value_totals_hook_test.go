@@ -61,24 +61,38 @@ func TestValueCheckJob_HookCalledForChangedActivityOnly(t *testing.T) {
 	}
 }
 
-func TestReapplyActivityTotals_CallsHook(t *testing.T) {
-	e := newVTEnv(t)
+func TestRecheckQueuedTotals_CallsHook(t *testing.T) {
+	e := newRecheckEnv(t)
 	e.setSwitch(true)
 	ref := vtReference(t, vtDefaultHike())
 	id := e.activity(vtAct{})
 	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref), SkipCheck: true})
+	recheckDrain(e)
 	calls := recordTotalsChanged(t, e)
-
-	if n := e.db.ReapplyActivityTotals(e.ctx, []string{id}); n != 1 {
-		t.Fatalf("changed = %d, want 1", n)
+	enqueue := func() {
+		t.Helper()
+		tx, err := e.pool.Begin(e.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := enqueueValueRecheckIDsTx(e.ctx, tx, []string{id}, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(e.ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
+
+	enqueue()
+	recheckDrain(e)
 	got := calls()
 	if len(got) != 1 || got[0].activityID != id || got[0].userID != e.user {
 		t.Fatalf("hook calls %+v", got)
 	}
 	// Nothing left to change: no further call.
-	e.db.ReapplyActivityTotals(e.ctx, []string{id})
+	enqueue()
+	recheckDrain(e)
 	if got := calls(); len(got) != 1 {
-		t.Fatalf("unchanged re-apply called the hook: %+v", got)
+		t.Fatalf("unchanged re-check called the hook: %+v", got)
 	}
 }

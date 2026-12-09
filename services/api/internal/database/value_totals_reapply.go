@@ -2,21 +2,19 @@ package database
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"time"
+	"strconv"
 
-	"github.com/google/uuid"
-
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/jackc/pgx/v5"
 )
 
 // SetValueTotalsChangedHook installs the function called after the commit of
-// every background re-check (the value_check job, the detached re-apply)
-// that changed the governed totals of an activity (nil removes it). It lets
-// the caller refresh what lives outside the database, such as the .meta
-// companion file. Dry runs never call it.
+// every background re-check (the value_check job, a queued re-check of the
+// stream_recompute job) that changed the governed totals of an activity
+// (nil removes it). It lets the caller refresh what lives outside the
+// database, such as the .meta companion file. Dry runs never call it.
 func (db *DB) SetValueTotalsChangedHook(fn func(ctx context.Context, userID, activityID string)) {
 	if fn == nil {
 		db.valueTotalsChanged.Store(nil)
@@ -36,86 +34,187 @@ func (db *DB) notifyValueTotalsChanged(ctx context.Context, ch TotalsChange) {
 	}
 }
 
-// valueReapplyTimeout bounds one detached batch of re-evaluations.
-const valueReapplyTimeout = 10 * time.Minute
+// Re-checks after a check input changed.
+//
+// A change of a check input of the governed totals (recording group
+// membership, sport or indoor flags, lifts, a device merge, a removed
+// device rule or device, a deleted group source) queues a re-check of the
+// affected activities in the same transaction as the change: a row of
+// activity_derived_recompute_queue with recheck_totals set. The rows of a
+// user are drained by the user's stream_recompute lease job, which runs
+// RecheckQueuedTotals before the derived recompute. A crash or restart
+// between the commit and the re-check loses nothing: the row stays, and the
+// lease runner's sweep (EnsureDerivedRecomputeJobs) starts the job in any
+// API process. After the commit the caller calls StartQueuedRecompute,
+// which only shortens the wait.
 
-// valueRecheckInlineMax is the largest set of activities re-checked by one
-// detached, non-resumable batch. A re-check reads the streams of the
-// activity, so a batch of this size stays well inside valueReapplyTimeout;
-// larger sets go through the resumable value_check job, which survives a
-// restart and reports progress.
-const valueRecheckInlineMax = 200
-
-// ReapplyActivityTotals re-evaluates the governed totals of the activities
-// after one of their check inputs changed (lifts, sport/indoor flags, group
-// membership, a deleted group sibling). It passes no file values, so the
-// stored ones are re-checked. Activities that no longer exist are skipped;
-// other failures are logged and do not stop the batch. It returns the number
-// of activities whose effective totals changed.
-func (db *DB) ReapplyActivityTotals(ctx context.Context, activityIDs []string) int {
-	changed := 0
-	seen := make(map[string]struct{}, len(activityIDs))
-	for _, id := range activityIDs {
-		if _, dup := seen[id]; dup || id == "" {
-			continue
-		}
-		seen[id] = struct{}{}
-		ch, err := db.ApplyActivityTotals(ctx, id, TotalsOptions{})
-		// The transaction committed even when a follow-up step failed
-		// (ch is then set), so the hook runs before the error is handled.
-		db.notifyValueTotalsChanged(ctx, ch)
-		if err != nil {
-			slog.Warn("re-check activity totals failed", "activity_id", id, "error", err)
-			continue
-		}
-		if ch.EffectiveChanged {
-			changed++
-		}
+// enqueueValueRecheckTx queues a re-check of the governed totals of the
+// activities whose ids the query sel returns (sel takes args), in tx. A
+// queued row of an activity keeps its derived recompute request, gets its
+// re-check set, a fresh requested_at (a running worker then keeps the row)
+// and fresh attempts; bulk is AND-merged (a request from a single change
+// wins over a batch). The activity rows are key-share locked in id order
+// before the queue rows are written, so the enqueue waits for a running
+// totals write of an activity instead of deadlocking with it, and two
+// enqueues of overlapping sets lock in the same order. It returns the
+// distinct owners of the queued activities (for StartQueuedRecompute).
+func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		WITH queued AS (
+			INSERT INTO activity_derived_recompute_queue AS q
+			       (activity_id, user_id, bulk, recheck_totals, recompute_derived)
+			SELECT a.id, a.user_id, `+strconv.FormatBool(bulk)+`, true, false
+			  FROM activities a
+			 WHERE a.id IN (`+sel+`)
+			 ORDER BY a.id
+			   FOR KEY SHARE OF a
+			ON CONFLICT (activity_id) DO UPDATE
+			SET requested_at = now(),
+			    bulk = q.bulk AND EXCLUDED.bulk,
+			    attempts = 0,
+			    last_error = NULL,
+			    recheck_totals = true
+			RETURNING q.user_id
+		)
+		SELECT DISTINCT user_id::text FROM queued ORDER BY 1`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("enqueue value re-check: %w", err)
 	}
-	return changed
+	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("enqueue value re-check: %w", err)
+	}
+	return users, nil
 }
 
-// ScheduleActivityTotalsReapply runs ReapplyActivityTotals after commit,
-// detached from the caller's context, so a request that touches many
-// activities does not wait for the checks.
-func (db *DB) ScheduleActivityTotalsReapply(activityIDs []string) {
-	if len(activityIDs) == 0 {
-		return
-	}
-	ids := append([]string(nil), activityIDs...)
-	shutdown.Go("value-totals-reapply:"+uuid.NewString(), func(bgCtx context.Context) {
-		ctx, cancel := context.WithTimeout(bgCtx, valueReapplyTimeout)
-		defer cancel()
-		db.ReapplyActivityTotals(ctx, ids)
-	})
-}
-
-// ValueDecisionDependents returns the activities outside ids whose value
-// decisions use one of ids as their group source. Call it before deleting
-// ids: the delete clears source_activity_id.
-func (db *DB) ValueDecisionDependents(ctx context.Context, userID string, ids []string) ([]string, error) {
+// enqueueValueRecheckIDsTx queues a re-check of the activities ids (see
+// enqueueValueRecheckTx); ids that do not exist are skipped.
+func enqueueValueRecheckIDsTx(ctx context.Context, tx pgx.Tx, ids []string, bulk bool) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := db.Pool.Query(ctx, `
-		SELECT DISTINCT activity_id::text
-		  FROM activity_value_decisions
-		 WHERE user_id = $1
-		   AND source_activity_id = ANY($2::uuid[])
-		   AND activity_id <> ALL($2::uuid[])`, userID, ids)
-	if err != nil {
-		return nil, fmt.Errorf("load value decision dependents: %w", err)
+	return enqueueValueRecheckTx(ctx, tx, bulk, `SELECT unnest($1::uuid[])`, ids)
+}
+
+// enqueueGroupValueRecheckTx queues a re-check of the members of the
+// recording group as tx sees them.
+func enqueueGroupValueRecheckTx(ctx context.Context, tx pgx.Tx, groupID string) ([]string, error) {
+	return enqueueValueRecheckTx(ctx, tx, false,
+		`SELECT activity_id FROM recording_group_members WHERE group_id = $1`, groupID)
+}
+
+// EnqueueGroupPeersValueRecheckTx queues a re-check of the members of every
+// recording group that holds one of activityIDs, as tx sees them, and
+// returns their owners (for StartQueuedRecompute). Call it before a change
+// in tx takes activityIDs out of their groups (an ad-hoc fusion of group
+// members): the members that stay lose those siblings as group candidates,
+// and the ones that leave lose theirs.
+func EnqueueGroupPeersValueRecheckTx(ctx context.Context, tx pgx.Tx, activityIDs []string) ([]string, error) {
+	if len(activityIDs) == 0 {
+		return nil, nil
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan value decision dependent: %w", err)
+	return enqueueValueRecheckTx(ctx, tx, false, `
+		SELECT m.activity_id
+		  FROM recording_group_members m
+		 WHERE m.group_id IN (SELECT g.group_id FROM recording_group_members g
+		                       WHERE g.activity_id = ANY($1::uuid[]))`, activityIDs)
+}
+
+// enqueueValueDecisionDependentsTx queues a re-check of the user's
+// activities outside ids whose value decisions use one of ids as their
+// group source. Call it in the transaction that deletes ids, before the
+// delete clears source_activity_id.
+func enqueueValueDecisionDependentsTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return enqueueValueRecheckTx(ctx, tx, false, `
+		SELECT d.activity_id
+		  FROM activity_value_decisions d
+		 WHERE d.user_id = $1
+		   AND d.source_activity_id = ANY($2::uuid[])
+		   AND d.activity_id <> ALL($2::uuid[])`, userID, ids)
+}
+
+// StartQueuedRecompute inserts the stream_recompute job of each user (or
+// leaves it to the running one) and wakes this process's lease runner. Call
+// it after the commit of a transaction that queued rows for the users. A
+// failure is logged only: the runner's sweep starts the job within a tick.
+func (db *DB) StartQueuedRecompute(ctx context.Context, userIDs ...string) {
+	for _, u := range userIDs {
+		if u == "" {
+			continue
 		}
-		out = append(out, id)
+		if skipStreamRecomputeJobInsert != nil && skipStreamRecomputeJobInsert() {
+			continue
+		}
+		if _, err := db.InsertStreamRecomputeJob(context.WithoutCancel(ctx), u); err != nil {
+			slog.Warn("queued recompute: job insert failed; the sweep starts it", "user_id", u, "error", err)
+			continue
+		}
+		db.wakeDerivedRecompute(u)
 	}
-	return out, rows.Err()
+}
+
+// RecheckQueuedTotals runs the re-check of a claimed queue item with
+// RecheckTotals: it re-evaluates the activity's governed totals without new
+// file values, under the activity's stream lock, and records the outcome
+// in the same transaction. A change of the totals sets the row's
+// recompute_derived (so a crash before the derived recompute keeps it); the
+// re-check request is cleared unless the row was re-enqueued since the
+// claim (then the next run re-checks again), and a row that asks for
+// nothing else is deleted. After the commit it refreshes what depends on
+// the totals (AfterTotalsChange) and calls the totals-changed hook.
+//
+// It reports whether the caller must recompute the derived results now:
+// the item asked for it or the totals changed. An activity that no longer
+// exists needs nothing.
+func (db *DB) RecheckQueuedTotals(ctx context.Context, item DerivedRecomputeItem) (derive bool, err error) {
+	var ch TotalsChange
+	err = db.WithActivityStreamsLock(ctx, item.ActivityID, func(tx pgx.Tx) error {
+		var err error
+		// DerivedFollows: the caller recomputes the derived results
+		// itself when the totals changed, so no second queue write.
+		ch, err = db.ApplyActivityTotalsTx(ctx, tx, item.ActivityID, TotalsOptions{Bulk: item.Bulk, DerivedFollows: true})
+		if err != nil {
+			return err
+		}
+		if ch.EffectiveChanged {
+			if _, err := tx.Exec(ctx, `
+				UPDATE activity_derived_recompute_queue SET recompute_derived = true
+				WHERE activity_id = $1`, item.ActivityID); err != nil {
+				return fmt.Errorf("record re-check: %w", err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM activity_derived_recompute_queue
+			WHERE activity_id = $1 AND requested_at = $2 AND NOT recompute_derived`,
+			item.ActivityID, item.RequestedAt); err != nil {
+			return fmt.Errorf("record re-check: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE activity_derived_recompute_queue SET recheck_totals = false
+			WHERE activity_id = $1 AND requested_at = $2`,
+			item.ActivityID, item.RequestedAt); err != nil {
+			return fmt.Errorf("record re-check: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Deleted meanwhile; the delete cascaded to the queue row.
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("re-check activity totals: %w", err)
+	}
+	db.notifyValueTotalsChanged(ctx, ch)
+	if err := db.AfterTotalsChange(ctx, ch); err != nil {
+		// The totals committed; a stale follow-up refresh repairs itself
+		// on the next change and must not repeat the re-check.
+		slog.Warn("re-check activity totals: refresh after change failed",
+			"activity_id", item.ActivityID, "error", err)
+	}
+	return item.RecomputeDerived || ch.EffectiveChanged, nil
 }
 
 // recordingGroupMemberIDs lists the member activity IDs of a group.
@@ -125,60 +224,9 @@ func (db *DB) recordingGroupMemberIDs(ctx context.Context, q Querier, groupID st
 	if err != nil {
 		return nil, fmt.Errorf("load recording group members: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan recording group member: %w", err)
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
-// ScheduleGroupTotalsReapply re-checks the current members of a group after
-// a membership change.
-func (db *DB) ScheduleGroupTotalsReapply(ctx context.Context, groupID string) {
-	members, err := db.recordingGroupMemberIDs(ctx, db.Pool, groupID)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		slog.Warn("re-check group totals: load members failed", "group_id", groupID, "error", err)
-		return
+		return nil, fmt.Errorf("load recording group members: %w", err)
 	}
-	db.ScheduleActivityTotalsReapply(members)
-}
-
-// ScheduleActivityTotalsRecheck re-checks the activities after a change
-// that can affect an unbounded number of them (a device merge). Up to
-// valueRecheckInlineMax activities run as a detached batch; more are handed
-// to a resumable value_check job restricted to exactly these activities,
-// with origin system, so it never reads as a device rule apply or a
-// re-check the user started.
-// The job never covers the whole account: ActivityIDs is non-empty on this
-// path, because an empty list means "every activity of the user" and starts
-// only on an explicit request. When a value_check job of the user is
-// already running, the detached batch runs instead so no activity is lost.
-func (db *DB) ScheduleActivityTotalsRecheck(ctx context.Context, userID string, activityIDs []string) {
-	db.scheduleActivityTotalsRecheck(ctx, userID, activityIDs, valueRecheckInlineMax)
-}
-
-func (db *DB) scheduleActivityTotalsRecheck(ctx context.Context, userID string, activityIDs []string, inlineMax int) {
-	if len(activityIDs) == 0 {
-		return
-	}
-	if len(activityIDs) <= inlineMax {
-		db.ScheduleActivityTotalsReapply(activityIDs)
-		return
-	}
-	params, err := json.Marshal(ValueCheckJobParams{UserID: userID, Origin: ValueCheckOriginSystem, ActivityIDs: activityIDs})
-	if err == nil {
-		var started bool
-		if _, started, err = db.InsertLeaseJob(ctx, userID, JobTypeValueCheck, params); err == nil && started {
-			return
-		}
-	}
-	if err != nil {
-		slog.Warn("re-check activity totals: enqueue batch job failed, running detached", "user_id", userID, "error", err)
-	}
-	db.ScheduleActivityTotalsReapply(activityIDs)
+	return ids, nil
 }

@@ -354,6 +354,26 @@ func TestApplyActivityTotals_Selection(t *testing.T) {
 		}
 	})
 
+	t.Run("switch off keeps an orphaned device_rule decision on an impossible verdict like auto", func(t *testing.T) {
+		e.setSwitch(false)
+		defer e.setSwitch(true)
+		dev := vcDevice(t, e.ctx, e.pool, e.user)
+		e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+		id := e.activity(vtAct{deviceID: dev})
+		e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref)})
+		if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "device_rule/gps" {
+			t.Fatalf("setup: %s", vtDecision(d))
+		}
+		e.exec(`DELETE FROM device_value_rules WHERE device_id = $1`, dev)
+		ch := e.apply(id, TotalsOptions{})
+		if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
+			t.Fatalf("after rule delete: %s, want auto/gps", vtDecision(d))
+		}
+		if ch.EffectiveChanged || !vtNear(e.cols(id).DistanceM, ref.GPS) {
+			t.Fatalf("effective value changed: %+v column %v", ch, e.cols(id).DistanceM)
+		}
+	})
+
 	t.Run("strict: candidate not good keeps the file value with a hint", func(t *testing.T) {
 		dev := vcDevice(t, e.ctx, e.pool, e.user)
 		e.setRule(dev, valuecheck.MetricMovingTime, valuecheck.PolicyStrict)
@@ -971,5 +991,28 @@ func TestApplyActivityTotals_FileOnlyLimitsReplacedMetrics(t *testing.T) {
 	}
 	if !vtNear(mt.FileValue, ref.Moving-10) {
 		t.Fatalf("moving time not replaced: %+v", mt)
+	}
+}
+
+// keepsAutoDecision: an auto decision, and a device_rule decision whose
+// rule is gone, stay with the switch off.
+func TestKeepsAutoDecision(t *testing.T) {
+	cases := []struct {
+		name   string
+		d      *valueDecision
+		policy valuecheck.DevicePolicy
+		want   bool
+	}{
+		{"none", nil, valuecheck.PolicyNone, false},
+		{"auto", &valueDecision{Origin: valuecheck.OriginAuto}, valuecheck.PolicyNone, true},
+		{"auto with rule", &valueDecision{Origin: valuecheck.OriginAuto}, valuecheck.PolicyStrict, true},
+		{"device_rule without rule", &valueDecision{Origin: valuecheck.OriginDeviceRule}, valuecheck.PolicyNone, true},
+		{"device_rule with rule", &valueDecision{Origin: valuecheck.OriginDeviceRule}, valuecheck.PolicyStrict, false},
+		{"user", &valueDecision{Origin: valuecheck.OriginUser}, valuecheck.PolicyNone, false},
+	}
+	for _, c := range cases {
+		if got := keepsAutoDecision(c.d, c.policy); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

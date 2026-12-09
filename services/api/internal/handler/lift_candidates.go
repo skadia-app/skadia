@@ -34,8 +34,9 @@ import (
 // already correct (the DB write succeeded); the rules re-fire is a
 // best-effort secondary effect.
 func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userID string) {
-	// Lifts are check inputs of the governed totals; re-check them first, the
-	// rules below read the distance.
+	// Lifts are check inputs of the governed totals. The lift change queued a
+	// durable re-check in its transaction; re-check here as well so the
+	// rules below read the re-checked distance.
 	if _, err := h.DB.ApplyActivityTotals(r.Context(), activityID, database.TotalsOptions{}); err != nil {
 		slog.Warn("lift candidate change: re-check totals failed",
 			"activity_id", activityID, "error", err)
