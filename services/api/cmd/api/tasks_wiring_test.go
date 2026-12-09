@@ -273,6 +273,7 @@ func TestTaskEngineConfig(t *testing.T) {
 		BRouterSegmentsDir: "/data/brouter/segments",
 		RoutingGraphPath:   "/data/routing/graph.bin",
 		LibraryBasePath:    "/data/library",
+		OfflineMapDir:      "/data/offline-map",
 		TaskWorker:         "none",
 		TaskVolumes:        "osm,library",
 		DeploymentProfile:  "full",
@@ -292,6 +293,7 @@ func TestTaskEngineConfig(t *testing.T) {
 	wantDirs := map[string]string{
 		"osm": "/data/osm", "dem": "/data/dem", "brouter": "/data/brouter/segments",
 		"routing": "/data/routing/tiles", "coverage": "/data/routing/coverage", "library": "/data/library",
+		"offline_map": "/data/offline-map",
 	}
 	if len(tc.VolumeDirs) != len(wantDirs) {
 		t.Errorf("volume dirs = %v", tc.VolumeDirs)
@@ -300,6 +302,9 @@ func TestTaskEngineConfig(t *testing.T) {
 		if tc.VolumeDirs[v] != dir {
 			t.Errorf("volume %s dir = %q, want %q", v, tc.VolumeDirs[v], dir)
 		}
+	}
+	if p, ok := tc.VolumeProbes[tasks.VolumeOfflineMap]; !ok || p.Probe == nil || p.Record == nil || len(tc.VolumeProbes) != 1 {
+		t.Errorf("volume probes = %v", tc.VolumeProbes)
 	}
 	if !tc.CapabilityConfigured(capabilities.KeyOSMImport) {
 		t.Error("osm_import not configured on a full profile")
