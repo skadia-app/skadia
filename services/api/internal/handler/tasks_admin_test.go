@@ -388,10 +388,17 @@ func TestTasksAdmin_ListRunsQuery(t *testing.T) {
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Fatalf("runs: %d %s", rec.Code, rec.Body.String())
 	}
+	// A schedule's runs are listed whoever owns the schedule.
 	want := tasks.RunFilter{TaskKey: "osm.update", ScheduleID: tasksTestScheduleID, Status: "failed",
-		IncludeHidden: true, Limit: 25, Before: cursor, Scope: tasks.ScopeSystem}
+		IncludeHidden: true, Limit: 25, Before: cursor}
 	if fake.filter != want {
 		t.Fatalf("filter %+v, want %+v", fake.filter, want)
+	}
+	for scope, wantScope := range map[string]string{"system": tasks.ScopeSystem, "user": tasks.ScopeUser} {
+		rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-runs?schedule_id="+tasksTestScheduleID+"&scope="+scope, "")
+		if rec.Code != http.StatusOK || fake.filter.Scope != wantScope || fake.filter.ScheduleID != tasksTestScheduleID {
+			t.Fatalf("schedule_id with scope=%s: %d %+v", scope, rec.Code, fake.filter)
+		}
 	}
 
 	rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-runs", "")
@@ -547,6 +554,15 @@ func TestTasksAdmin_DBJobs(t *testing.T) {
 	rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-db-jobs", "")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Fatalf("empty: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A failed read (e.g. a renamed view column) is an empty overview.
+	h = tasksAdminTestRouter(&TasksAdminHandler{DBJobs: fakeDBJobs{err: errors.New(`column j.application_name does not exist`)}}, true)
+	for range 2 {
+		rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-db-jobs", "")
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Fatalf("read error: %d %s", rec.Code, rec.Body.String())
+		}
 	}
 
 	h = tasksAdminTestRouter(&TasksAdminHandler{}, true)
