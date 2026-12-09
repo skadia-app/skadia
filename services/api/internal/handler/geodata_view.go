@@ -119,11 +119,14 @@ type GeodataAreaView struct {
 	ManualRequest  bool                            `json:"manual_requested"`
 	// WorkingJobID is the job of the run that applies the area right now
 	// (null otherwise); cancelling it stops the area's work.
-	WorkingJobID  *string                                  `json:"working_job_id"`
-	ContinuesAt   *string                                  `json:"continues_at,omitempty"`
-	Update        GeodataAreaUpdate                        `json:"update"`
-	sourceStamp   *time.Time                               // osm.source_timestamp, for the user view
-	featureStates map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
+	WorkingJobID *string           `json:"working_job_id"`
+	ContinuesAt  *string           `json:"continues_at,omitempty"`
+	Update       GeodataAreaUpdate `json:"update"`
+	// PlannedChanges are the changes planned for later days, earliest
+	// first.
+	PlannedChanges []GeodataPlannedChange                   `json:"planned_changes"`
+	sourceStamp    *time.Time                               // osm.source_timestamp, for the user view
+	featureStates  map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
 }
 
 // GeodataAreaOSM is the map data part of an area.
@@ -171,6 +174,7 @@ type areaViewInputs struct {
 	hires     map[string]bool                                  // HGT cell ids with a higher-resolution file
 	period    *int64                                           // shortest refresh period, seconds
 	outdated  map[string]map[geodata.CellKind]int              // outdated cells per area and kind
+	planned   map[string][]geodata.PlannedChange               // pending planned changes per area
 }
 
 // areaViews returns the views of the areas with the given ids (every area
@@ -263,6 +267,9 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 		in.hires = hiresDEMCells(g.Volumes.Dirs)
 	}
 	in.period = g.refreshPeriod(ctx)
+	if in.planned, err = geodata.ListPlannedChanges(ctx, g.DB, areas); err != nil {
+		return in, err
+	}
 	return in, nil
 }
 
@@ -582,6 +589,10 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 		v.Update.LastSeconds = &last
 	}
 	v.Update.PeriodSeconds = in.period
+	v.PlannedChanges = make([]GeodataPlannedChange, 0, len(in.planned[a.ID]))
+	for _, c := range in.planned[a.ID] {
+		v.PlannedChanges = append(v.PlannedChanges, plannedChangeView(c))
+	}
 	v.State = areaState(a, working, outdated, in.now)
 	return v
 }

@@ -219,6 +219,8 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 		{http.MethodPatch, "/api/v1/admin/geodata/areas/{id}"},
 		{http.MethodDelete, "/api/v1/admin/geodata/areas/{id}"},
 		{http.MethodPost, "/api/v1/admin/geodata/areas/{id}/{action}"},
+		{http.MethodPost, "/api/v1/admin/geodata/areas/{id}/planned-changes"},
+		{http.MethodDelete, "/api/v1/admin/geodata/planned-changes/{id}"},
 		{http.MethodGet, "/api/v1/admin/geodata/storage"},
 		{http.MethodPost, "/api/v1/admin/geodata/cleanup"},
 		{http.MethodDelete, "/api/v1/admin/geodata/cleanup"},
