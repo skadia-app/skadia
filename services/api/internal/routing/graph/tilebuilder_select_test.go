@@ -34,3 +34,19 @@ func TestSelectTiles(t *testing.T) {
 		})
 	}
 }
+
+func TestAbsentCells(t *testing.T) {
+	a := TileIDFromCoord(46.5, 10.5)
+	b := TileIDFromCoord(46.5, 11.5)
+	c := TileIDFromCoord(47.5, 11.5)
+	discovered := []uint32{a, b}
+	if got := AbsentCells(discovered, []uint32{a, c, c, b}); !slices.Equal(got, []uint32{c}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := AbsentCells(discovered, []uint32{a, b}); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+	if got := AbsentCells(nil, []uint32{a}); !slices.Equal(got, []uint32{a}) {
+		t.Fatalf("got %v", got)
+	}
+}

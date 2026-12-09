@@ -9,9 +9,16 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// rebuildRun runs geodata.rebuild_derived under policy p on the harness's
-// transaction and returns the run requests it made.
+// rebuildRun runs geodata.rebuild_derived as an admin started it under
+// policy p on the harness's transaction and returns the run requests it
+// made.
 func (h *recHarness) rebuildRun(p Policy) []tasks.RequestMode {
+	h.t.Helper()
+	return h.rebuildRunBy(p, tasks.TriggerManual)
+}
+
+// rebuildRunBy is rebuildRun with the run's trigger.
+func (h *recHarness) rebuildRunBy(p Policy, trigger string) []tasks.RequestMode {
 	h.t.Helper()
 	var modes []tasks.RequestMode
 	r := NewDerivedRebuilder(RebuildDerivedConfig{DB: h.tx, Policy: func() Policy { return p },
@@ -21,7 +28,7 @@ func (h *recHarness) rebuildRun(p Policy) []tasks.RequestMode {
 		}})
 	if err := r.Run(context.Background(), tasks.RunContext{
 		JobID: h.newJob(RebuildDerivedKey, "running", "", time.Time{}), UserID: tasks.SystemUserID,
-		TriggeredBy: tasks.TriggerManual,
+		TriggeredBy: trigger,
 	}); err != nil {
 		h.t.Fatalf("rebuild run: %v", err)
 	}
@@ -60,13 +67,13 @@ func TestRebuildDerived_MarksAreasWithOutdatedCells(t *testing.T) {
 		before[id] = h.area(id)
 	}
 
-	// Any other policy: a no-op run.
+	// Any other policy: a scheduled run does nothing.
 	for _, p := range []Policy{
 		{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload},
 		{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload},
 		{},
 	} {
-		if modes := h.rebuildRun(p); len(modes) != 0 {
+		if modes := h.rebuildRunBy(p, tasks.TriggerSchedule); len(modes) != 0 {
 			t.Fatalf("policy %+v requested %v", p, modes)
 		}
 		for id, b := range before {
@@ -78,7 +85,7 @@ func TestRebuildDerived_MarksAreasWithOutdatedCells(t *testing.T) {
 
 	// Monthly: the outdated area and the downloaded segments (checked
 	// upstream); not the busy, deleted, current or elevation-only ones.
-	if modes := h.rebuildRun(monthly); !slices.Equal(modes, []tasks.RequestMode{tasks.Automatic}) {
+	if modes := h.rebuildRunBy(monthly, tasks.TriggerSchedule); !slices.Equal(modes, []tasks.RequestMode{tasks.Automatic}) {
 		t.Fatalf("requests = %v", modes)
 	}
 	for id, b := range before {
