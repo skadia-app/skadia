@@ -79,6 +79,13 @@ export function bboxAreaSqDeg(b: BBox): number {
   return (b.max_lon - b.min_lon) * (b.max_lat - b.min_lat)
 }
 
+// Float noise (47.1 − 0.2 = 46.9000…01) must not move a coordinate by a step.
+const scaled = (n: number) => Math.round(n * 10 ** DRAW_DECIMALS * 1e6) / 1e6
+/** Rounds a coordinate down to the decimals of drawn rectangles. */
+export const floorCoordinate = (n: number) => Math.floor(scaled(n)) / 10 ** DRAW_DECIMALS
+/** Rounds a coordinate up to the decimals of drawn rectangles. */
+export const ceilCoordinate = (n: number) => Math.ceil(scaled(n)) / 10 ** DRAW_DECIMALS
+
 const floorTo = (n: number, decimals: number) => Math.floor(n * 10 ** decimals) / 10 ** decimals
 const roundTo = (n: number, decimals: number) => Math.round(n * 10 ** decimals) / 10 ** decimals
 
@@ -157,8 +164,8 @@ function toDrafts(b: BBox | null, locale: string): Drafts {
   }
 }
 
-function sameBBox(a: BBox | null, b: BBox | null): boolean {
-  if (a === null || b === null) return a === b
+export function sameBBox(a: BBox | null | undefined, b: BBox | null | undefined): boolean {
+  if (!a || !b) return a === b
   return a.min_lon === b.min_lon && a.min_lat === b.min_lat && a.max_lon === b.max_lon && a.max_lat === b.max_lat
 }
 

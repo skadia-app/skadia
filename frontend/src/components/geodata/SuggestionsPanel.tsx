@@ -17,7 +17,7 @@ import {
   geodataApiErrorCode,
 } from '@/api/geodata'
 import { fitPrefillRectangle } from './AreaDialog'
-import { BBOX_MAX_LAT, BBOX_MAX_LON } from './BBoxPicker'
+import { BBOX_MAX_LAT, BBOX_MAX_LON, ceilCoordinate, floorCoordinate } from './BBoxPicker'
 import { regionName } from './geodataLabels'
 
 const buttonClass =
@@ -28,14 +28,6 @@ const linkButtonClass =
 /** Margin in degrees around the admin's own activities. */
 export const SUGGESTION_MARGIN_DEG = 0.2
 
-/** Decimals of the rectangle's coordinates (as drawn on the map, about 100 m). */
-const DECIMALS = 3
-
-// Float noise (84.1 − 0.2 = 83.8999…) must not move a coordinate by a step.
-const scaled = (n: number) => Math.round(n * 10 ** DECIMALS * 1e6) / 1e6
-const floorTo = (n: number) => Math.floor(scaled(n)) / 10 ** DECIMALS
-const ceilTo = (n: number) => Math.ceil(scaled(n)) / 10 ** DECIMALS
-
 /**
  * Rectangle around `own` plus the margin, rounded outward and cut to the
  * coordinate range; when it is larger than an area may be, it is shrunk
@@ -43,10 +35,10 @@ const ceilTo = (n: number) => Math.ceil(scaled(n)) / 10 ** DECIMALS
  */
 export function rectangleAround(own: GeoBBox, maxSqDeg: number): { bbox: GeoBBox; clamped: boolean } | null {
   const grown: GeoBBox = {
-    min_lon: Math.max(-BBOX_MAX_LON, floorTo(own.min_lon - SUGGESTION_MARGIN_DEG)),
-    min_lat: Math.max(-BBOX_MAX_LAT, floorTo(own.min_lat - SUGGESTION_MARGIN_DEG)),
-    max_lon: Math.min(BBOX_MAX_LON, ceilTo(own.max_lon + SUGGESTION_MARGIN_DEG)),
-    max_lat: Math.min(BBOX_MAX_LAT, ceilTo(own.max_lat + SUGGESTION_MARGIN_DEG)),
+    min_lon: Math.max(-BBOX_MAX_LON, floorCoordinate(own.min_lon - SUGGESTION_MARGIN_DEG)),
+    min_lat: Math.max(-BBOX_MAX_LAT, floorCoordinate(own.min_lat - SUGGESTION_MARGIN_DEG)),
+    max_lon: Math.min(BBOX_MAX_LON, ceilCoordinate(own.max_lon + SUGGESTION_MARGIN_DEG)),
+    max_lat: Math.min(BBOX_MAX_LAT, ceilCoordinate(own.max_lat + SUGGESTION_MARGIN_DEG)),
   }
   return fitPrefillRectangle(grown, maxSqDeg)
 }
