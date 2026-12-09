@@ -110,4 +110,8 @@ const (
 	// ErrCodeRunNowNotOffered refuses run-now on an event schedule: it runs
 	// when its event arrives, a full run is a direct start; 409.
 	ErrCodeRunNowNotOffered = "run_now_not_offered"
+	// ErrCodeRuleMarker answers RuleRunNow when a rule already requested a
+	// run of the schedule within the hour; nothing was requested and callers
+	// skip it silently; 429.
+	ErrCodeRuleMarker = "rule_marker"
 )
