@@ -150,7 +150,7 @@ func (s *steps) landmarks(ctx context.Context, rep tasks.Reporter, wrote map[Cel
 		art.State = ArtifactFailed
 		art.Error = &ErrorInfo{Code: CodeLandmarksFailed, Step: PhaseLandmarks, Message: runErr.Error(), At: &now,
 			Params: failureParams(failures + 1)}
-		phaseErr = &StepError{Code: CodeLandmarksFailed, Params: map[string]any{"step": PhaseLandmarks},
+		phaseErr = &StepError{Code: CodeLandmarksFailed, Params: map[string]any{"step": PhaseLandmarks, "failures": failures + 1},
 			Message: runErr.Error(), Err: runErr}
 	default:
 		art.State = ArtifactPresent
