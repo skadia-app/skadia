@@ -27,6 +27,7 @@ function task(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
     min_interval_s: 0,
     enabled: true,
     param_fields: [],
+    schedule_kinds: ['once', 'interval', 'calendar'],
     ...overrides,
   }
 }
@@ -272,9 +273,12 @@ describe('buildSchedulePatch', () => {
 })
 
 describe('offeredFrequencies', () => {
-  it('offers every frequency when the server names no timing kinds', () => {
+  it('offers every frequency of once, interval and calendar', () => {
     expect(offeredFrequencies(task(), 'weekly')).toEqual(['once', 'interval', 'daily', 'weekly', 'monthly'])
-    expect(offeredFrequencies(task({ schedule_kinds: null }), 'weekly')).toHaveLength(5)
+  })
+
+  it('offers every frequency while the task definition is unknown', () => {
+    expect(offeredFrequencies(undefined, 'weekly')).toEqual(['once', 'interval', 'daily', 'weekly', 'monthly'])
   })
 
   it('offers only the frequencies of the allowed timing kinds', () => {
