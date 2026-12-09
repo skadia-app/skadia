@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 
@@ -140,13 +141,19 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var result *routing.RouteResult
 
+	// Waypoints in request order: from, via…, to.
+	points := make([]routePoint, 0, len(req.Via)+2)
+	points = append(points, routePoint{Lat: req.From[0], Lon: req.From[1]})
+	for _, v := range req.Via {
+		points = append(points, routePoint{Lat: v[0], Lon: v[1]})
+	}
+	points = append(points, routePoint{Lat: req.To[0], Lon: req.To[1]})
+
 	if len(req.Via) > 0 {
-		wp := make([]routing.LatLon, 0, len(req.Via)+2)
-		wp = append(wp, routing.LatLon{Lat: req.From[0], Lon: req.From[1]})
-		for _, v := range req.Via {
-			wp = append(wp, routing.LatLon{Lat: v[0], Lon: v[1]})
+		wp := make([]routing.LatLon, 0, len(points))
+		for _, p := range points {
+			wp = append(wp, routing.LatLon{Lat: p.Lat, Lon: p.Lon})
 		}
-		wp = append(wp, routing.LatLon{Lat: req.To[0], Lon: req.To[1]})
 		result, err = unifiedRouter.RouteVia(ctx, wp, cfg)
 	} else {
 		result, err = unifiedRouter.Route(ctx, routing.RouteRequest{
@@ -158,22 +165,25 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	duration := time.Since(start)
 
 	if err != nil {
-		status := "error"
+		failure := routeFailure{Status: "error", Error: err.Error()}
 		if errors.Is(err, routing.ErrNoRoute) {
-			status = "no_route"
+			failure.Status = routeStatusNoRoute
 		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			status = "timeout"
+			failure.Status = "timeout"
+		}
+		// A waypoint whose tile is not there cannot snap, which the router
+		// reports as no route; only then the tiles are looked up (the
+		// request context: the routing deadline may have passed).
+		if failure.Status == routeStatusNoRoute {
+			failure = h.routeFailureWithData(r.Context(), failure, geodata.KindRoutingTile, points)
 		}
 		slog.Warn("route failed",
 			"from", req.From, "to", req.To,
 			"via_count", len(req.Via),
 			"duration_ms", duration.Milliseconds(),
-			"status", status,
+			"status", failure.Status,
 			"error", err)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status": status,
-			"error":  err.Error(),
-		})
+		httputil.WriteJSON(w, http.StatusOK, failure)
 		return
 	}
 	slog.Info("route computed",

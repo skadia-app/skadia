@@ -66,6 +66,55 @@ func TestCellsFor(t *testing.T) {
 	}
 }
 
+func TestCellAt(t *testing.T) {
+	cases := []struct {
+		name     string
+		kind     CellKind
+		lon, lat float64
+		want     string
+		ok       bool
+	}{
+		{"routing tile, interior", KindRoutingTile, 12.1, 48.99, "48_12", true},
+		{"routing tile, negative coordinates round down", KindRoutingTile, -0.5, -2.5, "-3_-1", true},
+		{"routing tile, border belongs to the cell north-east of it", KindRoutingTile, 12, 49, "49_12", true},
+		{"elevation cell", KindDEMCell, -1.5, -1.5, "S02W002", true},
+		{"coverage tile", KindCoverageTile, 7.9, 46.2, "46_7", true},
+		{"segment, interior", KindBRouterSegment, 7.25, 47.5, "E5_N45", true},
+		{"segment, west and south", KindBRouterSegment, -3, -2, "W5_S5", true},
+		{"segment, border belongs to the cell north-east of it", KindBRouterSegment, 5, 45, "E5_N45", true},
+		{"segment, just below a border", KindBRouterSegment, 4.999999, 44.999999, "E0_N40", true},
+		{"north pole and antimeridian fall into the last cell", KindRoutingTile, 180, 90, "89_179", true},
+		{"segment at the north pole and antimeridian", KindBRouterSegment, 180, 90, "E175_N85", true},
+		{"south-west corner of the world", KindBRouterSegment, -180, -90, "W180_S90", true},
+		{"longitude out of range", KindRoutingTile, 180.5, 0, "", false},
+		{"latitude out of range", KindDEMCell, 0, -90.1, "", false},
+		{"NaN", KindBRouterSegment, math.NaN(), 0, "", false},
+		{"landmarks have no grid", KindRoutingLandmarks, 0, 0, "", false},
+		{"unknown kind", CellKind("other"), 0, 0, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, ok := CellAt(tc.kind, tc.lon, tc.lat)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v", ok, tc.ok)
+			}
+			if !ok {
+				return
+			}
+			if got := c.ID(); got != tc.want {
+				t.Fatalf("cell = %s, want %s", got, tc.want)
+			}
+			if _, err := ParseCell(tc.kind, c.ID()); err != nil {
+				t.Fatalf("cell %s does not parse: %v", c.ID(), err)
+			}
+			b := c.BBox()
+			if tc.lon < b.MinLon || tc.lon > b.MaxLon || tc.lat < b.MinLat || tc.lat > b.MaxLat {
+				t.Fatalf("point (%v, %v) outside the cell's box %+v", tc.lon, tc.lat, b)
+			}
+		})
+	}
+}
+
 func TestCellsForCountsOfLargeBoxes(t *testing.T) {
 	// A box of 9.53..17.16 E, 46.37..49.02 N spans 9 × 4 one-degree cells.
 	b := BBox{MinLon: 9.53, MinLat: 46.37, MaxLon: 17.16, MaxLat: 49.02}
