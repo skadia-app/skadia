@@ -11157,14 +11157,16 @@
         "withdrawFailed": "The request could not be withdrawn."
       },
       "dialog": {
-        "title": "Request a region",
-        "intro": "Draw the section you need geodata for. The admins decide on it, and you will get a notification.",
+        "title": "Request an area",
+        "intro": "Choose a region from the list or draw the section you need geodata for. The admins decide on it, and you will get a notification.",
         "note": "Note for the admins (optional)",
         "notePlaceholder": "What do you need the data for?",
         "noteHint": "Only the admins see the section and the note.",
         "submit": "Send request",
         "sent": "Request sent",
-        "sentMessage": "You will get a notification as soon as the admins have decided."
+        "sentMessage": "You will get a notification as soon as the admins have decided.",
+        "installed": "already an area",
+        "present": "This area already has: {{features}}. Request at least one function that is still missing."
       },
       "errors": {
         "limit": "You already have {{max}} open requests. Withdraw one or wait for the admins to decide.",

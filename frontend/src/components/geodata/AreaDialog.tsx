@@ -2,7 +2,7 @@
 // (several catalogue regions at once, or a rectangle drawn on a map),
 // features with presets and requirements, automatic updates, categories as
 // an expert option, and the plan of the change ("Was passiert").
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, X } from 'lucide-react'
@@ -56,6 +56,7 @@ import BBoxPicker, {
   validateBBox,
 } from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
+import RegionTabList, { type RegionTab, regionPanelId, regionTabId } from './RegionTabList'
 import { areaRequestErrorText } from './areaRequestLabels'
 import PlanPreview from './PlanPreview'
 import {
@@ -84,8 +85,7 @@ const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
 /** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
 const NEW_RECTANGLE_PLAN_ID = 'new-1'
 
-export type AddTab = 'catalog' | 'bbox'
-const ADD_TABS: readonly AddTab[] = ['catalog', 'bbox']
+export type AddTab = RegionTab
 
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
@@ -353,21 +353,6 @@ export default function AreaDialog({
   const initialCategories = area && area.categories.length > 0 ? area.categories : null
 
   const [tab, setTab] = useState<AddTab>(() => initialTab ?? (initialBBox ? 'bbox' : 'catalog'))
-  const tabRefs = useRef<Partial<Record<AddTab, HTMLButtonElement | null>>>({})
-
-  // WAI-ARIA tabs: arrows and Home/End move the selection and the focus together.
-  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, current: AddTab) => {
-    const i = ADD_TABS.indexOf(current)
-    let next: AddTab | null = null
-    if (e.key === 'ArrowRight') next = ADD_TABS[(i + 1) % ADD_TABS.length]
-    else if (e.key === 'ArrowLeft') next = ADD_TABS[(i - 1 + ADD_TABS.length) % ADD_TABS.length]
-    else if (e.key === 'Home') next = ADD_TABS[0]
-    else if (e.key === 'End') next = ADD_TABS[ADD_TABS.length - 1]
-    if (!next) return
-    e.preventDefault()
-    setTab(next)
-    tabRefs.current[next]?.focus()
-  }
   const [regionIds, setRegionIds] = useState<string[]>(() => [...(initialRegionIds ?? [])])
   const [bbox, setBBox] = useState<GeoBBox | null>(initialBBox ?? null)
   const [rectLabel, setRectLabel] = useState(initialRectLabel)
@@ -777,37 +762,7 @@ export default function AreaDialog({
           )}
           {mode === 'add' && (
             <div className="space-y-3">
-              {!request && (
-                <div
-                  role="tablist"
-                  aria-label={t('geodata.dialog.tabsLabel')}
-                  className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800"
-                >
-                  {ADD_TABS.map(key => (
-                    <button
-                      key={key}
-                      ref={el => {
-                        tabRefs.current[key] = el
-                      }}
-                      type="button"
-                      role="tab"
-                      tabIndex={tab === key ? 0 : -1}
-                      onKeyDown={e => onTabKeyDown(e, key)}
-                      id={`${tabsId}-tab-${key}`}
-                      aria-selected={tab === key}
-                      aria-controls={`${tabsId}-panel-${key}`}
-                      onClick={() => setTab(key)}
-                      className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium cursor-pointer ${
-                        tab === key
-                          ? 'border-accent-DEFAULT text-neutral-900 dark:text-neutral-100'
-                          : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
-                      }`}
-                    >
-                      {key === 'catalog' ? t('geodata.dialog.tabCatalog') : t('geodata.dialog.tabBBox')}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {!request && <RegionTabList tab={tab} tabsId={tabsId} onChange={setTab} />}
               {tab === 'catalog' && request ? (
                 // The request names the region: it is not chosen again.
                 <p className="text-sm text-neutral-800 dark:text-neutral-200">
@@ -815,9 +770,9 @@ export default function AreaDialog({
                 </p>
               ) : tab === 'catalog' ? (
                 <fieldset
-                  id={`${tabsId}-panel-catalog`}
+                  id={regionPanelId(tabsId, 'catalog')}
                   role="tabpanel"
-                  aria-labelledby={`${tabsId}-tab-catalog`}
+                  aria-labelledby={regionTabId(tabsId, 'catalog')}
                   className="space-y-2"
                 >
                   <legend className="sr-only">{t('geodata.dialog.region')}</legend>
@@ -837,9 +792,9 @@ export default function AreaDialog({
                 </fieldset>
               ) : (
                 <div
-                  id={`${tabsId}-panel-bbox`}
+                  id={regionPanelId(tabsId, 'bbox')}
                   role={request ? undefined : 'tabpanel'}
-                  aria-labelledby={request ? undefined : `${tabsId}-tab-bbox`}
+                  aria-labelledby={request ? undefined : regionTabId(tabsId, 'bbox')}
                   className="space-y-3"
                 >
                   {initialBBoxClamped && sameBBox(bbox, initialBBox) && (

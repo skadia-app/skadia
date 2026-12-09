@@ -18,6 +18,7 @@ import {
   discardGeoPlannedChange,
   fetchAdminGeoAreaRequests,
   fetchGeoAreaRequests,
+  fetchRequestableRegions,
   fetchGeoAreas,
   fetchGeodataDefaults,
   fetchGeodataStorage,
@@ -240,6 +241,19 @@ describe('area requests', () => {
     apiClient.mockResolvedValue({ ...limits, requests: null })
     expect(await fetchGeoAreaRequests()).toEqual({ ...limits, requests: [] })
     expect(apiClient).toHaveBeenCalledWith('/geodata/requests')
+  })
+
+  it('reads the regions a user can request and treats null as empty', async () => {
+    expect(await fetchRequestableRegions()).toEqual([])
+    expect(apiClient).toHaveBeenCalledWith('/geodata/catalog')
+  })
+
+  it('creates a catalogue request', async () => {
+    await createGeoAreaRequest({ kind: 'catalog', region_id: 'luxembourg', features: ['osm_data'] })
+    expect(apiClient).toHaveBeenLastCalledWith('/geodata/requests', {
+      method: 'POST',
+      body: { kind: 'catalog', region_id: 'luxembourg', features: ['osm_data'] },
+    })
   })
 
   it('creates a rectangle request and withdraws a request by id', async () => {

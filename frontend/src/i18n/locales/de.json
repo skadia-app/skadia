@@ -11157,14 +11157,16 @@
         "withdrawFailed": "Die Anfrage konnte nicht zurückgezogen werden."
       },
       "dialog": {
-        "title": "Region anfragen",
-        "intro": "Zeichne den Ausschnitt, für den du Geodaten brauchst. Die Admins entscheiden darüber, und du bekommst eine Benachrichtigung.",
+        "title": "Gebiet anfragen",
+        "intro": "Wähle eine Region aus der Liste oder zeichne den Ausschnitt, für den du Geodaten brauchst. Die Admins entscheiden darüber, und du bekommst eine Benachrichtigung.",
         "note": "Notiz für die Admins (optional)",
         "notePlaceholder": "Wofür brauchst du die Daten?",
         "noteHint": "Den Ausschnitt und die Notiz sehen nur die Admins.",
         "submit": "Anfrage senden",
         "sent": "Anfrage gesendet",
-        "sentMessage": "Du bekommst eine Benachrichtigung, sobald die Admins entschieden haben."
+        "sentMessage": "Du bekommst eine Benachrichtigung, sobald die Admins entschieden haben.",
+        "installed": "schon ein Gebiet",
+        "present": "Dieses Gebiet hat schon: {{features}}. Frage mindestens eine Funktion an, die noch fehlt."
       },
       "errors": {
         "limit": "Du hast schon {{max}} offene Anfragen. Ziehe eine zurück oder warte auf die Entscheidung der Admins.",

@@ -1,6 +1,7 @@
-// "Region anfragen": a user asks the admins of this server for a region.
-// The user draws the rectangle, picks the functions and may leave a note;
-// the admins decide. The rectangle and the note are visible to admins only.
+// "Gebiet anfragen": a user asks the admins of this server for an area.
+// The user picks a region of the catalogue or draws a rectangle, picks the
+// functions and may leave a note; the admins decide. The rectangle and the
+// note are visible to admins only.
 import { useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -12,14 +13,18 @@ import { featureConfigured } from '@/lib/deploymentCapabilities'
 import {
   GEODATA_AVAILABLE_AREAS_KEY,
   GEODATA_REQUESTS_KEY,
+  GEODATA_USER_CATALOG_KEY,
   GEO_BBOX_API_ERRORS,
   GEO_FEATURES,
   GEO_FEATURE_CAPABILITY,
   GEO_REQUEST_NOTE_MAX,
   type GeoBBox,
+  type GeoCatalogEntry,
   type GeoFeature,
+  type CreateGeoAreaRequestBody,
   createGeoAreaRequest,
   fetchAvailableGeoAreas,
+  fetchRequestableRegions,
   geodataApiErrorCode,
   geodataApiErrorDetails,
   sortFeatures,
@@ -28,7 +33,9 @@ import {
 import { FeatureList, rectangleAwareErrorText } from './AreaDialog'
 import BBoxPicker, { validateBBox } from './BBoxPicker'
 import { areaRequestErrorText } from './areaRequestLabels'
-import { areaName } from './geodataLabels'
+import CatalogRegionList from './CatalogRegionList'
+import RegionTabList, { type RegionTab, regionPanelId, regionTabId } from './RegionTabList'
+import { areaName, featureList, regionName } from './geodataLabels'
 
 /**
  * Largest rectangle the picker accepts when the server named no limit: the
@@ -57,6 +64,10 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
   const noteHintId = useId()
   const { data: caps } = useCapabilities()
 
+  const tabsId = useId()
+  const [tab, setTab] = useState<RegionTab>('catalog')
+  const [regionId, setRegionId] = useState<string | null>(null)
+
   const offered = useMemo(() => GEO_FEATURES.filter(f => featureConfigured(caps, GEO_FEATURE_CAPABILITY[f])), [caps])
   const [bbox, setBBox] = useState<GeoBBox | null>(null)
   // Analyses (map and elevation data) are what most requests are for.
@@ -67,6 +78,20 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
   const [maxSqDeg, setMaxSqDeg] = useState(serverMaxSqDeg > 0 ? serverMaxSqDeg : REQUEST_PICKER_MAX_SQ_DEG)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
+  const { data: regions, isLoading: regionsLoading } = useQuery({
+    queryKey: GEODATA_USER_CATALOG_KEY,
+    queryFn: fetchRequestableRegions,
+  })
+  // The list is the admin catalogue's; the fields users do not get are not needed here.
+  const catalog: GeoCatalogEntry[] | undefined = useMemo(
+    () => regions?.map(r => ({ ...r, size_mb: 0, source_missing: false })),
+    [regions],
+  )
+  const region = regions?.find(r => r.id === regionId)
+  // Functions the region's area has already: a request asks for at least one more.
+  const present = region?.area_features ?? []
+  const missing = features.filter(f => !present.includes(f))
+
   // Outlines of the existing areas help to see what is missing.
   const { data: available } = useQuery({ queryKey: GEODATA_AVAILABLE_AREAS_KEY, queryFn: fetchAvailableGeoAreas })
   const outlines = (available ?? []).flatMap((a, i) =>
@@ -75,9 +100,17 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
 
   const send = useMutation({
     mutationFn: () => {
-      if (!bbox) throw new Error('no rectangle')
       const trimmed = note.trim()
-      return createGeoAreaRequest({ kind: 'bbox', bbox, features, ...(trimmed ? { note: trimmed } : {}) })
+      const common = { features, ...(trimmed ? { note: trimmed } : {}) }
+      let body: CreateGeoAreaRequestBody
+      if (tab === 'catalog') {
+        if (!regionId) throw new Error('no region')
+        body = { kind: 'catalog', region_id: regionId, ...common }
+      } else {
+        if (!bbox) throw new Error('no rectangle')
+        body = { kind: 'bbox', bbox, ...common }
+      }
+      return createGeoAreaRequest(body)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: GEODATA_REQUESTS_KEY })
@@ -98,14 +131,16 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
         setSubmitError(rectangleAwareErrorText(err, bbox, i18n.language || 'de'))
         return
       }
-      // The limit, the switch or the list may have changed: show the current state.
+      // The limit, the switch or the catalogue may have changed: show the current state.
       queryClient.invalidateQueries({ queryKey: GEODATA_REQUESTS_KEY })
+      queryClient.invalidateQueries({ queryKey: GEODATA_USER_CATALOG_KEY })
       setSubmitError(areaRequestErrorText(err, maxPending))
     },
   })
 
   const rectangleOk = bbox !== null && validateBBox(bbox, maxSqDeg) === null
-  const canSend = rectangleOk && features.length > 0 && !send.isPending
+  const targetOk = tab === 'catalog' ? region !== undefined && missing.length > 0 : rectangleOk
+  const canSend = targetOk && features.length > 0 && !send.isPending
 
   function toggleFeature(f: GeoFeature, checked: boolean) {
     setPicked(withRequirements(checked ? [...features, f] : features.filter(x => x !== f)))
@@ -131,7 +166,53 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
         <div className="space-y-5 overflow-y-auto pr-1">
           <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('geodata.requests.dialog.intro')}</p>
 
-          <BBoxPicker value={bbox} onChange={setBBox} areas={outlines} maxSqDeg={maxSqDeg} />
+          <div className="space-y-3">
+            <RegionTabList tab={tab} tabsId={tabsId} onChange={setTab} />
+            {tab === 'catalog' ? (
+              <div
+                id={regionPanelId(tabsId, 'catalog')}
+                role="tabpanel"
+                aria-labelledby={regionTabId(tabsId, 'catalog')}
+                className="space-y-2"
+              >
+                <CatalogRegionList
+                  catalog={catalog}
+                  loading={regionsLoading}
+                  selected={regionId ? [regionId] : []}
+                  onChange={ids => setRegionId(ids[0] ?? null)}
+                  single
+                  installedLabel={t('geodata.requests.dialog.installed')}
+                  installedSelectable
+                />
+                {region && (
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                    {t('geodata.dialog.selected', { label: regionName(region) })}
+                  </p>
+                )}
+                {region && present.length > 0 && (
+                  <p
+                    role="status"
+                    className={`text-xs ${
+                      missing.length === 0
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    {t('geodata.requests.dialog.present', { features: featureList(present) })}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div
+                id={regionPanelId(tabsId, 'bbox')}
+                role="tabpanel"
+                aria-labelledby={regionTabId(tabsId, 'bbox')}
+                className="space-y-3"
+              >
+                <BBoxPicker value={bbox} onChange={setBBox} areas={outlines} maxSqDeg={maxSqDeg} />
+              </div>
+            )}
+          </div>
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-2">

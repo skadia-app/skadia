@@ -11157,14 +11157,16 @@
         "withdrawFailed": "No se pudo retirar la solicitud."
       },
       "dialog": {
-        "title": "Solicitar una región",
-        "intro": "Dibuja el recorte para el que necesitas geodatos. Los administradores deciden y recibirás una notificación.",
+        "title": "Solicitar una zona",
+        "intro": "Elige una región de la lista o dibuja el recorte para el que necesitas geodatos. Los administradores deciden y recibirás una notificación.",
         "note": "Nota para los administradores (opcional)",
         "notePlaceholder": "¿Para qué necesitas los datos?",
         "noteHint": "Solo los administradores ven el recorte y la nota.",
         "submit": "Enviar solicitud",
         "sent": "Solicitud enviada",
-        "sentMessage": "Recibirás una notificación en cuanto los administradores hayan decidido."
+        "sentMessage": "Recibirás una notificación en cuanto los administradores hayan decidido.",
+        "installed": "ya es una zona",
+        "present": "Esta zona ya tiene: {{features}}. Solicita al menos una función que todavía falte."
       },
       "errors": {
         "limit": "Ya tienes {{max}} solicitudes pendientes. Retira una o espera la decisión de los administradores.",

@@ -11157,14 +11157,16 @@
         "withdrawFailed": "Impossibile ritirare la richiesta."
       },
       "dialog": {
-        "title": "Richiedi una regione",
-        "intro": "Disegna il ritaglio per cui ti servono geodati. Gli amministratori decidono e tu riceverai una notifica.",
+        "title": "Richiedi una zona",
+        "intro": "Scegli una regione dall'elenco o disegna il ritaglio per cui ti servono geodati. Gli amministratori decidono e tu riceverai una notifica.",
         "note": "Nota per gli amministratori (facoltativa)",
         "notePlaceholder": "Per che cosa ti servono i dati?",
         "noteHint": "Solo gli amministratori vedono il ritaglio e la nota.",
         "submit": "Invia richiesta",
         "sent": "Richiesta inviata",
-        "sentMessage": "Riceverai una notifica non appena gli amministratori avranno deciso."
+        "sentMessage": "Riceverai una notifica non appena gli amministratori avranno deciso.",
+        "installed": "già una zona",
+        "present": "Questa zona ha già: {{features}}. Richiedi almeno una funzione che manca ancora."
       },
       "errors": {
         "limit": "Hai già {{max}} richieste in attesa. Ritirane una o aspetta la decisione degli amministratori.",
