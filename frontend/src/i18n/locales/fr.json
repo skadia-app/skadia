@@ -10500,7 +10500,8 @@
       "notApplicable": "Aucune vérification des valeurs n'est effectuée pour cette activité.",
       "generic": "La valeur n'a pas pu être modifiée.",
       "alreadyRunning": "Une tâche de ce type est déjà en cours.",
-      "splitInProgress": "L'activité est en cours de division ; le dénivelé pourra être modifié ensuite."
+      "splitInProgress": "L'activité est en cours de division ; le dénivelé pourra être modifié ensuite.",
+      "transitionPending": "La modification est encore en cours. L'affichage a été actualisé."
     },
     "workshop": {
       "exclusiveNote": "S'exécute seule ; les autres zones sont désactivées pendant ce temps.",

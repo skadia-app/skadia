@@ -10500,7 +10500,8 @@
       "notApplicable": "Per questa attività non viene eseguito alcun controllo dei valori.",
       "generic": "Non è stato possibile modificare il valore.",
       "alreadyRunning": "Un'operazione di questo tipo è già in corso.",
-      "splitInProgress": "L'attività è in fase di divisione; il dislivello potrà essere modificato in seguito."
+      "splitInProgress": "L'attività è in fase di divisione; il dislivello potrà essere modificato in seguito.",
+      "transitionPending": "La modifica è ancora in corso. La visualizzazione è stata aggiornata."
     },
     "workshop": {
       "exclusiveNote": "Viene eseguito da solo; le altre aree sono disattivate.",

@@ -10500,7 +10500,8 @@
       "notApplicable": "No se realiza ninguna comprobación de valores para esta actividad.",
       "generic": "No se pudo modificar el valor.",
       "alreadyRunning": "Ya hay una tarea de este tipo en curso.",
-      "splitInProgress": "La actividad se está dividiendo; el desnivel se podrá modificar después."
+      "splitInProgress": "La actividad se está dividiendo; el desnivel se podrá modificar después.",
+      "transitionPending": "El cambio todavía está en curso. La vista se ha actualizado."
     },
     "workshop": {
       "exclusiveNote": "Se ejecuta por sí sola; las demás áreas quedan desactivadas.",
