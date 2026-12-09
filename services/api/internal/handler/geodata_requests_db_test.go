@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -329,5 +331,59 @@ func TestGeodataRequestsAPI_AdminDecisions(t *testing.T) {
 	}
 	if labels != 3 {
 		t.Fatalf("approved requests with a label = %d: %+v", labels, list.Requests)
+	}
+}
+
+func TestGeodataRequestsAPI_UserCatalogue(t *testing.T) {
+	e := newGeoRequestEnv(t)
+	alice := e.user(false)
+	e.create("liechtenstein", "osm_data")
+
+	// Any signed-in user reads it, without admin rights.
+	rr := e.as(alice, http.MethodGet, "/api/v1/geodata/catalog", "")
+	e.expect(rr, http.StatusOK, "")
+	entries := decodeAs[[]GeodataUserCatalogEntry](t, rr)
+
+	missing := map[string]bool{}
+	want := 0
+	for _, reg := range osm.Regions {
+		if reg.SourceMissing {
+			missing[reg.ID] = true
+			continue
+		}
+		want++
+	}
+	if len(missing) == 0 {
+		t.Fatal("the catalogue has no region without a source: the test cannot show they are left out")
+	}
+	if len(entries) != want {
+		t.Fatalf("entries = %d, want %d requestable regions", len(entries), want)
+	}
+	for _, c := range entries {
+		if missing[c.ID] {
+			t.Errorf("region %q has no source upstream but is offered", c.ID)
+		}
+		switch c.ID {
+		case "liechtenstein":
+			if !c.Installed || c.Continent == "" || c.BBox.MaxLon <= c.BBox.MinLon || c.ISO == nil ||
+				!slices.Equal(c.AreaFeatures, []string{"osm_data"}) {
+				t.Errorf("liechtenstein = %+v", c)
+			}
+		case "austria":
+			if c.Installed || c.AreaFeatures == nil || len(c.AreaFeatures) != 0 {
+				t.Errorf("austria = %+v", c)
+			}
+		}
+	}
+
+	// Neither the download size nor the source state is part of the answer.
+	var raw []map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"size_mb", "source_missing"} {
+		if _, ok := raw[0][k]; ok {
+			t.Errorf("user catalogue shows %q", k)
+		}
 	}
 }
