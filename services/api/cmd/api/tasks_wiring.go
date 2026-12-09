@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -87,18 +88,41 @@ func capabilityConfiguredFunc(cfg *config.Config) func(string) bool {
 // segment build capability.
 const geodataSegmentBuildRetry = time.Minute
 
+// geodataSegmentBuildSignOff bounds the sign-off at shutdown.
+const geodataSegmentBuildSignOff = 5 * time.Second
+
+// segmentBuildRecorder records and drops the segment build capability of
+// this worker (geodata.RecordSegmentBuild, geodata.ForgetSegmentBuild).
+type segmentBuildRecorder struct {
+	record func(ctx context.Context, available bool) error
+	forget func(ctx context.Context) error
+}
+
+// newSegmentBuildRecorder records for worker workerID on this host into db.
+func newSegmentBuildRecorder(db geodata.DB, workerID string) segmentBuildRecorder {
+	host, _ := os.Hostname()
+	return segmentBuildRecorder{
+		record: func(ctx context.Context, available bool) error {
+			return geodata.RecordSegmentBuild(ctx, db, workerID, host, available)
+		},
+		forget: func(ctx context.Context) error { return geodata.ForgetSegmentBuild(ctx, db, workerID) },
+	}
+}
+
 // recordGeodataSegmentBuild records whether this process, a task worker
-// that runs the geodata work, can build segments
-// (geodata.RecordSegmentBuild): every process answers the offered segment
-// modes from that record instead of its own configuration. A failure is
-// retried until it succeeds or ctx ends.
-func recordGeodataSegmentBuild(ctx context.Context, q geodata.Querier, configured func(string) bool, retry time.Duration) {
+// that runs the geodata work, can build segments: every process answers
+// the offered segment modes from the records of all geodata workers
+// instead of its own configuration. A failure is retried until it succeeds
+// or ctx ends. Once recorded it waits for ctx to end (the orderly shutdown)
+// and then drops its record, so that a restart with another configuration
+// counts at once; a process that dies keeps its record until it ages out.
+func recordGeodataSegmentBuild(ctx context.Context, r segmentBuildRecorder, configured func(string) bool, retry time.Duration) {
 	available := configured(capabilities.KeyBRouterSegmentBuild)
 	for {
-		err := geodata.RecordSegmentBuild(ctx, q, available)
+		err := r.record(ctx, available)
 		if err == nil {
 			slog.Info("geodata: segment build capability recorded", "available", available)
-			return
+			break
 		}
 		if ctx.Err() != nil {
 			return
@@ -109,6 +133,12 @@ func recordGeodataSegmentBuild(ctx context.Context, q geodata.Querier, configure
 			return
 		case <-time.After(retry):
 		}
+	}
+	<-ctx.Done()
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), geodataSegmentBuildSignOff)
+	defer cancel()
+	if err := r.forget(sctx); err != nil {
+		slog.Warn("geodata: dropping the segment build capability at shutdown failed", "error", err)
 	}
 }
 

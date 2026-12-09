@@ -10,9 +10,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -20,13 +22,20 @@ import (
 // one area, run by a once schedule at the planned time.
 const ChangeAreaKey = "geodata.change_area"
 
-const (
-	// changeAreaMaxRuntime bounds a run: it edits one row.
-	changeAreaMaxRuntime = 15 * time.Minute
-	// changeAreaWorkingRetry is the wait before a planned removal is tried
-	// again while a run is applying the area.
-	changeAreaWorkingRetry = 10 * time.Minute
-)
+// changeAreaMaxRuntime bounds a run: it edits one row.
+const changeAreaMaxRuntime = 15 * time.Minute
+
+// changeAreaWorkingRetry are the waits before a planned removal is tried
+// again while a run is applying the area: after the first skip, the second,
+// and so on; the last one repeats. A geodata run can take hours, so the
+// waits grow instead of adding a skipped run every few minutes.
+var changeAreaWorkingRetry = []time.Duration{10 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
+
+// workingRetryAfter is the wait after the skip that follows skipped earlier
+// area_working skips of the same planned change.
+func workingRetryAfter(skipped int) time.Duration {
+	return changeAreaWorkingRetry[min(max(skipped, 0), len(changeAreaWorkingRetry)-1)]
+}
 
 // changeAreaRetry is the backoff after a failed attempt (a database error,
 // for example); a change the rules refuse is not retried.
@@ -41,17 +50,39 @@ const (
 	// SkipAreaDeleting: the area waits for its removal. Final.
 	SkipAreaDeleting = "area_deleting"
 	// SkipAreaWorking: a planned removal while a run applies the area; tried
-	// again after changeAreaWorkingRetry.
+	// again after workingRetryAfter.
 	SkipAreaWorking = "area_working"
 )
 
-// Notification keys and category of a planned change; params {label,
-// add_features, remove_features, auto_update, delete, reason}.
+// Notification keys and category of a planned change. Every one names the
+// area with {label, area_id, kind, region_id, iso, label_default} (kind and
+// region_id null when unknown; region_id, iso and label_default name the
+// catalogue region of a catalogue area as the area view does, so that the
+// area can be shown by its localized name while it keeps the default
+// label). Applied and skipped add
+// {add_features, remove_features, auto_update, delete, reason}; applied
+// carries the effective change (what the area did not have or keep
+// already; auto_update null when unchanged) and run_requested (whether a
+// run to apply the area was requested). Failed carries the params of
+// MessagePlannedChangeRefused.
 const (
 	NotifyPlannedChangeApplied = "notifications.geodata.plannedChangeApplied"
 	NotifyPlannedChangeSkipped = "notifications.geodata.plannedChangeSkipped"
+	NotifyPlannedChangeFailed  = "notifications.geodata.plannedChangeFailed"
 	NotificationCategory       = "geodata"
 )
+
+// MessagePlannedChangeRefused is the message of a run whose planned change
+// the rules of areas refused; params {label, area_id, kind, region_id,
+// iso, label_default, reason, feature, requires}: reason is the code the API answers for the
+// same edit (requirement_missing, feature_not_offered, no_feature, …),
+// feature and requires those of a feature refusal, else null.
+const MessagePlannedChangeRefused = "geodata.errors.planned_change_refused"
+
+// appliedMarker is the background_jobs metadata key a run sets, in the
+// transaction that applies its planned change, so that a retry of the same
+// schedule does not apply and report the change again.
+const appliedMarker = "planned_change_applied"
 
 // CodeNothingPlanned rejects planned-change params that change nothing.
 const CodeNothingPlanned = "nothing_planned"
@@ -65,9 +96,10 @@ const CodeNothingPlanned = "nothing_planned"
 type ChangeAreaParams struct {
 	AreaID        string    `json:"area_id"`
 	AreaCreatedAt time.Time `json:"area_created_at"`
-	// Label is the area's label when the change was planned; the
-	// notifications use it when the area is gone.
+	// Label and Kind are the area's label and kind when the change was
+	// planned; the notifications use them when the area is gone.
 	Label          string    `json:"label,omitempty"`
+	Kind           string    `json:"kind,omitempty"`
 	AddFeatures    []Feature `json:"add_features,omitempty"`
 	RemoveFeatures []Feature `json:"remove_features,omitempty"`
 	AutoUpdate     *bool     `json:"auto_update,omitempty"`
@@ -97,6 +129,9 @@ func ParseChangeAreaParams(raw json.RawMessage) (ChangeAreaParams, error) {
 	}
 	if p.AreaCreatedAt.IsZero() {
 		return ChangeAreaParams{}, fmt.Errorf("%w: planned change without area_created_at", ErrInvalidArea)
+	}
+	if p.Kind != "" && p.Kind != AreaKindCatalog && p.Kind != AreaKindBBox {
+		return ChangeAreaParams{}, fmt.Errorf("%w: planned change for an area of kind %q", ErrInvalidArea, p.Kind)
 	}
 	add, err := ParseFeatures(FeatureStrings(p.AddFeatures))
 	if err != nil {
@@ -141,24 +176,151 @@ func (p ChangeAreaParams) editRequest() EditRequest {
 	}
 }
 
-// notificationParams are the params of a planned-change notification.
-// reason is empty for an applied change.
-func (p ChangeAreaParams) notificationParams(label, reason string) map[string]any {
-	params := map[string]any{
-		"label":           label,
-		"add_features":    FeatureStrings(p.AddFeatures),
-		"remove_features": FeatureStrings(p.RemoveFeatures),
-		"auto_update":     nil,
-		"delete":          p.Delete,
-		"reason":          nil,
+// changeSubject is the area a planned change applies to, as its
+// notifications and messages name it.
+type changeSubject struct {
+	label, areaID, kind string
+}
+
+// subject names the area of p as planned: its label and kind. Without a
+// planned label a catalogue area is named by its region's default label,
+// any other area by its id.
+func (p ChangeAreaParams) subject() changeSubject {
+	label := p.Label
+	if label == "" {
+		label = p.AreaID
+		if r, ok := subjectRegion(p.AreaID, p.Kind); ok {
+			label = r.Label
+		}
 	}
-	if p.AutoUpdate != nil {
-		params["auto_update"] = *p.AutoUpdate
+	return changeSubject{label: label, areaID: p.AreaID, kind: p.Kind}
+}
+
+// subjectRegion is the catalogue region of a catalogue area.
+func subjectRegion(areaID, kind string) (osm.Region, bool) {
+	if kind != AreaKindCatalog {
+		return osm.Region{}, false
+	}
+	return osm.RegionByID(areaID)
+}
+
+// of names the area as it is now.
+func (s changeSubject) of(a Area) changeSubject {
+	return changeSubject{label: a.Label, areaID: a.ID, kind: a.Kind}
+}
+
+// params returns {label, area_id, kind, region_id, iso, label_default},
+// the naming fields of the area view: region_id, iso and label_default
+// (the label is the region's default, not one an admin gave) come from the
+// catalogue region of a catalogue area; null, [] and false without one.
+func (s changeSubject) params() map[string]any {
+	params := map[string]any{"label": s.label, "area_id": s.areaID, "kind": nil, "region_id": nil,
+		"iso": []string{}, "label_default": false}
+	if s.kind != "" {
+		params["kind"] = s.kind
+	}
+	if r, ok := subjectRegion(s.areaID, s.kind); ok {
+		params["region_id"] = r.ID
+		params["label_default"] = s.label == r.Label
+		if r.ISO != nil {
+			params["iso"] = slices.Clone(r.ISO)
+		}
+	}
+	return params
+}
+
+// changeDelta is a change of an area's features and automatic updates.
+type changeDelta struct {
+	add, remove []Feature
+	autoUpdate  *bool
+	delete      bool
+}
+
+// planned is the change p asks for.
+func (p ChangeAreaParams) planned() changeDelta {
+	return changeDelta{add: p.AddFeatures, remove: p.RemoveFeatures, autoUpdate: p.AutoUpdate, delete: p.Delete}
+}
+
+// effectiveDelta is the change from before to after: the features after
+// gained and lost, automatic updates when they changed, and the removal.
+func effectiveDelta(before, after Area, removal bool) changeDelta {
+	d := changeDelta{delete: removal}
+	for _, f := range after.Features {
+		if !before.HasFeature(f) {
+			d.add = append(d.add, f)
+		}
+	}
+	for _, f := range before.Features {
+		if !after.HasFeature(f) {
+			d.remove = append(d.remove, f)
+		}
+	}
+	if before.AutoUpdate != after.AutoUpdate {
+		d.autoUpdate = new(after.AutoUpdate)
+	}
+	return d
+}
+
+// changesFeatures reports whether d adds or removes features or the area.
+func (d changeDelta) changesFeatures() bool {
+	return d.delete || len(d.add) > 0 || len(d.remove) > 0
+}
+
+// notificationParams are the params of an applied or skipped notification
+// about subject s with change d. reason is empty for an applied change.
+func (d changeDelta) notificationParams(s changeSubject, reason string) map[string]any {
+	params := s.params()
+	params["add_features"] = FeatureStrings(d.add)
+	params["remove_features"] = FeatureStrings(d.remove)
+	params["auto_update"] = nil
+	params["delete"] = d.delete
+	params["reason"] = nil
+	if d.autoUpdate != nil {
+		params["auto_update"] = *d.autoUpdate
 	}
 	if reason != "" {
 		params["reason"] = reason
 	}
 	return params
+}
+
+// refusalParams are the params of MessagePlannedChangeRefused and
+// NotifyPlannedChangeFailed for subject s refused with err.
+func refusalParams(s changeSubject, err error) map[string]any {
+	params := s.params()
+	params["reason"] = refusalReason(err)
+	params["feature"] = nil
+	params["requires"] = nil
+	if fe, ok := errors.AsType[*FeatureError](err); ok {
+		if fe.Feature != "" {
+			params["feature"] = string(fe.Feature)
+		}
+		if fe.Requires != "" {
+			params["requires"] = string(fe.Requires)
+		}
+	}
+	return params
+}
+
+// Reasons of refusals that carry no code of their own; the API answers the
+// same codes for the same edit.
+const (
+	refusalConfirmRequired = "confirm_required"
+	refusalInvalidArea     = "invalid_area"
+)
+
+// refusalReason is the code of a refusal (refusedChange).
+func refusalReason(err error) string {
+	if fe, ok := errors.AsType[*FeatureError](err); ok {
+		return fe.Code
+	}
+	if ce, ok := errors.AsType[*CategoryError](err); ok {
+		return ce.Code
+	}
+	if errors.Is(err, ErrConfirmRequired) {
+		return refusalConfirmRequired
+	}
+	return refusalInvalidArea
 }
 
 // ChangeAreaConfig wires an AreaChanger. DB is required.
@@ -189,18 +351,20 @@ func NewAreaChanger(cfg ChangeAreaConfig) *AreaChanger {
 // it edits or removes one area as the API would, without the manual marker,
 // and requests an automatic run of geodata.reconcile. No resource: it only
 // edits rows. It has no built-in schedule; planned changes create once
-// schedules with ChangeAreaParams.
+// schedules with ChangeAreaParams. Admins may give it once schedules only:
+// a change applied in every period would notify every admin each time.
 func ChangeAreaDefinition(c *AreaChanger, gate *AdoptionGate) tasks.Definition {
 	return tasks.Definition{
-		Key:          ChangeAreaKey,
-		Scope:        tasks.ScopeSystem,
-		Locality:     tasks.Cluster,
-		Resource:     tasks.ResourceNone,
-		MaxRuntime:   changeAreaMaxRuntime,
-		Retry:        changeAreaRetry,
-		Enabled:      gate.Enabled,
-		DisabledCode: DisabledNotAdopted,
-		Requests:     []string{ReconcileKey},
+		Key:           ChangeAreaKey,
+		Scope:         tasks.ScopeSystem,
+		Locality:      tasks.Cluster,
+		Resource:      tasks.ResourceNone,
+		MaxRuntime:    changeAreaMaxRuntime,
+		Retry:         changeAreaRetry,
+		Enabled:       gate.Enabled,
+		DisabledCode:  DisabledNotAdopted,
+		Requests:      []string{ReconcileKey},
+		ScheduleKinds: []string{tasks.KindOnce},
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := ParseChangeAreaParams(raw)
 			return err
@@ -213,42 +377,58 @@ func ChangeAreaDefinition(c *AreaChanger, gate *AdoptionGate) tasks.Definition {
 // the same id, ends the run as skipped for good (SkipAreaGone), as does an
 // area that waits for its removal (SkipAreaDeleting); both notify the
 // admins. A planned removal while a run applies the area is skipped and
-// tried again later (SkipAreaWorking, no notification). Otherwise the area
-// is edited through EditArea, or its removal requested through
-// RequestDelete, as an automatic action; the admins are notified in the same
-// transaction, and a run of geodata.reconcile is requested when work is
-// pending. A change the rules refuse (a feature no longer offered, a broken
-// requirement) fails without retry; the engine notifies the admins of the
-// failure.
+// tried again later, at growing intervals (SkipAreaWorking, no
+// notification). Otherwise the area is edited through EditArea, or its
+// removal requested through RequestDelete, as an automatic action; the
+// admins are notified of the effective change and the run is marked as
+// having applied it, all in the same transaction, and a run of
+// geodata.reconcile is requested when work is pending. A retry of a run
+// whose change was committed (its completion failed after the commit)
+// finds the mark and ends without applying or notifying again. A change
+// the rules refuse (a feature no longer offered, a broken requirement)
+// fails without retry: the run's message and one notification of the
+// admins name the refusal, and the engine sends no generic one.
 func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 	p, err := ParseChangeAreaParams(rc.Params)
 	if err != nil {
 		return tasks.PermanentError(fmt.Errorf("planned change: %w", err))
 	}
 	db := c.cfg.DB
-	label := p.Label
-	if label == "" {
-		label = p.AreaID
+	prior, err := priorRunsOf(ctx, db, rc.JobID)
+	if err != nil {
+		return err
 	}
+	if prior.applied {
+		slog.Info("geodata: planned change was applied by an earlier attempt", "area", p.AreaID)
+		return nil
+	}
+	subject := p.subject()
 	cur, err := GetArea(ctx, db, p.AreaID)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return c.skip(ctx, p, label, SkipAreaGone)
+		return c.skip(ctx, p, subject, SkipAreaGone)
 	case err != nil:
 		return err
 	}
 	if !cur.CreatedAt.Equal(p.AreaCreatedAt) {
-		return c.skip(ctx, p, label, SkipAreaGone)
+		return c.skip(ctx, p, subject, SkipAreaGone)
 	}
-	label = cur.Label
+	subject = subject.of(cur)
 	if cur.HasOp(OpDelete) {
-		return c.skip(ctx, p, label, SkipAreaDeleting)
+		return c.skip(ctx, p, subject, SkipAreaDeleting)
 	}
 
 	opts := ActionOptions{Automatic: true, CreatedAt: &p.AreaCreatedAt}
-	var a Area
+	var (
+		a            Area
+		delta        changeDelta
+		runRequested bool
+	)
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		var err error
+		before, err := GetAreaForUpdate(ctx, tx, p.AreaID)
+		if err != nil {
+			return err
+		}
 		if p.Delete {
 			a, err = RequestDelete(ctx, tx, p.AreaID, opts)
 		} else {
@@ -257,26 +437,33 @@ func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 		if err != nil {
 			return err
 		}
-		_, err = database.NotifyAdminsKeyed(ctx, tx, NotificationCategory,
-			"Geplante Änderung ausgeführt: "+a.Label, "", NotifyPlannedChangeApplied, p.notificationParams(a.Label, ""))
-		return err
+		delta = effectiveDelta(before, a, p.Delete)
+		runRequested = delta.changesFeatures() && a.Pending()
+		params := delta.notificationParams(subject.of(a), "")
+		params["run_requested"] = runRequested
+		if _, err := database.NotifyAdminsKeyed(ctx, tx, NotificationCategory,
+			"Geplante Änderung ausgeführt: "+a.Label, "", NotifyPlannedChangeApplied, params); err != nil {
+			return err
+		}
+		return markApplied(ctx, tx, rc.JobID)
 	})
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return c.skip(ctx, p, label, SkipAreaGone)
+		return c.skip(ctx, p, subject, SkipAreaGone)
 	case errors.Is(err, ErrAreaDeleting):
-		return c.skip(ctx, p, label, SkipAreaDeleting)
+		return c.skip(ctx, p, subject, SkipAreaDeleting)
 	case errors.Is(err, ErrAreaWorking):
-		slog.Info("geodata: planned change waits for the run applying the area", "area", p.AreaID)
-		return &tasks.SkippedError{Reason: SkipAreaWorking, RetryAfter: changeAreaWorkingRetry}
+		wait := workingRetryAfter(prior.workingSkips)
+		slog.Info("geodata: planned change waits for the run applying the area", "area", p.AreaID, "retry_in", wait)
+		return &tasks.SkippedError{Reason: SkipAreaWorking, RetryAfter: wait}
 	case refusedChange(err):
-		return tasks.PermanentError(fmt.Errorf("planned change of area %s: %w", p.AreaID, err))
+		return c.refuse(ctx, rc, p, subject, err)
 	case err != nil:
 		return err
 	}
 	slog.Info("geodata: planned change applied", "area", p.AreaID, "delete", p.Delete,
-		"add", p.AddFeatures, "remove", p.RemoveFeatures)
-	if (p.Delete || len(p.AddFeatures) > 0 || len(p.RemoveFeatures) > 0) && a.Pending() {
+		"add", delta.add, "remove", delta.remove, "run_requested", runRequested)
+	if runRequested {
 		// The change is stored: a failed request is logged only, the daily
 		// run of the schedule applies the area.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
@@ -286,6 +473,65 @@ func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 		}
 	}
 	return nil
+}
+
+// priorRuns is what earlier runs of the same schedule left.
+type priorRuns struct {
+	// applied: one of them applied the change (appliedMarker).
+	applied bool
+	// workingSkips counts the area_working skips among them.
+	workingSkips int
+}
+
+// priorRunsOf reads the earlier runs of the schedule of run jobID. A run
+// without a row or schedule (a run started outside the engine) has none.
+func priorRunsOf(ctx context.Context, q Querier, jobID string) (priorRuns, error) {
+	var out priorRuns
+	if _, err := uuid.Parse(jobID); err != nil {
+		return out, nil
+	}
+	if err := q.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(b.metadata->'`+appliedMarker+`' = 'true'::jsonb), false),
+		       count(*) FILTER (WHERE b.metadata->>'skip_reason' = $2)
+		  FROM background_jobs me
+		  JOIN background_jobs b ON b.schedule_id = me.schedule_id AND b.id <> me.id
+		 WHERE me.id = $1::uuid`, jobID, SkipAreaWorking).Scan(&out.applied, &out.workingSkips); err != nil {
+		return priorRuns{}, fmt.Errorf("read earlier runs of the planned change: %w", err)
+	}
+	return out, nil
+}
+
+// markApplied marks run jobID, in the transaction tx that applies its
+// change, as having applied it (appliedMarker).
+func markApplied(ctx context.Context, tx pgx.Tx, jobID string) error {
+	if _, err := uuid.Parse(jobID); err != nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE background_jobs SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, true)
+		 WHERE id = $1::uuid`, jobID, appliedMarker); err != nil {
+		return fmt.Errorf("mark the planned change applied: %w", err)
+	}
+	return nil
+}
+
+// refuse ends the run of a change the rules refused (err): it sets the
+// run's message MessagePlannedChangeRefused and notifies the admins once
+// with the same params, and fails without retry. When the notification
+// cannot be stored the engine's generic failure notification stands in.
+func (c *AreaChanger) refuse(ctx context.Context, rc tasks.RunContext, p ChangeAreaParams, s changeSubject, err error) error {
+	failure := tasks.PermanentError(fmt.Errorf("planned change of area %s: %w", p.AreaID, err))
+	params := refusalParams(s, err)
+	if rc.Reporter != nil {
+		rc.Reporter.SetMessage(MessagePlannedChangeRefused, params)
+	}
+	if _, nerr := database.NotifyAdminsKeyed(ctx, c.cfg.DB, NotificationCategory,
+		"Geplante Änderung abgelehnt: "+s.label, "", NotifyPlannedChangeFailed, params); nerr != nil {
+		slog.Warn("geodata: notifying the admins of a refused planned change failed", "area", p.AreaID, "error", nerr)
+		return failure
+	}
+	slog.Info("geodata: planned change refused", "area", p.AreaID, "reason", params["reason"])
+	return tasks.NotifiedError(failure)
 }
 
 // refusedChange reports whether err is a refusal of the change by the rules
@@ -305,10 +551,10 @@ func refusedChange(err error) bool {
 
 // skip notifies the admins that the planned change was skipped for reason
 // and ends the run as skipped for good.
-func (c *AreaChanger) skip(ctx context.Context, p ChangeAreaParams, label, reason string) error {
+func (c *AreaChanger) skip(ctx context.Context, p ChangeAreaParams, s changeSubject, reason string) error {
 	if _, err := database.NotifyAdminsKeyed(ctx, c.cfg.DB, NotificationCategory,
-		"Geplante Änderung übersprungen: "+label, "", NotifyPlannedChangeSkipped,
-		p.notificationParams(label, reason)); err != nil {
+		"Geplante Änderung übersprungen: "+s.label, "", NotifyPlannedChangeSkipped,
+		p.planned().notificationParams(s, reason)); err != nil {
 		return err
 	}
 	slog.Info("geodata: planned change skipped", "area", p.AreaID, "reason", reason)

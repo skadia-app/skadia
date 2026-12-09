@@ -18,6 +18,22 @@ func plannedDay(t *testing.T, loc *time.Location, day int) time.Time {
 	return time.Date(2031, 3, day, 0, 0, 0, 0, loc)
 }
 
+// planDate is the date of plannedDay, YYYY-MM-DD.
+func planDate(day int) string {
+	return time.Date(2031, 3, day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+}
+
+// storeTaskZone stores tasks.timezone in server_settings.
+func (h *changeHarness) storeTaskZone(zone string) {
+	h.t.Helper()
+	if _, err := h.tx.Exec(context.Background(), `
+		INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, $2, false, now())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+		tasks.SettingTimezone, zone); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // storedPlanParams reads the params of planned change id as the task does.
 func storedPlanParams(t *testing.T, h *changeHarness, id string) []byte {
 	t.Helper()
@@ -39,35 +55,45 @@ func TestPlannedChange_CreateRunsAsPlanned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.storeTaskZone("Europe/Berlin")
 	now := time.Date(2031, 3, 1, 12, 0, 0, 0, time.UTC)
 	a := h.area("plan-a", FeatureOSMData)
 	configured := func(c string) bool { return !h.notOffered[c] }
 
 	c, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{
-		Day: plannedDay(t, loc, 5), AddFeatures: []string{"coverage", "elevation"},
-	}, loc, now, configured)
+		Date: planDate(5), AddFeatures: []string{"coverage", "elevation"},
+	}, now, configured)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(c.Params.AddFeatures, []Feature{FeatureElevation, FeatureCoverage}) || c.Params.Confirmed {
 		t.Errorf("params = %+v", c.Params)
 	}
-	// Same day in the zone, another instant: refused. The day before: fine.
+	if !c.RunAt.Equal(plannedDay(t, loc, 5)) || c.Date != planDate(5) || c.Timezone != "Europe/Berlin" {
+		t.Errorf("planned for %s (%s, %s)", c.RunAt, c.Date, c.Timezone)
+	}
+	// Same day: refused. The day before: fine.
 	if _, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{
-		Day: plannedDay(t, loc, 5).Add(23 * time.Hour), AutoUpdate: new(true),
-	}, loc, now, configured); !errors.Is(err, ErrPlannedChangeExists) {
+		Date: planDate(5), AutoUpdate: new(true),
+	}, now, configured); !errors.Is(err, ErrPlannedChangeExists) {
 		t.Errorf("same day: %v", err)
 	}
-	early, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Day: plannedDay(t, loc, 4), AutoUpdate: new(true)},
-		loc, now, configured)
+	early, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(4), AutoUpdate: new(true)},
+		now, configured)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A day that has begun.
+	// A day that has begun; a date that is none.
 	if _, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{
-		Day: time.Date(2031, 3, 1, 0, 0, 0, 0, loc), AutoUpdate: new(true),
-	}, loc, now, configured); !errors.Is(err, ErrRunAtInPast) {
+		Date: planDate(1), AutoUpdate: new(true),
+	}, now, configured); !errors.Is(err, ErrRunAtInPast) {
 		t.Errorf("past day: %v", err)
+	}
+	for _, bad := range []string{"", "01.03.2031", "2031-02-30"} {
+		if _, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: bad, AutoUpdate: new(true)},
+			now, configured); !errors.Is(err, ErrInvalidDate) {
+			t.Errorf("date %q: %v", bad, err)
+		}
 	}
 
 	got, err := ListPlannedChanges(ctx, h.tx, []Area{a})
@@ -76,6 +102,9 @@ func TestPlannedChange_CreateRunsAsPlanned(t *testing.T) {
 	}
 	if ids := []string{got[a.ID][0].ID, got[a.ID][1].ID}; len(got[a.ID]) != 2 || ids[0] != early.ID || ids[1] != c.ID {
 		t.Fatalf("listed = %+v", got)
+	}
+	if l := got[a.ID][1]; l.Date != planDate(5) || l.Timezone != "Europe/Berlin" {
+		t.Errorf("listed day %s in %s", l.Date, l.Timezone)
 	}
 
 	// The stored schedule is what the task runs: the change applies as an
@@ -99,27 +128,27 @@ func TestPlannedChange_RemovalStoresConfirmation(t *testing.T) {
 	ctx := context.Background()
 	a := h.area("plan-b", FeatureOSMData, FeatureElevation)
 	now := time.Date(2031, 3, 1, 12, 0, 0, 0, time.UTC)
-	day := plannedDay(t, time.UTC, 6)
+	day := planDate(6)
 
-	if _, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Day: day, Delete: true}, time.UTC, now, nil); !errors.Is(err, ErrConfirmRequired) {
+	if _, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: day, Delete: true}, now, nil); !errors.Is(err, ErrConfirmRequired) {
 		t.Errorf("removal without confirmation: %v", err)
 	}
 	// A confirmation not needed is not stored.
-	c, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Day: day, RemoveFeatures: []string{"elevation"},
-		Confirmed: true}, time.UTC, now, nil)
+	c, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: day, RemoveFeatures: []string{"elevation"},
+		Confirmed: true}, now, nil)
 	if err != nil || c.Params.Confirmed {
 		t.Fatalf("change %+v, %v", c.Params, err)
 	}
-	d, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Day: day.AddDate(0, 0, 1), Delete: true,
-		Confirmed: true}, time.UTC, now, nil)
+	d, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(7), Delete: true,
+		Confirmed: true}, now, nil)
 	if err != nil || !d.Params.Delete || !d.Params.Confirmed {
 		t.Fatalf("removal %+v, %v", d.Params, err)
 	}
 	if _, err := ParseChangeAreaParams(storedPlanParams(t, h, d.ID)); err != nil {
 		t.Errorf("stored removal refused by the task: %v", err)
 	}
-	if _, err := CreatePlannedChange(ctx, h.tx, "plan-none", PlannedChangeInput{Day: day, Delete: true, Confirmed: true},
-		time.UTC, now, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := CreatePlannedChange(ctx, h.tx, "plan-none", PlannedChangeInput{Date: day, Delete: true, Confirmed: true},
+		now, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown area: %v", err)
 	}
 }
@@ -132,8 +161,8 @@ func TestPlannedChange_ListLeavesOutOtherSchedules(t *testing.T) {
 	}
 	a := h.area("plan-c", FeatureOSMData)
 	now := time.Date(2031, 3, 1, 12, 0, 0, 0, time.UTC)
-	keep, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Day: plannedDay(t, time.UTC, 9),
-		AutoUpdate: new(false)}, time.UTC, now, nil)
+	keep, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(9),
+		AutoUpdate: new(false)}, now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,13 +235,53 @@ func TestCheckPlannedChange(t *testing.T) {
 		{"removal", ChangeAreaParams{Delete: true}, offeredAll, ""},
 		{"auto update", ChangeAreaParams{AutoUpdate: new(true)}, noCoverage, ""},
 	} {
-		if got := code(CheckPlannedChange(a, tc.p, tc.configured)); got != tc.want {
+		if got := code(CheckPlannedChange(a, tc.p, BRouterModeDownload, tc.configured)); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	deleting := a
 	deleting.RequestedOps = []Op{OpDelete}
-	if err := CheckPlannedChange(deleting, ChangeAreaParams{AutoUpdate: new(true)}, nil); !errors.Is(err, ErrAreaDeleting) {
+	if err := CheckPlannedChange(deleting, ChangeAreaParams{AutoUpdate: new(true)}, BRouterModeDownload, nil); !errors.Is(err, ErrAreaDeleting) {
 		t.Errorf("deleting: %v", err)
+	}
+}
+
+// The zone of a planned day is the one stored when planning, read from the
+// database (another process may have changed it since this one cached it);
+// a later change of the zone neither moves the listed day nor frees it.
+func TestPlannedChange_ZoneAsStored(t *testing.T) {
+	h := newChangeHarness(t)
+	ctx := context.Background()
+	if _, err := h.tx.Exec(ctx, `DELETE FROM task_schedules WHERE task_key = $1`, ChangeAreaKey); err != nil {
+		t.Fatal(err)
+	}
+	a := h.area("plan-z", FeatureOSMData)
+	now := time.Date(2031, 3, 1, 12, 0, 0, 0, time.UTC)
+	h.storeTaskZone("Pacific/Auckland")
+	c, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(5), AutoUpdate: new(true)}, now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auckland, _ := time.LoadLocation("Pacific/Auckland")
+	if !c.RunAt.Equal(plannedDay(t, auckland, 5)) || c.Timezone != "Pacific/Auckland" {
+		t.Fatalf("planned %s in %s", c.RunAt, c.Timezone)
+	}
+	// In UTC the planned instant lies on the day before.
+	h.storeTaskZone("UTC")
+	got, err := ListPlannedChanges(ctx, h.tx, []Area{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := got[a.ID]; len(l) != 1 || l[0].Date != planDate(5) || l[0].Timezone != "Pacific/Auckland" {
+		t.Fatalf("listed = %+v", l)
+	}
+	// The same date is still taken; the day before (its UTC day) is free.
+	if _, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(5), AutoUpdate: new(false)},
+		now, nil); !errors.Is(err, ErrPlannedChangeExists) {
+		t.Errorf("same date after the zone change: %v", err)
+	}
+	u, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(4), AutoUpdate: new(false)}, now, nil)
+	if err != nil || u.Timezone != "UTC" || !u.RunAt.Equal(plannedDay(t, time.UTC, 4)) {
+		t.Errorf("day before in UTC: %+v, %v", u, err)
 	}
 }

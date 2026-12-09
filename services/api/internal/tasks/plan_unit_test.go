@@ -467,3 +467,45 @@ func TestPermanentFailureIsNotRetried(t *testing.T) {
 		t.Fatalf("retry run after a permanent failure = %+v", u)
 	}
 }
+
+// A failure the task has notified itself sends no generic notification when
+// it ends the run; retry and status are unchanged. An engine cause wins.
+func TestNotifiedFailureSendsNoGenericNotification(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	bg := context.Background()
+	if NotifiedError(nil) != nil {
+		t.Fatal("NotifiedError(nil) is not nil")
+	}
+	inner := errors.New("refused")
+	def := &Definition{Key: "t", Retry: []time.Duration{5 * time.Minute}}
+	once := scheduleRow{ID: "s", Enabled: true, Timing: Timing{Kind: KindOnce, RunAt: new(now.Add(-time.Minute))}}
+	for _, runErr := range []error{NotifiedError(PermanentError(inner)), PermanentError(NotifiedError(inner))} {
+		o := classify(fmt.Errorf("run: %w", runErr), false, bg)
+		if !o.notified || !o.permanent || o.text != "run: refused" || !errors.Is(runErr, inner) {
+			t.Fatalf("classify = %+v", o)
+		}
+		u := planCompletion(once, def, o, runInfo{}, now)
+		if u.notify || u.enabled || u.consecutiveFailures != 1 || u.lastError == nil || *u.lastError != "run: refused" {
+			t.Fatalf("completion = %+v", u)
+		}
+	}
+	// Without PermanentError it is retried as usual and stays silent at the end.
+	o := classify(NotifiedError(inner), false, bg)
+	if u := planCompletion(once, def, o, runInfo{}, now); u.retryAttempt != 1 || u.notify {
+		t.Fatalf("retryable notified failure = %+v", u)
+	}
+	last := once
+	last.RetryAttempt = 1
+	if u := planCompletion(last, def, o, runInfo{}, now); u.notify || u.retryAttempt != 0 {
+		t.Fatalf("last attempt of a notified failure = %+v", u)
+	}
+	// Without the mark the final failure notifies.
+	if u := planCompletion(last, def, classify(inner, false, bg), runInfo{}, now); !u.notify {
+		t.Fatalf("plain failure = %+v", u)
+	}
+	ctx, cancel := context.WithCancelCause(bg)
+	cancel(ErrCauseOwnershipLost)
+	if o := classify(NotifiedError(inner), false, ctx); o.notified || o.code != CodeInterrupted {
+		t.Fatalf("engine cause = %+v", o)
+	}
+}

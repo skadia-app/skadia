@@ -35,10 +35,11 @@ const inventoryPassTimeout = 2 * time.Minute
 // InventoryPass records every grid file on disk in geo_artifacts, not only
 // the cells of an area: files copied by hand, or left by a run that was
 // killed before it recorded them, then show up in the storage listing. It
-// lists the directories (no file is read), so it is cheap. A kind whose
-// directory is not configured or missing, or holds no cell file while
-// present rows of the kind exist, is left alone (ScanInventory,
-// RecordInventory). A pass is one transaction.
+// lists the directories (no file is read). A kind whose directory is not
+// configured or missing, or holds no cell file while present rows of the
+// kind exist, is left alone (ScanInventory, RecordInventory). The listing
+// runs outside any transaction; what it found is recorded in one
+// transaction.
 //
 // It does nothing before the existing installation has been adopted: the
 // adoption records the cells it finds with origin adopted, and an earlier
@@ -60,6 +61,10 @@ type InventoryPass struct {
 	Interval time.Duration
 	// Now is the clock; nil: time.Now.
 	Now func() time.Time
+
+	// listed, when set, is called after the directories were listed and
+	// before the result is recorded (tests).
+	listed func()
 
 	mu   sync.Mutex
 	last time.Time
@@ -88,11 +93,13 @@ func (p *InventoryPass) Run(ctx context.Context) (bool, error) {
 }
 
 // RunIfDue runs the pass unless one ran less than Interval ago (GET
-// /storage). It skips the pass while a job holds the cluster-wide geodata
-// slot (a reconcile run records the files itself) or while another process
-// claims it: the pass takes the slot's lock for its transaction, so no
-// geodata job starts writing cells while it lists them. It reports whether
-// the pass ran.
+// /storage). It leaves the files to geodata jobs, which record their cells
+// themselves: it skips while a job holds the cluster-wide geodata slot or
+// another process claims it, and it records nothing when a geodata job ran
+// while it listed the directories. The lock of the slot is held only for
+// those two short checks (the second one in the transaction that records),
+// never while it lists, so a geodata job that starts meanwhile does not
+// wait for it. It reports whether the pass ran.
 func (p *InventoryPass) RunIfDue(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -109,36 +116,75 @@ func (p *InventoryPass) RunIfDue(ctx context.Context) (bool, error) {
 func (p *InventoryPass) run(ctx context.Context, checkSlot bool) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inventoryPassTimeout)
 	defer cancel()
-	tx, err := p.DB.Begin(ctx)
-	if err != nil {
-		return false, fmt.Errorf("inventory pass: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, adopted, err := ReadAdopted(ctx, tx); err != nil {
-		return false, fmt.Errorf("inventory pass: %w", err)
-	} else if !adopted {
-		return false, nil
-	}
-	if checkSlot {
-		free, err := geodataSlotFree(ctx, tx)
-		if err != nil {
-			return false, fmt.Errorf("inventory pass: %w", err)
-		}
-		if !free {
-			slog.Debug("geodata: inventory pass skipped, a geodata job holds the slot")
-			return false, nil
-		}
+	started := time.Now()
+	ready, since, err := p.ready(ctx, checkSlot)
+	if err != nil || !ready {
+		return false, err
 	}
 	// A failed pass counts too: the next caller retries after the interval
 	// instead of on every request.
 	p.last = p.now()
-	if err := RecordFullInventory(ctx, tx, p.Dirs); err != nil {
+	scans, err := scanFullInventory(p.Dirs)
+	if err != nil {
+		return true, err
+	}
+	if p.listed != nil {
+		p.listed()
+	}
+	tx, err := p.DB.Begin(ctx)
+	if err != nil {
+		return true, fmt.Errorf("inventory pass: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if checkSlot {
+		quiet, err := geodataSlotQuietSince(ctx, tx, since)
+		if err != nil {
+			return true, fmt.Errorf("inventory pass: %w", err)
+		}
+		if !quiet {
+			slog.Debug("geodata: inventory pass dropped, a geodata job ran while it listed the files")
+			return false, nil
+		}
+	}
+	if err := recordScans(ctx, tx, scans); err != nil {
 		return true, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return true, fmt.Errorf("inventory pass: %w", err)
 	}
+	slog.Debug("geodata: inventory pass done", "duration", time.Since(started))
 	return true, nil
+}
+
+// ready reports whether the pass may list the files: the installation is
+// adopted and, with checkSlot, the geodata slot is free and not being
+// claimed. since is the database time of the check, from which on
+// geodataSlotQuietSince looks for geodata jobs. The slot's lock is released
+// when ready returns.
+func (p *InventoryPass) ready(ctx context.Context, checkSlot bool) (ok bool, since time.Time, err error) {
+	err = pgx.BeginFunc(ctx, p.DB, func(tx pgx.Tx) error {
+		if _, adopted, err := ReadAdopted(ctx, tx); err != nil || !adopted {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&since); err != nil {
+			return err
+		}
+		if checkSlot {
+			free, err := geodataSlotFree(ctx, tx)
+			if err != nil || !free {
+				if err == nil {
+					slog.Debug("geodata: inventory pass skipped, a geodata job holds the slot")
+				}
+				return err
+			}
+		}
+		ok = true
+		return nil
+	})
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("inventory pass: %w", err)
+	}
+	return ok, since, nil
 }
 
 // geodataSlotFree takes the lock of the geodata slot for the transaction
@@ -161,11 +207,38 @@ func geodataSlotFree(ctx context.Context, tx pgx.Tx) (bool, error) {
 	return !busy, nil
 }
 
-// RecordFullInventory scans every grid directory in full and records the
-// result (RecordInventory): files found become present rows, present rows
-// whose file is gone are deleted. New rows get the origin the area scans
-// give their kind. Run it in one transaction.
-func RecordFullInventory(ctx context.Context, q Querier, d Dirs) error {
+// geodataSlotQuietSince takes the lock of the geodata slot for the
+// transaction tx without waiting and reports whether no geodata job runs
+// and none ended at or after since: a job that ran meanwhile may have
+// written cells the listing did not see, and recording the listing would
+// delete their rows. A job that ends after the check waits for the lock,
+// which tx holds until it commits.
+func geodataSlotQuietSince(ctx context.Context, tx pgx.Tx, since time.Time) (bool, error) {
+	free, err := geodataSlotFree(ctx, tx)
+	if err != nil || !free {
+		return false, err
+	}
+	var ran bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM background_jobs
+			 WHERE finished_at >= $1
+			   AND (resource_class = $2 OR job_type = ANY($3::text[]))
+		)`, since, database.ResourceClassGeodata, database.LegacyGeodataJobTypes).Scan(&ran); err != nil {
+		return false, fmt.Errorf("check geodata jobs: %w", err)
+	}
+	return !ran, nil
+}
+
+// inventoryScan is the listing of the kinds of one origin.
+type inventoryScan struct {
+	origin string
+	inv    Inventory
+}
+
+// scanFullInventory lists every grid directory in full, by the origin new
+// cells get (scanOrigin).
+func scanFullInventory(d Dirs) ([]inventoryScan, error) {
 	byOrigin := map[string][]CellKind{}
 	for _, k := range AllCellKinds {
 		if _, ok := d.KindDir(k); !ok {
@@ -174,19 +247,40 @@ func RecordFullInventory(ctx context.Context, q Querier, d Dirs) error {
 		o := scanOrigin(k)
 		byOrigin[o] = append(byOrigin[o], k)
 	}
+	var out []inventoryScan
 	for _, origin := range []string{OriginDownload, OriginBuild} {
 		if len(byOrigin[origin]) == 0 {
 			continue
 		}
 		inv, err := ScanInventory(d, ScanScope{Kinds: byOrigin[origin]})
 		if err != nil {
-			return fmt.Errorf("inventory pass: %w", err)
+			return nil, fmt.Errorf("inventory pass: %w", err)
 		}
-		if err := RecordInventory(ctx, q, inv, origin); err != nil {
+		out = append(out, inventoryScan{origin: origin, inv: inv})
+	}
+	return out, nil
+}
+
+// recordScans records the listings (RecordInventory).
+func recordScans(ctx context.Context, q Querier, scans []inventoryScan) error {
+	for _, sc := range scans {
+		if err := RecordInventory(ctx, q, sc.inv, sc.origin); err != nil {
 			return fmt.Errorf("inventory pass: %w", err)
 		}
 	}
 	return nil
+}
+
+// RecordFullInventory scans every grid directory in full and records the
+// result (RecordInventory): files found become present rows, present rows
+// whose file is gone are deleted. New rows get the origin the area scans
+// give their kind. Run it in one transaction.
+func RecordFullInventory(ctx context.Context, q Querier, d Dirs) error {
+	scans, err := scanFullInventory(d)
+	if err != nil {
+		return err
+	}
+	return recordScans(ctx, q, scans)
 }
 
 // scanOrigin is the origin a scan gives a cell new to geo_artifacts: the

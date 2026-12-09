@@ -80,9 +80,12 @@ func catalogueSuggestions() suggestionCatalogue {
 // area_deleting, an add area_exists; it is listed again once the deletion
 // has finished). Only activities with a start position count that are not
 // virtual, not indoor and not the child of another activity, and whose
-// owner is not deleted. A point in two
-// polygons (the polygons are buffers and overlap at borders) belongs to
-// the one it lies deepest in, then to the lowest id; a point in none is
+// owner is not deleted. The owner's privacy settings hold for every user,
+// adminID included: an activity excluded from the heatmap or the stats,
+// or one that starts in an active privacy zone of its owner, does not
+// count, and the admin's box spans only the points that count. A point in
+// two polygons (the polygons are buffers and overlap at borders) belongs
+// to the one it lies deepest in, then to the lowest id; a point in none is
 // not counted.
 //
 // A region is listed when adminID has activities there or at least
@@ -118,9 +121,22 @@ const (
 // estimate, and wrong estimates there turn the joins into nested loops
 // over all points.
 const (
-	// suggestionPtsSQL: the start points that count ($1 cell size).
+	// suggestionPtsSQL: the start points that count ($1 cell size). The
+	// owner's privacy settings apply to every user, the asking admin
+	// included: an activity excluded from the heatmap or the stats does
+	// not count, nor does a start inside one of the owner's active privacy
+	// zones (its polygon, else the circle of radius_m around its centre,
+	// as the track masking draws it). The zone shapes are built once, so
+	// that each point costs a box test against its owner's zones.
 	suggestionPtsSQL = `
 CREATE TEMP TABLE suggestion_pts ON COMMIT DROP AS
+WITH zone AS MATERIALIZED (
+	SELECT z.user_id,
+	       CASE WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL THEN z.polygon
+	            ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry END AS g
+	  FROM user_privacy_zones z
+	 WHERE z.is_active = true
+)
 SELECT a.id AS aid, a.user_id, a.start_location AS g,
        floor(ST_X(a.start_location) / $1::float8)::int AS cx, floor(ST_Y(a.start_location) / $1::float8)::int AS cy
   FROM activities a
@@ -128,7 +144,11 @@ SELECT a.id AS aid, a.user_id, a.start_location AS g,
  WHERE a.start_location IS NOT NULL
    AND NOT a.is_virtual
    AND a.is_indoor IS NOT TRUE
-   AND a.parent_id IS NULL`
+   AND a.parent_id IS NULL
+   AND NOT a.exclude_from_heatmap
+   AND NOT a.exclude_from_stats
+   AND NOT EXISTS (SELECT 1 FROM zone z
+                    WHERE z.user_id = a.user_id AND z.g && a.start_location AND ST_Intersects(z.g, a.start_location))`
 
 	// suggestionRegionSQL: the region polygons and their edges ($1 ids,
 	// $2 GeoJSON polygons).
@@ -328,17 +348,33 @@ func suggestionsFrom(ctx context.Context, db DB, adminID string, areas []Area, c
 }
 
 // ErrSuggestionsTimeout: a statement of the computation exceeded
-// suggestionTimeout.
+// suggestionTimeout, or the computation, its wait for a slot included,
+// exceeded SuggestionDeadline.
 var ErrSuggestionsTimeout = errors.New("suggestions: the computation took too long")
 
-// suggestionError wraps err; a statement timeout becomes
-// ErrSuggestionsTimeout.
+// suggestionError wraps err; a statement timeout or the end of the overall
+// deadline becomes ErrSuggestionsTimeout.
 func suggestionError(err error) error {
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "57014" {
 		return fmt.Errorf("%w: %v", ErrSuggestionsTimeout, err)
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %v", ErrSuggestionsTimeout, err)
+	}
 	return fmt.Errorf("suggestions: %w", err)
 }
+
+// SuggestionDeadline bounds one computation of the suggestions, its wait
+// for a slot included.
+const SuggestionDeadline = 2 * time.Minute
+
+// SuggestionSlots is how many computations of the suggestions run at once
+// in a process; more wait for a slot. Each holds a pool connection and
+// scans every activity.
+const SuggestionSlots = 2
+
+// suggestionSlots is the process-wide semaphore of the computations.
+var suggestionSlots = make(chan struct{}, SuggestionSlots)
 
 // SuggestionCacheTTL is how long a computed result is served: activities
 // added in the meantime appear after at most this time. A change of the
@@ -353,9 +389,12 @@ const SuggestionCacheTTL = 10 * time.Minute
 // key share one computation.
 type SuggestionCache struct {
 	ttl time.Duration
-	// now and compute are replaced in tests.
-	now     func() time.Time
-	compute func(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error)
+	// now, compute, slots and deadline are replaced in tests. slots is
+	// shared by every cache of the process (suggestionSlots).
+	now      func() time.Time
+	compute  func(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error)
+	slots    chan struct{}
+	deadline time.Duration
 
 	mu      sync.Mutex
 	entries map[string]*suggestionEntry
@@ -370,14 +409,16 @@ type suggestionEntry struct {
 
 // NewSuggestionCache returns a cache that serves a result for ttl.
 func NewSuggestionCache(ttl time.Duration) *SuggestionCache {
-	return &SuggestionCache{ttl: ttl, now: time.Now, compute: Suggestions, entries: map[string]*suggestionEntry{}}
+	return &SuggestionCache{ttl: ttl, now: time.Now, compute: Suggestions, slots: suggestionSlots,
+		deadline: SuggestionDeadline, entries: map[string]*suggestionEntry{}}
 }
 
 // Suggestions returns the cached result for adminID and areas, computing
 // it when there is none younger than the TTL. A failed computation is not
-// kept. The computation is not cancelled with ctx (it is bounded by the
-// statement timeout), so that its result serves the next request; a
-// caller whose ctx ends stops waiting. The result must not be modified.
+// kept. The computation is not cancelled with ctx (it is bounded by
+// SuggestionDeadline and waits for one of SuggestionSlots), so that its
+// result serves the next request; a caller whose ctx ends stops waiting.
+// The result must not be modified.
 func (c *SuggestionCache) Suggestions(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error) {
 	key := adminID + "|" + suggestionAreaKey(areas)
 	now := c.now()
@@ -403,7 +444,7 @@ func (c *SuggestionCache) Suggestions(ctx context.Context, db DB, adminID string
 }
 
 func (c *SuggestionCache) fill(ctx context.Context, db DB, adminID string, areas []Area, key string, e *suggestionEntry) {
-	result, err := c.compute(ctx, db, adminID, areas)
+	result, err := c.run(ctx, db, adminID, areas)
 	c.mu.Lock()
 	e.result, e.err, e.at = result, err, c.now()
 	if err != nil && c.entries[key] == e {
@@ -411,6 +452,23 @@ func (c *SuggestionCache) fill(ctx context.Context, db DB, adminID string, areas
 	}
 	c.mu.Unlock()
 	close(e.done)
+}
+
+// run computes within the deadline, once a slot is free.
+func (c *SuggestionCache) run(ctx context.Context, db DB, adminID string, areas []Area) ([]Suggestion, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.deadline)
+	defer cancel()
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return nil, suggestionError(ctx.Err())
+	}
+	result, err := c.compute(ctx, db, adminID, areas)
+	if err != nil && !errors.Is(err, ErrSuggestionsTimeout) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, suggestionError(ctx.Err())
+	}
+	return result, err
 }
 
 func (e *suggestionEntry) isDone() bool {

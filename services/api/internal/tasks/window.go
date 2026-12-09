@@ -36,8 +36,10 @@ func settingValue(src SettingsSource, key string) string {
 	return settings.KeysByKey[key].Default
 }
 
-// effectiveTimezone returns the tasks.timezone setting as a location.
-func effectiveTimezone(src SettingsSource) (string, *time.Location) {
+// EffectiveTimezone returns the tasks.timezone setting of src as a zone name
+// and location: the registered default when src is nil or has no value, UTC
+// (logged) for a value that is not a zone.
+func EffectiveTimezone(src SettingsSource) (string, *time.Location) {
 	name := settingValue(src, SettingTimezone)
 	loc, err := settings.LoadZone(name)
 	if err != nil {

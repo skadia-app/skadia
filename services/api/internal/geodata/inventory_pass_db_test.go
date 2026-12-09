@@ -2,6 +2,7 @@ package geodata
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -112,6 +113,89 @@ func TestInventoryPassDB_DetachedFromCaller(t *testing.T) {
 		t.Fatalf("pass with a cancelled caller = %v %v", ran, err)
 	}
 	if _, ok := routingTileRow(t, tx, "10_20"); !ok {
+		t.Fatal("file not recorded")
+	}
+}
+
+// A geodata job that ran while the pass listed the files may have written
+// cells the listing did not see: the pass records nothing then.
+func TestInventoryPassDB_DropsListingWhenJobRanMeanwhile(t *testing.T) {
+	tx, d := inventoryPassTx(t)
+	ctx := context.Background()
+	p := NewInventoryPass(tx, d)
+	p.listed = func() {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO background_jobs (id, user_id, job_type, status, resource_class, finished_at)
+			VALUES ($1, 'system', 'inv_pass_test', 'completed', $2, now())`, uuid.NewString(), database.ResourceClassGeodata); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ran, err := p.RunIfDue(ctx); err != nil || ran {
+		t.Fatalf("pass after a job ran meanwhile = %v %v, want dropped", ran, err)
+	}
+	if _, ok := routingTileRow(t, tx, "10_20"); ok {
+		t.Fatal("listing recorded although a geodata job ran meanwhile")
+	}
+}
+
+// The throttled pass holds the lock of the geodata slot only for its
+// checks: while it lists the directories another process can take it.
+func TestInventoryPassDB_ListsWithoutSlotLock(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	var committed int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM geo_artifacts WHERE kind = $1`, KindRoutingTile).Scan(&committed); err != nil {
+		t.Fatal(err)
+	}
+	if committed > 0 {
+		t.Skip("the test database holds routing tile rows; the pass would change them")
+	}
+	var adopted *string
+	if err := pool.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, AdoptedKey).Scan(&adopted); err != nil &&
+		!errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM geo_artifacts WHERE kind = $1 AND cell = '10_20'`, KindRoutingTile)
+		if adopted == nil {
+			_, _ = pool.Exec(bg, `DELETE FROM server_settings WHERE key = $1`, AdoptedKey)
+		} else {
+			_ = MarkAdopted(bg, pool, *adopted)
+		}
+	})
+	if err := MarkAdopted(ctx, pool, AdoptionVersion); err != nil {
+		t.Fatal(err)
+	}
+	var busy bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM background_jobs WHERE status = 'running'
+		AND (resource_class = $1 OR job_type = ANY($2::text[])))`, database.ResourceClassGeodata,
+		database.LegacyGeodataJobTypes).Scan(&busy); err != nil || busy {
+		t.Skipf("the geodata slot of the test database is busy (%v)", err)
+	}
+	d := inventoryTestDirs(t)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_10_20.bin"), 10)
+	p := NewInventoryPass(pool, d)
+	lockedMeanwhile := false
+	p.listed = func() {
+		other, err := pool.Begin(ctx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = other.Rollback(ctx) }()
+		if err := other.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext($1))`,
+			database.ResourceLockName(database.ResourceClassGeodata)).Scan(&lockedMeanwhile); err != nil {
+			t.Error(err)
+		}
+	}
+	if ran, err := p.RunIfDue(ctx); err != nil || !ran {
+		t.Fatalf("pass = %v %v", ran, err)
+	}
+	if !lockedMeanwhile {
+		t.Fatal("the slot lock was held while the pass listed the files")
+	}
+	if _, ok := routingTileRow(t, pool, "10_20"); !ok {
 		t.Fatal("file not recorded")
 	}
 }

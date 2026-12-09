@@ -2,8 +2,13 @@ package geodata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -28,7 +33,7 @@ func policyWrite(before, updates map[string]string) settings.Write {
 }
 
 // The recorded capability of the cluster: none until a worker records it,
-// then the last recording.
+// then that worker's latest recording.
 func TestSegmentBuild_RecordAndRead(t *testing.T) {
 	tx := recTestTx(t)
 	ctx := context.Background()
@@ -36,16 +41,131 @@ func TestSegmentBuild_RecordAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := ReadSegmentBuild(ctx, tx)
-	if err != nil || st.Available || st.RecordedAt != nil {
+	if err != nil || st.Available || st.RecordedAt != nil || st.Workers == nil || len(st.Workers) != 0 {
 		t.Fatalf("none recorded: %+v %v", st, err)
 	}
 	for _, want := range []bool{true, false, true} {
-		if err := RecordSegmentBuild(ctx, tx, want); err != nil {
+		if err := RecordSegmentBuild(ctx, tx, "test-geodata-worker", "", want); err != nil {
 			t.Fatal(err)
 		}
-		if st, err := ReadSegmentBuild(ctx, tx); err != nil || st.Available != want || st.RecordedAt == nil {
+		if st, err := ReadSegmentBuild(ctx, tx); err != nil || st.Available != want || st.RecordedAt == nil || len(st.Workers) != 1 {
 			t.Fatalf("recorded %v: %+v %v", want, st, err)
 		}
+	}
+}
+
+// storeSegmentBuildRecords writes the records as stored, past
+// RecordSegmentBuild.
+func storeSegmentBuildRecords(t *testing.T, tx pgx.Tx, recs map[string]segmentBuildRecord) {
+	t.Helper()
+	raw, err := json.Marshal(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(context.Background(), `
+		INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, $2, false, now())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, SegmentBuildKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The capability is recorded per geodata worker: build is available only
+// when every worker seen within a week can build. A worker that signs off
+// no longer counts; one that was not seen for a week neither, while a
+// worker whose row still beats counts however old its record is.
+func TestSegmentBuild_PerWorker(t *testing.T) {
+	tx := recTestTx(t)
+	ctx := context.Background()
+	for _, q := range []string{`DELETE FROM server_settings WHERE key = '` + SegmentBuildKey + `'`,
+		`DELETE FROM task_workers WHERE worker_id LIKE 'sbw-%'`} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() SegmentBuildState {
+		t.Helper()
+		st, err := ReadSegmentBuild(ctx, tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	ids := func(st SegmentBuildState) []string {
+		var out []string
+		for _, w := range st.Workers {
+			out = append(out, w.WorkerID)
+		}
+		return out
+	}
+	if err := RecordSegmentBuild(ctx, tx, "sbw-a", "host-a", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordSegmentBuild(ctx, tx, "sbw-b", "host-b", false); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); st.Available || !slices.Equal(ids(st), []string{"sbw-a", "sbw-b"}) || st.RecordedAt == nil {
+		t.Fatalf("workers that differ: %+v", st)
+	}
+	if w := read().Workers[0]; w.Hostname != "host-a" || !w.Available || w.SeenAt.IsZero() {
+		t.Fatalf("worker a = %+v", w)
+	}
+	if err := ForgetSegmentBuild(ctx, tx, "sbw-b"); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); !st.Available || !slices.Equal(ids(st), []string{"sbw-a"}) {
+		t.Fatalf("after b signed off: %+v", st)
+	}
+
+	// Records of last week: one whose worker still beats counts, one whose
+	// worker is gone does not and is dropped by the next recording.
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	storeSegmentBuildRecords(t, tx, map[string]segmentBuildRecord{
+		"sbw-a":    {Available: true, RecordedAt: time.Now(), Hostname: "host-a"},
+		"sbw-live": {Available: false, RecordedAt: old, Hostname: "host-l"},
+		"sbw-gone": {Available: false, RecordedAt: old, Hostname: "host-g"},
+	})
+	if _, err := tx.Exec(ctx, `INSERT INTO task_workers (worker_id, hostname, runs_tasks) VALUES ('sbw-live', 'host-l', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); st.Available || !slices.Equal(ids(st), []string{"sbw-a", "sbw-live"}) {
+		t.Fatalf("with an old record of a live worker: %+v", st)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM task_workers WHERE worker_id = 'sbw-live'`); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); !st.Available || !slices.Equal(ids(st), []string{"sbw-a"}) {
+		t.Fatalf("after a week without the worker: %+v", st)
+	}
+	if err := RecordSegmentBuild(ctx, tx, "sbw-a", "host-a", true); err != nil {
+		t.Fatal(err)
+	}
+	var v string
+	if err := tx.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, SegmentBuildKey).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if recs := parseSegmentBuild(v); len(recs) != 1 {
+		t.Fatalf("stale records kept: %v", recs)
+	}
+
+	// A process that started again on the same host after a crash replaces
+	// the record of its predecessor, whose row is gone.
+	storeSegmentBuildRecords(t, tx, map[string]segmentBuildRecord{
+		"sbw-crashed": {Available: false, RecordedAt: time.Now(), Hostname: "host-c"},
+		"sbw-other":   {Available: true, RecordedAt: time.Now(), Hostname: "host-o"},
+	})
+	if err := RecordSegmentBuild(ctx, tx, "sbw-restarted", "host-c", true); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); !st.Available || !slices.Equal(ids(st), []string{"sbw-other", "sbw-restarted"}) {
+		t.Fatalf("after the restart: %+v", st)
+	}
+
+	// A value of the earlier shape reads as none recorded.
+	if _, err := tx.Exec(ctx, `UPDATE server_settings SET value = 'true' WHERE key = $1`, SegmentBuildKey); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); st.Available || len(st.Workers) != 0 {
+		t.Fatalf("earlier shape: %+v", st)
 	}
 }
 
@@ -81,7 +201,7 @@ func TestPolicyWriteCheck(t *testing.T) {
 		t.Fatalf("download: %v", err)
 	}
 	// A worker without the capability recorded: still refused.
-	if err := RecordSegmentBuild(ctx, tx, false); err != nil {
+	if err := RecordSegmentBuild(ctx, tx, "test-geodata-worker", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := check(nil, build); code(err) != CodeValueNotOffered {
@@ -96,7 +216,7 @@ func TestPolicyWriteCheck(t *testing.T) {
 		t.Fatalf("build sent again: %v", err)
 	}
 	// With the capability recorded build is accepted.
-	if err := RecordSegmentBuild(ctx, tx, true); err != nil {
+	if err := RecordSegmentBuild(ctx, tx, "test-geodata-worker", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := check(nil, build); err != nil {
