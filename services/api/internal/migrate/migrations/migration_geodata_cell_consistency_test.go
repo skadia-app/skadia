@@ -100,8 +100,53 @@ func TestMigration_GeodataCellConsistency_DownUp(t *testing.T) {
 		t.Fatalf("insert intermediate cleanup request: %v", err)
 	}
 
+	// A recorded segment build capability and a planned area change with
+	// a finished run; another schedule stays.
+	var plannedID, otherID string
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO server_settings (key, value, encrypted, updated_at)
+		VALUES ('geodata.segment_build_available', '{"w":{"available":true}}', false, now())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`); err != nil {
+		t.Fatalf("insert segment build record: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO task_schedules (task_key, scope, kind, run_at, params)
+		VALUES ('geodata.change_area', 'system', 'once', now() + interval '1 day', '{"area_id":"mig-cc-down"}')
+		RETURNING id`).Scan(&plannedID); err != nil {
+		t.Fatalf("insert planned change: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO task_schedules (task_key, scope, kind, interval_seconds)
+		VALUES ('mig-cc-other', 'system', 'interval', 3600)
+		RETURNING id`).Scan(&otherID); err != nil {
+		t.Fatalf("insert other schedule: %v", err)
+	}
+	var runID string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status, task_key, schedule_id, triggered_by, attempt, finished_at)
+		VALUES ('system', 'geodata.change_area', 'completed', 'geodata.change_area', $1, 'schedule', 1, now())
+		RETURNING id`, plannedID).Scan(&runID); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("down.sql failed: %v", err)
+	}
+	var left int
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM server_settings WHERE key = 'geodata.segment_build_available')
+		     + (SELECT count(*) FROM task_schedules WHERE task_key = 'geodata.change_area')`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("segment build record or planned changes left after down.sql: %d %v", left, err)
+	}
+	var otherLeft bool
+	var runSchedule *string
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM task_schedules WHERE id = $1),
+		       (SELECT schedule_id::text FROM background_jobs WHERE id = $2)`, otherID, runID).Scan(&otherLeft, &runSchedule); err != nil {
+		t.Fatalf("read schedules: %v", err)
+	}
+	if !otherLeft || runSchedule != nil {
+		t.Fatalf("after down.sql: other schedule kept %v, run's schedule %v", otherLeft, runSchedule)
 	}
 	if cellConsistencyColumnExists(t, ctx, tx, "geo_artifacts", "cleanup_requested_at") {
 		t.Fatal("geo_artifacts.cleanup_requested_at still exists after down.sql")
