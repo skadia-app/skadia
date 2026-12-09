@@ -890,7 +890,9 @@ func TestGeodataAPI_Cleanup(t *testing.T) {
 	e.expect(post(`{"kind":"routing_tile","cells":["80_170"]}`), http.StatusUnprocessableEntity, geodataErrConfirmRequired)
 	e.expect(post(`{"kind":"routing_tile","cells":["80_170"],"confirm":false}`), http.StatusUnprocessableEntity,
 		geodataErrConfirmRequired)
-	e.expect(post(`{"kind":"routing_tile","cells":[],"confirm":true}`), http.StatusBadRequest, geodataErrInvalidRequest)
+	e.expect(post(`{"kind":"routing_tile","cells":[],"confirm":true}`), http.StatusUnprocessableEntity,
+		geodata.CleanupCellsRequired)
+	e.expect(post(`{"kind":"routing_tile","confirm":true}`), http.StatusUnprocessableEntity, geodata.CleanupCellsRequired)
 	e.expect(post(`{"kind":"routing_tile","cells":["80_170"],"confirm":true,"force":true}`), http.StatusBadRequest,
 		geodataErrInvalidRequest)
 	e.expectCleanupCell(post(`{"kind":"routing_tile","cells":["80_170","../80_171"],"confirm":true}`),

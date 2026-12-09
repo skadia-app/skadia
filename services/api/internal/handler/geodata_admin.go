@@ -1101,9 +1101,9 @@ type cleanupRequested struct {
 // area needs. Every cell must be a valid id of the kind, have a row and be
 // desired by no area; the run checks again before it deletes.
 // POST /api/v1/admin/geodata/cleanup {kind, cells, confirm: true} → 202
-// {requested}; 422 confirm_required, or invalid_cell, wrong_kind, no_row,
-// desired with details.cell naming the first refused cell; 409 adoption
-// pending.
+// {requested}; 422 confirm_required, cells_required for an empty list, or
+// invalid_cell, wrong_kind, no_row, desired with details.cell naming the
+// first refused cell; 409 adoption pending.
 func (g *GeodataHandler) Cleanup(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -1121,7 +1121,8 @@ func (g *GeodataHandler) Cleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Cells) == 0 {
-		writeGeodataInvalid(w, "cells must name at least one cell")
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupCellsRequired,
+			"cells must name at least one cell", map[string]any{"kind": req.Kind})
 		return
 	}
 	n, err := geodata.RequestCellCleanup(r.Context(), g.DB, geodata.CellKind(req.Kind), req.Cells)
