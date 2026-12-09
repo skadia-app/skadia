@@ -9964,7 +9964,8 @@
         "geodata_changed": "after map data updates"
       },
       "since": "{{schedule}} from {{date}}",
-      "perInstance": "on every instance {{interval}}"
+      "perInstance": "on every instance {{interval}}",
+      "manual": "only by rules or manually"
     },
     "window": {
       "note": "Work starts in the maintenance window from {{time}} ({{zone}})",
@@ -10018,7 +10019,8 @@
         "interval": "Interval",
         "daily": "Daily",
         "weekly": "Weekly",
-        "monthly": "Monthly"
+        "monthly": "Monthly",
+        "manual": "Only by rules or manually"
       },
       "every": "Every",
       "everyUnit": {
@@ -10068,7 +10070,8 @@
         "intervalMin": "The interval must be at least one minute.",
         "onceDate": "Enter a date.",
         "belowMinInterval": "This rhythm is too short. Choose weekly or monthly, for example."
-      }
+      },
+      "manualHint": "This schedule has no fixed time. The task runs only when a rule starts it or you choose “Run now”."
     },
     "messages": {
       "cancelled": "Cancelled",

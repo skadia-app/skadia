@@ -353,6 +353,8 @@ export function describeTiming(timing: ScheduleTiming, fallbackZone = 'UTC'): st
       const key = timing.event_key ? `tasks.timing.events.${timing.event_key.replace(/\./g, '_')}` : ''
       return key && i18n.exists(key) ? i18n.t(key) : i18n.t('tasks.timing.event')
     }
+    case 'manual':
+      return i18n.t('tasks.timing.manual')
     default:
       return i18n.t('tasks.empty')
   }

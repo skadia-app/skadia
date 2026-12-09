@@ -11,21 +11,38 @@ import type {
   UpdateTaskScheduleRequest,
 } from '@/api/tasks'
 
-export type ScheduleFrequency = 'once' | 'interval' | 'daily' | 'weekly' | 'monthly'
+export type ScheduleFrequency = 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'manual'
 
 /** Every frequency of the editor, in its order. */
-export const SCHEDULE_FREQUENCIES: readonly ScheduleFrequency[] = ['once', 'interval', 'daily', 'weekly', 'monthly']
+export const SCHEDULE_FREQUENCIES: readonly ScheduleFrequency[] = [
+  'once',
+  'interval',
+  'daily',
+  'weekly',
+  'monthly',
+  'manual',
+]
 
 /** Timing kind of a frequency. */
 export function frequencyKind(f: ScheduleFrequency): ScheduleKind {
-  return f === 'once' || f === 'interval' ? f : 'calendar'
+  return f === 'once' || f === 'interval' || f === 'manual' ? f : 'calendar'
+}
+
+/**
+ * Whether a task that allows `kinds` offers `f`. Every frequency while the
+ * definition is unknown or lists no kind, except `manual`: that kind exists
+ * only where a task lists it, so an unknown definition does not offer it.
+ */
+export function frequencyOffered(f: ScheduleFrequency, kinds: readonly ScheduleKind[] | undefined): boolean {
+  if (f === 'manual') return Boolean(kinds?.includes('manual'))
+  return !kinds || kinds.length === 0 || kinds.includes(frequencyKind(f))
 }
 
 /**
  * Frequencies the editor offers for `task`: those of the timing kinds the
  * task allows (`schedule_kinds`), plus `current` so that a schedule always
- * shows its own frequency. Every frequency while the definition is unknown;
- * the server then still refuses a kind it does not offer.
+ * shows its own frequency. Every frequency but `manual` while the definition
+ * is unknown; the server then still refuses a kind it does not offer.
  */
 export function offeredFrequencies(
   task: Pick<TaskDefinition, 'schedule_kinds'> | undefined,
@@ -35,10 +52,7 @@ export function offeredFrequencies(
   const kinds = task?.schedule_kinds
   const minIntervalS = options.minIntervalS ?? 0
   return SCHEDULE_FREQUENCIES.filter(
-    f =>
-      f === current ||
-      ((!kinds || kinds.length === 0 || kinds.includes(frequencyKind(f))) &&
-        frequencyMeetsMinInterval(f, minIntervalS)),
+    f => f === current || (frequencyOffered(f, kinds) && frequencyMeetsMinInterval(f, minIntervalS)),
   )
 }
 
@@ -62,18 +76,18 @@ const CALENDAR_STEP_SECONDS: Record<'daily' | 'weekly' | 'monthly', number> = {
 
 /**
  * Whether a frequency with one step (every 1) meets the minimum rhythm.
- * `once` has no rhythm (its spacing is checked by the server) and
- * `interval` takes any length, so both always pass.
+ * `once` has no rhythm (its spacing is checked by the server), `manual`
+ * has none at all and `interval` takes any length, so all three always pass.
  */
 function frequencyMeetsMinInterval(f: ScheduleFrequency, minIntervalS: number): boolean {
-  if (minIntervalS <= 0 || f === 'once' || f === 'interval') return true
+  if (minIntervalS <= 0 || f === 'once' || f === 'interval' || f === 'manual') return true
   return CALENDAR_STEP_SECONDS[f] >= minIntervalS
 }
 
 /**
  * Nominal period of a timing in seconds, as the server computes it: the
  * interval, or the calendar rhythm (every × day, week or 30-day month);
- * 0 for `once` and `event`, which have none.
+ * 0 for `once`, `event` and `manual`, which have none.
  */
 export function timingPeriodSeconds(
   timing: Pick<ScheduleTiming, 'kind' | 'interval_seconds' | 'frequency' | 'every'>,
@@ -86,7 +100,8 @@ export function timingPeriodSeconds(
 /**
  * Whether a timing keeps the minimum rhythm: calendar and interval timings
  * need a period of at least `minIntervalS` (daily therefore only every 7
- * days or more for a 7-day minimum); `once` and `event` have no rhythm.
+ * days or more for a 7-day minimum); `once`, `event` and `manual` have no
+ * rhythm.
  */
 export function meetsMinInterval(timing: ScheduleTiming, minIntervalS: number): boolean {
   if (minIntervalS <= 0 || (timing.kind !== 'calendar' && timing.kind !== 'interval')) return true
@@ -348,6 +363,8 @@ export function formFromTiming(timing: ScheduleTiming, fallbackZone: string): Sc
         onceTime: zonedTimeOfDay(at, form.timezone),
       }
     }
+    case 'manual':
+      return { ...form, frequency: 'manual' }
     default:
       return form
   }
@@ -367,6 +384,9 @@ export function buildTiming(form: ScheduleForm, options: FrequencyOptions = {}):
 }
 
 function buildTimingUnchecked(form: ScheduleForm): BuildTimingResult {
+  // A manual schedule has no timing, so no zone or time to validate.
+  if (form.frequency === 'manual') return { ok: true, timing: { kind: 'manual' } }
+
   const errors: ScheduleFormError[] = []
   if (!isValidTimeZone(form.timezone)) errors.push('timezone')
 

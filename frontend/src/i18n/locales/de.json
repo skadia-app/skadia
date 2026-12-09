@@ -9964,7 +9964,8 @@
         "geodata_changed": "nach Kartenupdates"
       },
       "since": "{{schedule}} ab {{date}}",
-      "perInstance": "auf jeder Instanz {{interval}}"
+      "perInstance": "auf jeder Instanz {{interval}}",
+      "manual": "nur durch Regeln oder von Hand"
     },
     "window": {
       "note": "Arbeit beginnt im Wartungsfenster ab {{time}} ({{zone}})",
@@ -10018,7 +10019,8 @@
         "interval": "Intervall",
         "daily": "Täglich",
         "weekly": "Wöchentlich",
-        "monthly": "Monatlich"
+        "monthly": "Monatlich",
+        "manual": "Nur durch Regeln oder von Hand"
       },
       "every": "Alle",
       "everyUnit": {
@@ -10068,7 +10070,8 @@
         "intervalMin": "Das Intervall muss mindestens eine Minute betragen.",
         "onceDate": "Bitte ein Datum angeben.",
         "belowMinInterval": "Dieser Rhythmus ist zu kurz. Wähle zum Beispiel wöchentlich oder monatlich."
-      }
+      },
+      "manualHint": "Dieser Zeitplan hat keinen festen Zeitpunkt. Die Aufgabe läuft nur, wenn eine Regel sie startet oder du „Jetzt ausführen“ wählst."
     },
     "messages": {
       "cancelled": "Abgebrochen",
