@@ -10814,7 +10814,10 @@
         "wrong_kind": "Die Zelle {{cell}} gehört zu einer anderen Art von Daten.",
         "no_row": "Die Zelle {{cell}} ist nicht mehr vorhanden. Die Liste wird neu geladen.",
         "desired": "Die Zelle {{cell}} braucht inzwischen ein Gebiet und wird nicht gelöscht. Die Liste wird neu geladen.",
-        "confirm_required": "Das Löschen muss bestätigt werden."
+        "confirm_required": "Das Löschen muss bestätigt werden.",
+        "listing_changed_one": "Die Dateien haben sich geändert: Jetzt ist es {{count}} Datei ({{size}}). Bestätige erneut, um sie zu löschen.",
+        "listing_changed_other": "Die Dateien haben sich geändert: Jetzt sind es {{count}} Dateien ({{size}}). Bestätige erneut, um sie zu löschen.",
+        "nothing_to_delete": "Es gibt keine Dateien dieser Art mehr. Die Liste wird neu geladen."
       },
       "skipped_desired_one": "Eine Zelle wurde nicht gelöscht, weil ein Gebiet sie inzwischen braucht: {{cells}}",
       "skipped_desired_other": "{{count}} Zellen wurden nicht gelöscht, weil ein Gebiet sie inzwischen braucht: {{cells}}",
@@ -10825,7 +10828,18 @@
       "intermediate_kept_other": "{{kind}}: {{count}} Dateien konnten nicht gelöscht werden; der nächste Lauf versucht es erneut.",
       "intermediate_changed_zero": "{{kind}}: Löschen erledigt. Bestätigte Dateien, die inzwischen wieder gebraucht werden oder schon fehlten, blieben unberührt.",
       "intermediate_changed_one": "{{kind}}: Löschen erledigt, soweit bestätigt. Eine Datei ({{size}}) kam nach deiner Bestätigung hinzu und bleibt erhalten; lösche sie bei Bedarf erneut.",
-      "intermediate_changed_other": "{{kind}}: Löschen erledigt, soweit bestätigt. {{count}} Dateien ({{size}}) kamen nach deiner Bestätigung hinzu und bleiben erhalten; lösche sie bei Bedarf erneut."
+      "intermediate_changed_other": "{{kind}}: Löschen erledigt, soweit bestätigt. {{count}} Dateien ({{size}}) kamen nach deiner Bestätigung hinzu und bleiben erhalten; lösche sie bei Bedarf erneut.",
+      "requestedGroup": "Löschung angefragt ({{time}}); der nächste Lauf löscht diese Zellen",
+      "requestedSome_one": "Löschung für {{count}} von {{total}} Zellen angefragt ({{time}})",
+      "requestedSome_other": "Löschung für {{count}} von {{total}} Zellen angefragt ({{time}})",
+      "requestedFiles_one": "Löschung angefragt ({{time}}) für {{count}} Datei ({{size}}); der nächste Lauf löscht nur diese",
+      "requestedFiles_other": "Löschung angefragt ({{time}}) für {{count}} Dateien ({{size}}); der nächste Lauf löscht nur diese",
+      "withdraw": "Löschen zurücknehmen",
+      "withdrawGroupLabel_one": "{{kind}}: Löschen von {{count}} Zelle zurücknehmen",
+      "withdrawGroupLabel_other": "{{kind}}: Löschen von {{count}} Zellen zurücknehmen",
+      "withdrawIntermediateLabel": "{{label}}: Löschen zurücknehmen",
+      "withdrawn": "Löschen zurückgenommen.",
+      "withdrawFailed": "Löschen konnte nicht zurückgenommen werden"
     },
     "derivedSettings": {
       "rebuildLabel": "Abgeleitete Daten neu bauen",

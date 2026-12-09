@@ -1,7 +1,10 @@
 // Confirmation before deleting data no area needs: a group of cells of one
 // kind, or every file of one intermediate kind. The dialog names what goes
-// (count, size, cells) and asks the server; the next run deletes.
-import { useId } from 'react'
+// (count, size, cells) and asks the server; the next run deletes. For
+// intermediate files the server checks that the confirmed count and size
+// still match; when they changed, the dialog shows the new figures and asks
+// again.
+import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle } from 'lucide-react'
@@ -11,6 +14,7 @@ import { i18n } from '@/i18n/i18n'
 import {
   GEODATA_STORAGE_KEY,
   GEO_CLEANUP_ERRORS,
+  GEO_CLEANUP_INTERMEDIATE_ERRORS,
   type GeoCleanupIntermediateKind,
   type GeoIntermediate,
   type GeoUnassignedGroup,
@@ -28,7 +32,21 @@ export type CleanupTarget =
 const CELL_ERROR_CODES = new Set<string>(Object.values(GEO_CLEANUP_ERRORS))
 
 /** Codes after which the listing no longer matches the server: it is reloaded. */
-const STALE_LIST_CODES = new Set<string>([GEO_CLEANUP_ERRORS.noRow, GEO_CLEANUP_ERRORS.desired])
+const STALE_LIST_CODES = new Set<string>([
+  GEO_CLEANUP_ERRORS.noRow,
+  GEO_CLEANUP_ERRORS.desired,
+  GEO_CLEANUP_INTERMEDIATE_ERRORS.listingChanged,
+  GEO_CLEANUP_INTERMEDIATE_ERRORS.nothingToDelete,
+])
+
+/** The current listing a 409 `listing_changed` reports, or null. */
+function changedListing(err: unknown): { count: number; bytes: number } | null {
+  if (geodataApiErrorCode(err) !== GEO_CLEANUP_INTERMEDIATE_ERRORS.listingChanged) return null
+  const details = geodataApiErrorDetails(err)
+  const count = details?.count
+  const bytes = details?.bytes
+  return typeof count === 'number' && typeof bytes === 'number' ? { count, bytes } : null
+}
 
 /** Localized reason of a refused cleanup; a refused cell is named. */
 export function cleanupErrorText(err: unknown): string {
@@ -38,6 +56,13 @@ export function cleanupErrorText(err: unknown): string {
     return i18n.t(`geodata.cleanup.errors.${code}`, { cell: typeof cell === 'string' ? cell : '?' })
   }
   if (code === 'confirm_required') return i18n.t('geodata.cleanup.errors.confirm_required')
+  if (code === GEO_CLEANUP_INTERMEDIATE_ERRORS.nothingToDelete) {
+    return i18n.t('geodata.cleanup.errors.nothing_to_delete')
+  }
+  const changed = changedListing(err)
+  if (changed) {
+    return i18n.t('geodata.cleanup.errors.listing_changed', { count: changed.count, size: formatBytes(changed.bytes) })
+  }
   return geodataApiErrorText(err)
 }
 
@@ -51,11 +76,16 @@ export default function CleanupDialog({ target, onClose }: { target: CleanupTarg
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const titleId = useId()
+  // The intermediate files the admin confirms: the listing shown, or the
+  // current one after the server reported a change.
+  const [files, setFiles] = useState(() =>
+    target.type === 'intermediate' ? { count: target.item.count, bytes: target.item.bytes } : null,
+  )
 
   const mutation = useMutation({
     mutationFn: async () => {
       if (target.type === 'cells') await requestGeodataCleanup(target.kind, target.group.cells)
-      else await requestGeodataIntermediateCleanup(target.item.kind)
+      else await requestGeodataIntermediateCleanup(target.item.kind, files ?? target.item)
     },
     onSuccess: () => {
       addToast({ type: 'info', title: t('geodata.cleanup.requested') })
@@ -66,8 +96,11 @@ export default function CleanupDialog({ target, onClose }: { target: CleanupTarg
       if (STALE_LIST_CODES.has(geodataApiErrorCode(err) ?? '')) {
         queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
       }
+      const changed = changedListing(err)
+      if (changed) setFiles(changed)
     },
   })
+  const nothingLeft = geodataApiErrorCode(mutation.error) === GEO_CLEANUP_INTERMEDIATE_ERRORS.nothingToDelete
 
   let title: string
   let message: string
@@ -84,8 +117,8 @@ export default function CleanupDialog({ target, onClose }: { target: CleanupTarg
     const label = t(`geodata.cleanup.intermediate.${target.item.kind}.label`)
     title = t('geodata.cleanup.intermediateTitle', { label })
     message = t('geodata.cleanup.intermediateMessage', {
-      count: target.item.count,
-      size: formatBytes(target.item.bytes),
+      count: files?.count ?? target.item.count,
+      size: formatBytes(files?.bytes ?? target.item.bytes),
     })
     if (target.item.kind === 'dem_source') warning = t('geodata.cleanup.demSourceWarning')
   }
@@ -128,7 +161,7 @@ export default function CleanupDialog({ target, onClose }: { target: CleanupTarg
           </button>
           <button
             type="button"
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || nothingLeft}
             onClick={() => mutation.mutate()}
             className="cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
           >

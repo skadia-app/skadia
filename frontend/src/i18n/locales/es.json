@@ -10814,7 +10814,10 @@
         "wrong_kind": "La celda {{cell}} pertenece a otro tipo de datos.",
         "no_row": "La celda {{cell}} ya no existe. La lista se vuelve a cargar.",
         "desired": "Ahora una zona necesita la celda {{cell}}, así que no se elimina. La lista se vuelve a cargar.",
-        "confirm_required": "La eliminación debe confirmarse."
+        "confirm_required": "La eliminación debe confirmarse.",
+        "listing_changed_one": "Los archivos han cambiado: ahora hay {{count}} archivo ({{size}}). Confirma de nuevo para eliminarlo.",
+        "listing_changed_other": "Los archivos han cambiado: ahora hay {{count}} archivos ({{size}}). Confirma de nuevo para eliminarlos.",
+        "nothing_to_delete": "Ya no hay archivos de este tipo. La lista se vuelve a cargar."
       },
       "skipped_desired_one": "Una celda no se borró porque ahora la necesita una zona: {{cells}}",
       "skipped_desired_other": "{{count}} celdas no se borraron porque ahora las necesita una zona: {{cells}}",
@@ -10825,7 +10828,18 @@
       "intermediate_kept_other": "{{kind}}: no se pudieron borrar {{count}} archivos; la próxima ejecución lo vuelve a intentar.",
       "intermediate_changed_zero": "{{kind}}: borrado hecho. Los archivos confirmados que vuelven a necesitarse o que ya faltaban no se tocaron.",
       "intermediate_changed_one": "{{kind}}: borrado hecho dentro de lo que confirmaste. Un archivo ({{size}}) apareció después de tu confirmación y se conserva; bórralo de nuevo si hace falta.",
-      "intermediate_changed_other": "{{kind}}: borrado hecho dentro de lo que confirmaste. {{count}} archivos ({{size}}) aparecieron después de tu confirmación y se conservan; bórralos de nuevo si hace falta."
+      "intermediate_changed_other": "{{kind}}: borrado hecho dentro de lo que confirmaste. {{count}} archivos ({{size}}) aparecieron después de tu confirmación y se conservan; bórralos de nuevo si hace falta.",
+      "requestedGroup": "Eliminación solicitada ({{time}}); la próxima ejecución elimina estas celdas",
+      "requestedSome_one": "Eliminación solicitada para {{count}} celda de {{total}} ({{time}})",
+      "requestedSome_other": "Eliminación solicitada para {{count}} celdas de {{total}} ({{time}})",
+      "requestedFiles_one": "Eliminación solicitada ({{time}}) para {{count}} archivo ({{size}}); la próxima ejecución elimina solo este",
+      "requestedFiles_other": "Eliminación solicitada ({{time}}) para {{count}} archivos ({{size}}); la próxima ejecución elimina solo estos",
+      "withdraw": "Anular la eliminación",
+      "withdrawGroupLabel_one": "{{kind}}: anular la eliminación de {{count}} celda",
+      "withdrawGroupLabel_other": "{{kind}}: anular la eliminación de {{count}} celdas",
+      "withdrawIntermediateLabel": "{{label}}: anular la eliminación",
+      "withdrawn": "Eliminación anulada.",
+      "withdrawFailed": "No se pudo anular la eliminación"
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruir datos derivados",

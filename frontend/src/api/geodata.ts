@@ -335,6 +335,13 @@ export interface GeoUnassignedGroup {
   /** The cells existed before the areas were introduced (taken over from the old layout). */
   adopted: boolean
   bbox: GeoBBox
+  /**
+   * Cells of the group an admin asked to delete that no run has deleted
+   * yet, in the order of `cells`. Absent on older servers.
+   */
+  cleanup_requested?: string[] | null
+  /** Time of the earliest of those requests; null when none is pending. */
+  cleanup_requested_at?: string | null
 }
 
 export interface GeoUnassignedKind {
@@ -364,6 +371,20 @@ export interface GeoIntermediate {
   bytes: number
   /** The kind can be deleted through `POST /cleanup-intermediate`. */
   deletable: boolean
+  /**
+   * Pending request to delete the kind's files: when it was made and the
+   * files it confirmed (the current `count`/`bytes` may differ). Null or
+   * absent when there is none.
+   */
+  cleanup_request?: GeoIntermediateRequest | null
+}
+
+/** A pending request to delete the intermediate files of one kind. */
+export interface GeoIntermediateRequest {
+  requested_at: string
+  /** Files the admin confirmed; the run deletes only these. */
+  count: number
+  bytes: number
 }
 
 export interface GeoStorage {
@@ -654,6 +675,14 @@ export const GEO_CLEANUP_ERRORS = {
   desired: 'desired',
 } as const
 
+/** Codes of `POST /cleanup-intermediate` about the files the admin confirmed. */
+export const GEO_CLEANUP_INTERMEDIATE_ERRORS = {
+  /** 409: the files differ from the confirmed count and size; `details` has the current `{kind, count, bytes}`. */
+  listingChanged: 'listing_changed',
+  /** 422: the kind has no files (any more). */
+  nothingToDelete: 'nothing_to_delete',
+} as const
+
 /** 202 body of `POST /cleanup`. */
 export interface GeoCleanupRequested {
   requested: number
@@ -670,9 +699,49 @@ export async function requestGeodataCleanup(kind: string, cells: string[]): Prom
   })
 }
 
-/** Deletes every intermediate file of one kind (`source`, `filtered`, `dem_source`). */
-export async function requestGeodataIntermediateCleanup(kind: GeoCleanupIntermediateKind): Promise<void> {
-  await apiClient(`${BASE}/cleanup-intermediate`, { method: 'POST', body: { kind, confirm: true } })
+/** 200 body of `DELETE /cleanup`. */
+export interface GeoCleanupWithdrawn {
+  withdrawn: number
+}
+
+/** Takes back the pending cleanup requests of cells of one kind; cells without a request are skipped. */
+export async function withdrawGeodataCleanup(kind: string, cells: string[]): Promise<GeoCleanupWithdrawn> {
+  return apiClient<GeoCleanupWithdrawn>(`${BASE}/cleanup`, { method: 'DELETE', body: { kind, cells } })
+}
+
+/** The files a request to delete an intermediate kind covers (202 body of `POST /cleanup-intermediate`). */
+export interface GeoIntermediateListing {
+  kind: string
+  count: number
+  bytes: number
+}
+
+/**
+ * Asks the next run to delete the intermediate files of one kind (`source`,
+ * `filtered`, `dem_source`) as the admin saw them: `count` and `bytes` must
+ * match the current listing (409 `listing_changed` with the current one).
+ */
+export async function requestGeodataIntermediateCleanup(
+  kind: GeoCleanupIntermediateKind,
+  confirmed: { count: number; bytes: number },
+): Promise<GeoIntermediateListing> {
+  return apiClient<GeoIntermediateListing>(`${BASE}/cleanup-intermediate`, {
+    method: 'POST',
+    body: { kind, confirm: true, count: confirmed.count, bytes: confirmed.bytes },
+  })
+}
+
+/** 200 body of `DELETE /cleanup-intermediate`; `withdrawn` is false when no request was pending. */
+export interface GeoIntermediateWithdrawn {
+  kind: string
+  withdrawn: boolean
+}
+
+/** Takes back the pending request to delete an intermediate kind. */
+export async function withdrawGeodataIntermediateCleanup(
+  kind: GeoCleanupIntermediateKind,
+): Promise<GeoIntermediateWithdrawn> {
+  return apiClient<GeoIntermediateWithdrawn>(`${BASE}/cleanup-intermediate`, { method: 'DELETE', body: { kind } })
 }
 
 // ── Expert actions (endpoints outside the area model) ────────────────────────

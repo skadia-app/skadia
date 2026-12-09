@@ -10814,7 +10814,10 @@
         "wrong_kind": "La cellule {{cell}} appartient à un autre type de données.",
         "no_row": "La cellule {{cell}} n'existe plus. La liste est rechargée.",
         "desired": "Une zone a désormais besoin de la cellule {{cell}} ; elle n'est pas supprimée. La liste est rechargée.",
-        "confirm_required": "La suppression doit être confirmée."
+        "confirm_required": "La suppression doit être confirmée.",
+        "listing_changed_one": "Les fichiers ont changé : il y a maintenant {{count}} fichier ({{size}}). Confirme à nouveau pour le supprimer.",
+        "listing_changed_other": "Les fichiers ont changé : il y a maintenant {{count}} fichiers ({{size}}). Confirme à nouveau pour les supprimer.",
+        "nothing_to_delete": "Il n’y a plus de fichiers de ce type. La liste est rechargée."
       },
       "skipped_desired_one": "Une cellule n’a pas été supprimée, car une zone en a désormais besoin : {{cells}}",
       "skipped_desired_other": "{{count}} cellules n’ont pas été supprimées, car une zone en a désormais besoin : {{cells}}",
@@ -10825,7 +10828,18 @@
       "intermediate_kept_other": "{{kind}} : {{count}} fichiers n’ont pas pu être supprimés ; la prochaine exécution réessaie.",
       "intermediate_changed_zero": "{{kind}} : suppression effectuée. Les fichiers confirmés qui sont de nouveau nécessaires ou qui manquaient déjà n’ont pas été touchés.",
       "intermediate_changed_one": "{{kind}} : suppression effectuée dans la limite de ta confirmation. Un fichier ({{size}}) est apparu après ta confirmation et reste en place ; supprime-le à nouveau si besoin.",
-      "intermediate_changed_other": "{{kind}} : suppression effectuée dans la limite de ta confirmation. {{count}} fichiers ({{size}}) sont apparus après ta confirmation et restent en place ; supprime-les à nouveau si besoin."
+      "intermediate_changed_other": "{{kind}} : suppression effectuée dans la limite de ta confirmation. {{count}} fichiers ({{size}}) sont apparus après ta confirmation et restent en place ; supprime-les à nouveau si besoin.",
+      "requestedGroup": "Suppression demandée ({{time}}) ; la prochaine exécution supprime ces cellules",
+      "requestedSome_one": "Suppression demandée pour {{count}} cellule sur {{total}} ({{time}})",
+      "requestedSome_other": "Suppression demandée pour {{count}} cellules sur {{total}} ({{time}})",
+      "requestedFiles_one": "Suppression demandée ({{time}}) pour {{count}} fichier ({{size}}) ; la prochaine exécution supprime uniquement celui-ci",
+      "requestedFiles_other": "Suppression demandée ({{time}}) pour {{count}} fichiers ({{size}}) ; la prochaine exécution supprime uniquement ceux-ci",
+      "withdraw": "Annuler la suppression",
+      "withdrawGroupLabel_one": "{{kind}} : annuler la suppression de {{count}} cellule",
+      "withdrawGroupLabel_other": "{{kind}} : annuler la suppression de {{count}} cellules",
+      "withdrawIntermediateLabel": "{{label}} : annuler la suppression",
+      "withdrawn": "Suppression annulée.",
+      "withdrawFailed": "La suppression n’a pas pu être annulée"
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruire les données dérivées",

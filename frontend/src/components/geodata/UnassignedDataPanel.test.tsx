@@ -13,6 +13,8 @@ import { BACKEND_CLEANUP_ERROR_CODES, storageWithCleanup } from './geodataTestDa
 const mocks = vi.hoisted(() => ({
   cleanup: vi.fn(),
   cleanupIntermediate: vi.fn(),
+  withdraw: vi.fn(),
+  withdrawIntermediate: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -20,6 +22,8 @@ vi.mock('@/api/geodata', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/geodata')>()),
   requestGeodataCleanup: mocks.cleanup,
   requestGeodataIntermediateCleanup: mocks.cleanupIntermediate,
+  withdrawGeodataCleanup: mocks.withdraw,
+  withdrawGeodataIntermediateCleanup: mocks.withdrawIntermediate,
 }))
 
 vi.mock('@/lib/toast', () => ({
@@ -66,7 +70,11 @@ describe('UnassignedDataPanel', () => {
     mocks.cleanup.mockReset()
     mocks.cleanup.mockResolvedValue({ requested: 4 })
     mocks.cleanupIntermediate.mockReset()
-    mocks.cleanupIntermediate.mockResolvedValue(undefined)
+    mocks.cleanupIntermediate.mockResolvedValue({ kind: 'dem_source', count: 618, bytes: 20 * 1024 ** 3 })
+    mocks.withdraw.mockReset()
+    mocks.withdraw.mockResolvedValue({ withdrawn: 1 })
+    mocks.withdrawIntermediate.mockReset()
+    mocks.withdrawIntermediate.mockResolvedValue({ kind: 'source', withdrawn: true })
     mocks.addToast.mockReset()
   })
 
@@ -186,7 +194,156 @@ describe('UnassignedDataPanel', () => {
     expect(within(dialog).getByText('618 Dateien (20 GB) werden im nächsten Lauf gelöscht.')).toBeInTheDocument()
     expect(within(dialog).getByText(/nicht erneut in die Datenbank importieren/)).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Löschen' }))
-    await waitFor(() => expect(mocks.cleanupIntermediate).toHaveBeenCalledWith('dem_source'))
+    await waitFor(() =>
+      expect(mocks.cleanupIntermediate).toHaveBeenCalledWith('dem_source', { count: 618, bytes: 20 * 1024 ** 3 }),
+    )
+  })
+
+  it('marks a group whose deletion is requested and offers to withdraw it instead of deleting again', async () => {
+    const storage = storageWithCleanup()
+    const group = storage.unassigned?.[0].groups[0]
+    if (!group) throw new Error('fixture')
+    group.cleanup_requested = [...group.cells]
+    group.cleanup_requested_at = '2026-12-09T03:12:00Z'
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    renderPanel(storage)
+    const item = groupItem(/4 Zellen · 400 MB/)
+    expect(
+      within(item).getByText(/Löschung angefragt \(.+\); der nächste Lauf löscht diese Zellen/),
+    ).toBeInTheDocument()
+    expect(within(item).getByRole('button', { name: 'Routing-Kacheln löschen: 4 Zellen' })).toBeDisabled()
+    await userEvent.click(
+      within(item).getByRole('button', { name: 'Routing-Kacheln: Löschen von 4 Zellen zurücknehmen' }),
+    )
+    await waitFor(() => expect(mocks.withdraw).toHaveBeenCalledWith('routing_tile', group.cells))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'info', title: 'Löschen zurückgenommen.' }),
+      ),
+    )
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
+    // Groups without a request show neither the marker nor the withdraw action.
+    const other = groupItem(/2 Zellen · 2 GB/)
+    expect(within(other).queryByText(/Löschung angefragt/)).not.toBeInTheDocument()
+    expect(within(other).queryByRole('button', { name: /zurücknehmen/ })).not.toBeInTheDocument()
+  })
+
+  it('names the requested cells of a partly requested group and withdraws only those', async () => {
+    const storage = storageWithCleanup()
+    const group = storage.unassigned?.[0].groups[0]
+    if (!group) throw new Error('fixture')
+    group.cleanup_requested = ['46_10']
+    group.cleanup_requested_at = '2026-12-09T03:12:00Z'
+    renderPanel(storage)
+    const item = groupItem(/4 Zellen · 400 MB/)
+    expect(within(item).getByText(/Löschung für 1 von 4 Zellen angefragt/)).toBeInTheDocument()
+    expect(within(item).getByText('46_10')).toBeInTheDocument()
+    expect(within(item).getByRole('button', { name: 'Routing-Kacheln löschen: 4 Zellen' })).toBeEnabled()
+    await userEvent.click(
+      within(item).getByRole('button', { name: 'Routing-Kacheln: Löschen von 1 Zelle zurücknehmen' }),
+    )
+    await waitFor(() => expect(mocks.withdraw).toHaveBeenCalledWith('routing_tile', ['46_10']))
+  })
+
+  it('reports a withdrawal the server refused', async () => {
+    mocks.withdraw.mockRejectedValue(new ApiError(409, '{}', { error: 'adoption_pending', message: 'x' }))
+    const storage = storageWithCleanup()
+    const group = storage.unassigned?.[0].groups[0]
+    if (!group) throw new Error('fixture')
+    group.cleanup_requested = [...group.cells]
+    group.cleanup_requested_at = '2026-12-09T03:12:00Z'
+    renderPanel(storage)
+    await userEvent.click(screen.getByRole('button', { name: 'Routing-Kacheln: Löschen von 4 Zellen zurücknehmen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Löschen konnte nicht zurückgenommen werden',
+          message: expect.stringContaining('Die vorhandenen Geodaten werden noch übernommen'),
+          duration: 0,
+        }),
+      ),
+    )
+  })
+
+  it('marks requested intermediate files with the confirmed figures, also once they are gone', async () => {
+    const storage = storageWithCleanup({
+      intermediate: [
+        {
+          kind: 'source',
+          count: 2,
+          bytes: 900 * 1024 ** 2,
+          deletable: true,
+          cleanup_request: { requested_at: '2026-12-09T03:12:00Z', count: 1, bytes: 700 * 1024 ** 2 },
+        },
+        {
+          kind: 'filtered',
+          count: 0,
+          bytes: 0,
+          deletable: true,
+          cleanup_request: { requested_at: '2026-12-09T03:12:00Z', count: 3, bytes: 300 * 1024 ** 2 },
+        },
+        { kind: 'dem_source', count: 618, bytes: 20 * 1024 ** 3, deletable: true, cleanup_request: null },
+      ],
+    })
+    renderPanel(storage)
+    const source = groupItem(/Kartendateien ohne Gebiet/)
+    expect(
+      within(source).getByText(/Löschung angefragt \(.+\) für 1 Datei \(700 MB\); der nächste Lauf löscht nur diese/),
+    ).toBeInTheDocument()
+    expect(within(source).getByRole('button', { name: 'Kartendateien ohne Gebiet löschen' })).toBeDisabled()
+    const filtered = groupItem(/Gefilterte Kartendateien/)
+    expect(within(filtered).getByText(/für 3 Dateien \(300 MB\)/)).toBeInTheDocument()
+    const dem = groupItem(/Quelldateien der Höhendaten/)
+    expect(within(dem).queryByText(/Löschung angefragt/)).not.toBeInTheDocument()
+    expect(within(dem).getByRole('button', { name: 'Quelldateien der Höhendaten löschen' })).toBeEnabled()
+    await userEvent.click(
+      within(source).getByRole('button', { name: 'Kartendateien ohne Gebiet: Löschen zurücknehmen' }),
+    )
+    await waitFor(() => expect(mocks.withdrawIntermediate).toHaveBeenCalledWith('source'))
+  })
+
+  it('shows changed intermediate files and confirms the new figures on the next click', async () => {
+    mocks.cleanupIntermediate.mockRejectedValueOnce(
+      new ApiError(409, '{}', {
+        error: 'listing_changed',
+        message: 'x',
+        details: { kind: 'dem_source', count: 620, bytes: 21 * 1024 ** 3 },
+      }),
+    )
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    renderPanel()
+    await userEvent.click(screen.getByRole('button', { name: 'Quelldateien der Höhendaten löschen' }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Löschen' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Die Dateien haben sich geändert: Jetzt sind es 620 Dateien (21 GB). Bestätige erneut, um sie zu löschen.',
+    )
+    expect(within(dialog).getByText('620 Dateien (21 GB) werden im nächsten Lauf gelöscht.')).toBeInTheDocument()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Löschen' }))
+    await waitFor(() =>
+      expect(mocks.cleanupIntermediate).toHaveBeenLastCalledWith('dem_source', { count: 620, bytes: 21 * 1024 ** 3 }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('says when the intermediate files are gone and offers no further confirmation', async () => {
+    mocks.cleanupIntermediate.mockRejectedValueOnce(
+      new ApiError(422, '{}', {
+        error: 'nothing_to_delete',
+        message: 'x',
+        details: { kind: 'dem_source', count: 0, bytes: 0 },
+      }),
+    )
+    renderPanel()
+    await userEvent.click(screen.getByRole('button', { name: 'Quelldateien der Höhendaten löschen' }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Löschen' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Es gibt keine Dateien dieser Art mehr. Die Liste wird neu geladen.',
+    )
+    expect(within(dialog).getByRole('button', { name: 'Löschen' })).toBeDisabled()
   })
 
   it('says when there is nothing without an area', () => {
