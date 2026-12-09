@@ -2376,7 +2376,7 @@
       "emptyHint": "Click the map to set start and finish. Or use \"Suggest route\" for an AI-generated route.",
       "failure": {
         "unavailableTitle": "Routing service not reachable",
-        "unavailableDescription": "Try again later or choose the other router.",
+        "unavailableDescription": "Try again later.",
         "timeoutTitle": "Calculation took too long",
         "timeoutDescription": "Place the waypoints closer together or try again.",
         "errorTitle": "Route could not be calculated",
@@ -2384,7 +2384,9 @@
         "savedRouteKept": "The saved line is shown unchanged.",
         "noDataTitle": "No routing data for {{router}} in this area",
         "noDataDescription": "The administrators of this server can add routing data for the area.",
-        "noDataAdminDescription": "Add the area with the function “{{feature}}” under <a>Admin › Data</a>, then a route can be calculated here."
+        "noDataAdminDescription": "Add the area with the function “{{feature}}” under <a>Admin › Data</a>. The link opens a new tab, so your planning stays here. Then the route can be recalculated here.",
+        "unavailableSwitchDescription": "Try again later or choose the other router.",
+        "noDataAdminGeneralDescription": "Under <a>Admin › Data</a>, create an area with the function “{{feature}}” that contains your waypoints. The link opens a new tab, so your planning stays here."
       },
       "waypointNoRoutingData": "No routing data"
     },

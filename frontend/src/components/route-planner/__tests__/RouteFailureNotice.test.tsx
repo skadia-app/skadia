@@ -43,7 +43,7 @@ function routingError(
   }
 }
 
-function renderNotice(error: RouteCalculationError) {
+function renderNotice(error: RouteCalculationError, props: { badRouterAvailable?: boolean } = {}) {
   const onMakeSegmentOffroad = vi.fn()
   const onDismiss = vi.fn()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -55,6 +55,7 @@ function renderNotice(error: RouteCalculationError) {
           waypoints={waypoints}
           onMakeSegmentOffroad={onMakeSegmentOffroad}
           onDismiss={onDismiss}
+          {...props}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -193,12 +194,47 @@ describe('RouteFailureNotice', () => {
       expect(onMakeSegmentOffroad).toHaveBeenCalledWith({ from: 'a', to: 'b' })
     })
 
-    it('shows no link to admins when no point is named', () => {
+    it('opens the Daten tab in a new tab, so the planning stays', () => {
+      mockUser.isAdmin = true
+      renderNotice(noData())
+      const link = screen.getByRole('link', { name: 'Admin › Daten' })
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten.',
+      )
+    })
+
+    it('links admins to the Daten tab itself when no point is named, without the text for other users', () => {
       mockUser.isAdmin = true
       renderNotice(noData({ noDataWaypointIds: [], noDataPoints: [] }))
-      expect(screen.queryByRole('link')).not.toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BadRouter')
+      const link = screen.getByRole('link', { name: 'Admin › Daten' })
+      expect(link).toHaveAttribute('href', GEODATA_ADMIN_PATH)
+      expect(link).toHaveAttribute('target', '_blank')
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BadRouter')
+      expect(alert).toHaveTextContent(
+        'Lege unter Admin › Daten ein Gebiet mit der Funktion „Routenplanung mit Vorschlägen (BadRouter)“ an, das deine Wegpunkte enthält.',
+      )
+      expect(alert).not.toHaveTextContent('Die Verwaltung dieses Servers')
     })
+  })
+
+  it('suggests the other router only when the planner offers two', () => {
+    const unreachable = routingError('brouter_unavailable', { engine: 'brouter' })
+    const { unmount } = renderNotice(unreachable, { badRouterAvailable: true })
+    expect(screen.getByRole('alert')).toHaveTextContent('Versuche es später noch einmal oder wähle den anderen Router.')
+    unmount()
+    renderNotice(unreachable, { badRouterAvailable: false })
+    expect(screen.getByRole('alert')).toHaveTextContent('Versuche es später noch einmal.')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('anderen Router')
+  })
+
+  it('addresses the user in one form', () => {
+    renderNotice(routingError('timeout'))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Setze die Wegpunkte näher zusammen oder versuche es noch einmal.',
+    )
   })
 
   it('shows no link to admins for other failures', () => {
