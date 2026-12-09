@@ -26,6 +26,9 @@ const (
 const (
 	StatusRequested          = "requested"
 	StatusQueuedAfterCurrent = "queued_after_current"
+	// StatusAlreadyRunning answers a direct start (StartUserRun) while a run
+	// of the same job type of the user runs or a direct start still waits.
+	StatusAlreadyRunning = "already_running"
 )
 
 // RequestResult is the answer to a run request.
@@ -199,13 +202,20 @@ func (e *Engine) loadSchedule(ctx context.Context, id string) (scheduleRow, bool
 // /task-runs/{id}/cancel). The owning worker cancels it at its next
 // heartbeat; a local job is cancelled at once.
 func (e *Engine) CancelRun(ctx context.Context, id string) error {
+	return e.cancelRun(ctx, id, "")
+}
+
+// cancelRun is CancelRun; a non-empty ownerID limits it to the jobs of that
+// user (background_jobs.user_id), any other job counts as not found.
+func (e *Engine) cancelRun(ctx context.Context, id, ownerID string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return notFound(ErrCodeNotFound)
 	}
 	var status string
 	var cancellable bool
 	var worker *string
-	err := e.pool.QueryRow(ctx, `SELECT status, cancellable, worker_id FROM background_jobs WHERE id = $1::uuid`, id).
+	err := e.pool.QueryRow(ctx, `SELECT status, cancellable, worker_id FROM background_jobs
+		WHERE id = $1::uuid AND ($2 = '' OR user_id = $2)`, id, ownerID).
 		Scan(&status, &cancellable, &worker)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return notFound(ErrCodeNotFound)
