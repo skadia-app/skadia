@@ -100,10 +100,12 @@ func (g *GeodataHandler) PlanAreaChange(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusCreated, plannedChangeView(c))
 }
 
-// DiscardPlannedChange deletes a planned change before it runs. Only
-// schedules of geodata.change_area are deleted here; any other id answers
-// 404.
-// DELETE /api/v1/admin/geodata/planned-changes/{id} → 204; 404.
+// DiscardPlannedChange deletes a pending planned change before it runs.
+// Only enabled schedules of geodata.change_area are deleted here; any other
+// id, and a change that is disabled or has run, answers 404.
+// DELETE /api/v1/admin/geodata/planned-changes/{id} → 204; 404
+// planned_change_not_found; 409 planned_change_running while its run
+// applies it.
 func (g *GeodataHandler) DiscardPlannedChange(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -125,6 +127,10 @@ func writePlannedChangeError(w http.ResponseWriter, r *http.Request, err error) 
 		writeGeodataInvalid(w, "date must be a day as YYYY-MM-DD")
 	case errors.Is(err, geodata.ErrPlannedChangeExists):
 		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeExists, err.Error(), nil)
+	case errors.Is(err, geodata.ErrPlannedChangeNotFound):
+		httputil.WriteMachineError(w, http.StatusNotFound, geodata.CodePlannedChangeNotFound, err.Error(), nil)
+	case errors.Is(err, geodata.ErrPlannedChangeRunning):
+		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeRunning, err.Error(), nil)
 	case errors.Is(err, geodata.ErrRunAtInPast):
 		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CodeRunAtInPast, err.Error(), nil)
 	default:

@@ -58,7 +58,7 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 	if err != nil {
 		return fmt.Errorf("load: %w", err)
 	}
-	runningJob, err := activeRunID(ctx, tx, s.ID)
+	runningJob, err := ActiveRunID(ctx, tx, s.ID)
 	if err != nil {
 		return fmt.Errorf("load running job: %w", err)
 	}

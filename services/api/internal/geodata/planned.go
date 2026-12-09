@@ -30,12 +30,20 @@ var (
 	ErrRunAtInPast = errors.New("geodata: the planned day has begun already")
 	// ErrInvalidDate refuses a planned day that is not a date YYYY-MM-DD.
 	ErrInvalidDate = errors.New("geodata: the planned day must be a date YYYY-MM-DD")
+	// ErrPlannedChangeNotFound: no pending planned change has the id (none
+	// at all, one of another task, or one that is disabled or has run).
+	ErrPlannedChangeNotFound = errors.New("geodata: no pending planned change with that id")
+	// ErrPlannedChangeRunning refuses to discard a planned change while its
+	// run applies it.
+	ErrPlannedChangeRunning = errors.New("geodata: the planned change is being applied")
 )
 
-// Codes of ErrPlannedChangeExists and ErrRunAtInPast in the API.
+// Codes of the planned change errors in the API.
 const (
-	CodePlannedChangeExists = "planned_change_exists"
-	CodeRunAtInPast         = tasks.ErrCodeOncePast
+	CodePlannedChangeExists   = "planned_change_exists"
+	CodeRunAtInPast           = tasks.ErrCodeOncePast
+	CodePlannedChangeNotFound = "planned_change_not_found"
+	CodePlannedChangeRunning  = "planned_change_running"
 )
 
 // PlannedChange is a pending planned change of an area: an enabled,
@@ -308,24 +316,45 @@ func listPlannedChanges(ctx context.Context, q Querier, id string) ([]PlannedCha
 	return out, rows.Err()
 }
 
-// DiscardPlannedChange deletes the planned change with schedule id id.
-// ErrNotFound for an id that is not a schedule of geodata.change_area
-// created by an admin (a schedule of another task is never touched).
-func DiscardPlannedChange(ctx context.Context, q Querier, id string) error {
+// DiscardPlannedChange deletes the pending planned change with schedule id
+// id. The schedule row is locked first, so the engine cannot claim it
+// meanwhile. ErrPlannedChangeRunning while a run of it is active (the run
+// applies the change and notifies; deleting the row would not stop it).
+// ErrPlannedChangeNotFound for an id that is not a schedule of
+// geodata.change_area created by an admin (a schedule of another task is
+// never touched), or one that is disabled or retired: a change that ran
+// stays in the history.
+func DiscardPlannedChange(ctx context.Context, db DB, id string) error {
 	if _, err := uuid.Parse(id); err != nil {
-		return ErrNotFound
+		return ErrPlannedChangeNotFound
 	}
-	tag, err := q.Exec(ctx, `
-		DELETE FROM task_schedules
-		 WHERE id = $1::uuid AND task_key = $2 AND scope = $3 AND builtin_key IS NULL`,
-		id, ChangeAreaKey, tasks.ScopeSystem)
-	if err != nil {
-		return fmt.Errorf("discard planned change %s: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		var enabled, retired bool
+		err := tx.QueryRow(ctx, `
+			SELECT enabled, retired FROM task_schedules
+			 WHERE id = $1::uuid AND task_key = $2 AND scope = $3 AND builtin_key IS NULL
+			   FOR UPDATE`, id, ChangeAreaKey, tasks.ScopeSystem).Scan(&enabled, &retired)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrPlannedChangeNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("discard planned change %s: %w", id, err)
+		}
+		running, err := tasks.ActiveRunID(ctx, tx, id)
+		if err != nil {
+			return fmt.Errorf("discard planned change %s: %w", id, err)
+		}
+		if running != nil {
+			return ErrPlannedChangeRunning
+		}
+		if !enabled || retired {
+			return ErrPlannedChangeNotFound
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM task_schedules WHERE id = $1::uuid`, id); err != nil {
+			return fmt.Errorf("discard planned change %s: %w", id, err)
+		}
+		return nil
+	})
 }
 
 // plannedDate returns the zone a planned change was stored with and its

@@ -156,7 +156,7 @@ func TestGeodataAPI_PlanAreaChange(t *testing.T) {
 	// Discard: 204, then 404; the view drops it.
 	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+d.ID, ""), http.StatusNoContent, "")
 	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+d.ID, ""), http.StatusNotFound,
-		geodataErrNotFound)
+		geodata.CodePlannedChangeNotFound)
 	if v := e.area("liechtenstein"); len(v.PlannedChanges) != 1 || v.PlannedChanges[0].ID != c.ID {
 		t.Errorf("planned_changes after discard = %+v", v.PlannedChanges)
 	}
@@ -236,10 +236,17 @@ func TestGeodataAPI_PlannedChangesAndAreaLifecycle(t *testing.T) {
 		t.Errorf("planned_changes of the new area = %+v", v.PlannedChanges)
 	}
 
-	// A plan that ran (disabled once schedule) is no longer listed.
+	// A plan that ran (disabled once schedule) is no longer listed, and it
+	// stays in the history: discarding it answers 404.
 	e.exec(`UPDATE task_schedules SET enabled = false, next_run_at = NULL WHERE id = $1::uuid`, n.ID)
 	if v := e.area("liechtenstein"); len(v.PlannedChanges) != 0 {
 		t.Errorf("finished plan listed: %+v", v.PlannedChanges)
+	}
+	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+n.ID, ""), http.StatusNotFound,
+		geodata.CodePlannedChangeNotFound)
+	var kept int
+	if err := e.tx.QueryRow(ctx, `SELECT count(*) FROM task_schedules WHERE id = $1::uuid`, n.ID).Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("finished plan deleted: %d, %v", kept, err)
 	}
 
 	// Discard refuses ids of other schedules and ids that are no schedule.
@@ -258,12 +265,35 @@ func TestGeodataAPI_PlannedChangesAndAreaLifecycle(t *testing.T) {
 	}
 	for _, id := range []string{reconcile, uuid.NewString(), "not-a-uuid"} {
 		e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+id, ""), http.StatusNotFound,
-			geodataErrNotFound)
+			geodata.CodePlannedChangeNotFound)
 	}
 	var left int
 	if err := e.tx.QueryRow(ctx, `SELECT count(*) FROM task_schedules WHERE id = $1::uuid`, reconcile).Scan(&left); err != nil || left != 1 {
 		t.Errorf("schedule of another task deleted: %d, %v", left, err)
 	}
 	// The plan of the former area can still be discarded by its id.
+	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+c.ID, ""), http.StatusNoContent, "")
+}
+
+// While a run applies a planned change, discarding it answers 409
+// planned_change_running and keeps it; once the run ended, 204.
+func TestGeodataAPI_DiscardRunningPlannedChange(t *testing.T) {
+	e := newPlannedTestEnv(t)
+	ctx := context.Background()
+	c := e.plan("liechtenstein", "", `{"date":"2030-07-15","add_features":["elevation"]}`)
+	e.exec(`SELECT set_config('skadia.worker_id', 'test-discard-worker', true)`)
+	var runID string
+	if err := e.tx.QueryRow(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status, task_key, schedule_id, triggered_by, attempt, cancellable)
+		VALUES ('system', $1, 'running', $1, $2::uuid, 'schedule', 1, true) RETURNING id::text`,
+		geodata.ChangeAreaKey, c.ID).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+c.ID, ""), http.StatusConflict,
+		geodata.CodePlannedChangeRunning)
+	if v := e.area("liechtenstein"); len(v.PlannedChanges) != 1 {
+		t.Fatalf("running change gone: %+v", v.PlannedChanges)
+	}
+	e.exec(`UPDATE background_jobs SET status = 'failed', finished_at = now() WHERE id = $1::uuid`, runID)
 	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/"+c.ID, ""), http.StatusNoContent, "")
 }
