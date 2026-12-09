@@ -921,3 +921,115 @@ func TestPlan_ApplyChangesBuildModeNeedsMapData(t *testing.T) {
 		t.Errorf("add with map data: %v", err)
 	}
 }
+
+func TestPlan_ApplyChangesOffline(t *testing.T) {
+	now := time.Now()
+	osmArea := adoptedArea(FeatureOSMData)
+	twelve, sixteen := 12, 16
+
+	// A map-only add is applied at once and gets the default detail.
+	hypo, _, err := applyChanges(nil, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{
+		RegionID: "liechtenstein", Features: []string{"offline_map"}}}}, now, planRules{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := hypo["liechtenstein"]; a.Pending() || a.OfflineMaxZoom == nil || *a.OfflineMaxZoom != DefaultOfflineDetail {
+		t.Fatalf("map-only add = %+v", a)
+	}
+	hypo, _, err = applyChanges(nil, []PlanChange{{Op: ChangeAdd, Area: &PlanAreaInput{
+		RegionID: "liechtenstein", Features: []string{"osm_data", "offline_map"}, OfflineDetail: &twelve}}}, now, planRules{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := hypo["liechtenstein"]; !a.Pending() || *a.OfflineMaxZoom != 12 {
+		t.Fatalf("osm and offline add = %+v", a)
+	}
+
+	// Gaining offline_map alone leaves the area run nothing to do.
+	hypo, _, err = applyChanges([]Area{osmArea}, []PlanChange{{Op: ChangeUpdate, ID: "tl",
+		Area: &PlanAreaInput{Features: []string{"osm_data", "offline_map"}}}}, now, planRules{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := hypo["tl"]; a.Pending() || a.OfflineMaxZoom == nil || *a.OfflineMaxZoom != DefaultOfflineDetail {
+		t.Fatalf("gain offline_map = %+v", a)
+	}
+	withOffline := hypo["tl"]
+
+	// The detail alone; out of range; without the feature.
+	hypo, _, err = applyChanges([]Area{withOffline}, []PlanChange{{Op: ChangeUpdate, ID: "tl",
+		Area: &PlanAreaInput{OfflineDetail: &twelve}}}, now, planRules{})
+	if err != nil || *hypo["tl"].OfflineMaxZoom != 12 || hypo["tl"].Pending() {
+		t.Fatalf("detail = %+v, %v", hypo["tl"], err)
+	}
+	_, _, err = applyChanges([]Area{withOffline}, []PlanChange{{Op: ChangeUpdate, ID: "tl",
+		Area: &PlanAreaInput{OfflineDetail: &sixteen}}}, now, planRules{})
+	if ae, ok := errors.AsType[*AreaError](err); !ok || ae.Code != CodeOfflineDetailInvalid {
+		t.Fatalf("detail 16 = %v", err)
+	}
+	_, _, err = applyChanges([]Area{osmArea}, []PlanChange{{Op: ChangeUpdate, ID: "tl",
+		Area: &PlanAreaInput{OfflineDetail: &twelve}}}, now, planRules{})
+	if ae, ok := errors.AsType[*AreaError](err); !ok || ae.Code != CodeOfflineDetailWithoutFeature {
+		t.Fatalf("detail without feature = %v", err)
+	}
+	// Dropping offline_map clears the detail and leaves the area run idle.
+	hypo, _, err = applyChanges([]Area{withOffline}, []PlanChange{{Op: ChangeUpdate, ID: "tl",
+		Area: &PlanAreaInput{Features: []string{"osm_data"}}}}, now, planRules{})
+	if err != nil || hypo["tl"].OfflineMaxZoom != nil || hypo["tl"].Pending() {
+		t.Fatalf("drop offline_map = %+v, %v", hypo["tl"], err)
+	}
+
+	// "Aktualisieren" is split per feature; a map-only area may refresh.
+	mapOnly := newPlanArea(FeatureOfflineMap)
+	mapOnly.OfflineMaxZoom = &twelve
+	mapOnly.AppliedRev = mapOnly.DesiredRev
+	hypo, _, err = applyChanges([]Area{mapOnly}, []PlanChange{{Op: ChangeRefresh, ID: "tl"}}, now, planRules{})
+	if err != nil || hypo["tl"].Pending() || hypo["tl"].OfflineRefreshRequestedAt == nil {
+		t.Fatalf("map-only refresh = %+v, %v", hypo["tl"], err)
+	}
+	if _, _, err := applyChanges([]Area{mapOnly}, []PlanChange{{Op: ChangeRedownload, ID: "tl"}}, now, planRules{}); !errors.Is(err, ErrNoOSMData) {
+		t.Fatalf("map-only redownload = %v", err)
+	}
+	hypo, _, err = applyChanges([]Area{withOffline}, []PlanChange{{Op: ChangeRefresh, ID: "tl"}}, now, planRules{})
+	if err != nil || hypo["tl"].RefreshRequestedAt == nil || hypo["tl"].OfflineRefreshRequestedAt == nil {
+		t.Fatalf("refresh of both = %+v, %v", hypo["tl"], err)
+	}
+	hypo, _, err = applyChanges([]Area{osmArea}, []PlanChange{{Op: ChangeRefresh, ID: "tl"}}, now, planRules{})
+	if err != nil || hypo["tl"].OfflineRefreshRequestedAt != nil {
+		t.Fatalf("osm refresh = %+v, %v", hypo["tl"], err)
+	}
+}
+
+func TestOfflineChanged(t *testing.T) {
+	ten, twelve := 10, 12
+	at := time.Now()
+	base := newPlanArea(FeatureOfflineMap)
+	base.OfflineMaxZoom = &ten
+	detail := base
+	detail.OfflineMaxZoom = &twelve
+	refreshed := base
+	refreshed.OfflineRefreshRequestedAt = &at
+	deleting := base
+	deleting.RequestedOps = []Op{OpDelete}
+	osmOnly := newPlanArea(FeatureOSMData)
+	for _, c := range []struct {
+		name             string
+		before           *Area
+		after            Area
+		changed, refresh bool
+	}{
+		{"add", nil, base, true, false},
+		{"add without the feature", nil, osmOnly, false, false},
+		{"same", &base, base, false, false},
+		{"detail", &base, detail, true, false},
+		{"refresh", &base, refreshed, true, true},
+		{"refresh again later", &refreshed, refreshed, false, false},
+		{"delete", &base, deleting, true, false},
+		{"drop", &base, osmOnly, true, false},
+	} {
+		changed, refresh := offlineChanged(c.before, c.after)
+		if changed != c.changed || refresh != c.refresh {
+			t.Errorf("%s: changed %v refresh %v", c.name, changed, refresh)
+		}
+	}
+}

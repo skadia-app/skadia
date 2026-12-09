@@ -109,6 +109,10 @@ type AreaPlan struct {
 	// Sources lists the source files of a rectangle area (omitted for a
 	// catalogue area, whose one source is itself).
 	Sources []PlanSource `json:"sources,omitempty"`
+	// Offline is the work of the change on the offline map, built by
+	// geodata.offline_map; omitted when the change gives it none. It is
+	// not part of Steps, Seconds or DiskNeed (the area run's figures).
+	Offline *OfflinePlan `json:"offline,omitempty"`
 }
 
 // PlanSource is a source file of a rectangle area in the plan.
@@ -221,6 +225,10 @@ type PlanAreaInput struct {
 	BBox       *BBox     `json:"bbox,omitempty"`      // add bbox: the rectangle
 	Features   []string  `json:"features,omitempty"`  // add: required; update: nil = unchanged
 	Categories *[]string `json:"categories,omitempty"`
+	// OfflineDetail is the detail level of offline_map (as NewArea and
+	// EditRequest take it); nil: DefaultOfflineDetail on an add or a gain,
+	// else unchanged.
+	OfflineDetail *int `json:"offline_detail,omitempty"`
 }
 
 // ErrUnknownRegion is returned for an add of a region the catalogue does not
@@ -289,6 +297,8 @@ type PlanEnv struct {
 	Versions VersionEnv
 	// Policy returns the derived data policy; nil: manual, download.
 	Policy func() Policy
+	// Offline is what the offline map part of a preview needs.
+	Offline OfflinePlanEnv
 
 	// budget bounds the outbound probes of one preview (nil: unbounded).
 	budget *probeBudget
@@ -1881,6 +1891,19 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 		return Plan{}, err
 	}
 	others := remainingAreas(areas, hypo, order)
+	stored := map[string]Area{}
+	for _, a := range areas {
+		stored[a.ID] = a
+	}
+	var offline *offlinePlanner
+	if slices.ContainsFunc(order, func(id string) bool {
+		s, ok := stored[id]
+		return hypo[id].HasFeature(FeatureOfflineMap) || (ok && s.HasFeature(FeatureOfflineMap))
+	}) {
+		if offline, err = newOfflinePlanner(ctx, env.DB, env.Offline, others, env.now()); err != nil {
+			return Plan{}, err
+		}
+	}
 	freed := map[string]bool{}
 	claimed := claimedCells{}
 	plan := Plan{Areas: []AreaPlan{}, Warnings: rectWarns}
@@ -1916,6 +1939,23 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 		if ap.Seconds > LongRunThreshold.Seconds() {
 			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnLongRun,
 				Params: map[string]any{"area": a.ID, "seconds": int64(ap.Seconds)}})
+		}
+		if offline != nil {
+			var before *Area
+			if s, ok := stored[id]; ok {
+				before = &s
+			}
+			op, warns, vn := offline.plan(ctx, before, a)
+			ap.Offline = op
+			plan.Warnings = append(plan.Warnings, warns...)
+			if op != nil {
+				plan.Totals.DownloadBytes += op.DownloadBytes
+			}
+			// Only a process that knows the offline map directory can
+			// check it; elsewhere the run checks each cell itself.
+			if vn != nil && env.Volumes.Dirs.OfflineMap != "" {
+				need.Volumes = append(need.Volumes, *vn)
+			}
 		}
 		plan.Areas = append(plan.Areas, ap)
 		an := ap.DiskNeed()
@@ -2035,10 +2075,14 @@ func (e PlanEnv) rectangleAdds(ctx context.Context, changes []PlanChange) (map[i
 			return nil, nil, err
 		}
 		warns = append(warns, warningsOfArea(id, choice.Warnings)...)
-		out[i] = Area{
+		a := Area{
 			ID: id, Kind: AreaKindBBox, Label: c.Area.Label, BBox: b, Features: fs, Categories: cats,
 			SourceIDs: choice.Sources, AutoUpdate: true, DesiredRev: 1,
 		}
+		if err := setNewAreaDetail(&a, c.Area.OfflineDetail); err != nil {
+			return nil, nil, err
+		}
+		out[i] = a
 	}
 	return out, warns, nil
 }
@@ -2192,10 +2236,32 @@ func hypotheticalNewArea(in *PlanAreaInput) (Area, error) {
 	if err != nil {
 		return Area{}, err
 	}
-	return Area{
+	a := Area{
 		ID: r.ID, Kind: AreaKindCatalog, Label: r.Label, BBox: RegionBBox(r), Features: fs, Categories: cats,
 		SourceIDs: []string{r.ID}, AutoUpdate: true, DesiredRev: 1,
-	}, nil
+	}
+	if err := setNewAreaDetail(&a, in.OfflineDetail); err != nil {
+		return Area{}, err
+	}
+	return a, nil
+}
+
+// setNewAreaDetail sets the offline detail of a hypothetical new area as
+// CreateArea does, and a map-only area applied at once (CreateArea inserts
+// it so: geodata.reconcile has nothing to do for it).
+func setNewAreaDetail(a *Area, requested *int) error {
+	if err := checkOfflineDetail(requested); err != nil {
+		return err
+	}
+	detail, err := offlineDetail(a.Features, requested, nil)
+	if err != nil {
+		return err
+	}
+	a.OfflineMaxZoom = detail
+	if IsMapOnly(a.Features) {
+		a.AppliedRev = a.DesiredRev
+	}
+	return nil
 }
 
 // parseAreaInput returns the features and the normalized categories of an
@@ -2233,6 +2299,21 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 		if c.Area == nil {
 			return nil
 		}
+		next := a.Features
+		if c.Area.Features != nil {
+			fs, err := ParseFeatures(c.Area.Features)
+			if err != nil {
+				return err
+			}
+			next = fs
+		}
+		if err := checkOfflineDetail(c.Area.OfflineDetail); err != nil {
+			return err
+		}
+		detail, err := offlineDetail(next, c.Area.OfflineDetail, a.OfflineMaxZoom)
+		if err != nil {
+			return err
+		}
 		if c.Area.Features != nil {
 			fs, err := ParseFeatures(c.Area.Features)
 			if err != nil {
@@ -2259,10 +2340,15 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 					}
 					a.RequestedOps = slices.DeleteFunc(a.RequestedOps, func(op Op) bool { return op == OpRemoveOSM })
 				}
-				a.Features = fs
-				a.DesiredRev++
+				// As EditArea: offline_map is built by geodata.offline_map,
+				// a change of it alone leaves the area run nothing to do.
+				if !SameFeatures(withoutOfflineMap(a.Features), withoutOfflineMap(fs)) {
+					a.DesiredRev++
+				}
+				a.Features = SortFeatures(fs)
 			}
 		}
+		a.OfflineMaxZoom = detail
 		if c.Area.Categories != nil {
 			cats, err := NormalizeCategories(*c.Area.Categories)
 			if err != nil {
@@ -2278,18 +2364,32 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 			addOp(OpDelete)
 			a.DesiredRev++
 		}
-	case ChangeRefresh, ChangeRedownload:
+	case ChangeRefresh:
+		// As RequestRefresh: split per feature.
+		osmData, offline := a.HasFeature(FeatureOSMData), a.HasFeature(FeatureOfflineMap)
+		if !osmData && !offline {
+			return ErrNoOSMData
+		}
+		t := now
+		if osmData {
+			if reRequested(running, OpRedownload, true) {
+				return ErrAreaWorking
+			}
+			a.RefreshRequestedAt = &t
+		}
+		if offline {
+			a.OfflineRefreshRequestedAt = &t
+		}
+	case ChangeRedownload:
 		if !a.HasFeature(FeatureOSMData) {
 			return ErrNoOSMData
 		}
-		if reRequested(running, OpRedownload, c.Op == ChangeRefresh) {
+		if reRequested(running, OpRedownload, false) {
 			return ErrAreaWorking
 		}
 		t := now
 		a.RefreshRequestedAt = &t
-		if c.Op == ChangeRedownload {
-			addOp(OpRedownload)
-		}
+		addOp(OpRedownload)
 	case ChangeRebuild:
 		if !HasDerivedData(*a, rules.buildsSegments) {
 			return ErrNothingToBuild

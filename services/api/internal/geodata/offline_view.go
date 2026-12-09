@@ -61,10 +61,10 @@ type offlineCellsKey struct {
 	maxZoom  int
 }
 
-// offlineAreaCells is an area's cell input and its cells; ok is false when
-// the area's geometry has no cells.
+// offlineAreaCells is an area as the builder sees it and its cells; ok is
+// false when the area's geometry has no cells.
 type offlineAreaCells struct {
-	ref   offlinemap.InputRef
+	spec  offlinemap.AreaSpec
 	cells []offlinemap.CellID
 	ok    bool
 }
@@ -80,8 +80,15 @@ var offlineCellsCache = struct {
 // polygon is not free. ok is false for an area without offline_map or
 // without cells (its geometry lies beyond the projection's limit).
 func offlineCellsOf(a Area) (offlinemap.InputRef, []offlinemap.CellID, bool) {
+	spec, cells, ok := offlineSpecOf(a)
+	return spec.Ref(), cells, ok
+}
+
+// offlineSpecOf returns an area with offline_map as the builder sees it
+// (OfflineAreaSpec) and its cells, cached as offlineCellsOf.
+func offlineSpecOf(a Area) (offlinemap.AreaSpec, []offlinemap.CellID, bool) {
 	if !a.HasFeature(FeatureOfflineMap) || a.OfflineMaxZoom == nil {
-		return offlinemap.InputRef{}, nil, false
+		return offlinemap.AreaSpec{}, nil, false
 	}
 	key := offlineCellsKey{id: a.ID, kind: a.Kind, bbox: a.BBox, maxZoom: *a.OfflineMaxZoom}
 	offlineCellsCache.mu.Lock()
@@ -92,7 +99,7 @@ func offlineCellsOf(a Area) (offlinemap.InputRef, []offlinemap.CellID, bool) {
 		if err != nil {
 			slog.Warn("geodata: offline area has no cells", "area", a.ID, "error", err)
 		} else {
-			e = offlineAreaCells{ref: spec.Ref(), cells: offlinemap.CellsOf(spec), ok: true}
+			e = offlineAreaCells{spec: spec, cells: offlinemap.CellsOf(spec), ok: true}
 		}
 		offlineCellsCache.mu.Lock()
 		if len(offlineCellsCache.m) >= offlineCellsCacheMax {
@@ -101,7 +108,7 @@ func offlineCellsOf(a Area) (offlinemap.InputRef, []offlinemap.CellID, bool) {
 		offlineCellsCache.m[key] = e
 		offlineCellsCache.mu.Unlock()
 	}
-	return e.ref, e.cells, e.ok && len(e.cells) > 0
+	return e.spec, e.cells, e.ok && len(e.cells) > 0
 }
 
 // offlineViewData is what the views of the offline map read once per
@@ -435,11 +442,7 @@ func LoadOfflineStorage(ctx context.Context, q Querier, env OfflineStorageEnv) (
 	if err != nil {
 		return out, err
 	}
-	var confirmedAt *time.Time
-	if err := q.QueryRow(ctx, `SELECT legacy_replace_confirmed_at FROM geo_offline_state`).Scan(&confirmedAt); err != nil {
-		return out, fmt.Errorf("read offline map legacy confirmation: %w", err)
-	}
-	out.Legacy.ReplaceConfirmed = confirmedAt != nil
+	out.Legacy.ReplaceConfirmed = d.state.LegacyReplaceConfirmedAt != nil
 	if env.Legacy != nil {
 		if info, ok := env.Legacy(ctx); ok {
 			out.Legacy.Present = true

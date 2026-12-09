@@ -371,3 +371,38 @@ func TestGeodataAPI_OfflineMapStorage(t *testing.T) {
 		t.Errorf("legacy = %v", o["legacy"])
 	}
 }
+
+func TestGeodataAPI_OfflineMapPlan(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.clearOffline()
+	rr := e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"add","area":{"kind":"catalog",
+		"region_id":"liechtenstein","features":["offline_map"],"offline_detail":11,"confirm_legacy_replace":true}}]}`)
+	e.expect(rr, http.StatusOK, "")
+	var p struct {
+		Areas []struct {
+			ID      string               `json:"id"`
+			Steps   []any                `json:"steps"`
+			Offline *geodata.OfflinePlan `json:"offline"`
+		} `json:"areas"`
+		Warnings []geodata.PlanWarning `json:"warnings"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Areas) != 1 || len(p.Areas[0].Steps) != 0 || p.Areas[0].Offline == nil ||
+		p.Areas[0].Offline.MaxZoom != 11 || p.Areas[0].Offline.Cells != 1 {
+		t.Fatalf("plan = %s", rr.Body.String())
+	}
+	// This handler has no upstream: no figures, a warning.
+	if !slices.ContainsFunc(p.Warnings, func(w geodata.PlanWarning) bool {
+		return w.Code == geodata.WarnOfflineUpstreamUnavailable && w.Params["reason"] == geodata.OfflineUpstreamNotConfigured
+	}) {
+		t.Fatalf("warnings = %+v", p.Warnings)
+	}
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"add","area":{"kind":"catalog",
+		"region_id":"liechtenstein","features":["offline_map"],"offline_detail":5}}]}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailInvalid)
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"add","area":{"kind":"catalog",
+		"region_id":"liechtenstein","features":["osm_data"],"offline_detail":12}}]}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailWithoutFeature)
+}
