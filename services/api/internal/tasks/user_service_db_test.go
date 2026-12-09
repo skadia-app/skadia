@@ -657,10 +657,44 @@ func TestUserService_StartUserRun(t *testing.T) {
 		t.Fatalf("direct start after its run = %+v", s)
 	}
 
-	// After the run a start creates a fresh schedule.
-	next, err := a.StartUserRun(ctx, u, def.Key, nil)
-	if err != nil || next.Status != StatusRequested || next.ScheduleID == first.ScheduleID {
+	// After the run a start uses the finished direct start again: one row
+	// per user and task, its runs stay linked to it.
+	next, err := a.StartUserRun(ctx, u, def.Key, []byte(`{"scope":["streams"]}`))
+	if err != nil || next.Status != StatusRequested || next.ScheduleID != first.ScheduleID {
 		t.Fatalf("start after the run = %+v %v", next, err)
+	}
+	s = env.schedule(first.ScheduleID)
+	if !s.Enabled || s.NextRunAt == nil || time.Until(*s.NextRunAt) > time.Minute || s.NextTrigger == nil ||
+		*s.NextTrigger != TriggerManual || string(s.Params) != `{"scope": ["streams"]}` || len(env.runs(first.ScheduleID)) != 2 {
+		t.Fatalf("reused direct start = %+v params %s runs %d", s, s.Params, len(env.runs(first.ScheduleID)))
+	}
+	var rows int
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM task_schedules WHERE task_key = $1 AND user_id = $2::uuid AND interactive`,
+		def.Key, u).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("direct-start rows = %d %v", rows, err)
+	}
+	// A direct start the scheduler starts again after a shutdown still waits.
+	if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET last_run_at = now() WHERE id = $1::uuid`, first.ScheduleID); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := a.StartUserRun(ctx, u, def.Key, nil); err != nil || res.Status != StatusAlreadyRunning || res.ScheduleID != first.ScheduleID {
+		t.Fatalf("start while the restarted direct start waits = %+v %v", res, err)
+	}
+	// The owner withdraws the waiting start; the next start creates a row.
+	if err := a.DeleteUserSchedule(ctx, u, first.ScheduleID); err != nil {
+		t.Fatalf("withdraw the waiting start: %v", err)
+	}
+	if n := len(env.runs(first.ScheduleID)); n != 0 {
+		t.Fatalf("runs still linked to the withdrawn start: %d", n)
+	}
+	var kept int
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM background_jobs WHERE id = ANY($1::uuid[])`,
+		[]string{jobID, second}).Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("runs of the withdrawn start kept = %d %v", kept, err)
+	}
+	fresh, err := a.StartUserRun(ctx, u, def.Key, nil)
+	if err != nil || fresh.Status != StatusRequested || fresh.ScheduleID == first.ScheduleID {
+		t.Fatalf("start after withdrawing = %+v %v", fresh, err)
 	}
 	// Direct starts do not count toward the limit and never conflict with
 	// the once spacing of planned runs.
@@ -672,6 +706,120 @@ func TestUserService_StartUserRun(t *testing.T) {
 	}
 	if _, err := a.StartUserRun(ctx, u, def.Key, []byte(`[1]`)); errCode(err) != ErrCodeInvalidParams {
 		t.Fatalf("invalid params = %v", err)
+	}
+}
+
+// Direct starts on two instances at once (two pools): one creates the
+// schedule, the others answer already_running with it; one row in all.
+func TestUserService_ConcurrentStartUserRun(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerUserTask("startpar", noop)
+	a := env.engine("a")
+	env2 := *env
+	env2.pool = testdb.Open(t)
+	b := env2.engine("b")
+	ctx := context.Background()
+	u := env.addUser("UTC")
+
+	const perEngine = 3
+	results := make(chan StartResult, 2*perEngine)
+	errs := make(chan error, 2*perEngine)
+	gate := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, e := range []*Engine{a.Engine, b.Engine} {
+		for range perEngine {
+			wg.Go(func() {
+				<-gate
+				res, err := e.StartUserRun(ctx, u, def.Key, []byte(`{"scope":["streams"]}`))
+				if err != nil {
+					errs <- err
+					return
+				}
+				results <- res
+			})
+		}
+	}
+	close(gate)
+	wg.Wait()
+	close(results)
+	close(errs)
+	for err := range errs {
+		t.Fatalf("start: %v", err)
+	}
+	var requested []string
+	ids := map[string]bool{}
+	for res := range results {
+		ids[res.ScheduleID] = true
+		switch res.Status {
+		case StatusRequested:
+			requested = append(requested, res.ScheduleID)
+		case StatusAlreadyRunning:
+		default:
+			t.Fatalf("status %q", res.Status)
+		}
+	}
+	if len(requested) != 1 || len(ids) != 1 {
+		t.Fatalf("requested = %v, schedules answered = %v", requested, ids)
+	}
+	var rows int
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM task_schedules WHERE task_key = $1 AND user_id = $2::uuid`,
+		def.Key, u).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("schedules = %d %v", rows, err)
+	}
+}
+
+// A claim that commits while a direct start waits for the schedule lock
+// has started the run: the start answers already_running with it and does
+// not overwrite the running schedule's params.
+func TestUserService_StartUserRunAfterConcurrentClaim(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerUserTask("startclaim", noop)
+	a := env.engine("a")
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	first, err := a.StartUserRun(ctx, u, def.Key, []byte(`{"scope":["geo"]}`))
+	if err != nil || first.Status != StatusRequested {
+		t.Fatalf("start = %+v %v", first, err)
+	}
+	// The run failed and waits for its retry: a start would run it again now.
+	if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET last_run_at = now(), next_run_at = now() - interval '1 second',
+		next_trigger = 'retry', retry_attempt = 1 WHERE id = $1::uuid`, first.ScheduleID); err != nil {
+		t.Fatal(err)
+	}
+
+	// A claim of the retry holds the schedule and has started its run.
+	h := env.beginHolder()
+	h.exec(t, `SELECT 1 FROM task_schedules WHERE id = $1::uuid FOR UPDATE`, first.ScheduleID)
+	h.exec(t, `SELECT set_config('skadia.worker_id', $1, true)`, a.WorkerID())
+	var jobID string
+	if err := h.QueryRow(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status, task_key, schedule_id, triggered_by, attempt, cancellable)
+		VALUES ($1, $2, 'running', $3, $4::uuid, 'retry', 2, true) RETURNING id::text`,
+		u, def.JobType, def.Key, first.ScheduleID).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(t, `UPDATE task_schedules SET next_run_at = NULL, next_trigger = NULL, last_run_at = now() WHERE id = $1::uuid`, first.ScheduleID)
+
+	type answer struct {
+		res StartResult
+		err error
+	}
+	ch := make(chan answer, 1)
+	go func() {
+		res, err := a.StartUserRun(ctx, u, def.Key, []byte(`{"scope":["lifts"]}`))
+		ch <- answer{res, err}
+	}()
+	env.waitBlockedBy(h.pid)
+	if err := h.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-ch
+	if got.err != nil || got.res.Status != StatusAlreadyRunning || got.res.JobID != jobID || got.res.ScheduleID != first.ScheduleID {
+		t.Fatalf("start against the claim = %+v %v, want already_running with %s", got.res, got.err, jobID)
+	}
+	s := env.schedule(first.ScheduleID)
+	if string(s.Params) != `{"scope": ["geo"]}` || s.NextRunAt != nil {
+		t.Fatalf("running schedule changed: %+v params %s", s, s.Params)
 	}
 }
 
