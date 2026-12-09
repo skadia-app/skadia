@@ -7,19 +7,38 @@ import ToolCallCard from './ToolCallCard'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
+import { renderAgentCode, type AgentCodeParams } from './agentCodes'
 
 export interface LoadedToolsDiagnostics {
   names: string[]
   reason?: string
-  intent?: string
-  expansionLevel?: number
-  omittedTools?: Array<{ name: string; reason?: string }>
+  mode?: string
+  preselectedFrom?: Record<string, string>
+  evicted?: string[]
+}
+
+// Agent-internal tools; they are not data tools and are hidden from the list.
+const HELPER_TOOLS = new Set(['load_tools', 'answer_without_tools'])
+const KNOWN_MODES = new Set(['full', 'index', 'domains'])
+const KNOWN_ORIGINS = new Set(['core', 'core_fill', 'follow_up', 'entity', 'previous_turn', 'load_tools'])
+const KNOWN_REASONS = new Set(['budget', 'profile_setting', 'no_context_window'])
+const DOES_NOT_FIT_REASONS = new Set(['profile_setting_does_not_fit', 'full_did_not_fit'])
+
+// Text the backend sent as a code: rendered at display time so a language
+// switch re-renders it. `fallback` is the backend's English text.
+export interface CodedTail {
+  code?: string
+  params?: AgentCodeParams
+  fallback: string
+  // Inserted between content and the rendered text.
+  separator?: string
 }
 
 export interface StreamMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  codedTail?: CodedTail
   loadedTools?: LoadedToolsDiagnostics
   toolCalls?: Array<{ id?: string; tool: string; args?: string; result?: string }>
   confirmRequest?: ToolConfirmRequest
@@ -29,7 +48,18 @@ export interface StreamMessage {
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
   contextUsage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
   hops?: number
+  stopReason?: 'completed' | 'hop_limit'
   contextWindow?: number
+}
+
+export function messageText(
+  msg: StreamMessage,
+  t: Parameters<typeof renderAgentCode>[0],
+  i18n: Parameters<typeof renderAgentCode>[1],
+): string {
+  const tail = msg.codedTail
+  if (!tail) return msg.content
+  return msg.content + (tail.separator ?? '') + renderAgentCode(t, i18n, tail.code, tail.params, tail.fallback)
 }
 
 interface ChatMessageListProps {
@@ -48,6 +78,8 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
       bottomRef.current.scrollIntoView({ behavior: 'smooth' })
     }
   }, [messages, thinking])
+
+  const textOf = (msg: StreamMessage) => messageText(msg, t, i18n)
 
   if (messages.length === 0 && !thinking) {
     return (
@@ -76,6 +108,8 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
               (() => {
                 const detailsId = `tool-details-${msg.id}`
                 const expanded = expandedToolDetails.has(msg.id)
+                const lt = msg.loadedTools as LoadedToolsDiagnostics
+                const visibleTools = lt.names.filter(name => !HELPER_TOOLS.has(name))
                 return (
                   <div className="mb-1 rounded border border-neutral-200 dark:border-neutral-700 text-xs text-neutral-500 dark:text-neutral-400">
                     <button
@@ -95,7 +129,7 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                       }}
                       className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-medium hover:bg-neutral-50 dark:hover:bg-neutral-700/40"
                     >
-                      <span>{t('chatPage.messages.toolsLoaded', { count: msg.loadedTools.names.length })}</span>
+                      <span>{t('chatPage.messages.toolsLoaded', { count: visibleTools.length })}</span>
                       <span aria-hidden="true" className="text-neutral-400">
                         {expanded ? '-' : '+'}
                       </span>
@@ -105,42 +139,51 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                         id={detailsId}
                         className="space-y-1 border-t border-neutral-200 dark:border-neutral-700 px-3 py-2"
                       >
-                        <div className="font-mono text-[11px] leading-relaxed break-words">
-                          {msg.loadedTools.names.join(', ')}
-                        </div>
-                        {(msg.loadedTools.intent ||
-                          msg.loadedTools.reason ||
-                          msg.loadedTools.expansionLevel != null) && (
+                        {visibleTools.length > 0 && (
+                          <div className="space-y-0.5 text-[11px]">
+                            {visibleTools.map(name => {
+                              const origin = lt.preselectedFrom?.[name]
+                              return (
+                                <div key={name} className="font-mono break-words">
+                                  {name}
+                                  {origin && (
+                                    <span className="font-sans text-neutral-400">
+                                      {' - '}
+                                      {KNOWN_ORIGINS.has(origin) ? t(`chatPage.messages.origin.${origin}`) : origin}
+                                    </span>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                        {(lt.mode || (lt.reason && KNOWN_REASONS.has(lt.reason))) && (
                           <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px]">
-                            {msg.loadedTools.intent && (
+                            {lt.mode && (
                               <>
-                                <dt className="text-neutral-400">{t('chatPage.messages.intent')}</dt>
-                                <dd className="font-mono break-words">{msg.loadedTools.intent}</dd>
+                                <dt className="text-neutral-400">{t('chatPage.messages.mode')}</dt>
+                                <dd className="break-words">
+                                  {KNOWN_MODES.has(lt.mode) ? t(`chatPage.messages.modes.${lt.mode}`) : lt.mode}
+                                </dd>
                               </>
                             )}
-                            {msg.loadedTools.reason && (
+                            {lt.reason && KNOWN_REASONS.has(lt.reason) && (
                               <>
                                 <dt className="text-neutral-400">{t('chatPage.messages.reason')}</dt>
-                                <dd className="font-mono break-words">{msg.loadedTools.reason}</dd>
-                              </>
-                            )}
-                            {msg.loadedTools.expansionLevel != null && (
-                              <>
-                                <dt className="text-neutral-400">{t('chatPage.messages.level')}</dt>
-                                <dd className="font-mono">{msg.loadedTools.expansionLevel}</dd>
+                                <dd className="break-words">{t(`chatPage.messages.reasons.${lt.reason}`)}</dd>
                               </>
                             )}
                           </dl>
                         )}
-                        {msg.loadedTools.omittedTools && msg.loadedTools.omittedTools.length > 0 && (
+                        {lt.reason && DOES_NOT_FIT_REASONS.has(lt.reason) && (
+                          <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                            {t('chatPage.messages.doesNotFit')}
+                          </div>
+                        )}
+                        {lt.evicted && lt.evicted.length > 0 && (
                           <div className="space-y-0.5 text-[11px]">
-                            <div className="text-neutral-400">{t('chatPage.messages.omitted')}</div>
-                            {msg.loadedTools.omittedTools.map(tool => (
-                              <div key={`${tool.name}:${tool.reason ?? ''}`} className="font-mono break-words">
-                                {tool.name}
-                                {tool.reason ? ` - ${tool.reason}` : ''}
-                              </div>
-                            ))}
+                            <div className="text-neutral-400">{t('chatPage.messages.evicted')}</div>
+                            <div className="font-mono break-words">{lt.evicted.join(', ')}</div>
                           </div>
                         )}
                       </div>
@@ -169,18 +212,23 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
             {msg.role === 'assistant' ? (
               <>
                 {msg.isError &&
-                  !msg.content.trimStart().startsWith(t('chatPage.inline.errorHeading')) &&
-                  !msg.content.trimStart().startsWith('(Fehler)') && (
+                  !textOf(msg).trimStart().startsWith(t('chatPage.inline.errorHeading')) &&
+                  !textOf(msg).trimStart().startsWith('(Fehler)') && (
                     <div className="mb-1 text-xs font-medium text-red-700 dark:text-red-300">
                       {t('chatPage.inline.errorHeading')}
                     </div>
                   )}
                 <div className="prose prose-sm dark:prose-invert max-w-none">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{textOf(msg)}</ReactMarkdown>
                   {msg.isStreaming && (
                     <span className="inline-block w-1 h-4 bg-current ml-0.5 animate-pulse align-bottom" />
                   )}
                 </div>
+                {!msg.isStreaming && msg.stopReason === 'hop_limit' && (
+                  <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                    {t('chatPage.messages.hopLimit')}
+                  </div>
+                )}
                 {!msg.isStreaming &&
                   (msg.contextUsage ?? msg.usage) &&
                   (() => {
@@ -227,7 +275,7 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                   })()}
               </>
             ) : (
-              <div className="whitespace-pre-wrap">{msg.content}</div>
+              <div className="whitespace-pre-wrap">{textOf(msg)}</div>
             )}
           </div>
         </div>

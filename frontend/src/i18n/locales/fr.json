@@ -6735,7 +6735,8 @@
         "saveFailed": "Save failed"
       },
       "validation": {
-        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}."
+        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}.",
+        "maxHops": "Les étapes de travail max. doivent être comprises entre {{min}} et {{max}}."
       },
       "sections": {
         "basic": "Basic settings",
@@ -6762,10 +6763,6 @@
           "custom": "Custom"
         }
       },
-      "semanticRouting": {
-        "label": "Semantic routing",
-        "description": "Intent-based tool selection"
-      },
       "sqlAgent": {
         "label": "SQL agent",
         "description": "Allow direct DB queries"
@@ -6789,7 +6786,48 @@
       "maxTools": "Max. d'outils par requête",
       "maxContextTokensPlaceholder": "Fenêtre de contexte du modèle ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Fenêtre de contexte du modèle",
-      "maxContextTokensHint": "Laisser vide pour utiliser automatiquement la fenêtre de contexte configurée du modèle. En mode « Personnalisé », vous pouvez définir une limite inférieure."
+      "maxContextTokensHint": "Laisser vide pour utiliser automatiquement la fenêtre de contexte configurée du modèle. En mode « Personnalisé », vous pouvez définir une limite inférieure.",
+      "capability": {
+        "label": "Classe du modèle",
+        "hint": "Capacité que l'agent attribue au modèle. Automatique suit le nom du modèle.",
+        "disabledHint": "Un profil fixe s'applique à la fois au budget et à la classe du modèle."
+      },
+      "axes": {
+        "budget": "Budget : {{profile}} ({{origin}})",
+        "capability": "Classe du modèle : {{profile}} ({{origin}})",
+        "hint": "Le budget définit la place accordée à l'historique, aux résultats des outils et aux réponses. Il suit la fenêtre de contexte. La classe du modèle définit le niveau de détail des consignes données à l'agent."
+      },
+      "origin": {
+        "contextWindow": "d'après la fenêtre de contexte {{tokens}}",
+        "contextWindowUnknown": "d'après la fenêtre de contexte",
+        "modelName": "d'après le nom du modèle",
+        "userOverride": "choisi par toi"
+      },
+      "toolExposure": {
+        "label": "Mise à disposition des outils",
+        "options": {
+          "auto": {
+            "label": "Automatique",
+            "description": "L'agent montre au modèle autant d'outils que la fenêtre de contexte le permet et passe tout seul à une forme plus compacte quand la place manque."
+          },
+          "full": {
+            "label": "Tous les outils",
+            "description": "Le modèle voit tous les outils avec leur description complète. Le plus précis, mais le plus gourmand en place."
+          },
+          "index": {
+            "label": "Répertoire d'outils",
+            "description": "Le modèle voit la liste de tous les noms d'outils et charge ceux dont il a besoin."
+          },
+          "domains": {
+            "label": "Domaines",
+            "description": "Le modèle ne voit que des domaines thématiques (p. ex. activités, itinéraires) et charge les outils correspondants. Économise le plus de place."
+          }
+        }
+      },
+      "maxToolsHint": "Limite uniquement le nombre d'outils chargés entièrement en même temps. Ne change jamais le mode et n'a aucun effet avec « Tous les outils ».",
+      "maxHops": "Étapes de travail max.",
+      "maxHopsHint": "Nombre maximal d'étapes de travail par réponse (appel d'outil, analyse, appel suivant ...).",
+      "contextCapWarning": "Cette limite ({{cap}}) est nettement inférieure à la fenêtre de contexte du modèle ({{window}}). L'agent n'utilisera qu'une partie du contexte disponible."
     },
     "chatWriteToolSettings": {
       "title": "Autorisations de l’agent IA",
@@ -7441,10 +7479,29 @@
     "messages": {
       "empty": "Pose-moi une question sur tes données d’entraînement",
       "toolsLoaded": "Tools : {{count}} chargés",
-      "intent": "Intent",
+      "mode": "Mode",
       "reason": "Raison",
-      "level": "Niveau",
-      "omitted": "Omis",
+      "evicted": "Écartés",
+      "doesNotFit": "La mise à disposition des tools choisie ne tenait pas dans la fenêtre de contexte du modèle et a été ajustée.",
+      "hopLimit": "La réponse est peut-être incomplète : le nombre maximal d'étapes de travail pour cette réponse a été atteint. Tu peux poser une question complémentaire ou augmenter « Étapes de travail max. » dans Paramètres › IA & ML › Assistant IA.",
+      "modes": {
+        "full": "Tous les tools",
+        "index": "Répertoire, chargé à la demande",
+        "domains": "Domaines, chargés à la demande"
+      },
+      "reasons": {
+        "budget": "Budget de contexte",
+        "profile_setting": "Réglage du profil",
+        "no_context_window": "Fenêtre de contexte inconnue"
+      },
+      "origin": {
+        "core": "Toujours inclus",
+        "core_fill": "Préchargé",
+        "follow_up": "Pour une modification à la suite",
+        "entity": "Adapté à l'objet trouvé",
+        "previous_turn": "Issu de la réponse précédente",
+        "load_tools": "Chargé à la demande"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}} %)",
       "hops_one": "{{count}} étape",
       "hops_other": "{{count}} étapes",
@@ -7494,12 +7551,163 @@
           }
         }
       },
-      "confirmedDone": "Confirmé"
+      "confirmedDone": "Confirmé",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Modifier l'activité « {{activity}} » : {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Renommer l'activité « {{activity}} » en « {{title}} »"
+        },
+        "tag_activity": {
+          "summary": "Activité « {{activity}} » : {{action}} le tag « {{tag}} »"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag « {{tag}} » : {{action}} pour {{count}} activités",
+          "summary_one": "Tag « {{tag}} » : {{action}} pour {{count}} activité",
+          "summary_other": "Tag « {{tag}} » : {{action}} pour {{count}} activités"
+        },
+        "create_tag": {
+          "summary": "Créer un nouveau tag « {{tag}} » ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Modifier le tag « {{tag}} » : {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes et {{removals}} entrées de l'historique de retrait"
+        },
+        "merge_tags": {
+          "summary": "Fusionner le tag « {{source}} » dans « {{target}} »"
+        },
+        "create_automation_rule": {
+          "summary": "Créer une nouvelle règle d'automatisation « {{rule}} » (déclencheur : {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Modifier la règle « {{rule}} » : {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Supprimer la règle « {{rule}} »"
+        },
+        "enable_automation_rule": {
+          "summary": "Activer la règle « {{rule}} »"
+        },
+        "disable_automation_rule": {
+          "summary": "Désactiver la règle « {{rule}} »"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Appliquer rétroactivement la règle « {{rule}} » à toutes les activités"
+        },
+        "start_recompute_activities": {
+          "summary": "Recalculer {{count}} activités",
+          "summary_one": "Recalculer {{count}} activité",
+          "summary_other": "Recalculer {{count}} activités"
+        },
+        "save_planned_route": {
+          "summary": "Enregistrer la route « {{route}} »"
+        },
+        "create_gear": {
+          "summary": "Créer un nouveau Gear : {{gear}} ({{type}}), composants : {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Modifier le Gear {{gear}} : {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Retirer le Gear {{gear}}"
+        },
+        "set_activity_gear": {
+          "summary": "Attribuer le Gear {{gear}} à l'activité {{activity}} comme Gear principal"
+        },
+        "add_gear_component": {
+          "summary": "Ajouter le composant {{component}} ({{type}}) au Gear {{gear}}"
+        },
+        "update_gear_component_status": {
+          "summary": "Définir le statut du composant {{component}} sur {{status}}"
+        },
+        "record_gear_service_event": {
+          "summary": "Enregistrer {{description}} pour le composant {{component}} le {{date}}"
+        },
+        "create_chain_rotation": {
+          "summary": "Créer la rotation de chaînes {{name}} pour le Gear {{gear}} avec {{count}} composants",
+          "summary_one": "Créer la rotation de chaînes {{name}} pour le Gear {{gear}} avec {{count}} composant",
+          "summary_other": "Créer la rotation de chaînes {{name}} pour le Gear {{gear}} avec {{count}} composants"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Remplacer les conditions par défaut du Gear {{gear}} ({{count}} conditions)",
+          "summary_one": "Remplacer les conditions par défaut du Gear {{gear}} ({{count}} condition)",
+          "summary_other": "Remplacer les conditions par défaut du Gear {{gear}} ({{count}} conditions)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Définir le Gear {{gear}} comme principal pour {{count}} activités",
+          "summary_one": "Définir le Gear {{gear}} comme principal pour {{count}} activité",
+          "summary_other": "Définir le Gear {{gear}} comme principal pour {{count}} activités"
+        },
+        "record_health_metric": {
+          "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Créer la variante de profil de routage « {{profile}} » à partir de « {{base}} »"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "ajouter",
+          "remove": "retirer"
+        },
+        "kind": {
+          "auto_rule": "avec règle automatique",
+          "plain": "sans règle automatique"
+        },
+        "zone": {
+          "none": "aucune zone",
+          "one": "une zone"
+        },
+        "status": {
+          "active": "actif",
+          "stored": "stocké",
+          "retired": "retiré"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "durée de sommeil (heures)",
+          "weight_kg": "poids (kg)"
+        },
+        "description": {
+          "empty": "Événement d'entretien"
+        }
+      }
     },
     "toolCard": {
       "preview": "Aperçu",
       "args": "Arguments",
       "result": "Résultat"
+    },
+    "codes": {
+      "analyze": "Analyse de la question",
+      "reasoning": "Réflexion en cours",
+      "hop": "Étape {{n}}/{{max}}",
+      "model_wait": "Le modèle travaille encore. Tu peux changer de session ou en démarrer une nouvelle.",
+      "chat_disabled": "Le chat est actuellement désactivé.",
+      "context_window_exceeded": "Chat indisponible : la demande ne tient pas dans la fenêtre de contexte configurée.",
+      "context_window_too_small": "Chat indisponible : la fenêtre de contexte est trop petite (au moins {{required}} tokens requis, {{configured}} configurés).",
+      "truncated_max_tokens": "La réponse a été coupée car la limite de longueur a été atteinte. Pose une question plus courte.",
+      "truncated_reasoning": "Le modèle a épuisé son budget de réflexion avant de pouvoir répondre. Pose une question plus courte.",
+      "content_filter": "La réponse a été bloquée par le filtre de contenu du fournisseur du modèle.",
+      "timeout": "Chat indisponible : délai dépassé. Pose une question plus courte.",
+      "llm_role_disabled": "Chat indisponible : le modèle de chat est désactivé.",
+      "llm_role_incomplete": "Chat indisponible : la configuration du modèle pour le chat est incomplète.",
+      "rate_limited": "Le fournisseur du modèle a reçu trop de requêtes. Réessaie dans un instant.",
+      "rate_limited_retry": "Le fournisseur du modèle a reçu trop de requêtes. Réessaie dans {{retry_after_s}} s.",
+      "provider_overloaded": "Le fournisseur du modèle est actuellement surchargé. Réessaie plus tard.",
+      "upstream_auth": "Chat indisponible : la connexion au fournisseur du modèle a échoué. Vérifie la clé API.",
+      "upstream_rejected": "Le fournisseur du modèle a refusé la demande.",
+      "unavailable": "Chat indisponible : le modèle ou un outil est actuellement injoignable.",
+      "unknown": "Chat indisponible : erreur inconnue.",
+      "cancelled": "Chat interrompu.",
+      "create_missing_object": "Cet élément ({{object}}) n’existe pas encore. Dois-je le créer ?",
+      "create_missing_object_named": "L’élément « {{name}} » ({{object}}) n’existe pas encore. Dois-je le créer ?",
+      "objects": {
+        "tag": "tag"
+      }
     }
   },
   "analyticsStats": {

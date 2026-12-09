@@ -1,49 +1,126 @@
 package agent
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestAssembleSystemPromptContainsBasePromptSkillsAndFewShots(t *testing.T) {
-	skills, err := LoadSkills("")
-	if err != nil {
-		t.Fatalf("LoadSkills: %v", err)
-	}
+func TestBaseSystemPromptCompactContainsRules(t *testing.T) {
 	profile := GetProfile("small", "", nil)
-
-	prompt := AssembleSystemPrompt(profile, []*Skill{skills["gear"], skills["activities"]}, time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC))
+	prompt := BaseSystemPrompt(profile)
 
 	for _, want := range []string{
-		"Du bist ein Sport-Datenassistent. Heute ist 08.03.2026.",
-		"Antworte in der Sprache der aktuellen Nutzerfrage",
-		"Wenn ein Tool 'sport_query' anbietet",
-		"## Kontext: Ausrüstung, Verschleiß, km-Stand, Wartung, Kosten",
-		"## Werkzeug-Auswahl",
-		"Komponenten wie Kette/Reifen/Kassette/Bremsbeläge/Gabel/Dämpfer niemals als eigenes Gear anlegen",
-		"Subjektive Routing-Wünsche",
-		"list_routing_profiles",
-		"## Beispiele",
-		"→ Schritt 1: gear_list",
+		"You are a sports data assistant.",
+		"Answer in the language of the user's current message",
+		"use the user's interface language",
+		"When a tool offers 'sport_query'",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt does not contain %q\n%s", want, prompt)
 		}
 	}
+	if strings.Contains(prompt, "Werkzeug-Auswahl") {
+		t.Fatal("base prompt contains a keyword tool guide")
+	}
+	if strings.Contains(prompt, "## Sport keys") {
+		t.Fatal("compact prompt contains the sport key list")
+	}
 }
 
-func TestAssembleSystemPromptOmitsToolGuideAndFewShotsForLargeProfile(t *testing.T) {
-	profile := GetProfile("large", "", nil)
-	prompt := AssembleSystemPrompt(profile, nil, time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC))
+func TestBaseSystemPromptsHaveNoNonEnglishAddressWords(t *testing.T) {
+	words := regexp.MustCompile(`\b(du|tu|tú|Sie)\b`)
+	for _, mode := range []string{"compact", "standard", "rich"} {
+		prompt := BaseSystemPrompt(ModelProfile{SystemPromptMode: mode})
+		if m := words.FindString(prompt); m != "" {
+			t.Fatalf("%s base prompt contains the non-English word %q", mode, m)
+		}
+	}
+}
 
-	if !strings.Contains(prompt, "Grundlagenausdauer") {
+func TestBaseSystemPromptListsSportKeysInLargerModes(t *testing.T) {
+	for _, mode := range []string{"standard", "rich"} {
+		prompt := BaseSystemPrompt(ModelProfile{SystemPromptMode: mode})
+		if !strings.Contains(prompt, "## Sport keys") || !strings.Contains(prompt, "cycling") || !strings.Contains(prompt, "running") {
+			t.Fatalf("%s prompt lacks the generated sport keys:\n%s", mode, prompt)
+		}
+	}
+}
+
+func TestBaseSystemPromptHasNoDate(t *testing.T) {
+	for _, mode := range []string{"compact", "standard", "rich"} {
+		prompt := BaseSystemPrompt(ModelProfile{SystemPromptMode: mode})
+		if strings.Contains(prompt, "{today}") || strings.Contains(prompt, "Heute ist") || strings.Contains(prompt, "Today is") {
+			t.Fatalf("%s base prompt contains a date:\n%s", mode, prompt)
+		}
+	}
+}
+
+func TestTurnContextPrompt(t *testing.T) {
+	if got := (TurnContext{}).Prompt(); got != "" {
+		t.Fatalf("empty turn context = %q, want empty", got)
+	}
+	got := TurnContext{Today: time.Date(2026, 3, 8, 15, 0, 0, 0, time.UTC)}.Prompt()
+	want := "## Current context\nToday is Sunday, 2026-03-08."
+	if got != want {
+		t.Fatalf("turn context = %q, want %q", got, want)
+	}
+	got = TurnContext{Today: time.Date(2026, 3, 8, 15, 0, 0, 0, time.UTC), Locale: "fr"}.Prompt()
+	want = "## Current context\nToday is Sunday, 2026-03-08.\nThe user's interface language is French (fr). Reply in it unless the current message is in another language."
+	if got != want {
+		t.Fatalf("turn context with locale = %q, want %q", got, want)
+	}
+}
+
+func TestTurnContextPromptUnknownLocaleKeepsQuotedCode(t *testing.T) {
+	got := TurnContext{Locale: "xx"}.Prompt()
+	want := "## Current context\nThe user's interface language is \"xx\". Reply in it unless the current message is in another language."
+	if got != want {
+		t.Fatalf("turn context = %q, want %q", got, want)
+	}
+}
+
+func TestTurnContextPromptNamesEverySupportedLocale(t *testing.T) {
+	for _, locale := range model.SupportedUserLocales {
+		name, ok := interfaceLanguageNames[locale]
+		if !ok {
+			t.Fatalf("interfaceLanguageNames has no entry for %q", locale)
+		}
+		got := TurnContext{Locale: locale}.Prompt()
+		if !strings.Contains(got, name) || !strings.Contains(got, "("+locale+")") {
+			t.Fatalf("turn context for %q = %q, want name %q and (%s)", locale, got, name, locale)
+		}
+	}
+	if len(interfaceLanguageNames) != len(model.SupportedUserLocales) {
+		t.Fatalf("interfaceLanguageNames has %d entries, want %d", len(interfaceLanguageNames), len(model.SupportedUserLocales))
+	}
+}
+
+func TestBaseSystemPromptNamesNoInterfaceLanguage(t *testing.T) {
+	for _, mode := range []string{"compact", "standard", "rich", ""} {
+		prompt := BaseSystemPrompt(ModelProfile{SystemPromptMode: mode})
+		// "English" in the sport rule names the language of the sport keys,
+		// not an answer language.
+		prompt = strings.ReplaceAll(prompt, "canonical English key", "canonical key")
+		for _, name := range interfaceLanguageNames {
+			if strings.Contains(prompt, name) {
+				t.Fatalf("%q base prompt singles out the language %q:\n%s", mode, name, prompt)
+			}
+		}
+	}
+}
+
+func TestBaseSystemPromptRichForLargeProfile(t *testing.T) {
+	profile := GetProfile("large", "", nil)
+	prompt := BaseSystemPrompt(profile)
+
+	if !strings.Contains(prompt, "Base endurance") {
 		t.Fatalf("large prompt missing rich section")
 	}
-	if strings.Contains(prompt, "Werkzeug-Auswahl") {
-		t.Fatalf("large prompt contains tool guide")
-	}
-	if strings.Contains(prompt, "## Beispiele") {
-		t.Fatalf("large prompt contains examples")
+	if strings.Contains(prompt, "## Examples") {
+		t.Fatalf("base prompt contains examples")
 	}
 }

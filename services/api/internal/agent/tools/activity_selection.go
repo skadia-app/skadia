@@ -24,7 +24,7 @@ var previewActivitySelectionInputSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
     "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
-    "sport_query": {"type": "string", "description": "Natural sport phrase from the user, resolved by the backend taxonomy, e.g. swim, Freiwasser, Gravel, MTB"},
+    "sport_query": {"type": "string", "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},
     "sport_type": {"type": "string"},
     "sub_type": {"type": "string"},
     "days": {"type": "integer", "minimum": 1},

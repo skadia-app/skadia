@@ -7,12 +7,6 @@ import (
 	"sync"
 )
 
-const (
-	ThinkingAnalyze   = "Analysiere Frage..."
-	ThinkingReasoning = "Denke nach..."
-	ThinkingHopFmt    = "Schritt %d/%d..."
-)
-
 type SSESink interface {
 	Send(event SSEEvent) error
 	WriteRaw(frame string) error

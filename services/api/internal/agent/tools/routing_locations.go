@@ -188,7 +188,7 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 					return nil, &errExternalReadConfirmNeeded{
 						ToolName: "geocode_place",
 						Purpose:  "external_geocoding",
-						Summary:  "Ort über externen Dienst suchen?",
+						Summary:  "Search the place with an external service?",
 						Preview:  preview,
 					}
 				}

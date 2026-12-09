@@ -46,17 +46,25 @@ func CreateRoutingProfileVariantTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeCreateRoutingProfileVariant,
+		SummaryParams:        []string{"base", "profile"},
 		PrepareWrite:         prepareCreateRoutingProfileVariant,
 		ExecuteWrite:         executeCreateRoutingProfileVariant,
 	}
 }
 
-func summarizeCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (string, error) {
+func summarizeCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
 	prepared, err := buildRoutingProfileVariant(ctx, deps, userID, raw)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Routing-Profilvariante '%s' aus '%s' erstellen", prepared.Name, prepared.BaseProfile), nil
+	return routingProfileVariantSummary(prepared.Name, prepared.BaseProfile), nil
+}
+
+func routingProfileVariantSummary(name, base string) WriteSummary {
+	return WriteSummary{
+		Text:   fmt.Sprintf("Create routing profile variant '%s' from '%s'", name, base),
+		Params: map[string]any{"profile": name, "base": base},
+	}
 }
 
 func prepareCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
@@ -73,12 +81,13 @@ func prepareCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID 
 		return nil, err
 	}
 	return &PreparedWrite{
-		Summary: fmt.Sprintf("Routing-Profilvariante '%s' erstellen", prepared.Name),
+		Summary:       routingProfileVariantSummary(prepared.Name, prepared.BaseProfile).Text,
+		SummaryParams: routingProfileVariantSummary(prepared.Name, prepared.BaseProfile).Params,
 		Preview: map[string]any{
 			"name":         prepared.Name,
 			"base_profile": prepared.BaseProfile,
 			"profile_diff": prepared.Diff,
-			"note":         "Die Variante wird als neues Profil angelegt; bestehende Profile werden nicht überschrieben.",
+			"note":         "The variant is created as a new profile; existing profiles are not overwritten.",
 		},
 		Args: normalized,
 	}, nil
@@ -118,7 +127,7 @@ RETURNING id::text`,
 		"name":          prepared.Name,
 		"base_profile":  prepared.BaseProfile,
 		"profile_diff":  prepared.Diff,
-		"activate_note": "Aktivierung als Standardprofil ist absichtlich nicht Teil dieser Aktion.",
+		"activate_note": "Activation as the default profile is intentionally not part of this action.",
 	}, nil
 }
 
