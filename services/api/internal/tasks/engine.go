@@ -90,6 +90,7 @@ type EngineTiming struct {
 	StartRecent     time.Duration // 10 min: RunAtStart skipped when the last run is younger
 	ProgressEvery   time.Duration // 1 s: progress write throttle
 	StatementTO     time.Duration // 15 s: timeout of single engine statements
+	VolumeProbe     time.Duration // 1 min: retry of a failed volume write probe
 }
 
 func (t *EngineTiming) applyDefaults() {
@@ -120,6 +121,7 @@ func (t *EngineTiming) applyDefaults() {
 	def(&t.StartRecent, 10*time.Minute)
 	def(&t.ProgressEvery, time.Second)
 	def(&t.StatementTO, 15*time.Second)
+	def(&t.VolumeProbe, time.Minute)
 }
 
 // Config configures an Engine.
@@ -132,6 +134,13 @@ type Config struct {
 	RunsTasks bool
 	// Volumes this instance mounts read-write (ParseVolumes).
 	Volumes []string
+	// VolumeProbes are the write probes of volumes a task worker lists only
+	// while it can write them. RegisterWorker runs the probe of every listed
+	// volume that has one; a volume whose probe fails is left out of the
+	// worker's list (task_workers.volumes and the claim) and probed again
+	// every EngineTiming.VolumeProbe until a probe succeeds. Instances that
+	// run no cluster tasks probe nothing.
+	VolumeProbes map[string]VolumeProbe
 	// VolumeDirs resolves volume names to directories for CheckDisk and the disk guard.
 	VolumeDirs map[string]string
 	// DatabaseURL is used for the dedicated heartbeat connection.
@@ -161,6 +170,22 @@ type Config struct {
 	// fencing loops (tests drive heartbeatOnce themselves).
 	manualHeartbeat bool
 }
+
+// VolumeProbe checks that this instance can write a volume (Config.VolumeProbes).
+type VolumeProbe struct {
+	// Probe writes to the volume and removes what it wrote. It runs with a
+	// timeout of volumeProbeTimeout.
+	Probe func(ctx context.Context) error
+	// Record stores the outcome for the other instances. It runs inside the
+	// transaction that writes this worker's volume list, in a savepoint: err
+	// is the failed probe's error, or nil after a success. A failure is
+	// logged and rolled back to the savepoint. Optional.
+	Record func(ctx context.Context, tx pgx.Tx, workerID string, err error) error
+}
+
+// volumeProbeTimeout bounds one volume write probe, so an unreachable store
+// delays the start of the instance by at most this long.
+const volumeProbeTimeout = 30 * time.Second
 
 // LegacyJob is a running background_jobs row without task_key, as seen by
 // the reaper.
@@ -237,6 +262,13 @@ type Engine struct {
 	jobs        map[string]*localJob
 	prevMissing map[string]bool
 
+	// volMu guards the volumes this worker lists now (Config.Volumes
+	// without those whose write probe failed) and the failed ones awaiting
+	// their next probe.
+	volMu     sync.RWMutex
+	volumes   []string
+	probeWait []string
+
 	registered atomic.Bool
 	started    atomic.Bool
 	closing    atomic.Bool
@@ -290,6 +322,14 @@ func New(pool *pgxpool.Pool, cfg Config, hooks Hooks) (*Engine, error) {
 			return nil, fmt.Errorf("tasks: unknown volume %q", v)
 		}
 	}
+	for v, p := range cfg.VolumeProbes {
+		if !slices.Contains(AllVolumes, v) {
+			return nil, fmt.Errorf("tasks: probe of unknown volume %q", v)
+		}
+		if p.Probe == nil {
+			return nil, fmt.Errorf("tasks: probe of volume %q has no Probe function", v)
+		}
+	}
 	if cfg.Catalog == nil {
 		cfg.Catalog = defaultCatalog
 	}
@@ -323,6 +363,7 @@ func New(pool *pgxpool.Pool, cfg Config, hooks Hooks) (*Engine, error) {
 		hbCtx:         hbCtx,
 		hbCancel:      hbCancel,
 		instFailRowAt: map[string]time.Time{},
+		volumes:       slices.Clone(cfg.Volumes),
 	}
 	return e, nil
 }
@@ -348,19 +389,28 @@ func (e *Engine) Catalog() *Catalog { return e.cat }
 // judges task_workers rows uses the same value.
 const DefaultLease = database.WorkerAliveLease
 
-// RegisterWorker inserts this process's task_workers row and starts the
-// heartbeat at once, so the row stays alive through the rest of the
-// startup. main.go calls it synchronously after the migrations and before
-// the HTTP listener starts or any job row can be inserted. When the startup
-// fails after it, Deregister removes the row again.
+// RegisterWorker runs the volume write probes (Config.VolumeProbes),
+// inserts this process's task_workers row with the volumes that passed and
+// starts the heartbeat at once, so the row stays alive through the rest of
+// the startup. The outcomes of the probes are recorded in the same
+// transaction as the row. main.go calls it synchronously after the
+// migrations and before the HTTP listener starts or any job row can be
+// inserted. When the startup fails after it, Deregister removes the row
+// again.
 func (e *Engine) RegisterWorker(ctx context.Context) error {
-	vols := e.cfg.Volumes
+	probes := e.probeVolumes(ctx)
+	vols := e.currentVolumes()
 	if vols == nil {
 		vols = []string{}
 	}
 	sent := e.now()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("tasks: register worker: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var dbNow time.Time
-	err := e.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (worker_id) DO UPDATE
@@ -370,7 +420,14 @@ func (e *Engine) RegisterWorker(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("tasks: register worker: %w", err)
 	}
-	e.noteHeartbeat(sent, e.now(), dbNow)
+	received := e.now()
+	for _, p := range probes {
+		e.recordProbe(ctx, tx, p.volume, p.err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("tasks: register worker: %w", err)
+	}
+	e.noteHeartbeat(sent, received, dbNow)
 	e.registered.Store(true)
 	if !e.cfg.manualHeartbeat && e.hbStarted.CompareAndSwap(false, true) {
 		e.hbWG.Go(e.heartbeatLoop)
@@ -406,13 +463,16 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.loopsWG.Go(e.reaperLoop)
 	if e.cfg.RunsTasks {
 		e.loopsWG.Go(e.claimLoop)
+		if e.probesWaiting() {
+			e.loopsWG.Go(e.volumeProbeLoop)
+		}
 	}
 	for _, def := range e.cat.All() {
 		if def.Locality == Instance {
 			e.loopsWG.Go(func() { e.instanceLoop(def) })
 		}
 	}
-	slog.Info("tasks: engine started", "worker_id", e.cfg.WorkerID, "runs_tasks", e.cfg.RunsTasks, "volumes", e.cfg.Volumes)
+	slog.Info("tasks: engine started", "worker_id", e.cfg.WorkerID, "runs_tasks", e.cfg.RunsTasks, "volumes", e.currentVolumes())
 	return nil
 }
 
@@ -433,6 +493,156 @@ func (e *Engine) Poke() {
 func (e *Engine) WindowOpen() bool {
 	_, loc := EffectiveTimezone(e.cfg.Settings)
 	return WindowOpenAt(effectiveWindow(e.cfg.Settings), loc, e.dbNow())
+}
+
+// currentVolumes returns the volumes this worker lists now.
+func (e *Engine) currentVolumes() []string {
+	e.volMu.RLock()
+	defer e.volMu.RUnlock()
+	return slices.Clone(e.volumes)
+}
+
+// hasVolume reports whether this worker lists volume now.
+func (e *Engine) hasVolume(volume string) bool {
+	e.volMu.RLock()
+	defer e.volMu.RUnlock()
+	return slices.Contains(e.volumes, volume)
+}
+
+// probesWaiting reports whether a failed volume probe awaits its retry.
+func (e *Engine) probesWaiting() bool {
+	e.volMu.RLock()
+	defer e.volMu.RUnlock()
+	return len(e.probeWait) > 0
+}
+
+// probeOutcome is the result of one volume write probe.
+type probeOutcome struct {
+	volume string
+	err    error
+}
+
+// probeVolumes runs the write probe of every configured volume that has one
+// (task workers only) and sets the volumes this worker lists: the
+// configured ones, in their order, without those whose probe failed.
+func (e *Engine) probeVolumes(ctx context.Context) []probeOutcome {
+	var out []probeOutcome
+	vols := make([]string, 0, len(e.cfg.Volumes))
+	var wait []string
+	for _, v := range e.cfg.Volumes {
+		p, ok := e.cfg.VolumeProbes[v]
+		if !ok || !e.cfg.RunsTasks {
+			vols = append(vols, v)
+			continue
+		}
+		err := runVolumeProbe(ctx, p)
+		out = append(out, probeOutcome{volume: v, err: err})
+		if err != nil {
+			slog.Warn("tasks: volume write probe failed; this worker leaves the volume out until a later probe succeeds",
+				"volume", v, "error", err, "retry_every", e.t.VolumeProbe)
+			wait = append(wait, v)
+			continue
+		}
+		vols = append(vols, v)
+	}
+	e.volMu.Lock()
+	e.volumes = vols
+	e.probeWait = wait
+	e.volMu.Unlock()
+	return out
+}
+
+func runVolumeProbe(ctx context.Context, p VolumeProbe) error {
+	pctx, cancel := context.WithTimeout(ctx, volumeProbeTimeout)
+	defer cancel()
+	return p.Probe(pctx)
+}
+
+// recordProbe calls the Record hook of volume's probe in a savepoint of tx.
+func (e *Engine) recordProbe(ctx context.Context, tx pgx.Tx, volume string, probeErr error) {
+	rec := e.cfg.VolumeProbes[volume].Record
+	if rec == nil {
+		return
+	}
+	sp, err := tx.Begin(ctx)
+	if err == nil {
+		if err = rec(ctx, sp, e.cfg.WorkerID, probeErr); err == nil {
+			err = sp.Commit(ctx)
+		} else {
+			_ = sp.Rollback(ctx)
+		}
+	}
+	if err != nil {
+		slog.Warn("tasks: recording a volume write probe failed", "volume", volume, "error", err)
+	}
+}
+
+// volumeProbeLoop probes the volumes whose write probe failed again every
+// EngineTiming.VolumeProbe until each one succeeded.
+func (e *Engine) volumeProbeLoop() {
+	ctx := e.loopsCtx
+	for e.probesWaiting() {
+		if !sleepCtx(ctx, e.t.VolumeProbe) {
+			return
+		}
+		e.retryVolumeProbes(ctx)
+	}
+}
+
+// retryVolumeProbes probes every waiting volume once and lists those whose
+// probe succeeds.
+func (e *Engine) retryVolumeProbes(ctx context.Context) {
+	e.volMu.RLock()
+	wait := slices.Clone(e.probeWait)
+	e.volMu.RUnlock()
+	for _, v := range wait {
+		if ctx.Err() != nil || e.closing.Load() {
+			return
+		}
+		if err := runVolumeProbe(ctx, e.cfg.VolumeProbes[v]); err != nil {
+			slog.Debug("tasks: volume write probe still failing", "volume", v, "error", err)
+			continue
+		}
+		if err := e.listVolume(ctx, v); err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("tasks: listing a volume after its write probe succeeded failed; retrying", "volume", v, "error", err)
+			}
+			continue
+		}
+		slog.Info("tasks: volume write probe succeeded; this worker lists the volume", "volume", v)
+	}
+}
+
+// listVolume adds volume to this worker's list: first in task_workers,
+// together with the probe's recorded success, then locally.
+func (e *Engine) listVolume(ctx context.Context, volume string) error {
+	e.volMu.RLock()
+	vols := make([]string, 0, len(e.cfg.Volumes))
+	for _, v := range e.cfg.Volumes {
+		if v == volume || slices.Contains(e.volumes, v) {
+			vols = append(vols, v)
+		}
+	}
+	e.volMu.RUnlock()
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	tx, err := e.pool.Begin(sctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(sctx)) }()
+	if _, err := tx.Exec(sctx, `UPDATE task_workers SET volumes = $2 WHERE worker_id = $1`, e.cfg.WorkerID, vols); err != nil {
+		return err
+	}
+	e.recordProbe(sctx, tx, volume, nil)
+	if err := tx.Commit(sctx); err != nil {
+		return err
+	}
+	e.volMu.Lock()
+	e.volumes = vols
+	e.probeWait = slices.DeleteFunc(e.probeWait, func(v string) bool { return v == volume })
+	e.volMu.Unlock()
+	return nil
 }
 
 // noteHeartbeat records a successful heartbeat sent at sent (local clock)

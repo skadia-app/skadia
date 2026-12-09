@@ -65,7 +65,17 @@ const (
 	ResourceNone     = ""
 	ResourceGeodata  = "geodata"
 	ResourceUserBulk = "user_bulk"
+	// ResourceOfflineMap holds one run cluster-wide. It neither waits for
+	// nor blocks the class geodata: building the offline map and importing
+	// map data proceed side by side.
+	ResourceOfflineMap = "offline_map"
 )
+
+// windowApplies reports whether the maintenance window holds back runs of
+// the resource class that no admin requested.
+func windowApplies(class string) bool {
+	return class == ResourceGeodata || class == ResourceOfflineMap
+}
 
 // Volume names a worker may declare in SKADIA_TASK_VOLUMES.
 const (
@@ -75,10 +85,14 @@ const (
 	VolumeBRouter  = "brouter"
 	VolumeCoverage = "coverage"
 	VolumeLibrary  = "library"
+	// VolumeOfflineMap is the offline map directory (its scratch space and,
+	// for the local store, the published archives). A worker lists it only
+	// while its write probe succeeds (Config.VolumeProbes).
+	VolumeOfflineMap = "offline_map"
 )
 
 // AllVolumes lists every known volume name in canonical order.
-var AllVolumes = []string{VolumeOSM, VolumeDEM, VolumeRouting, VolumeBRouter, VolumeCoverage, VolumeLibrary}
+var AllVolumes = []string{VolumeOSM, VolumeDEM, VolumeRouting, VolumeBRouter, VolumeCoverage, VolumeLibrary, VolumeOfflineMap}
 
 // NoLimit passed to Reporter.BeginUnit switches the runtime limit off for that unit.
 const NoLimit time.Duration = -1
@@ -142,7 +156,7 @@ type Definition struct {
 	JobType           string                                      // background_jobs.job_type; defaults to Key
 	Scope             string                                      // "system" | "user"
 	Locality          Locality                                    // Cluster or Instance
-	Resource          string                                      // "" | "geodata" | "user_bulk"
+	Resource          string                                      // "" | "geodata" | "user_bulk" | "offline_map"
 	NeedsVolumes      []string                                    // subset of AllVolumes
 	VolumesFn         func(ctx context.Context) ([]string, error) // optional: evaluated at every claim in place of NeedsVolumes; an error leaves the schedule due (ErrNotThisWorker without a warning)
 	BuildCapabilities []string                                    // capability keys that must be configured on the worker
@@ -425,7 +439,7 @@ func normalizeDefinition(def *Definition) error {
 		return fmt.Errorf("unknown scope %q", def.Scope)
 	}
 	switch def.Resource {
-	case ResourceNone, ResourceGeodata, ResourceUserBulk:
+	case ResourceNone, ResourceGeodata, ResourceUserBulk, ResourceOfflineMap:
 	default:
 		return fmt.Errorf("unknown resource class %q", def.Resource)
 	}
