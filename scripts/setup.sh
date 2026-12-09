@@ -638,13 +638,8 @@ prepare_optional_runtime_dirs() {
 prepare_api_writable_runtime_path() {
     local path="$1"
     local mode="$2"
-    if chmod "$mode" "$path" 2>/dev/null; then
+    if skadia_make_api_writable "$path" "$mode" "$RUNTIME"; then
         return
-    fi
-    if [ "$RUNTIME" = "podman" ] && podman unshare true &>/dev/null; then
-        if podman unshare chown 0:0 "$path" 2>/dev/null && podman unshare chmod "$mode" "$path" 2>/dev/null; then
-            return
-        fi
     fi
 
     error "Cannot make $path writable for the host user and API/ML keep-id containers."
