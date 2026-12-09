@@ -50,6 +50,7 @@ export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
   'sources_invalid',
   'step_failed',
   'step_unavailable',
+  'build_unavailable',
   'volume_not_configured',
   'source_not_in_catalog',
   'source_fetch_failed',
@@ -106,6 +107,9 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'bbox_invalid',
   'no_source',
   'sources_invalid',
+  'value_not_offered',
+  'value_combination_not_offered',
+  'build_needs_map_data',
 ]
 
 /** Codes of `POST /admin/geodata/cleanup` that refuse a cell (`details.cell`). */

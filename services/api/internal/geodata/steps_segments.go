@@ -95,6 +95,26 @@ func CheckSegmentMode(fs []Feature, mode string) error {
 	return nil
 }
 
+// SegmentBuildProfile reports whether the routing profile name (without
+// .brf) is one the segment build reads (segmentProfileFiles). Its content
+// is part of every built segment's input version: replacing it makes the
+// built segments outdated, removing it breaks the build.
+func SegmentBuildProfile(name string) bool {
+	return slices.Contains(segmentProfileFiles, name+".brf")
+}
+
+// SegmentBuildProfiles returns the routing profile names (without .brf) the
+// segment build reads.
+func SegmentBuildProfiles() []string {
+	var out []string
+	for _, f := range segmentProfileFiles {
+		if name, ok := strings.CutSuffix(f, ".brf"); ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------------------
 // Download mode
 // ---------------------------------------------------------------------------
@@ -122,12 +142,26 @@ func storedValidator(version *string) httpfetch.Validator {
 	return v
 }
 
+// builtSegment reports whether a present segment row was not downloaded: a
+// local build (origin build, or an input version that is not a download
+// version). Adopted rows without a version are not: their file came from
+// upstream.
+func builtSegment(r Artifact) bool {
+	if r.Origin != nil && *r.Origin == OriginBuild {
+		return true
+	}
+	return r.InputVersion != nil && !strings.HasPrefix(*r.InputVersion, segmentDownloadPrefix)
+}
+
 // downloadSegments downloads the segments of the bbox that have no row or
 // failed. In a pass that checks upstream it also asks about the present
 // ones with their stored validator (unchanged ones stay, changed ones are
 // replaced atomically) and asks again for empty ones; the admin's rebuild
-// downloads every segment again. The validator of each download is stored
-// as the cell's input version.
+// downloads every segment again. A present segment built here (builtSegment,
+// left from build mode) is downloaded in every pass without a condition: a
+// conditional request would send the local build's time and keep it while
+// upstream is older. The validator of each download is stored as the cell's
+// input version.
 func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult, error) {
 	ids := CellIDsFor(KindBRouterSegment, in.Area.BBox)
 	rows, err := ListArtifacts(ctx, s.cfg.DB, KindBRouterSegment, ids)
@@ -138,6 +172,7 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 	check := StepCellScope(StepBRouterSegments, in.Work, in.Area, in.Policy).CheckUpstream
 	var (
 		tiles      []string
+		replace    []string // built here: downloaded without a condition
 		validators map[string]httpfetch.Validator
 	)
 	for _, id := range ids {
@@ -145,6 +180,12 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 		switch {
 		case !ok || r.State == ArtifactFailed:
 			tiles = append(tiles, id)
+		case r.State == ArtifactPresent && builtSegment(r):
+			if forced {
+				tiles = append(tiles, id) // one call replaces every cell
+			} else {
+				replace = append(replace, id)
+			}
 		case check && r.State == ArtifactPresent:
 			tiles = append(tiles, id)
 			if validators == nil {
@@ -155,17 +196,55 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 			tiles = append(tiles, id)
 		}
 	}
-	if len(tiles) == 0 {
+	if len(tiles)+len(replace) == 0 {
 		return StepResult{NoWork: true}, nil
 	}
 	opts := osm.SegmentDownloadOptions{Client: s.cfg.SegmentClient, Replace: forced}
 	if !forced {
 		opts.Check = validators
 	}
+	// Replace applies to a whole call: the cells built here go in a second
+	// one. Progress counts both.
+	type call struct {
+		tiles []string
+		opts  osm.SegmentDownloadOptions
+	}
+	var calls []call
+	if len(tiles) > 0 {
+		calls = append(calls, call{tiles, opts})
+	}
+	if len(replace) > 0 {
+		calls = append(calls, call{replace, osm.SegmentDownloadOptions{Client: s.cfg.SegmentClient, Replace: true}})
+	}
+	total := int64(len(tiles) + len(replace))
 	prog := newStepProgress(in.Reporter)
-	opts.Progress = func(done, total int) { prog.report(int64(done), int64(total)) }
-	results, runErr := s.cfg.DownloadSegments(ctx, tiles, s.cfg.Dirs.BRouter, opts)
-	if runErr != nil && results == nil && ctx.Err() == nil {
+	var (
+		results []osm.SegmentOutcome
+		runErr  error
+		offset  int64
+		failed  int // calls that failed as a whole
+	)
+	for _, c := range calls {
+		if ctx.Err() != nil {
+			break
+		}
+		base := offset
+		c.opts.Progress = func(done, _ int) { prog.report(base+int64(done), total) }
+		out, err := s.cfg.DownloadSegments(ctx, c.tiles, s.cfg.Dirs.BRouter, c.opts)
+		if err != nil && out == nil && ctx.Err() == nil {
+			// The call failed as a whole: its cells failed.
+			failed++
+			for _, id := range c.tiles {
+				out = append(out, osm.SegmentOutcome{Tile: id, Outcome: osm.CellFailed, Err: err})
+			}
+		}
+		if err != nil {
+			runErr = err
+		}
+		results = append(results, out...)
+		offset += int64(len(c.tiles))
+	}
+	if failed == len(calls) && runErr != nil && ctx.Err() == nil {
 		return StepResult{}, &StepError{Code: CodeStepFailed, Params: map[string]any{"step": string(StepBRouterSegments)}, Message: runErr.Error(), Err: runErr}
 	}
 	if ctx.Err() == nil {
@@ -174,7 +253,7 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 
 	now := time.Now().UTC()
 	origin := OriginDownload
-	rec := segmentRecord{requested: len(tiles), versions: map[string]string{}}
+	rec := segmentRecord{requested: int(total), versions: map[string]string{}}
 	for _, o := range results {
 		prev, had := rows[o.Tile]
 		wasPresent := had && prev.State == ArtifactPresent
@@ -297,6 +376,17 @@ func (s *steps) recordSegments(ctx context.Context, rec segmentRecord, runErr er
 // errSourceMissing is the error of a cell whose input area has no file.
 var errSourceMissing = errors.New("map data file missing")
 
+// CodeBuildUnavailable is the error of the segment step, and of the cells it
+// would build, when the stored policy builds segments but the process
+// running the step lacks the segment build capability
+// (Policy.SegmentBuildUnavailable). The step does not fall back to
+// downloads: that would replace the segments behind the admin's back.
+const CodeBuildUnavailable = "build_unavailable"
+
+// errBuildUnavailable is the error of a cell the step would build without
+// the capability.
+var errBuildUnavailable = errors.New("segments are built here, but this process cannot build them")
+
 // segmentSources returns the files a cell of the 5° grid is built from: the
 // source file of each catalogue area and the kept extract of each rectangle
 // among InputAreas, without repeats. missing names the first input area
@@ -362,6 +452,9 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 	}
 	if len(todo) == 0 {
 		return StepResult{NoWork: true}, nil
+	}
+	if in.Policy.SegmentBuildUnavailable {
+		return s.buildUnavailable(ctx, todo)
 	}
 	versions, err := InputVersions(ctx, s.cfg.DB, env, KindBRouterSegment, todo, areas)
 	if err != nil {
@@ -448,6 +541,29 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 		prog.report(int64(len(todo)), int64(len(todo)))
 	}
 	return s.recordSegments(ctx, rec, nil)
+}
+
+// buildUnavailable marks the cells the build would make failed with
+// CodeBuildUnavailable and returns the step's error. Their files stay: a
+// present cell keeps serving its file until a process that can build
+// replaces it.
+func (s *steps) buildUnavailable(ctx context.Context, todo []string) (StepResult, error) {
+	now := time.Now().UTC()
+	origin := OriginBuild
+	arts := make([]Artifact, 0, len(todo))
+	for _, id := range todo {
+		arts = append(arts, failedSegment(id, origin, CodeBuildUnavailable, nil, errBuildUnavailable, now))
+	}
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	if err := UpsertArtifacts(rctx, s.cfg.DB, arts); err != nil {
+		return StepResult{}, fmt.Errorf("record %s cells: %w", KindBRouterSegment, err)
+	}
+	slog.Warn("geodata: segments are built here, but this process lacks the segment build capability",
+		"cells", len(todo))
+	return StepResult{Stats: StepStats{Cells: len(todo)}}, &StepError{Code: CodeBuildUnavailable,
+		Params:  map[string]any{"step": string(StepBRouterSegments), "cells": len(todo)},
+		Message: fmt.Sprintf("%s for %d cells", errBuildUnavailable, len(todo))}
 }
 
 // segmentFileSize returns the size of the segment file of c (0 when there

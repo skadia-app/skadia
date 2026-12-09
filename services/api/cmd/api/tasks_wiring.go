@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -78,6 +80,35 @@ func capabilityConfiguredFunc(cfg *config.Config) func(string) bool {
 	return func(key string) bool {
 		state, ok := caps.Features[key]
 		return ok && state.Configured
+	}
+}
+
+// geodataSegmentBuildRetry is the wait after a failed recording of the
+// segment build capability.
+const geodataSegmentBuildRetry = time.Minute
+
+// recordGeodataSegmentBuild records whether this process, a task worker
+// that runs the geodata work, can build segments
+// (geodata.RecordSegmentBuild): every process answers the offered segment
+// modes from that record instead of its own configuration. A failure is
+// retried until it succeeds or ctx ends.
+func recordGeodataSegmentBuild(ctx context.Context, q geodata.Querier, configured func(string) bool, retry time.Duration) {
+	available := configured(capabilities.KeyBRouterSegmentBuild)
+	for {
+		err := geodata.RecordSegmentBuild(ctx, q, available)
+		if err == nil {
+			slog.Info("geodata: segment build capability recorded", "available", available)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Warn("geodata: recording the segment build capability failed", "error", err, "retry_in", retry)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
 	}
 }
 

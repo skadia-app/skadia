@@ -21,8 +21,10 @@ type segEnv struct {
 	downloads []osm.SegmentDownloadOptions
 	asked     [][]string
 	download  func(tiles []string, opts osm.SegmentDownloadOptions) []osm.SegmentOutcome
-	builds    []osm.SegmentCellBuild
-	build     func(b osm.SegmentCellBuild) (osm.SegmentCellResult, error)
+	// callErr fails a download call as a whole when it returns an error.
+	callErr func(opts osm.SegmentDownloadOptions) error
+	builds  []osm.SegmentCellBuild
+	build   func(b osm.SegmentCellBuild) (osm.SegmentCellResult, error)
 }
 
 func newSegEnv(t *testing.T, mode string) *segEnv {
@@ -33,6 +35,11 @@ func newSegEnv(t *testing.T, mode string) *segEnv {
 		DownloadSegments: func(_ context.Context, tiles []string, _ string, o osm.SegmentDownloadOptions) ([]osm.SegmentOutcome, error) {
 			e.asked = append(e.asked, slices.Clone(tiles))
 			e.downloads = append(e.downloads, o)
+			if e.callErr != nil {
+				if err := e.callErr(o); err != nil {
+					return nil, err
+				}
+			}
 			if e.download != nil {
 				return e.download(tiles, o), nil
 			}
@@ -206,6 +213,123 @@ func TestSegments_FailedCheckKeepsPresentCell(t *testing.T) {
 		if r.State != ArtifactPresent {
 			t.Fatalf("%s: %+v", id, r)
 		}
+	}
+}
+
+// putBuiltSegment records a present segment built here (hash version).
+func (e *segEnv) putBuiltSegment(cell string) {
+	e.h.t.Helper()
+	origin, size, version := OriginBuild, int64(2000), "3f9a0c"
+	if err := UpsertArtifacts(context.Background(), e.h.tx, []Artifact{{Kind: KindBRouterSegment, Cell: cell,
+		State: ArtifactPresent, Origin: &origin, InputVersion: &version, SizeBytes: &size}}); err != nil {
+		e.h.t.Fatal(err)
+	}
+}
+
+// After a switch from build to download, a segment built here is downloaded
+// without a condition in every pass (a conditional request would send the
+// local build's time and keep it), in a call of its own with Replace; the
+// other cells keep their conditional check.
+func TestSegments_DownloadReplacesSegmentsBuiltHere(t *testing.T) {
+	e := newSegEnv(t, BRouterModeDownload)
+	a := e.h.addArea("sg-switch", FeatureRoutingBRouter)
+	a.BBox = segBBox
+	v := segmentDownloadVersion(httpfetch.Validator{ETag: `"d1"`})
+	e.putSegment("E5_N45", ArtifactPresent, &v)
+	e.putBuiltSegment("E10_N45")
+	e.download = func(tiles []string, o osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellNotModified, Bytes: 3000, Validator: httpfetch.Validator{ETag: `"d1"`}}
+			if o.Replace {
+				out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellDownloaded, Bytes: 5000, Validator: httpfetch.Validator{ETag: `"u-` + id + `"`}}
+			}
+		}
+		return out
+	}
+
+	// A pass that checks upstream: the downloaded cell is asked
+	// conditionally, the built one replaced.
+	res, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev, Ops: []Op{OpRebuildOutdated}}})
+	if err != nil || !res.Wrote || res.Stats.VolumeBytes[tasks.VolumeBRouter] != 3000 {
+		t.Fatalf("check pass: %+v %v", res, err)
+	}
+	if len(e.downloads) != 2 || !slices.Equal(e.asked[0], []string{"E5_N45"}) || !slices.Equal(e.asked[1], []string{"E10_N45"}) {
+		t.Fatalf("asked %v", e.asked)
+	}
+	if o := e.downloads[0]; o.Replace || o.Check["E5_N45"].ETag != `"d1"` {
+		t.Fatalf("check call %+v", o)
+	}
+	if o := e.downloads[1]; !o.Replace || o.Check != nil {
+		t.Fatalf("replace call %+v", o)
+	}
+	r := e.segRows()["E10_N45"]
+	if r.State != ArtifactPresent || r.Origin == nil || *r.Origin != OriginDownload ||
+		storedValidator(r.InputVersion).ETag != `"u-E10_N45"` || *r.SizeBytes != 5000 {
+		t.Fatalf("replaced row: %+v", r)
+	}
+
+	// A pass that does not check upstream still replaces a built cell.
+	e.putBuiltSegment("E10_N45")
+	e.asked, e.downloads = nil, nil
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev}}); err != nil || !res.Wrote {
+		t.Fatalf("plain pass: %+v %v", res, err)
+	}
+	if len(e.downloads) != 1 || !e.downloads[0].Replace || !slices.Equal(e.asked[0], []string{"E10_N45"}) {
+		t.Fatalf("plain pass asked %v with %+v", e.asked, e.downloads)
+	}
+	// Then nothing is left to do.
+	e.asked, e.downloads = nil, nil
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev}}); err != nil || !res.NoWork {
+		t.Fatalf("after replacing: %+v %v", res, err)
+	}
+
+	// The admin's rebuild replaces everything in one call.
+	e.putBuiltSegment("E10_N45")
+	e.asked, e.downloads = nil, nil
+	if _, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev, Ops: []Op{OpRebuild}}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.downloads) != 1 || !e.downloads[0].Replace || len(e.asked[0]) != 2 {
+		t.Fatalf("rebuild asked %v with %+v", e.asked, e.downloads)
+	}
+}
+
+// A failed replacement keeps the built file and its row; a second call
+// failing as a whole does not hide the first call's downloads.
+func TestSegments_FailedReplacementKeepsBuiltSegment(t *testing.T) {
+	e := newSegEnv(t, BRouterModeDownload)
+	a := e.h.addArea("sg-switch-fail", FeatureRoutingBRouter)
+	a.BBox = segBBox
+	e.putBuiltSegment("E10_N45")
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		return []osm.SegmentOutcome{{Tile: tiles[0], Outcome: osm.CellDownloaded, Bytes: 5000, Validator: httpfetch.Validator{ETag: `"n"`}}}
+	}
+	e.callErr = func(o osm.SegmentDownloadOptions) error {
+		if o.Replace {
+			return errors.New("upstream down")
+		}
+		return nil
+	}
+	_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev}})
+	if stepCode(err) != CodeCellsFailed {
+		t.Fatalf("err = %v", err)
+	}
+	rows := e.segRows()
+	if r := rows["E5_N45"]; r.State != ArtifactPresent || storedValidator(r.InputVersion).ETag != `"n"` {
+		t.Fatalf("new cell: %+v", r)
+	}
+	if r := rows["E10_N45"]; r.State != ArtifactPresent || r.Origin == nil || *r.Origin != OriginBuild {
+		t.Fatalf("built cell: %+v", r)
+	}
+
+	// The replacement alone failing as a whole fails the step.
+	e.callErr = func(osm.SegmentDownloadOptions) error { return errors.New("upstream down") }
+	if _, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev}}); stepCode(err) != CodeStepFailed {
+		t.Fatalf("replacement only: %v", err)
+	}
+	if r := e.segRows()["E10_N45"]; r.State != ArtifactPresent || *r.Origin != OriginBuild {
+		t.Fatalf("built cell after the failed step: %+v", r)
 	}
 }
 
@@ -411,5 +535,72 @@ func TestSegments_BuildFailureKeepsTheExistingFile(t *testing.T) {
 	}
 	if r := e.segRows()["E10_N45"]; r.State != ArtifactPresent || r.SizeBytes == nil || *r.SizeBytes != 5000 {
 		t.Fatalf("row %+v", r)
+	}
+}
+
+// The capability of the process running the step changes between runs
+// while build stays stored: without it the step neither builds nor
+// downloads, it fails the cells it would build with build_unavailable and
+// keeps their files; once a run has the capability again it builds them.
+func TestSegments_BuildUnavailableBetweenRuns(t *testing.T) {
+	e := newSegEnv(t, BRouterModeBuild)
+	a := e.importedArea("sg-cap", AreaKindCatalog, recBBox, []string{"sg-cap"}, FeatureOSMData, FeatureRoutingBRouter)
+	e.writeFile("sg-cap"+SourceFileSuffix, 4000)
+	capable := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}
+	without := capable
+	without.SegmentBuildUnavailable = true
+
+	// Run 1, with the capability: built.
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: capable}); err != nil || !res.Wrote {
+		t.Fatalf("run 1: %+v %v", res, err)
+	}
+	built := filepath.Join(e.dirs.BRouter, "E10_N45.rd5")
+	before, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A new import makes the cell outdated; run 2 lacks the capability.
+	e.h.exec(`UPDATE geo_areas SET osm_generation = 2 WHERE id = $1`, a.ID)
+	a = e.h.area(a.ID)
+	res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: without})
+	if se, ok := errors.AsType[*StepError](err); !ok || se.Code != CodeBuildUnavailable || se.Params["cells"] != 1 {
+		t.Fatalf("run 2: %+v %v", res, err)
+	}
+	if len(e.builds) != 1 || len(e.downloads) != 0 {
+		t.Fatalf("run 2 built %d / downloaded %d times", len(e.builds), len(e.downloads))
+	}
+	if res.Wrote {
+		t.Fatalf("run 2 result %+v", res)
+	}
+	if after, err := os.ReadFile(built); err != nil || string(after) != string(before) {
+		t.Fatalf("file after run 2: %q %v", after, err)
+	}
+	r := e.segRows()["E10_N45"]
+	if r.State != ArtifactFailed || r.Error == nil || r.Error.Code != CodeBuildUnavailable {
+		t.Fatalf("row after run 2: %+v %+v", r, r.Error)
+	}
+
+	// Run 3 has the capability again: the failed cell is built.
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: capable}); err != nil || !res.Wrote {
+		t.Fatalf("run 3: %+v %v", res, err)
+	}
+	if r := e.segRows()["E10_N45"]; r.State != ArtifactPresent || len(e.builds) != 2 {
+		t.Fatalf("row after run 3: %+v, builds %d", r, len(e.builds))
+	}
+}
+
+// Without the capability and nothing to build, the step has no work and
+// reports no failure.
+func TestSegments_BuildUnavailableWithoutWork(t *testing.T) {
+	e := newSegEnv(t, BRouterModeBuild)
+	a := e.importedArea("sg-cap-idle", AreaKindCatalog, recBBox, []string{"sg-cap-idle"}, FeatureOSMData, FeatureRoutingBRouter)
+	e.writeFile("sg-cap-idle"+SourceFileSuffix, 4000)
+	if _, err := e.run(StepBRouterSegments, StepInput{Area: a}); err != nil {
+		t.Fatal(err)
+	}
+	without := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild, SegmentBuildUnavailable: true}
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: without}); err != nil || !res.NoWork {
+		t.Fatalf("current cells without the capability: %+v %v", res, err)
 	}
 }
