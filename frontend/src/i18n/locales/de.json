@@ -11090,7 +11090,62 @@
       "stopped": "Das Berechnen wurde unterbrochen. Der nächste Lauf setzt es fort."
     },
     "prefillFeatureNotOffered_one": "Dieser Server bietet die Funktion „{{features}}“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
-    "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht."
+    "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
+    "requests": {
+      "rectangle": "Ausschnitt",
+      "bboxText": "von {{minLon}}, {{minLat}} bis {{maxLon}}, {{maxLat}} (Länge, Breite)",
+      "status": {
+        "pending": "Offen",
+        "approved": "Angenommen",
+        "declined": "Abgelehnt"
+      },
+      "button": "Gebiet anfragen",
+      "section": {
+        "title": "Gebiet anfragen",
+        "description": "Fehlt dir ein Gebiet für deine Auswertungen oder die Routenplanung? Frage es bei den Admins dieses Servers an. Sie entscheiden und richten das Gebiet ein.",
+        "pendingCount": "Offene Anfragen: {{pending}} von {{max}}",
+        "limitReached": "Du hast {{max}} offene Anfragen. Ziehe eine zurück oder warte auf die Entscheidung der Admins, bevor du eine weitere stellst.",
+        "disabled": "Neue Anfragen sind auf diesem Server derzeit ausgeschaltet.",
+        "listTitle": "Deine Anfragen",
+        "loadError": "Die Anfragen konnten nicht geladen werden."
+      },
+      "list": {
+        "createdAt": "Angefragt am {{date}}",
+        "decidedAt": "Entschieden am {{date}}",
+        "features": "Funktionen: {{features}}",
+        "yourNote": "Deine Notiz: {{note}}",
+        "decisionNote": "Hinweis der Admins: {{note}}",
+        "approvedPreparing": "Das Gebiet „{{label}}“ wird eingerichtet.",
+        "approvedReady": "Das Gebiet „{{label}}“ ist eingerichtet.",
+        "approvedFailed": "Das Gebiet „{{label}}“ konnte nicht eingerichtet werden. Die Admins können es erneut versuchen; sprich sie bei Bedarf an.",
+        "approvedNoArea": "Die Admins haben die Anfrage angenommen.",
+        "withdraw": "Zurückziehen",
+        "withdrawLabel": "Anfrage für {{name}} zurückziehen",
+        "withdrawn": "Anfrage zurückgezogen",
+        "withdrawFailed": "Die Anfrage konnte nicht zurückgezogen werden."
+      },
+      "dialog": {
+        "title": "Region anfragen",
+        "intro": "Zeichne den Ausschnitt, für den du Geodaten brauchst. Die Admins entscheiden darüber, und du bekommst eine Benachrichtigung.",
+        "note": "Notiz für die Admins (optional)",
+        "notePlaceholder": "Wofür brauchst du die Daten?",
+        "noteHint": "Den Ausschnitt und die Notiz sehen nur die Admins.",
+        "submit": "Anfrage senden",
+        "sent": "Anfrage gesendet",
+        "sentMessage": "Du bekommst eine Benachrichtigung, sobald die Admins entschieden haben."
+      },
+      "errors": {
+        "limit": "Du hast schon {{max}} offene Anfragen. Ziehe eine zurück oder warte auf die Entscheidung der Admins.",
+        "duplicate": "Du hast für diese Region oder diesen Ausschnitt schon eine offene Anfrage.",
+        "featuresAvailable": "Für dieses Gebiet gibt es schon alles, was du angefragt hast: {{features}}. Wähle eine Funktion, die noch fehlt.",
+        "rate": "Du hast in den letzten 24 Stunden schon sehr viele Anfragen gestellt. Versuche es später erneut.",
+        "disabled": "Neue Anfragen sind auf diesem Server derzeit ausgeschaltet.",
+        "notFound": "Die Anfrage gibt es nicht mehr.",
+        "notPending": "Die Anfrage wurde inzwischen entschieden oder zurückgezogen.",
+        "areaNotFound": "Dieses Gebiet gibt es nicht mehr oder es wird gerade entfernt. Wähle ein anderes.",
+        "noteTooLong": "Die Notiz ist zu lang. Sie darf höchstens {{max}} Zeichen haben."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Geplante Aufgaben",

@@ -15,6 +15,7 @@ import {
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useUser } from '@/providers/UserProvider'
+import AreaRequestsSection from './AreaRequestsSection'
 import { areaName, formatDate } from './geodataLabels'
 
 /** Link target of the admin hint: the Daten sub-tab. */
@@ -74,58 +75,61 @@ export default function AvailableRegions() {
   const routingLabel = t('geodata.available.routing')
 
   return (
-    <SettingsSection title={t('geodata.available.title')} description={t('geodata.available.description')}>
-      {isLoading ? (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('common.loading')}</p>
-      ) : isError ? (
-        <p className="text-sm text-amber-600 dark:text-amber-400">{t('geodata.available.loadError')}</p>
-      ) : areas.length === 0 ? (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('geodata.available.empty')}</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
-                <th scope="col" className="text-left font-medium pb-2 pr-4">
-                  {t('geodata.available.area')}
-                </th>
-                <th scope="col" className="text-center font-medium pb-2 px-4">
-                  {analysisLabel}
-                </th>
-                <th scope="col" className="text-center font-medium pb-2 px-4">
-                  {routingLabel}
-                </th>
-                <th scope="col" className="text-left font-medium pb-2 pl-4">
-                  {t('geodata.available.asOf')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {areas.map(({ area, name }, i) => (
-                <tr
-                  // Labels are not unique (two rectangles may share one), and users get no ids.
-                  key={`${area.label}-${i}`}
-                  className="border-b last:border-0 border-neutral-100 dark:border-neutral-800/60"
-                >
-                  <th scope="row" className="text-left font-medium py-2 pr-4 text-neutral-900 dark:text-neutral-100">
-                    {name}
+    <>
+      <SettingsSection title={t('geodata.available.title')} description={t('geodata.available.description')}>
+        {isLoading ? (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('common.loading')}</p>
+        ) : isError ? (
+          <p className="text-sm text-amber-600 dark:text-amber-400">{t('geodata.available.loadError')}</p>
+        ) : areas.length === 0 ? (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('geodata.available.empty')}</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
+                  <th scope="col" className="text-left font-medium pb-2 pr-4">
+                    {t('geodata.available.area')}
                   </th>
-                  <td className="py-2 px-4 text-center">
-                    <Availability ok={area.features.includes('osm_data')} label={analysisLabel} />
-                  </td>
-                  <td className="py-2 px-4 text-center">
-                    <Availability ok={area.features.some(f => ROUTING_FEATURES.includes(f))} label={routingLabel} />
-                  </td>
-                  <td className="py-2 pl-4 text-neutral-500 dark:text-neutral-400 tabular-nums">
-                    {formatDate(area.source_timestamp)}
-                  </td>
+                  <th scope="col" className="text-center font-medium pb-2 px-4">
+                    {analysisLabel}
+                  </th>
+                  <th scope="col" className="text-center font-medium pb-2 px-4">
+                    {routingLabel}
+                  </th>
+                  <th scope="col" className="text-left font-medium pb-2 pl-4">
+                    {t('geodata.available.asOf')}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </SettingsSection>
+              </thead>
+              <tbody>
+                {areas.map(({ area, name }, i) => (
+                  <tr
+                    // Labels are not unique (two rectangles may share one), and users get no ids.
+                    key={`${area.label}-${i}`}
+                    className="border-b last:border-0 border-neutral-100 dark:border-neutral-800/60"
+                  >
+                    <th scope="row" className="text-left font-medium py-2 pr-4 text-neutral-900 dark:text-neutral-100">
+                      {name}
+                    </th>
+                    <td className="py-2 px-4 text-center">
+                      <Availability ok={area.features.includes('osm_data')} label={analysisLabel} />
+                    </td>
+                    <td className="py-2 px-4 text-center">
+                      <Availability ok={area.features.some(f => ROUTING_FEATURES.includes(f))} label={routingLabel} />
+                    </td>
+                    <td className="py-2 pl-4 text-neutral-500 dark:text-neutral-400 tabular-nums">
+                      {formatDate(area.source_timestamp)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SettingsSection>
+      <AreaRequestsSection />
+    </>
   )
 }
 

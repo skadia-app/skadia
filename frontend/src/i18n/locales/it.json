@@ -11090,7 +11090,62 @@
       "stopped": "Il calcolo è stato interrotto. La prossima esecuzione lo riprende."
     },
     "prefillFeatureNotOffered_one": "Questo server non offre la funzione «{{features}}». Una nuova zona quindi non ne fornisce i dati.",
-    "prefillFeatureNotOffered_other": "Questo server non offre queste funzioni: {{features}}. Una nuova zona quindi non ne fornisce i dati."
+    "prefillFeatureNotOffered_other": "Questo server non offre queste funzioni: {{features}}. Una nuova zona quindi non ne fornisce i dati.",
+    "requests": {
+      "rectangle": "Ritaglio",
+      "bboxText": "da {{minLon}}, {{minLat}} a {{maxLon}}, {{maxLat}} (longitudine, latitudine)",
+      "status": {
+        "pending": "In attesa",
+        "approved": "Accettata",
+        "declined": "Rifiutata"
+      },
+      "button": "Richiedi una zona",
+      "section": {
+        "title": "Richiedi una zona",
+        "description": "Ti manca una zona per le tue analisi o per la pianificazione dei percorsi? Chiedila agli amministratori di questo server. Loro decidono e configurano la zona.",
+        "pendingCount": "Richieste in attesa: {{pending}} su {{max}}",
+        "limitReached": "Hai {{max}} richieste in attesa. Ritirane una o aspetta la decisione degli amministratori prima di farne un'altra.",
+        "disabled": "Le nuove richieste sono attualmente disattivate su questo server.",
+        "listTitle": "Le tue richieste",
+        "loadError": "Impossibile caricare le richieste."
+      },
+      "list": {
+        "createdAt": "Richiesta il {{date}}",
+        "decidedAt": "Decisa il {{date}}",
+        "features": "Funzioni: {{features}}",
+        "yourNote": "La tua nota: {{note}}",
+        "decisionNote": "Nota degli amministratori: {{note}}",
+        "approvedPreparing": "La zona «{{label}}» è in fase di configurazione.",
+        "approvedReady": "La zona «{{label}}» è configurata.",
+        "approvedFailed": "Non è stato possibile configurare la zona «{{label}}». Gli amministratori possono riprovare; contattali se serve.",
+        "approvedNoArea": "Gli amministratori hanno accettato la richiesta.",
+        "withdraw": "Ritira",
+        "withdrawLabel": "Ritira la richiesta per {{name}}",
+        "withdrawn": "Richiesta ritirata",
+        "withdrawFailed": "Impossibile ritirare la richiesta."
+      },
+      "dialog": {
+        "title": "Richiedi una regione",
+        "intro": "Disegna il ritaglio per cui ti servono geodati. Gli amministratori decidono e tu riceverai una notifica.",
+        "note": "Nota per gli amministratori (facoltativa)",
+        "notePlaceholder": "Per che cosa ti servono i dati?",
+        "noteHint": "Solo gli amministratori vedono il ritaglio e la nota.",
+        "submit": "Invia richiesta",
+        "sent": "Richiesta inviata",
+        "sentMessage": "Riceverai una notifica non appena gli amministratori avranno deciso."
+      },
+      "errors": {
+        "limit": "Hai già {{max}} richieste in attesa. Ritirane una o aspetta la decisione degli amministratori.",
+        "duplicate": "Hai già una richiesta in attesa per questa regione o questo ritaglio.",
+        "featuresAvailable": "Questa zona ha già tutto ciò che hai richiesto: {{features}}. Scegli una funzione che manca ancora.",
+        "rate": "Hai fatto molte richieste nelle ultime 24 ore. Riprova più tardi.",
+        "disabled": "Le nuove richieste sono attualmente disattivate su questo server.",
+        "notFound": "La richiesta non esiste più.",
+        "notPending": "Nel frattempo la richiesta è stata decisa o ritirata.",
+        "areaNotFound": "Questa zona non esiste più o è in fase di rimozione. Scegline un'altra.",
+        "noteTooLong": "La nota è troppo lunga. Può avere al massimo {{max}} caratteri."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Operazioni pianificate",

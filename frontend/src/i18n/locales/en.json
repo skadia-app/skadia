@@ -11090,7 +11090,62 @@
       "stopped": "Computing them was interrupted. The next run continues it."
     },
     "prefillFeatureNotOffered_one": "This server does not offer the function “{{features}}”. A new area therefore does not provide its data.",
-    "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data."
+    "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data.",
+    "requests": {
+      "rectangle": "Section",
+      "bboxText": "from {{minLon}}, {{minLat}} to {{maxLon}}, {{maxLat}} (longitude, latitude)",
+      "status": {
+        "pending": "Open",
+        "approved": "Approved",
+        "declined": "Declined"
+      },
+      "button": "Request an area",
+      "section": {
+        "title": "Request an area",
+        "description": "Missing an area for your analyses or route planning? Ask the admins of this server for it. They decide and set the area up.",
+        "pendingCount": "Open requests: {{pending}} of {{max}}",
+        "limitReached": "You have {{max}} open requests. Withdraw one or wait for the admins to decide before you make another.",
+        "disabled": "New requests are currently turned off on this server.",
+        "listTitle": "Your requests",
+        "loadError": "The requests could not be loaded."
+      },
+      "list": {
+        "createdAt": "Requested on {{date}}",
+        "decidedAt": "Decided on {{date}}",
+        "features": "Functions: {{features}}",
+        "yourNote": "Your note: {{note}}",
+        "decisionNote": "Note from the admins: {{note}}",
+        "approvedPreparing": "The area \"{{label}}\" is being set up.",
+        "approvedReady": "The area \"{{label}}\" is set up.",
+        "approvedFailed": "The area \"{{label}}\" could not be set up. The admins can try again; contact them if needed.",
+        "approvedNoArea": "The admins approved the request.",
+        "withdraw": "Withdraw",
+        "withdrawLabel": "Withdraw the request for {{name}}",
+        "withdrawn": "Request withdrawn",
+        "withdrawFailed": "The request could not be withdrawn."
+      },
+      "dialog": {
+        "title": "Request a region",
+        "intro": "Draw the section you need geodata for. The admins decide on it, and you will get a notification.",
+        "note": "Note for the admins (optional)",
+        "notePlaceholder": "What do you need the data for?",
+        "noteHint": "Only the admins see the section and the note.",
+        "submit": "Send request",
+        "sent": "Request sent",
+        "sentMessage": "You will get a notification as soon as the admins have decided."
+      },
+      "errors": {
+        "limit": "You already have {{max}} open requests. Withdraw one or wait for the admins to decide.",
+        "duplicate": "You already have an open request for this region or section.",
+        "featuresAvailable": "This area already has everything you requested: {{features}}. Choose a function that is still missing.",
+        "rate": "You have made a lot of requests in the last 24 hours. Try again later.",
+        "disabled": "New requests are currently turned off on this server.",
+        "notFound": "The request no longer exists.",
+        "notPending": "The request has been decided or withdrawn in the meantime.",
+        "areaNotFound": "This area no longer exists or is being removed. Choose another one.",
+        "noteTooLong": "The note is too long. It may have at most {{max}} characters."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Scheduled tasks",
