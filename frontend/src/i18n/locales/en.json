@@ -8486,7 +8486,10 @@
         "running": "running – {{processed}} of {{total}} processed",
         "runningPreparing": "running – finding activities …",
         "completed": "finished",
-        "failed": "failed"
+        "failed": "failed",
+        "cancelled": "cancelled",
+        "skipped": "skipped",
+        "loadError": "The state of the reprocessing could not be loaded."
       },
       "planDialog": {
         "onceDescription": "Reprocessing runs once at the chosen time, with the settings of this page.",
@@ -10166,12 +10169,14 @@
       "not_running": "The run has already ended.",
       "not_cancellable": "This run cannot be cancelled.",
       "run_now_refused": "The task cannot be started right now.",
-      "run_now_not_offered": "This schedule only runs after map data updates and cannot be started by hand.",
+      "run_now_not_offered": "This schedule only runs on its event and cannot be started by hand.",
       "run_at_in_past": "The time lies in the past. Choose a later one.",
       "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
       "body_too_large": "The request is too large.",
       "unexpected": "Unexpected error. Please try again.",
-      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies."
+      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies.",
+      "feature_unavailable": "This feature is currently not available on this server. Choose a different scope.",
+      "invalid_selection": "The selection is invalid or too large. Choose fewer activities or a different filter."
     },
     "skipReasons": {
       "locked": "Another instance is doing this work right now.",
@@ -11074,7 +11079,9 @@
     "afterMapUpdates": {
       "label": "Reprocess affected activities after map data updates",
       "hint": "When the server loads new map data, your activities in the changed areas are reprocessed from their original files, at most once a day. Only the map-related analyses are renewed, such as summits, places and path surfaces. With many activities this can take a while.",
-      "saveFailed": "The setting could not be saved."
+      "saveFailed": "The setting could not be saved.",
+      "lastRunTime": "Last run: {{time}}",
+      "lastRunStatus": "Last run: {{time}} · {{status}}"
     },
     "errors": {
       "schedule_limit": "You have reached the maximum number of scheduled tasks. Delete one before you plan a new one.",
@@ -11086,7 +11093,7 @@
       "once_too_close": "This time is too close to another run of this task. Choose a later one.",
       "once_too_close_one": "This time is too close to another run of this task. Keep at least {{count}} hour apart.",
       "once_too_close_other": "This time is too close to another run of this task. Keep at least {{count}} hours apart.",
-      "event_schedule_exists": "Reprocessing after map data updates is already switched on.",
+      "event_schedule_exists": "Reprocessing after map data updates already exists. The page has been refreshed.",
       "rate_limited": "This task ran only recently. Please try again later."
     }
   }

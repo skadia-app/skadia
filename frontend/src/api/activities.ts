@@ -202,7 +202,8 @@ export async function startRecomputeAll(filter?: ReprocessFilter): Promise<Recom
 
 /** Progress of the user's latest recompute (or of the run of `schedule_id`). */
 export interface RecomputeRunStatus {
-  status: 'running' | 'completed' | 'failed'
+  /** `skipped`: the run found nothing to do; its reason is the `message_code` (e.g. `no_matching_scope`). */
+  status: 'running' | 'completed' | 'failed' | 'skipped'
   job_id: string
   schedule_id: string | null
   /** Activities recomputed so far. */
@@ -212,7 +213,11 @@ export interface RecomputeRunStatus {
   total: number
   started_at: string
   finished_at?: string | null
-  /** i18n key of the run's message, e.g. `workshopOperations.reprocess.run.tooManyFailures`. */
+  /**
+   * Message of the run: an i18n key (e.g. `workshopOperations.reprocess.run.tooManyFailures`),
+   * an engine code of a run the scheduler ended (`cancelled`, `timeout`, `disk_low`, …),
+   * or the reason of a skipped run.
+   */
   message_code?: string | null
 }
 

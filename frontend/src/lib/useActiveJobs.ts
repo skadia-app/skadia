@@ -38,6 +38,22 @@ export function invalidateGeodataAreaQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['dem-region-status'] })
 }
 
+/** Whether the job is a run of the recompute that users start or schedule. */
+export function isUserRecomputeJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
+  return job.job_type === 'activity_recompute_all' || job.task_key === 'activities.recompute'
+}
+
+/**
+ * Refreshes what shows a user's recompute runs (the status of the reprocess
+ * page, the schedules and the run history); those views do not poll while
+ * nothing runs, so a run that starts or ends is announced here.
+ */
+export function invalidateRecomputeRunQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: ['recompute-status'] })
+  queryClient.invalidateQueries({ queryKey: ['user-task-schedules'] })
+  queryClient.invalidateQueries({ queryKey: ['user-task-runs'] })
+}
+
 export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: ActiveJob) {
   if (isGeodataAreaJob(job)) {
     invalidateGeodataAreaQueries(queryClient)
@@ -90,6 +106,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
 
   if (
     job.job_type === 'activity_recompute_all' ||
+    job.job_type === 'activity_derived_refresh' ||
     job.job_type === 'backfill_activity_enrichments' ||
     job.job_type === 'data_import_enrichment'
   ) {
@@ -98,6 +115,10 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     // Bulk reprocessing reruns lift detection on all activities — broadcast-invalidate.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates'] })
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    if (job.job_type === 'activity_derived_refresh') {
+      // Gear assignments are among the derived data this refresh rewrites.
+      queryClient.invalidateQueries({ queryKey: ['gear'] })
+    }
     if (job.entity_id) {
       queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
@@ -198,6 +219,11 @@ export function useActiveJobs() {
         const started = job.status === 'running' && !wasRunning
         const failed = wasRunning && job.status === 'failed'
         if (started || failed) invalidateGeodataAreaQueries(queryClient)
+      }
+      if (initializedRef.current && isUserRecomputeJob(job)) {
+        const started = job.status === 'running' && !wasRunning
+        const ended = job.status !== 'running' && (wasRunning || !prevJob)
+        if (started || ended) invalidateRecomputeRunQueries(queryClient)
       }
     }
 

@@ -8486,7 +8486,10 @@
         "running": "en cours – {{processed}} sur {{total}} traitées",
         "runningPreparing": "en cours – recherche des activités …",
         "completed": "terminé",
-        "failed": "échoué"
+        "failed": "échoué",
+        "cancelled": "annulé",
+        "skipped": "ignoré",
+        "loadError": "L'état du reprocessing n'a pas pu être chargé."
       },
       "planDialog": {
         "onceDescription": "Le reprocessing s'exécute une fois à l'heure choisie, avec les réglages de cette page.",
@@ -10166,12 +10169,14 @@
       "not_running": "L'exécution est déjà terminée.",
       "not_cancellable": "Cette exécution ne peut pas être annulée.",
       "run_now_refused": "La tâche ne peut pas être lancée pour le moment.",
-      "run_now_not_offered": "Cette planification ne s'exécute qu'après les mises à jour des données cartographiques et ne peut pas être lancée manuellement.",
+      "run_now_not_offered": "Cette planification ne s'exécute que lors de son événement et ne peut pas être lancée manuellement.",
       "run_at_in_past": "Cette heure est déjà passée. Choisis-en une plus tardive.",
       "engine_unavailable": "Aucun job d'arrière-plan ne tourne sur ce serveur pour le moment. Réessaie plus tard.",
       "body_too_large": "La requête est trop volumineuse.",
       "unexpected": "Erreur inattendue. Réessaie.",
-      "schedule_kind_not_offered": "Cette tâche ne peut pas être planifiée ainsi. Choisis l'une des fréquences proposées."
+      "schedule_kind_not_offered": "Cette tâche ne peut pas être planifiée ainsi. Choisis l'une des fréquences proposées.",
+      "feature_unavailable": "Cette fonction n'est pas disponible sur ce serveur pour le moment. Choisis un autre périmètre.",
+      "invalid_selection": "La sélection est invalide ou trop grande. Choisis moins d'activités ou un autre filtre."
     },
     "skipReasons": {
       "locked": "Une autre instance effectue ce travail en ce moment.",
@@ -11074,7 +11079,9 @@
     "afterMapUpdates": {
       "label": "Reprocesser les activités concernées après les mises à jour des données cartographiques",
       "hint": "Quand le serveur charge de nouvelles données cartographiques, tes activités dans les zones modifiées sont reprocessées à partir des fichiers originaux, au plus une fois par jour. Seules les analyses liées à la carte sont renouvelées, comme les sommets, les lieux et les revêtements. Avec beaucoup d’activités, cela peut prendre un moment.",
-      "saveFailed": "Le réglage n’a pas pu être enregistré."
+      "saveFailed": "Le réglage n’a pas pu être enregistré.",
+      "lastRunTime": "Dernière exécution : {{time}}",
+      "lastRunStatus": "Dernière exécution : {{time}} · {{status}}"
     },
     "errors": {
       "schedule_limit": "Tu as atteint le nombre maximal de tâches planifiées. Supprimes-en une avant d’en planifier une nouvelle.",
@@ -11086,7 +11093,7 @@
       "once_too_close": "Ce moment est trop proche d’une autre exécution de cette tâche. Choisis-en un plus tard.",
       "once_too_close_one": "Ce moment est trop proche d’une autre exécution de cette tâche. Garde au moins {{count}} heure d’écart.",
       "once_too_close_other": "Ce moment est trop proche d’une autre exécution de cette tâche. Garde au moins {{count}} heures d’écart.",
-      "event_schedule_exists": "Le reprocessing après les mises à jour des données cartographiques est déjà activé.",
+      "event_schedule_exists": "Le reprocessing après les mises à jour des données cartographiques existe déjà. La page a été actualisée.",
       "rate_limited": "Cette tâche vient de s’exécuter. Réessaie plus tard."
     }
   }

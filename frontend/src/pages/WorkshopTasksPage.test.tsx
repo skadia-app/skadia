@@ -5,8 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import type { TaskRun, UserTaskInfo, UserTaskSchedule } from '@/api/tasks'
-import { USER_TASK_SCHEDULES_QUERY_KEY } from '@/components/tasks/PlanRecomputeDialog'
+import { USER_TASK_SCHEDULES_QUERY_KEY, type TaskRun, type UserTaskInfo, type UserTaskSchedule } from '@/api/tasks'
 
 const api = vi.hoisted(() => ({
   fetchUserTasks: vi.fn(),
@@ -43,7 +42,7 @@ vi.mock('@/lib/toast', async importOriginal => ({
   useToast: () => ({ addToast: api.addToast, removeToast: vi.fn(), clearGroup: vi.fn(), toasts: [] }),
 }))
 
-import WorkshopTasksPage from './WorkshopTasksPage'
+import WorkshopTasksPage, { ACTIVE_POLL_MS, ERROR_POLL_MS, pollInterval } from './WorkshopTasksPage'
 
 const RECOMPUTE_TASK: UserTaskInfo = {
   key: 'activities.recompute',
@@ -318,9 +317,7 @@ describe('WorkshopTasksPage', () => {
     })
 
     it('keeps the state and shows an error when saving fails', async () => {
-      api.createUserTaskSchedule.mockRejectedValue(
-        new ApiError(409, '', { error: 'event_schedule_exists', message: 'english' }),
-      )
+      api.createUserTaskSchedule.mockRejectedValue(new ApiError(429, '', { error: 'rate_limited', message: 'english' }))
       const user = userEvent.setup()
       renderPage()
 
@@ -331,11 +328,133 @@ describe('WorkshopTasksPage', () => {
         expect(api.addToast).toHaveBeenCalledWith({
           type: 'error',
           title: 'Die Einstellung konnte nicht gespeichert werden.',
-          message: 'Das Neuauswerten nach Kartenupdates ist bereits eingeschaltet.',
+          message: 'Diese Aufgabe lief gerade erst. Bitte versuche es später erneut.',
           duration: 0,
         }),
       )
       expect(switchControl()).toHaveAttribute('aria-checked', 'false')
+    })
+
+    it('switches on the schedule another tab created instead of reporting a conflict', async () => {
+      api.createUserTaskSchedule.mockRejectedValue(
+        new ApiError(409, '', { error: 'event_schedule_exists', message: 'english' }),
+      )
+      api.fetchUserTaskSchedules.mockResolvedValueOnce([]).mockResolvedValue([{ ...EVENT_SCHEDULE, enabled: false }])
+      api.updateUserTaskSchedule.mockImplementation(async () => {
+        api.fetchUserTaskSchedules.mockResolvedValue([EVENT_SCHEDULE])
+        return EVENT_SCHEDULE
+      })
+      const user = userEvent.setup()
+      renderPage()
+
+      await waitFor(() => expect(switchControl()).toBeEnabled())
+      await user.click(switchControl())
+
+      await waitFor(() => expect(api.updateUserTaskSchedule).toHaveBeenCalledWith('sched-event', { enabled: true }))
+      expect(api.addToast).not.toHaveBeenCalled()
+      await waitFor(() => expect(switchControl()).toHaveAttribute('aria-checked', 'true'))
+    })
+
+    it('accepts an event schedule that is already on without a second save', async () => {
+      api.createUserTaskSchedule.mockRejectedValue(new ApiError(409, '', { error: 'event_schedule_exists' }))
+      api.fetchUserTaskSchedules.mockResolvedValueOnce([]).mockResolvedValue([EVENT_SCHEDULE])
+      const user = userEvent.setup()
+      renderPage()
+
+      await waitFor(() => expect(switchControl()).toBeEnabled())
+      await user.click(switchControl())
+
+      await waitFor(() => expect(switchControl()).toHaveAttribute('aria-checked', 'true'))
+      expect(api.updateUserTaskSchedule).not.toHaveBeenCalled()
+      expect(api.addToast).not.toHaveBeenCalled()
+    })
+
+    it('says so when the existing schedule cannot be found after a conflict', async () => {
+      api.createUserTaskSchedule.mockRejectedValue(new ApiError(409, '', { error: 'event_schedule_exists' }))
+      const user = userEvent.setup()
+      renderPage()
+
+      await waitFor(() => expect(switchControl()).toBeEnabled())
+      await user.click(switchControl())
+
+      await waitFor(() =>
+        expect(api.addToast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'error',
+            message: 'Das Neuauswerten nach Kartenupdates gibt es schon. Die Seite wurde aktualisiert.',
+          }),
+        ),
+      )
+    })
+
+    it('shows why the last run skipped or failed', async () => {
+      api.fetchUserTaskSchedules.mockResolvedValue([
+        {
+          ...EVENT_SCHEDULE,
+          last_run_at: '2025-12-01T03:00:00Z',
+          last_status: 'skipped',
+          last_error: 'no_matching_scope',
+        },
+      ])
+      const view = renderPage()
+
+      expect(await screen.findByText(/Letzter Lauf: .* · Übersprungen/)).toBeInTheDocument()
+      expect(screen.getByText(/Der gewählte Umfang nutzt keine Kartendaten/)).toBeInTheDocument()
+
+      api.fetchUserTaskSchedules.mockResolvedValue([
+        {
+          ...EVENT_SCHEDULE,
+          last_run_at: '2025-12-02T03:00:00Z',
+          last_status: 'failed',
+          last_message_code: 'workshopOperations.reprocess.run.scopeUnavailable',
+        },
+      ])
+      await view.queryClient.invalidateQueries({ queryKey: USER_TASK_SCHEDULES_QUERY_KEY })
+
+      expect(await screen.findByText(/Letzter Lauf: .* · Fehlgeschlagen/)).toBeInTheDocument()
+      expect(screen.getByText(/Neu verarbeiten war nicht möglich/)).toBeInTheDocument()
+    })
+
+    it('links the hint and, when the task is off, the reason to the switch', async () => {
+      api.fetchUserTasks.mockResolvedValue([
+        { ...RECOMPUTE_TASK, enabled: false, disabled_reason_code: 'server_config' },
+      ])
+      renderPage()
+
+      await screen.findByText(/aus den Originaldateien neu ausgewertet/)
+      await waitFor(() => expect(switchControl()).toBeDisabled())
+      const described = (switchControl().getAttribute('aria-describedby') ?? '').split(' ')
+      expect(described).toHaveLength(2)
+      const texts = described.map(id => document.getElementById(id)?.textContent ?? '')
+      expect(texts[0]).toMatch(/aus den Originaldateien neu ausgewertet/)
+      expect(texts[1]).not.toBe('')
+    })
+
+    it('still lets a switched-on schedule be switched off while the task is off', async () => {
+      api.fetchUserTasks.mockResolvedValue([{ ...RECOMPUTE_TASK, enabled: false }])
+      api.fetchUserTaskSchedules.mockResolvedValue([EVENT_SCHEDULE])
+      api.updateUserTaskSchedule.mockResolvedValue({ ...EVENT_SCHEDULE, enabled: false })
+      const user = userEvent.setup()
+      renderPage()
+
+      await waitFor(() => expect(switchControl()).toHaveAttribute('aria-checked', 'true'))
+      expect(switchControl()).toBeEnabled()
+      await user.click(switchControl())
+
+      expect(api.updateUserTaskSchedule).toHaveBeenCalledWith('sched-event', { enabled: false })
+    })
+
+    it('shows a load error with a retry when the tasks cannot be loaded', async () => {
+      api.fetchUserTasks.mockRejectedValueOnce(new ApiError(503, '')).mockResolvedValue([RECOMPUTE_TASK])
+      const user = userEvent.setup()
+      renderPage()
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Aufgaben konnten nicht geladen werden.')
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+      await user.click(within(alert).getByRole('button', { name: 'Erneut versuchen' }))
+
+      await waitFor(() => expect(switchControl()).toBeInTheDocument())
     })
 
     it('is not shown when the task cannot follow map data updates', async () => {
@@ -401,5 +520,22 @@ describe('WorkshopTasksPage', () => {
         }),
       )
     })
+  })
+})
+
+describe('pollInterval', () => {
+  it('does not poll while nothing is active', () => {
+    expect(pollInterval(false, false)).toBe(false)
+    expect(pollInterval(false, true)).toBe(false)
+  })
+
+  it('polls an active run, slower the more pages it reloads', () => {
+    expect(pollInterval(true, false)).toBe(ACTIVE_POLL_MS)
+    expect(pollInterval(true, false, 4)).toBe(ACTIVE_POLL_MS * 4)
+    expect(pollInterval(true, false, 0)).toBe(ACTIVE_POLL_MS)
+  })
+
+  it('backs off after a failed refresh of an active run', () => {
+    expect(pollInterval(true, true, 3)).toBe(ERROR_POLL_MS)
   })
 })
