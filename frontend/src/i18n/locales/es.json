@@ -3198,7 +3198,8 @@
       "applyToAllTitle": "Aplicar la regla a todas las actividades",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Las reglas del sistema no se pueden eliminar",
-      "deleteRule": "Eliminar regla"
+      "deleteRule": "Eliminar regla",
+      "warningAt": "última: {{time}}"
     },
     "summary": {
       "if": "SI",
@@ -3225,7 +3226,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtual",
         "set_commute": "Desplazamiento",
-        "set_field": "Definir campo"
+        "set_field": "Definir campo",
+        "run_task": "Iniciar tarea"
       },
       "fields": {
         "sport_type": "Tipo de deporte",
@@ -3349,7 +3351,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Sensación"
-      }
+      },
+      "unknownSchedule": "programación no encontrada"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Un equipo de esta regla se omitió porque ya no está disponible. Revisa la acción.",
+      "task_not_found": "La tarea programada de esta regla ya no existe o no pertenece a tu cuenta. Elige otra.",
+      "task_disabled": "La tarea programada de esta regla está desactivada. Actívala en el Taller; de lo contrario la regla no inicia nada.",
+      "task_not_startable": "La tarea de esta regla no se puede iniciar (por eventos, retirada o desactivada en el servidor). Elige otra programación.",
+      "unknown": "La regla notificó un aviso en su última ejecución."
     }
   },
   "tagsPage": {

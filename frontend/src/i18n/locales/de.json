@@ -3198,7 +3198,8 @@
       "applyToAllTitle": "Regel auf alle Aktivitäten anwenden",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "System-Regeln können nicht gelöscht werden",
-      "deleteRule": "Regel löschen"
+      "deleteRule": "Regel löschen",
+      "warningAt": "zuletzt {{time}}"
     },
     "summary": {
       "if": "WENN",
@@ -3225,7 +3226,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtuell",
         "set_commute": "Pendeln",
-        "set_field": "Feld setzen"
+        "set_field": "Feld setzen",
+        "run_task": "Aufgabe starten"
       },
       "fields": {
         "sport_type": "Sportart",
@@ -3349,7 +3351,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Gefühl"
-      }
+      },
+      "unknownSchedule": "Zeitplan nicht gefunden"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Eine Ausrüstung dieser Regel wurde übersprungen, weil sie nicht mehr verfügbar ist. Prüfe die Aktion.",
+      "task_not_found": "Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto. Wähle eine andere.",
+      "task_disabled": "Die geplante Aufgabe dieser Regel ist deaktiviert. Aktiviere sie in der Werkstatt, sonst startet die Regel nichts.",
+      "task_not_startable": "Die Aufgabe dieser Regel lässt sich nicht starten (ereignisgesteuert, eingestellt oder auf dem Server abgeschaltet). Wähle einen anderen Zeitplan.",
+      "unknown": "Die Regel hat beim letzten Lauf einen Hinweis gemeldet."
     }
   },
   "tagsPage": {

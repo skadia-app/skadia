@@ -3198,7 +3198,8 @@
       "applyToAllTitle": "Appliquer la règle à toutes les activités",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Les règles système ne peuvent pas être supprimées",
-      "deleteRule": "Supprimer la règle"
+      "deleteRule": "Supprimer la règle",
+      "warningAt": "dernier : {{time}}"
     },
     "summary": {
       "if": "SI",
@@ -3225,7 +3226,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtuel",
         "set_commute": "Trajet domicile-travail",
-        "set_field": "Définir le champ"
+        "set_field": "Définir le champ",
+        "run_task": "Démarrer la tâche"
       },
       "fields": {
         "sport_type": "Type de sport",
@@ -3349,7 +3351,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Ressenti"
-      }
+      },
+      "unknownSchedule": "planning introuvable"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Un équipement de cette règle a été ignoré car il n'est plus disponible. Vérifie l'action.",
+      "task_not_found": "La tâche planifiée de cette règle n'existe plus ou n'appartient pas à ton compte. Choisis-en une autre.",
+      "task_disabled": "La tâche planifiée de cette règle est désactivée. Active-la dans l'Atelier, sinon la règle ne démarre rien.",
+      "task_not_startable": "La tâche de cette règle ne peut pas être démarrée (pilotée par événement, retirée ou désactivée sur le serveur). Choisis un autre planning.",
+      "unknown": "La règle a signalé une remarque lors de sa dernière exécution."
     }
   },
   "tagsPage": {

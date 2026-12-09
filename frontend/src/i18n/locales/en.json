@@ -3198,7 +3198,8 @@
       "applyToAllTitle": "Apply rule to all activities",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "System rules cannot be deleted",
-      "deleteRule": "Delete rule"
+      "deleteRule": "Delete rule",
+      "warningAt": "last {{time}}"
     },
     "summary": {
       "if": "IF",
@@ -3225,7 +3226,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtual",
         "set_commute": "Commute",
-        "set_field": "Set field"
+        "set_field": "Set field",
+        "run_task": "Start task"
       },
       "fields": {
         "sport_type": "Sport type",
@@ -3349,7 +3351,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Feel"
-      }
+      },
+      "unknownSchedule": "schedule not found"
+    },
+    "warnings": {
+      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is no longer available. Check the action.",
+      "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
+      "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
+      "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
+      "unknown": "The rule reported a notice on its last run."
     }
   },
   "tagsPage": {
