@@ -109,12 +109,7 @@ func StatFS(dir string) (FSStat, error) {
 	if err := syscall.Statfs(dir, &fs); err != nil {
 		return FSStat{}, err
 	}
-	//nolint:unconvert // field widths differ per platform
-	unit := uint64(fs.Frsize)
-	if unit == 0 {
-		//nolint:unconvert // field widths differ per platform
-		unit = uint64(fs.Bsize)
-	}
+	unit := statfsUnit(&fs)
 	//nolint:unconvert // field widths differ per platform
 	return FSStat{
 		Dev:   uint64(st.Dev),
