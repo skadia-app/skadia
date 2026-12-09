@@ -1,0 +1,283 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// The scheduled job that recomputes a user's activities (activities.recompute).
+// Its params are a database.ReprocessFilter; the direct start of the
+// Werkstatt page (RecomputeAllActivities) creates a run of it through the
+// scheduler, and users may plan it once, on a calendar rhythm or after map
+// updates (event geodata.changed).
+const (
+	// RecomputeTaskKey is the catalogue key of the bulk recompute.
+	RecomputeTaskKey = "activities.recompute"
+	// RecomputeEventKey is the event an event schedule of the bulk
+	// recompute follows: the map data of some areas changed. Its payload is
+	// {"bboxes": [[minLon, minLat, maxLon, maxLat], …]}.
+	RecomputeEventKey = "geodata.changed"
+
+	recomputeAllJobType = "activity_recompute_all"
+
+	recomputeMaxRuntime       = 12 * time.Hour
+	recomputeMinInterval      = 7 * 24 * time.Hour
+	recomputeEventMinInterval = 24 * time.Hour
+
+	// recomputeMaxBBoxes and recomputeMaxIDs bound the params a user may
+	// store in a schedule.
+	recomputeMaxBBoxes = 50
+	recomputeMaxIDs    = 5000
+	// recomputeMaxBodyBytes bounds the body of a direct start; 5,000 ids
+	// and 50 boxes need about 200 KiB.
+	recomputeMaxBodyBytes = 1 << 20
+
+	// Run messages (i18n keys) of the bulk recompute.
+	recomputeMsgDone             = "workshopOperations.reprocess.run.done"
+	recomputeMsgTooManyFailures  = "workshopOperations.reprocess.run.tooManyFailures"
+	recomputeMsgScopeUnavailable = "workshopOperations.reprocess.run.scopeUnavailable"
+
+	// Reasons of a run that ended without work (final skips).
+	recomputeSkipNoMatchingScope      = "no_matching_scope"
+	recomputeSkipNoMatchingActivities = "no_matching_activities"
+)
+
+var recomputeRetry = []time.Duration{time.Hour}
+
+// RecomputeTaskDefinition returns the catalogue entry of the bulk recompute
+// (activities.recompute), run by this handler. The API registers it with
+// tasks.Register at start-up.
+//
+// A run lists the owner's activities by the filter of its params, recomputes
+// them with RECOMPUTE_WORKERS workers and ends with the message
+// workshopOperations.reprocess.run.done {processed, failed, total}. It fails
+// without a retry when more than 10 % of the activities failed
+// (…run.tooManyFailures) or when a scope needs a feature this server cannot
+// serve (…run.scopeUnavailable). A run that follows a map update
+// recomputes only the map-data scopes of the schedule and only the
+// activities in the changed areas, and is skipped for good when the
+// schedule has no map-data scope or no activity lies in those areas. Any
+// other failure is retried once an hour later; an interrupted run starts its
+// list again.
+func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
+	return tasks.Definition{
+		Key:              RecomputeTaskKey,
+		JobType:          recomputeAllJobType,
+		Scope:            tasks.ScopeUser,
+		Locality:         tasks.Cluster,
+		Resource:         tasks.ResourceUserBulk,
+		MaxRuntime:       recomputeMaxRuntime,
+		Retry:            recomputeRetry,
+		RetryInterrupted: true,
+		UserSchedulable:  true,
+		MinInterval:      recomputeMinInterval,
+		EventMinInterval: recomputeEventMinInterval,
+		EventKeys:        []string{RecomputeEventKey},
+		ScheduleKinds:    []string{tasks.KindOnce, tasks.KindCalendar},
+		ValidateParams: func(raw json.RawMessage) error {
+			_, err := parseRecomputeParams(raw)
+			return err
+		},
+		Run: h.runRecomputeTask,
+	}
+}
+
+// recomputeParams is the JSON shape of database.ReprocessFilter as a user
+// sends it. Boxes are decoded as plain lists so that a box with more or
+// fewer than four numbers is refused instead of being cut or padded.
+type recomputeParams struct {
+	SportTypes []string    `json:"sport_types"`
+	Format     string      `json:"format"`
+	Before     *time.Time  `json:"before"`
+	After      *time.Time  `json:"after"`
+	IDs        []string    `json:"ids"`
+	Scope      []string    `json:"scope"`
+	BBox       [][]float64 `json:"bbox"`
+}
+
+// parseRecomputeParams decodes and validates the params of a bulk recompute
+// (a direct start's body or a schedule's params). Empty input and null are
+// the empty filter (all activities, all scopes). Unknown keys, invalid
+// scopes, more than recomputeMaxIDs ids, ids that are not UUIDs, more than
+// recomputeMaxBBoxes boxes and invalid boxes are refused.
+func parseRecomputeParams(raw []byte) (database.ReprocessFilter, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return database.ReprocessFilter{}, nil
+	}
+	var p recomputeParams
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return database.ReprocessFilter{}, fmt.Errorf("invalid filter: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return database.ReprocessFilter{}, errors.New("invalid filter: trailing data")
+	}
+	if _, err := parseRecomputeScopeValues(p.Scope); err != nil {
+		return database.ReprocessFilter{}, err
+	}
+	if len(p.IDs) > recomputeMaxIDs {
+		return database.ReprocessFilter{}, fmt.Errorf("invalid filter: at most %d ids", recomputeMaxIDs)
+	}
+	for _, id := range p.IDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return database.ReprocessFilter{}, fmt.Errorf("invalid filter: id %q is not a UUID", id)
+		}
+	}
+	if len(p.BBox) > recomputeMaxBBoxes {
+		return database.ReprocessFilter{}, fmt.Errorf("invalid filter: at most %d boxes", recomputeMaxBBoxes)
+	}
+	boxes, err := parseRecomputeBBoxes(p.BBox)
+	if err != nil {
+		return database.ReprocessFilter{}, fmt.Errorf("invalid filter: %w", err)
+	}
+	return database.ReprocessFilter{
+		SportTypes: p.SportTypes,
+		Format:     p.Format,
+		Before:     p.Before,
+		After:      p.After,
+		IDs:        p.IDs,
+		Scope:      p.Scope,
+		BBox:       boxes,
+	}, nil
+}
+
+// parseRecomputeBBoxes checks boxes [minLon, minLat, maxLon, maxLat]:
+// longitudes within −180…180, latitudes within −90…90, min below max (a box
+// cannot cross the antimeridian).
+func parseRecomputeBBoxes(in [][]float64) ([][4]float64, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	out := make([][4]float64, 0, len(in))
+	for i, b := range in {
+		if len(b) != 4 {
+			return nil, fmt.Errorf("box %d needs 4 numbers [minLon, minLat, maxLon, maxLat]", i)
+		}
+		minLon, minLat, maxLon, maxLat := b[0], b[1], b[2], b[3]
+		if minLon < -180 || maxLon > 180 || minLat < -90 || maxLat > 90 {
+			return nil, fmt.Errorf("box %d lies outside −180…180 / −90…90", i)
+		}
+		if minLon >= maxLon || minLat >= maxLat {
+			return nil, fmt.Errorf("box %d: min must be below max", i)
+		}
+		out = append(out, [4]float64{minLon, minLat, maxLon, maxLat})
+	}
+	return out, nil
+}
+
+// recomputeEvent is the payload of geodata.changed.
+type recomputeEvent struct {
+	BBoxes [][]float64 `json:"bboxes"`
+}
+
+// parseRecomputeEvent returns the changed areas of the run's event and
+// whether the run follows an event at all. Keys other than bboxes are
+// ignored; an event without boxes changed no area.
+func parseRecomputeEvent(raw json.RawMessage) (boxes [][4]float64, isEvent bool, err error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false, nil
+	}
+	var ev recomputeEvent
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return nil, true, fmt.Errorf("invalid event payload: %w", err)
+	}
+	boxes, err = parseRecomputeBBoxes(ev.BBoxes)
+	if err != nil {
+		return nil, true, fmt.Errorf("invalid event payload: %w", err)
+	}
+	return boxes, true, nil
+}
+
+// runRecomputeTask is the Run of activities.recompute.
+func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) error {
+	filter, err := parseRecomputeParams(rc.Params)
+	if err != nil {
+		return tasks.PermanentError(fmt.Errorf("recompute params: %w", err))
+	}
+	scope, err := parseRecomputeScopeValues(filter.Scope)
+	if err != nil {
+		return tasks.PermanentError(fmt.Errorf("recompute params: %w", err))
+	}
+	eventBoxes, isEvent, err := parseRecomputeEvent(rc.Event)
+	if err != nil {
+		return tasks.PermanentError(err)
+	}
+	if isEvent {
+		// Only map-data scopes can change with the map; never fall back
+		// to all scopes.
+		scope = geoRecomputeScope(scope)
+		if len(scope) == 0 {
+			return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
+		}
+	}
+	// A scope that became unavailable would fail every activity: fail the
+	// run once with the reason instead.
+	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+		rc.Reporter.SetMessage(recomputeMsgScopeUnavailable, map[string]any{"feature": key, "reason": reason})
+		return tasks.PermanentError(fmt.Errorf("feature %s unavailable: %s", key, reason))
+	}
+	if isEvent {
+		var matched bool
+		filter, matched, err = h.restrictRecomputeToBoxes(ctx, rc.UserID, filter, eventBoxes)
+		if err != nil {
+			return err
+		}
+		if !matched {
+			return &tasks.SkippedError{Reason: recomputeSkipNoMatchingActivities, Final: true}
+		}
+	}
+	processed, failed, err := h.runBulkRecompute(ctx, rc.UserID, filter, scope, rc.Reporter)
+	if err != nil {
+		return err
+	}
+	if processed+failed == 0 {
+		if isEvent {
+			return &tasks.SkippedError{Reason: recomputeSkipNoMatchingActivities, Final: true}
+		}
+		rc.Reporter.SetMessage(recomputeMsgDone, map[string]any{"processed": 0, "failed": 0, "total": 0})
+	}
+	return nil
+}
+
+// restrictRecomputeToBoxes narrows filter to activities that also lie in
+// one of boxes (the areas of a map update). A filter without boxes of its
+// own takes boxes as its box list; a filter with boxes of its own is
+// resolved to its activities first, so that an activity must match both
+// lists. ok is false when no activity can match.
+func (h *Handler) restrictRecomputeToBoxes(ctx context.Context, userID string, filter database.ReprocessFilter, boxes [][4]float64) (out database.ReprocessFilter, ok bool, err error) {
+	if len(boxes) == 0 {
+		return filter, false, nil
+	}
+	if len(filter.BBox) == 0 {
+		filter.BBox = boxes
+		return filter, true, nil
+	}
+	ids, err := h.DB.ListActivityIDsFiltered(ctx, userID, &filter)
+	if err != nil {
+		return filter, false, fmt.Errorf("list activities: %w", err)
+	}
+	if len(ids) == 0 {
+		return filter, false, nil
+	}
+	return database.ReprocessFilter{IDs: ids, Scope: filter.Scope, BBox: boxes}, true, nil
+}
+
+// tooManyRecomputeFailures is the failure rule of a bulk recompute: more
+// than 10 % of its activities failed (exactly, without rounding: 2 of 19
+// is more, 1 of 10 is not).
+func tooManyRecomputeFailures(failed, total int) bool {
+	return total > 0 && failed*10 > total
+}

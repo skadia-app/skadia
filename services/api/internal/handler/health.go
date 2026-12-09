@@ -89,9 +89,8 @@ type Handler struct {
 	// bump still reaches every instance).
 	GeodataReloader GeodataReloader
 
-	PMC          *pmc.Service         // TSS/PMC recomputation service
-	BestEfforts  *bestefforts.Service // best effort computation service
-	recomputeJob recomputeJobState    // in-memory state for async recompute-all
+	PMC         *pmc.Service         // TSS/PMC recomputation service
+	BestEfforts *bestefforts.Service // best effort computation service
 
 	Settings *settings.SettingsStore // server settings store (DB-backed, cached)
 	Mailer   *auth.Mailer            // for admin test-email endpoint

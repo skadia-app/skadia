@@ -10,10 +10,10 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -38,19 +38,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
-
-// recomputeJobState tracks the in-memory state of an async recompute-all job.
-type recomputeJobState struct {
-	mu        sync.Mutex
-	running   bool
-	jobID     string
-	total     int
-	processed atomic.Int64
-	errors    atomic.Int64
-	startedAt time.Time
-}
 
 // segCollector accumulates segment IDs that need rank updates across concurrent
 // reprocessActivity calls. When non-nil it is passed to reprocessActivity to
@@ -195,7 +185,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		auto := activity.SportType
 		activityName = &auto
 	}
-	jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute_all", &id, activityName, 1)
+	jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute", &id, activityName, 1)
 	if jobErr != nil {
 		slog.Warn("reprocess: failed to insert background job", "id", id, "error", jobErr)
 		// Use a random ID so the client always gets a non-empty job_id to reference,
@@ -225,8 +215,13 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RecomputeAllActivities starts an async background job that reprocesses all
-// activities for the authenticated user. Returns immediately with 202 Accepted.
+// RecomputeAllActivities starts a recompute of the caller's activities as a
+// run of the scheduled job activities.recompute (RecomputeTaskDefinition).
+// The optional body is a database.ReprocessFilter; it becomes the run's
+// params. The run starts with the next claim pass of a task worker, so the
+// answer carries the schedule that holds it: 202 {"status":"requested",
+// "schedule_id"}. While a recompute of the caller waits or runs, nothing is
+// started: 200 {"status":"already_running", "schedule_id"?, "job_id"?}.
 //
 // POST /api/v1/activities/recompute-all
 func (h *Handler) RecomputeAllActivities(w http.ResponseWriter, r *http.Request) {
@@ -235,251 +230,333 @@ func (h *Handler) RecomputeAllActivities(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Parse optional filter from body.
-	var filter *database.ReprocessFilter
-	if r.Body != nil && r.ContentLength > 0 {
-		var f database.ReprocessFilter
-		if err := json.NewDecoder(r.Body).Decode(&f); err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid filter JSON", r.URL.Path)
+	var body []byte
+	if r.Body != nil {
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, recomputeMaxBodyBytes+1))
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid filter: cannot read body", r.URL.Path)
 			return
 		}
-		filter = &f
-	}
-
-	// Validate and build scope set before listing IDs or starting a job.
-	var scope map[string]bool
-	if filter != nil && len(filter.Scope) > 0 {
-		var scopeErr error
-		scope, scopeErr = parseRecomputeScopeValues(filter.Scope)
-		if scopeErr != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", scopeErr.Error(), r.URL.Path)
+		if len(body) > recomputeMaxBodyBytes {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid filter: body too large", r.URL.Path)
 			return
 		}
 	}
+	filter, err := parseRecomputeParams(body)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
+	// The run checks the scopes again when it starts; refusing here gives
+	// the caller the reason right away.
+	scope, _ := parseRecomputeScopeValues(filter.Scope)
 	if key, reason := h.recomputeScopeUnavailableReason(r.Context(), scope); key != "" {
 		writeFeatureUnavailable(w, r, key, reason)
 		return
 	}
-
-	// Prevent double execution.
-	h.recomputeJob.mu.Lock()
-	if h.recomputeJob.running {
-		h.recomputeJob.mu.Unlock()
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
-		return
-	}
-
-	// List IDs while we still have the request context.
-	ids, err := h.DB.ListActivityIDsFiltered(r.Context(), userID, filter)
+	params, err := json.Marshal(filter)
 	if err != nil {
-		h.recomputeJob.mu.Unlock()
-		slog.Error("reprocess-all: list ids failed", "user_id", userID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to encode filter", r.URL.Path)
 		return
 	}
 
-	// Initialize job state.
-	jobID := uuid.New().String()
-	h.recomputeJob.running = true
-	h.recomputeJob.jobID = jobID
-	h.recomputeJob.total = len(ids)
-	h.recomputeJob.processed.Store(0)
-	h.recomputeJob.errors.Store(0)
-	h.recomputeJob.startedAt = time.Now()
-	h.recomputeJob.mu.Unlock()
-
-	// Job in DB anlegen für persistente Sichtbarkeit über Browser-Reload.
-	dbJobID, dbJobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute_all", nil, nil, int64(len(ids)))
-	if dbJobErr != nil {
-		slog.Warn("reprocess-all: failed to insert job", "error", dbJobErr)
-		dbJobID = ""
+	res, err := tasks.StartUserRun(r.Context(), userID, RecomputeTaskKey, params)
+	if err != nil {
+		writeRecomputeStartError(w, r, userID, err)
+		return
 	}
-
-	workers := recomputeWorkerCount()
-
-	// Separater Done-Counter für korrekte Modulo-Checks unter Parallelität.
-	// (processed + errors sind zwei separate atomics; wenn beide parallel inkrementiert
-	// werden kann processed+errors%20 mehrfach denselben Wert liefern)
-	var doneCounter atomic.Int64
-
-	// Fehlersammlung (thread-safe, max. 5 Texte)
-	var (
-		errMu    sync.Mutex
-		errTexts []string
-	)
-
-	// Shutdown-aware ID for shutdown.Go registry.
-	shutdownID := dbJobID
-	if shutdownID == "" {
-		shutdownID = "recompute-all-" + jobID
+	status := http.StatusAccepted
+	if res.Status == tasks.StatusAlreadyRunning {
+		status = http.StatusOK
 	}
-
-	shutdown.Go(shutdownID, func(ctx context.Context) {
-		sem := make(chan struct{}, workers)
-		var wg sync.WaitGroup
-
-		// Collect all affected segment IDs across workers; rank once after wg.Wait().
-		var coll segCollector
-
-		for _, id := range ids {
-			// Shutdown-Check: keine neuen Aktivitäten dispatchen wenn Shutdown läuft
-			select {
-			case <-ctx.Done():
-				wg.Wait()
-				h.recomputeJob.mu.Lock()
-				h.recomputeJob.running = false
-				h.recomputeJob.mu.Unlock()
-				if dbJobID != "" {
-					_ = h.DB.CompleteBackgroundJob(ctx, dbJobID, true, "aborted: server shutdown")
-				}
-				return
-			case sem <- struct{}{}:
-			}
-
-			wg.Go(func() {
-				defer func() { <-sem }()
-
-				if err := h.reprocessActivity(ctx, id, userID, scope, 0, true, &coll); err != nil {
-					slog.Error("reprocess-all: activity failed", "id", id, "error", err)
-					h.recomputeJob.errors.Add(1)
-					errMu.Lock()
-					if len(errTexts) < 5 {
-						errTexts = append(errTexts, fmt.Sprintf("%s: %v", id, err))
-					}
-					errMu.Unlock()
-				} else {
-					h.recomputeJob.processed.Add(1)
-				}
-
-				// Fortschritt in DB: eigener Counter verhindert Race beim Modulo-Check.
-				if dbJobID != "" {
-					n := doneCounter.Add(1)
-					if n%5 == 0 {
-						_ = h.DB.UpdateBackgroundJobProgress(ctx, dbJobID, n)
-					}
-				}
-			})
-		}
-
-		wg.Wait()
-
-		// Deferred segment ranking: rank each affected segment exactly once,
-		// regardless of how many activities matched it during bulk recompute.
-		coll.forEach(func(segID string) {
-			if err := h.DB.UpdateSegmentEffortRanks(ctx, segID); err != nil {
-				slog.Warn("reprocess-all: deferred segment ranking failed", "segment_id", segID, "error", err)
-			}
-		})
-
-		h.recomputeJob.mu.Lock()
-		h.recomputeJob.running = false
-		h.recomputeJob.mu.Unlock()
-
-		processed := h.recomputeJob.processed.Load()
-		errors := h.recomputeJob.errors.Load()
-		total := int64(len(ids))
-
-		if dbJobID != "" {
-			// Finaler Progress-Flush (unabhängig von Modulo).
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, dbJobID, processed+errors)
-
-			// Failed = mehr als 10% Aktivitäten hatten fatale Fehler.
-			hasFailed := total > 0 && errors*100/total > 10
-
-			var errorSummary string
-			if errors > 0 {
-				errMu.Lock()
-				msgs := make([]string, len(errTexts))
-				copy(msgs, errTexts)
-				errMu.Unlock()
-				remaining := errors - int64(len(msgs))
-				if remaining > 0 {
-					errorSummary = strings.Join(msgs, "; ") + fmt.Sprintf(" ... und %d weitere", remaining)
-				} else {
-					errorSummary = strings.Join(msgs, "; ")
-				}
-			}
-
-			if err := h.DB.CompleteBackgroundJob(ctx, dbJobID, hasFailed, errorSummary); err != nil {
-				slog.Warn("reprocess-all: complete job failed", "error", err)
-			}
-		}
-
-		// Einmalige Analytics-Invalidierung nach Abschluss aller Workers
-		// (per-activity wurde mit skipAnalyticsEvent=true unterdrückt).
-		if h.AnalyticsInvalidator != nil {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-				slog.Warn("analytics invalidate failed", "user_id", userID, "error", err)
-			}
-		}
-
-		slog.Info("reprocess-all: finished",
-			"job_id", jobID,
-			"user_id", userID,
-			"total", len(ids),
-			"processed", processed,
-			"errors", errors,
-			"workers", workers,
-			"duration", time.Since(h.recomputeJob.startedAt).Round(time.Second),
-		)
-	})
-
-	slog.Info("reprocess-all: job started",
-		"job_id", jobID,
-		"user_id", userID,
-		"total", len(ids),
-	)
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"job_id": jobID,
-		"status": "running",
-		"total":  len(ids),
-	})
+	slog.Info("reprocess-all: start requested", "user_id", userID, "status", res.Status, "schedule_id", res.ScheduleID, "job_id", res.JobID)
+	httputil.WriteJSON(w, status, res)
 }
 
-// RecomputeStatus returns the current state of the async recompute-all job.
-// NOTE: The state is global (process-wide) — not scoped per user. In a
-// single-admin deployment this is intentional. Multi-admin setups would need
-// per-user job state, tracked via background_jobs table instead.
+func writeRecomputeStartError(w http.ResponseWriter, r *http.Request, userID string, err error) {
+	if errors.Is(err, tasks.ErrNoEngine) {
+		httputil.WriteMachineError(w, http.StatusServiceUnavailable, "engine_unavailable", "background jobs are not available", nil)
+		return
+	}
+	if te, ok := tasks.AsError(err); ok {
+		httputil.WriteMachineError(w, te.HTTPStatus(), te.Code, te.Message, te.Details)
+		return
+	}
+	slog.Error("reprocess-all: start failed", "user_id", userID, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start recompute", r.URL.Path)
+}
+
+// recomputeStatusResponse is the answer of RecomputeStatus for a run.
+type recomputeStatusResponse struct {
+	Status      string     `json:"status"` // running | completed | failed
+	JobID       string     `json:"job_id"`
+	ScheduleID  *string    `json:"schedule_id"`
+	Processed   int64      `json:"processed"`
+	Errors      int64      `json:"errors"`
+	Total       int64      `json:"total"`
+	StartedAt   time.Time  `json:"started_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	MessageCode *string    `json:"message_code,omitempty"`
+}
+
+// recomputeEngineFailureCodes are the error codes the scheduler stores for a
+// run it ended itself; for such a run the code is its message, not the
+// progress message the run set before (as in the scheduler's run list).
+var recomputeEngineFailureCodes = []string{
+	tasks.CodeCancelled, tasks.CodeTimeout, tasks.CodeDiskLow, tasks.CodeInterrupted, tasks.CodeShutdown, tasks.CodePanic,
+}
+
+// RecomputeStatus reports the caller's bulk recompute from background_jobs:
+// with ?schedule_id= the latest run of that schedule of the caller, or
+// {"status":"waiting"} while the schedule has no run yet (404 for a schedule
+// that is not the caller's); without it the caller's running recompute, a
+// direct start that waits for its run, else the latest recompute, else
+// {"status":"idle"}.
 //
 // GET /api/v1/activities/recompute-status
 func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
-	h.recomputeJob.mu.Lock()
-	running := h.recomputeJob.running
-	jobID := h.recomputeJob.jobID
-	total := h.recomputeJob.total
-	h.recomputeJob.mu.Unlock()
-
-	// No job has ever been started.
-	if jobID == "" {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status": "idle",
-		})
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	scheduleID := r.URL.Query().Get("schedule_id")
+	if scheduleID != "" {
+		if _, err := uuid.Parse(scheduleID); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "schedule_id must be a UUID", r.URL.Path)
+			return
+		}
+		run, err := h.latestRecomputeRun(ctx, userID, scheduleID, false)
+		if err != nil {
+			h.writeRecomputeStatusError(w, r, userID, err)
+			return
+		}
+		if run != nil {
+			httputil.WriteJSON(w, http.StatusOK, run)
+			return
+		}
+		var enabled bool
+		err = h.DB.Pool.QueryRow(ctx, `
+			SELECT enabled FROM task_schedules
+			 WHERE id = $1::uuid AND scope = 'user' AND user_id = $2::uuid AND task_key = $3`,
+			scheduleID, userID, RecomputeTaskKey).Scan(&enabled)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "schedule not found", r.URL.Path)
+		case err != nil:
+			h.writeRecomputeStatusError(w, r, userID, err)
+		case enabled:
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "waiting", "schedule_id": scheduleID})
+		default:
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "idle"})
+		}
 		return
 	}
 
-	processed := h.recomputeJob.processed.Load()
-	errors := h.recomputeJob.errors.Load()
-
-	if running {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":    "running",
-			"job_id":    jobID,
-			"processed": processed,
-			"total":     total,
-			"errors":    errors,
-		})
+	run, err := h.latestRecomputeRun(ctx, userID, "", true)
+	if err != nil {
+		h.writeRecomputeStatusError(w, r, userID, err)
 		return
 	}
+	if run != nil {
+		httputil.WriteJSON(w, http.StatusOK, run)
+		return
+	}
+	var waitingID string
+	err = h.DB.Pool.QueryRow(ctx, `
+		SELECT id::text FROM task_schedules
+		 WHERE scope = 'user' AND user_id = $1::uuid AND task_key = $2
+		   AND interactive AND enabled AND NOT retired AND last_run_at IS NULL
+		 ORDER BY created_at LIMIT 1`, userID, RecomputeTaskKey).Scan(&waitingID)
+	switch {
+	case err == nil:
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "waiting", "schedule_id": waitingID})
+		return
+	case !errors.Is(err, pgx.ErrNoRows):
+		h.writeRecomputeStatusError(w, r, userID, err)
+		return
+	}
+	run, err = h.latestRecomputeRun(ctx, userID, "", false)
+	if err != nil {
+		h.writeRecomputeStatusError(w, r, userID, err)
+		return
+	}
+	if run == nil {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "idle"})
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, run)
+}
 
-	// Job finished (completed).
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"status":    "completed",
-		"job_id":    jobID,
-		"processed": processed,
-		"total":     total,
-		"errors":    errors,
+func (h *Handler) writeRecomputeStatusError(w http.ResponseWriter, r *http.Request, userID string, err error) {
+	slog.Error("reprocess-all: status failed", "user_id", userID, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to read recompute status", r.URL.Path)
+}
+
+// latestRecomputeRun returns the caller's latest bulk recompute run (of the
+// schedule scheduleID when it is set; only a running one when runningOnly),
+// or nil. Single-activity rows that older versions wrote with the bulk job
+// type carry an entity and are left out.
+func (h *Handler) latestRecomputeRun(ctx context.Context, userID, scheduleID string, runningOnly bool) (*recomputeStatusResponse, error) {
+	var (
+		out       recomputeStatusResponse
+		current   int64
+		errText   *string
+		msgCode   *string
+		rawParams []byte
+	)
+	err := h.DB.Pool.QueryRow(ctx, `
+		SELECT id::text, schedule_id::text, status, progress_current, progress_total, started_at, finished_at,
+		       error, metadata->>'message_code', metadata->'params'
+		  FROM background_jobs
+		 WHERE user_id = $1 AND job_type = $2 AND entity_id IS NULL
+		   AND ($3 = '' OR schedule_id = NULLIF($3, '')::uuid)
+		   AND (NOT $4 OR status = 'running')
+		 ORDER BY started_at DESC, id DESC
+		 LIMIT 1`, userID, recomputeAllJobType, scheduleID, runningOnly).Scan(
+		&out.JobID, &out.ScheduleID, &out.Status, &current, &out.Total, &out.StartedAt, &out.FinishedAt,
+		&errText, &msgCode, &rawParams)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read recompute run: %w", err)
+	}
+	if out.Status != "running" && out.Status != "completed" {
+		out.Status = "failed"
+	}
+	out.MessageCode = msgCode
+	if out.Status == "failed" && errText != nil && slices.Contains(recomputeEngineFailureCodes, *errText) {
+		out.MessageCode = errText
+	}
+	// The run keeps {processed, failed, total} in its message params; rows
+	// without them (written before runs reported them) count every handled
+	// activity as processed.
+	out.Processed = current
+	var params map[string]any
+	if len(rawParams) > 0 && json.Unmarshal(rawParams, &params) == nil {
+		p, okP := params["processed"].(float64)
+		f, okF := params["failed"].(float64)
+		if okP && okF {
+			out.Processed, out.Errors = int64(p), int64(f)
+		}
+	}
+	return &out, nil
+}
+
+// runBulkRecompute recomputes the activities of userID that filter selects,
+// with scope (nil = all), on RECOMPUTE_WORKERS workers. It reports the total
+// and the progress (processed + failed) to r and keeps the message
+// workshopOperations.reprocess.run.done {processed, failed, total} current,
+// so that the status of a running recompute can be read on every instance.
+// Segment ranks are updated once per affected segment after the workers
+// finished, and one analytics invalidation is published.
+//
+// err is the cause of a cancelled ctx (the run stops dispatching and waits
+// for the activities in work), an error listing the activities, or, when
+// more than 10 % of the activities failed, a tasks.PermanentError with the
+// first failures (message …run.tooManyFailures). Without activities nothing
+// is reported but the total 0.
+func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter database.ReprocessFilter, scope map[string]bool, r tasks.Reporter) (processed, failed int, err error) {
+	ids, err := h.DB.ListActivityIDsFiltered(ctx, userID, &filter)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list activities: %w", err)
+	}
+	total := len(ids)
+	r.SetTotal(int64(total))
+	if total == 0 {
+		return 0, 0, nil
+	}
+
+	workers := recomputeWorkerCount()
+	started := time.Now()
+	const (
+		maxErrTexts  = 5
+		messageEvery = 2 * time.Second
+	)
+	var (
+		mu          sync.Mutex
+		errTexts    []string
+		lastMessage time.Time
+	)
+	counts := func() map[string]any {
+		return map[string]any{"processed": processed, "failed": failed, "total": total}
+	}
+
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	var coll segCollector
+dispatch:
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case sem <- struct{}{}:
+		}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			rerr := h.reprocessActivity(ctx, id, userID, scope, 0, true, &coll)
+			if rerr != nil {
+				slog.Error("reprocess-all: activity failed", "id", id, "error", rerr)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if rerr != nil {
+				failed++
+				if len(errTexts) < maxErrTexts {
+					errTexts = append(errTexts, fmt.Sprintf("%s: %v", id, rerr))
+				}
+			} else {
+				processed++
+			}
+			r.SetProgress(int64(processed + failed))
+			if now := time.Now(); now.Sub(lastMessage) >= messageEvery {
+				lastMessage = now
+				r.SetMessage(recomputeMsgDone, counts())
+			}
+		})
+	}
+	wg.Wait()
+	r.SetProgress(int64(processed + failed))
+
+	// One analytics invalidation for the whole run (per activity it was
+	// suppressed with skipAnalyticsEvent).
+	if h.AnalyticsInvalidator != nil {
+		if perr := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); perr != nil {
+			slog.Warn("analytics invalidate failed", "user_id", userID, "error", perr)
+		}
+	}
+	if ctx.Err() != nil {
+		slog.Info("reprocess-all: stopped", "user_id", userID, "total", total, "processed", processed,
+			"failed", failed, "cause", context.Cause(ctx))
+		return processed, failed, context.Cause(ctx)
+	}
+
+	// Deferred segment ranking: rank each affected segment exactly once,
+	// regardless of how many activities matched it.
+	coll.forEach(func(segID string) {
+		if rerr := h.DB.UpdateSegmentEffortRanks(ctx, segID); rerr != nil {
+			slog.Warn("reprocess-all: deferred segment ranking failed", "segment_id", segID, "error", rerr)
+		}
 	})
+
+	slog.Info("reprocess-all: finished", "user_id", userID, "total", total, "processed", processed,
+		"failed", failed, "workers", workers, "duration", time.Since(started).Round(time.Second))
+
+	if tooManyRecomputeFailures(failed, total) {
+		r.SetMessage(recomputeMsgTooManyFailures, counts())
+		summary := fmt.Sprintf("%d of %d activities failed: %s", failed, total, strings.Join(errTexts, "; "))
+		if rest := failed - len(errTexts); rest > 0 {
+			summary += fmt.Sprintf(" … and %d more", rest)
+		}
+		return processed, failed, tasks.PermanentError(errors.New(summary))
+	}
+	r.SetMessage(recomputeMsgDone, counts())
+	return processed, failed, nil
 }
 
 // errNoOriginalFile reports that an activity has no stored original file.
@@ -1224,10 +1301,10 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 
 	// 9. Publish NATS event (triggers PMC recalculation).
-	// Im Bulk-Recompute (skipAnalyticsEvent=true) werden ALLE Events unterdrückt:
-	// PublishActivityUploaded löst eine vollständige PMC-Neuberechnung aus — bei 700+
-	// Aktivitäten parallel würde das die DB überlasten. Ein einziges Event wird am Ende
-	// vom Caller (RecomputeAllActivities) via PublishAnalyticsInvalidate gefeuert.
+	// A bulk recompute (skipAnalyticsEvent=true) suppresses every event:
+	// PublishActivityUploaded triggers a full PMC recalculation, which would
+	// overload the database for hundreds of activities in parallel. The caller
+	// (runBulkRecompute) publishes one PublishAnalyticsInvalidate at the end.
 	if h.ActivityUploadedPublisher != nil && !skipAnalyticsEvent {
 		evt := event.ActivityUploadedEvent{
 			ActivityID: activityID,
