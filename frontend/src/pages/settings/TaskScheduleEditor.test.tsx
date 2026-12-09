@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskDefinition, TaskSchedule } from '@/api/tasks'
@@ -184,6 +184,15 @@ describe('TaskScheduleEditor', () => {
         timing: { kind: 'once', run_at: '2026-12-24T03:00:00.000Z', timezone: 'UTC' },
       }),
     )
+  })
+
+  it('offers only the timing kinds the task allows', () => {
+    renderEditor(sched({ timing: { kind: 'once', run_at: '2099-07-14T22:00:00Z', timezone: 'Europe/Berlin' } }), {
+      ...task,
+      schedule_kinds: ['once'],
+    })
+    const options = within(screen.getByLabelText('Häufigkeit')).getAllByRole('option')
+    expect(options.map(o => (o as HTMLOptionElement).value)).toEqual(['once'])
   })
 
   it('shows where a locked timing is configured instead of the editor', () => {

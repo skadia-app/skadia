@@ -306,6 +306,7 @@ function RegionRow({
         <span className="flex items-center gap-2">
           <input
             type="checkbox"
+            className="accent-accent-DEFAULT"
             value={entry.id}
             checked={checked}
             disabled={entry.installed}

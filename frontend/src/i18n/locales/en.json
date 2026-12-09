@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Planned change made: {{label}}",
-        "body": "Change: {{change}}. It is applied in the background."
+        "body": "Change: {{change}}.",
+        "bodyRunRequested": "Change: {{change}}. It is applied in the background.",
+        "bodyUnchanged": "The area was already in this state; there was nothing to change."
       },
       "plannedChangeSkipped": {
         "title": "Planned change skipped: {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "The area is already being removed.",
           "unknown": "The change was no longer possible."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Planned change not possible: {{label}}",
+        "body": "{{reason}} It was planned to {{change}}."
       }
     }
   },
@@ -2376,15 +2382,17 @@
       "emptyHint": "Click the map to set start and finish. Or use \"Suggest route\" for an AI-generated route.",
       "failure": {
         "unavailableTitle": "Routing service not reachable",
-        "unavailableDescription": "Try again later or choose the other router.",
+        "unavailableDescription": "Try again later.",
         "timeoutTitle": "Calculation took too long",
         "timeoutDescription": "Place the waypoints closer together or try again.",
         "errorTitle": "Route could not be calculated",
         "errorDescription": "Try again or connect the waypoints with an offroad segment.",
         "savedRouteKept": "The saved line is shown unchanged.",
-        "noDataTitle": "No routing data is available for this area",
+        "noDataTitle": "No routing data for {{router}} in this area",
         "noDataDescription": "The administrators of this server can add routing data for the area.",
-        "noDataAdminDescription": "Add the area under <a>Admin › Data</a>, then a route can be calculated here."
+        "noDataAdminDescription": "Add the area with the function “{{feature}}” under <a>Admin › Data</a>. The link opens a new tab, so your planning stays here. Then the route can be recalculated here.",
+        "unavailableSwitchDescription": "Try again later or choose the other router.",
+        "noDataAdminGeneralDescription": "Under <a>Admin › Data</a>, create an area with the function “{{feature}}” that contains your waypoints. The link opens a new tab, so your planning stays here."
       },
       "waypointNoRoutingData": "No routing data"
     },
@@ -10122,7 +10130,8 @@
       "run_at_in_past": "The time lies in the past. Choose a later one.",
       "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
       "body_too_large": "The request is too large.",
-      "unexpected": "Unexpected error. Please try again."
+      "unexpected": "Unexpected error. Please try again.",
+      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies."
     },
     "skipReasons": {
       "locked": "Another instance is doing this work right now.",
@@ -10373,10 +10382,13 @@
       "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it.",
       "areas_failed_one": "{{count}} of {{total}} areas failed; the area under Data shows why.",
       "areas_failed_other": "{{count}} of {{total}} areas failed; the areas under Data show why.",
-      "areasFailedLandmarksToo": "Computing the landmarks failed as well; the next run tries again.",
       "landmarks_failed_zero": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
       "landmarks_failed_one": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
-      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log."
+      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log.",
+      "planned_change_refused": "The planned change of the area “{{label}}” was not possible. {{reason}}",
+      "plannedChangeRefusedUnknown": "The server refused it without giving a known reason.",
+      "areas_failedLandmarksToo_one": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
+      "areas_failedLandmarksToo_other": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data."
     },
     "plan": {
       "title": "What happens",
@@ -10464,7 +10476,6 @@
       "addedMany_one": "{{count}} area added; it is applied in the background.",
       "addedMany_other": "{{count}} areas added; they are applied in the background.",
       "addFailed": "{{label}} could not be added: {{reason}}",
-      "addedBefore": "Already added: {{labels}}.",
       "selectVisible": "Select all shown",
       "clearSelection": "Clear selection",
       "showSubdivisions": "Show subregions of {{name}}",
@@ -10481,7 +10492,8 @@
       "removeOn": "Remove on",
       "removeLaterHint": "For a trip, for example: the area is removed with its map data on this day. Until then you can discard this in the area's row.",
       "removalPlanned": "The removal on {{date}} is planned.",
-      "removalNotPlanned": "{{label}} was added, but its removal was not planned"
+      "removalNotPlanned": "{{label}} was added, but its removal was not planned",
+      "addFailedAfterOthers": "Already added: {{labels}}. {{label}} could not be added: {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
@@ -10657,7 +10669,10 @@
       "run_at_in_past": "This day has already begun. Choose a day from tomorrow on.",
       "nothing_planned": "The change does not change anything about the area.",
       "suggestions_timeout": "The calculation took too long. Try again in a few minutes.",
-      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”."
+      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”.",
+      "feature_not_offeredNamed": "This server does not offer “{{feature}}”.",
+      "planned_change_not_found": "The planned change no longer exists. It has already run or been discarded.",
+      "planned_change_running": "The planned change is running right now and can no longer be discarded."
     },
     "storage": {
       "label": "Storage:",
@@ -10851,7 +10866,10 @@
       "withdrawGroupLabel_other": "{{kind}}: withdraw the deletion of {{count}} cells",
       "withdrawIntermediateLabel": "{{label}}: withdraw deletion",
       "withdrawn": "Deletion withdrawn.",
-      "withdrawFailed": "The deletion could not be withdrawn"
+      "withdrawFailed": "The deletion could not be withdrawn",
+      "withdrawnNothing": "Nothing withdrawn: the deletion had already been carried out or was no longer requested.",
+      "withdrawnPartly_one": "Deletion withdrawn for {{count}} of {{total}} cells. The others had already been deleted or were no longer requested.",
+      "withdrawnPartly_other": "Deletion withdrawn for {{count}} of {{total}} cells. The others had already been deleted or were no longer requested."
     },
     "derivedSettings": {
       "rebuildLabel": "Rebuild derived data",
@@ -10889,7 +10907,10 @@
       "areaWithoutMapData": "Exists as an area without map data.",
       "addCountry": "Add country",
       "aroundOwn": "Section around my activities",
-      "rectName": "{{region}} (section)"
+      "rectName": "{{region}} (section)",
+      "addCountryFor": "{{region}}: Add country",
+      "aroundOwnFor": "{{region}}: Section around my activities",
+      "editFeaturesFor": "{{region}}: Change functions"
     },
     "planned": {
       "line": "from {{date}}: {{change}}",
@@ -10907,7 +10928,6 @@
       "dialogTitle": "Plan a change – {{label}}",
       "intro": "The change is made on a later day, for example at the end of a trip. Until then you can discard it in the area's row.",
       "date": "Day",
-      "dateHint": "The change is made at the start of the day.",
       "dateHintZone": "The change is made at the start of the day (00:00, time zone {{zone}}).",
       "dateInvalid": "Choose a day from {{date}} on.",
       "kind": "What should change?",
@@ -10927,7 +10947,9 @@
         "confirm": "Plan deletion on {{date}}"
       },
       "todayState": "The details about the files describe the state of today.",
-      "addAndRemoveConfirm": "Add and plan removal on {{date}}"
+      "addAndRemoveConfirm": "Add and plan removal on {{date}}",
+      "lineWaiting": "from {{date}}: {{change}} – waiting to run",
+      "discardFailed": "Planned change not discarded"
     },
     "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”.",
     "actionErrors": {
@@ -10942,10 +10964,13 @@
       "current": "current, computed on {{time}}.",
       "currentNoTime": "current.",
       "outdated": "outdated because routing data changed. An automatic run in the maintenance window computes them again.",
-      "failed": "Computing them failed.",
-      "failuresInRow_one": "{{count}} failure so far.",
-      "failuresInRow_other": "{{count}} failures in a row.",
-      "retryAt": "Next attempt no earlier than {{time}}."
-    }
+      "failedNext_one": "Computing them failed. The next run tries again.",
+      "failedNext_other": "Computing them failed {{count}} times in a row. The next run tries again; check the server log.",
+      "failedRetry_one": "Computing them failed. The next attempt follows no earlier than {{time}}.",
+      "failedRetry_other": "Computing them failed {{count}} times in a row. The next attempt follows no earlier than {{time}}; check the server log.",
+      "stopped": "Computing them was interrupted. The next run continues it."
+    },
+    "prefillFeatureNotOffered_one": "This server does not offer the function “{{features}}”. A new area therefore does not provide its data.",
+    "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data."
   }
 }

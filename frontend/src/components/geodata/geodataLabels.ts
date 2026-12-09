@@ -11,6 +11,7 @@ import {
   type GeoPlanWarning,
   geodataApiErrorCode,
   geodataApiErrorDetails,
+  geodataApiStatus,
 } from '@/api/geodata'
 import { browserTimeZone, isValidTimeZone, zonedDate } from '@/lib/taskSchedule'
 
@@ -93,16 +94,21 @@ export function earliestPlanDay(now: Date = new Date(), timeZone?: string | null
   return addDays(dayIn(now, timeZone), 1)
 }
 
+/** A calendar day as text, without the year when `withYear` is false (no zone shift). */
+function formatCalendarDay(y: number, m: number, d: number, withYear: boolean): string {
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: withYear ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m - 1, d)))
+}
+
 /** A day `YYYY-MM-DD` as text, e.g. "15.07.2027". */
 export function formatDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number)
   if (![y, m, d].every(Number.isFinite)) return i18n.t('geodata.none')
-  return new Intl.DateTimeFormat(locale(), {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(y, m - 1, d)))
+  return formatCalendarDay(y, m, d, true)
 }
 
 /**
@@ -120,6 +126,51 @@ export function formatPlannedDay(iso: string, timeZone?: string | null, now: Dat
     year: sameYear ? undefined : 'numeric',
     timeZone: zone,
   }).format(at)
+}
+
+/** What a planned change carries about its day. */
+export interface PlannedChangeDay {
+  run_at: string
+  date?: string | null
+  timezone?: string | null
+}
+
+/**
+ * Day of a planned change as text: its planned `date`, else `run_at` in its
+ * own zone or the zone of the tasks; short within the current year. When
+ * no zone is known, the time is shown with the zone it is given in, so the
+ * browser's zone never stands silently for the day.
+ */
+export function formatPlannedChangeDay(
+  change: PlannedChangeDay,
+  tasksZone?: string | null,
+  now: Date = new Date(),
+): string {
+  const zone = knownZone(change.timezone) ?? knownZone(tasksZone)
+  if (change.date && /^\d{4}-\d{2}-\d{2}$/.test(change.date)) {
+    const [y, m, d] = change.date.split('-').map(Number)
+    return formatCalendarDay(y, m, d, String(y) !== dayIn(now, zone).slice(0, 4))
+  }
+  if (zone) return formatPlannedDay(change.run_at, zone, now)
+  const at = new Date(change.run_at)
+  if (Number.isNaN(at.getTime())) return i18n.t('geodata.none')
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(at)
+}
+
+/** Planned changes in the order they run (by instant, not by the text of `run_at`). */
+export function sortPlannedChanges<T extends { run_at: string }>(changes: readonly T[]): T[] {
+  const at = (c: T) => {
+    const t = Date.parse(c.run_at)
+    return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t
+  }
+  return [...changes].sort((a, b) => at(a) - at(b))
 }
 
 /** Data older than this many days can no longer be patched and gets the age hint. */
@@ -299,22 +350,82 @@ export function plannedChangeText(change: PlannedChangeContent): string {
   return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(parts)
 }
 
-/** Notification keys of a planned change that ran or was skipped. */
+/** Notification keys of a planned change that ran, was skipped or was refused. */
 export const PLANNED_CHANGE_NOTIFICATIONS = {
   applied: 'notifications.geodata.plannedChangeApplied',
   skipped: 'notifications.geodata.plannedChangeSkipped',
+  failed: 'notifications.geodata.plannedChangeFailed',
 } as const
+
+const PLANNED_CHANGE_KEYS: ReadonlySet<string> = new Set(Object.values(PLANNED_CHANGE_NOTIFICATIONS))
+
+/**
+ * Name of the area a stored message names, from its params `{label, kind,
+ * region_id, label_default?, iso?}`: a catalogue area in the UI language,
+ * as the Daten tab shows it (areaName); the stored label otherwise.
+ */
+export function messageAreaName(params: Record<string, unknown>): string {
+  const label = typeof params.label === 'string' ? params.label : ''
+  if (params.kind !== 'catalog' || typeof params.region_id !== 'string' || params.region_id === '') return label
+  const iso = Array.isArray(params.iso) ? params.iso.filter((x): x is string => typeof x === 'string') : null
+  return areaName({
+    kind: 'catalog',
+    label,
+    region_id: params.region_id,
+    label_default: typeof params.label_default === 'boolean' ? params.label_default : null,
+    iso,
+  })
+}
+
+/**
+ * Why the server refused a change of an area, from the error code and the
+ * feature it names (`feature`, `requires`): the text of the geodata API
+ * error, naming the features where it can.
+ */
+export function geodataErrorCodeText(
+  code: string | null | undefined,
+  details?: Record<string, unknown> | null,
+): string {
+  const feature = typeof details?.feature === 'string' && details.feature !== '' ? details.feature : null
+  const requires = typeof details?.requires === 'string' && details.requires !== '' ? details.requires : null
+  if (code === 'requirement_missing' && feature && requires) {
+    // E.g. BRouter routing that needs map data while segments are built here.
+    return i18n.t('geodata.apiErrors.requirement_missingNamed', {
+      feature: featureLabel(feature),
+      requires: featureLabel(requires),
+    })
+  }
+  if (code === 'feature_not_offered' && feature) {
+    return i18n.t('geodata.apiErrors.feature_not_offeredNamed', { feature: featureLabel(feature) })
+  }
+  if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
+  return i18n.t('geodata.apiErrors.unexpected')
+}
+
+/**
+ * Why the server refused a planned change of an area (`reason`, an API
+ * error code, with `feature` and `requires`); a code this version does not
+ * know gets a text of its own instead of a general "try again".
+ */
+export function plannedChangeRefusalText(params: Record<string, unknown>): string {
+  const code = typeof params.reason === 'string' ? params.reason : null
+  const known =
+    code !== null && (i18n.exists(`geodata.apiErrors.${code}`) || i18n.exists(`geodata.apiErrors.${code}Named`))
+  return known ? geodataErrorCodeText(code, params) : i18n.t('geodata.errors.plannedChangeRefusedUnknown')
+}
 
 /**
  * Title and body of a planned-change notification from its params
- * `{label, add_features, remove_features, auto_update, delete, reason}`;
- * null for other keys.
+ * `{label, area_id, kind, region_id, add_features, remove_features,
+ * auto_update, delete}` plus `run_requested` (applied), `reason` (skipped:
+ * a skip reason; failed: an API error code with `feature`, `requires`);
+ * null for other keys. An applied change carries the effective change.
  */
 export function plannedChangeNotification(
   key: string,
   params: Record<string, unknown>,
 ): { title: string; body: string } | null {
-  if (key !== PLANNED_CHANGE_NOTIFICATIONS.applied && key !== PLANNED_CHANGE_NOTIFICATIONS.skipped) return null
+  if (!PLANNED_CHANGE_KEYS.has(key)) return null
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
   const change = plannedChangeText({
     add_features: strings(params.add_features),
@@ -322,21 +433,30 @@ export function plannedChangeNotification(
     auto_update: typeof params.auto_update === 'boolean' ? params.auto_update : null,
     delete: params.delete === true,
   })
-  const label = typeof params.label === 'string' ? params.label : ''
-  const title = i18n.t(`${key}.title`, { label })
+  const title = i18n.t(`${key}.title`, { label: messageAreaName(params) })
   if (key === PLANNED_CHANGE_NOTIFICATIONS.applied) {
-    return { title, body: change ? i18n.t(`${key}.body`, { change }) : '' }
+    if (!change) return { title, body: i18n.t(`${key}.bodyUnchanged`) }
+    return {
+      title,
+      body: i18n.t(params.run_requested === true ? `${key}.bodyRunRequested` : `${key}.body`, { change }),
+    }
   }
-  const reasonKey = `${key}.reasons.${typeof params.reason === 'string' ? params.reason : 'unknown'}`
-  const reason = i18n.exists(reasonKey) ? i18n.t(reasonKey) : i18n.t(`${key}.reasons.unknown`)
+  let reason: string
+  if (key === PLANNED_CHANGE_NOTIFICATIONS.failed) {
+    reason = plannedChangeRefusalText(params)
+  } else {
+    const reasonKey = `${key}.reasons.${typeof params.reason === 'string' ? params.reason : 'unknown'}`
+    reason = i18n.exists(reasonKey) ? i18n.t(reasonKey) : i18n.t(`${key}.reasons.unknown`)
+  }
   return { title, body: change ? i18n.t(`${key}.body`, { reason, change }) : reason }
 }
 
 /**
  * Text of the removal confirmation of `area`: what is deleted, which map
- * file is freed or kept for another area, and that grids stay.
+ * file is freed or kept for another area, and that grids stay; one
+ * paragraph each.
  */
-export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): string {
+export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): string[] {
   const parts = [i18n.t('geodata.delete.message')]
   for (const src of area.sources) {
     const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
@@ -346,7 +466,7 @@ export function areaDeleteMessage(area: GeoArea, areas: readonly GeoArea[]): str
     }
   }
   parts.push(i18n.t('geodata.delete.gridsKept'))
-  return parts.join(' ')
+  return parts
 }
 
 export function stepLabel(step: string | null | undefined): string {
@@ -629,21 +749,19 @@ export const DECISION_PLAN_WARNINGS: ReadonlySet<string> = new Set([
   'categories_unknown',
 ])
 
-/** Localized text for an error of the geodata admin API. */
+/** Localized text for an error of the geodata admin API (details `{feature, requires}` name the features). */
 export function geodataApiErrorText(err: unknown): string {
-  const code = geodataApiErrorCode(err)
-  if (code === 'requirement_missing') {
-    // details: {feature, requires}, e.g. BRouter routing that needs map data while segments are built here.
-    const details = geodataApiErrorDetails(err)
-    if (typeof details?.feature === 'string' && typeof details.requires === 'string') {
-      return i18n.t('geodata.apiErrors.requirement_missingNamed', {
-        feature: featureLabel(details.feature),
-        requires: featureLabel(details.requires),
-      })
-    }
-  }
-  if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
-  return i18n.t('geodata.apiErrors.unexpected')
+  return geodataErrorCodeText(geodataApiErrorCode(err), geodataApiErrorDetails(err))
+}
+
+/**
+ * Why discarding a planned change failed. A 404 means the change is gone (it
+ * ran or was discarded), not the area: older servers answer it with the
+ * general `not_found`.
+ */
+export function discardPlannedChangeErrorText(err: unknown): string {
+  if (geodataApiStatus(err) === 404) return i18n.t('geodata.apiErrors.planned_change_not_found')
+  return geodataApiErrorText(err)
 }
 
 /**

@@ -29,8 +29,9 @@ import {
   formatBytes,
   formatDate,
   formatDateTime,
-  formatPlannedDay,
+  formatPlannedChangeDay,
   plannedChangeText,
+  sortPlannedChanges,
   redownloadBytes,
   stepLabel,
 } from './geodataLabels'
@@ -448,7 +449,7 @@ function AreaRow({
 
   const primary = primaryAction(area)
   const busy = busyAreaId === area.id
-  const planned = [...(area.planned_changes ?? [])].sort((a, b) => a.run_at.localeCompare(b.run_at))
+  const planned = sortPlannedChanges(area.planned_changes ?? [])
 
   return (
     <tr className="border-t border-neutral-200 dark:border-neutral-800" data-state={area.state}>
@@ -492,12 +493,17 @@ function AreaRow({
             className="mt-1 space-y-0.5 text-xs text-neutral-700 dark:text-neutral-300"
           >
             {planned.map(change => {
-              const date = formatPlannedDay(change.run_at, timeZone, now)
+              const date = formatPlannedChangeDay(change, timeZone, now)
+              // The day has begun, but the change has not run yet (engine off, area busy, takeover).
+              const waiting = Date.parse(change.run_at) <= now.getTime()
               return (
                 <li key={change.id} className="flex items-start gap-1">
                   <CalendarClock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
                   <span>
-                    {t('geodata.planned.line', { date, change: plannedChangeText(change) })}
+                    {t(waiting ? 'geodata.planned.lineWaiting' : 'geodata.planned.line', {
+                      date,
+                      change: plannedChangeText(change),
+                    })}
                     {onDiscardPlannedChange && (
                       <>
                         {' '}

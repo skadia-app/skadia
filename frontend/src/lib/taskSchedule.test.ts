@@ -7,6 +7,7 @@ import {
   formFromTiming,
   initialParams,
   nextMatchingDay,
+  offeredFrequencies,
   startsOutsideWindow,
   timeInWindow,
   windowAppliesToTask,
@@ -267,5 +268,26 @@ describe('buildSchedulePatch', () => {
       ok: false,
       errors: ['time'],
     })
+  })
+})
+
+describe('offeredFrequencies', () => {
+  it('offers every frequency when the server names no timing kinds', () => {
+    expect(offeredFrequencies(task(), 'weekly')).toEqual(['once', 'interval', 'daily', 'weekly', 'monthly'])
+    expect(offeredFrequencies(task({ schedule_kinds: null }), 'weekly')).toHaveLength(5)
+  })
+
+  it('offers only the frequencies of the allowed timing kinds', () => {
+    expect(offeredFrequencies(task({ schedule_kinds: ['once'] }), 'once')).toEqual(['once'])
+    expect(offeredFrequencies(task({ schedule_kinds: ['interval', 'calendar'] }), 'daily')).toEqual([
+      'interval',
+      'daily',
+      'weekly',
+      'monthly',
+    ])
+  })
+
+  it('keeps the frequency a schedule already has', () => {
+    expect(offeredFrequencies(task({ schedule_kinds: ['once'] }), 'weekly')).toEqual(['once', 'weekly'])
   })
 })

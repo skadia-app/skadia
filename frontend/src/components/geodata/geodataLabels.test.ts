@@ -14,6 +14,7 @@ import {
   geodataApiErrorText,
   planStepLabel,
   planWarningText,
+  messageAreaName,
   plannedChangeNotification,
   plannedChangeText,
   regionName,
@@ -329,8 +330,25 @@ describe('planned changes', () => {
     const params = { label: 'Region B', add_features: ['elevation'], remove_features: [], auto_update: null }
     expect(plannedChangeNotification('notifications.geodata.plannedChangeApplied', params)).toEqual({
       title: 'Geplante Änderung ausgeführt: Region B',
+      body: 'Änderung: Höhendaten hinzufügen.',
+    })
+    // Only a requested run applies the change in the background.
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeApplied', { ...params, run_requested: true }),
+    ).toEqual({
+      title: 'Geplante Änderung ausgeführt: Region B',
       body: 'Änderung: Höhendaten hinzufügen. Sie wird im Hintergrund angewendet.',
     })
+    // The effective change was empty: the area already had that state.
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeApplied', {
+        label: 'Region B',
+        add_features: [],
+        remove_features: [],
+        auto_update: null,
+        run_requested: false,
+      })?.body,
+    ).toBe('Das Gebiet hatte diesen Stand schon, es war nichts zu ändern.')
     expect(
       plannedChangeNotification('notifications.geodata.plannedChangeSkipped', {
         label: 'Region B',
@@ -353,6 +371,57 @@ describe('planned changes', () => {
         expect(n?.title).toContain('Region B')
         expect(n?.body).not.toMatch(/notifications\.|\{\{/)
       }
+      for (const [reason, extra] of [
+        ['requirement_missing', { feature: 'routing_brouter', requires: 'osm_data' }],
+        ['feature_not_offered', { feature: 'coverage' }],
+        ['confirm_required', {}],
+        ['something_new', {}],
+      ] as const) {
+        const n = plannedChangeNotification('notifications.geodata.plannedChangeFailed', {
+          label: 'Region B',
+          add_features: ['coverage'],
+          reason,
+          ...extra,
+        })
+        expect(n?.title).toContain('Region B')
+        expect(n?.body).not.toMatch(/notifications\.|geodata\.|\{\{/)
+      }
     }
+  })
+
+  it('names the reason of a refused planned change with its features', () => {
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeFailed', {
+        label: 'Region B',
+        kind: 'bbox',
+        reason: 'requirement_missing',
+        feature: 'routing_brouter',
+        requires: 'osm_data',
+        add_features: ['routing_brouter'],
+      }),
+    ).toEqual({
+      title: 'Geplante Änderung nicht möglich: Region B',
+      body: '„Routenplanung (BRouter)“ braucht „Kartendaten“. Wähle „Kartendaten“ dazu oder entferne „Routenplanung (BRouter)“. Geplant war: Routenplanung (BRouter) hinzufügen.',
+    })
+  })
+
+  it('shows the localized name of a catalogue area in the notifications, a renamed one as named', () => {
+    const base = { kind: 'catalog', region_id: 'europe', add_features: ['elevation'] }
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeApplied', { ...base, label: 'Europe' })?.title,
+    ).toBe('Geplante Änderung ausgeführt: Europa')
+    // A country is named by its ISO code when the params carry it.
+    expect(messageAreaName({ kind: 'catalog', region_id: 'europe/germany', label: 'Germany', iso: ['de'] })).toBe(
+      'Deutschland',
+    )
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeSkipped', {
+        ...base,
+        label: 'Holiday',
+        label_default: false,
+        reason: 'area_gone',
+      })?.title,
+    ).toBe('Geplante Änderung übersprungen: Holiday')
+    expect(messageAreaName({ label: 'My section', kind: 'bbox', region_id: null })).toBe('My section')
   })
 })

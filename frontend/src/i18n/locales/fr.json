@@ -1404,7 +1404,9 @@
     "geodata": {
       "plannedChangeApplied": {
         "title": "Modification planifiée effectuée : {{label}}",
-        "body": "Modification : {{change}}. Elle est appliquée en arrière-plan."
+        "body": "Modification : {{change}}.",
+        "bodyRunRequested": "Modification : {{change}}. Elle est appliquée en arrière-plan.",
+        "bodyUnchanged": "La zone était déjà dans cet état, il n'y avait rien à modifier."
       },
       "plannedChangeSkipped": {
         "title": "Modification planifiée ignorée : {{label}}",
@@ -1414,6 +1416,10 @@
           "area_deleting": "La zone est déjà en cours de suppression.",
           "unknown": "La modification n'était plus possible."
         }
+      },
+      "plannedChangeFailed": {
+        "title": "Modification planifiée impossible : {{label}}",
+        "body": "{{reason}} Prévu : {{change}}."
       }
     }
   },
@@ -2376,15 +2382,17 @@
       "emptyHint": "Cliquez sur la carte pour définir le départ et l'arrivée. Ou utilisez \"Suggérer un itinéraire\" pour un itinéraire généré par IA.",
       "failure": {
         "unavailableTitle": "Service d'itinéraire injoignable",
-        "unavailableDescription": "Réessaie plus tard ou choisis l'autre routeur.",
+        "unavailableDescription": "Réessaie plus tard.",
         "timeoutTitle": "Le calcul a pris trop de temps",
         "timeoutDescription": "Rapproche les points de passage ou réessaie.",
         "errorTitle": "L'itinéraire n'a pas pu être calculé",
         "errorDescription": "Réessaie ou relie les points de passage par un segment offroad.",
         "savedRouteKept": "Le tracé enregistré reste affiché tel quel.",
-        "noDataTitle": "Aucune donnée de routage n'est disponible pour cette zone",
+        "noDataTitle": "Aucune donnée de routage pour {{router}} dans cette zone",
         "noDataDescription": "L'administration de ce serveur peut ajouter des données de routage pour cette zone.",
-        "noDataAdminDescription": "Ajoute la zone sous <a>Admin › Données</a>, puis un itinéraire pourra être calculé ici."
+        "noDataAdminDescription": "Ajoute la zone avec la fonction « {{feature}} » sous <a>Admin › Données</a>. Le lien ouvre un nouvel onglet, ta planification reste ici. Ensuite, l'itinéraire pourra être recalculé ici.",
+        "unavailableSwitchDescription": "Réessaie plus tard ou choisis l'autre routeur.",
+        "noDataAdminGeneralDescription": "Crée sous <a>Admin › Données</a> une zone avec la fonction « {{feature}} » qui contient tes points de passage. Le lien ouvre un nouvel onglet, ta planification reste ici."
       },
       "waypointNoRoutingData": "Aucune donnée de routage"
     },
@@ -10122,7 +10130,8 @@
       "run_at_in_past": "Cette heure est déjà passée. Choisis-en une plus tardive.",
       "engine_unavailable": "Aucun job d'arrière-plan ne tourne sur ce serveur pour le moment. Réessaie plus tard.",
       "body_too_large": "La requête est trop volumineuse.",
-      "unexpected": "Erreur inattendue. Réessaie."
+      "unexpected": "Erreur inattendue. Réessaie.",
+      "schedule_kind_not_offered": "Cette tâche ne peut pas être planifiée ainsi. Choisis l'une des fréquences proposées."
     },
     "skipReasons": {
       "locked": "Une autre instance effectue ce travail en ce moment.",
@@ -10373,10 +10382,13 @@
       "routing_landmarks_stopped": "Le calcul des repères a été interrompu. La prochaine exécution le poursuit.",
       "areas_failed_one": "{{count}} zone sur {{total}} a échoué ; la zone sous Données indique pourquoi.",
       "areas_failed_other": "{{count}} zones sur {{total}} ont échoué ; les zones sous Données indiquent pourquoi.",
-      "areasFailedLandmarksToo": "Le calcul des repères a également échoué ; la prochaine exécution réessaie.",
       "landmarks_failed_zero": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
       "landmarks_failed_one": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
-      "landmarks_failed_other": "Le calcul des repères a échoué {{count}} fois de suite. Les prochaines tentatives seront plus espacées ; consulte le journal du serveur."
+      "landmarks_failed_other": "Le calcul des repères a échoué {{count}} fois de suite. Les prochaines tentatives seront plus espacées ; consulte le journal du serveur.",
+      "planned_change_refused": "La modification planifiée de la zone « {{label}} » n'était pas possible. {{reason}}",
+      "plannedChangeRefusedUnknown": "Le serveur l'a refusée sans donner de raison connue.",
+      "areas_failedLandmarksToo_one": "{{count}} zone sur {{total}} a échoué, ainsi que le calcul des repères ; les raisons figurent sous Données.",
+      "areas_failedLandmarksToo_other": "{{count}} zones sur {{total}} ont échoué, ainsi que le calcul des repères ; les raisons figurent sous Données."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10464,7 +10476,6 @@
       "addedMany_one": "{{count}} zone ajoutée ; elle est appliquée en arrière-plan.",
       "addedMany_other": "{{count}} zones ajoutées ; elles sont appliquées en arrière-plan.",
       "addFailed": "{{label}} n'a pas pu être ajoutée : {{reason}}",
-      "addedBefore": "Déjà ajoutées : {{labels}}.",
       "selectVisible": "Tout sélectionner (affichées)",
       "clearSelection": "Effacer la sélection",
       "showSubdivisions": "Afficher les sous-régions de {{name}}",
@@ -10481,7 +10492,8 @@
       "removeOn": "Supprimer le",
       "removeLaterHint": "Par exemple pour un voyage : la zone est supprimée avec ses données cartographiques ce jour-là. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
       "removalPlanned": "La suppression le {{date}} est planifiée.",
-      "removalNotPlanned": "{{label}} a été ajoutée, mais sa suppression n'a pas été planifiée"
+      "removalNotPlanned": "{{label}} a été ajoutée, mais sa suppression n'a pas été planifiée",
+      "addFailedAfterOthers": "Déjà ajoutées : {{labels}}. {{label}} n'a pas pu être ajoutée : {{reason}}"
     },
     "bboxPicker": {
       "mapLabel": "Carte pour dessiner l'extrait",
@@ -10657,7 +10669,10 @@
       "run_at_in_past": "Ce jour a déjà commencé. Choisis un jour à partir de demain.",
       "nothing_planned": "La modification ne change rien à la zone.",
       "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes.",
-      "requirement_missingNamed": "« {{feature}} » nécessite « {{requires}} ». Ajoute « {{requires}} » ou retire « {{feature}} »."
+      "requirement_missingNamed": "« {{feature}} » nécessite « {{requires}} ». Ajoute « {{requires}} » ou retire « {{feature}} ».",
+      "feature_not_offeredNamed": "Ce serveur ne propose pas « {{feature}} ».",
+      "planned_change_not_found": "La modification planifiée n'existe plus. Elle a déjà été exécutée ou abandonnée.",
+      "planned_change_running": "La modification planifiée est en cours d'exécution et ne peut plus être abandonnée."
     },
     "storage": {
       "label": "Stockage :",
@@ -10851,7 +10866,10 @@
       "withdrawGroupLabel_other": "{{kind}} : annuler la suppression de {{count}} cellules",
       "withdrawIntermediateLabel": "{{label}} : annuler la suppression",
       "withdrawn": "Suppression annulée.",
-      "withdrawFailed": "La suppression n’a pas pu être annulée"
+      "withdrawFailed": "La suppression n’a pas pu être annulée",
+      "withdrawnNothing": "Rien n'a été annulé : la suppression avait déjà été effectuée ou n'était plus demandée.",
+      "withdrawnPartly_one": "Suppression annulée pour {{count}} cellule sur {{total}}. Les autres étaient déjà supprimées ou n'étaient plus demandées.",
+      "withdrawnPartly_other": "Suppression annulée pour {{count}} cellules sur {{total}}. Les autres étaient déjà supprimées ou n'étaient plus demandées."
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruire les données dérivées",
@@ -10889,7 +10907,10 @@
       "areaWithoutMapData": "Existe déjà comme zone sans données cartographiques.",
       "addCountry": "Ajouter le pays",
       "aroundOwn": "Extrait autour de mes activités",
-      "rectName": "{{region}} (extrait)"
+      "rectName": "{{region}} (extrait)",
+      "addCountryFor": "{{region}} : Ajouter le pays",
+      "aroundOwnFor": "{{region}} : Extrait autour de mes activités",
+      "editFeaturesFor": "{{region}} : Modifier les fonctions"
     },
     "planned": {
       "line": "à partir du {{date}} : {{change}}",
@@ -10907,7 +10928,6 @@
       "dialogTitle": "Planifier une modification – {{label}}",
       "intro": "La modification est effectuée un jour ultérieur, par exemple à la fin d'un voyage. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
       "date": "Jour",
-      "dateHint": "La modification est effectuée au début de la journée.",
       "dateHintZone": "La modification est effectuée au début de la journée (0 h 00, fuseau horaire {{zone}}).",
       "dateInvalid": "Choisis un jour à partir du {{date}}.",
       "kind": "Que faut-il modifier ?",
@@ -10927,7 +10947,9 @@
         "confirm": "Planifier la suppression le {{date}}"
       },
       "todayState": "Les indications sur les fichiers décrivent l'état d'aujourd'hui.",
-      "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}"
+      "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}",
+      "lineWaiting": "à partir du {{date}} : {{change}} – en attente d'exécution",
+      "discardFailed": "Modification planifiée non abandonnée"
     },
     "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région ».",
     "actionErrors": {
@@ -10942,10 +10964,13 @@
       "current": "à jour, calculés le {{time}}.",
       "currentNoTime": "à jour.",
       "outdated": "obsolètes, car des données de routage ont changé. Une exécution automatique pendant la fenêtre de maintenance les recalcule.",
-      "failed": "Le calcul a échoué.",
-      "failuresInRow_one": "{{count}} échec jusqu’ici.",
-      "failuresInRow_other": "{{count}} échecs de suite.",
-      "retryAt": "Prochaine tentative au plus tôt le {{time}}."
-    }
+      "failedNext_one": "Le calcul a échoué. La prochaine exécution réessaie.",
+      "failedNext_other": "Le calcul a échoué {{count}} fois de suite. La prochaine exécution réessaie ; consulte le journal du serveur.",
+      "failedRetry_one": "Le calcul a échoué. La prochaine tentative a lieu au plus tôt le {{time}}.",
+      "failedRetry_other": "Le calcul a échoué {{count}} fois de suite. La prochaine tentative a lieu au plus tôt le {{time}} ; consulte le journal du serveur.",
+      "stopped": "Le calcul a été interrompu. La prochaine exécution le poursuit."
+    },
+    "prefillFeatureNotOffered_one": "Ce serveur ne propose pas la fonction « {{features}} ». Une nouvelle zone ne fournit donc pas ses données.",
+    "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données."
   }
 }

@@ -83,6 +83,7 @@ function renderDialog(
     initialRegionIds?: string[]
     initialPreset?: 'all' | 'analysis' | 'routing'
     brouterMode?: 'download' | 'build'
+    timeZone?: string | null
   } = {},
 ) {
   const onClose = vi.fn()
@@ -104,6 +105,7 @@ function renderDialog(
       initialRectLabel={props.initialRectLabel}
       initialRegionIds={props.initialRegionIds}
       initialPreset={props.initialPreset}
+      timeZone={props.timeZone === undefined ? 'Europe/Berlin' : props.timeZone}
       onClose={onClose}
     />,
     { wrapper },
@@ -468,6 +470,45 @@ describe('AreaDialog', () => {
         duration: 0,
       }),
     )
+    // The success toast does not claim the removal is planned.
+    const success = mocks.addToast.mock.calls.map(c => c[0]).find(toast => toast.type === 'success')
+    expect(success).toBeDefined()
+    expect(success?.message).toBeUndefined()
+  })
+
+  it('colours every checkbox with the chosen accent', async () => {
+    renderDialog()
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    await userEvent.click(checkbox('Später wieder entfernen'))
+    for (const box of screen.getAllByRole('checkbox')) expect(box).toHaveClass('accent-accent-DEFAULT')
+  })
+
+  it('starts the later removal on the earliest day in the zone of the tasks once it is known', async () => {
+    // 23:30 in New York is already the next day in Berlin.
+    const now = new Date('2099-07-15T03:30:00Z')
+    const onClose = vi.fn()
+    const props = {
+      mode: 'add' as const,
+      areas: [],
+      offered: ALL,
+      defaults: { features: ['osm_data' as const], auto_update: true },
+      allCategories: ALL_CATEGORIES,
+      now,
+      onClose,
+    }
+    const { rerender } = render(<AreaDialog {...props} timeZone={null} />, { wrapper })
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    rerender(<AreaDialog {...props} timeZone="Europe/Berlin" />)
+    await userEvent.click(checkbox('Später wieder entfernen'))
+    expect(screen.getByLabelText('Entfernen am')).toHaveValue('2099-07-16')
+    rerender(<AreaDialog {...props} timeZone="America/New_York" />)
+    expect(screen.getByLabelText('Entfernen am')).toHaveValue('2099-07-15')
+  })
+
+  it('does not offer a later removal while the zone of the tasks is unknown', async () => {
+    renderDialog({ timeZone: null })
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    expect(screen.queryByRole('checkbox', { name: 'Später wieder entfernen' })).not.toBeInTheDocument()
   })
 
   it('blocks adding with a removal day that has begun already', async () => {

@@ -33,6 +33,7 @@ import {
   featureLabel,
   formatBytes,
   formatDateTime,
+  discardPlannedChangeErrorText,
   geodataApiErrorText,
   regionName,
 } from '@/components/geodata/geodataLabels'
@@ -307,9 +308,21 @@ function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
 
 // ── Prefill from the address ─────────────────────────────────────────────────
 
-/** Address parameters that open the add dialog on a rectangle: `add=bbox&bbox=w,s,e,n`. */
+/**
+ * Address parameters that open the add dialog on a rectangle:
+ * `add=bbox&bbox=w,s,e,n`, optionally `&features=a,b` for features selected
+ * in addition to the server standard (e.g. the routing feature a route
+ * needs).
+ */
 export const PREFILL_ADD_PARAM = 'add'
 export const PREFILL_BBOX_PARAM = 'bbox'
+export const PREFILL_FEATURES_PARAM = 'features'
+
+/** Known features of a `features=a,b` parameter, in canonical order; unknown names are ignored. */
+export function parseFeaturesParam(raw: string | null): GeoFeature[] {
+  const names = (raw ?? '').split(',').map(f => f.trim())
+  return GEO_FEATURES.filter(f => names.includes(f))
+}
 
 /** Rectangle of a `bbox=w,s,e,n` parameter; null when it is not four numbers. */
 export function parseBBoxParam(raw: string | null): GeoBBox | null {
@@ -329,6 +342,8 @@ type DialogState =
       bbox?: GeoBBox
       clamped?: boolean
       origin?: PrefillOrigin
+      /** Features selected in addition to the server standard. */
+      features?: GeoFeature[]
       rectLabel?: string
       regionIds?: string[]
       preset?: PresetKey
@@ -457,14 +472,33 @@ export default function AdminDataSubTab() {
     },
   })
 
+  // The areas are reloaded inside the mutation, also after a refusal: the
+  // button stays locked until the row shows the new state, so a second
+  // click cannot hit a change that is gone.
+  const reloadPlanned = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY }),
+      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] }),
+    ])
   const discardMutation = useMutation({
-    mutationFn: (change: GeoPlannedChange) => discardGeoPlannedChange(change.id),
+    mutationFn: async (change: GeoPlannedChange) => {
+      try {
+        await discardGeoPlannedChange(change.id)
+      } finally {
+        await reloadPlanned()
+      }
+    },
     onSuccess: () => {
       addToast({ type: 'info', title: t('geodata.planned.discarded') })
       invalidate()
-      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] })
     },
-    onError: failed,
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('geodata.planned.discardFailed'),
+        message: discardPlannedChangeErrorText(err),
+        duration: 0,
+      }),
   })
 
   const deleteMutation = useMutation({
@@ -600,6 +634,10 @@ export default function AdminDataSubTab() {
   const canAdd = offered.length > 0
   // Areas can be added or changed right now: the dialog starts from the server standard.
   const canOpenDialog = canAdd && !defaultsPending && !adoptionPending
+  // Changes can be planned once the zone of the tasks is known (the day
+  // starts there). No offered feature is needed: removing an area or
+  // features is possible without one.
+  const canPlan = !defaultsPending && !adoptionPending && tasksTimeZone !== null
   const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
 
   // A link (e.g. from the route planner) opens the add dialog on a rectangle
@@ -607,26 +645,58 @@ export default function AdminDataSubTab() {
   // the parameters are removed so that reloading does not open it again.
   const prefillRequested = searchParams.get(PREFILL_ADD_PARAM) === 'bbox'
   const prefillRaw = searchParams.get(PREFILL_BBOX_PARAM)
+  const prefillFeaturesRaw = searchParams.get(PREFILL_FEATURES_PARAM)
   const prefillReady = caps !== undefined && !defaultsPending && !storagePending && !settingsPending
   useEffect(() => {
     if (!prefillRequested || !prefillReady) return
     const parsed = parseBBoxParam(prefillRaw)
     const fitted = parsed ? fitPrefillRectangle(parsed, maxSqDeg) : null
+    const wanted = parseFeaturesParam(prefillFeaturesRaw)
+    const missing = wanted.filter(f => !offered.includes(f))
     if (fitted && canOpenDialog) {
-      setDialog({ mode: 'add', bbox: fitted.bbox, clamped: fitted.clamped, origin: 'link' })
+      setDialog({
+        mode: 'add',
+        bbox: fitted.bbox,
+        clamped: fitted.clamped,
+        origin: 'link',
+        features: wanted.filter(f => offered.includes(f)),
+      })
     } else if (!fitted) {
       addToast({ type: 'warning', title: t('geodata.prefillInvalid') })
+    }
+    if (missing.length > 0) {
+      // An area without the feature would not give the link's purpose (e.g. a route) its data.
+      addToast({
+        type: 'warning',
+        title: t('geodata.prefillFeatureNotOffered', {
+          count: missing.length,
+          features: missing.map(featureLabel).join(', '),
+        }),
+        duration: 0,
+      })
     }
     setSearchParams(
       prev => {
         const next = new URLSearchParams(prev)
         next.delete(PREFILL_ADD_PARAM)
         next.delete(PREFILL_BBOX_PARAM)
+        next.delete(PREFILL_FEATURES_PARAM)
         return next
       },
       { replace: true },
     )
-  }, [prefillRequested, prefillReady, prefillRaw, maxSqDeg, canOpenDialog, setSearchParams, addToast, t])
+  }, [
+    prefillRequested,
+    prefillReady,
+    prefillRaw,
+    prefillFeaturesRaw,
+    offered,
+    maxSqDeg,
+    canOpenDialog,
+    setSearchParams,
+    addToast,
+    t,
+  ])
 
   const openTasks = () =>
     setSearchParams(prev => {
@@ -701,7 +771,7 @@ export default function AdminDataSubTab() {
             onDelete={area => setDeleting(area)}
             onOpenTasks={openTasks}
             actionsDisabled={adoptionPending}
-            onPlanChange={canOpenDialog ? area => setPlanning(area) : undefined}
+            onPlanChange={canPlan ? area => setPlanning(area) : undefined}
             onDiscardPlannedChange={(_, change) => discardMutation.mutate(change)}
             discardingId={discardMutation.isPending ? discardMutation.variables?.id : null}
             timeZone={tasksTimeZone}
@@ -803,6 +873,7 @@ export default function AdminDataSubTab() {
           initialBBox={dialog.mode === 'add' ? dialog.bbox : undefined}
           initialBBoxClamped={dialog.mode === 'add' ? dialog.clamped : undefined}
           initialBBoxOrigin={dialog.mode === 'add' ? dialog.origin : undefined}
+          initialFeatures={dialog.mode === 'add' ? dialog.features : undefined}
           initialRectLabel={dialog.mode === 'add' ? dialog.rectLabel : undefined}
           initialRegionIds={dialog.mode === 'add' ? dialog.regionIds : undefined}
           initialPreset={dialog.preset}
@@ -810,7 +881,7 @@ export default function AdminDataSubTab() {
           onClose={() => setDialog(null)}
         />
       )}
-      {planning && (
+      {planning && tasksTimeZone && (
         <PlanChangeDialog
           area={planning}
           areas={areas}

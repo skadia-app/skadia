@@ -12,11 +12,14 @@ import { defaultsWithPolicy, storageWithCleanup } from '@/components/geodata/geo
 import {
   deleteGeoArea,
   dependentsOf,
+  discardGeoPlannedChange,
   fetchGeoAreas,
   fetchGeodataDefaults,
   fetchGeodataStorage,
+  fetchGeodataSuggestions,
   geodataApiErrorCode,
   geodataApiErrorDetails,
+  planGeoAreaChange,
   planGeodataChanges,
   putGeodataDefaults,
   requestGeodataCleanup,
@@ -146,6 +149,38 @@ describe('geodata storage, cleanup and defaults', () => {
       method: 'POST',
       body: { kind: 'dem_source', confirm: true, count: 618, bytes: 900 },
     })
+  })
+
+  it('plans an area change, confirming a removal and dropping map data only', async () => {
+    await planGeoAreaChange('region a', { date: '2099-07-15', remove_features: ['routing_brouter'] })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/areas/region%20a/planned-changes', {
+      method: 'POST',
+      body: { date: '2099-07-15', remove_features: ['routing_brouter'] },
+    })
+    await planGeoAreaChange('region-a', { date: '2099-07-15', delete: true })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/areas/region-a/planned-changes?confirm=true', {
+      method: 'POST',
+      body: { date: '2099-07-15', delete: true },
+    })
+    await planGeoAreaChange('region-a', { date: '2099-07-15', remove_features: ['osm_data', 'coverage'] })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/areas/region-a/planned-changes?confirm=true', {
+      method: 'POST',
+      body: { date: '2099-07-15', remove_features: ['osm_data', 'coverage'] },
+    })
+    await planGeoAreaChange('region-a', { date: '2099-07-15', add_features: ['osm_data'], auto_update: true })
+    expect(apiClient.mock.calls.at(-1)?.[0]).toBe('/admin/geodata/areas/region-a/planned-changes')
+  })
+
+  it('discards a planned change by its id', async () => {
+    await discardGeoPlannedChange('0b9d2f1e-0000-4000-8000-000000000001')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/planned-changes/0b9d2f1e-0000-4000-8000-000000000001', {
+      method: 'DELETE',
+    })
+  })
+
+  it('reads the suggestions and treats null as an empty list', async () => {
+    expect(await fetchGeodataSuggestions()).toEqual([])
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/suggestions')
   })
 
   it('withdraws pending cleanup requests of cells and of an intermediate kind', async () => {
