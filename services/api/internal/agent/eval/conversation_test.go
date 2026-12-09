@@ -186,22 +186,34 @@ func TestConversationHarnessRunsAllScenarios(t *testing.T) {
 
 // TestFollowUpTurnOffersWriteToolsOfThePreviousArea checks the follow-up
 // turns of S1 and S2 in every preset that does not offer all tools: the write
-// tool for the usual change is part of the first offer, in every UI language.
+// tool for the usual change is part of the first offer, in every UI language
+// and with both first-step policies. In the tiny preset the choice-step
+// instruction takes the room of the preloaded write tool; there it must be
+// offered in a later request of the turn (loaded in the choice step).
 func TestFollowUpTurnOffersWriteToolsOfThePreviousArea(t *testing.T) {
 	want := map[string]string{"S1": "update_gear_component_status", "S2": "rename_activity"}
 	checked := 0
-	for _, outcome := range runDeterministicMatrix(t) {
-		tool, ok := want[outcome.Scenario]
-		if !ok || len(outcome.Turns) < 2 || len(outcome.Turns[1].Requests) == 0 {
-			continue
-		}
-		first := outcome.Turns[1].Requests[0]
-		if !slices.Contains(first.Tools, agent.MetaToolLoadTools) {
-			continue // full mode offers everything
-		}
-		checked++
-		if !slices.Contains(first.Tools, tool) {
-			t.Errorf("%s/%s/%s: follow-up turn offers %v, want %s", outcome.Profile, outcome.Scenario, outcome.Language, first.Tools, tool)
+	for _, firstStep := range []string{agent.FirstStepTool, agent.FirstStepRoute} {
+		for _, outcome := range runDeterministicMatrixWith(t, firstStep) {
+			tool, ok := want[outcome.Scenario]
+			if !ok || len(outcome.Turns) < 2 || len(outcome.Turns[1].Requests) == 0 {
+				continue
+			}
+			first := outcome.Turns[1].Requests[0]
+			if !slices.Contains(first.Tools, agent.MetaToolLoadTools) {
+				continue // full mode offers everything
+			}
+			if firstStep == agent.FirstStepRoute && outcome.Profile == "tiny" {
+				checked++
+				if !slices.ContainsFunc(outcome.Turns[1].Requests, func(r modelRequest) bool { return slices.Contains(r.Tools, tool) }) {
+					t.Errorf("%s/%s/%s/%s: follow-up turn never offers %s", firstStep, outcome.Profile, outcome.Scenario, outcome.Language, tool)
+				}
+				continue
+			}
+			checked++
+			if !slices.Contains(first.Tools, tool) {
+				t.Errorf("%s/%s/%s/%s: follow-up turn offers %v, want %s", firstStep, outcome.Profile, outcome.Scenario, outcome.Language, first.Tools, tool)
+			}
 		}
 	}
 	if checked == 0 {
@@ -223,14 +235,14 @@ func firstToolsLoaded(events []agent.SSEEvent) []string {
 // outside full mode the first request of a turn offers the meta tools (in a
 // follow-up turn also the tools carried over) and requires a call, the
 // request after a load_tools call requires a call from the whole offer, and
-// the scripted turns stay as reachable as with the
-// default policy.
+// the scripted turns stay as reachable as with the plain required first
+// call.
 func TestToolChoiceStepInConversations(t *testing.T) {
-	reachedDefault := map[string]int{}
-	for _, outcome := range runDeterministicMatrix(t) {
+	reachedPlain := map[string]int{}
+	for _, outcome := range runDeterministicMatrixWith(t, agent.FirstStepTool) {
 		for _, turn := range outcome.Turns {
 			if turn.ScriptDone {
-				reachedDefault[outcome.Profile+"/"+outcome.Language]++
+				reachedPlain[outcome.Profile+"/"+outcome.Language]++
 			}
 		}
 	}
@@ -290,7 +302,7 @@ func TestToolChoiceStepInConversations(t *testing.T) {
 	if routed == 0 {
 		t.Fatal("no turn ran with a choice step")
 	}
-	for key, want := range reachedDefault {
+	for key, want := range reachedPlain {
 		if reached[key] < want {
 			t.Errorf("%s: %d scripted turns reachable with the choice step, %d without", key, reached[key], want)
 		}

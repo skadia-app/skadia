@@ -232,3 +232,31 @@ func TestCollectLLMStreamSumsCachedPromptTokens(t *testing.T) {
 		t.Fatalf("zero cache count is not omitted: %s", raw)
 	}
 }
+
+// TestChoiceStepOfferIsStable checks the offer of the default first step in
+// index and domains mode: the meta tools, then the carried-over tools in load
+// order, the same in every turn with the same previous answer, so the start
+// of the request can be reused.
+func TestChoiceStepOfferIsStable(t *testing.T) {
+	for _, mode := range []string{ExposureIndex, ExposureDomains} {
+		var first []string
+		for range 2 {
+			profile := testProfile(8)
+			profile.ToolExposure = mode
+			state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, "")
+			if err != nil || state.mode != mode || state.firstStep() != FirstStepRoute {
+				t.Fatalf("%s: state %v err %v, want the choice step", mode, state, err)
+			}
+			state.preselect(preselection{PreviousTurn: []string{"gear_read_3", "activity_read_5"}, CoreFill: []string{"gear_read_0"}})
+			got := toolDefinitionNames(state.choiceDefs())
+			want := []string{MetaToolLoadTools, MetaToolAnswerWithoutTools, "gear_read_3", "activity_read_5", "update_gear_metadata"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s: choice offer %v, want %v", mode, got, want)
+			}
+			if first != nil && !slices.Equal(first, got) {
+				t.Fatalf("%s: choice offer changed between turns: %v, then %v", mode, first, got)
+			}
+			first = got
+		}
+	}
+}

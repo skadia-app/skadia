@@ -498,27 +498,6 @@ func TestCoreFillHasItsOwnSource(t *testing.T) {
 	}
 }
 
-// TestLoadingACoreFillToolKeepsIt checks that a core-fill tool the model asks
-// for with load_tools takes the load_tools source, so it is no longer the
-// first tool evicted.
-func TestLoadingACoreFillToolKeepsIt(t *testing.T) {
-	profile := testProfile(6)
-	profile.ToolExposure = ExposureIndex
-	state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, FirstStepTool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1", "activity_read_2"}})
-	state.loadGroup([]string{"activity_read_2"}, ToolSourceLoadTools)
-	if got := state.source["activity_read_2"]; got != ToolSourceLoadTools {
-		t.Fatalf("source %q after load_tools, want %q", got, ToolSourceLoadTools)
-	}
-	victim, ok := state.evictOne()
-	if !ok || victim == "activity_read_2" {
-		t.Fatalf("evicted %q, want an unrequested core-fill tool", victim)
-	}
-}
-
 // TestResolvedEntityLoadsItsReadTools checks that resolve_entity for a type
 // loads that type's read tools, as the least important core fill makes room,
 // and that full mode and unknown types change nothing.
@@ -587,5 +566,56 @@ func TestResolvedEntityLoadsItsReadTools(t *testing.T) {
 	full.loadForEntity(`{"entity_type":"gear","query":"Aero One"}`, found)
 	if !slices.Equal(all, full.loaded) {
 		t.Error("full mode offer changed")
+	}
+}
+
+// TestToolChoiceStepFallsBackWhenItDoesNotFit checks that a window that fits
+// a mode only without the choice-step instruction keeps that mode with the
+// plain required first call instead of failing or dropping to a smaller mode.
+func TestToolChoiceStepFallsBackWhenItDoesNotFit(t *testing.T) {
+	catalog := testCatalog(200)
+	for _, mode := range []string{ExposureIndex, ExposureDomains} {
+		profile := testProfile(6)
+		profile.ToolExposure = mode
+		fallbacks := 0
+		for window := 1000; window <= 8000; window++ {
+			plain, err := selectExposure(catalog, nil, profile, window, "rules", TurnContext{}, FirstStepTool)
+			if err != nil || plain.mode != mode {
+				continue // the mode does not fit even without the choice step
+			}
+			routed, err := selectExposure(catalog, nil, profile, window, "rules", TurnContext{}, FirstStepRoute)
+			if err != nil || routed.mode != mode {
+				t.Fatalf("%s window %d: route gives %v, %v; without it the mode fits", mode, window, routed, err)
+			}
+			if routed.firstStep() == FirstStepTool {
+				fallbacks++
+			} else if routed.firstStep() != FirstStepRoute {
+				t.Fatalf("%s window %d: first step %s", mode, window, routed.firstStep())
+			}
+		}
+		if fallbacks == 0 {
+			t.Errorf("%s: no window fits only without the choice step", mode)
+		}
+	}
+}
+
+// TestLoadingACoreFillToolKeepsIt checks that a core-fill tool the model asks
+// for with load_tools takes the load_tools source, so it is no longer the
+// first tool evicted.
+func TestLoadingACoreFillToolKeepsIt(t *testing.T) {
+	profile := testProfile(6)
+	profile.ToolExposure = ExposureIndex
+	state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, FirstStepTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1", "activity_read_2"}})
+	state.loadGroup([]string{"activity_read_2"}, ToolSourceLoadTools)
+	if got := state.source["activity_read_2"]; got != ToolSourceLoadTools {
+		t.Fatalf("source %q after load_tools, want %q", got, ToolSourceLoadTools)
+	}
+	victim, ok := state.evictOne()
+	if !ok || victim == "activity_read_2" {
+		t.Fatalf("evicted %q, want an unrequested core-fill tool", victim)
 	}
 }
