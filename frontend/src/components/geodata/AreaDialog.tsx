@@ -48,6 +48,7 @@ import BBoxPicker, {
   BBOX_MIN_SIDE_DEG,
   bboxAreaSqDeg,
   clampBBox,
+  sameBBox,
   validateBBox,
 } from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
@@ -712,7 +713,7 @@ export default function AreaDialog({
                   aria-labelledby={`${tabsId}-tab-bbox`}
                   className="space-y-3"
                 >
-                  {initialBBoxClamped && (
+                  {initialBBoxClamped && sameBBox(bbox, initialBBox) && (
                     <p role="note" className="text-xs text-amber-700 dark:text-amber-400">
                       {initialBBoxOrigin === 'activities'
                         ? t('geodata.dialog.prefillClampedActivities')

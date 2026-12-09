@@ -4,7 +4,7 @@
 import type { GeoBBox, GeoFeature } from '@/api/geodata'
 import type { RoutingEngine } from '@/hooks/useRoutePlanner'
 import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
-import { bboxAreaSqDeg, clampBBox } from '@/components/geodata/BBoxPicker'
+import { bboxAreaSqDeg, ceilCoordinate, clampBBox, floorCoordinate } from '@/components/geodata/BBoxPicker'
 
 /** Feature of an area that gives a router its routing data. */
 export const ROUTING_ENGINE_FEATURE: Readonly<Record<RoutingEngine, GeoFeature>> = {
@@ -15,21 +15,13 @@ export const ROUTING_ENGINE_FEATURE: Readonly<Record<RoutingEngine, GeoFeature>>
 /** Margin in degrees around the points without routing data. */
 export const ROUTING_DATA_MARGIN_DEG = 0.2
 
-/** Decimals of the rectangle's coordinates (as drawn on the map, about 100 m). */
-const DECIMALS = 3
-
-// Float noise (47.1 − 0.2 = 46.9000…01) must not move a coordinate by a step.
-const scaled = (n: number) => Math.round(n * 10 ** DECIMALS * 1e6) / 1e6
-const floorTo = (n: number) => Math.floor(scaled(n)) / 10 ** DECIMALS
-const ceilTo = (n: number) => Math.ceil(scaled(n)) / 10 ** DECIMALS
-
 /** Rectangle of one point ([lat, lng]) plus the margin, rounded outward. */
 function pointBox([lat, lng]: readonly [number, number]): GeoBBox {
   return {
-    min_lon: floorTo(lng - ROUTING_DATA_MARGIN_DEG),
-    min_lat: floorTo(lat - ROUTING_DATA_MARGIN_DEG),
-    max_lon: ceilTo(lng + ROUTING_DATA_MARGIN_DEG),
-    max_lat: ceilTo(lat + ROUTING_DATA_MARGIN_DEG),
+    min_lon: floorCoordinate(lng - ROUTING_DATA_MARGIN_DEG),
+    min_lat: floorCoordinate(lat - ROUTING_DATA_MARGIN_DEG),
+    max_lon: ceilCoordinate(lng + ROUTING_DATA_MARGIN_DEG),
+    max_lat: ceilCoordinate(lat + ROUTING_DATA_MARGIN_DEG),
   }
 }
 
