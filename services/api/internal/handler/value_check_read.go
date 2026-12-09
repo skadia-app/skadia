@@ -13,6 +13,7 @@ import (
 //
 //	GET /api/v1/activities/{id}/value-check         {"value_check": <value_check>|null}
 //	GET /api/v1/activities/{id}/value-check/status  {"recompute_pending", "metrics": {<metric>: {"version", "transition"}}|null}
+//	GET /api/v1/activities/{id}/value-check/open-parts  {"open_parts": [<part>]}
 //
 // The first returns the same value_check as the activity detail (null for
 // a multisport parent). The second is the light read to poll while a value
@@ -21,6 +22,14 @@ import (
 // read the full value check again. A multisport parent has no value check:
 // the first returns {"value_check": null}, the second
 // {"recompute_pending": false, "metrics": null}.
+//
+// The third lists the parts hidden under the activity (multisport parts,
+// other devices' recordings of the recording group and their multisport
+// parts, sources of a merged activity) that have open value review items:
+// the open value review list shows the activity for them, while each part's
+// own value check is on its own page. A part is {"activity_id", "kind",
+// "display_title", "sport_type", "sub_type", "started_at", "metrics"}; the
+// list is empty when no part has an open item.
 
 // GetActivityValueCheck returns the activity's value check.
 func (h *Handler) GetActivityValueCheck(w http.ResponseWriter, r *http.Request) {
@@ -67,4 +76,24 @@ func (h *Handler) GetActivityValueCheckStatus(w http.ResponseWriter, r *http.Req
 		slog.Error("value check status read failed", "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load value check status", r.URL.Path)
 	}
+}
+
+// GetActivityValueCheckOpenParts returns the hidden parts of the activity
+// with open value review items.
+func (h *Handler) GetActivityValueCheckOpenParts(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	_, activityID, ok := h.requireActivity(w, r, userID)
+	if !ok {
+		return
+	}
+	parts, err := h.DB.ValueReviewOpenParts(r.Context(), userID, activityID)
+	if err != nil {
+		slog.Error("value check open parts read failed", "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load value check parts", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string][]database.ValueReviewOpenPart{"open_parts": parts})
 }

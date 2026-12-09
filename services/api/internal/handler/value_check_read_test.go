@@ -22,7 +22,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
-// Tests of the value check reads (GET …/value-check, …/value-check/status)
+// Tests of the value check reads (GET …/value-check, …/value-check/status,
+// …/value-check/open-parts in value_check_open_parts_test.go)
 // and of GET /value-jobs/{id}, on the synthetic hike of
 // recompute_value_totals_test.go.
 
@@ -33,6 +34,7 @@ func (e *rvtEnv) vcrGet(userID, path string) *httptest.ResponseRecorder {
 	r.Get("/api/v1/activities/{id}", e.h.GetActivity)
 	r.Get("/api/v1/activities/{id}/value-check", e.h.GetActivityValueCheck)
 	r.Get("/api/v1/activities/{id}/value-check/status", e.h.GetActivityValueCheckStatus)
+	r.Get("/api/v1/activities/{id}/value-check/open-parts", e.h.GetActivityValueCheckOpenParts)
 	r.Get("/api/v1/value-jobs/{id}", e.h.GetValueJob)
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))

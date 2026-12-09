@@ -226,6 +226,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/activities/{id}/enrichment-status",
 		"/api/v1/activities/{id}/value-check",
 		"/api/v1/activities/{id}/value-check/status",
+		"/api/v1/activities/{id}/value-check/open-parts",
 		"/api/v1/activities/{id}/photos",
 		"/api/v1/photos",
 		"/api/v1/photos/search",
