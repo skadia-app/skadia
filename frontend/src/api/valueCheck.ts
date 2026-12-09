@@ -108,6 +108,25 @@ export interface ValueCheckStatus {
   metrics: Record<ValueMetricName, ValueMetricStatus> | null
 }
 
+/** How a part hides under the activity it is listed with. */
+export type ValueReviewPartKind = 'multisport_child' | 'group_secondary' | 'group_secondary_child' | 'fusion_source'
+
+/**
+ * A hidden part of an activity (multisport part, another device's recording of
+ * the recording group or a multisport part of it, source of a merged activity)
+ * with open value review items; its value check is on its own page.
+ */
+export interface ValueReviewOpenPart {
+  activity_id: string
+  kind: ValueReviewPartKind
+  display_title: string | null
+  sport_type: string
+  sub_type: string | null
+  started_at: string
+  /** Metrics with an open item, sorted. */
+  metrics: ValueMetricName[]
+}
+
 export interface ValueMetricCounts {
   auto: number
   device_rule: number
@@ -245,6 +264,11 @@ export async function fetchValueCheck(id: string): Promise<ValueCheck | null> {
 
 export function fetchValueCheckStatus(id: string): Promise<ValueCheckStatus> {
   return apiClient<ValueCheckStatus>(`/activities/${id}/value-check/status`)
+}
+
+export async function fetchValueReviewOpenParts(id: string): Promise<ValueReviewOpenPart[]> {
+  const res = await apiClient<{ open_parts: ValueReviewOpenPart[] }>(`/activities/${id}/value-check/open-parts`)
+  return res.open_parts
 }
 
 export function putValueDecision(

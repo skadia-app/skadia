@@ -6,6 +6,7 @@ import ActivityActionBar from '@/components/activity/ActivityActionBar'
 import ActivityContextCard from '@/components/activity/ActivityContextCard'
 import ActivitySourceTabs from '@/components/activity/ActivitySourceTabs'
 import { StatsGrid } from '@/components/activity/StatsGrid'
+import { ValueReviewPartsHint } from '@/components/activity/ValueReviewPartsHint'
 import { ValueReviewSummary } from '@/components/activity/ValueReviewSummary'
 
 interface ActivityOverviewProps {
@@ -70,6 +71,12 @@ export default function ActivityOverview({
 
         {/* Reasons and actions are in the source selection further down. */}
         {valueCheck && <ValueReviewSummary valueCheck={valueCheck} />}
+        {/* Open items on parts hidden under this activity are on the parts' pages. */}
+        <ValueReviewPartsHint
+          activityId={activeActivityId ?? activity.id}
+          recordingGroup={recordingGroup}
+          onActiveActivityChange={onActiveActivityChange}
+        />
       </div>
     </section>
   )

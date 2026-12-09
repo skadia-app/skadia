@@ -10403,6 +10403,16 @@
       "recompute": "Values are being updated …",
       "review": "Review"
     },
+    "parts": {
+      "title_one": "{{count}} part of this activity has an open value check",
+      "title_other": "{{count}} parts of this activity have open value checks",
+      "kind": {
+        "multisportChild": "Multisport discipline",
+        "groupSecondary": "Other device",
+        "groupSecondaryChild": "Discipline from another device",
+        "fusionSource": "Fusion source"
+      }
+    },
     "recomputePending": "The activity's values are being updated …",
     "pollingStopped": "The status is no longer updated automatically",
     "deviceRule": {

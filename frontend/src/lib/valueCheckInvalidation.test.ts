@@ -51,6 +51,7 @@ describe('value check invalidation', () => {
         ['activity-geo-tags', 'a'],
         ['activity-value-check', 'a'],
         ['activity-value-check-status', 'a'],
+        ['activity-value-check-open-parts'],
         ['activities'],
         ['activities-infinite'],
         ['calendar-activities'],
@@ -58,6 +59,11 @@ describe('value check invalidation', () => {
         ['dashboard-activities'],
         ['activities-this-week'],
         ['device-activities'],
+        ['fusion-queue'],
+        ['recording-group-members'],
+        ['summit-activities'],
+        ['tag-activities'],
+        ['workout'],
         ['recording-group', 'g'],
         ['activity', 'm1'],
         ['activity', 'm2'],
@@ -71,7 +77,9 @@ describe('value check invalidation', () => {
   it('without context only the activity and the lists are touched', () => {
     const { qc, keys } = setup()
     invalidateAfterValueDecision(qc, 'a')
-    expect(keys()).toHaveLength(18)
+    expect(keys()).toHaveLength(24)
+    // A part's decision changes the open parts of whatever it hides under.
+    expect(keys()).toContain(JSON.stringify(['activity-value-check-open-parts']))
     expect(keys()).not.toContain(JSON.stringify(['recording-group', undefined]))
     expect(keys().some(k => k.includes('activity-children'))).toBe(false)
   })
@@ -89,6 +97,18 @@ describe('value check invalidation', () => {
         ['detected-laps', 'a'],
         ['analytics'],
         ['gear'],
+        ['gear-detail'],
+        ['gear-costs'],
+        ['maintenance-alerts'],
+        ['lifetime-stats'],
+        ['eddington'],
+        ['distributions'],
+        ['pmc'],
+        ['calendar-pmc'],
+        ['pr-history'],
+        ['segment-prs'],
+        ['segment-prs-global-top'],
+        ['segment-leaderboard'],
         ['yearly-overview'],
         ['sport-type-stats'],
         ['streaks'],
@@ -120,6 +140,7 @@ const ACCOUNT_WIDE = sorted([
   ['activity'],
   ['activity-value-check'],
   ['activity-value-check-status'],
+  ['activity-value-check-open-parts'],
   ['activity-children'],
   ['activities'],
   ['activities-infinite'],
@@ -128,8 +149,25 @@ const ACCOUNT_WIDE = sorted([
   ['dashboard-activities'],
   ['activities-this-week'],
   ['device-activities'],
+  ['fusion-queue'],
+  ['recording-group-members'],
+  ['summit-activities'],
+  ['tag-activities'],
+  ['workout'],
   ['analytics'],
   ['gear'],
+  ['gear-detail'],
+  ['gear-costs'],
+  ['maintenance-alerts'],
+  ['lifetime-stats'],
+  ['eddington'],
+  ['distributions'],
+  ['pmc'],
+  ['calendar-pmc'],
+  ['pr-history'],
+  ['segment-prs'],
+  ['segment-prs-global-top'],
+  ['segment-leaderboard'],
   ['yearly-overview'],
   ['sport-type-stats'],
   ['streaks'],

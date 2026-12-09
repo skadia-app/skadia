@@ -15,6 +15,13 @@ export interface ValueInvalidationContext {
   parentId?: string | null
 }
 
+/**
+ * Open value review items on the parts hidden under an activity. A decision on
+ * a part changes the list of its parent, group primary or merged activity,
+ * which the decision's context does not all name, so the whole set is stale.
+ */
+export const VALUE_REVIEW_OPEN_PARTS_KEY = 'activity-value-check-open-parts'
+
 /** The value-check read and the light status read of one activity. */
 export function invalidateValueCheck(qc: QueryClient, id: string): void {
   qc.invalidateQueries({ queryKey: ['activity-value-check', id] })
@@ -42,6 +49,7 @@ export function invalidateAfterValueDecision(qc: QueryClient, id: string, ctx: V
     qc.invalidateQueries({ queryKey: [key, id] })
   }
   invalidateValueCheck(qc, id)
+  qc.invalidateQueries({ queryKey: [VALUE_REVIEW_OPEN_PARTS_KEY] })
 
   // Lists show the totals.
   for (const key of ACTIVITY_LIST_QUERY_KEYS) {
@@ -66,7 +74,8 @@ export function invalidateAfterValueDecision(qc: QueryClient, id: string, ctx: V
 
 /**
  * Activity lists that show the totals: the list page, the calendar (month and
- * year), the dashboard and a device's activities.
+ * year), the dashboard, a device's activities, the fusion queue and group
+ * members, the activities of a tag, a summit or a workout.
  */
 export const ACTIVITY_LIST_QUERY_KEYS: readonly string[] = [
   'activities',
@@ -76,17 +85,40 @@ export const ACTIVITY_LIST_QUERY_KEYS: readonly string[] = [
   'dashboard-activities',
   'activities-this-week',
   'device-activities',
+  'fusion-queue',
+  'recording-group-members',
+  'summit-activities',
+  'tag-activities',
+  'workout',
 ]
 
-/** Cross-activity aggregates computed from the effective totals of many activities. */
+/**
+ * Cross-activity aggregates computed from the effective totals of many
+ * activities. Prefix matching reaches only keys that start with the same root,
+ * so each reader root is named (`gear-detail` is not under `gear`). The guard
+ * `queryKeys.valueInvalidation.guard.test.ts` requires every query-key root
+ * to be classified.
+ */
 export const CROSS_ACTIVITY_QUERY_KEYS: readonly string[] = [
   'analytics',
   'gear',
+  'gear-detail',
+  'gear-costs',
+  'maintenance-alerts',
+  'lifetime-stats',
+  'eddington',
+  'distributions',
+  'pmc',
+  'calendar-pmc',
   'yearly-overview',
   'sport-type-stats',
   'streaks',
   'personal-records',
+  'pr-history',
   'segment-performances',
+  'segment-prs',
+  'segment-prs-global-top',
+  'segment-leaderboard',
 ]
 
 /**
@@ -173,6 +205,7 @@ export function invalidateAfterValueRun(qc: QueryClient): void {
     'activity',
     'activity-value-check',
     'activity-value-check-status',
+    VALUE_REVIEW_OPEN_PARTS_KEY,
     'activity-children',
     ...ACTIVITY_LIST_QUERY_KEYS,
     ...CROSS_ACTIVITY_QUERY_KEYS,
