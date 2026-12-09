@@ -36,7 +36,7 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 		return err
 	}
 	timing := b.Timing
-	zone, _ := effectiveTimezone(e.cfg.Settings)
+	zone, _ := EffectiveTimezone(e.cfg.Settings)
 	timing = timing.Normalize(zone, now)
 	next, err := NextRun(timing, now)
 	if err != nil {

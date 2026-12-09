@@ -180,7 +180,7 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	// 2. Maintenance window for geodata runs no admin requested.
 	if def.Resource == ResourceGeodata && !s.IgnoreWindowOnce {
 		w := effectiveWindow(e.cfg.Settings)
-		zone, loc := effectiveTimezone(e.cfg.Settings)
+		zone, loc := EffectiveTimezone(e.cfg.Settings)
 		if w.Enabled && !WindowOpenAt(w, loc, now) {
 			opening := NextWindowOpening(w, zone, now)
 			if _, err := tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = $2, updated_at = now() WHERE id = $1::uuid`, s.ID, opening); err != nil {

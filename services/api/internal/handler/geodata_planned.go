@@ -10,7 +10,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -21,10 +20,15 @@ type GeodataPlannedChange struct {
 	// ID is the id of the schedule that applies the change; discarding the
 	// change deletes it.
 	ID string `json:"id"`
-	// RunAt is the start of the planned day in the zone of the tasks.
-	RunAt          time.Time `json:"run_at"`
-	AddFeatures    []string  `json:"add_features"`
-	RemoveFeatures []string  `json:"remove_features"`
+	// RunAt is the start of the planned day in Timezone.
+	RunAt time.Time `json:"run_at"`
+	// Date is the planned day as planned, YYYY-MM-DD in Timezone.
+	Date string `json:"date"`
+	// Timezone is the zone of the tasks the change was planned in; a later
+	// change of tasks.timezone does not move the planned day.
+	Timezone       string   `json:"timezone"`
+	AddFeatures    []string `json:"add_features"`
+	RemoveFeatures []string `json:"remove_features"`
 	// AutoUpdate is the new value of automatic updates; null leaves them.
 	AutoUpdate *bool `json:"auto_update"`
 	// Delete reports a planned removal of the area.
@@ -33,7 +37,7 @@ type GeodataPlannedChange struct {
 
 func plannedChangeView(c geodata.PlannedChange) GeodataPlannedChange {
 	return GeodataPlannedChange{
-		ID: c.ID, RunAt: c.RunAt,
+		ID: c.ID, RunAt: c.RunAt, Date: c.Date, Timezone: c.Timezone,
 		AddFeatures:    geodata.FeatureStrings(c.Params.AddFeatures),
 		RemoveFeatures: geodata.FeatureStrings(c.Params.RemoveFeatures),
 		AutoUpdate:     c.Params.AutoUpdate,
@@ -54,7 +58,8 @@ type plannedChangeRequest struct {
 // PlanAreaChange plans a change of an area for a day: a feature change
 // and/or automatic updates, or the removal of the area. The change runs at
 // 00:00 of the day in the zone of the tasks (tasks.timezone) as a once
-// schedule of geodata.change_area, as an automatic action. It is checked now
+// schedule of geodata.change_area, as an automatic action; the answer names
+// the day and the zone it was planned in. It is checked now
 // as the edit would be (features offered, requirements, at least one
 // feature left) and again when it runs. A removal of the area or of its map
 // data needs ?confirm=true.
@@ -77,20 +82,14 @@ func (g *GeodataHandler) PlanAreaChange(w http.ResponseWriter, r *http.Request) 
 	if !decodeGeodataBody(w, r, &req, false) {
 		return
 	}
-	loc := g.taskZone()
-	day, err := time.ParseInLocation(time.DateOnly, req.Date, loc)
-	if err != nil {
-		writeGeodataInvalid(w, "date must be a day as YYYY-MM-DD")
-		return
-	}
 	c, err := geodata.CreatePlannedChange(r.Context(), g.DB, id, geodata.PlannedChangeInput{
-		Day:            day,
+		Date:           req.Date,
 		AddFeatures:    req.AddFeatures,
 		RemoveFeatures: req.RemoveFeatures,
 		AutoUpdate:     req.AutoUpdate,
 		Delete:         req.Delete,
 		Confirmed:      r.URL.Query().Get("confirm") == "true",
-	}, loc, g.now(), g.Configured)
+	}, g.now(), g.Configured)
 	if err != nil {
 		writePlannedChangeError(w, r, err)
 		return
@@ -122,6 +121,8 @@ func (g *GeodataHandler) DiscardPlannedChange(w http.ResponseWriter, r *http.Req
 // as writeGeodataError does.
 func writePlannedChangeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, geodata.ErrInvalidDate):
+		writeGeodataInvalid(w, "date must be a day as YYYY-MM-DD")
 	case errors.Is(err, geodata.ErrPlannedChangeExists):
 		httputil.WriteMachineError(w, http.StatusConflict, geodata.CodePlannedChangeExists, err.Error(), nil)
 	case errors.Is(err, geodata.ErrRunAtInPast):
@@ -129,23 +130,4 @@ func writePlannedChangeError(w http.ResponseWriter, r *http.Request, err error) 
 	default:
 		writeGeodataError(w, r, err)
 	}
-}
-
-// taskZone returns the zone of the tasks (tasks.timezone), in which a
-// planned day starts: the stored setting, else its registered default; an
-// invalid value falls back to UTC as the engine does.
-func (g *GeodataHandler) taskZone() *time.Location {
-	name := ""
-	if g.Settings != nil {
-		name = g.Settings.Get(tasks.SettingTimezone).Value
-	}
-	if name == "" {
-		name = settings.KeysByKey[tasks.SettingTimezone].Default
-	}
-	loc, err := settings.LoadZone(name)
-	if err != nil {
-		slog.Warn("geodata: invalid timezone setting of the tasks, using UTC", "value", name)
-		return time.UTC
-	}
-	return loc
 }

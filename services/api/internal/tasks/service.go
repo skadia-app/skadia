@@ -321,7 +321,7 @@ func (e *Engine) ListSchedules(ctx context.Context, scope string) ([]Schedule, e
 // normalizeTiming applies defaults (zone from tasks.timezone, anchor = today)
 // and validates.
 func (e *Engine) normalizeTiming(t Timing, now time.Time) (Timing, error) {
-	zone, _ := effectiveTimezone(e.cfg.Settings)
+	zone, _ := EffectiveTimezone(e.cfg.Settings)
 	n := t.Normalize(zone, now)
 	if err := n.Validate(); err != nil {
 		return n, invalid(ErrCodeInvalidTiming, "%s", strings.TrimPrefix(err.Error(), ErrInvalidTiming.Error()+": "))
@@ -753,7 +753,7 @@ func (e *Engine) ListWorkers(ctx context.Context) ([]Worker, error) {
 
 // GetSettings returns the effective tasks.* settings.
 func (e *Engine) GetSettings() Settings {
-	zone, _ := effectiveTimezone(e.cfg.Settings)
+	zone, _ := EffectiveTimezone(e.cfg.Settings)
 	gb, _ := strconv.ParseInt(settingValue(e.cfg.Settings, SettingMinFreeDiskGB), 10, 64)
 	h, _ := strconv.Atoi(settingValue(e.cfg.Settings, SettingGeodataMaxRuntimeH))
 	return Settings{
