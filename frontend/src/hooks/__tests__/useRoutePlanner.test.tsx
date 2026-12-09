@@ -3368,6 +3368,49 @@ describe('useRoutePlanner reads the current state in actions', () => {
     })
   })
 
+  it('saving in the same batch as loading a route saves the loaded route', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const route = makeTestRoute()
+    const { result } = await renderReady()
+    const profile = readyProfile(result)
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      await profile.saveRouteAsync({})
+    })
+
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+    expect(updateRoute).toHaveBeenCalledWith(
+      route.id,
+      expect.objectContaining({
+        waypoints: route.waypoints,
+        segments: route.segments,
+        total_distance_m: 12000,
+        total_elevation_gain: 200,
+      }),
+    )
+  })
+
+  it('forceMigrateAndSave in the same batch as loading a route migrates and saves the loaded route', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const route = makeTestRoute({ route_schema_version: 0 })
+    const { result } = await renderReady()
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      await result.current.forceMigrateAndSave()
+    })
+
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+    const payload = vi.mocked(updateRoute).mock.calls[0][1]
+    expect(payload.route_schema_version).toBe(1)
+    expect(payload.waypoints).toEqual(route.waypoints)
+    expect(payload.segments).toHaveLength(1)
+    expect(payload.segments?.[0].elevation_profile?.length ?? 0).toBeGreaterThanOrEqual(2)
+  })
+
   it('applies the elevation migration of a pre-T0 route also when it comes from the session cache', async () => {
     const route = makeTestRoute()
     const { result } = await renderReady()

@@ -703,6 +703,21 @@ export function deserializeRouteStats(enrichment: Record<string, unknown> | null
   }
 }
 
+/** Distance and climb of a route, summed over its segments. */
+function segmentTotals(segments: RouteSegment[]): {
+  distance_m: number
+  elevation_gain: number
+  elevation_loss: number
+} {
+  return {
+    // Use approach-inclusive total_distance_m when available (BadRouter); fall back to
+    // network-only distance_m for BRouter and offroad segments (Spec §5.5 / regression case).
+    distance_m: segments.reduce((acc, seg) => acc + (seg.total_distance_m ?? seg.distance_m), 0),
+    elevation_gain: segments.reduce((acc, seg) => acc + seg.elevation_gain, 0),
+    elevation_loss: segments.reduce((acc, seg) => acc + seg.elevation_loss, 0),
+  }
+}
+
 function routeStatsForLoadedRoute(route: PlannedRoute): RouteStats | null {
   const baseStats = deserializeRouteStats(route.enrichment ?? null)
   if (!baseStats) return null
@@ -2245,7 +2260,10 @@ export function useRoutePlanner() {
 
   const saveRouteMutation = useMutation({
     mutationFn: (overrides: Partial<PlannedRoute>) => {
-      if (!state.profileConfig) {
+      // The latest state, so a save right after another change saves that change.
+      const latest = _stateRef.current
+      const totals = segmentTotals(latest.segments)
+      if (!latest.profileConfig) {
         addToast({
           type: 'error',
           title: t('routePlanner.hook.routeNotReadyToSave'),
@@ -2257,11 +2275,11 @@ export function useRoutePlanner() {
       // Build combined LineString geometry from all segments. Backend requires
       // geometry_geojson (non-empty GeoJSON) — without it, ST_GeomFromGeoJSON('')
       // fails with SQLSTATE XX000 "unexpected end of data".
-      // Sort by waypoint order as a safety net (state.segments is normally kept
+      // Sort by waypoint order as a safety net (segments are normally kept
       // sorted by the _calculateSegment sort, but old/corrupted saved routes may
       // load with a wrong order before recalculation completes).
-      const wpOrder = new Map(state.waypoints.map((wp, i) => [wp.id, i]))
-      const sortedSegments = [...state.segments].sort(
+      const wpOrder = new Map(latest.waypoints.map((wp, i) => [wp.id, i]))
+      const sortedSegments = [...latest.segments].sort(
         (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
       )
       const combinedCoords = sortedSegments.flatMap(seg => seg.geometry?.coordinates ?? [])
@@ -2280,35 +2298,35 @@ export function useRoutePlanner() {
       })
 
       const profilePayload: RouteElevationPoint[] | null =
-        state.effectiveProfile && state.effectiveProfile.length > 0 ? state.effectiveProfile : null
+        latest.effectiveProfile && latest.effectiveProfile.length > 0 ? latest.effectiveProfile : null
 
-      const enrichmentPayload: Record<string, unknown> | null = state.routeStats
-        ? { enrichment_version: 1, ...serializeRouteStats(state.routeStats) }
+      const enrichmentPayload: Record<string, unknown> | null = latest.routeStats
+        ? { enrichment_version: 1, ...serializeRouteStats(latest.routeStats) }
         : null
 
       const payload: Partial<PlannedRoute> = {
-        waypoints: state.waypoints,
-        segments: state.segments,
+        waypoints: latest.waypoints,
+        segments: latest.segments,
         geometry_geojson: geometryGeoJSON,
-        profile: state.profileConfig.profile,
-        sport_type: state.sportType,
-        sub_type: state.subType,
-        is_electric: state.isElectric,
-        is_indoor: state.isIndoor,
-        is_virtual: state.isVirtual,
-        is_commute: state.isCommute,
+        profile: latest.profileConfig.profile,
+        sport_type: latest.sportType,
+        sub_type: latest.subType,
+        is_electric: latest.isElectric,
+        is_indoor: latest.isIndoor,
+        is_virtual: latest.isVirtual,
+        is_commute: latest.isCommute,
         total_distance_m: totals.distance_m,
         total_elevation_gain: totals.elevation_gain,
         total_elevation_loss: totals.elevation_loss,
         elevation_profile: profilePayload,
         enrichment: enrichmentPayload,
-        routing_engine: state.routingEngine,
+        routing_engine: latest.routingEngine,
         ...overrides,
       }
-      wasUpdateRef.current = state.editingRouteId !== null
-      savingRouteIdRef.current = state.editingRouteId
-      if (state.editingRouteId !== null) {
-        return updateRoute(state.editingRouteId, payload)
+      wasUpdateRef.current = latest.editingRouteId !== null
+      savingRouteIdRef.current = latest.editingRouteId
+      if (latest.editingRouteId !== null) {
+        return updateRoute(latest.editingRouteId, payload)
       }
       return createRoute(payload)
     },
@@ -2390,14 +2408,15 @@ export function useRoutePlanner() {
     const loadedRoute = loadedRouteRef.current
     if (!loadedRoute) return null
 
+    const { waypoints, segments, effectiveProfile } = _stateRef.current
     const routeForMigration: PlannedRoute = {
       ...loadedRoute,
-      waypoints: state.waypoints,
-      segments: state.segments,
-      elevation_profile: state.effectiveProfile,
+      waypoints,
+      segments,
+      elevation_profile: effectiveProfile,
     }
     const migratedSegments = await migrateRouteCached(routeForMigration)
-    const migratedProfile = buildCombinedProfileFromSegments(migratedSegments, state.waypoints)
+    const migratedProfile = buildCombinedProfileFromSegments(migratedSegments, waypoints)
 
     updateState(s => ({
       ...s,
@@ -2414,7 +2433,7 @@ export function useRoutePlanner() {
     })
     loadedRouteRef.current = saved
     return saved
-  }, [saveRouteMutation, state.effectiveProfile, state.segments, state.waypoints])
+  }, [saveRouteMutation])
 
   // ── Elevation profile (Spec §6.2 / Rev 2.3) ─────────────────────────────────
   //
@@ -2546,13 +2565,7 @@ export function useRoutePlanner() {
 
   // ── Totals ──────────────────────────────────────────────────────────────────
 
-  const totals = {
-    // Use approach-inclusive total_distance_m when available (BadRouter); fall back to
-    // network-only distance_m for BRouter and offroad segments (Spec §5.5 / regression case).
-    distance_m: state.segments.reduce((acc, seg) => acc + (seg.total_distance_m ?? seg.distance_m), 0),
-    elevation_gain: state.segments.reduce((acc, seg) => acc + seg.elevation_gain, 0),
-    elevation_loss: state.segments.reduce((acc, seg) => acc + seg.elevation_loss, 0),
-  }
+  const totals = segmentTotals(state.segments)
 
   // ── Derived flags ────────────────────────────────────────────────────────────
 
