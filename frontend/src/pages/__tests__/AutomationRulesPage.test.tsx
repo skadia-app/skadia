@@ -14,7 +14,8 @@ const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' 
 
 const schedules = vi.hoisted(() => ({ list: [] as unknown[] }))
 
-vi.mock('@/providers/UserProvider', () => ({
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
   useUser: () => userPrefs,
   useCurrentUserId: () => 'user-1',
 }))

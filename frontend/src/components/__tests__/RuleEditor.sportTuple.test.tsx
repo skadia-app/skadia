@@ -10,7 +10,8 @@ import { i18n } from '@/i18n/i18n'
 
 const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' | 'imperial' }))
 
-vi.mock('@/providers/UserProvider', () => ({
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
   useUser: () => userPrefs,
   useCurrentUserId: () => 'user-1',
 }))

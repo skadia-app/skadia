@@ -9,7 +9,8 @@ import { i18n } from '@/i18n/i18n'
 
 const mocks = vi.hoisted(() => ({ fetchUserTaskSchedules: vi.fn() }))
 
-vi.mock('@/providers/UserProvider', () => ({
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
   useUser: () => ({ locale: 'de', units: 'metric' }),
   useCurrentUserId: () => 'user-1',
 }))
