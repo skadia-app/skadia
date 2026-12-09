@@ -42,6 +42,26 @@ type LeaseJob struct {
 	// LockedBy is the worker that holds the lease.
 	LockedBy   string
 	LeaseUntil time.Time
+	// Phase is the job's phase ("" when unset).
+	Phase string
+	// Claims counts the claims since the job last made progress or a worker
+	// gave it back cleanly, this claim included (see Crashed).
+	Claims int
+	// Item is the item the previous worker was processing when it stopped
+	// without giving the job back ("" when none).
+	Item string
+}
+
+// LeaseJobMaxCrashes is the number of consecutive runs of a lease job that
+// may end with their process (no progress, no clean give-back) before the
+// next worker skips the item they were processing.
+const LeaseJobMaxCrashes = 3
+
+// Crashed reports whether the workers of the job died LeaseJobMaxCrashes
+// times in a row without progress. The worker then skips Item (counting
+// it as failed) or, when Item is empty, fails the job.
+func (j *LeaseJob) Crashed() bool {
+	return j.Claims > LeaseJobMaxCrashes
 }
 
 func leaseTTL(ttl time.Duration) string {
@@ -84,18 +104,20 @@ func (db *DB) InsertLeaseJobWithPhase(ctx context.Context, userID, jobType, phas
 	return id, true, nil
 }
 
-// ClaimLeaseJob claims the oldest running lease job of one of the given
-// types whose lease is absent or expired, and leases it to workerID for
-// ttl. It returns (nil, nil) when there is none. A job whose lease is
-// still valid is never returned, so two workers never hold the same job.
+// ClaimLeaseJob claims the running lease job of one of the given types that
+// has waited longest (since its insert or since a worker last yielded it)
+// whose lease is absent or expired, leases it to workerID for ttl and
+// counts the claim. It returns (nil, nil) when there is none. A job whose
+// lease is still valid is never returned, so two workers never hold the
+// same job.
 func (db *DB) ClaimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration) (*LeaseJob, error) {
-	return db.claimLeaseJob(ctx, workerID, types, ttl, "")
+	return db.claimLeaseJob(ctx, workerID, types, ttl, nil)
 }
 
-// claimLeaseJob is ClaimLeaseJob limited to the jobs of userID when it is
-// not empty. The limit exists for tests, which must not claim jobs of other
+// claimLeaseJob is ClaimLeaseJob limited to the jobs of userIDs when it is
+// not nil. The limit exists for tests, which must not claim jobs of other
 // users left in a shared database.
-func (db *DB) claimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration, userID string) (*LeaseJob, error) {
+func (db *DB) claimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration, userIDs []string) (*LeaseJob, error) {
 	if workerID == "" {
 		return nil, errors.New("claim lease job: empty worker id")
 	}
@@ -104,6 +126,8 @@ func (db *DB) claimLeaseJob(ctx context.Context, workerID string, types []string
 	}
 	var j LeaseJob
 	var cursor *string
+	// The predicate and order match background_jobs_lease_claim
+	// (migration 000424_background_jobs_lease_claims.up.sql).
 	err := db.Pool.QueryRow(ctx, `
 		WITH picked AS (
 			SELECT id
@@ -112,24 +136,27 @@ func (db *DB) claimLeaseJob(ctx context.Context, workerID string, types []string
 			  AND run_params IS NOT NULL
 			  AND job_type = ANY($1::text[])
 			  AND (lease_until IS NULL OR lease_until < NOW())
-			  AND ($4::text IS NULL OR user_id::text = $4::text)
-			ORDER BY started_at, id
+			  AND ($4::text[] IS NULL OR user_id::text = ANY($4::text[]))
+			ORDER BY COALESCE(lease_queued_at, started_at), id
 			FOR UPDATE SKIP LOCKED
 			LIMIT 1
 		)
 		UPDATE background_jobs b
 		SET locked_by = $2,
 		    lease_until = NOW() + $3::interval,
+		    lease_claims = b.lease_claims + 1,
 		    updated_at = NOW()
 		FROM picked
 		WHERE b.id = picked.id
 		RETURNING b.id::text, b.user_id, b.job_type, b.cursor_activity_id::text,
 		          b.progress_current, b.progress_total, b.run_params,
-		          COALESCE(b.metadata, '{}'::jsonb), b.started_at, b.locked_by, b.lease_until
-	`, types, workerID, leaseTTL(ttl), nullString(userID)).Scan(
+		          COALESCE(b.metadata, '{}'::jsonb), b.started_at, b.locked_by, b.lease_until,
+		          COALESCE(b.phase, ''), b.lease_claims, COALESCE(b.lease_item, '')
+	`, types, workerID, leaseTTL(ttl), userIDs).Scan(
 		&j.ID, &j.UserID, &j.JobType, &cursor,
 		&j.ProgressCurrent, &j.ProgressTotal, &j.Params,
-		&j.Metadata, &j.StartedAt, &j.LockedBy, &j.LeaseUntil)
+		&j.Metadata, &j.StartedAt, &j.LockedBy, &j.LeaseUntil,
+		&j.Phase, &j.Claims, &j.Item)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -150,25 +177,85 @@ func (db *DB) AdvanceLeaseJob(ctx context.Context, jobID, workerID string, curso
 // AdvanceLeaseJobMetadata is AdvanceLeaseJob that also replaces the job's
 // metadata in the same statement (nil keeps it), so counters and cursor
 // stay consistent across a takeover. A successful advance is progress: it
-// resets the consecutive transient-failure count (LeaseJobRetries).
+// resets the consecutive transient-failure count (LeaseJobRetries). It
+// clears the item in progress.
 func (db *DB) AdvanceLeaseJobMetadata(ctx context.Context, jobID, workerID string, cursor string, progress int64, metadata []byte, ttl time.Duration) error {
+	_, err := db.storeLease(ctx, jobID, workerID, LeaseState{Cursor: cursor, Progress: progress, Metadata: metadata}, false, "", ttl)
+	return err
+}
+
+// LeaseState is the progress a worker stores in its job row.
+type LeaseState struct {
+	// Cursor is the last processed activity id ("" before the first).
+	Cursor   string
+	Progress int64
+	// Metadata replaces the job's metadata (nil keeps it).
+	Metadata []byte
+}
+
+// storeLease stores st in workerID's job, renews its lease for ttl, keeps
+// the item in progress (keepItem) or replaces it with item ("" clears it),
+// and returns whether the user asked to cancel the job. A moved cursor or progress resets the claim count
+// (lease_claims), and every store resets the transient-failure count. It
+// returns ErrLeaseLost when workerID no longer holds the job or the job is
+// no longer running.
+func (db *DB) storeLease(ctx context.Context, jobID, workerID string, st LeaseState, keepItem bool, item string, ttl time.Duration) (cancel bool, err error) {
 	var meta *string
-	if metadata != nil {
-		meta = new(string(metadata))
+	if st.Metadata != nil {
+		meta = new(string(st.Metadata))
+	}
+	err = db.Pool.QueryRow(ctx, `
+		UPDATE background_jobs
+		SET lease_claims = CASE
+		        WHEN progress_current <> $4 OR cursor_activity_id IS DISTINCT FROM NULLIF($3, '')::uuid THEN 0
+		        ELSE lease_claims END,
+		    cursor_activity_id = NULLIF($3, '')::uuid,
+		    progress_current = $4,
+		    metadata = COALESCE($5::jsonb, metadata) - '`+leaseRetriesKey+`',
+		    lease_item = CASE WHEN $7 THEN lease_item ELSE NULLIF($8, '') END,
+		    lease_until = NOW() + $6::interval,
+		    updated_at = NOW()
+		WHERE id = $1
+		  AND locked_by = $2
+		  AND status = 'running'
+		RETURNING COALESCE(run_params ? 'cancel_requested', false)
+	`, jobID, workerID, st.Cursor, st.Progress, meta, leaseTTL(ttl), keepItem, item).Scan(&cancel)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrLeaseLost
+	}
+	if err != nil {
+		return false, fmt.Errorf("advance lease job: %w", err)
+	}
+	return cancel, nil
+}
+
+// YieldLeaseJob stores st in workerID's job and gives the job back without
+// finishing it: the lease is cleared and the job joins the end of the claim
+// order (lease_queued_at), so jobs that waited longer are claimed first.
+// A short job that ends a bounded run with work left yields. It returns
+// ErrLeaseLost when workerID no longer holds the job.
+func (db *DB) YieldLeaseJob(ctx context.Context, jobID, workerID string, st LeaseState) error {
+	var meta *string
+	if st.Metadata != nil {
+		meta = new(string(st.Metadata))
 	}
 	tag, err := db.Pool.Exec(ctx, `
 		UPDATE background_jobs
 		SET cursor_activity_id = NULLIF($3, '')::uuid,
 		    progress_current = $4,
 		    metadata = COALESCE($5::jsonb, metadata) - '`+leaseRetriesKey+`',
-		    lease_until = NOW() + $6::interval,
+		    locked_by = NULL,
+		    lease_until = NULL,
+		    lease_claims = 0,
+		    lease_item = NULL,
+		    lease_queued_at = NOW(),
 		    updated_at = NOW()
 		WHERE id = $1
 		  AND locked_by = $2
 		  AND status = 'running'
-	`, jobID, workerID, cursor, progress, meta, leaseTTL(ttl))
+	`, jobID, workerID, st.Cursor, st.Progress, meta)
 	if err != nil {
-		return fmt.Errorf("advance lease job: %w", err)
+		return fmt.Errorf("yield lease job: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrLeaseLost
@@ -193,10 +280,12 @@ func (db *DB) SetLeaseJobTotal(ctx context.Context, jobID, workerID string, tota
 }
 
 // ReleaseLeaseJob gives up workerID's lease without finishing the job (for
-// a graceful shutdown), so another process can claim it at once.
+// a graceful shutdown), so another process can claim it at once. A clean
+// give-back: the claim count and the item in progress are reset.
 func (db *DB) ReleaseLeaseJob(ctx context.Context, jobID, workerID string) error {
 	_, err := db.Pool.Exec(ctx, `
-		UPDATE background_jobs SET locked_by = NULL, lease_until = NULL, updated_at = NOW()
+		UPDATE background_jobs
+		SET locked_by = NULL, lease_until = NULL, lease_claims = 0, lease_item = NULL, updated_at = NOW()
 		WHERE id = $1 AND locked_by = $2 AND status = 'running'
 	`, jobID, workerID)
 	if err != nil {
@@ -230,13 +319,16 @@ func LeaseJobRetries(metadata []byte) int {
 // without finishing the job: the cursor, progress and metadata stay as
 // last advanced, the failure count becomes retries, and nobody can claim
 // the job before backoff has passed (the expiry of the released lease is
-// the not-before time). It returns ErrLeaseLost when workerID no longer
-// holds the job.
+// the not-before time). It is a clean give-back: the claim count and the
+// item in progress are reset. It returns ErrLeaseLost when workerID no
+// longer holds the job.
 func (db *DB) RetryLeaseJobLater(ctx context.Context, jobID, workerID string, retries int, backoff time.Duration) error {
 	tag, err := db.Pool.Exec(ctx, `
 		UPDATE background_jobs
 		SET locked_by = NULL,
 		    lease_until = NOW() + $4::interval,
+		    lease_claims = 0,
+		    lease_item = NULL,
 		    metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{`+leaseRetriesKey+`}', to_jsonb($3::int)),
 		    updated_at = NOW()
 		WHERE id = $1 AND locked_by = $2 AND status = 'running'
@@ -399,7 +491,17 @@ func (db *DB) ClaimUserLeaseJob(ctx context.Context, workerID, userID string, ty
 	if userID == "" {
 		return nil, errors.New("claim user lease job: empty user id")
 	}
-	return db.claimLeaseJob(ctx, workerID, types, ttl, userID)
+	return db.claimLeaseJob(ctx, workerID, types, ttl, []string{userID})
+}
+
+// ClaimUsersLeaseJob is ClaimLeaseJob limited to the jobs of the given
+// users, in the same fair order (tests use it to schedule several users'
+// jobs without claiming jobs of other users in a shared database).
+func (db *DB) ClaimUsersLeaseJob(ctx context.Context, workerID string, userIDs []string, types []string, ttl time.Duration) (*LeaseJob, error) {
+	if len(userIDs) == 0 {
+		return nil, errors.New("claim users lease job: no user ids")
+	}
+	return db.claimLeaseJob(ctx, workerID, types, ttl, userIDs)
 }
 
 // Answers of RequestLeaseJobCancel.
@@ -461,26 +563,4 @@ func (db *DB) RequestLeaseJobCancel(ctx context.Context, userID, jobType, jobID 
 		return LeaseJobCancelled, nil
 	}
 	return LeaseJobCancelling, nil
-}
-
-// leaseJobCancelRequested reads workerID's job once (by primary key) before
-// a step: ErrLeaseLost when the job is no longer running or another worker
-// holds it, else whether the user asked to cancel it.
-func (db *DB) leaseJobCancelRequested(ctx context.Context, jobID, workerID string) (bool, error) {
-	var status string
-	var lockedBy *string
-	var cancel bool
-	err := db.Pool.QueryRow(ctx, `
-		SELECT status, locked_by, COALESCE(run_params ? 'cancel_requested', false)
-		FROM background_jobs WHERE id = $1`, jobID).Scan(&status, &lockedBy, &cancel)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrLeaseLost
-	}
-	if err != nil {
-		return false, fmt.Errorf("read lease job: %w", err)
-	}
-	if status != "running" || lockedBy == nil || *lockedBy != workerID {
-		return false, ErrLeaseLost
-	}
-	return cancel, nil
 }

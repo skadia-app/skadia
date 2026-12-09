@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -536,111 +536,48 @@ func valueTransitionCountsFromMetadata(meta []byte) valueTransitionCounts {
 	return *m.ValueTransition
 }
 
-// valueTransitionLease holds the job's progress and renews its lease. The
-// job loop and the heartbeat share it; mu serialises the renewals.
-type valueTransitionLease struct {
-	db       *database.DB
-	job      *database.LeaseJob
-	workerID string
-	ttl      time.Duration
-
-	mu       sync.Mutex
-	cursor   string
-	counts   valueTransitionCounts
-	retries  *int
-	lastSeen time.Time
-}
-
-func (l *valueTransitionLease) metadataLocked() []byte {
-	c := l.counts
-	b, _ := json.Marshal(valueTransitionMetadata{ValueTransition: &c})
-	return b
-}
-
-// advance stores cursor and counts and renews the lease;
-// database.ErrLeaseLost when another worker holds the job now.
-func (l *valueTransitionLease) advance(ctx context.Context) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	err := l.db.AdvanceLeaseJobMetadata(ctx, l.job.ID, l.workerID, l.cursor, l.counts.Processed, l.metadataLocked(), l.ttl)
-	if err == nil {
-		*l.retries = 0
-		l.lastSeen = time.Now()
-	}
-	return err
-}
-
-func (l *valueTransitionLease) record(activityID string, failed bool, restore *database.AltitudeRestore) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.cursor = activityID
-	l.counts.Processed++
+// record counts one finished transition.
+func (c *valueTransitionCounts) record(failed bool, restore *database.AltitudeRestore) {
+	c.Processed++
 	if failed {
-		l.counts.Failed++
+		c.Failed++
 	}
 	if restore != nil {
 		if restore.Reparsed {
-			l.counts.AltitudeReparsed++
+			c.AltitudeReparsed++
 		} else {
-			l.counts.AltitudeRestored++
+			c.AltitudeRestored++
 		}
-		l.counts.AltitudeUnmatchedRows += int64(restore.UnmatchedRows)
+		c.AltitudeUnmatchedRows += int64(restore.UnmatchedRows)
 	}
 }
 
-func (l *valueTransitionLease) snapshot() (valueTransitionCounts, []byte) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.counts, l.metadataLocked()
-}
-
-// heartbeat renews the lease every third of its length while an item runs
-// (one item, e.g. a long stream rewrite, may outlast the TTL); it cancels
-// the run when the lease is lost.
-func (l *valueTransitionLease) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) {
-	t := time.NewTicker(max(l.ttl/3, time.Second))
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		l.mu.Lock()
-		due := time.Since(l.lastSeen) >= l.ttl/3
-		l.mu.Unlock()
-		if !due {
-			continue
-		}
-		if err := l.advance(ctx); err != nil {
-			if errors.Is(err, database.ErrLeaseLost) {
-				cancel(database.ErrLeaseLost)
-				return
-			}
-			if ctx.Err() == nil {
-				slog.Warn("value_transition job: lease renewal failed", "job_id", l.job.ID, "error", err)
-			}
-		}
-	}
+// valueTransitionItem is the lease item of a transition: its activity and
+// metric.
+func valueTransitionItem(it database.ValueTransition) string {
+	return it.ActivityID + "/" + string(it.Metric)
 }
 
 // runValueTransitionJob runs a claimed value_transition job: it drains the
 // user's pending transitions in batches of valueTransitionBatch, runs each
 // through its target and records the outcome (FinishValueTransition). A
-// transition that fails transiently is retried by the next run, up to the
-// queue's attempt limit; a permanent failure keeps the row as failed. The
-// lease is checked before every item and renewed while one runs; once it
-// is lost the item's context ends and the job stops, leaving the rows to
-// the worker that took it over.
+// transition that fails transiently is retried by a later run, up to the
+// queue's attempt limit; a permanent failure keeps the row as failed. A
+// panic in a transition counts as a transient failure, and a transition
+// the workers' process died on repeatedly (LeaseJob.Crashed) is marked
+// failed. The lease is checked before every item and renewed while one
+// runs; once it is lost the item's context ends and the job stops, leaving
+// the rows to the worker that took it over.
+//
+// A run is bounded (leaseShortRun): once its budget is spent it yields the
+// job, so the short-job slot goes to the job that has waited longest, of
+// any user, before these transitions continue.
 //
 // It returns database.ErrLeaseLost when another worker took the job over,
 // ctx.Err() when ctx ended (the caller releases the lease), and nil once
-// the job is completed or failed, or released for a later retry after a
-// transient database failure.
+// the job is completed, failed or yielded, or released for a later retry
+// after a transient database failure.
 func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
-	}
 	db := h.DB
 	// A failed job leaves its rows pending; the sweep starts the next one.
 	silentFail := database.CompleteJobOptions{SuppressSuccessNotification: true, SuppressFailureNotification: true}
@@ -659,47 +596,52 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 		return fail("invalid user")
 	}
 
-	retries := database.LeaseJobRetries(job.Metadata)
-	lease := &valueTransitionLease{
-		db: db, job: job, workerID: workerID, ttl: ttl,
-		cursor:   job.Cursor,
-		counts:   valueTransitionCountsFromMetadata(job.Metadata),
-		retries:  &retries,
-		lastSeen: time.Now(),
+	cursor := job.Cursor
+	counts := valueTransitionCountsFromMetadata(job.Metadata)
+	metadata := func() []byte {
+		c := counts
+		b, _ := json.Marshal(valueTransitionMetadata{ValueTransition: &c})
+		return b
+	}
+	run := db.StartLeaseRun(ctx, job, workerID, ttl, func() database.LeaseState {
+		return database.LeaseState{Cursor: cursor, Progress: counts.Processed, Metadata: metadata()}
+	})
+	defer run.Close()
+	runCtx := run.Ctx()
+	onErr := func(err error) error { return run.Error(err, silentFail) }
+	record := func(activityID string, failed bool, restore *database.AltitudeRestore) {
+		run.Lock()
+		cursor = activityID
+		counts.record(failed, restore)
+		run.Unlock()
 	}
 
-	runCtx, cancel := context.WithCancelCause(ctx)
-	var hb sync.WaitGroup
-	hb.Go(func() { lease.heartbeat(runCtx, cancel) })
-	defer func() {
-		cancel(nil)
-		hb.Wait()
-	}()
-
-	stop := func() error {
-		if errors.Is(context.Cause(runCtx), database.ErrLeaseLost) {
-			return database.ErrLeaseLost
+	if job.Crashed() {
+		activityID, metric, ok := strings.Cut(job.Item, "/")
+		if !ok {
+			// The process ended outside a transition; the sweep starts
+			// the next job.
+			return fail(database.LeaseItemCrashedError())
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		marked, err := db.FailValueTransition(runCtx, job.UserID, activityID, valuecheck.Metric(metric), database.LeaseItemCrashedError())
+		if err != nil {
+			return onErr(err)
 		}
-		return runCtx.Err()
-	}
-	onErr := func(err error) error {
-		if runCtx.Err() != nil {
-			return stop()
+		slog.Error("value_transition job: transition failed; the process ended on it repeatedly",
+			"job_id", job.ID, "user_id", job.UserID, "activity_id", activityID, "metric", metric, "marked_failed", marked)
+		record(activityID, marked, nil)
+		if err := run.Advance(); err != nil {
+			return onErr(err)
 		}
-		lease.mu.Lock()
-		defer lease.mu.Unlock()
-		return db.LeaseJobLoopError(ctx, job, workerID, &retries, err, silentFail)
 	}
 
+	budget := newLeaseShortRun()
 	// failedHere: rows that failed transiently in this run and stay
-	// pending; the next run retries them.
+	// pending; a later run retries them.
 	var failedHere []database.ValueTransitionKey
-	for {
+	for !budget.spent() {
 		if runCtx.Err() != nil {
-			return stop()
+			return run.Stopped()
 		}
 		items, err := db.ClaimValueTransitions(runCtx, job.UserID, valueTransitionBatch, failedHere)
 		if err != nil {
@@ -708,14 +650,25 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 		if len(items) == 0 {
 			break
 		}
-		for _, it := range items {
+		for i, it := range items {
+			if i > 0 && budget.spent() {
+				// The rest stays pending for the next run.
+				break
+			}
 			// Lease check before the item's writes.
-			if err := lease.advance(runCtx); err != nil {
+			if _, err := run.Begin(valueTransitionItem(it)); err != nil {
 				return onErr(err)
 			}
-			res := h.runValueTransition(runCtx, it)
+			var res database.TransitionResult
+			if perr := database.RecoverLeaseItem(job, valueTransitionItem(it), func() error {
+				res = h.runValueTransition(runCtx, it)
+				return nil
+			}); perr != nil {
+				res = database.TransitionResult{Err: perr}
+			}
+			budget.items++
 			if runCtx.Err() != nil {
-				return stop()
+				return run.Stopped()
 			}
 			if res.Err != nil && !res.Superseded {
 				slog.Warn("value_transition job: transition failed",
@@ -730,31 +683,38 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 			if !res.Superseded && (res.Err != nil || res.FailedCode != "") && !markedFailed {
 				failedHere = append(failedHere, it.Key())
 			}
-			lease.record(it.ActivityID, markedFailed, res.AltitudeRestore)
+			record(it.ActivityID, markedFailed, res.AltitudeRestore)
 		}
-		if err := lease.advance(runCtx); err != nil {
+		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
 	}
+	if budget.spent() {
+		// Transitions may be left: give the slot to the job that waited
+		// longest.
+		return run.Yield()
+	}
 
-	counts, meta := lease.snapshot()
+	run.Lock()
+	c, meta := counts, metadata()
+	run.Unlock()
 	completion := database.LeaseJobCompletion{
 		Metadata: meta,
 		// Success is silent; a transition marked failed notifies.
 		Notify: database.CompleteJobOptions{SuppressSuccessNotification: true},
 	}
-	if counts.Failed > 0 {
+	if c.Failed > 0 {
 		completion.Failed = true
-		completion.Error = fmt.Sprintf("%d value changes could not be applied", counts.Failed)
+		completion.Error = fmt.Sprintf("%d value changes could not be applied", c.Failed)
 	}
-	bg := context.WithoutCancel(ctx)
-	if err := db.CompleteLeaseJob(bg, job.ID, workerID, completion); err != nil {
+	if err := run.Complete(completion); err != nil {
 		return err
 	}
 
 	// A row requested after the last claim found this job still running and
 	// inserted none: start the next job. Rows that failed transiently in
 	// this run wait for the next tick; newer rows wake the runner.
+	bg := context.WithoutCancel(ctx)
 	n, err := db.CountPendingValueTransitions(bg, job.UserID)
 	if err != nil {
 		slog.Warn("value_transition job: queue re-check failed; the sweep restores the job", "user_id", job.UserID, "error", err)

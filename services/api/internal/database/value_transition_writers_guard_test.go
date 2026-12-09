@@ -27,6 +27,7 @@ var valueTransitionWriters = map[string]string{
 	"internal/database/value_transitions.go:EnqueueValueTransitionTx": "wrapper of enqueueValueTransitionTx",
 	"internal/database/value_transitions.go:EnqueueSplitTransitionTx": "wrapper of enqueueValueTransitionTx; never replaces another pending split",
 	"internal/database/value_transitions.go:FinishValueTransition":    "the worker's own claimed row (matched by requested_at): ends the split itself",
+	"internal/database/value_transitions.go:FailValueTransition":      "the worker's own row its process died on repeatedly: marks it failed, which ends the split like a permanent failure",
 
 	// Request paths (PUT/DELETE value-decisions/elevation, correct-elevation,
 	// reset-elevation through the handler's requestValueDecision).

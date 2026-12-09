@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -242,80 +241,13 @@ func (h *Handler) startValueBulkJob(ctx context.Context, sel database.ValueBulkS
 	return "", false, errors.New("value bulk job neither started nor running")
 }
 
-// valueBulkLease holds the job's progress and renews its lease. The job
-// loop and the heartbeat share it; mu serialises the renewals.
-type valueBulkLease struct {
-	db       *database.DB
-	job      *database.LeaseJob
-	workerID string
-	ttl      time.Duration
-
-	mu       sync.Mutex
-	cursor   string
-	counts   database.ValueBulkJobCounts
-	retries  *int
-	lastSeen time.Time
-}
-
-// advance stores cursor, progress and counts and renews the lease;
-// database.ErrLeaseLost when another worker holds the job now.
-func (l *valueBulkLease) advance(ctx context.Context) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	err := l.db.AdvanceLeaseJobMetadata(ctx, l.job.ID, l.workerID, l.cursor, l.counts.Processed,
-		database.MarshalValueBulkMetadata(l.counts), l.ttl)
-	if err == nil {
-		*l.retries = 0
-		l.lastSeen = time.Now()
-	}
-	return err
-}
-
-// record counts one finished activity.
-func (l *valueBulkLease) record(activityID string, o valueBulkOutcome) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.cursor = activityID
-	l.counts.Processed++
-	l.counts.Changed += o.changed
-	l.counts.Queued += o.queued
-	l.counts.Skipped += o.skipped
-	l.counts.Errors += o.errors
-}
-
-func (l *valueBulkLease) snapshot() (cursor string, meta []byte) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.cursor, database.MarshalValueBulkMetadata(l.counts)
-}
-
-// heartbeat renews the lease every third of its length while an activity
-// runs; it cancels the run when the lease is lost.
-func (l *valueBulkLease) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) {
-	t := time.NewTicker(max(l.ttl/3, time.Second))
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		l.mu.Lock()
-		due := time.Since(l.lastSeen) >= l.ttl/3
-		l.mu.Unlock()
-		if !due {
-			continue
-		}
-		if err := l.advance(ctx); err != nil {
-			if errors.Is(err, database.ErrLeaseLost) {
-				cancel(database.ErrLeaseLost)
-				return
-			}
-			if ctx.Err() == nil {
-				slog.Warn("value_bulk job: lease renewal failed", "job_id", l.job.ID, "error", err)
-			}
-		}
-	}
+// addTo adds one finished activity to c.
+func (o valueBulkOutcome) addTo(c *database.ValueBulkJobCounts) {
+	c.Processed++
+	c.Changed += o.changed
+	c.Queued += o.queued
+	c.Skipped += o.skipped
+	c.Errors += o.errors
 }
 
 // runValueBulkJob runs a claimed value_bulk job: it lists the activities
@@ -323,9 +255,12 @@ func (l *valueBulkLease) heartbeat(ctx context.Context, cancel context.CancelCau
 // (the selection is evaluated again for every batch), carries out each
 // item (valueBulkActivity), starts the user's value_transition job once
 // per batch with queued items, and stores cursor, progress and counts
+// before every activity (with the activity as the item in progress) and
 // after every batch. The lease is renewed while an activity runs; once it
 // is lost the run stops. Each item re-reads its row and writes with its
-// version, so a repeated batch changes nothing twice.
+// version, so a repeated batch changes nothing twice. A panic in one
+// activity counts as its error; an activity the workers' process died on
+// repeatedly (LeaseJob.Crashed) is skipped as an error.
 //
 // It returns database.ErrLeaseLost when another worker took the job over,
 // ctx.Err() when ctx ended (the caller releases the lease), and nil once
@@ -378,36 +313,18 @@ func (h *Handler) runValueBulkJob(ctx context.Context, job *database.LeaseJob, w
 		counts = database.ValueBulkJobCounts{}
 	}
 	counts.Action = params.Action
-	retries := database.LeaseJobRetries(job.Metadata)
-	lease := &valueBulkLease{
-		db: db, job: job, workerID: workerID, ttl: ttl,
-		cursor: job.Cursor, counts: counts, retries: &retries, lastSeen: time.Now(),
-	}
-
-	runCtx, cancel := context.WithCancelCause(ctx)
-	var hb sync.WaitGroup
-	hb.Go(func() { lease.heartbeat(runCtx, cancel) })
-	defer func() {
-		cancel(nil)
-		hb.Wait()
-	}()
-
-	stop := func() error {
-		if errors.Is(context.Cause(runCtx), database.ErrLeaseLost) {
-			return database.ErrLeaseLost
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return runCtx.Err()
-	}
-	onErr := func(err error) error {
-		if runCtx.Err() != nil {
-			return stop()
-		}
-		lease.mu.Lock()
-		defer lease.mu.Unlock()
-		return db.LeaseJobLoopError(ctx, job, workerID, &retries, err, database.CompleteJobOptions{})
+	cursor := job.Cursor
+	run := db.StartLeaseRun(ctx, job, workerID, ttl, func() database.LeaseState {
+		return database.LeaseState{Cursor: cursor, Progress: counts.Processed, Metadata: database.MarshalValueBulkMetadata(counts)}
+	})
+	defer run.Close()
+	runCtx := run.Ctx()
+	onErr := func(err error) error { return run.Error(err, database.CompleteJobOptions{}) }
+	record := func(activityID string, o valueBulkOutcome) {
+		run.Lock()
+		cursor = activityID
+		o.addTo(&counts)
+		run.Unlock()
 	}
 
 	if job.ProgressTotal == 0 && job.Cursor == "" {
@@ -420,12 +337,27 @@ func (h *Handler) runValueBulkJob(ctx context.Context, job *database.LeaseJob, w
 		}
 	}
 
+	if job.Crashed() {
+		if job.Item == "" {
+			return run.Complete(database.LeaseJobCompletion{Failed: true, Error: database.LeaseItemCrashedError()})
+		}
+		// The activity in id order is skipped: the cursor moves past it.
+		slog.Error("value_bulk job: skipping an activity the process ended on",
+			"job_id", job.ID, "user_id", job.UserID, "activity_id", job.Item, "claims", job.Claims)
+		record(job.Item, valueBulkOutcome{errors: 1})
+		if err := run.Advance(); err != nil {
+			return onErr(err)
+		}
+	}
+
 	for {
 		if runCtx.Err() != nil {
-			return stop()
+			return run.Stopped()
 		}
-		cursor, _ := lease.snapshot()
-		items, err := db.ValueBulkBatch(runCtx, sel, cursor, valueBulkBatchSize)
+		run.Lock()
+		after := cursor
+		run.Unlock()
+		items, err := db.ValueBulkBatch(runCtx, sel, after, valueBulkBatchSize)
 		if err != nil {
 			return onErr(err)
 		}
@@ -435,13 +367,22 @@ func (h *Handler) runValueBulkJob(ctx context.Context, job *database.LeaseJob, w
 		queued := false
 		for _, it := range items {
 			if runCtx.Err() != nil {
-				return stop()
+				return run.Stopped()
 			}
-			o := h.valueBulkActivity(runCtx, job.UserID, params.Action, it)
+			if _, err := run.Begin(it.ActivityID); err != nil {
+				return onErr(err)
+			}
+			var o valueBulkOutcome
+			if perr := database.RecoverLeaseItem(job, it.ActivityID, func() error {
+				o = h.valueBulkActivity(runCtx, job.UserID, params.Action, it)
+				return nil
+			}); perr != nil {
+				o = valueBulkOutcome{errors: 1}
+			}
 			if runCtx.Err() != nil {
-				return stop()
+				return run.Stopped()
 			}
-			lease.record(it.ActivityID, o)
+			record(it.ActivityID, o)
 			queued = queued || o.queued > 0
 			if hook := valueBulkAfterActivity; hook != nil {
 				hook(it.ActivityID)
@@ -453,13 +394,15 @@ func (h *Handler) runValueBulkJob(ctx context.Context, job *database.LeaseJob, w
 				slog.Warn("value_bulk job: start value transition job failed", "job_id", job.ID, "user_id", job.UserID, "error", err)
 			}
 		}
-		if err := lease.advance(runCtx); err != nil {
+		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
 	}
 
-	_, meta := lease.snapshot()
-	return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, database.LeaseJobCompletion{Metadata: meta})
+	run.Lock()
+	meta := database.MarshalValueBulkMetadata(counts)
+	run.Unlock()
+	return run.Complete(database.LeaseJobCompletion{Metadata: meta})
 }
 
 // valueBulkOutcome counts the metric items of one activity.

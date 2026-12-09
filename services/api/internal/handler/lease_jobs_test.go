@@ -10,8 +10,8 @@ import (
 )
 
 // Fair lease scheduling: long jobs (value_check, value_bulk) hold at most
-// leaseJobConcurrency − 1 slots of a process, so a short job never waits
-// behind them.
+// concurrency − 1 slots of a process, so a short job never waits behind
+// them.
 
 // ljFakeRunner is a lease runner on the shared test database that claims
 // only the given users' jobs and runs a blocking fake worker per job.
@@ -79,7 +79,7 @@ func (f *ljFakeRunner) finish(t *testing.T, jobID string, wantFree int) {
 	t.Helper()
 	close(f.gate(jobID))
 	deadline := time.Now().Add(10 * time.Second)
-	for len(f.r.slots) > leaseJobConcurrency-wantFree {
+	for len(f.r.slots) > cap(f.r.slots)-wantFree {
 		if time.Now().After(deadline) {
 			t.Fatalf("slot of %s not freed", jobID)
 		}
@@ -141,14 +141,14 @@ func ljLocked(t *testing.T, e *rvtEnv, jobID string) bool {
 // same claim pass; the second value_check waits until the first ends and
 // is claimed by the pass its end wakes.
 func TestLeaseJobRunner_LongJobsLeaveASlotForShortJobs(t *testing.T) {
-	if leaseJobConcurrency != 2 {
-		t.Skipf("written for 2 slots, have %d", leaseJobConcurrency)
-	}
 	e := newRVTEnv(t)
 	e.vtrCleanupJobs()
 	second := insertTestUser(t, e.pool)
 	t.Cleanup(func() { _, _ = e.pool.Exec(e.ctx, `DELETE FROM background_jobs WHERE user_id = $1`, second) })
 	f := newLJFakeRunner(t, e.h, second, e.userID)
+	if n := cap(f.r.slots); n != 2 {
+		t.Fatalf("default runner has %d slots, want 2", n)
+	}
 	ctx := t.Context()
 
 	first := ljInsert(t, e.h, e.userID, database.JobTypeValueCheck)

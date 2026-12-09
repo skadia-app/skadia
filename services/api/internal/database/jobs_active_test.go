@@ -74,3 +74,80 @@ func TestListActiveBackgroundJobs_RunningFirstAndGuardedInsert(t *testing.T) {
 		}
 	}
 }
+
+// Completed derived recomputes and value transitions are internal and
+// frequent: the list keeps only the latest completion per type within 30
+// seconds, like the fusion queue refreshes; running and failed rows of
+// those types stay listed.
+func TestListActiveBackgroundJobs_CollapsesInternalLeaseCompletions(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		userID, "jobs_"+userID[:8], "jobs_"+userID[:8]+"@example.com",
+	); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
+
+	now := time.Now().UTC()
+	seed := func(jobType, status string, finishedAgo time.Duration) string {
+		t.Helper()
+		id := uuid.NewString()
+		var finished *time.Time
+		if status != "running" {
+			f := now.Add(-finishedAgo)
+			finished = &f
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, user_id, job_type, status, started_at, finished_at, run_params)
+			 VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+			id, userID, jobType, status, now.Add(-finishedAgo-time.Second), finished,
+		); err != nil {
+			t.Fatalf("seed %s %s: %v", jobType, status, err)
+		}
+		return id
+	}
+
+	var latestSR string
+	for i, ago := range []time.Duration{20 * time.Second, 12 * time.Second, 4 * time.Second, 15 * time.Second} {
+		id := seed(JobTypeStreamRecompute, "completed", ago)
+		if i == 2 {
+			latestSR = id
+		}
+	}
+	seed(JobTypeStreamRecompute, "completed", 2*time.Minute) // past the 30 s window
+	latestVT := seed(JobTypeValueTransition, "completed", 3*time.Second)
+	seed(JobTypeValueTransition, "completed", 8*time.Second)
+	failedVT := seed(JobTypeValueTransition, "failed", time.Minute)
+	runningSR := seed(JobTypeStreamRecompute, "running", 0)
+	checkDone := []string{
+		seed(JobTypeValueCheck, "completed", 2*time.Minute),
+		seed(JobTypeValueCheck, "completed", 3*time.Minute),
+	}
+
+	active, err := db.ListActiveBackgroundJobs(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListActiveBackgroundJobs: %v", err)
+	}
+	got := map[string]bool{}
+	for _, j := range active {
+		got[j.ID] = true
+	}
+	want := append([]string{latestSR, latestVT, failedVT, runningSR}, checkDone...)
+	if len(active) != len(want) {
+		t.Fatalf("listed %d jobs, want %d: %+v", len(active), len(want), active)
+	}
+	for _, id := range want {
+		if !got[id] {
+			t.Fatalf("job %s not listed: %+v", id, active)
+		}
+	}
+}

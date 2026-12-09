@@ -71,8 +71,9 @@ type ValueCheckJobParams struct {
 	// ids and without Filter the run covers all of them.
 	ActivityIDs []string `json:"activity_ids,omitempty"`
 	// Filter limits the run to the user's activities that match it; it is
-	// evaluated per batch, so matching activities imported during the run
-	// are included. ActivityIDs and Filter exclude each other.
+	// evaluated per batch in id order after the cursor, so matching
+	// activities imported during the run are included only when their id
+	// sorts after the cursor. ActivityIDs and Filter exclude each other.
 	Filter *ValueCheckFilter `json:"filter,omitempty"`
 	// DryRun writes no decision, column, review state, transition or
 	// queue row and no totals; it stores the counts and, best effort, the
@@ -356,17 +357,23 @@ func decisionCounts(st totalsState, plan totalsPlan) map[valuecheck.Metric]Value
 // selected activities of the user (valueCheckSelection) in id order after
 // the job's cursor, 50 per batch, and re-evaluates each with
 // ApplyActivityTotals (no file values; a bulk run) or, in a dry run, with
-// PreviewActivityTotals. After every batch, and whenever a third of the
-// lease has passed, it stores cursor, progress and counts and renews the
-// lease. Each step is idempotent (the check cache and unchanged rows), so a
-// takeover after a crash repeats at most the steps after the last stored
-// cursor.
+// PreviewActivityTotals. Before every activity it stores cursor, progress
+// and counts with the activity as the item in progress (LeaseRun.Begin);
+// a heartbeat renews the lease while one activity runs long and stops the
+// run once the lease is lost. Each step is idempotent (the check cache and
+// unchanged rows), so a takeover after a crash repeats at most the
+// activity in progress.
 //
-// Before every activity it reads the job row once: a cancel request
-// (RequestLeaseJobCancel) completes the job as cancelled with the counts of
-// the activities processed so far. Each activity is checked on its own, so
-// the activities finished before the cancel keep their result and the rest
-// stay as they were.
+// The store before every activity also reads a cancel request
+// (RequestLeaseJobCancel): the job then completes as cancelled with the
+// counts of the activities processed so far. Each activity is checked on
+// its own, so the activities finished before the cancel keep their result
+// and the rest stay as they were. A panic in one activity counts as its
+// error; when the workers died on one activity repeatedly
+// (LeaseJob.Crashed), the run skips it as an error.
+//
+// A dry run is a preview the caller polls: it sends no notification, also
+// when it fails.
 //
 // It returns ErrLeaseLost when another worker took the job over or the job
 // is no longer running (the worker must stop), ctx.Err() when ctx ended
@@ -374,15 +381,16 @@ func decisionCounts(st totalsState, plan totalsPlan) map[valuecheck.Metric]Value
 // completed, cancelled or failed, or released for a later retry after a
 // transient database failure.
 func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID string, ttl time.Duration) error {
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
-	}
-	fail := func(msg string) error {
-		return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, LeaseJobCompletion{Failed: true, Error: msg})
-	}
-
 	var params ValueCheckJobParams
-	if err := json.Unmarshal(job.Params, &params); err != nil {
+	paramsErr := json.Unmarshal(job.Params, &params)
+	// The phase marks a dry run from its insert on, also when the params
+	// cannot be read.
+	dryRun := job.Phase == JobPhaseValueCheckPreview || (paramsErr == nil && params.DryRun)
+	notify := CompleteJobOptions{SuppressSuccessNotification: dryRun, SuppressFailureNotification: dryRun}
+	fail := func(msg string) error {
+		return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, LeaseJobCompletion{Failed: true, Error: msg, Notify: notify})
+	}
+	if paramsErr != nil {
 		return fail("invalid params")
 	}
 	if _, err := uuid.Parse(job.UserID); err != nil {
@@ -401,41 +409,54 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 		b, _ := json.Marshal(valueCheckJobMetadata{ValueCheck: &counts})
 		return b
 	}
-
-	// retries counts consecutive transient failures; a successful advance
-	// resets it (also in the stored metadata).
-	retries := LeaseJobRetries(job.Metadata)
-	onErr := func(err error) error {
-		return db.valueCheckJobError(ctx, job, workerID, &retries, err)
-	}
+	cursor := job.Cursor
+	progress := job.ProgressCurrent
+	run := db.StartLeaseRun(ctx, job, workerID, ttl, func() LeaseState {
+		return LeaseState{Cursor: cursor, Progress: progress, Metadata: metadata()}
+	})
+	defer run.Close()
+	rctx := run.Ctx()
+	onErr := func(err error) error { return run.Error(err, notify) }
 
 	if job.ProgressTotal == 0 && job.Cursor == "" {
 		if err := valueCheckJobFault("count"); err != nil {
 			return onErr(fmt.Errorf("count activities: %w", err))
 		}
-		total, err := db.countValueCheckSelection(ctx, job.UserID, params)
+		total, err := db.countValueCheckSelection(rctx, job.UserID, params)
 		if err != nil {
 			return onErr(err)
 		}
-		if err := db.SetLeaseJobTotal(ctx, job.ID, workerID, total); err != nil {
+		if err := db.SetLeaseJobTotal(rctx, job.ID, workerID, total); err != nil {
 			return onErr(err)
 		}
 	}
 
-	cursor := job.Cursor
-	progress := job.ProgressCurrent
-	lastAdvance := time.Now()
-	advance := func() error {
-		err := db.AdvanceLeaseJobMetadata(ctx, job.ID, workerID, cursor, progress, metadata(), ttl)
-		lastAdvance = time.Now()
-		if err == nil {
-			retries = 0
+	if job.Crashed() {
+		if job.Item == "" {
+			return run.Complete(LeaseJobCompletion{Failed: true, Error: LeaseItemCrashedError(), Metadata: metadata(), Notify: notify})
 		}
-		return err
+		// The activity in id order is skipped: the cursor moves past it.
+		slog.Error("value_check job: skipping an activity the process ended on",
+			"job_id", job.ID, "user_id", job.UserID, "activity_id", job.Item, "claims", job.Claims)
+		run.Lock()
+		counts.Errors++
+		counts.Processed++
+		progress++
+		cursor = job.Item
+		run.Unlock()
+		if err := run.Advance(); err != nil {
+			return onErr(err)
+		}
 	}
 
 	for {
-		ids, err := db.valueCheckJobBatch(ctx, job.UserID, cursor, params)
+		if rctx.Err() != nil {
+			return run.Stopped()
+		}
+		run.Lock()
+		after := cursor
+		run.Unlock()
+		ids, err := db.valueCheckJobBatch(rctx, job.UserID, after, params)
 		if err != nil {
 			return onErr(err)
 		}
@@ -443,54 +464,57 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 			break
 		}
 		for _, id := range ids {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			cancel, err := db.leaseJobCancelRequested(ctx, job.ID, workerID)
+			cancel, err := run.Begin(id)
 			if err != nil {
 				return onErr(err)
 			}
 			if cancel {
 				// Store cursor and progress with the final counts, then
 				// end the job; the user asked for it, so no notification.
-				if err := advance(); err != nil {
+				run.Lock()
+				meta := metadata()
+				run.Unlock()
+				if err := run.Advance(); err != nil {
 					return onErr(err)
 				}
-				return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, LeaseJobCompletion{
-					Cancelled: true,
-					Metadata:  metadata(),
-				})
+				return run.Complete(LeaseJobCompletion{Cancelled: true, Metadata: meta})
 			}
-			if err := db.valueCheckJobStep(ctx, id, params.DryRun, &counts); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				counts.Errors++
+			var res valueCheckStepResult
+			err = RecoverLeaseItem(job, id, func() error {
+				var serr error
+				res, serr = db.valueCheckJobStep(rctx, id, params.DryRun)
+				return serr
+			})
+			if rctx.Err() != nil {
+				return run.Stopped()
+			}
+			if err != nil {
 				slog.Warn("value_check job: activity failed",
 					"job_id", job.ID, "user_id", job.UserID, "activity_id", id, "error", err)
+			}
+			run.Lock()
+			if err != nil {
+				counts.Errors++
+			} else {
+				res.addTo(&counts)
 			}
 			counts.Processed++
 			progress++
 			cursor = id
+			run.Unlock()
 			if valueCheckJobAfterStepHook != nil {
 				valueCheckJobAfterStepHook(id)
 			}
-			if time.Since(lastAdvance) > ttl/3 {
-				if err := advance(); err != nil {
-					return onErr(err)
-				}
-			}
 		}
-		if err := advance(); err != nil {
+		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
 	}
 
-	return db.CompleteLeaseJob(context.WithoutCancel(ctx), job.ID, workerID, LeaseJobCompletion{
-		Metadata: metadata(),
-		// A dry run is a preview the caller polls; no notification.
-		Notify: CompleteJobOptions{SuppressSuccessNotification: params.DryRun},
-	})
+	run.Lock()
+	meta := metadata()
+	run.Unlock()
+	return run.Complete(LeaseJobCompletion{Metadata: meta, Notify: notify})
 }
 
 // valueCheckJobFault injects errors into the job loop in tests; nil in
@@ -501,17 +525,15 @@ var valueCheckJobFaultHook func(stage string) error
 // tests (a seam to act between two activities); nil in production.
 var valueCheckJobAfterStepHook func(activityID string)
 
+// valueCheckJobStepHook is called at the start of each activity's step in
+// tests (a seam inside the step); nil in production.
+var valueCheckJobStepHook func(activityID string)
+
 func valueCheckJobFault(stage string) error {
 	if valueCheckJobFaultHook == nil {
 		return nil
 	}
 	return valueCheckJobFaultHook(stage)
-}
-
-// valueCheckJobError maps an error of the job loop (LeaseJobLoopError);
-// a failed job notifies as usual.
-func (db *DB) valueCheckJobError(ctx context.Context, job *LeaseJob, workerID string, retries *int, err error) error {
-	return db.LeaseJobLoopError(ctx, job, workerID, retries, err, CompleteJobOptions{})
 }
 
 // valueCheckJobBatch returns the next selected activity ids of the user
@@ -533,40 +555,53 @@ func (db *DB) valueCheckJobBatch(ctx context.Context, userID, cursor string, p V
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// valueCheckStepResult is what one activity adds to the job's counts.
+type valueCheckStepResult struct {
+	// counted: the activity's metrics count (not a deleted activity or a
+	// multisport parent).
+	counted bool
+	changed bool
+	metrics map[valuecheck.Metric]ValueCheckMetricCounts
+}
+
+func (r valueCheckStepResult) addTo(c *ValueCheckJobCounts) {
+	if r.changed {
+		c.Changed++
+	}
+	if r.counted && r.metrics != nil {
+		c.addActivity(r.metrics)
+	}
+}
+
 // valueCheckJobStep re-evaluates (or previews) one activity. An activity
 // deleted since the batch was listed is skipped.
-func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun bool, counts *ValueCheckJobCounts) error {
+func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun bool) (valueCheckStepResult, error) {
+	var res valueCheckStepResult
+	if valueCheckJobStepHook != nil {
+		valueCheckJobStepHook(activityID)
+	}
 	if dryRun {
 		p, err := db.PreviewActivityTotals(ctx, activityID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return res, nil
 		}
 		if err != nil {
-			return err
+			return res, err
 		}
 		if !p.IsParent {
-			if p.EffectiveChanged {
-				counts.Changed++
-			}
-			counts.addActivity(p.Metrics)
+			res = valueCheckStepResult{counted: true, changed: p.EffectiveChanged, metrics: p.Metrics}
 		}
-		return nil
+		return res, nil
 	}
 	ch, err := db.ApplyActivityTotals(ctx, activityID, TotalsOptions{Bulk: true})
 	// The transaction committed even when a follow-up step failed (ch is
 	// then set), so the hook runs before the error is handled.
 	db.notifyValueTotalsChanged(ctx, ch)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return res, nil
 	}
 	if err != nil {
-		return err
+		return res, err
 	}
-	if ch.EffectiveChanged {
-		counts.Changed++
-	}
-	if ch.Decisions != nil {
-		counts.addActivity(ch.Decisions)
-	}
-	return nil
+	return valueCheckStepResult{counted: true, changed: ch.EffectiveChanged, metrics: ch.Decisions}, nil
 }

@@ -193,15 +193,18 @@ func enqueueValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID, userID
 	}
 	// The conflict update's WHERE is evaluated on the locked current row, so
 	// a pending split is kept atomically even without the stream lock: the
-	// statement then affects no row.
+	// statement then affects no row. requested_at is the statement's clock
+	// time (clock_timestamp), not the transaction start, so a re-request in
+	// a transaction that began before the previous request committed still
+	// gets a later, distinct supersede token.
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO activity_value_transitions AS t (activity_id, user_id, metric, target_source, split_at, split_activity_id)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO activity_value_transitions AS t (activity_id, user_id, metric, target_source, split_at, split_activity_id, requested_at)
+		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())
 		ON CONFLICT (activity_id, metric) DO UPDATE
 		SET target_source = EXCLUDED.target_source,
 		    split_at = EXCLUDED.split_at,
 		    split_activity_id = EXCLUDED.split_activity_id,
-		    requested_at = now(),
+		    requested_at = clock_timestamp(),
 		    attempts = 0,
 		    failed_code = NULL,
 		    last_error = NULL,
@@ -473,6 +476,24 @@ func (db *DB) FinishValueTransition(ctx context.Context, item ValueTransition, r
 		return false, fmt.Errorf("finish value transition: record failure: %w", err)
 	}
 	return failedCode != nil, nil
+}
+
+// FailValueTransition marks the user's pending transition of the activity
+// and metric failed (ValueTransitionFailedTransient) with errText after the
+// workers processing it died repeatedly (LeaseJob.Crashed), whatever its
+// attempts. failed is false when no such transition is pending.
+func (db *DB) FailValueTransition(ctx context.Context, userID, activityID string, m valuecheck.Metric, errText string) (failed bool, err error) {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE activity_value_transitions
+		SET attempts = attempts + 1,
+		    last_error = $4,
+		    failed_code = $5
+		WHERE activity_id = $1::uuid AND user_id = $2 AND metric = $3 AND failed_code IS NULL
+	`, activityID, userID, string(m), errText, ValueTransitionFailedTransient)
+	if err != nil {
+		return false, fmt.Errorf("fail value transition: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ValueTransitionState is the state of one metric's transition for the
