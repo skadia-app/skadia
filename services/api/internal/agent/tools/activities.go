@@ -604,6 +604,7 @@ func collectToolRows(rows pgx.Rows) ([]map[string]any, error) {
 		for i, field := range fields {
 			row[field.Name] = values[i]
 		}
+		sanitizeActivityPlaceNames(row)
 		result = append(result, row)
 	}
 	return result, rows.Err()
