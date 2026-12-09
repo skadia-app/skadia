@@ -10,12 +10,13 @@ import (
 )
 
 // registerEventTask adds a user-scope task with the event spacing of the
-// recompute task.
+// recompute task that follows the events "changed" and "other" of env.
 func (env *engineTestEnv) registerEventTask(name string, run func(ctx context.Context, rc RunContext) error, mut ...func(*Definition)) *Definition {
 	return env.register(name, run, append([]func(*Definition){func(d *Definition) {
 		d.Scope = ScopeUser
 		d.UserSchedulable = true
 		d.EventMinInterval = 24 * time.Hour
+		d.EventKeys = []string{env.key("changed"), env.key("other")}
 	}}, mut...)...)
 }
 
@@ -71,7 +72,8 @@ func TestEventMergeSQLMatchesGo(t *testing.T) {
 // duplicates) on every enabled event schedule of the key; the schedule is
 // due ten minutes after the first event, or EventMinInterval after its last
 // run when that is later. Switched-off schedules, other keys, tasks outside
-// the catalogue and schedules that are already due keep their state.
+// the catalogue, tasks that do not follow the key and schedules that are
+// already due keep their state.
 func TestEngine_EmitEventBatchesAndSpaces(t *testing.T) {
 	env := newEngineTestEnv(t)
 	def := env.registerEventTask("evbatch", func(context.Context, RunContext) error { return nil })
@@ -85,6 +87,10 @@ func TestEngine_EmitEventBatchesAndSpaces(t *testing.T) {
 	env.evSetSchedule(off, `enabled = false`)
 	otherKey := env.evUserSchedule(u4, def.Key, Timing{Kind: KindEvent, EventKey: env.key("other")}, nil)
 	unknown := env.evUserSchedule(u5, env.key("not_in_catalogue"), ev, nil)
+	// A task of the catalogue that follows another event only.
+	otherTask := env.registerEventTask("evotherkey", func(context.Context, RunContext) error { return nil },
+		func(d *Definition) { d.EventKeys = []string{env.key("other")} })
+	notFollowing := env.evUserSchedule(env.evUser(), otherTask.Key, ev, nil)
 	retryAt := time.Now().Add(time.Hour)
 	due := env.evUserSchedule(u6, def.Key, ev, &retryAt)
 	env.evSetSchedule(due, `next_trigger = 'retry', retry_attempt = 1, pending_event = $2::jsonb`, string(bboxPayload(boxQ)))
@@ -117,7 +123,7 @@ func TestEngine_EmitEventBatchesAndSpaces(t *testing.T) {
 		s.NextTrigger == nil || *s.NextTrigger != TriggerRetry {
 		t.Errorf("due schedule = pending %s, next %v, trigger %v", s.PendingEvent, s.NextRunAt, s.NextTrigger)
 	}
-	for name, id := range map[string]string{"switched off": off, "other key": otherKey, "unknown task": unknown} {
+	for name, id := range map[string]string{"switched off": off, "other key": otherKey, "unknown task": unknown, "task without the key": notFollowing} {
 		if s := env.schedule(id); s.PendingEvent != nil || s.NextRunAt != nil || s.NextTrigger != nil {
 			t.Errorf("%s schedule touched: pending %s, next %v", name, s.PendingEvent, s.NextRunAt)
 		}
