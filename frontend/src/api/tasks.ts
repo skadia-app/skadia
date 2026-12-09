@@ -1,6 +1,9 @@
-// Admin API of the task engine: catalogue, schedules, runs, workers and settings.
-// All routes live under /api/v1/admin and require an admin session.
+// API of the task engine. The admin API (catalogue, schedules, runs, workers,
+// settings, database jobs) lives under /api/v1/admin and requires an admin
+// session; the user API (own schedules and runs of user-schedulable tasks)
+// lives under /api/v1 and requires a session (no API keys).
 import { ApiError, apiClient } from './client'
+import type { ReprocessFilter } from './activities'
 
 export type TaskScope = 'system' | 'user'
 export type TaskLocality = 'cluster' | 'instance'
@@ -63,7 +66,20 @@ export interface ScheduleTiming {
 
 export type ScheduleParams = Record<string, string | boolean>
 
-export interface TaskSchedule {
+/**
+ * Params of a user schedule. `activities.recompute` is the only task users
+ * can schedule; its params are the reprocess filter.
+ */
+export type UserScheduleParams = ReprocessFilter
+
+/** Owner of a user-scope schedule or run, as the admin views show it. */
+export interface TaskOwner {
+  id: string
+  username: string
+  display_name: string | null
+}
+
+export interface TaskSchedule<P extends object = ScheduleParams> {
   id: string
   task_key: string
   builtin: boolean
@@ -71,7 +87,7 @@ export interface TaskSchedule {
   required: boolean
   retired: boolean
   label: string | null
-  params: ScheduleParams | null
+  params: P | null
   timing: ScheduleTiming
   enabled: boolean
   next_run_at: string | null
@@ -87,7 +103,12 @@ export interface TaskSchedule {
   running_job_id: string | null
   rerun_requested: boolean
   owner_user_id?: string | null
+  /** Owner of a user-scope schedule (admin views only). */
+  owner?: TaskOwner | null
 }
+
+/** A schedule of the signed-in user. */
+export type UserTaskSchedule = TaskSchedule<UserScheduleParams>
 
 export type TriggeredBy = 'schedule' | 'manual' | 'retry' | 'event' | 'start' | 'task'
 
@@ -113,6 +134,8 @@ export interface TaskRun {
   skip_reason?: string | null
   /** An admin asked to cancel; the run stops at its owner's next heartbeat. */
   cancel_requested?: boolean
+  /** Owner of a user-scope run (admin views only). */
+  owner?: TaskOwner | null
 }
 
 export interface TaskWorker {
@@ -140,16 +163,16 @@ export interface TaskSettings {
   'tasks.geodata_max_runtime_hours': number
 }
 
-export interface CreateTaskScheduleRequest {
+export interface CreateTaskScheduleRequest<P extends object = ScheduleParams> {
   task_key: string
   label?: string
-  params: ScheduleParams
+  params: P
   timing: ScheduleTiming
 }
 
-export interface UpdateTaskScheduleRequest {
+export interface UpdateTaskScheduleRequest<P extends object = ScheduleParams> {
   label?: string
-  params?: ScheduleParams
+  params?: P
   timing?: ScheduleTiming
   enabled?: boolean
 }
@@ -166,6 +189,8 @@ export interface ListTaskRunsQuery {
   task_key?: string
   schedule_id?: string
   status?: string
+  /** `system` for the history, `user` for runs of users' tasks; both without. */
+  scope?: TaskScope
   include_hidden?: boolean
   limit?: number
   /** Keyset cursor from {@link taskRunCursor}. */
@@ -178,9 +203,12 @@ export async function fetchTasks(): Promise<TaskDefinition[]> {
   return (await apiClient<TaskDefinition[] | null>('/admin/tasks')) ?? []
 }
 
-export async function fetchTaskSchedules(scope?: TaskScope): Promise<TaskSchedule[]> {
+export async function fetchTaskSchedules(scope: 'system'): Promise<TaskSchedule[]>
+export async function fetchTaskSchedules(scope: 'user'): Promise<UserTaskSchedule[]>
+export async function fetchTaskSchedules(scope?: TaskScope): Promise<(TaskSchedule | UserTaskSchedule)[]>
+export async function fetchTaskSchedules(scope?: TaskScope): Promise<(TaskSchedule | UserTaskSchedule)[]> {
   const qs = scope ? `?scope=${encodeURIComponent(scope)}` : ''
-  return (await apiClient<TaskSchedule[] | null>(`/admin/task-schedules${qs}`)) ?? []
+  return (await apiClient<(TaskSchedule | UserTaskSchedule)[] | null>(`/admin/task-schedules${qs}`)) ?? []
 }
 
 export async function createTaskSchedule(req: CreateTaskScheduleRequest): Promise<TaskSchedule> {
@@ -213,6 +241,7 @@ export async function fetchTaskRuns(query: ListTaskRunsQuery = {}): Promise<Task
   if (query.task_key) params.set('task_key', query.task_key)
   if (query.schedule_id) params.set('schedule_id', query.schedule_id)
   if (query.status) params.set('status', query.status)
+  if (query.scope) params.set('scope', query.scope)
   if (query.include_hidden !== undefined) params.set('include_hidden', String(query.include_hidden))
   params.set('limit', String(query.limit ?? TASK_RUNS_PAGE_SIZE))
   if (query.before) params.set('before', query.before)
@@ -235,9 +264,185 @@ export async function putTaskSettings(settings: TaskSettings): Promise<TaskSetti
   return apiClient<TaskSettings>('/admin/task-settings', { method: 'PUT', body: settings })
 }
 
-/** Error code of a failed admin call (`error` or `code` of the JSON body), e.g. `not_running`. */
+/** A TimescaleDB background job (compression, retention, refresh policies); read-only. */
+export interface TaskDbJob {
+  job_id: number
+  /** The job's application name. */
+  name: string
+  proc_name: string
+  hypertable_name: string | null
+  schedule_interval_s: number
+  next_start: string | null
+  last_run_started_at: string | null
+  last_run_status: string | null
+  total_failures: number
+}
+
+/** Database background jobs; empty when the database has none or no job views. */
+export async function fetchTaskDbJobs(): Promise<TaskDbJob[]> {
+  return (await apiClient<TaskDbJob[] | null>('/admin/task-db-jobs')) ?? []
+}
+
+// ── User API ────────────────────────────────────────────────────────────
+
+/** A task the signed-in user can schedule (`GET /tasks`). */
+export interface UserTaskInfo {
+  key: string
+  /** Timing kinds the user may give schedules of the task. */
+  schedule_kinds: ScheduleKind[]
+  /** Shortest rhythm of a calendar schedule, and spacing basis of `once` and run-now. */
+  min_interval_s: number
+  /** Shortest gap between two event-triggered runs; 0 without events. */
+  event_min_interval_s: number
+  /** Events a schedule of the task can follow (timing kind `event`). */
+  event_keys: string[] | null
+  enabled: boolean
+  /** Why the server configuration switches the task off, localized under `tasks.disabledReasons`. */
+  disabled_reason_code?: string
+}
+
+export interface ListUserTaskRunsQuery {
+  schedule_id?: string
+  status?: string
+  limit?: number
+  /** Keyset cursor from {@link taskRunCursor}. */
+  before?: string
+}
+
+export interface CancelRunResponse {
+  status: 'cancel_requested'
+}
+
+export async function fetchUserTasks(): Promise<UserTaskInfo[]> {
+  return (await apiClient<UserTaskInfo[] | null>('/tasks')) ?? []
+}
+
+/** The user's own schedules; one-off schedules that are done and direct starts are left out. */
+export async function fetchUserTaskSchedules(): Promise<UserTaskSchedule[]> {
+  return (await apiClient<UserTaskSchedule[] | null>('/task-schedules')) ?? []
+}
+
+export async function createUserTaskSchedule(
+  req: CreateTaskScheduleRequest<UserScheduleParams>,
+): Promise<UserTaskSchedule> {
+  return apiClient<UserTaskSchedule>('/task-schedules', { method: 'POST', body: req })
+}
+
+export async function updateUserTaskSchedule(
+  id: string,
+  req: UpdateTaskScheduleRequest<UserScheduleParams>,
+): Promise<UserTaskSchedule> {
+  return apiClient<UserTaskSchedule>(`/task-schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: req })
+}
+
+export async function deleteUserTaskSchedule(id: string): Promise<void> {
+  await apiClient(`/task-schedules/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export async function runUserTaskScheduleNow(id: string): Promise<RunNowResponse> {
+  return apiClient<RunNowResponse>(`/task-schedules/${encodeURIComponent(id)}/run-now`, { method: 'POST' })
+}
+
+/** Next three runs of a timing; a timing without zone uses the user's time zone. */
+export async function previewUserTaskSchedule(timing: ScheduleTiming): Promise<SchedulePreviewResponse> {
+  return apiClient<SchedulePreviewResponse>('/task-schedules/preview', { method: 'POST', body: { timing } })
+}
+
+export async function fetchUserTaskRuns(query: ListUserTaskRunsQuery = {}): Promise<TaskRun[]> {
+  const params = new URLSearchParams()
+  if (query.schedule_id) params.set('schedule_id', query.schedule_id)
+  if (query.status) params.set('status', query.status)
+  params.set('limit', String(query.limit ?? TASK_RUNS_PAGE_SIZE))
+  if (query.before) params.set('before', query.before)
+  return (await apiClient<TaskRun[] | null>(`/task-runs?${params.toString()}`)) ?? []
+}
+
+/** Cancels one of the user's own runs (also a cancellable job of the jobs popover). */
+export async function cancelUserTaskRun(id: string): Promise<CancelRunResponse> {
+  return apiClient<CancelRunResponse>(`/task-runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+}
+
+/** Schedule calls of the editor, for the admin or the user API. */
+export interface TaskScheduleClient<P extends object = ScheduleParams> {
+  create(req: CreateTaskScheduleRequest<P>): Promise<TaskSchedule<P>>
+  update(id: string, req: UpdateTaskScheduleRequest<P>): Promise<TaskSchedule<P>>
+  preview(timing: ScheduleTiming): Promise<SchedulePreviewResponse>
+}
+
+export const adminTaskScheduleClient: TaskScheduleClient = {
+  create: createTaskSchedule,
+  update: updateTaskSchedule,
+  preview: previewTaskSchedule,
+}
+
+export const userTaskScheduleClient: TaskScheduleClient<UserScheduleParams> = {
+  create: createUserTaskSchedule,
+  update: updateUserTaskSchedule,
+  preview: previewUserTaskSchedule,
+}
+
+// ── Errors ──────────────────────────────────────────────────────────────
+
+/** Error code of a failed task API call (`error` or `code` of the JSON body), e.g. `not_running`. */
 export function taskApiErrorCode(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null
   const code = err.json?.error ?? err.json?.code
   return typeof code === 'string' ? code : null
+}
+
+/**
+ * Details of a failed task API call: the `details` object of the JSON body,
+ * else the body itself (e.g. `limit` of `schedule_limit`).
+ */
+export function taskApiErrorDetails(err: unknown): Record<string, unknown> {
+  if (!(err instanceof ApiError) || !err.json) return {}
+  const details = err.json.details
+  if (details && typeof details === 'object' && !Array.isArray(details)) return details as Record<string, unknown>
+  return err.json
+}
+
+/** Errors of the user schedule API with their own text under `workshopTasks.errors`. */
+export const USER_TASK_ERROR_CODES = [
+  'schedule_limit',
+  'interval_below_minimum',
+  'once_too_close',
+  'event_schedule_exists',
+  'rate_limited',
+] as const
+
+export type UserTaskErrorCode = (typeof USER_TASK_ERROR_CODES)[number]
+
+/** i18n key and params of an error text. */
+export interface TaskErrorText {
+  key: string
+  params: Record<string, unknown>
+}
+
+function positiveNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/**
+ * Text of a failed user schedule call: the `workshopTasks.errors` key of a
+ * code from {@link USER_TASK_ERROR_CODES} with its plural count (the
+ * limit, the minimum rhythm in days, the minimum gap in hours, each
+ * rounded up), or null for any other error (the caller falls back to the
+ * `tasks.errors` texts). Without a count the key's plain text applies.
+ */
+export function userTaskErrorText(err: unknown): TaskErrorText | null {
+  const code = taskApiErrorCode(err)
+  if (!code || !(USER_TASK_ERROR_CODES as readonly string[]).includes(code)) return null
+  const key = `workshopTasks.errors.${code}`
+  const details = taskApiErrorDetails(err)
+  let count: number | null = null
+  if (code === 'schedule_limit') count = positiveNumber(details.limit)
+  if (code === 'interval_below_minimum') {
+    const seconds = positiveNumber(details.min_interval_s)
+    count = seconds === null ? null : Math.ceil(seconds / 86400)
+  }
+  if (code === 'once_too_close') {
+    const seconds = positiveNumber(details.min_gap_s)
+    count = seconds === null ? null : Math.ceil(seconds / 3600)
+  }
+  return { key, params: count === null ? {} : { count } }
 }
