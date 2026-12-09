@@ -215,12 +215,13 @@ func (k ValueCheckKey) Hash() string {
 
 // ValueCheckKeyTx loads the check key of one activity without reading its
 // stream rows. file holds the file values to check (a moving time that fell
-// back to the elapsed time is passed as nil); altitudeIsDEM marks stored
-// altitude rewritten from the elevation model.
+// back to the elapsed time is passed as nil; a non-finite value counts as
+// absent); altitudeIsDEM marks stored altitude rewritten from the
+// elevation model.
 func ValueCheckKeyTx(ctx context.Context, q Querier, activityID string, file valuecheck.FileValues, altitudeIsDEM bool) (ValueCheckKey, error) {
 	k := ValueCheckKey{
 		AlgorithmVersion: valuecheck.AlgorithmVersion,
-		File:             file,
+		File:             file.Finite(),
 		AltitudeIsDEM:    altitudeIsDEM,
 		// No importer states yet whether its distance includes lifts.
 		LiftInclusion: valuecheck.LiftsUnknown,
@@ -350,7 +351,8 @@ var valueCheckStreamLoadHook func(activityID string)
 
 // loadValueCheckStream reads the whole stored stream of one activity in the
 // order the check expects. pointCount (activity_tracks.point_count, 0 when
-// unknown) sizes the slice (streamCapacityHint). The statement is not
+// unknown) sizes the slice (streamCapacityHint). Non-finite stored values
+// are read as absent (valuecheck.FinitePoint). The statement is not
 // prepared on the connection, so it is always planned for its activity
 // instead of switching to a generic plan over every chunk; a valid stored
 // stream time range bounds the chunks it plans (loadActivityStreamRows).
@@ -367,14 +369,15 @@ func loadValueCheckStream(ctx context.Context, q Querier, activityID string, poi
 	}
 	alloc()
 	err := loadActivityStreamRows(ctx, q, activityID,
-		`SELECT time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m FROM activity_streams WHERE activity_id = $1`,
+		`SELECT `+derivationInputColumnsSQL+` FROM activity_streams WHERE activity_id = $1`,
 		` ORDER BY time ASC, distance_m ASC NULLS LAST`,
 		nil, []any{pgx.QueryExecModeCacheDescribe}, alloc,
 		func(rows pgx.Rows) error {
 			var p model.StreamPoint
-			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMS, &p.DistanceM, &p.GpsAccuracyM); err != nil {
+			if err := rows.Scan(derivationInputScanDest(&p)...); err != nil {
 				return fmt.Errorf("value check stream scan: %w", err)
 			}
+			valuecheck.FinitePoint(&p)
 			out = append(out, p)
 			return nil
 		})

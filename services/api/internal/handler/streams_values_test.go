@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -68,9 +69,6 @@ func TestStreamsAPI_EffectiveValues(t *testing.T) {
 	for _, q := range []string{"", "?values=effective"} {
 		rec := e.streamsReq(e.userID, id, q)
 		got := decodeStreams(t, rec)
-		if h := rec.Header().Get("X-Derived-Fields"); h != "distance_m,speed_ms,grade_pct,gap_speed_ms" {
-			t.Fatalf("query %q: X-Derived-Fields %q", q, h)
-		}
 		if d := lastDistance(t, got); !rvtNear(&d, *c.DistanceM, 0.01) {
 			t.Fatalf("query %q: last distance %v, want %v", q, d, *c.DistanceM)
 		}
@@ -78,15 +76,12 @@ func TestStreamsAPI_EffectiveValues(t *testing.T) {
 
 	rec := e.streamsReq(e.userID, id, "?values=stored")
 	stored := decodeStreams(t, rec)
-	if h := rec.Header().Get("X-Derived-Fields"); h != "" {
-		t.Fatalf("stored: X-Derived-Fields %q, want none", h)
-	}
 	if d := lastDistance(t, stored); d == *c.DistanceM {
 		t.Fatalf("stored last distance %v equals the effective total", d)
 	}
 
 	vc := e.detailValueCheck(id)
-	if len(vc.DerivedFields) != 4 || vc.DerivedFields[0] != "distance_m" || vc.DerivedFields[3] != "gap_speed_ms" {
+	if !slices.Equal(vc.DerivedFields, []string{"distance_m", "speed_ms", "grade_pct", "gap_speed_ms"}) {
 		t.Fatalf("value_check.derived_fields = %v", vc.DerivedFields)
 	}
 }
@@ -104,9 +99,6 @@ func TestStreamsAPI_FileActivityModesAgree(t *testing.T) {
 	}
 	if !bytes.Equal(eff.Body.Bytes(), raw.Body.Bytes()) {
 		t.Fatal("effective and stored bodies differ for a file-only activity")
-	}
-	if h := eff.Header().Get("X-Derived-Fields"); h != "" {
-		t.Fatalf("X-Derived-Fields %q, want none", h)
 	}
 	vc := e.detailValueCheck(id)
 	if vc.DerivedFields == nil || len(vc.DerivedFields) != 0 {

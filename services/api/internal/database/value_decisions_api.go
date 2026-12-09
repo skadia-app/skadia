@@ -31,8 +31,9 @@ var (
 type ActivityValueCheck struct {
 	Stale bool `json:"stale"`
 	// DerivedFields lists the per-point stream fields the streams API
-	// replaces or drops for this activity (empty when it serves stored
-	// values); the same names as the X-Derived-Fields header.
+	// replaces or drops for this activity (EffectiveDerivedFieldsTx); empty
+	// when it serves the stored values, also when a decided source cannot
+	// be derived from the stored rows.
 	DerivedFields []string `json:"derived_fields"`
 	// RecomputePending: the activity waits for (or is in) the derived
 	// recompute after a totals change, or a queued re-check of its totals
@@ -153,7 +154,9 @@ func (db *DB) GetActivityValueCheck(ctx context.Context, activityID string) (*Ac
 	if err != nil {
 		return nil, fmt.Errorf("load stream sources for value check: %w", err)
 	}
-	out.DerivedFields = srcs[activityID].DerivedFields()
+	if out.DerivedFields, err = EffectiveDerivedFieldsTx(ctx, tx, srcs[activityID]); err != nil {
+		return nil, err
+	}
 	if out.DerivedFields == nil {
 		out.DerivedFields = []string{}
 	}

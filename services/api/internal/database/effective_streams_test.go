@@ -640,6 +640,23 @@ func TestEffectiveStreams_DEMWithGPSDistance(t *testing.T) {
 	}
 }
 
+// esWantDerivedFields fails unless EffectiveDerivedFieldsTx and the value
+// check report want (nil: none) as the derived fields of id.
+func (e *vtEnv) esWantDerivedFields(t *testing.T, id string, src model.EffectiveStreamSources, want []string) {
+	t.Helper()
+	got, err := EffectiveDerivedFieldsTx(e.ctx, e.pool, src)
+	if err != nil || !slices.Equal(got, want) || (want == nil) != (got == nil) {
+		t.Errorf("EffectiveDerivedFieldsTx = %v (%v), want %v", got, err, want)
+	}
+	vc, err := e.db.GetActivityValueCheck(e.ctx, id)
+	if err != nil || vc == nil {
+		t.Fatalf("value check: %v", err)
+	}
+	if vc.DerivedFields == nil || !slices.Equal(vc.DerivedFields, want) {
+		t.Errorf("value check derived_fields = %#v, want %v", vc.DerivedFields, want)
+	}
+}
+
 func TestEffectiveStreams_FallbackAndStale(t *testing.T) {
 	e := newVTEnv(t)
 	ref := vtReference(t, vtDefaultHike())
@@ -684,6 +701,7 @@ func TestEffectiveStreams_FallbackAndStale(t *testing.T) {
 				t.Errorf("meta %+v, want stale with derived fields", m)
 			}
 		}
+		e.esWantDerivedFields(t, id, l.sources, esDistanceFields)
 		// The values stay as derived.
 		if !reflect.DeepEqual(l.points, ref.points) || !reflect.DeepEqual(l.gps, ref.gps) || !reflect.DeepEqual(l.light, ref.light) {
 			t.Error("stale load changed the derived values")
@@ -732,6 +750,9 @@ func TestEffectiveStreams_FallbackAndStale(t *testing.T) {
 				t.Errorf("meta %+v, want stale without derived fields", m)
 			}
 		}
+		// The value check reports what the loads did, not what the
+		// sources name.
+		e.esWantDerivedFields(t, id, l.sources, nil)
 		if !reflect.DeepEqual(l.points, esWindowSorted(l.rawPts, l.sources.StartedAt, *l.sources.EndedAt)) {
 			t.Error("stored rows of the window changed")
 		}

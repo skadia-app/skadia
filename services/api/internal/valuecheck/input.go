@@ -177,6 +177,26 @@ func keyOf(p *model.StreamPoint) sampleKey {
 	return k
 }
 
+// FinitePoint drops the non-finite position, altitude, speed and distance
+// values of p in place, so the check treats them as absent. The derivations
+// expect finite values; the stream loaders apply this at the database
+// boundary (stored float columns can hold NaN and ±Inf).
+func FinitePoint(p *model.StreamPoint) {
+	p.Lat = finiteOrNil(p.Lat)
+	p.Lng = finiteOrNil(p.Lng)
+	p.AltitudeM = finiteOrNil(p.AltitudeM)
+	p.SpeedMS = finiteOrNil(p.SpeedMS)
+	p.DistanceM = finiteOrNil(p.DistanceM)
+}
+
+// finiteOrNil returns v, or nil when v is NaN or ±Inf.
+func finiteOrNil(v *float64) *float64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return nil
+	}
+	return v
+}
+
 // validPosition reports whether the point carries a usable position.
 func validPosition(p *model.StreamPoint) bool {
 	if p.Lat == nil || p.Lng == nil {
