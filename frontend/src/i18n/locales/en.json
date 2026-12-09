@@ -10814,7 +10814,10 @@
         "wrong_kind": "The cell {{cell}} belongs to a different kind of data.",
         "no_row": "The cell {{cell}} no longer exists. The list is reloaded.",
         "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
-        "confirm_required": "Deleting must be confirmed."
+        "confirm_required": "Deleting must be confirmed.",
+        "listing_changed_one": "The files have changed: there is now {{count}} file ({{size}}). Confirm again to delete it.",
+        "listing_changed_other": "The files have changed: there are now {{count}} files ({{size}}). Confirm again to delete them.",
+        "nothing_to_delete": "There are no files of this kind any more. The list is reloaded."
       },
       "skipped_desired_one": "One cell was not deleted because an area needs it now: {{cells}}",
       "skipped_desired_other": "{{count}} cells were not deleted because an area needs them now: {{cells}}",
@@ -10825,7 +10828,18 @@
       "intermediate_kept_other": "{{kind}}: {{count}} files could not be deleted; the next run tries again.",
       "intermediate_changed_zero": "{{kind}}: deletion done. Confirmed files that are needed again or were already gone were left untouched.",
       "intermediate_changed_one": "{{kind}}: deletion done as far as confirmed. One file ({{size}}) appeared after your confirmation and stays; delete it again if needed.",
-      "intermediate_changed_other": "{{kind}}: deletion done as far as confirmed. {{count}} files ({{size}}) appeared after your confirmation and stay; delete them again if needed."
+      "intermediate_changed_other": "{{kind}}: deletion done as far as confirmed. {{count}} files ({{size}}) appeared after your confirmation and stay; delete them again if needed.",
+      "requestedGroup": "Deletion requested ({{time}}); the next run deletes these cells",
+      "requestedSome_one": "Deletion requested for {{count}} of {{total}} cells ({{time}})",
+      "requestedSome_other": "Deletion requested for {{count}} of {{total}} cells ({{time}})",
+      "requestedFiles_one": "Deletion requested ({{time}}) for {{count}} file ({{size}}); the next run deletes only this one",
+      "requestedFiles_other": "Deletion requested ({{time}}) for {{count}} files ({{size}}); the next run deletes only these",
+      "withdraw": "Withdraw deletion",
+      "withdrawGroupLabel_one": "{{kind}}: withdraw the deletion of {{count}} cell",
+      "withdrawGroupLabel_other": "{{kind}}: withdraw the deletion of {{count}} cells",
+      "withdrawIntermediateLabel": "{{label}}: withdraw deletion",
+      "withdrawn": "Deletion withdrawn.",
+      "withdrawFailed": "The deletion could not be withdrawn"
     },
     "derivedSettings": {
       "rebuildLabel": "Rebuild derived data",

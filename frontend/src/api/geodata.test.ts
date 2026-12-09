@@ -24,6 +24,8 @@ import {
   requestGeoAreaAction,
   updateGeoArea,
   withRequirements,
+  withdrawGeodataCleanup,
+  withdrawGeodataIntermediateCleanup,
 } from './geodata'
 
 describe('geodata feature rules', () => {
@@ -133,12 +135,31 @@ describe('geodata storage, cleanup and defaults', () => {
     })
   })
 
-  it('requests the cleanup of one intermediate kind with confirmation', async () => {
-    apiClient.mockResolvedValue(null)
-    await requestGeodataIntermediateCleanup('dem_source')
+  it('requests the cleanup of one intermediate kind with the confirmed count and size', async () => {
+    apiClient.mockResolvedValue({ kind: 'dem_source', count: 618, bytes: 900 })
+    expect(await requestGeodataIntermediateCleanup('dem_source', { count: 618, bytes: 900 })).toEqual({
+      kind: 'dem_source',
+      count: 618,
+      bytes: 900,
+    })
     expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/cleanup-intermediate', {
       method: 'POST',
-      body: { kind: 'dem_source', confirm: true },
+      body: { kind: 'dem_source', confirm: true, count: 618, bytes: 900 },
+    })
+  })
+
+  it('withdraws pending cleanup requests of cells and of an intermediate kind', async () => {
+    apiClient.mockResolvedValue({ withdrawn: 2 })
+    expect(await withdrawGeodataCleanup('routing_tile', ['47_10', '47_11'])).toEqual({ withdrawn: 2 })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/cleanup', {
+      method: 'DELETE',
+      body: { kind: 'routing_tile', cells: ['47_10', '47_11'] },
+    })
+    apiClient.mockResolvedValue({ kind: 'source', withdrawn: true })
+    expect(await withdrawGeodataIntermediateCleanup('source')).toEqual({ kind: 'source', withdrawn: true })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/cleanup-intermediate', {
+      method: 'DELETE',
+      body: { kind: 'source' },
     })
   })
 
