@@ -702,8 +702,9 @@ type RequestResult struct {
 	// the user's value_transition job (InsertValueTransitionJob) and wakes
 	// the lease runner.
 	Queued bool
-	// Change is the change of a request applied at once (empty when it was
-	// queued or changed nothing).
+	// Change is the change of a request applied at once, or of the first
+	// check a queued request stored for an activity without decision rows
+	// (empty when nothing changed).
 	Change TotalsChange
 }
 
@@ -727,7 +728,10 @@ type RequestResult struct {
 //     AfterTotalsChange runs.
 //
 // Every branch that does not queue cancels the metric's pending or failed
-// transition: the request is the user's latest. An elevation request while
+// transition: the request is the user's latest. Queuing or cancelling a
+// transition bumps the metric's version, so a request with the version
+// read before gets ErrValueDecisionVersion; an activity without decision
+// rows first gets its check stored (version 1) when a request is queued. An elevation request while
 // a split in one step of the activity is pending or running changes nothing
 // and returns ErrValueSplitInProgress (checked first). ud.IfVersion is checked
 // against the stored version first (ErrValueDecisionVersion), so a stale
@@ -754,12 +758,15 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 		if err := requireNoPendingSplitTx(ctx, tx, activityID, ud.Metric); err != nil {
 			return err
 		}
-		version, fileUnknown := 0, false
+		version, fileUnknown, rowExists := 0, false, true
 		err := tx.QueryRow(ctx, `
 			SELECT version, file_origin IS NULL FROM activity_value_decisions
 			WHERE activity_id = $1 AND metric = $2`,
 			activityID, string(ud.Metric)).Scan(&version, &fileUnknown)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			rowExists = false
+		case err != nil:
 			return fmt.Errorf("read value decision: %w", err)
 		}
 		if ud.IfVersion != nil && *ud.IfVersion != version {
@@ -773,18 +780,39 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 		if err != nil {
 			return err
 		}
-		switch queue {
-		case requestQueue:
+		if queue == requestQueue {
 			res.Queued = true
-			return EnqueueValueTransitionTx(ctx, tx, activityID, userID, ud.Metric, target)
-		case requestFulfilled:
-			return CancelValueTransitionTx(ctx, tx, activityID, ud.Metric)
+			if err := EnqueueValueTransitionTx(ctx, tx, activityID, userID, ud.Metric, target); err != nil {
+				return err
+			}
+			if rowExists {
+				return bumpValueDecisionVersionTx(ctx, tx, activityID, ud.Metric)
+			}
+			// The decision row carries the version that guards the
+			// transition: an activity never checked gets its rows (the
+			// check under the policy, as the transition's own write will
+			// store them) and with them version 1.
+			res.Change, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{Bulk: opt.Bulk})
+			return err
+		}
+		hadTransition, err := valueTransitionExistsTx(ctx, tx, activityID, ud.Metric)
+		if err != nil {
+			return err
 		}
 		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
 			return err
 		}
-		res.Change, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud, Bulk: opt.Bulk})
-		return err
+		if queue == requestApply {
+			if res.Change, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud, Bulk: opt.Bulk}); err != nil {
+				return err
+			}
+		}
+		if hadTransition {
+			// The removed transition is a change of the metric's state even
+			// when the decision row stays the same.
+			return bumpValueDecisionVersionTx(ctx, tx, activityID, ud.Metric)
+		}
+		return nil
 	})
 	if err != nil {
 		return RequestResult{}, err
@@ -795,6 +823,31 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 		}
 	}
 	return res, nil
+}
+
+// bumpValueDecisionVersionTx raises the version of the metric's decision
+// row (if any) without changing its content: queuing, cancelling or
+// dismissing a value transition changes the metric's state, so a request
+// with the version read before must get ErrValueDecisionVersion.
+func bumpValueDecisionVersionTx(ctx context.Context, tx pgx.Tx, activityID string, m valuecheck.Metric) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_value_decisions SET version = version + 1, updated_at = now()
+		WHERE activity_id = $1 AND metric = $2`, activityID, string(m)); err != nil {
+		return fmt.Errorf("bump value decision version: %w", err)
+	}
+	return nil
+}
+
+// valueTransitionExistsTx reports whether the metric of the activity has a
+// pending or failed value transition.
+func valueTransitionExistsTx(ctx context.Context, tx pgx.Tx, activityID string, m valuecheck.Metric) (bool, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM activity_value_transitions WHERE activity_id = $1 AND metric = $2)`,
+		activityID, string(m)).Scan(&exists); err != nil {
+		return false, fmt.Errorf("read value transition: %w", err)
+	}
+	return exists, nil
 }
 
 // How RequestActivityValueDecision carries out a request.

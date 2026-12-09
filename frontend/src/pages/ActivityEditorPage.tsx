@@ -23,6 +23,7 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import {
   draftTrimIndices,
   isTrimOutsideSplitError,
+  isTrimStateChangedError,
   type SplitWindow,
   splitWindowIndexBounds,
 } from '@/lib/editorDraftTrim'
@@ -461,11 +462,10 @@ export default function ActivityEditorPage() {
       await refetchSidecar()
       showStatus(t('activityEditor.status.applied'), 5000)
     } catch (err) {
-      showStatus(
-        t(
-          isTrimOutsideSplitError(err) ? 'activityEditor.status.trimOutsideSplit' : 'activityEditor.status.applyFailed',
-        ),
-      )
+      let key = 'activityEditor.status.applyFailed'
+      if (isTrimOutsideSplitError(err)) key = 'activityEditor.status.trimOutsideSplit'
+      else if (isTrimStateChangedError(err)) key = 'activityEditor.status.trimStateChanged'
+      showStatus(t(key))
     } finally {
       setIsApplying(false)
     }

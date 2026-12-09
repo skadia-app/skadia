@@ -8691,6 +8691,7 @@
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
       "trimOutsideSplit": "Il taglio va oltre la divisione. Scegli inizio e fine all’interno di questa parte dell’attività.",
+      "trimStateChanged": "L’attività è appena cambiata. Applica di nuovo le modifiche.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",

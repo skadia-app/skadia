@@ -586,8 +586,13 @@ func TestValueCorrections_ResetRefusedWithoutOriginalFile(t *testing.T) {
 			if got := e.streamsRev(id); got != rev {
 				t.Fatalf("streams_rev %d → %d", rev, got)
 			}
-			if r, _ := e.row(id, valuecheck.MetricElevation); rvtStr(r.Source) != "dem" || r.Version != 1 {
-				t.Fatalf("elevation decision changed: %s version %d", rvtStr(r.Source), r.Version)
+			// A queued switch-back bumps the version; a refused one does not.
+			wantVersion := 1
+			if tc.elevationQueued {
+				wantVersion = 2
+			}
+			if r, _ := e.row(id, valuecheck.MetricElevation); rvtStr(r.Source) != "dem" || r.Version != wantVersion {
+				t.Fatalf("elevation decision changed: %s version %d, want dem version %d", rvtStr(r.Source), r.Version, wantVersion)
 			}
 			if r, _ := e.row(id, valuecheck.MetricDistance); rvtStr(r.Source) != "gps" || r.Version != 1 {
 				t.Fatalf("distance decision changed: %s version %d", rvtStr(r.Source), r.Version)

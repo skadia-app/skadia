@@ -207,6 +207,8 @@ func (h *Handler) PutActivityEdits(w http.ResponseWriter, r *http.Request) {
 // the metrics of an activity whose trims were removed. Splits stay.
 //
 // DELETE /api/v1/activities/{id}/edits
+// 409 split_in_progress when trims would be removed while a split in one
+// step of the activity is pending or running.
 func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -237,9 +239,19 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	// Discarding edits returns the activity to its original recording, except
 	// for splits: a split created a second activity, so its rows stay and a
 	// reprocess keeps cutting the recording at the split. The trim rows go
-	// with the has_edits flag in one transaction.
+	// with the has_edits flag in one transaction, under the post-process
+	// lock and the stream lock like a trim (lock order: activity_edit_ops.go).
+	// While a split in one step is pending, the trims stay: the split relies
+	// on the window it was requested for.
 	var trimsRemoved int64
-	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		slog.Error("editor: acquire activity lock failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		return
+	}
+	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		trimsRemoved = 0
 		tag, err := tx.Exec(ctx,
 			`DELETE FROM activity_edits WHERE activity_id = $1 AND user_id = $2 AND edit_type = $3`,
 			activityID, userID, editor.AuditEditTrim,
@@ -248,6 +260,13 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("delete trim records: %w", err)
 		}
 		trimsRemoved = tag.RowsAffected()
+		if trimsRemoved > 0 {
+			if ps, err := database.PendingSplitTransition(ctx, tx, activityID); err != nil {
+				return err
+			} else if ps != nil {
+				return &database.SplitInProgressError{Split: *ps}
+			}
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE activities SET has_edits = false, edits_applied_at = NULL, sidecar_file_id = NULL WHERE id = $1 AND user_id = $2`,
 			activityID, userID,
@@ -256,6 +275,11 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	unlock()
+	if inProgress, ok := errors.AsType[*database.SplitInProgressError](err); ok {
+		writeSplitInProgress(w, r, inProgress.Split)
+		return
+	}
 	if err != nil {
 		slog.Error("editor: discard edits failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to discard edits", r.URL.Path)
@@ -420,6 +444,8 @@ func (h *Handler) DetectGPSOutliersHandler(w http.ResponseWriter, r *http.Reques
 // trim) to the activity streams and triggers a recompute.
 //
 // POST /api/v1/activities/{id}/edits/apply
+// 409 split_in_progress while a split in one step of the activity is
+// pending or running.
 func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -436,6 +462,16 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 	}
 	if activity == nil || activity.UserID != userID {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+	// The re-parse restores the original window and the edits rewrite the
+	// stored rows: wait for a pending split in one step.
+	if ps, err := database.PendingSplitTransition(r.Context(), h.DB.Pool, activityID); err != nil {
+		slog.Error("editor: read pending split failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return
+	} else if ps != nil {
+		writeSplitInProgress(w, r, *ps)
 		return
 	}
 
@@ -751,7 +787,6 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 	if len(points) == 0 {
 		return nil
 	}
-
 	metrics := editor.MetricsFromStreams(points)
 
 	// Distance and speeds are governed totals; elevation and moving time keep
