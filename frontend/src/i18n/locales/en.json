@@ -7466,6 +7466,29 @@
       "evalPassed": "Alternative model \"{{model}}\" passed and is now approved for users.",
       "evalFailed": "Evaluation for \"{{model}}\" failed.",
       "evalFailedWithCases": "Evaluation for \"{{model}}\" failed ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Automatic changes in chat",
+      "description": "Sets the highest level up to which users may let the assistant make changes without asking. Users cannot go higher than the level set here.",
+      "loadError": "The limit could not be loaded.",
+      "saveFailed": "The limit could not be saved.",
+      "saved": "Saved.",
+      "defaultBadge": "(default)",
+      "defaultHint": "Without a setting of its own, the default applies: {{level}}. If you lower the limit, it applies at once, also to users who already chose a higher level. If you raise it again later, a higher level chosen earlier applies again.",
+      "levels": {
+        "ask": {
+          "label": "No automatic changes",
+          "description": "The assistant always asks. Users cannot turn on any automation."
+        },
+        "auto_single": {
+          "label": "Single changes automatically",
+          "description": "Users may let changes to exactly one item run without asking."
+        },
+        "auto_all": {
+          "label": "All changes automatically",
+          "description": "Users may also let enabled changes run without asking, including deletions. Actions whose scope is not known in advance and changes to more than 25 items still ask."
+        }
+      }
     }
   },
   "chatPage": {

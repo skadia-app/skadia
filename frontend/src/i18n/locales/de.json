@@ -7466,6 +7466,29 @@
       "evalPassed": "Alternativmodell \"{{model}}\" bestanden und für Nutzer freigegeben.",
       "evalFailed": "Evaluation für \"{{model}}\" fehlgeschlagen.",
       "evalFailedWithCases": "Evaluation für \"{{model}}\" fehlgeschlagen ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Automatische Änderungen im Chat",
+      "description": "Legt fest, bis zu welcher Stufe Nutzer dem Assistenten erlauben dürfen, Änderungen ohne Nachfrage auszuführen. Höher als hier eingestellt können Nutzer nicht gehen.",
+      "loadError": "Die Obergrenze konnte nicht geladen werden.",
+      "saveFailed": "Die Obergrenze konnte nicht gespeichert werden.",
+      "saved": "Gespeichert.",
+      "defaultBadge": "(Standard)",
+      "defaultHint": "Ohne eigene Einstellung gilt der Standard: {{level}}. Senkst du die Obergrenze, gilt sie sofort auch für Nutzer, die schon eine höhere Stufe gewählt haben. Hebst du sie später wieder an, gilt eine vorher gewählte höhere Stufe wieder.",
+      "levels": {
+        "ask": {
+          "label": "Keine automatischen Änderungen",
+          "description": "Der Assistent fragt immer nach. Nutzer können keine Automatik einschalten."
+        },
+        "auto_single": {
+          "label": "Einzelne Änderungen automatisch",
+          "description": "Nutzer dürfen Änderungen an genau einem Eintrag ohne Nachfrage ausführen lassen."
+        },
+        "auto_all": {
+          "label": "Alle Änderungen automatisch",
+          "description": "Nutzer dürfen zusätzlich freigegebene Änderungen ohne Nachfrage ausführen lassen, auch Löschen. Aktionen mit vorab unbekanntem Umfang und Änderungen an mehr als 25 Einträgen fragen weiter."
+        }
+      }
     }
   },
   "chatPage": {

@@ -7466,6 +7466,29 @@
       "evalPassed": "El modelo alternativo \"{{model}}\" superó la evaluación y está aprobado para usuarios.",
       "evalFailed": "La evaluación de \"{{model}}\" falló.",
       "evalFailedWithCases": "La evaluación de \"{{model}}\" falló ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Cambios automáticos en el chat",
+      "description": "Define el nivel máximo hasta el que los usuarios pueden permitir al asistente hacer cambios sin preguntar. Los usuarios no pueden superar el nivel definido aquí.",
+      "loadError": "No se pudo cargar el límite.",
+      "saveFailed": "No se pudo guardar el límite.",
+      "saved": "Guardado.",
+      "defaultBadge": "(predeterminado)",
+      "defaultHint": "Sin un ajuste propio se aplica el valor predeterminado: {{level}}. Si bajas el límite, se aplica de inmediato, también a los usuarios que ya eligieron un nivel superior. Si más tarde lo vuelves a subir, vuelve a aplicarse un nivel superior elegido antes.",
+      "levels": {
+        "ask": {
+          "label": "Sin cambios automáticos",
+          "description": "El asistente siempre pregunta. Los usuarios no pueden activar ninguna automatización."
+        },
+        "auto_single": {
+          "label": "Cambios individuales automáticos",
+          "description": "Los usuarios pueden dejar que los cambios en un solo elemento se ejecuten sin preguntar."
+        },
+        "auto_all": {
+          "label": "Todos los cambios automáticos",
+          "description": "Los usuarios también pueden dejar que se ejecuten sin preguntar los cambios habilitados, incluidas las eliminaciones. Las acciones cuyo alcance no se conoce de antemano y los cambios en más de 25 elementos siguen preguntando."
+        }
+      }
     }
   },
   "chatPage": {
