@@ -91,7 +91,7 @@ func (f *fakeManifestSource) fail(err error) {
 }
 
 func (f *fakeManifestSource) install(s *Server, clock *fakeClock) {
-	l := NewManifestLoader(nil, ManifestLoaderOptions{Now: clock.Now})
+	l := NewManifestLoader(nil, ManifestLoaderOptions{Now: clock.Now, OnChange: s.manifestChanged})
 	l.loadRev = func(context.Context) (int64, error) {
 		f.revCalls.Add(1)
 		f.mu.Lock()

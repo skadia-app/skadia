@@ -363,6 +363,7 @@ type ManifestLoader struct {
 	now      func() time.Time
 	loadRev  func(context.Context) (int64, error)
 	loadAll  func(context.Context) (*Manifest, error)
+	onChange func(old, next *Manifest)
 
 	mu        sync.Mutex
 	cur       *Manifest
@@ -381,6 +382,10 @@ type manifestCheck struct {
 type ManifestLoaderOptions struct {
 	Interval time.Duration    // default ManifestCheckInterval
 	Now      func() time.Time // default time.Now
+	// OnChange is called after a check replaced a loaded manifest with a
+	// different one, before the callers waiting for that check go on.
+	// Calls never overlap and follow the order of the changes.
+	OnChange func(old, next *Manifest)
 }
 
 // NewManifestLoader returns a loader reading the manifest through q.
@@ -390,6 +395,7 @@ func NewManifestLoader(q Querier, opts ManifestLoaderOptions) *ManifestLoader {
 		now:      opts.Now,
 		loadRev:  func(ctx context.Context) (int64, error) { return LoadManifestRev(ctx, q) },
 		loadAll:  func(ctx context.Context) (*Manifest, error) { return LoadManifest(ctx, q) },
+		onChange: opts.OnChange,
 	}
 	if l.interval <= 0 {
 		l.interval = ManifestCheckInterval
@@ -459,21 +465,56 @@ func (l *ManifestLoader) result(allowStale bool) (*Manifest, error) {
 }
 
 // check runs one revision check detached from any caller's context, so a
-// cancelled request does not fail the waiters sharing it.
+// cancelled request does not fail the waiters sharing it. Only one check
+// runs at a time, so prev is the manifest the check replaces.
 func (l *ManifestLoader) check(c *manifestCheck, prev *Manifest) {
 	ctx, cancel := context.WithTimeout(context.Background(), manifestLoadTimeout)
 	defer cancel()
 	next, err := l.fetch(ctx, prev)
 
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.checkedAt = c.startedAt
 	l.lastErr = err
 	if err == nil {
 		l.cur = next
 	}
+	changed := err == nil && prev != nil && next != prev && l.onChange != nil
+	l.mu.Unlock()
+	// The next check starts only once inflight is cleared, so the
+	// notifications of successive changes cannot overlap.
+	if changed {
+		l.onChange(prev, next)
+	}
+	l.mu.Lock()
 	l.inflight = nil
+	l.mu.Unlock()
 	close(c.done)
+}
+
+// current returns the manifest of the last successful check, nil before the
+// first.
+func (l *ManifestLoader) current() *Manifest {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cur
+}
+
+// supersededKeys returns the keys of the archives old lists and next does
+// not (a cell or overview that next drops or publishes under another key).
+func supersededKeys(old, next *Manifest) []string {
+	if old == nil {
+		return nil
+	}
+	var out []string
+	if old.Overview != nil && (next == nil || next.Overview == nil || next.Overview.Key != old.Overview.Key) {
+		out = append(out, old.Overview.Key.String())
+	}
+	for c, e := range old.Cells {
+		if n, ok := next.Cell(c); !ok || n.Key != e.Key {
+			out = append(out, e.Key.String())
+		}
+	}
+	return out
 }
 
 func (l *ManifestLoader) fetch(ctx context.Context, prev *Manifest) (*Manifest, error) {
