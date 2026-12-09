@@ -116,6 +116,7 @@ func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Post("/geodata/areas/{id}/planned-changes", g.PlanAreaChange)
 	r.Post("/geodata/areas/{id}/{action}", g.AreaAction)
 	r.Delete("/geodata/planned-changes/{id}", g.DiscardPlannedChange)
+	r.Get("/geodata/suggestions", g.Suggestions)
 	r.Get("/geodata/storage", g.GetStorage)
 	r.Post("/geodata/cleanup", g.Cleanup)
 	r.Delete("/geodata/cleanup", g.WithdrawCleanup)
