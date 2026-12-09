@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -682,5 +683,89 @@ func TestDeleteOrphanDevices_RechecksRuleDecisions(t *testing.T) {
 	}
 	if q := e.srCountQueue(); q != 0 {
 		t.Fatalf("%d queue rows after a cleanup without orphans", q)
+	}
+}
+
+// A rule action that changes a check input queues the re-check like a
+// manual update (watchValueCheckInputsTx); actions on other columns, and
+// actions that leave the value as it was, queue nothing.
+func TestValueRecheck_RuleChange(t *testing.T) {
+	e := newRecheckEnv(t)
+	e.setSwitch(true)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.activity(vtAct{})
+	e.apply(id, TotalsOptions{File: vtImpossibleDistance(ref)})
+	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
+		t.Fatalf("setup: %s", vtDecision(d))
+	}
+	recheckDrain(e)
+	var indoorTag string
+	if err := e.pool.QueryRow(e.ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
+		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false)
+		ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name
+		RETURNING id`, e.user).Scan(&indoorTag); err != nil {
+		t.Fatalf("indoor tag: %v", err)
+	}
+
+	apply := func(field string, value any) {
+		t.Helper()
+		if err := e.db.ApplyRuleChange(e.ctx, e.user, id, field, value); err != nil {
+			t.Fatalf("rule change %s: %v", field, err)
+		}
+	}
+	queued := func(field string, value any) {
+		t.Helper()
+		apply(field, value)
+		if r, ok := recheckLoad(e, id); !ok || !r.Recheck || r.Bulk {
+			t.Fatalf("%s: queue row %+v (exists %v), want a single re-check", field, r, ok)
+		}
+		recheckDrain(e)
+	}
+	nothing := func(field string, value any) {
+		t.Helper()
+		apply(field, value)
+		if _, ok := recheckLoad(e, id); ok {
+			t.Fatalf("%s queued a re-check", field)
+		}
+	}
+
+	nothing("hide_map", true)
+	nothing("is_commute", true)
+	nothing("set_name_template", "Rule title")
+
+	queued("is_indoor", true)
+	d := e.rows(id)[valuecheck.MetricDistance]
+	if d.Decision != nil || d.Verdict != valuecheck.VerdictUnknown {
+		t.Fatalf("indoor: %s %s", vtDecision(d), d.Verdict)
+	}
+	nothing("is_indoor", true)
+	queued("is_indoor", false)
+	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "auto/gps" {
+		t.Fatalf("outdoor again: %s", vtDecision(d))
+	}
+	queued("is_virtual", true)
+	queued("is_virtual", false)
+
+	// The system tag sets and clears is_indoor through its trigger.
+	queued("add_tag", indoorTag)
+	var indoor bool
+	if err := e.pool.QueryRow(e.ctx, `SELECT is_indoor FROM activities WHERE id = $1`, id).Scan(&indoor); err != nil || !indoor {
+		t.Fatalf("add_tag Indoor: is_indoor %v (%v)", indoor, err)
+	}
+	queued("remove_tag", indoorTag)
+
+	queued("sport_type", "running")
+	nothing("sport_type", "running")
+	queued("sport_tuple", rules.SportTupleChange{SportType: "cycling", SubType: "mountain"})
+	queued("sub_type", "road")
+
+	// Another user's rule changes nothing and queues nothing.
+	other := vcUser(t, e.ctx, e.pool)
+	if err := e.db.ApplyRuleChange(e.ctx, other, id, "is_indoor", true); err != nil {
+		t.Fatalf("foreign rule change: %v", err)
+	}
+	if _, ok := recheckLoad(e, id); ok {
+		t.Fatal("a foreign rule change queued a re-check")
 	}
 }
