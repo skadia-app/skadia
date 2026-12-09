@@ -2413,6 +2413,43 @@ test_compose_wrapper_refreshes_build_metadata_with_private_env() {
     assert_file_mode "$tmp/.env" "600"
 }
 
+test_compose_wrapper_creates_missing_offline_map_dir() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\nSKADIA_DATA_ROOT=./data\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+    mkdir -p "$tmp/data"
+
+    # Commands that start no container leave the data root alone.
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" ps
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" build api
+    [ ! -e "$tmp/data/offline-map" ] || fail "compose.sh created the offline map directory without starting containers"
+
+    # An upgraded installation without the directory starts.
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" up -d > "$tmp/out" 2>&1
+    [ -d "$tmp/data/offline-map" ] || fail "compose.sh up did not create data/offline-map"
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "755" ] || fail "data/offline-map mode is not 755"
+    assert_contains "Created the missing offline map directory" "$tmp/out"
+    assert_command_log_contains "compose up -d" "$tmp/commands.log"
+
+    # An existing directory is left as it is.
+    chmod 0700 "$tmp/data/offline-map"
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" up -d > "$tmp/out" 2>&1
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "700" ] || fail "compose.sh changed an existing directory"
+    assert_not_contains "Created the missing" "$tmp/out"
+
+    # OFFLINE_MAP_HOST_PATH wins over the data root, from .env and from the environment.
+    printf 'OFFLINE_MAP_HOST_PATH=./maps/offline\n' >> "$tmp/.env"
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" run --rm api true > "$tmp/out" 2>&1
+    [ -d "$tmp/maps/offline" ] || fail "compose.sh did not create OFFLINE_MAP_HOST_PATH from .env"
+    OFFLINE_MAP_HOST_PATH="$tmp/env-maps" SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" restart api > "$tmp/out" 2>&1
+    [ -d "$tmp/env-maps" ] || fail "compose.sh did not create OFFLINE_MAP_HOST_PATH from the environment"
+
+    # Nothing else of the data root is created: the database directory needs setup.sh.
+    [ ! -e "$tmp/data/postgres" ] || fail "compose.sh created the database directory"
+}
+
 install_fake_init_garage() {
     local tmp="$1"
     cat > "$tmp/scripts/init-garage.sh" <<'SH'
@@ -2628,6 +2665,7 @@ test_compose_wrapper_parses_subcommand
 test_compose_wrapper_reports_missing_runtime
 test_compose_wrapper_refuses_to_start_without_env
 test_compose_wrapper_refreshes_build_metadata_with_private_env
+test_compose_wrapper_creates_missing_offline_map_dir
 test_quiet_local_garage_runs_init_only_with_flag
 test_interactive_local_garage_offers_init
 test_external_s3_interactive_prompts_for_settings

@@ -72,6 +72,39 @@ starts_or_builds_services() {
     return 1
 }
 
+creates_or_starts_containers() {
+    case "$SUBCOMMAND" in
+        up|run|create|start|restart|watch) return 0 ;;
+    esac
+    return 1
+}
+
+# ensure_api_data_dirs RUNTIME — creates bind-mount sources of the api service
+# that a newer release added, so the first start after an upgrade does not fail
+# on a missing directory (Podman does not create missing bind sources). Only
+# directories that need nothing but write access for the API belong here; the
+# database, message-queue and object-store directories need setup.sh (nocow,
+# ownership) and are never created here.
+ensure_api_data_dirs() {
+    local runtime="$1"
+    local data_root
+    local dir
+    data_root="${SKADIA_DATA_ROOT:-$(env_get_file SKADIA_DATA_ROOT)}"
+    data_root="${data_root:-./data}"
+    dir="${OFFLINE_MAP_HOST_PATH:-$(env_get_file OFFLINE_MAP_HOST_PATH)}"
+    dir="${dir:-$data_root/offline-map}"
+    [ -e "$dir" ] && return 0
+    if ! mkdir -p "$dir"; then
+        echo "ERROR: cannot create the offline map directory $dir; create it, or run ./scripts/setup.sh." >&2
+        exit 1
+    fi
+    if ! skadia_make_api_writable "$dir" 0755 "$runtime"; then
+        echo "WARNING: created $dir but could not make it writable for the API; run ./scripts/setup.sh." >&2
+        return 0
+    fi
+    echo "Created the missing offline map directory $dir." >&2
+}
+
 if starts_or_builds_services; then
     if [ ! -f "$ENV_FILE" ]; then
         echo "ERROR: $ENV_FILE not found. Run ./scripts/setup.sh first." >&2
@@ -97,6 +130,10 @@ fi
 
 if needs_build_metadata_refresh "$@"; then
     refresh_build_metadata
+fi
+
+if creates_or_starts_containers; then
+    ensure_api_data_dirs "$runtime"
 fi
 
 # exec and run pass container-side paths (for example /garage) that Git Bash /

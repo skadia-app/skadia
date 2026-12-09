@@ -45,6 +45,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Upgrade notes
 
+- **Every installation: the `api` container does not start until the offline map directory exists.** Before the first `compose up` after this upgrade, do one of these: start with `./scripts/compose.sh up -d`, which creates the missing directory; run `scripts/setup.sh` again; or create `data/offline-map` (or the path set in `OFFLINE_MAP_HOST_PATH`) yourself, writable for the user the API runs as. Podman refuses to start a container whose mount directory is missing; Docker creates it owned by `root`, where the API may not be able to write. With SELinux and several API containers on one host, set `SKADIA_VOLUME_OPTS_RW_PRIVATE` to `:z` for this mount.
 - Remove `RECONCILE_INITIAL_DELAY_SECONDS` from your configuration; a leftover value is ignored.
 - The route for the post-import DEM maintenance moved from `POST /api/v1/dem/import` to `POST /api/v1/admin/dem/import` and requires an administrator. Update scripts that call it.
 - The upgrade ends all jobs that were still marked as running before the new version started once; start them again if you still need them.
@@ -55,7 +56,6 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - `scripts/import-osm.sh` is removed. Add regions under `Einstellungen` > `Admin` > `Daten`.
 - Installations on the bundled object store (Garage): run `scripts/init-garage.sh` once after the upgrade. It creates the new bucket `skadia-offline-map` and grants the access key on it; setup runs it only on the first setup.
 - Installations on an external S3 backend keep the offline map in the local directory. To use the bucket instead, create it, then set `OFFLINE_MAP_STORE=s3` and `S3_BUCKET_OFFLINE_MAP`; servers on several nodes without a shared directory need this setting.
-- Run `scripts/setup.sh` again (or create the directory yourself) so that `data/offline-map` exists and the API can write to it; with SELinux and several API containers on one host, set `SKADIA_VOLUME_OPTS_RW_PRIVATE` to `:z` for this mount.
 
 ### Breaking (API)
 
