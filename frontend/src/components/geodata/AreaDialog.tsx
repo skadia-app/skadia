@@ -368,7 +368,10 @@ export default function AreaDialog({
   // A trip in one step: the new areas are removed again on a later day.
   const earliestRemoval = earliestPlanDay(now ?? new Date(), timeZone)
   const [removeLater, setRemoveLater] = useState(false)
-  const [removeDate, setRemoveDate] = useState(earliestRemoval)
+  // Null until the admin picks a day: the default follows the earliest day,
+  // which moves when the zone of the tasks arrives after the dialog opened.
+  const [pickedRemoveDate, setRemoveDate] = useState<string | null>(null)
+  const removeDate = pickedRemoveDate ?? earliestRemoval
   const [confirmRemoval, setConfirmRemoval] = useState(false)
 
   const { data: catalog, isLoading: catalogLoading } = useQuery({
