@@ -10811,6 +10811,22 @@
       "combinationHint": "« À chaque mise à jour des données cartographiques » ne fonctionne qu'avec des segments de routage téléchargés : avec des segments construits sur ce serveur, la mise à jour hebdomadaire durerait trop longtemps pour une nuit.",
       "saved": "Paramètres des données dérivées enregistrés",
       "saveFailed": "Les paramètres des données dérivées n'ont pas pu être enregistrés"
+    },
+    "suggestions": {
+      "title": "Suggestions à partir des activités",
+      "description": "Pays où des activités commencent en dehors de toutes les zones avec données cartographiques. Les activités des autres utilisateurs ne comptent qu'à partir de trois personnes ; leur position exacte reste cachée.",
+      "loading": "Calcul des suggestions …",
+      "empty": "Toutes les activités commencent dans des zones avec données cartographiques.",
+      "loadError": "Les suggestions n'ont pas pu être chargées.",
+      "timeout": "Le calcul des suggestions a pris trop de temps. Réessaie dans quelques minutes.",
+      "own_one": "{{count}} activité personnelle",
+      "own_other": "{{count}} activités personnelles",
+      "others_one": "Activités de {{count}} autre utilisateur",
+      "others_other": "Activités de {{count}} autres utilisateurs",
+      "areaWithoutMapData": "Existe déjà comme zone sans données cartographiques.",
+      "addCountry": "Ajouter le pays",
+      "aroundOwn": "Extrait autour de mes activités",
+      "rectName": "{{region}} (extrait)"
     }
   }
 }

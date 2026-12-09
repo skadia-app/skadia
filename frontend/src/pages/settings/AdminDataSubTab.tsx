@@ -11,10 +11,11 @@ import { AlertTriangle, ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import AreaDialog from '@/components/geodata/AreaDialog'
+import AreaDialog, { type PrefillOrigin, type PresetKey } from '@/components/geodata/AreaDialog'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanPreview from '@/components/geodata/PlanPreview'
 import StorageSummary from '@/components/geodata/StorageSummary'
+import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
 import UnassignedDataPanel from '@/components/geodata/UnassignedDataPanel'
 import DerivedSettingsEditor from '@/components/geodata/DerivedSettingsEditor'
 import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
@@ -37,6 +38,7 @@ import {
   GEODATA_DEFAULTS_KEY,
   DEFAULT_MAX_BBOX_SQ_DEG,
   GEODATA_STORAGE_KEY,
+  GEODATA_SUGGESTIONS_KEY,
   GEO_FEATURE_CAPABILITY,
   GEO_FEATURES,
   type GeoArea,
@@ -299,6 +301,19 @@ function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
 
 // ── Main component ───────────────────────────────────────────────────────────
 
+/** How the area dialog opens: adding (optionally prefilled) or editing an area. */
+type DialogState =
+  | {
+      mode: 'add'
+      bbox?: GeoBBox
+      clamped?: boolean
+      origin?: PrefillOrigin
+      rectLabel?: string
+      regionIds?: string[]
+      preset?: PresetKey
+    }
+  | { mode: 'edit'; area: GeoArea; preset?: PresetKey }
+
 export default function AdminDataSubTab() {
   const { t } = useTranslation()
   const { addToast } = useToast()
@@ -355,9 +370,7 @@ export default function AdminDataSubTab() {
   const allCategories = areas.find(a => a.categories_all?.length > 0)?.categories_all ?? FALLBACK_CATEGORY_IDS
   const hasOsmData = areas.some(a => a.osm.has_data)
 
-  const [dialog, setDialog] = useState<
-    { mode: 'add'; bbox?: GeoBBox; clamped?: boolean } | { mode: 'edit'; area: GeoArea } | null
-  >(null)
+  const [dialog, setDialog] = useState<DialogState | null>(null)
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [deleting, setDeleting] = useState<GeoArea | null>(null)
   const [cancelling, setCancelling] = useState<GeoArea | null>(null)
@@ -367,6 +380,7 @@ export default function AdminDataSubTab() {
     queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_SUGGESTIONS_KEY })
   }
   const failed = (err: unknown) =>
     addToast({ type: 'error', title: t('geodata.toasts.actionFailed'), message: geodataApiErrorText(err), duration: 0 })
@@ -545,6 +559,8 @@ export default function AdminDataSubTab() {
   }
 
   const canAdd = offered.length > 0
+  // Areas can be added or changed right now: the dialog starts from the server standard.
+  const canOpenDialog = canAdd && !defaultsPending && !adoptionPending
   const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
 
   const openTasks = () =>
@@ -562,7 +578,7 @@ export default function AdminDataSubTab() {
             type="button"
             className={primaryButtonClass}
             // The dialog starts from the server standard: wait until it is known.
-            disabled={!canAdd || defaultsPending || adoptionPending}
+            disabled={!canOpenDialog}
             onClick={() => setDialog({ mode: 'add' })}
           >
             <Plus size={15} aria-hidden="true" />
@@ -641,6 +657,31 @@ export default function AdminDataSubTab() {
       </SettingsSection>
 
       <div className="space-y-3">
+        {/* Suggestions are about areas with map data. */}
+        {offered.includes('osm_data') && (
+          <SuggestionsPanel
+            canAdd={canOpenDialog}
+            maxSqDeg={maxSqDeg}
+            onAddCountry={s => setDialog({ mode: 'add', regionIds: [s.region_id], preset: 'analysis' })}
+            onAddRectangle={(s, bbox, clamped) =>
+              setDialog({
+                mode: 'add',
+                bbox,
+                clamped,
+                origin: 'activities',
+                rectLabel: t('geodata.suggestions.rectName', {
+                  region: regionName({ id: s.region_id, iso: s.iso, label: s.label }),
+                }),
+                preset: 'analysis',
+              })
+            }
+            onEditArea={id => {
+              const area = areas.find(a => a.id === id)
+              if (area) setDialog({ mode: 'edit', area, preset: 'analysis' })
+              else invalidate()
+            }}
+          />
+        )}
         {featureConfigured(caps, 'osm_import') && (
           <Collapsible title={t('geodata.sections.statistics')}>
             <StatisticsContent />
@@ -664,7 +705,7 @@ export default function AdminDataSubTab() {
             <UnassignedDataPanel
               storage={storage}
               maxSqDeg={maxSqDeg}
-              canCreateArea={canAdd && !defaultsPending && !adoptionPending}
+              canCreateArea={canOpenDialog}
               actionsDisabled={adoptionPending}
               onCreateArea={(bbox, clamped) => setDialog({ mode: 'add', bbox, clamped })}
             />
@@ -690,6 +731,10 @@ export default function AdminDataSubTab() {
           allCategories={allCategories}
           initialBBox={dialog.mode === 'add' ? dialog.bbox : undefined}
           initialBBoxClamped={dialog.mode === 'add' ? dialog.clamped : undefined}
+          initialBBoxOrigin={dialog.mode === 'add' ? dialog.origin : undefined}
+          initialRectLabel={dialog.mode === 'add' ? dialog.rectLabel : undefined}
+          initialRegionIds={dialog.mode === 'add' ? dialog.regionIds : undefined}
+          initialPreset={dialog.preset}
           onClose={() => setDialog(null)}
         />
       )}

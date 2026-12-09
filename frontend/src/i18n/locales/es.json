@@ -10811,6 +10811,22 @@
       "combinationHint": "«Con cada actualización de los datos cartográficos» solo funciona con segmentos de enrutamiento descargados: con segmentos construidos en este servidor, la actualización semanal duraría demasiado para una noche.",
       "saved": "Ajustes de los datos derivados guardados",
       "saveFailed": "No se han podido guardar los ajustes de los datos derivados"
+    },
+    "suggestions": {
+      "title": "Sugerencias a partir de actividades",
+      "description": "Países donde empiezan actividades fuera de todas las zonas con datos cartográficos. Las actividades de otros usuarios solo cuentan a partir de tres personas; dónde están exactamente permanece oculto.",
+      "loading": "Calculando sugerencias …",
+      "empty": "Todas las actividades empiezan en zonas con datos cartográficos.",
+      "loadError": "No se pudieron cargar las sugerencias.",
+      "timeout": "El cálculo de las sugerencias tardó demasiado. Inténtalo de nuevo en unos minutos.",
+      "own_one": "{{count}} actividad propia",
+      "own_other": "{{count}} actividades propias",
+      "others_one": "Actividades de {{count}} usuario más",
+      "others_other": "Actividades de {{count}} usuarios más",
+      "areaWithoutMapData": "Ya existe como zona sin datos cartográficos.",
+      "addCountry": "Añadir país",
+      "aroundOwn": "Recorte alrededor de mis actividades",
+      "rectName": "{{region}} (recorte)"
     }
   }
 }
