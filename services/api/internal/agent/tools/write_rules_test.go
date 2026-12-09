@@ -249,7 +249,8 @@ func ruleWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedT
 	})
 }
 
-// run_task is a known action in the allowlist and in both tool schemas.
+// run_task is a known action in the allowlist and in both tool schemas,
+// which describe its schedule_id as an id the user provides.
 func TestAutomationRuleToolsOfferRunTask(t *testing.T) {
 	if _, ok := automationActionNames["run_task"]; !ok {
 		t.Fatal("run_task missing from automationActionNames")
@@ -262,6 +263,13 @@ func TestAutomationRuleToolsOfferRunTask(t *testing.T) {
 						Action struct {
 							Enum []string `json:"enum"`
 						} `json:"action"`
+						Params struct {
+							Properties struct {
+								ScheduleID struct {
+									Description string `json:"description"`
+								} `json:"schedule_id"`
+							} `json:"properties"`
+						} `json:"params"`
 					} `json:"properties"`
 				} `json:"action"`
 			} `json:"$defs"`
@@ -272,6 +280,9 @@ func TestAutomationRuleToolsOfferRunTask(t *testing.T) {
 		enum := decoded.Defs.Action.Properties.Action.Enum
 		if !slices.Contains(enum, "run_task") || len(enum) != len(automationActionNames) {
 			t.Fatalf("%s action enum = %v", name, enum)
+		}
+		if d := decoded.Defs.Action.Properties.Params.Properties.ScheduleID.Description; !strings.Contains(d, "ask the user") {
+			t.Fatalf("%s schedule_id description = %q", name, d)
 		}
 	}
 }
