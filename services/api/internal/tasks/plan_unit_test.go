@@ -509,3 +509,31 @@ func TestNotifiedFailureSendsNoGenericNotification(t *testing.T) {
 		t.Fatalf("engine cause = %+v", o)
 	}
 }
+
+func TestUserRunNotice(t *testing.T) {
+	ev := []byte(`{"bboxes":[[1,2,3,4]]}`)
+	cases := []struct {
+		name         string
+		o            outcome
+		run          runInfo
+		finalFailure bool
+		send, failed bool
+	}{
+		{"scheduled success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerSchedule}, false, true, false},
+		{"manual success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerManual}, false, true, false},
+		{"event success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerEvent, event: ev}, false, false, false},
+		{"event retry success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerRetry, event: ev}, false, false, false},
+		{"event restart success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerStart, event: ev}, false, false, false},
+		{"run-now with pending event", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerManual, event: ev}, false, true, false},
+		{"skip", outcome{kind: outcomeSkipped, skip: &SkippedError{Final: true}}, runInfo{}, false, false, false},
+		{"final failure", outcome{kind: outcomeFailed, text: "x"}, runInfo{}, true, true, true},
+		{"event final failure", outcome{kind: outcomeFailed, text: "x"}, runInfo{triggeredBy: TriggerEvent, event: ev}, true, true, true},
+		{"failure with retry left", outcome{kind: outcomeFailed, text: "x"}, runInfo{}, false, false, true},
+		{"shutdown", outcome{kind: outcomeShutdown}, runInfo{}, false, false, false},
+	}
+	for _, c := range cases {
+		if send, failed := userRunNotice(c.o, c.run, c.finalFailure); send != c.send || (send && failed != c.failed) {
+			t.Errorf("%s: send=%v failed=%v, want %v %v", c.name, send, failed, c.send, c.failed)
+		}
+	}
+}

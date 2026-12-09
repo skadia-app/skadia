@@ -428,9 +428,15 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 			slog.Warn("tasks: end hook failed", "job_id", run.jobID, "task", run.taskKey, "error", err)
 		}
 	}
-	if notify && run.userID == SystemUserID && e.hooks.NotifySystemFailure != nil {
-		e.notifyInSavepoint(ctx, tx, SystemFailure{
-			JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
+	if run.userID == SystemUserID {
+		if notify && e.hooks.NotifySystemFailure != nil {
+			e.notifyInSavepoint(ctx, tx, SystemFailure{
+				JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
+			})
+		}
+	} else if send, failed := userRunNotice(c.out, run, notify); send && e.hooks.NotifyUserRun != nil {
+		e.notifyUserInSavepoint(ctx, tx, UserRun{
+			JobID: run.jobID, UserID: run.userID, TaskKey: run.taskKey, JobType: run.jobType, Failed: failed,
 		})
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -451,6 +457,41 @@ func (e *Engine) notifyInSavepoint(ctx context.Context, tx pgx.Tx, f SystemFailu
 	})
 	if err != nil {
 		slog.Warn("tasks: failure notification failed", "job_id", f.JobID, "task", f.TaskKey, "error", err)
+	}
+}
+
+// userRunNotice decides whether the owner of a user-scope run is told that
+// it ended, and whether as a failure. finalFailure is the completion's
+// verdict that the run failed for good and should notify (not retried, not
+// cancelled, not already notified by the task). A successful run notifies
+// unless an event started it without the owner asking: such runs come
+// unasked, so only their failures are worth a notification. Skips and
+// shutdowns never notify.
+func userRunNotice(o outcome, run runInfo, finalFailure bool) (send, failed bool) {
+	switch o.kind {
+	case outcomeSuccess:
+		return !eventDriven(run), false
+	case outcomeFailed:
+		return finalFailure, true
+	}
+	return false, false
+}
+
+// eventDriven reports whether the run works on an event its owner did not
+// ask for: it carries an event payload (also as a retry or after a restart)
+// and was not requested by hand.
+func eventDriven(run runInfo) bool {
+	return nilIfNull(run.event) != nil && run.triggeredBy != TriggerManual
+}
+
+// notifyUserInSavepoint runs the owner notification in a savepoint, best
+// effort like notifyInSavepoint.
+func (e *Engine) notifyUserInSavepoint(ctx context.Context, tx pgx.Tx, r UserRun) {
+	err := inSavepoint(ctx, tx, func(ctx context.Context, sp pgx.Tx) error {
+		return e.hooks.NotifyUserRun(ctx, sp, r)
+	})
+	if err != nil {
+		slog.Warn("tasks: owner notification failed", "job_id", r.JobID, "task", r.TaskKey, "error", err)
 	}
 }
 
