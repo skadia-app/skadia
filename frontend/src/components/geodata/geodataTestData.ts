@@ -7,6 +7,7 @@ import type {
   GeoPlan,
   GeoPlanArea,
   GeoPlanFilesystem,
+  GeoPlannedChange,
   GeoStorage,
 } from '@/api/geodata'
 
@@ -110,6 +111,10 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'value_not_offered',
   'value_combination_not_offered',
   'build_needs_map_data',
+  'planned_change_exists',
+  'run_at_in_past',
+  'nothing_planned',
+  'suggestions_timeout',
 ]
 
 /** Codes of `POST /admin/geodata/cleanup` that refuse a cell (`details.cell`). */
@@ -172,6 +177,22 @@ export function makeArea(overrides: Partial<GeoArea> = {}): GeoArea {
     continues_at: null,
     update: { last_seconds: 1200, period_seconds: 604800 },
     working_job_id: null,
+    ...overrides,
+  }
+}
+
+/**
+ * A planned change as the area view lists it: 00:00 of 15 July 2027 in
+ * Europe/Berlin, removing BRouter routing.
+ */
+export function plannedChange(overrides: Partial<GeoPlannedChange> = {}): GeoPlannedChange {
+  return {
+    id: '0b9d2f1e-0000-4000-8000-000000000001',
+    run_at: '2027-07-14T22:00:00Z',
+    add_features: [],
+    remove_features: ['routing_brouter'],
+    auto_update: null,
+    delete: false,
     ...overrides,
   }
 }

@@ -1269,7 +1269,8 @@
       "maintenance": "System maintenance",
       "geodataReconcile": "Apply geodata areas",
       "geodataRefresh": "Update geodata",
-      "geodataRebuildDerived": "Rebuild derived data"
+      "geodataRebuildDerived": "Rebuild derived data",
+      "geodataChangeArea": "Planned area change"
     },
     "status": {
       "running": "Running",
@@ -1398,6 +1399,21 @@
         "title_one": "{{count}} possible fusion candidate found",
         "title_other": "{{count}} possible fusion candidates found",
         "body": "Review your activities for duplicate multi-device recordings."
+      }
+    },
+    "geodata": {
+      "plannedChangeApplied": {
+        "title": "Planned change made: {{label}}",
+        "body": "Change: {{change}}. It is applied in the background."
+      },
+      "plannedChangeSkipped": {
+        "title": "Planned change skipped: {{label}}",
+        "body": "{{reason}} It was planned to {{change}}.",
+        "reasons": {
+          "area_gone": "The area no longer exists.",
+          "area_deleting": "The area is already being removed.",
+          "unknown": "The change was no longer possible."
+        }
       }
     }
   },
@@ -10081,6 +10097,10 @@
       "geodata_rebuild_derived": {
         "label": "Rebuild derived data monthly",
         "description": "Marks areas with outdated routing and surroundings data for a rebuild when Data is set to \"Monthly\"; \"Apply areas\" carries it out."
+      },
+      "geodata_change_area": {
+        "label": "Planned area change",
+        "description": "Changes or removes an area on the day the change was planned for in the Data tab. It is then applied by “Apply areas”."
       }
     },
     "errors": {
@@ -10110,7 +10130,10 @@
       "locked": "Another instance is doing this work right now.",
       "import_running": "A map data import is running.",
       "schema_outdated": "The map database is still on an older version.",
-      "lock_busy": "Another instance is cleaning up right now."
+      "lock_busy": "Another instance is cleaning up right now.",
+      "area_gone": "The area no longer exists.",
+      "area_deleting": "The area is already being removed.",
+      "area_working": "The area is being applied right now; the run is repeated later."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Switched off by the server configuration (map data index maintenance is off).",
@@ -10243,7 +10266,8 @@
       "delete": "Remove",
       "allCategories": "all categories",
       "more": "More actions for {{label}}",
-      "cancelRun": "Cancel"
+      "cancelRun": "Cancel",
+      "planChange": "Plan a change …"
     },
     "steps": {
       "source_fetch": "Load map file",
@@ -10442,7 +10466,14 @@
       "groupOther": "Other",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data.",
       "createWarnings": "Notes on the new area",
-      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed."
+      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed.",
+      "prefillClampedActivities": "Your activities are spread further than an area may be. The section has been reduced to the allowed size around their centre. Move or change it as needed.",
+      "prefillClampedLink": "The suggested section is larger than an area may be. It has been reduced to the allowed size around its centre. Move or change it as needed.",
+      "removeLater": "Remove again later",
+      "removeOn": "Remove on",
+      "removeLaterHint": "For a trip, for example: the area is removed with its map data on this day. Until then you can discard this in the area's row.",
+      "removalPlanned": "The removal on {{date}} is planned.",
+      "removalNotPlanned": "{{label}} was added, but its removal was not planned"
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
@@ -10613,7 +10644,11 @@
       "settings_unavailable": "The geodata settings could not be read.",
       "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value.",
       "value_combination_not_offered": "This combination is not offered: with routing segments built on this server, the weekly update would take too long for one night. Reload the page and choose a different setting.",
-      "build_needs_map_data": "Routing segments can be built on this server only once every area with “Route planning (BRouter)” has map data. Without map data: {{areas}}."
+      "build_needs_map_data": "Routing segments can be built on this server only once every area with “Route planning (BRouter)” has map data. Without map data: {{areas}}.",
+      "planned_change_exists": "A change of this area is already planned for this day. Discard it first or choose another day.",
+      "run_at_in_past": "This day has already begun. Choose a day from tomorrow on.",
+      "nothing_planned": "The change does not change anything about the area.",
+      "suggestions_timeout": "The calculation took too long. Try again in a few minutes."
     },
     "storage": {
       "label": "Storage:",
@@ -10809,6 +10844,61 @@
       "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
       "saved": "Settings for derived data saved",
       "saveFailed": "Settings for derived data could not be saved"
-    }
+    },
+    "suggestions": {
+      "title": "Suggestions from activities",
+      "description": "Countries where activities start outside every area with map data. Other users' activities only count from three people on; where exactly they are stays hidden.",
+      "loading": "Calculating suggestions …",
+      "empty": "All activities start in areas with map data.",
+      "loadError": "The suggestions could not be loaded.",
+      "timeout": "Calculating the suggestions took too long. Try again in a few minutes.",
+      "own_one": "{{count}} own activity",
+      "own_other": "{{count}} own activities",
+      "others_one": "Activities of {{count}} other user",
+      "others_other": "Activities of {{count}} other users",
+      "areaWithoutMapData": "Exists as an area without map data.",
+      "addCountry": "Add country",
+      "aroundOwn": "Section around my activities",
+      "rectName": "{{region}} (section)"
+    },
+    "planned": {
+      "line": "from {{date}}: {{change}}",
+      "listLabel": "Planned changes",
+      "discard": "Discard",
+      "discardLabel": "Discard the change planned for {{date}}",
+      "discarded": "Planned change discarded.",
+      "change": {
+        "delete": "remove the area",
+        "add": "add {{features}}",
+        "remove": "remove {{features}}",
+        "autoUpdateOn": "turn automatic updates on",
+        "autoUpdateOff": "turn automatic updates off"
+      },
+      "dialogTitle": "Plan a change – {{label}}",
+      "intro": "The change is made on a later day, for example at the end of a trip. Until then you can discard it in the area's row.",
+      "date": "Day",
+      "dateHint": "The change is made at the start of the day.",
+      "dateHintZone": "The change is made at the start of the day (00:00, time zone {{zone}}).",
+      "dateInvalid": "Choose a day from {{date}} on.",
+      "kind": "What should change?",
+      "kindDelete": "Remove the area",
+      "noFeatureLeft": "Choose at least one function. To remove the whole area, choose “Remove the area”.",
+      "summary": "On {{date}}: {{change}}",
+      "nothing": "Choose what should change.",
+      "submit": "Plan change",
+      "submitConfirm": "Plan change …",
+      "saved": "Change planned for {{date}}.",
+      "deleteConfirm": {
+        "title": "Remove {{label}} on {{date}}?",
+        "confirm": "Plan removal on {{date}}"
+      },
+      "removeOSMConfirm": {
+        "title": "Delete the map data of {{label}} on {{date}}?",
+        "confirm": "Plan deletion on {{date}}"
+      },
+      "todayState": "The details about the files describe the state of today.",
+      "addAndRemoveConfirm": "Add and plan removal on {{date}}"
+    },
+    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”."
   }
 }

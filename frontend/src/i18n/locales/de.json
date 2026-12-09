@@ -1269,7 +1269,8 @@
       "maintenance": "Systemwartung",
       "geodataReconcile": "Geodaten-Gebiete anwenden",
       "geodataRefresh": "Geodaten aktualisieren",
-      "geodataRebuildDerived": "Abgeleitete Daten neu bauen"
+      "geodataRebuildDerived": "Abgeleitete Daten neu bauen",
+      "geodataChangeArea": "Geplante Gebietsänderung"
     },
     "status": {
       "running": "Läuft",
@@ -1398,6 +1399,21 @@
         "title_one": "{{count}} möglicher Fusionskandidat gefunden",
         "title_other": "{{count}} mögliche Fusionskandidaten gefunden",
         "body": "Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren."
+      }
+    },
+    "geodata": {
+      "plannedChangeApplied": {
+        "title": "Geplante Änderung ausgeführt: {{label}}",
+        "body": "Änderung: {{change}}. Sie wird im Hintergrund angewendet."
+      },
+      "plannedChangeSkipped": {
+        "title": "Geplante Änderung übersprungen: {{label}}",
+        "body": "{{reason}} Geplant war: {{change}}.",
+        "reasons": {
+          "area_gone": "Das Gebiet gibt es nicht mehr.",
+          "area_deleting": "Das Gebiet wird bereits entfernt.",
+          "unknown": "Die Änderung war nicht mehr möglich."
+        }
       }
     }
   },
@@ -10081,6 +10097,10 @@
       "geodata_rebuild_derived": {
         "label": "Abgeleitete Daten monatlich neu bauen",
         "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau, wenn unter Daten „Monatlich“ eingestellt ist; angewendet werden sie von „Gebiete anwenden“."
+      },
+      "geodata_change_area": {
+        "label": "Geplante Gebietsänderung",
+        "description": "Ändert oder entfernt ein Gebiet an dem Tag, für den die Änderung im Tab Daten geplant wurde. Angewendet wird sie danach von „Gebiete anwenden“."
       }
     },
     "errors": {
@@ -10110,7 +10130,10 @@
       "locked": "Eine andere Instanz führt diese Arbeit gerade aus.",
       "import_running": "Gerade läuft ein Import von Kartendaten.",
       "schema_outdated": "Die Kartendatenbank hat noch einen älteren Stand.",
-      "lock_busy": "Eine andere Instanz räumt gerade auf."
+      "lock_busy": "Eine andere Instanz räumt gerade auf.",
+      "area_gone": "Das Gebiet gibt es nicht mehr.",
+      "area_deleting": "Das Gebiet wird bereits entfernt.",
+      "area_working": "Das Gebiet wird gerade angewendet; der Lauf wird später wiederholt."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Durch die Serverkonfiguration ausgeschaltet (Pflege der Kartendaten-Indizes ist aus).",
@@ -10243,7 +10266,8 @@
       "delete": "Entfernen",
       "allCategories": "alle Kategorien",
       "more": "Weitere Aktionen für {{label}}",
-      "cancelRun": "Abbrechen"
+      "cancelRun": "Abbrechen",
+      "planChange": "Änderung planen …"
     },
     "steps": {
       "source_fetch": "Kartendatei laden",
@@ -10442,7 +10466,14 @@
       "groupOther": "Weitere",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten.",
       "createWarnings": "Hinweise zum neuen Gebiet",
-      "prefillClamped": "Die vorhandenen Daten reichen weiter, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf."
+      "prefillClamped": "Die vorhandenen Daten reichen weiter, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf.",
+      "prefillClampedActivities": "Deine Aktivitäten liegen weiter verteilt, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf.",
+      "prefillClampedLink": "Der vorgeschlagene Ausschnitt ist größer, als ein Gebiet sein darf. Er ist auf die erlaubte Größe verkleinert, um seine Mitte herum. Verschiebe oder ändere ihn bei Bedarf.",
+      "removeLater": "Später wieder entfernen",
+      "removeOn": "Entfernen am",
+      "removeLaterHint": "Zum Beispiel für eine Reise: Das Gebiet wird an diesem Tag mit seinen Kartendaten entfernt. Bis dahin kannst du das in der Zeile des Gebiets verwerfen.",
+      "removalPlanned": "Das Entfernen am {{date}} ist geplant.",
+      "removalNotPlanned": "{{label}} wurde hinzugefügt, das Entfernen aber nicht geplant"
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",
@@ -10613,7 +10644,11 @@
       "settings_unavailable": "Die Einstellungen der Geodaten konnten nicht gelesen werden.",
       "value_not_offered": "Dieser Wert wird auf diesem Server nicht angeboten. Lade die Seite neu und wähle einen angebotenen Wert.",
       "value_combination_not_offered": "Diese Kombination wird nicht angeboten: Mit auf diesem Server gebauten Routing-Segmenten wäre die wöchentliche Aktualisierung zu lang für eine Nacht. Lade die Seite neu und wähle eine andere Einstellung.",
-      "build_needs_map_data": "Routing-Segmente lassen sich erst auf diesem Server bauen, wenn jedes Gebiet mit „Routenplanung (BRouter)“ Kartendaten hat. Ohne Kartendaten: {{areas}}."
+      "build_needs_map_data": "Routing-Segmente lassen sich erst auf diesem Server bauen, wenn jedes Gebiet mit „Routenplanung (BRouter)“ Kartendaten hat. Ohne Kartendaten: {{areas}}.",
+      "planned_change_exists": "Für dieses Gebiet ist an diesem Tag schon eine Änderung geplant. Verwirf sie zuerst oder wähle einen anderen Tag.",
+      "run_at_in_past": "Dieser Tag hat schon begonnen. Wähle einen Tag ab morgen.",
+      "nothing_planned": "Die Änderung ändert nichts am Gebiet.",
+      "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut."
     },
     "storage": {
       "label": "Speicher:",
@@ -10809,6 +10844,61 @@
       "combinationHint": "„Mit jedem Update der Kartendaten“ geht nur mit heruntergeladenen Routing-Segmenten: Mit auf diesem Server gebauten Segmenten wäre die wöchentliche Aktualisierung zu lang für eine Nacht.",
       "saved": "Einstellungen für abgeleitete Daten gespeichert",
       "saveFailed": "Einstellungen für abgeleitete Daten konnten nicht gespeichert werden"
-    }
+    },
+    "suggestions": {
+      "title": "Vorschläge aus Aktivitäten",
+      "description": "Länder, in denen Aktivitäten außerhalb aller Gebiete mit Kartendaten beginnen. Aktivitäten anderer Nutzer zählen erst ab drei Personen; wo sie genau liegen, bleibt verborgen.",
+      "loading": "Vorschläge werden berechnet …",
+      "empty": "Alle Aktivitäten beginnen in Gebieten mit Kartendaten.",
+      "loadError": "Die Vorschläge konnten nicht geladen werden.",
+      "timeout": "Die Berechnung der Vorschläge hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
+      "own_one": "{{count}} eigene Aktivität",
+      "own_other": "{{count}} eigene Aktivitäten",
+      "others_one": "Aktivitäten von {{count}} anderen Nutzer",
+      "others_other": "Aktivitäten von {{count}} anderen Nutzern",
+      "areaWithoutMapData": "Als Gebiet ohne Kartendaten vorhanden.",
+      "addCountry": "Land hinzufügen",
+      "aroundOwn": "Ausschnitt um meine Aktivitäten",
+      "rectName": "{{region}} (Ausschnitt)"
+    },
+    "planned": {
+      "line": "ab {{date}}: {{change}}",
+      "listLabel": "Geplante Änderungen",
+      "discard": "Verwerfen",
+      "discardLabel": "Geplante Änderung ab {{date}} verwerfen",
+      "discarded": "Geplante Änderung verworfen.",
+      "change": {
+        "delete": "Gebiet entfernen",
+        "add": "{{features}} hinzufügen",
+        "remove": "{{features}} entfernen",
+        "autoUpdateOn": "automatische Updates einschalten",
+        "autoUpdateOff": "automatische Updates ausschalten"
+      },
+      "dialogTitle": "Änderung planen – {{label}}",
+      "intro": "Die Änderung wird an einem späteren Tag ausgeführt, zum Beispiel am Ende einer Reise. Bis dahin kannst du sie in der Zeile des Gebiets verwerfen.",
+      "date": "Tag",
+      "dateHint": "Die Änderung wird zu Beginn des Tages ausgeführt.",
+      "dateHintZone": "Die Änderung wird zu Beginn des Tages ausgeführt (0:00 Uhr, Zeitzone {{zone}}).",
+      "dateInvalid": "Wähle einen Tag ab {{date}}.",
+      "kind": "Was soll sich ändern?",
+      "kindDelete": "Gebiet entfernen",
+      "noFeatureLeft": "Wähle mindestens eine Funktion. Soll das ganze Gebiet weg, wähle „Gebiet entfernen“.",
+      "summary": "Am {{date}}: {{change}}",
+      "nothing": "Wähle, was sich ändern soll.",
+      "submit": "Änderung planen",
+      "submitConfirm": "Änderung planen …",
+      "saved": "Änderung für den {{date}} geplant.",
+      "deleteConfirm": {
+        "title": "{{label}} am {{date}} entfernen?",
+        "confirm": "Entfernen am {{date}} planen"
+      },
+      "removeOSMConfirm": {
+        "title": "Kartendaten von {{label}} am {{date}} löschen?",
+        "confirm": "Löschen am {{date}} planen"
+      },
+      "todayState": "Die Angaben zu den Dateien beschreiben den heutigen Stand.",
+      "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen"
+    },
+    "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an."
   }
 }

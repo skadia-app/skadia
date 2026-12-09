@@ -1269,7 +1269,8 @@
       "maintenance": "Manutenzione di sistema",
       "geodataReconcile": "Applica le zone dei geodati",
       "geodataRefresh": "Aggiorna i geodati",
-      "geodataRebuildDerived": "Ricostruisci i dati derivati"
+      "geodataRebuildDerived": "Ricostruisci i dati derivati",
+      "geodataChangeArea": "Modifica di zona pianificata"
     },
     "status": {
       "running": "In esecuzione",
@@ -1398,6 +1399,21 @@
         "title_one": "{{count}} possibile candidato di fusione trovato",
         "title_other": "{{count}} possibili candidati di fusione trovati",
         "body": "Controlla le tue attività per individuare registrazioni duplicate."
+      }
+    },
+    "geodata": {
+      "plannedChangeApplied": {
+        "title": "Modifica pianificata eseguita: {{label}}",
+        "body": "Modifica: {{change}}. Viene applicata in background."
+      },
+      "plannedChangeSkipped": {
+        "title": "Modifica pianificata saltata: {{label}}",
+        "body": "{{reason}} Era previsto: {{change}}.",
+        "reasons": {
+          "area_gone": "La zona non esiste più.",
+          "area_deleting": "La zona è già in fase di rimozione.",
+          "unknown": "La modifica non era più possibile."
+        }
       }
     }
   },
@@ -10081,6 +10097,10 @@
       "geodata_rebuild_derived": {
         "label": "Ricostruisci i dati derivati ogni mese",
         "description": "Segna per la ricostruzione le zone con dati di routing e ambientali obsoleti, quando in Dati è impostato «Mensilmente»; «Applica zone» la esegue."
+      },
+      "geodata_change_area": {
+        "label": "Modifica di zona pianificata",
+        "description": "Modifica o rimuove una zona nel giorno per cui la modifica è stata pianificata nella scheda Dati. Viene poi applicata da «Applica zone»."
       }
     },
     "errors": {
@@ -10110,7 +10130,10 @@
       "locked": "Un'altra istanza sta svolgendo questo lavoro.",
       "import_running": "È in corso un import di dati cartografici.",
       "schema_outdated": "Il database cartografico è ancora a una versione precedente.",
-      "lock_busy": "Un'altra istanza sta facendo pulizia."
+      "lock_busy": "Un'altra istanza sta facendo pulizia.",
+      "area_gone": "La zona non esiste più.",
+      "area_deleting": "La zona è già in fase di rimozione.",
+      "area_working": "La zona è in fase di applicazione; l'esecuzione verrà ripetuta più tardi."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Disattivata dalla configurazione del server (la manutenzione degli indici dei dati cartografici è spenta).",
@@ -10243,7 +10266,8 @@
       "delete": "Rimuovi",
       "allCategories": "tutte le categorie",
       "more": "Altre azioni per {{label}}",
-      "cancelRun": "Annulla"
+      "cancelRun": "Annulla",
+      "planChange": "Pianifica una modifica …"
     },
     "steps": {
       "source_fetch": "Caricare il file cartografico",
@@ -10442,7 +10466,14 @@
       "groupOther": "Altre",
       "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici.",
       "createWarnings": "Avvisi sulla nuova zona",
-      "prefillClamped": "I dati esistenti si estendono oltre la dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario."
+      "prefillClamped": "I dati esistenti si estendono oltre la dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario.",
+      "prefillClampedActivities": "Le tue attività sono più sparse della dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario.",
+      "prefillClampedLink": "Il ritaglio proposto è più grande della dimensione consentita per una zona. È stato ridotto alla dimensione consentita attorno al suo centro. Spostalo o modificalo se necessario.",
+      "removeLater": "Rimuovi più tardi",
+      "removeOn": "Rimuovi il",
+      "removeLaterHint": "Ad esempio per un viaggio: la zona viene rimossa con i suoi dati cartografici in quel giorno. Fino ad allora puoi scartare la rimozione nella riga della zona.",
+      "removalPlanned": "La rimozione il {{date}} è pianificata.",
+      "removalNotPlanned": "{{label}} è stata aggiunta, ma la rimozione non è stata pianificata"
     },
     "bboxPicker": {
       "mapLabel": "Mappa per disegnare il ritaglio",
@@ -10613,7 +10644,11 @@
       "settings_unavailable": "Non è stato possibile leggere le impostazioni dei geodati.",
       "value_not_offered": "Questo server non offre questo valore. Ricarica la pagina e scegli un valore offerto.",
       "value_combination_not_offered": "Questa combinazione non è offerta: con segmenti di routing costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte. Ricarica la pagina e scegli un'altra impostazione.",
-      "build_needs_map_data": "I segmenti di routing possono essere costruiti su questo server solo quando ogni zona con «Pianificazione percorsi (BRouter)» ha dati cartografici. Senza dati cartografici: {{areas}}."
+      "build_needs_map_data": "I segmenti di routing possono essere costruiti su questo server solo quando ogni zona con «Pianificazione percorsi (BRouter)» ha dati cartografici. Senza dati cartografici: {{areas}}.",
+      "planned_change_exists": "Per questa zona è già pianificata una modifica in questo giorno. Scartala prima o scegli un altro giorno.",
+      "run_at_in_past": "Questo giorno è già iniziato. Scegli un giorno a partire da domani.",
+      "nothing_planned": "La modifica non cambia nulla della zona.",
+      "suggestions_timeout": "Il calcolo ha richiesto troppo tempo. Riprova tra qualche minuto."
     },
     "storage": {
       "label": "Spazio:",
@@ -10809,6 +10844,61 @@
       "combinationHint": "«A ogni aggiornamento dei dati cartografici» funziona solo con segmenti di routing scaricati: con segmenti costruiti su questo server, l'aggiornamento settimanale durerebbe troppo per una notte.",
       "saved": "Impostazioni dei dati derivati salvate",
       "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"
-    }
+    },
+    "suggestions": {
+      "title": "Suggerimenti dalle attività",
+      "description": "Paesi in cui le attività iniziano al di fuori di tutte le zone con dati cartografici. Le attività di altri utenti contano solo a partire da tre persone; dove si trovano esattamente resta nascosto.",
+      "loading": "Calcolo dei suggerimenti …",
+      "empty": "Tutte le attività iniziano in zone con dati cartografici.",
+      "loadError": "Impossibile caricare i suggerimenti.",
+      "timeout": "Il calcolo dei suggerimenti ha richiesto troppo tempo. Riprova tra qualche minuto.",
+      "own_one": "{{count}} attività tua",
+      "own_other": "{{count}} attività tue",
+      "others_one": "Attività di {{count}} altro utente",
+      "others_other": "Attività di {{count}} altri utenti",
+      "areaWithoutMapData": "Esiste già come zona senza dati cartografici.",
+      "addCountry": "Aggiungi paese",
+      "aroundOwn": "Ritaglio attorno alle mie attività",
+      "rectName": "{{region}} (ritaglio)"
+    },
+    "planned": {
+      "line": "dal {{date}}: {{change}}",
+      "listLabel": "Modifiche pianificate",
+      "discard": "Scarta",
+      "discardLabel": "Scarta la modifica pianificata per il {{date}}",
+      "discarded": "Modifica pianificata scartata.",
+      "change": {
+        "delete": "rimuovere la zona",
+        "add": "aggiungere {{features}}",
+        "remove": "rimuovere {{features}}",
+        "autoUpdateOn": "attivare gli aggiornamenti automatici",
+        "autoUpdateOff": "disattivare gli aggiornamenti automatici"
+      },
+      "dialogTitle": "Pianifica una modifica – {{label}}",
+      "intro": "La modifica viene eseguita in un giorno successivo, ad esempio alla fine di un viaggio. Fino ad allora puoi scartarla nella riga della zona.",
+      "date": "Giorno",
+      "dateHint": "La modifica viene eseguita all'inizio della giornata.",
+      "dateHintZone": "La modifica viene eseguita all'inizio della giornata (00:00, fuso orario {{zone}}).",
+      "dateInvalid": "Scegli un giorno a partire dal {{date}}.",
+      "kind": "Cosa deve cambiare?",
+      "kindDelete": "Rimuovi la zona",
+      "noFeatureLeft": "Scegli almeno una funzione. Per rimuovere l'intera zona, scegli «Rimuovi la zona».",
+      "summary": "Il {{date}}: {{change}}",
+      "nothing": "Scegli cosa deve cambiare.",
+      "submit": "Pianifica modifica",
+      "submitConfirm": "Pianifica modifica …",
+      "saved": "Modifica pianificata per il {{date}}.",
+      "deleteConfirm": {
+        "title": "Rimuovere {{label}} il {{date}}?",
+        "confirm": "Pianifica rimozione il {{date}}"
+      },
+      "removeOSMConfirm": {
+        "title": "Eliminare i dati cartografici di {{label}} il {{date}}?",
+        "confirm": "Pianifica eliminazione il {{date}}"
+      },
+      "todayState": "Le indicazioni sui file descrivono lo stato di oggi.",
+      "addAndRemoveConfirm": "Aggiungi e pianifica la rimozione il {{date}}"
+    },
+    "prefillInvalid": "Il ritaglio del link non è valido. Aggiungi la zona con «Aggiungi regione»."
   }
 }

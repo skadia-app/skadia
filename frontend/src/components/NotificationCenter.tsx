@@ -8,6 +8,7 @@ import { apiClient } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
 import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
+import { plannedChangeNotification } from '@/components/geodata/geodataLabels'
 
 export interface NotificationItem {
   id: string
@@ -48,6 +49,10 @@ export function localizeNotification(notification: NotificationItem): { title: s
       body: null,
     }
   }
+
+  // A planned change of a geodata area names its change as a list of features.
+  const planned = key ? plannedChangeNotification(key, params) : null
+  if (planned) return { title: planned.title, body: planned.body || null }
 
   if (key) {
     const titleKey = `${key}.title`

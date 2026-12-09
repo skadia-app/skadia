@@ -211,6 +211,26 @@ export interface GeoArea extends GeoAreaNaming {
   update: GeoAreaUpdate
   /** Job id of the run that applies the area right now; cancelling it stops the geodata work. */
   working_job_id?: string | null
+  /** Changes planned for a date, earliest first. Absent on servers without planned changes. */
+  planned_changes?: GeoPlannedChange[] | null
+}
+
+/**
+ * A change of an area planned for a date (a `once` schedule of the task
+ * `geodata.change_area`). Features are a delta against the area as it is
+ * when the change runs.
+ */
+export interface GeoPlannedChange {
+  /** Id of the schedule; discarding the change deletes it. */
+  id: string
+  /** Start of the planned day (00:00 in the zone of `tasks.timezone`). */
+  run_at: string
+  add_features?: GeoFeature[] | null
+  remove_features?: GeoFeature[] | null
+  /** New value of automatic updates; null or absent leaves them as they are. */
+  auto_update?: boolean | null
+  /** The area is removed on that day. */
+  delete?: boolean | null
 }
 
 export type GeoPlanOp = 'add' | 'update' | 'remove' | 'refresh' | 'redownload' | 'rebuild' | 'reimport' | 'retry'
@@ -496,6 +516,82 @@ export async function updateGeoArea(id: string, req: UpdateGeoAreaRequest, confi
 
 export async function deleteGeoArea(id: string): Promise<void> {
   await apiClient(`${BASE}/areas/${encodeURIComponent(id)}?confirm=true`, { method: 'DELETE' })
+}
+
+// ── Planned changes ──────────────────────────────────────────────────────────
+
+/** Task that applies a planned change on its day. */
+export const GEO_CHANGE_AREA_TASK = 'geodata.change_area'
+
+/**
+ * Body of `POST /areas/{id}/planned-changes`: the day (`YYYY-MM-DD`, from
+ * tomorrow on) and either a feature delta and/or automatic updates, or the
+ * removal of the area.
+ */
+export interface PlanGeoAreaChangeRequest {
+  date: string
+  add_features?: GeoFeature[]
+  remove_features?: GeoFeature[]
+  auto_update?: boolean
+  delete?: true
+}
+
+/** Codes of the planned-change endpoints besides the feature codes of PATCH. */
+export const GEO_PLANNED_CHANGE_ERRORS = {
+  /** A change for this area on this day exists already (409). */
+  exists: 'planned_change_exists',
+  /** The day has begun already in the zone of the tasks (422). */
+  runAtInPast: 'run_at_in_past',
+  /** The request changes nothing (422). */
+  nothingPlanned: 'nothing_planned',
+} as const
+
+/** A planned change must be confirmed when it removes the area or its map data. */
+export function plannedChangeNeedsConfirm(req: PlanGeoAreaChangeRequest): boolean {
+  return req.delete === true || (req.remove_features ?? []).includes('osm_data')
+}
+
+/** Plans a change of an area; `confirm` is sent when the change needs it. */
+export async function planGeoAreaChange(id: string, req: PlanGeoAreaChangeRequest): Promise<GeoPlannedChange> {
+  const qs = plannedChangeNeedsConfirm(req) ? '?confirm=true' : ''
+  return apiClient<GeoPlannedChange>(`${BASE}/areas/${encodeURIComponent(id)}/planned-changes${qs}`, {
+    method: 'POST',
+    body: req,
+  })
+}
+
+/** Discards a planned change before its day. */
+export async function discardGeoPlannedChange(id: string): Promise<void> {
+  await apiClient(`${BASE}/planned-changes/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+// ── Suggestions from activities ──────────────────────────────────────────────
+
+/**
+ * A catalogue country in which activities start outside every area with map
+ * data. Only aggregates: other users appear as a count (0 below three), the
+ * box is the extent of the asking admin's own start points.
+ */
+export interface GeoSuggestion {
+  region_id: string
+  /** Catalogue label; the UI names the region by id and ISO codes like catalogue entries. */
+  label: string
+  iso: string[]
+  own_activities: number
+  other_users: number
+  /** Extent of the admin's own start points there; null without own activities. */
+  own_bbox: GeoBBox | null
+  /** An area of this region without map data exists: change it instead of adding one. */
+  area_id: string | null
+}
+
+/** The computation took too long (503); a later request may be served from the cache. */
+export const GEO_SUGGESTIONS_TIMEOUT = 'suggestions_timeout'
+
+export const GEODATA_SUGGESTIONS_KEY = ['geodata-suggestions'] as const
+
+export async function fetchGeodataSuggestions(): Promise<GeoSuggestion[]> {
+  return (await apiClient<GeoSuggestion[] | null>(`${BASE}/suggestions`)) ?? []
 }
 
 export async function requestGeoAreaAction(

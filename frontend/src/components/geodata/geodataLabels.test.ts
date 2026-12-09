@@ -2,12 +2,19 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import {
   REGION_NAME_KEY_IDS,
+  addDays,
   areaErrorText,
   areaName,
+  dayIn,
+  earliestPlanDay,
   expertActionErrorText,
+  formatDay,
+  formatPlannedDay,
   geodataApiErrorText,
   planStepLabel,
   planWarningText,
+  plannedChangeNotification,
+  plannedChangeText,
   regionName,
   stepLabel,
 } from './geodataLabels'
@@ -257,5 +264,69 @@ describe('source_gone', () => {
     expect(areaErrorText({ code: 'source_gone', params: { area: 'region-b', source: 'region-c' } })).toContain(
       'nicht mehr angeboten',
     )
+  })
+})
+
+describe('planned changes', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('de')
+  })
+
+  it('names a feature delta, automatic updates and a removal', () => {
+    expect(plannedChangeText({ add_features: ['elevation'], remove_features: ['routing_brouter', 'coverage'] })).toBe(
+      'Höhendaten hinzufügen und Routenplanung (BRouter) und Umgebungsdaten entfernen',
+    )
+    expect(plannedChangeText({ auto_update: false })).toBe('automatische Updates ausschalten')
+    expect(plannedChangeText({ delete: true, add_features: ['elevation'] })).toBe('Gebiet entfernen')
+    expect(plannedChangeText({ add_features: null, remove_features: null, auto_update: null })).toBe('')
+  })
+
+  it('counts the days in the zone of the tasks', () => {
+    // 23:30 UTC is already the next day in Berlin.
+    const now = new Date('2026-12-08T23:30:00Z')
+    expect(dayIn(now, 'UTC')).toBe('2026-12-08')
+    expect(dayIn(now, 'Europe/Berlin')).toBe('2026-12-09')
+    expect(earliestPlanDay(now, 'Europe/Berlin')).toBe('2026-12-10')
+    expect(earliestPlanDay(now, 'Not/AZone')).toBe(addDays(dayIn(now), 1))
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+    expect(formatDay('2027-07-15')).toBe('15.07.2027')
+  })
+
+  it('shows the day of a planned change in the zone of the tasks, with the year only when it differs', () => {
+    const now = new Date('2027-03-01T12:00:00Z')
+    // 00:00 in Berlin is 22:00 UTC of the day before.
+    expect(formatPlannedDay('2027-07-14T22:00:00Z', 'Europe/Berlin', now)).toBe('15.07.')
+    expect(formatPlannedDay('2027-12-31T23:00:00Z', 'Europe/Berlin', now)).toBe('01.01.2028')
+  })
+
+  it('localizes the notifications of an applied and a skipped change in every language', async () => {
+    const params = { label: 'Region B', add_features: ['elevation'], remove_features: [], auto_update: null }
+    expect(plannedChangeNotification('notifications.geodata.plannedChangeApplied', params)).toEqual({
+      title: 'Geplante Änderung ausgeführt: Region B',
+      body: 'Änderung: Höhendaten hinzufügen. Sie wird im Hintergrund angewendet.',
+    })
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeSkipped', {
+        label: 'Region B',
+        delete: true,
+        reason: 'area_gone',
+      }),
+    ).toEqual({
+      title: 'Geplante Änderung übersprungen: Region B',
+      body: 'Das Gebiet gibt es nicht mehr. Geplant war: Gebiet entfernen.',
+    })
+    expect(plannedChangeNotification('notifications.jobs.failed', params)).toBeNull()
+    for (const lang of LANGUAGES) {
+      await i18n.changeLanguage(lang)
+      for (const reason of ['area_gone', 'area_deleting', 'something_new']) {
+        const n = plannedChangeNotification('notifications.geodata.plannedChangeSkipped', {
+          label: 'Region B',
+          remove_features: ['coverage'],
+          reason,
+        })
+        expect(n?.title).toContain('Region B')
+        expect(n?.body).not.toMatch(/notifications\.|\{\{/)
+      }
+    }
   })
 })

@@ -1269,7 +1269,8 @@
       "maintenance": "Mantenimiento del sistema",
       "geodataReconcile": "Aplicar las zonas de geodatos",
       "geodataRefresh": "Actualizar los geodatos",
-      "geodataRebuildDerived": "Reconstruir datos derivados"
+      "geodataRebuildDerived": "Reconstruir datos derivados",
+      "geodataChangeArea": "Cambio de zona programado"
     },
     "status": {
       "running": "En ejecución",
@@ -1398,6 +1399,21 @@
         "title_one": "{{count}} posible candidato de fusión encontrado",
         "title_other": "{{count}} posibles candidatos de fusión encontrados",
         "body": "Revisa tus actividades para detectar grabaciones duplicadas."
+      }
+    },
+    "geodata": {
+      "plannedChangeApplied": {
+        "title": "Cambio programado realizado: {{label}}",
+        "body": "Cambio: {{change}}. Se aplica en segundo plano."
+      },
+      "plannedChangeSkipped": {
+        "title": "Cambio programado omitido: {{label}}",
+        "body": "{{reason}} Estaba previsto: {{change}}.",
+        "reasons": {
+          "area_gone": "La zona ya no existe.",
+          "area_deleting": "La zona ya se está eliminando.",
+          "unknown": "El cambio ya no era posible."
+        }
       }
     }
   },
@@ -10081,6 +10097,10 @@
       "geodata_rebuild_derived": {
         "label": "Reconstruir datos derivados cada mes",
         "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno obsoletos cuando en Datos está ajustado «Mensualmente»; «Aplicar zonas» lo lleva a cabo."
+      },
+      "geodata_change_area": {
+        "label": "Cambio de zona programado",
+        "description": "Cambia o elimina una zona el día para el que se programó el cambio en la pestaña Datos. Después lo aplica «Aplicar zonas»."
       }
     },
     "errors": {
@@ -10110,7 +10130,10 @@
       "locked": "Otra instancia está haciendo este trabajo ahora.",
       "import_running": "Hay una importación de datos cartográficos en curso.",
       "schema_outdated": "La base de datos cartográfica aún tiene una versión anterior.",
-      "lock_busy": "Otra instancia está haciendo limpieza ahora."
+      "lock_busy": "Otra instancia está haciendo limpieza ahora.",
+      "area_gone": "La zona ya no existe.",
+      "area_deleting": "La zona ya se está eliminando.",
+      "area_working": "La zona se está aplicando ahora; la ejecución se repetirá más tarde."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Desactivada por la configuración del servidor (el mantenimiento de los índices de datos cartográficos está apagado).",
@@ -10243,7 +10266,8 @@
       "delete": "Eliminar",
       "allCategories": "todas las categorías",
       "more": "Más acciones para {{label}}",
-      "cancelRun": "Cancelar"
+      "cancelRun": "Cancelar",
+      "planChange": "Programar un cambio …"
     },
     "steps": {
       "source_fetch": "Cargar el archivo cartográfico",
@@ -10442,7 +10466,14 @@
       "groupOther": "Otras",
       "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos.",
       "createWarnings": "Avisos sobre la nueva zona",
-      "prefillClamped": "Los datos existentes se extienden más allá de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario."
+      "prefillClamped": "Los datos existentes se extienden más allá de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario.",
+      "prefillClampedActivities": "Tus actividades están más repartidas de lo que puede abarcar una zona. El recorte se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario.",
+      "prefillClampedLink": "El recorte propuesto es más grande de lo que puede ser una zona. Se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario.",
+      "removeLater": "Eliminar más adelante",
+      "removeOn": "Eliminar el",
+      "removeLaterHint": "Por ejemplo para un viaje: la zona se elimina con sus datos cartográficos ese día. Hasta entonces puedes descartarlo en la fila de la zona.",
+      "removalPlanned": "La eliminación el {{date}} está programada.",
+      "removalNotPlanned": "{{label}} se añadió, pero su eliminación no se programó"
     },
     "bboxPicker": {
       "mapLabel": "Mapa para dibujar el recorte",
@@ -10613,7 +10644,11 @@
       "settings_unavailable": "No se pudieron leer los ajustes de los geodatos.",
       "value_not_offered": "Este servidor no ofrece este valor. Recarga la página y elige un valor ofrecido.",
       "value_combination_not_offered": "Esta combinación no se ofrece: con segmentos de enrutamiento construidos en este servidor, la actualización semanal duraría demasiado para una noche. Recarga la página y elige otro ajuste.",
-      "build_needs_map_data": "Los segmentos de enrutamiento solo se pueden construir en este servidor cuando cada zona con «Planificación de rutas (BRouter)» tiene datos cartográficos. Sin datos cartográficos: {{areas}}."
+      "build_needs_map_data": "Los segmentos de enrutamiento solo se pueden construir en este servidor cuando cada zona con «Planificación de rutas (BRouter)» tiene datos cartográficos. Sin datos cartográficos: {{areas}}.",
+      "planned_change_exists": "Ya hay un cambio programado para esta zona en este día. Descártalo primero o elige otro día.",
+      "run_at_in_past": "Este día ya ha comenzado. Elige un día a partir de mañana.",
+      "nothing_planned": "El cambio no modifica nada de la zona.",
+      "suggestions_timeout": "El cálculo tardó demasiado. Inténtalo de nuevo en unos minutos."
     },
     "storage": {
       "label": "Almacenamiento:",
@@ -10809,6 +10844,61 @@
       "combinationHint": "«Con cada actualización de los datos cartográficos» solo funciona con segmentos de enrutamiento descargados: con segmentos construidos en este servidor, la actualización semanal duraría demasiado para una noche.",
       "saved": "Ajustes de los datos derivados guardados",
       "saveFailed": "No se han podido guardar los ajustes de los datos derivados"
-    }
+    },
+    "suggestions": {
+      "title": "Sugerencias a partir de actividades",
+      "description": "Países donde empiezan actividades fuera de todas las zonas con datos cartográficos. Las actividades de otros usuarios solo cuentan a partir de tres personas; dónde están exactamente permanece oculto.",
+      "loading": "Calculando sugerencias …",
+      "empty": "Todas las actividades empiezan en zonas con datos cartográficos.",
+      "loadError": "No se pudieron cargar las sugerencias.",
+      "timeout": "El cálculo de las sugerencias tardó demasiado. Inténtalo de nuevo en unos minutos.",
+      "own_one": "{{count}} actividad propia",
+      "own_other": "{{count}} actividades propias",
+      "others_one": "Actividades de {{count}} usuario más",
+      "others_other": "Actividades de {{count}} usuarios más",
+      "areaWithoutMapData": "Ya existe como zona sin datos cartográficos.",
+      "addCountry": "Añadir país",
+      "aroundOwn": "Recorte alrededor de mis actividades",
+      "rectName": "{{region}} (recorte)"
+    },
+    "planned": {
+      "line": "a partir del {{date}}: {{change}}",
+      "listLabel": "Cambios programados",
+      "discard": "Descartar",
+      "discardLabel": "Descartar el cambio programado para el {{date}}",
+      "discarded": "Cambio programado descartado.",
+      "change": {
+        "delete": "eliminar la zona",
+        "add": "añadir {{features}}",
+        "remove": "quitar {{features}}",
+        "autoUpdateOn": "activar las actualizaciones automáticas",
+        "autoUpdateOff": "desactivar las actualizaciones automáticas"
+      },
+      "dialogTitle": "Programar un cambio – {{label}}",
+      "intro": "El cambio se realiza un día posterior, por ejemplo al final de un viaje. Hasta entonces puedes descartarlo en la fila de la zona.",
+      "date": "Día",
+      "dateHint": "El cambio se realiza al comienzo del día.",
+      "dateHintZone": "El cambio se realiza al comienzo del día (00:00, zona horaria {{zone}}).",
+      "dateInvalid": "Elige un día a partir del {{date}}.",
+      "kind": "¿Qué debe cambiar?",
+      "kindDelete": "Eliminar la zona",
+      "noFeatureLeft": "Elige al menos una función. Para eliminar toda la zona, elige «Eliminar la zona».",
+      "summary": "El {{date}}: {{change}}",
+      "nothing": "Elige qué debe cambiar.",
+      "submit": "Programar cambio",
+      "submitConfirm": "Programar cambio …",
+      "saved": "Cambio programado para el {{date}}.",
+      "deleteConfirm": {
+        "title": "¿Eliminar {{label}} el {{date}}?",
+        "confirm": "Programar la eliminación el {{date}}"
+      },
+      "removeOSMConfirm": {
+        "title": "¿Borrar los datos cartográficos de {{label}} el {{date}}?",
+        "confirm": "Programar el borrado el {{date}}"
+      },
+      "todayState": "Los datos sobre los archivos describen el estado de hoy.",
+      "addAndRemoveConfirm": "Añadir y programar la eliminación el {{date}}"
+    },
+    "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región»."
   }
 }

@@ -3,7 +3,7 @@
 // next scheduled update, free space, and the collapsible sections
 // Statistik, Dienste, Server-Standard, Daten ohne Gebiet, Höhendaten-Details and
 // Experten-Aktionen.
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -11,10 +11,12 @@ import { AlertTriangle, ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import AreaDialog from '@/components/geodata/AreaDialog'
+import AreaDialog, { fitPrefillRectangle, type PrefillOrigin, type PresetKey } from '@/components/geodata/AreaDialog'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
+import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
 import StorageSummary from '@/components/geodata/StorageSummary'
+import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
 import UnassignedDataPanel from '@/components/geodata/UnassignedDataPanel'
 import DerivedSettingsEditor from '@/components/geodata/DerivedSettingsEditor'
 import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
@@ -24,6 +26,7 @@ import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
+  areaDeleteMessage,
   areaName,
   featureLabel,
   formatBytes,
@@ -37,6 +40,7 @@ import {
   GEODATA_DEFAULTS_KEY,
   DEFAULT_MAX_BBOX_SQ_DEG,
   GEODATA_STORAGE_KEY,
+  GEODATA_SUGGESTIONS_KEY,
   GEO_FEATURE_CAPABILITY,
   GEO_FEATURES,
   type GeoArea,
@@ -46,8 +50,10 @@ import {
   type GeoPlan,
   type GeoPlanChange,
   type GeoPlanOp,
+  type GeoPlannedChange,
   deleteGeoArea,
   dependentsOf,
+  discardGeoPlannedChange,
   geodataApiErrorCode,
   maxBBoxSqDegFrom,
   fetchGeoAreas,
@@ -61,7 +67,7 @@ import {
 } from '@/api/geodata'
 import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
 import { fetchOSMStatus } from '@/api/osm'
-import { cancelTaskRun, fetchTaskSchedules } from '@/api/tasks'
+import { cancelTaskRun, fetchTaskSchedules, fetchTaskSettings } from '@/api/tasks'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { describeTiming } from '@/lib/taskLabels'
@@ -297,13 +303,41 @@ function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
   return { op: action as GeoPlanOp, id: area.id }
 }
 
+// ── Prefill from the address ─────────────────────────────────────────────────
+
+/** Address parameters that open the add dialog on a rectangle: `add=bbox&bbox=w,s,e,n`. */
+export const PREFILL_ADD_PARAM = 'add'
+export const PREFILL_BBOX_PARAM = 'bbox'
+
+/** Rectangle of a `bbox=w,s,e,n` parameter; null when it is not four numbers. */
+export function parseBBoxParam(raw: string | null): GeoBBox | null {
+  const parts = (raw ?? '').split(',')
+  if (parts.length !== 4 || parts.some(p => p.trim() === '')) return null
+  const [min_lon, min_lat, max_lon, max_lat] = parts.map(Number)
+  if (![min_lon, min_lat, max_lon, max_lat].every(Number.isFinite)) return null
+  return { min_lon, min_lat, max_lon, max_lat }
+}
+
 // ── Main component ───────────────────────────────────────────────────────────
+
+/** How the area dialog opens: adding (optionally prefilled) or editing an area. */
+type DialogState =
+  | {
+      mode: 'add'
+      bbox?: GeoBBox
+      clamped?: boolean
+      origin?: PrefillOrigin
+      rectLabel?: string
+      regionIds?: string[]
+      preset?: PresetKey
+    }
+  | { mode: 'edit'; area: GeoArea; preset?: PresetKey }
 
 export default function AdminDataSubTab() {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
-  const [, setSearchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { data: caps } = useCapabilities()
   const { jobs } = useActiveJobs()
 
@@ -318,7 +352,7 @@ export default function AdminDataSubTab() {
         : false,
   })
   const areas = areasQuery.data ?? []
-  const { data: storage } = useQuery({
+  const { data: storage, isPending: storagePending } = useQuery({
     queryKey: GEODATA_STORAGE_KEY,
     queryFn: fetchGeodataStorage,
     // Watch for the takeover of the existing geodata to finish.
@@ -331,7 +365,7 @@ export default function AdminDataSubTab() {
     queryKey: GEODATA_DEFAULTS_KEY,
     queryFn: fetchGeodataDefaults,
   })
-  const { data: adminSettings } = useQuery({
+  const { data: adminSettings, isPending: settingsPending } = useQuery({
     queryKey: ['admin-settings'],
     queryFn: getAdminSettings,
     staleTime: 60_000,
@@ -341,6 +375,13 @@ export default function AdminDataSubTab() {
     queryKey: ['admin-task-schedules'],
     queryFn: () => fetchTaskSchedules('system'),
   })
+  // Planned changes run at the start of their day in the zone of the tasks.
+  const { data: taskSettings } = useQuery({
+    queryKey: ['admin-task-settings'],
+    queryFn: fetchTaskSettings,
+    staleTime: 60_000,
+  })
+  const tasksTimeZone = taskSettings?.['tasks.timezone'] ?? null
 
   const refreshSchedules = (schedules ?? []).filter(s => s.task_key === REFRESH_TASK && !s.retired)
   const enabledRefresh = refreshSchedules.filter(s => s.enabled)
@@ -355,18 +396,18 @@ export default function AdminDataSubTab() {
   const allCategories = areas.find(a => a.categories_all?.length > 0)?.categories_all ?? FALLBACK_CATEGORY_IDS
   const hasOsmData = areas.some(a => a.osm.has_data)
 
-  const [dialog, setDialog] = useState<
-    { mode: 'add'; bbox?: GeoBBox; clamped?: boolean } | { mode: 'edit'; area: GeoArea } | null
-  >(null)
+  const [dialog, setDialog] = useState<DialogState | null>(null)
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [deleting, setDeleting] = useState<GeoArea | null>(null)
   const [cancelling, setCancelling] = useState<GeoArea | null>(null)
+  const [planning, setPlanning] = useState<GeoArea | null>(null)
   const [busyAreaId, setBusyAreaId] = useState<string | null>(null)
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_SUGGESTIONS_KEY })
   }
   const failed = (err: unknown) =>
     addToast({ type: 'error', title: t('geodata.toasts.actionFailed'), message: geodataApiErrorText(err), duration: 0 })
@@ -406,6 +447,16 @@ export default function AdminDataSubTab() {
       setCancelling(null)
       failed(err)
     },
+  })
+
+  const discardMutation = useMutation({
+    mutationFn: (change: GeoPlannedChange) => discardGeoPlannedChange(change.id),
+    onSuccess: () => {
+      addToast({ type: 'info', title: t('geodata.planned.discarded') })
+      invalidate()
+      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] })
+    },
+    onError: failed,
   })
 
   const deleteMutation = useMutation({
@@ -531,21 +582,36 @@ export default function AdminDataSubTab() {
     )
   }
 
-  function deleteMessage(area: GeoArea): string {
-    const parts = [t('geodata.delete.message')]
-    for (const src of area.sources) {
-      const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
-      if (user) parts.push(t('geodata.delete.sourceShared', { label: areaName(user) }))
-      else if (src.state === 'present' && src.size_bytes) {
-        parts.push(t('geodata.delete.sourceFreed', { size: formatBytes(src.size_bytes) }))
-      }
-    }
-    parts.push(t('geodata.delete.gridsKept'))
-    return parts.join(' ')
-  }
-
   const canAdd = offered.length > 0
+  // Areas can be added or changed right now: the dialog starts from the server standard.
+  const canOpenDialog = canAdd && !defaultsPending && !adoptionPending
   const notOffered = caps ? GEO_FEATURES.filter(f => !offered.includes(f)) : []
+
+  // A link (e.g. from the route planner) opens the add dialog on a rectangle
+  // once it is known whether areas can be added and how large they may be;
+  // the parameters are removed so that reloading does not open it again.
+  const prefillRequested = searchParams.get(PREFILL_ADD_PARAM) === 'bbox'
+  const prefillRaw = searchParams.get(PREFILL_BBOX_PARAM)
+  const prefillReady = caps !== undefined && !defaultsPending && !storagePending && !settingsPending
+  useEffect(() => {
+    if (!prefillRequested || !prefillReady) return
+    const parsed = parseBBoxParam(prefillRaw)
+    const fitted = parsed ? fitPrefillRectangle(parsed, maxSqDeg) : null
+    if (fitted && canOpenDialog) {
+      setDialog({ mode: 'add', bbox: fitted.bbox, clamped: fitted.clamped, origin: 'link' })
+    } else if (!fitted) {
+      addToast({ type: 'warning', title: t('geodata.prefillInvalid') })
+    }
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        next.delete(PREFILL_ADD_PARAM)
+        next.delete(PREFILL_BBOX_PARAM)
+        return next
+      },
+      { replace: true },
+    )
+  }, [prefillRequested, prefillReady, prefillRaw, maxSqDeg, canOpenDialog, setSearchParams, addToast, t])
 
   const openTasks = () =>
     setSearchParams(prev => {
@@ -562,7 +628,7 @@ export default function AdminDataSubTab() {
             type="button"
             className={primaryButtonClass}
             // The dialog starts from the server standard: wait until it is known.
-            disabled={!canAdd || defaultsPending || adoptionPending}
+            disabled={!canOpenDialog}
             onClick={() => setDialog({ mode: 'add' })}
           >
             <Plus size={15} aria-hidden="true" />
@@ -620,6 +686,10 @@ export default function AdminDataSubTab() {
             onDelete={area => setDeleting(area)}
             onOpenTasks={openTasks}
             actionsDisabled={adoptionPending}
+            onPlanChange={canOpenDialog ? area => setPlanning(area) : undefined}
+            onDiscardPlannedChange={(_, change) => discardMutation.mutate(change)}
+            discardingId={discardMutation.isPending ? discardMutation.variables?.id : null}
+            timeZone={tasksTimeZone}
           />
         )}
 
@@ -641,6 +711,31 @@ export default function AdminDataSubTab() {
       </SettingsSection>
 
       <div className="space-y-3">
+        {/* Suggestions are about areas with map data. */}
+        {offered.includes('osm_data') && (
+          <SuggestionsPanel
+            canAdd={canOpenDialog}
+            maxSqDeg={maxSqDeg}
+            onAddCountry={s => setDialog({ mode: 'add', regionIds: [s.region_id], preset: 'analysis' })}
+            onAddRectangle={(s, bbox, clamped) =>
+              setDialog({
+                mode: 'add',
+                bbox,
+                clamped,
+                origin: 'activities',
+                rectLabel: t('geodata.suggestions.rectName', {
+                  region: regionName({ id: s.region_id, iso: s.iso, label: s.label }),
+                }),
+                preset: 'analysis',
+              })
+            }
+            onEditArea={id => {
+              const area = areas.find(a => a.id === id)
+              if (area) setDialog({ mode: 'edit', area, preset: 'analysis' })
+              else invalidate()
+            }}
+          />
+        )}
         {featureConfigured(caps, 'osm_import') && (
           <Collapsible title={t('geodata.sections.statistics')}>
             <StatisticsContent />
@@ -664,7 +759,7 @@ export default function AdminDataSubTab() {
             <UnassignedDataPanel
               storage={storage}
               maxSqDeg={maxSqDeg}
-              canCreateArea={canAdd && !defaultsPending && !adoptionPending}
+              canCreateArea={canOpenDialog}
               actionsDisabled={adoptionPending}
               onCreateArea={(bbox, clamped) => setDialog({ mode: 'add', bbox, clamped })}
             />
@@ -690,7 +785,22 @@ export default function AdminDataSubTab() {
           allCategories={allCategories}
           initialBBox={dialog.mode === 'add' ? dialog.bbox : undefined}
           initialBBoxClamped={dialog.mode === 'add' ? dialog.clamped : undefined}
+          initialBBoxOrigin={dialog.mode === 'add' ? dialog.origin : undefined}
+          initialRectLabel={dialog.mode === 'add' ? dialog.rectLabel : undefined}
+          initialRegionIds={dialog.mode === 'add' ? dialog.regionIds : undefined}
+          initialPreset={dialog.preset}
+          timeZone={tasksTimeZone}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {planning && (
+        <PlanChangeDialog
+          area={planning}
+          areas={areas}
+          offered={offered}
+          brouterMode={defaults?.brouter_mode}
+          timeZone={tasksTimeZone}
+          onClose={() => setPlanning(null)}
         />
       )}
       {pending && renderPending(pending)}
@@ -707,7 +817,7 @@ export default function AdminDataSubTab() {
       {deleting && (
         <ConfirmModal
           title={t('geodata.delete.title', { label: areaName(deleting) })}
-          message={deleteMessage(deleting)}
+          message={areaDeleteMessage(deleting, areas)}
           confirmLabel={t('geodata.delete.confirm')}
           isPending={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(deleting)}

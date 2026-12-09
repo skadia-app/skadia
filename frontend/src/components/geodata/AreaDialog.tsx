@@ -16,11 +16,13 @@ import {
   GEODATA_CATALOG_KEY,
   GEODATA_PLAN_KEY,
   GEODATA_STORAGE_KEY,
+  GEODATA_SUGGESTIONS_KEY,
   type CreateGeoAreaRequest,
   type CreateGeoBBoxAreaRequest,
   GEO_BBOX_API_ERRORS,
   type GeoArea,
   type GeoBBox,
+  type GeoBRouterMode,
   type GeoCatalogEntry,
   type GeoDefaults,
   type GeoFeature,
@@ -33,13 +35,21 @@ import {
   geodataApiStatus,
   fetchGeodataCatalog,
   maxBBoxSqDegFrom,
+  planGeoAreaChange,
   planGeodataChanges,
   sortFeatures,
   updateGeoArea,
   withRequirements,
 } from '@/api/geodata'
 import { getAdminSettings } from '@/api/adminSettings'
-import BBoxPicker, { BBOX_MAX_LAT, BBOX_MAX_LON, BBOX_MIN_SIDE_DEG, bboxAreaSqDeg, validateBBox } from './BBoxPicker'
+import BBoxPicker, {
+  BBOX_MAX_LAT,
+  BBOX_MAX_LON,
+  BBOX_MIN_SIDE_DEG,
+  bboxAreaSqDeg,
+  clampBBox,
+  validateBBox,
+} from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
 import PlanPreview from './PlanPreview'
 import {
@@ -49,8 +59,10 @@ import {
   categoryImpacts,
   categoryLabel,
   categoryUseLabel,
+  earliestPlanDay,
   featureHelp,
   featureLabel,
+  formatDay,
   geodataApiErrorText,
   planWarningText,
   regionName,
@@ -58,6 +70,9 @@ import {
 
 /** Query key of the admin settings (shared with the settings pages). */
 const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
+
+/** Query key of the task schedules (a planned removal is one of them). */
+const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
 
 /** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
 const NEW_RECTANGLE_PLAN_ID = 'new-1'
@@ -93,6 +108,18 @@ export function rectangleAwareErrorText(err: unknown, bbox: GeoBBox | null, loca
   return geodataApiErrorText(err)
 }
 
+/**
+ * A rectangle the add dialog can open with: as it is when it keeps the
+ * rules, else shrunk around its centre to the largest allowed size
+ * (`clamped`). Null when no valid rectangle results.
+ */
+export function fitPrefillRectangle(b: GeoBBox, maxSqDeg: number): { bbox: GeoBBox; clamped: boolean } | null {
+  if (validateBBox(b, maxSqDeg) === null) return { bbox: b, clamped: false }
+  const clamped = clampBBox(b, maxSqDeg)
+  if (!clamped || validateBBox(clamped, maxSqDeg) !== null) return null
+  return { bbox: clamped, clamped: true }
+}
+
 /** Delay between the last change in the dialog and the plan request. */
 export const PLAN_DEBOUNCE_MS = 500
 
@@ -119,11 +146,33 @@ export interface AreaDialogProps {
   initialBBox?: GeoBBox
   /** `initialBBox` was cut to the size limits: the dialog says so. */
   initialBBoxClamped?: boolean
+  /**
+   * What `initialBBox` was drawn around, for the note on a cut rectangle:
+   * data without an area (default), the admin's own activities, or a link.
+   */
+  initialBBoxOrigin?: PrefillOrigin
+  /** Name the rectangle starts with. */
+  initialRectLabel?: string
+  /** Catalogue regions the add dialog starts with selected. */
+  initialRegionIds?: readonly string[]
+  /**
+   * Preset the features start from: in the add dialog instead of the server
+   * standard; in the edit dialog its features are added to the area's.
+   */
+  initialPreset?: PresetKey
+  /** Zone of the tasks (`tasks.timezone`): a planned removal runs at the start of its day there. */
+  timeZone?: string | null
+  now?: Date
   onClose: () => void
 }
 
+/** What a prefilled rectangle was drawn around. */
+export type PrefillOrigin = 'data' | 'activities' | 'link'
+
+export type PresetKey = 'all' | 'analysis' | 'routing'
+
 interface Preset {
-  key: 'all' | 'analysis' | 'routing'
+  key: PresetKey
   features: GeoFeature[]
   autoUpdate?: boolean
 }
@@ -159,6 +208,64 @@ function planRejected(err: unknown): boolean {
   return !TRANSIENT_PLAN_ERRORS.has(geodataApiErrorCode(err) ?? '')
 }
 
+export interface FeatureListProps {
+  /** Features shown, in canonical order. */
+  listed: readonly GeoFeature[]
+  selected: readonly GeoFeature[]
+  /** Features this server offers; one not offered can be removed but not added. */
+  offered: readonly GeoFeature[]
+  brouterMode?: GeoBRouterMode
+  onToggle: (feature: GeoFeature, checked: boolean) => void
+}
+
+/**
+ * Checkboxes of the features with their help, the features that require a
+ * selected one (it is locked while they are selected) and the note for
+ * features this server does not offer.
+ */
+export function FeatureList({ listed, selected, offered, brouterMode, onToggle }: FeatureListProps) {
+  const { t } = useTranslation()
+  return (
+    <ul className="space-y-1.5">
+      {listed.map(f => {
+        const dependents = dependentsOf(f, selected, brouterMode)
+        const locked = selected.includes(f) && dependents.length > 0
+        const notOffered = !offered.includes(f)
+        const help = featureHelp(f)
+        return (
+          <li key={f}>
+            <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={selected.includes(f)}
+                disabled={locked || (notOffered && !selected.includes(f))}
+                onChange={e => onToggle(f, e.target.checked)}
+              />
+              <span>
+                {featureLabel(f)}
+                {help && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{help}</span>}
+                {locked && (
+                  <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('geodata.dialog.requiredBy', {
+                      features: dependents.map(featureLabel).join(', '),
+                    })}
+                  </span>
+                )}
+                {notOffered && (
+                  <span className="block text-xs text-amber-700 dark:text-amber-400">
+                    {t('geodata.dialog.notOffered')}
+                  </span>
+                )}
+              </span>
+            </label>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** Adding one of several regions failed; `created` were added before it. */
 class AddRegionError extends Error {
   constructor(
@@ -180,6 +287,12 @@ export default function AreaDialog({
   initialTab,
   initialBBox,
   initialBBoxClamped = false,
+  initialBBoxOrigin = 'data',
+  initialRectLabel = '',
+  initialRegionIds,
+  initialPreset,
+  timeZone,
+  now,
   onClose,
 }: AreaDialogProps) {
   const { t, i18n } = useTranslation()
@@ -191,6 +304,9 @@ export default function AreaDialog({
   const nameHintId = useId()
   const autoId = useId()
   const allCatsId = useId()
+  const removeLaterId = useId()
+  const removeDateId = useId()
+  const removeHintId = useId()
 
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
   const brouterMode = defaults?.brouter_mode
@@ -212,20 +328,33 @@ export default function AreaDialog({
     setTab(next)
     tabRefs.current[next]?.focus()
   }
-  const [regionIds, setRegionIds] = useState<string[]>([])
+  const [regionIds, setRegionIds] = useState<string[]>(() => [...(initialRegionIds ?? [])])
   const [bbox, setBBox] = useState<GeoBBox | null>(initialBBox ?? null)
-  const [rectLabel, setRectLabel] = useState('')
-  const [features, setFeatures] = useState<GeoFeature[]>(() =>
-    area ? sortFeatures(area.features) : presets[0].features,
-  )
-  const [autoUpdate, setAutoUpdate] = useState<boolean>(() =>
-    area ? area.auto_update : (presets[0].autoUpdate ?? true),
-  )
+  const [rectLabel, setRectLabel] = useState(initialRectLabel)
+  // The preset to start from; an empty preset (nothing of it offered) falls back to the standard.
+  const startPreset = presets.find(p => p.key === initialPreset && p.features.length > 0)
+  const [features, setFeatures] = useState<GeoFeature[]>(() => {
+    if (!area) return (startPreset ?? presets[0]).features
+    if (!startPreset) return sortFeatures(area.features)
+    return withRequirements([...area.features, ...startPreset.features], brouterMode)
+  })
+  const [autoUpdate, setAutoUpdate] = useState<boolean>(() => {
+    if (!area) return (startPreset ?? presets[0]).autoUpdate ?? true
+    // Automatic updates only refresh map data: an area that gains map data
+    // takes the preset's choice, one that had map data keeps its own.
+    if (startPreset?.autoUpdate !== undefined && !area.features.includes('osm_data')) return startPreset.autoUpdate
+    return area.auto_update
+  })
   const [explicitCategories, setExplicitCategories] = useState<string[] | null>(initialCategories)
   const [showCategories, setShowCategories] = useState(initialCategories !== null)
   const [ignoreDisk, setIgnoreDisk] = useState(false)
   const [confirmRemoveOSM, setConfirmRemoveOSM] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  // A trip in one step: the new areas are removed again on a later day.
+  const earliestRemoval = earliestPlanDay(now ?? new Date(), timeZone)
+  const [removeLater, setRemoveLater] = useState(false)
+  const [removeDate, setRemoveDate] = useState(earliestRemoval)
+  const [confirmRemoval, setConfirmRemoval] = useState(false)
 
   const { data: catalog, isLoading: catalogLoading } = useQuery({
     queryKey: GEODATA_CATALOG_KEY,
@@ -324,6 +453,28 @@ export default function AreaDialog({
     queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
     queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_SUGGESTIONS_KEY })
+    // A planned removal is a schedule of the tasks.
+    queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
+  }
+
+  const removeDateValid = /^\d{4}-\d{2}-\d{2}$/.test(removeDate) && removeDate >= earliestRemoval
+  /** Day the new areas are removed again; null when none is chosen. */
+  const removeOn = mode === 'add' && removeLater && removeDateValid ? removeDate : null
+
+  /** Plans the removal of a new area; a refusal is reported, the area stays. */
+  const planRemoval = async (id: string, label: string) => {
+    if (!removeOn) return
+    try {
+      await planGeoAreaChange(id, { date: removeOn, delete: true })
+    } catch (err) {
+      addToast({
+        type: 'warning',
+        title: t('geodata.dialog.removalNotPlanned', { label }),
+        message: geodataApiErrorText(err),
+        duration: 0,
+      })
+    }
   }
 
   const saveMutation = useMutation({
@@ -332,6 +483,7 @@ export default function AreaDialog({
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
         const created = await createGeoArea({ ...rectangleBody(), ...override })
+        await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
         return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)) }
       }
@@ -340,12 +492,14 @@ export default function AreaDialog({
         // One request per region, in order; the first refusal stops the rest.
         const created: string[] = []
         for (const id of regionIds) {
+          let createdArea: GeoArea
           try {
-            await createGeoArea({ ...createBodyFor(id), ...override })
+            createdArea = await createGeoArea({ ...createBodyFor(id), ...override })
           } catch (err) {
             throw new AddRegionError(id, created, err)
           }
           created.push(id)
+          await planRemoval(createdArea.id, regionLabel(id))
         }
         return { count: created.length, warnings: [] }
       }
@@ -363,6 +517,7 @@ export default function AreaDialog({
               ? t('geodata.dialog.addedMany', { count })
               : t('geodata.dialog.added')
             : t('geodata.dialog.saved'),
+        ...(removeOn ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) } : {}),
       })
       if (warnings.length > 0) {
         addToast({
@@ -376,6 +531,7 @@ export default function AreaDialog({
     },
     onError: err => {
       setConfirmRemoveOSM(false)
+      setConfirmRemoval(false)
       if (!(err instanceof AddRegionError)) {
         setSubmitError(errorText(err))
         return
@@ -418,8 +574,14 @@ export default function AreaDialog({
       setConfirmRemoveOSM(true)
       return
     }
+    if (removeOn && !confirmRemoval) {
+      setConfirmRemoval(true)
+      return
+    }
     saveMutation.mutate()
   }
+  /** Names of the areas the dialog adds, for the removal confirmation. */
+  const addedNames = () => (tab === 'bbox' ? rectName : listFormat.format(regionIds.map(regionLabel)))
 
   const errorText = (err: unknown) => rectangleAwareErrorText(err, bbox, i18n.language || 'de')
   const areaLabel = (id: string) => {
@@ -437,6 +599,7 @@ export default function AreaDialog({
     !planBlocks &&
     !planPending &&
     !planRefused &&
+    !(mode === 'add' && removeLater && !removeDateValid) &&
     !saveMutation.isPending
 
   return (
@@ -521,7 +684,11 @@ export default function AreaDialog({
                 >
                   {initialBBoxClamped && (
                     <p role="note" className="text-xs text-amber-700 dark:text-amber-400">
-                      {t('geodata.dialog.prefillClamped')}
+                      {initialBBoxOrigin === 'activities'
+                        ? t('geodata.dialog.prefillClampedActivities')
+                        : initialBBoxOrigin === 'link'
+                          ? t('geodata.dialog.prefillClampedLink')
+                          : t('geodata.dialog.prefillClamped')}
                     </p>
                   )}
                   <BBoxPicker
@@ -576,43 +743,13 @@ export default function AreaDialog({
               ))}
             </div>
             {offered.length === 0 && <p className="text-xs text-amber-700">{t('geodata.dialog.noFeatureOffered')}</p>}
-            <ul className="space-y-1.5">
-              {listedFeatures.map(f => {
-                const dependents = dependentsOf(f, features, brouterMode)
-                const locked = features.includes(f) && dependents.length > 0
-                const notOffered = !offered.includes(f)
-                const help = featureHelp(f)
-                return (
-                  <li key={f}>
-                    <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={features.includes(f)}
-                        disabled={locked || (notOffered && !features.includes(f))}
-                        onChange={e => toggleFeature(f, e.target.checked)}
-                      />
-                      <span>
-                        {featureLabel(f)}
-                        {help && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{help}</span>}
-                        {locked && (
-                          <span className="block text-xs text-neutral-500 dark:text-neutral-400">
-                            {t('geodata.dialog.requiredBy', {
-                              features: dependents.map(featureLabel).join(', '),
-                            })}
-                          </span>
-                        )}
-                        {notOffered && (
-                          <span className="block text-xs text-amber-700 dark:text-amber-400">
-                            {t('geodata.dialog.notOffered')}
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  </li>
-                )
-              })}
-            </ul>
+            <FeatureList
+              listed={listedFeatures}
+              selected={features}
+              offered={offered}
+              brouterMode={brouterMode}
+              onToggle={toggleFeature}
+            />
             {removesOSM && (
               <p role="alert" className="text-xs text-red-700 dark:text-red-400">
                 {t('geodata.dialog.removesMapData')}
@@ -629,6 +766,47 @@ export default function AreaDialog({
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
               {t('geodata.dialog.autoUpdateNeedsMapData')}
             </p>
+          )}
+
+          {mode === 'add' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 text-sm text-neutral-800 dark:text-neutral-200">
+                <input
+                  id={removeLaterId}
+                  type="checkbox"
+                  checked={removeLater}
+                  onChange={e => setRemoveLater(e.target.checked)}
+                />
+                <label htmlFor={removeLaterId}>{t('geodata.dialog.removeLater')}</label>
+              </div>
+              {removeLater && (
+                <div className="space-y-1 pl-6">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor={removeDateId} className="text-sm text-neutral-800 dark:text-neutral-200">
+                      {t('geodata.dialog.removeOn')}
+                    </label>
+                    <input
+                      id={removeDateId}
+                      type="date"
+                      min={earliestRemoval}
+                      value={removeDate}
+                      aria-invalid={!removeDateValid}
+                      aria-describedby={removeHintId}
+                      onChange={e => setRemoveDate(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <p id={removeHintId} className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('geodata.dialog.removeLaterHint')}
+                  </p>
+                  {!removeDateValid && (
+                    <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+                      {t('geodata.planned.dateInvalid', { date: formatDay(earliestRemoval) })}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {hasOSM && (
@@ -762,6 +940,16 @@ export default function AreaDialog({
         </div>
       </div>
 
+      {confirmRemoval && removeOn && (
+        <ConfirmModal
+          title={t('geodata.planned.deleteConfirm.title', { label: addedNames(), date: formatDay(removeOn) })}
+          message={`${t('geodata.delete.message')} ${t('geodata.delete.gridsKept')}`}
+          confirmLabel={t('geodata.planned.addAndRemoveConfirm', { date: formatDay(removeOn) })}
+          isPending={saveMutation.isPending}
+          onConfirm={() => saveMutation.mutate()}
+          onClose={() => setConfirmRemoval(false)}
+        />
+      )}
       {confirmRemoveOSM && area && (
         <ConfirmModal
           title={t('geodata.removeOSM.title', { label: areaName(area) })}

@@ -1,13 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoStorage } from '@/api/geodata'
 import type { TaskSchedule } from '@/api/tasks'
 import {
+  CATALOG,
   capabilitiesWith,
   emptyPlanArea,
   defaultsWithPolicy,
@@ -15,6 +16,7 @@ import {
   makeArea,
   makePlan,
   planFilesystem,
+  plannedChange,
 } from '@/components/geodata/geodataTestData'
 import AdminDataSubTab from './AdminDataSubTab'
 
@@ -32,6 +34,10 @@ const mocks = vi.hoisted(() => ({
   putSettings: vi.fn(async () => ({ status: 'ok', changed: [] })),
   defaults: null as unknown,
   putDefaults: vi.fn(),
+  catalog: [] as unknown[],
+  suggestions: [] as unknown[],
+  planChange: vi.fn(),
+  discard: vi.fn(),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
@@ -40,11 +46,14 @@ vi.mock('@/api/geodata', async importOriginal => ({
   fetchGeodataStorage: vi.fn(async () => mocks.storage),
   fetchGeodataDefaults: vi.fn(async () => mocks.defaults ?? { features: ['osm_data', 'elevation'], auto_update: true }),
   putGeodataDefaults: mocks.putDefaults,
-  fetchGeodataCatalog: vi.fn(async () => []),
+  fetchGeodataCatalog: vi.fn(async () => mocks.catalog),
+  fetchGeodataSuggestions: vi.fn(async () => mocks.suggestions),
   planGeodataChanges: mocks.plan,
   requestGeoAreaAction: mocks.action,
   updateGeoArea: mocks.update,
   deleteGeoArea: mocks.remove,
+  planGeoAreaChange: mocks.planChange,
+  discardGeoPlannedChange: mocks.discard,
 }))
 
 vi.mock('@/api/adminSettings', () => ({
@@ -57,6 +66,7 @@ vi.mock('@/api/adminSettings', () => ({
 vi.mock('@/api/tasks', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/tasks')>()),
   fetchTaskSchedules: vi.fn(async () => mocks.schedules),
+  fetchTaskSettings: vi.fn(async () => ({ 'tasks.timezone': 'Europe/Berlin' })),
   cancelTaskRun: mocks.cancelRun,
 }))
 
@@ -120,17 +130,21 @@ function LocationProbe() {
   return <div data-testid="location">{loc.search}</div>
 }
 
-function wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return (
-    <MemoryRouter initialEntries={['/settings?tab=admin&section=data']}>
-      <QueryClientProvider client={qc}>
-        {children}
-        <LocationProbe />
-      </QueryClientProvider>
-    </MemoryRouter>
-  )
+function wrapperAt(url: string) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    return (
+      <MemoryRouter initialEntries={[url]}>
+        <QueryClientProvider client={qc}>
+          {children}
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
+  }
 }
+
+const wrapper = wrapperAt('/settings?tab=admin&section=data')
 
 function row(name: string) {
   return screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement
@@ -163,6 +177,12 @@ describe('AdminDataSubTab', () => {
     mocks.cancelRun.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
     mocks.defaults = null
+    mocks.catalog = []
+    mocks.suggestions = []
+    mocks.planChange.mockReset()
+    mocks.planChange.mockResolvedValue({ id: 'pc-1', run_at: '2099-07-14T22:00:00Z', delete: true })
+    mocks.discard.mockReset()
+    mocks.discard.mockResolvedValue(undefined)
     mocks.putDefaults.mockReset()
     mocks.putDefaults.mockImplementation(async (u: object) => ({ ...defaultsWithPolicy(), ...u }))
   })
@@ -250,6 +270,126 @@ describe('AdminDataSubTab', () => {
       JSON.stringify({ min_lon: 1.875, min_lat: 50, max_lon: 8.125, max_lat: 54 }),
     )
     expect(within(dialog).getByRole('note')).toHaveTextContent(/auf die erlaubte Größe verkleinert/)
+  })
+
+  it('adds a suggested country with the analysis preset from the suggestions', async () => {
+    mocks.catalog = CATALOG
+    mocks.suggestions = [
+      {
+        region_id: 'region-c',
+        label: 'Region C',
+        iso: [],
+        own_activities: 0,
+        other_users: 3,
+        own_bbox: null,
+        area_id: null,
+      },
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
+    const add = within(list).getByRole('button', { name: 'Land hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled())
+    await userEvent.click(add)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Land wählen' })).toHaveAttribute('aria-selected', 'true')
+    expect(await within(dialog).findByText('Ausgewählt: Region C')).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: /^Höhendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).not.toBeChecked()
+  })
+
+  it('opens a named rectangle around the own activities from the suggestions', async () => {
+    mocks.suggestions = [
+      {
+        region_id: 'region-c',
+        label: 'Region C',
+        iso: [],
+        own_activities: 2,
+        other_users: 0,
+        own_bbox: { min_lon: 84, min_lat: 27.5, max_lon: 84.5, max_lat: 28 },
+        area_id: null,
+      },
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
+    const around = within(list).getByRole('button', { name: 'Ausschnitt um meine Aktivitäten' })
+    await waitFor(() => expect(around).toBeEnabled())
+    await userEvent.click(around)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('bbox-picker')).toHaveAttribute(
+      'data-value',
+      JSON.stringify({ min_lon: 83.8, min_lat: 27.3, max_lon: 84.7, max_lat: 28.2 }),
+    )
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Region C (Ausschnitt)')
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('changes the existing area of a suggested country instead of adding it', async () => {
+    mocks.areas = [makeArea(), makeArea({ id: 'region-c', label: 'Region C', features: ['routing_brouter'] })]
+    mocks.suggestions = [
+      {
+        region_id: 'region-c',
+        label: 'Region C',
+        iso: [],
+        own_activities: 1,
+        other_users: 0,
+        own_bbox: { min_lon: 84, min_lat: 27.5, max_lon: 84, max_lat: 27.5 },
+        area_id: 'region-c',
+      },
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await screen.findByRole('list', { name: 'Vorschläge aus Aktivitäten' })
+    const edit = within(list).getByRole('button', { name: 'Funktionen ändern' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    await userEvent.click(edit)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Funktionen ändern – Region C' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: /^Kartendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Höhendaten/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).toBeChecked()
+  })
+
+  it('opens the rectangle dialog from a link and removes the link parameters', async () => {
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1'),
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('bbox-picker')).toHaveAttribute(
+      'data-value',
+      JSON.stringify({ min_lon: 10.5, min_lat: 45.5, max_lon: 11.2, max_lat: 46.1 }),
+    )
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('shrinks a rectangle from a link to the allowed size and says it came from the link', async () => {
+    render(<AdminDataSubTab />, { wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=0,40,10,44') })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('note')).toHaveTextContent(/^Der vorgeschlagene Ausschnitt ist größer/)
+  })
+
+  it('warns about an invalid rectangle in a link and opens nothing', async () => {
+    render(<AdminDataSubTab />, { wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=10,abc,11') })
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'warning',
+          title: expect.stringMatching(/^Der Ausschnitt aus dem Link ist ungültig/),
+        }),
+      ),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?tab=admin&section=data'))
+  })
+
+  it('opens nothing from a link while the existing geodata is being taken over', async () => {
+    mocks.storage = { ...storage, adopted: false }
+    render(<AdminDataSubTab />, {
+      wrapper: wrapperAt('/settings?tab=admin&section=data&add=bbox&bbox=10.5,45.5,11.2,46.1'),
+    })
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toMatch(/add=|bbox=/))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('shows the extracts of rectangle areas in the storage details', async () => {
@@ -463,6 +603,34 @@ describe('AdminDataSubTab', () => {
     expect(screen.getByText(/Die Kartendatei \(690,5 MB\) wird gelöscht\./)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Entfernen' }))
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('region-a'))
+  })
+
+  it('plans the removal of an area from the row menu', async () => {
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Änderung planen …' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Änderung planen – Region A' })
+    await waitFor(() => expect(within(dialog).getByText(/Zeitzone Europe\/Berlin/)).toBeInTheDocument())
+    fireEvent.change(within(dialog).getByLabelText('Tag'), { target: { value: '2099-07-15' } })
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Gebiet entfernen' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Änderung planen …' }))
+    expect(screen.getByText(/Die Kartendatei \(690,5 MB\) wird gelöscht\./)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Entfernen am 15.07.2099 planen' }))
+    await waitFor(() => expect(mocks.planChange).toHaveBeenCalledWith('region-a', { date: '2099-07-15', delete: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows the planned changes of an area in the zone of the tasks and discards one', async () => {
+    const change = plannedChange({ run_at: '2099-07-14T22:00:00Z' })
+    mocks.areas = [makeArea({ planned_changes: [change] })]
+    render(<AdminDataSubTab />, { wrapper })
+    const list = await within(await waitFor(() => row('Region A'))).findByRole('list', {
+      name: 'Geplante Änderungen',
+    })
+    await waitFor(() => expect(list).toHaveTextContent('ab 15.07.2099: Routenplanung (BRouter) entfernen'))
+    await userEvent.click(within(list).getByRole('button', { name: 'Geplante Änderung ab 15.07.2099 verwerfen' }))
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledWith(change.id))
   })
 
   it('names the area that keeps a shared map file', async () => {
