@@ -14,6 +14,7 @@ const (
 	ClassNotFound                              // 404
 	ClassConflict                              // 409
 	ClassTooManyRequests                       // 429
+	ClassUnprocessable                         // 422
 )
 
 // Error is a typed error of the engine's service layer. Code is a stable
@@ -42,6 +43,8 @@ func (e *Error) HTTPStatus() int {
 		return http.StatusConflict
 	case ClassTooManyRequests:
 		return http.StatusTooManyRequests
+	case ClassUnprocessable:
+		return http.StatusUnprocessableEntity
 	}
 	return http.StatusInternalServerError
 }
@@ -51,6 +54,10 @@ func AsError(err error) (*Error, bool) { return errors.AsType[*Error](err) }
 
 func invalid(code, format string, args ...any) *Error {
 	return &Error{Class: ClassInvalid, Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+func unprocessable(code, format string, args ...any) *Error {
+	return &Error{Class: ClassUnprocessable, Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
 func notFound(code string) *Error { return &Error{Class: ClassNotFound, Code: code} }
@@ -79,4 +86,7 @@ const (
 	ErrCodeTooSoon         = "rate_limited"
 	ErrCodeRunNowRefused   = "run_now_refused"
 	ErrCodeOncePast        = "run_at_in_past"
+	// ErrCodeKindNotOffered refuses a schedule timing kind the task does not
+	// offer (Definition.ScheduleKinds); 422.
+	ErrCodeKindNotOffered = "schedule_kind_not_offered"
 )

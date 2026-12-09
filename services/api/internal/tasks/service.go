@@ -40,6 +40,10 @@ type TaskInfo struct {
 	DisabledReasonCode string       `json:"disabled_reason_code,omitempty"`
 	InstanceEveryS     int64        `json:"instance_every_s,omitempty"`
 	ParamFields        []ParamField `json:"param_fields"`
+	// ScheduleKinds are the timing kinds admins may give schedules of the
+	// task, in API order (once, interval, calendar); a kind not listed is
+	// refused with 422 schedule_kind_not_offered.
+	ScheduleKinds []string `json:"schedule_kinds"`
 }
 
 // Schedule is the API shape of a task_schedules row.
@@ -176,6 +180,7 @@ func (e *Engine) ListTasks() []TaskInfo {
 			Key: d.Key, JobType: d.JobType, Scope: d.Scope, Locality: d.Locality.String(), Resource: d.Resource,
 			Requests: d.Requests, Hidden: d.Hidden, UserSchedulable: d.UserSchedulable,
 			MinIntervalS: int64(d.MinInterval.Seconds()), Enabled: true, ParamFields: d.ParamFields,
+			ScheduleKinds: d.offeredKinds(),
 		}
 		if ti.Requests == nil {
 			ti.Requests = []string{}
@@ -393,6 +398,15 @@ func mergeParamFields(def *Definition, current, patch json.RawMessage) (json.Raw
 	return merged, nil
 }
 
+// checkKindOffered refuses a timing kind the task does not offer for admin
+// schedules (Definition.ScheduleKinds) with 422 schedule_kind_not_offered.
+func checkKindOffered(def *Definition, kind string) error {
+	if def.OffersKind(kind) {
+		return nil
+	}
+	return unprocessable(ErrCodeKindNotOffered, "task %q offers no %s schedules", def.Key, kind)
+}
+
 // CreateSchedule creates a system-scope schedule (POST /task-schedules).
 func (e *Engine) CreateSchedule(ctx context.Context, in CreateScheduleInput) (Schedule, error) {
 	def, ok := e.cat.Lookup(in.TaskKey)
@@ -412,6 +426,9 @@ func (e *Engine) CreateSchedule(ctx context.Context, in CreateScheduleInput) (Sc
 	}
 	if timing.Kind == KindEvent {
 		return Schedule{}, invalid(ErrCodeInvalidTiming, "event schedules cannot be created here")
+	}
+	if err := checkKindOffered(def, timing.Kind); err != nil {
+		return Schedule{}, err
 	}
 	if timing.Kind == KindOnce && !timing.RunAt.After(now) {
 		return Schedule{}, invalid(ErrCodeOncePast, "run_at lies in the past")
@@ -521,6 +538,11 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 		}
 		if n.Kind != s.Timing.Kind && (n.Kind == KindEvent || s.Timing.Kind == KindEvent) {
 			return Schedule{}, invalid(ErrCodeInvalidTiming, "event timing cannot be changed here")
+		}
+		if !builtin {
+			if err := checkKindOffered(def, n.Kind); err != nil {
+				return Schedule{}, err
+			}
 		}
 		timingChanged = !sameTiming(n, s.Timing)
 		timing = n

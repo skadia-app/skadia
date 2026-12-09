@@ -149,9 +149,14 @@ type Definition struct {
 	DisabledCode      string // stable code reported while Enabled() is false; "" = DisabledByServerConfig
 	ValidateParams    func(raw json.RawMessage) error
 	ParamFields       []ParamField
-	DiskGuard         bool     // cancel the run when free space on its volumes falls below half the reserve
-	Requests          []string // task keys whose run this task requests
-	RunNow            func(ctx context.Context) error
+	// ScheduleKinds are the timing kinds admins may give schedules of the
+	// task (KindOnce, KindInterval, KindCalendar); nil offers all three. A
+	// task whose run must happen once, such as a planned change, offers only
+	// KindOnce. Built-in schedules are not affected.
+	ScheduleKinds []string
+	DiskGuard     bool     // cancel the run when free space on its volumes falls below half the reserve
+	Requests      []string // task keys whose run this task requests
+	RunNow        func(ctx context.Context) error
 	// Ended runs inside the completion transaction of every run of the task,
 	// after the run row was ended — also when the reaper ends a run whose
 	// worker died —, so that state a run could not clean up itself is
@@ -251,6 +256,28 @@ type permanentError struct{ err error }
 
 func (e *permanentError) Error() string { return e.err.Error() }
 func (e *permanentError) Unwrap() error { return e.err }
+
+// AdminScheduleKinds are the timing kinds of schedules admins create, in
+// API order; event schedules are built in only.
+var AdminScheduleKinds = []string{KindOnce, KindInterval, KindCalendar}
+
+// OffersKind reports whether admins may give schedules of the task timing
+// kind kind (ScheduleKinds).
+func (d *Definition) OffersKind(kind string) bool {
+	if len(d.ScheduleKinds) == 0 {
+		return slices.Contains(AdminScheduleKinds, kind)
+	}
+	return slices.Contains(d.ScheduleKinds, kind)
+}
+
+// offeredKinds returns the timing kinds admins may give schedules of the
+// task (TaskInfo.ScheduleKinds).
+func (d *Definition) offeredKinds() []string {
+	if len(d.ScheduleKinds) == 0 {
+		return slices.Clone(AdminScheduleKinds)
+	}
+	return slices.Clone(d.ScheduleKinds)
+}
 
 // Catalog holds task definitions. The package-level Register uses the
 // default catalogue; tests build their own.
@@ -373,6 +400,11 @@ func normalizeDefinition(def *Definition) error {
 			}
 		default:
 			return fmt.Errorf("param field %q: unknown kind %q", f.Key, f.Kind)
+		}
+	}
+	for _, k := range def.ScheduleKinds {
+		if !slices.Contains(AdminScheduleKinds, k) {
+			return fmt.Errorf("schedule kind %q cannot be offered", k)
 		}
 	}
 	switch def.Locality {
