@@ -129,7 +129,11 @@ func TestLandmarksPhase_FailureIsRecorded(t *testing.T) {
 	if row.State != ArtifactFailed || row.Error == nil || row.Error.Code != CodeLandmarksFailed || row.InputVersion == nil {
 		t.Fatalf("row %+v", row)
 	}
-	// Same tiles: the next attempt resumes.
+	if n := landmarkFailures(row.Error); n != 1 {
+		t.Fatalf("failures %d", n)
+	}
+	// Same tiles: the next attempt, a night later, resumes.
+	ageLandmarkFailure(t, e.h.tx, 13*time.Hour)
 	lm.err = nil
 	if w, err := phase(context.Background(), e.h.rep, map[CellKind]bool{}); !w || err != nil || lm.opts[1].Fresh {
 		t.Fatalf("retry: %v %v fresh %v", w, err, lm.opts[1].Fresh)
@@ -353,5 +357,15 @@ func TestSteps_PrepareRunRemovesRoutingTemps(t *testing.T) {
 		if fileGone(t, p) {
 			t.Errorf("%s removed", p)
 		}
+	}
+}
+
+// ageLandmarkFailure moves the time of the landmark row's failure back by d.
+func ageLandmarkFailure(t *testing.T, q Querier, d time.Duration) {
+	t.Helper()
+	if _, err := q.Exec(context.Background(), `UPDATE geo_artifacts
+		SET error = jsonb_set(error, '{at}', to_jsonb((error->>'at')::timestamptz - $1::float8 * interval '1 second'))
+		WHERE kind = 'routing_landmarks'`, d.Seconds()); err != nil {
+		t.Fatal(err)
 	}
 }

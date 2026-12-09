@@ -15,14 +15,22 @@
 // Deployments that run geodata jobs need one of the two; a parent-death signal
 // is not used because the kernel sends it when the starting thread exits, not
 // the process.
+//
+// Every tool gets the highest out-of-memory score (OOMScoreAdj): when the
+// memory limit the tools share with the API process is exhausted, the kernel
+// ends the tool, whose work fails and is retried, instead of the API process.
 package extproc
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -92,6 +100,72 @@ func Command(ctx context.Context, name string, args ...string) *Cmd {
 	}
 	c.WaitDelay = delay
 	return c
+}
+
+// OOMScoreAdj is the oom_score_adj every tool gets right after its start
+// (the highest value): under memory pressure the kernel picks the tool
+// before the API process. Raising the value needs no privilege; a process
+// that has it already (inherited) keeps it.
+const OOMScoreAdj = 1000
+
+// oomScorePath returns the oom_score_adj file of pid; tests replace it.
+var oomScorePath = func(pid int) string { return "/proc/" + strconv.Itoa(pid) + "/oom_score_adj" }
+
+// oomWarnOnce limits the warning about an oom_score_adj that cannot be set
+// to one per process; later failures are logged at debug level.
+var oomWarnOnce sync.Once
+
+// Start starts the command like exec.Cmd.Start and raises the tool's
+// oom_score_adj to OOMScoreAdj. A failure to raise it is logged; the tool
+// runs all the same.
+func (c *Cmd) Start() error {
+	if err := c.Cmd.Start(); err != nil {
+		return err
+	}
+	if err := raiseOOMScore(c.Process.Pid); err != nil {
+		logged := false
+		oomWarnOnce.Do(func() {
+			slog.Warn("extproc: raising the out-of-memory score of a tool failed; the kernel may pick the API process first",
+				"tool", c.Path, "error", err)
+			logged = true
+		})
+		if !logged {
+			slog.Debug("extproc: raising the out-of-memory score of a tool failed", "tool", c.Path, "error", err)
+		}
+	}
+	return nil
+}
+
+// raiseOOMScore sets the oom_score_adj of pid to OOMScoreAdj unless it is
+// there already. The tool may have exited in between: a missing file is no
+// error.
+func raiseOOMScore(pid int) error {
+	path := oomScorePath(pid)
+	cur, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(string(cur))); err == nil && n >= OOMScoreAdj {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(strconv.Itoa(OOMScoreAdj)); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return f.Close()
 }
 
 // Run starts the command and waits for it (see Wait).

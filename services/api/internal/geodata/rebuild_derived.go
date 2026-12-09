@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -49,11 +51,14 @@ func NewDerivedRebuilder(cfg RebuildDerivedConfig) *DerivedRebuilder {
 }
 
 // RebuildDerivedDefinition returns the catalogue entry of
-// geodata.rebuild_derived: under the policy monthly it adds
-// rebuild_outdated to the areas with outdated derived cells and requests an
-// automatic run of geodata.reconcile; under any other policy a run does
-// nothing (the schedule stays, the policy is the one switch). No resource:
-// it only edits rows. Built-in monthly on day 1 at 02:00, seeded enabled.
+// geodata.rebuild_derived: it adds rebuild_outdated to the areas with
+// outdated derived cells and requests an automatic run of
+// geodata.reconcile. The scheduled run does so under the policy monthly
+// only; under any other policy it does nothing (the schedule stays, the
+// policy is the one switch). A run an admin starts does so under every
+// policy: it is how outdated cells are rebuilt without the forced rebuild
+// of every cell. No resource: it only edits rows. Built-in monthly on day 1
+// at 02:00, seeded enabled.
 func RebuildDerivedDefinition(r *DerivedRebuilder, gate *AdoptionGate) tasks.Definition {
 	return tasks.Definition{
 		Key:          RebuildDerivedKey,
@@ -74,15 +79,17 @@ func RebuildDerivedDefinition(r *DerivedRebuilder, gate *AdoptionGate) tasks.Def
 }
 
 // Run marks the areas with outdated derived cells and requests an automatic
-// reconcile run, when the policy is monthly; otherwise it returns at once.
-// The areas get no manual marker, also when an admin started this run: the
-// work waits for the maintenance window like any automatic work.
+// reconcile run, when the policy is monthly or an admin started the run;
+// otherwise it returns at once. The areas get no manual marker, also when an
+// admin started this run: the work waits for the maintenance window like
+// any automatic work (the area action RequestRebuildOutdated starts it at
+// once for one area).
 func (r *DerivedRebuilder) Run(ctx context.Context, rc tasks.RunContext) error {
 	p := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload}
 	if r.cfg.Policy != nil {
 		p = r.cfg.Policy()
 	}
-	if !p.Monthly() {
+	if !p.Monthly() && !rc.AdminRequested() {
 		slog.Info("geodata: derived data rebuild skipped, policy is not monthly", "policy", p.DerivedRebuild)
 		return nil
 	}
@@ -189,4 +196,31 @@ func areaDerivedDue(ctx context.Context, q Querier, env VersionEnv, p Policy, a 
 		}
 	}
 	return false, nil
+}
+
+// RequestRebuildOutdated is the area action "rebuild outdated cells": it
+// adds rebuild_outdated and bumps the revision, under every policy, so that
+// the area's outdated derived cells are built again (and, with downloaded
+// segments, its segments checked against upstream) without the forced
+// rebuild of every cell that RequestRebuild asks for. Like the other admin
+// actions it sets the manual marker. ErrNothingToBuild for an area without
+// coverage, routing tiles or BRouter routing (downloaded segments are
+// checked upstream, built ones compared with their inputs); ErrAreaWorking
+// while a running attempt holds rebuild_outdated already.
+func RequestRebuildOutdated(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
+		if err := notDeleting(a); err != nil {
+			return actionResult{}, err
+		}
+		if !HasDerivedData(*a, true) {
+			return actionResult{}, ErrNothingToBuild
+		}
+		if err := refuseReRequest(ctx, tx, a, OpRebuildOutdated, false); err != nil {
+			return actionResult{}, err
+		}
+		res := actionResult{addOps: []Op{OpRebuildOutdated}, work: true}
+		// A waiting op is not bumped again (as MarkOutdatedAreas).
+		res.bump = !a.HasOp(OpRebuildOutdated)
+		return res, nil
+	})
 }
