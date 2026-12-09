@@ -8435,7 +8435,6 @@
       "scopeLabel": "Cosa ricalcolare?",
       "processing": "Elaborazione...",
       "startButton": "Rielabora",
-      "processedResult": "{{processed}} / {{total}} elaborati",
       "errorCount_one": "{{count}} errore",
       "errorCount_other": "{{count}} errori",
       "confirmTitle": "Rielaborare le attività?",
@@ -8465,13 +8464,11 @@
         "strengthTraining": "Forza"
       },
       "toasts": {
-        "startedTitle": "Elaborazione avviata",
-        "startedMessage_one": "{{count}} attività viene rielaborata.",
-        "startedMessage_other": "{{count}} attività vengono rielaborate.",
-        "alreadyRunningTitle": "Job già in esecuzione",
-        "alreadyRunningMessage": "Un job Recompute è già attivo.",
+        "alreadyRunningTitle": "Rielaborazione già in corso",
+        "alreadyRunningMessage": "Una rielaborazione è già in attesa o in corso. Avvia la prossima quando è terminata.",
         "requestedTitle": "Rielaborazione richiesta",
-        "requestedMessage": "L'esecuzione parte non appena il server ha capacità libera. Puoi seguirne l'avanzamento nei job."
+        "requestedMessage": "L'esecuzione parte non appena il server ha capacità libera. Puoi seguirne l'avanzamento nei job.",
+        "startFailedTitle": "Non è stato possibile avviare la rielaborazione"
       },
       "run": {
         "done": "Rielaborate: {{processed}} su {{total}}. Non riuscite: {{failed}}.",
@@ -8482,7 +8479,26 @@
       "planOnce": "Pianifica una volta …",
       "planRecurring": "Pianifica regolarmente …",
       "planOnceTitle": "Pianifica la rielaborazione una volta",
-      "planRecurringTitle": "Pianifica la rielaborazione regolarmente"
+      "planRecurringTitle": "Pianifica la rielaborazione regolarmente",
+      "status": {
+        "title": "Rielaborazione",
+        "waitingHint": "Parte non appena il server ha capacità libera. Di solito bastano pochi secondi; se sono in corso altre rielaborazioni, attende che una finisca.",
+        "running": "in corso – {{processed}} su {{total}} elaborate",
+        "runningPreparing": "in corso – ricerca delle attività …",
+        "completed": "completata",
+        "failed": "non riuscita"
+      },
+      "planDialog": {
+        "onceDescription": "La rielaborazione viene eseguita una volta all'ora scelta, con le impostazioni di questa pagina.",
+        "recurringDescription": "La rielaborazione viene eseguita regolarmente con le impostazioni di questa pagina.",
+        "zone": "Fuso orario: {{zone}}",
+        "submit": "Pianifica"
+      },
+      "planned": {
+        "title": "Rielaborazione pianificata",
+        "onceMessage": "Avvio: {{time}}. La trovi nel Workshop in «{{page}}».",
+        "recurringMessage": "Trovi la pianificazione nel Workshop in «{{page}}»."
+      }
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} registrazione",

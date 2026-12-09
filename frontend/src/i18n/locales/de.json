@@ -8435,7 +8435,6 @@
       "scopeLabel": "Was neu berechnen?",
       "processing": "Verarbeite...",
       "startButton": "Neu verarbeiten",
-      "processedResult": "{{processed}} / {{total}} verarbeitet",
       "errorCount_one": "{{count}} Fehler",
       "errorCount_other": "{{count}} Fehler",
       "confirmTitle": "Aktivitäten neu verarbeiten?",
@@ -8465,13 +8464,11 @@
         "strengthTraining": "Kraft"
       },
       "toasts": {
-        "startedTitle": "Verarbeitung gestartet",
-        "startedMessage_one": "{{count}} Aktivität wird neu verarbeitet.",
-        "startedMessage_other": "{{count}} Aktivitäten werden neu verarbeitet.",
-        "alreadyRunningTitle": "Job läuft bereits",
-        "alreadyRunningMessage": "Ein Recompute-Job ist bereits aktiv.",
+        "alreadyRunningTitle": "Neuverarbeitung läuft bereits",
+        "alreadyRunningMessage": "Es wartet oder läuft schon eine Neuverarbeitung. Starte die nächste, wenn sie fertig ist.",
         "requestedTitle": "Neu verarbeiten angefordert",
-        "requestedMessage": "Der Lauf beginnt, sobald der Server Kapazität frei hat. Den Fortschritt siehst du bei den Jobs."
+        "requestedMessage": "Der Lauf beginnt, sobald der Server Kapazität frei hat. Den Fortschritt siehst du bei den Jobs.",
+        "startFailedTitle": "Neuverarbeitung konnte nicht gestartet werden"
       },
       "run": {
         "done": "Neu verarbeitet: {{processed}} von {{total}}. Fehlgeschlagen: {{failed}}.",
@@ -8482,7 +8479,26 @@
       "planOnce": "Einmalig planen …",
       "planRecurring": "Regelmäßig planen …",
       "planOnceTitle": "Neu verarbeiten einmalig planen",
-      "planRecurringTitle": "Neu verarbeiten regelmäßig planen"
+      "planRecurringTitle": "Neu verarbeiten regelmäßig planen",
+      "status": {
+        "title": "Neuverarbeitung",
+        "waitingHint": "Sie beginnt, sobald der Server Kapazität frei hat. Meist dauert das nur einige Sekunden; laufen gerade andere Neuverarbeitungen, wartet sie, bis eine fertig ist.",
+        "running": "läuft – {{processed}} von {{total}} verarbeitet",
+        "runningPreparing": "läuft – Aktivitäten werden gesucht …",
+        "completed": "abgeschlossen",
+        "failed": "fehlgeschlagen"
+      },
+      "planDialog": {
+        "onceDescription": "Die Neuverarbeitung läuft einmal zum gewählten Zeitpunkt, mit den Einstellungen dieser Seite.",
+        "recurringDescription": "Die Neuverarbeitung läuft regelmäßig mit den Einstellungen dieser Seite.",
+        "zone": "Zeitzone: {{zone}}",
+        "submit": "Planen"
+      },
+      "planned": {
+        "title": "Neuverarbeitung geplant",
+        "onceMessage": "Start: {{time}}. Du findest sie in der Werkstatt unter „{{page}}“.",
+        "recurringMessage": "Du findest den Zeitplan in der Werkstatt unter „{{page}}“."
+      }
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} Aufnahme",
