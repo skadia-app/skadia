@@ -141,7 +141,7 @@ func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
 	sctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
 	me := e.cfg.WorkerID
-	vols := e.cfg.Volumes
+	vols := e.currentVolumes()
 	if vols == nil {
 		vols = []string{}
 	}
