@@ -46,20 +46,30 @@ func (e *CleanupError) Error() string {
 }
 
 // Messages the cleanup phase reports in the run. When both apply, the kept
-// message is reported last and stays on the run.
+// message is reported last and stays on the run. Params are made for a
+// translated text: kinds come as codes with the i18n key of their label
+// (kind_key), counts as count (for plural forms), and the error of the
+// operating system as detail, which belongs beside the text, not into it.
 const (
 	// MessageCleanupSkippedDesired: cells that became desired after the
 	// request; their request was taken back. Params: cells (kind/cell, comma
 	// separated), count.
 	MessageCleanupSkippedDesired = "geodata.cleanup.skipped_desired"
 	// MessageCleanupFilesKept: cells whose files could not be deleted; their
-	// row and request stay for the next run. Params: cells, count, error
+	// row and request stay for the next run. Params: cells, count, detail
 	// (the first error).
 	MessageCleanupFilesKept = "geodata.cleanup.files_kept"
 	// MessageCleanupIntermediateKept: an intermediate kind that could not be
-	// deleted completely. Params: kind, error.
+	// deleted completely. Params: kind, kind_key (IntermediateLabelKey),
+	// count (files left; 0 when the directory is not available), detail.
 	MessageCleanupIntermediateKept = "geodata.cleanup.intermediate_kept"
 )
+
+// IntermediateLabelKey returns the i18n key of the label of an intermediate
+// kind, for message params.
+func IntermediateLabelKey(kind string) string {
+	return "geodata.cleanup.intermediate." + kind + ".label"
+}
 
 // cleanupCellKinds are the kinds whose cells can be deleted: the grids with
 // files of their own (routing_landmarks has none; its data lives inside the
@@ -359,7 +369,7 @@ func (c *Cleanup) cleanupCells(ctx context.Context, rep tasks.Reporter, flagged 
 		rep.SetMessage(MessageCleanupSkippedDesired, map[string]any{"cells": strings.Join(skipped, ", "), "count": len(skipped)})
 	}
 	if len(kept) > 0 {
-		rep.SetMessage(MessageCleanupFilesKept, map[string]any{"cells": strings.Join(kept, ", "), "count": len(kept), "error": firstErr.Error()})
+		rep.SetMessage(MessageCleanupFilesKept, map[string]any{"cells": strings.Join(kept, ", "), "count": len(kept), "detail": firstErr.Error()})
 	}
 	return deleted, nil
 }
@@ -536,7 +546,9 @@ func (c *Cleanup) cleanupRequestedIntermediate(ctx context.Context, rep tasks.Re
 		removed += res.Files
 		if err != nil {
 			slog.Warn("geodata: intermediate files not deleted", "kind", kind, "error", err)
-			rep.SetMessage(MessageCleanupIntermediateKept, map[string]any{"kind": kind, "error": err.Error()})
+			rep.SetMessage(MessageCleanupIntermediateKept, map[string]any{
+				"kind": kind, "kind_key": IntermediateLabelKey(kind), "count": res.Left, "detail": err.Error(),
+			})
 			if ctx.Err() != nil || !res.Done {
 				continue
 			}
@@ -556,6 +568,7 @@ type IntermediateResult struct {
 	Kind  string
 	Files int   // files removed
 	Bytes int64 // bytes freed
+	Left  int   // files that could not be removed
 	// Done is true when every file of the kind was handled: the request can
 	// be taken back. False when the directory is not configured or missing,
 	// or files could not be deleted.
@@ -641,6 +654,7 @@ func (c *Cleanup) CleanupIntermediate(ctx context.Context, kind string) (Interme
 		if err != nil {
 			errs = append(errs, err)
 			failed[id] = true
+			res.Left++
 			continue
 		}
 		res.Files++
