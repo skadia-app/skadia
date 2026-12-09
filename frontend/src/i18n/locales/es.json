@@ -10936,6 +10936,16 @@
         "area_deleting": "La zona se está quitando; sus celdas ya no se reconstruyen.",
         "nothing_to_build": "La zona no tiene datos que reconstruir: ni datos del entorno ni datos de enrutamiento."
       }
+    },
+    "landmarks": {
+      "label": "Puntos de referencia del enrutamiento:",
+      "current": "actualizados, calculados el {{time}}.",
+      "currentNoTime": "actualizados.",
+      "outdated": "desactualizados porque han cambiado datos de enrutamiento. Una ejecución automática en la ventana de mantenimiento los vuelve a calcular.",
+      "failed": "El cálculo ha fallado.",
+      "failuresInRow_one": "{{count}} fallo hasta ahora.",
+      "failuresInRow_other": "{{count}} fallos seguidos.",
+      "retryAt": "Próximo intento no antes del {{time}}."
     }
   }
 }

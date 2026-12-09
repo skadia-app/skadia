@@ -392,6 +392,28 @@ describe('AdminDataSubTab', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('shows the state of the landmark data when the server reports it', async () => {
+    mocks.storage = {
+      ...storage,
+      landmarks: {
+        state: 'failed',
+        outdated: false,
+        error: { code: 'routing_landmarks_failed', params: { failures: 1 } },
+      },
+    }
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByTestId('landmarks-status')).toHaveTextContent(
+      /^Routing-Landmarken: Das Berechnen der Landmarken ist fehlgeschlagen\./,
+    )
+  })
+
+  it('shows no landmark state on a server without it', async () => {
+    mocks.storage = storage
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    expect(screen.queryByTestId('landmarks-status')).not.toBeInTheDocument()
+  })
+
   it('shows the extracts of rectangle areas in the storage details', async () => {
     mocks.storage = storageWithCleanup()
     render(<AdminDataSubTab />, { wrapper })

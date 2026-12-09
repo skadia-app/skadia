@@ -394,6 +394,18 @@ export interface GeoIntermediateRequest {
   bytes: number
 }
 
+/** State of the landmark data (GET /admin/geodata/storage, `landmarks`). */
+export interface GeoLandmarks {
+  state: 'present' | 'failed'
+  /** The routing tiles changed since the data was computed. */
+  outdated: boolean
+  built_at?: string | null
+  /** Last failure; params.failures counts the failures on the same tiles. */
+  error?: GeoErrorInfo | null
+  /** After repeated failures the next attempt waits until then. */
+  retry_at?: string | null
+}
+
 export interface GeoStorage {
   filesystems: GeoStorageFilesystem[]
   kinds: { kind: string; count: number; bytes: number }[]
@@ -407,6 +419,11 @@ export interface GeoStorage {
   intermediate?: GeoIntermediate[]
   /** OSM rows that belong to no region (imports without a region). */
   unassigned_osm_rows: number
+  /**
+   * State of the landmark data the route planner computes over all routing
+   * tiles; null while there is none. Absent on older servers.
+   */
+  landmarks?: GeoLandmarks | null
   /**
    * The existing geodata of the server has been taken over into areas.
    * Until then areas cannot be added or changed. Absent on servers that

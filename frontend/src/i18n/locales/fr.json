@@ -10936,6 +10936,16 @@
         "area_deleting": "La zone est en cours de suppression ; ses cellules ne sont plus reconstruites.",
         "nothing_to_build": "La zone n’a aucune donnée à reconstruire : ni données d’environnement ni données de routage."
       }
+    },
+    "landmarks": {
+      "label": "Repères de routage :",
+      "current": "à jour, calculés le {{time}}.",
+      "currentNoTime": "à jour.",
+      "outdated": "obsolètes, car des données de routage ont changé. Une exécution automatique pendant la fenêtre de maintenance les recalcule.",
+      "failed": "Le calcul a échoué.",
+      "failuresInRow_one": "{{count}} échec jusqu’ici.",
+      "failuresInRow_other": "{{count}} échecs de suite.",
+      "retryAt": "Prochaine tentative au plus tôt le {{time}}."
     }
   }
 }

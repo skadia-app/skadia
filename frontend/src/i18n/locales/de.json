@@ -10936,6 +10936,16 @@
         "area_deleting": "Das Gebiet wird gerade entfernt; seine Zellen werden nicht mehr neu gebaut.",
         "nothing_to_build": "Das Gebiet hat keine Daten, die neu gebaut werden: weder Umgebungsdaten noch Routing-Daten."
       }
+    },
+    "landmarks": {
+      "label": "Routing-Landmarken:",
+      "current": "aktuell, berechnet am {{time}}.",
+      "currentNoTime": "aktuell.",
+      "outdated": "veraltet, weil sich Routing-Daten geändert haben. Ein automatischer Lauf im Wartungsfenster berechnet sie neu.",
+      "failed": "Das Berechnen ist fehlgeschlagen.",
+      "failuresInRow_one": "Bisher {{count}} Fehlschlag.",
+      "failuresInRow_other": "{{count}} Fehlschläge hintereinander.",
+      "retryAt": "Nächster Versuch frühestens {{time}}."
     }
   }
 }

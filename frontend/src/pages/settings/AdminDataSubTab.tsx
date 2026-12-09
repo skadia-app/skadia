@@ -15,6 +15,7 @@ import AreaDialog, { fitPrefillRectangle, type PrefillOrigin, type PresetKey } f
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
+import LandmarksStatus from '@/components/geodata/LandmarksStatus'
 import StorageSummary from '@/components/geodata/StorageSummary'
 import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
 import UnassignedDataPanel from '@/components/geodata/UnassignedDataPanel'
@@ -706,6 +707,8 @@ export default function AdminDataSubTab() {
             timeZone={tasksTimeZone}
           />
         )}
+
+        <LandmarksStatus landmarks={storage?.landmarks} />
 
         {schedules !== undefined && areas.some(a => a.features.includes('osm_data')) && (
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
