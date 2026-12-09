@@ -139,6 +139,16 @@ export function isValidTimeZone(zone: string): boolean {
   }
 }
 
+/** The browser's time zone, UTC when it has none the scheduler knows. */
+export function browserTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return zone && isValidTimeZone(zone) ? zone : 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
 /** IANA zones offered by the browser, with UTC guaranteed to be present. */
 export function supportedTimeZones(): string[] {
   let zones: string[] = []

@@ -386,6 +386,12 @@ export const userTaskScheduleClient: TaskScheduleClient<UserScheduleParams> = {
   preview: previewUserTaskSchedule,
 }
 
+/** Key of the recompute job users schedule. */
+export const RECOMPUTE_TASK_KEY = 'activities.recompute'
+
+/** Query key of the user's own schedules; refreshed after a schedule was planned. */
+export const USER_TASK_SCHEDULES_QUERY_KEY = ['user-task-schedules'] as const
+
 // ── Errors ──────────────────────────────────────────────────────────────
 
 /** Error code of a failed task API call (`error` or `code` of the JSON body), e.g. `not_running`. */
@@ -414,8 +420,6 @@ export const USER_TASK_ERROR_CODES = [
   'event_schedule_exists',
   'rate_limited',
 ] as const
-
-export type UserTaskErrorCode = (typeof USER_TASK_ERROR_CODES)[number]
 
 /** i18n key and params of an error text. */
 export interface TaskErrorText {

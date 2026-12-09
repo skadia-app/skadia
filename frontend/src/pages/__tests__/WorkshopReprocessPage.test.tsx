@@ -47,7 +47,10 @@ vi.mock('@/lib/toast', async importOriginal => ({
   useToast: () => ({ addToast: addToastMock, removeToast: vi.fn(), clearGroup: vi.fn(), toasts: [] }),
 }))
 
-import WorkshopReprocessPage, { RECOMPUTE_STATUS_POLL_MS } from '../WorkshopReprocessPage'
+import WorkshopReprocessPage, {
+  RECOMPUTE_STATUS_ERROR_POLL_MS,
+  RECOMPUTE_STATUS_POLL_MS,
+} from '../WorkshopReprocessPage'
 
 function makeActivity(id: string, title: string): Activity {
   return {
@@ -276,6 +279,120 @@ describe('WorkshopReprocessPage start', () => {
         'Zu viele Aktivitäten ließen sich nicht neu verarbeiten (5 von 10), daher gilt der Lauf als fehlgeschlagen.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('shows a stopped run as cancelled, not as a failure', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue({ ...running(), status: 'failed', message_code: 'cancelled' })
+    await startFromConfirm()
+
+    expect(await screen.findByText('abgebrochen')).toBeInTheDocument()
+    expect(screen.queryByText('fehlgeschlagen')).not.toBeInTheDocument()
+    expect(screen.getByRole('status').className).not.toMatch(/red/)
+  })
+
+  it('names the reason when the scheduler ended a run', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue({ ...running(), status: 'failed', message_code: 'timeout' })
+    await startFromConfirm()
+
+    expect(await screen.findByText('fehlgeschlagen')).toBeInTheDocument()
+    expect(screen.getByText('Zeitlimit überschritten')).toBeInTheDocument()
+  })
+
+  it('shows a skipped run with its reason', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue({
+      ...running({ processed: 0, total: 0 }),
+      status: 'skipped',
+      message_code: 'no_matching_scope',
+    })
+    await startFromConfirm()
+
+    expect(await screen.findByText('übersprungen')).toBeInTheDocument()
+    expect(screen.getByText(/Der gewählte Umfang nutzt keine Kartendaten/)).toBeInTheDocument()
+    expect(screen.queryByText('abgeschlossen')).not.toBeInTheDocument()
+    expect(screen.queryByText('fehlgeschlagen')).not.toBeInTheDocument()
+  })
+
+  it('does not poll while nothing runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalledTimes(1))
+
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_ERROR_POLL_MS * 2))
+
+    expect(fetchRecomputeStatusMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the stale progress when a refresh fails, says so, and tries again slowly', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fetchRecomputeStatusMock.mockResolvedValueOnce(running()).mockRejectedValue(new ApiError(500, ''))
+    renderPage()
+    expect(await screen.findByText('läuft – 3 von 10 verarbeitet')).toBeInTheDocument()
+
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Der Stand der Neuverarbeitung konnte nicht geladen werden.')
+    expect(screen.queryByText('läuft – 3 von 10 verarbeitet')).not.toBeInTheDocument()
+    // Backs off: the next try comes after the long interval, not the short one.
+    const calls = fetchRecomputeStatusMock.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS * 3))
+    expect(fetchRecomputeStatusMock).toHaveBeenCalledTimes(calls)
+    fetchRecomputeStatusMock.mockResolvedValue(running({ processed: 7 }))
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_ERROR_POLL_MS))
+    expect(await screen.findByText('läuft – 7 von 10 verarbeitet')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('retries the status on request', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fetchRecomputeStatusMock.mockResolvedValueOnce(running()).mockRejectedValueOnce(new ApiError(500, ''))
+    renderPage()
+    expect(await screen.findByText('läuft – 3 von 10 verarbeitet')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(RECOMPUTE_STATUS_POLL_MS))
+    const alert = await screen.findByRole('alert')
+    fetchRecomputeStatusMock.mockResolvedValue(running({ processed: 8 }))
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Erneut versuchen' }))
+
+    expect(await screen.findByText('läuft – 8 von 10 verarbeitet')).toBeInTheDocument()
+  })
+
+  it('names a feature the server lacks when the start is refused', async () => {
+    startRecomputeAllMock.mockRejectedValue(
+      new ApiError(503, '', { code: 'feature_unavailable', detail: 'feature surface_enrichment is unavailable' }),
+    )
+    renderPage()
+    await startFromConfirm()
+    await waitFor(() =>
+      expect(addToastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: 'Diese Funktion ist auf diesem Server gerade nicht verfügbar. Wähle einen anderen Umfang.',
+        }),
+      ),
+    )
+  })
+
+  it('names an invalid selection when the start is refused with a 400', async () => {
+    startRecomputeAllMock.mockRejectedValue(new ApiError(400, '', { detail: 'invalid filter: too many ids' }))
+    renderPage()
+    await startFromConfirm()
+    await waitFor(() =>
+      expect(addToastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Die Auswahl ist ungültig oder zu groß. Wähle weniger Aktivitäten oder einen anderen Filter.',
+        }),
+      ),
+    )
   })
 
   it('reports a refused start', async () => {

@@ -8,6 +8,7 @@ import {
   getCancelErrorToast,
   getDisabledReason,
   getFailure,
+  getRecomputeStartErrorText,
   getRunMessage,
   getRunNote,
   getScheduleFailure,
@@ -42,6 +43,8 @@ const API_ERROR_CODES = [
   'engine_unavailable',
   'body_too_large',
   'schedule_kind_not_offered',
+  'feature_unavailable',
+  'invalid_selection',
 ]
 
 function apiError(status: number, code: string): ApiError {
@@ -66,6 +69,26 @@ describe('admin API error texts', () => {
     )
     expect(getTaskApiErrorText(apiError(400, 'something_new'))).toBe('Unerwarteter Fehler. Bitte versuche es erneut.')
     expect(getTaskApiErrorText(new Error('Failed to fetch'))).toBe('Unerwarteter Fehler. Bitte versuche es erneut.')
+  })
+})
+
+describe('recompute start error texts', () => {
+  it('names a missing feature, an invalid selection and any code with a text', () => {
+    expect(getRecomputeStartErrorText(new ApiError(503, '', { code: 'feature_unavailable' }))).toBe(
+      'Diese Funktion ist auf diesem Server gerade nicht verfügbar. Wähle einen anderen Umfang.',
+    )
+    expect(getRecomputeStartErrorText(new ApiError(400, '', { detail: 'invalid filter' }))).toBe(
+      'Die Auswahl ist ungültig oder zu groß. Wähle weniger Aktivitäten oder einen anderen Filter.',
+    )
+    expect(getRecomputeStartErrorText(apiError(503, 'engine_unavailable'))).toBe(
+      'Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.',
+    )
+  })
+
+  it('has no specific text for errors without a reason of their own', () => {
+    expect(getRecomputeStartErrorText(new ApiError(500, ''))).toBeNull()
+    expect(getRecomputeStartErrorText(apiError(409, 'something_new'))).toBeNull()
+    expect(getRecomputeStartErrorText(new Error('Failed to fetch'))).toBeNull()
   })
 })
 
