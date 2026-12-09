@@ -1,5 +1,6 @@
 import { i18n } from '@/i18n/i18n'
 import type { ActiveJob } from '@/api/jobs'
+import { prepareMessageParams } from '@/lib/messageParams'
 
 export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   osm_import: 'osmImport',
@@ -128,10 +129,11 @@ export function getJobPhaseLabel(phase: string): string {
 }
 
 export function getJobMessageLabel(job: Pick<ActiveJob, 'message_code' | 'params'>): string | null {
-  if (!job.message_code || !i18n.exists(job.message_code)) {
-    return null
-  }
-  return i18n.t(job.message_code, job.params ?? {})
+  if (!job.message_code) return null
+  const params = prepareMessageParams(job.params).params
+  // With the params: a text with plural forms only exists for a count.
+  if (!i18n.exists(job.message_code, params)) return null
+  return i18n.t(job.message_code, params)
 }
 
 export function getJobNotificationTitle(

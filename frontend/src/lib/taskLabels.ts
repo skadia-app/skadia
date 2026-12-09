@@ -1,5 +1,6 @@
 // Localized labels and formatting for the admin tasks view.
 import { i18n } from '@/i18n/i18n'
+import { prepareMessageParams } from '@/lib/messageParams'
 import {
   taskApiErrorCode,
   type ScheduleTiming,
@@ -84,11 +85,31 @@ export function getDisabledReason(task: Pick<TaskDefinition, 'disabled_reason' |
 
 function messageFromCode(code: string, params?: Record<string, unknown> | null): string | null {
   if (!code) return null
+  const prepared = prepareMessageParams(params).params
   // Full i18n keys (as written by the job pipelines) first, then the engine's bare codes.
-  if (code.includes('.') && i18n.exists(code)) return i18n.t(code, params ?? {})
+  // The params go to exists as well: a text with plural forms only exists for a count.
+  if (code.includes('.') && i18n.exists(code, prepared)) return i18n.t(code, prepared)
   const engineKey = `tasks.messages.${code}`
-  if (i18n.exists(engineKey)) return i18n.t(engineKey, params ?? {})
+  if (i18n.exists(engineKey, prepared)) return i18n.t(engineKey, prepared)
   return null
+}
+
+/** A run's own message as text, with its untranslated technical detail apart. */
+export interface RunMessage {
+  text: string
+  detail: string | null
+}
+
+/**
+ * Message a run left (e.g. files a cleanup kept), localized; null when the
+ * run has none or its code has no text. The technical detail (an operating
+ * system error) is never part of the text.
+ */
+export function getRunMessage(run: Pick<TaskRun, 'message_code' | 'params'> | null | undefined): RunMessage | null {
+  if (!run?.message_code) return null
+  const text = messageFromCode(run.message_code, run.params)
+  if (!text) return null
+  return { text, detail: prepareMessageParams(run.params).detail }
 }
 
 /**

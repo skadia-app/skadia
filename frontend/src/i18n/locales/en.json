@@ -10816,9 +10816,16 @@
         "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
         "confirm_required": "Deleting must be confirmed."
       },
-      "skipped_desired": "Not deleted because an area needs these cells now: {{cells}}",
-      "files_kept": "These cells could not be deleted; the next run tries again: {{cells}}. Error: {{error}}",
-      "intermediate_kept": "The intermediate files ({{kind}}) could not be deleted completely; the next run tries again. Error: {{error}}"
+      "skipped_desired_one": "One cell was not deleted because an area needs it now: {{cells}}",
+      "skipped_desired_other": "{{count}} cells were not deleted because an area needs them now: {{cells}}",
+      "files_kept_one": "One cell could not be deleted; the next run tries again: {{cells}}",
+      "files_kept_other": "{{count}} cells could not be deleted; the next run tries again: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: the directory is missing or not configured, so nothing was deleted. The deletion request stays; the next run tries again.",
+      "intermediate_kept_one": "{{kind}}: one file could not be deleted; the next run tries again.",
+      "intermediate_kept_other": "{{kind}}: {{count}} files could not be deleted; the next run tries again.",
+      "intermediate_changed_zero": "{{kind}}: deletion done. Confirmed files that are needed again or were already gone were left untouched.",
+      "intermediate_changed_one": "{{kind}}: deletion done as far as confirmed. One file ({{size}}) appeared after your confirmation and stays; delete it again if needed.",
+      "intermediate_changed_other": "{{kind}}: deletion done as far as confirmed. {{count}} files ({{size}}) appeared after your confirmation and stay; delete them again if needed."
     },
     "derivedSettings": {
       "rebuildLabel": "Rebuild derived data",

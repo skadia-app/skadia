@@ -6,6 +6,7 @@ import {
   formatRunTime,
   getCancelErrorToast,
   getDisabledReason,
+  getRunMessage,
   getRunStatusLabel,
   getSkipReasonText,
   getTaskApiErrorText,
@@ -150,5 +151,81 @@ describe('getDisabledReason', () => {
     expect(getDisabledReason({ disabled_reason_code: 'nope' }).text).toBe(
       'Durch die Serverkonfiguration ausgeschaltet.',
     )
+  })
+})
+
+describe('getRunMessage (cleanup messages)', () => {
+  const msg = (code: string, params: Record<string, unknown>) => getRunMessage({ message_code: code, params })
+
+  it('uses plural forms and keeps the operating system error out of the text', () => {
+    expect(
+      msg('geodata.cleanup.files_kept', { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' }),
+    ).toEqual({
+      text: 'Eine Zelle konnte nicht gelöscht werden; der nächste Lauf versucht es erneut: routing_tile/47_11',
+      detail: 'permission denied',
+    })
+    expect(msg('geodata.cleanup.files_kept', { cells: 'a, b', count: 2, detail: 'x' })?.text).toBe(
+      '2 Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: a, b',
+    )
+    expect(msg('geodata.cleanup.skipped_desired', { cells: 'a, b, c', count: 3 })).toEqual({
+      text: '3 Zellen wurden nicht gelöscht, weil ein Gebiet sie inzwischen braucht: a, b, c',
+      detail: null,
+    })
+  })
+
+  it('names an intermediate kind by its label, not by its code', () => {
+    const kept = msg('geodata.cleanup.intermediate_kept', {
+      kind: 'source',
+      kind_key: 'geodata.cleanup.intermediate.source.label',
+      count: 2,
+      detail: 'device busy',
+    })
+    expect(kept).toEqual({
+      text: 'Kartendateien ohne Gebiet: 2 Dateien konnten nicht gelöscht werden; der nächste Lauf versucht es erneut.',
+      detail: 'device busy',
+    })
+    expect(
+      msg('geodata.cleanup.intermediate_kept', {
+        kind: 'dem_source',
+        kind_key: 'geodata.cleanup.intermediate.dem_source.label',
+        count: 0,
+        detail: 'directory not configured',
+      })?.text,
+    ).toBe(
+      'Quelldateien der Höhendaten: Das Verzeichnis fehlt oder ist nicht eingerichtet, deshalb wurde nichts gelöscht. Die Löschanfrage bleibt bestehen; der nächste Lauf versucht es erneut.',
+    )
+  })
+
+  it('reports files that appeared after the confirmation with their size', () => {
+    const base = { kind: 'filtered', kind_key: 'geodata.cleanup.intermediate.filtered.label', gone: 0 }
+    expect(msg('geodata.cleanup.intermediate_changed', { ...base, count: 1, bytes: 2048 })?.text).toBe(
+      'Gefilterte Kartendateien: Löschen erledigt, soweit bestätigt. Eine Datei (2 KB) kam nach deiner Bestätigung hinzu und bleibt erhalten; lösche sie bei Bedarf erneut.',
+    )
+    expect(msg('geodata.cleanup.intermediate_changed', { ...base, count: 0, bytes: 0, gone: 2 })?.text).toBe(
+      'Gefilterte Kartendateien: Löschen erledigt. Bestätigte Dateien, die inzwischen wieder gebraucht werden oder schon fehlten, blieben unberührt.',
+    )
+  })
+
+  it('has every plural form of the cleanup messages in every locale', () => {
+    const forms: Record<string, string[]> = {
+      skipped_desired: ['one', 'other'],
+      files_kept: ['one', 'other'],
+      intermediate_kept: ['zero', 'one', 'other'],
+      intermediate_changed: ['zero', 'one', 'other'],
+    }
+    for (const [lang, catalog] of Object.entries(resources)) {
+      const cleanup = (catalog as { geodata: { cleanup: Record<string, unknown> } }).geodata.cleanup
+      for (const [code, suffixes] of Object.entries(forms)) {
+        for (const suffix of suffixes) {
+          expect(cleanup[`${code}_${suffix}`], `${lang}: ${code}_${suffix}`).toBeTruthy()
+          expect(String(cleanup[`${code}_${suffix}`]), `${lang}: ${code}_${suffix}`).not.toContain('{{error}}')
+        }
+      }
+    }
+  })
+
+  it('returns nothing for a run without a message or with an unknown code', () => {
+    expect(getRunMessage({ message_code: null, params: null })).toBeNull()
+    expect(getRunMessage({ message_code: 'geodata.cleanup.something_new', params: {} })).toBeNull()
   })
 })

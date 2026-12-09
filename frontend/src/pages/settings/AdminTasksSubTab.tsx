@@ -33,6 +33,7 @@ import {
   getCancelErrorToast,
   getDisabledReason,
   getFailureText,
+  getRunMessage,
   getRunStatusLabel,
   getScheduleFailureText,
   getSkipReasonText,
@@ -41,6 +42,7 @@ import {
   getTaskLabel,
   getTriggeredByLabel,
   runDisplayStatus,
+  type RunMessage,
 } from '@/lib/taskLabels'
 import {
   isValidWindow,
@@ -102,6 +104,21 @@ function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
   )
 }
 
+/** Note a run left (e.g. files a cleanup kept), with its technical detail as code. */
+function RunMessageNote({ message }: { message: RunMessage }) {
+  return (
+    <div className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+      {message.text}
+      {message.detail && (
+        <>
+          {' '}
+          <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{message.detail}</code>
+        </>
+      )}
+    </div>
+  )
+}
+
 // ── Scheduled list ───────────────────────────────────────────────────────────
 
 interface ScheduleRowProps {
@@ -137,6 +154,10 @@ function ScheduleRow({
   const taskOff = task?.enabled === false
   const failure = schedule.last_status === 'failed' ? getScheduleFailureText(schedule, lastRun) : null
   const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const note =
+    schedule.last_status === 'completed'
+      ? getRunMessage({ message_code: schedule.last_message_code ?? null, params: schedule.last_params ?? null })
+      : null
   const runNowBlocked = !schedule.enabled || taskOff || unavailable
 
   return (
@@ -178,6 +199,7 @@ function ScheduleRow({
         )}
         {failure && <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">{failure}</div>}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
+        {note && <RunMessageNote message={note} />}
         {(runNowState || schedule.rerun_requested) && (
           <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
             {runNowState === 'requested'
@@ -821,6 +843,7 @@ export default function AdminTasksSubTab() {
                 const status = runDisplayStatus(run)
                 const failure = run.status === 'failed' ? getFailureText(run) : null
                 const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
+                const note = status === 'completed' ? getRunMessage(run) : null
                 const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
                 return (
                   <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
@@ -837,6 +860,7 @@ export default function AdminTasksSubTab() {
                       {skipNote && (
                         <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>
                       )}
+                      {note && <RunMessageNote message={note} />}
                       {cancelling && (
                         <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                           {t('tasks.cancel.requested')}
