@@ -3156,6 +3156,8 @@
       "rulesCouldNotBeEvaluated": "Regeln konnten nicht ausgewertet werden",
       "ruleCouldNotBeEvaluated": "Regel konnte nicht ausgewertet werden",
       "deleteFailed": "Regel konnte nicht gelöscht werden",
+      "saveFailed": "Regel konnte nicht gespeichert werden",
+      "scheduleUnavailable": "Der gewählte Zeitplan ist nicht mehr verfügbar. Wähle in der Aktion „Geplante Aufgabe“ einen anderen Zeitplan.",
       "ruleWillBeApplied": "Regel \"{{name}}\" wird angewendet",
       "backfillFailed": "Backfill fehlgeschlagen",
       "ruleCouldNotBeApplied": "Regel konnte nicht angewendet werden"

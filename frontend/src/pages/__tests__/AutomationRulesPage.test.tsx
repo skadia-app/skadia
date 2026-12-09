@@ -4,9 +4,10 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
-import { dryRunAllRules } from '@/api/rules'
+import { ApiError } from '@/api/client'
+import { dryRunAllRules, updateRule } from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
-import { ToastProvider } from '@/lib/toast'
+import { ToastProvider, useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
 
 const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' | 'imperial' }))
@@ -95,6 +96,17 @@ function rule(overrides: Partial<AutomationRule>): AutomationRule {
   }
 }
 
+function ToastList() {
+  const { toasts } = useToast()
+  return (
+    <ul>
+      {toasts.map(toast => (
+        <li key={toast.id}>{`${toast.title} | ${toast.message ?? ''}`}</li>
+      ))}
+    </ul>
+  )
+}
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -103,6 +115,7 @@ function renderPage() {
         <MemoryRouter>
           <AutomationRulesPage />
         </MemoryRouter>
+        <ToastList />
       </ToastProvider>
     </QueryClientProvider>,
   )
@@ -334,6 +347,43 @@ describe('AutomationRulesPage rule summaries', () => {
       renderPage()
 
       expect(await screen.findByText(/Aufgabe starten\("Nur Klettern"\)/)).toBeInTheDocument()
+    })
+
+    describe('saving a rule fails', () => {
+      async function saveEditedRule() {
+        rules.push(runTaskRule({ conditions: [{ field: 'sport_type', op: 'eq', value: 'cycling' }] }))
+        renderPage()
+        fireEvent.click(await screen.findByText('Nach dem Import starten'))
+        fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }))
+      }
+
+      it('explains a schedule the server refuses in the user language', async () => {
+        vi.mocked(updateRule).mockRejectedValueOnce(
+          new ApiError(400, '', {
+            title: 'Bad Request',
+            detail: 'invalid rule reference: task_schedule',
+          }),
+        )
+
+        await saveEditedRule()
+
+        const toast = await screen.findByText(/Regel konnte nicht gespeichert werden/)
+        expect(toast).toHaveTextContent('Der gewählte Zeitplan ist nicht mehr verfügbar')
+        expect(toast).not.toHaveTextContent('invalid rule reference')
+        expect(screen.getByLabelText('Geplante Aufgabe')).toBeInTheDocument()
+      })
+
+      it('shows the server detail for any other refusal', async () => {
+        vi.mocked(updateRule).mockRejectedValueOnce(
+          new ApiError(400, '', { title: 'Bad Request', detail: 'invalid rule reference: tag' }),
+        )
+
+        await saveEditedRule()
+
+        expect(await screen.findByText(/Regel konnte nicht gespeichert werden/)).toHaveTextContent(
+          'invalid rule reference: tag',
+        )
+      })
     })
 
     it('says so when the schedule of an action no longer exists', async () => {

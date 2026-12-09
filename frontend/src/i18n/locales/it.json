@@ -3156,6 +3156,8 @@
       "rulesCouldNotBeEvaluated": "Impossibile valutare le regole",
       "ruleCouldNotBeEvaluated": "Impossibile valutare la regola",
       "deleteFailed": "Impossibile eliminare la regola",
+      "saveFailed": "Impossibile salvare la regola",
+      "scheduleUnavailable": "La pianificazione scelta non è più disponibile. Scegli un'altra pianificazione nell'azione «Operazione pianificata».",
       "ruleWillBeApplied": "La regola \"{{name}}\" viene applicata",
       "backfillFailed": "Backfill non riuscito",
       "ruleCouldNotBeApplied": "Impossibile applicare la regola"

@@ -3156,6 +3156,8 @@
       "rulesCouldNotBeEvaluated": "Rules could not be evaluated",
       "ruleCouldNotBeEvaluated": "Rule could not be evaluated",
       "deleteFailed": "Rule could not be deleted",
+      "saveFailed": "Rule could not be saved",
+      "scheduleUnavailable": "The selected schedule is no longer available. Choose another schedule in the “Scheduled task” action.",
       "ruleWillBeApplied": "Rule \"{{name}}\" is being applied",
       "backfillFailed": "Backfill failed",
       "ruleCouldNotBeApplied": "Rule could not be applied"
