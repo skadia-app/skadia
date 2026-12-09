@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Planned change not possible: {{label}}",
         "body": "{{reason}} It was planned to {{change}}."
+      },
+      "requestCreated": {
+        "title": "New area request",
+        "body": "Requested: \"{{name}}\" with {{features}}. You can find the request under Admin › Data."
+      },
+      "requestDeclined": {
+        "title": "Area request declined",
+        "body": "Your request \"{{name}}\" was declined.",
+        "bodyNote": "Your request \"{{name}}\" was declined. Note from the admins: {{note}}"
+      },
+      "requestApproved": {
+        "title": "Area request approved: {{label}}",
+        "body": "The admins are setting up the area. You will get a notification as soon as the data is ready.",
+        "bodyNote": "The admins are setting up the area. You will get a notification as soon as the data is ready. Note from the admins: {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Requested area ready: {{label}}",
+        "body": "The data for \"{{label}}\" is set up and available now.",
+        "titleFailed": "Requested area not set up: {{label}}",
+        "bodyFailed": "An error occurred while setting up \"{{label}}\". Contact the admins if needed."
       }
     }
   },
