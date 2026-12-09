@@ -117,14 +117,11 @@ func cachedBytes(obj Object) int64 {
 // cache keys leaf directories by it. Opening costs one read of the first
 // 16 KiB, plus one read each for a root directory or metadata outside it.
 func OpenArchive(ctx context.Context, id string, obj Object) (*Archive, error) {
-	size := obj.Size()
-	if size < pmtiles.HeaderV3LenBytes {
-		return nil, fmt.Errorf("%w: %d bytes", ErrInvalidArchive, size)
-	}
-	first := make([]byte, min(int64(openBlockBytes), size))
-	if err := readFull(ctx, obj, first, 0); err != nil {
+	first, err := readOpenBlock(ctx, obj)
+	if err != nil {
 		return nil, err
 	}
+	size := obj.Size()
 	h, err := pmtiles.DeserializeHeader(first)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArchive, err)
@@ -132,16 +129,7 @@ func OpenArchive(ctx context.Context, id string, obj Object) (*Archive, error) {
 	if err := checkSections(h, size); err != nil {
 		return nil, err
 	}
-	section := func(off, length uint64) ([]byte, error) {
-		if off+length <= uint64(len(first)) {
-			return first[off : off+length], nil
-		}
-		b := make([]byte, length)
-		if err := readFull(ctx, obj, b, int64(off)); err != nil {
-			return nil, err
-		}
-		return b, nil
-	}
+	section := sectionReader(first, func(p []byte, off int64) error { return readFull(ctx, obj, p, off) })
 	rootBytes, err := section(h.RootOffset, h.RootLength)
 	if err != nil {
 		return nil, err
@@ -173,6 +161,36 @@ func OpenArchive(ctx context.Context, id string, obj Object) (*Archive, error) {
 		size:     archiveOverheadBytes + int64(len(root))*entryBytes + metadata.bytes() + cachedBytes(obj),
 	}
 	return a, nil
+}
+
+// readOpenBlock reads the first openBlockBytes of obj (all of a smaller
+// object); an object too small for a header is ErrInvalidArchive.
+func readOpenBlock(ctx context.Context, obj Object) ([]byte, error) {
+	size := obj.Size()
+	if size < pmtiles.HeaderV3LenBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrInvalidArchive, size)
+	}
+	first := make([]byte, min(int64(openBlockBytes), size))
+	if err := readFull(ctx, obj, first, 0); err != nil {
+		return nil, err
+	}
+	return first, nil
+}
+
+// sectionReader returns a reader of the section [off, off+length) of an
+// archive whose first bytes are first: a slice of first when the section
+// lies inside it, else a new buffer filled by read.
+func sectionReader(first []byte, read func(p []byte, off int64) error) func(off, length uint64) ([]byte, error) {
+	return func(off, length uint64) ([]byte, error) {
+		if off+length <= uint64(len(first)) {
+			return first[off : off+length], nil
+		}
+		p := make([]byte, length)
+		if err := read(p, int64(off)); err != nil {
+			return nil, err
+		}
+		return p, nil
+	}
 }
 
 // checkSections verifies that every section of the header lies inside an
