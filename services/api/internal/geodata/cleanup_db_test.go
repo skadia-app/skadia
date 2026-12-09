@@ -273,9 +273,12 @@ func TestCleanupDB_PhaseSkipsACellThatBecameDesired(t *testing.T) {
 	if _, err := RequestCellCleanup(ctx, txDB{f.tx}, KindRoutingTile, []string{clTile, clTile2}); err != nil {
 		t.Fatal(err)
 	}
-	// After the request an area with routing tiles over 80_170 is added.
-	if _, err := CreateArea(ctx, f.tx, cleanupArea("cl-route", BBox{MinLon: 170.2, MinLat: 80.2, MaxLon: 170.8, MaxLat: 80.8},
-		FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter), ActionOptions{IgnoreDisk: true}); err != nil {
+	// After the request an area with routing tiles over 80_170 is written by
+	// a writer that does not take requests back (CreateArea does; the phase
+	// checks again anyway).
+	if _, err := f.tx.Exec(ctx, `
+		INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features)
+		VALUES ('cl-route', 'catalog', 'A', 170.2, 80.2, 170.8, 80.8, '{osm_data,routing_badrouter}')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -655,4 +658,87 @@ func TestCleanupDB_IntermediateRequestOfOlderFormat(t *testing.T) {
 func isListingCode(err error, code string) bool {
 	var le *IntermediateListingError
 	return errors.As(err, &le) && le.Code == code
+}
+
+// Writing a cell takes its cleanup request back: a step writes only cells
+// an area needs.
+func TestCleanupDB_UpsertClearsTheRequest(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	seedCleanupRows(t, tx, Artifact{Kind: KindRoutingTile, Cell: clTile}, Artifact{Kind: KindRoutingTile, Cell: clTile2})
+	if _, err := RequestCellCleanup(ctx, txDB{tx}, KindRoutingTile, []string{clTile, clTile2}); err != nil {
+		t.Fatal(err)
+	}
+	size, origin := int64(5), OriginBuild
+	if err := UpsertArtifacts(ctx, tx, []Artifact{{Kind: KindRoutingTile, Cell: clTile, State: ArtifactPresent,
+		Origin: &origin, SizeBytes: &size}}); err != nil {
+		t.Fatal(err)
+	}
+	arts, _ := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if arts[clTile].CleanupRequestedAt != nil || arts[clTile2].CleanupRequestedAt == nil {
+		t.Fatalf("requests after the write: %v %v", arts[clTile].CleanupRequestedAt, arts[clTile2].CleanupRequestedAt)
+	}
+}
+
+// Adding an area, or a feature to one, takes back the requests of the
+// cells it needs. A cell needed in between is not deleted on the old
+// request once it falls out of use again.
+func TestCleanupDB_AreaChangesClearRequestsOfDesiredCells(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(f.dirs.DEM, "glo30", clDEM+".hgt"), "hgt")
+	seedCleanupRows(t, f.tx, Artifact{Kind: KindDEMCell, Cell: clDEM}, Artifact{Kind: KindRoutingTile, Cell: clTile})
+	request := func() {
+		t.Helper()
+		for kind, cell := range map[CellKind]string{KindDEMCell: clDEM, KindRoutingTile: clTile} {
+			if _, err := RequestCellCleanup(ctx, txDB{f.tx}, kind, []string{cell}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	requested := func(kind CellKind, cell string) bool {
+		t.Helper()
+		arts, err := ListArtifacts(ctx, f.tx, kind, []string{cell})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return arts[cell].CleanupRequestedAt != nil
+	}
+	request()
+
+	// A new area with elevation over the cell.
+	bbox := BBox{MinLon: 170.2, MinLat: 80.2, MaxLon: 170.8, MaxLat: 80.8}
+	if _, err := CreateArea(ctx, txDB{f.tx}, cleanupArea("cl-new", bbox, FeatureElevation), ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if requested(KindDEMCell, clDEM) || !requested(KindRoutingTile, clTile) {
+		t.Fatalf("after CreateArea: dem %v tile %v", requested(KindDEMCell, clDEM), requested(KindRoutingTile, clTile))
+	}
+	if _, err := RequestDelete(ctx, txDB{f.tx}, "cl-new", ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An area without elevation gains it by a patch, then loses it again.
+	request()
+	if _, err := CreateArea(ctx, txDB{f.tx}, cleanupArea("cl-patch", bbox, FeatureOSMData), ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !requested(KindDEMCell, clDEM) {
+		t.Fatal("an area without elevation took the request back")
+	}
+	if _, err := PatchArea(ctx, txDB{f.tx}, "cl-patch", AreaPatch{Features: []Feature{FeatureOSMData, FeatureElevation}},
+		ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if requested(KindDEMCell, clDEM) {
+		t.Fatal("request kept after the patch made the cell desired")
+	}
+	if _, err := PatchArea(ctx, txDB{f.tx}, "cl-patch", AreaPatch{Features: []Feature{FeatureOSMData}},
+		ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if did, err := f.cl.Phase(ctx, &cleanupReporter{}, nil); err != nil {
+		t.Fatalf("Phase = %v %v", did, err)
+	}
+	mustExist(t, filepath.Join(f.dirs.DEM, "glo30", clDEM+".hgt"))
 }
