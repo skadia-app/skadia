@@ -275,6 +275,8 @@ func (e *Engine) repairSchedules(ctx context.Context) {
 			if s.PendingEvent != nil {
 				next = &now
 			}
+		case KindManual:
+			// Due only when requested; nothing to repair.
 		}
 		if next == nil {
 			continue

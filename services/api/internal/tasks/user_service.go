@@ -185,7 +185,8 @@ func checkUserLimit(ctx context.Context, tx pgx.Tx, userID, excludeID string) er
 // non-event timing: the kind must be offered, a rhythm must not be tighter
 // than MinInterval, and an enabled once schedule must lie in the future and
 // keep MinInterval/4 from the user's last run of the task and from the
-// user's other pending once schedules of it. selfID is the schedule being
+// user's other pending once schedules of it. A manual schedule has no timing
+// to check: the run-now limits bound its runs. selfID is the schedule being
 // changed ("" on create).
 func checkUserTiming(ctx context.Context, tx pgx.Tx, def *Definition, userID, selfID string, t Timing, enabled bool, now time.Time) error {
 	if err := checkKindOffered(def, t.Kind); err != nil {
@@ -235,6 +236,8 @@ func checkUserTiming(ctx context.Context, tx pgx.Tx, def *Definition, userID, se
 		if pending {
 			return tooClose("pending_once")
 		}
+	case KindManual:
+		// Started only by requests; RunNow and RuleRunNow bound them.
 	}
 	return nil
 }

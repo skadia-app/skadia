@@ -157,10 +157,12 @@ type Definition struct {
 	DisabledCode      string // stable code reported while Enabled() is false; "" = DisabledByServerConfig
 	ValidateParams    func(raw json.RawMessage) error
 	ParamFields       []ParamField
-	// ScheduleKinds are the timing kinds admins may give schedules of the
-	// task (KindOnce, KindInterval, KindCalendar); nil offers all three. A
-	// task whose run must happen once, such as a planned change, offers only
-	// KindOnce. Built-in schedules are not affected.
+	// ScheduleKinds are the timing kinds admins (system tasks) or users
+	// (user-schedulable tasks) may give schedules of the task, out of
+	// OfferableScheduleKinds; nil offers AdminScheduleKinds. A task whose
+	// run must happen once, such as a planned change, offers only KindOnce;
+	// KindManual is offered only by a task that lists it. Built-in schedules
+	// are not affected.
 	ScheduleKinds []string
 	DiskGuard     bool     // cancel the run when free space on its volumes falls below half the reserve
 	Requests      []string // task keys whose run this task requests
@@ -296,8 +298,14 @@ func (e *notifiedError) Error() string { return e.err.Error() }
 func (e *notifiedError) Unwrap() error { return e.err }
 
 // AdminScheduleKinds are the timing kinds of schedules admins create, in
-// API order; event schedules are built in only.
+// API order; event schedules are built in only. A definition without
+// ScheduleKinds offers these.
 var AdminScheduleKinds = []string{KindOnce, KindInterval, KindCalendar}
+
+// OfferableScheduleKinds are the timing kinds a definition may list in
+// ScheduleKinds: AdminScheduleKinds plus KindManual, which only a task that
+// lists it offers.
+var OfferableScheduleKinds = []string{KindOnce, KindInterval, KindCalendar, KindManual}
 
 // OffersKind reports whether admins may give schedules of the task timing
 // kind kind (ScheduleKinds).
@@ -449,7 +457,7 @@ func normalizeDefinition(def *Definition) error {
 		return errors.New("event keys are for user-scope tasks")
 	}
 	for _, k := range def.ScheduleKinds {
-		if !slices.Contains(AdminScheduleKinds, k) {
+		if !slices.Contains(OfferableScheduleKinds, k) {
 			return fmt.Errorf("schedule kind %q cannot be offered", k)
 		}
 	}

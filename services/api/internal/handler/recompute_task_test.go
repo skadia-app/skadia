@@ -87,7 +87,7 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if !slices.Equal(def.Retry, []time.Duration{time.Hour}) || !def.RetryInterrupted || !def.TimeoutFinal {
 		t.Fatalf("retry = %v interrupted = %v timeout final = %v", def.Retry, def.RetryInterrupted, def.TimeoutFinal)
 	}
-	if !slices.Equal(def.ScheduleKinds, []string{tasks.KindOnce, tasks.KindCalendar}) {
+	if !slices.Equal(def.ScheduleKinds, []string{tasks.KindOnce, tasks.KindCalendar, tasks.KindManual}) {
 		t.Fatalf("schedule kinds = %v", def.ScheduleKinds)
 	}
 	if def.ValidateParams == nil || def.Run == nil {
