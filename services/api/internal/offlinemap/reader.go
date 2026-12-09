@@ -406,5 +406,9 @@ func (c *ArchiveCache) AcquireKey(ctx context.Context, store Store, key string) 
 // Forget drops id from the cache (for example after its object vanished).
 func (c *ArchiveCache) Forget(id string) { c.lru.remove(id) }
 
+// Purge drops every archive from the cache (at shutdown). An archive still
+// in use is closed when its last user releases it.
+func (c *ArchiveCache) Purge() { c.lru.purge() }
+
 // Stats returns the number of cached archives and their counted size.
 func (c *ArchiveCache) Stats() (entries int, bytes int64) { return c.lru.stats() }

@@ -103,6 +103,17 @@ func (c *byteLRU[K, V]) remove(k K) {
 	c.evict(evicted)
 }
 
+// purge drops every entry from the cache.
+func (c *byteLRU[K, V]) purge() {
+	c.mu.Lock()
+	evicted := make([]*lruEntry[K, V], 0, len(c.items))
+	for c.order.Len() > 0 {
+		evicted = append(evicted, c.removeElementLocked(c.order.Back()))
+	}
+	c.mu.Unlock()
+	c.evict(evicted)
+}
+
 func (c *byteLRU[K, V]) removeElementLocked(el *list.Element) *lruEntry[K, V] {
 	e := c.order.Remove(el).(*lruEntry[K, V])
 	delete(c.items, e.key)
