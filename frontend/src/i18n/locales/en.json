@@ -7092,6 +7092,57 @@
         "saved": "Chat model saved",
         "saveFailed": "Could not save chat model"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Changes without asking",
+      "description": "Choose when the assistant may make changes directly, without you confirming each one. The setting applies per chat model.",
+      "loadError": "The setting could not be loaded.",
+      "noModel": "No chat model is set up. Once one is available, you can choose here how much you trust it.",
+      "levelLegend": "Level for the model {{model}}",
+      "levelNotAllowed": "Not allowed on this instance",
+      "maxLevel": "Highest level this instance allows: {{level}}",
+      "effectiveLevel": "Currently in effect: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Always ask",
+          "description": "Before every change you see a preview and confirm it yourself."
+        },
+        "auto_single": {
+          "label": "Single changes automatically",
+          "description": "Changes to exactly one item run without asking. Deleting, changes to several items and rules for future data still ask."
+        },
+        "auto_all": {
+          "label": "All changes automatically",
+          "description": "Enabled changes run without asking, including deletions. Actions whose scope is not known in advance (for example merging tags or applying a rule retroactively) and changes to more than 25 items still ask. You confirm this once when you turn it on."
+        }
+      },
+      "reasons": {
+        "instance_limit": "This instance allows at most \"{{level}}\". More is only possible once an administrator raises the limit.",
+        "foreign_content": "In this session the assistant read text written by third parties. So it asks about every change again until the end of the session."
+      },
+      "models": {
+        "title": "Saved models",
+        "empty": "No level is saved for any model. New models always start with \"Always ask\".",
+        "active": "active",
+        "remove": "Remove",
+        "removeAria": "Remove {{model}} from the list"
+      },
+      "dialog": {
+        "title": "Run all changes automatically?",
+        "intro": "The assistant using the model {{model}} may then run enabled changes without your confirmation.",
+        "pointDelete": "This includes changes that delete data, as long as their scope is known in advance.",
+        "pointLimits": "There are limits: at most 5 automatic changes per message. Changes to more than 25 items and actions whose scope is not known in advance (for example merging tags or applying a rule retroactively) always ask.",
+        "pointForeign": "If the assistant has read text from third parties (for example from documents or photos), it asks again until the end of the session.",
+        "pointUndo": "You can only undo changes by hand. You can reset the level here at any time.",
+        "confirm": "Allow everything automatically"
+      },
+      "toasts": {
+        "saveFailed": "The level could not be saved",
+        "removeFailed": "The model could not be removed",
+        "instanceLimit": "This instance does not allow this level",
+        "modelChanged": "The chat model has changed. The settings were reloaded. Please choose the level again.",
+        "modelUnavailable": "No chat model is set up"
+      }
     }
   },
   "adminUsers": {

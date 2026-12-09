@@ -7092,6 +7092,57 @@
         "saved": "Chat-Modell gespeichert",
         "saveFailed": "Chat-Modell konnte nicht gespeichert werden"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Änderungen ohne Nachfrage",
+      "description": "Lege fest, wann der Assistent Änderungen direkt ausführen darf, ohne dass du jedes Mal bestätigst. Die Einstellung gilt je Chat-Modell.",
+      "loadError": "Die Einstellung konnte nicht geladen werden.",
+      "noModel": "Es ist kein Chat-Modell eingerichtet. Sobald eines verfügbar ist, kannst du hier festlegen, wie viel Vertrauen du ihm gibst.",
+      "levelLegend": "Stufe für das Modell {{model}}",
+      "levelNotAllowed": "Auf dieser Instanz nicht erlaubt",
+      "maxLevel": "Höchste Stufe, die diese Instanz erlaubt: {{level}}",
+      "effectiveLevel": "Gerade wirksam: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Immer fragen",
+          "description": "Vor jeder Änderung siehst du eine Vorschau und bestätigst sie selbst."
+        },
+        "auto_single": {
+          "label": "Einzelne Änderungen automatisch",
+          "description": "Änderungen an genau einem Eintrag laufen ohne Nachfrage. Löschen, Änderungen an mehreren Einträgen und Regeln für künftige Daten fragen weiter."
+        },
+        "auto_all": {
+          "label": "Alle Änderungen automatisch",
+          "description": "Freigegebene Änderungen laufen ohne Nachfrage, auch Löschen. Aktionen mit vorab unbekanntem Umfang (zum Beispiel Tags zusammenführen oder eine Regel rückwirkend anwenden) und Änderungen an mehr als 25 Einträgen fragen weiter. Du bestätigst das einmal beim Einschalten."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Diese Instanz erlaubt höchstens „{{level}}“. Mehr ist erst möglich, wenn ein Administrator die Grenze anhebt.",
+        "foreign_content": "In dieser Sitzung hat der Assistent Texte von Dritten gelesen. Deshalb fragt er bis zum Ende der Sitzung wieder bei jeder Änderung nach."
+      },
+      "models": {
+        "title": "Gespeicherte Modelle",
+        "empty": "Für kein Modell ist eine Stufe gespeichert. Neue Modelle starten immer mit „Immer fragen“.",
+        "active": "aktiv",
+        "remove": "Entfernen",
+        "removeAria": "{{model}} aus der Liste entfernen"
+      },
+      "dialog": {
+        "title": "Alle Änderungen automatisch ausführen?",
+        "intro": "Der Assistent mit dem Modell {{model}} darf dann freigegebene Änderungen ohne deine Bestätigung ausführen.",
+        "pointDelete": "Das gilt auch für Änderungen, die Daten löschen, sofern ihr Umfang vorab feststeht.",
+        "pointLimits": "Es gibt Grenzen: höchstens 5 automatische Änderungen pro Nachricht. Änderungen an mehr als 25 Einträgen und Aktionen mit vorab unbekanntem Umfang (zum Beispiel Tags zusammenführen oder eine Regel rückwirkend anwenden) fragen immer nach.",
+        "pointForeign": "Hat der Assistent Texte von Dritten gelesen (zum Beispiel aus Dokumenten oder Fotos), fragt er bis zum Ende der Sitzung wieder nach.",
+        "pointUndo": "Rückgängig machen kannst du Änderungen nur von Hand. Die Stufe kannst du hier jederzeit zurücksetzen.",
+        "confirm": "Alles automatisch erlauben"
+      },
+      "toasts": {
+        "saveFailed": "Die Stufe konnte nicht gespeichert werden",
+        "removeFailed": "Das Modell konnte nicht entfernt werden",
+        "instanceLimit": "Diese Stufe erlaubt die Instanz nicht",
+        "modelChanged": "Das Chat-Modell hat sich geändert. Die Einstellungen wurden neu geladen. Wähle die Stufe bitte erneut.",
+        "modelUnavailable": "Es ist kein Chat-Modell eingerichtet"
+      }
     }
   },
   "adminUsers": {
