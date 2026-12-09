@@ -517,8 +517,10 @@ const (
 
 // ListIntermediate lists the intermediate files on disk by kind, in the
 // directories that are configured. areas must be the full area list: a
-// source file counts as intermediate only when no area lists its id in
-// SourceIDs, and the extract of a rectangle area is the file named after
+// source file counts as intermediate only when no area with osm_data lists
+// its id in SourceIDs (a map-only area keeps its sources without ever
+// downloading them, and its removal does not keep a file either), and the
+// extract of a rectangle area is the file named after
 // the area. The name patterns are those prepareRun clears after killed
 // runs. Only entries directly inside the data directories (for coverage:
 // inside its layer directories) are listed; symbolic links never. A
@@ -536,8 +538,10 @@ func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateF
 		referenced := map[string]bool{}
 		extracts := map[string]bool{}
 		for _, a := range areas {
-			for _, id := range a.SourceIDs {
-				referenced[id] = true
+			if a.HasFeature(FeatureOSMData) {
+				for _, id := range a.SourceIDs {
+					referenced[id] = true
+				}
 			}
 			if a.Kind == AreaKindBBox {
 				extracts[a.ID] = true
