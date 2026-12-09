@@ -6,10 +6,12 @@ import {
   defaultScheduleForm,
   formFromTiming,
   initialParams,
+  meetsMinInterval,
   nextMatchingDay,
   offeredFrequencies,
   startsOutsideWindow,
   timeInWindow,
+  timingPeriodSeconds,
   windowAppliesToTask,
   zonedLocalToInstant,
 } from './taskSchedule'
@@ -293,5 +295,71 @@ describe('offeredFrequencies', () => {
 
   it('keeps the frequency a schedule already has', () => {
     expect(offeredFrequencies(task({ schedule_kinds: ['once'] }), 'weekly')).toEqual(['once', 'weekly'])
+  })
+})
+
+const WEEK_S = 7 * 86400
+const SCHEDULE_FREQUENCIES_ALL = ['once', 'interval', 'daily', 'weekly', 'monthly']
+
+describe('minimum rhythm of user schedules', () => {
+  it('offers users of a 7-day task only once, weekly and monthly', () => {
+    const userTask = { schedule_kinds: ['once', 'calendar'] as TaskDefinition['schedule_kinds'] }
+    expect(offeredFrequencies(userTask, 'weekly', { minIntervalS: WEEK_S })).toEqual(['once', 'weekly', 'monthly'])
+  })
+
+  it('keeps the daily frequency of a schedule that already has it', () => {
+    const userTask = { schedule_kinds: ['once', 'calendar'] as TaskDefinition['schedule_kinds'] }
+    expect(offeredFrequencies(userTask, 'daily', { minIntervalS: WEEK_S })).toEqual([
+      'once',
+      'daily',
+      'weekly',
+      'monthly',
+    ])
+  })
+
+  it('filters nothing without a minimum', () => {
+    expect(offeredFrequencies(task(), 'weekly', { minIntervalS: 0 })).toEqual(SCHEDULE_FREQUENCIES_ALL)
+  })
+
+  it('computes the nominal period as the server does', () => {
+    expect(timingPeriodSeconds({ kind: 'calendar', frequency: 'daily', every: 7 })).toBe(WEEK_S)
+    expect(timingPeriodSeconds({ kind: 'calendar', frequency: 'weekly' })).toBe(WEEK_S)
+    expect(timingPeriodSeconds({ kind: 'calendar', frequency: 'monthly', every: 2 })).toBe(60 * 86400)
+    expect(timingPeriodSeconds({ kind: 'interval', interval_seconds: 3600 })).toBe(3600)
+    expect(timingPeriodSeconds({ kind: 'once' })).toBe(0)
+    expect(timingPeriodSeconds({ kind: 'event' })).toBe(0)
+  })
+
+  it('accepts daily only every 7 days or more, weekly and monthly always', () => {
+    const daily = (every: number) => ({ kind: 'calendar' as const, frequency: 'daily' as const, every })
+    expect(meetsMinInterval(daily(1), WEEK_S)).toBe(false)
+    expect(meetsMinInterval(daily(6), WEEK_S)).toBe(false)
+    expect(meetsMinInterval(daily(7), WEEK_S)).toBe(true)
+    expect(meetsMinInterval({ kind: 'calendar', frequency: 'weekly', every: 1 }, WEEK_S)).toBe(true)
+    expect(meetsMinInterval({ kind: 'calendar', frequency: 'monthly', every: 1 }, WEEK_S)).toBe(true)
+    expect(meetsMinInterval({ kind: 'interval', interval_seconds: 86400 }, WEEK_S)).toBe(false)
+    expect(meetsMinInterval({ kind: 'once', run_at: '2026-12-20T03:00:00Z' }, WEEK_S)).toBe(true)
+    expect(meetsMinInterval(daily(1), 0)).toBe(true)
+  })
+
+  it('refuses a form below the minimum and builds one that keeps it', () => {
+    const form = { ...defaultScheduleForm('UTC'), frequency: 'daily' as const, every: 3, anchor: '2026-12-10' }
+    expect(buildTiming(form, { minIntervalS: WEEK_S })).toEqual({ ok: false, errors: ['belowMinInterval'] })
+    expect(buildTiming(form).ok).toBe(true)
+    expect(buildTiming({ ...form, every: 7 }, { minIntervalS: WEEK_S }).ok).toBe(true)
+    expect(buildTiming({ ...form, frequency: 'weekly', every: 1 }, { minIntervalS: WEEK_S }).ok).toBe(true)
+  })
+
+  it('reports form errors before the minimum', () => {
+    const form = { ...defaultScheduleForm('UTC'), frequency: 'daily' as const, time: '' }
+    expect(buildTiming(form, { minIntervalS: WEEK_S })).toEqual({ ok: false, errors: ['time'] })
+  })
+
+  it('checks the minimum when a schedule patch changes the timing', () => {
+    const s = schedule()
+    const form = { ...formFromTiming(s.timing, 'UTC'), frequency: 'daily' as const, every: 1 }
+    expect(buildSchedulePatch(s, task(), { form, enabled: true, params: {} }, 'UTC', { minIntervalS: WEEK_S })).toEqual(
+      { ok: false, errors: ['belowMinInterval'] },
+    )
   })
 })

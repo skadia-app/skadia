@@ -43,6 +43,16 @@ describe('jobLabels', () => {
     }
   })
 
+  it('labels the single recompute and the assistant refresh apart from the bulk recompute', async () => {
+    expect(getJobTypeLabel('activity_recompute')).toBe('Aktivität neu berechnen')
+    expect(getJobTypeLabel('activity_derived_refresh')).toBe('Ausrüstungs- und Liftdaten aktualisieren')
+    expect(getJobTypeLabel('activity_recompute_all')).toBe('Alle Aktivitäten neu berechnen')
+
+    await i18n.changeLanguage('en')
+
+    expect(getJobTypeLabel('activity_derived_refresh')).toBe('Update gear and lift data')
+  })
+
   it('labels unknown job types without exposing backend codes', async () => {
     expect(getJobTypeLabel('unknown_private_job')).toBe('Hintergrundjob')
 

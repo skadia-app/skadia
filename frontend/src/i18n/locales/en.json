@@ -1270,7 +1270,8 @@
       "geodataReconcile": "Apply geodata areas",
       "geodataRefresh": "Update geodata",
       "geodataRebuildDerived": "Rebuild derived data",
-      "geodataChangeArea": "Planned area change"
+      "geodataChangeArea": "Planned area change",
+      "activityDerivedRefresh": "Update gear and lift data"
     },
     "status": {
       "running": "Running",
@@ -8411,7 +8412,9 @@
         "fusionTitle": "Fusion candidates",
         "fusionDescription": "Detect and merge activities from multiple devices",
         "reviewTitle": "Needs review",
-        "reviewDescription": "Review, assign, or discard imported files that need manual work"
+        "reviewDescription": "Review, assign, or discard imported files that need manual work",
+        "tasksTitle": "Scheduled tasks",
+        "tasksDescription": "View, change and run your planned and regular reprocessing right away"
       }
     },
     "reprocess": {
@@ -8466,8 +8469,20 @@
         "startedMessage_one": "{{count}} activity is being reprocessed.",
         "startedMessage_other": "{{count}} activities are being reprocessed.",
         "alreadyRunningTitle": "Job already running",
-        "alreadyRunningMessage": "A Recompute job is already active."
-      }
+        "alreadyRunningMessage": "A Recompute job is already active.",
+        "requestedTitle": "Reprocessing requested",
+        "requestedMessage": "The run starts as soon as the server has capacity. You can follow its progress under jobs."
+      },
+      "run": {
+        "done": "Reprocessed: {{processed}} of {{total}}. Failed: {{failed}}.",
+        "tooManyFailures": "Too many activities could not be reprocessed ({{failed}} of {{total}}), so the run counts as failed.",
+        "scopeUnavailable": "Reprocessing was not possible: enrichment with geodata or path surfaces is currently not available on this server."
+      },
+      "waitingForStart": "waiting to start",
+      "planOnce": "Plan once …",
+      "planRecurring": "Plan regularly …",
+      "planOnceTitle": "Plan reprocessing once",
+      "planRecurringTitle": "Plan reprocessing regularly"
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} recording",
@@ -10018,7 +10033,8 @@
         "timezone": "Unknown time zone.",
         "interval": "Enter a whole number of 1 or more.",
         "intervalMin": "The interval must be at least one minute.",
-        "onceDate": "Enter a date."
+        "onceDate": "Enter a date.",
+        "belowMinInterval": "This rhythm is too short. Choose weekly or monthly, for example."
       }
     },
     "messages": {
@@ -10107,6 +10123,10 @@
       "geodata_change_area": {
         "label": "Planned area change",
         "description": "Changes or removes an area on the day the change was planned for in the Data tab. It is then applied by “Apply areas”."
+      },
+      "activities_recompute": {
+        "label": "Reprocess activities",
+        "description": "Reprocesses activities with the chosen scope: right away, once at a planned time, regularly or after map data updates."
       }
     },
     "errors": {
@@ -10140,7 +10160,9 @@
       "lock_busy": "Another instance is cleaning up right now.",
       "area_gone": "The area no longer exists.",
       "area_deleting": "The area is already being removed.",
-      "area_working": "The area is being applied right now; the run is repeated later."
+      "area_working": "The area is being applied right now; the run is repeated later.",
+      "no_matching_scope": "The chosen scope does not use map data; there was nothing to reprocess after the map data update.",
+      "no_matching_activities": "No activity matched the filter; there was nothing to do."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Switched off by the server configuration (map data index maintenance is off).",
@@ -10148,6 +10170,21 @@
       "geodata_not_adopted": "Waits until the existing geodata has been taken over. This happens when a server that runs the tasks and has every geodata directory mounted starts.",
       "server_config": "Switched off by the server configuration.",
       "unknown": "Switched off by the server configuration."
+    },
+    "userTasks": {
+      "tab": "Users' tasks",
+      "owner": "User",
+      "disable": "Disable",
+      "empty": "No user has scheduled any tasks."
+    },
+    "dbJobs": {
+      "title": "Database tasks",
+      "name": "Name",
+      "interval": "Interval",
+      "nextStart": "Next start",
+      "lastRun": "Last run",
+      "failures": "Failures",
+      "empty": "The database has no background tasks of its own."
     }
   },
   "geodata": {
@@ -10972,5 +11009,33 @@
     },
     "prefillFeatureNotOffered_one": "This server does not offer the function “{{features}}”. A new area therefore does not provide its data.",
     "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data."
+  },
+  "workshopTasks": {
+    "title": "Scheduled tasks",
+    "empty": "You have nothing scheduled yet. Under “Reprocess” you can plan reprocessing once or regularly.",
+    "nextRun": "Next run",
+    "lastRun": "Last run",
+    "history": "History",
+    "runNow": "Run now",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this scheduled task? It will no longer run.",
+    "afterMapUpdates": {
+      "label": "Reprocess affected activities after map data updates",
+      "hint": "When the server loads new map data, your activities in the changed areas are reprocessed, at most once a day. With many activities this can take a long time."
+    },
+    "errors": {
+      "schedule_limit": "You have reached the maximum number of scheduled tasks. Delete one before you plan a new one.",
+      "schedule_limit_one": "You can schedule at most {{count}} task. Delete it before you plan a new one.",
+      "schedule_limit_other": "You can schedule at most {{count}} tasks. Delete one before you plan a new one.",
+      "interval_below_minimum": "This rhythm is too short. Choose weekly or monthly, for example.",
+      "interval_below_minimum_one": "This rhythm is too short. There must be at least {{count}} day between two runs.",
+      "interval_below_minimum_other": "This rhythm is too short. There must be at least {{count}} days between two runs, for example weekly or monthly.",
+      "once_too_close": "This time is too close to another run of this task. Choose a later one.",
+      "once_too_close_one": "This time is too close to another run of this task. Keep at least {{count}} hour apart.",
+      "once_too_close_other": "This time is too close to another run of this task. Keep at least {{count}} hours apart.",
+      "event_schedule_exists": "Reprocessing after map data updates is already switched on.",
+      "rate_limited": "This task ran only recently. Please try again later."
+    }
   }
 }
