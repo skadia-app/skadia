@@ -2388,7 +2388,20 @@
       "update": "Actualizar",
       "save": "Guardar",
       "clearRoute": "Vaciar ruta",
-      "emptyHint": "Haz clic en el mapa para definir inicio y meta. O usa \"Sugerir ruta\" para una ruta generada por IA."
+      "emptyHint": "Haz clic en el mapa para definir inicio y meta. O usa \"Sugerir ruta\" para una ruta generada por IA.",
+      "failure": {
+        "unavailableTitle": "Servicio de enrutamiento no disponible",
+        "unavailableDescription": "Inténtalo más tarde o elige el otro router.",
+        "timeoutTitle": "El cálculo ha tardado demasiado",
+        "timeoutDescription": "Acerca más los waypoints o inténtalo de nuevo.",
+        "errorTitle": "No se pudo calcular la ruta",
+        "errorDescription": "Inténtalo de nuevo o une los waypoints con un segmento offroad.",
+        "savedRouteKept": "El trazado guardado se muestra sin cambios.",
+        "noDataTitle": "No hay datos de enrutamiento para esta zona",
+        "noDataDescription": "La administración de este servidor puede añadir datos de enrutamiento para la zona.",
+        "noDataAdminDescription": "Añade la zona en <a>Admin › Datos</a> y después se podrá calcular una ruta aquí."
+      },
+      "waypointNoRoutingData": "Sin datos de enrutamiento"
     },
     "hook": {
       "profileDefaultsLoadFailed": "No se pudieron cargar los valores predeterminados del perfil",
@@ -2396,7 +2409,6 @@
       "notAvailable": "no disponible",
       "badRouterUnavailable": "BadRouter no disponible",
       "recalculateUnavailable": "Esta ruta no se puede recalcular con este perfil ({{reason}}).",
-      "routeCalculationFailed": "Error al calcular la ruta",
       "profileLoadFailedMessage": "No se pudo cargar el perfil \"{{profile}}\".",
       "elevationMigrationFailed": "Error en la migración del perfil de elevación",
       "elevationMigrationIncomplete": "El perfil de elevación queda incompleto - recarga la página.",

@@ -38,6 +38,123 @@ import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 export type SegmentKey = { from: string; to: string }
 
 /**
+ * Why a routing request returned no route. Both routing endpoints answer a
+ * failure with HTTP 200 and a top-level `status` instead of a
+ * FeatureCollection: `no_route` (no way between the points), `no_data` (a
+ * point lies where the server has no routing data), `brouter_unavailable`
+ * (routing service not reachable), `timeout`, `error`. Unknown values and
+ * answers without a usable line count as `error`.
+ */
+export type RoutingFailureStatus = 'no_route' | 'no_data' | 'brouter_unavailable' | 'timeout' | 'error'
+
+const ROUTING_FAILURE_STATUSES: readonly RoutingFailureStatus[] = [
+  'no_route',
+  'no_data',
+  'brouter_unavailable',
+  'timeout',
+  'error',
+]
+
+/** Outcome of a routing request that produced no route. */
+export interface RoutingFailure {
+  status: RoutingFailureStatus
+  /**
+   * `no_data` only: indices of the request points without routing data, in
+   * request order (from = 0, vias from 1, to = last index).
+   */
+  pointIndices: number[]
+}
+
+function failureStatus(raw: unknown): RoutingFailureStatus {
+  return ROUTING_FAILURE_STATUSES.includes(raw as RoutingFailureStatus) ? (raw as RoutingFailureStatus) : 'error'
+}
+
+/**
+ * Reads a routing response: null when it carries a route (first feature with
+ * a line of at least two points), otherwise why it failed. The `error` text of
+ * a failure is diagnostic only and is not read.
+ */
+export function routingFailureOf(result: unknown): RoutingFailure | null {
+  const body = (result ?? {}) as { status?: unknown; waypoints?: unknown; features?: unknown }
+  if (typeof body.status === 'string') {
+    const status = failureStatus(body.status)
+    const pointIndices =
+      status === 'no_data' && Array.isArray(body.waypoints)
+        ? body.waypoints.filter((i): i is number => Number.isInteger(i) && i >= 0)
+        : []
+    return { status, pointIndices }
+  }
+  const feature = Array.isArray(body.features) ? (body.features[0] as GeoJSON.Feature | undefined) : undefined
+  // Older answers carried the status on the first feature.
+  const featureStatus = feature?.properties?.status
+  if (typeof featureStatus === 'string') return { status: failureStatus(featureStatus), pointIndices: [] }
+  const geometry = feature?.geometry
+  if (geometry?.type !== 'LineString' || geometry.coordinates.length < 2) {
+    return { status: 'error', pointIndices: [] }
+  }
+  return null
+}
+
+/**
+ * Why the last route calculation failed, as shown in the planner panel.
+ * - `routing`: a routing request failed. `source` is `segment` for the
+ *   segment between `fromWaypointId` and `toWaypointId`, `saved_route` when
+ *   a loaded route's line could not be recomputed (the saved line stays).
+ *   For `no_data`, `noDataWaypointIds` names the affected waypoints and
+ *   `noDataPoints` holds every affected request point as [lat, lng].
+ * - `unavailable`: the router is not available (already announced by a toast).
+ * - `message`: any other failure, with a translated message.
+ */
+export type RouteCalculationError =
+  | {
+      kind: 'routing'
+      status: RoutingFailureStatus
+      source: 'segment' | 'saved_route'
+      fromWaypointId: string
+      toWaypointId: string
+      noDataWaypointIds: string[]
+      noDataPoints: [number, number][]
+    }
+  | { kind: 'unavailable' }
+  | { kind: 'message'; message: string }
+
+/**
+ * Builds the error of a failed routing request. `points` are the request
+ * points in request order; `waypointIdAt` maps a request index to the
+ * waypoint it stands for (undefined for points sampled from a line).
+ */
+function routingCalculationError(
+  failure: RoutingFailure,
+  source: 'segment' | 'saved_route',
+  from: RouteWaypoint,
+  to: RouteWaypoint,
+  points: [number, number][],
+  waypointIdAt: (index: number) => string | undefined,
+): RouteCalculationError {
+  const indices = failure.pointIndices.filter(i => i < points.length)
+  const ids = indices.map(waypointIdAt).filter((id): id is string => id !== undefined)
+  return {
+    kind: 'routing',
+    status: failure.status,
+    source,
+    fromWaypointId: from.id,
+    toWaypointId: to.id,
+    noDataWaypointIds: [...new Set(ids)],
+    noDataPoints: indices.map(i => points[i]),
+  }
+}
+
+/** Whether `err` is a routing failure that involves waypoint `wpId`. */
+function errorInvolvesWaypoint(err: RouteCalculationError | null, wpId: string): boolean {
+  return err?.kind === 'routing' && (err.fromWaypointId === wpId || err.toWaypointId === wpId)
+}
+
+/** Whether `err` is the failure of the segment between `fromId` and `toId`. */
+function errorIsSegment(err: RouteCalculationError | null, fromId: string, toId: string): boolean {
+  return err?.kind === 'routing' && err.fromWaypointId === fromId && err.toWaypointId === toId
+}
+
+/**
  * Profile-gated namespace returned by useRoutePlanner.
  *
  * - `{ status: 'loading' }` while the server default-fetch (or loadRoute async
@@ -79,7 +196,7 @@ interface RoutePlannerState {
   isVirtual: boolean
   isCommute: boolean
   isCalculating: boolean
-  calculationError: string | null
+  calculationError: RouteCalculationError | null
   editingRouteId: string | null
   editingRouteVersion: number | null
   routingEngine: RoutingEngine
@@ -952,26 +1069,43 @@ export function useRoutePlanner() {
           message: t('routePlanner.hook.recalculateUnavailable', { reason }),
           duration: 5000,
         })
-        setState(s => ({ ...s, isCalculating: false, calculationError: 'feature_unavailable' }))
+        setState(s => ({ ...s, isCalculating: false, calculationError: { kind: 'unavailable' } }))
         return
       }
-      setState(s => ({ ...s, isCalculating: true, calculationError: null }))
+      // A failure of another segment stays visible while this one is computed
+      // (recalculateAll computes the segments one after another); any other
+      // error ends with the new calculation.
+      setState(s => ({
+        ...s,
+        isCalculating: true,
+        calculationError:
+          s.calculationError?.kind === 'routing' &&
+          s.calculationError.source === 'segment' &&
+          !errorIsSegment(s.calculationError, from.id, to.id)
+            ? s.calculationError
+            : null,
+      }))
+      // Request points in request order: both routers get [from, to] here.
+      const points: [number, number][] = [from.latlng, to.latlng]
+      const waypointIds = [from.id, to.id]
       try {
         const result =
           engine === 'brouter'
-            ? await computeRoute([from.latlng, to.latlng], brouterProf)
+            ? await computeRoute(points, brouterProf)
             : await computeInternalRoute(from.latlng, to.latlng, profileConfig)
-        const feature = result.features?.[0]
-        const props = feature?.properties ?? {}
-        if (props.status === 'no_route') {
+        const failure = routingFailureOf(result)
+        if (failure) {
+          // A failed segment is not stored: an existing segment between the
+          // two waypoints stays as it was, a missing one stays missing.
           setState(s => ({
             ...s,
             isCalculating: false,
-            calculationError: 'no_route',
+            calculationError: routingCalculationError(failure, 'segment', from, to, points, i => waypointIds[i]),
           }))
           return
         }
-        const isFallback = feature?.properties?.fallback === true
+        const feature = result.features[0]
+        const isFallback = feature.properties?.fallback === true
 
         const segment = buildSegmentFromFeature(from, to, feature, isFallback)
 
@@ -1031,6 +1165,7 @@ export function useRoutePlanner() {
             _statsCache: newCache,
             routeStats: nextRouteStats,
             isCalculating: false,
+            calculationError: errorIsSegment(s.calculationError, from.id, to.id) ? null : s.calculationError,
             // Bug B: rendered geometry now reflects this engine — mark it as
             // the rendered engine and clear its dirty-flag.
             lastRenderedEngine: engine,
@@ -1045,12 +1180,19 @@ export function useRoutePlanner() {
             _fillOffroadRef.current?.(segment)
           })
         }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : t('routePlanner.hook.routeCalculationFailed')
+      } catch {
+        // Transport or HTTP failure: the panel shows a general routing error.
         setState(s => ({
           ...s,
           isCalculating: false,
-          calculationError: message,
+          calculationError: routingCalculationError(
+            { status: 'error', pointIndices: [] },
+            'segment',
+            from,
+            to,
+            points,
+            i => waypointIds[i],
+          ),
         }))
       }
       // setState from useState is stable
@@ -1143,7 +1285,15 @@ export function useRoutePlanner() {
       const newSegments = s.segments.filter(seg => seg.from_waypoint !== wpId && seg.to_waypoint !== wpId)
       // V6 retrofit source 4: invalidate cached stats after waypoint removal.
       // Next recalculate() will repopulate via source 1.
-      return { ...s, waypoints: newWaypoints, segments: newSegments, routeStats: null, _statsCache: {} }
+      return {
+        ...s,
+        waypoints: newWaypoints,
+        segments: newSegments,
+        routeStats: null,
+        _statsCache: {},
+        // A failure of a segment that no longer exists is no longer shown.
+        calculationError: errorInvolvesWaypoint(s.calculationError, wpId) ? null : s.calculationError,
+      }
     })
     // Note: adjacent segment recalculation is triggered by the caller component
     // when it calls recalculateSegmentsAfterRemoval() below.
@@ -1178,7 +1328,15 @@ export function useRoutePlanner() {
     setState(s => {
       const retyped = assignWaypointTypes(newOrder)
       // V6 retrofit source 4: segments and stats are invalid after reorder; full recalc needed.
-      return { ...s, waypoints: retyped, segments: [], routeStats: null, _statsCache: {} }
+      // The segments change, so a routing failure of the old order is stale.
+      return {
+        ...s,
+        waypoints: retyped,
+        segments: [],
+        routeStats: null,
+        _statsCache: {},
+        calculationError: s.calculationError?.kind === 'routing' ? null : s.calculationError,
+      }
     })
   }, [])
 
@@ -1195,7 +1353,14 @@ export function useRoutePlanner() {
       // two new segments will be calculated and will repopulate via source 1.
       const newCache = { ...s._statsCache }
       delete newCache[`${afterId}:${nextWp.id}`]
-      return { ...s, waypoints: newWaypoints, segments: newSegments, routeStats: null, _statsCache: newCache }
+      return {
+        ...s,
+        waypoints: newWaypoints,
+        segments: newSegments,
+        routeStats: null,
+        _statsCache: newCache,
+        calculationError: errorIsSegment(s.calculationError, afterId, nextWp.id) ? null : s.calculationError,
+      }
     })
   }, [])
 
@@ -1305,6 +1470,52 @@ export function useRoutePlanner() {
     },
     [_calculateSegment],
   )
+
+  /**
+   * Draws the segment between two neighbouring waypoints offroad (a straight
+   * line between them), also when routing it failed and no segment exists.
+   * Clears the routing failure of that segment.
+   */
+  const makeSegmentOffroad = useCallback((key: SegmentKey) => {
+    const s = _stateRef.current
+    const fromIdx = s.waypoints.findIndex(w => w.id === key.from)
+    const toWp = s.waypoints[fromIdx + 1]
+    if (fromIdx < 0 || !toWp || toWp.id !== key.to) return
+    const fromWp = s.waypoints[fromIdx]
+    const existing = s.segments.find(seg => seg.from_waypoint === key.from && seg.to_waypoint === key.to)
+    const offroad = rebuildOffroadGeometry({
+      ...(existing ?? {
+        from_waypoint: key.from,
+        to_waypoint: key.to,
+        smooth: true,
+        distance_m: 0,
+        elevation_gain: 0,
+        elevation_loss: 0,
+      }),
+      mode: 'offroad',
+      control_points: [fromWp.latlng, toWp.latlng],
+      geometry: undefined,
+      sub_segments: [],
+      elevation_profile: undefined,
+    })
+    setState(prev => {
+      const wpOrder = new Map(prev.waypoints.map((wp, i) => [wp.id, i]))
+      if (wpOrder.get(key.to) !== (wpOrder.get(key.from) ?? -2) + 1) return prev
+      const segments = [
+        ...prev.segments.filter(seg => !(seg.from_waypoint === key.from && seg.to_waypoint === key.to)),
+        offroad,
+      ].sort((a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity))
+      return {
+        ...prev,
+        segments,
+        calculationError: errorIsSegment(prev.calculationError, key.from, key.to) ? null : prev.calculationError,
+      }
+    })
+    // Phase D.2: the new offroad line gets its elevation from the DEM.
+    void Promise.resolve().then(() => {
+      _fillOffroadRef.current?.(offroad)
+    })
+  }, [])
 
   // ── Control point CRUD ──────────────────────────────────────────────────────
 
@@ -1561,18 +1772,38 @@ export function useRoutePlanner() {
           return { ...s, lazyFillInProgress: true, lazyFillToken: newToken }
         })
 
+        // Request points in request order (from, via…, to); only the first
+        // and the last stand for waypoints, the vias are sampled from the line.
+        const requestPoints: [number, number][] = [from.latlng, ...via, to.latlng]
+        const waypointIdAt = (i: number) => (i === 0 ? from.id : i === requestPoints.length - 1 ? to.id : undefined)
+        // The saved line stays shown; the panel says why it was not recomputed.
+        const failHydration = (failure: RoutingFailure) =>
+          setState(s =>
+            s.editingRouteId === route.id && s.segments === segmentsSnapshot
+              ? {
+                  ...s,
+                  lazyFillInProgress: false,
+                  calculationError: routingCalculationError(
+                    failure,
+                    'saved_route',
+                    from,
+                    to,
+                    requestPoints,
+                    waypointIdAt,
+                  ),
+                }
+              : s,
+          )
+
         void computeInternalRoute(from.latlng, to.latlng, profileConfig, via)
           .then(result => {
-            const feature = result.features?.[0]
-            const props = feature?.properties ?? {}
-            if (!feature || props.status === 'no_route') {
-              setState(s =>
-                s.editingRouteId === route.id && s.segments === segmentsSnapshot
-                  ? { ...s, lazyFillInProgress: false }
-                  : s,
-              )
+            const failure = routingFailureOf(result)
+            if (failure) {
+              failHydration(failure)
               return
             }
+            const feature = result.features[0]
+            const props = feature.properties ?? {}
 
             const hydratedSegment = buildSegmentFromFeature(from, to, feature, props.fallback === true)
             const hydratedStats = extractRouteStatsFromFeature(feature)
@@ -1594,11 +1825,7 @@ export function useRoutePlanner() {
             })
           })
           .catch(() => {
-            setState(s =>
-              s.editingRouteId === route.id && s.segments === segmentsSnapshot
-                ? { ...s, lazyFillInProgress: false }
-                : s,
-            )
+            failHydration({ status: 'error', pointIndices: [] })
           })
         return
       }
@@ -1778,7 +2005,7 @@ export function useRoutePlanner() {
     if (!coords || coords.length < 2) {
       setState(st => ({
         ...st,
-        calculationError: t('routePlanner.hook.invalidSuggestionGeometry'),
+        calculationError: { kind: 'message', message: t('routePlanner.hook.invalidSuggestionGeometry') },
       }))
       return
     }
@@ -2408,6 +2635,7 @@ export function useRoutePlanner() {
     // ── Segment actions (null-tolerant) ───────────────────────────────────
     calculateSegment, // no-op when profileConfig null
     toggleOffroad,
+    makeSegmentOffroad,
     updateControlPoint,
     insertControlPoint,
     removeControlPoint,
