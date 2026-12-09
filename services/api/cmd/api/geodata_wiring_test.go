@@ -385,7 +385,9 @@ func TestOfflineGate(t *testing.T) {
 	exec(`DELETE FROM task_workers`)
 	exec(`UPDATE geo_offline_state SET store_probe_errors = '{}'`)
 	dir := t.TempDir()
-	gate := offlineGate(tx, dir)
+	gate := offlineGate(tx, func(ctx context.Context) (offlinemap.LegacyInfo, bool) {
+		return offlinemap.LegacyArchive(ctx, dir)
+	})
 
 	g, err := gate(ctx)
 	if err != nil || g == nil || g.Unavailable != geodata.OfflineNoWorker || g.LegacyArchive {
@@ -403,8 +405,8 @@ func TestOfflineGate(t *testing.T) {
 	if g, err = gate(ctx); err != nil || g.LegacyArchive {
 		t.Fatalf("invalid archive: %+v %v", g, err)
 	}
-	// Without a tiles directory there is none either.
-	if g, err = offlineGate(tx, "")(ctx); err != nil || g.LegacyArchive || g.Unavailable != "" {
-		t.Fatalf("no tiles directory: %+v %v", g, err)
+	// Without a legacy check there is none either.
+	if g, err = offlineGate(tx, nil)(ctx); err != nil || g.LegacyArchive || g.Unavailable != "" {
+		t.Fatalf("no legacy check: %+v %v", g, err)
 	}
 }

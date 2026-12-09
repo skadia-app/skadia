@@ -20,9 +20,11 @@ func (f Feature) IsDerived() bool { return slices.Contains(DerivedFeatures, f) }
 //     once (derived_generation > 0).
 //   - any other feature with cells: every cell of the bbox is present or
 //     empty in artifacts (rows per kind, by cell).
+//   - offline_map: offlineReady[a.ID], the area's tiles are served
+//     (OfflineAreaStates, OfflineReady); a nil map has none.
 //
 // An area whose deletion is pending has no available feature.
-func AvailableFeatures(a Area, artifacts map[CellKind]map[string]Artifact) []Feature {
+func AvailableFeatures(a Area, artifacts map[CellKind]map[string]Artifact, offlineReady map[string]bool) []Feature {
 	if a.HasOp(OpDelete) {
 		return nil
 	}
@@ -35,6 +37,8 @@ func AvailableFeatures(a Area, artifacts map[CellKind]map[string]Artifact) []Fea
 		switch k, hasCells := f.CellKind(); {
 		case f == FeatureOSMData:
 			ok = a.OSMGeneration > 0 && !a.HasOp(OpRemoveOSM)
+		case f == FeatureOfflineMap:
+			ok = offlineReady[a.ID]
 		case f.IsDerived():
 			ok = a.DerivedGeneration[f] > 0
 		case hasCells:

@@ -95,6 +95,13 @@ func TestDesiredOffline(t *testing.T) {
 		t.Fatalf("areas = %v, overview %v", ids, d.Overview)
 	}
 	byID := func(id string) OfflineArea { ar, _ := d.Area(id); return ar }
+	// The specs and cells come from the process cache the views use.
+	offlineCellsCache.mu.Lock()
+	_, cached := offlineCellsCache.m[offlineCellsKey{id: "ds-a", kind: AreaKindCatalog, bbox: a, maxZoom: 8}]
+	offlineCellsCache.mu.Unlock()
+	if !cached {
+		t.Fatal("ds-a not in the cache of offline cells")
+	}
 	if ar := byID("ds-b"); ar.AutoUpdate || ar.RefreshRequestedAt == nil || !ar.RefreshRequestedAt.Equal(refresh) ||
 		ar.Spec.MaxZoom != 10 || ar.Label == "" {
 		t.Fatalf("ds-b = %+v", ar)
