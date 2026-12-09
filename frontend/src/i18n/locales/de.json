@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Geplante Änderung nicht möglich: {{label}}",
         "body": "{{reason}} Geplant war: {{change}}."
+      },
+      "requestCreated": {
+        "title": "Neue Gebietsanfrage",
+        "body": "Angefragt: „{{name}}“ mit {{features}}. Du findest die Anfrage unter Admin › Daten."
+      },
+      "requestDeclined": {
+        "title": "Gebietsanfrage abgelehnt",
+        "body": "Deine Anfrage „{{name}}“ wurde abgelehnt.",
+        "bodyNote": "Deine Anfrage „{{name}}“ wurde abgelehnt. Hinweis der Admins: {{note}}"
+      },
+      "requestApproved": {
+        "title": "Gebietsanfrage angenommen: {{label}}",
+        "body": "Die Admins richten das Gebiet ein. Du bekommst eine Benachrichtigung, sobald die Daten bereit sind.",
+        "bodyNote": "Die Admins richten das Gebiet ein. Du bekommst eine Benachrichtigung, sobald die Daten bereit sind. Hinweis der Admins: {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Angefragtes Gebiet bereit: {{label}}",
+        "body": "Die Daten für „{{label}}“ sind eingerichtet und stehen jetzt zur Verfügung.",
+        "titleFailed": "Angefragtes Gebiet nicht eingerichtet: {{label}}",
+        "bodyFailed": "Beim Einrichten von „{{label}}“ ist ein Fehler aufgetreten. Sprich bei Bedarf die Admins an."
       }
     }
   },

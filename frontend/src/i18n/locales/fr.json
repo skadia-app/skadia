@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Modification planifiée impossible : {{label}}",
         "body": "{{reason}} Prévu : {{change}}."
+      },
+      "requestCreated": {
+        "title": "Nouvelle demande de zone",
+        "body": "Demandé : « {{name}} » avec {{features}}. Tu trouveras la demande sous Admin › Données."
+      },
+      "requestDeclined": {
+        "title": "Demande de zone refusée",
+        "body": "Ta demande « {{name}} » a été refusée.",
+        "bodyNote": "Ta demande « {{name}} » a été refusée. Remarque des administrateurs : {{note}}"
+      },
+      "requestApproved": {
+        "title": "Demande de zone acceptée : {{label}}",
+        "body": "Les administrateurs mettent la zone en place. Tu recevras une notification dès que les données seront prêtes.",
+        "bodyNote": "Les administrateurs mettent la zone en place. Tu recevras une notification dès que les données seront prêtes. Remarque des administrateurs : {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Zone demandée prête : {{label}}",
+        "body": "Les données de « {{label}} » sont en place et disponibles.",
+        "titleFailed": "Zone demandée non mise en place : {{label}}",
+        "bodyFailed": "Une erreur s'est produite lors de la mise en place de « {{label}} ». Contacte les administrateurs si besoin."
       }
     }
   },
