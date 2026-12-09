@@ -37,6 +37,7 @@ const API_ERROR_CODES = [
   'not_cancellable',
   'rate_limited',
   'run_now_refused',
+  'run_now_not_offered',
   'run_at_in_past',
   'engine_unavailable',
   'body_too_large',

@@ -308,6 +308,12 @@ func TestTasksUserDB_Limits(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("event schedule: %d %s", rec.Code, rec.Body.String())
 	}
+	var eventSchedule tasks.Schedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &eventSchedule); err != nil {
+		t.Fatal(err)
+	}
+	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules/"+eventSchedule.ID+"/run-now", "")
+	wantTasksUserError(t, "run-now on the event schedule", rec, http.StatusConflict, tasks.ErrCodeRunNowNotOffered)
 	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules", eventBody)
 	wantTasksUserError(t, "second event schedule", rec, http.StatusConflict, tasks.ErrCodeEventScheduleExists)
 	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules",

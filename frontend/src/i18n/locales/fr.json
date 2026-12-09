@@ -10163,6 +10163,7 @@
       "not_running": "L'exécution est déjà terminée.",
       "not_cancellable": "Cette exécution ne peut pas être annulée.",
       "run_now_refused": "La tâche ne peut pas être lancée pour le moment.",
+      "run_now_not_offered": "Cette planification ne s'exécute qu'après les mises à jour des données cartographiques et ne peut pas être lancée manuellement.",
       "run_at_in_past": "Cette heure est déjà passée. Choisis-en une plus tardive.",
       "engine_unavailable": "Aucun job d'arrière-plan ne tourne sur ce serveur pour le moment. Réessaie plus tard.",
       "body_too_large": "La requête est trop volumineuse.",

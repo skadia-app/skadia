@@ -10163,6 +10163,7 @@
       "not_running": "La ejecución ya ha terminado.",
       "not_cancellable": "Esta ejecución no se puede cancelar.",
       "run_now_refused": "La tarea no se puede iniciar en este momento.",
+      "run_now_not_offered": "Esta programación solo se ejecuta tras las actualizaciones de los datos cartográficos y no se puede iniciar manualmente.",
       "run_at_in_past": "La hora ya ha pasado. Elige una posterior.",
       "engine_unavailable": "En este servidor no se están ejecutando jobs en segundo plano. Inténtalo de nuevo más tarde.",
       "body_too_large": "La solicitud es demasiado grande.",
