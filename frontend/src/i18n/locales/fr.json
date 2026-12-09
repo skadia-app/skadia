@@ -7480,7 +7480,8 @@
       "sendFailed": "Échec de l’envoi",
       "streamingUnavailable": "Streaming indisponible",
       "assistantError": "Erreur de l’Assistant",
-      "connectionError": "Erreur de connexion"
+      "connectionError": "Erreur de connexion",
+      "sessionTrustFailed": "Le réglage de cette session n’a pas pu être modifié"
     },
     "inline": {
       "abortedBracket": "(Interrompu)",
@@ -7503,7 +7504,12 @@
       "none": "Aucune session",
       "empty": "Aucune session",
       "delete": "Supprimer la session",
-      "new": "Nouveau"
+      "new": "Nouveau",
+      "trust": {
+        "active": "Modifications simples de cette session sans demande",
+        "paused": "Modifications simples sans demande en pause : des textes de tiers ont été lus",
+        "disable": "Désactiver"
+      }
     },
     "input": {
       "placeholder": "Pose-moi une question…",
@@ -7709,6 +7715,33 @@
         "description": {
           "empty": "Événement d'entretien"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmé automatiquement",
+        "showPreview": "Afficher l’aperçu",
+        "hidePreview": "Masquer l’aperçu",
+        "sources": {
+          "auto_single": "Base : niveau « Modifications simples automatiques » pour ce modèle",
+          "auto_all": "Base : niveau « Toutes les modifications automatiques » pour ce modèle",
+          "auto_session": "Base : réglage de cette session (« modifications simples sans demande »)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Exécuter les modifications simples de cette session sans demander",
+        "hint": "Vaut pour le modèle actuel et seulement pour les modifications d’un seul élément. Tu confirmes quand même cette modification toi-même.",
+        "instanceLimit": "Cette instance n’autorise pas les modifications automatiques.",
+        "modelChanged": "Le modèle de chat a changé. Le réglage n’a pas été appliqué.",
+        "failed": "Le réglage n’a pas pu être enregistré."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La confirmation automatique n’est pas activée pour ce modèle.",
+        "instance_limit": "On te demande confirmation parce que cette instance n’autorise pas les modifications automatiques.",
+        "foreign_content": "On te demande confirmation parce que l’assistant a lu, dans cette session, des textes de tiers (par exemple issus de documents, de photos ou de cartes). Il demande donc avant chaque modification jusqu’à la fin de la session.",
+        "choice_step": "On te demande confirmation parce que l’assistant a proposé cette modification dès la première étape, avant d’avoir choisi ses outils. À cette étape, il demande toujours.",
+        "not_single_object": "On te demande confirmation parce que seules les modifications d’un seul élément s’exécutent sans demande. Les suppressions et les modifications à large portée demandent toujours.",
+        "object_limit": "On te demande confirmation parce que cette modification concerne plus de 25 éléments ou que sa portée n’est pas connue d’avance.",
+        "message_limit": "On te demande confirmation parce que 5 modifications ont déjà été exécutées automatiquement pour ce message.",
+        "unavailable": "On te demande confirmation parce que le réglage des modifications automatiques n’a pas pu être lu pour le moment."
       }
     },
     "toolCard": {

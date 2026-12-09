@@ -28,6 +28,14 @@ export interface PersistedLoadedTools {
   evicted?: string[]
 }
 
+// Sources of a write that ran without a click; user confirmations carry none.
+const CONFIRMATION_SOURCES = ['auto_single', 'auto_all', 'auto_session'] as const
+export type ConfirmationSource = (typeof CONFIRMATION_SOURCES)[number]
+
+export function isConfirmationSource(value: unknown): value is ConfirmationSource {
+  return CONFIRMATION_SOURCES.some(source => source === value)
+}
+
 export interface PersistedConfirmation {
   tool_call_id: string
   tool: string
@@ -37,6 +45,7 @@ export interface PersistedConfirmation {
   expires_at_iso?: string
   status: 'confirmed' | 'declined' | 'expired'
   reason?: string
+  source?: ConfirmationSource
 }
 
 export interface PersistedChatMetadata {
@@ -180,6 +189,31 @@ export function setChatWriteTrustLevel(
 export function removeChatWriteTrustModel(identityHash: string): Promise<ChatWriteTrust> {
   return apiClient<ChatWriteTrust>(`/chat/write-trust/models/${encodeURIComponent(identityHash)}`, {
     method: 'DELETE',
+  })
+}
+
+// Grants (or clears) auto_single for one chat session and the current model.
+// A grant needs expectedIdentityHash (the model_identity_hash of the
+// confirmation request that offered it); the server rejects it with
+// model_changed when the active model differs. A revoke sends no hash and
+// does not compare models.
+export function setSessionWriteTrust(sessionId: string, autoConfirmSingle: false): Promise<ChatWriteTrust>
+export function setSessionWriteTrust(
+  sessionId: string,
+  autoConfirmSingle: true,
+  expectedIdentityHash: string,
+): Promise<ChatWriteTrust>
+export function setSessionWriteTrust(
+  sessionId: string,
+  autoConfirmSingle: boolean,
+  expectedIdentityHash?: string,
+): Promise<ChatWriteTrust> {
+  return apiClient<ChatWriteTrust>(`/chat/sessions/${encodeURIComponent(sessionId)}/write-trust`, {
+    method: 'PUT',
+    body: {
+      auto_confirm_single: autoConfirmSingle,
+      ...(autoConfirmSingle && expectedIdentityHash ? { expected_identity_hash: expectedIdentityHash } : {}),
+    },
   })
 }
 

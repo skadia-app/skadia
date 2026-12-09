@@ -7480,7 +7480,8 @@
       "sendFailed": "Invio non riuscito",
       "streamingUnavailable": "Streaming non disponibile",
       "assistantError": "Errore dell’Assistant",
-      "connectionError": "Errore di connessione"
+      "connectionError": "Errore di connessione",
+      "sessionTrustFailed": "Impossibile modificare l’impostazione di questa sessione"
     },
     "inline": {
       "abortedBracket": "(Interrotto)",
@@ -7503,7 +7504,12 @@
       "none": "Nessuna sessione",
       "empty": "Nessuna sessione",
       "delete": "Elimina sessione",
-      "new": "Nuova"
+      "new": "Nuova",
+      "trust": {
+        "active": "Modifiche singole di questa sessione senza richiesta",
+        "paused": "Modifiche singole senza richiesta in pausa: sono stati letti testi di terzi",
+        "disable": "Disattiva"
+      }
     },
     "input": {
       "placeholder": "Chiedimi qualcosa…",
@@ -7709,6 +7715,33 @@
         "description": {
           "empty": "Intervento di manutenzione"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confermato automaticamente",
+        "showPreview": "Mostra anteprima",
+        "hidePreview": "Nascondi anteprima",
+        "sources": {
+          "auto_single": "Base: livello «Modifiche singole automatiche» per questo modello",
+          "auto_all": "Base: livello «Tutte le modifiche automatiche» per questo modello",
+          "auto_session": "Base: impostazione di questa sessione («modifiche singole senza richiesta»)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Esegui le modifiche singole di questa sessione senza chiedere",
+        "hint": "Vale per il modello attuale e solo per le modifiche a un singolo elemento. Questa modifica la confermi comunque tu.",
+        "instanceLimit": "Questa istanza non consente modifiche automatiche.",
+        "modelChanged": "Il modello di chat è cambiato. L’impostazione non è stata applicata.",
+        "failed": "Impossibile salvare l’impostazione."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La conferma automatica non è attivata per questo modello.",
+        "instance_limit": "Ti viene chiesto perché questa istanza non consente modifiche automatiche.",
+        "foreign_content": "Ti viene chiesto perché in questa sessione l’assistente ha letto testi di terzi (per esempio da documenti, foto o mappe). Per questo chiede per ogni modifica fino alla fine della sessione.",
+        "choice_step": "Ti viene chiesto perché l’assistente ha proposto questa modifica già nel primo passo, prima di aver scelto i suoi strumenti. In questo passo chiede sempre.",
+        "not_single_object": "Ti viene chiesto perché senza richiesta vengono eseguite solo le modifiche a un solo elemento. Eliminazioni e modifiche ad ampia portata chiedono sempre.",
+        "object_limit": "Ti viene chiesto perché questa modifica riguarda più di 25 elementi o la sua portata non è nota in anticipo.",
+        "message_limit": "Ti viene chiesto perché per questo messaggio sono già state eseguite 5 modifiche automaticamente.",
+        "unavailable": "Ti viene chiesto perché in questo momento non è stato possibile leggere l’impostazione per le modifiche automatiche."
       }
     },
     "toolCard": {

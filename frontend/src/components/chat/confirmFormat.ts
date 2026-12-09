@@ -1,0 +1,187 @@
+import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { renderWriteSummary } from './writeSummary'
+import type { ToolConfirmRequest } from './ChatToolConfirm'
+
+// Localized summary and preview text of a confirmation card.
+export function useConfirmText(request: ToolConfirmRequest): { summary: string; previewText: string } {
+  const { t, i18n } = useTranslation()
+  const { formatDistance } = useUnitFormatters()
+  const locale = i18n.language || 'de'
+  const summary = useMemo(() => formatConfirmSummary(request, t, i18n), [request, t, i18n])
+  const previewText = useMemo(
+    () => formatPreview(request.preview, t, formatDistance, locale),
+    [formatDistance, locale, request.preview, t],
+  )
+  return { summary, previewText }
+}
+
+function formatConfirmSummary(
+  request: ToolConfirmRequest,
+  t: TFunction,
+  i18n: { exists: (key: string) => boolean },
+): string {
+  const { summary, preview } = request
+  if (isRecord(preview) && textValue(preview.kind) === 'external_read') {
+    const purpose = textValue(preview.purpose)
+    if (purpose === 'live_weather') {
+      return t('chatPage.confirm.preview.externalRead.summaries.live_weather')
+    }
+    if (purpose === 'external_geocoding') {
+      return t('chatPage.confirm.preview.externalRead.summaries.external_geocoding')
+    }
+    return t('chatPage.confirm.preview.externalRead.summaries.default')
+  }
+  return renderWriteSummary(t, i18n, request.tool, request.summaryParams, summary)
+}
+
+function formatLocalizedTimestamp(raw: string, locale: string): string {
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) return raw
+  return parsed.toLocaleString(locale)
+}
+
+function formatPreview(
+  preview: unknown,
+  t: TFunction,
+  formatDistance: (meters: number | null | undefined) => string,
+  locale: string,
+): string {
+  if (preview == null) return ''
+  if (typeof preview === 'string') return preview
+  if (isRecord(preview)) {
+    const lines: string[] = []
+    const kind = textValue(preview.kind)
+    if (kind === 'external_read') {
+      const purpose = textValue(preview.purpose)
+      if (purpose) {
+        const purposeLabel = formatExternalReadPurpose(purpose, t)
+        lines.push(`${t('chatPage.confirm.preview.externalRead.purpose')}: ${purposeLabel}`)
+      }
+      const provider = textValue(preview.provider)
+      if (provider) {
+        lines.push(`${t('chatPage.confirm.preview.externalRead.provider')}: ${provider}`)
+      }
+      const query = textValue(preview.query)
+      if (query) {
+        lines.push(`${t('chatPage.confirm.preview.externalRead.query')}: ${query}`)
+      }
+      if (typeof preview.lat === 'number' && typeof preview.lng === 'number') {
+        lines.push(
+          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.lat.toFixed(4)}, ${preview.lng.toFixed(4)}`,
+        )
+      } else if (
+        isRecord(preview.near) &&
+        typeof preview.near.lat === 'number' &&
+        typeof preview.near.lng === 'number'
+      ) {
+        lines.push(
+          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.near.lat.toFixed(4)}, ${preview.near.lng.toFixed(4)}`,
+        )
+      }
+      const timeStr = textValue(preview.time)
+      if (timeStr) {
+        lines.push(`${t('chatPage.confirm.preview.externalRead.time')}: ${formatLocalizedTimestamp(timeStr, locale)}`)
+      }
+      if (lines.length > 0) return lines.join('\n')
+    }
+    const count = preview.activity_count ?? preview.count ?? preview.affected_count
+    if (kind) lines.push(`${t('chatPage.confirm.preview.type')}: ${kind}`)
+    if (typeof count === 'number') lines.push(`${t('chatPage.confirm.preview.affectedActivities')}: ${count}`)
+    const tagName = textValue(preview.tag_name)
+    if (tagName) lines.push(`${t('chatPage.confirm.preview.tag')}: ${tagName}`)
+    const mode = textValue(preview.mode)
+    if (mode) lines.push(`${t('chatPage.confirm.preview.action')}: ${formatMode(mode, t)}`)
+    const gearName = textValue(preview.gear_name)
+    if (gearName) lines.push(`${t('chatPage.confirm.preview.gear')}: ${gearName}`)
+    const routeName = textValue(preview.name)
+    if (routeName) lines.push(`${t('chatPage.confirm.preview.name')}: ${routeName}`)
+    const profile = textValue(preview.profile)
+    if (profile) lines.push(`${t('chatPage.confirm.preview.profile')}: ${profile}`)
+    if (typeof preview.total_distance_m === 'number') {
+      lines.push(`${t('chatPage.confirm.preview.distance')}: ${formatDistance(preview.total_distance_m)}`)
+    }
+    if (isRecord(preview.criteria)) {
+      lines.push(`${t('chatPage.confirm.preview.selection')}:`)
+      lines.push(formatObjectLines(preview.criteria, '  '))
+    }
+    if (Array.isArray(preview.sample_activities) && preview.sample_activities.length > 0) {
+      lines.push(`${t('chatPage.confirm.preview.examples')}:`)
+      lines.push(
+        ...preview.sample_activities.slice(0, 5).map(item => `  - ${formatActivitySample(item, t, formatDistance)}`),
+      )
+    }
+    if (Array.isArray(preview.sample_ids) && preview.sample_ids.length > 0) {
+      lines.push(`${t('chatPage.confirm.preview.sampleIds')}: ${preview.sample_ids.slice(0, 5).join(', ')}`)
+    }
+    if (isRecord(preview.cap)) {
+      lines.push(`${t('chatPage.confirm.preview.limits')}:`)
+      lines.push(formatObjectLines(preview.cap, '  '))
+    }
+    if (lines.length > 0) return lines.join('\n')
+  }
+  try {
+    return JSON.stringify(preview, null, 2)
+  } catch {
+    return ''
+  }
+}
+
+function formatMode(mode: string, t: TFunction): string {
+  if (mode === 'remove') return t('chatPage.confirm.preview.mode.remove')
+  if (mode === 'add') return t('chatPage.confirm.preview.mode.add')
+  return mode
+}
+
+function formatExternalReadPurpose(purpose: string, t: TFunction): string {
+  if (purpose === 'live_weather') return t('chatPage.confirm.preview.externalRead.purposes.live_weather')
+  if (purpose === 'external_geocoding') return t('chatPage.confirm.preview.externalRead.purposes.external_geocoding')
+  return purpose
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function textValue(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value : ''
+}
+
+function formatObjectLines(record: Record<string, unknown>, prefix: string): string {
+  return Object.entries(record)
+    .map(([key, value]) => `${prefix}${key}: ${formatPreviewValue(value)}`)
+    .join('\n')
+}
+
+function formatPreviewValue(value: unknown): string {
+  if (Array.isArray(value)) return value.join(', ')
+  if (isRecord(value)) return JSON.stringify(value)
+  if (value == null) return '-'
+  return String(value)
+}
+
+function formatActivitySample(
+  value: unknown,
+  t: TFunction,
+  formatDistance: (meters: number | null | undefined) => string,
+): string {
+  if (!isRecord(value)) return String(value)
+  const title =
+    textValue(value.title) ||
+    textValue(value.name) ||
+    textValue(value.id) ||
+    t('chatPage.confirm.preview.activityFallback')
+  const startedAt = textValue(value.started_at) || textValue(value.date)
+  const sportType = textValue(value.sport_type) || textValue(value.sport)
+  const distance =
+    typeof value.distance_km === 'number'
+      ? formatDistance(value.distance_km * 1000)
+      : typeof value.km === 'number'
+        ? formatDistance(value.km * 1000)
+        : typeof value.distance_m === 'number'
+          ? formatDistance(value.distance_m)
+          : ''
+  return [title, startedAt, sportType, distance].filter(Boolean).join(' · ')
+}

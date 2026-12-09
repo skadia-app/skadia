@@ -4,15 +4,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatPage from './ChatPage'
 import { ToastContainer } from '@/components/Toast'
 import { ToastProvider } from '@/lib/toast'
-import { createSession, getMessages, listSessions, type ChatMessage } from '@/api/chat'
+import { createSession, getChatWriteTrust, getMessages, listSessions, type ChatMessage } from '@/api/chat'
 import { i18n } from '@/i18n/i18n'
 import { clearToken, redirectToLogin, refreshToken } from '@/lib/auth'
 
-vi.mock('@/api/chat', () => ({
+vi.mock('@/api/chat', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/chat')>()),
   listSessions: vi.fn(),
   createSession: vi.fn(),
   getMessages: vi.fn(),
   deleteSession: vi.fn(),
+  getChatWriteTrust: vi.fn(),
+  setSessionWriteTrust: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({
@@ -117,6 +120,7 @@ describe('ChatPage', () => {
     vi.clearAllMocks()
     vi.mocked(listSessions).mockResolvedValue(sessions)
     vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getChatWriteTrust).mockRejectedValue(new Error('not needed'))
   })
 
   it('renders chat.user_question and finishes the streaming state', async () => {
@@ -172,6 +176,44 @@ describe('ChatPage', () => {
     await sendMessage()
 
     expect(await screen.findByText('Soll ich den Tag anlegen?')).toBeInTheDocument()
+  })
+
+  it('reads the write-trust state of an auto-created session once, after the stream', async () => {
+    vi.mocked(listSessions).mockResolvedValue([])
+    vi.mocked(createSession).mockResolvedValue({
+      id: 'session-new',
+      title: 'Neu',
+      created_at: '2026-05-13T10:00:00Z',
+      updated_at: '2026-05-13T10:00:00Z',
+    })
+    vi.mocked(getChatWriteTrust)
+      .mockReset()
+      .mockResolvedValue({
+        active_model_label: 'model-a',
+        active_identity_hash: 'a'.repeat(64),
+        level: 'ask',
+        effective_level: 'ask',
+        inactive_reason: null,
+        max_level: 'auto_single',
+        auto_all_available: false,
+        session: { session_id: 'session-new', auto_confirm_single: false, foreign_content: false },
+        models: [],
+      })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        // Network latency: the switch to the new session renders first.
+        await new Promise(resolve => setTimeout(resolve, 50))
+        return sseResponse([{ type: 'chat.chunk', delta: 'Fertig' }, { type: 'chat.done' }])
+      }),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    await waitFor(() => expect(getChatWriteTrust).toHaveBeenCalledWith('session-new'))
+    await waitFor(() => expect(screen.queryByText('Fertig')).toBeInTheDocument())
+    expect(getChatWriteTrust).toHaveBeenCalledTimes(1)
   })
 
   it('shows loaded tools as a compact expandable summary', async () => {
@@ -814,5 +856,203 @@ describe('ChatPage', () => {
     await act(async () => {
       await i18n.changeLanguage('de')
     })
+  })
+
+  it('renders a live automatic confirmation as a card with its basis', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_auto_confirmed',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Morning ride' to 'Evening ride'",
+            summary_params: { activity: 'Morning ride', title: 'Evening ride' },
+            preview: { name: 'Evening ride' },
+            confirmation_source: 'auto_session',
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText("Aktivität 'Morning ride' in 'Evening ride' umbenennen")).toBeInTheDocument()
+    expect(screen.getByText(/Automatisch bestätigt/)).toBeInTheDocument()
+    expect(screen.getByText(/Einstellung für diese Sitzung/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /bestätigen/i })).not.toBeInTheDocument()
+  })
+
+  it('renders persisted automatic confirmations like live ones', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-asst',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Erledigt.',
+        metadata: {
+          confirmations: [
+            {
+              tool_call_id: 'tc-1',
+              tool: 'rename_activity',
+              summary: "Rename activity 'Morning ride' to 'Evening ride'",
+              summary_params: { activity: 'Morning ride', title: 'Evening ride' },
+              status: 'confirmed',
+              source: 'auto_single',
+            },
+            {
+              tool_call_id: 'tc-2',
+              tool: 'retire_gear',
+              summary: 'Retire gear Old Bike',
+              status: 'confirmed',
+            },
+          ],
+        },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText("Aktivität 'Morning ride' in 'Evening ride' umbenennen")).toBeInTheDocument()
+    expect(screen.getByText(/Stufe „Einzelne Änderungen automatisch“/)).toBeInTheDocument()
+    // A user confirmation carries no source and keeps the plain card.
+    expect(screen.getAllByText(/Automatisch bestätigt/)).toHaveLength(1)
+  })
+
+  it('offers the session checkbox and explanation from the confirm request', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            summary_params: { activity: 'Old', title: 'New' },
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+            auto_confirm_reason: 'foreign_content',
+            session_auto_confirm_offer: true,
+            model_identity_hash: 'a'.repeat(64),
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(
+      await screen.findByRole('checkbox', { name: /Einzelne Änderungen in dieser Sitzung ohne Nachfrage ausführen/ }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Texte von Dritten gelesen/)).toBeInTheDocument()
+  })
+
+  it('shows an active session grant in the header and switches it off', async () => {
+    const { setSessionWriteTrust } = await import('@/api/chat')
+    const trust = (granted: boolean) => ({
+      active_model_label: 'model-a',
+      active_identity_hash: 'a'.repeat(64),
+      level: 'ask' as const,
+      effective_level: granted ? ('auto_single' as const) : ('ask' as const),
+      inactive_reason: null,
+      max_level: 'auto_single' as const,
+      auto_all_available: false,
+      session: { session_id: 'session-1', auto_confirm_single: granted, foreign_content: false },
+      models: [],
+    })
+    vi.mocked(getChatWriteTrust).mockReset().mockResolvedValue(trust(true))
+    vi.mocked(setSessionWriteTrust).mockResolvedValue(trust(false))
+
+    renderPage()
+
+    expect(await screen.findByText('Einzelne Änderungen in dieser Sitzung ohne Nachfrage')).toBeInTheDocument()
+    expect(getChatWriteTrust).toHaveBeenCalledWith('session-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ausschalten' }))
+
+    await waitFor(() =>
+      expect(screen.queryByText('Einzelne Änderungen in dieser Sitzung ohne Nachfrage')).not.toBeInTheDocument(),
+    )
+    expect(setSessionWriteTrust).toHaveBeenCalledWith('session-1', false)
+  })
+
+  it('sends the model hash from the confirm request with the session checkbox, without reading the state', async () => {
+    const { setSessionWriteTrust } = await import('@/api/chat')
+    const trust = (granted: boolean) => ({
+      active_model_label: 'model-a',
+      active_identity_hash: 'a'.repeat(64),
+      level: 'ask' as const,
+      effective_level: granted ? ('auto_single' as const) : ('ask' as const),
+      inactive_reason: null,
+      max_level: 'auto_single' as const,
+      auto_all_available: false,
+      session: { session_id: 'session-1', auto_confirm_single: granted, foreign_content: false },
+      models: [],
+    })
+    vi.mocked(getChatWriteTrust).mockReset().mockResolvedValue(trust(false))
+    vi.mocked(setSessionWriteTrust).mockResolvedValue(trust(true))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            summary_params: { activity: 'Old', title: 'New' },
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+            session_auto_confirm_offer: true,
+            // The model that asked differs from the one the page last read.
+            model_identity_hash: 'c'.repeat(64),
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+    const checkbox = await screen.findByRole('checkbox', {
+      name: /Einzelne Änderungen in dieser Sitzung ohne Nachfrage ausführen/,
+    })
+    await waitFor(() => expect(getChatWriteTrust).toHaveBeenCalled())
+    const reads = vi.mocked(getChatWriteTrust).mock.calls.length
+    fireEvent.click(checkbox)
+
+    await waitFor(() => expect(setSessionWriteTrust).toHaveBeenCalledWith('session-1', true, 'c'.repeat(64)))
+    expect(getChatWriteTrust).toHaveBeenCalledTimes(reads)
+  })
+
+  it('offers no session checkbox when the confirm request names no model', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            summary_params: { activity: 'Old', title: 'New' },
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+            session_auto_confirm_offer: true,
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText("Aktivität 'Old' in 'New' umbenennen")).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 })
