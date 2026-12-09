@@ -581,6 +581,9 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
 
   // ── Messages ──────────────────────────────────────────────────────────────
   const fmt = (n: number, digits = 2) => new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(n)
+  // Small rectangles would round to "0" with one decimal; keep two significant digits below 1.
+  const fmtSize = (n: number) =>
+    n > 0 && n < 1 ? new Intl.NumberFormat(locale, { maximumSignificantDigits: 2 }).format(n) : fmt(n, 1)
   const badFields = FIELDS.filter(f => parsed[f] === null)
   const filled = FIELDS.filter(f => parsed[f] !== undefined).length
   const violation = value ? validateBBox(value, maxSqDeg) : null
@@ -697,7 +700,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
           <span className="text-red-600 dark:text-red-400">{message}</span>
         ) : value ? (
           <span className="text-neutral-500 dark:text-neutral-400">
-            {t('geodata.bboxPicker.size', { area: fmt(bboxAreaSqDeg(value), 1), max: fmt(maxSqDeg, 1) })}
+            {t('geodata.bboxPicker.size', { area: fmtSize(bboxAreaSqDeg(value)), max: fmt(maxSqDeg, 1) })}
           </span>
         ) : (
           <span className="text-neutral-500 dark:text-neutral-400">{t('geodata.bboxPicker.empty')}</span>
