@@ -641,3 +641,46 @@ func TestDeleteHWDevice_RechecksAffectedActivities(t *testing.T) {
 		t.Fatalf("after device delete: %s", vtDecision(d))
 	}
 }
+
+// The orphan device cleanup deletes a device no activity records with any
+// more; a decision that still names it as rule device loses the reference,
+// so its activity is queued for a re-check.
+func TestDeleteOrphanDevices_RechecksRuleDecisions(t *testing.T) {
+	e := newRecheckEnv(t)
+	e.setSwitch(false)
+	ref := vtReference(t, vtDefaultHike())
+	dev := vcDevice(t, e.ctx, e.pool, e.user)
+	now := vcDevice(t, e.ctx, e.pool, e.user)
+	e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+	id := e.activity(vtAct{deviceID: dev})
+	e.apply(id, TotalsOptions{File: vtNotableDistance(ref)})
+	if d := e.rows(id)[valuecheck.MetricDistance]; vtDecision(d) != "device_rule/gps" || d.Decision.RuleDeviceID != dev {
+		t.Fatalf("setup: %s", vtDecision(d))
+	}
+	// The activity is now recorded with another device; dev is orphaned.
+	e.exec(`UPDATE activities SET recording_device_id = $2 WHERE id = $1`, id, now)
+	e.exec(`DELETE FROM activity_sensors WHERE device_id = $1`, dev)
+	recheckDrain(e)
+
+	n, err := e.db.DeleteOrphanDevices(e.ctx)
+	if err != nil || n < 1 {
+		t.Fatalf("DeleteOrphanDevices = %d, %v", n, err)
+	}
+	var left int
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FROM devices WHERE id = ANY($1::uuid[])`, []string{dev, now}).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("devices left %d (%v), want only the one in use", left, err)
+	}
+	recheckQueued(e, true, id)
+	recheckDrain(e)
+	if d := e.rows(id)[valuecheck.MetricDistance]; d.Decision != nil || !vtNear(e.cols(id).DistanceM, ref.GPS*1.2) {
+		t.Fatalf("after the cleanup: %s", vtDecision(d))
+	}
+
+	// Nothing orphaned: nothing deleted, nothing queued.
+	if n, err := e.db.DeleteOrphanDevices(e.ctx); err != nil || n != 0 {
+		t.Fatalf("second cleanup = %d, %v; want 0", n, err)
+	}
+	if q := e.srCountQueue(); q != 0 {
+		t.Fatalf("%d queue rows after a cleanup without orphans", q)
+	}
+}
