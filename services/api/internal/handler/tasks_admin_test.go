@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -182,6 +183,7 @@ func TestTasksAdmin_NonAdminForbidden(t *testing.T) {
 		{http.MethodPost, "/api/v1/admin/task-schedules/" + tasksTestScheduleID + "/run-now"},
 		{http.MethodGet, "/api/v1/admin/task-runs"},
 		{http.MethodPost, "/api/v1/admin/task-runs/" + tasksTestRunID + "/cancel"},
+		{http.MethodGet, "/api/v1/admin/task-db-jobs"},
 		{http.MethodGet, "/api/v1/admin/task-workers"},
 		{http.MethodGet, "/api/v1/admin/task-settings"},
 		{http.MethodPut, "/api/v1/admin/task-settings"},
@@ -387,17 +389,22 @@ func TestTasksAdmin_ListRunsQuery(t *testing.T) {
 		t.Fatalf("runs: %d %s", rec.Code, rec.Body.String())
 	}
 	want := tasks.RunFilter{TaskKey: "osm.update", ScheduleID: tasksTestScheduleID, Status: "failed",
-		IncludeHidden: true, Limit: 25, Before: cursor}
+		IncludeHidden: true, Limit: 25, Before: cursor, Scope: tasks.ScopeSystem}
 	if fake.filter != want {
 		t.Fatalf("filter %+v, want %+v", fake.filter, want)
 	}
 
 	rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-runs", "")
-	if rec.Code != http.StatusOK || fake.filter != (tasks.RunFilter{}) {
+	if rec.Code != http.StatusOK || fake.filter != (tasks.RunFilter{Scope: tasks.ScopeSystem}) {
 		t.Fatalf("runs default: %d %+v", rec.Code, fake.filter)
 	}
 
-	for _, q := range []string{"limit=abc", "limit=0", "include_hidden=maybe"} {
+	rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-runs?scope=user", "")
+	if rec.Code != http.StatusOK || fake.filter.Scope != tasks.ScopeUser {
+		t.Fatalf("runs scope=user: %d %+v", rec.Code, fake.filter)
+	}
+
+	for _, q := range []string{"limit=abc", "limit=0", "include_hidden=maybe", "scope=all"} {
 		rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-runs?"+q, "")
 		if rec.Code != http.StatusBadRequest || tasksErrorCode(t, rec) != tasks.ErrCodeInvalidRequest {
 			t.Errorf("%s: %d %s", q, rec.Code, rec.Body.String())
@@ -498,5 +505,63 @@ func TestTasksAdmin_BodyTooLarge(t *testing.T) {
 	rec := doTasksAdmin(t, h, http.MethodPost, "/api/v1/admin/task-schedules", big)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413", rec.Code)
+	}
+}
+
+// fakeDBJobs returns fixed database jobs or an error.
+type fakeDBJobs struct {
+	jobs []database.TimescaleJob
+	err  error
+}
+
+func (f fakeDBJobs) ListTimescaleJobs(context.Context) ([]database.TimescaleJob, error) {
+	return f.jobs, f.err
+}
+
+func TestTasksAdmin_DBJobs(t *testing.T) {
+	status := "Success"
+	ht := "activity_streams"
+	h := tasksAdminTestRouter(&TasksAdminHandler{DBJobs: fakeDBJobs{jobs: []database.TimescaleJob{{
+		JobID: 1001, Name: "Columnstore Policy [1001]", ScheduleIntervalS: 43200, LastRunStatus: &status,
+		TotalFailures: 2, ProcName: "policy_compression", HypertableName: &ht,
+	}}}}, true)
+	rec := doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-db-jobs", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got) != 1 {
+		t.Fatalf("body %s", rec.Body.String())
+	}
+	for _, k := range []string{"job_id", "name", "schedule_interval_s", "next_start", "last_run_started_at",
+		"last_run_status", "total_failures", "proc_name", "hypertable_name"} {
+		if _, ok := got[0][k]; !ok {
+			t.Errorf("missing field %q in %s", k, rec.Body.String())
+		}
+	}
+	if got[0]["name"] != "Columnstore Policy [1001]" || got[0]["schedule_interval_s"] != float64(43200) {
+		t.Errorf("unexpected values %v", got[0])
+	}
+
+	h = tasksAdminTestRouter(&TasksAdminHandler{DBJobs: fakeDBJobs{}}, true)
+	rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-db-jobs", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("empty: %d %s", rec.Code, rec.Body.String())
+	}
+
+	h = tasksAdminTestRouter(&TasksAdminHandler{}, true)
+	rec = doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-db-jobs", "")
+	if rec.Code != http.StatusServiceUnavailable || tasksErrorCode(t, rec) != tasksErrDBJobsUnavailable {
+		t.Fatalf("unwired: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTasksAdmin_ErrorDetailsPassedThrough(t *testing.T) {
+	fake := &fakeTasksAdmin{err: &tasks.Error{Class: tasks.ClassInvalid, Code: "interval_below_minimum",
+		Details: map[string]any{"min_interval_s": int64(604800)}}}
+	h := tasksAdminTestRouter(&TasksAdminHandler{Service: fake}, true)
+	rec := doTasksAdmin(t, h, http.MethodPatch, "/api/v1/admin/task-schedules/"+tasksTestScheduleID, `{"enabled":true}`)
+	if !strings.Contains(rec.Body.String(), `"min_interval_s":604800`) {
+		t.Fatalf("details missing: %d %s", rec.Code, rec.Body.String())
 	}
 }
