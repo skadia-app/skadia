@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { fmtDateCompact } from '@/lib/format'
 import { fetchActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
 import type { RecomputeStartResult, RecomputeStatus, ReprocessFilter } from '@/api/activities'
-import { fetchUserTasks, type UserScheduleParams } from '@/api/tasks'
+import { fetchUserTasks, RECOMPUTE_TASK_KEY, USER_TASK_SCHEDULES_QUERY_KEY, type UserScheduleParams } from '@/api/tasks'
 import type { Activity } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
@@ -22,15 +22,11 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
-import PlanRecomputeDialog, {
-  browserTimeZone,
-  RECOMPUTE_TASK_KEY,
-  USER_TASK_SCHEDULES_QUERY_KEY,
-} from '@/components/tasks/PlanRecomputeDialog'
+import PlanRecomputeDialog from '@/components/tasks/PlanRecomputeDialog'
 import TaskScheduleEditor from '@/pages/settings/TaskScheduleEditor'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { getTaskApiErrorText } from '@/lib/taskLabels'
-import type { ScheduleFrequency } from '@/lib/taskSchedule'
+import { browserTimeZone, type ScheduleFrequency } from '@/lib/taskSchedule'
 
 type ReprocessMode = 'all' | 'selection'
 const SELECTION_PAGE_SIZE = 100

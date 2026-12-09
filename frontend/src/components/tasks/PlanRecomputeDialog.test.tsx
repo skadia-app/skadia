@@ -5,7 +5,8 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import PlanRecomputeDialog, { RECOMPUTE_TASK_KEY, USER_TASK_SCHEDULES_QUERY_KEY } from './PlanRecomputeDialog'
+import { RECOMPUTE_TASK_KEY, USER_TASK_SCHEDULES_QUERY_KEY } from '@/api/tasks'
+import PlanRecomputeDialog from './PlanRecomputeDialog'
 
 const mocks = vi.hoisted(() => ({
   createUserTaskSchedule: vi.fn(),

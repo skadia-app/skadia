@@ -5,8 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import type { TaskRun, UserTaskInfo, UserTaskSchedule } from '@/api/tasks'
-import { USER_TASK_SCHEDULES_QUERY_KEY } from '@/components/tasks/PlanRecomputeDialog'
+import { USER_TASK_SCHEDULES_QUERY_KEY, type TaskRun, type UserTaskInfo, type UserTaskSchedule } from '@/api/tasks'
 
 const api = vi.hoisted(() => ({
   fetchUserTasks: vi.fn(),
