@@ -1243,6 +1243,8 @@ func main() {
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
 	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.changer, geo.gate)
+	// The bulk recompute users start, plan or let follow map updates.
+	tasks.Register(h.RecomputeTaskDefinition())
 	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
 		// Every worker that runs the geodata work tells every process
 		// whether it can build segments.

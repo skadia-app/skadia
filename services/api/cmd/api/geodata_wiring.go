@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"slices"
 	"strings"
@@ -147,6 +148,9 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	rc := geodata.NewReconcileConfig(pool, steps, env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
 	rc.InventoryPass = inventory
+	// The areas whose map data changed go to the users' "after map updates"
+	// schedules (geodata.changed).
+	rc.EmitEvent = emitTaskEvent
 	// After the areas: the deletions admins asked for, then the landmark
 	// data once over all tiles. The landmark phase is a LastPhase, so it
 	// runs after the cleanup wherever it stands in the list and sees the
@@ -183,6 +187,14 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		},
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
 	}
+}
+
+// emitTaskEvent records an event for the event schedules of the installed
+// task engine (tasks.EmitEvent); the number of schedules it reached does
+// not matter to the reconcile run.
+func emitTaskEvent(ctx context.Context, key string, payload json.RawMessage) error {
+	_, err := tasks.EmitEvent(ctx, key, payload)
+	return err
 }
 
 // geodataAdopted reports whether the existing installation was adopted

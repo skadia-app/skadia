@@ -158,7 +158,8 @@ func NormalizeChiPattern(pattern string) string {
 // Any route NOT present in this table returns 403 {"error":"scope_not_allowed"}
 // for API-key callers (including /api/v1/auth/*, /metrics, GDPR downloads,
 // /api/v1/files/{fileID}, chat, LLM user config, third-party importers,
-// route publication/from-activity routes, shadow-fs, automation-rules, etc.).
+// route publication/from-activity routes, shadow-fs, automation-rules, the
+// user's schedules and runs of background jobs, etc.).
 func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	p := make(map[RouteKey]ScopeRule, 260)
 
@@ -257,6 +258,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	}
 	add(http.MethodPost, "/api/v1/activities/track-previews", userScope(ScopeActivitiesRead))
 	add(http.MethodPost, "/api/v1/activities/export-zip", userScope(ScopeActivitiesRead))
+	add(http.MethodGet, "/api/v1/activities/recompute-status", userScope(ScopeActivitiesRead))
 
 	// ── activities:write ─────────────────────────────────────────────────────
 	add(http.MethodPatch, "/api/v1/activities/{id}", userScope(ScopeActivitiesWrite))
@@ -266,6 +268,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodDelete, "/api/v1/activities/{id}/group", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/re-enrich", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/recompute", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/activities/recompute-all", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/activities/{id}/resolve-sport-conflict", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/correct-elevation", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/reset-elevation", userScope(ScopeActivitiesWrite))
@@ -527,6 +530,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodGet, "/api/v1/admin/task-workers", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/task-settings", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/task-settings", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/task-db-jobs", adminScope(ScopeAdminOps))
 	// Routing infrastructure
 	add(http.MethodGet, "/api/v1/admin/routing/vf-encoding-coverage", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/routing/cache-budget", adminScope(ScopeAdminOps))
