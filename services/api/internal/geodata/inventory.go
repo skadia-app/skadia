@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -120,6 +121,11 @@ type Inventory struct {
 	Cells   map[CellKind]map[string]InventoryCell
 	Scanned map[CellKind][]string // nil entry for a kind scanned in full
 	Kinds   []CellKind            // kinds whose directory was scanned
+	// Empty marks the kinds whose directory holds no cell file at all. An
+	// empty directory where cells were recorded is what an unmounted volume
+	// usually looks like (an empty mount point, a directory of the image),
+	// so RecordInventory keeps the kind's present rows then.
+	Empty map[CellKind]bool
 }
 
 // Present reports whether the scan found the cell.
@@ -152,14 +158,16 @@ type ScanScope struct {
 // does not exist (coverage: or has no directory of a required layer) is left
 // out of the result, Kinds and Scanned included, with a warning in the log:
 // a missing mount usually shows up as a missing path and must never be taken
-// for missing cells, so RecordInventory then keeps the kind's rows. Other
-// read errors fail the scan.
+// for missing cells, so RecordInventory then keeps the kind's rows. A kind
+// whose directory exists but holds no cell file is marked Empty, for the
+// same reason. Other read errors fail the scan.
 func ScanInventory(d Dirs, scope ScanScope) (Inventory, error) {
 	kinds := scope.Kinds
 	if kinds == nil {
 		kinds = AllCellKinds
 	}
-	inv := Inventory{Cells: map[CellKind]map[string]InventoryCell{}, Scanned: map[CellKind][]string{}}
+	inv := Inventory{Cells: map[CellKind]map[string]InventoryCell{}, Scanned: map[CellKind][]string{},
+		Empty: map[CellKind]bool{}}
 	for _, kind := range kinds {
 		dir, ok := d.KindDir(kind)
 		if !ok {
@@ -184,6 +192,13 @@ func ScanInventory(d Dirs, scope ScanScope) (Inventory, error) {
 		}
 		if err != nil {
 			return Inventory{}, err
+		}
+		if len(cells) == 0 {
+			has, err := hasCellFile(kind, dir)
+			if err != nil {
+				return Inventory{}, err
+			}
+			inv.Empty[kind] = !has
 		}
 		inv.Cells[kind] = cells
 		inv.Kinds = append(inv.Kinds, kind)
@@ -214,6 +229,38 @@ func kindDirExists(kind CellKind, dir string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// hasCellFile reports whether dir (for coverage: the directory of the first
+// required layer) holds at least one entry named like a cell of kind,
+// whatever its size. It reads the directory in batches and stops at the
+// first match.
+func hasCellFile(kind CellKind, dir string) (bool, error) {
+	if kind == KindCoverageTile {
+		dir = filepath.Join(dir, CoverageLayers[0])
+	}
+	f, err := os.Open(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%s directory: %w", kind, err)
+	}
+	defer f.Close()
+	for {
+		entries, err := f.ReadDir(256)
+		for _, e := range entries {
+			if _, ok := cellIDFromFileName(kind, e.Name()); ok && !e.IsDir() {
+				return true, nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("%s directory: %w", kind, err)
+		}
+	}
 }
 
 // statFile returns the size and time of a non-empty regular file; ok false
@@ -412,11 +459,17 @@ func (inv Inventory) Artifacts(origin string) []Artifact {
 // (or stays) present with its size and file time; an existing row keeps its
 // origin, a new row gets origin. A row that was present keeps its
 // input_version (a landmark run rewrites tile files without changing what
-// they were built from); a row that becomes present from empty or failed
-// loses it, as nothing records what the found file was built from. A present row of a scanned cell whose file
-// is gone is deleted (the cell is then "never built" again). Rows in state
-// empty or failed of cells that were not found are left alone: empty is
-// never inferred from a missing file, and the scan does not create it.
+// they were built from); a row that becomes present from empty loses it, as
+// nothing records what the found file was built from. A failed row stays
+// failed with its error although its file is found: a failed build keeps
+// the file it could not replace, and the failure must stay visible until a
+// build of the cell succeeds (the steps retry failed cells). A present row
+// of a scanned cell whose file is gone is deleted (the cell is then "never
+// built" again), unless the kind's directory holds no cell file at all
+// (Inventory.Empty): that looks like a volume that is not mounted, so the
+// rows are kept and a warning is logged. Rows in state empty or failed of
+// cells that were not found are left alone: empty is never inferred from a
+// missing file, and the scan does not create it.
 func RecordInventory(ctx context.Context, q Querier, inv Inventory, origin string) error {
 	arts := inv.Artifacts(origin)
 	if len(arts) > 0 {
@@ -438,9 +491,10 @@ func RecordInventory(ctx context.Context, q Querier, inv Inventory, origin strin
 			    state = 'present', origin = COALESCE(geo_artifacts.origin, EXCLUDED.origin),
 			    input_version = CASE WHEN geo_artifacts.state = 'present' THEN geo_artifacts.input_version END,
 			    built_at = EXCLUDED.built_at, size_bytes = EXCLUDED.size_bytes, error = NULL, updated_at = now()
-			 WHERE geo_artifacts.state IS DISTINCT FROM 'present'
+			 WHERE geo_artifacts.state <> 'failed'
+			   AND (geo_artifacts.state <> 'present'
 			    OR geo_artifacts.size_bytes IS DISTINCT FROM EXCLUDED.size_bytes
-			    OR geo_artifacts.built_at IS DISTINCT FROM EXCLUDED.built_at`,
+			    OR geo_artifacts.built_at IS DISTINCT FROM EXCLUDED.built_at)`,
 			kinds, cells, sizes, built, origin); err != nil {
 			return fmt.Errorf("record inventory: %w", err)
 		}
@@ -452,6 +506,20 @@ func RecordInventory(ctx context.Context, q Querier, inv Inventory, origin strin
 		}
 		scanned, inScope := inv.Scanned[kind]
 		if !inScope {
+			continue
+		}
+		if inv.Empty[kind] {
+			var kept int64
+			if err := q.QueryRow(ctx, `
+				SELECT count(*) FROM geo_artifacts
+				 WHERE kind = $1 AND state = 'present' AND ($2::text[] IS NULL OR cell = ANY($2::text[]))`,
+				string(kind), scanned).Scan(&kept); err != nil {
+				return fmt.Errorf("record inventory: count %s cells: %w", kind, err)
+			}
+			if kept > 0 {
+				slog.Warn("geodata: grid directory holds no cell file, its recorded cells are kept (volume not mounted?)",
+					"kind", kind, "present_rows", kept)
+			}
 			continue
 		}
 		if _, err := q.Exec(ctx, `

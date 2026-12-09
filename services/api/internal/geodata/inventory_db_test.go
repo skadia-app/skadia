@@ -41,8 +41,8 @@ func TestInventoryDB_ScanAreaKeepsRowsOfMissingDirectory(t *testing.T) {
 }
 
 // An inventory pass over a present cell whose file time changed (a landmark
-// run rewrote the tile) keeps the stored input version; a cell that becomes
-// present from failed loses the version the failed row carried.
+// run rewrote the tile) keeps the stored input version; a failed cell whose
+// file is found stays failed with its error and version.
 func TestInventoryDB_RecordInventoryKeepsInputVersion(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
@@ -79,7 +79,111 @@ func TestInventoryDB_RecordInventoryKeepsInputVersion(t *testing.T) {
 		t.Fatalf("rewritten tile = %+v, want version v1 and the new file time", kept)
 	}
 	found := arts["47_10"]
-	if found.State != ArtifactPresent || found.InputVersion != nil {
-		t.Fatalf("tile found after a failure = %+v, want present without version", found)
+	if found.State != ArtifactFailed || found.InputVersion == nil || *found.InputVersion != "v-failed" ||
+		found.Error == nil || found.Error.Code != "x" {
+		t.Fatalf("tile found after a failure = %+v, want failed with its error and version", found)
+	}
+}
+
+// A failed build keeps the file it could not replace. Inventory passes keep
+// the failure (state and error) until a build of the cell succeeds, and the
+// cell stays one the steps build again.
+func TestInventoryDB_FailedCellWithFileStaysFailed(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	d := inventoryTestDirs(t)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_47_9.bin"), 100)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_47_10.bin"), 100)
+	origin := OriginBuild
+	failure := &ErrorInfo{Code: CodeCellsFailed, Message: "build failed"}
+	if err := UpsertArtifacts(ctx, tx, []Artifact{{Kind: KindRoutingTile, Cell: "47_9", State: ArtifactFailed,
+		Origin: &origin, Error: failure}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := RecordFullInventory(ctx, tx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arts, err := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := arts["47_9"]; r.State != ArtifactFailed || r.Error == nil || r.Error.Message != "build failed" {
+		t.Fatalf("failed cell after inventory passes = %+v", r)
+	}
+	st, err := CellsToBuild(ctx, tx, VersionEnv{}, KindRoutingTile, []string{"47_9"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Failed) != 1 {
+		t.Fatalf("cells to build = %+v, want the failed cell", st)
+	}
+
+	// A successful build records the cell present; the next pass keeps it.
+	size := int64(100)
+	if err := UpsertArtifacts(ctx, tx, []Artifact{{Kind: KindRoutingTile, Cell: "47_9", State: ArtifactPresent,
+		Origin: &origin, SizeBytes: &size, InputVersion: new("v2")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordFullInventory(ctx, tx, d); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := ListArtifacts(ctx, tx, KindRoutingTile, []string{"47_9"}); r["47_9"].State != ArtifactPresent ||
+		r["47_9"].Error != nil || r["47_9"].InputVersion == nil || *r["47_9"].InputVersion != "v2" {
+		t.Fatalf("built cell after a pass = %+v", r["47_9"])
+	}
+}
+
+// A grid directory that exists but holds no cell file while present rows
+// of its kind exist looks like a volume that is not mounted: neither the
+// full pass nor an area scan deletes the rows. Once the directory holds a
+// cell file again, the rows of missing files go.
+func TestInventoryDB_EmptyDirectoryKeepsRows(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	d := inventoryTestDirs(t)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_47_9.bin"), 100)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_47_10.bin"), 100)
+	if err := RecordFullInventory(ctx, tx, d); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		t.Helper()
+		arts, err := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(arts)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("rows after the first pass = %d", n)
+	}
+
+	// Another (empty) directory at the same path, plus a file that is no
+	// cell: nothing is deleted.
+	empty := d
+	empty.Routing = filepath.Join(t.TempDir(), "tiles")
+	writeGridFile(t, filepath.Join(empty.Routing, "landmarks.ckpt"), 10)
+	if err := RecordFullInventory(ctx, tx, empty); err != nil {
+		t.Fatal(err)
+	}
+	a := Area{ID: "inv-empty", BBox: BBox{MinLon: 9.2, MinLat: 47.2, MaxLon: 10.8, MaxLat: 47.8}}
+	if err := NewInventoryScanner(tx, empty).ScanArea(ctx, a, []CellKind{KindRoutingTile}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("rows after passes over an empty directory = %d, want 2", n)
+	}
+
+	// The real directory with one file gone: its row is deleted.
+	if err := os.Remove(filepath.Join(d.Routing, "tile_47_10.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordFullInventory(ctx, tx, d); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("rows after a file was removed = %d, want 1", n)
 	}
 }
