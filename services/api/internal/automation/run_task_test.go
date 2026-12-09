@@ -191,9 +191,9 @@ func TestRunTaskBulkImportRequestsOneRun(t *testing.T) {
 	}
 }
 
-// run_task fires for on_import and on_enrichment_complete only; "Regeln
-// anwenden", the recompute's re-apply ("") and manual-apply rules never
-// start jobs.
+// run_task fires for on_import and on_enrichment_complete only; apply
+// rules, the recompute's re-apply ("") and manual-apply rules never start
+// jobs.
 func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	env := newRunTaskEnv(t)
 	sched := env.manualSchedule()
@@ -201,21 +201,21 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	actions := []rules.Action{{Action: "run_task", Params: json.RawMessage(`{"schedule_id":"` + sched + `"}`)}}
 	act := env.activity()
 	for _, trigger := range []string{"", "on_manual_apply", "on_gear_usage_update"} {
-		applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, trigger)
+		applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger})
 	}
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("calls for bulk and manual triggers = %d", got)
 	}
-	// "Regeln anwenden" over the whole rule path does not fire either.
+	// Apply rules over the whole rule path does not fire either.
 	manualRule := rule
 	manualRule.TriggerEvent = "on_manual_apply"
 	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{manualRule}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := env.starter.calls.Load(); got != 0 {
-		t.Fatalf("calls for Regeln anwenden = %d", got)
+		t.Fatalf("calls for apply rules = %d", got)
 	}
-	applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, "on_enrichment_complete")
+	applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete"})
 	if got := env.starter.requested.Load(); got != 1 {
 		t.Fatalf("requested on enrichment = %d", got)
 	}
@@ -223,7 +223,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE task_schedules SET next_run_at = NULL, next_trigger = NULL WHERE id = $1::uuid`, sched); err != nil {
 		t.Fatal(err)
 	}
-	applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, "on_import")
+	applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import"})
 	if got := env.starter.requested.Load(); got != 2 {
 		t.Fatalf("requested on import = %d", got)
 	}
@@ -242,7 +242,7 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, "on_import")
+		applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import"})
 	}
 
 	// Ownership at execution: a foreign schedule (e.g. an imported rule)
@@ -276,14 +276,19 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE task_schedules SET enabled = true, last_run_at = now() - interval '1 hour' WHERE id = $1::uuid`, sched); err != nil {
 		t.Fatal(err)
 	}
+	// A refusal by the run gap is normal operation: no new warning, and the
+	// warning of the earlier problem stays until a request goes through.
 	apply(r, runTaskActions(sched))
-	if w := env.warning(r.ID); w != ruleWarningTaskRateLimited {
-		t.Fatalf("rate-limited warning = %q", w)
+	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {
+		t.Fatalf("warning after a refusal by the run gap = %q", w)
 	}
-	// Within the hour the marker skips silently: the warning stays.
+	// Within the hour the marker skips silently as well.
 	apply(r, runTaskActions(sched))
-	if w := env.warning(r.ID); w != ruleWarningTaskRateLimited {
+	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {
 		t.Fatalf("warning after a marker skip = %q", w)
+	}
+	if got := env.starter.requested.Load(); got != 0 {
+		t.Fatalf("requests within the gap = %d", got)
 	}
 	var event string
 	if err := env.db.Pool.QueryRow(env.ctx, `
@@ -294,6 +299,25 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 	apply(r, runTaskActions(event))
 	if w := env.warning(r.ID); w != ruleWarningTaskNotStartable {
 		t.Fatalf("event schedule warning = %q", w)
+	}
+	// A once schedule (e.g. in an imported rule) is not started either.
+	var once string
+	if err := env.db.Pool.QueryRow(env.ctx, `
+		INSERT INTO task_schedules (task_key, scope, user_id, kind, run_at, next_run_at)
+		VALUES ($1, 'user', $2::uuid, 'once', now() + interval '30 days', now() + interval '30 days') RETURNING id::text`,
+		env.key, env.user).Scan(&once); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.ClearRuleWarningCode(env.ctx, r.ID, env.user, database.RunTaskRuleWarnings...); err != nil {
+		t.Fatal(err)
+	}
+	apply(r, runTaskActions(once))
+	if w := env.warning(r.ID); w != ruleWarningTaskNotStartable {
+		t.Fatalf("once schedule warning = %q", w)
+	}
+	var onceMarker *time.Time
+	if err := env.db.Pool.QueryRow(env.ctx, `SELECT last_rule_triggered_at FROM task_schedules WHERE id = $1::uuid`, once).Scan(&onceMarker); err != nil || onceMarker != nil {
+		t.Fatalf("once schedule touched: %v %v", onceMarker, err)
 	}
 
 	// A granted request clears the run_task warning ...
@@ -327,6 +351,9 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 		env.user).Scan(&gearID); err != nil {
 		t.Fatal(err)
 	}
+	if err := env.db.ClearRuleWarningCode(env.ctx, r.ID, env.user, database.GearRuleWarnings...); err != nil {
+		t.Fatal(err)
+	}
 	if err := env.db.SetRuleWarning(env.ctx, r.ID, env.user, ruleWarningTaskDisabled, "x"); err != nil {
 		t.Fatal(err)
 	}
@@ -334,12 +361,98 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {
 		t.Fatalf("run_task warning cleared by the gear action: %q", w)
 	}
+	if err := env.db.ClearRuleWarningCode(env.ctx, r.ID, env.user, database.RunTaskRuleWarnings...); err != nil {
+		t.Fatal(err)
+	}
 	if err := env.db.SetRuleWarning(env.ctx, r.ID, env.user, ruleWarningGearReferenceInvalid, "stale"); err != nil {
 		t.Fatal(err)
 	}
 	apply(r, `[{"action":"set_gear","params":{"gear_id":"`+gearID+`"}}]`)
 	if w := env.warning(r.ID); w != "" {
 		t.Fatalf("gear warning kept by a valid gear action: %q", w)
+	}
+}
+
+// One warning slot: a warning of another action is neither overwritten nor
+// cleared, so a skipped gear cannot hide a run_task problem; a warning of
+// the same action is replaced by the newer one.
+func TestRunTaskWarningNotOverwrittenByGear(t *testing.T) {
+	env := newRunTaskEnv(t)
+	act := env.activity()
+	r := env.rule(`[]`)
+	sched := env.manualSchedule()
+	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE task_schedules SET enabled = false WHERE id = $1::uuid`, sched); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(actions string) {
+		t.Helper()
+		var list []rules.Action
+		if err := json.Unmarshal([]byte(actions), &list); err != nil {
+			t.Fatal(err)
+		}
+		applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import"})
+	}
+	apply(runTaskActions(sched))
+	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {
+		t.Fatalf("warning = %q", w)
+	}
+	// A retired gear is skipped: its warning does not replace the run_task one ...
+	var retired, valid string
+	if err := env.db.Pool.QueryRow(env.ctx, `INSERT INTO gear (user_id, name, type, scope, is_retired) VALUES ($1, 'Old', 'bike', 'bike', true) RETURNING id::text`,
+		env.user).Scan(&retired); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.Pool.QueryRow(env.ctx, `INSERT INTO gear (user_id, name, type, scope) VALUES ($1, 'Bike', 'bike', 'bike') RETURNING id::text`,
+		env.user).Scan(&valid); err != nil {
+		t.Fatal(err)
+	}
+	apply(`[{"action":"set_gear","params":{"gear_id":"` + retired + `"}}]`)
+	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {
+		t.Fatalf("run_task warning overwritten by the gear action: %q", w)
+	}
+	// ... and a valid gear afterwards does not clear it.
+	apply(`[{"action":"set_gear","params":{"gear_id":"` + valid + `"}}]`)
+	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {
+		t.Fatalf("run_task warning cleared after a gear overwrite attempt: %q", w)
+	}
+	// A newer problem of the same action replaces the older one.
+	if _, err := env.db.Pool.Exec(env.ctx, `DELETE FROM task_schedules WHERE id = $1::uuid`, sched); err != nil {
+		t.Fatal(err)
+	}
+	apply(runTaskActions(sched))
+	if w := env.warning(r.ID); w != ruleWarningTaskNotFound {
+		t.Fatalf("warning of the same action not replaced: %q", w)
+	}
+}
+
+// Confirming or rejecting a lift re-applies the rules of an existing
+// activity: run_task starts no run there, while the same rules applied for
+// a completed enrichment do.
+func TestRunTaskNotFiredByReapply(t *testing.T) {
+	env := newRunTaskEnv(t)
+	sched := env.manualSchedule()
+	rule := env.rule(runTaskActions(sched))
+	rule.TriggerEvent = "on_enrichment_complete"
+	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE automation_rules SET trigger_event = 'on_enrichment_complete' WHERE id = $1`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	act := env.activity()
+	if err := ReapplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.starter.calls.Load(); got != 0 {
+		t.Fatalf("run_task calls on a re-apply = %d", got)
+	}
+	var applied int
+	if err := env.db.Pool.QueryRow(env.ctx, `SELECT times_applied FROM automation_rules WHERE id = $1`, rule.ID).Scan(&applied); err != nil || applied != 1 {
+		t.Fatalf("rule not evaluated on the re-apply: times_applied = %d %v", applied, err)
+	}
+	// Positive control: the completed enrichment itself starts the run.
+	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.starter.requested.Load(); got != 1 {
+		t.Fatalf("requests on the enrichment = %d, want 1", got)
 	}
 }
 
@@ -355,12 +468,20 @@ func TestRunTaskNotFiredByRetraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	act := env.activity() // no track: start_end_distance_m is unknown, the rule does not match
+	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE activities SET is_round_trip = true WHERE id = $1`, act); err != nil {
+		t.Fatal(err)
+	}
 	allRules, err := env.db.ListRules(env.ctx, env.user)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
 		t.Fatal(err)
+	}
+	// Positive control: the retraction ran and reset the rule's field.
+	var roundTrip bool
+	if err := env.db.Pool.QueryRow(env.ctx, `SELECT is_round_trip FROM activities WHERE id = $1`, act).Scan(&roundTrip); err != nil || roundTrip {
+		t.Fatalf("retraction did not run: is_round_trip = %v %v", roundTrip, err)
 	}
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("run_task calls on the retraction path = %d", got)
@@ -376,7 +497,7 @@ func TestRunTaskWarningMapping(t *testing.T) {
 		tasks.ErrCodeRuleMarker:       "",
 		tasks.ErrCodeNotFound:         ruleWarningTaskNotFound,
 		tasks.ErrCodeDisabled:         ruleWarningTaskDisabled,
-		tasks.ErrCodeTooSoon:          ruleWarningTaskRateLimited,
+		tasks.ErrCodeTooSoon:          "",
 		tasks.ErrCodeRunNowNotOffered: ruleWarningTaskNotStartable,
 		tasks.ErrCodeRetired:          ruleWarningTaskNotStartable,
 		tasks.ErrCodeUnknownTask:      ruleWarningTaskNotStartable,

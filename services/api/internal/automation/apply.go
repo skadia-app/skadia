@@ -85,14 +85,38 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 	return true
 }
 
+// applyContext says why rules are applied to an activity.
+type applyContext struct {
+	// trigger is the trigger event; "" applies every rule.
+	trigger string
+	// reapply marks a re-evaluation of an existing activity after a
+	// correction (a lift confirmed or rejected), not a new import or a
+	// completed enrichment: run_task does not fire for it.
+	reapply bool
+}
+
 // ApplyRulesToActivity evaluates rules against a single activity.
 // triggerEvent filters which rules to evaluate: "on_import", "on_enrichment_complete",
-// "on_manual_apply", or "" for all (used by "Regeln anwenden" button).
+// "on_manual_apply", or "" for all (used by the apply rules button).
 // Evaluated system rules have retraction semantics:
 // - Match + no removal → add tag + set_field
 // - No match + tag present → remove tag + invert set_field (bool→false)
 // User rules only add, never retract.
 func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, triggerEvent string) error {
+	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: triggerEvent})
+}
+
+// ReapplyRulesToActivity evaluates the rules of triggerEvent again on an
+// existing activity after a correction, such as a lift confirmed or
+// rejected. It behaves like ApplyRulesToActivity, webhooks included, except
+// that a run_task action starts no run: the activity is neither new nor
+// freshly enriched, and old activities never start runs.
+func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, triggerEvent string) error {
+	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: triggerEvent, reapply: true})
+}
+
+func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, ac applyContext) error {
+	triggerEvent := ac.trigger
 	paused, err := rulesEnginePauseProbe(ctx, db)
 	if err != nil {
 		return fmt.Errorf("probe rules engine pause: %w", err)
@@ -162,7 +186,7 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 						anyBranchMatched = true
 						var branchActions []rules.Action
 						if err2 := json.Unmarshal(br.Actions, &branchActions); err2 == nil {
-							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap, triggerEvent)
+							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap, ac)
 						}
 						break // first matching branch wins
 					}
@@ -187,7 +211,7 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		matched := EvaluateRule(rule, actMap)
 
 		if matched {
-			applyChanges(ctx, db, activityID, userID, rule, actions, actMap, triggerEvent)
+			applyChanges(ctx, db, activityID, userID, rule, actions, actMap, ac)
 			if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
 				slog.Warn("increment rule applied", "rule_id", rule.ID, "error", err)
 			}
@@ -352,9 +376,11 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 //
 // Webhooks only fire for import/enrichment triggers; bulk or manual apply
 // (triggerEvent "" or "on_manual_apply") never fans out webhook deliveries.
-// run_task fires only for on_import and on_enrichment_complete
-// (runTaskFires). Each action clears only the rule warnings of its own code.
-func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, triggerEvent string) {
+// run_task fires only for on_import and on_enrichment_complete and never
+// for a re-evaluation (runTaskChange). Each action sets and clears only the
+// rule warnings of its own family.
+func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) {
+	triggerEvent := ac.trigger
 	for _, change := range rules.Apply(ruleActions) {
 		val := change.Value
 		if change.Field == "set_name_template" {
@@ -383,7 +409,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			continue
 		}
 		if change.Field == "run_task" {
-			runTaskChange(ctx, db, activityID, userID, rule, change, triggerEvent)
+			runTaskChange(ctx, db, activityID, userID, rule, change, ac)
 			continue
 		}
 		if change.Field == "gear_id" {
@@ -397,7 +423,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				warnSkippedGearAction(ctx, db, rule, userID, gearID, reason)
 				continue
 			}
-			if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, ruleWarningGearReferenceInvalid); err != nil {
+			if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.GearRuleWarnings...); err != nil {
 				slog.Warn("clear rule warning", "rule_id", rule.ID, "error", err)
 			}
 		}

@@ -50,7 +50,7 @@ func EvaluateGearLifecycleRule(ctx context.Context, db *database.DB, userID stri
 		}
 	}
 	if !invalidReference {
-		if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, ruleWarningGearReferenceInvalid); err != nil {
+		if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.GearRuleWarnings...); err != nil {
 			slog.Warn("clear gear lifecycle rule warning", "rule_id", rule.ID, "error", err)
 		}
 	}
