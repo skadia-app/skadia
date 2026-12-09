@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "Il download dei segmenti BRouter è già in corso",
-          "completed": "Segmenti BRouter scaricati",
-          "started": "Download dei segmenti BRouter avviato"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "Il download DEM è già in corso",
@@ -1463,12 +1454,6 @@
         "failed": "Aggiornamento OSM non riuscito per {{failed_regions}} regioni",
         "no_regions_patched": "Nessuna regione OSM patchata",
         "started": "Aggiornamento OSM batch avviato"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "La build dei tiles è già in corso",
-        "started": "Build dei tiles avviata"
       }
     },
     "storage": {
