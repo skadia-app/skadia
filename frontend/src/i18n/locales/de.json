@@ -10171,11 +10171,22 @@
       "server_config": "Durch die Serverkonfiguration ausgeschaltet.",
       "unknown": "Durch die Serverkonfiguration ausgeschaltet."
     },
+    "systemTasks": {
+      "tab": "System-Aufgaben"
+    },
     "userTasks": {
       "tab": "Nutzer-Aufgaben",
       "owner": "Nutzer",
       "disable": "Deaktivieren",
-      "empty": "Keine Nutzer haben Aufgaben geplant."
+      "empty": "Keine Nutzer haben Aufgaben geplant.",
+      "description": "Zeitpläne, die Nutzer für ihre eigenen Daten angelegt haben. Du kannst sie hier nur deaktivieren.",
+      "disableFor": "Deaktivieren: {{name}} von {{owner}}",
+      "disableTitle": "Zeitplan deaktivieren?",
+      "disableMessage": "Der Zeitplan „{{name}}“ von {{owner}} startet dann nicht mehr von selbst.",
+      "disableHint": "Wieder einschalten, ändern oder löschen kann ihn nur {{owner}}.",
+      "disabled": "Zeitplan von {{owner}} deaktiviert",
+      "disableFailed": "Zeitplan konnte nicht deaktiviert werden",
+      "cancelRunFor": "Lauf abbrechen: {{name}} von {{owner}}"
     },
     "dbJobs": {
       "title": "Datenbank-Aufgaben",
@@ -10184,7 +10195,8 @@
       "nextStart": "Nächster Start",
       "lastRun": "Letzter Lauf",
       "failures": "Fehlschläge",
-      "empty": "Die Datenbank hat keine eigenen Hintergrundaufgaben."
+      "empty": "Die Datenbank hat keine eigenen Hintergrundaufgaben.",
+      "description": "Nur zur Ansicht: Diese Aufgaben plant und startet die Datenbank selbst, zum Beispiel das Komprimieren älterer Daten."
     }
   },
   "geodata": {

@@ -60,6 +60,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     // Lift candidates may change when reprocess includes the lift module — refresh
     // so the activity-detail review modal/banner reacts to newly detected rides.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
+    queryClient.invalidateQueries({ queryKey: ['lift-candidates-inspector', job.entity_id] })
     // Re-enrichment recreates the activity's summit and pass visits.
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     return

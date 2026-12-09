@@ -10171,11 +10171,22 @@
       "server_config": "Désactivée par la configuration du serveur.",
       "unknown": "Désactivée par la configuration du serveur."
     },
+    "systemTasks": {
+      "tab": "Tâches système"
+    },
     "userTasks": {
       "tab": "Tâches des utilisateurs",
       "owner": "Utilisateur",
       "disable": "Désactiver",
-      "empty": "Aucun utilisateur n'a planifié de tâche."
+      "empty": "Aucun utilisateur n'a planifié de tâche.",
+      "description": "Planifications que les utilisateurs ont créées pour leurs propres données. Ici, tu peux seulement les désactiver.",
+      "disableFor": "Désactiver : {{name}} de {{owner}}",
+      "disableTitle": "Désactiver la planification ?",
+      "disableMessage": "La planification « {{name}} » de {{owner}} ne démarrera plus d'elle-même.",
+      "disableHint": "La réactiver, la modifier ou la supprimer reste réservé à {{owner}}.",
+      "disabled": "Planification de {{owner}} désactivée",
+      "disableFailed": "Impossible de désactiver la planification",
+      "cancelRunFor": "Annuler l'exécution : {{name}} de {{owner}}"
     },
     "dbJobs": {
       "title": "Tâches de la base de données",
@@ -10184,7 +10195,8 @@
       "nextStart": "Prochain démarrage",
       "lastRun": "Dernière exécution",
       "failures": "Échecs",
-      "empty": "La base de données n'a pas de tâches d'arrière-plan propres."
+      "empty": "La base de données n'a pas de tâches d'arrière-plan propres.",
+      "description": "Lecture seule : la base de données planifie et lance elle-même ces tâches, par exemple la compression des données anciennes."
     }
   },
   "geodata": {
