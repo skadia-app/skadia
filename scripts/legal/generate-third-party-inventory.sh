@@ -133,6 +133,22 @@ for obj in sorted(modules, key=lambda m: m.get("Path", "")):
     notice_summary = "; ".join(sorted(notice_files)) if notice_files else "-"
     rows.append((module, version, rel, notice_summary))
 
+# Source files copied into the tree: `go list -m all` does not see them, so
+# they are listed by hand. (module, version, directory of the copy)
+copied = [
+    ("github.com/protomaps/go-pmtiles", "v1.31.2", "services/api/internal/offlinemap/pmtiles"),
+]
+for module, version, directory in copied:
+    notice_files = sorted(
+        p.name
+        for p in (root / directory).iterdir()
+        if p.is_file()
+        and p.suffix.lower() not in {".go", ".s", ".c", ".h"}
+        and p.name.lower().startswith(("license", "notice", "credit", "copying"))
+    )
+    rows.append((module, version, "copied (%s)" % directory, "; ".join(notice_files) if notice_files else "-"))
+rows.sort(key=lambda row: row[0])
+
 print("module\tversion\trelationship\tlicense_notice_files")
 for row in rows:
     print("\t".join(cell.replace("\t", " ").replace("\n", " ") for cell in row))
