@@ -57,7 +57,8 @@ type geodataRuntime struct {
 	rebuilder  *geodata.DerivedRebuilder
 	gate       *geodata.AdoptionGate
 	// inventory records grid files geo_artifacts does not know yet; one
-	// instance for the storage listing and the reconcile run start.
+	// instance for the reconcile run start and, on the process that adopts
+	// the installation, the storage listing.
 	inventory *geodata.InventoryPass
 	handler   *handler.GeodataHandler
 	adoptEnv  geodata.AdoptEnv
@@ -131,7 +132,8 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	versions := steps.VersionEnv()
 	policy := geodata.PolicyReader(d.settings, configured)
 	// One inventory pass for the run start and the storage view (its
-	// throttle is per process).
+	// throttle is per process). The storage view runs it only on the
+	// process that adopts the installation (storageInventory).
 	inventory := geodata.NewInventoryPass(pool, dirs)
 	env := geodata.PlanEnv{
 		DB:          pool,
@@ -144,14 +146,16 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	rc := geodata.NewReconcileConfig(pool, steps, env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
 	rc.InventoryPass = inventory
-	// After the areas: the landmark data once over all tiles, then the
-	// deletions admins asked for.
+	// After the areas: the deletions admins asked for, then the landmark
+	// data once over all tiles. The landmark phase is a LastPhase, so it
+	// runs after the cleanup wherever it stands in the list and sees the
+	// routing tiles the cleanup deleted.
 	var landmarks geodata.LandmarkBuilder
 	if d.graphMgr != nil {
 		landmarks = d.graphMgr
 	}
 	cleanup := &geodata.Cleanup{DB: pool, Dirs: dirs, Reload: reloader.Reload}
-	rc.Phases = []geodata.RunPhase{steps.LandmarksPhase(landmarks), cleanup.Phase}
+	rc.Phases = []geodata.RunPhase{cleanup.Phase, steps.LandmarksPhase(landmarks)}
 	gate := geodata.NewAdoptionGate(pool)
 
 	return geodataRuntime{
@@ -173,7 +177,7 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 			Adopted:       geodataAdopted(gate, pool),
 			Versions:      versions,
 			Policy:        policy,
-			InventoryPass: inventory,
+			InventoryPass: storageInventory(d.cfg, inventory),
 		},
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
 	}
@@ -222,6 +226,35 @@ func adoptsGeodata(runsTasks bool, volumes []string) bool {
 		}
 	}
 	return true
+}
+
+// adoptsGeodataConfig is adoptsGeodata for the task worker mode and volumes
+// of cfg, read as the task engine reads them (taskEngineConfig). A value
+// the engine refuses counts as false.
+func adoptsGeodataConfig(cfg *config.Config) bool {
+	runsTasks, err := tasks.ParseWorkerMode(cfg.TaskWorker)
+	if err != nil {
+		return false
+	}
+	volumes, err := tasks.ParseVolumes(cfg.TaskVolumes)
+	if err != nil {
+		return false
+	}
+	return adoptsGeodata(runsTasks, volumes)
+}
+
+// storageInventory returns the inventory pass GET /storage runs: p on the
+// process that adopts the installation (a task worker with every geodata
+// volume), nil elsewhere. Another process may see other directories (a
+// volume not mounted, an empty directory of the image), and a pass there
+// would record what it sees; it reads the storage view from the database
+// only.
+func storageInventory(cfg *config.Config, p *geodata.InventoryPass) *geodata.InventoryPass {
+	if !adoptsGeodataConfig(cfg) {
+		slog.Info("geodata: the storage view reads recorded cells only; the inventory pass runs on the task worker with every geodata volume")
+		return nil
+	}
+	return p
 }
 
 // geodataAdoptionCheckTimeout bounds the read of the adoption marker at

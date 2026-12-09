@@ -18,3 +18,6 @@ ALTER TABLE geo_areas ADD CONSTRAINT geo_areas_requested_ops_check
     CHECK (requested_ops <@ ARRAY['reimport', 'rebuild', 'redownload', 'redownload_if_too_old', 'delete', 'remove_osm']::text[]);
 
 ALTER TABLE geo_artifacts DROP COLUMN IF EXISTS cleanup_requested_at;
+
+-- Waiting requests to delete intermediate files go with the cell requests.
+DELETE FROM server_settings WHERE starts_with(key, 'geodata.cleanup_intermediate.');

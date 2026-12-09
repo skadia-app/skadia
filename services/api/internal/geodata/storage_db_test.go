@@ -167,8 +167,9 @@ func TestStorage_UnassignedAndIntermediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{`"unassigned":[{"kind":"dem_cell","groups":[]}`,
-		`{"cells":["50_13","51_14"],"bytes":50,"adopted":true,"bbox":{"min_lon":13,"min_lat":50,"max_lon":15,"max_lat":52}}`,
-		`"intermediate":[{"kind":"source","count":1,"bytes":70,"deletable":true}`} {
+		`{"cells":["50_13","51_14"],"bytes":50,"adopted":true,"bbox":{"min_lon":13,"min_lat":50,"max_lon":15,"max_lat":52},` +
+			`"cleanup_requested":[],"cleanup_requested_at":null}`,
+		`"intermediate":[{"kind":"source","count":1,"bytes":70,"deletable":true,"cleanup_request":null}`} {
 		if !strings.Contains(string(b), key) {
 			t.Fatalf("JSON lacks %s: %s", key, b)
 		}
@@ -179,6 +180,7 @@ func TestStorage_UnassignedAndIntermediate(t *testing.T) {
 // adoption, and at most once per interval when throttled.
 func TestInventoryPass_Throttle(t *testing.T) {
 	tx := adoptTestTx(t)
+	freeGeodataSlot(t, tx)
 	ctx := context.Background()
 	d := inventoryTestDirs(t)
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)

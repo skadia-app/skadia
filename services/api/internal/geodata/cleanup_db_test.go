@@ -273,9 +273,12 @@ func TestCleanupDB_PhaseSkipsACellThatBecameDesired(t *testing.T) {
 	if _, err := RequestCellCleanup(ctx, txDB{f.tx}, KindRoutingTile, []string{clTile, clTile2}); err != nil {
 		t.Fatal(err)
 	}
-	// After the request an area with routing tiles over 80_170 is added.
-	if _, err := CreateArea(ctx, f.tx, cleanupArea("cl-route", BBox{MinLon: 170.2, MinLat: 80.2, MaxLon: 170.8, MaxLat: 80.8},
-		FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter), ActionOptions{IgnoreDisk: true}); err != nil {
+	// After the request an area with routing tiles over 80_170 is written by
+	// a writer that does not take requests back (CreateArea does; the phase
+	// checks again anyway).
+	if _, err := f.tx.Exec(ctx, `
+		INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features)
+		VALUES ('cl-route', 'catalog', 'A', 170.2, 80.2, 170.8, 80.8, '{osm_data,routing_badrouter}')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -327,6 +330,10 @@ func TestCleanupDB_PhaseKeepsCellsItCannotDelete(t *testing.T) {
 	if len(rep.messages) != 1 || rep.messages[0] != MessageCleanupFilesKept || rep.params[0]["count"] != 2 {
 		t.Fatalf("messages = %v %v", rep.messages, rep.params)
 	}
+	// The error of the file system is a detail beside the text.
+	if _, ok := rep.params[0]["error"]; ok || rep.params[0]["detail"] == "" || rep.params[0]["detail"] == nil {
+		t.Fatalf("params = %v, want the error as detail", rep.params[0])
+	}
 	if len(f.reloads) != 0 {
 		t.Fatalf("reloads = %v", f.reloads)
 	}
@@ -365,11 +372,11 @@ func TestCleanupDB_IntermediateKinds(t *testing.T) {
 	hgt := filepath.Join(f.dirs.DEM, "glo30", clDEM+".hgt")
 	writeFile(t, hgt, "hgt")
 
-	if err := RequestIntermediateCleanup(ctx, f.tx, "../osm"); !errors.Is(err, ErrUnknownIntermediate) {
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, "../osm", nil); !errors.Is(err, ErrUnknownIntermediate) {
 		t.Fatalf("unknown kind: %v", err)
 	}
 	for _, k := range CleanupKinds {
-		if err := RequestIntermediateCleanup(ctx, f.tx, k); err != nil {
+		if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, k, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -413,18 +420,325 @@ func TestCleanupDB_IntermediateKinds(t *testing.T) {
 func TestCleanupDB_IntermediateRequestStaysWhenTheDirectoryIsMissing(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
-	f.cl.Dirs.OSM = filepath.Join(filepath.Dir(f.dirs.OSM), "unmounted")
-	if err := RequestIntermediateCleanup(ctx, f.tx, string(IntermediateFiltered)); err != nil {
+	writeFile(t, filepath.Join(f.dirs.OSM, "cl-x-latest.osm.pbf"), "pbf")
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), nil); err != nil {
 		t.Fatal(err)
 	}
+	f.cl.Dirs.OSM = filepath.Join(filepath.Dir(f.dirs.OSM), "unmounted")
 	rep := &cleanupReporter{}
 	if did, err := f.cl.Phase(ctx, rep, nil); err != nil || did {
 		t.Fatalf("Phase = %v, %v", did, err)
 	}
-	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateFiltered)}) {
+	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateSource)}) {
 		t.Fatalf("requests = %v", got)
 	}
 	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateKept}) {
 		t.Fatalf("messages = %v", rep.messages)
 	}
+	p := rep.params[0]
+	if p["kind"] != "source" || p["kind_key"] != "geodata.cleanup.intermediate.source.label" || p["count"] != 0 ||
+		p["detail"] == nil {
+		t.Fatalf("params = %v", p)
+	}
+	if _, ok := p["error"]; ok {
+		t.Fatalf("params carry the raw error: %v", p)
+	}
+}
+
+// Files that cannot be deleted are counted in the message (for its plural
+// form); the request stays.
+func TestCleanupDB_IntermediateKeptCountsFilesLeft(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes files in read-only directories")
+	}
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	tifDir := filepath.Join(f.dirs.DEM, demTempSubdir)
+	for _, n := range []string{"a.tif", "b.tif"} {
+		writeFile(t, filepath.Join(tifDir, n), "tif")
+	}
+	if err := os.Chmod(tifDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tifDir, 0o755) })
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateDEMSource), nil); err != nil {
+		t.Fatal(err)
+	}
+	rep := &cleanupReporter{}
+	if _, err := f.cl.Phase(ctx, rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateKept}) || rep.params[0]["count"] != 2 ||
+		rep.params[0]["kind_key"] != "geodata.cleanup.intermediate.dem_source.label" {
+		t.Fatalf("messages = %v %v", rep.messages, rep.params)
+	}
+	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateDEMSource)}) {
+		t.Fatalf("requests = %v", got)
+	}
+}
+
+// A request can be taken back until the run carried it out; the ids are
+// checked as for a request, cells without a request are skipped.
+func TestCleanupDB_WithdrawCellCleanup(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	seedCleanupRows(t, tx, Artifact{Kind: KindRoutingTile, Cell: clTile}, Artifact{Kind: KindRoutingTile, Cell: clTile2})
+	if _, err := RequestCellCleanup(ctx, txDB{tx}, KindRoutingTile, []string{clTile, clTile2}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		kind  CellKind
+		cells []string
+		want  string
+	}{
+		{KindRoutingTile, []string{"../80_170"}, "invalid_cell:../80_170"},
+		{KindRoutingTile, []string{clDEM}, "wrong_kind:" + clDEM},
+		{KindRoutingLandmarks, []string{LandmarksCell}, "wrong_kind:" + LandmarksCell},
+	} {
+		if _, err := WithdrawCellCleanup(ctx, tx, c.kind, c.cells); cleanupCode(err) != c.want {
+			t.Errorf("%v %v: %q, want %q", c.kind, c.cells, cleanupCode(err), c.want)
+		}
+	}
+	n, err := WithdrawCellCleanup(ctx, tx, KindRoutingTile, []string{clTile, clTile, "80_179"})
+	if err != nil || n != 1 {
+		t.Fatalf("withdraw = %d %v, want 1", n, err)
+	}
+	arts, _ := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if arts[clTile].CleanupRequestedAt != nil || arts[clTile2].CleanupRequestedAt == nil {
+		t.Fatalf("requests after withdraw: %v %v", arts[clTile].CleanupRequestedAt, arts[clTile2].CleanupRequestedAt)
+	}
+	if n, err := WithdrawCellCleanup(ctx, tx, KindRoutingTile, []string{clTile}); err != nil || n != 0 {
+		t.Fatalf("second withdraw = %d %v", n, err)
+	}
+}
+
+// A cell an area needs again loses its request; others keep theirs.
+func TestCleanupDB_ClearDesiredCleanupRequests(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	seedCleanupRows(t, tx, Artifact{Kind: KindDEMCell, Cell: clDEM}, Artifact{Kind: KindDEMCell, Cell: "N80E175"},
+		Artifact{Kind: KindRoutingTile, Cell: clTile})
+	for kind, cells := range map[CellKind][]string{KindDEMCell: {clDEM, "N80E175"}, KindRoutingTile: {clTile}} {
+		if _, err := RequestCellCleanup(ctx, txDB{tx}, kind, cells); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := ClearDesiredCleanupRequests(ctx, tx); err != nil || n != 0 {
+		t.Fatalf("nothing desired: %d %v", n, err)
+	}
+	// An elevation area over N80E170: the elevation cell is desired, the
+	// routing tile of the same place is not (no routing feature).
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features)
+		VALUES ('cl-desired', 'catalog', 'A', 170.2, 80.2, 170.8, 80.8, '{elevation}')`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ClearDesiredCleanupRequests(ctx, tx); err != nil || n != 1 {
+		t.Fatalf("clear = %d %v, want 1", n, err)
+	}
+	dem, _ := ListArtifacts(ctx, tx, KindDEMCell, nil)
+	tiles, _ := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if dem[clDEM].CleanupRequestedAt != nil || dem["N80E175"].CleanupRequestedAt == nil ||
+		tiles[clTile].CleanupRequestedAt == nil {
+		t.Fatalf("requests: %v %v %v", dem[clDEM].CleanupRequestedAt, dem["N80E175"].CleanupRequestedAt,
+			tiles[clTile].CleanupRequestedAt)
+	}
+}
+
+// A request records the files listed when the admin confirmed them. It is
+// refused when the listing no longer matches what the admin saw, or when
+// there is nothing to delete. The phase deletes only confirmed files that
+// are still listed, keeps files that appeared since, and reports both.
+func TestCleanupDB_IntermediateDeletesOnlyTheConfirmedFiles(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	osmFile := func(n string) string { return filepath.Join(f.dirs.OSM, n) }
+
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), nil); !isListingCode(err, CleanupNothingToDelete) {
+		t.Fatalf("empty kind: %v", err)
+	}
+	writeFile(t, osmFile("cl-a-latest.osm.pbf"), "aaaa")
+	writeFile(t, osmFile("cl-b-latest.osm.pbf"), "bb")
+	got, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), &IntermediateListing{Count: 1, Bytes: 4})
+	if !isListingCode(err, CleanupListingChanged) || got != (IntermediateListing{Count: 2, Bytes: 6}) {
+		t.Fatalf("stale confirmation = %+v %v", got, err)
+	}
+	if reqs, _ := RequestedIntermediate(ctx, f.tx); len(reqs) != 0 {
+		t.Fatalf("a refused request was recorded: %v", reqs)
+	}
+	got, err = RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), &IntermediateListing{Count: 2, Bytes: 6})
+	if err != nil || got != (IntermediateListing{Count: 2, Bytes: 6}) {
+		t.Fatalf("request = %+v %v", got, err)
+	}
+	entries := SummarizeIntermediate(ListIntermediate(f.dirs, nil))
+	if err := AnnotateIntermediateRequests(ctx, f.tx, entries); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		r := e.CleanupRequest
+		if e.Kind == IntermediateSource {
+			if r == nil || r.Count != 2 || r.Bytes != 6 || r.RequestedAt.IsZero() {
+				t.Fatalf("storage request of source = %+v", r)
+			}
+		} else if r != nil {
+			t.Fatalf("storage request of %s = %+v", e.Kind, r)
+		}
+	}
+
+	// Before the run one confirmed file goes, a new one appears.
+	if err := os.Remove(osmFile("cl-b-latest.osm.pbf")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, osmFile("cl-c-latest.osm.pbf"), "ccc")
+	rep := &cleanupReporter{}
+	if did, err := f.cl.Phase(ctx, rep, nil); err != nil || !did {
+		t.Fatalf("Phase = %v %v", did, err)
+	}
+	mustBeGone(t, osmFile("cl-a-latest.osm.pbf"))
+	mustExist(t, osmFile("cl-c-latest.osm.pbf"))
+	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateChanged}) {
+		t.Fatalf("messages = %v", rep.messages)
+	}
+	p := rep.params[0]
+	if p["kind"] != "source" || p["kind_key"] != IntermediateLabelKey("source") || p["count"] != 1 ||
+		p["bytes"] != int64(3) || p["gone"] != 1 {
+		t.Fatalf("params = %v", p)
+	}
+	if reqs, _ := RequestedIntermediate(ctx, f.tx); len(reqs) != 0 {
+		t.Fatalf("request kept after the run: %v", reqs)
+	}
+}
+
+// A request can be taken back before the run.
+func TestCleanupDB_WithdrawIntermediateCleanup(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"), "aaaa")
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WithdrawIntermediateCleanup(ctx, f.tx, "part"); !errors.Is(err, ErrUnknownIntermediate) {
+		t.Fatalf("withdraw of a kind that cannot be deleted: %v", err)
+	}
+	if ok, err := WithdrawIntermediateCleanup(ctx, f.tx, string(IntermediateSource)); err != nil || !ok {
+		t.Fatalf("withdraw = %v %v", ok, err)
+	}
+	if ok, err := WithdrawIntermediateCleanup(ctx, f.tx, string(IntermediateSource)); err != nil || ok {
+		t.Fatalf("second withdraw = %v %v", ok, err)
+	}
+	if did, err := f.cl.Phase(ctx, &cleanupReporter{}, nil); err != nil || did {
+		t.Fatalf("Phase = %v %v", did, err)
+	}
+	mustExist(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"))
+}
+
+// A request stored in the older format (only a time) confirmed no file:
+// the run deletes nothing, reports the files it kept and drops the request.
+func TestCleanupDB_IntermediateRequestOfOlderFormat(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"), "aaaa")
+	if _, err := f.tx.Exec(ctx, `INSERT INTO server_settings (key, value, encrypted, updated_at)
+		VALUES ('geodata.cleanup_intermediate.source', '2026-12-01T00:00:00Z', false, now())`); err != nil {
+		t.Fatal(err)
+	}
+	rep := &cleanupReporter{}
+	if _, err := f.cl.Phase(ctx, rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustExist(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"))
+	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateChanged}) || rep.params[0]["count"] != 1 {
+		t.Fatalf("messages = %v %v", rep.messages, rep.params)
+	}
+	if reqs, _ := RequestedIntermediate(ctx, f.tx); len(reqs) != 0 {
+		t.Fatalf("requests = %v", reqs)
+	}
+}
+
+func isListingCode(err error, code string) bool {
+	var le *IntermediateListingError
+	return errors.As(err, &le) && le.Code == code
+}
+
+// Writing a cell takes its cleanup request back: a step writes only cells
+// an area needs.
+func TestCleanupDB_UpsertClearsTheRequest(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	seedCleanupRows(t, tx, Artifact{Kind: KindRoutingTile, Cell: clTile}, Artifact{Kind: KindRoutingTile, Cell: clTile2})
+	if _, err := RequestCellCleanup(ctx, txDB{tx}, KindRoutingTile, []string{clTile, clTile2}); err != nil {
+		t.Fatal(err)
+	}
+	size, origin := int64(5), OriginBuild
+	if err := UpsertArtifacts(ctx, tx, []Artifact{{Kind: KindRoutingTile, Cell: clTile, State: ArtifactPresent,
+		Origin: &origin, SizeBytes: &size}}); err != nil {
+		t.Fatal(err)
+	}
+	arts, _ := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+	if arts[clTile].CleanupRequestedAt != nil || arts[clTile2].CleanupRequestedAt == nil {
+		t.Fatalf("requests after the write: %v %v", arts[clTile].CleanupRequestedAt, arts[clTile2].CleanupRequestedAt)
+	}
+}
+
+// Adding an area, or a feature to one, takes back the requests of the
+// cells it needs. A cell needed in between is not deleted on the old
+// request once it falls out of use again.
+func TestCleanupDB_AreaChangesClearRequestsOfDesiredCells(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(f.dirs.DEM, "glo30", clDEM+".hgt"), "hgt")
+	seedCleanupRows(t, f.tx, Artifact{Kind: KindDEMCell, Cell: clDEM}, Artifact{Kind: KindRoutingTile, Cell: clTile})
+	request := func() {
+		t.Helper()
+		for kind, cell := range map[CellKind]string{KindDEMCell: clDEM, KindRoutingTile: clTile} {
+			if _, err := RequestCellCleanup(ctx, txDB{f.tx}, kind, []string{cell}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	requested := func(kind CellKind, cell string) bool {
+		t.Helper()
+		arts, err := ListArtifacts(ctx, f.tx, kind, []string{cell})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return arts[cell].CleanupRequestedAt != nil
+	}
+	request()
+
+	// A new area with elevation over the cell.
+	bbox := BBox{MinLon: 170.2, MinLat: 80.2, MaxLon: 170.8, MaxLat: 80.8}
+	if _, err := CreateArea(ctx, txDB{f.tx}, cleanupArea("cl-new", bbox, FeatureElevation), ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if requested(KindDEMCell, clDEM) || !requested(KindRoutingTile, clTile) {
+		t.Fatalf("after CreateArea: dem %v tile %v", requested(KindDEMCell, clDEM), requested(KindRoutingTile, clTile))
+	}
+	if _, err := RequestDelete(ctx, txDB{f.tx}, "cl-new", ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An area without elevation gains it by a patch, then loses it again.
+	request()
+	if _, err := CreateArea(ctx, txDB{f.tx}, cleanupArea("cl-patch", bbox, FeatureOSMData), ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !requested(KindDEMCell, clDEM) {
+		t.Fatal("an area without elevation took the request back")
+	}
+	if _, err := PatchArea(ctx, txDB{f.tx}, "cl-patch", AreaPatch{Features: []Feature{FeatureOSMData, FeatureElevation}},
+		ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if requested(KindDEMCell, clDEM) {
+		t.Fatal("request kept after the patch made the cell desired")
+	}
+	if _, err := PatchArea(ctx, txDB{f.tx}, "cl-patch", AreaPatch{Features: []Feature{FeatureOSMData}},
+		ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if did, err := f.cl.Phase(ctx, &cleanupReporter{}, nil); err != nil {
+		t.Fatalf("Phase = %v %v", did, err)
+	}
+	mustExist(t, filepath.Join(f.dirs.DEM, "glo30", clDEM+".hgt"))
 }

@@ -13,6 +13,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // ---------------------------------------------------------------------------
@@ -23,11 +27,18 @@ import (
 // (InventoryPass.RunIfDue).
 const InventoryPassInterval = 5 * time.Minute
 
+// inventoryPassTimeout bounds a pass. The pass runs on a context detached
+// from its caller, so that a client that goes away never leaves half a pass
+// behind.
+const inventoryPassTimeout = 2 * time.Minute
+
 // InventoryPass records every grid file on disk in geo_artifacts, not only
 // the cells of an area: files copied by hand, or left by a run that was
 // killed before it recorded them, then show up in the storage listing. It
 // lists the directories (no file is read), so it is cheap. A kind whose
-// directory is not configured or missing is left alone (ScanInventory).
+// directory is not configured or missing, or holds no cell file while
+// present rows of the kind exist, is left alone (ScanInventory,
+// RecordInventory). A pass is one transaction.
 //
 // It does nothing before the existing installation has been adopted: the
 // adoption records the cells it finds with origin adopted, and an earlier
@@ -36,10 +47,14 @@ const InventoryPassInterval = 5 * time.Minute
 // build (coverage, routing tiles), as the area scans give them; origin
 // adopted stays reserved for what the adoption found.
 //
+// Only a process that mounts every geodata volume should run the throttled
+// pass (the server wires it on the process that adopts the installation);
+// a process that sees other directories would record what it sees.
+//
 // The throttle is per process; a pass runs under a mutex, so concurrent
 // callers wait for it and then find it done.
 type InventoryPass struct {
-	DB   Querier
+	DB   DB
 	Dirs Dirs
 	// Interval between throttled passes; 0: InventoryPassInterval.
 	Interval time.Duration
@@ -52,7 +67,7 @@ type InventoryPass struct {
 
 // NewInventoryPass returns the pass over the data directories d that
 // records into db.
-func NewInventoryPass(db Querier, d Dirs) *InventoryPass {
+func NewInventoryPass(db DB, d Dirs) *InventoryPass {
 	return &InventoryPass{DB: db, Dirs: d}
 }
 
@@ -63,16 +78,21 @@ func (p *InventoryPass) now() time.Time {
 	return time.Now()
 }
 
-// Run runs the pass now (the reconcile run start). It reports whether the
-// pass ran; false before the adoption.
+// Run runs the pass now. It is the pass of the reconcile run start, which
+// holds the geodata slot itself, so it does not check the slot. It reports
+// whether the pass ran; false before the adoption.
 func (p *InventoryPass) Run(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.run(ctx)
+	return p.run(ctx, false)
 }
 
 // RunIfDue runs the pass unless one ran less than Interval ago (GET
-// /storage). It reports whether the pass ran.
+// /storage). It skips the pass while a job holds the cluster-wide geodata
+// slot (a reconcile run records the files itself) or while another process
+// claims it: the pass takes the slot's lock for its transaction, so no
+// geodata job starts writing cells while it lists them. It reports whether
+// the pass ran.
 func (p *InventoryPass) RunIfDue(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -83,28 +103,68 @@ func (p *InventoryPass) RunIfDue(ctx context.Context) (bool, error) {
 	if !p.last.IsZero() && p.now().Sub(p.last) < interval {
 		return false, nil
 	}
-	return p.run(ctx)
+	return p.run(ctx, true)
 }
 
-func (p *InventoryPass) run(ctx context.Context) (bool, error) {
-	if _, adopted, err := ReadAdopted(ctx, p.DB); err != nil {
+func (p *InventoryPass) run(ctx context.Context, checkSlot bool) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inventoryPassTimeout)
+	defer cancel()
+	tx, err := p.DB.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("inventory pass: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, adopted, err := ReadAdopted(ctx, tx); err != nil {
 		return false, fmt.Errorf("inventory pass: %w", err)
 	} else if !adopted {
 		return false, nil
 	}
+	if checkSlot {
+		free, err := geodataSlotFree(ctx, tx)
+		if err != nil {
+			return false, fmt.Errorf("inventory pass: %w", err)
+		}
+		if !free {
+			slog.Debug("geodata: inventory pass skipped, a geodata job holds the slot")
+			return false, nil
+		}
+	}
 	// A failed pass counts too: the next caller retries after the interval
 	// instead of on every request.
 	p.last = p.now()
-	if err := RecordFullInventory(ctx, p.DB, p.Dirs); err != nil {
+	if err := RecordFullInventory(ctx, tx, p.Dirs); err != nil {
 		return true, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return true, fmt.Errorf("inventory pass: %w", err)
+	}
 	return true, nil
+}
+
+// geodataSlotFree takes the lock of the geodata slot for the transaction
+// tx without waiting (the lock the task engine takes to claim a geodata
+// job) and reports whether no geodata job runs. False when another process
+// holds the lock.
+func geodataSlotFree(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var locked bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext($1))`,
+		database.ResourceLockName(database.ResourceClassGeodata)).Scan(&locked); err != nil {
+		return false, fmt.Errorf("lock geodata slot: %w", err)
+	}
+	if !locked {
+		return false, nil
+	}
+	busy, err := database.GeodataSlotBusy(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	return !busy, nil
 }
 
 // RecordFullInventory scans every grid directory in full and records the
 // result (RecordInventory): files found become present rows, present rows
 // whose file is gone are deleted. New rows get the origin the area scans
-// give their kind.
+// give their kind. Run it in one transaction.
 func RecordFullInventory(ctx context.Context, q Querier, d Dirs) error {
 	byOrigin := map[string][]CellKind{}
 	for _, k := range AllCellKinds {
@@ -159,6 +219,13 @@ type UnassignedGroup struct {
 	Adopted bool `json:"adopted"`
 	// BBox is the union of the cells' boxes.
 	BBox BBox `json:"bbox"`
+	// CleanupRequested are the cells of the group an admin asked to delete
+	// that the next reconcile run has not deleted yet (in the order of
+	// Cells; empty when none).
+	CleanupRequested []string `json:"cleanup_requested"`
+	// CleanupRequestedAt is the time of the earliest of those requests;
+	// null when no cell of the group is requested.
+	CleanupRequestedAt *time.Time `json:"cleanup_requested_at"`
 }
 
 // UnassignedKind lists the unassigned groups of one kind.
@@ -235,7 +302,7 @@ func groupUnassigned(kind CellKind, arts []Artifact, desired map[string][]string
 			}
 		}
 		slices.SortFunc(members, cmpPos)
-		g := UnassignedGroup{Cells: make([]string, 0, len(members))}
+		g := UnassignedGroup{Cells: make([]string, 0, len(members)), CleanupRequested: []string{}}
 		for i, p := range members {
 			uc := cells[p]
 			g.Cells = append(g.Cells, uc.cell.ID())
@@ -244,6 +311,12 @@ func groupUnassigned(kind CellKind, arts []Artifact, desired map[string][]string
 			}
 			if uc.art.Origin != nil && *uc.art.Origin == OriginAdopted {
 				g.Adopted = true
+			}
+			if at := uc.art.CleanupRequestedAt; at != nil {
+				g.CleanupRequested = append(g.CleanupRequested, uc.cell.ID())
+				if g.CleanupRequestedAt == nil || at.Before(*g.CleanupRequestedAt) {
+					g.CleanupRequestedAt = at
+				}
 			}
 			b := uc.cell.BBox()
 			if i == 0 {
@@ -357,8 +430,8 @@ const (
 // inside its layer directories) are listed; symbolic links never. A
 // directory that cannot be read is logged and skipped. Every kind is in the
 // result, nil when nothing was found; entries are ordered by path. The
-// cleanup of an intermediate kind deletes exactly what this lists
-// (IntermediateFiles).
+// cleanup of an intermediate kind deletes what this lists and the request
+// confirmed (RequestIntermediateCleanup, CleanupIntermediate).
 func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateFile {
 	out := map[IntermediateKind][]IntermediateFile{}
 	for _, k := range AllIntermediateKinds {
@@ -527,6 +600,9 @@ type StorageIntermediate struct {
 	Count     int64            `json:"count"`
 	Bytes     int64            `json:"bytes"`
 	Deletable bool             `json:"deletable"`
+	// CleanupRequest is the pending request to delete the kind's files;
+	// nil (null) when there is none (AnnotateIntermediateRequests).
+	CleanupRequest *IntermediateRequest `json:"cleanup_request"`
 }
 
 // SummarizeIntermediate counts a ListIntermediate result per kind, in the

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -232,5 +233,31 @@ func TestListIntermediate(t *testing.T) {
 	}
 	if got := SummarizeIntermediate(ListIntermediate(Dirs{}, nil)); len(got) != len(AllIntermediateKinds) || got[0].Count != 0 {
 		t.Fatalf("empty summary = %+v", got)
+	}
+}
+
+// A group names the cells with a pending cleanup request and the time of the
+// earliest; a group without requests has an empty list and no time.
+func TestUnassignedGroups_CleanupRequested(t *testing.T) {
+	early := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	late := early.Add(time.Hour)
+	a, b, c := presentRow(KindRoutingTile, "60_10", 1, OriginBuild), presentRow(KindRoutingTile, "60_11", 1, OriginBuild),
+		presentRow(KindRoutingTile, "60_12", 1, OriginBuild)
+	b.CleanupRequestedAt, c.CleanupRequestedAt = &late, &early
+	other := presentRow(KindRoutingTile, "10_10", 1, OriginBuild)
+	tiles := unassignedOf(t, UnassignedGroups([]Artifact{a, b, c, other}, nil), KindRoutingTile)
+	if len(tiles) != 2 {
+		t.Fatalf("groups = %+v", tiles)
+	}
+	g := tiles[0] // the larger group
+	if !slices.Equal(g.Cells, []string{"60_10", "60_11", "60_12"}) {
+		t.Fatalf("group = %+v", g)
+	}
+	if !slices.Equal(g.CleanupRequested, []string{"60_11", "60_12"}) || g.CleanupRequestedAt == nil ||
+		!g.CleanupRequestedAt.Equal(early) {
+		t.Fatalf("requests of the group = %v %v", g.CleanupRequested, g.CleanupRequestedAt)
+	}
+	if none := tiles[1]; none.CleanupRequested == nil || len(none.CleanupRequested) != 0 || none.CleanupRequestedAt != nil {
+		t.Fatalf("group without requests = %+v", none)
 	}
 }

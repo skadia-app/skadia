@@ -642,13 +642,17 @@ func TestStore_ArtifactCleanupAndVersions(t *testing.T) {
 		t.Fatalf("ListAllArtifacts rows = %+v", mine)
 	}
 
-	// Upserting the row again keeps the request; clearing takes it back.
+	// Writing the row again (a step wrote the cell) takes the request back;
+	// so does clearing it.
 	if err := UpsertArtifacts(ctx, tx, []Artifact{{Kind: KindRoutingTile, Cell: "88_170", State: ArtifactPresent, Origin: &origin}}); err != nil {
 		t.Fatal(err)
 	}
 	arts, _ = ListArtifacts(ctx, tx, KindRoutingTile, []string{"88_170"})
-	if arts["88_170"].CleanupRequestedAt == nil {
-		t.Fatal("upsert cleared the cleanup request")
+	if arts["88_170"].CleanupRequestedAt != nil {
+		t.Fatal("upsert kept the cleanup request")
+	}
+	if _, err := RequestCleanup(ctx, tx, KindRoutingTile, []string{"88_170"}); err != nil {
+		t.Fatal(err)
 	}
 	if err := ClearCleanupRequest(ctx, tx, KindRoutingTile, []string{"88_170"}); err != nil {
 		t.Fatal(err)

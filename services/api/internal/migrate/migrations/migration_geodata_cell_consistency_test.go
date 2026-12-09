@@ -93,6 +93,12 @@ func TestMigration_GeodataCellConsistency_DownUp(t *testing.T) {
 		VALUES ('routing_tile', '47_11', 'present', 'build', 'v1', now())`); err != nil {
 		t.Fatalf("insert artifact: %v", err)
 	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO server_settings (key, value, encrypted, updated_at)
+		VALUES ('geodata.cleanup_intermediate.source', '2026-12-01T00:00:00Z', false, now()),
+		       ('geodata.cleanup_intermediate_other', 'kept', false, now())`); err != nil {
+		t.Fatalf("insert intermediate cleanup request: %v", err)
+	}
 
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("down.sql failed: %v", err)
@@ -106,6 +112,17 @@ func TestMigration_GeodataCellConsistency_DownUp(t *testing.T) {
 	}
 	if !slices.Equal(ops, []string{"reimport"}) {
 		t.Fatalf("requested_ops after down = %v, want [reimport]", ops)
+	}
+	var requests []string
+	rows, err := tx.Query(ctx, `SELECT key FROM server_settings WHERE key LIKE 'geodata.cleanup%' ORDER BY key`)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	if requests, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	if !slices.Equal(requests, []string{"geodata.cleanup_intermediate_other"}) {
+		t.Fatalf("cleanup keys after down = %v, want only the unrelated key", requests)
 	}
 	if _, err := tx.Exec(ctx, "SAVEPOINT sp"); err != nil {
 		t.Fatalf("savepoint: %v", err)
