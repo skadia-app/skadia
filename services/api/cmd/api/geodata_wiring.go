@@ -53,6 +53,10 @@ type geodataDeps struct {
 	// offlineStore is the process's offline map store (the one the API
 	// serves from).
 	offlineStore offlinemap.Store
+	// offlineLegacy reports the valid legacy archive in TILES_DIR, checked
+	// at most every few seconds (the router's check, offlinemap.Server.Legacy);
+	// nil: none.
+	offlineLegacy func(ctx context.Context) (offlinemap.LegacyInfo, bool)
 }
 
 // geodataRuntime is the wired geodata subsystem of the server process.
@@ -173,6 +177,9 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	rc.Phases = []geodata.RunPhase{cleanup.Phase, steps.LandmarksPhase(landmarks)}
 	gate := geodata.NewAdoptionGate(pool)
 	upstream, offline := newOfflineBuilder(d, pool)
+	// One check of an area gaining offline_map for the API and planned
+	// changes.
+	areaGate := offlineGate(pool, d.offlineLegacy)
 
 	return geodataRuntime{
 		reloader:   reloader,
@@ -182,7 +189,7 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 			DB: pool, Policy: policy, Versions: versions,
 		}),
 		changer: geodata.NewAreaChanger(geodata.ChangeAreaConfig{
-			DB: pool, Configured: configured, OfflineGate: offlineGate(pool, d.cfg.TilesDir),
+			DB: pool, Configured: configured, OfflineGate: areaGate,
 		}),
 		gate:      gate,
 		offline:   offline,
@@ -199,6 +206,12 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 			Versions:      versions,
 			Policy:        policy,
 			InventoryPass: storageInventory(d.cfg, inventory),
+			Offline: handler.GeodataOffline{
+				Gate:     areaGate,
+				Legacy:   d.offlineLegacy,
+				Upstream: upstream,
+				Store:    d.cfg.OfflineMapStoreKind(), // offlinemap.StoreKindLocal or StoreKindS3
+			},
 		},
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
 	}
@@ -231,15 +244,19 @@ func newOfflineBuilder(d geodataDeps, pool geodata.DB) (*offlinemap.Upstream, *g
 
 // offlineGate returns the state an area gaining offline_map is checked
 // against: whether some worker can build the offline map, and whether a
-// manually placed archive lies in the tiles directory.
-func offlineGate(q geodata.Querier, tilesDir string) func(context.Context) (*geodata.OfflineGate, error) {
+// manually placed archive lies in the tiles directory (legacy; nil: none).
+func offlineGate(q geodata.Querier,
+	legacy func(context.Context) (offlinemap.LegacyInfo, bool)) func(context.Context) (*geodata.OfflineGate, error) {
 	return func(ctx context.Context) (*geodata.OfflineGate, error) {
 		state, err := geodata.OfflineWorkerState(ctx, q)
 		if err != nil {
 			return nil, err
 		}
-		_, legacy := offlinemap.LegacyArchive(ctx, tilesDir)
-		return &geodata.OfflineGate{Unavailable: state, LegacyArchive: legacy}, nil
+		g := &geodata.OfflineGate{Unavailable: state}
+		if legacy != nil {
+			_, g.LegacyArchive = legacy(ctx)
+		}
+		return g, nil
 	}
 }
 

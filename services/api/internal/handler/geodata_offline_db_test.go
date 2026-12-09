@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // offlineTestBox is a synthetic box inside one z6 cell.
@@ -145,4 +147,179 @@ func TestGeodataAPI_OfflineMapViews(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("failed rebuild hides the map: %+v", list)
 	}
+}
+
+// offlineGateEnv wires the offline checks of e: the worker state of the
+// transaction and a legacy archive while *legacy is true; it counts the
+// requested offline runs in *offlineRuns.
+func (e *geoTestEnv) offlineGateEnv(legacy *bool, offlineRuns *int) {
+	e.h.Offline.Gate = func(ctx context.Context) (*geodata.OfflineGate, error) {
+		state, err := geodata.OfflineWorkerState(ctx, e.tx)
+		if err != nil {
+			return nil, err
+		}
+		return &geodata.OfflineGate{Unavailable: state, LegacyArchive: *legacy}, nil
+	}
+	e.h.Offline.RequestRun = func(context.Context, tasks.RequestMode) (tasks.RequestResult, error) {
+		*offlineRuns++
+		return tasks.RequestResult{Status: tasks.StatusRequested}, nil
+	}
+}
+
+// machineDetails returns the details of a machine error body.
+func machineDetails(t *testing.T, rr *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body struct {
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rr.Body.String(), err)
+	}
+	return body.Details
+}
+
+func TestGeodataAPI_OfflineMapAreaWrites(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.clearOffline()
+	legacy, offlineRuns := false, 0
+	e.offlineGateEnv(&legacy, &offlineRuns)
+	post := func(body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodPost, "/api/v1/admin/geodata/areas", body)
+	}
+	runs := func(what string, reconcile, offline int) {
+		t.Helper()
+		if e.runs != reconcile || offlineRuns != offline {
+			t.Fatalf("%s: runs reconcile %d offline %d, want %d %d", what, e.runs, offlineRuns, reconcile, offline)
+		}
+	}
+
+	// No worker lists the volume.
+	rr := post(`{"kind":"catalog","region_id":"liechtenstein","features":["offline_map"]}`)
+	e.expect(rr, http.StatusUnprocessableEntity, geodata.CodeOfflineUnavailable)
+	if d := machineDetails(t, rr); d["reason"] != geodata.OfflineNoWorker {
+		t.Fatalf("details = %v", d)
+	}
+	// A live worker failed its write probe of the store.
+	e.exec(`INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ('w-bad', 'h', true, '{osm}')`)
+	e.exec(`UPDATE geo_offline_state SET store_probe_errors = '{"w-bad": {"code": "store_unwritable"}}'`)
+	rr = post(`{"kind":"catalog","region_id":"liechtenstein","features":["offline_map"]}`)
+	e.expect(rr, http.StatusUnprocessableEntity, geodata.CodeOfflineUnavailable)
+	if d := machineDetails(t, rr); d["reason"] != geodata.OfflineStoreUnwritable {
+		t.Fatalf("details = %v", d)
+	}
+	runs("refused", 0, 0)
+
+	e.exec(`INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ('w-om', 'h', true, '{offline_map}')`)
+	// Detail out of range, detail without the feature.
+	rr = post(`{"kind":"catalog","region_id":"liechtenstein","features":["offline_map"],"offline_detail":16}`)
+	e.expect(rr, http.StatusUnprocessableEntity, geodata.CodeOfflineDetailInvalid)
+	if d := machineDetails(t, rr); d["min"] != float64(7) || d["max"] != float64(15) {
+		t.Fatalf("details = %v", d)
+	}
+	e.expect(post(`{"kind":"catalog","region_id":"liechtenstein","features":["osm_data"],"offline_detail":12}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailWithoutFeature)
+
+	// A legacy archive is served: the admin confirms its replacement once.
+	legacy = true
+	e.expect(post(`{"kind":"catalog","region_id":"liechtenstein","features":["offline_map"]}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineLegacyConfirmRequired)
+	rr = post(`{"kind":"catalog","region_id":"liechtenstein","features":["offline_map"],"confirm_legacy_replace":true}`)
+	e.expect(rr, http.StatusCreated, "")
+	var confirmed bool
+	if err := e.tx.QueryRow(context.Background(),
+		`SELECT legacy_replace_confirmed_at IS NOT NULL FROM geo_offline_state`).Scan(&confirmed); err != nil || !confirmed {
+		t.Fatalf("confirmation stored = %v, %v", confirmed, err)
+	}
+	// Map only: the default detail, applied at once, the offline run only.
+	v := decodeAs[GeodataAreaView](t, rr)
+	if v.OfflineDetail == nil || *v.OfflineDetail != geodata.DefaultOfflineDetail || v.State != areaStateOK {
+		t.Fatalf("map-only area = detail %v state %s", v.OfflineDetail, v.State)
+	}
+	runs("map-only create", 0, 1)
+
+	// With map data both runs; the confirmation holds.
+	e.expect(post(`{"kind":"catalog","region_id":"slovenia","features":["osm_data","offline_map"],"offline_detail":11}`),
+		http.StatusCreated, "")
+	runs("osm and offline create", 1, 2)
+	if v := e.area("slovenia"); v.OfflineDetail == nil || *v.OfflineDetail != 11 {
+		t.Fatalf("detail = %v", v.OfflineDetail)
+	}
+
+	// The detail alone: the offline run only.
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein", `{"offline_detail":14}`),
+		http.StatusOK, "")
+	runs("detail", 1, 3)
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein", `{"offline_detail":4}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailInvalid)
+	// Gaining osm_data on the map-only area: the area's run only.
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein",
+		`{"features":["osm_data","offline_map"]}`), http.StatusOK, "")
+	runs("gain osm_data", 2, 3)
+	// Dropping offline_map: the offline run only.
+	e.settle("slovenia")
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/slovenia", `{"features":["osm_data"]}`),
+		http.StatusOK, "")
+	runs("drop offline_map", 2, 4)
+	if v := e.area("slovenia"); v.OfflineDetail != nil {
+		t.Fatalf("detail after removal = %v", *v.OfflineDetail)
+	}
+	// Gaining offline_map again is checked again: without a worker it is
+	// refused and nothing is requested.
+	e.exec(`DELETE FROM task_workers WHERE worker_id = 'w-om'`)
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/slovenia", `{"features":["osm_data","offline_map"]}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineUnavailable)
+	runs("refused gain", 2, 4)
+	// A label change touches no feature: no check, no run.
+	e.expect(e.do(http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein", `{"label":"LI"}`), http.StatusOK, "")
+	runs("label", 2, 4)
+}
+
+func TestGeodataAPI_OfflineMapRowActions(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.clearOffline()
+	legacy, offlineRuns := false, 0
+	e.offlineGateEnv(&legacy, &offlineRuns)
+	e.createOfflineArea("oa-map", 12)
+	e.createOfflineArea("oa-both", 10, geodata.FeatureOSMData)
+	e.settle("oa-both")
+	e.createOfflineArea("oa-del", 9)
+
+	// "Aktualisieren" on a map-only area: the offline cells only.
+	rr := e.do(http.MethodPost, "/api/v1/admin/geodata/areas/oa-map/refresh", "")
+	e.expect(rr, http.StatusAccepted, "")
+	if e.runs != 0 || offlineRuns != 1 {
+		t.Fatalf("map-only refresh: runs %d %d", e.runs, offlineRuns)
+	}
+	var at *time.Time
+	if err := e.tx.QueryRow(context.Background(),
+		`SELECT offline_refresh_requested_at FROM geo_areas WHERE id = 'oa-map'`).Scan(&at); err != nil || at == nil {
+		t.Fatalf("refresh flag = %v, %v", at, err)
+	}
+	// Both parts on an area with map data.
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/oa-both/refresh", ""), http.StatusAccepted, "")
+	if e.runs != 1 || offlineRuns != 2 {
+		t.Fatalf("osm and offline refresh: runs %d %d", e.runs, offlineRuns)
+	}
+	// Map data only actions stay refused on a map-only area.
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/oa-map/reimport", ""),
+		http.StatusUnprocessableEntity, geodataErrNoOSMData)
+	// Deleting a map-only area: the area's run removes the row, the
+	// offline run its cells.
+	e.expect(e.do(http.MethodDelete, "/api/v1/admin/geodata/areas/oa-del?confirm=true", ""), http.StatusAccepted, "")
+	if e.runs != 2 || offlineRuns != 3 {
+		t.Fatalf("delete: runs %d %d", e.runs, offlineRuns)
+	}
+
+	// A planned detail change shows in the area view.
+	rr = e.do(http.MethodPost, "/api/v1/admin/geodata/areas/oa-map/planned-changes", `{"date":"2099-01-05","offline_detail":14}`)
+	e.expect(rr, http.StatusCreated, "")
+	if c := decodeAs[GeodataPlannedChange](t, rr); c.OfflineDetail == nil || *c.OfflineDetail != 14 {
+		t.Fatalf("planned change = %+v", c)
+	}
+	if v := e.area("oa-map"); len(v.PlannedChanges) != 1 || v.PlannedChanges[0].OfflineDetail == nil {
+		t.Fatalf("planned changes = %+v", v.PlannedChanges)
+	}
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/oa-both/planned-changes",
+		`{"date":"2099-01-06","remove_features":["offline_map"],"offline_detail":14}`),
+		http.StatusUnprocessableEntity, geodata.CodeOfflineDetailWithoutFeature)
 }

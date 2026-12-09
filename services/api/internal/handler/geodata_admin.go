@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -79,6 +80,29 @@ type GeodataHandler struct {
 	// InventoryPass records grid files geo_artifacts does not know yet
 	// before GET /storage lists them (throttled); nil: none.
 	InventoryPass *geodata.InventoryPass
+	// Offline is the offline map part of the API.
+	Offline GeodataOffline
+}
+
+// GeodataOffline is what the geodata API needs of the offline map.
+type GeodataOffline struct {
+	// Gate returns the state an area gaining offline_map is checked against
+	// (whether a worker can build the map, whether a legacy archive is
+	// served); the same check planned changes use. nil skips the checks.
+	Gate func(ctx context.Context) (*geodata.OfflineGate, error)
+	// Legacy reports the valid legacy archive (the router's cached check);
+	// nil: none.
+	Legacy func(ctx context.Context) (offlinemap.LegacyInfo, bool)
+	// Upstream is the process's one client of the upstream build host
+	// (plan estimates and the dry run of a move share its slots with the
+	// builds); nil: no estimates.
+	Upstream *offlinemap.Upstream
+	// Store is the kind of the offline map store (offlinemap.StoreKindLocal
+	// or StoreKindS3).
+	Store string
+	// RequestRun asks for a run of geodata.offline_map; nil: a request
+	// through the process-wide engine.
+	RequestRun func(ctx context.Context, mode tasks.RequestMode) (tasks.RequestResult, error)
 }
 
 // geodataMaxBody bounds request bodies of the geodata API.
@@ -237,6 +261,43 @@ func (g *GeodataHandler) requestRun(ctx context.Context) {
 	if err != nil {
 		slog.Warn("geodata: requesting a run of the area work failed", "error", err)
 	}
+}
+
+// requestOfflineRun asks for a run of geodata.offline_map.
+func (g *GeodataHandler) requestOfflineRun(ctx context.Context, mode tasks.RequestMode) (tasks.RequestResult, error) {
+	if g.Offline.RequestRun != nil {
+		return g.Offline.RequestRun(ctx, mode)
+	}
+	return tasks.RequestRun(ctx, geodata.OfflineMapKey, mode)
+}
+
+// requestRuns asks for the runs an admin action left work for (eff, set by
+// the action after it committed): geodata.reconcile for the area's data,
+// geodata.offline_map for its offline cells. A failure is logged only: the
+// action is stored and the next scheduled run applies it.
+func (g *GeodataHandler) requestRuns(ctx context.Context, eff geodata.ActionEffect) {
+	if eff.Reconcile {
+		g.requestRun(ctx)
+	}
+	if eff.Offline {
+		if _, err := g.requestOfflineRun(ctx, tasks.Manual); err != nil {
+			slog.Warn("geodata: requesting a run of the offline map failed", "error", err)
+		}
+	}
+}
+
+// offlineGate returns the state an area gaining offline_map is checked
+// against when the written feature set has the feature (wants), else nil:
+// the stores check an area only when it gains offline_map.
+func (g *GeodataHandler) offlineGate(ctx context.Context, wants bool) (*geodata.OfflineGate, error) {
+	if g.Offline.Gate == nil || !wants {
+		return nil, nil
+	}
+	gate, err := g.Offline.Gate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the offline map workers: %w", err)
+	}
+	return gate, nil
 }
 
 // writeGeodataError maps the errors of the geodata package to status codes:
@@ -449,6 +510,12 @@ type createAreaRequest struct {
 	Categories      *[]string     `json:"categories"`
 	AutoUpdate      *bool         `json:"auto_update"`
 	IgnoreDiskCheck bool          `json:"ignore_disk_check"`
+	// OfflineDetail is the detail level of offline_map (7-15); without it
+	// an area with the feature gets geodata.DefaultOfflineDetail.
+	OfflineDetail *int `json:"offline_detail"`
+	// ConfirmLegacyReplace confirms that the managed offline map replaces
+	// the manually placed archive (offline_legacy_confirm_required).
+	ConfirmLegacyReplace bool `json:"confirm_legacy_replace"`
 }
 
 // offeredRegion returns the catalogue region an add names. A region that
@@ -528,7 +595,13 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if req.Categories != nil {
 		cats = *req.Categories
 	}
-	opts := geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck}
+	gate, err := g.offlineGate(r.Context(), slices.Contains(fs, geodata.FeatureOfflineMap))
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	var eff geodata.ActionEffect
+	opts := geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck, Offline: gate, Effect: &eff}
 	if req.Kind == geodata.AreaKindBBox {
 		if req.BBox == nil {
 			writeGeodataError(w, r, g.missingBBox())
@@ -536,12 +609,13 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 		}
 		a, warns, err := geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
 			Label: req.Label, BBox: *req.BBox, Features: fs, Categories: cats, AutoUpdate: autoUpdate,
+			OfflineMaxZoom: req.OfflineDetail, ConfirmLegacyReplace: req.ConfirmLegacyReplace,
 		}, g.maxBBoxSqDeg(), opts)
 		if err != nil {
 			writeGeodataError(w, r, err)
 			return
 		}
-		g.requestRun(r.Context())
+		g.requestRuns(r.Context(), eff)
 		g.writeAreaWith(w, r, http.StatusCreated, a.ID, func(v GeodataAreaView) any {
 			return createdRectangleView{GeodataAreaView: v, Warnings: warns}
 		})
@@ -550,13 +624,14 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	a, err := geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
 		ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
 		Features: fs, Categories: cats, AutoUpdate: autoUpdate,
-		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
+		Sources:        []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
+		OfflineMaxZoom: req.OfflineDetail, ConfirmLegacyReplace: req.ConfirmLegacyReplace,
 	}, opts)
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	g.requestRun(r.Context())
+	g.requestRuns(r.Context(), eff)
 	g.writeArea(w, r, http.StatusCreated, a.ID)
 }
 
@@ -567,6 +642,11 @@ type patchAreaRequest struct {
 	AutoUpdate      *bool     `json:"auto_update"`
 	Label           *string   `json:"label"`
 	IgnoreDiskCheck bool      `json:"ignore_disk_check"`
+	// OfflineDetail is the new detail level of offline_map; alone it
+	// changes the detail of an area that has the feature.
+	OfflineDetail *int `json:"offline_detail"`
+	// ConfirmLegacyReplace as in the body of POST /areas.
+	ConfirmLegacyReplace bool `json:"confirm_legacy_replace"`
 }
 
 // PatchArea edits an area. Removing osm_data deletes the area's map data and
@@ -591,21 +671,27 @@ func (g *GeodataHandler) PatchArea(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	edit := geodata.EditRequest{
-		Features:         req.Features,
-		Categories:       req.Categories,
-		AutoUpdate:       req.AutoUpdate,
-		Label:            req.Label,
-		ConfirmRemoveOSM: r.URL.Query().Get("confirm") == "true",
+		Features:             req.Features,
+		Categories:           req.Categories,
+		AutoUpdate:           req.AutoUpdate,
+		Label:                req.Label,
+		ConfirmRemoveOSM:     r.URL.Query().Get("confirm") == "true",
+		OfflineMaxZoom:       req.OfflineDetail,
+		ConfirmLegacyReplace: req.ConfirmLegacyReplace,
 	}
-	a, err := geodata.EditArea(ctx, g.DB, id, edit, g.Configured,
-		geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck})
+	gate, err := g.offlineGate(ctx, slices.Contains(req.Features, string(geodata.FeatureOfflineMap)))
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	if edit.ChangesFeatures() && a.Pending() {
-		g.requestRun(ctx)
+	var eff geodata.ActionEffect
+	a, err := geodata.EditArea(ctx, g.DB, id, edit, g.Configured,
+		geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck, Offline: gate, Effect: &eff})
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
 	}
+	g.requestRuns(ctx, eff)
 	g.writeArea(w, r, http.StatusOK, a.ID)
 }
 
@@ -630,12 +716,13 @@ func (g *GeodataHandler) DeleteArea(w http.ResponseWriter, r *http.Request) {
 			"deleting an area deletes its map data; confirm with ?confirm=true", nil)
 		return
 	}
-	a, err := geodata.RequestDelete(r.Context(), g.DB, id, geodata.ActionOptions{})
+	var eff geodata.ActionEffect
+	a, err := geodata.RequestDelete(r.Context(), g.DB, id, geodata.ActionOptions{Effect: &eff})
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	g.requestRun(r.Context())
+	g.requestRuns(r.Context(), eff)
 	g.writeArea(w, r, http.StatusAccepted, a.ID)
 }
 
@@ -678,15 +765,17 @@ func (g *GeodataHandler) AreaAction(w http.ResponseWriter, r *http.Request) {
 	if !decodeGeodataBody(w, r, &req, true) {
 		return
 	}
+	var eff geodata.ActionEffect
 	a, err := fn(r.Context(), g.DB, id, geodata.ActionOptions{
 		IgnoreDisk:     req.IgnoreDiskCheck,
 		BuildsSegments: g.policyReader()().BuildsSegments(),
+		Effect:         &eff,
 	})
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	g.requestRun(r.Context())
+	g.requestRuns(r.Context(), eff)
 	g.writeArea(w, r, http.StatusAccepted, a.ID)
 }
 
