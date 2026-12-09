@@ -119,6 +119,12 @@ type StepResult struct {
 	// Wrote reports that the step changed OSM tables or geodata files; the
 	// area's finalize then bumps geodata.version.
 	Wrote bool
+	// OSMChanged reports that the step added, replaced or removed rows of
+	// the area in the OSM tables (osm_import, osm_enrich, osm_remove), also
+	// when it failed or was stopped after that; it implies Wrote. Files
+	// alone (sources, extracts, grid cells) never set it. The run emits the
+	// bboxes of these areas as geodata.changed (EventChanged).
+	OSMChanged bool
 	// NoData (osm_import) reports an import that produced no rows.
 	NoData bool
 	// CellsAdded (dem_download) is the number of elevation cells added; any
