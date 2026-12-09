@@ -160,11 +160,25 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 		return nil, fmt.Errorf("resolve prepared tag: %w", err)
 	}
 	affected := make([]string, 0, len(in.PreparedActivityIDs))
+	recheck := false
 	for _, activityID := range in.PreparedActivityIDs {
-		if err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, in.PreparedTagID, userID, activityID, in.Mode); err != nil {
+		users, err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, in.PreparedTagID, userID, activityID, in.Mode)
+		if err != nil {
 			return nil, err
 		}
+		recheck = recheck || len(users) > 0
 		affected = append(affected, activityID)
+	}
+	if recheck {
+		// A tag with a modifier name changed a check input and queued a
+		// re-check of the totals in the transaction; start the job once it
+		// commits.
+		db := deps.DB
+		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
+			db.StartQueuedRecompute(jobCtx, userID)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{
 		"status":       "ok",

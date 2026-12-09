@@ -201,8 +201,20 @@ func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID st
 			"suggested_args": map[string]any{"name": in.TagName},
 		}, fmt.Errorf("TAG_NOT_FOUND")
 	}
-	if err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, tag.ID, userID, in.ActivityID, in.Mode); err != nil {
+	users, err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, tag.ID, userID, in.ActivityID, in.Mode)
+	if err != nil {
 		return nil, err
+	}
+	if len(users) > 0 {
+		// A tag with a modifier name changed a check input and queued a
+		// re-check of the totals in the transaction; start the job once it
+		// commits.
+		db := deps.DB
+		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
+			db.StartQueuedRecompute(jobCtx, userID)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"affected_id": in.ActivityID, "activity_id": in.ActivityID, "tag_id": tag.ID, "status": "ok"}, nil
 }
