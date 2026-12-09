@@ -1270,7 +1270,8 @@
       "geodataReconcile": "Aplicar las zonas de geodatos",
       "geodataRefresh": "Actualizar los geodatos",
       "geodataRebuildDerived": "Reconstruir datos derivados",
-      "geodataChangeArea": "Cambio de zona programado"
+      "geodataChangeArea": "Cambio de zona programado",
+      "activityDerivedRefresh": "Actualizar datos de equipo y remontes"
     },
     "status": {
       "running": "En ejecución",
@@ -8411,7 +8412,9 @@
         "fusionTitle": "Candidatos Fusion",
         "fusionDescription": "Detectar y fusionar actividades de varios dispositivos",
         "reviewTitle": "Por revisar",
-        "reviewDescription": "Revisar, asignar o descartar archivos importados que necesitan trabajo manual"
+        "reviewDescription": "Revisar, asignar o descartar archivos importados que necesitan trabajo manual",
+        "tasksTitle": "Tareas programadas",
+        "tasksDescription": "Ver, cambiar y ejecutar al momento tus reprocesamientos programados y periódicos"
       }
     },
     "reprocess": {
@@ -8466,8 +8469,20 @@
         "startedMessage_one": "Se está reprocesando {{count}} actividad.",
         "startedMessage_other": "Se están reprocesando {{count}} actividades.",
         "alreadyRunningTitle": "Job ya en curso",
-        "alreadyRunningMessage": "Ya hay un job Recompute activo."
-      }
+        "alreadyRunningMessage": "Ya hay un job Recompute activo.",
+        "requestedTitle": "Reprocesamiento solicitado",
+        "requestedMessage": "La ejecución empieza en cuanto el servidor tenga capacidad libre. Puedes seguir su progreso en los jobs."
+      },
+      "run": {
+        "done": "Reprocesadas: {{processed}} de {{total}}. Fallidas: {{failed}}.",
+        "tooManyFailures": "Demasiadas actividades no se pudieron reprocesar ({{failed}} de {{total}}), así que la ejecución se considera fallida.",
+        "scopeUnavailable": "No se pudo reprocesar: el enriquecimiento con geodatos o superficies de caminos no está disponible ahora en este servidor."
+      },
+      "waitingForStart": "esperando para empezar",
+      "planOnce": "Programar una vez …",
+      "planRecurring": "Programar con regularidad …",
+      "planOnceTitle": "Programar el reprocesamiento una vez",
+      "planRecurringTitle": "Programar el reprocesamiento con regularidad"
     },
     "duplicateReview": {
       "recordingCount_one": "{{count}} grabación",
@@ -10018,7 +10033,8 @@
         "timezone": "Zona horaria desconocida.",
         "interval": "Introduce un número entero mayor o igual que 1.",
         "intervalMin": "El intervalo debe ser de al menos un minuto.",
-        "onceDate": "Introduce una fecha."
+        "onceDate": "Introduce una fecha.",
+        "belowMinInterval": "Este ritmo es demasiado corto. Elige, por ejemplo, semanal o mensual."
       }
     },
     "messages": {
@@ -10107,6 +10123,10 @@
       "geodata_change_area": {
         "label": "Cambio de zona programado",
         "description": "Cambia o elimina una zona el día para el que se programó el cambio en la pestaña Datos. Después lo aplica «Aplicar zonas»."
+      },
+      "activities_recompute": {
+        "label": "Reprocesar actividades",
+        "description": "Reprocesa las actividades con el alcance elegido: ahora mismo, una vez a la hora programada, con regularidad o tras las actualizaciones de los datos cartográficos."
       }
     },
     "errors": {
@@ -10140,7 +10160,9 @@
       "lock_busy": "Otra instancia está haciendo limpieza ahora.",
       "area_gone": "La zona ya no existe.",
       "area_deleting": "La zona ya se está eliminando.",
-      "area_working": "La zona se está aplicando ahora; la ejecución se repetirá más tarde."
+      "area_working": "La zona se está aplicando ahora; la ejecución se repetirá más tarde.",
+      "no_matching_scope": "El alcance elegido no usa datos cartográficos; tras la actualización no había nada que reprocesar.",
+      "no_matching_activities": "Ninguna actividad coincidía con el filtro; no había nada que hacer."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Desactivada por la configuración del servidor (el mantenimiento de los índices de datos cartográficos está apagado).",
@@ -10148,6 +10170,21 @@
       "geodata_not_adopted": "Espera a que se incorporen los geodatos existentes. Esto ocurre al iniciar un servidor que ejecuta las tareas y tiene montados todos los directorios de geodatos.",
       "server_config": "Desactivada por la configuración del servidor.",
       "unknown": "Desactivada por la configuración del servidor."
+    },
+    "userTasks": {
+      "tab": "Tareas de los usuarios",
+      "owner": "Usuario",
+      "disable": "Desactivar",
+      "empty": "Ningún usuario ha programado tareas."
+    },
+    "dbJobs": {
+      "title": "Tareas de la base de datos",
+      "name": "Nombre",
+      "interval": "Intervalo",
+      "nextStart": "Próximo inicio",
+      "lastRun": "Última ejecución",
+      "failures": "Fallos",
+      "empty": "La base de datos no tiene tareas en segundo plano propias."
     }
   },
   "geodata": {
@@ -10972,5 +11009,33 @@
     },
     "prefillFeatureNotOffered_one": "Este servidor no ofrece la función «{{features}}». Por eso, una zona nueva no aporta sus datos.",
     "prefillFeatureNotOffered_other": "Este servidor no ofrece estas funciones: {{features}}. Por eso, una zona nueva no aporta sus datos."
+  },
+  "workshopTasks": {
+    "title": "Tareas programadas",
+    "empty": "Todavía no has programado nada. En «Reprocesar» puedes programar un reprocesamiento una vez o con regularidad.",
+    "nextRun": "Próxima ejecución",
+    "lastRun": "Última ejecución",
+    "history": "Historial",
+    "runNow": "Ejecutar ahora",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "deleteConfirm": "¿Eliminar esta tarea programada? Ya no se ejecutará.",
+    "afterMapUpdates": {
+      "label": "Reprocesar las actividades afectadas tras las actualizaciones de los datos cartográficos",
+      "hint": "Cuando el servidor carga nuevos datos cartográficos, tus actividades en las zonas modificadas se reprocesan, como mucho una vez al día. Con muchas actividades puede tardar bastante."
+    },
+    "errors": {
+      "schedule_limit": "Has alcanzado el número máximo de tareas programadas. Elimina una antes de programar otra.",
+      "schedule_limit_one": "Puedes programar como máximo {{count}} tarea. Elimínala antes de programar otra.",
+      "schedule_limit_other": "Puedes programar como máximo {{count}} tareas. Elimina una antes de programar otra.",
+      "interval_below_minimum": "Este ritmo es demasiado corto. Elige, por ejemplo, semanal o mensual.",
+      "interval_below_minimum_one": "Este ritmo es demasiado corto. Entre dos ejecuciones debe haber al menos {{count}} día.",
+      "interval_below_minimum_other": "Este ritmo es demasiado corto. Entre dos ejecuciones debe haber al menos {{count}} días, por ejemplo semanal o mensual.",
+      "once_too_close": "Este momento está demasiado cerca de otra ejecución de esta tarea. Elige uno posterior.",
+      "once_too_close_one": "Este momento está demasiado cerca de otra ejecución de esta tarea. Deja al menos {{count}} hora de margen.",
+      "once_too_close_other": "Este momento está demasiado cerca de otra ejecución de esta tarea. Deja al menos {{count}} horas de margen.",
+      "event_schedule_exists": "El reprocesamiento tras las actualizaciones de los datos cartográficos ya está activado.",
+      "rate_limited": "Esta tarea se ejecutó hace muy poco. Inténtalo de nuevo más tarde."
+    }
   }
 }
