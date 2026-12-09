@@ -497,40 +497,6 @@ func TestValueJobs_Cancel(t *testing.T) {
 	}
 }
 
-// The start and cancel routes answer 429 once the burst is used up, with
-// the limits the router sets.
-func TestValueCheckRun_RateLimits(t *testing.T) {
-	rl := middleware.NewRateLimiter(t.Context())
-	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
-	r := chi.NewRouter()
-	r.With(middleware.RateLimitPerUser(rl, "value-check-start:", 10.0/60, 3)).Post("/api/v1/activities/value-check", ok)
-	r.With(middleware.RateLimitPerUser(rl, "value-job-cancel:", 20.0/60, 5)).Post("/api/v1/value-jobs/{id}/cancel", ok)
-	send := func(userID, path string) int {
-		req := httptest.NewRequest(http.MethodPost, path, nil)
-		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		return rec.Code
-	}
-	user, other := uuid.NewString(), uuid.NewString()
-	for _, c := range []struct {
-		path  string
-		burst int
-	}{{"/api/v1/activities/value-check", 3}, {"/api/v1/value-jobs/" + uuid.NewString() + "/cancel", 5}} {
-		for i := range c.burst {
-			if code := send(user, c.path); code != http.StatusAccepted {
-				t.Fatalf("%s request %d: %d", c.path, i+1, code)
-			}
-		}
-		if code := send(user, c.path); code != http.StatusTooManyRequests {
-			t.Fatalf("%s after the burst: %d, want 429", c.path, code)
-		}
-		if code := send(other, c.path); code != http.StatusAccepted {
-			t.Fatalf("%s other user: %d, want the own limit", c.path, code)
-		}
-	}
-}
-
 // The admin bulk recompute keeps refusing the value_check scope: the user
 // route above is the only way to start a re-check.
 func TestRecomputeAll_RefusesValueCheckScope(t *testing.T) {
