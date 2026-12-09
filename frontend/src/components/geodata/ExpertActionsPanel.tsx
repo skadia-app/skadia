@@ -1,6 +1,6 @@
 // Actions without an area equivalent ("Experten-Aktionen"): enrichment
 // retry and lift segment import. Landmarks are rebuilt by the area action
-// "Abgeleitete Daten neu bauen"; routing segments are built per cell when the
+// "Alle abgeleiteten Daten neu bauen"; routing segments are built per cell when the
 // server setting builds them here.
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'

@@ -74,7 +74,7 @@ describe('jobLabels', () => {
     expect(getJobPhaseLabel('Zusammenfassen')).toBe('Zusammenfassen')
     expect(getJobPhaseLabel('region_1_europe_alps')).toBe('Region wird verarbeitet')
     expect(getJobPhaseLabel('brouter_OsmFastCutter')).toBe('BRouter wird verarbeitet')
-    expect(getJobPhaseLabel('landmarks: distance valleys')).toBe('Landmark-Vorverarbeitung')
+    expect(getJobPhaseLabel('landmarks: distance valleys')).toBe('Vorberechnung der Landmarken')
     expect(getJobPhaseLabel('data_import_files')).toBe('Importiere Dateien')
     expect(getJobPhaseLabel('data_import_phase_3')).toBe('Importiere Phase 3')
     expect(getJobPhaseLabel('Disziplin 1/3')).toBe('Disziplin wird verarbeitet')
@@ -107,6 +107,14 @@ describe('jobLabels', () => {
       }),
     ).toBe('OSM-Update-Patch für europe_alps fehlgeschlagen')
     expect(getJobMessageLabel({ ...baseJob, message_code: 'admin.private.raw_code' })).toBeNull()
+    // A message with plural forms only: the count picks the form, the detail stays out.
+    expect(
+      getJobMessageLabel({
+        ...baseJob,
+        message_code: 'geodata.cleanup.files_kept',
+        params: { cells: 'a, b', count: 2, detail: 'permission denied' },
+      }),
+    ).toBe('2 Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: a, b')
 
     await i18n.changeLanguage('en')
 

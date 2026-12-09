@@ -231,7 +231,7 @@ export function FeatureList({ listed, selected, offered, brouterMode, onToggle }
         const dependents = dependentsOf(f, selected, brouterMode)
         const locked = selected.includes(f) && dependents.length > 0
         const notOffered = !offered.includes(f)
-        const help = featureHelp(f)
+        const help = featureHelp(f, brouterMode)
         return (
           <li key={f}>
             <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">

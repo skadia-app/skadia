@@ -392,6 +392,28 @@ describe('AdminDataSubTab', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('shows the state of the landmark data when the server reports it', async () => {
+    mocks.storage = {
+      ...storage,
+      landmarks: {
+        state: 'failed',
+        outdated: false,
+        error: { code: 'routing_landmarks_failed', params: { failures: 1 } },
+      },
+    }
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByTestId('landmarks-status')).toHaveTextContent(
+      /^Routing-Landmarken: Das Berechnen der Landmarken ist fehlgeschlagen\./,
+    )
+  })
+
+  it('shows no landmark state on a server without it', async () => {
+    mocks.storage = storage
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    expect(screen.queryByTestId('landmarks-status')).not.toBeInTheDocument()
+  })
+
   it('shows the extracts of rectangle areas in the storage details', async () => {
     mocks.storage = storageWithCleanup()
     render(<AdminDataSubTab />, { wrapper })
@@ -552,6 +574,53 @@ describe('AdminDataSubTab', () => {
     expect(screen.getByText(/Region A: dauert ca. 2 Tage/)).toBeInTheDocument()
     expect(screen.getByText(/Der Speicherplatz der Datenbank kann nicht geprüft werden/)).toBeInTheDocument()
     expect(mocks.action).not.toHaveBeenCalled()
+  })
+
+  it('requests rebuilding only the outdated cells without a plan and explains a refusal', async () => {
+    const { ApiError } = await import('@/api/client')
+    mocks.areas = [
+      makeArea({
+        features: ['osm_data', 'coverage'],
+        state: 'attention',
+        features_status: {
+          coverage: {
+            state: 'outdated',
+            cells_present: 4,
+            cells_empty: 0,
+            cells_failed: 0,
+            cells_total: 4,
+            cells_outdated: 4,
+          },
+        },
+      }),
+    ]
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Nur veraltete Zellen neu bauen' }))
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'rebuild_outdated', {}))
+    expect(mocks.plan).not.toHaveBeenCalled()
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'info' }))
+
+    mocks.action.mockRejectedValueOnce(new ApiError(422, '', { error: 'nothing_to_build' }))
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Nur veraltete Zellen neu bauen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: 'Das Gebiet hat keine Daten, die neu gebaut werden: weder Umgebungsdaten noch Routing-Daten.',
+        }),
+      ),
+    )
+    mocks.action.mockRejectedValueOnce(new ApiError(409, '', { error: 'area_working' }))
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Nur veraltete Zellen neu bauen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: 'Das Gebiet wird gerade angewendet. Baue die veralteten Zellen nach diesem Lauf neu.',
+        }),
+      ),
+    )
   })
 
   it('names the reason when the server refuses the preview of an action', async () => {

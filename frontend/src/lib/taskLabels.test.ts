@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/api/client'
 import { resources } from '@/i18n/resources'
+import { i18n } from '@/i18n/i18n'
 import {
   describeTiming,
   formatRunTime,
   getCancelErrorToast,
   getDisabledReason,
+  getFailure,
+  getRunMessage,
+  getRunNote,
+  getScheduleFailure,
   getRunStatusLabel,
   getSkipReasonText,
   getTaskApiErrorText,
@@ -150,5 +155,187 @@ describe('getDisabledReason', () => {
     expect(getDisabledReason({ disabled_reason_code: 'nope' }).text).toBe(
       'Durch die Serverkonfiguration ausgeschaltet.',
     )
+  })
+})
+
+describe('getRunMessage (cleanup messages)', () => {
+  const msg = (code: string, params: Record<string, unknown>) => getRunMessage({ message_code: code, params })
+
+  it('uses plural forms and keeps the operating system error out of the text', () => {
+    expect(
+      msg('geodata.cleanup.files_kept', { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' }),
+    ).toEqual({
+      text: 'Eine Zelle konnte nicht gelöscht werden; der nächste Lauf versucht es erneut: routing_tile/47_11',
+      detail: 'permission denied',
+    })
+    expect(msg('geodata.cleanup.files_kept', { cells: 'a, b', count: 2, detail: 'x' })?.text).toBe(
+      '2 Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: a, b',
+    )
+    expect(msg('geodata.cleanup.skipped_desired', { cells: 'a, b, c', count: 3 })).toEqual({
+      text: '3 Zellen wurden nicht gelöscht, weil ein Gebiet sie inzwischen braucht: a, b, c',
+      detail: null,
+    })
+  })
+
+  it('names an intermediate kind by its label, not by its code', () => {
+    const kept = msg('geodata.cleanup.intermediate_kept', {
+      kind: 'source',
+      kind_key: 'geodata.cleanup.intermediate.source.label',
+      count: 2,
+      detail: 'device busy',
+    })
+    expect(kept).toEqual({
+      text: 'Kartendateien ohne Gebiet: 2 Dateien konnten nicht gelöscht werden; der nächste Lauf versucht es erneut.',
+      detail: 'device busy',
+    })
+    expect(
+      msg('geodata.cleanup.intermediate_kept', {
+        kind: 'dem_source',
+        kind_key: 'geodata.cleanup.intermediate.dem_source.label',
+        count: 0,
+        detail: 'directory not configured',
+      })?.text,
+    ).toBe(
+      'Quelldateien der Höhendaten: Das Verzeichnis fehlt oder ist nicht eingerichtet, deshalb wurde nichts gelöscht. Die Löschanfrage bleibt bestehen; der nächste Lauf versucht es erneut.',
+    )
+  })
+
+  it('reports files that appeared after the confirmation with their size', () => {
+    const base = { kind: 'filtered', kind_key: 'geodata.cleanup.intermediate.filtered.label', gone: 0 }
+    expect(msg('geodata.cleanup.intermediate_changed', { ...base, count: 1, bytes: 2048 })?.text).toBe(
+      'Gefilterte Kartendateien: Löschen erledigt, soweit bestätigt. Eine Datei (2 KB) kam nach deiner Bestätigung hinzu und bleibt erhalten; lösche sie bei Bedarf erneut.',
+    )
+    expect(msg('geodata.cleanup.intermediate_changed', { ...base, count: 0, bytes: 0, gone: 2 })?.text).toBe(
+      'Gefilterte Kartendateien: Löschen erledigt. Bestätigte Dateien, die inzwischen wieder gebraucht werden oder schon fehlten, blieben unberührt.',
+    )
+  })
+
+  it('has every plural form of the cleanup messages in every locale', () => {
+    const forms: Record<string, string[]> = {
+      skipped_desired: ['one', 'other'],
+      files_kept: ['one', 'other'],
+      intermediate_kept: ['zero', 'one', 'other'],
+      intermediate_changed: ['zero', 'one', 'other'],
+    }
+    for (const [lang, catalog] of Object.entries(resources)) {
+      const cleanup = (catalog as { geodata: { cleanup: Record<string, unknown> } }).geodata.cleanup
+      for (const [code, suffixes] of Object.entries(forms)) {
+        for (const suffix of suffixes) {
+          expect(cleanup[`${code}_${suffix}`], `${lang}: ${code}_${suffix}`).toBeTruthy()
+          expect(String(cleanup[`${code}_${suffix}`]), `${lang}: ${code}_${suffix}`).not.toContain('{{error}}')
+        }
+      }
+    }
+  })
+
+  it('returns nothing for a run without a message or with an unknown code', () => {
+    expect(getRunMessage({ message_code: null, params: null })).toBeNull()
+    expect(getRunMessage({ message_code: 'geodata.cleanup.something_new', params: {} })).toBeNull()
+  })
+})
+
+describe('getFailure', () => {
+  const rawError = 'geodata: 1 of 2 areas failed\nrouting_landmarks_failed: landmark preprocessing: out of memory'
+  const landmarksText =
+    'Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.'
+
+  it('takes the text from the failure code and keeps the stored error as detail', () => {
+    expect(
+      getFailure({ message_code: 'geodata.errors.landmarks_failed', params: { failures: 1 }, error: rawError }),
+    ).toEqual({ text: landmarksText, detail: rawError })
+    expect(
+      getFailure({ message_code: 'geodata.errors.landmarks_failed', params: { failures: 3 }, error: rawError })?.text,
+    ).toBe(
+      'Das Berechnen der Landmarken ist 3-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log.',
+    )
+    expect(
+      getFailure({ message_code: 'geodata.errors.landmarks_failed', params: { failures: 0 }, error: rawError })?.text,
+    ).toBe(landmarksText)
+  })
+
+  it('counts the failed areas and adds a failed landmark computation', () => {
+    expect(
+      getFailure({ message_code: 'geodata.errors.areas_failed', params: { failed: 1, total: 2 }, error: rawError })
+        ?.text,
+    ).toBe('1 von 2 Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten.')
+    expect(
+      getFailure({
+        message_code: 'geodata.errors.areas_failed',
+        params: { failed: 3, total: 3, landmarks_failed: true },
+        error: rawError,
+      })?.text,
+    ).toBe(
+      '3 von 3 Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten. Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.',
+    )
+  })
+
+  it('never parses the stored error', () => {
+    // A code at the start of the error is no message code: the general text stands, the error is the detail.
+    expect(getFailure({ message_code: null, params: null, error: rawError })).toEqual({
+      text: 'Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter.',
+      detail: rawError,
+    })
+    // An engine code as the whole error is localized and needs no detail.
+    expect(getFailure({ message_code: null, params: null, error: 'interrupted' })).toEqual({
+      text: 'Unterbrochen, weil die Instanz beendet wurde',
+      detail: null,
+    })
+    expect(getFailure({ message_code: 'timeout', params: {}, error: 'timeout' })).toEqual({
+      text: 'Zeitlimit überschritten',
+      detail: null,
+    })
+  })
+
+  it('never lets a cleanup note stand for the failure', () => {
+    const run = {
+      status: 'failed',
+      message_code: 'geodata.cleanup.files_kept',
+      params: { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' },
+      error: 'database unreachable',
+    }
+    expect(getFailure(run)).toEqual({
+      text: 'Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter.',
+      detail: 'database unreachable',
+    })
+    expect(getRunNote(run)?.text).toMatch(/^Eine Zelle konnte nicht gelöscht werden/)
+    expect(
+      getScheduleFailure(
+        { last_message_code: 'geodata.cleanup.files_kept', last_params: run.params, last_error: 'timeout' },
+        null,
+      ),
+    ).toEqual({ text: 'Zeitlimit überschritten', detail: null })
+  })
+
+  it('has the failure texts with their plural forms in every locale', () => {
+    for (const lng of ['de', 'en', 'fr', 'it', 'es']) {
+      for (const count of [0, 1, 2]) {
+        expect(i18n.exists('geodata.errors.areas_failed', { lng, count }), `${lng} areas ${count}`).toBe(true)
+        expect(i18n.exists('geodata.errors.landmarks_failed', { lng, count }), `${lng} landmarks ${count}`).toBe(true)
+      }
+      expect(i18n.exists('geodata.errors.areasFailedLandmarksToo', { lng })).toBe(true)
+      expect(i18n.exists('tasks.messages.failedWithoutReason', { lng })).toBe(true)
+    }
+  })
+
+  it('shows no note of a failed run that is its failure', () => {
+    expect(getRunNote({ status: 'failed', message_code: 'timeout', params: {} })).toBeNull()
+    expect(
+      getRunNote({ status: 'completed', message_code: 'geodata.source_remove.file_kept', params: { source: 'x' } })
+        ?.text,
+    ).toMatch(/Kartendatei x/)
+  })
+
+  it('has a text for every note code in every locale', () => {
+    for (const lng of ['de', 'en', 'fr', 'it', 'es']) {
+      for (const [code, params] of [
+        ['geodata.cleanup.skipped_desired', { count: 2, cells: 'a' }],
+        ['geodata.cleanup.files_kept', { count: 2, cells: 'a' }],
+        ['geodata.cleanup.intermediate_kept', { count: 2 }],
+        ['geodata.cleanup.intermediate_changed', { count: 2 }],
+        ['geodata.source_remove.file_kept', { source: 'a' }],
+      ] as const) {
+        expect(i18n.exists(code, { lng, ...params }), `${lng} ${code}`).toBe(true)
+      }
+    }
   })
 })
