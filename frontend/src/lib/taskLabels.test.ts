@@ -40,6 +40,7 @@ const API_ERROR_CODES = [
   'run_at_in_past',
   'engine_unavailable',
   'body_too_large',
+  'schedule_kind_not_offered',
 ]
 
 function apiError(status: number, code: string): ApiError {

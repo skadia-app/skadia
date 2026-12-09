@@ -10124,7 +10124,8 @@
       "run_at_in_past": "Der Zeitpunkt liegt in der Vergangenheit. Wähle einen späteren.",
       "engine_unavailable": "Auf diesem Server laufen gerade keine Hintergrund-Jobs. Bitte versuche es später erneut.",
       "body_too_large": "Die Anfrage ist zu groß.",
-      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut."
+      "unexpected": "Unerwarteter Fehler. Bitte versuche es erneut.",
+      "schedule_kind_not_offered": "Diese Aufgabe lässt sich so nicht planen. Wähle eine der angebotenen Häufigkeiten."
     },
     "skipReasons": {
       "locked": "Eine andere Instanz führt diese Arbeit gerade aus.",

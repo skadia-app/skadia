@@ -10124,7 +10124,8 @@
       "run_at_in_past": "L'orario è già passato. Scegline uno successivo.",
       "engine_unavailable": "Su questo server al momento non girano job in background. Riprova più tardi.",
       "body_too_large": "La richiesta è troppo grande.",
-      "unexpected": "Errore imprevisto. Riprova."
+      "unexpected": "Errore imprevisto. Riprova.",
+      "schedule_kind_not_offered": "Questa attività non si può pianificare così. Scegli una delle frequenze proposte."
     },
     "skipReasons": {
       "locked": "Un'altra istanza sta svolgendo questo lavoro.",

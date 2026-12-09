@@ -10124,7 +10124,8 @@
       "run_at_in_past": "La hora ya ha pasado. Elige una posterior.",
       "engine_unavailable": "En este servidor no se están ejecutando jobs en segundo plano. Inténtalo de nuevo más tarde.",
       "body_too_large": "La solicitud es demasiado grande.",
-      "unexpected": "Error inesperado. Inténtalo de nuevo."
+      "unexpected": "Error inesperado. Inténtalo de nuevo.",
+      "schedule_kind_not_offered": "Esta tarea no se puede programar así. Elige una de las frecuencias ofrecidas."
     },
     "skipReasons": {
       "locked": "Otra instancia está haciendo este trabajo ahora.",
