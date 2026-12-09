@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "BRouter segment download is already running",
-          "completed": "BRouter segments downloaded",
-          "started": "BRouter segment download started"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "DEM download is already running",
@@ -1463,12 +1454,6 @@
         "failed": "OSM update failed for {{failed_regions}} regions",
         "no_regions_patched": "No OSM regions were patched",
         "started": "OSM batch update started"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "Tile build is already running",
-        "started": "Tile build started"
       }
     },
     "storage": {
@@ -10036,7 +10021,8 @@
       "shutdown": "Interrupted by a restart; continues afterwards",
       "interrupted": "Interrupted because the instance stopped",
       "panic": "Internal error",
-      "insufficient_disk": "Not enough disk space"
+      "insufficient_disk": "Not enough disk space",
+      "failedWithoutReason": "The run failed. The technical message is shown below."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10108,7 +10094,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Rebuild derived data monthly",
-        "description": "Marks areas with outdated routing and surroundings data for a rebuild when Data is set to \"Monthly\"; \"Apply areas\" carries it out."
+        "description": "Marks areas with outdated routing and surroundings data for a rebuild: on schedule only when Data is set to \"Monthly\", when started by hand always. \"Apply areas\" carries it out."
       },
       "geodata_change_area": {
         "label": "Planned area change",
@@ -10194,7 +10180,8 @@
       "routing_brouter": {
         "label": "Route planning (BRouter)",
         "short": "BRouter",
-        "help": "Routing segments are downloaded."
+        "help": "Routing segments are downloaded.",
+        "helpBuild": "Routing segments are built on this server from the area's map data; the area needs map data for this."
       },
       "routing_badrouter": {
         "label": "Route planning with suggestions (BadRouter)",
@@ -10269,7 +10256,7 @@
       "refresh": "Update",
       "retry": "Try again",
       "reimport": "Import again",
-      "rebuild": "Rebuild derived data",
+      "rebuild": "Rebuild all derived data",
       "redownload": "Download again",
       "redownloadSize": "Download again ({{size}})",
       "editFeatures": "Change functions",
@@ -10279,7 +10266,10 @@
       "allCategories": "all categories",
       "more": "More actions for {{label}}",
       "cancelRun": "Cancel",
-      "planChange": "Plan a change …"
+      "planChange": "Plan a change …",
+      "rebuildOutdated": "Rebuild only outdated cells",
+      "rebuildOutdatedCount_one": "Rebuild only outdated cells ({{count}})",
+      "rebuildOutdatedCount_other": "Rebuild only outdated cells ({{count}})"
     },
     "steps": {
       "source_fetch": "Load map file",
@@ -10380,7 +10370,13 @@
       "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again.",
       "source_gone": "The region is no longer offered: the present map file is kept but can no longer be updated. Replace the area with a rectangle or another region.",
       "routing_landmarks_failed": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
-      "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it."
+      "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it.",
+      "areas_failed_one": "{{count}} of {{total}} areas failed; the area under Data shows why.",
+      "areas_failed_other": "{{count}} of {{total}} areas failed; the areas under Data show why.",
+      "areasFailedLandmarksToo": "Computing the landmarks failed as well; the next run tries again.",
+      "landmarks_failed_zero": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "landmarks_failed_one": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log."
     },
     "plan": {
       "title": "What happens",
@@ -10597,7 +10593,7 @@
       "titles": {
         "refresh": "Update {{label}}",
         "redownload": "Download the map file of {{label}} again",
-        "rebuild": "Rebuild derived data of {{label}}",
+        "rebuild": "Rebuild all derived data of {{label}}",
         "reimport": "Import {{label}} again",
         "all_categories": "All categories for {{label}}",
         "retry": "Try {{label}} again"
@@ -10660,7 +10656,8 @@
       "planned_change_exists": "A change of this area is already planned for this day. Discard it first or choose another day.",
       "run_at_in_past": "This day has already begun. Choose a day from tomorrow on.",
       "nothing_planned": "The change does not change anything about the area.",
-      "suggestions_timeout": "The calculation took too long. Try again in a few minutes."
+      "suggestions_timeout": "The calculation took too long. Try again in a few minutes.",
+      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”."
     },
     "storage": {
       "label": "Storage:",
@@ -10829,11 +10826,32 @@
         "wrong_kind": "The cell {{cell}} belongs to a different kind of data.",
         "no_row": "The cell {{cell}} no longer exists. The list is reloaded.",
         "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
-        "confirm_required": "Deleting must be confirmed."
+        "confirm_required": "Deleting must be confirmed.",
+        "listing_changed_one": "The files have changed: there is now {{count}} file ({{size}}). Confirm again to delete it.",
+        "listing_changed_other": "The files have changed: there are now {{count}} files ({{size}}). Confirm again to delete them.",
+        "nothing_to_delete": "There are no files of this kind any more. The list is reloaded."
       },
-      "skipped_desired": "Not deleted because an area needs these cells now: {{cells}}",
-      "files_kept": "These cells could not be deleted; the next run tries again: {{cells}}. Error: {{error}}",
-      "intermediate_kept": "The intermediate files ({{kind}}) could not be deleted completely; the next run tries again. Error: {{error}}"
+      "skipped_desired_one": "One cell was not deleted because an area needs it now: {{cells}}",
+      "skipped_desired_other": "{{count}} cells were not deleted because an area needs them now: {{cells}}",
+      "files_kept_one": "One cell could not be deleted; the next run tries again: {{cells}}",
+      "files_kept_other": "{{count}} cells could not be deleted; the next run tries again: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: the directory is missing or not configured, so nothing was deleted. The deletion request stays; the next run tries again.",
+      "intermediate_kept_one": "{{kind}}: one file could not be deleted; the next run tries again.",
+      "intermediate_kept_other": "{{kind}}: {{count}} files could not be deleted; the next run tries again.",
+      "intermediate_changed_zero": "{{kind}}: deletion done. Confirmed files that are needed again or were already gone were left untouched.",
+      "intermediate_changed_one": "{{kind}}: deletion done as far as confirmed. One file ({{size}}) appeared after your confirmation and stays; delete it again if needed.",
+      "intermediate_changed_other": "{{kind}}: deletion done as far as confirmed. {{count}} files ({{size}}) appeared after your confirmation and stay; delete them again if needed.",
+      "requestedGroup": "Deletion requested ({{time}}); the next run deletes these cells",
+      "requestedSome_one": "Deletion requested for {{count}} of {{total}} cells ({{time}})",
+      "requestedSome_other": "Deletion requested for {{count}} of {{total}} cells ({{time}})",
+      "requestedFiles_one": "Deletion requested ({{time}}) for {{count}} file ({{size}}); the next run deletes only this one",
+      "requestedFiles_other": "Deletion requested ({{time}}) for {{count}} files ({{size}}); the next run deletes only these",
+      "withdraw": "Withdraw deletion",
+      "withdrawGroupLabel_one": "{{kind}}: withdraw the deletion of {{count}} cell",
+      "withdrawGroupLabel_other": "{{kind}}: withdraw the deletion of {{count}} cells",
+      "withdrawIntermediateLabel": "{{label}}: withdraw deletion",
+      "withdrawn": "Deletion withdrawn.",
+      "withdrawFailed": "The deletion could not be withdrawn"
     },
     "derivedSettings": {
       "rebuildLabel": "Rebuild derived data",
@@ -10911,6 +10929,23 @@
       "todayState": "The details about the files describe the state of today.",
       "addAndRemoveConfirm": "Add and plan removal on {{date}}"
     },
-    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”."
+    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”.",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "The area is being applied right now. Rebuild the outdated cells after this run.",
+        "area_deleting": "The area is being removed; its cells are no longer rebuilt.",
+        "nothing_to_build": "The area has no data that is rebuilt: neither surroundings data nor routing data."
+      }
+    },
+    "landmarks": {
+      "label": "Routing landmarks:",
+      "current": "current, computed on {{time}}.",
+      "currentNoTime": "current.",
+      "outdated": "outdated because routing data changed. An automatic run in the maintenance window computes them again.",
+      "failed": "Computing them failed.",
+      "failuresInRow_one": "{{count}} failure so far.",
+      "failuresInRow_other": "{{count}} failures in a row.",
+      "retryAt": "Next attempt no earlier than {{time}}."
+    }
   }
 }

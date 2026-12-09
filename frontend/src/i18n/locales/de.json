@@ -1323,7 +1323,7 @@
       "decompressingChunks": "Chunks dekomprimieren",
       "multisport": "Multisport wird verarbeitet",
       "summarize": "Zusammenfassen",
-      "landmarks": "Landmark-Vorverarbeitung",
+      "landmarks": "Vorberechnung der Landmarken",
       "brouterDynamic": "BRouter wird verarbeitet",
       "discipline": "Disziplin wird verarbeitet",
       "region": "Region wird verarbeitet",
@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "BRouter-Segment-Download läuft bereits",
-          "completed": "BRouter-Segmente heruntergeladen",
-          "started": "BRouter-Segment-Download gestartet"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "DEM-Download läuft bereits",
@@ -1463,12 +1454,6 @@
         "failed": "OSM-Update für {{failed_regions}} Regionen fehlgeschlagen",
         "no_regions_patched": "Keine OSM-Regionen gepatcht",
         "started": "OSM-Batch-Update gestartet"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "Tile-Build läuft bereits",
-        "started": "Tile-Build gestartet"
       }
     },
     "storage": {
@@ -10036,7 +10021,8 @@
       "shutdown": "Durch einen Neustart unterbrochen; wird danach fortgesetzt",
       "interrupted": "Unterbrochen, weil die Instanz beendet wurde",
       "panic": "Interner Fehler",
-      "insufficient_disk": "Nicht genug Speicherplatz"
+      "insufficient_disk": "Nicht genug Speicherplatz",
+      "failedWithoutReason": "Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10108,7 +10094,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Abgeleitete Daten monatlich neu bauen",
-        "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau, wenn unter Daten „Monatlich“ eingestellt ist; angewendet werden sie von „Gebiete anwenden“."
+        "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau: nach Zeitplan nur, wenn unter Daten „Monatlich“ eingestellt ist, beim Start von Hand immer. Angewendet wird das von „Gebiete anwenden“."
       },
       "geodata_change_area": {
         "label": "Geplante Gebietsänderung",
@@ -10194,7 +10180,8 @@
       "routing_brouter": {
         "label": "Routenplanung (BRouter)",
         "short": "BRouter",
-        "help": "Routing-Segmente werden heruntergeladen."
+        "help": "Routing-Segmente werden heruntergeladen.",
+        "helpBuild": "Routing-Segmente werden auf diesem Server aus den Kartendaten des Gebiets gebaut; dafür braucht das Gebiet Kartendaten."
       },
       "routing_badrouter": {
         "label": "Routenplanung mit Vorschlägen (BadRouter)",
@@ -10269,7 +10256,7 @@
       "refresh": "Aktualisieren",
       "retry": "Erneut versuchen",
       "reimport": "Neu importieren",
-      "rebuild": "Abgeleitete Daten neu bauen",
+      "rebuild": "Alle abgeleiteten Daten neu bauen",
       "redownload": "Neu laden",
       "redownloadSize": "Neu laden ({{size}})",
       "editFeatures": "Funktionen ändern",
@@ -10279,7 +10266,10 @@
       "allCategories": "alle Kategorien",
       "more": "Weitere Aktionen für {{label}}",
       "cancelRun": "Abbrechen",
-      "planChange": "Änderung planen …"
+      "planChange": "Änderung planen …",
+      "rebuildOutdated": "Nur veraltete Zellen neu bauen",
+      "rebuildOutdatedCount_one": "Nur veraltete Zellen neu bauen ({{count}})",
+      "rebuildOutdatedCount_other": "Nur veraltete Zellen neu bauen ({{count}})"
     },
     "steps": {
       "source_fetch": "Kartendatei laden",
@@ -10380,7 +10370,13 @@
       "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an.",
       "source_gone": "Die Region wird nicht mehr angeboten: Die vorhandene Kartendatei bleibt, kann aber nicht mehr aktualisiert werden. Ersetze das Gebiet durch ein Rechteck oder eine andere Region.",
       "routing_landmarks_failed": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
-      "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort."
+      "routing_landmarks_stopped": "Das Berechnen der Landmarken wurde unterbrochen. Der nächste Lauf setzt es fort.",
+      "areas_failed_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten.",
+      "areas_failed_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen; den Grund zeigen die Gebiete unter Daten.",
+      "areasFailedLandmarksToo": "Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.",
+      "landmarks_failed_zero": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "landmarks_failed_one": "Das Berechnen der Landmarken ist fehlgeschlagen. Der nächste Lauf versucht es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
+      "landmarks_failed_other": "Das Berechnen der Landmarken ist {{count}}-mal hintereinander fehlgeschlagen. Weitere Versuche folgen in größeren Abständen; prüfe das Server-Log."
     },
     "plan": {
       "title": "Was passiert",
@@ -10597,7 +10593,7 @@
       "titles": {
         "refresh": "{{label}} aktualisieren",
         "redownload": "Kartendatei für {{label}} neu laden",
-        "rebuild": "Abgeleitete Daten für {{label}} neu bauen",
+        "rebuild": "Alle abgeleiteten Daten für {{label}} neu bauen",
         "reimport": "{{label}} neu importieren",
         "all_categories": "Alle Kategorien für {{label}}",
         "retry": "{{label}} erneut versuchen"
@@ -10660,7 +10656,8 @@
       "planned_change_exists": "Für dieses Gebiet ist an diesem Tag schon eine Änderung geplant. Verwirf sie zuerst oder wähle einen anderen Tag.",
       "run_at_in_past": "Dieser Tag hat schon begonnen. Wähle einen Tag ab morgen.",
       "nothing_planned": "Die Änderung ändert nichts am Gebiet.",
-      "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut."
+      "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
+      "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“."
     },
     "storage": {
       "label": "Speicher:",
@@ -10829,11 +10826,32 @@
         "wrong_kind": "Die Zelle {{cell}} gehört zu einer anderen Art von Daten.",
         "no_row": "Die Zelle {{cell}} ist nicht mehr vorhanden. Die Liste wird neu geladen.",
         "desired": "Die Zelle {{cell}} braucht inzwischen ein Gebiet und wird nicht gelöscht. Die Liste wird neu geladen.",
-        "confirm_required": "Das Löschen muss bestätigt werden."
+        "confirm_required": "Das Löschen muss bestätigt werden.",
+        "listing_changed_one": "Die Dateien haben sich geändert: Jetzt ist es {{count}} Datei ({{size}}). Bestätige erneut, um sie zu löschen.",
+        "listing_changed_other": "Die Dateien haben sich geändert: Jetzt sind es {{count}} Dateien ({{size}}). Bestätige erneut, um sie zu löschen.",
+        "nothing_to_delete": "Es gibt keine Dateien dieser Art mehr. Die Liste wird neu geladen."
       },
-      "skipped_desired": "Nicht gelöscht, weil ein Gebiet diese Zellen inzwischen braucht: {{cells}}",
-      "files_kept": "Diese Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}. Fehler: {{error}}",
-      "intermediate_kept": "Die Zwischendateien ({{kind}}) konnten nicht vollständig gelöscht werden; der nächste Lauf versucht es erneut. Fehler: {{error}}"
+      "skipped_desired_one": "Eine Zelle wurde nicht gelöscht, weil ein Gebiet sie inzwischen braucht: {{cells}}",
+      "skipped_desired_other": "{{count}} Zellen wurden nicht gelöscht, weil ein Gebiet sie inzwischen braucht: {{cells}}",
+      "files_kept_one": "Eine Zelle konnte nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}",
+      "files_kept_other": "{{count}} Zellen konnten nicht gelöscht werden; der nächste Lauf versucht es erneut: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: Das Verzeichnis fehlt oder ist nicht eingerichtet, deshalb wurde nichts gelöscht. Die Löschanfrage bleibt bestehen; der nächste Lauf versucht es erneut.",
+      "intermediate_kept_one": "{{kind}}: Eine Datei konnte nicht gelöscht werden; der nächste Lauf versucht es erneut.",
+      "intermediate_kept_other": "{{kind}}: {{count}} Dateien konnten nicht gelöscht werden; der nächste Lauf versucht es erneut.",
+      "intermediate_changed_zero": "{{kind}}: Löschen erledigt. Bestätigte Dateien, die inzwischen wieder gebraucht werden oder schon fehlten, blieben unberührt.",
+      "intermediate_changed_one": "{{kind}}: Löschen erledigt, soweit bestätigt. Eine Datei ({{size}}) kam nach deiner Bestätigung hinzu und bleibt erhalten; lösche sie bei Bedarf erneut.",
+      "intermediate_changed_other": "{{kind}}: Löschen erledigt, soweit bestätigt. {{count}} Dateien ({{size}}) kamen nach deiner Bestätigung hinzu und bleiben erhalten; lösche sie bei Bedarf erneut.",
+      "requestedGroup": "Löschung angefragt ({{time}}); der nächste Lauf löscht diese Zellen",
+      "requestedSome_one": "Löschung für {{count}} von {{total}} Zellen angefragt ({{time}})",
+      "requestedSome_other": "Löschung für {{count}} von {{total}} Zellen angefragt ({{time}})",
+      "requestedFiles_one": "Löschung angefragt ({{time}}) für {{count}} Datei ({{size}}); der nächste Lauf löscht nur diese",
+      "requestedFiles_other": "Löschung angefragt ({{time}}) für {{count}} Dateien ({{size}}); der nächste Lauf löscht nur diese",
+      "withdraw": "Löschen zurücknehmen",
+      "withdrawGroupLabel_one": "{{kind}}: Löschen von {{count}} Zelle zurücknehmen",
+      "withdrawGroupLabel_other": "{{kind}}: Löschen von {{count}} Zellen zurücknehmen",
+      "withdrawIntermediateLabel": "{{label}}: Löschen zurücknehmen",
+      "withdrawn": "Löschen zurückgenommen.",
+      "withdrawFailed": "Löschen konnte nicht zurückgenommen werden"
     },
     "derivedSettings": {
       "rebuildLabel": "Abgeleitete Daten neu bauen",
@@ -10911,6 +10929,23 @@
       "todayState": "Die Angaben zu den Dateien beschreiben den heutigen Stand.",
       "addAndRemoveConfirm": "Hinzufügen und Entfernen am {{date}} planen"
     },
-    "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an."
+    "prefillInvalid": "Der Ausschnitt aus dem Link ist ungültig. Lege das Gebiet über „Region hinzufügen“ an.",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "Das Gebiet wird gerade angewendet. Baue die veralteten Zellen nach diesem Lauf neu.",
+        "area_deleting": "Das Gebiet wird gerade entfernt; seine Zellen werden nicht mehr neu gebaut.",
+        "nothing_to_build": "Das Gebiet hat keine Daten, die neu gebaut werden: weder Umgebungsdaten noch Routing-Daten."
+      }
+    },
+    "landmarks": {
+      "label": "Routing-Landmarken:",
+      "current": "aktuell, berechnet am {{time}}.",
+      "currentNoTime": "aktuell.",
+      "outdated": "veraltet, weil sich Routing-Daten geändert haben. Ein automatischer Lauf im Wartungsfenster berechnet sie neu.",
+      "failed": "Das Berechnen ist fehlgeschlagen.",
+      "failuresInRow_one": "Bisher {{count}} Fehlschlag.",
+      "failuresInRow_other": "{{count}} Fehlschläge hintereinander.",
+      "retryAt": "Nächster Versuch frühestens {{time}}."
+    }
   }
 }

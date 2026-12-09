@@ -215,6 +215,55 @@ describe('AdminTasksSubTab', () => {
     expect(screen.getByText('database unreachable')).toBeInTheDocument()
   })
 
+  it('shows the note of a completed run with its technical detail apart', async () => {
+    mocks.schedules = [
+      sched({
+        last_status: 'completed',
+        last_message_code: 'geodata.cleanup.files_kept',
+        last_params: { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' },
+      }),
+    ]
+    mocks.runs = [
+      run({
+        id: 'run-3',
+        status: 'completed',
+        finished_at: '2026-12-08T10:05:00Z',
+        message_code: 'geodata.cleanup.files_kept',
+        params: { cells: 'routing_tile/47_11', count: 1, detail: 'permission denied' },
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    const notes = await screen.findAllByText(
+      /Eine Zelle konnte nicht gelöscht werden; der nächste Lauf versucht es erneut: routing_tile\/47_11/,
+    )
+    expect(notes.length).toBe(2)
+    expect(screen.getAllByText('permission denied')).toHaveLength(2)
+    for (const code of screen.getAllByText('permission denied')) expect(code.tagName).toBe('CODE')
+  })
+
+  it('shows a failed geodata run from its code, with the English error only as detail', async () => {
+    const error = 'geodata: 1 of 2 areas failed\nrouting_landmarks_failed: landmark preprocessing: out of memory'
+    mocks.schedules = [sched({ last_status: 'completed' })]
+    mocks.runs = [
+      run({
+        id: 'run-4',
+        status: 'failed',
+        finished_at: '2026-12-08T10:05:00Z',
+        message_code: 'geodata.errors.areas_failed',
+        params: { failed: 1, total: 2, landmarks_failed: true },
+        error,
+      }),
+    ]
+    render(<AdminTasksSubTab />, { wrapper })
+    expect(
+      await screen.findByText(
+        '1 von 2 Gebieten ist fehlgeschlagen; den Grund zeigt das Gebiet unter Daten. Auch das Berechnen der Landmarken ist fehlgeschlagen; der nächste Lauf versucht es erneut.',
+      ),
+    ).toBeInTheDocument()
+    const detail = screen.getByText(/routing_landmarks_failed: landmark preprocessing: out of memory/)
+    expect(detail.tagName).toBe('CODE')
+  })
+
   it('notes geodata schedules outside an enabled maintenance window', async () => {
     mocks.settings = {
       ...baseSettings,
@@ -393,7 +442,8 @@ describe('AdminTasksSubTab', () => {
     ]
     render(<AdminTasksSubTab />, { wrapper })
     expect(await screen.findByText('Gestoppt, weil der Speicherplatz knapp wurde')).toBeInTheDocument()
-    expect(screen.queryByText('raw failure text')).not.toBeInTheDocument()
+    // The stored error only as technical detail.
+    expect(screen.getByText('raw failure text').tagName).toBe('CODE')
   })
 
   it('groups schedules of tasks this server does not know and blocks their actions', async () => {

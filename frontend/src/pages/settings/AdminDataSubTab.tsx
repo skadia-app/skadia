@@ -15,6 +15,7 @@ import AreaDialog, { fitPrefillRectangle, type PrefillOrigin, type PresetKey } f
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
+import LandmarksStatus from '@/components/geodata/LandmarksStatus'
 import StorageSummary from '@/components/geodata/StorageSummary'
 import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
 import UnassignedDataPanel from '@/components/geodata/UnassignedDataPanel'
@@ -26,6 +27,7 @@ import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
+  areaActionErrorText,
   areaDeleteMessage,
   areaName,
   featureLabel,
@@ -426,7 +428,13 @@ export default function AdminDataSubTab() {
       setPending(null)
       invalidate()
     },
-    onError: failed,
+    onError: (err, { action }) =>
+      addToast({
+        type: 'error',
+        title: t('geodata.toasts.actionFailed'),
+        message: areaActionErrorText(action, err),
+        duration: 0,
+      }),
     onSettled: () => setBusyAreaId(null),
   })
 
@@ -476,6 +484,13 @@ export default function AdminDataSubTab() {
   async function startAction(area: GeoArea, action: AreaRowAction) {
     if (action === 'cancel') {
       setCancelling(area)
+      return
+    }
+    if (action === 'rebuild_outdated') {
+      // Rebuilds only what changed and waits for no decision; the plan
+      // preview has no estimate for it.
+      setBusyAreaId(area.id)
+      actionMutation.mutate({ area, action, ignoreDisk: false })
       return
     }
     setBusyAreaId(area.id)
@@ -692,6 +707,8 @@ export default function AdminDataSubTab() {
             timeZone={tasksTimeZone}
           />
         )}
+
+        <LandmarksStatus landmarks={storage?.landmarks} />
 
         {schedules !== undefined && areas.some(a => a.features.includes('osm_data')) && (
           <p className="text-xs text-neutral-600 dark:text-neutral-400">

@@ -1323,7 +1323,7 @@
       "decompressingChunks": "Décompression des chunks",
       "multisport": "Traitement multisport",
       "summarize": "Synthèse",
-      "landmarks": "Prétraitement des landmarks",
+      "landmarks": "Prétraitement des repères",
       "brouterDynamic": "Traitement BRouter",
       "discipline": "Traitement de la discipline",
       "region": "Traitement de la région",
@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "Le téléchargement des segments BRouter est déjà en cours",
-          "completed": "Segments BRouter téléchargés",
-          "started": "Téléchargement des segments BRouter démarré"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "Le téléchargement DEM est déjà en cours",
@@ -1463,12 +1454,6 @@
         "failed": "La mise à jour OSM a échoué pour {{failed_regions}} régions",
         "no_regions_patched": "Aucune région OSM patchée",
         "started": "Mise à jour OSM par lot démarrée"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "Le build des tiles est déjà en cours",
-        "started": "Build des tiles démarré"
       }
     },
     "storage": {
@@ -10036,7 +10021,8 @@
       "shutdown": "Interrompue par un redémarrage ; reprend ensuite",
       "interrupted": "Interrompue car l'instance s'est arrêtée",
       "panic": "Erreur interne",
-      "insufficient_disk": "Espace disque insuffisant"
+      "insufficient_disk": "Espace disque insuffisant",
+      "failedWithoutReason": "L’exécution a échoué. Le message technique figure ci-dessous."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10108,7 +10094,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Reconstruire les données dérivées chaque mois",
-        "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes, lorsque Données est réglé sur « Mensuellement » ; « Appliquer les zones » s’en charge."
+        "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes : selon le planning seulement lorsque Données est réglé sur « Mensuellement », toujours en cas de lancement manuel. « Appliquer les zones » s’en charge."
       },
       "geodata_change_area": {
         "label": "Modification de zone planifiée",
@@ -10194,7 +10180,8 @@
       "routing_brouter": {
         "label": "Planification d'itinéraires (BRouter)",
         "short": "BRouter",
-        "help": "Les segments de routage sont téléchargés."
+        "help": "Les segments de routage sont téléchargés.",
+        "helpBuild": "Les segments de routage sont construits sur ce serveur à partir des données cartographiques de la zone ; la zone a donc besoin de données cartographiques."
       },
       "routing_badrouter": {
         "label": "Planification d'itinéraires avec suggestions (BadRouter)",
@@ -10269,7 +10256,7 @@
       "refresh": "Mettre à jour",
       "retry": "Réessayer",
       "reimport": "Réimporter",
-      "rebuild": "Reconstruire les données dérivées",
+      "rebuild": "Reconstruire toutes les données dérivées",
       "redownload": "Retélécharger",
       "redownloadSize": "Retélécharger ({{size}})",
       "editFeatures": "Modifier les fonctions",
@@ -10279,7 +10266,10 @@
       "allCategories": "toutes les catégories",
       "more": "Autres actions pour {{label}}",
       "cancelRun": "Annuler",
-      "planChange": "Planifier une modification …"
+      "planChange": "Planifier une modification …",
+      "rebuildOutdated": "Reconstruire uniquement les cellules obsolètes",
+      "rebuildOutdatedCount_one": "Reconstruire uniquement les cellules obsolètes ({{count}})",
+      "rebuildOutdatedCount_other": "Reconstruire uniquement les cellules obsolètes ({{count}})"
     },
     "steps": {
       "source_fetch": "Charger le fichier cartographique",
@@ -10294,7 +10284,7 @@
       "osm_remove": "Supprimer les données cartographiques",
       "source_remove": "Supprimer le fichier cartographique",
       "unknown": "étape inconnue",
-      "routing_landmarks": "Calculer les points de repère",
+      "routing_landmarks": "Calculer les repères",
       "cleanup": "Supprimer les cellules",
       "cleanup_intermediate": "Supprimer les fichiers intermédiaires"
     },
@@ -10379,8 +10369,14 @@
       "categories_unknown": "Aucune des catégories choisies n'existe dans cette version. Choisis de nouveau les catégories sous « Modifier les fonctions ».",
       "sources_invalid": "Les fichiers cartographiques de cette zone ne correspondent pas à son type ; elle n'est donc plus appliquée. Supprime la zone et ajoute-la de nouveau.",
       "source_gone": "La région n'est plus proposée : le fichier cartographique présent est conservé, mais ne peut plus être mis à jour. Remplace la zone par un rectangle ou une autre région.",
-      "routing_landmarks_failed": "Le calcul des points de repère a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
-      "routing_landmarks_stopped": "Le calcul des points de repère a été interrompu. La prochaine exécution le poursuit."
+      "routing_landmarks_failed": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "routing_landmarks_stopped": "Le calcul des repères a été interrompu. La prochaine exécution le poursuit.",
+      "areas_failed_one": "{{count}} zone sur {{total}} a échoué ; la zone sous Données indique pourquoi.",
+      "areas_failed_other": "{{count}} zones sur {{total}} ont échoué ; les zones sous Données indiquent pourquoi.",
+      "areasFailedLandmarksToo": "Le calcul des repères a également échoué ; la prochaine exécution réessaie.",
+      "landmarks_failed_zero": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "landmarks_failed_one": "Le calcul des repères a échoué. La prochaine exécution réessaie ; si l’échec persiste, consulte le journal du serveur.",
+      "landmarks_failed_other": "Le calcul des repères a échoué {{count}} fois de suite. Les prochaines tentatives seront plus espacées ; consulte le journal du serveur."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10597,7 +10593,7 @@
       "titles": {
         "refresh": "Mettre à jour {{label}}",
         "redownload": "Retélécharger le fichier cartographique de {{label}}",
-        "rebuild": "Reconstruire les données dérivées de {{label}}",
+        "rebuild": "Reconstruire toutes les données dérivées de {{label}}",
         "reimport": "Réimporter {{label}}",
         "all_categories": "Toutes les catégories pour {{label}}",
         "retry": "Réessayer {{label}}"
@@ -10660,7 +10656,8 @@
       "planned_change_exists": "Une modification de cette zone est déjà planifiée pour ce jour. Abandonne-la d'abord ou choisis un autre jour.",
       "run_at_in_past": "Ce jour a déjà commencé. Choisis un jour à partir de demain.",
       "nothing_planned": "La modification ne change rien à la zone.",
-      "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes."
+      "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes.",
+      "requirement_missingNamed": "« {{feature}} » nécessite « {{requires}} ». Ajoute « {{requires}} » ou retire « {{feature}} »."
     },
     "storage": {
       "label": "Stockage :",
@@ -10829,11 +10826,32 @@
         "wrong_kind": "La cellule {{cell}} appartient à un autre type de données.",
         "no_row": "La cellule {{cell}} n'existe plus. La liste est rechargée.",
         "desired": "Une zone a désormais besoin de la cellule {{cell}} ; elle n'est pas supprimée. La liste est rechargée.",
-        "confirm_required": "La suppression doit être confirmée."
+        "confirm_required": "La suppression doit être confirmée.",
+        "listing_changed_one": "Les fichiers ont changé : il y a maintenant {{count}} fichier ({{size}}). Confirme à nouveau pour le supprimer.",
+        "listing_changed_other": "Les fichiers ont changé : il y a maintenant {{count}} fichiers ({{size}}). Confirme à nouveau pour les supprimer.",
+        "nothing_to_delete": "Il n’y a plus de fichiers de ce type. La liste est rechargée."
       },
-      "skipped_desired": "Non supprimées, car une zone a désormais besoin de ces cellules : {{cells}}",
-      "files_kept": "Ces cellules n’ont pas pu être supprimées ; la prochaine exécution réessaie : {{cells}}. Erreur : {{error}}",
-      "intermediate_kept": "Les fichiers intermédiaires ({{kind}}) n’ont pas pu être entièrement supprimés ; la prochaine exécution réessaie. Erreur : {{error}}"
+      "skipped_desired_one": "Une cellule n’a pas été supprimée, car une zone en a désormais besoin : {{cells}}",
+      "skipped_desired_other": "{{count}} cellules n’ont pas été supprimées, car une zone en a désormais besoin : {{cells}}",
+      "files_kept_one": "Une cellule n’a pas pu être supprimée ; la prochaine exécution réessaie : {{cells}}",
+      "files_kept_other": "{{count}} cellules n’ont pas pu être supprimées ; la prochaine exécution réessaie : {{cells}}",
+      "intermediate_kept_zero": "{{kind}} : le répertoire manque ou n’est pas configuré, rien n’a donc été supprimé. La demande de suppression reste ; la prochaine exécution réessaie.",
+      "intermediate_kept_one": "{{kind}} : un fichier n’a pas pu être supprimé ; la prochaine exécution réessaie.",
+      "intermediate_kept_other": "{{kind}} : {{count}} fichiers n’ont pas pu être supprimés ; la prochaine exécution réessaie.",
+      "intermediate_changed_zero": "{{kind}} : suppression effectuée. Les fichiers confirmés qui sont de nouveau nécessaires ou qui manquaient déjà n’ont pas été touchés.",
+      "intermediate_changed_one": "{{kind}} : suppression effectuée dans la limite de ta confirmation. Un fichier ({{size}}) est apparu après ta confirmation et reste en place ; supprime-le à nouveau si besoin.",
+      "intermediate_changed_other": "{{kind}} : suppression effectuée dans la limite de ta confirmation. {{count}} fichiers ({{size}}) sont apparus après ta confirmation et restent en place ; supprime-les à nouveau si besoin.",
+      "requestedGroup": "Suppression demandée ({{time}}) ; la prochaine exécution supprime ces cellules",
+      "requestedSome_one": "Suppression demandée pour {{count}} cellule sur {{total}} ({{time}})",
+      "requestedSome_other": "Suppression demandée pour {{count}} cellules sur {{total}} ({{time}})",
+      "requestedFiles_one": "Suppression demandée ({{time}}) pour {{count}} fichier ({{size}}) ; la prochaine exécution supprime uniquement celui-ci",
+      "requestedFiles_other": "Suppression demandée ({{time}}) pour {{count}} fichiers ({{size}}) ; la prochaine exécution supprime uniquement ceux-ci",
+      "withdraw": "Annuler la suppression",
+      "withdrawGroupLabel_one": "{{kind}} : annuler la suppression de {{count}} cellule",
+      "withdrawGroupLabel_other": "{{kind}} : annuler la suppression de {{count}} cellules",
+      "withdrawIntermediateLabel": "{{label}} : annuler la suppression",
+      "withdrawn": "Suppression annulée.",
+      "withdrawFailed": "La suppression n’a pas pu être annulée"
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruire les données dérivées",
@@ -10911,6 +10929,23 @@
       "todayState": "Les indications sur les fichiers décrivent l'état d'aujourd'hui.",
       "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}"
     },
-    "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région »."
+    "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région ».",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "La zone est en cours d’application. Reconstruis les cellules obsolètes après cette exécution.",
+        "area_deleting": "La zone est en cours de suppression ; ses cellules ne sont plus reconstruites.",
+        "nothing_to_build": "La zone n’a aucune donnée à reconstruire : ni données d’environnement ni données de routage."
+      }
+    },
+    "landmarks": {
+      "label": "Repères de routage :",
+      "current": "à jour, calculés le {{time}}.",
+      "currentNoTime": "à jour.",
+      "outdated": "obsolètes, car des données de routage ont changé. Une exécution automatique pendant la fenêtre de maintenance les recalcule.",
+      "failed": "Le calcul a échoué.",
+      "failuresInRow_one": "{{count}} échec jusqu’ici.",
+      "failuresInRow_other": "{{count}} échecs de suite.",
+      "retryAt": "Prochaine tentative au plus tôt le {{time}}."
+    }
   }
 }

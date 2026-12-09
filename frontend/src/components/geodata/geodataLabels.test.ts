@@ -8,6 +8,7 @@ import {
   dayIn,
   earliestPlanDay,
   expertActionErrorText,
+  featureHelp,
   formatDay,
   formatPlannedDay,
   geodataApiErrorText,
@@ -165,6 +166,31 @@ describe('geodataApiErrorText', () => {
       }
     }
     await i18n.changeLanguage('de')
+  })
+})
+
+describe('segment mode in texts', () => {
+  it('names the features of a refused requirement, as the build mode answers it', () => {
+    const err = new ApiError(422, '', {
+      error: 'requirement_missing',
+      message: 'x',
+      details: { feature: 'routing_brouter', requires: 'osm_data' },
+    })
+    expect(geodataApiErrorText(err)).toBe(
+      '„Routenplanung (BRouter)“ braucht „Kartendaten“. Wähle „Kartendaten“ dazu oder entferne „Routenplanung (BRouter)“.',
+    )
+    // Without details the generic text stays.
+    expect(geodataApiErrorText(new ApiError(422, '', { error: 'requirement_missing' }))).toBe(
+      'Eine gewählte Funktion braucht eine weitere, die fehlt.',
+    )
+  })
+
+  it('says where routing segments come from in each mode', () => {
+    expect(featureHelp('routing_brouter')).toBe('Routing-Segmente werden heruntergeladen.')
+    expect(featureHelp('routing_brouter', 'download')).toBe('Routing-Segmente werden heruntergeladen.')
+    expect(featureHelp('routing_brouter', 'build')).toMatch(/^Routing-Segmente werden auf diesem Server/)
+    // Other features have one help in both modes.
+    expect(featureHelp('osm_data', 'build')).toBe(featureHelp('osm_data'))
   })
 })
 

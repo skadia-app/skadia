@@ -11,6 +11,7 @@ import {
   type GeoFeature,
   type GeoFeatureStatus,
   type GeoPlannedChange,
+  outdatedCells,
   sortFeatures,
 } from '@/api/geodata'
 import type { ActiveJob } from '@/api/jobs'
@@ -227,6 +228,20 @@ function RowMenu({
       disabled: area.state === 'deleting',
     })
   }
+  // Two rebuilds that must not be mixed up: only the outdated cells (shown
+  // only while there are any), or every derived cell of the area.
+  const outdated = outdatedCells(area)
+  if (outdated.outdated) {
+    items.push({
+      key: 'rebuild_outdated',
+      label:
+        outdated.count > 0
+          ? t('geodata.actions.rebuildOutdatedCount', { count: outdated.count })
+          : t('geodata.actions.rebuildOutdated'),
+      run: () => onAction('rebuild_outdated'),
+      disabled: busy || area.requested_ops.includes('rebuild_outdated'),
+    })
+  }
   if (hasDerived(area)) {
     items.push({ key: 'rebuild', label: t('geodata.actions.rebuild'), run: () => onAction('rebuild'), disabled: busy })
   }
@@ -389,10 +404,10 @@ function AreaRow({
         <button
           type="button"
           className={linkButtonClass}
-          disabled={actionsDisabled}
-          onClick={() => onAction(area, 'rebuild')}
+          disabled={actionsDisabled || area.requested_ops.includes('rebuild_outdated')}
+          onClick={() => onAction(area, 'rebuild_outdated')}
         >
-          {t('geodata.actions.rebuild')}
+          {t('geodata.actions.rebuildOutdated')}
         </button>
       </span>,
     )

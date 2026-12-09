@@ -217,8 +217,59 @@ describe('AreaTable', () => {
     expect(within(r).queryByText(/\(12 veraltet\) veraltet/)).not.toBeInTheDocument()
     expect(within(r).getByText(/Umgebungsdaten 33\/33$/)).toBeInTheDocument()
     expect(within(r).getByText(/Routing-Daten basieren auf Kartendaten vom 01.11.2026/)).toBeInTheDocument()
-    await userEvent.click(within(r).getByRole('button', { name: 'Abgeleitete Daten neu bauen' }))
-    expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'rebuild')
+    // The hint offers rebuilding only what is outdated, not the full rebuild.
+    await userEvent.click(within(r).getByRole('button', { name: 'Nur veraltete Zellen neu bauen' }))
+    expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'rebuild_outdated')
+  })
+
+  it('offers rebuilding the outdated cells in the menu only while there are any, apart from the full rebuild', async () => {
+    const outdatedArea = makeArea({
+      features: ['osm_data', 'routing_brouter', 'coverage'],
+      features_status: {
+        routing_brouter: {
+          state: 'outdated',
+          cells_present: 4,
+          cells_empty: 0,
+          cells_failed: 0,
+          cells_total: 4,
+          cells_outdated: 3,
+        },
+        coverage: { state: 'ok', cells_present: 4, cells_empty: 0, cells_failed: 0, cells_total: 4, cells_outdated: 2 },
+      },
+    })
+    const h = renderTable([outdatedArea])
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    const items = within(screen.getByRole('menu'))
+      .getAllByRole('menuitem')
+      .map(i => i.textContent)
+    expect(items).toContain('Nur veraltete Zellen neu bauen (5)')
+    expect(items).toContain('Alle abgeleiteten Daten neu bauen')
+    expect(items.indexOf('Nur veraltete Zellen neu bauen (5)')).toBeLessThan(
+      items.indexOf('Alle abgeleiteten Daten neu bauen'),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Nur veraltete Zellen neu bauen (5)' }))
+    expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'rebuild_outdated')
+  })
+
+  it('disables rebuilding the outdated cells while the request waits or the area is worked on', async () => {
+    const status = {
+      state: 'outdated' as const,
+      cells_present: 4,
+      cells_empty: 0,
+      cells_failed: 0,
+      cells_total: 4,
+    }
+    renderTable([
+      makeArea({
+        features: ['osm_data', 'coverage'],
+        state: 'pending',
+        requested_ops: ['rebuild_outdated'],
+        features_status: { coverage: status },
+      }),
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+    // Without counts the label names no number.
+    expect(screen.getByRole('menuitem', { name: 'Nur veraltete Zellen neu bauen' })).toHaveAttribute('data-disabled')
   })
 
   it('says automatic updates are off when the refresh schedule is disabled', () => {
@@ -327,7 +378,7 @@ describe('AreaTable', () => {
     ).toEqual([
       'Funktionen ändern',
       'Automatische Updates aus',
-      'Abgeleitete Daten neu bauen',
+      'Alle abgeleiteten Daten neu bauen',
       'Neu importieren',
       'Entfernen',
     ])

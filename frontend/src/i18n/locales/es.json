@@ -1323,7 +1323,7 @@
       "decompressingChunks": "Descompresión de chunks",
       "multisport": "Procesando multisport",
       "summarize": "Resumen",
-      "landmarks": "Preprocesamiento de landmarks",
+      "landmarks": "Preprocesamiento de los puntos de referencia",
       "brouterDynamic": "Procesando BRouter",
       "discipline": "Procesando disciplina",
       "region": "Procesando región",
@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "La descarga de segmentos BRouter ya está en curso",
-          "completed": "Segmentos BRouter descargados",
-          "started": "Descarga de segmentos BRouter iniciada"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "La descarga DEM ya está en curso",
@@ -1463,12 +1454,6 @@
         "failed": "La actualización OSM falló en {{failed_regions}} regiones",
         "no_regions_patched": "No se parcheó ninguna región OSM",
         "started": "Actualización OSM por lote iniciada"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "La build de tiles ya está en curso",
-        "started": "Build de tiles iniciada"
       }
     },
     "storage": {
@@ -10036,7 +10021,8 @@
       "shutdown": "Interrumpida por un reinicio; continúa después",
       "interrupted": "Interrumpida porque la instancia se detuvo",
       "panic": "Error interno",
-      "insufficient_disk": "No hay suficiente espacio en disco"
+      "insufficient_disk": "No hay suficiente espacio en disco",
+      "failedWithoutReason": "La ejecución ha fallado. El mensaje técnico aparece debajo."
     },
     "catalog": {
       "maintenance_import_log_stale_cleanup": {
@@ -10108,7 +10094,7 @@
       },
       "geodata_rebuild_derived": {
         "label": "Reconstruir datos derivados cada mes",
-        "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno obsoletos cuando en Datos está ajustado «Mensualmente»; «Aplicar zonas» lo lleva a cabo."
+        "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno desactualizados: según la programación solo cuando en Datos está ajustado «Mensualmente», siempre al iniciarlo a mano. «Aplicar zonas» lo lleva a cabo."
       },
       "geodata_change_area": {
         "label": "Cambio de zona programado",
@@ -10194,7 +10180,8 @@
       "routing_brouter": {
         "label": "Planificación de rutas (BRouter)",
         "short": "BRouter",
-        "help": "Los segmentos de enrutamiento se descargan."
+        "help": "Los segmentos de enrutamiento se descargan.",
+        "helpBuild": "Los segmentos de enrutamiento se construyen en este servidor a partir de los datos cartográficos de la zona; para ello la zona necesita datos cartográficos."
       },
       "routing_badrouter": {
         "label": "Planificación de rutas con sugerencias (BadRouter)",
@@ -10221,8 +10208,8 @@
       "empty_other": "({{count}} sin datos)",
       "failed_one": "({{count}} fallida)",
       "failed_other": "({{count}} fallidas)",
-      "outdated_one": "({{count}} obsoleta)",
-      "outdated_other": "({{count}} obsoletas)"
+      "outdated_one": "({{count}} desactualizada)",
+      "outdated_other": "({{count}} desactualizadas)"
     },
     "state": {
       "ok": "actualizada",
@@ -10269,7 +10256,7 @@
       "refresh": "Actualizar",
       "retry": "Reintentar",
       "reimport": "Volver a importar",
-      "rebuild": "Reconstruir datos derivados",
+      "rebuild": "Reconstruir todos los datos derivados",
       "redownload": "Volver a descargar",
       "redownloadSize": "Volver a descargar ({{size}})",
       "editFeatures": "Cambiar funciones",
@@ -10279,7 +10266,10 @@
       "allCategories": "todas las categorías",
       "more": "Más acciones para {{label}}",
       "cancelRun": "Cancelar",
-      "planChange": "Programar un cambio …"
+      "planChange": "Programar un cambio …",
+      "rebuildOutdated": "Reconstruir solo las celdas desactualizadas",
+      "rebuildOutdatedCount_one": "Reconstruir solo las celdas desactualizadas ({{count}})",
+      "rebuildOutdatedCount_other": "Reconstruir solo las celdas desactualizadas ({{count}})"
     },
     "steps": {
       "source_fetch": "Cargar el archivo cartográfico",
@@ -10380,7 +10370,13 @@
       "sources_invalid": "Los archivos cartográficos de esta zona no corresponden a su tipo, por lo que ya no se aplica. Elimina la zona y vuelve a añadirla.",
       "source_gone": "La región ya no se ofrece: el archivo cartográfico presente se conserva, pero ya no se puede actualizar. Sustituye la zona por un rectángulo u otra región.",
       "routing_landmarks_failed": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
-      "routing_landmarks_stopped": "Se interrumpió el cálculo de los puntos de referencia. La próxima ejecución lo continúa."
+      "routing_landmarks_stopped": "Se interrumpió el cálculo de los puntos de referencia. La próxima ejecución lo continúa.",
+      "areas_failed_one": "{{count}} de {{total}} zonas ha fallado; la zona en Datos muestra el motivo.",
+      "areas_failed_other": "{{count}} de {{total}} zonas han fallado; las zonas en Datos muestran el motivo.",
+      "areasFailedLandmarksToo": "También falló el cálculo de los puntos de referencia; la próxima ejecución lo vuelve a intentar.",
+      "landmarks_failed_zero": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
+      "landmarks_failed_one": "Falló el cálculo de los puntos de referencia. La próxima ejecución lo vuelve a intentar; si sigue fallando, revisa el registro del servidor.",
+      "landmarks_failed_other": "El cálculo de los puntos de referencia ha fallado {{count}} veces seguidas. Los próximos intentos serán más espaciados; revisa el registro del servidor."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -10597,7 +10593,7 @@
       "titles": {
         "refresh": "Actualizar {{label}}",
         "redownload": "Volver a descargar el archivo cartográfico de {{label}}",
-        "rebuild": "Reconstruir los datos derivados de {{label}}",
+        "rebuild": "Reconstruir todos los datos derivados de {{label}}",
         "reimport": "Volver a importar {{label}}",
         "all_categories": "Todas las categorías para {{label}}",
         "retry": "Reintentar {{label}}"
@@ -10660,7 +10656,8 @@
       "planned_change_exists": "Ya hay un cambio programado para esta zona en este día. Descártalo primero o elige otro día.",
       "run_at_in_past": "Este día ya ha comenzado. Elige un día a partir de mañana.",
       "nothing_planned": "El cambio no modifica nada de la zona.",
-      "suggestions_timeout": "El cálculo tardó demasiado. Inténtalo de nuevo en unos minutos."
+      "suggestions_timeout": "El cálculo tardó demasiado. Inténtalo de nuevo en unos minutos.",
+      "requirement_missingNamed": "«{{feature}}» necesita «{{requires}}». Añade «{{requires}}» o quita «{{feature}}»."
     },
     "storage": {
       "label": "Almacenamiento:",
@@ -10829,15 +10826,36 @@
         "wrong_kind": "La celda {{cell}} pertenece a otro tipo de datos.",
         "no_row": "La celda {{cell}} ya no existe. La lista se vuelve a cargar.",
         "desired": "Ahora una zona necesita la celda {{cell}}, así que no se elimina. La lista se vuelve a cargar.",
-        "confirm_required": "La eliminación debe confirmarse."
+        "confirm_required": "La eliminación debe confirmarse.",
+        "listing_changed_one": "Los archivos han cambiado: ahora hay {{count}} archivo ({{size}}). Confirma de nuevo para eliminarlo.",
+        "listing_changed_other": "Los archivos han cambiado: ahora hay {{count}} archivos ({{size}}). Confirma de nuevo para eliminarlos.",
+        "nothing_to_delete": "Ya no hay archivos de este tipo. La lista se vuelve a cargar."
       },
-      "skipped_desired": "No se borraron porque ahora una zona necesita estas celdas: {{cells}}",
-      "files_kept": "No se pudieron borrar estas celdas; la próxima ejecución lo vuelve a intentar: {{cells}}. Error: {{error}}",
-      "intermediate_kept": "No se pudieron borrar por completo los archivos intermedios ({{kind}}); la próxima ejecución lo vuelve a intentar. Error: {{error}}"
+      "skipped_desired_one": "Una celda no se borró porque ahora la necesita una zona: {{cells}}",
+      "skipped_desired_other": "{{count}} celdas no se borraron porque ahora las necesita una zona: {{cells}}",
+      "files_kept_one": "No se pudo borrar una celda; la próxima ejecución lo vuelve a intentar: {{cells}}",
+      "files_kept_other": "No se pudieron borrar {{count}} celdas; la próxima ejecución lo vuelve a intentar: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: el directorio falta o no está configurado, así que no se borró nada. La solicitud de borrado sigue en pie; la próxima ejecución lo vuelve a intentar.",
+      "intermediate_kept_one": "{{kind}}: no se pudo borrar un archivo; la próxima ejecución lo vuelve a intentar.",
+      "intermediate_kept_other": "{{kind}}: no se pudieron borrar {{count}} archivos; la próxima ejecución lo vuelve a intentar.",
+      "intermediate_changed_zero": "{{kind}}: borrado hecho. Los archivos confirmados que vuelven a necesitarse o que ya faltaban no se tocaron.",
+      "intermediate_changed_one": "{{kind}}: borrado hecho dentro de lo que confirmaste. Un archivo ({{size}}) apareció después de tu confirmación y se conserva; bórralo de nuevo si hace falta.",
+      "intermediate_changed_other": "{{kind}}: borrado hecho dentro de lo que confirmaste. {{count}} archivos ({{size}}) aparecieron después de tu confirmación y se conservan; bórralos de nuevo si hace falta.",
+      "requestedGroup": "Eliminación solicitada ({{time}}); la próxima ejecución elimina estas celdas",
+      "requestedSome_one": "Eliminación solicitada para {{count}} celda de {{total}} ({{time}})",
+      "requestedSome_other": "Eliminación solicitada para {{count}} celdas de {{total}} ({{time}})",
+      "requestedFiles_one": "Eliminación solicitada ({{time}}) para {{count}} archivo ({{size}}); la próxima ejecución elimina solo este",
+      "requestedFiles_other": "Eliminación solicitada ({{time}}) para {{count}} archivos ({{size}}); la próxima ejecución elimina solo estos",
+      "withdraw": "Anular la eliminación",
+      "withdrawGroupLabel_one": "{{kind}}: anular la eliminación de {{count}} celda",
+      "withdrawGroupLabel_other": "{{kind}}: anular la eliminación de {{count}} celdas",
+      "withdrawIntermediateLabel": "{{label}}: anular la eliminación",
+      "withdrawn": "Eliminación anulada.",
+      "withdrawFailed": "No se pudo anular la eliminación"
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruir datos derivados",
-      "rebuildHint": "Cuándo se reconstruyen los datos de enrutamiento y del entorno obsoletos. Cambia la hora de la ejecución mensual en Tareas.",
+      "rebuildHint": "Cuándo se reconstruyen los datos de enrutamiento y del entorno desactualizados. Cambia la hora de la ejecución mensual en Tareas.",
       "rebuild": {
         "manual": "Solo manualmente",
         "monthly": "Mensualmente",
@@ -10911,6 +10929,23 @@
       "todayState": "Los datos sobre los archivos describen el estado de hoy.",
       "addAndRemoveConfirm": "Añadir y programar la eliminación el {{date}}"
     },
-    "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región»."
+    "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región».",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "La zona se está aplicando ahora mismo. Reconstruye las celdas desactualizadas después de esta ejecución.",
+        "area_deleting": "La zona se está quitando; sus celdas ya no se reconstruyen.",
+        "nothing_to_build": "La zona no tiene datos que reconstruir: ni datos del entorno ni datos de enrutamiento."
+      }
+    },
+    "landmarks": {
+      "label": "Puntos de referencia del enrutamiento:",
+      "current": "actualizados, calculados el {{time}}.",
+      "currentNoTime": "actualizados.",
+      "outdated": "desactualizados porque han cambiado datos de enrutamiento. Una ejecución automática en la ventana de mantenimiento los vuelve a calcular.",
+      "failed": "El cálculo ha fallado.",
+      "failuresInRow_one": "{{count}} fallo hasta ahora.",
+      "failuresInRow_other": "{{count}} fallos seguidos.",
+      "retryAt": "Próximo intento no antes del {{time}}."
+    }
   }
 }
