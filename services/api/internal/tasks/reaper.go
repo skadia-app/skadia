@@ -225,6 +225,8 @@ func (e *Engine) reapImportJobs(ctx context.Context) {
 
 // repairSchedules gives enabled schedules without a due time and without a
 // running job their next time again (crash between completion and update).
+// Manual schedules are due only when requested and are not read at all, so
+// that the scan neither grows with them nor locks them.
 func (e *Engine) repairSchedules(ctx context.Context) {
 	sctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
@@ -237,7 +239,7 @@ func (e *Engine) repairSchedules(ctx context.Context) {
 	rows, err := tx.Query(sctx, `
 		SELECT `+scheduleCols+`, now()
 		  FROM task_schedules s
-		 WHERE s.enabled AND NOT s.retired AND s.next_run_at IS NULL
+		 WHERE s.enabled AND NOT s.retired AND s.next_run_at IS NULL AND s.kind <> 'manual'
 		   AND NOT EXISTS (SELECT 1 FROM background_jobs j WHERE j.schedule_id = s.id AND j.status = 'running')
 		 FOR UPDATE SKIP LOCKED`)
 	if err != nil {

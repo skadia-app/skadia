@@ -160,6 +160,8 @@ func TestIsDenied(t *testing.T) {
 		{"object_access_grants", "principal_selector_hash", false},
 		{"gear", "name", false},
 		{"gear", "password_hash", false}, // same column name, different (unlisted) table
+		{"task_schedules", "last_rule_triggered_at", true},
+		{"task_schedules", "label", false},
 	}
 
 	for _, tc := range tests {

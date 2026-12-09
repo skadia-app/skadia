@@ -3076,7 +3076,8 @@
       "setIntensity": "Définir l'intensité",
       "setExcludeFromStats": "Exclure des statistiques",
       "setExcludeFromHeatmap": "Exclure de la Heatmap",
-      "setHideMap": "Masquer la carte"
+      "setHideMap": "Masquer la carte",
+      "runTask": "Démarrer la tâche"
     },
     "actionParams": {
       "chooseGear": "Choisir un équipement...",
@@ -3096,7 +3097,18 @@
       "noInclude": "Non (inclure)",
       "yesHideMap": "Oui (masquer la carte)",
       "noShowMap": "Non (afficher la carte)",
-      "hideMapWarning": "Attention : cette action masque la carte de façon permanente. Vérifiez que les conditions sont correctes."
+      "hideMapWarning": "Attention : cette action masque la carte de façon permanente. Vérifiez que les conditions sont correctes.",
+      "runTaskSchedule": "Tâche planifiée",
+      "chooseSchedule": "Choisir une tâche planifiée...",
+      "scheduleMissingOption": "Plus disponible",
+      "scheduleMissingWarning": "Cette tâche planifiée n'existe plus. Choisis-en une autre, sinon la règle ne démarre rien.",
+      "scheduleUnusableOption": "{{name}} (démarrage impossible)",
+      "scheduleUnusableWarning": "« {{name}} » ne peut pas être démarrée par une règle, car sa planification est unique, déclenchée par un événement ou retirée. Choisis une autre planification, sinon la règle ne démarre rien.",
+      "scheduleDisabledOption": "{{name}} (désactivée)",
+      "scheduleDisabledWarning": "« {{name}} » est désactivée. La règle ne la démarre que lorsque tu la réactives dans l'Atelier.",
+      "noSchedules": "Tu n'as pas encore de tâche planifiée qu'une règle puisse démarrer. Sous « {{page}} », choisis « Planifier régulièrement » et ajoute un planning « uniquement par des règles ou manuellement ».",
+      "runTaskHint": "Démarre la tâche à l'import et après Enrichment, pas avec « Appliquer les règles » ni lors d'un reprocessing. La règle n'essaie de la démarrer qu'une fois par heure au plus ; la tâche elle-même ne se relance qu'après son intervalle minimal. Si une exécution de la même tâche est déjà prévue, la règle n'en lance pas d'autre.",
+      "runTaskNeverFires": "Cette règle s'exécute « {{trigger}} ». L'action ne démarre alors jamais de tâche, seulement à l'import et après Enrichment."
     },
     "validation": {
       "chooseGear": "choisir un équipement",
@@ -3112,7 +3124,8 @@
       "taxonomyConditionValueRequired": "La condition de taxonomie nécessite au moins une valeur dans le groupe {{index}}",
       "numericConditionValueRequired": "La condition numérique nécessite une valeur numérique valide dans le groupe {{index}}",
       "numericConditionValueRequiredInBranch": "La condition numérique nécessite une valeur numérique valide dans la branche « Sinon si » {{branch}}, groupe {{index}}",
-      "duplicateSportSelection": "La sélection de sport contient des doublons dans le groupe {{index}}"
+      "duplicateSportSelection": "La sélection de sport contient des doublons dans le groupe {{index}}",
+      "chooseSchedule": "Choisir une tâche planifiée"
     },
     "errors": {
       "actionsConflict": "Les actions se contredisent",
@@ -3145,6 +3158,8 @@
       "rulesCouldNotBeEvaluated": "Les règles n'ont pas pu être évaluées",
       "ruleCouldNotBeEvaluated": "La règle n'a pas pu être évaluée",
       "deleteFailed": "La règle n'a pas pu être supprimée",
+      "saveFailed": "La règle n'a pas pu être enregistrée",
+      "scheduleUnavailable": "La planification choisie n'est plus disponible. Choisis une autre planification dans l'action « Tâche planifiée ».",
       "ruleWillBeApplied": "La règle \"{{name}}\" est appliquée",
       "backfillFailed": "Échec du backfill",
       "ruleCouldNotBeApplied": "La règle n'a pas pu être appliquée"
@@ -3187,7 +3202,8 @@
       "applyToAllTitle": "Appliquer la règle à toutes les activités",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Les règles système ne peuvent pas être supprimées",
-      "deleteRule": "Supprimer la règle"
+      "deleteRule": "Supprimer la règle",
+      "warningAt": "dernier : {{time}}"
     },
     "summary": {
       "if": "SI",
@@ -3214,7 +3230,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtuel",
         "set_commute": "Trajet domicile-travail",
-        "set_field": "Définir le champ"
+        "set_field": "Définir le champ",
+        "run_task": "Démarrer la tâche"
       },
       "fields": {
         "sport_type": "Type de sport",
@@ -3338,7 +3355,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Ressenti"
-      }
+      },
+      "unknownSchedule": "planning introuvable"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Un équipement de cette règle a été ignoré car il n'est plus disponible. Vérifie l'action.",
+      "task_not_found": "La tâche planifiée de cette règle n'existe plus ou n'appartient pas à ton compte. Choisis-en une autre.",
+      "task_disabled": "La tâche planifiée de cette règle est désactivée. Active-la dans l'Atelier, sinon la règle ne démarre rien.",
+      "task_not_startable": "La tâche de cette règle ne peut pas être démarrée (pilotée par événement, retirée ou désactivée sur le serveur). Choisis un autre planning.",
+      "unknown": "La règle a signalé une remarque lors de sa dernière exécution."
     }
   },
   "tagsPage": {
@@ -8485,7 +8510,7 @@
       "planOnce": "Planifier une fois …",
       "planRecurring": "Planifier régulièrement …",
       "planOnceTitle": "Planifier le reprocessing une fois",
-      "planRecurringTitle": "Planifier le reprocessing régulièrement",
+      "planRecurringTitle": "Reprocesser selon un planning",
       "status": {
         "title": "Reprocessing",
         "waitingHint": "Il démarre dès que le serveur a de la capacité libre. En général, cela ne prend que quelques secondes ; si d'autres reprocessings sont en cours, il attend que l'un d'eux soit terminé.",
@@ -8501,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "Le reprocessing s'exécute une fois à l'heure choisie, avec les réglages de cette page.",
         "recurringDescription": "Le reprocessing s'exécute régulièrement avec les réglages de cette page.",
+        "manualDescription": "Le reprocessing s'exécute avec les réglages de cette page et n'a pas d'heure fixe. Il ne démarre que lorsqu'une règle le déclenche ou que tu le lances toi-même.",
         "zone": "Fuseau horaire : {{zone}}",
         "submit": "Planifier"
       },
@@ -9964,7 +9990,8 @@
         "geodata_changed": "après les mises à jour des données cartographiques"
       },
       "since": "{{schedule}} à partir du {{date}}",
-      "perInstance": "sur chaque instance {{interval}}"
+      "perInstance": "sur chaque instance {{interval}}",
+      "manual": "uniquement par des règles ou manuellement"
     },
     "window": {
       "note": "Le travail commence dans la fenêtre de maintenance à partir de {{time}} ({{zone}})",
@@ -10018,7 +10045,8 @@
         "interval": "Intervalle",
         "daily": "Quotidienne",
         "weekly": "Hebdomadaire",
-        "monthly": "Mensuelle"
+        "monthly": "Mensuelle",
+        "manual": "Uniquement par des règles ou manuellement"
       },
       "every": "Tous les",
       "everyUnit": {
@@ -10068,7 +10096,8 @@
         "intervalMin": "L'intervalle doit être d'au moins une minute.",
         "onceDate": "Saisis une date.",
         "belowMinInterval": "Ce rythme est trop court. Choisis par exemple hebdomadaire ou mensuel."
-      }
+      },
+      "manualHint": "Ce planning n'a pas d'heure fixe. La tâche ne s'exécute que lorsqu'une règle la démarre ou que tu choisis « Exécuter maintenant »."
     },
     "messages": {
       "cancelled": "Annulée",

@@ -42,7 +42,8 @@ export interface TaskDefinition {
   schedule_kinds: ScheduleKind[]
 }
 
-export type ScheduleKind = 'interval' | 'calendar' | 'once' | 'event'
+/** `manual` has no timing: the schedule runs only when a rule or its owner requests a run. */
+export type ScheduleKind = 'interval' | 'calendar' | 'once' | 'event' | 'manual'
 export type CalendarFrequency = 'daily' | 'weekly' | 'monthly'
 
 export interface ScheduleTiming {

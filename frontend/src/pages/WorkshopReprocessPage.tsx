@@ -51,8 +51,8 @@ export const RECOMPUTE_STATUS_POLL_MS = 2000
 /** Retry rhythm after a failed status refresh of a recompute that was active. */
 export const RECOMPUTE_STATUS_ERROR_POLL_MS = 30_000
 
-/** Users plan recurring recomputes weekly or monthly. */
-const RECURRING_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly']
+/** Users plan recurring recomputes weekly or monthly, or without a time (rules and manual starts), where offered. */
+const RECURRING_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly', 'manual']
 
 /** Which recompute the page follows: one started here (`scheduleId`), or the user's latest. */
 type Tracking = { scheduleId?: string } | null
@@ -662,12 +662,16 @@ export default function WorkshopReprocessPage() {
             frequencies={RECURRING_FREQUENCIES}
             defaultZone={browserTimeZone()}
             title={t('workshopOperations.reprocess.planRecurringTitle')}
-            description={
+            description={frequency => (
               <div className="space-y-1">
-                <p>{t('workshopOperations.reprocess.planDialog.recurringDescription')}</p>
+                <p>
+                  {frequency === 'manual'
+                    ? t('workshopOperations.reprocess.planDialog.manualDescription')
+                    : t('workshopOperations.reprocess.planDialog.recurringDescription')}
+                </p>
                 {selectionSummary}
               </div>
-            }
+            )}
             savedMessage={t('workshopOperations.reprocess.planned.recurringMessage', {
               page: t('workshopTasks.title'),
             })}

@@ -35,5 +35,5 @@ var ExportDenyColumns = map[string][]string{
 	"user_api_keys":        {"key_hash"},
 	// Engine bookkeeping that refers to server-side state (runs, admins,
 	// built-in keys) rather than to what the user configured.
-	"task_schedules": {"requested_by", "last_job_id", "pending_event", "builtin_key", "retired"},
+	"task_schedules": {"requested_by", "last_job_id", "pending_event", "builtin_key", "retired", "last_rule_triggered_at"},
 }

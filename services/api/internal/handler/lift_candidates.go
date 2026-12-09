@@ -29,6 +29,10 @@ import (
 // re-fire Frost/Nacht/Rundtour with retraction semantics and could strip
 // those tags as a side-effect of confirming a single lift candidate.
 //
+// It is a re-evaluation of an existing, possibly old activity, not a fresh
+// enrichment: webhooks fire as before, a run_task action starts no run
+// (automation.ReapplyRulesToActivity).
+//
 // Errors are logged-and-swallowed because the user-facing 204 response is
 // already correct (the DB write succeeded); the rules re-fire is a
 // best-effort secondary effect.
@@ -39,7 +43,7 @@ func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userI
 			"activity_id", activityID, "error", listErr)
 		return
 	}
-	if rulesErr := automation.ApplyRulesToActivity(
+	if rulesErr := automation.ReapplyRulesToActivity(
 		r.Context(), h.DB, activityID, userID, allRules,
 		"on_enrichment_complete",
 	); rulesErr != nil {

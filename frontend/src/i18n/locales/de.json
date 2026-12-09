@@ -3076,7 +3076,8 @@
       "setIntensity": "Intensität setzen",
       "setExcludeFromStats": "Aus Statistiken ausschließen",
       "setExcludeFromHeatmap": "Aus Heatmap ausschließen",
-      "setHideMap": "Karte verstecken"
+      "setHideMap": "Karte verstecken",
+      "runTask": "Aufgabe starten"
     },
     "actionParams": {
       "chooseGear": "Ausrüstung wählen...",
@@ -3096,7 +3097,18 @@
       "noInclude": "Nein (einschließen)",
       "yesHideMap": "Ja (Karte verstecken)",
       "noShowMap": "Nein (Karte anzeigen)",
-      "hideMapWarning": "Achtung: Diese Aktion versteckt die Karte dauerhaft. Prüfe ob die Bedingungen korrekt sind."
+      "hideMapWarning": "Achtung: Diese Aktion versteckt die Karte dauerhaft. Prüfe ob die Bedingungen korrekt sind.",
+      "runTaskSchedule": "Geplante Aufgabe",
+      "chooseSchedule": "Geplante Aufgabe wählen...",
+      "scheduleMissingOption": "Nicht mehr vorhanden",
+      "scheduleMissingWarning": "Diese geplante Aufgabe gibt es nicht mehr. Wähle eine andere, sonst startet die Regel nichts.",
+      "scheduleUnusableOption": "{{name}} (nicht startbar)",
+      "scheduleUnusableWarning": "„{{name}}“ kann keine Regel starten, weil der Zeitplan einmalig, ereignisgesteuert oder eingestellt ist. Wähle einen anderen Zeitplan, sonst startet die Regel nichts.",
+      "scheduleDisabledOption": "{{name}} (deaktiviert)",
+      "scheduleDisabledWarning": "„{{name}}“ ist deaktiviert. Die Regel startet sie erst, wenn du sie in der Werkstatt wieder aktivierst.",
+      "noSchedules": "Du hast noch keine geplante Aufgabe, die eine Regel starten kann. Wähle unter „{{page}}“ die Option „Regelmäßig planen“ und lege einen Zeitplan „nur durch Regeln oder von Hand“ an.",
+      "runTaskHint": "Startet die Aufgabe beim Import und nach Enrichment, nicht bei „Regeln anwenden“ und nicht beim Neu verarbeiten. Die Regel versucht das höchstens einmal pro Stunde; die Aufgabe selbst läuft erst nach ihrem Mindestabstand wieder. Steht schon ein Lauf derselben Aufgabe an, startet die Regel keinen weiteren.",
+      "runTaskNeverFires": "Diese Regel läuft bei „{{trigger}}“. Dabei startet die Aktion nie eine Aufgabe, nur beim Import und nach Enrichment."
     },
     "validation": {
       "chooseGear": "Ausrüstung wählen",
@@ -3112,7 +3124,8 @@
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
       "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
       "numericConditionValueRequiredInBranch": "Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ {{branch}}, Gruppe {{index}}",
-      "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}"
+      "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}",
+      "chooseSchedule": "Geplante Aufgabe wählen"
     },
     "errors": {
       "actionsConflict": "Aktionen widersprechen sich",
@@ -3145,6 +3158,8 @@
       "rulesCouldNotBeEvaluated": "Regeln konnten nicht ausgewertet werden",
       "ruleCouldNotBeEvaluated": "Regel konnte nicht ausgewertet werden",
       "deleteFailed": "Regel konnte nicht gelöscht werden",
+      "saveFailed": "Regel konnte nicht gespeichert werden",
+      "scheduleUnavailable": "Der gewählte Zeitplan ist nicht mehr verfügbar. Wähle in der Aktion „Geplante Aufgabe“ einen anderen Zeitplan.",
       "ruleWillBeApplied": "Regel \"{{name}}\" wird angewendet",
       "backfillFailed": "Backfill fehlgeschlagen",
       "ruleCouldNotBeApplied": "Regel konnte nicht angewendet werden"
@@ -3187,7 +3202,8 @@
       "applyToAllTitle": "Regel auf alle Aktivitäten anwenden",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "System-Regeln können nicht gelöscht werden",
-      "deleteRule": "Regel löschen"
+      "deleteRule": "Regel löschen",
+      "warningAt": "zuletzt {{time}}"
     },
     "summary": {
       "if": "WENN",
@@ -3214,7 +3230,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtuell",
         "set_commute": "Pendeln",
-        "set_field": "Feld setzen"
+        "set_field": "Feld setzen",
+        "run_task": "Aufgabe starten"
       },
       "fields": {
         "sport_type": "Sportart",
@@ -3338,7 +3355,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Gefühl"
-      }
+      },
+      "unknownSchedule": "Zeitplan nicht gefunden"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Eine Ausrüstung dieser Regel wurde übersprungen, weil sie nicht mehr verfügbar ist. Prüfe die Aktion.",
+      "task_not_found": "Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto. Wähle eine andere.",
+      "task_disabled": "Die geplante Aufgabe dieser Regel ist deaktiviert. Aktiviere sie in der Werkstatt, sonst startet die Regel nichts.",
+      "task_not_startable": "Die Aufgabe dieser Regel lässt sich nicht starten (ereignisgesteuert, eingestellt oder auf dem Server abgeschaltet). Wähle einen anderen Zeitplan.",
+      "unknown": "Die Regel hat beim letzten Lauf einen Hinweis gemeldet."
     }
   },
   "tagsPage": {
@@ -8485,7 +8510,7 @@
       "planOnce": "Einmalig planen …",
       "planRecurring": "Regelmäßig planen …",
       "planOnceTitle": "Neu verarbeiten einmalig planen",
-      "planRecurringTitle": "Neu verarbeiten regelmäßig planen",
+      "planRecurringTitle": "Neu verarbeiten nach Zeitplan",
       "status": {
         "title": "Neuverarbeitung",
         "waitingHint": "Sie beginnt, sobald der Server Kapazität frei hat. Meist dauert das nur einige Sekunden; laufen gerade andere Neuverarbeitungen, wartet sie, bis eine fertig ist.",
@@ -8501,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "Die Neuverarbeitung läuft einmal zum gewählten Zeitpunkt, mit den Einstellungen dieser Seite.",
         "recurringDescription": "Die Neuverarbeitung läuft regelmäßig mit den Einstellungen dieser Seite.",
+        "manualDescription": "Die Neuverarbeitung läuft mit den Einstellungen dieser Seite und hat keinen festen Zeitpunkt. Sie startet nur, wenn eine Regel sie auslöst oder du sie selbst startest.",
         "zone": "Zeitzone: {{zone}}",
         "submit": "Planen"
       },
@@ -9964,7 +9990,8 @@
         "geodata_changed": "nach Kartenupdates"
       },
       "since": "{{schedule}} ab {{date}}",
-      "perInstance": "auf jeder Instanz {{interval}}"
+      "perInstance": "auf jeder Instanz {{interval}}",
+      "manual": "nur durch Regeln oder von Hand"
     },
     "window": {
       "note": "Arbeit beginnt im Wartungsfenster ab {{time}} ({{zone}})",
@@ -10018,7 +10045,8 @@
         "interval": "Intervall",
         "daily": "Täglich",
         "weekly": "Wöchentlich",
-        "monthly": "Monatlich"
+        "monthly": "Monatlich",
+        "manual": "Nur durch Regeln oder von Hand"
       },
       "every": "Alle",
       "everyUnit": {
@@ -10068,7 +10096,8 @@
         "intervalMin": "Das Intervall muss mindestens eine Minute betragen.",
         "onceDate": "Bitte ein Datum angeben.",
         "belowMinInterval": "Dieser Rhythmus ist zu kurz. Wähle zum Beispiel wöchentlich oder monatlich."
-      }
+      },
+      "manualHint": "Dieser Zeitplan hat keinen festen Zeitpunkt. Die Aufgabe läuft nur, wenn eine Regel sie startet oder du „Jetzt ausführen“ wählst."
     },
     "messages": {
       "cancelled": "Abgebrochen",
