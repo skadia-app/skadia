@@ -9,7 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-const ruleWarningGearReferenceInvalid = "gear_reference_invalid"
+const ruleWarningGearReferenceInvalid = database.RuleWarningGearReferenceInvalid
 
 func warnSkippedGearAction(ctx context.Context, db *database.DB, rule model.AutomationRule, userID, gearID, reason string) {
 	msg := fmt.Sprintf("Ausrüstung %s wurde übersprungen: %s", gearID, reason)

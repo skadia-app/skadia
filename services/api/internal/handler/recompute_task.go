@@ -19,8 +19,9 @@ import (
 // The scheduled job that recomputes a user's activities (activities.recompute).
 // Its params are a database.ReprocessFilter; the direct start of the
 // Werkstatt page (RecomputeAllActivities) creates a run of it through the
-// scheduler, and users may plan it once, on a calendar rhythm or after map
-// updates (event geodata.changed).
+// scheduler, and users may plan it once, on a calendar rhythm, after map
+// updates (event geodata.changed) or without a timing of its own, started
+// by their rules or by hand (manual).
 const (
 	// RecomputeTaskKey is the catalogue key of the bulk recompute.
 	RecomputeTaskKey = "activities.recompute"
@@ -87,7 +88,7 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 		MinInterval:      recomputeMinInterval,
 		EventMinInterval: recomputeEventMinInterval,
 		EventKeys:        []string{RecomputeEventKey},
-		ScheduleKinds:    []string{tasks.KindOnce, tasks.KindCalendar},
+		ScheduleKinds:    []string{tasks.KindOnce, tasks.KindCalendar, tasks.KindManual},
 		VolumesFn:        h.recomputeVolumes,
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := parseRecomputeParams(raw)

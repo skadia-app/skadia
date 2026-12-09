@@ -27,6 +27,7 @@ import {
   defaultScheduleForm,
   formFromTiming,
   frequencyKind,
+  frequencyOffered,
   initialParams,
   meetsMinInterval,
   nextMatchingDay,
@@ -77,8 +78,11 @@ interface EditorBaseProps {
   frequencies?: readonly ScheduleFrequency[]
   /** Heading; defaults to "edit schedule". */
   title?: string
-  /** Shown under the task name, e.g. what the new schedule will cover. */
-  description?: ReactNode
+  /**
+   * Shown under the task name, e.g. what the new schedule will cover. A
+   * function gets the frequency currently chosen, for text that depends on it.
+   */
+  description?: ReactNode | ((frequency: ScheduleFrequency) => ReactNode)
   /** Extra text of the success toast. */
   savedMessage?: string
   onClose: () => void
@@ -116,7 +120,7 @@ function draftFrequency(
   const kinds = task?.schedule_kinds
   const offered = pool.find(f => {
     const kind = frequencyKind(f)
-    if (kinds && kinds.length > 0 && !kinds.includes(kind)) return false
+    if (!frequencyOffered(f, kinds)) return false
     return (
       kind !== 'calendar' ||
       meetsMinInterval({ kind, frequency: f as 'daily' | 'weekly' | 'monthly', every: 1 }, minIntervalS)
@@ -173,9 +177,11 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
   const errors: ScheduleFormError[] = built.ok ? [] : built.errors
   const timingKey = built.ok ? JSON.stringify(built.timing) : null
 
-  // Debounced preview of the next runs.
+  const isManual = form.frequency === 'manual'
+
+  // Debounced preview of the next runs. A manual schedule has none to preview.
   useEffect(() => {
-    if (!editable || !timingKey) {
+    if (!editable || !timingKey || isManual) {
       setPreview({ status: 'idle' })
       return
     }
@@ -194,7 +200,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
       cancelled = true
       clearTimeout(handle)
     }
-  }, [editable, timingKey, previewTiming])
+  }, [editable, timingKey, isManual, previewTiming])
 
   function update(patch: Partial<ScheduleForm>) {
     setForm(prev => {
@@ -304,6 +310,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
   const paramFields = props.client === 'user' ? [] : (props.task?.param_fields ?? [])
   const isCalendar = form.frequency === 'daily' || form.frequency === 'weekly' || form.frequency === 'monthly'
   const timingSource = getTaskTimingSource(taskKey)
+  const descriptionNode = typeof description === 'function' ? description(form.frequency) : description
 
   return (
     <ModalShell
@@ -319,7 +326,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
           </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{name}</p>
         </div>
-        {description && <div className="text-sm text-neutral-600 dark:text-neutral-300">{description}</div>}
+        {descriptionNode && <div className="text-sm text-neutral-600 dark:text-neutral-300">{descriptionNode}</div>}
 
         {editable ? (
           <fieldset className="space-y-4">
@@ -523,7 +530,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
               </div>
             )}
 
-            {form.frequency !== 'interval' && (
+            {form.frequency !== 'interval' && !isManual && (
               <div>
                 <label htmlFor={`${idBase}-tz`} className={labelClass}>
                   {t('tasks.editor.timezone')}
@@ -544,30 +551,36 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
               </div>
             )}
 
-            <div aria-live="polite">
-              <p className={labelClass}>{t('tasks.editor.preview')}</p>
-              {preview.status === 'loading' && (
-                <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.editor.previewLoading')}</p>
-              )}
-              {preview.status === 'error' && (
-                <p className="text-sm text-amber-700 dark:text-amber-400">{t('tasks.editor.previewError')}</p>
-              )}
-              {preview.status === 'ok' &&
-                (preview.runs.length > 0 ? (
-                  <ul className="text-sm text-neutral-800 dark:text-neutral-200 space-y-0.5">
-                    {preview.runs.map(run => (
-                      <li key={run}>{formatRunTime(run, { withZone: true })}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.editor.previewEmpty')}</p>
-                ))}
-              {showWindowNote && maintenanceWindow && (
-                <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
-                  {t('tasks.window.note', { time: maintenanceWindow.start, zone: windowZone })}
-                </p>
-              )}
-            </div>
+            {isManual && (
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.editor.manualHint')}</p>
+            )}
+
+            {!isManual && (
+              <div aria-live="polite">
+                <p className={labelClass}>{t('tasks.editor.preview')}</p>
+                {preview.status === 'loading' && (
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.editor.previewLoading')}</p>
+                )}
+                {preview.status === 'error' && (
+                  <p className="text-sm text-amber-700 dark:text-amber-400">{t('tasks.editor.previewError')}</p>
+                )}
+                {preview.status === 'ok' &&
+                  (preview.runs.length > 0 ? (
+                    <ul className="text-sm text-neutral-800 dark:text-neutral-200 space-y-0.5">
+                      {preview.runs.map(run => (
+                        <li key={run}>{formatRunTime(run, { withZone: true })}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('tasks.editor.previewEmpty')}</p>
+                  ))}
+                {showWindowNote && maintenanceWindow && (
+                  <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
+                    {t('tasks.window.note', { time: maintenanceWindow.start, zone: windowZone })}
+                  </p>
+                )}
+              </div>
+            )}
           </fieldset>
         ) : (
           <p className="rounded-lg bg-neutral-50 dark:bg-neutral-800/50 p-3 text-sm text-neutral-700 dark:text-neutral-300">

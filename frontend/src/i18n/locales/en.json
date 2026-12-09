@@ -3076,7 +3076,8 @@
       "setIntensity": "Set intensity",
       "setExcludeFromStats": "Exclude from statistics",
       "setExcludeFromHeatmap": "Exclude from Heatmap",
-      "setHideMap": "Hide map"
+      "setHideMap": "Hide map",
+      "runTask": "Start task"
     },
     "actionParams": {
       "chooseGear": "Choose gear...",
@@ -3096,7 +3097,18 @@
       "noInclude": "No (include)",
       "yesHideMap": "Yes (hide map)",
       "noShowMap": "No (show map)",
-      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct."
+      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct.",
+      "runTaskSchedule": "Scheduled task",
+      "chooseSchedule": "Choose scheduled task...",
+      "scheduleMissingOption": "No longer available",
+      "scheduleMissingWarning": "This scheduled task no longer exists. Choose another one, otherwise the rule starts nothing.",
+      "scheduleUnusableOption": "{{name}} (cannot be started)",
+      "scheduleUnusableWarning": "“{{name}}” cannot be started by a rule because its schedule is one-off, event-driven or retired. Choose another schedule, otherwise the rule starts nothing.",
+      "scheduleDisabledOption": "{{name}} (disabled)",
+      "scheduleDisabledWarning": "“{{name}}” is disabled. The rule only starts it once you enable it again in the Workshop.",
+      "noSchedules": "You have no scheduled task a rule can start yet. Under “{{page}}”, choose “Plan regularly” and add a schedule “only by rules or manually”.",
+      "runTaskHint": "Starts the task on import and after Enrichment, not on “Apply rules” and not when reprocessing. The rule tries this at most once per hour; the task itself runs again only after its minimum interval. If a run of the same task is already due, the rule starts no further one.",
+      "runTaskNeverFires": "This rule runs on “{{trigger}}”. The action never starts a task then, only on import and after Enrichment."
     },
     "validation": {
       "chooseGear": "choose gear",
@@ -3112,7 +3124,8 @@
       "taxonomyConditionValueRequired": "Taxonomy condition needs at least one value in group {{index}}",
       "numericConditionValueRequired": "Numeric condition needs a valid number in group {{index}}",
       "numericConditionValueRequiredInBranch": "Numeric condition needs a valid number in “Else if” branch {{branch}}, group {{index}}",
-      "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}"
+      "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}",
+      "chooseSchedule": "Choose a scheduled task"
     },
     "errors": {
       "actionsConflict": "Actions conflict with each other",
@@ -3145,6 +3158,8 @@
       "rulesCouldNotBeEvaluated": "Rules could not be evaluated",
       "ruleCouldNotBeEvaluated": "Rule could not be evaluated",
       "deleteFailed": "Rule could not be deleted",
+      "saveFailed": "Rule could not be saved",
+      "scheduleUnavailable": "The selected schedule is no longer available. Choose another schedule in the “Scheduled task” action.",
       "ruleWillBeApplied": "Rule \"{{name}}\" is being applied",
       "backfillFailed": "Backfill failed",
       "ruleCouldNotBeApplied": "Rule could not be applied"
@@ -3187,7 +3202,8 @@
       "applyToAllTitle": "Apply rule to all activities",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "System rules cannot be deleted",
-      "deleteRule": "Delete rule"
+      "deleteRule": "Delete rule",
+      "warningAt": "last {{time}}"
     },
     "summary": {
       "if": "IF",
@@ -3214,7 +3230,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtual",
         "set_commute": "Commute",
-        "set_field": "Set field"
+        "set_field": "Set field",
+        "run_task": "Start task"
       },
       "fields": {
         "sport_type": "Sport type",
@@ -3338,7 +3355,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Feel"
-      }
+      },
+      "unknownSchedule": "schedule not found"
+    },
+    "warnings": {
+      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is no longer available. Check the action.",
+      "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
+      "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
+      "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
+      "unknown": "The rule reported a notice on its last run."
     }
   },
   "tagsPage": {
@@ -8485,7 +8510,7 @@
       "planOnce": "Plan once …",
       "planRecurring": "Plan regularly …",
       "planOnceTitle": "Plan reprocessing once",
-      "planRecurringTitle": "Plan reprocessing regularly",
+      "planRecurringTitle": "Reprocess on a schedule",
       "status": {
         "title": "Reprocessing",
         "waitingHint": "It starts as soon as the server has capacity. This usually takes a few seconds; if other reprocessing runs are busy, it waits until one has finished.",
@@ -8501,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "Reprocessing runs once at the chosen time, with the settings of this page.",
         "recurringDescription": "Reprocessing runs regularly with the settings of this page.",
+        "manualDescription": "Reprocessing runs with the settings of this page and has no fixed time. It starts only when a rule triggers it or you start it yourself.",
         "zone": "Time zone: {{zone}}",
         "submit": "Plan"
       },
@@ -9964,7 +9990,8 @@
         "geodata_changed": "after map data updates"
       },
       "since": "{{schedule}} from {{date}}",
-      "perInstance": "on every instance {{interval}}"
+      "perInstance": "on every instance {{interval}}",
+      "manual": "only by rules or manually"
     },
     "window": {
       "note": "Work starts in the maintenance window from {{time}} ({{zone}})",
@@ -10018,7 +10045,8 @@
         "interval": "Interval",
         "daily": "Daily",
         "weekly": "Weekly",
-        "monthly": "Monthly"
+        "monthly": "Monthly",
+        "manual": "Only by rules or manually"
       },
       "every": "Every",
       "everyUnit": {
@@ -10068,7 +10096,8 @@
         "intervalMin": "The interval must be at least one minute.",
         "onceDate": "Enter a date.",
         "belowMinInterval": "This rhythm is too short. Choose weekly or monthly, for example."
-      }
+      },
+      "manualHint": "This schedule has no fixed time. The task runs only when a rule starts it or you choose “Run now”."
     },
     "messages": {
       "cancelled": "Cancelled",

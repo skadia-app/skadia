@@ -3076,7 +3076,8 @@
       "setIntensity": "Imposta intensità",
       "setExcludeFromStats": "Escludi dalle statistiche",
       "setExcludeFromHeatmap": "Escludi dalla Heatmap",
-      "setHideMap": "Nascondi mappa"
+      "setHideMap": "Nascondi mappa",
+      "runTask": "Avvia operazione"
     },
     "actionParams": {
       "chooseGear": "Scegli attrezzatura...",
@@ -3096,7 +3097,18 @@
       "noInclude": "No (includi)",
       "yesHideMap": "Sì (nascondi mappa)",
       "noShowMap": "No (mostra mappa)",
-      "hideMapWarning": "Attenzione: questa azione nasconde la mappa in modo permanente. Verifica che le condizioni siano corrette."
+      "hideMapWarning": "Attenzione: questa azione nasconde la mappa in modo permanente. Verifica che le condizioni siano corrette.",
+      "runTaskSchedule": "Operazione pianificata",
+      "chooseSchedule": "Scegli un'operazione pianificata...",
+      "scheduleMissingOption": "Non più disponibile",
+      "scheduleMissingWarning": "Questa operazione pianificata non esiste più. Scegline un'altra, altrimenti la regola non avvia nulla.",
+      "scheduleUnusableOption": "{{name}} (non avviabile)",
+      "scheduleUnusableWarning": "«{{name}}» non può essere avviata da una regola, perché la sua pianificazione è singola, basata su un evento o ritirata. Scegli un'altra pianificazione, altrimenti la regola non avvia nulla.",
+      "scheduleDisabledOption": "{{name}} (disattivata)",
+      "scheduleDisabledWarning": "«{{name}}» è disattivata. La regola la avvia solo dopo che l'avrai riattivata nel Workshop.",
+      "noSchedules": "Non hai ancora un'operazione pianificata che una regola possa avviare. In «{{page}}» scegli «Pianifica regolarmente» e crea una pianificazione «solo tramite regole o manualmente».",
+      "runTaskHint": "Avvia l'operazione all'import e dopo Enrichment, non con «Applica regole» né durante la rielaborazione. La regola ci prova al massimo una volta all'ora; l'operazione stessa riparte solo dopo il suo intervallo minimo. Se è già prevista un'esecuzione della stessa operazione, la regola non ne avvia un'altra.",
+      "runTaskNeverFires": "Questa regola viene eseguita «{{trigger}}». Così l'azione non avvia mai un'operazione, solo all'import e dopo Enrichment."
     },
     "validation": {
       "chooseGear": "scegli attrezzatura",
@@ -3112,7 +3124,8 @@
       "taxonomyConditionValueRequired": "La condizione di tassonomia richiede almeno un valore nel gruppo {{index}}",
       "numericConditionValueRequired": "La condizione numerica richiede un valore numerico valido nel gruppo {{index}}",
       "numericConditionValueRequiredInBranch": "La condizione numerica richiede un valore numerico valido nel ramo «Altrimenti se» {{branch}}, gruppo {{index}}",
-      "duplicateSportSelection": "La selezione sport contiene duplicati nel gruppo {{index}}"
+      "duplicateSportSelection": "La selezione sport contiene duplicati nel gruppo {{index}}",
+      "chooseSchedule": "Scegli un'operazione pianificata"
     },
     "errors": {
       "actionsConflict": "Le azioni sono in conflitto",
@@ -3145,6 +3158,8 @@
       "rulesCouldNotBeEvaluated": "Impossibile valutare le regole",
       "ruleCouldNotBeEvaluated": "Impossibile valutare la regola",
       "deleteFailed": "Impossibile eliminare la regola",
+      "saveFailed": "Impossibile salvare la regola",
+      "scheduleUnavailable": "La pianificazione scelta non è più disponibile. Scegli un'altra pianificazione nell'azione «Operazione pianificata».",
       "ruleWillBeApplied": "La regola \"{{name}}\" viene applicata",
       "backfillFailed": "Backfill non riuscito",
       "ruleCouldNotBeApplied": "Impossibile applicare la regola"
@@ -3187,7 +3202,8 @@
       "applyToAllTitle": "Applica la regola a tutte le attività",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Le regole di sistema non possono essere eliminate",
-      "deleteRule": "Elimina regola"
+      "deleteRule": "Elimina regola",
+      "warningAt": "ultima: {{time}}"
     },
     "summary": {
       "if": "SE",
@@ -3214,7 +3230,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtuale",
         "set_commute": "Pendolarismo",
-        "set_field": "Imposta campo"
+        "set_field": "Imposta campo",
+        "run_task": "Avvia operazione"
       },
       "fields": {
         "sport_type": "Tipo di sport",
@@ -3338,7 +3355,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Sensazione"
-      }
+      },
+      "unknownSchedule": "pianificazione non trovata"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è più disponibile. Controlla l'azione.",
+      "task_not_found": "L'operazione pianificata di questa regola non esiste più o non appartiene al tuo account. Scegline un'altra.",
+      "task_disabled": "L'operazione pianificata di questa regola è disattivata. Attivala nel Workshop, altrimenti la regola non avvia nulla.",
+      "task_not_startable": "L'operazione di questa regola non può essere avviata (guidata da eventi, ritirata o disattivata sul server). Scegli un'altra pianificazione.",
+      "unknown": "La regola ha segnalato un avviso nell'ultima esecuzione."
     }
   },
   "tagsPage": {
@@ -8485,7 +8510,7 @@
       "planOnce": "Pianifica una volta …",
       "planRecurring": "Pianifica regolarmente …",
       "planOnceTitle": "Pianifica la rielaborazione una volta",
-      "planRecurringTitle": "Pianifica la rielaborazione regolarmente",
+      "planRecurringTitle": "Rielabora secondo una pianificazione",
       "status": {
         "title": "Rielaborazione",
         "waitingHint": "Parte non appena il server ha capacità libera. Di solito bastano pochi secondi; se sono in corso altre rielaborazioni, attende che una finisca.",
@@ -8501,6 +8526,7 @@
       "planDialog": {
         "onceDescription": "La rielaborazione viene eseguita una volta all'ora scelta, con le impostazioni di questa pagina.",
         "recurringDescription": "La rielaborazione viene eseguita regolarmente con le impostazioni di questa pagina.",
+        "manualDescription": "La rielaborazione viene eseguita con le impostazioni di questa pagina e non ha un orario fisso. Parte solo quando la avvia una regola o quando la avvii tu.",
         "zone": "Fuso orario: {{zone}}",
         "submit": "Pianifica"
       },
@@ -9964,7 +9990,8 @@
         "geodata_changed": "dopo gli aggiornamenti dei dati cartografici"
       },
       "since": "{{schedule}} dal {{date}}",
-      "perInstance": "su ogni istanza {{interval}}"
+      "perInstance": "su ogni istanza {{interval}}",
+      "manual": "solo tramite regole o manualmente"
     },
     "window": {
       "note": "Il lavoro inizia nella finestra di manutenzione dalle {{time}} ({{zone}})",
@@ -10018,7 +10045,8 @@
         "interval": "Intervallo",
         "daily": "Giornaliera",
         "weekly": "Settimanale",
-        "monthly": "Mensile"
+        "monthly": "Mensile",
+        "manual": "Solo tramite regole o manualmente"
       },
       "every": "Ogni",
       "everyUnit": {
@@ -10068,7 +10096,8 @@
         "intervalMin": "L'intervallo deve essere di almeno un minuto.",
         "onceDate": "Inserisci una data.",
         "belowMinInterval": "Questo ritmo è troppo breve. Scegli ad esempio settimanale o mensile."
-      }
+      },
+      "manualHint": "Questa pianificazione non ha un orario fisso. L'operazione viene eseguita solo quando una regola la avvia o scegli «Esegui ora»."
     },
     "messages": {
       "cancelled": "Annullata",
