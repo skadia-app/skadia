@@ -276,11 +276,28 @@ func (s *Server) serve(ctx context.Context, fn func(serveState) (string, error))
 
 // logUnavailable logs a read failure at most once per key and minute.
 func (s *Server) logUnavailable(key string, err error) {
+	if s.shouldLog(key) {
+		slog.Warn("offline map: store read failed", "key", key, "error", err)
+	}
+}
+
+// logUndecodable logs a stored tile that cannot be decoded at most once per
+// archive, tile and minute.
+func (s *Server) logUndecodable(archiveID string, tile pmtiles.Zxy, err error) {
+	name := strconv.Itoa(int(tile.Z)) + "/" + strconv.FormatUint(uint64(tile.X), 10) + "/" + strconv.FormatUint(uint64(tile.Y), 10)
+	if s.shouldLog("tile:" + archiveID + ":" + name) {
+		slog.Warn("offline map: stored tile cannot be decoded, answering it as empty", "key", archiveID, "tile", name, "error", err)
+	}
+}
+
+// shouldLog reports whether key was not logged within the last
+// unavailableLogInterval, and records it as logged now.
+func (s *Server) shouldLog(key string) bool {
 	now := s.now()
 	s.logMu.Lock()
+	defer s.logMu.Unlock()
 	if last, ok := s.logged[key]; ok && now.Sub(last) < unavailableLogInterval {
-		s.logMu.Unlock()
-		return
+		return false
 	}
 	if len(s.logged) >= 1024 {
 		for k, t := range s.logged {
@@ -290,8 +307,7 @@ func (s *Server) logUnavailable(key string, err error) {
 		}
 	}
 	s.logged[key] = now
-	s.logMu.Unlock()
-	slog.Warn("offline map: store read failed", "key", key, "error", err)
+	return true
 }
 
 // archiveSource names an archive and how to open it.
@@ -384,7 +400,9 @@ func (s *Server) managedTile(ctx context.Context, m *Manifest, target pmtiles.Zx
 
 // tileFrom answers target from archive src: the stored tile at target's
 // zoom, or one cut from its nearest ancestor between startZ (≤ target.Z) and
-// minZoom. found is false when the archive holds neither.
+// minZoom. found is false when the archive holds neither. A stored tile that
+// cannot be decoded (ErrUndecodableTile) is answered as empty and logged:
+// the archive is fine, so neither a retry nor reopening it would help.
 func (s *Server) tileFrom(ctx context.Context, src archiveSource, target pmtiles.Zxy, startZ, minZoom uint8, acceptGzip bool) (Tile, bool, error) {
 	a, release, err := s.archives.Acquire(ctx, src.id, src.open)
 	if err != nil {
@@ -397,6 +415,8 @@ func (s *Server) tileFrom(ctx context.Context, src archiveSource, target pmtiles
 		return Tile{}, false, err
 	}
 	targetID := pmtiles.ZxyToID(target.Z, target.X, target.Y)
+	// empty answers a cut that leaves nothing, or an undecodable stored tile.
+	empty := func() Tile { return Tile{Empty: true, ETag: tileETag(src.id, ref.ID, targetID, false)} }
 	if ref.Z == target.Z {
 		raw, err := a.ReadTile(ctx, ref)
 		if err != nil {
@@ -406,17 +426,25 @@ func (s *Server) tileFrom(ctx context.Context, src archiveSource, target pmtiles
 			return emptyTile(src.id, target), true, nil
 		}
 		data, gz, err := storedRepresentation(raw, a.Header().TileCompression, acceptGzip)
+		if errors.Is(err, ErrUndecodableTile) {
+			s.logUndecodable(src.id, ref.Zxy(), err)
+			return empty(), true, nil
+		}
 		if err != nil {
 			return Tile{}, false, fmt.Errorf("tile %d/%d/%d of %s: %w", target.Z, target.X, target.Y, src.id, err)
 		}
 		return Tile{Data: data, Gzip: gz, ETag: tileETag(src.id, ref.ID, targetID, gz)}, true, nil
 	}
 	res, err := s.overzoom.Overzoom(ctx, a, ref, target, acceptGzip)
+	if errors.Is(err, ErrUndecodableTile) {
+		s.logUndecodable(src.id, ref.Zxy(), err)
+		return empty(), true, nil
+	}
 	if err != nil {
 		return Tile{}, false, err
 	}
 	if res.Empty {
-		return Tile{Empty: true, ETag: tileETag(src.id, ref.ID, targetID, false)}, true, nil
+		return empty(), true, nil
 	}
 	return Tile{Data: res.Data, Gzip: res.Gzip, ETag: tileETag(src.id, ref.ID, targetID, res.Gzip)}, true, nil
 }
@@ -439,15 +467,15 @@ func storedRepresentation(raw []byte, c pmtiles.Compression, acceptGzip bool) ([
 		}
 		zr, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", ErrInvalidArchive, err)
+			return nil, false, fmt.Errorf("%w: %w", ErrUndecodableTile, err)
 		}
 		defer zr.Close()
 		data, err := io.ReadAll(io.LimitReader(zr, maxDecodedTileBytes+1))
 		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", ErrInvalidArchive, err)
+			return nil, false, fmt.Errorf("%w: %w", ErrUndecodableTile, err)
 		}
 		if len(data) > maxDecodedTileBytes {
-			return nil, false, fmt.Errorf("%w: tile decodes to more than %d bytes", ErrInvalidArchive, maxDecodedTileBytes)
+			return nil, false, fmt.Errorf("%w: tile decodes to more than %d bytes", ErrUndecodableTile, maxDecodedTileBytes)
 		}
 		return data, false, nil
 	case pmtiles.NoCompression, pmtiles.UnknownCompression:
