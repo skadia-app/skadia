@@ -144,14 +144,16 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	rc := geodata.NewReconcileConfig(pool, steps, env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
 	rc.InventoryPass = inventory
-	// After the areas: the landmark data once over all tiles, then the
-	// deletions admins asked for.
+	// After the areas: the deletions admins asked for, then the landmark
+	// data once over all tiles. The landmark phase is a LastPhase, so it
+	// runs after the cleanup wherever it stands in the list and sees the
+	// routing tiles the cleanup deleted.
 	var landmarks geodata.LandmarkBuilder
 	if d.graphMgr != nil {
 		landmarks = d.graphMgr
 	}
 	cleanup := &geodata.Cleanup{DB: pool, Dirs: dirs, Reload: reloader.Reload}
-	rc.Phases = []geodata.RunPhase{steps.LandmarksPhase(landmarks), cleanup.Phase}
+	rc.Phases = []geodata.RunPhase{cleanup.Phase, steps.LandmarksPhase(landmarks)}
 	gate := geodata.NewAdoptionGate(pool)
 
 	return geodataRuntime{
