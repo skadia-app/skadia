@@ -2388,7 +2388,16 @@
       "update": "Aggiorna",
       "save": "Salva",
       "clearRoute": "Svuota percorso",
-      "emptyHint": "Clicca sulla mappa per impostare partenza e arrivo. Oppure usa \"Suggerisci percorso\" per un percorso generato dall'IA."
+      "emptyHint": "Clicca sulla mappa per impostare partenza e arrivo. Oppure usa \"Suggerisci percorso\" per un percorso generato dall'IA.",
+      "failure": {
+        "unavailableTitle": "Servizio di routing non raggiungibile",
+        "unavailableDescription": "Riprova più tardi o scegli l'altro router.",
+        "timeoutTitle": "Il calcolo ha richiesto troppo tempo",
+        "timeoutDescription": "Avvicina i waypoint tra loro o riprova.",
+        "errorTitle": "Impossibile calcolare il percorso",
+        "errorDescription": "Riprova o collega i waypoint con un segmento offroad.",
+        "savedRouteKept": "Il tracciato salvato resta visualizzato senza modifiche."
+      }
     },
     "hook": {
       "profileDefaultsLoadFailed": "Impossibile caricare i default del profilo",
@@ -2396,7 +2405,6 @@
       "notAvailable": "non disponibile",
       "badRouterUnavailable": "BadRouter non disponibile",
       "recalculateUnavailable": "Questo percorso non può essere ricalcolato con questo profilo ({{reason}}).",
-      "routeCalculationFailed": "Calcolo percorso non riuscito",
       "profileLoadFailedMessage": "Impossibile caricare il profilo \"{{profile}}\".",
       "elevationMigrationFailed": "Migrazione profilo altimetrico non riuscita",
       "elevationMigrationIncomplete": "Il profilo altimetrico resta incompleto - ricarica la pagina.",

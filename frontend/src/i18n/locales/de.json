@@ -2388,7 +2388,16 @@
       "update": "Aktualisieren",
       "save": "Speichern",
       "clearRoute": "Route leeren",
-      "emptyHint": "Klicke auf die Karte um Start und Ziel zu setzen. Oder nutze \"Route vorschlagen\" für eine KI-generierte Route."
+      "emptyHint": "Klicke auf die Karte um Start und Ziel zu setzen. Oder nutze \"Route vorschlagen\" für eine KI-generierte Route.",
+      "failure": {
+        "unavailableTitle": "Routing-Dienst nicht erreichbar",
+        "unavailableDescription": "Versuch es später noch einmal oder wähle den anderen Router.",
+        "timeoutTitle": "Berechnung hat zu lange gedauert",
+        "timeoutDescription": "Setz die Wegpunkte näher zusammen oder versuch es noch einmal.",
+        "errorTitle": "Route konnte nicht berechnet werden",
+        "errorDescription": "Versuch es noch einmal oder verbinde die Wegpunkte mit einem Offroad-Segment.",
+        "savedRouteKept": "Die gespeicherte Strecke wird unverändert angezeigt."
+      }
     },
     "hook": {
       "profileDefaultsLoadFailed": "Profil-Defaults konnten nicht geladen werden",
@@ -2396,7 +2405,6 @@
       "notAvailable": "nicht verfügbar",
       "badRouterUnavailable": "BadRouter nicht verfügbar",
       "recalculateUnavailable": "Diese Route kann in diesem Profil nicht neu berechnet werden ({{reason}}).",
-      "routeCalculationFailed": "Routenberechnung fehlgeschlagen",
       "profileLoadFailedMessage": "Profil \"{{profile}}\" konnte nicht geladen werden.",
       "elevationMigrationFailed": "Höhenprofil-Migration fehlgeschlagen",
       "elevationMigrationIncomplete": "Höhenprofil bleibt unvollständig - bitte Seite neu laden.",

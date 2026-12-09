@@ -2388,7 +2388,16 @@
       "update": "Update",
       "save": "Save",
       "clearRoute": "Clear route",
-      "emptyHint": "Click the map to set start and finish. Or use \"Suggest route\" for an AI-generated route."
+      "emptyHint": "Click the map to set start and finish. Or use \"Suggest route\" for an AI-generated route.",
+      "failure": {
+        "unavailableTitle": "Routing service not reachable",
+        "unavailableDescription": "Try again later or choose the other router.",
+        "timeoutTitle": "Calculation took too long",
+        "timeoutDescription": "Place the waypoints closer together or try again.",
+        "errorTitle": "Route could not be calculated",
+        "errorDescription": "Try again or connect the waypoints with an offroad segment.",
+        "savedRouteKept": "The saved line is shown unchanged."
+      }
     },
     "hook": {
       "profileDefaultsLoadFailed": "Profile defaults could not be loaded",
@@ -2396,7 +2405,6 @@
       "notAvailable": "not available",
       "badRouterUnavailable": "BadRouter unavailable",
       "recalculateUnavailable": "This route cannot be recalculated with this profile ({{reason}}).",
-      "routeCalculationFailed": "Route calculation failed",
       "profileLoadFailedMessage": "Profile \"{{profile}}\" could not be loaded.",
       "elevationMigrationFailed": "Elevation profile migration failed",
       "elevationMigrationIncomplete": "Elevation profile remains incomplete - please reload the page.",
