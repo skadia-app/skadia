@@ -377,8 +377,8 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 
 	// 2c. Move the source's value rules to the target; where both have a rule
 	// for a metric the target's wins. Decisions that cite the source as rule
-	// device follow to the target. The affected activities are re-checked
-	// detached after commit, because their effective rule may have changed.
+	// device follow to the target. The affected activities are queued for a
+	// re-check below, because their effective rule may have changed.
 	if _, err = tx.Exec(ctx,
 		`INSERT INTO device_value_rules (user_id, device_id, metric, policy, firmware)
 		 SELECT user_id, $1, metric, policy, firmware
@@ -397,30 +397,18 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 
 	// Activities of either device whose effective rule may change: the ones
 	// with a stored decision and, when the target has rules, all of them.
-	recheckRows, err := tx.Query(ctx,
-		`SELECT a.id::text
-		   FROM activities a
-		  WHERE a.user_id = $3
-		    AND a.recording_device_id IN ($1, $2)
-		    AND (EXISTS (SELECT 1 FROM activity_value_decisions d
-		                  WHERE d.activity_id = a.id AND d.source IS NOT NULL)
-		         OR EXISTS (SELECT 1 FROM device_value_rules r WHERE r.device_id = $1))`,
-		targetID, sourceID, userID)
-	if err != nil {
-		return fmt.Errorf("merge hw devices (list activities to re-check): %w", err)
-	}
-	var recheckIDs []string
-	for recheckRows.Next() {
-		var id string
-		if err = recheckRows.Scan(&id); err != nil {
-			recheckRows.Close()
-			return fmt.Errorf("merge hw devices (scan activity to re-check): %w", err)
-		}
-		recheckIDs = append(recheckIDs, id)
-	}
-	recheckRows.Close()
-	if err = recheckRows.Err(); err != nil {
-		return fmt.Errorf("merge hw devices (list activities to re-check): %w", err)
+	// They are queued for a re-check in this transaction (bulk: a merge can
+	// touch many activities), before step 3 moves them to the target.
+	if _, err = enqueueValueRecheckTx(ctx, tx, true, `
+		SELECT a.id
+		  FROM activities a
+		 WHERE a.user_id = $3
+		   AND a.recording_device_id IN ($1, $2)
+		   AND (EXISTS (SELECT 1 FROM activity_value_decisions d
+		                 WHERE d.activity_id = a.id AND d.source IS NOT NULL)
+		        OR EXISTS (SELECT 1 FROM device_value_rules r WHERE r.device_id = $1))`,
+		targetID, sourceID, userID); err != nil {
+		return fmt.Errorf("merge hw devices (queue re-check): %w", err)
 	}
 
 	// 3. Reassign recording device references.
@@ -452,8 +440,53 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	db.ScheduleActivityTotalsRecheck(ctx, userID, recheckIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
+}
+
+// DeleteHWDevice deletes the user's device; false when the user has no such
+// device. The foreign keys of activities, sensors and value decisions are
+// ON DELETE SET NULL, and the device's value rules go with it. The
+// activities whose totals may change are queued for a re-check in the same
+// transaction: those recorded with the device when it has rules (their
+// policy falls back to none) and those with a decision citing it as rule
+// device.
+func (db *DB) DeleteHWDevice(ctx context.Context, userID, id string) (bool, error) {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("delete hw device: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var one int
+	err = tx.QueryRow(ctx,
+		`SELECT 1 FROM devices WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, userID).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("delete hw device: %w", err)
+	}
+	recheckUsers, err := enqueueValueRecheckTx(ctx, tx, true, `
+		SELECT a.id
+		  FROM activities a
+		 WHERE a.user_id = $2
+		   AND ((a.recording_device_id = $1
+		         AND EXISTS (SELECT 1 FROM device_value_rules r WHERE r.device_id = $1))
+		        OR EXISTS (SELECT 1 FROM activity_value_decisions d
+		                    WHERE d.activity_id = a.id AND d.rule_device_id = $1))`,
+		id, userID)
+	if err != nil {
+		return false, fmt.Errorf("delete hw device (queue re-check): %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM devices WHERE id = $1 AND user_id = $2`, id, userID); err != nil {
+		return false, fmt.Errorf("delete hw device: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("delete hw device: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return true, nil
 }
 
 // ListDeviceActivities returns paginated activities for a hardware device.

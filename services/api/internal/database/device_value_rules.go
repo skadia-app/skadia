@@ -84,16 +84,39 @@ func (db *DB) PutDeviceValueRule(ctx context.Context, userID, deviceID string, m
 }
 
 // DeleteDeviceValueRule removes the rule for (device, metric); false when
-// the user has no such rule.
+// the user has no such rule. The activities with a device_rule decision of
+// the rule (rule_device_id = device, metric) are queued for a re-check in
+// the same transaction: without the rule the decision counts as
+// auto, so it stays or goes with the user's switch and the verdict.
 func (db *DB) DeleteDeviceValueRule(ctx context.Context, userID, deviceID string, metric valuecheck.Metric) (bool, error) {
-	tag, err := db.Pool.Exec(ctx, `
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("delete device value rule: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	tag, err := tx.Exec(ctx, `
 		DELETE FROM device_value_rules
 		WHERE user_id = $1 AND device_id = $2 AND metric = $3`,
 		userID, deviceID, string(metric))
 	if err != nil {
 		return false, fmt.Errorf("delete device value rule: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	recheckUsers, err := enqueueValueRecheckTx(ctx, tx, true, `
+		SELECT d.activity_id
+		  FROM activity_value_decisions d
+		 WHERE d.user_id = $1 AND d.rule_device_id = $2 AND d.metric = $3`,
+		userID, deviceID, string(metric))
+	if err != nil {
+		return false, fmt.Errorf("delete device value rule (queue re-check): %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("delete device value rule: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return true, nil
 }
 
 // ListDeviceActivityIDs returns the ids of the user's activities recorded

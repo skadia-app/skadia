@@ -408,6 +408,8 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if valueCheckInputChanged(update, *existing) {
+		// The update queued a durable re-check in its transaction; this
+		// one only lets the response carry the re-checked totals.
 		ch, reErr := h.DB.ApplyActivityTotals(r.Context(), id, database.TotalsOptions{})
 		if reErr != nil {
 			slog.Warn("update activity: re-check totals failed", "id", id, "error", reErr)
@@ -599,13 +601,6 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Activities whose value decisions use the deleted ones as group source;
-	// read before the delete clears the reference.
-	dependents, depErr := h.DB.ValueDecisionDependents(r.Context(), userID, []string{id})
-	if depErr != nil {
-		slog.Warn("delete activity: load value decision dependents failed", "id", id, "error", depErr)
-	}
-
 	// Quellen-Handling für Fusion-Ergebnis und Multisport-Parent.
 	sourcesMode := r.URL.Query().Get("sources")
 	var childIDs []string
@@ -665,13 +660,6 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("delete activity: restore sources failed", "error", err)
 		}
 	} else if sourcesMode == "delete" {
-		if len(childIDs) > 0 {
-			childDeps, childDepErr := h.DB.ValueDecisionDependents(deleteCtx, userID, append([]string{id}, childIDs...))
-			if childDepErr != nil {
-				slog.Warn("delete activity: load child value decision dependents failed", "id", id, "error", childDepErr)
-			}
-			dependents = append(dependents, childDeps...)
-		}
 		for _, cid := range childIDs {
 			h.cleanupActivityFiles(deleteCtx, userID, cid)
 			if err := h.DB.DeleteActivity(deleteCtx, userID, cid); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
@@ -700,7 +688,8 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	unlockLocks()
 
-	h.DB.ScheduleActivityTotalsReapply(dependents)
+	// DeleteActivity queued the re-check of activities whose value
+	// decisions used a deleted one as group source.
 	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cacheCancel()
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
@@ -792,10 +781,6 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 	if len(childIDs) > 0 {
 		allDeleteIDs = append(allDeleteIDs, childIDs...)
 	}
-	dependents, depErr := h.DB.ValueDecisionDependents(r.Context(), userID, allDeleteIDs)
-	if depErr != nil {
-		slog.Warn("bulk delete activities: load value decision dependents failed", "error", depErr)
-	}
 	for _, actID := range allDeleteIDs {
 		shutdown.Cancel("post-commit-fusion-cleanup:" + actID)
 	}
@@ -811,7 +796,8 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.DB.ScheduleActivityTotalsReapply(dependents)
+	// DeleteActivities queued the re-check of activities whose value
+	// decisions used a deleted one as group source.
 	h.DB.InvalidateTerraIncognitaCache(r.Context(), userID)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }

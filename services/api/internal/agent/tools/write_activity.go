@@ -145,6 +145,16 @@ func executeUpdateActivityMetadata(ctx context.Context, deps *WriteExecutionDeps
 	if err != nil {
 		return nil, err
 	}
+	if in.Fields.SportType != nil || in.Fields.SubType != nil {
+		// A changed sport tuple queued a re-check of the totals in the
+		// transaction; start the job once it commits.
+		db := deps.DB
+		if err := appendAfterCommit(deps, func(jobCtx context.Context) {
+			db.StartQueuedRecompute(jobCtx, userID)
+		}); err != nil {
+			return nil, err
+		}
+	}
 	return map[string]any{"affected_id": activity.ID, "activity_id": activity.ID, "status": "ok"}, nil
 }
 

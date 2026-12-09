@@ -23,9 +23,15 @@ import (
 // stream_recompute lease job. The job recomputes every result derived from
 // the stored streams through the effective loaders: stops, climbs and
 // intervals, segment efforts and their ranks, detected laps, best efforts
-// and running form, TSS and the PMC. It never writes the governed totals
-// and never runs lift detection, so it cannot queue itself again. It needs
-// no original file.
+// and running form, TSS and the PMC. It needs no original file.
+//
+// A change of a check input of the governed totals (group membership,
+// sport, lifts, device rules) queues a re-check in the same way (the row's
+// recheck_totals); the job runs it first (database.RecheckQueuedTotals) and
+// recomputes the derived results only when the row asks for them or the
+// re-check changed the totals. The re-check records that in its own
+// transaction and the recompute never writes the governed totals or runs
+// lift detection, so the job never queues itself again.
 
 // streamRecomputeBatch is the number of queue rows a job claims at once;
 // segment ranks, the PMC and the analytics cache are refreshed once per
@@ -33,7 +39,8 @@ import (
 const streamRecomputeBatch = 20
 
 // streamRecomputeFaultHook injects errors into the job in tests; nil in
-// production. Stage "step" runs before each activity's recompute.
+// production. Stage "recheck" runs before a queued re-check of the totals,
+// stage "step" before each activity's recompute.
 var streamRecomputeFaultHook func(stage, activityID string) error
 
 func streamRecomputeFault(stage, activityID string) error {
@@ -155,7 +162,9 @@ func (l *streamRecomputeLease) heartbeat(ctx context.Context, cancel context.Can
 
 // runStreamRecomputeJob runs a claimed stream_recompute job: it drains the
 // user's queue in batches of streamRecomputeBatch (non-bulk rows first),
-// recomputes each activity (recomputeStreamDerived), refreshes segment
+// re-checks the totals of each activity that asks for it
+// (database.RecheckQueuedTotals), recomputes each activity whose derived
+// results are due (recomputeStreamDerived), refreshes segment
 // ranks, the PMC and the analytics cache once per batch, and records each
 // row's outcome. A row that fails is retried by the next run, up to the
 // queue's attempt limit. The lease is checked before every write; once it
@@ -248,6 +257,23 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			// Lease check before the step's writes.
 			if err := lease.advance(runCtx); err != nil {
 				return onErr(err)
+			}
+			derive := it.RecomputeDerived
+			if it.RecheckTotals {
+				err := streamRecomputeFault("recheck", it.ActivityID)
+				if err == nil {
+					derive, err = db.RecheckQueuedTotals(runCtx, it)
+				}
+				if runCtx.Err() != nil {
+					return stop()
+				}
+				if err != nil {
+					errs[i] = err
+					continue
+				}
+			}
+			if !derive {
+				continue
 			}
 			res, err := h.recomputeStreamDerived(runCtx, it.ActivityID, job.UserID)
 			if runCtx.Err() != nil {

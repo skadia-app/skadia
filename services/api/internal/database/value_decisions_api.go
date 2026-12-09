@@ -35,9 +35,11 @@ type ActivityValueCheck struct {
 	// values); the same names as the X-Derived-Fields header.
 	DerivedFields []string `json:"derived_fields"`
 	// RecomputePending: the activity waits for (or is in) the derived
-	// recompute after a totals change (a row in
+	// recompute after a totals change, or a queued re-check of its totals
+	// after a check input changed (a row in
 	// activity_derived_recompute_queue); per-point derived values such as
-	// laps, splits and best efforts still show the previous state.
+	// laps, splits and best efforts, and after a pending re-check the
+	// totals, may still show the previous state.
 	RecomputePending bool                `json:"recompute_pending"`
 	AlgorithmVersion int                 `json:"algorithm_version"`
 	Distance         ActivityValueMetric `json:"distance"`
@@ -478,8 +480,8 @@ func activityValueTransitionTx(ctx context.Context, q Querier, activityID string
 }
 
 // derivedRecomputePendingTx reports whether the activity has a row in the
-// derived recompute queue (a failed attempt keeps the row until
-// FinishDerivedRecompute drops it).
+// derived recompute queue, for a derived recompute or a re-check (a failed
+// attempt keeps the row until FinishDerivedRecompute drops it).
 func derivedRecomputePendingTx(ctx context.Context, q Querier, activityID string) (bool, error) {
 	var pending bool
 	if err := q.QueryRow(ctx, `

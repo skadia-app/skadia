@@ -867,6 +867,18 @@ func candidateAvailable(mr *valuecheck.MetricResult, d *valueDecision) bool {
 	return d.Source == valuecheck.SourceFile || decisionCandidate(mr, d) != nil
 }
 
+// keepsAutoDecision reports whether the existing decision is an automatic
+// one that stays with the global switch off: an auto decision, or a
+// device_rule decision whose device has no rule for the metric any more,
+// which counts as auto.
+func keepsAutoDecision(existing *valueDecision, policy valuecheck.DevicePolicy) bool {
+	if existing == nil {
+		return false
+	}
+	return existing.Origin == valuecheck.OriginAuto ||
+		(existing.Origin == valuecheck.OriginDeviceRule && policy == valuecheck.PolicyNone)
+}
+
 func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr *valuecheck.MetricResult, policy valuecheck.DevicePolicy, settings totalsSettings) *metricPlan {
 	row := st.Rows[m]
 	file := *st.File.metric(m)
@@ -883,9 +895,10 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 			Verdict:       mr.Verdict,
 			Candidate:     mr.Replacement,
 			CandidateGood: mr.Replacement != "",
-			// Ruling R15 (D13): with the switch off no new auto decision
-			// is made, but an existing one stays.
-			GlobalSwitch: settings.AutoCorrection || (existing != nil && existing.Origin == valuecheck.OriginAuto),
+			// With the switch off no new auto decision is made, but an
+			// existing one stays. A device_rule decision whose rule is
+			// gone counts as auto.
+			GlobalSwitch: settings.AutoCorrection || keepsAutoDecision(existing, policy),
 			HintOnly:     mr.Eligibility.Status == valuecheck.EligibilityHintOnly,
 		})
 		switch sel.Action {

@@ -23,9 +23,12 @@ import (
 //	DELETE /api/v1/hardware/{id}/value-rules/{metric}       → 204, 404 without a rule
 //	POST   /api/v1/hardware/{id}/value-rules/apply          {dry_run} → 202 {job_id, activities}
 //
-// Storing or removing a rule changes no decision by itself: it is an input
-// of the value plan, so the device's activities report value_check.stale
-// until they are re-checked. The user decides whether to apply it; apply
+// Storing a rule changes no decision by itself: it is an input of the
+// value plan, so the device's activities report value_check.stale until
+// they are re-checked. Removing a rule queues a re-check of the activities
+// with a device_rule decision of it; the rule's other effects
+// (a trust rule's suppressed hints) wait for a re-check like a stored
+// rule. The user decides whether to apply a rule; apply
 // starts a value_check job over the device's activities (a dry run counts
 // what would change, including removed device_rule decisions, and writes
 // nothing). Rules exist for recording devices only (422 for a sensor),

@@ -16,28 +16,35 @@ import (
 const derivedRecomputeMaxAttempts = 3
 
 // DerivedRecomputeItem is a claimed queue row. RequestedAt identifies the
-// request: FinishDerivedRecompute acts only on a row that was not
-// re-enqueued since the claim.
+// request: FinishDerivedRecompute and RecheckQueuedTotals act only on a row
+// that was not re-enqueued since the claim.
 type DerivedRecomputeItem struct {
 	ActivityID  string
 	RequestedAt time.Time
 	Bulk        bool
 	Attempts    int
+	// RecheckTotals: re-evaluate the governed totals first
+	// (RecheckQueuedTotals); a check input of the activity changed.
+	RecheckTotals bool
+	// RecomputeDerived: recompute the results derived from the effective
+	// stream.
+	RecomputeDerived bool
 }
 
 // enqueueDerivedRecomputeTx marks the activity for the stream-only
 // recompute in tx. A re-enqueue bumps requested_at (a running worker then
-// keeps the row), resets the attempts and AND-merges bulk: a request from a
-// single change wins over a batch run.
+// keeps the row), resets the attempts, keeps a pending re-check and
+// AND-merges bulk: a request from a single change wins over a batch run.
 func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userID string, bulk bool) error {
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO activity_derived_recompute_queue (activity_id, user_id, bulk)
-		VALUES ($1, $2, $3)
+		INSERT INTO activity_derived_recompute_queue (activity_id, user_id, bulk, recompute_derived)
+		VALUES ($1, $2, $3, true)
 		ON CONFLICT (activity_id) DO UPDATE
 		SET requested_at = now(),
 		    bulk = activity_derived_recompute_queue.bulk AND EXCLUDED.bulk,
 		    attempts = 0,
-		    last_error = NULL
+		    last_error = NULL,
+		    recompute_derived = true
 	`, activityID, userID, bulk); err != nil {
 		return fmt.Errorf("enqueue derived recompute: %w", err)
 	}
@@ -63,7 +70,7 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 		skip = []string{}
 	}
 	rows, err := q.Query(ctx, `
-		SELECT activity_id::text, requested_at, bulk, attempts
+		SELECT activity_id::text, requested_at, bulk, attempts, recheck_totals, recompute_derived
 		FROM activity_derived_recompute_queue
 		WHERE user_id = $1
 		  AND NOT (activity_id = ANY($3::uuid[]))
@@ -76,7 +83,7 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DerivedRecomputeItem, error) {
 		var it DerivedRecomputeItem
-		err := r.Scan(&it.ActivityID, &it.RequestedAt, &it.Bulk, &it.Attempts)
+		err := r.Scan(&it.ActivityID, &it.RequestedAt, &it.Bulk, &it.Attempts, &it.RecheckTotals, &it.RecomputeDerived)
 		return it, err
 	})
 	if err != nil {

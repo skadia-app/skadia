@@ -49,19 +49,20 @@ const (
 	// ValueCheckOriginDeviceRule: applying a device's value rules to the
 	// device's activities.
 	ValueCheckOriginDeviceRule = "device_rule"
-	// ValueCheckOriginSystem: a re-check the server schedules itself after
-	// a change that affects the listed activities (a device merge); no
-	// user request and no device rule apply stands behind it.
-	ValueCheckOriginSystem = "system"
 )
+
+// Re-checks the server needs after a change of a check input (a device
+// merge, a group change) are no value_check jobs: they go through the
+// derived recompute queue (enqueueValueRecheckTx), so the user neither
+// sees, cancels nor gets notified about them.
 
 // ValueCheckJobParams are the run_params of a value_check job.
 type ValueCheckJobParams struct {
 	// UserID must equal the job's user (a job never touches another
 	// user's activities).
 	UserID string `json:"user_id"`
-	// Origin is ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule or
-	// ValueCheckOriginSystem. Jobs stored before the field existed carry none; they read as a
+	// Origin is ValueCheckOriginWorkshop or ValueCheckOriginDeviceRule.
+	// Jobs stored before the field existed carry none; they read as a
 	// device rule run when they list activities, else as a Workshop run.
 	Origin string `json:"origin"`
 	// DeviceID is the device whose rules a device rule run applies.
@@ -111,7 +112,7 @@ func (p *ValueCheckJobParams) normalize(userID string) error {
 		if len(p.ActivityIDs) > 0 {
 			p.Origin = ValueCheckOriginDeviceRule
 		}
-	case ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule, ValueCheckOriginSystem:
+	case ValueCheckOriginWorkshop, ValueCheckOriginDeviceRule:
 	default:
 		return errors.New("invalid params")
 	}

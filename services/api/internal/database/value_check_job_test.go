@@ -57,7 +57,8 @@ func TestValueCheckJobParams_Normalize(t *testing.T) {
 		{"legacy ids", ValueCheckJobParams{ActivityIDs: []string{act}}, ValueCheckOriginDeviceRule, ""},
 		{"workshop filter", ValueCheckJobParams{Origin: ValueCheckOriginWorkshop, Filter: &ValueCheckFilter{Format: "gpx"}}, ValueCheckOriginWorkshop, ""},
 		{"device rule", ValueCheckJobParams{Origin: ValueCheckOriginDeviceRule, DeviceID: act, ActivityIDs: []string{act}}, ValueCheckOriginDeviceRule, ""},
-		{"system ids", ValueCheckJobParams{Origin: ValueCheckOriginSystem, ActivityIDs: []string{act}}, ValueCheckOriginSystem, ""},
+		// Server-side re-checks go through the queue, never a value_check job.
+		{"system origin", ValueCheckJobParams{Origin: "system", ActivityIDs: []string{act}}, "", "invalid params"},
 		{"ids and filter", ValueCheckJobParams{ActivityIDs: []string{act}, Filter: &ValueCheckFilter{}}, "", "invalid params"},
 		{"unknown origin", ValueCheckJobParams{Origin: "import"}, "", "invalid params"},
 		{"malformed id", ValueCheckJobParams{ActivityIDs: []string{"x"}}, "", "invalid activity id"},
