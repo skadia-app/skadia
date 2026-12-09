@@ -10180,7 +10180,8 @@
       "routing_brouter": {
         "label": "Planification d'itinéraires (BRouter)",
         "short": "BRouter",
-        "help": "Les segments de routage sont téléchargés."
+        "help": "Les segments de routage sont téléchargés.",
+        "helpBuild": "Les segments de routage sont construits sur ce serveur à partir des données cartographiques de la zone ; la zone a donc besoin de données cartographiques."
       },
       "routing_badrouter": {
         "label": "Planification d'itinéraires avec suggestions (BadRouter)",
@@ -10655,7 +10656,8 @@
       "planned_change_exists": "Une modification de cette zone est déjà planifiée pour ce jour. Abandonne-la d'abord ou choisis un autre jour.",
       "run_at_in_past": "Ce jour a déjà commencé. Choisis un jour à partir de demain.",
       "nothing_planned": "La modification ne change rien à la zone.",
-      "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes."
+      "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes.",
+      "requirement_missingNamed": "« {{feature}} » nécessite « {{requires}} ». Ajoute « {{requires}} » ou retire « {{feature}} »."
     },
     "storage": {
       "label": "Stockage :",

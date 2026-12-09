@@ -10180,7 +10180,8 @@
       "routing_brouter": {
         "label": "Route planning (BRouter)",
         "short": "BRouter",
-        "help": "Routing segments are downloaded."
+        "help": "Routing segments are downloaded.",
+        "helpBuild": "Routing segments are built on this server from the area's map data; the area needs map data for this."
       },
       "routing_badrouter": {
         "label": "Route planning with suggestions (BadRouter)",
@@ -10655,7 +10656,8 @@
       "planned_change_exists": "A change of this area is already planned for this day. Discard it first or choose another day.",
       "run_at_in_past": "This day has already begun. Choose a day from tomorrow on.",
       "nothing_planned": "The change does not change anything about the area.",
-      "suggestions_timeout": "The calculation took too long. Try again in a few minutes."
+      "suggestions_timeout": "The calculation took too long. Try again in a few minutes.",
+      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”."
     },
     "storage": {
       "label": "Storage:",
