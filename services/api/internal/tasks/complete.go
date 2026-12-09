@@ -2,11 +2,9 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"time"
 	"unicode/utf8"
 
@@ -180,23 +178,6 @@ func regularNext(s scheduleRow, def *Definition, now time.Time) *time.Time {
 	return nil // once
 }
 
-// mergeEvents merges the payload of a stopped run with one that arrived
-// meanwhile (object keys of the newer win; non-objects: the newer wins).
-func mergeEvents(stopped, arrived []byte) []byte {
-	if len(stopped) == 0 || string(stopped) == "null" {
-		return nilIfNull(arrived)
-	}
-	if len(arrived) == 0 || string(arrived) == "null" {
-		return stopped
-	}
-	var a, b map[string]any
-	if json.Unmarshal(stopped, &a) != nil || json.Unmarshal(arrived, &b) != nil {
-		return arrived
-	}
-	maps.Copy(a, b)
-	return mustJSON(a)
-}
-
 func nilIfNull(b []byte) []byte {
 	if len(b) == 0 || string(b) == "null" {
 		return nil
@@ -255,6 +236,10 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 				}
 				n := now.Add(max(after, minSkipRetry))
 				u.next = &n
+				// The run that is due again works on the same event.
+				if ev := nilIfNull(run.event); ev != nil {
+					u.pendingEvent = mergeEvents(ev, s.PendingEvent)
+				}
 			}
 		} else {
 			u.lastStatus = new("completed")
@@ -282,6 +267,11 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 			u.notify = o.code != CodeCancelled && !o.notified
 		}
 	}
+	// The regular next run of an event schedule is due because an event
+	// arrived during the run.
+	if final && s.Timing.Kind == KindEvent && u.next != nil {
+		u.nextTrigger = new(TriggerEvent)
+	}
 	// A request made during the run wins in every branch but shutdown,
 	// which has already folded it in.
 	if o.kind != outcomeShutdown && s.RerunRequested {
@@ -305,6 +295,11 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 		u.next = nil
 		u.nextTrigger = nil
 		u.rerunRequested = false
+		// An event kept for a schedule switched off during its run must
+		// not start a run when it is switched on again.
+		if s.Timing.Kind == KindEvent {
+			u.pendingEvent = nil
+		}
 	}
 	if u.nextTrigger == nil || *u.nextTrigger != TriggerManual {
 		u.requestedBy = nil
@@ -428,9 +423,15 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 			slog.Warn("tasks: end hook failed", "job_id", run.jobID, "task", run.taskKey, "error", err)
 		}
 	}
-	if notify && run.userID == SystemUserID && e.hooks.NotifySystemFailure != nil {
-		e.notifyInSavepoint(ctx, tx, SystemFailure{
-			JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
+	if run.userID == SystemUserID {
+		if notify && e.hooks.NotifySystemFailure != nil {
+			e.notifyInSavepoint(ctx, tx, SystemFailure{
+				JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
+			})
+		}
+	} else if send, failed := userRunNotice(c.out, run, notify); send && e.hooks.NotifyUserRun != nil {
+		e.notifyUserInSavepoint(ctx, tx, UserRun{
+			JobID: run.jobID, UserID: run.userID, TaskKey: run.taskKey, JobType: run.jobType, Failed: failed,
 		})
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -451,6 +452,41 @@ func (e *Engine) notifyInSavepoint(ctx context.Context, tx pgx.Tx, f SystemFailu
 	})
 	if err != nil {
 		slog.Warn("tasks: failure notification failed", "job_id", f.JobID, "task", f.TaskKey, "error", err)
+	}
+}
+
+// userRunNotice decides whether the owner of a user-scope run is told that
+// it ended, and whether as a failure. finalFailure is the completion's
+// verdict that the run failed for good and should notify (not retried, not
+// cancelled, not already notified by the task). A successful run notifies
+// unless an event started it without the owner asking: such runs come
+// unasked, so only their failures are worth a notification. Skips and
+// shutdowns never notify.
+func userRunNotice(o outcome, run runInfo, finalFailure bool) (send, failed bool) {
+	switch o.kind {
+	case outcomeSuccess:
+		return !eventDriven(run), false
+	case outcomeFailed:
+		return finalFailure, true
+	}
+	return false, false
+}
+
+// eventDriven reports whether the run works on an event its owner did not
+// ask for: it carries an event payload (also as a retry or after a restart)
+// and was not requested by hand.
+func eventDriven(run runInfo) bool {
+	return nilIfNull(run.event) != nil && run.triggeredBy != TriggerManual
+}
+
+// notifyUserInSavepoint runs the owner notification in a savepoint, best
+// effort like notifyInSavepoint.
+func (e *Engine) notifyUserInSavepoint(ctx context.Context, tx pgx.Tx, r UserRun) {
+	err := inSavepoint(ctx, tx, func(ctx context.Context, sp pgx.Tx) error {
+		return e.hooks.NotifyUserRun(ctx, sp, r)
+	})
+	if err != nil {
+		slog.Warn("tasks: owner notification failed", "job_id", r.JobID, "task", r.TaskKey, "error", err)
 	}
 }
 

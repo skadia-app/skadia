@@ -509,3 +509,179 @@ func TestNotifiedFailureSendsNoGenericNotification(t *testing.T) {
 		t.Fatalf("engine cause = %+v", o)
 	}
 }
+
+// eventMergeCase is one merge of an older and a newer event payload; want is
+// compared as JSON value (key order and number spelling do not matter).
+type eventMergeCase struct {
+	name, older, newer, want string
+}
+
+// eventMergeCases are shared by the Go merge and the SQL merge of the
+// emitter, so both apply the same rule.
+var eventMergeCases = []eventMergeCase{
+	{"bboxes of both kept", `{"bboxes":[[1,2,3,4]]}`, `{"bboxes":[[5,6,7,8]]}`, `{"bboxes":[[1,2,3,4],[5,6,7,8]]}`},
+	{"duplicates removed, older first", `{"bboxes":[[1,2,3,4],[5,6,7,8]]}`, `{"bboxes":[[5,6,7,8],[1,2,3,4],[9,9,9,9]]}`, `{"bboxes":[[1,2,3,4],[5,6,7,8],[9,9,9,9]]}`},
+	{"equal numbers are duplicates", `{"bboxes":[[1.0,2,3,4]]}`, `{"bboxes":[[1,2.00,3,4]]}`, `{"bboxes":[[1,2,3,4]]}`},
+	{"duplicates within one side", `{"a":[1,1]}`, `{"a":[2,2]}`, `{"a":[1,2]}`},
+	{"objects compared by value", `{"a":[{"x":1,"y":2}]}`, `{"a":[{"y":2,"x":1}]}`, `{"a":[{"x":1,"y":2}]}`},
+	{"keys of both sides", `{"a":[1],"b":"old"}`, `{"c":[3]}`, `{"a":[1],"b":"old","c":[3]}`},
+	{"newer scalar wins", `{"a":1,"b":[1]}`, `{"a":2,"b":"x"}`, `{"a":2,"b":"x"}`},
+	{"newer null wins", `{"a":[1]}`, `{"a":null}`, `{"a":null}`},
+	{"array replaces scalar", `{"a":1}`, `{"a":[1]}`, `{"a":[1]}`},
+	{"empty arrays", `{"a":[]}`, `{"a":[]}`, `{"a":[]}`},
+	{"empty objects", `{}`, `{}`, `{}`},
+	{"older not an object", `[1]`, `{"a":[1]}`, `{"a":[1]}`},
+	{"older null", `null`, `{"a":[1]}`, `{"a":[1]}`},
+}
+
+// sameJSON compares JSON values: array order counts, key order and number
+// spelling do not.
+func sameJSON(t *testing.T, got []byte, want string) bool {
+	t.Helper()
+	if !json.Valid(got) || !json.Valid([]byte(want)) {
+		t.Fatalf("invalid JSON %q or %q", got, want)
+	}
+	return canonicalJSON(got) == canonicalJSON([]byte(want))
+}
+
+func TestMergeEventsUnionsArraysPerKey(t *testing.T) {
+	for _, c := range eventMergeCases {
+		if got := mergeEvents([]byte(c.older), []byte(c.newer)); !sameJSON(t, got, c.want) {
+			t.Errorf("%s: mergeEvents(%s, %s) = %s, want %s", c.name, c.older, c.newer, got, c.want)
+		}
+	}
+	if got := mergeEvents(nil, nil); got != nil {
+		t.Errorf("nil, nil = %s", got)
+	}
+	if got := mergeEvents([]byte(`{"a":[1]}`), []byte(`null`)); string(got) != `{"a":[1]}` {
+		t.Errorf("newer null = %s", got)
+	}
+	if got := mergeEvents(nil, []byte(`{"a":[1]}`)); string(got) != `{"a":[1]}` {
+		t.Errorf("older missing = %s", got)
+	}
+}
+
+// A stopped or failed run hands its bboxes on together with those that
+// arrived meanwhile, in the shutdown and in the retry branch.
+func TestPlanCompletionUnionsEventPayloads(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Hour}, EventMinInterval: 24 * time.Hour}
+	s := scheduleRow{ID: "s", Scope: ScopeUser, Enabled: true, Timing: Timing{Kind: KindEvent, EventKey: "e"},
+		PendingEvent: []byte(`{"bboxes":[[5,6,7,8],[1,2,3,4]]}`)}
+	run := runInfo{triggeredBy: TriggerEvent, event: []byte(`{"bboxes":[[1,2,3,4]]}`)}
+	want := `{"bboxes":[[1,2,3,4],[5,6,7,8]]}`
+	if u := planCompletion(s, def, outcome{kind: outcomeShutdown}, run, now); !sameJSON(t, u.pendingEvent, want) {
+		t.Errorf("shutdown: pending = %s", u.pendingEvent)
+	}
+	u := planCompletion(s, def, outcome{kind: outcomeFailed, text: "boom"}, run, now)
+	if !sameJSON(t, u.pendingEvent, want) || u.nextTrigger == nil || *u.nextTrigger != TriggerRetry {
+		t.Errorf("retry: pending = %s, trigger = %v", u.pendingEvent, u.nextTrigger)
+	}
+}
+
+// A skip that is due again keeps the run's event; a final skip does not.
+func TestPlanCompletionSkipKeepsEventUntilFinal(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", EventMinInterval: 24 * time.Hour}
+	s := scheduleRow{ID: "s", Scope: ScopeUser, Enabled: true, Timing: Timing{Kind: KindEvent, EventKey: "e"}}
+	run := runInfo{triggeredBy: TriggerEvent, event: []byte(`{"bboxes":[[1,2,3,4]]}`)}
+	u := planCompletion(s, def, outcome{kind: outcomeSkipped, skip: &SkippedError{RetryAfter: 5 * time.Minute, Reason: "busy"}}, run, now)
+	if !sameJSON(t, u.pendingEvent, `{"bboxes":[[1,2,3,4]]}`) || u.next == nil || !u.next.Equal(now.Add(5*time.Minute)) {
+		t.Errorf("retryable skip = pending %s, next %v", u.pendingEvent, u.next)
+	}
+	u = planCompletion(s, def, outcome{kind: outcomeSkipped, skip: &SkippedError{Reason: "no_matching_scope", Final: true}}, run, now)
+	if u.pendingEvent != nil || u.next != nil {
+		t.Errorf("final skip = pending %s, next %v", u.pendingEvent, u.next)
+	}
+}
+
+// The follow-up of an event that arrived during the run is event-triggered.
+func TestPlanCompletionEventFollowUpTrigger(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Hour}, EventMinInterval: 24 * time.Hour}
+	s := scheduleRow{ID: "s", Scope: ScopeUser, Enabled: true, Timing: Timing{Kind: KindEvent, EventKey: "e"},
+		LastRunAt: new(now.Add(-time.Hour)), PendingEvent: []byte(`{"bboxes":[[1,2,3,4]]}`)}
+	for _, o := range []outcome{
+		{kind: outcomeSuccess},
+		{kind: outcomeSkipped, skip: &SkippedError{Reason: "r", Final: true}},
+		{kind: outcomeFailed, text: "x", permanent: true},
+	} {
+		u := planCompletion(s, def, o, runInfo{}, now)
+		if u.next == nil || !u.next.Equal(now.Add(23*time.Hour)) || u.nextTrigger == nil || *u.nextTrigger != TriggerEvent {
+			t.Errorf("outcome %v: next %v, trigger %v", o.kind, u.next, u.nextTrigger)
+		}
+	}
+	// A request made during the run still wins.
+	s.RerunRequested, s.IgnoreWindowOnce = true, true
+	if u := planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now); *u.nextTrigger != TriggerManual || !u.next.Equal(now) {
+		t.Errorf("rerun = %+v", u)
+	}
+	// Without a pending event nothing is due.
+	s.RerunRequested, s.PendingEvent = false, nil
+	if u := planCompletion(s, def, outcome{kind: outcomeSuccess}, runInfo{}, now); u.next != nil || u.nextTrigger != nil {
+		t.Errorf("idle = %+v", u)
+	}
+}
+
+// An event schedule switched off during its run keeps no payload.
+func TestPlanCompletionDisabledEventScheduleDropsPayload(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	def := &Definition{Key: "t", Retry: []time.Duration{time.Hour}}
+	s := scheduleRow{ID: "s", Scope: ScopeUser, Enabled: false, Timing: Timing{Kind: KindEvent, EventKey: "e"},
+		PendingEvent: []byte(`{"bboxes":[[5,6,7,8]]}`)}
+	run := runInfo{triggeredBy: TriggerEvent, event: []byte(`{"bboxes":[[1,2,3,4]]}`)}
+	for _, o := range []outcome{{kind: outcomeShutdown}, {kind: outcomeFailed, text: "x"}, {kind: outcomeSuccess}} {
+		if u := planCompletion(s, def, o, run, now); u.pendingEvent != nil || u.next != nil {
+			t.Errorf("outcome %v: pending %s, next %v", o.kind, u.pendingEvent, u.next)
+		}
+	}
+	// Other kinds keep what they have.
+	s.Timing = Timing{Kind: KindInterval, IntervalSeconds: 3600}
+	if u := planCompletion(s, def, outcome{kind: outcomeSuccess}, run, now); string(u.pendingEvent) != `{"bboxes":[[5,6,7,8]]}` {
+		t.Errorf("interval: pending %s", u.pendingEvent)
+	}
+}
+
+func TestUserRunNotice(t *testing.T) {
+	ev := []byte(`{"bboxes":[[1,2,3,4]]}`)
+	cases := []struct {
+		name         string
+		o            outcome
+		run          runInfo
+		finalFailure bool
+		send, failed bool
+	}{
+		{"scheduled success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerSchedule}, false, true, false},
+		{"manual success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerManual}, false, true, false},
+		{"event success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerEvent, event: ev}, false, false, false},
+		{"event retry success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerRetry, event: ev}, false, false, false},
+		{"event restart success", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerStart, event: ev}, false, false, false},
+		{"run-now with pending event", outcome{kind: outcomeSuccess}, runInfo{triggeredBy: TriggerManual, event: ev}, false, true, false},
+		{"skip", outcome{kind: outcomeSkipped, skip: &SkippedError{Final: true}}, runInfo{}, false, false, false},
+		{"final failure", outcome{kind: outcomeFailed, text: "x"}, runInfo{}, true, true, true},
+		{"event final failure", outcome{kind: outcomeFailed, text: "x"}, runInfo{triggeredBy: TriggerEvent, event: ev}, true, true, true},
+		{"failure with retry left", outcome{kind: outcomeFailed, text: "x"}, runInfo{}, false, false, true},
+		{"shutdown", outcome{kind: outcomeShutdown}, runInfo{}, false, false, false},
+	}
+	for _, c := range cases {
+		if send, failed := userRunNotice(c.o, c.run, c.finalFailure); send != c.send || (send && failed != c.failed) {
+			t.Errorf("%s: send=%v failed=%v, want %v %v", c.name, send, failed, c.send, c.failed)
+		}
+	}
+}
+
+func TestNormalizeEventPayload(t *testing.T) {
+	for _, in := range []string{"", "null", "  "} {
+		if got, err := normalizeEventPayload(json.RawMessage(in)); err != nil || string(got) != `{}` {
+			t.Errorf("%q = %s, %v", in, got, err)
+		}
+	}
+	if got, err := normalizeEventPayload(json.RawMessage(` {"bboxes": [[1, 2, 3, 4]]} `)); err != nil || string(got) != `{"bboxes":[[1,2,3,4]]}` {
+		t.Errorf("object = %s, %v", got, err)
+	}
+	for _, in := range []string{`[1]`, `"x"`, `1`, `{`} {
+		if _, err := normalizeEventPayload(json.RawMessage(in)); err == nil {
+			t.Errorf("%q accepted", in)
+		}
+	}
+}
