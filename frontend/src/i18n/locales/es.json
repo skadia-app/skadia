@@ -2376,7 +2376,7 @@
       "emptyHint": "Haz clic en el mapa para definir inicio y meta. O usa \"Sugerir ruta\" para una ruta generada por IA.",
       "failure": {
         "unavailableTitle": "Servicio de enrutamiento no disponible",
-        "unavailableDescription": "Inténtalo más tarde o elige el otro router.",
+        "unavailableDescription": "Inténtalo más tarde.",
         "timeoutTitle": "El cálculo ha tardado demasiado",
         "timeoutDescription": "Acerca más los waypoints o inténtalo de nuevo.",
         "errorTitle": "No se pudo calcular la ruta",
@@ -2384,7 +2384,9 @@
         "savedRouteKept": "El trazado guardado se muestra sin cambios.",
         "noDataTitle": "No hay datos de enrutamiento para {{router}} en esta zona",
         "noDataDescription": "La administración de este servidor puede añadir datos de enrutamiento para la zona.",
-        "noDataAdminDescription": "Añade la zona con la función «{{feature}}» en <a>Admin › Datos</a> y después se podrá calcular una ruta aquí."
+        "noDataAdminDescription": "Añade la zona con la función «{{feature}}» en <a>Admin › Datos</a>. El enlace abre una pestaña nueva y tu planificación se queda aquí. Después se podrá recalcular la ruta aquí.",
+        "unavailableSwitchDescription": "Inténtalo más tarde o elige el otro router.",
+        "noDataAdminGeneralDescription": "Crea en <a>Admin › Datos</a> una zona con la función «{{feature}}» que contenga tus waypoints. El enlace abre una pestaña nueva y tu planificación se queda aquí."
       },
       "waypointNoRoutingData": "Sin datos de enrutamiento"
     },

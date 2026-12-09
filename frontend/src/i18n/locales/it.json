@@ -2376,7 +2376,7 @@
       "emptyHint": "Clicca sulla mappa per impostare partenza e arrivo. Oppure usa \"Suggerisci percorso\" per un percorso generato dall'IA.",
       "failure": {
         "unavailableTitle": "Servizio di routing non raggiungibile",
-        "unavailableDescription": "Riprova più tardi o scegli l'altro router.",
+        "unavailableDescription": "Riprova più tardi.",
         "timeoutTitle": "Il calcolo ha richiesto troppo tempo",
         "timeoutDescription": "Avvicina i waypoint tra loro o riprova.",
         "errorTitle": "Impossibile calcolare il percorso",
@@ -2384,7 +2384,9 @@
         "savedRouteKept": "Il tracciato salvato resta visualizzato senza modifiche.",
         "noDataTitle": "Per questa zona mancano i dati di routing per {{router}}",
         "noDataDescription": "L'amministrazione di questo server può aggiungere dati di routing per la zona.",
-        "noDataAdminDescription": "Aggiungi la zona con la funzione «{{feature}}» in <a>Admin › Dati</a>, poi qui si potrà calcolare un percorso."
+        "noDataAdminDescription": "Aggiungi la zona con la funzione «{{feature}}» in <a>Admin › Dati</a>. Il link apre una nuova scheda, la tua pianificazione resta qui. Poi qui si potrà ricalcolare il percorso.",
+        "unavailableSwitchDescription": "Riprova più tardi o scegli l'altro router.",
+        "noDataAdminGeneralDescription": "Crea in <a>Admin › Dati</a> una zona con la funzione «{{feature}}» che contenga i tuoi waypoint. Il link apre una nuova scheda, la tua pianificazione resta qui."
       },
       "waypointNoRoutingData": "Nessun dato di routing"
     },
