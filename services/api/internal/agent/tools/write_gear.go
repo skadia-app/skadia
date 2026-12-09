@@ -137,7 +137,7 @@ func UpdateGearMetadataTool() *Tool {
 func RetireGearTool() *Tool {
 	return &Tool{
 		Name:                 "retire_gear",
-		Description:          "Mark an existing gear item as retired after user confirmation.",
+		Description:          "Retire a whole gear item such as a bike or shoe, not a component, after user confirmation.",
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,

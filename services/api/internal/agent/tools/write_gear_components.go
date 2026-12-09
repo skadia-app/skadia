@@ -165,7 +165,7 @@ func AddGearComponentTool() *Tool {
 func UpdateGearComponentStatusTool() *Tool {
 	return &Tool{
 		Name:                 "update_gear_component_status",
-		Description:          "Set an owned gear component to active, stored, or retired after user confirmation.",
+		Description:          "Retire, store or reactivate a component such as a chain or tire after user confirmation.",
 		InputSchema:          updateGearComponentStatusInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
