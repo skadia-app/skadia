@@ -214,6 +214,21 @@ func TestRuleRunNow_Refusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, "event schedule", call(u, ev.ID), ErrCodeRunNowNotOffered, http.StatusConflict)
+	// A rule-started run would consume a once schedule's fixed date.
+	once, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key,
+		Timing: Timing{Kind: KindOnce, RunAt: new(time.Now().Add(30 * 24 * time.Hour).UTC())}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "once schedule", call(u, once.ID), ErrCodeRunNowNotOffered, http.StatusConflict)
+	retired, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: manual()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET retired = true WHERE id = $1::uuid`, retired.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "retired schedule", call(u, retired.ID), ErrCodeRetired, http.StatusConflict)
 	offSched, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: off.Key, Timing: manual()})
 	if err != nil {
 		t.Fatal(err)
@@ -286,6 +301,10 @@ func TestRuleRunNow_MarkerAndGap(t *testing.T) {
 	if te.Details["conflict"] != "last_run" || te.Details["min_gap_s"] != int64((def.MinInterval/4).Seconds()) {
 		t.Fatalf("details = %v", te.Details)
 	}
+	// The refusal keeps the hourly mark it took: the next call within the
+	// hour is skipped by the marker, not checked again.
+	wantCode(t, "other schedule again within the hour", func() error { _, err := a.RuleRunNow(ctx, u, m2.ID); return err }(),
+		ErrCodeRuleMarker, http.StatusTooManyRequests)
 	resetMarker(m1.ID)
 	wantCode(t, "same schedule after its recent run", func() error { _, err := a.RuleRunNow(ctx, u, m1.ID); return err }(),
 		ErrCodeTooSoon, http.StatusTooManyRequests)
@@ -360,5 +379,207 @@ func TestRuleRunNow_ConcurrentCallsRequestOnce(t *testing.T) {
 	var due int
 	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM task_schedules WHERE task_key = $1 AND next_run_at IS NOT NULL`, def.Key).Scan(&due); err != nil || due != 1 {
 		t.Fatalf("due schedules = %d %v", due, err)
+	}
+}
+
+// The pending check counts every schedule of the owner and task that is
+// requested or due within the gap, whatever its next_trigger, and holds
+// when the task has no gap.
+func TestRuleRunNow_PendingAnyTrigger(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerManualTask("pending", noop)
+	free := env.registerManualTask("nogap", noop, func(d *Definition) { d.MinInterval = 0 })
+	a := env.engine("a")
+	a.cfg.RunsTasks = false
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	create := func(key string, timing Timing) string {
+		t.Helper()
+		s, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: key, Timing: timing})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	setDue := func(id, due string, trigger any) {
+		t.Helper()
+		if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = now() + $2::interval, next_trigger = $3 WHERE id = $1::uuid`,
+			id, due, trigger); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func(what, user, id string) {
+		t.Helper()
+		_, err := a.RuleRunNow(ctx, user, id)
+		te := wantCode(t, what, err, ErrCodeTooSoon, http.StatusTooManyRequests)
+		if te.Details["conflict"] != "pending_request" {
+			t.Fatalf("%s: details = %v", what, te.Details)
+		}
+	}
+	m := create(def.Key, manual())
+	other := create(def.Key, manual())
+	marker := func(id string) {
+		t.Helper()
+		if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET last_rule_triggered_at = NULL WHERE id = $1::uuid`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A calendar or once time of another schedule (next_trigger NULL), a
+	// retry and an event within the gap all count.
+	for _, trigger := range []any{nil, TriggerRetry, TriggerEvent, TriggerTask} {
+		setDue(other, "1 hour", trigger)
+		marker(m)
+		pending("other schedule due with trigger "+func() string { s, _ := trigger.(string); return s }(), u, m)
+	}
+	// Beyond the gap it does not.
+	setDue(other, "3 days", nil)
+	marker(m)
+	if res, err := a.RuleRunNow(ctx, u, m); err != nil || res.Status != StatusRequested {
+		t.Fatalf("other schedule beyond the gap: %+v %v", res, err)
+	}
+	// The target's own regular time within the gap counts as well.
+	iv := create(def.Key, weekly())
+	if _, err := env.pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = NULL, next_trigger = NULL WHERE task_key = $1 AND id <> $2::uuid`,
+		def.Key, iv); err != nil {
+		t.Fatal(err)
+	}
+	setDue(iv, "2 hours", nil)
+	pending("own regular time within the gap", u, iv)
+
+	// Without a gap a request of another schedule still waits.
+	n1, n2 := create(free.Key, manual()), create(free.Key, manual())
+	if res, err := a.RuleRunNow(ctx, u, n1); err != nil || res.Status != StatusRequested {
+		t.Fatalf("first without a gap: %+v %v", res, err)
+	}
+	pending("second without a gap", u, n2)
+}
+
+// A request that fails after the marker would have been taken (here: the
+// owner's schedule lock is not obtained before the deadline) leaves the
+// marker free, so the next rule call is not skipped for an hour.
+func TestRuleRunNow_FailureKeepsMarkerFree(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerManualTask("rollback", noop)
+	a := env.engine("a")
+	a.cfg.RunsTasks = false
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	m, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: manual()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, err := env.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.Background()) }()
+	if err := lockUser(ctx, holder, u); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	_, err = a.RuleRunNow(short, u, m.ID)
+	cancel()
+	if err == nil {
+		t.Fatal("request went through while the owner's lock was held")
+	}
+	if _, ok := AsError(err); ok {
+		t.Fatalf("want a technical error, got %v", err)
+	}
+	_ = holder.Rollback(ctx)
+	var marked *time.Time
+	if err := env.pool.QueryRow(ctx, `SELECT last_rule_triggered_at FROM task_schedules WHERE id = $1::uuid`, m.ID).Scan(&marked); err != nil {
+		t.Fatal(err)
+	}
+	if marked != nil {
+		t.Fatalf("marker taken by a failed request: %v", marked)
+	}
+	if res, err := a.RuleRunNow(ctx, u, m.ID); err != nil || res.Status != StatusRequested {
+		t.Fatalf("next call = %+v %v", res, err)
+	}
+}
+
+// The owner's schedule lock serialises rule requests across the schedules
+// of one task: a request that waits for it sees the request another one
+// committed meanwhile and is refused, instead of requesting a second run.
+// Without the lock both requests would go through.
+func TestRuleRunNow_OwnerLockSeesConcurrentRequest(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerManualTask("serial", noop)
+	a := env.engine("a")
+	a.cfg.RunsTasks = false
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	m1, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: manual()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: manual()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// holder plays a concurrent request of m1 that holds the owner's lock.
+	holder, err := env.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.Background()) }()
+	if err := lockUser(ctx, holder, u); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.RuleRunNow(ctx, u, m2.ID)
+		done <- err
+	}()
+	for waiting := 0; waiting == 0; {
+		select {
+		case err := <-done:
+			t.Fatalf("the request did not wait for the owner's lock and was answered %v: a second run of the task", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+			WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := holder.Exec(ctx, `UPDATE task_schedules SET next_run_at = now(), next_trigger = 'manual', requested_by = $2::uuid
+		WHERE id = $1::uuid`, m1.ID, u); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err = <-done
+	te := wantCode(t, "request that waited for the lock", err, ErrCodeTooSoon, http.StatusTooManyRequests)
+	if te.Details["conflict"] != "pending_request" {
+		t.Fatalf("details = %v", te.Details)
+	}
+	var due int
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM task_schedules WHERE task_key = $1 AND next_run_at IS NOT NULL`, def.Key).Scan(&due); err != nil || due != 1 {
+		t.Fatalf("due schedules = %d %v", due, err)
+	}
+}
+
+// A rule request is an automatic request: it does not bypass the
+// maintenance window, and it is shown as a run of the owner.
+func TestRuleRunNow_NoWindowBypass(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.registerManualTask("window", noop)
+	a := env.engine("a")
+	a.cfg.RunsTasks = false
+	ctx := context.Background()
+	u := env.addUser("UTC")
+	m, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: manual()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := a.RuleRunNow(ctx, u, m.ID); err != nil || res.Status != StatusRequested {
+		t.Fatalf("rule run = %+v %v", res, err)
+	}
+	s := env.schedule(m.ID)
+	if s.IgnoreWindowOnce || s.NextRunAt == nil || s.NextTrigger == nil || *s.NextTrigger != TriggerManual ||
+		s.RequestedBy == nil || *s.RequestedBy != u {
+		t.Fatalf("requested schedule = %+v", s)
 	}
 }
