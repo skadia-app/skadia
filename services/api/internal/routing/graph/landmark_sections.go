@@ -2,6 +2,7 @@ package graph
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -14,6 +15,12 @@ import (
 // Per-Set-Strategie: each set is written separately.
 // When writing Set B, Set A's data is carried over from cold sections
 // (Serialize overwrites the entire file).
+//
+// A tile that cannot be loaded, rewritten or whose earlier sets cannot be
+// carried over does not stop the other tiles. The function then returns an
+// error naming how many tiles failed and the first failure: the landmark data
+// of such a tile is missing or incomplete, so the caller must not take the
+// preprocessing as complete.
 func WriteLandmarkSectionsForSet(
 	tileDir string,
 	tiles []TileScanResult,
@@ -22,65 +29,30 @@ func WriteLandmarkSectionsForSet(
 	tileDistArrays map[uint32][]float32,
 ) error {
 	isFirstSet := sectionID == SectionLandmarkDistA
-	written := 0
+	written, attempted, failed := 0, 0, 0
+	var firstErr error
 
 	for _, tile := range tiles {
 		dists, ok := tileDistArrays[tile.TileID]
 		if !ok {
 			continue
 		}
+		attempted++
 
 		tilePath := TileFilePath(tileDir, tile.TileID)
-
-		// Load existing tile via mmap
-		g, err := DeserializeMmap(tilePath)
+		wrote, err := writeLandmarkTile(tilePath, tile.TileID, meta, sectionID, isFirstSet, dists)
+		if wrote {
+			written++
+		}
 		if err != nil {
-			slog.Warn("skip tile for landmark write", "tile", tile.TileID, "error", err)
+			slog.Warn("landmark write failed", "tile", tile.TileID, "section", sectionID, "error", err)
+			failed++
+			if firstErr == nil {
+				firstErr = fmt.Errorf("tile %d: %w", tile.TileID, err)
+			}
 			continue
 		}
 
-		if g.pendingLandmarkSections == nil {
-			g.pendingLandmarkSections = make(map[uint16][]float32)
-		}
-
-		// Add THIS set's distance array
-		g.pendingLandmarkSections[sectionID] = dists
-
-		// Carry over PREVIOUSLY written landmark sets from cold storage
-		for prevSetID := SectionLandmarkDistA; prevSetID < sectionID; prevSetID++ {
-			if _, alreadyPending := g.pendingLandmarkSections[prevSetID]; alreadyPending {
-				continue
-			}
-			entry, hasCold := g.coldSections[prevSetID]
-			if !hasCold {
-				continue
-			}
-			prevDists, readErr := ReadColdFloat32Section(g.backingFile, entry, 0,
-				uint32(g.NodeCount)*LandmarksPerSet)
-			if readErr != nil {
-				slog.Warn("could not carry over previous landmark set",
-					"tile", tile.TileID, "section", prevSetID, "error", readErr)
-				continue
-			}
-			g.pendingLandmarkSections[prevSetID] = prevDists
-		}
-
-		// Write LandmarkMeta on first set (or if missing)
-		if isFirstSet || g.LandmarkMeta == nil {
-			g.LandmarkMeta = meta
-		}
-
-		// Re-serialize
-		if err := Serialize(g, tilePath); err != nil {
-			slog.Warn("landmark write failed", "tile", tile.TileID, "error", err)
-			g.closeMmap()
-			continue
-		}
-
-		// Release mmap handle
-		g.closeMmap()
-
-		written++
 		if written%100 == 0 {
 			slog.Info("landmark sections progress", "section", sectionID,
 				"written", written, "total", len(tiles))
@@ -88,8 +60,73 @@ func WriteLandmarkSectionsForSet(
 	}
 
 	slog.Info("landmark sections written", "section", sectionID,
-		"written", written, "total", len(tiles))
+		"written", written, "failed", failed, "total", len(tiles))
+	if failed > 0 {
+		return fmt.Errorf("landmark section %d: %d of %d tiles failed: %w",
+			sectionID, failed, attempted, firstErr)
+	}
 	return nil
+}
+
+// writeLandmarkTile rewrites the tile at tilePath with dists as section
+// sectionID, carrying over the landmark sets written before it. wrote reports
+// whether the file was rewritten; err is set when the tile was not rewritten
+// or an earlier set could not be carried over (the tile then lacks it).
+func writeLandmarkTile(
+	tilePath string,
+	tileID uint32,
+	meta *LandmarkMetaData,
+	sectionID uint16,
+	isFirstSet bool,
+	dists []float32,
+) (wrote bool, err error) {
+	// Load existing tile via mmap
+	g, err := DeserializeMmap(tilePath)
+	if err != nil {
+		return false, fmt.Errorf("load: %w", err)
+	}
+	// Release the mmap handle after Serialize, which reads the mmap-backed
+	// sections.
+	defer g.closeMmap()
+
+	if g.pendingLandmarkSections == nil {
+		g.pendingLandmarkSections = make(map[uint16][]float32)
+	}
+
+	// Add THIS set's distance array
+	g.pendingLandmarkSections[sectionID] = dists
+
+	// Carry over PREVIOUSLY written landmark sets from cold storage
+	var carryErr error
+	for prevSetID := SectionLandmarkDistA; prevSetID < sectionID; prevSetID++ {
+		if _, alreadyPending := g.pendingLandmarkSections[prevSetID]; alreadyPending {
+			continue
+		}
+		entry, hasCold := g.coldSections[prevSetID]
+		if !hasCold {
+			continue
+		}
+		prevDists, readErr := ReadColdFloat32Section(g.backingFile, entry, 0,
+			uint32(g.NodeCount)*LandmarksPerSet)
+		if readErr != nil {
+			slog.Warn("could not carry over previous landmark set",
+				"tile", tileID, "section", prevSetID, "error", readErr)
+			carryErr = errors.Join(carryErr, fmt.Errorf("carry over section %d: %w", prevSetID, readErr))
+			continue
+		}
+		g.pendingLandmarkSections[prevSetID] = prevDists
+	}
+
+	// Write LandmarkMeta on first set (or if missing)
+	if isFirstSet || g.LandmarkMeta == nil {
+		g.LandmarkMeta = meta
+	}
+
+	// Re-serialize
+	if err := Serialize(g, tilePath); err != nil {
+		return false, errors.Join(carryErr, fmt.Errorf("serialize: %w", err))
+	}
+	return true, carryErr
 }
 
 // TileScanResult holds per-tile node coordinates from a landmark scan pass.
