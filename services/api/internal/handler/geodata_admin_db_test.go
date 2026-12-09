@@ -996,10 +996,21 @@ func TestGeodataAPI_CleanupIntermediate(t *testing.T) {
 		t.Fatalf("requested before = %v %v", got, err)
 	}
 
+	// Nothing on disk: nothing to delete.
+	for _, kind := range geodata.CleanupKinds {
+		e.expect(post(`{"kind":"`+kind+`","confirm":true}`), http.StatusUnprocessableEntity,
+			geodata.CleanupNothingToDelete)
+	}
+	e.create("liechtenstein", "osm_data")
+	writeGeoFile(t, filepath.Join(e.dirs.OSM, "orphan-latest.osm.pbf"), 7)
+	writeGeoFile(t, filepath.Join(e.dirs.OSM, "liechtenstein-latest-filtered.osm.pbf"), 5)
+	writeGeoFile(t, filepath.Join(e.dirs.DEM, "glo30_tiles", "N47E009.tif"), 3)
+	runs = e.runs
+	want := map[string]string{"source": `"count":1,"bytes":7`, "filtered": `"count":1,"bytes":5`, "dem_source": `"count":1,"bytes":3`}
 	for _, kind := range geodata.CleanupKinds {
 		rr := post(`{"kind":"` + kind + `","confirm":true}`)
 		e.expect(rr, http.StatusAccepted, "")
-		if got := strings.TrimSpace(rr.Body.String()); got != `{"kind":"`+kind+`"}` {
+		if got := strings.TrimSpace(rr.Body.String()); got != `{"kind":"`+kind+`",`+want[kind]+`}` {
 			t.Errorf("body = %s", got)
 		}
 	}
@@ -1011,8 +1022,58 @@ func TestGeodataAPI_CleanupIntermediate(t *testing.T) {
 		t.Errorf("runs requested = %d", e.runs-runs)
 	}
 
+	// What the admin confirmed must still be what is listed.
+	e.expect(post(`{"kind":"source","confirm":true,"count":1}`), http.StatusBadRequest, geodataErrInvalidRequest)
+	rr := post(`{"kind":"source","confirm":true,"count":2,"bytes":7}`)
+	e.expect(rr, http.StatusConflict, geodata.CleanupListingChanged)
+	var me struct {
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &me); err != nil || me.Details["count"] != float64(1) ||
+		me.Details["bytes"] != float64(7) || me.Details["kind"] != "source" {
+		t.Errorf("listing_changed details = %v", me.Details)
+	}
+	e.expect(post(`{"kind":"source","confirm":true,"count":1,"bytes":7}`), http.StatusAccepted, "")
+
+	// The storage view shows the pending requests.
+	st := decodeAs[GeodataStorageView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""))
+	for _, in := range st.Intermediate {
+		if in.Deletable != (in.CleanupRequest != nil) {
+			t.Errorf("storage %s: request %+v", in.Kind, in.CleanupRequest)
+		}
+	}
+
+	// Requests can be taken back.
+	del := func(body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodDelete, "/api/v1/admin/geodata/cleanup-intermediate", body)
+	}
+	e.expect(del(`{"kind":"part"}`), http.StatusUnprocessableEntity, geodata.CleanupWrongKind)
+	rr = del(`{"kind":"source"}`)
+	e.expect(rr, http.StatusOK, "")
+	if got := strings.TrimSpace(rr.Body.String()); got != `{"kind":"source","withdrawn":true}` {
+		t.Errorf("withdraw body = %s", got)
+	}
+	rr = del(`{"kind":"source"}`)
+	if got := strings.TrimSpace(rr.Body.String()); got != `{"kind":"source","withdrawn":false}` {
+		t.Errorf("second withdraw body = %s", got)
+	}
+	if got, _ := geodata.RequestedIntermediate(ctx, e.tx); !slices.Equal(got, []string{"filtered", "dem_source"}) {
+		t.Errorf("requested after withdraw = %v", got)
+	}
+
 	e.h.Adopted = func(context.Context) (bool, error) { return false, nil }
 	e.expect(post(`{"kind":"source","confirm":true}`), http.StatusConflict, geodataErrAdoptionPending)
+	e.expect(del(`{"kind":"filtered"}`), http.StatusConflict, geodataErrAdoptionPending)
+}
+
+func writeGeoFile(t *testing.T, path string, size int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // GET /storage runs the inventory pass first, so a file no row knows yet
@@ -1050,8 +1111,8 @@ func TestGeodataAPI_StorageUnassigned(t *testing.T) {
 		`{"kind":"routing_tile","groups":[{"cells":["80_170"],"bytes":40,"adopted":false,` +
 			`"bbox":{"min_lon":170,"min_lat":80,"max_lon":171,"max_lat":81},` +
 			`"cleanup_requested":[],"cleanup_requested_at":null}]}`,
-		`{"kind":"tile_temp","count":1,"bytes":5,"deletable":false}`,
-		`{"kind":"source","count":0,"bytes":0,"deletable":true}`,
+		`{"kind":"tile_temp","count":1,"bytes":5,"deletable":false,"cleanup_request":null}`,
+		`{"kind":"source","count":0,"bytes":0,"deletable":true,"cleanup_request":null}`,
 	} {
 		if !strings.Contains(rr.Body.String(), key) {
 			t.Errorf("storage JSON lacks %s: %s", key, rr.Body.String())

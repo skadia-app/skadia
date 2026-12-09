@@ -369,11 +369,11 @@ func TestCleanupDB_IntermediateKinds(t *testing.T) {
 	hgt := filepath.Join(f.dirs.DEM, "glo30", clDEM+".hgt")
 	writeFile(t, hgt, "hgt")
 
-	if err := RequestIntermediateCleanup(ctx, f.tx, "../osm"); !errors.Is(err, ErrUnknownIntermediate) {
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, "../osm", nil); !errors.Is(err, ErrUnknownIntermediate) {
 		t.Fatalf("unknown kind: %v", err)
 	}
 	for _, k := range CleanupKinds {
-		if err := RequestIntermediateCleanup(ctx, f.tx, k); err != nil {
+		if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, k, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -417,22 +417,23 @@ func TestCleanupDB_IntermediateKinds(t *testing.T) {
 func TestCleanupDB_IntermediateRequestStaysWhenTheDirectoryIsMissing(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
-	f.cl.Dirs.OSM = filepath.Join(filepath.Dir(f.dirs.OSM), "unmounted")
-	if err := RequestIntermediateCleanup(ctx, f.tx, string(IntermediateFiltered)); err != nil {
+	writeFile(t, filepath.Join(f.dirs.OSM, "cl-x-latest.osm.pbf"), "pbf")
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), nil); err != nil {
 		t.Fatal(err)
 	}
+	f.cl.Dirs.OSM = filepath.Join(filepath.Dir(f.dirs.OSM), "unmounted")
 	rep := &cleanupReporter{}
 	if did, err := f.cl.Phase(ctx, rep, nil); err != nil || did {
 		t.Fatalf("Phase = %v, %v", did, err)
 	}
-	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateFiltered)}) {
+	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateSource)}) {
 		t.Fatalf("requests = %v", got)
 	}
 	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateKept}) {
 		t.Fatalf("messages = %v", rep.messages)
 	}
 	p := rep.params[0]
-	if p["kind"] != "filtered" || p["kind_key"] != "geodata.cleanup.intermediate.filtered.label" || p["count"] != 0 ||
+	if p["kind"] != "source" || p["kind_key"] != "geodata.cleanup.intermediate.source.label" || p["count"] != 0 ||
 		p["detail"] == nil {
 		t.Fatalf("params = %v", p)
 	}
@@ -457,7 +458,7 @@ func TestCleanupDB_IntermediateKeptCountsFilesLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(tifDir, 0o755) })
-	if err := RequestIntermediateCleanup(ctx, f.tx, string(IntermediateDEMSource)); err != nil {
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateDEMSource), nil); err != nil {
 		t.Fatal(err)
 	}
 	rep := &cleanupReporter{}
@@ -539,4 +540,119 @@ func TestCleanupDB_ClearDesiredCleanupRequests(t *testing.T) {
 		t.Fatalf("requests: %v %v %v", dem[clDEM].CleanupRequestedAt, dem["N80E175"].CleanupRequestedAt,
 			tiles[clTile].CleanupRequestedAt)
 	}
+}
+
+// A request records the files listed when the admin confirmed them. It is
+// refused when the listing no longer matches what the admin saw, or when
+// there is nothing to delete. The phase deletes only confirmed files that
+// are still listed, keeps files that appeared since, and reports both.
+func TestCleanupDB_IntermediateDeletesOnlyTheConfirmedFiles(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	osmFile := func(n string) string { return filepath.Join(f.dirs.OSM, n) }
+
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), nil); !isListingCode(err, CleanupNothingToDelete) {
+		t.Fatalf("empty kind: %v", err)
+	}
+	writeFile(t, osmFile("cl-a-latest.osm.pbf"), "aaaa")
+	writeFile(t, osmFile("cl-b-latest.osm.pbf"), "bb")
+	got, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), &IntermediateListing{Count: 1, Bytes: 4})
+	if !isListingCode(err, CleanupListingChanged) || got != (IntermediateListing{Count: 2, Bytes: 6}) {
+		t.Fatalf("stale confirmation = %+v %v", got, err)
+	}
+	if reqs, _ := RequestedIntermediate(ctx, f.tx); len(reqs) != 0 {
+		t.Fatalf("a refused request was recorded: %v", reqs)
+	}
+	got, err = RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), &IntermediateListing{Count: 2, Bytes: 6})
+	if err != nil || got != (IntermediateListing{Count: 2, Bytes: 6}) {
+		t.Fatalf("request = %+v %v", got, err)
+	}
+	entries := SummarizeIntermediate(ListIntermediate(f.dirs, nil))
+	if err := AnnotateIntermediateRequests(ctx, f.tx, entries); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		r := e.CleanupRequest
+		if e.Kind == IntermediateSource {
+			if r == nil || r.Count != 2 || r.Bytes != 6 || r.RequestedAt.IsZero() {
+				t.Fatalf("storage request of source = %+v", r)
+			}
+		} else if r != nil {
+			t.Fatalf("storage request of %s = %+v", e.Kind, r)
+		}
+	}
+
+	// Before the run one confirmed file goes, a new one appears.
+	if err := os.Remove(osmFile("cl-b-latest.osm.pbf")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, osmFile("cl-c-latest.osm.pbf"), "ccc")
+	rep := &cleanupReporter{}
+	if did, err := f.cl.Phase(ctx, rep, nil); err != nil || !did {
+		t.Fatalf("Phase = %v %v", did, err)
+	}
+	mustBeGone(t, osmFile("cl-a-latest.osm.pbf"))
+	mustExist(t, osmFile("cl-c-latest.osm.pbf"))
+	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateChanged}) {
+		t.Fatalf("messages = %v", rep.messages)
+	}
+	p := rep.params[0]
+	if p["kind"] != "source" || p["kind_key"] != IntermediateLabelKey("source") || p["count"] != 1 ||
+		p["bytes"] != int64(3) || p["gone"] != 1 {
+		t.Fatalf("params = %v", p)
+	}
+	if reqs, _ := RequestedIntermediate(ctx, f.tx); len(reqs) != 0 {
+		t.Fatalf("request kept after the run: %v", reqs)
+	}
+}
+
+// A request can be taken back before the run.
+func TestCleanupDB_WithdrawIntermediateCleanup(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"), "aaaa")
+	if _, err := RequestIntermediateCleanup(ctx, f.tx, f.dirs, string(IntermediateSource), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WithdrawIntermediateCleanup(ctx, f.tx, "part"); !errors.Is(err, ErrUnknownIntermediate) {
+		t.Fatalf("withdraw of a kind that cannot be deleted: %v", err)
+	}
+	if ok, err := WithdrawIntermediateCleanup(ctx, f.tx, string(IntermediateSource)); err != nil || !ok {
+		t.Fatalf("withdraw = %v %v", ok, err)
+	}
+	if ok, err := WithdrawIntermediateCleanup(ctx, f.tx, string(IntermediateSource)); err != nil || ok {
+		t.Fatalf("second withdraw = %v %v", ok, err)
+	}
+	if did, err := f.cl.Phase(ctx, &cleanupReporter{}, nil); err != nil || did {
+		t.Fatalf("Phase = %v %v", did, err)
+	}
+	mustExist(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"))
+}
+
+// A request stored in the older format (only a time) confirmed no file:
+// the run deletes nothing, reports the files it kept and drops the request.
+func TestCleanupDB_IntermediateRequestOfOlderFormat(t *testing.T) {
+	f := newCleanupFixture(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"), "aaaa")
+	if _, err := f.tx.Exec(ctx, `INSERT INTO server_settings (key, value, encrypted, updated_at)
+		VALUES ('geodata.cleanup_intermediate.source', '2026-12-01T00:00:00Z', false, now())`); err != nil {
+		t.Fatal(err)
+	}
+	rep := &cleanupReporter{}
+	if _, err := f.cl.Phase(ctx, rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustExist(t, filepath.Join(f.dirs.OSM, "cl-a-latest.osm.pbf"))
+	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateChanged}) || rep.params[0]["count"] != 1 {
+		t.Fatalf("messages = %v %v", rep.messages, rep.params)
+	}
+	if reqs, _ := RequestedIntermediate(ctx, f.tx); len(reqs) != 0 {
+		t.Fatalf("requests = %v", reqs)
+	}
+}
+
+func isListingCode(err error, code string) bool {
+	var le *IntermediateListingError
+	return errors.As(err, &le) && le.Code == code
 }

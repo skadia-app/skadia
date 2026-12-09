@@ -123,7 +123,7 @@ func TestReconcile_WiredRunRebuildsOutdatedCellsAndCleansUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		listed = append(listed, files...)
-		if err := RequestIntermediateCleanup(ctx, h.tx, string(k)); err != nil {
+		if _, err := RequestIntermediateCleanup(ctx, h.tx, e.dirs, string(k), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
