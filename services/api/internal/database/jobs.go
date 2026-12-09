@@ -295,21 +295,29 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 		return nil
 	}
 
+	// Best-effort: the job completion itself already succeeded.
+	_ = NotifyJobOwner(ctx, db.Pool, userID, jobType, entityName, failed)
+	return nil
+}
+
+// NotifyJobOwner inserts the completion notification (job / job_error) for the
+// user who owns a finished job. q may be a transaction, so a caller can
+// notify inside its completion transaction.
+func NotifyJobOwner(ctx context.Context, q Querier, userID, jobType string, entityName *string, failed bool) error {
 	title := jobCompletionTitle(jobType, entityName, failed)
 	payload, err := jobCompletionNotificationData(jobType, entityName, failed)
 	if err != nil {
-		return nil
+		return fmt.Errorf("marshal notification data: %w", err)
 	}
 	category := "job"
 	if failed {
 		category = "job_error"
 	}
-	if _, err := db.Pool.Exec(ctx,
+	if _, err := q.Exec(ctx,
 		"INSERT INTO notifications (user_id, category, title, body, data) VALUES ($1, $2, $3, '', $4)",
 		userID, category, title, payload,
 	); err != nil {
-		// Best-effort: log but don't fail
-		return nil
+		return fmt.Errorf("insert job notification: %w", err)
 	}
 	return nil
 }
