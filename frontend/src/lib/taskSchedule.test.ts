@@ -5,6 +5,8 @@ import {
   buildTiming,
   defaultScheduleForm,
   formFromTiming,
+  frequencyKind,
+  frequencyOffered,
   initialParams,
   meetsMinInterval,
   nextMatchingDay,
@@ -295,6 +297,69 @@ describe('offeredFrequencies', () => {
 
   it('keeps the frequency a schedule already has', () => {
     expect(offeredFrequencies(task({ schedule_kinds: ['once'] }), 'weekly')).toEqual(['once', 'weekly'])
+  })
+})
+
+describe('manual frequency', () => {
+  const kindsWithManual = task({ schedule_kinds: ['once', 'calendar', 'manual'] })
+
+  it('is offered only where the task lists the manual kind', () => {
+    expect(offeredFrequencies(kindsWithManual, 'weekly')).toEqual(['once', 'daily', 'weekly', 'monthly', 'manual'])
+    expect(offeredFrequencies(task(), 'weekly')).not.toContain('manual')
+    expect(offeredFrequencies(task({ schedule_kinds: ['manual'] }), 'manual')).toEqual(['manual'])
+  })
+
+  it('is not offered while the task definition is unknown or lists no kind', () => {
+    expect(offeredFrequencies(undefined, 'weekly')).not.toContain('manual')
+    expect(offeredFrequencies(task({ schedule_kinds: [] }), 'weekly')).not.toContain('manual')
+    expect(frequencyOffered('manual', undefined)).toBe(false)
+    expect(frequencyOffered('weekly', undefined)).toBe(true)
+  })
+
+  it('stays selectable for a schedule that already is manual', () => {
+    expect(offeredFrequencies(task({ schedule_kinds: ['once'] }), 'manual')).toEqual(['once', 'manual'])
+  })
+
+  it('ignores the minimum rhythm', () => {
+    expect(offeredFrequencies(kindsWithManual, 'weekly', { minIntervalS: 7 * 86400 })).toEqual([
+      'once',
+      'weekly',
+      'monthly',
+      'manual',
+    ])
+    expect(meetsMinInterval({ kind: 'manual' }, 7 * 86400)).toBe(true)
+    expect(timingPeriodSeconds({ kind: 'manual' })).toBe(0)
+  })
+
+  it('maps to its own timing kind', () => {
+    expect(frequencyKind('manual')).toBe('manual')
+    expect(frequencyKind('weekly')).toBe('calendar')
+  })
+
+  it('builds a timing without zone, time or any other field, even from an invalid form', () => {
+    const form = { ...defaultScheduleForm('Not/AZone'), frequency: 'manual' as const, time: '', every: 0 }
+    expect(buildTiming(form)).toEqual({ ok: true, timing: { kind: 'manual' } })
+    expect(buildTiming(form, { minIntervalS: 7 * 86400 })).toEqual({ ok: true, timing: { kind: 'manual' } })
+  })
+
+  it('reads a manual timing back into the form', () => {
+    expect(formFromTiming({ kind: 'manual' }, 'UTC').frequency).toBe('manual')
+  })
+
+  it('patches a weekly schedule to manual and leaves an unchanged manual schedule alone', () => {
+    const weekly = schedule()
+    const toManual = { ...formFromTiming(weekly.timing, 'UTC'), frequency: 'manual' as const }
+    expect(buildSchedulePatch(weekly, kindsWithManual, { form: toManual, enabled: true, params: {} }, 'UTC')).toEqual({
+      ok: true,
+      patch: { timing: { kind: 'manual' } },
+    })
+
+    const manual = schedule({ timing: { kind: 'manual' } })
+    const same = formFromTiming(manual.timing, 'UTC')
+    expect(buildSchedulePatch(manual, kindsWithManual, { form: same, enabled: true, params: {} }, 'UTC')).toEqual({
+      ok: true,
+      patch: {},
+    })
   })
 })
 

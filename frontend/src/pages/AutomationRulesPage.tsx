@@ -14,12 +14,14 @@ import {
   applySingleRule,
 } from '@/api/rules'
 import { fetchTags } from '@/api/tags'
+import type { UserTaskSchedule } from '@/api/tasks'
 import type { AutomationRule, RuleSportTupleConditionValue } from '@/api/types'
 import { ApiError } from '@/api/client'
 import type { ApplyResult, DryRunAllResult, DryRunSingleResult } from '@/api/rules'
 import RuleEditor from '@/components/RuleEditor'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
+import { sameId, scheduleName, useRuleTargetSchedules } from '@/lib/ruleSchedules'
 import { sportDetailLabel, sportLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -188,11 +190,18 @@ function formatActionParams(
   tags: { id: string; name: string; display_key?: string | null }[] | undefined,
   t: TFunction,
   language: SupportedLanguage,
+  schedules?: UserTaskSchedule[],
 ): string {
   if (!params) return ''
   if (!hasActionLabel(action, t)) return ''
+  if (action === 'run_task') {
+    // Without the list (not loaded yet) the schedule cannot be named, and is not called unknown either.
+    if (!schedules) return ''
+    const schedule = schedules.find(s => sameId(s.id, String(params.schedule_id ?? '')))
+    return schedule ? `"${scheduleName(schedule)}"` : t('automationRules.summary.unknownSchedule')
+  }
   if ((action === 'add_tag' || action === 'remove_tag') && params.tag_id) {
-    const tag = tags?.find(t => t.id === params.tag_id)
+    const tag = tags?.find(t => sameId(t.id, String(params.tag_id)))
     return tag ? `"${displayTagName(tag, t)}"` : String(params.tag_id)
   }
   if (action === 'set_field' && params.field) {
@@ -269,6 +278,7 @@ export default function AutomationRulesPage() {
     queryFn: fetchRules,
   })
 
+  const { schedules: targetSchedules, loaded: schedulesLoaded } = useRuleTargetSchedules()
   const { data: allTags } = useQuery({
     queryKey: ['tags'],
     queryFn: fetchTags,
@@ -280,6 +290,15 @@ export default function AutomationRulesPage() {
     }
   }
 
+  function showSaveError(err: unknown) {
+    addToast({
+      type: 'error',
+      title: t('automationRules.toasts.saveFailed'),
+      message: ruleSaveErrorMessage(err, t),
+      duration: 0,
+    })
+  }
+
   const createMutation = useMutation({
     mutationFn: (data: Partial<AutomationRule>) => createRule(data),
     onSuccess: () => {
@@ -287,6 +306,7 @@ export default function AutomationRulesPage() {
       setCreating(false)
       clearUrlParams()
     },
+    onError: showSaveError,
   })
 
   const updateMutation = useMutation({
@@ -295,6 +315,7 @@ export default function AutomationRulesPage() {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
       setEditingId(null)
     },
+    onError: showSaveError,
   })
 
   const deleteMutation = useMutation({
@@ -466,6 +487,7 @@ export default function AutomationRulesPage() {
                   <RuleCard
                     rule={rule}
                     tags={allTags}
+                    schedules={schedulesLoaded ? targetSchedules : undefined}
                     onEdit={() => setEditingId(rule.id)}
                     onToggle={active => toggleMutation.mutate({ id: rule.id, is_active: active })}
                     onDelete={() => setDeleteConfirmId(rule.id)}
@@ -505,6 +527,7 @@ export default function AutomationRulesPage() {
                   <RuleCard
                     rule={rule}
                     tags={allTags}
+                    schedules={schedulesLoaded ? targetSchedules : undefined}
                     onEdit={() => setEditingId(rule.id)}
                     onToggle={active => toggleMutation.mutate({ id: rule.id, is_active: active })}
                     onDelete={() => setDeleteConfirmId(rule.id)}
@@ -683,6 +706,7 @@ export default function AutomationRulesPage() {
 function RuleCard({
   rule,
   tags,
+  schedules,
   onEdit,
   onToggle,
   onDelete,
@@ -690,6 +714,8 @@ function RuleCard({
 }: {
   rule: AutomationRule
   tags?: { id: string; name: string; display_key?: string | null }[]
+  /** Schedules a "start task" action can name; undefined until they are loaded. */
+  schedules?: UserTaskSchedule[]
   onEdit: () => void
   onToggle: (active: boolean) => void
   onDelete: () => void
@@ -810,7 +836,7 @@ function RuleCard({
                 const actStr = branch.actions
                   .map(
                     a =>
-                      `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language)})`,
+                      `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language, schedules)})`,
                   )
                   .join(', ')
                 const prefix =
@@ -848,13 +874,14 @@ function RuleCard({
                   {rule.actions
                     .map(
                       a =>
-                        `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language)})`,
+                        `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language, schedules)})`,
                     )
                     .join(', ')}
                 </span>
               </div>
             </>
           )}
+          {rule.last_warning_code && <RuleWarning rule={rule} />}
         </div>
 
         {!isReadonlySystem && (
@@ -946,6 +973,57 @@ function RuleCard({
             )}
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Reason a rule could not be saved. The server's 400 for a start-job action
+ * that points at a schedule the user cannot use gets its own localized text;
+ * other errors show the server's detail, like a failed delete.
+ */
+function ruleSaveErrorMessage(err: unknown, t: TFunction): string {
+  if (err instanceof ApiError) {
+    const detail = typeof err.json?.detail === 'string' ? err.json.detail : err.body
+    if (err.status === 400 && detail.includes('invalid rule reference: task_schedule')) {
+      return t('automationRules.toasts.scheduleUnavailable')
+    }
+    return detail
+  }
+  return err instanceof Error ? err.message : t('tagsPage.unknownError')
+}
+
+/** Codes of rule warnings that have their own text under `automationRules.warnings`. */
+const RULE_WARNING_CODES = ['gear_reference_invalid', 'task_not_found', 'task_disabled', 'task_not_startable'] as const
+
+/** Localized text of a rule warning by its code; unknown codes get a generic text. */
+function ruleWarningText(code: string, t: TFunction): string {
+  return (RULE_WARNING_CODES as readonly string[]).includes(code)
+    ? t(`automationRules.warnings.${code}`)
+    : t('automationRules.warnings.unknown')
+}
+
+/**
+ * The last warning a rule raised when it ran, by code (the server's own
+ * message is German-only and not shown) with the time it was raised.
+ */
+function RuleWarning({ rule }: { rule: AutomationRule }) {
+  const { t, i18n } = useTranslation()
+  if (!rule.last_warning_code) return null
+  const at = rule.last_warning_at ? new Date(rule.last_warning_at) : null
+  const time =
+    at && !Number.isNaN(at.getTime())
+      ? at.toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
+      : null
+  return (
+    <div
+      role="status"
+      className="mt-2 rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+    >
+      <span>{ruleWarningText(rule.last_warning_code, t)}</span>
+      {time && (
+        <span className="ml-2 text-xs opacity-80 tabular-nums">{t('automationRules.card.warningAt', { time })}</span>
       )}
     </div>
   )

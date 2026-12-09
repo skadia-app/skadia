@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func newTasksUserTestEnv(t *testing.T) *tasksUserTestEnv {
 	cat.Register(tasks.Definition{Key: env.userKey, Run: noop, MaxRuntime: time.Minute,
 		Scope: tasks.ScopeUser, UserSchedulable: true, Resource: tasks.ResourceUserBulk,
 		MinInterval: 7 * 24 * time.Hour, EventMinInterval: 24 * time.Hour,
-		ScheduleKinds: []string{tasks.KindOnce, tasks.KindCalendar}, EventKeys: []string{env.event}})
+		ScheduleKinds: []string{tasks.KindOnce, tasks.KindCalendar, tasks.KindManual}, EventKeys: []string{env.event}})
 	cat.Register(tasks.Definition{Key: env.sysKey, Run: noop, MaxRuntime: time.Minute})
 	e, err := tasks.New(pool, tasks.Config{
 		WorkerID:    prefix,
@@ -360,4 +361,38 @@ func TestTasksUserDB_PreviewUsesCallerZone(t *testing.T) {
 	}
 	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules/preview", `{"timing":{"kind":"calendar","frequency":"yearly"}}`)
 	wantTasksUserError(t, "invalid timing", rec, http.StatusBadRequest, tasks.ErrCodeInvalidTiming)
+}
+
+// A manual schedule is created without a next time, previews no run times
+// and is listed with kind manual; GET /tasks offers the kind.
+func TestTasksUserDB_ManualSchedule(t *testing.T) {
+	env := newTasksUserTestEnv(t)
+	h := env.as(env.addUser("UTC"))
+	rec := doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules/preview", `{"timing":{"kind":"manual"}}`)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"next_runs":[]}` {
+		t.Fatalf("preview: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doTasksUser(t, h, http.MethodPost, "/api/v1/task-schedules",
+		`{"task_key":"`+env.userKey+`","params":{},"timing":{"kind":"manual","interval_seconds":600}}`)
+	var s tasks.Schedule
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &s) != nil {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.Timing != (tasks.Timing{Kind: tasks.KindManual}) || s.NextRunAt != nil || !s.Enabled {
+		t.Fatalf("created = %+v", s)
+	}
+	rec = doTasksUser(t, h, http.MethodGet, "/api/v1/tasks", "")
+	var list []tasks.UserTaskInfo
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil {
+		t.Fatalf("tasks: %d %s", rec.Code, rec.Body.String())
+	}
+	found := false
+	for _, ti := range list {
+		if ti.Key == env.userKey {
+			found = slices.Contains(ti.ScheduleKinds, tasks.KindManual)
+		}
+	}
+	if !found {
+		t.Fatalf("tasks do not offer manual: %s", rec.Body.String())
+	}
 }

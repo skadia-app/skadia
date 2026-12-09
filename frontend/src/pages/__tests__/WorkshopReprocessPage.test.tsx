@@ -551,7 +551,7 @@ describe('WorkshopReprocessPage planning', () => {
     await waitFor(() => expect(fetchUserTasksMock).toHaveBeenCalled())
     await userEvent.click(screen.getByRole('button', { name: 'Regelmäßig planen …' }))
 
-    const dialog = await screen.findByRole('dialog', { name: /Neu verarbeiten regelmäßig planen/ })
+    const dialog = await screen.findByRole('dialog', { name: /Neu verarbeiten nach Zeitplan/ })
     const options = within(within(dialog).getByLabelText('Häufigkeit')).getAllByRole('option')
     expect(options.map(o => (o as HTMLOptionElement).value)).toEqual(['weekly', 'monthly'])
     await userEvent.selectOptions(within(dialog).getByLabelText('Häufigkeit'), 'monthly')
@@ -573,6 +573,33 @@ describe('WorkshopReprocessPage planning', () => {
       }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('describes a schedule without a time as started only by rules or by hand', async () => {
+    fetchUserTasksMock.mockResolvedValue([
+      {
+        key: 'activities.recompute',
+        schedule_kinds: ['once', 'calendar', 'manual'],
+        min_interval_s: 7 * 86400,
+        event_min_interval_s: 86400,
+        event_keys: ['geodata.changed'],
+        enabled: true,
+      },
+    ])
+    renderPage()
+    fireEvent.change(screen.getByLabelText('Dateiformat'), { target: { value: 'gpx' } })
+    await waitFor(() => expect(fetchUserTasksMock).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('button', { name: 'Regelmäßig planen …' }))
+
+    const dialog = await screen.findByRole('dialog', { name: /Neu verarbeiten nach Zeitplan/ })
+    expect(within(dialog).getByText(/läuft regelmäßig mit den Einstellungen/)).toBeInTheDocument()
+
+    await userEvent.selectOptions(within(dialog).getByLabelText('Häufigkeit'), 'manual')
+
+    expect(
+      within(dialog).getByText(/hat keinen festen Zeitpunkt\. Sie startet nur, wenn eine Regel/),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/läuft regelmäßig/)).not.toBeInTheDocument()
   })
 
   it('cannot plan without anything to recompute', async () => {

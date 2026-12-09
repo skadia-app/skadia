@@ -178,7 +178,7 @@ func regularNext(s scheduleRow, def *Definition, now time.Time) *time.Time {
 		}
 		return &next
 	}
-	return nil // once
+	return nil // once; manual runs only when requested
 }
 
 func nilIfNull(b []byte) []byte {

@@ -83,8 +83,8 @@ export function pollInterval(active: boolean, failed: boolean, pages = 1): numbe
   return ACTIVE_POLL_MS * Math.max(1, pages)
 }
 
-/** Users edit recurring recomputes weekly or monthly. */
-const USER_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly']
+/** Users edit recurring recomputes weekly or monthly, or leave them to rules and manual starts (where offered). */
+const USER_FREQUENCIES: readonly ScheduleFrequency[] = ['weekly', 'monthly', 'manual']
 
 const secondaryButtonClass =
   'px-2.5 py-1 rounded-lg text-xs font-medium border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap'

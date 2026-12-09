@@ -32,6 +32,7 @@ var automationActionNames = map[string]struct{}{
 	"set_field":      {},
 	"notify":         {},
 	"webhook":        {},
+	"run_task":       {},
 }
 
 var createAutomationRuleInputSchema = json.RawMessage(`{
@@ -94,8 +95,13 @@ var createAutomationRuleInputSchema = json.RawMessage(`{
     "action": {
       "type": "object",
       "properties": {
-        "action": {"type": "string", "enum": ["set_gear", "add_tag", "remove_tag", "set_visibility", "set_sport_type", "set_name", "set_intensity", "set_indoor", "set_electric", "set_virtual", "set_commute", "set_field", "notify", "webhook"]},
-        "params": {"type": "object"}
+        "action": {"type": "string", "enum": ["set_gear", "add_tag", "remove_tag", "set_visibility", "set_sport_type", "set_name", "set_intensity", "set_indoor", "set_electric", "set_virtual", "set_commute", "set_field", "notify", "webhook", "run_task"]},
+        "params": {
+          "type": "object",
+          "properties": {
+            "schedule_id": {"type": "string", "description": "run_task only: id (UUID) of one of the user's own schedules of kind manual, interval or calendar, as shown in the schedule list of the app. Schedule ids cannot be looked up here; ask the user for it."}
+          }
+        }
       },
       "required": ["action", "params"],
       "additionalProperties": false
@@ -172,8 +178,13 @@ var updateAutomationRuleInputSchema = json.RawMessage(`{
     "action": {
       "type": "object",
       "properties": {
-        "action": {"type": "string", "enum": ["set_gear", "add_tag", "remove_tag", "set_visibility", "set_sport_type", "set_name", "set_intensity", "set_indoor", "set_electric", "set_virtual", "set_commute", "set_field", "notify", "webhook"]},
-        "params": {"type": "object"}
+        "action": {"type": "string", "enum": ["set_gear", "add_tag", "remove_tag", "set_visibility", "set_sport_type", "set_name", "set_intensity", "set_indoor", "set_electric", "set_virtual", "set_commute", "set_field", "notify", "webhook", "run_task"]},
+        "params": {
+          "type": "object",
+          "properties": {
+            "schedule_id": {"type": "string", "description": "run_task only: id (UUID) of one of the user's own schedules of kind manual, interval or calendar, as shown in the schedule list of the app. Schedule ids cannot be looked up here; ask the user for it."}
+          }
+        }
       },
       "required": ["action", "params"],
       "additionalProperties": false

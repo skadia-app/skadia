@@ -15,11 +15,17 @@ import (
 type RequestMode int
 
 const (
-	// Automatic is the rule: no window bypass, triggered_by 'task'.
+	// Automatic is the default: no window bypass, triggered_by 'task'.
 	Automatic RequestMode = iota
 	// Manual passes on an admin's request: like run-now without
 	// requested_by and without the RunNow hook.
 	Manual
+	// Rule is a request a rule makes for a schedule of its owner (rule
+	// action run_task): an automatic request — no window bypass, so the
+	// maintenance window and the disk rules apply — that is shown as a run
+	// the owner requested (next_trigger 'manual', requested_by the owner).
+	// A disabled or retired target is refused like a Manual request.
+	Rule
 )
 
 // Request statuses.
@@ -40,18 +46,40 @@ type RequestResult struct {
 // Automatic request leaves a disabled or retired target alone (logged, no
 // error); a Manual one refuses it with a 409 error.
 func (e *Engine) RequestRun(ctx context.Context, builtinKey string, mode RequestMode) (RequestResult, error) {
-	return e.request(ctx, `s.builtin_key = $1`, builtinKey, mode, nil, nil)
+	return e.request(ctx, `s.builtin_key = $1`, builtinKey, mode, nil, "", nil)
 }
 
+// requestCheck runs inside the request transaction on the locked schedule
+// row, before the request's own writes; now is the database clock. An error
+// refuses the request and rolls the transaction back, unless it is a
+// committedRefusal.
+type requestCheck func(ctx context.Context, tx pgx.Tx, s scheduleRow, now time.Time) error
+
+// committedRefusal is a requestCheck answer that refuses the request but
+// keeps what the check wrote in the request transaction: request commits
+// before it returns err.
+type committedRefusal struct{ err error }
+
+func (r *committedRefusal) Error() string { return r.err.Error() }
+func (r *committedRefusal) Unwrap() error { return r.err }
+
 // request applies a run request to the schedule selected by where/arg.
-// check runs on the locked row before any write (run-now rules).
+// check runs on the locked row before any write (run-now rules). A
+// non-empty lockUserID takes the user's schedule lock (lockUser) before the
+// row lock, so that checks across the user's schedules see no concurrent
+// request of another instance.
 func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMode, requestedBy *string,
-	check func(s scheduleRow, now time.Time) error) (RequestResult, error) {
+	lockUserID string, check requestCheck) (RequestResult, error) {
 	tx, err := e.pool.Begin(ctx)
 	if err != nil {
 		return RequestResult{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if lockUserID != "" {
+		if err := lockUser(ctx, tx, lockUserID); err != nil {
+			return RequestResult{}, err
+		}
+	}
 	var now time.Time
 	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, now()
 		FROM task_schedules s WHERE `+where+` FOR UPDATE`, arg), &now)
@@ -79,7 +107,13 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 		return RequestResult{}, conflict(ErrCodeDisabled, "schedule is disabled")
 	}
 	if check != nil {
-		if err := check(s, now); err != nil {
+		if err := check(ctx, tx, s, now); err != nil {
+			if refusal, ok := errors.AsType[*committedRefusal](err); ok {
+				if cerr := tx.Commit(ctx); cerr != nil {
+					return RequestResult{}, cerr
+				}
+				return RequestResult{}, refusal.err
+			}
 			return RequestResult{}, err
 		}
 	}
@@ -90,6 +124,8 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET rerun_requested = true, ignore_window_once = true,
 				requested_by = $2::uuid, updated_at = now() WHERE id = $1::uuid`, s.ID, requestedBy)
 		} else {
+			// Automatic and Rule: without the window bypass the completion
+			// makes the follow-up run a task-triggered one (planCompletion).
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET rerun_requested = true, updated_at = now() WHERE id = $1::uuid`, s.ID)
 		}
 	} else {
@@ -97,6 +133,9 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 		if mode == Manual {
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = now(), next_trigger = 'manual',
 				ignore_window_once = true, requested_by = $2::uuid, updated_at = now() WHERE id = $1::uuid`, s.ID, requestedBy)
+		} else if mode == Rule {
+			_, err = tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = now(), next_trigger = 'manual',
+				requested_by = $2::uuid, updated_at = now() WHERE id = $1::uuid`, s.ID, requestedBy)
 		} else {
 			_, err = tx.Exec(ctx, `UPDATE task_schedules
 				   SET next_run_at = now(),
@@ -171,7 +210,128 @@ func (e *Engine) RunNow(ctx context.Context, scheduleID, requestedBy string) (Re
 	if requestedBy != "" {
 		by = &requestedBy
 	}
-	return e.request(ctx, `s.id = $1::uuid`, scheduleID, Manual, by, tooSoon)
+	return e.request(ctx, `s.id = $1::uuid`, scheduleID, Manual, by, "",
+		func(_ context.Context, _ pgx.Tx, s scheduleRow, now time.Time) error { return tooSoon(s, now) })
+}
+
+// ruleMarkerInterval is the least time between two run requests a rule
+// action makes for one schedule.
+const ruleMarkerInterval = time.Hour
+
+// RuleRunNow requests a run of the user schedule scheduleID for a rule of
+// its owner userID (rule action run_task) as a Rule request: the maintenance
+// window and the disk rules apply, the run is shown with next_trigger
+// 'manual' and requested_by = the owner, no RunNow hook. A rule starts only
+// manual, interval and calendar schedules. Everything below runs in one
+// transaction under the owner's schedule lock and the schedule's row lock,
+// so that concurrent rule calls on several schedules of one task, on this
+// instance or another, request one run:
+//
+//   - The schedule must be enabled (ErrCodeDisabled) and not retired
+//     (ErrCodeRetired); its kind is checked again (ErrCodeRunNowNotOffered).
+//   - At most one request per schedule and hour: the request sets the
+//     schedule's last_rule_triggered_at when the last mark is older than the
+//     hour; otherwise the answer is ErrCodeRuleMarker and nothing is written.
+//     Callers skip that answer silently.
+//   - MinInterval/4 since the last start of the schedule and since the
+//     owner's last start of the task by any schedule; and no schedule of the
+//     owner and task, this one included, that is requested or due within that
+//     gap (also when the gap is zero: then a schedule due now). A refusal
+//     here is ErrCodeTooSoon (429) and keeps the hourly mark.
+//
+// The mark is rolled back with the request on a technical error. A schedule
+// that is not the user's own user schedule, or is the hidden schedule of a
+// direct start, is ErrCodeNotFound; a once or event schedule
+// ErrCodeRunNowNotOffered; a task this server does not offer users
+// ErrCodeUnknownTask, one its configuration switched off ErrCodeTaskDisabled.
+func (e *Engine) RuleRunNow(ctx context.Context, userID, scheduleID string) (RequestResult, error) {
+	if !isUUID(userID) {
+		return RequestResult{}, notFound(ErrCodeNotFound)
+	}
+	s, _, err := e.loadSchedule(ctx, scheduleID)
+	if err != nil {
+		return RequestResult{}, err
+	}
+	// Scope, owner and the direct-start marker never change; kind, enabled
+	// and retired are checked again under the lock.
+	if s.Scope != ScopeUser || s.UserID == nil || *s.UserID != userID || s.Interactive {
+		return RequestResult{}, notFound(ErrCodeNotFound)
+	}
+	if err := ruleTargetKind(s); err != nil {
+		return RequestResult{}, err
+	}
+	def, ok := e.cat.Lookup(s.TaskKey)
+	if !ok || !userSchedulable(def) {
+		return RequestResult{}, conflict(ErrCodeUnknownTask, "task %q is not known to this server", s.TaskKey)
+	}
+	if def.Enabled != nil {
+		if ok, reason := def.Enabled(); !ok {
+			return RequestResult{}, conflict(ErrCodeTaskDisabled, "task is switched off by the server configuration: %s", reason)
+		}
+	}
+	gap := max(def.MinInterval/4, 0)
+	tooSoon := func(reason string) error {
+		return &committedRefusal{err: &Error{Class: ClassTooManyRequests, Code: ErrCodeTooSoon,
+			Message: "last run started too recently",
+			Details: map[string]any{"min_gap_s": int64(gap.Seconds()), "conflict": reason}}}
+	}
+	check := func(ctx context.Context, tx pgx.Tx, s scheduleRow, now time.Time) error {
+		if err := ruleTargetKind(s); err != nil {
+			return err
+		}
+		var marked bool
+		err := tx.QueryRow(ctx, `
+			UPDATE task_schedules SET last_rule_triggered_at = now()
+			 WHERE id = $1::uuid
+			   AND (last_rule_triggered_at IS NULL OR last_rule_triggered_at < now() - make_interval(secs => $2))
+			RETURNING true`, s.ID, ruleMarkerInterval.Seconds()).Scan(&marked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &Error{Class: ClassTooManyRequests, Code: ErrCodeRuleMarker,
+				Message: "a rule requested a run of this schedule within the last hour"}
+		}
+		if err != nil {
+			return fmt.Errorf("rule request marker: %w", err)
+		}
+		if gap > 0 {
+			if s.LastRunAt != nil && now.Sub(*s.LastRunAt) < gap {
+				return tooSoon("last_run")
+			}
+			var last *time.Time
+			if err := tx.QueryRow(ctx, `SELECT max(started_at) FROM background_jobs WHERE task_key = $1 AND user_id = $2`,
+				s.TaskKey, userID).Scan(&last); err != nil {
+				return err
+			}
+			if last != nil && now.Sub(*last) < gap {
+				return tooSoon("last_run")
+			}
+		}
+		var pending bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM task_schedules
+			                WHERE scope = 'user' AND user_id = $1::uuid AND task_key = $2
+			                  AND enabled AND NOT retired
+			                  AND (rerun_requested OR next_run_at <= now() + make_interval(secs => $3)))`,
+			userID, s.TaskKey, gap.Seconds()).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return tooSoon("pending_request")
+		}
+		return nil
+	}
+	return e.request(ctx, `s.id = $1::uuid`, scheduleID, Rule, &userID, userID, check)
+}
+
+// ruleTargetKind refuses the schedule kinds a rule does not start: an event
+// schedule runs when its event arrives, and a rule-started run would consume
+// a once schedule's fixed date.
+func ruleTargetKind(s scheduleRow) error {
+	switch s.Timing.Kind {
+	case KindManual, KindInterval, KindCalendar:
+		return nil
+	default:
+		return conflict(ErrCodeRunNowNotOffered, "a rule starts only manual, interval and calendar schedules")
+	}
 }
 
 // AdminRunNow is POST /task-schedules/{id}/run-now: system scope only.

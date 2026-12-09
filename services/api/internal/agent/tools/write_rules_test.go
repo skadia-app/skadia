@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -245,4 +247,107 @@ func ruleWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedT
 			}, nil
 		}},
 	})
+}
+
+// run_task is a known action in the allowlist and in both tool schemas,
+// which describe its schedule_id as an id the user provides.
+func TestAutomationRuleToolsOfferRunTask(t *testing.T) {
+	if _, ok := automationActionNames["run_task"]; !ok {
+		t.Fatal("run_task missing from automationActionNames")
+	}
+	for name, schema := range map[string]json.RawMessage{"create": createAutomationRuleInputSchema, "update": updateAutomationRuleInputSchema} {
+		var decoded struct {
+			Defs struct {
+				Action struct {
+					Properties struct {
+						Action struct {
+							Enum []string `json:"enum"`
+						} `json:"action"`
+						Params struct {
+							Properties struct {
+								ScheduleID struct {
+									Description string `json:"description"`
+								} `json:"schedule_id"`
+							} `json:"properties"`
+						} `json:"params"`
+					} `json:"properties"`
+				} `json:"action"`
+			} `json:"$defs"`
+		}
+		if err := json.Unmarshal(schema, &decoded); err != nil {
+			t.Fatalf("%s schema: %v", name, err)
+		}
+		enum := decoded.Defs.Action.Properties.Action.Enum
+		if !slices.Contains(enum, "run_task") || len(enum) != len(automationActionNames) {
+			t.Fatalf("%s action enum = %v", name, enum)
+		}
+		if d := decoded.Defs.Action.Properties.Params.Properties.ScheduleID.Description; !strings.Contains(d, "ask the user") {
+			t.Fatalf("%s schedule_id description = %q", name, d)
+		}
+	}
+}
+
+// insertRuleToolSchedule inserts a user schedule of userID with kind and
+// interactive and returns its id.
+func insertRuleToolSchedule(t *testing.T, pool *pgxpool.Pool, userID, kind string, interactive bool) string {
+	t.Helper()
+	var eventKey, runAt any
+	switch kind {
+	case "event":
+		eventKey = "rule.tool.changed"
+	case "once":
+		runAt = time.Now().Add(48 * time.Hour)
+	}
+	var id string
+	if err := pool.QueryRow(context.Background(), `
+		INSERT INTO task_schedules (task_key, scope, user_id, kind, event_key, run_at, interactive)
+		VALUES ('agenttools.rule_target', 'user', $1::uuid, $2, $3, $4, $5) RETURNING id::text`,
+		userID, kind, eventKey, runAt, interactive).Scan(&id); err != nil {
+		t.Fatalf("insert schedule: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM task_schedules WHERE id = $1::uuid`, id) })
+	return id
+}
+
+// A run_task rule saved through the tool must name the caller's own,
+// startable schedule; the shared write check refuses the others.
+func TestCreateAutomationRuleWriteToolChecksRunTaskSchedule(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := insertActivityToolUser(t, pool)
+	other := insertActivityToolUser(t, pool)
+	envelope := ruleWriteEnvelope(t, pool, userID, "create_automation_rule")
+	var system string
+	if err := pool.QueryRow(context.Background(), `
+		INSERT INTO task_schedules (task_key, scope, kind) VALUES ('agenttools.rule_target', 'system', 'manual') RETURNING id::text`).Scan(&system); err != nil {
+		t.Fatalf("insert system schedule: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM task_schedules WHERE id = $1::uuid`, system)
+	})
+
+	run := func(scheduleID string) (any, error) {
+		t.Helper()
+		sessionID, callID := uuid.NewString(), "call-run-task-"+uuid.NewString()[:8]
+		args := []byte(`{"name":"Start","trigger_event":"on_import","conditions":[],"actions":[{"action":"run_task","params":{"schedule_id":"` + scheduleID + `"}}]}`)
+		req := ToolExecutionRequest{UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: "create_automation_rule", Args: args}
+		if _, err := envelope.PrepareConfirmation(context.Background(), req); err != nil {
+			return nil, err
+		}
+		confirmEnvelopeTool(t, envelope, sessionID, callID)
+		return envelope.ExecuteConfirmed(context.Background(), req)
+	}
+	if _, err := run(insertRuleToolSchedule(t, pool, userID, "manual", false)); err != nil {
+		t.Fatalf("own manual schedule: %v", err)
+	}
+	for name, id := range map[string]string{
+		"foreign":     insertRuleToolSchedule(t, pool, other, "manual", false),
+		"system":      system,
+		"interactive": insertRuleToolSchedule(t, pool, userID, "once", true),
+		"event":       insertRuleToolSchedule(t, pool, userID, "event", false),
+		"unknown":     uuid.NewString(),
+	} {
+		if _, err := run(id); !errors.Is(err, database.ErrInvalidRuleReference) {
+			t.Errorf("%s schedule: err = %v, want ErrInvalidRuleReference", name, err)
+		}
+	}
 }

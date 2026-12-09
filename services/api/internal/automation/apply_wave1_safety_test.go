@@ -30,15 +30,20 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 	actions := []rules.Action{{Action: "webhook", Params: json.RawMessage(`{"url":"https://hooks.example.com/x"}`)}}
 	for _, trigger := range []string{"", "on_manual_apply"} {
 		// db is never touched for webhook-only actions.
-		applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, trigger)
+		applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: trigger})
 	}
 	time.Sleep(50 * time.Millisecond)
 	if got := sent.Load(); got != 0 {
 		t.Fatalf("webhooks sent for bulk/manual apply = %d, want 0", got)
 	}
 
-	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, "on_import")
+	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"})
 	waitFor(t, "webhook delivery on import", func() bool { return sent.Load() == 1 })
+
+	// A re-evaluation after a lift correction keeps firing webhooks.
+	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
+		applyContext{trigger: "on_enrichment_complete", reapply: true})
+	waitFor(t, "webhook delivery on a re-apply", func() bool { return sent.Load() == 2 })
 }
 
 func TestSystemRuleSpecByType(t *testing.T) {
