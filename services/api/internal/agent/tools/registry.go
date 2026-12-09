@@ -119,6 +119,9 @@ type Tool struct {
 	// Replay says whether the tool's results may be sent to the model again
 	// in later turns of the session.
 	Replay ReplayPolicy
+	// Impact classifies a write tool for write-trust levels. Register fills
+	// it from toolImpacts when unset.
+	Impact Impact
 }
 
 // ReplayPolicy controls whether a tool's results are replayed in later turns.
@@ -267,6 +270,11 @@ func (r *Registry) Register(t *Tool) {
 	}
 	if t.Requires == nil {
 		t.Requires = slices.Clone(toolDependencies[t.Name])
+	}
+	if !t.Impact.Classified() && t.Permission != PermissionRead {
+		if impact, ok := toolImpacts[t.Name]; ok {
+			t.Impact = impact
+		}
 	}
 	r.tools[t.Name] = t
 }

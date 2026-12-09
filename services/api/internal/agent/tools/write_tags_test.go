@@ -23,7 +23,11 @@ func TestWriteTagToolsMetadata(t *testing.T) {
 		if tool == nil {
 			t.Fatalf("write tool %q was not registered", name)
 		}
-		if tool.Permission != PermissionWriteSafe || !tool.RequiresConfirmation || !tool.IsUserOwned {
+		wantPermission := PermissionWriteSafe
+		if name == "delete_tag" {
+			wantPermission = PermissionWriteDestructive
+		}
+		if tool.Permission != wantPermission || !tool.RequiresConfirmation || !tool.IsUserOwned {
 			t.Fatalf("unexpected write metadata for %s: %#v", name, tool)
 		}
 	}
