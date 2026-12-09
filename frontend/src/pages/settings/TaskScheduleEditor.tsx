@@ -1,28 +1,41 @@
 // Dialog for editing one task schedule: timing, enabled switch and the
 // parameters the task declares. Shows the next three runs from the server.
-import { useEffect, useId, useMemo, useState } from 'react'
+// Admins edit any schedule through the admin API; users edit or create their
+// own schedules through the user API (`client="user"`), with the task's
+// minimum rhythm applied and without the admin-only parameter fields.
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ModalShell } from '@/components/ui/ModalShell'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import {
-  previewTaskSchedule,
-  updateTaskSchedule,
+  adminTaskScheduleClient,
+  userTaskErrorText,
+  userTaskScheduleClient,
   type MaintenanceWindow,
   type ScheduleParams,
   type TaskDefinition,
   type TaskSchedule,
+  type UpdateTaskScheduleRequest,
+  type UserScheduleParams,
+  type UserTaskInfo,
+  type UserTaskSchedule,
 } from '@/api/tasks'
 import {
   buildSchedulePatch,
   buildTiming,
+  defaultScheduleForm,
   formFromTiming,
+  frequencyKind,
   initialParams,
+  meetsMinInterval,
   nextMatchingDay,
   offeredFrequencies,
+  SCHEDULE_FREQUENCIES,
   startsOutsideWindow,
   supportedTimeZones,
   timingEditable,
+  type FrequencyOptions,
   type ScheduleForm,
   type ScheduleFormError,
   type ScheduleFrequency,
@@ -43,41 +56,109 @@ const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100 disabled:opacity-50'
 const labelClass = 'block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1'
 
-export interface TaskScheduleEditorProps {
-  schedule: TaskSchedule
-  task: TaskDefinition | undefined
-  /** Default zone for a schedule without one (`tasks.timezone`). */
+/** A schedule a user is about to create: its task and the params it will run with. */
+export interface NewUserSchedule {
+  task_key: string
+  params: UserScheduleParams
+  label?: string
+}
+
+interface EditorBaseProps {
+  /** Default zone for a schedule without one (`tasks.timezone`, or the user's zone). */
   defaultZone: string
   /** Maintenance window and its zone; the note shows only when it applies to the task. */
-  maintenanceWindow: MaintenanceWindow | null
-  windowZone: string
-  windowApplies: boolean
+  maintenanceWindow?: MaintenanceWindow | null
+  windowZone?: string
+  windowApplies?: boolean
+  /**
+   * Frequencies the editor may offer at most, e.g. weekly and monthly for a
+   * user's recompute. The schedule's own frequency always stays selectable.
+   */
+  frequencies?: readonly ScheduleFrequency[]
+  /** Heading; defaults to "edit schedule". */
+  title?: string
+  /** Shown under the task name, e.g. what the new schedule will cover. */
+  description?: ReactNode
+  /** Extra text of the success toast. */
+  savedMessage?: string
   onClose: () => void
+}
+
+/** Admin editor of an existing schedule (system or user scope). */
+export interface AdminScheduleEditorProps extends EditorBaseProps {
+  client?: 'admin'
+  schedule: TaskSchedule
+  task: TaskDefinition | undefined
   onSaved: (schedule: TaskSchedule) => void
 }
 
+/** User editor of one of the user's schedules, or of a new one (`draft`). */
+export type UserScheduleEditorProps = EditorBaseProps & {
+  client: 'user'
+  task: UserTaskInfo | undefined
+  onSaved: (schedule: UserTaskSchedule) => void
+} & ({ schedule: UserTaskSchedule; draft?: undefined } | { schedule?: undefined; draft: NewUserSchedule })
+
+export type TaskScheduleEditorProps = AdminScheduleEditorProps | UserScheduleEditorProps
+
 type PreviewState = { status: 'idle' | 'loading' | 'error' } | { status: 'ok'; runs: string[] }
 
-export default function TaskScheduleEditor({
-  schedule,
-  task,
-  defaultZone,
-  maintenanceWindow,
-  windowZone,
-  windowApplies,
-  onClose,
-  onSaved,
-}: TaskScheduleEditorProps) {
+/**
+ * Frequency a new schedule starts with: the first of `frequencies` (or of
+ * all) whose timing kind the task offers and whose rhythm keeps the minimum.
+ */
+function draftFrequency(
+  task: Pick<TaskDefinition, 'schedule_kinds'> | undefined,
+  minIntervalS: number,
+  frequencies: readonly ScheduleFrequency[] | undefined,
+): ScheduleFrequency {
+  const pool = frequencies && frequencies.length > 0 ? frequencies : SCHEDULE_FREQUENCIES
+  const kinds = task?.schedule_kinds
+  const offered = pool.find(f => {
+    const kind = frequencyKind(f)
+    if (kinds && kinds.length > 0 && !kinds.includes(kind)) return false
+    return (
+      kind !== 'calendar' ||
+      meetsMinInterval({ kind, frequency: f as 'daily' | 'weekly' | 'monthly', every: 1 }, minIntervalS)
+    )
+  })
+  return offered ?? pool[0]
+}
+
+export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
+  const {
+    defaultZone,
+    maintenanceWindow = null,
+    windowZone = defaultZone,
+    windowApplies = false,
+    frequencies,
+    title,
+    description,
+    savedMessage,
+    onClose,
+  } = props
   const { t } = useTranslation()
   const { addToast } = useToast()
   const idBase = useId()
-  const editable = timingEditable(schedule)
-  const name = getTaskLabel(schedule.task_key)
+  const schedule = props.schedule
+  const draft = props.client === 'user' ? props.draft : undefined
+  const taskKey = schedule?.task_key ?? draft?.task_key ?? ''
+  const editable = schedule ? timingEditable(schedule) : true
+  const name = getTaskLabel(taskKey)
+  // Users must keep the task's minimum rhythm; admin schedules have none.
+  const minIntervalS = props.client === 'user' ? (props.task?.min_interval_s ?? 0) : 0
+  const previewTiming = props.client === 'user' ? userTaskScheduleClient.preview : adminTaskScheduleClient.preview
 
-  const [form, setForm] = useState<ScheduleForm>(() => formFromTiming(schedule.timing, defaultZone))
-  const [anchorTouched, setAnchorTouched] = useState(Boolean(schedule.timing.anchor))
-  const [enabled, setEnabled] = useState(schedule.enabled)
-  const [params, setParams] = useState<ScheduleParams>(() => initialParams(schedule, task))
+  const [form, setForm] = useState<ScheduleForm>(() =>
+    schedule
+      ? formFromTiming(schedule.timing, defaultZone)
+      : { ...defaultScheduleForm(defaultZone), frequency: draftFrequency(props.task, minIntervalS, frequencies) },
+  )
+  const [anchorTouched, setAnchorTouched] = useState(Boolean(schedule?.timing.anchor))
+  const [enabled, setEnabled] = useState(schedule?.enabled ?? true)
+  const [params, setParams] = useState<ScheduleParams>(() =>
+    props.client === 'user' ? {} : initialParams(props.schedule, props.task),
+  )
   const [showErrors, setShowErrors] = useState(false)
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' })
@@ -87,7 +168,8 @@ export default function TaskScheduleEditor({
     return all.includes(form.timezone) ? all : [form.timezone, ...all]
   }, [form.timezone])
 
-  const built = useMemo(() => buildTiming(form), [form])
+  const timingOptions = useMemo<FrequencyOptions>(() => (minIntervalS > 0 ? { minIntervalS } : {}), [minIntervalS])
+  const built = useMemo(() => buildTiming(form, timingOptions), [form, timingOptions])
   const errors: ScheduleFormError[] = built.ok ? [] : built.errors
   const timingKey = built.ok ? JSON.stringify(built.timing) : null
 
@@ -100,7 +182,7 @@ export default function TaskScheduleEditor({
     let cancelled = false
     setPreview({ status: 'loading' })
     const handle = setTimeout(() => {
-      previewTaskSchedule(JSON.parse(timingKey))
+      previewTiming(JSON.parse(timingKey))
         .then(res => {
           if (!cancelled) setPreview({ status: 'ok', runs: (res?.next_runs ?? []).slice(0, 3) })
         })
@@ -112,7 +194,7 @@ export default function TaskScheduleEditor({
       cancelled = true
       clearTimeout(handle)
     }
-  }, [editable, timingKey])
+  }, [editable, timingKey, previewTiming])
 
   function update(patch: Partial<ScheduleForm>) {
     setForm(prev => {
@@ -142,26 +224,68 @@ export default function TaskScheduleEditor({
     maintenanceWindow !== null &&
     startsOutsideWindow(new Date(windowNoteRun), maintenanceWindow, windowZone)
 
+  function saveFailedText(err: unknown): string {
+    if (props.client === 'user') {
+      const text = userTaskErrorText(err)
+      if (text) return t(text.key, text.params)
+    }
+    return getTaskApiErrorText(err)
+  }
+
+  /** Saves through the API of the editor's client; null when nothing was sent. */
+  async function save(): Promise<'invalid' | 'unchanged' | 'saved'> {
+    if (props.client === 'user') {
+      if (props.draft) {
+        if (!built.ok) return 'invalid'
+        const { task_key, params: draftParams, label } = props.draft
+        const created = await userTaskScheduleClient.create({
+          task_key,
+          params: draftParams,
+          timing: built.timing,
+          ...(label ? { label } : {}),
+        })
+        props.onSaved(created)
+        return 'saved'
+      }
+      // Users change timing and the enabled switch only; their params stay as planned.
+      const result = buildSchedulePatch(
+        { ...props.schedule, params: null },
+        undefined,
+        { form, enabled, params: {} },
+        defaultZone,
+        timingOptions,
+      )
+      if (!result.ok) return 'invalid'
+      const patch: UpdateTaskScheduleRequest<UserScheduleParams> = {}
+      if (result.patch.timing) patch.timing = result.patch.timing
+      if (result.patch.enabled !== undefined) patch.enabled = result.patch.enabled
+      if (Object.keys(patch).length === 0) return 'unchanged'
+      props.onSaved(await userTaskScheduleClient.update(props.schedule.id, patch))
+      return 'saved'
+    }
+    const result = buildSchedulePatch(props.schedule, props.task, { form, enabled, params }, defaultZone)
+    if (!result.ok) return 'invalid'
+    if (Object.keys(result.patch).length === 0) return 'unchanged'
+    props.onSaved(await adminTaskScheduleClient.update(props.schedule.id, result.patch))
+    return 'saved'
+  }
+
   async function handleSave() {
-    const result = buildSchedulePatch(schedule, task, { form, enabled, params }, defaultZone)
-    if (!result.ok) {
-      setShowErrors(true)
-      return
-    }
-    if (Object.keys(result.patch).length === 0) {
-      onClose()
-      return
-    }
     setSaving(true)
     try {
-      const saved = await updateTaskSchedule(schedule.id, result.patch)
-      addToast({ type: 'success', title: t('tasks.editor.saved') })
-      onSaved(saved)
+      const outcome = await save()
+      if (outcome === 'invalid') {
+        setShowErrors(true)
+      } else if (outcome === 'unchanged') {
+        onClose()
+      } else {
+        addToast({ type: 'success', title: t('tasks.editor.saved'), message: savedMessage })
+      }
     } catch (err) {
       addToast({
         type: 'error',
         title: t('tasks.editor.saveFailed'),
-        message: getTaskApiErrorText(err),
+        message: saveFailedText(err),
         duration: 0,
       })
     } finally {
@@ -176,8 +300,10 @@ export default function TaskScheduleEditor({
       </p>
     ) : null
 
+  // Parameter fields are an admin tool; users plan with the params they chose on their page.
+  const paramFields = props.client === 'user' ? [] : (props.task?.param_fields ?? [])
   const isCalendar = form.frequency === 'daily' || form.frequency === 'weekly' || form.frequency === 'monthly'
-  const timingSource = getTaskTimingSource(schedule.task_key)
+  const timingSource = getTaskTimingSource(taskKey)
 
   return (
     <ModalShell
@@ -188,9 +314,12 @@ export default function TaskScheduleEditor({
     >
       <div className="space-y-5">
         <div id={`${idBase}-title`}>
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('tasks.editor.title')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+            {title ?? t('tasks.editor.title')}
+          </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{name}</p>
         </div>
+        {description && <div className="text-sm text-neutral-600 dark:text-neutral-300">{description}</div>}
 
         {editable ? (
           <fieldset className="space-y-4">
@@ -205,12 +334,15 @@ export default function TaskScheduleEditor({
                 value={form.frequency}
                 onChange={e => update({ frequency: e.target.value as ScheduleFrequency })}
               >
-                {offeredFrequencies(task, form.frequency).map(f => (
-                  <option key={f} value={f}>
-                    {t(`tasks.editor.frequencies.${f}`)}
-                  </option>
-                ))}
+                {offeredFrequencies(props.task, form.frequency, timingOptions)
+                  .filter(f => f === form.frequency || !frequencies || frequencies.includes(f))
+                  .map(f => (
+                    <option key={f} value={f}>
+                      {t(`tasks.editor.frequencies.${f}`)}
+                    </option>
+                  ))}
               </select>
+              {errorText('belowMinInterval')}
             </div>
 
             {form.frequency === 'interval' && (
@@ -439,20 +571,20 @@ export default function TaskScheduleEditor({
           </fieldset>
         ) : (
           <p className="rounded-lg bg-neutral-50 dark:bg-neutral-800/50 p-3 text-sm text-neutral-700 dark:text-neutral-300">
-            {schedule.timing.kind === 'event'
+            {schedule?.timing.kind === 'event'
               ? t('tasks.editor.eventTiming')
               : (timingSource ?? t('tasks.editor.lockedTiming'))}
           </p>
         )}
 
-        {(task?.param_fields ?? []).length > 0 && (
+        {paramFields.length > 0 && (
           <fieldset className="space-y-3">
             <legend className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
               {t('tasks.editor.params')}
             </legend>
-            {(task?.param_fields ?? []).map(field => {
+            {paramFields.map(field => {
               const id = `${idBase}-p-${field.key}`
-              const label = getTaskParamLabel(schedule.task_key, field.key)
+              const label = getTaskParamLabel(taskKey, field.key)
               if (field.kind === 'bool') {
                 return (
                   <div key={field.key} className="flex items-center justify-between gap-3">
@@ -481,7 +613,7 @@ export default function TaskScheduleEditor({
                   >
                     {(field.options ?? []).map(option => (
                       <option key={option} value={option}>
-                        {getTaskParamOptionLabel(schedule.task_key, field.key, option)}
+                        {getTaskParamOptionLabel(taskKey, field.key, option)}
                       </option>
                     ))}
                   </select>
@@ -491,21 +623,23 @@ export default function TaskScheduleEditor({
           </fieldset>
         )}
 
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('tasks.editor.enabled')}</span>
-            <Toggle
-              size="sm"
-              checked={schedule.required ? true : enabled}
-              onChange={setEnabled}
-              disabled={schedule.required}
-              aria-label={t('tasks.editor.enabled')}
-            />
+        {schedule && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('tasks.editor.enabled')}</span>
+              <Toggle
+                size="sm"
+                checked={schedule.required ? true : enabled}
+                onChange={setEnabled}
+                disabled={schedule.required}
+                aria-label={t('tasks.editor.enabled')}
+              />
+            </div>
+            {schedule.required && (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('tasks.editor.requiredHint')}</p>
+            )}
           </div>
-          {schedule.required && (
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('tasks.editor.requiredHint')}</p>
-          )}
-        </div>
+        )}
 
         <div className="flex justify-end gap-2 pt-2">
           <button

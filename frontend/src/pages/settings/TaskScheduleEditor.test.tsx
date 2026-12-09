@@ -3,19 +3,30 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import type { TaskDefinition, TaskSchedule } from '@/api/tasks'
+import type { TaskDefinition, TaskSchedule, UserTaskInfo, UserTaskSchedule } from '@/api/tasks'
 import TaskScheduleEditor from './TaskScheduleEditor'
 
 const mocks = vi.hoisted(() => ({
   previewTaskSchedule: vi.fn(),
   updateTaskSchedule: vi.fn(),
+  createUserTaskSchedule: vi.fn(),
+  updateUserTaskSchedule: vi.fn(),
+  previewUserTaskSchedule: vi.fn(),
   addToast: vi.fn(),
 }))
 
 vi.mock('@/api/tasks', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/tasks')>()),
-  previewTaskSchedule: mocks.previewTaskSchedule,
-  updateTaskSchedule: mocks.updateTaskSchedule,
+  adminTaskScheduleClient: {
+    create: vi.fn(),
+    update: mocks.updateTaskSchedule,
+    preview: mocks.previewTaskSchedule,
+  },
+  userTaskScheduleClient: {
+    create: mocks.createUserTaskSchedule,
+    update: mocks.updateUserTaskSchedule,
+    preview: mocks.previewUserTaskSchedule,
+  },
 }))
 
 vi.mock('@/lib/toast', () => ({
@@ -267,5 +278,195 @@ describe('TaskScheduleEditor', () => {
     mocks.previewTaskSchedule.mockResolvedValue({ next_runs: ['2026-12-14T12:00:00Z'] })
     renderEditor(sched(), task, true)
     expect(await screen.findByText('Arbeit beginnt im Wartungsfenster ab 00:00 (UTC)')).toBeInTheDocument()
+  })
+})
+
+const WEEK_S = 7 * 86400
+
+const userTask: UserTaskInfo = {
+  key: 'activities.recompute',
+  schedule_kinds: ['once', 'calendar'],
+  min_interval_s: WEEK_S,
+  event_min_interval_s: 86400,
+  event_keys: ['geodata.changed'],
+  enabled: true,
+}
+
+function userSched(overrides: Partial<UserTaskSchedule> = {}): UserTaskSchedule {
+  return {
+    ...sched(),
+    id: 'mine',
+    task_key: 'activities.recompute',
+    builtin: false,
+    params: { sport_types: ['cycling'], scope: ['climbs'] },
+    timing: { kind: 'calendar', frequency: 'monthly', every: 1, day: 1, time: '03:00', timezone: 'Europe/Berlin' },
+    ...overrides,
+  }
+}
+
+const draft = { task_key: 'activities.recompute', params: { sport_types: ['running'], scope: ['climbs'] } }
+
+function frequencyOptions(): string[] {
+  return within(screen.getByLabelText('Häufigkeit'))
+    .getAllByRole('option')
+    .map(o => (o as HTMLOptionElement).value)
+}
+
+describe('TaskScheduleEditor for users', () => {
+  beforeEach(() => {
+    mocks.previewTaskSchedule.mockReset()
+    mocks.updateTaskSchedule.mockReset()
+    mocks.previewUserTaskSchedule.mockReset()
+    mocks.previewUserTaskSchedule.mockResolvedValue({ next_runs: ['2026-12-14T02:00:00Z'] })
+    mocks.createUserTaskSchedule.mockReset()
+    mocks.createUserTaskSchedule.mockImplementation(async req => ({ ...userSched(), ...req, id: 'new' }))
+    mocks.updateUserTaskSchedule.mockReset()
+    mocks.updateUserTaskSchedule.mockImplementation(async (_id: string, patch: Partial<UserTaskSchedule>) => ({
+      ...userSched(),
+      ...patch,
+    }))
+    mocks.addToast.mockReset()
+  })
+
+  function renderDraft(extra: { frequencies?: ('weekly' | 'monthly')[]; task?: UserTaskInfo } = {}) {
+    const onSaved = vi.fn()
+    render(
+      <TaskScheduleEditor
+        client="user"
+        draft={draft}
+        task={extra.task ?? userTask}
+        frequencies={extra.frequencies}
+        defaultZone="Europe/Berlin"
+        title="Neu verarbeiten regelmäßig planen"
+        savedMessage="Du findest den Zeitplan in der Werkstatt."
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    )
+    return { onSaved }
+  }
+
+  it('creates a weekly schedule with the given params through the user API', async () => {
+    const { onSaved } = renderDraft({ frequencies: ['weekly', 'monthly'] })
+    expect(screen.getByRole('dialog', { name: /Neu verarbeiten regelmäßig planen/ })).toBeInTheDocument()
+    expect(frequencyOptions()).toEqual(['weekly', 'monthly'])
+    expect((screen.getByLabelText('Häufigkeit') as HTMLSelectElement).value).toBe('weekly')
+    // A new schedule is enabled; the switch belongs to existing schedules only.
+    expect(screen.queryByRole('switch', { name: 'Aktiv' })).not.toBeInTheDocument()
+    await waitFor(() => expect(mocks.previewUserTaskSchedule).toHaveBeenCalled())
+    expect(mocks.previewTaskSchedule).not.toHaveBeenCalled()
+
+    await userEvent.selectOptions(screen.getByLabelText('Wochentag'), '3')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() =>
+      expect(mocks.createUserTaskSchedule).toHaveBeenCalledWith({
+        task_key: 'activities.recompute',
+        params: { sport_types: ['running'], scope: ['climbs'] },
+        timing: {
+          kind: 'calendar',
+          frequency: 'weekly',
+          every: 1,
+          weekday: 3,
+          time: '03:00',
+          timezone: 'Europe/Berlin',
+        },
+      }),
+    )
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }))
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'success',
+        title: 'Zeitplan gespeichert',
+        message: 'Du findest den Zeitplan in der Werkstatt.',
+      }),
+    )
+    expect(mocks.updateTaskSchedule).not.toHaveBeenCalled()
+  })
+
+  it('leaves out frequencies shorter than the task allows', () => {
+    renderDraft()
+    // Daily runs more often than once a week; interval is not a kind the task offers.
+    expect(frequencyOptions()).toEqual(['once', 'weekly', 'monthly'])
+  })
+
+  it('offers only the frequencies that keep the minimum rhythm', () => {
+    renderDraft({ frequencies: ['weekly', 'monthly'], task: { ...userTask, min_interval_s: 14 * 86400 } })
+    expect(frequencyOptions()).toEqual(['monthly'])
+    expect((screen.getByLabelText('Häufigkeit') as HTMLSelectElement).value).toBe('monthly')
+  })
+
+  it('refuses a rhythm below the minimum before sending it', async () => {
+    render(
+      <TaskScheduleEditor
+        client="user"
+        schedule={userSched({
+          timing: { kind: 'calendar', frequency: 'weekly', every: 1, weekday: 1, time: '03:00', timezone: 'UTC' },
+        })}
+        task={{ ...userTask, min_interval_s: 14 * 86400 }}
+        defaultZone="UTC"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText('Dieser Rhythmus ist zu kurz. Wähle zum Beispiel wöchentlich oder monatlich.'),
+    ).toBeInTheDocument()
+    expect(mocks.updateUserTaskSchedule).not.toHaveBeenCalled()
+  })
+
+  it('names the limit when the server refuses another schedule', async () => {
+    mocks.createUserTaskSchedule.mockRejectedValue(
+      new ApiError(409, '', { error: 'schedule_limit', message: 'english', details: { limit: 10 } }),
+    )
+    renderDraft({ frequencies: ['weekly', 'monthly'] })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Zeitplan konnte nicht gespeichert werden',
+          message: 'Du kannst höchstens 10 Aufgaben planen. Lösche eine, bevor du eine neue planst.',
+          duration: 0,
+        }),
+      ),
+    )
+  })
+
+  it('changes only timing and the switch of an existing schedule', async () => {
+    const onSaved = vi.fn()
+    render(
+      <TaskScheduleEditor
+        client="user"
+        schedule={userSched()}
+        task={userTask}
+        frequencies={['weekly', 'monthly']}
+        defaultZone="UTC"
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    )
+    expect(screen.getByRole('dialog', { name: /Zeitplan bearbeiten/ })).toBeInTheDocument()
+    const day = screen.getByLabelText('Tag im Monat')
+    await userEvent.clear(day)
+    await userEvent.type(day, '15')
+    await userEvent.click(screen.getByRole('switch', { name: 'Aktiv' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.updateUserTaskSchedule).toHaveBeenCalledWith('mine', {
+        timing: {
+          kind: 'calendar',
+          frequency: 'monthly',
+          every: 1,
+          day: 15,
+          time: '03:00',
+          timezone: 'Europe/Berlin',
+        },
+        enabled: false,
+      }),
+    )
+    expect(onSaved).toHaveBeenCalled()
+    expect(mocks.updateTaskSchedule).not.toHaveBeenCalled()
   })
 })
