@@ -123,7 +123,6 @@ func (h *Handler) detectInputForGate() capabilities.DetectInput {
 	input.StorageMode = h.Config.StorageMode
 	input.StorageBackend = h.Config.StorageBackend
 	input.BRouterURL = h.Config.BRouterURL
-	input.MartinURL = h.martinBaseURL()
 	input.BadRouterProfilesKnown = h.Config.BadRouterProfilesKnown
 	input.BadRouterProfilesConfigured = h.Config.BadRouterProfilesConfigured
 	input.BadRouterProfilesAvailable = h.Config.BadRouterProfilesAvailable
