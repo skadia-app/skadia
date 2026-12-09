@@ -1323,7 +1323,7 @@
       "decompressingChunks": "Descompresión de chunks",
       "multisport": "Procesando multisport",
       "summarize": "Resumen",
-      "landmarks": "Preprocesamiento de landmarks",
+      "landmarks": "Preprocesamiento de los puntos de referencia",
       "brouterDynamic": "Procesando BRouter",
       "discipline": "Procesando disciplina",
       "region": "Procesando región",
@@ -10207,8 +10207,8 @@
       "empty_other": "({{count}} sin datos)",
       "failed_one": "({{count}} fallida)",
       "failed_other": "({{count}} fallidas)",
-      "outdated_one": "({{count}} obsoleta)",
-      "outdated_other": "({{count}} obsoletas)"
+      "outdated_one": "({{count}} desactualizada)",
+      "outdated_other": "({{count}} desactualizadas)"
     },
     "state": {
       "ok": "actualizada",
@@ -10853,7 +10853,7 @@
     },
     "derivedSettings": {
       "rebuildLabel": "Reconstruir datos derivados",
-      "rebuildHint": "Cuándo se reconstruyen los datos de enrutamiento y del entorno obsoletos. Cambia la hora de la ejecución mensual en Tareas.",
+      "rebuildHint": "Cuándo se reconstruyen los datos de enrutamiento y del entorno desactualizados. Cambia la hora de la ejecución mensual en Tareas.",
       "rebuild": {
         "manual": "Solo manualmente",
         "monthly": "Mensualmente",
