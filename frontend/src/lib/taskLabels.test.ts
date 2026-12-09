@@ -280,6 +280,34 @@ describe('getFailure', () => {
     )
   })
 
+  it('names the area and the reason of a refused planned change', () => {
+    const failure = getFailure({
+      message_code: 'geodata.errors.planned_change_refused',
+      params: {
+        label: 'Europe',
+        area_id: 'area-eu',
+        kind: 'catalog',
+        region_id: 'europe',
+        reason: 'requirement_missing',
+        feature: 'routing_brouter',
+        requires: 'osm_data',
+      },
+      error: 'planned change of area area-eu: requirement missing',
+    })
+    expect(failure?.text).toBe(
+      'Die geplante Änderung am Gebiet „Europa“ war nicht möglich. „Routenplanung (BRouter)“ braucht „Kartendaten“. Wähle „Kartendaten“ dazu oder entferne „Routenplanung (BRouter)“.',
+    )
+    expect(
+      getFailure({
+        message_code: 'geodata.errors.planned_change_refused',
+        params: { label: 'My section', kind: 'bbox', reason: 'something_new' },
+        error: null,
+      })?.text,
+    ).toBe(
+      'Die geplante Änderung am Gebiet „My section“ war nicht möglich. Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen.',
+    )
+  })
+
   it('never parses the stored error', () => {
     // A code at the start of the error is no message code: the general text stands, the error is the detail.
     expect(getFailure({ message_code: null, params: null, error: rawError })).toEqual({
