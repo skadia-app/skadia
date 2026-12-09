@@ -478,11 +478,15 @@ export default function AreaDialog({
   const offersRemoval = mode === 'add' && !!timeZone
   const removeOn = offersRemoval && removeLater && removeDateValid ? removeDate : null
 
-  /** Plans the removal of a new area; a refusal is reported, the area stays. */
-  const planRemoval = async (id: string, label: string) => {
-    if (!removeOn) return
+  /**
+   * Plans the removal of a new area; a refusal is reported, the area stays.
+   * True when the removal is planned (or none was asked for).
+   */
+  const planRemoval = async (id: string, label: string): Promise<boolean> => {
+    if (!removeOn) return true
     try {
       await planGeoAreaChange(id, { date: removeOn, delete: true })
+      return true
     } catch (err) {
       addToast({
         type: 'warning',
@@ -490,23 +494,25 @@ export default function AreaDialog({
         message: geodataApiErrorText(err),
         duration: 0,
       })
+      return false
     }
   }
 
   const saveMutation = useMutation({
-    mutationFn: async (): Promise<{ count: number; warnings: string[] }> => {
+    mutationFn: async (): Promise<{ count: number; warnings: string[]; removalsPlanned: boolean }> => {
       const override = plan && !plan.ok && ignoreDisk ? { ignore_disk_check: true } : {}
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
         const created = await createGeoArea({ ...rectangleBody(), ...override })
-        await planRemoval(created.id, rectName)
+        const removalsPlanned = await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
-        return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)) }
+        return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)), removalsPlanned }
       }
       if (mode === 'add') {
         if (regionIds.length === 0) throw new Error('no region')
         // One request per region, in order; the first refusal stops the rest.
         const created: string[] = []
+        let removalsPlanned = true
         for (const id of regionIds) {
           let createdArea: GeoArea
           try {
@@ -515,15 +521,15 @@ export default function AreaDialog({
             throw new AddRegionError(id, created, err)
           }
           created.push(id)
-          await planRemoval(createdArea.id, regionLabel(id))
+          if (!(await planRemoval(createdArea.id, regionLabel(id)))) removalsPlanned = false
         }
-        return { count: created.length, warnings: [] }
+        return { count: created.length, warnings: [], removalsPlanned }
       }
       if (!area) throw new Error('no area')
       await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
-      return { count: 1, warnings: [] }
+      return { count: 1, warnings: [], removalsPlanned: true }
     },
-    onSuccess: ({ count, warnings }) => {
+    onSuccess: ({ count, warnings, removalsPlanned }) => {
       invalidateAreas()
       addToast({
         type: 'success',
@@ -533,7 +539,10 @@ export default function AreaDialog({
               ? t('geodata.dialog.addedMany', { count })
               : t('geodata.dialog.added')
             : t('geodata.dialog.saved'),
-        ...(removeOn ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) } : {}),
+        // Only when every removal is planned; a refused one has its own warning.
+        ...(removeOn && removalsPlanned
+          ? { message: t('geodata.dialog.removalPlanned', { date: formatDay(removeOn) }) }
+          : {}),
       })
       if (warnings.length > 0) {
         addToast({
