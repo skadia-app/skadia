@@ -11,6 +11,14 @@ const (
 	// ForeignTextNone is the user's own data: names and texts entered in
 	// Skadia, titles and descriptions from the user's own connected accounts
 	// and imported files, instance configuration, and computed values.
+	//
+	// Place names on the user's own activities (placeNameColumns) also count
+	// as "none", although they come from boundary data or an optional
+	// reverse geocoder. This is a deliberate exception to the map-data rule
+	// below: marking every activity read as external would turn automatic
+	// confirmation off for almost every session. The residual risk is
+	// accepted; the names are bounded by sanitizePlaceName before they reach
+	// the model.
 	ForeignTextNone ForeignText = "none"
 	// ForeignTextExternal is text written by third parties: document and
 	// photo content, results of external services (geocoding, weather), names
