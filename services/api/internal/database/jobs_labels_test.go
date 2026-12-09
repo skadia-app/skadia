@@ -29,6 +29,7 @@ var knownJobTypes = []string{
 	"segment_matching",
 	"activity_recompute",
 	"activity_recompute_all",
+	"activity_derived_refresh",
 	"activity_re_enrich",
 	"backfill_activity_enrichments",
 	"recompute_multisport",
