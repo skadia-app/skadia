@@ -54,6 +54,10 @@ type PreparedAction struct {
 	Status          ActionStatus
 	Caller          CallerContext
 	Response        <-chan agent.ConfirmResponse
+	// Impact is the resolved impact of the prepared write
+	// (Tool.WriteImpactFor over the prepared arguments). It is set only for
+	// a pending action.
+	Impact agent.WriteImpact
 }
 
 type ActionStatusResult struct {
@@ -129,6 +133,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 				Status:        ActionStatusPending,
 				Caller:        callerFromDetail(pending.Metadata),
 				Response:      response,
+				Impact:        tool.WriteImpactFor(preparedPayload.Args),
 			}, nil
 		}
 		return &PreparedAction{
@@ -171,6 +176,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		Status:        ActionStatusPending,
 		Caller:        req.Caller,
 		Response:      response,
+		Impact:        tool.WriteImpactFor(preparedPayload.Args),
 	}, nil
 }
 
