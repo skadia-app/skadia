@@ -489,6 +489,55 @@ func (db *DB) DeleteHWDevice(ctx context.Context, userID, id string) (bool, erro
 	return true, nil
 }
 
+// DeleteOrphanDevices deletes the devices of every user that no activity
+// records with (recording_device_id) and no activity sensor references,
+// and returns how many it deleted. A value decision can still name such a
+// device as its rule device (the activity's recording device changed
+// since); the foreign key clears that reference, so those activities are
+// queued for a re-check in the same transaction, as DeleteHWDevice does.
+func (db *DB) DeleteOrphanDevices(ctx context.Context) (int64, error) {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan devices: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// The row locks keep a concurrent writer from linking a device between
+	// the selection and the delete (its foreign key check waits, then
+	// fails on the deleted row).
+	rows, err := tx.Query(ctx, `
+		SELECT d.id::text FROM devices d
+		WHERE NOT EXISTS (SELECT 1 FROM activities a WHERE a.recording_device_id = d.id)
+		  AND NOT EXISTS (SELECT 1 FROM activity_sensors s WHERE s.device_id = d.id)
+		ORDER BY d.id
+		FOR UPDATE OF d`)
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan devices: select: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan devices: select: %w", err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	recheckUsers, err := enqueueValueRecheckTx(ctx, tx, true, `
+		SELECT d.activity_id FROM activity_value_decisions d
+		 WHERE d.rule_device_id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan devices (queue re-check): %w", err)
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM devices WHERE id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan devices: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("delete orphan devices: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return tag.RowsAffected(), nil
+}
+
 // ListDeviceActivities returns paginated activities for a hardware device.
 // For recorder devices it queries activities.recording_device_id;
 // for sensor devices it queries via activity_sensors.device_id.
