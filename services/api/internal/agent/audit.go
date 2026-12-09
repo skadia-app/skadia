@@ -51,13 +51,19 @@ func (w *AuditWriter) Complete(ctx context.Context, userID string, id int64, sta
 }
 
 func (w *AuditWriter) CompletePending(ctx context.Context, userID string, id int64, status string, detail json.RawMessage) error {
+	return w.CompletePendingWithSource(ctx, userID, id, status, "", detail)
+}
+
+// CompletePendingWithSource completes a pending audit row with its
+// confirmation source (see ConfirmSource*); "" stores NULL.
+func (w *AuditWriter) CompletePendingWithSource(ctx context.Context, userID string, id int64, status, source string, detail json.RawMessage) error {
 	tx, err := w.beginAuditTx(ctx, userID, "", "")
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	if err := w.DB.CompletePendingAudit(ctx, tx, id, status, detail); err != nil {
+	if err := w.DB.CompletePendingAuditWithSource(ctx, tx, id, status, source, detail); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

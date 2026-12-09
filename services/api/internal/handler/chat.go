@@ -556,6 +556,10 @@ type persistedToolCall struct {
 	// are removed from the messages API (see clientToolCalls).
 	ModelArgs   json.RawMessage `json:"model_args,omitempty"`
 	ModelResult string          `json:"model_result,omitempty"`
+	// NotExecuted marks a call that never reached the tool runtime (see
+	// agent.SSEEvent.NotExecuted); the write-trust check skips it. Removed
+	// from the messages API like the replay fields.
+	NotExecuted bool `json:"not_executed,omitempty"`
 }
 
 type persistedLoadedTools struct {
@@ -577,6 +581,9 @@ type persistedConfirmation struct {
 	ExpiresAtISO  string         `json:"expires_at_iso,omitempty"`
 	Status        string         `json:"status"` // confirmed, declined, expired
 	Reason        string         `json:"reason,omitempty"`
+	// Source is set for writes confirmed without a click (auto_single,
+	// auto_all, auto_session); user confirmations leave it empty.
+	Source string `json:"source,omitempty"`
 }
 
 type persistedChatMetadata struct {
@@ -718,6 +725,18 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	}
 }
 
+// upsertConfirmation replaces the confirmation with the same tool call ID or
+// appends entry. Callers hold s.mu.
+func (s *chatPersistSink) upsertConfirmation(entry persistedConfirmation) {
+	for i := range s.confirmations {
+		if s.confirmations[i].ToolCallID == entry.ToolCallID && entry.ToolCallID != "" {
+			s.confirmations[i] = entry
+			return
+		}
+	}
+	s.confirmations = append(s.confirmations, entry)
+}
+
 func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 	s.mu.Lock()
 	switch event.Type {
@@ -755,13 +774,22 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		if event.ToolCallID != "" {
 			for i := len(s.toolCalls) - 1; i >= 0; i-- {
 				if s.toolCalls[i].ID == event.ToolCallID {
+					// A not-executed result only completes its own call event;
+					// it never relabels a call that has a result (a reused
+					// call ID), which is stored as a new entry instead.
+					if event.NotExecuted && (s.toolCalls[i].Tool != event.Tool || s.toolCalls[i].Result != "") {
+						break
+					}
 					s.toolCalls[i].Result = summary
 					s.toolCalls[i].ModelResult = modelResult
+					s.toolCalls[i].NotExecuted = event.NotExecuted
 					updated = true
 					break
 				}
 			}
 		} else {
+			// Matched by name only, the call cannot be tied to this result
+			// for sure, so it is never marked as not executed.
 			for i := len(s.toolCalls) - 1; i >= 0; i-- {
 				if s.toolCalls[i].Tool == event.Tool && s.toolCalls[i].Result == "" {
 					s.toolCalls[i].Result = summary
@@ -780,6 +808,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 				Step:        event.ToolStep,
 				ModelArgs:   append(json.RawMessage(nil), event.ModelArgs...),
 				ModelResult: modelResult,
+				NotExecuted: event.NotExecuted,
 			})
 		}
 	case agent.EventToolConfirmRequest:
@@ -787,7 +816,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		if event.ExpiresAt != nil && !event.ExpiresAt.IsZero() {
 			expiresISO = event.ExpiresAt.UTC().Format(time.RFC3339)
 		}
-		entry := persistedConfirmation{
+		s.upsertConfirmation(persistedConfirmation{
 			ToolCallID:    event.ToolCallID,
 			Tool:          event.Tool,
 			Summary:       event.Summary,
@@ -795,18 +824,17 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			Preview:       event.Preview,
 			ExpiresAtISO:  expiresISO,
 			Status:        "pending",
-		}
-		replaced := false
-		for i := range s.confirmations {
-			if s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
-				s.confirmations[i] = entry
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			s.confirmations = append(s.confirmations, entry)
-		}
+		})
+	case agent.EventToolAutoConfirmed:
+		s.upsertConfirmation(persistedConfirmation{
+			ToolCallID:    event.ToolCallID,
+			Tool:          event.Tool,
+			Summary:       event.Summary,
+			SummaryParams: event.SummaryParams,
+			Preview:       event.Preview,
+			Status:        "confirmed",
+			Source:        event.ConfirmationSource,
+		})
 	case agent.EventToolConfirmed:
 		updated := false
 		for i := len(s.confirmations) - 1; i >= 0; i-- {
@@ -989,11 +1017,37 @@ func chatHistoryPayload(history []*model.ChatMessage, currentMessage string) []a
 		item := agent.ChatHistoryMessage{Role: m.Role, Content: m.Content}
 		if m.Role == "assistant" {
 			item.ToolSteps = historyToolSteps(m.ToolCalls)
+			item.ToolCalls = historyToolCalls(m.ToolCalls)
 		}
 		historyPayload = append(historyPayload, item)
 	}
 	return historyPayload
 }
+
+// historyToolCalls returns every stored tool call of an assistant message,
+// with or without a step, by name and public arguments. Unreadable stored
+// calls yield an unknown tool, which the agent treats as third-party text.
+func historyToolCalls(raw json.RawMessage) []agent.HistoryToolCall {
+	if len(raw) == 0 {
+		return nil
+	}
+	var calls []persistedToolCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return []agent.HistoryToolCall{{Tool: unreadableHistoryTool}}
+	}
+	out := make([]agent.HistoryToolCall, 0, len(calls))
+	for _, call := range calls {
+		args := call.ModelArgs
+		if len(args) == 0 {
+			args = call.Args
+		}
+		out = append(out, agent.HistoryToolCall{Tool: call.Tool, Args: args, NotExecuted: call.NotExecuted})
+	}
+	return out
+}
+
+// unreadableHistoryTool names stored tool calls that cannot be decoded.
+const unreadableHistoryTool = "unreadable_stored_tool_call"
 
 // historyToolSteps groups the stored tool calls of an assistant message by
 // step for replay. Calls without a step number are left out; the agent drops
@@ -1015,7 +1069,7 @@ func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
 		if _, seen := byStep[call.Step]; !seen {
 			steps = append(steps, call.Step)
 		}
-		byStep[call.Step] = append(byStep[call.Step], agent.HistoryToolCall{Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult})
+		byStep[call.Step] = append(byStep[call.Step], agent.HistoryToolCall{Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult, NotExecuted: call.NotExecuted})
 	}
 	slices.Sort(steps)
 	out := make([][]agent.HistoryToolCall, 0, len(steps))
@@ -1025,9 +1079,9 @@ func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
 	return out
 }
 
-// clientToolCalls removes the fields kept only for replay (model_args,
-// model_result, step) from stored tool calls before they are sent to the
-// browser.
+// clientToolCalls removes the fields kept only for replay and the
+// write-trust check (model_args, model_result, step, not_executed) from
+// stored tool calls before they are sent to the browser.
 func clientToolCalls(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
@@ -1040,6 +1094,7 @@ func clientToolCalls(raw json.RawMessage) json.RawMessage {
 		calls[i].Step = 0
 		calls[i].ModelArgs = nil
 		calls[i].ModelResult = ""
+		calls[i].NotExecuted = false
 	}
 	out, err := json.Marshal(calls)
 	if err != nil {
