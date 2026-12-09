@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "BRouter-Segment-Download läuft bereits",
-          "completed": "BRouter-Segmente heruntergeladen",
-          "started": "BRouter-Segment-Download gestartet"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "DEM-Download läuft bereits",
@@ -1463,12 +1454,6 @@
         "failed": "OSM-Update für {{failed_regions}} Regionen fehlgeschlagen",
         "no_regions_patched": "Keine OSM-Regionen gepatcht",
         "started": "OSM-Batch-Update gestartet"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "Tile-Build läuft bereits",
-        "started": "Tile-Build gestartet"
       }
     },
     "storage": {

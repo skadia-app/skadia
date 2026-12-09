@@ -1418,15 +1418,6 @@
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "download": {
-          "already_running": "BRouter segment download is already running",
-          "completed": "BRouter segments downloaded",
-          "started": "BRouter segment download started"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "DEM download is already running",
@@ -1463,12 +1454,6 @@
         "failed": "OSM update failed for {{failed_regions}} regions",
         "no_regions_patched": "No OSM regions were patched",
         "started": "OSM batch update started"
-      }
-    },
-    "routing": {
-      "tiles": {
-        "already_running": "Tile build is already running",
-        "started": "Tile build started"
       }
     },
     "storage": {
