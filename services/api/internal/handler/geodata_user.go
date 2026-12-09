@@ -23,7 +23,8 @@ type AvailableGeodataArea struct {
 }
 
 // ListAvailableAreas returns the areas this server provides with the
-// features whose data is in place (geodata.AvailableFeatures): a refresh, a
+// features whose data is in place (geodata.AvailableFeatures; offline_map
+// once the area's tiles are served, geodata.OfflineAreaStates): a refresh, a
 // reimport or a failed step does not hide data that is still served. cells
 // is the bbox rounded outward to whole degrees. Areas being deleted and
 // areas without any available feature are left out. Reachable with a
@@ -48,9 +49,15 @@ func (g *GeodataHandler) ListAvailableAreas(w http.ResponseWriter, r *http.Reque
 		writeGeodataError(w, r, err)
 		return
 	}
+	offline, err := geodata.OfflineAreaStates(ctx, g.DB, areas)
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	ready := geodata.OfflineReady(offline)
 	out := make([]AvailableGeodataArea, 0, len(areas))
 	for _, a := range areas {
-		fs := geodata.AvailableFeatures(a, arts)
+		fs := geodata.AvailableFeatures(a, arts, ready)
 		if len(fs) == 0 {
 			continue
 		}

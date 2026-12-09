@@ -102,8 +102,11 @@ type GeodataAreaView struct {
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 	GeodataAreaNaming
-	BBox           geodata.BBox                    `json:"bbox"`
-	Features       []string                        `json:"features"`
+	BBox     geodata.BBox `json:"bbox"`
+	Features []string     `json:"features"`
+	// OfflineDetail is the detail level (max zoom) of offline_map; null
+	// without the feature.
+	OfflineDetail  *int                            `json:"offline_detail"`
 	Categories     []string                        `json:"categories"`
 	CategoriesAll  []string                        `json:"categories_all"`
 	AutoUpdate     bool                            `json:"auto_update"`
@@ -174,6 +177,7 @@ type areaViewInputs struct {
 	period    *int64                                           // shortest refresh period, seconds
 	outdated  map[string]map[geodata.CellKind]int              // outdated cells per area and kind
 	planned   map[string][]geodata.PlannedChange               // pending planned changes per area
+	offline   map[string]geodata.OfflineAreaState              // offline map state per area with offline_map
 }
 
 // areaViews returns the views of the areas with the given ids (every area
@@ -267,6 +271,9 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 	}
 	in.period = g.refreshPeriod(ctx)
 	if in.planned, err = geodata.ListPlannedChanges(ctx, g.DB, areas); err != nil {
+		return in, err
+	}
+	if in.offline, err = geodata.OfflineAreaStates(ctx, g.DB, areas); err != nil {
 		return in, err
 	}
 	return in, nil
@@ -550,6 +557,10 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 		NextAttemptAt:  a.NextAttemptAt,
 		ManualRequest:  a.ManualRequestedAt != nil,
 	}
+	if a.OfflineMaxZoom != nil {
+		d := *a.OfflineMaxZoom
+		v.OfflineDetail = &d
+	}
 	if working {
 		id := *a.WorkingJobID
 		v.WorkingJobID = &id
@@ -576,7 +587,9 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 	outdated := false
 	for _, f := range a.Features {
 		st := featureStatus(a, f, working, in)
-		if st.State == featureStateOutdated {
+		// The offline map is brought to newer builds by its own moves; an
+		// area whose cells wait for one needs no attention.
+		if st.State == featureStateOutdated && f != geodata.FeatureOfflineMap {
 			outdated = true
 		}
 		v.FeaturesStatus[string(f)] = st
@@ -638,6 +651,9 @@ func areaState(a geodata.Area, working, outdated bool, now time.Time) string {
 
 // featureStatus derives the state and the cell counts of one feature.
 func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewInputs) GeodataFeatureStatus {
+	if f == geodata.FeatureOfflineMap {
+		return offlineFeatureStatus(in.offline[a.ID])
+	}
 	var st GeodataFeatureStatus
 	complete := true
 	if k, ok := f.CellKind(); ok {
@@ -687,6 +703,26 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 		st.State = featureStateOutdated
 	default:
 		st.State = featureStateOK
+	}
+	return st
+}
+
+// offlineFeatureStatus is the feature state of offline_map: built by its
+// own task from the published cells (geodata.OfflineAreaStates), not by
+// the area's runs. The cell counts are those of the area's z6 cells;
+// present cells hold the area's tiles.
+func offlineFeatureStatus(s geodata.OfflineAreaState) GeodataFeatureStatus {
+	st := GeodataFeatureStatus{State: featureStateOK, CellsPresent: s.Present, CellsFailed: s.Failed,
+		CellsTotal: s.Cells}
+	switch s.State {
+	case geodata.OfflineStateWorking:
+		st.State = featureStateWorking
+	case geodata.OfflineStateFailed:
+		st.State = featureStateFailed
+	case geodata.OfflineStatePending:
+		st.State = featureStatePending
+	case geodata.OfflineStateOutdated:
+		st.State = featureStateOutdated
 	}
 	return st
 }

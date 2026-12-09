@@ -31,30 +31,42 @@ func TestAvailableFeatures(t *testing.T) {
 		return a
 	}
 	all := []Feature{FeatureOSMData, FeatureElevation, FeatureCoverage}
+	withOffline := func(a *Area) { a.Features = append(a.Features, FeatureOfflineMap) }
+	ready := map[string]bool{"test-area": true}
 	for _, tc := range []struct {
-		name string
-		area Area
-		arts map[CellKind]map[string]Artifact
-		want []Feature
+		name  string
+		area  Area
+		arts  map[CellKind]map[string]Artifact
+		ready map[string]bool
+		want  []Feature
 	}{
-		{"everything in place, coverage older than the map data", base(nil), allDEM(ArtifactPresent), all},
-		{"empty cells count as in place", base(nil), allDEM(ArtifactEmpty), all},
+		{"everything in place, coverage older than the map data", base(nil), allDEM(ArtifactPresent), nil, all},
+		{"empty cells count as in place", base(nil), allDEM(ArtifactEmpty), nil, all},
 		{"reimport and refresh pending keep the map data", base(func(a *Area) {
 			a.RequestedOps = []Op{OpReimport, OpRebuild}
 			a.LastError = &ErrorInfo{Code: CodeStepFailed, Step: string(StepOSMImport)}
-		}), allDEM(ArtifactPresent), all},
+		}), allDEM(ArtifactPresent), nil, all},
 		{"never imported", base(func(a *Area) {
 			a.OSMGeneration = 0
 			a.DerivedGeneration = nil
-		}), allDEM(ArtifactPresent), []Feature{FeatureElevation}},
+		}), allDEM(ArtifactPresent), nil, []Feature{FeatureElevation}},
 		{"removal of the map data pending", base(func(a *Area) { a.RequestedOps = []Op{OpRemoveOSM} }),
-			allDEM(ArtifactPresent), []Feature{FeatureElevation, FeatureCoverage}},
-		{"a failed cell", base(nil), allDEM(ArtifactFailed), []Feature{FeatureOSMData, FeatureCoverage}},
-		{"no cell rows", base(nil), nil, []Feature{FeatureOSMData, FeatureCoverage}},
-		{"deletion pending", base(func(a *Area) { a.RequestedOps = []Op{OpDelete} }), allDEM(ArtifactPresent), nil},
+			allDEM(ArtifactPresent), nil, []Feature{FeatureElevation, FeatureCoverage}},
+		{"a failed cell", base(nil), allDEM(ArtifactFailed), nil, []Feature{FeatureOSMData, FeatureCoverage}},
+		{"no cell rows", base(nil), nil, nil, []Feature{FeatureOSMData, FeatureCoverage}},
+		{"deletion pending", base(func(a *Area) { a.RequestedOps = []Op{OpDelete} }), allDEM(ArtifactPresent), nil, nil},
+		{"offline map served", base(withOffline), allDEM(ArtifactPresent), ready, append(slices.Clone(all), FeatureOfflineMap)},
+		{"offline map not served yet", base(withOffline), allDEM(ArtifactPresent), map[string]bool{"other": true}, all},
+		{"offline map without states", base(withOffline), allDEM(ArtifactPresent), nil, all},
+		{"offline map of an area being deleted", base(func(a *Area) {
+			withOffline(a)
+			a.RequestedOps = []Op{OpDelete}
+		}), allDEM(ArtifactPresent), ready, nil},
+		{"map-only area served", Area{ID: "test-area", BBox: box, Features: []Feature{FeatureOfflineMap}}, nil, ready,
+			[]Feature{FeatureOfflineMap}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := AvailableFeatures(tc.area, tc.arts); !slices.Equal(got, tc.want) {
+			if got := AvailableFeatures(tc.area, tc.arts, tc.ready); !slices.Equal(got, tc.want) {
 				t.Errorf("AvailableFeatures = %v, want %v", got, tc.want)
 			}
 		})
