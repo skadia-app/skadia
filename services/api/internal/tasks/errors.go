@@ -18,11 +18,14 @@ const (
 )
 
 // Error is a typed error of the engine's service layer. Code is a stable
-// machine-readable reason (e.g. "not_running", "not_cancellable").
+// machine-readable reason (e.g. "not_running", "not_cancellable"); Details
+// carries the values a client needs to explain it (e.g. {"limit": 10} for
+// schedule_limit), nil when there are none.
 type Error struct {
 	Class   ErrorClass
 	Code    string
 	Message string
+	Details map[string]any
 }
 
 func (e *Error) Error() string {
@@ -89,4 +92,19 @@ const (
 	// ErrCodeKindNotOffered refuses a schedule timing kind the task does not
 	// offer (Definition.ScheduleKinds); 422.
 	ErrCodeKindNotOffered = "schedule_kind_not_offered"
+	// ErrCodeScheduleLimit refuses a user schedule beyond the per-user limit;
+	// 409 with details {"limit"}.
+	ErrCodeScheduleLimit = "schedule_limit"
+	// ErrCodeEventScheduleExists refuses a second event schedule of one
+	// user, task and event key; 409.
+	ErrCodeEventScheduleExists = "event_schedule_exists"
+	// ErrCodeIntervalBelowMinimum refuses a user schedule that would run
+	// more often than the task's MinInterval; 422 with details
+	// {"min_interval_s"}.
+	ErrCodeIntervalBelowMinimum = "interval_below_minimum"
+	// ErrCodeOnceTooClose refuses a user once schedule within MinInterval/4
+	// of the user's last run of the task or of another pending once schedule
+	// of it; 422 with details {"min_gap_s", "conflict": "last_run" |
+	// "pending_once"}.
+	ErrCodeOnceTooClose = "once_too_close"
 )
