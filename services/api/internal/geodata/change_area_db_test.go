@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -392,7 +393,8 @@ func TestChangeArea_AreaGoneOrAddedAgain(t *testing.T) {
 		t.Fatalf("missing area = %v", err)
 	}
 	if n := h.expectNote(NotifyPlannedChangeSkipped, "Planned land", SkipAreaGone); n.Params["area_id"] != "andorra" ||
-		n.Params["kind"] != AreaKindCatalog || n.Params["region_id"] != "andorra" {
+		n.Params["kind"] != AreaKindCatalog || n.Params["region_id"] != "andorra" ||
+		fmt.Sprint(n.Params["iso"]) != "[AD]" || n.Params["label_default"] != false {
 		t.Errorf("params = %v", n.Params)
 	}
 	// Without a planned label the id stands in.
@@ -443,14 +445,18 @@ func TestChangeArea_RefusedChangeFailsWithoutRetry(t *testing.T) {
 			t.Fatalf("%s: message %q", what, h.reporter.code)
 		}
 		want := map[string]any{"label": a.Label, "area_id": a.ID, "kind": a.Kind, "region_id": nil,
-			"reason": reason, "feature": feature, "requires": requires}
+			"label_default": false, "reason": reason, "feature": feature, "requires": requires}
 		n := h.expectNote(NotifyPlannedChangeFailed, a.Label, reason)
 		for k, v := range want {
 			if h.reporter.params[k] != v || n.Params[k] != v {
 				t.Errorf("%s: %s = %v (message) / %v (notification), want %v", what, k, h.reporter.params[k], n.Params[k], v)
 			}
 		}
-		if len(h.reporter.params) != len(want) || len(n.Params) != len(want) {
+		// The test area is no catalogue region: no codes.
+		if fmt.Sprint(h.reporter.params["iso"]) != "[]" || fmt.Sprint(n.Params["iso"]) != "[]" {
+			t.Errorf("%s: iso %v / %v", what, h.reporter.params["iso"], n.Params["iso"])
+		}
+		if len(h.reporter.params) != len(want)+1 || len(n.Params) != len(want)+1 {
 			t.Errorf("%s: params %v / %v", what, h.reporter.params, n.Params)
 		}
 		h.reporter.code, h.reporter.params = "", nil

@@ -84,7 +84,8 @@ func TestChangeAreaNotificationParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := string(raw); got != `{"add_features":["elevation"],"area_id":"andorra","auto_update":true,"delete":false,`+
-		`"kind":"catalog","label":"Testland","reason":null,"region_id":"andorra","remove_features":[]}` {
+		`"iso":["AD"],"kind":"catalog","label":"Testland","label_default":false,"reason":null,"region_id":"andorra",`+
+		`"remove_features":[]}` {
 		t.Fatalf("applied params = %s", got)
 	}
 	// A rectangle has no region; without kind (planned before kinds were
@@ -95,12 +96,25 @@ func TestChangeAreaNotificationParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := string(raw); got != `{"add_features":[],"area_id":"rect-1","auto_update":null,"delete":true,`+
-		`"kind":"bbox","label":"rect-1","reason":"area_gone","region_id":null,"remove_features":[]}` {
+		`"iso":[],"kind":"bbox","label":"rect-1","label_default":false,"reason":"area_gone","region_id":null,`+
+		`"remove_features":[]}` {
 		t.Fatalf("skipped params = %s", got)
 	}
 	old := ChangeAreaParams{AreaID: "andorra", Label: "Andorra"}
-	if got := old.subject().params(); got["kind"] != nil || got["region_id"] != nil {
+	if got := old.subject().params(); got["kind"] != nil || got["region_id"] != nil || got["label_default"] != false ||
+		len(got["iso"].([]string)) != 0 {
 		t.Fatalf("params without kind = %v", got)
+	}
+	// A catalogue area that keeps the region's label names it by default;
+	// without a planned label the region's label stands in.
+	for _, p := range []ChangeAreaParams{
+		{AreaID: "andorra", Label: "Andorra", Kind: AreaKindCatalog},
+		{AreaID: "andorra", Kind: AreaKindCatalog},
+	} {
+		got := p.subject().params()
+		if got["label"] != "Andorra" || got["label_default"] != true || !slices.Equal(got["iso"].([]string), []string{"AD"}) {
+			t.Fatalf("default label: %v", got)
+		}
 	}
 }
 
@@ -139,7 +153,8 @@ func TestChangeAreaRefusalParams(t *testing.T) {
 		got := refusalParams(s, tc.err)
 		if got["reason"] != tc.reason || got["feature"] != tc.feature || got["requires"] != tc.requires ||
 			got["label"] != "Testland" || got["area_id"] != "andorra" || got["kind"] != AreaKindCatalog ||
-			got["region_id"] != "andorra" || len(got) != 7 {
+			got["region_id"] != "andorra" || got["label_default"] != false ||
+			!slices.Equal(got["iso"].([]string), []string{"AD"}) || len(got) != 9 {
 			t.Errorf("%v: params = %v", tc.err, got)
 		}
 	}
