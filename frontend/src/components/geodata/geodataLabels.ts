@@ -11,6 +11,7 @@ import {
   type GeoPlanWarning,
   geodataApiErrorCode,
   geodataApiErrorDetails,
+  geodataApiStatus,
 } from '@/api/geodata'
 import { browserTimeZone, isValidTimeZone, zonedDate } from '@/lib/taskSchedule'
 
@@ -93,16 +94,21 @@ export function earliestPlanDay(now: Date = new Date(), timeZone?: string | null
   return addDays(dayIn(now, timeZone), 1)
 }
 
+/** A calendar day as text, without the year when `withYear` is false (no zone shift). */
+function formatCalendarDay(y: number, m: number, d: number, withYear: boolean): string {
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: withYear ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m - 1, d)))
+}
+
 /** A day `YYYY-MM-DD` as text, e.g. "15.07.2027". */
 export function formatDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number)
   if (![y, m, d].every(Number.isFinite)) return i18n.t('geodata.none')
-  return new Intl.DateTimeFormat(locale(), {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(y, m - 1, d)))
+  return formatCalendarDay(y, m, d, true)
 }
 
 /**
@@ -120,6 +126,51 @@ export function formatPlannedDay(iso: string, timeZone?: string | null, now: Dat
     year: sameYear ? undefined : 'numeric',
     timeZone: zone,
   }).format(at)
+}
+
+/** What a planned change carries about its day. */
+export interface PlannedChangeDay {
+  run_at: string
+  date?: string | null
+  timezone?: string | null
+}
+
+/**
+ * Day of a planned change as text: its planned `date`, else `run_at` in its
+ * own zone or the zone of the tasks; short within the current year. When
+ * no zone is known, the time is shown with the zone it is given in, so the
+ * browser's zone never stands silently for the day.
+ */
+export function formatPlannedChangeDay(
+  change: PlannedChangeDay,
+  tasksZone?: string | null,
+  now: Date = new Date(),
+): string {
+  const zone = knownZone(change.timezone) ?? knownZone(tasksZone)
+  if (change.date && /^\d{4}-\d{2}-\d{2}$/.test(change.date)) {
+    const [y, m, d] = change.date.split('-').map(Number)
+    return formatCalendarDay(y, m, d, String(y) !== dayIn(now, zone).slice(0, 4))
+  }
+  if (zone) return formatPlannedDay(change.run_at, zone, now)
+  const at = new Date(change.run_at)
+  if (Number.isNaN(at.getTime())) return i18n.t('geodata.none')
+  return new Intl.DateTimeFormat(locale(), {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(at)
+}
+
+/** Planned changes in the order they run (by instant, not by the text of `run_at`). */
+export function sortPlannedChanges<T extends { run_at: string }>(changes: readonly T[]): T[] {
+  const at = (c: T) => {
+    const t = Date.parse(c.run_at)
+    return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t
+  }
+  return [...changes].sort((a, b) => at(a) - at(b))
 }
 
 /** Data older than this many days can no longer be patched and gets the age hint. */
@@ -700,6 +751,16 @@ export const DECISION_PLAN_WARNINGS: ReadonlySet<string> = new Set([
 /** Localized text for an error of the geodata admin API (details `{feature, requires}` name the features). */
 export function geodataApiErrorText(err: unknown): string {
   return geodataErrorCodeText(geodataApiErrorCode(err), geodataApiErrorDetails(err))
+}
+
+/**
+ * Why discarding a planned change failed. A 404 means the change is gone (it
+ * ran or was discarded), not the area: older servers answer it with the
+ * general `not_found`.
+ */
+export function discardPlannedChangeErrorText(err: unknown): string {
+  if (geodataApiStatus(err) === 404) return i18n.t('geodata.apiErrors.planned_change_not_found')
+  return geodataApiErrorText(err)
 }
 
 /**

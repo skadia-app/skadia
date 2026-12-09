@@ -10669,7 +10669,9 @@
       "nothing_planned": "La modification ne change rien à la zone.",
       "suggestions_timeout": "Le calcul a pris trop de temps. Réessaie dans quelques minutes.",
       "requirement_missingNamed": "« {{feature}} » nécessite « {{requires}} ». Ajoute « {{requires}} » ou retire « {{feature}} ».",
-      "feature_not_offeredNamed": "Ce serveur ne propose pas « {{feature}} »."
+      "feature_not_offeredNamed": "Ce serveur ne propose pas « {{feature}} ».",
+      "planned_change_not_found": "La modification planifiée n'existe plus. Elle a déjà été exécutée ou abandonnée.",
+      "planned_change_running": "La modification planifiée est en cours d'exécution et ne peut plus être abandonnée."
     },
     "storage": {
       "label": "Stockage :",
@@ -10942,7 +10944,9 @@
         "confirm": "Planifier la suppression le {{date}}"
       },
       "todayState": "Les indications sur les fichiers décrivent l'état d'aujourd'hui.",
-      "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}"
+      "addAndRemoveConfirm": "Ajouter et planifier la suppression le {{date}}",
+      "lineWaiting": "à partir du {{date}} : {{change}} – en attente d'exécution",
+      "discardFailed": "Modification planifiée non abandonnée"
     },
     "prefillInvalid": "L'extrait du lien n'est pas valide. Ajoute la zone avec « Ajouter une région ».",
     "actionErrors": {

@@ -33,6 +33,7 @@ import {
   featureLabel,
   formatBytes,
   formatDateTime,
+  discardPlannedChangeErrorText,
   geodataApiErrorText,
   regionName,
 } from '@/components/geodata/geodataLabels'
@@ -471,14 +472,33 @@ export default function AdminDataSubTab() {
     },
   })
 
+  // The areas are reloaded inside the mutation, also after a refusal: the
+  // button stays locked until the row shows the new state, so a second
+  // click cannot hit a change that is gone.
+  const reloadPlanned = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY }),
+      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] }),
+    ])
   const discardMutation = useMutation({
-    mutationFn: (change: GeoPlannedChange) => discardGeoPlannedChange(change.id),
+    mutationFn: async (change: GeoPlannedChange) => {
+      try {
+        await discardGeoPlannedChange(change.id)
+      } finally {
+        await reloadPlanned()
+      }
+    },
     onSuccess: () => {
       addToast({ type: 'info', title: t('geodata.planned.discarded') })
       invalidate()
-      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] })
     },
-    onError: failed,
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('geodata.planned.discardFailed'),
+        message: discardPlannedChangeErrorText(err),
+        duration: 0,
+      }),
   })
 
   const deleteMutation = useMutation({

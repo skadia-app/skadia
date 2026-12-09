@@ -10669,7 +10669,9 @@
       "nothing_planned": "El cambio no modifica nada de la zona.",
       "suggestions_timeout": "El cálculo tardó demasiado. Inténtalo de nuevo en unos minutos.",
       "requirement_missingNamed": "«{{feature}}» necesita «{{requires}}». Añade «{{requires}}» o quita «{{feature}}».",
-      "feature_not_offeredNamed": "Este servidor no ofrece «{{feature}}»."
+      "feature_not_offeredNamed": "Este servidor no ofrece «{{feature}}».",
+      "planned_change_not_found": "El cambio programado ya no existe. Ya se ha ejecutado o descartado.",
+      "planned_change_running": "El cambio programado se está ejecutando y ya no se puede descartar."
     },
     "storage": {
       "label": "Almacenamiento:",
@@ -10942,7 +10944,9 @@
         "confirm": "Programar el borrado el {{date}}"
       },
       "todayState": "Los datos sobre los archivos describen el estado de hoy.",
-      "addAndRemoveConfirm": "Añadir y programar la eliminación el {{date}}"
+      "addAndRemoveConfirm": "Añadir y programar la eliminación el {{date}}",
+      "lineWaiting": "a partir del {{date}}: {{change}} – pendiente de ejecución",
+      "discardFailed": "Cambio programado no descartado"
     },
     "prefillInvalid": "El recorte del enlace no es válido. Añade la zona con «Añadir región».",
     "actionErrors": {
