@@ -189,6 +189,10 @@ func ParseGeodataDefaults(v string) (GeodataDefaults, error) {
 	return GeodataDefaults{Features: raw.Features, AutoUpdate: *raw.AutoUpdate}, nil
 }
 
+// GeodataRequestsEnabledKey switches area requests on: users may ask the
+// admins for an area only while it is "true" (default "false").
+const GeodataRequestsEnabledKey = "geodata.requests_enabled"
+
 // Settings of the derived geodata: when coverage, routing tiles and segments
 // follow map data updates, and where segments come from.
 const (
@@ -561,6 +565,10 @@ var AllKeys = []KeyDef{
 			_, err := ParseGeodataBRouterMode(v)
 			return err
 		},
+	},
+	{
+		Key: GeodataRequestsEnabledKey, Default: "false", Group: "geodata",
+		Validate: boolString(GeodataRequestsEnabledKey),
 	},
 }
 
