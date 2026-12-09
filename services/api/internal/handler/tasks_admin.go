@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -33,11 +34,21 @@ type TasksAdminService interface {
 
 var _ TasksAdminService = (*tasks.Engine)(nil)
 
+// TasksAdminDBJobs lists the database-internal background jobs.
+// *database.DB implements it.
+type TasksAdminDBJobs interface {
+	ListTimescaleJobs(ctx context.Context) ([]database.TimescaleJob, error)
+}
+
+var _ TasksAdminDBJobs = (*database.DB)(nil)
+
 // TasksAdminHandler serves the admin API of the background job engine under
 // /api/v1/admin. Service nil means the process-wide engine (tasks.Default()),
 // looked up per request because the engine is set up after the router.
 type TasksAdminHandler struct {
 	Service TasksAdminService
+	// DBJobs serves GET /task-db-jobs; nil answers 503.
+	DBJobs TasksAdminDBJobs
 }
 
 // tasksAdminMaxBody bounds request bodies of the admin job API.
@@ -47,6 +58,7 @@ const tasksAdminMaxBody = 1 << 20
 // tasks.Error).
 const (
 	tasksErrEngineUnavailable = "engine_unavailable"
+	tasksErrDBJobsUnavailable = "db_jobs_unavailable"
 )
 
 // Routes registers the routes on r, the router of /api/v1/admin (the
@@ -61,6 +73,7 @@ func (t *TasksAdminHandler) Routes(r chi.Router) {
 	r.Post("/task-schedules/{id}/run-now", t.RunScheduleNow)
 	r.Get("/task-runs", t.ListRuns)
 	r.Post("/task-runs/{id}/cancel", t.CancelRun)
+	r.Get("/task-db-jobs", t.ListDBJobs)
 	r.Get("/task-workers", t.ListWorkers)
 	r.Get("/task-settings", t.GetSettings)
 	r.Put("/task-settings", t.PutSettings)
@@ -84,7 +97,7 @@ func (t *TasksAdminHandler) service(w http.ResponseWriter) TasksAdminService {
 // other error is logged and answered with 500.
 func writeTasksError(w http.ResponseWriter, r *http.Request, err error) {
 	if te, ok := tasks.AsError(err); ok {
-		httputil.WriteMachineError(w, te.HTTPStatus(), te.Code, te.Message, nil)
+		httputil.WriteMachineError(w, te.HTTPStatus(), te.Code, te.Message, te.Details)
 		return
 	}
 	slog.Error("tasks admin: request failed", "error", err, "method", r.Method, "path", r.URL.Path)
@@ -254,7 +267,10 @@ func (t *TasksAdminHandler) PreviewSchedule(w http.ResponseWriter, r *http.Reque
 }
 
 // ListRuns returns engine runs newest first.
-// GET /api/v1/admin/task-runs?task_key=&schedule_id=&status=&include_hidden=&limit=&before=
+// scope=system (default) lists runs of system schedules, scope=user the runs
+// of all users; each user run carries its owner. The default keeps the
+// history free of the users' own runs.
+// GET /api/v1/admin/task-runs?task_key=&schedule_id=&status=&scope=&include_hidden=&limit=&before=
 func (t *TasksAdminHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	svc := t.service(w)
 	if svc == nil {
@@ -266,6 +282,14 @@ func (t *TasksAdminHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 		ScheduleID: q.Get("schedule_id"),
 		Status:     q.Get("status"),
 		Before:     q.Get("before"),
+		Scope:      tasks.ScopeSystem,
+	}
+	if v := q.Get("scope"); v != "" {
+		if v != tasks.ScopeSystem && v != tasks.ScopeUser {
+			writeTasksInvalid(w, "scope must be system or user")
+			return
+		}
+		f.Scope = v
 	}
 	if v := q.Get("include_hidden"); v != "" {
 		b, err := strconv.ParseBool(v)
@@ -316,6 +340,26 @@ func (t *TasksAdminHandler) cancel(w http.ResponseWriter, r *http.Request, param
 		return
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, tasksCancelResponse{Status: "cancel_requested"})
+}
+
+// ListDBJobs returns the database-internal background jobs (read-only); an
+// empty list when the database has no TimescaleDB job views.
+// GET /api/v1/admin/task-db-jobs
+func (t *TasksAdminHandler) ListDBJobs(w http.ResponseWriter, r *http.Request) {
+	if t == nil || t.DBJobs == nil {
+		httputil.WriteMachineError(w, http.StatusServiceUnavailable, tasksErrDBJobsUnavailable,
+			"the database job overview is not available", nil)
+		return
+	}
+	out, err := t.DBJobs.ListTimescaleJobs(r.Context())
+	if err != nil {
+		writeTasksError(w, r, err)
+		return
+	}
+	if out == nil {
+		out = []database.TimescaleJob{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, out)
 }
 
 // ListWorkers returns the registered API processes.

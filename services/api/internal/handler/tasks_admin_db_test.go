@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -106,5 +107,113 @@ func TestTasksAdminDB_ScheduleLifecycle(t *testing.T) {
 	rec = doTasksAdmin(t, h, http.MethodDelete, "/api/v1/admin/task-schedules/"+s.ID, "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("delete again: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTasksAdminDB_ScopeAndOwner(t *testing.T) {
+	e, key := newTasksAdminTestEngine(t)
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	h := tasksAdminTestRouter(&TasksAdminHandler{Service: e}, true)
+
+	userID := uuid.NewString()
+	username := "owner" + strings.ReplaceAll(userID[:8], "-", "")
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username, display_name) VALUES ($1::uuid, $2, 'Test Owner')`,
+		userID, username); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1::uuid`, userID)
+	})
+	var scheduleID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO task_schedules (task_key, scope, user_id, kind, run_at, next_run_at)
+		VALUES ($1, 'user', $2::uuid, 'once', now() + interval '1 day', now() + interval '1 day')
+		RETURNING id::text`, key, userID).Scan(&scheduleID); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []string{userID, tasks.SystemUserID} {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO background_jobs (user_id, job_type, task_key, status, triggered_by, finished_at)
+			VALUES ($1, 'handlertest', $2, 'completed', 'manual', now())`, uid, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type owner struct {
+		ID          string  `json:"id"`
+		Username    string  `json:"username"`
+		DisplayName *string `json:"display_name"`
+	}
+	var runs []struct {
+		Owner *owner `json:"owner"`
+	}
+	get := func(path string, out any) {
+		t.Helper()
+		rec := doTasksAdmin(t, h, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+
+	get("/api/v1/admin/task-runs?task_key="+key, &runs)
+	if len(runs) != 1 || runs[0].Owner != nil {
+		t.Fatalf("default scope must list the system run only, got %+v", runs)
+	}
+	runs = nil
+	get("/api/v1/admin/task-runs?scope=system&task_key="+key, &runs)
+	if len(runs) != 1 || runs[0].Owner != nil {
+		t.Fatalf("scope=system: %+v", runs)
+	}
+	runs = nil
+	get("/api/v1/admin/task-runs?scope=user&task_key="+key, &runs)
+	if len(runs) != 1 || runs[0].Owner == nil || runs[0].Owner.ID != userID ||
+		runs[0].Owner.Username != username || runs[0].Owner.DisplayName == nil || *runs[0].Owner.DisplayName != "Test Owner" {
+		t.Fatalf("scope=user: %+v", runs)
+	}
+
+	var scheds []struct {
+		ID    string `json:"id"`
+		Owner *owner `json:"owner"`
+	}
+	get("/api/v1/admin/task-schedules?scope=user", &scheds)
+	found := false
+	for _, s := range scheds {
+		if s.ID == scheduleID {
+			found = true
+			if s.Owner == nil || s.Owner.ID != userID || s.Owner.Username != username {
+				t.Errorf("schedule owner %+v", s.Owner)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("user schedule %s not listed", scheduleID)
+	}
+}
+
+func TestTasksAdminDB_DBJobs(t *testing.T) {
+	pool := testdb.Open(t)
+	var present bool
+	if err := pool.QueryRow(context.Background(), `SELECT to_regclass('timescaledb_information.jobs') IS NOT NULL`).Scan(&present); err != nil {
+		t.Fatal(err)
+	}
+	h := tasksAdminTestRouter(&TasksAdminHandler{DBJobs: &database.DB{Pool: pool}}, true)
+	rec := doTasksAdmin(t, h, http.MethodGet, "/api/v1/admin/task-db-jobs", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var jobs []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &jobs); err != nil {
+		t.Fatal(err)
+	}
+	if present && len(jobs) == 0 {
+		t.Fatal("expected the built-in database jobs")
+	}
+	if !present && len(jobs) != 0 {
+		t.Fatalf("expected an empty list, got %d", len(jobs))
 	}
 }
