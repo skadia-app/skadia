@@ -21,13 +21,15 @@ func TestMigration_TaskEngine_SchemaAndConstraints(t *testing.T) {
 		if !exists {
 			t.Fatalf("expected table %s", table)
 		}
-		var roSelect bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', $1, 'SELECT')`, table).Scan(&roSelect); err != nil {
-			t.Fatalf("query readonly privilege for %s: %v", table, err)
-		}
-		if roSelect {
-			t.Fatalf("skadia_readonly must NOT have SELECT privilege on %s", table)
-		}
+	}
+	// task_schedules is readable by skadia_readonly since the
+	// task_schedules_user_access migration; task_workers never is.
+	var roSelect bool
+	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', 'task_workers', 'SELECT')`).Scan(&roSelect); err != nil {
+		t.Fatalf("query readonly privilege for task_workers: %v", err)
+	}
+	if roSelect {
+		t.Fatal("skadia_readonly must NOT have SELECT privilege on task_workers")
 	}
 
 	for _, c := range []struct{ table, column string }{
