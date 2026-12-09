@@ -149,6 +149,15 @@ func (s *Server) dropSuperseded(m *Manifest) {
 	}
 }
 
+// Legacy reports the valid legacy archive as the router sees it: the file is
+// looked at at most once per LegacyCheckInterval and validated again only
+// when its size or modification time changed. Other parts of the process
+// (the admin views, the area checks) ask here rather than opening the file
+// on every request.
+func (s *Server) Legacy(ctx context.Context) (LegacyInfo, bool) {
+	return s.legacy.get(ctx)
+}
+
 // Close releases the open archives. Requests still holding an archive keep
 // it readable until they finish.
 func (s *Server) Close() error {
