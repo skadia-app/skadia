@@ -118,6 +118,7 @@ func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Post("/geodata/cleanup", g.Cleanup)
 	r.Delete("/geodata/cleanup", g.WithdrawCleanup)
 	r.Post("/geodata/cleanup-intermediate", g.CleanupIntermediate)
+	r.Delete("/geodata/cleanup-intermediate", g.WithdrawCleanupIntermediate)
 	r.Get("/geodata/defaults", g.GetDefaults)
 	r.Put("/geodata/defaults", g.PutDefaults)
 }
@@ -882,6 +883,10 @@ func (g *GeodataHandler) GetStorage(w http.ResponseWriter, r *http.Request) {
 		writeGeodataError(w, r, err)
 		return
 	}
+	if err := geodata.AnnotateIntermediateRequests(ctx, g.DB, s.Intermediate); err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
 	adopted, err := g.adopted(ctx)
 	if err != nil {
 		writeGeodataError(w, r, fmt.Errorf("read geodata adoption: %w", err))
@@ -1187,22 +1192,34 @@ func (g *GeodataHandler) WithdrawCleanup(w http.ResponseWriter, r *http.Request)
 }
 
 // cleanupIntermediateRequest is the body of POST /cleanup-intermediate.
+// Count and Bytes are what the storage view showed the admin; they go
+// together.
 type cleanupIntermediateRequest struct {
 	Kind    string `json:"kind"`
 	Confirm bool   `json:"confirm"`
+	Count   *int64 `json:"count"`
+	Bytes   *int64 `json:"bytes"`
 }
 
 // cleanupIntermediateRequested is the 202 body of POST
-// /cleanup-intermediate.
+// /cleanup-intermediate: the listing the request recorded.
 type cleanupIntermediateRequested struct {
-	Kind string `json:"kind"`
+	Kind  string `json:"kind"`
+	Count int64  `json:"count"`
+	Bytes int64  `json:"bytes"`
 }
 
-// CleanupIntermediate asks the next reconcile run to delete every
-// intermediate file of one kind (source, filtered or dem_source).
-// POST /api/v1/admin/geodata/cleanup-intermediate {kind, confirm: true} →
-// 202 {kind}; 422 confirm_required, or wrong_kind with details.kind for a
-// kind that cannot be deleted; 409 adoption pending.
+// CleanupIntermediate asks the next reconcile run to delete the
+// intermediate files of one kind (source, filtered or dem_source) that are
+// listed now. The run deletes only those of them still listed then and
+// reports the difference. With count and bytes (what the admin confirmed)
+// the current listing must match.
+// POST /api/v1/admin/geodata/cleanup-intermediate {kind, confirm: true,
+// count?, bytes?} → 202 {kind, count, bytes}; 422 confirm_required,
+// wrong_kind with details.kind for a kind that cannot be deleted,
+// nothing_to_delete; 409 listing_changed with details {kind, count, bytes}
+// of the current listing, adoption pending; 400 count without bytes or
+// the other way round.
 func (g *GeodataHandler) CleanupIntermediate(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -1219,7 +1236,65 @@ func (g *GeodataHandler) CleanupIntermediate(w http.ResponseWriter, r *http.Requ
 			"deleting intermediate files cannot be undone; confirm with \"confirm\": true", nil)
 		return
 	}
-	err := geodata.RequestIntermediateCleanup(r.Context(), g.DB, req.Kind)
+	if (req.Count == nil) != (req.Bytes == nil) {
+		writeGeodataInvalid(w, "count and bytes go together")
+		return
+	}
+	var confirmed *geodata.IntermediateListing
+	if req.Count != nil {
+		confirmed = &geodata.IntermediateListing{Count: *req.Count, Bytes: *req.Bytes}
+	}
+	got, err := geodata.RequestIntermediateCleanup(r.Context(), g.DB, g.Volumes.Dirs, req.Kind, confirmed)
+	if errors.Is(err, geodata.ErrUnknownIntermediate) {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, err.Error(),
+			map[string]any{"kind": req.Kind})
+		return
+	}
+	if le, ok := errors.AsType[*geodata.IntermediateListingError](err); ok {
+		status := http.StatusConflict
+		if le.Code == geodata.CleanupNothingToDelete {
+			status = http.StatusUnprocessableEntity
+		}
+		httputil.WriteMachineError(w, status, le.Code, le.Error(),
+			map[string]any{"kind": le.Kind, "count": le.Current.Count, "bytes": le.Current.Bytes})
+		return
+	}
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	g.requestRun(r.Context())
+	httputil.WriteJSON(w, http.StatusAccepted, cleanupIntermediateRequested{Kind: req.Kind, Count: got.Count, Bytes: got.Bytes})
+}
+
+// withdrawIntermediateRequest is the body of DELETE /cleanup-intermediate.
+type withdrawIntermediateRequest struct {
+	Kind string `json:"kind"`
+}
+
+// intermediateWithdrawn is the 200 body of DELETE /cleanup-intermediate.
+type intermediateWithdrawn struct {
+	Kind      string `json:"kind"`
+	Withdrawn bool   `json:"withdrawn"`
+}
+
+// WithdrawCleanupIntermediate takes back the pending request to delete an
+// intermediate kind.
+// DELETE /api/v1/admin/geodata/cleanup-intermediate {kind} → 200 {kind,
+// withdrawn} (false: there was no request); 422 wrong_kind with
+// details.kind; 409 adoption pending.
+func (g *GeodataHandler) WithdrawCleanupIntermediate(w http.ResponseWriter, r *http.Request) {
+	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
+		return
+	}
+	var req withdrawIntermediateRequest
+	if !decodeGeodataBody(w, r, &req, false) {
+		return
+	}
+	ok, err := geodata.WithdrawIntermediateCleanup(r.Context(), g.DB, req.Kind)
 	if errors.Is(err, geodata.ErrUnknownIntermediate) {
 		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, err.Error(),
 			map[string]any{"kind": req.Kind})
@@ -1229,6 +1304,5 @@ func (g *GeodataHandler) CleanupIntermediate(w http.ResponseWriter, r *http.Requ
 		writeGeodataError(w, r, err)
 		return
 	}
-	g.requestRun(r.Context())
-	httputil.WriteJSON(w, http.StatusAccepted, cleanupIntermediateRequested{Kind: req.Kind})
+	httputil.WriteJSON(w, http.StatusOK, intermediateWithdrawn{Kind: req.Kind, Withdrawn: ok})
 }

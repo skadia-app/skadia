@@ -430,8 +430,8 @@ const (
 // inside its layer directories) are listed; symbolic links never. A
 // directory that cannot be read is logged and skipped. Every kind is in the
 // result, nil when nothing was found; entries are ordered by path. The
-// cleanup of an intermediate kind deletes exactly what this lists
-// (IntermediateFiles).
+// cleanup of an intermediate kind deletes what this lists and the request
+// confirmed (RequestIntermediateCleanup, CleanupIntermediate).
 func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateFile {
 	out := map[IntermediateKind][]IntermediateFile{}
 	for _, k := range AllIntermediateKinds {
@@ -600,6 +600,9 @@ type StorageIntermediate struct {
 	Count     int64            `json:"count"`
 	Bytes     int64            `json:"bytes"`
 	Deletable bool             `json:"deletable"`
+	// CleanupRequest is the pending request to delete the kind's files;
+	// nil (null) when there is none (AnnotateIntermediateRequests).
+	CleanupRequest *IntermediateRequest `json:"cleanup_request"`
 }
 
 // SummarizeIntermediate counts a ListIntermediate result per kind, in the
