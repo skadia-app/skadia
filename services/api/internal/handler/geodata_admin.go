@@ -203,6 +203,9 @@ func (g *GeodataHandler) planEnv() geodata.PlanEnv {
 		MaxBBoxSqDeg: g.maxBBoxSqDeg(),
 		Versions:     g.Versions,
 		Policy:       g.policyReader(),
+		Offline: geodata.OfflinePlanEnv{
+			Upstream: g.Offline.Upstream, Gate: g.Offline.Gate, Legacy: g.Offline.Legacy, Store: g.Offline.Store,
+		},
 	}
 }
 
@@ -811,6 +814,11 @@ type planAreaRequest struct {
 	Categories      *[]string     `json:"categories"`
 	AutoUpdate      *bool         `json:"auto_update"`
 	IgnoreDiskCheck bool          `json:"ignore_disk_check"`
+	// OfflineDetail is planned as the write would take it.
+	OfflineDetail *int `json:"offline_detail"`
+	// ConfirmLegacyReplace is accepted and ignored: a preview stores
+	// nothing (the warning offline_legacy_archive says what saving needs).
+	ConfirmLegacyReplace bool `json:"confirm_legacy_replace"`
 }
 
 type planChangeRequest struct {
@@ -852,6 +860,7 @@ func (g *GeodataHandler) Plan(w http.ResponseWriter, r *http.Request) {
 		if c.Area != nil {
 			pc.Area = &geodata.PlanAreaInput{
 				Kind: c.Area.Kind, RegionID: c.Area.RegionID, Features: c.Area.Features, Categories: c.Area.Categories,
+				OfflineDetail: c.Area.OfflineDetail,
 			}
 		}
 		switch c.Op {

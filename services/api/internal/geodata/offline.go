@@ -2,7 +2,6 @@ package geodata
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -54,7 +53,8 @@ func (d OfflineDesired) Area(id string) (OfflineArea, bool) {
 }
 
 // DesiredOffline reads the offline areas (feature offline_map, no op
-// delete) and derives the cells of the offline map from them. An area whose
+// delete) and derives the cells of the offline map from them, each area's
+// spec and cells from the process cache (offlineSpecOf). An area whose
 // geometry is empty after clamping keeps its place in Areas without cells.
 func DesiredOffline(ctx context.Context, q Querier) (OfflineDesired, error) {
 	rows, err := q.Query(ctx, `
@@ -91,20 +91,15 @@ func DesiredOffline(ctx context.Context, q Querier) (OfflineDesired, error) {
 	d := OfflineDesired{Cells: map[offlinemap.CellID]offlinemap.CellSpec{}, Overview: len(list) > 0}
 	for _, r := range list {
 		a := OfflineArea{ID: r.id, Label: r.label, AutoUpdate: r.autoUpdate, RefreshRequestedAt: r.refreshAt}
-		spec, err := OfflineAreaSpec(r.id, r.kind, r.bbox, r.maxZoom)
-		switch {
-		case errors.Is(err, offlinemap.ErrInvalidArea):
+		spec, cells, ok := offlineSpecOf(Area{ID: r.id, Kind: r.kind, BBox: r.bbox,
+			Features: []Feature{FeatureOfflineMap}, OfflineMaxZoom: &r.maxZoom})
+		if !ok {
 			// Nothing of the area lies within the projection's limit (or
-			// its detail is out of range, which the table forbids): it has
-			// no cells.
-			slog.Warn("geodata: offline area has no cells", "area", r.id, "error", err)
-			spec = offlinemap.AreaSpec{ID: r.id, MaxZoom: r.maxZoom}
-		case err != nil:
-			return OfflineDesired{}, err
-		default:
-			a.Cells = offlinemap.CellsOf(spec)
+			// its detail is out of range, which the table forbids; logged
+			// by offlineSpecOf): it has no cells.
+			spec, cells = offlinemap.AreaSpec{ID: r.id, MaxZoom: r.maxZoom}, nil
 		}
-		a.Spec = spec
+		a.Spec, a.Cells = spec, cells
 		d.Areas = append(d.Areas, a)
 		for _, c := range a.Cells {
 			cs := d.Cells[c]
