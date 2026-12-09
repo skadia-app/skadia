@@ -10310,8 +10310,6 @@
       "actions": {
         "confirm": "Confirmar",
         "undo": "Deshacer",
-        "details": "Detalles",
-        "hideDetails": "Ocultar detalles",
         "apply": "Aplicar",
         "ignore": "Ignorar",
         "retry": "Reintentar",
@@ -10373,16 +10371,6 @@
       "applyDem": "Aplicar el modelo de elevación",
       "applyRecording": "Restaurar la altitud grabada"
     },
-    "details": {
-      "title": "Detalles de la comprobación",
-      "source": "Fuente",
-      "value": "Valor",
-      "quality": "Calidad",
-      "reasons": "Notas",
-      "fileOrigin": "Origen del valor importado",
-      "current": "Actual",
-      "method": "Método"
-    },
     "derived": {
       "charts_one": "Gráficos: {{fields}} sigue la fuente elegida.",
       "charts_other": "Gráficos: {{fields}} siguen la fuente elegida.",
@@ -10400,7 +10388,25 @@
     "badge": {
       "computed": "calculado"
     },
-    "recomputePending": "Se están recalculando los valores derivados (mejores marcas, segmentos, subidas) …",
+    "marker": {
+      "hint": "El valor parece poco plausible",
+      "fallback": "Fuente elegida no disponible",
+      "auto": "Corrección automática",
+      "deviceRule": "Corrección por regla del dispositivo"
+    },
+    "summary": {
+      "hints_one": "{{count}} valor parece poco plausible",
+      "hints_other": "{{count}} valores parecen poco plausibles",
+      "fallback_one": "{{count}} fuente elegida no disponible",
+      "fallback_other": "{{count}} fuentes elegidas no disponibles",
+      "auto_one": "{{count}} valor corregido automáticamente",
+      "auto_other": "{{count}} valores corregidos automáticamente",
+      "deviceRule_one": "{{count}} valor corregido por regla del dispositivo",
+      "deviceRule_other": "{{count}} valores corregidos por regla del dispositivo",
+      "recompute": "Actualizando los valores …",
+      "review": "Revisar"
+    },
+    "recomputePending": "Se están actualizando los valores de la actividad …",
     "pollingStopped": "El estado ya no se actualiza automáticamente",
     "deviceRule": {
       "offerStrict": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo?",

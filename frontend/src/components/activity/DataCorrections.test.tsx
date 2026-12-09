@@ -1,10 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity, RecordingGroup } from '@/api/types'
 import type { ValueCheck, ValueMetricState, ValueTransition } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
+import { offeredDevicePolicy } from '@/lib/valueCheckFormat'
 import { DataCorrectionsSection } from './DataCorrections'
 
 const mocks = vi.hoisted(() => ({
@@ -175,11 +177,31 @@ interface Call {
 let calls: Call[]
 let rules: { metric: string; policy: string }[]
 let decisionResult: ValueCheck | { job_id: string; status: 'started' }
+let jobCounts = { auto: 0, device_rule: 0, hints: 0, removals: 0 }
 
 function route(path: string, opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
   const method = opts.method ?? 'GET'
   calls.push({ path, method, body: opts.body, headers: opts.headers })
   if (path === `/hardware/${DEVICE_ID}/value-rules` && method === 'GET') return Promise.resolve({ rules })
+  if (path.startsWith(`/hardware/${DEVICE_ID}/value-rules/`) && method === 'PUT') {
+    return Promise.resolve({ metric: path.split('/').pop(), policy: (opts.body as { policy: string }).policy })
+  }
+  if (path === `/hardware/${DEVICE_ID}/value-rules/apply`) {
+    const dry = (opts.body as { dry_run: boolean }).dry_run
+    return Promise.resolve({ job_id: dry ? 'job-dry' : 'job-apply', activities: 12 })
+  }
+  if (path.startsWith('/value-jobs/')) {
+    const id = path.split('/').pop()
+    return Promise.resolve({
+      id,
+      job_type: 'value_check',
+      status: 'completed',
+      progress_current: 12,
+      progress_total: 12,
+      error: null,
+      value_check: { dry_run: id === 'job-dry', processed: 12, changed: 5, errors: 0, activities: jobCounts },
+    })
+  }
   if (path.includes('/value-decisions/')) return Promise.resolve(decisionResult)
   if (path.includes('/value-check')) return Promise.resolve({ value_check: check() })
   return Promise.reject(new Error(`unexpected request ${method} ${path}`))
@@ -193,7 +215,9 @@ function renderSection(
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <DataCorrectionsSection activity={act} valueCheck={vc} recordingGroup={recordingGroup} />
+      <MemoryRouter>
+        <DataCorrectionsSection activity={act} valueCheck={vc} recordingGroup={recordingGroup} />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -211,6 +235,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   calls = []
   rules = []
+  jobCounts = { auto: 0, device_rule: 0, hints: 0, removals: 0 }
   decisionResult = check()
   mocks.apiClient.mockReset()
   mocks.apiClient.mockImplementation(route)
@@ -478,7 +503,7 @@ describe('DataCorrectionsSection transitions', () => {
     expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'gps' } })
   })
 
-  it('a failed clear offers no retry: the selector never deletes a decision', () => {
+  it('a failed clear retries the removal; choosing an option never deletes', async () => {
     renderSection(
       check({
         distance: metric({
@@ -487,6 +512,24 @@ describe('DataCorrectionsSection transitions', () => {
         }),
       }),
     )
+    fireEvent.click(within(metricBlock('distance')).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance`,
+      method: 'DELETE',
+    })
+  })
+
+  it('a failed change to the matching recording offers no retry: the transition does not name it', () => {
+    renderSection(
+      check({
+        distance: metric({
+          candidates: [GROUP],
+          transition: transition({ target_source: 'group', state: 'failed', failed_code: 'source_unavailable' }),
+        }),
+      }),
+    )
+    expect(within(metricBlock('distance')).getByText('Distance could not be changed')).toBeInTheDocument()
     expect(within(metricBlock('distance')).queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
@@ -584,5 +627,493 @@ describe('DataCorrectionsSection decisions', () => {
     )
     await waitFor(() => expect(within(block).queryByRole('button', { name: 'Apply' })).toBeNull())
     expect(document.activeElement).toBe(within(block).getByRole('radio', { name: /GPS recording/ }))
+  })
+})
+
+// ── What the value check found, per metric group ───────────────────────────
+
+function distanceAuto(overrides: Partial<ValueMetricState> = {}): ValueMetricState {
+  return metric({
+    effective_source: 'gps',
+    effective_value: 17240,
+    candidates: [GPS],
+    verdict: 'impossible',
+    reason_code: 'dist_frozen',
+    reason_params: { frozen_points: 884, frozen_distance_m: 4500 },
+    decision: { source: 'gps', origin: 'auto' },
+    review_state: 'open',
+    ...overrides,
+  })
+}
+
+function distanceHint(overrides: Partial<ValueMetricState> = {}): ValueMetricState {
+  return metric({
+    candidates: [GPS],
+    suggested: { source: 'gps' },
+    verdict: 'notable',
+    reason_code: 'dist_differs',
+    reason_params: { file_value: 12130, candidate_value: 17240 },
+    review_state: 'open',
+    ...overrides,
+  })
+}
+
+const stateLine = (m: string) => metricBlock(m).querySelector('[data-kind]') as HTMLElement | null
+
+describe('DataCorrectionsSection review state', () => {
+  it('shows an automatic correction with reason and its actions at the top of the group', () => {
+    renderSection(check({ distance: distanceAuto() }))
+    const line = stateLine('distance') as HTMLElement
+    expect(line).toHaveAttribute('data-kind', 'correction')
+    expect(within(line).getByText(/Distance corrected automatically: 12\.1 km → 17\.2 km/)).toBeInTheDocument()
+    expect(within(line).getByText(/over 884 recorded points while the position changed by 4\.5 km/)).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Confirm' })).toHaveClass('bg-accent-DEFAULT')
+    expect(within(line).getByRole('button', { name: 'Undo' })).not.toHaveClass('bg-accent-DEFAULT')
+    // The option list is the candidate table: no separate details.
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('titles a device-rule correction and shows the descent as a second line', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          effective_source: 'recording',
+          effective_value: 745,
+          effective_loss_value: 855,
+          candidates: [RECORDING],
+          verdict: 'notable',
+          reason_code: 'elev_gain_differs',
+          reason_params: { file_value: 120, candidate_value: 745 },
+          decision: { source: 'recording', origin: 'device_rule', rule_device_id: DEVICE_ID },
+          review_state: 'open',
+        }),
+      }),
+    )
+    const line = stateLine('elevation') as HTMLElement
+    expect(within(line).getByText(/Elevation.* corrected by a device rule: 120 m → 745 m/)).toBeInTheDocument()
+    expect(within(line).getByText('Descent: 250 m → 855 m')).toBeInTheDocument()
+  })
+
+  it('Confirm acknowledges with the metric version as If-Match', async () => {
+    renderSection(check({ distance: distanceAuto({ version: 7 }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance/acknowledge`,
+      method: 'POST',
+      headers: { 'If-Match': '7' },
+    })
+  })
+
+  it('Undo stores the imported value with one PUT', async () => {
+    renderSection(check({ distance: distanceAuto() }), activity({ recording_device_id: null }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'file' } })
+  })
+
+  it('shows the unknown imported value', () => {
+    renderSection(check({ distance: distanceAuto({ file_value: null, file_origin: null }) }))
+    expect(
+      within(stateLine('distance') as HTMLElement).getByText(
+        /Imported value unknown \(corrected before the value check\) → 17\.2 km/,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('renders a hint with an impossible verdict: Apply selects and applies the suggestion in one step', async () => {
+    let resolve: (v: ValueCheck) => void = () => {}
+    mocks.apiClient.mockImplementation((path: string, opts: { method?: string; body?: unknown } = {}) => {
+      if (path.includes('/value-decisions/')) {
+        calls.push({ path, method: opts.method ?? 'GET', body: opts.body })
+        return new Promise(r => (resolve = r))
+      }
+      return route(path, opts)
+    })
+    renderSection(
+      check({
+        distance: distanceHint({
+          verdict: 'impossible',
+          reason_code: 'dist_lower_bound',
+          reason_params: { file_value: 12130, lower_bound_m: 13000 },
+        }),
+      }),
+      activity({ recording_device_id: null }),
+    )
+    const line = stateLine('distance') as HTMLElement
+    expect(within(line).getByText(/Distance looks implausible: 12\.1 km, suggested 17\.2 km/)).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Ignore' })).toBeInTheDocument()
+    fireEvent.click(within(line).getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'gps' } })
+    // The spinner sits on the suggested option while the change is saved.
+    const gpsRow = within(metricBlock('distance'))
+      .getByRole('radio', { name: /GPS recording/ })
+      .closest('label')
+    expect(within(gpsRow as HTMLElement).getByLabelText('Distance is being changed …')).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Apply' })).toHaveAttribute('aria-disabled', 'true')
+    resolve(check())
+    await waitFor(() =>
+      expect(within(line).getByRole('button', { name: 'Apply' })).not.toHaveAttribute('aria-disabled'),
+    )
+  })
+
+  it('hides Apply when nothing is suggested', () => {
+    renderSection(check({ distance: distanceHint({ suggested: null }) }))
+    expect(screen.getByText('Distance looks implausible: 12.1 km')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ignore' })).toBeInTheDocument()
+  })
+
+  it('shows a hint without any candidate, so it can still be ignored', () => {
+    renderSection(check({ distance: distanceHint({ candidates: [], suggested: null }) }))
+    expect(within(metricBlock('distance')).getByRole('button', { name: 'Ignore' })).toBeInTheDocument()
+    expect(within(metricBlock('distance')).getAllByRole('radio')).toHaveLength(1)
+  })
+
+  it('Ignore issues exactly one PUT of the imported value', async () => {
+    renderSection(check({ distance: distanceHint() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ignore' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance`,
+      method: 'PUT',
+      body: { source: 'file' },
+    })
+    await new Promise(r => setTimeout(r, 20))
+    expect(decisionCalls()).toHaveLength(1)
+    expect(calls.some(c => c.path.endsWith('/acknowledge'))).toBe(false)
+  })
+
+  it('keeps one filled button per group: marking an option hides the state actions', () => {
+    renderSection(check({ distance: distanceHint(), moving_time: distanceAuto() }))
+    for (const m of ['distance', 'moving_time']) {
+      expect(metricBlock(m).querySelectorAll('button.bg-accent-DEFAULT')).toHaveLength(1)
+    }
+    const block = metricBlock('distance')
+    fireEvent.click(within(block).getByRole('radio', { name: /GPS recording/ }))
+    expect(within(block).queryByRole('button', { name: 'Ignore' })).toBeNull()
+    expect(block.querySelectorAll('button.bg-accent-DEFAULT')).toHaveLength(1)
+    fireEvent.click(within(block).getByRole('button', { name: 'Cancel' }))
+    expect(within(block).getByRole('button', { name: 'Ignore' })).toBeInTheDocument()
+  })
+
+  it('shows a pending transition as one spinner line without actions', () => {
+    renderSection(
+      check({ moving_time: metric({ candidates: [], transition: transition({ target_source: 'recording' }) }) }),
+    )
+    const block = metricBlock('moving_time')
+    expect(within(block).getByText('Moving time is being changed …')).toBeInTheDocument()
+    expect(within(block).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('a pending split replaces the elevation actions with one line', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          candidates: [RECORDING],
+          decision: { source: 'dem', origin: 'user' },
+          fallback: true,
+          reason_code: 'dem_unavailable',
+          review_state: 'open',
+          dem_availability: { available: true, applied: false },
+          split_pending: true,
+          transition: transition({
+            split: { split_at: '2026-01-02T10:00:00Z', new_activity_id: SIBLING_ID, done: false },
+          }),
+        }),
+      }),
+    )
+    const block = metricBlock('elevation')
+    expect(within(block).getByText('Activity is being split …')).toBeInTheDocument()
+    expect(within(block).getByText('The elevation changes once the split has finished.')).toBeInTheDocument()
+    expect(within(block).queryByText(/chosen source not available/)).toBeNull()
+    expect(within(block).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('a split that failed before splitting links to the editor and offers no retry', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          transition: transition({
+            state: 'failed',
+            failed_code: 'parse_failed',
+            split: { split_at: '2026-01-02T10:00:00Z', new_activity_id: SIBLING_ID, done: false },
+          }),
+        }),
+      }),
+    )
+    const block = metricBlock('elevation')
+    expect(within(block).getByText('Split failed, the activity is unchanged')).toBeInTheDocument()
+    expect(within(block).getByRole('link', { name: 'Open in editor' })).toHaveAttribute(
+      'href',
+      `/activities/${ACTIVITY_ID}/edit`,
+    )
+    expect(within(block).queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('a split that failed after splitting re-applies the elevation model and links part 2', async () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          version: 4,
+          transition: transition({
+            state: 'failed',
+            failed_code: 'coverage_partial',
+            split: { split_at: '2026-01-02T10:00:00Z', new_activity_id: SIBLING_ID, done: true },
+          }),
+        }),
+      }),
+    )
+    const block = metricBlock('elevation')
+    expect(within(block).getByText(/Split done, but the elevation model/)).toBeInTheDocument()
+    expect(within(block).getByText(/does not cover the whole route/)).toBeInTheDocument()
+    expect(within(block).getByRole('link', { name: 'Open part 2' })).toHaveAttribute(
+      'href',
+      `/activities/${SIBLING_ID}`,
+    )
+    fireEvent.click(within(block).getByRole('button', { name: 'Apply elevation model again' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      path: `/activities/${ACTIVITY_ID}/value-decisions/elevation`,
+      method: 'PUT',
+      body: { source: 'dem' },
+      headers: { 'If-Match': '4' },
+    })
+  })
+
+  it('a failed elevation change retries its target as a link', async () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          candidates: [RECORDING],
+          dem_availability: { available: true, applied: false },
+          transition: transition({ state: 'failed', failed_code: 'coverage_partial' }),
+        }),
+      }),
+    )
+    const block = metricBlock('elevation')
+    expect(within(block).getByText('Elevation could not be changed', { exact: false })).toBeInTheDocument()
+    const retry = within(block).getByRole('button', { name: 'Try again' })
+    expect(retry).not.toHaveClass('bg-accent-DEFAULT')
+    fireEvent.click(retry)
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'dem' } })
+  })
+
+  it('a DEM fallback offers Confirm and, when available, re-applying the model', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          decision: { source: 'dem', origin: 'user' },
+          fallback: true,
+          reason_code: 'dem_unavailable',
+          review_state: 'open',
+          dem_availability: { available: true, applied: false },
+        }),
+      }),
+    )
+    const line = stateLine('elevation') as HTMLElement
+    expect(within(line).getByText(/chosen source not available, imported value applies/)).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Confirm' })).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Apply elevation model again' })).toBeInTheDocument()
+  })
+
+  it('a fallback without DEM availability offers no re-apply', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          candidates: [RECORDING],
+          decision: { source: 'dem', origin: 'user' },
+          fallback: true,
+          reason_code: 'dem_unavailable',
+          review_state: 'open',
+          dem_availability: { available: false, applied: false, reason: 'coverage_partial', coverage_pct: 82 },
+        }),
+      }),
+    )
+    expect(screen.queryByRole('button', { name: 'Apply elevation model again' })).not.toBeInTheDocument()
+  })
+
+  it('notes the lift section once, in the state line', () => {
+    renderSection(check({ distance: distanceAuto() }), activity({ lift_distance_m: 2500 }))
+    const notes = within(metricBlock('distance')).getAllByText(
+      'Values include the lift section; the figures above subtract 2.5 km.',
+    )
+    expect(notes).toHaveLength(1)
+    expect(stateLine('distance')).toContainElement(notes[0])
+  })
+
+  it('omits the lift note when lift subtraction is off', () => {
+    renderSection(
+      check({ distance: distanceAuto() }),
+      activity({ lift_distance_m: 2500, exclude_lift_subtraction: true }),
+    )
+    expect(screen.queryByText(/lift section/)).not.toBeInTheDocument()
+  })
+
+  it('shows the recompute line even without a metric group', () => {
+    renderSection(check({ recompute_pending: true }))
+    expect(screen.getByText("The activity's values are being updated …")).toBeInTheDocument()
+    expect(document.querySelector('[data-metric]')).toBeNull()
+  })
+
+  it('names the group member, the file origin, the method and the quality reasons in the options', () => {
+    renderSection(
+      check({
+        distance: distanceAuto({
+          candidates: [GPS, { ...GROUP, quality: { tier: 'fair', reasons: ['gps_coverage_low', 'large_gaps'] } }],
+        }),
+        moving_time: metric({
+          effective_value: 9973,
+          file_value: 9973,
+          file_origin: 'stream_min',
+          candidates: [{ source: 'recording', value: 17908, method: 'displacement', quality: { tier: 'good' } }],
+        }),
+      }),
+      activity(),
+      group(),
+    )
+    const block = metricBlock('distance')
+    expect(within(block).getByText('Reported by the recording device')).toBeInTheDocument()
+    expect(within(block).getByText('Bike computer B')).toBeInTheDocument()
+    expect(
+      within(block).getByText(
+        `${i18n.t('valueCheck.qualityReason.gps_coverage_low')} · ${i18n.t('valueCheck.qualityReason.large_gaps')}`,
+      ),
+    ).toBeInTheDocument()
+    expect(within(block).getByRole('radio', { name: /GPS recording/ })).toBeChecked()
+    expect(
+      within(metricBlock('moving_time')).getByText(i18n.t('valueCheck.movingMethod.displacement')),
+    ).toBeInTheDocument()
+  })
+
+  it('each group is a focus target with a stable id for the summary link', () => {
+    renderSection(check({ distance: distanceAuto() }))
+    const block = metricBlock('distance')
+    expect(block).toHaveAttribute('id', 'value-check-group-distance')
+    expect(block).toHaveAttribute('tabindex', '-1')
+    expect(document.getElementById('value-check-corrections')).toBeInTheDocument()
+  })
+})
+
+describe('device-rule offer', () => {
+  it('matrix: natural source → strict, group/dem → none, ignore notable → trust, ignore impossible → none, undo → trust', () => {
+    expect(offeredDevicePolicy('distance', { kind: 'choose', source: 'gps' })).toBe('strict')
+    expect(offeredDevicePolicy('elevation', { kind: 'choose', source: 'recording' })).toBe('strict')
+    expect(offeredDevicePolicy('moving_time', { kind: 'choose', source: 'recording' })).toBe('strict')
+    expect(offeredDevicePolicy('distance', { kind: 'choose', source: 'group' })).toBeNull()
+    expect(offeredDevicePolicy('elevation', { kind: 'choose', source: 'dem' })).toBeNull()
+    expect(offeredDevicePolicy('distance', { kind: 'choose', source: 'file' })).toBeNull()
+    expect(offeredDevicePolicy('distance', { kind: 'ignore', verdict: 'notable' })).toBe('trust')
+    expect(offeredDevicePolicy('distance', { kind: 'ignore', verdict: 'impossible' })).toBeNull()
+    expect(offeredDevicePolicy('distance', { kind: 'ignore', verdict: 'impossible_unverified' })).toBeNull()
+    expect(offeredDevicePolicy('distance', { kind: 'undo' })).toBe('trust')
+  })
+
+  it('offers strict inside the group after applying the GPS suggestion', async () => {
+    renderSection(check({ distance: distanceHint() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(
+      await within(metricBlock('distance')).findByText(/Apply this correction to all future activities/),
+    ).toBeInTheDocument()
+  })
+
+  it('offers nothing after applying a group suggestion', async () => {
+    renderSection(
+      check({
+        distance: distanceHint({
+          candidates: [{ source: 'group', source_activity_id: SIBLING_ID, value: 17130, quality: { tier: 'good' } }],
+          suggested: { source: 'group', source_activity_id: SIBLING_ID },
+          reason_code: 'dist_group_evidence',
+          reason_params: { file_value: 12130, sibling_value: 17130 },
+        }),
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0].body).toEqual({ source: 'group', source_activity_id: SIBLING_ID })
+    await new Promise(r => setTimeout(r, 20))
+    expect(screen.queryByText(/all future activities/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
+  })
+
+  it('offers trust after ignoring a notable hint', async () => {
+    renderSection(check({ distance: distanceHint() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ignore' }))
+    expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+  })
+
+  it('offers nothing after ignoring an impossible hint', async () => {
+    renderSection(check({ distance: distanceHint({ verdict: 'impossible_unverified' }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ignore' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    await new Promise(r => setTimeout(r, 20))
+    expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
+  })
+
+  it('offers trust after undoing an automatic correction', async () => {
+    renderSection(check({ distance: distanceAuto() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+    expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'file' } })
+  })
+
+  it('offers nothing when the device already has that rule for the metric', async () => {
+    rules = [{ metric: 'distance', policy: 'trust' }]
+    renderSection(check({ distance: distanceAuto() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(calls.some(c => c.path === `/hardware/${DEVICE_ID}/value-rules`)).toBe(true))
+    await new Promise(r => setTimeout(r, 20))
+    expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
+  })
+
+  it('says that accepting replaces the device rule of another policy for the metric', async () => {
+    rules = [{ metric: 'distance', policy: 'strict' }]
+    renderSection(check({ distance: distanceAuto({ decision: { source: 'gps', origin: 'device_rule' } }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+    expect(screen.getByText("This replaces the device's current rule for this value (Strict).")).toBeInTheDocument()
+  })
+
+  it('mentions no replacement when the device has no rule for the metric', async () => {
+    rules = [{ metric: 'elevation', policy: 'strict' }]
+    renderSection(check({ distance: distanceAuto() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+    expect(screen.queryByText(/replaces the device's current rule/)).not.toBeInTheDocument()
+  })
+
+  it('dismiss hides the offer for this metric', async () => {
+    renderSection(check({ distance: distanceAuto() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'No, thanks' }))
+    expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
+  })
+
+  it('accepting creates the rule and shows the dry-run counts in a dialog, then applies', async () => {
+    jobCounts = { auto: 0, device_rule: 3, hints: 2, removals: 1 }
+    renderSection(check({ distance: distanceHint() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create rule' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('3 activities will be corrected by the rule')).toBeInTheDocument()
+    expect(screen.getByText('2 activities will get a hint')).toBeInTheDocument()
+    expect(screen.getByText('1 activity will be reset to the imported value')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/corrected automatically/)).not.toBeInTheDocument()
+    expect(
+      calls.find(c => c.method === 'PUT' && c.path === `/hardware/${DEVICE_ID}/value-rules/distance`)?.body,
+    ).toEqual({ policy: 'strict' })
+    expect(calls.find(c => c.path.endsWith('/value-rules/apply'))?.body).toEqual({ dry_run: true })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByText('The rule has been applied.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(calls.filter(c => c.path.endsWith('/value-rules/apply')).map(c => c.body)).toEqual([
+      { dry_run: true },
+      { dry_run: false },
+    ])
   })
 })

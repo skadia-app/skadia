@@ -53,7 +53,7 @@ const expectQueryKey = (id: string | undefined) => ['activity-value-check-expect
 const pollQueryKey = (id: string | undefined) => ['activity-value-check-poll', id] as const
 
 interface PollState {
-  /** Polling gave up after the time limit; the notice offers a refresh. */
+  /** Polling gave up after the time limit; the source selection offers a refresh. */
   stopped: boolean
   /** Time of the last manual refresh; restarts the time limit. */
   restartedAt: number
@@ -168,7 +168,7 @@ export function useActivityValueCheck(id: string | undefined): ValueCheck | null
     return () => clearTimeout(timer)
   }, [expecting, expectUntil, pendingKey, pendingExpired, pendingSince])
 
-  // Publish the stopped state for the notice (useValueCheckPolling).
+  // Publish the stopped state for the source selection (useValueCheckPolling).
   useEffect(() => {
     if (!id) return
     if ((poll?.stopped ?? false) === stopped) return
@@ -196,7 +196,7 @@ export function useActivityValueCheck(id: string | undefined): ValueCheck | null
   return valueCheck
 }
 
-/** Polling state for the notice: `stopped` after the time limit, and the refresh action. */
+/** Polling state for the source selection: `stopped` after the time limit, and the refresh action. */
 export function useValueCheckPolling(id: string | undefined): { stopped: boolean; refreshStatus: () => void } {
   const qc = useQueryClient()
   const poll = useLocalCacheState<PollState>(pollQueryKey(id))

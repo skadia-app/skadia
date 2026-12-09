@@ -1,10 +1,12 @@
+import type { ValueReviewTone } from '@/lib/valueReview'
+
 /**
  * Class strings of the shared UI building blocks (`frontend/AGENTS.md`,
  * "UI building blocks") for the value check surfaces. They follow the
  * user-selectable accent; red stays reserved for destructive actions.
  */
 
-/** Filled accent button, small. One per notice entry or card. The transparent
+/** Filled accent button, small. One per metric group, notice or card. The transparent
  * border keeps it as tall as the outline button next to it. */
 export const primaryButtonXs =
   'cursor-pointer px-3 py-1.5 rounded-lg border border-transparent text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
@@ -26,9 +28,24 @@ export const noticeFrame: Record<NoticeTone, string> = {
   error: 'rounded-lg border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950/30',
 }
 
-/** Dividers between the entries of one notice, matching its frame. */
-export const noticeDivider: Record<NoticeTone, string> = {
-  neutral: 'divide-y divide-neutral-200 dark:divide-neutral-700',
-  warning: 'divide-y divide-amber-200 dark:divide-amber-800',
-  error: 'divide-y divide-red-200 dark:divide-red-800',
+/**
+ * Marker dot at a summary metric, per review tone (`lib/valueReview.ts`);
+ * running states use a spinner. A done correction is a ring, open items are
+ * filled: the shape tells them apart where the accent is close to amber
+ * (the default orange) and without colour vision. Amber is the 600 shade:
+ * 500 stays below the 3:1 non-text contrast on white; 600 meets it on white
+ * and on the dark cards.
+ */
+export const reviewDot: Record<Exclude<ValueReviewTone, 'running'>, string> = {
+  correction: 'border-[1.5px] border-accent-DEFAULT',
+  warning: 'bg-amber-600',
+  error: 'bg-red-500',
+}
+
+/** Icon colour of a review state line, per review tone; same colours as the marker dot. */
+export const reviewIcon: Record<ValueReviewTone, string> = {
+  running: 'text-accent-DEFAULT',
+  correction: 'text-accent-DEFAULT',
+  warning: 'text-amber-600',
+  error: 'text-red-500',
 }

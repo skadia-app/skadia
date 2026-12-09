@@ -1,6 +1,7 @@
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Info, RefreshCw, Sparkles } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import type { Activity, RecordingGroup } from '@/api/types'
 import {
   VALUE_METRICS,
@@ -13,20 +14,34 @@ import {
   type ValueSource,
 } from '@/api/valueCheck'
 import { DeviceRuleOffer } from '@/components/activity/DeviceRuleOffer'
-import { QualityPill } from '@/components/activity/ValueCandidateTable'
-import { linkButtonXs, primaryButtonXs } from '@/components/activity/valueCheckStyles'
+import { QualityPill } from '@/components/activity/QualityPill'
+import { linkButtonXs, primaryButtonXs, reviewIcon, secondaryButtonXs } from '@/components/activity/valueCheckStyles'
 import { Spinner } from '@/components/ui/Spinner'
-import { useValueDecision } from '@/hooks/useActivityValueCheck'
+import { useValueCheckPolling, useValueDecision } from '@/hooks/useActivityValueCheck'
 import { cn } from '@/lib/utils'
-import { groupMemberName, offeredDevicePolicy, useValueFormatters } from '@/lib/valueCheckFormat'
+import {
+  findCandidate,
+  groupMemberName,
+  offeredDevicePolicy,
+  type UserDecisionAction,
+  useValueFormatters,
+} from '@/lib/valueCheckFormat'
 import {
   demReasonKey,
   fileOriginKey,
   metricKey,
+  qualityReasonKey,
   reasonKey,
   sourceKey,
   transitionFailureKey,
 } from '@/lib/valueCheckLabels'
+import {
+  VALUE_REVIEW_SECTION_ID,
+  type ValueReviewItem,
+  valueReviewGroupId,
+  valueReviewItem,
+  valueReviewTone,
+} from '@/lib/valueReview'
 
 interface DataCorrectionsSectionProps {
   activity: Activity
@@ -48,6 +63,8 @@ export interface SourceOption {
   /** Text instead of the value (DEM before applying, recording under DEM). */
   note?: string
   tier?: QualityTier
+  /** Translated quality reasons of a candidate, under the label. */
+  reasons?: string[]
   /** Line under the label: member name, method, origin. */
   sub?: string | null
   disabled: boolean
@@ -85,6 +102,7 @@ export function sourceOptions(
     groupName: (activityId: string | undefined) => string
     method: (method: string) => string
     fileOrigin: (origin: string) => string
+    qualityReason: (code: string) => string
     demReason: (da: DEMAvailability) => string
     demAfterApply: string
     switchBack: string
@@ -111,6 +129,7 @@ export function sourceOptions(
       value: c.value,
       lossValue: c.loss_value,
       tier: c.quality.tier,
+      reasons: (c.quality.reasons ?? []).map(text.qualityReason),
       sub: c.source === 'group' ? text.groupName(c.source_activity_id) : c.method ? text.method(c.method) : null,
       disabled: false,
     })
@@ -135,6 +154,7 @@ export function sourceOptions(
       // No model value before the model has been applied.
       note: applied ? undefined : text.demAfterApply,
       tier: applied ? demCandidate?.quality.tier : undefined,
+      reasons: applied ? (demCandidate?.quality.reasons ?? []).map(text.qualityReason) : undefined,
       disabled,
       disabledReason: disabled ? text.demReason(da) : undefined,
     })
@@ -163,17 +183,20 @@ export function sourceOptions(
   return out
 }
 
-const sectionBox = 'rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden'
+const sectionBox =
+  'scroll-mt-20 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT'
 
 /**
  * Source of distance, elevation and moving time per activity: the imported
  * value, the values computed from the recording, the matching recording of
- * the group, and the elevation model. Selecting an option only marks it;
- * the apply button below the group stores the user decision, so stepping
- * through the radios with the arrow keys saves nothing and starts no job.
- * The elevation model and the recorded altitude change the stored altitude
- * in a background job. Values are the stored totals (lift distance and
- * ascent included).
+ * the group, and the elevation model. Each metric group starts with what the
+ * value check found or is changing (correction, hint, running or failed
+ * change) and its actions; the summary line at the metrics links here.
+ * Selecting an option only marks it; the apply button below the group
+ * stores the user decision, so stepping through the radios with the arrow
+ * keys saves nothing and starts no job. The elevation model and the recorded
+ * altitude change the stored altitude in a background job. Values are the
+ * stored totals (lift distance and ascent included).
  */
 export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }: DataCorrectionsSectionProps) {
   if (!valueCheck) return null
@@ -184,6 +207,14 @@ export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }:
       valueCheck={valueCheck}
       recordingGroup={recordingGroup ?? null}
     />
+  )
+}
+
+/** Key of the option a source points at (group options by sibling id). */
+function optionKeyFor(options: SourceOption[], source: ValueSource, sourceActivityId?: string): string {
+  return (
+    options.find(o => o.source === source && (source !== 'group' || o.sourceActivityId === sourceActivityId))?.key ??
+    source
   )
 }
 
@@ -199,12 +230,13 @@ function SourceSelector({
   const { t } = useTranslation()
   const fmt = useValueFormatters()
   const id = activity.id
+  const polling = useValueCheckPolling(id)
   const decision = useValueDecision(id, valueCheck, {
     groupId: recordingGroup?.id,
     memberIds: recordingGroup?.members.map(m => m.activity_id),
     parentId: activity.parent_id,
   })
-  // Option clicked last, for the spinner while its request is in flight.
+  // Option the request in flight goes to, for its spinner ('' for none).
   const [requested, setRequested] = useState<{ metric: ValueMetricName; key: string } | null>(null)
   // Option marked per metric and not applied yet.
   const [marked, setMarked] = useState<Partial<Record<ValueMetricName, string>>>({})
@@ -238,34 +270,51 @@ function SourceSelector({
       groupMemberName(recordingGroup?.members, aid) ?? t('valueCheck.selector.groupMember'),
     method: (m: string) => t(`valueCheck.movingMethod.${m}`),
     fileOrigin: (o: string) => t(fileOriginKey(o)),
+    qualityReason: (code: string) => t(qualityReasonKey(code)),
     demReason: (da: DEMAvailability) =>
       t(demReasonKey(da.reason), { pct: da.coverage_pct != null ? Math.round(da.coverage_pct) : undefined }),
     demAfterApply: t('valueCheck.selector.demValueAfterApply'),
     switchBack: t('valueCheck.selector.recordingRequiresSwitchBack'),
   }
 
+  // A metric shows when it has a choice, or when the value check has
+  // something to say about it (a hint without candidates still needs Ignore).
   const groups = VALUE_METRICS.map(metric => ({
     metric,
     state: valueCheck[metric],
+    item: valueReviewItem(metric, valueCheck[metric]),
     options: sourceOptions(metric, valueCheck[metric], text),
-  })).filter(g => g.options.length > 1)
+  })).filter(g => g.options.length > 1 || g.item)
+  const runningGroup = groups.some(g => g.item?.kind === 'pending' || g.item?.kind === 'split')
 
-  if (groups.length === 0) return null
+  if (groups.length === 0 && !valueCheck.recompute_pending && !polling.stopped) return null
 
-  const choose = (metric: ValueMetricName, o: SourceOption) => {
-    setRequested({ metric, key: o.key })
-    const body =
+  // After a user decision: offer the matching device rule once per metric.
+  const offerAfter = (metric: ValueMetricName, action: UserDecisionAction) => () => {
+    const policy = offeredDevicePolicy(metric, action)
+    if (deviceId && policy && !dismissed.has(metric)) setOffer({ metric, policy })
+    else setOffer(prev => (prev?.metric === metric ? null : prev))
+  }
+
+  const put = (
+    metric: ValueMetricName,
+    key: string,
+    body: { source: ValueSource; source_activity_id?: string },
+    action?: UserDecisionAction,
+  ) => {
+    setRequested({ metric, key })
+    decision.put(metric, body, action ? { onSuccess: offerAfter(metric, action) } : undefined)
+  }
+
+  const choose = (metric: ValueMetricName, o: SourceOption) =>
+    put(
+      metric,
+      o.key,
       o.source === 'group' && o.sourceActivityId
         ? { source: o.source, source_activity_id: o.sourceActivityId }
-        : { source: o.source }
-    decision.put(metric, body, {
-      onSuccess: () => {
-        const policy = offeredDevicePolicy(metric, { kind: 'choose', source: o.source })
-        if (deviceId && policy && !dismissed.has(metric)) setOffer({ metric, policy })
-        else setOffer(prev => (prev?.metric === metric ? null : prev))
-      },
-    })
-  }
+        : { source: o.source },
+      { kind: 'choose', source: o.source },
+    )
 
   const dismissOffer = () => {
     if (offer) setDismissed(prev => new Set(prev).add(offer.metric))
@@ -289,16 +338,257 @@ function SourceSelector({
     return t('valueCheck.notice.actions.apply')
   }
 
+  const pollingStopped = (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      {t('valueCheck.pollingStopped')}
+      <button
+        type="button"
+        className={cn(linkButtonXs, 'inline-flex items-center gap-1')}
+        onClick={polling.refreshStatus}
+      >
+        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+        {t('valueCheck.notice.actions.refreshStatus')}
+      </button>
+    </span>
+  )
+
+  /**
+   * What the value check found or is changing for one metric, with its
+   * actions (hidden while an option is marked: one decision at a time).
+   */
+  const renderState = (
+    item: ValueReviewItem,
+    options: SourceOption[],
+    busy: boolean,
+    showActions: boolean,
+  ): ReactNode => {
+    const m = item.metric
+    const metricName = t(metricKey(m))
+    const tone = valueReviewTone(item.kind)
+    let icon: ReactNode = <Info className="h-4 w-4" aria-hidden="true" />
+    let heading: ReactNode
+    const lines: ReactNode[] = []
+    const actions: ReactNode[] = []
+    let withLift = false
+
+    const button = (style: string, key: string, label: string, onClick: () => void) => (
+      <button
+        key={key}
+        type="button"
+        className={cn(style, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) onClick()
+        }}
+      >
+        {label}
+      </button>
+    )
+    const reapplyDem = () =>
+      button(secondaryButtonXs, 'reapplyDem', t('valueCheck.notice.actions.reapplyDem'), () =>
+        put(m, optionKeyFor(options, 'dem'), { source: 'dem' }),
+      )
+    const fileValue = (s: ValueMetricState) =>
+      s.file_value == null ? t(sourceKey(m, 'file', null)) : fmt.value(m, s.file_value)
+    const reasonText = (s: ValueMetricState) =>
+      t(reasonKey(s.reason_code, s.reason_params), fmt.reasonParams(m, s.reason_params))
+
+    switch (item.kind) {
+      case 'split':
+        icon = <Spinner className="h-4 w-4" />
+        heading = t('valueCheck.notice.title.split')
+        // Replaces the elevation actions: the backend refuses them until the split is done.
+        lines.push(t('valueCheck.selector.splitPending'))
+        if (polling.stopped) lines.push(pollingStopped)
+        break
+      case 'pending':
+        icon = <Spinner className="h-4 w-4" />
+        heading = t('valueCheck.notice.title.pending', { metric: metricName })
+        if (polling.stopped) lines.push(pollingStopped)
+        break
+      case 'splitFailed': {
+        icon = <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+        const split = item.transition.split
+        lines.push(t(transitionFailureKey(item.transition.failed_code)))
+        if (split?.done) {
+          heading = t('valueCheck.notice.title.splitFailedAfter')
+          actions.push(reapplyDem())
+          actions.push(
+            <Link key="part2" to={`/activities/${split.new_activity_id}`} className={linkButtonXs}>
+              {t('valueCheck.notice.actions.openPart2')}
+            </Link>,
+          )
+        } else {
+          heading = t('valueCheck.notice.title.splitFailedBefore')
+          actions.push(
+            <Link key="editor" to={`/activities/${id}/edit`} className={linkButtonXs}>
+              {t('valueCheck.notice.actions.openEditor')}
+            </Link>,
+          )
+        }
+        break
+      }
+      case 'failed': {
+        icon = <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+        heading = t('valueCheck.notice.title.failed', { metric: metricName })
+        lines.push(t(transitionFailureKey(item.transition.failed_code)))
+        const tr = item.transition
+        const retry = t('valueCheck.notice.actions.retry')
+        if (tr.clear) {
+          // Repeats the failed removal of the decision.
+          actions.push(
+            button(linkButtonXs, 'retry', retry, () => {
+              setRequested({ metric: m, key: 'file' })
+              decision.clear(m)
+            }),
+          )
+        } else if (tr.target_source && tr.target_source !== 'group') {
+          // A group target needs the sibling, which the transition does not name.
+          const source = tr.target_source
+          actions.push(button(linkButtonXs, 'retry', retry, () => put(m, optionKeyFor(options, source), { source })))
+        }
+        break
+      }
+      case 'fallback': {
+        icon = <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+        const s = item.state
+        heading = t('valueCheck.notice.title.fallback', { metric: metricName })
+        lines.push(reasonText(s))
+        withLift = true
+        actions.push(
+          button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
+            setRequested({ metric: m, key: '' })
+            decision.acknowledge(m)
+          }),
+        )
+        if (s.reason_code === 'dem_unavailable' && s.dem_availability?.available) actions.push(reapplyDem())
+        break
+      }
+      case 'correction': {
+        icon = <Sparkles className="h-4 w-4" aria-hidden="true" />
+        const s = item.state
+        const key = s.decision?.origin === 'device_rule' ? 'deviceRule' : 'auto'
+        heading = t(`valueCheck.notice.title.${key}`, {
+          metric: metricName,
+          from: fileValue(s),
+          to: fmt.value(m, s.effective_value),
+        })
+        if (s.file_loss_value != null && s.effective_loss_value != null) {
+          lines.push(
+            t('valueCheck.notice.lossLine', {
+              from: fmt.value(m, s.file_loss_value),
+              to: fmt.value(m, s.effective_loss_value),
+            }),
+          )
+        }
+        lines.push(reasonText(s))
+        withLift = true
+        actions.push(
+          button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
+            setRequested({ metric: m, key: '' })
+            decision.acknowledge(m)
+          }),
+        )
+        actions.push(
+          button(secondaryButtonXs, 'undo', t('valueCheck.notice.actions.undo'), () =>
+            put(m, 'file', { source: 'file' }, { kind: 'undo' }),
+          ),
+        )
+        break
+      }
+      case 'hint': {
+        const s = item.state
+        const sug = s.suggested
+        const candidate = sug ? findCandidate(s, sug.source, sug.source_activity_id) : undefined
+        if (sug && candidate) {
+          heading = t('valueCheck.notice.title.hint', {
+            metric: metricName,
+            from: fileValue(s),
+            to: fmt.value(m, candidate.value),
+          })
+          if (s.file_loss_value != null && candidate.loss_value != null) {
+            lines.push(
+              t('valueCheck.notice.lossLine', {
+                from: fmt.value(m, s.file_loss_value),
+                to: fmt.value(m, candidate.loss_value),
+              }),
+            )
+          }
+        } else {
+          heading = t('valueCheck.notice.title.hintNoSuggestion', { metric: metricName, from: fileValue(s) })
+        }
+        lines.push(reasonText(s))
+        withLift = true
+        if (sug && candidate) {
+          const body = sug.source_activity_id
+            ? { source: sug.source, source_activity_id: sug.source_activity_id }
+            : { source: sug.source }
+          // Selects the suggested option and applies it in one step.
+          actions.push(
+            button(primaryButtonXs, 'apply', t('valueCheck.notice.actions.apply'), () =>
+              put(m, optionKeyFor(options, sug.source, sug.source_activity_id), body, {
+                kind: 'choose',
+                source: sug.source,
+              }),
+            ),
+          )
+        }
+        // One PUT closes the hint: a user decision needs no acknowledgement.
+        actions.push(
+          button(secondaryButtonXs, 'ignore', t('valueCheck.notice.actions.ignore'), () =>
+            put(m, 'file', { source: 'file' }, { kind: 'ignore', verdict: s.verdict }),
+          ),
+        )
+        break
+      }
+    }
+
+    const lift = withLift ? fmt.liftAmount(activity, m) : null
+    if (lift) lines.push(t('valueCheck.notice.liftIncluded', { lift }))
+
+    return (
+      <div className="flex items-start gap-2 px-2 pb-2" data-kind={item.kind}>
+        <span className={cn('mt-0.5 shrink-0', reviewIcon[tone])}>{icon}</span>
+        <div className="min-w-0 flex-1">
+          <p
+            className={cn(
+              'text-sm font-medium',
+              tone === 'error' ? 'text-red-700 dark:text-red-300' : 'text-neutral-900 dark:text-neutral-100',
+            )}
+          >
+            {heading}
+          </p>
+          {lines.map((line, i) => (
+            <p key={i} className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+              {line}
+            </p>
+          ))}
+          {showActions && actions.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">{actions}</div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div className={sectionBox}>
+    <section
+      id={VALUE_REVIEW_SECTION_ID}
+      tabIndex={-1}
+      aria-labelledby={`${VALUE_REVIEW_SECTION_ID}-title`}
+      className={sectionBox}
+    >
       <div className="px-4 py-3 bg-neutral-50 dark:bg-neutral-900/60 border-b border-neutral-200 dark:border-neutral-800">
-        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+        <h3
+          id={`${VALUE_REVIEW_SECTION_ID}-title`}
+          className="text-sm font-semibold text-neutral-700 dark:text-neutral-300"
+        >
           {t('activityDetail.dataCorrections.title')}
         </h3>
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('valueCheck.selector.title')}</p>
       </div>
       <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-        {groups.map(({ metric, state, options }) => {
+        {groups.map(({ metric, state, item, options }) => {
           const tr = state.transition
           const pendingTransition = tr?.state === 'pending'
           const inFlight = decision.pendingMetric === metric
@@ -312,19 +602,11 @@ function SourceSelector({
             : pendingTransition
               ? (options.find(o => o.source === (tr.clear ? 'file' : tr.target_source))?.key ?? null)
               : null
-          const failed = tr?.state === 'failed' && !tr.split ? tr : null
-          const retrySource = failed && !failed.clear && failed.target_source !== 'group' ? failed.target_source : null
-          const lift = fmt.liftAmount(activity, metric)
           const legendId = `value-source-${metric}-legend`
+          // Notes for a metric without a state line (whose lines carry them otherwise).
           const notes: ReactNode[] = []
-          if (state.split_pending) {
-            notes.push(
-              <p key="split" className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-400">
-                <Spinner className="h-3.5 w-3.5 text-accent-DEFAULT" />
-                {t('valueCheck.selector.splitPending')}
-              </p>,
-            )
-          } else if (state.fallback) {
+          if (state.fallback && !item) {
+            // Acknowledged fallback: the imported value still applies.
             notes.push(
               <p key="fallback" className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -332,41 +614,25 @@ function SourceSelector({
               </p>,
             )
           }
-          if (failed) {
-            notes.push(
-              <div key="failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-red-700 dark:text-red-400">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{t(transitionFailureKey(failed.failed_code))}</span>
-                {retrySource && (
-                  <button
-                    type="button"
-                    className={cn(linkButtonXs, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
-                    aria-disabled={locked || undefined}
-                    onClick={() => {
-                      if (locked) return
-                      const o = options.find(x => x.source === retrySource)
-                      setRequested({ metric, key: o?.key ?? retrySource })
-                      decision.put(metric, { source: retrySource })
-                    }}
-                  >
-                    {t('valueCheck.notice.actions.retry')}
-                  </button>
-                )}
-              </div>,
-            )
-          }
-          if (lift) notes.push(<p key="lift">{t('valueCheck.notice.liftIncluded', { lift })}</p>)
+          const lift = fmt.liftAmount(activity, metric)
+          const liftInState = item?.kind === 'fallback' || item?.kind === 'correction' || item?.kind === 'hint'
+          if (lift && !liftInState) notes.push(<p key="lift">{t('valueCheck.notice.liftIncluded', { lift })}</p>)
 
           return (
             <div
               key={metric}
-              className="px-4 py-3 sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4"
+              id={valueReviewGroupId(metric)}
+              role="group"
+              tabIndex={-1}
+              aria-labelledby={legendId}
+              className="scroll-mt-20 px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4"
               data-metric={metric}
             >
               <div id={legendId} className="pb-2 text-sm font-medium text-neutral-800 dark:text-neutral-200 sm:pt-1.5">
                 {t(metricKey(metric))}
               </div>
               <div className="min-w-0 space-y-1">
+                {item && renderState(item, options, inFlight, !markedOption)}
                 {/* Not `disabled` while locked: that would drop the keyboard focus
                     to the page. Locked radios are aria-disabled and ignore changes. */}
                 <fieldset
@@ -443,6 +709,11 @@ function SourceSelector({
                               {o.sub && (
                                 <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.sub}</span>
                               )}
+                              {o.reasons && o.reasons.length > 0 && (
+                                <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                                  {o.reasons.join(' · ')}
+                                </span>
+                              )}
                               {o.disabledReason && (
                                 <span id={reasonId} className="block text-xs text-neutral-500 dark:text-neutral-400">
                                   {o.disabledReason}
@@ -509,6 +780,23 @@ function SourceSelector({
           )
         })}
       </div>
-    </div>
+      {/* Activity-wide states; a stopped poll of a metric change shows in its group. */}
+      {(valueCheck.recompute_pending || (polling.stopped && !runningGroup)) && (
+        <div
+          className={cn(
+            'space-y-1 px-4 py-2 text-xs text-neutral-500 dark:text-neutral-400',
+            groups.length > 0 && 'border-t border-neutral-100 dark:border-neutral-800',
+          )}
+        >
+          {valueCheck.recompute_pending && (
+            <p className="flex items-center gap-2">
+              <Spinner className="h-3.5 w-3.5 text-accent-DEFAULT" />
+              {t('valueCheck.recomputePending')}
+            </p>
+          )}
+          {polling.stopped && !runningGroup && <p>{pollingStopped}</p>}
+        </div>
+      )}
+    </section>
   )
 }

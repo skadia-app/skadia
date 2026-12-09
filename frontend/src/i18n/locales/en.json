@@ -10310,8 +10310,6 @@
       "actions": {
         "confirm": "Confirm",
         "undo": "Undo",
-        "details": "Details",
-        "hideDetails": "Hide details",
         "apply": "Apply",
         "ignore": "Ignore",
         "retry": "Try again",
@@ -10373,16 +10371,6 @@
       "applyDem": "Apply elevation model",
       "applyRecording": "Restore recorded altitude"
     },
-    "details": {
-      "title": "Check details",
-      "source": "Source",
-      "value": "Value",
-      "quality": "Quality",
-      "reasons": "Notes",
-      "fileOrigin": "Origin of the imported value",
-      "current": "Current",
-      "method": "Method"
-    },
     "derived": {
       "charts_one": "Charts: {{fields}} follows the chosen source.",
       "charts_other": "Charts: {{fields}} follow the chosen source.",
@@ -10400,7 +10388,25 @@
     "badge": {
       "computed": "computed"
     },
-    "recomputePending": "Derived values (best efforts, segments, climbs) are being recomputed …",
+    "marker": {
+      "hint": "Value looks implausible",
+      "fallback": "Chosen source not available",
+      "auto": "Corrected automatically",
+      "deviceRule": "Corrected by a device rule"
+    },
+    "summary": {
+      "hints_one": "{{count}} value looks implausible",
+      "hints_other": "{{count}} values look implausible",
+      "fallback_one": "{{count}} chosen source not available",
+      "fallback_other": "{{count}} chosen sources not available",
+      "auto_one": "{{count}} corrected automatically",
+      "auto_other": "{{count}} corrected automatically",
+      "deviceRule_one": "{{count}} corrected by a device rule",
+      "deviceRule_other": "{{count}} corrected by a device rule",
+      "recompute": "Values are being updated …",
+      "review": "Review"
+    },
+    "recomputePending": "The activity's values are being updated …",
     "pollingStopped": "The status is no longer updated automatically",
     "deviceRule": {
       "offerStrict": "Apply this correction to all future activities from this device?",

@@ -10310,8 +10310,6 @@
       "actions": {
         "confirm": "Confirmer",
         "undo": "Annuler",
-        "details": "Détails",
-        "hideDetails": "Masquer les détails",
         "apply": "Appliquer",
         "ignore": "Ignorer",
         "retry": "Réessayer",
@@ -10373,16 +10371,6 @@
       "applyDem": "Appliquer le modèle d'élévation",
       "applyRecording": "Restaurer l'altitude enregistrée"
     },
-    "details": {
-      "title": "Détails de la vérification",
-      "source": "Source",
-      "value": "Valeur",
-      "quality": "Qualité",
-      "reasons": "Remarques",
-      "fileOrigin": "Origine de la valeur importée",
-      "current": "Actuelle",
-      "method": "Méthode"
-    },
     "derived": {
       "charts_one": "Graphiques : {{fields}} suit la source choisie.",
       "charts_other": "Graphiques : {{fields}} suivent la source choisie.",
@@ -10400,7 +10388,25 @@
     "badge": {
       "computed": "calculé"
     },
-    "recomputePending": "Les valeurs dérivées (meilleurs temps, segments, montées) sont en cours de recalcul …",
+    "marker": {
+      "hint": "La valeur semble peu plausible",
+      "fallback": "Source choisie non disponible",
+      "auto": "Correction automatique",
+      "deviceRule": "Correction par règle d'appareil"
+    },
+    "summary": {
+      "hints_one": "{{count}} valeur semble peu plausible",
+      "hints_other": "{{count}} valeurs semblent peu plausibles",
+      "fallback_one": "{{count}} source choisie non disponible",
+      "fallback_other": "{{count}} sources choisies non disponibles",
+      "auto_one": "{{count}} valeur corrigée automatiquement",
+      "auto_other": "{{count}} valeurs corrigées automatiquement",
+      "deviceRule_one": "{{count}} valeur corrigée par règle d'appareil",
+      "deviceRule_other": "{{count}} valeurs corrigées par règle d'appareil",
+      "recompute": "Mise à jour des valeurs en cours …",
+      "review": "Vérifier"
+    },
+    "recomputePending": "Les valeurs de l'activité sont en cours de mise à jour …",
     "pollingStopped": "L'état n'est plus actualisé automatiquement",
     "deviceRule": {
       "offerStrict": "Appliquer cette correction à toutes les activités à venir de cet appareil ?",
