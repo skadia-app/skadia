@@ -49,6 +49,10 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("SKADIA_OSM_INDEX_MAINTENANCE", "")
 	t.Setenv("SKADIA_TASK_WORKER", "")
 	t.Setenv("SKADIA_TASK_VOLUMES", "")
+	t.Setenv("OFFLINE_MAP_DIR", "")
+	t.Setenv("OFFLINE_MAP_STORE", "")
+	t.Setenv("S3_BUCKET_OFFLINE_MAP", "")
+	t.Setenv("OFFLINE_MAP_UPSTREAM_URL", "")
 }
 
 func TestLoadTaskWorkerEnv(t *testing.T) {
@@ -501,6 +505,122 @@ func TestLoadTrustedProxyCIDRsValidation(t *testing.T) {
 
 			if _, err := Load(); err == nil {
 				t.Fatalf("Load accepted invalid TRUSTED_PROXY_CIDRS=%q", bad)
+			}
+		})
+	}
+}
+
+func TestLoadOfflineMapDefaults(t *testing.T) {
+	withBaseEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OfflineMapDir != "/data/offline-map" {
+		t.Fatalf("OfflineMapDir = %q", cfg.OfflineMapDir)
+	}
+	if cfg.OfflineMapStore != "auto" || cfg.OfflineMapStoreKind() != "local" {
+		t.Fatalf("OfflineMapStore = %q resolves to %q, want auto -> local", cfg.OfflineMapStore, cfg.OfflineMapStoreKind())
+	}
+	if cfg.S3BucketOfflineMap != "skadia-offline-map" {
+		t.Fatalf("S3BucketOfflineMap = %q", cfg.S3BucketOfflineMap)
+	}
+	if cfg.OfflineMapUpstreamURL != DefaultOfflineMapUpstreamURL {
+		t.Fatalf("OfflineMapUpstreamURL = %q", cfg.OfflineMapUpstreamURL)
+	}
+}
+
+func TestLoadOfflineMapOverrides(t *testing.T) {
+	withBaseEnv(t)
+	t.Setenv("OFFLINE_MAP_DIR", "/srv/maps/../offline/")
+	t.Setenv("OFFLINE_MAP_STORE", "LOCAL")
+	t.Setenv("S3_BUCKET_OFFLINE_MAP", " my-maps ")
+	t.Setenv("OFFLINE_MAP_UPSTREAM_URL", "http://127.0.0.1:9000/builds/")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OfflineMapDir != "/srv/offline" {
+		t.Fatalf("OfflineMapDir = %q, want cleaned path", cfg.OfflineMapDir)
+	}
+	if cfg.OfflineMapStore != "local" || cfg.S3BucketOfflineMap != "my-maps" {
+		t.Fatalf("store/bucket = %q/%q", cfg.OfflineMapStore, cfg.S3BucketOfflineMap)
+	}
+	if cfg.OfflineMapUpstreamURL != "http://127.0.0.1:9000/builds" {
+		t.Fatalf("OfflineMapUpstreamURL = %q, want trailing slash trimmed", cfg.OfflineMapUpstreamURL)
+	}
+}
+
+func TestLoadOfflineMapStoreAutoRule(t *testing.T) {
+	// bundled object store: auto resolves to the bucket
+	withBaseEnv(t)
+	t.Setenv("SKADIA_STORAGE_MODE", "s3-local-garage")
+	t.Setenv("STORAGE_BACKEND", "s3")
+	t.Setenv("S3_ENDPOINT", "http://garage:3900")
+	t.Setenv("S3_ACCESS_KEY", "test-access")
+	t.Setenv("S3_SECRET_KEY", "test-secret")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("garage: %v", err)
+	}
+	if cfg.OfflineMapStoreKind() != "s3" {
+		t.Fatalf("auto with bundled object store = %q, want s3", cfg.OfflineMapStoreKind())
+	}
+	t.Setenv("OFFLINE_MAP_STORE", "local")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("garage + local: %v", err)
+	}
+	if cfg.OfflineMapStoreKind() != "local" {
+		t.Fatalf("explicit local = %q", cfg.OfflineMapStoreKind())
+	}
+
+	// external S3 backend: auto stays local, s3 is opt-in
+	withBaseEnv(t)
+	t.Setenv("SKADIA_STORAGE_MODE", "s3-external")
+	t.Setenv("STORAGE_BACKEND", "s3")
+	t.Setenv("S3_ENDPOINT", "https://s3.example.test")
+	t.Setenv("S3_ACCESS_KEY", "test-access")
+	t.Setenv("S3_SECRET_KEY", "test-secret")
+	t.Setenv("S3_REGION", "test-region")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("external: %v", err)
+	}
+	if cfg.OfflineMapStoreKind() != "local" {
+		t.Fatalf("auto with external S3 = %q, want local", cfg.OfflineMapStoreKind())
+	}
+	t.Setenv("OFFLINE_MAP_STORE", "s3")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("external + s3: %v", err)
+	}
+	if cfg.OfflineMapStoreKind() != "s3" {
+		t.Fatalf("explicit s3 = %q", cfg.OfflineMapStoreKind())
+	}
+}
+
+func TestLoadOfflineMapRejectsInvalid(t *testing.T) {
+	cases := map[string]map[string]string{
+		"unknown store":        {"OFFLINE_MAP_STORE": "nfs"},
+		"relative dir":         {"OFFLINE_MAP_DIR": "offline-map"},
+		"root dir":             {"OFFLINE_MAP_DIR": "/"},
+		"upstream without url": {"OFFLINE_MAP_UPSTREAM_URL": "build-host"},
+		"upstream ftp":         {"OFFLINE_MAP_UPSTREAM_URL": "ftp://example.test"},
+		"upstream query":       {"OFFLINE_MAP_UPSTREAM_URL": "https://example.test/?a=1"},
+		// s3 needs an endpoint and the key pair, like STORAGE_BACKEND=s3
+		"s3 without endpoint": {"OFFLINE_MAP_STORE": "s3", "S3_ACCESS_KEY": "a", "S3_SECRET_KEY": "b"},
+		"s3 without keys":     {"OFFLINE_MAP_STORE": "s3", "S3_ENDPOINT": "https://s3.example.test"},
+		"s3 without secret":   {"OFFLINE_MAP_STORE": "s3", "S3_ENDPOINT": "https://s3.example.test", "S3_ACCESS_KEY": "a"},
+	}
+	for name, env := range cases {
+		t.Run(name, func(t *testing.T) {
+			withBaseEnv(t)
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatal("Load accepted the configuration")
 			}
 		})
 	}

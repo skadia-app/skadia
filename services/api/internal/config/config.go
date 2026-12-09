@@ -112,6 +112,12 @@ type Config struct {
 	BRouterProfilesDir string
 	TilesDir           string
 
+	// Offline basemap store (served by the API itself).
+	OfflineMapDir         string // scratch and local store root, default /data/offline-map
+	OfflineMapStore       string // "auto" (default), "local" or "s3"; see OfflineMapStoreKind
+	S3BucketOfflineMap    string // bucket of the s3 store, default skadia-offline-map
+	OfflineMapUpstreamURL string // base URL of the daily archive builds, no trailing slash
+
 	// Auth (Go-native)
 	RegistrationMode   string // "invite" (default), "open", "approval"
 	OAuthEncryptionKey string // 32-byte hex for AES-256-GCM (social login tokens)
@@ -270,6 +276,11 @@ func Load() (*Config, error) {
 		BRouterProfilesDir: getEnvDefault("BROUTER_PROFILES_DIR", "/data/brouter/profiles"),
 		TilesDir:           getEnvDefault("TILES_DIR", "/data/tiles"),
 
+		OfflineMapDir:         getEnvDefault("OFFLINE_MAP_DIR", "/data/offline-map"),
+		OfflineMapStore:       strings.ToLower(strings.TrimSpace(os.Getenv("OFFLINE_MAP_STORE"))),
+		S3BucketOfflineMap:    getEnvDefault("S3_BUCKET_OFFLINE_MAP", "skadia-offline-map"),
+		OfflineMapUpstreamURL: getEnvDefault("OFFLINE_MAP_UPSTREAM_URL", DefaultOfflineMapUpstreamURL),
+
 		RegistrationMode:   getEnvDefault("REGISTRATION_MODE", "invite"),
 		OAuthEncryptionKey: getSecret("OAUTH_ENCRYPTION_KEY", ""),
 		StravaClientID:     os.Getenv("STRAVA_CLIENT_ID"),
@@ -403,6 +414,9 @@ func Load() (*Config, error) {
 	}
 	applyLocalGarageS3Fallbacks(cfg)
 	if err := validateGDPRArtifactConfig(cfg); err != nil {
+		return nil, err
+	}
+	if err := validateOfflineMapConfig(cfg); err != nil {
 		return nil, err
 	}
 
@@ -632,6 +646,63 @@ func validateGDPRArtifactConfig(cfg *Config) error {
 	if cfg.GDPRImportStagingQuotaBytes <= 0 {
 		return fmt.Errorf("GDPR_IMPORT_STAGING_QUOTA_BYTES must be positive")
 	}
+	return nil
+}
+
+// DefaultOfflineMapUpstreamURL is the base URL of the public daily archive
+// builds; a build named YYYYMMDD lives at <base>/YYYYMMDD.pmtiles.
+const DefaultOfflineMapUpstreamURL = "https://build.protomaps.com"
+
+// OfflineMapStoreKind resolves OFFLINE_MAP_STORE to "local" or "s3". "auto"
+// picks the bucket only for the bundled object store: with an external S3
+// backend every uncached tile read would be a paid request and setup does not
+// create the bucket, so external deployments opt in with "s3".
+func (c *Config) OfflineMapStoreKind() string {
+	switch c.OfflineMapStore {
+	case "local", "s3":
+		return c.OfflineMapStore
+	default:
+		if isLocalGarageS3(c) {
+			return "s3"
+		}
+		return "local"
+	}
+}
+
+func validateOfflineMapConfig(cfg *Config) error {
+	if cfg.OfflineMapStore == "" {
+		cfg.OfflineMapStore = "auto"
+	}
+	switch cfg.OfflineMapStore {
+	case "auto", "local", "s3":
+	default:
+		return fmt.Errorf("OFFLINE_MAP_STORE must be 'auto', 'local' or 's3', got %q", cfg.OfflineMapStore)
+	}
+	clean := filepath.Clean(strings.TrimSpace(cfg.OfflineMapDir))
+	if cfg.OfflineMapDir == "" || !filepath.IsAbs(clean) || clean == "/" {
+		return fmt.Errorf("OFFLINE_MAP_DIR must be an absolute directory other than /, got %q", cfg.OfflineMapDir)
+	}
+	cfg.OfflineMapDir = clean
+	cfg.S3BucketOfflineMap = strings.TrimSpace(cfg.S3BucketOfflineMap)
+	if cfg.S3BucketOfflineMap == "" {
+		return fmt.Errorf("S3_BUCKET_OFFLINE_MAP must not be empty")
+	}
+	if cfg.OfflineMapStoreKind() == "s3" {
+		switch {
+		case cfg.S3Endpoint == "":
+			return fmt.Errorf("S3_ENDPOINT is required when OFFLINE_MAP_STORE resolves to s3")
+		case cfg.S3AccessKey == "":
+			return fmt.Errorf("S3_ACCESS_KEY is required when OFFLINE_MAP_STORE resolves to s3")
+		case cfg.S3SecretKey == "":
+			return fmt.Errorf("S3_SECRET_KEY is required when OFFLINE_MAP_STORE resolves to s3")
+		}
+	}
+	upstream := strings.TrimRight(strings.TrimSpace(cfg.OfflineMapUpstreamURL), "/")
+	u, err := url.Parse(upstream)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("OFFLINE_MAP_UPSTREAM_URL must be an http(s) base URL without query or fragment, got %q", cfg.OfflineMapUpstreamURL)
+	}
+	cfg.OfflineMapUpstreamURL = upstream
 	return nil
 }
 
