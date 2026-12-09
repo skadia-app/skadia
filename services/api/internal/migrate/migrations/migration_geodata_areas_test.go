@@ -74,6 +74,9 @@ func TestMigration_GeodataAreas_DownUpSchedules(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 	upSQL, downSQL := migrationSQLFilesByTopic(t, "geodata_areas")
+	// Later migrations that reference geo_areas are rolled back first, in
+	// the order a real rollback takes.
+	_, requestsDownSQL := migrationSQLFilesByTopic(t, "geo_area_requests")
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -84,6 +87,9 @@ func TestMigration_GeodataAreas_DownUpSchedules(t *testing.T) {
 	if _, err := tx.Exec(ctx, `INSERT INTO server_settings (key, value) VALUES ('geodata.adopted', '1'), ('geodata.version', '7')
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`); err != nil {
 		t.Fatalf("insert markers: %v", err)
+	}
+	if _, err := tx.Exec(ctx, requestsDownSQL); err != nil {
+		t.Fatalf("down.sql of geo_area_requests failed: %v", err)
 	}
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("down.sql failed: %v", err)
