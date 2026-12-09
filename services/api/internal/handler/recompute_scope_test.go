@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -224,5 +226,56 @@ func TestGoNativeModulesAreCoveredByRecomputeScopes(t *testing.T) {
 		if !isValidRecomputeScope(module) {
 			t.Fatalf("Go-native module %q is missing from recompute scope validation", module)
 		}
+	}
+}
+
+func TestGeoRecomputeScopeIntersectsLeaves(t *testing.T) {
+	allGeo := []string{"borders", "forests", "lifts", "settlements", "stops", "summits", "surfaces", "water"}
+	for _, tc := range []struct {
+		name  string
+		scope []string
+		want  []string
+	}{
+		{name: "empty selects every geo leaf", scope: nil, want: allGeo},
+		{name: "geo group expands", scope: []string{"geo"}, want: allGeo},
+		{name: "non-geo only", scope: []string{"streams"}, want: nil},
+		{name: "speed_smooth only", scope: []string{"speed_smooth"}, want: nil},
+		{name: "mixed keeps geo leaves", scope: []string{"summits", "streams", "stops"}, want: []string{"stops", "summits"}},
+		{name: "group and leaf", scope: []string{"geo", "lifts", "metrics"}, want: allGeo},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope, err := parseRecomputeScopeValues(tc.scope)
+			if err != nil {
+				t.Fatalf("parseRecomputeScopeValues: %v", err)
+			}
+			got := geoRecomputeScope(scope)
+			keys := make([]string, 0, len(got))
+			for k := range got {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			if strings.Join(keys, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("geoRecomputeScope(%v) = %v, want %v", tc.scope, keys, tc.want)
+			}
+		})
+	}
+}
+
+func TestExpandRecomputeScopeLeavesAll(t *testing.T) {
+	leaves := expandRecomputeScopeLeaves(nil)
+	if leaves["geo"] || leaves["speed_smooth"] {
+		t.Fatalf("leaves of a full recompute contain a group or speed_smooth: %v", leaves)
+	}
+	if len(leaves) != len(validRecomputeScopes)-2 {
+		t.Fatalf("leaves = %d, want %d", len(leaves), len(validRecomputeScopes)-2)
+	}
+	// The geo leaves select exactly the work of the geo group.
+	geo := map[string]bool{}
+	for _, leaf := range geoLeafRecomputeScopes {
+		geo[leaf] = true
+	}
+	got, want := buildRecomputeScopeFlags(geo), buildRecomputeScopeFlags(map[string]bool{"geo": true})
+	if got != want {
+		t.Fatalf("geo leaves flags = %+v, want geo group flags %+v", got, want)
 	}
 }
