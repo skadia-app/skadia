@@ -13,6 +13,10 @@ import (
 //
 // getOrLoad runs at most one load per key at a time: concurrent callers of a
 // key that is being loaded wait for that load instead of starting their own.
+//
+// After close the cache holds nothing: getOrLoad fails with errCacheClosed,
+// and an entry added later (by a load that was running) goes to onEvict at
+// once.
 type byteLRU[K comparable, V any] struct {
 	maxBytes int64
 	onEvict  func(K, V) // called outside the lock for every entry that leaves the cache
@@ -22,7 +26,11 @@ type byteLRU[K comparable, V any] struct {
 	order    *list.List // front = most recently used; elements hold *lruEntry[K, V]
 	items    map[K]*list.Element
 	inflight map[K]*lruCall[V]
+	closed   bool
 }
+
+// errCacheClosed is returned by getOrLoad after close.
+var errCacheClosed = errors.New("offlinemap: cache closed")
 
 type lruEntry[K comparable, V any] struct {
 	key   K
@@ -64,8 +72,8 @@ func (c *byteLRU[K, V]) getLocked(k K) (V, bool) {
 }
 
 // add stores v under k with the given size. An entry larger than the whole
-// cache is not stored (and handed to onEvict at once). An existing entry of
-// k is replaced.
+// cache, or any entry after close, is not stored (and handed to onEvict at
+// once). An existing entry of k is replaced.
 func (c *byteLRU[K, V]) add(k K, v V, size int64) {
 	c.mu.Lock()
 	evicted := c.addLocked(k, v, size)
@@ -81,7 +89,7 @@ func (c *byteLRU[K, V]) addLocked(k K, v V, size int64) []*lruEntry[K, V] {
 	if el, ok := c.items[k]; ok {
 		evicted = append(evicted, c.removeElementLocked(el))
 	}
-	if size > c.maxBytes {
+	if size > c.maxBytes || c.closed {
 		return append(evicted, &lruEntry[K, V]{key: k, value: v, size: size})
 	}
 	c.items[k] = c.order.PushFront(&lruEntry[K, V]{key: k, value: v, size: size})
@@ -103,9 +111,10 @@ func (c *byteLRU[K, V]) remove(k K) {
 	c.evict(evicted)
 }
 
-// purge drops every entry from the cache.
-func (c *byteLRU[K, V]) purge() {
+// close drops every entry from the cache and keeps it empty from then on.
+func (c *byteLRU[K, V]) close() {
 	c.mu.Lock()
+	c.closed = true
 	evicted := make([]*lruEntry[K, V], 0, len(c.items))
 	for c.order.Len() > 0 {
 		evicted = append(evicted, c.removeElementLocked(c.order.Back()))
@@ -142,7 +151,7 @@ func (c *byteLRU[K, V]) stats() (entries int, bytes int64) {
 // running load fails because its caller's context ended, a waiter whose
 // context is still alive starts a new load instead of inheriting that error.
 // A successful load is cached with the size it reports; errors are not
-// cached.
+// cached. After close it fails with errCacheClosed.
 func (c *byteLRU[K, V]) getOrLoad(ctx context.Context, k K, load func(context.Context) (V, int64, error)) (V, error) {
 	var zero V
 	for {
@@ -150,6 +159,10 @@ func (c *byteLRU[K, V]) getOrLoad(ctx context.Context, k K, load func(context.Co
 			return zero, err
 		}
 		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			return zero, errCacheClosed
+		}
 		if v, ok := c.getLocked(k); ok {
 			c.mu.Unlock()
 			return v, nil
