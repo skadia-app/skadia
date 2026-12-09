@@ -78,6 +78,11 @@ func taskVolumeDirs(cfg *config.Config) map[string]string {
 const (
 	offlineProbeScratchUnwritable = "scratch_unwritable"
 	offlineProbeStoreUnwritable   = "store_unwritable"
+	// offlineProbeUpstreamUnusable: this process has no usable upstream URL,
+	// so it registers no builder (newOfflineBuilder). Not recorded: the
+	// store is not at fault, and without a listing worker the API reports
+	// that no worker can build the offline map.
+	offlineProbeUpstreamUnusable = "upstream_unusable"
 )
 
 // offlineProbeError is a failed write probe of the offline map volume.
@@ -95,14 +100,21 @@ func (e *offlineProbeError) Unwrap() error { return e.err }
 // the configured store, a directory or a bucket that may be missing or
 // read-only although the volume is listed. A worker whose probe fails does
 // not list the volume, so it never claims the offline map build, and its
-// failure lets the API tell an unwritable store from a missing worker.
+// failure lets the API tell an unwritable store from a missing worker. The
+// probe also fails when the process has no usable upstream URL: it then
+// registers no builder (newOfflineBuilder, same rule), and a worker that
+// listed the volume anyway would make the API offer the feature and keep
+// requested areas waiting for a run that never comes.
 func taskVolumeProbes(cfg *config.Config) map[string]tasks.VolumeProbe {
 	storeCfg := offlineMapStoreConfig(cfg)
 	store := sync.OnceValues(func() (offlinemap.Store, error) { return offlinemap.NewStore(storeCfg) })
-	dir := cfg.OfflineMapDir
+	dir, upstreamURL := cfg.OfflineMapDir, cfg.OfflineMapUpstreamURL
 	return map[string]tasks.VolumeProbe{
 		tasks.VolumeOfflineMap: {
 			Probe: func(ctx context.Context) error {
+				if _, err := offlinemap.NewUpstream(offlinemap.UpstreamConfig{BaseURL: upstreamURL}); err != nil {
+					return &offlineProbeError{code: offlineProbeUpstreamUnusable, err: err}
+				}
 				st, err := store()
 				if err != nil {
 					return &offlineProbeError{code: offlineProbeStoreUnwritable, err: err}
@@ -155,8 +167,9 @@ func probeScratch(scratch string) error {
 
 // recordOfflineMapProbe records the outcome of this worker's write probe in
 // geo_offline_state.store_probe_errors, {worker_id: {code, at}}: a failure
-// sets the worker's entry, a success removes it. Entries of workers without
-// a task_workers row are dropped on the way; readers ignore them anyway.
+// sets the worker's entry, a success or an unusable upstream URL
+// (offlineProbeUpstreamUnusable) removes it. Entries of workers without a
+// task_workers row are dropped on the way; readers ignore them anyway.
 func recordOfflineMapProbe(ctx context.Context, tx pgx.Tx, workerID string, probeErr error) error {
 	var code *string
 	if probeErr != nil {
@@ -164,7 +177,9 @@ func recordOfflineMapProbe(ctx context.Context, tx pgx.Tx, workerID string, prob
 		if pe, ok := errors.AsType[*offlineProbeError](probeErr); ok {
 			c = pe.code
 		}
-		code = &c
+		if c != offlineProbeUpstreamUnusable {
+			code = &c
+		}
 	}
 	// Lock the row first: the update then runs with a snapshot taken after
 	// the lock, so it sees the worker rows of every registration that
