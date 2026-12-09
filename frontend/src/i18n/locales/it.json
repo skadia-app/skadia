@@ -11041,6 +11041,7 @@
   },
   "workshopTasks": {
     "title": "Operazioni pianificate",
+    "description": "Le tue rielaborazioni pianificate e le loro esecuzioni. Ne pianifichi di nuove in «Rielabora».",
     "empty": "Non hai ancora pianificato nulla. In «Rielabora» puoi pianificare una rielaborazione una volta o regolarmente.",
     "nextRun": "Prossima esecuzione",
     "lastRun": "Ultima esecuzione",
@@ -11049,9 +11050,27 @@
     "edit": "Modifica",
     "delete": "Elimina",
     "deleteConfirm": "Eliminare questa operazione pianificata? Non verrà più eseguita.",
+    "deleteTitle": "Eliminare l’operazione pianificata?",
+    "deleteFor": "Elimina: {{name}}",
+    "deleted": "Operazione pianificata eliminata",
+    "deleteFailed": "Eliminazione non riuscita",
+    "schedules": "Pianificazioni",
+    "openReprocess": "Vai a «Rielabora»",
+    "progress": "{{current}} di {{total}}",
+    "triggerMapUpdate": "Aggiornamento dei dati cartografici",
+    "covers": {
+      "all": "Tutte le attività",
+      "selection_one": "{{count}} attività selezionata",
+      "selection_other": "{{count}} attività selezionate",
+      "after": "dal {{date}}",
+      "before": "fino al {{date}}",
+      "allScopes": "tutte le analisi",
+      "scope": "Ambito: {{scopes}}"
+    },
     "afterMapUpdates": {
       "label": "Rielabora le attività interessate dopo gli aggiornamenti dei dati cartografici",
-      "hint": "Quando il server carica nuovi dati cartografici, le tue attività nelle zone modificate vengono rielaborate, al massimo una volta al giorno. Con molte attività può richiedere molto tempo."
+      "hint": "Quando il server carica nuovi dati cartografici, le tue attività nelle zone modificate vengono rielaborate dai file originali, al massimo una volta al giorno. Vengono rinnovate solo le analisi legate alla mappa, come cime, località e fondi stradali. Con molte attività può richiedere un po’ di tempo.",
+      "saveFailed": "Non è stato possibile salvare l’impostazione."
     },
     "errors": {
       "schedule_limit": "Hai raggiunto il numero massimo di operazioni pianificate. Eliminane una prima di pianificarne una nuova.",
