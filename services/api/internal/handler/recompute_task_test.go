@@ -89,8 +89,34 @@ func TestRecomputeTaskDefinitionShape(t *testing.T) {
 	if def.ValidateParams == nil || def.Run == nil {
 		t.Fatal("ValidateParams or Run missing")
 	}
+	if def.NeedsVolumes != nil {
+		t.Fatalf("volumes without storage config = %v", def.NeedsVolumes)
+	}
 	// The catalogue accepts it.
 	tasks.NewCatalog().Register(def)
+}
+
+// A worker claims the bulk recompute only when it can read the originals:
+// with a local store (or a library directory next to an object store) that
+// is the library volume; originals in the object store alone need none.
+func TestRecomputeTaskDefinitionVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  *HandlerConfig
+		want []string
+	}{
+		{"no config", nil, nil},
+		{"object store only", &HandlerConfig{StorageBackend: "s3"}, nil},
+		{"local store", &HandlerConfig{StorageBackend: "local", LibraryBasePath: "/data/library"}, []string{tasks.VolumeLibrary}},
+		{"object store with library", &HandlerConfig{StorageBackend: "s3", LibraryBasePath: "/data/library"}, []string{tasks.VolumeLibrary}},
+		{"local store without path", &HandlerConfig{StorageBackend: "local"}, []string{tasks.VolumeLibrary}},
+	} {
+		def := (&Handler{Config: tc.cfg}).RecomputeTaskDefinition()
+		if !slices.Equal(def.NeedsVolumes, tc.want) {
+			t.Errorf("%s: volumes = %v, want %v", tc.name, def.NeedsVolumes, tc.want)
+		}
+		tasks.NewCatalog().Register(def)
+	}
 }
 
 func TestParseRecomputeParams(t *testing.T) {
