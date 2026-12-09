@@ -199,7 +199,7 @@ func TestCleanup_IntermediateFilesMatchOnlyTheirPattern(t *testing.T) {
 
 	// alpha is the source of an area: its filtered copy and the filter's
 	// temporary output are filtered files, not files of an unused source.
-	areas := []Area{{ID: "alpha", Kind: AreaKindCatalog, SourceIDs: []string{"alpha"}}}
+	areas := []Area{{ID: "alpha", Kind: AreaKindCatalog, SourceIDs: []string{"alpha"}, Features: []Feature{FeatureOSMData}}}
 	got, err := IntermediateFiles(d, areas, string(IntermediateFiltered))
 	if err != nil || !slices.Equal(got, []string{filepath.Join(d.OSM, "alpha-latest-filtered.osm.pbf"),
 		filepath.Join(d.OSM, "alpha-latest-filtered.osm.pbf.tmp")}) {

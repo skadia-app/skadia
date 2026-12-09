@@ -128,6 +128,7 @@ func TestListIntermediate(t *testing.T) {
 	osmFile := func(name string, size int) { writeGridFile(t, filepath.Join(d.OSM, name), size) }
 	osmFile("used-latest.osm.pbf", 100)              // referenced: not listed
 	osmFile("orphan-latest.osm.pbf", 200)            // source
+	osmFile("maponly-latest.osm.pbf", 8)             // listed by a map-only area only: source
 	osmFile("Bad_Name-latest.osm.pbf", 1)            // not an id: not listed
 	osmFile("area-0000abcd-latest.osm.pbf", 50)      // extract of a rectangle
 	osmFile("area-0000abcd-latest.osm.pbf.tmp", 5)   // extract being written
@@ -160,8 +161,9 @@ func TestListIntermediate(t *testing.T) {
 	writeGridFile(t, filepath.Join(d.Routing, "lm_ckpt_123.tmp"), 19)
 
 	areas := []Area{
-		{ID: "used", Kind: AreaKindCatalog, SourceIDs: []string{"used"}},
-		{ID: "area-0000abcd", Kind: AreaKindBBox, SourceIDs: []string{"used"}},
+		{ID: "used", Kind: AreaKindCatalog, SourceIDs: []string{"used"}, Features: []Feature{FeatureOSMData}},
+		{ID: "area-0000abcd", Kind: AreaKindBBox, SourceIDs: []string{"used"}, Features: []Feature{FeatureOSMData}},
+		{ID: "maponly", Kind: AreaKindCatalog, SourceIDs: []string{"maponly"}, Features: []Feature{FeatureOfflineMap}},
 	}
 	files := ListIntermediate(d, areas)
 	names := func(k IntermediateKind) []string {
@@ -172,7 +174,7 @@ func TestListIntermediate(t *testing.T) {
 		return out
 	}
 	want := map[IntermediateKind][]string{
-		IntermediateSource:             {"orphan-latest-filtered.osm.pbf.tmp", "orphan-latest.osm.pbf"},
+		IntermediateSource:             {"maponly-latest.osm.pbf", "orphan-latest-filtered.osm.pbf.tmp", "orphan-latest.osm.pbf"},
 		IntermediateFiltered:           {"used-latest-filtered.osm.pbf"},
 		IntermediateExtract:            {extractWorkPrefix + "area-0000abcd", "area-0000abcd-latest.osm.pbf", "area-0000abcd-latest.osm.pbf.tmp"},
 		IntermediatePart:               {"E10_N45.rd5.tmp", "download-42", "used-latest.osm.pbf.part"},
@@ -201,7 +203,7 @@ func TestListIntermediate(t *testing.T) {
 		byKind[s.Kind] = s
 	}
 	checks := map[IntermediateKind]StorageIntermediate{
-		IntermediateSource:             {Count: 2, Bytes: 204, Deletable: true},
+		IntermediateSource:             {Count: 3, Bytes: 212, Deletable: true},
 		IntermediateFiltered:           {Count: 1, Bytes: 40, Deletable: true},
 		IntermediateExtract:            {Count: 3, Bytes: 62},
 		IntermediatePart:               {Count: 3, Bytes: 41},
@@ -223,7 +225,7 @@ func TestListIntermediate(t *testing.T) {
 	files = ListIntermediate(Dirs{OSM: d.OSM}, nil)
 	got := names(IntermediateSource)
 	slices.Sort(got)
-	if want := []string{"area-0000abcd-latest.osm.pbf", "area-0000abcd-latest.osm.pbf.tmp", "orphan-latest-filtered.osm.pbf.tmp",
+	if want := []string{"area-0000abcd-latest.osm.pbf", "area-0000abcd-latest.osm.pbf.tmp", "maponly-latest.osm.pbf", "orphan-latest-filtered.osm.pbf.tmp",
 		"orphan-latest.osm.pbf", "used-latest-filtered.osm.pbf", "used-latest-patched.osm.pbf", "used-latest.osm.pbf",
 		"used-latest.osm.pbf.part"}; !slices.Equal(got, want) {
 		t.Fatalf("sources without areas = %v, want %v", got, want)
