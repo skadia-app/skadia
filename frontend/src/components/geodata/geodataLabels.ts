@@ -5,10 +5,12 @@ import {
   GEO_ERROR_CODES,
   type GeoArea,
   type GeoAreaNaming,
+  type GeoBRouterMode,
   type GeoErrorInfo,
   type GeoFeature,
   type GeoPlanWarning,
   geodataApiErrorCode,
+  geodataApiErrorDetails,
 } from '@/api/geodata'
 import { browserTimeZone, isValidTimeZone, zonedDate } from '@/lib/taskSchedule'
 
@@ -257,7 +259,13 @@ export function featureShortLabel(feature: GeoFeature | string): string {
   return textOr(`geodata.features.${feature}.short`, feature)
 }
 
-export function featureHelp(feature: GeoFeature | string): string | null {
+/**
+ * Help of a feature. With the segment mode `build`, BRouter routing says
+ * that its segments are built here from the area's map data.
+ */
+export function featureHelp(feature: GeoFeature | string, brouterMode?: GeoBRouterMode): string | null {
+  const buildKey = `geodata.features.${feature}.helpBuild`
+  if (brouterMode === 'build' && i18n.exists(buildKey)) return i18n.t(buildKey)
   const key = `geodata.features.${feature}.help`
   return i18n.exists(key) ? i18n.t(key) : null
 }
@@ -624,6 +632,16 @@ export const DECISION_PLAN_WARNINGS: ReadonlySet<string> = new Set([
 /** Localized text for an error of the geodata admin API. */
 export function geodataApiErrorText(err: unknown): string {
   const code = geodataApiErrorCode(err)
+  if (code === 'requirement_missing') {
+    // details: {feature, requires}, e.g. BRouter routing that needs map data while segments are built here.
+    const details = geodataApiErrorDetails(err)
+    if (typeof details?.feature === 'string' && typeof details.requires === 'string') {
+      return i18n.t('geodata.apiErrors.requirement_missingNamed', {
+        feature: featureLabel(details.feature),
+        requires: featureLabel(details.requires),
+      })
+    }
+  }
   if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
   return i18n.t('geodata.apiErrors.unexpected')
 }

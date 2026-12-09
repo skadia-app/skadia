@@ -10180,7 +10180,8 @@
       "routing_brouter": {
         "label": "Routenplanung (BRouter)",
         "short": "BRouter",
-        "help": "Routing-Segmente werden heruntergeladen."
+        "help": "Routing-Segmente werden heruntergeladen.",
+        "helpBuild": "Routing-Segmente werden auf diesem Server aus den Kartendaten des Gebiets gebaut; dafür braucht das Gebiet Kartendaten."
       },
       "routing_badrouter": {
         "label": "Routenplanung mit Vorschlägen (BadRouter)",
@@ -10655,7 +10656,8 @@
       "planned_change_exists": "Für dieses Gebiet ist an diesem Tag schon eine Änderung geplant. Verwirf sie zuerst oder wähle einen anderen Tag.",
       "run_at_in_past": "Dieser Tag hat schon begonnen. Wähle einen Tag ab morgen.",
       "nothing_planned": "Die Änderung ändert nichts am Gebiet.",
-      "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut."
+      "suggestions_timeout": "Die Berechnung hat zu lange gedauert. Versuche es in ein paar Minuten erneut.",
+      "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“."
     },
     "storage": {
       "label": "Speicher:",

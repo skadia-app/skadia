@@ -137,6 +137,9 @@ describe('AreaDialog', () => {
     expect(checkbox(/^Kartendaten/)).toBeChecked()
     expect(checkbox(/^Kartendaten/)).toBeDisabled()
     expect(screen.getAllByText(/Wird gebraucht von: .*Routenplanung \(BRouter\)/).length).toBeGreaterThan(0)
+    // The help says where the segments come from.
+    expect(screen.getByText(/Routing-Segmente werden auf diesem Server aus den Kartendaten/)).toBeInTheDocument()
+    expect(screen.queryByText('Routing-Segmente werden heruntergeladen.')).not.toBeInTheDocument()
   })
 
   it('keeps BRouter routing on its own while segments are downloaded', async () => {
@@ -144,6 +147,7 @@ describe('AreaDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
     expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
     expect(checkbox(/^Kartendaten/)).not.toBeChecked()
+    expect(screen.getByText('Routing-Segmente werden heruntergeladen.')).toBeInTheDocument()
   })
 
   it('groups countries by continent with collections apart and without entries no longer available', async () => {
