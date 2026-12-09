@@ -8468,6 +8468,8 @@
         "alreadyRunningMessage": "Ya hay un reprocesamiento esperando o en curso. Inicia el siguiente cuando haya terminado.",
         "requestedTitle": "Reprocesamiento solicitado",
         "requestedMessage": "La ejecución empieza en cuanto el servidor tenga capacidad libre. Puedes seguir su progreso en los jobs.",
+        "withdrawnTitle": "Inicio retirado",
+        "withdrawFailedTitle": "No se pudo retirar el inicio",
         "startFailedTitle": "No se pudo iniciar el reprocesamiento"
       },
       "run": {
@@ -8476,6 +8478,10 @@
         "scopeUnavailable": "No se pudo reprocesar: el enriquecimiento con geodatos o superficies de caminos no está disponible ahora en este servidor."
       },
       "waitingForStart": "esperando para empezar",
+      "waitingQueued": "esperando un servidor libre",
+      "waitingRetryAt": "nuevo intento a las {{time}}",
+      "waitingRetryOn": "nuevo intento el {{time}}",
+      "withdrawStart": "Retirar el inicio",
       "planOnce": "Programar una vez …",
       "planRecurring": "Programar con regularidad …",
       "planOnceTitle": "Programar el reprocesamiento una vez",
@@ -8484,6 +8490,7 @@
         "title": "Reprocesamiento",
         "waitingHint": "Empieza en cuanto el servidor tenga capacidad libre. Normalmente tarda unos segundos; si hay otros reprocesamientos en curso, espera a que termine uno.",
         "running": "en curso – {{processed}} de {{total}} procesadas",
+        "waitingRetryHint": "El intento anterior no se completó. La ejecución se reintentará automáticamente.",
         "runningPreparing": "en curso – buscando actividades …",
         "completed": "terminado",
         "failed": "fallido",

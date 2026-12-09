@@ -4,6 +4,7 @@ import { resources } from '@/i18n/resources'
 import { i18n } from '@/i18n/i18n'
 import {
   describeTiming,
+  formatDueTime,
   formatRunTime,
   getCancelErrorToast,
   getDisabledReason,
@@ -159,6 +160,27 @@ describe('formatRunTime', () => {
     const zoned = formatRunTime('2026-03-01T12:00:00Z', { now, withZone: true })
     expect(zoned.length).toBeGreaterThan(plain.length)
     expect(zoned.startsWith(plain)).toBe(true)
+  })
+})
+
+describe('formatDueTime', () => {
+  const now = new Date(2026, 11, 9, 10, 0)
+
+  it('gives the time alone for today', () => {
+    const due = formatDueTime(new Date(2026, 11, 9, 14, 30).toISOString(), now)
+    expect(due).toEqual({ time: '14:30', sameDay: true })
+  })
+
+  it('adds the day for another day', () => {
+    const due = formatDueTime(new Date(2026, 11, 10, 14, 30).toISOString(), now)
+    expect(due?.sameDay).toBe(false)
+    expect(due?.time).toContain('14:30')
+    expect(due?.time).toContain('10.12.')
+  })
+
+  it('has nothing for a missing or invalid instant', () => {
+    expect(formatDueTime(null, now)).toBeNull()
+    expect(formatDueTime('not a date', now)).toBeNull()
   })
 })
 

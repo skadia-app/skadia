@@ -222,6 +222,22 @@ export function formatRunTime(iso: string | null | undefined, options: FormatRun
   }).format(d)
 }
 
+/**
+ * A due time for "at {{time}}" / "on {{time}}" texts in the viewer's zone:
+ * the time alone for today, else weekday, date and time. Null for no valid instant.
+ */
+export function formatDueTime(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+): { time: string; sameDay: boolean } | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  const sameDay = d.toDateString() === now.toDateString()
+  if (!sameDay) return { time: formatRunTime(iso, { now }), sameDay }
+  return { time: new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(d), sameDay }
+}
+
 /** Duration between two instants, `end` defaulting to now. */
 export function formatDuration(startIso: string, endIso?: string | null, now: number = Date.now()): string {
   const start = Date.parse(startIso)

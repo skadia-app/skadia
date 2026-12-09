@@ -8468,6 +8468,8 @@
         "alreadyRunningMessage": "Un reprocessing est déjà en attente ou en cours. Lance le suivant une fois qu'il est terminé.",
         "requestedTitle": "Reprocessing demandé",
         "requestedMessage": "L'exécution démarre dès que le serveur a de la capacité libre. Tu peux suivre sa progression dans les jobs.",
+        "withdrawnTitle": "Démarrage retiré",
+        "withdrawFailedTitle": "Le démarrage n'a pas pu être retiré",
         "startFailedTitle": "Le reprocessing n'a pas pu être lancé"
       },
       "run": {
@@ -8476,6 +8478,10 @@
         "scopeUnavailable": "Le reprocessing n'a pas été possible : l'enrichissement par géodonnées ou revêtements des chemins n'est pas disponible sur ce serveur pour le moment."
       },
       "waitingForStart": "en attente de démarrage",
+      "waitingQueued": "en attente d'un serveur libre",
+      "waitingRetryAt": "nouvelle tentative à {{time}}",
+      "waitingRetryOn": "nouvelle tentative le {{time}}",
+      "withdrawStart": "Retirer le démarrage",
       "planOnce": "Planifier une fois …",
       "planRecurring": "Planifier régulièrement …",
       "planOnceTitle": "Planifier le reprocessing une fois",
@@ -8484,6 +8490,7 @@
         "title": "Reprocessing",
         "waitingHint": "Il démarre dès que le serveur a de la capacité libre. En général, cela ne prend que quelques secondes ; si d'autres reprocessings sont en cours, il attend que l'un d'eux soit terminé.",
         "running": "en cours – {{processed}} sur {{total}} traitées",
+        "waitingRetryHint": "La tentative précédente ne s'est pas terminée. L'exécution est relancée automatiquement.",
         "runningPreparing": "en cours – recherche des activités …",
         "completed": "terminé",
         "failed": "échoué",

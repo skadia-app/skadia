@@ -8468,6 +8468,8 @@
         "alreadyRunningMessage": "A reprocessing run is already waiting or running. Start the next one once it has finished.",
         "requestedTitle": "Reprocessing requested",
         "requestedMessage": "The run starts as soon as the server has capacity. You can follow its progress under jobs.",
+        "withdrawnTitle": "Start withdrawn",
+        "withdrawFailedTitle": "The start could not be withdrawn",
         "startFailedTitle": "Reprocessing could not be started"
       },
       "run": {
@@ -8476,6 +8478,10 @@
         "scopeUnavailable": "Reprocessing was not possible: enrichment with geodata or path surfaces is currently not available on this server."
       },
       "waitingForStart": "waiting to start",
+      "waitingQueued": "waiting for a free server",
+      "waitingRetryAt": "new attempt at {{time}}",
+      "waitingRetryOn": "new attempt on {{time}}",
+      "withdrawStart": "Withdraw start",
       "planOnce": "Plan once …",
       "planRecurring": "Plan regularly …",
       "planOnceTitle": "Plan reprocessing once",
@@ -8484,6 +8490,7 @@
         "title": "Reprocessing",
         "waitingHint": "It starts as soon as the server has capacity. This usually takes a few seconds; if other reprocessing runs are busy, it waits until one has finished.",
         "running": "running – {{processed}} of {{total}} processed",
+        "waitingRetryHint": "The previous attempt did not finish. The run is tried again automatically.",
         "runningPreparing": "running – finding activities …",
         "completed": "finished",
         "failed": "failed",
