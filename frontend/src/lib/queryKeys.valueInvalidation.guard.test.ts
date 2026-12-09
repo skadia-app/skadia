@@ -316,6 +316,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'admin-user-library-dir',
     'admin-user-sessions',
     'admin-users',
+    'admin-write-trust-limit',
   ],
 }
 

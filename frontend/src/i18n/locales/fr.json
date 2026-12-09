@@ -7466,6 +7466,29 @@
       "evalPassed": "Le modèle alternatif « {{model}} » a réussi l'évaluation et est approuvé pour les utilisateurs.",
       "evalFailed": "L'évaluation pour « {{model}} » a échoué.",
       "evalFailedWithCases": "L'évaluation pour « {{model}} » a échoué ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Modifications automatiques dans le chat",
+      "description": "Définit le niveau maximal jusqu’auquel les utilisateurs peuvent autoriser l’assistant à effectuer des modifications sans demander. Les utilisateurs ne peuvent pas dépasser le niveau défini ici.",
+      "loadError": "La limite n’a pas pu être chargée.",
+      "saveFailed": "La limite n’a pas pu être enregistrée.",
+      "saved": "Enregistré.",
+      "defaultBadge": "(par défaut)",
+      "defaultHint": "Sans réglage propre, la valeur par défaut s’applique : {{level}}. Si tu abaisses la limite, elle s’applique immédiatement, y compris aux utilisateurs qui ont déjà choisi un niveau plus élevé. Si tu la relèves plus tard, un niveau plus élevé choisi auparavant s’applique de nouveau.",
+      "levels": {
+        "ask": {
+          "label": "Aucune modification automatique",
+          "description": "L’assistant demande toujours. Les utilisateurs ne peuvent activer aucune automatisation."
+        },
+        "auto_single": {
+          "label": "Modifications simples automatiques",
+          "description": "Les utilisateurs peuvent laisser s’exécuter sans demande les modifications d’un seul élément."
+        },
+        "auto_all": {
+          "label": "Toutes les modifications automatiques",
+          "description": "Les utilisateurs peuvent aussi laisser s’exécuter sans demande les modifications autorisées, y compris les suppressions. Les actions dont la portée n’est pas connue d’avance et les modifications de plus de 25 éléments demandent toujours."
+        }
+      }
     }
   },
   "chatPage": {
