@@ -230,6 +230,9 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 		{http.MethodDelete, "/api/v1/admin/geodata/cleanup-intermediate"},
 		{http.MethodGet, "/api/v1/admin/geodata/defaults"},
 		{http.MethodPut, "/api/v1/admin/geodata/defaults"},
+		{http.MethodGet, "/api/v1/admin/geodata/requests"},
+		{http.MethodPost, "/api/v1/admin/geodata/requests/{id}/approve"},
+		{http.MethodPost, "/api/v1/admin/geodata/requests/{id}/decline"},
 	} {
 		rule, ok := policy[key(rt.method, rt.pattern)]
 		if !ok {
@@ -246,8 +249,15 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := policy[key(http.MethodGet, "/api/v1/geodata/areas")]; ok {
-		t.Error("GET /api/v1/geodata/areas must not be reachable with an API key")
+	for _, rt := range []struct{ method, pattern string }{
+		{http.MethodGet, "/api/v1/geodata/areas"},
+		{http.MethodGet, "/api/v1/geodata/requests"},
+		{http.MethodPost, "/api/v1/geodata/requests"},
+		{http.MethodDelete, "/api/v1/geodata/requests/{id}"},
+	} {
+		if _, ok := policy[key(rt.method, rt.pattern)]; ok {
+			t.Errorf("%s %s must not be reachable with an API key", rt.method, rt.pattern)
+		}
 	}
 	for _, rt := range []struct{ method, pattern string }{
 		{http.MethodPost, "/api/v1/admin/osm-import/start"},

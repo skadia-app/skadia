@@ -2,6 +2,8 @@ package geodata
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -169,6 +171,9 @@ type AreaRequester struct {
 	ID          string
 	Username    string
 	DisplayName *string
+	// Deleted marks an account in its deletion period (users.deleted_at):
+	// it can still be restored, and its requests go with it otherwise.
+	Deleted bool
 }
 
 // AdminAreaRequest is a request as the admins see it.
@@ -514,38 +519,157 @@ func fillAreaStates(ctx context.Context, q Querier, checks []FirstRunCheck, reqs
 	return nil
 }
 
-// ListAreaRequests returns the requests of every user for the admins with
-// their requester: pending requests first (oldest first), then the decided
-// ones (newest decision first). status filters by one status; "" lists all
-// but the withdrawn ones. An unknown status lists nothing.
-func ListAreaRequests(ctx context.Context, q Querier, status string) ([]AdminAreaRequest, error) {
-	rows, err := q.Query(ctx, `SELECT `+requestCols+`, a.label, u.username, u.display_name
-		  FROM geo_area_requests r
-		  JOIN users u ON u.id = r.user_id
-		  LEFT JOIN geo_areas a ON a.id = r.area_id
-		 WHERE CASE WHEN $1 = '' THEN r.status <> 'withdrawn' ELSE r.status = $1 END
-		 ORDER BY r.status <> 'pending', CASE WHEN r.status = 'pending' THEN r.created_at END,
-		          r.decided_at DESC, r.created_at DESC, r.id`, status)
+// adminRequestSelect selects requests with their requester and the label
+// of their linked area.
+const adminRequestSelect = `SELECT ` + requestCols + `, a.label, u.username, u.display_name, u.deleted_at IS NOT NULL
+	  FROM geo_area_requests r
+	  JOIN users u ON u.id = r.user_id
+	  LEFT JOIN geo_areas a ON a.id = r.area_id`
+
+func scanAdminRequest(row pgx.Row) (AdminAreaRequest, error) {
+	var (
+		label    *string
+		username string
+		display  *string
+		deleted  bool
+	)
+	r, err := scanRequest(row, &label, &username, &display, &deleted)
 	if err != nil {
-		return nil, fmt.Errorf("list area requests: %w", err)
+		return AdminAreaRequest{}, err
 	}
-	defer rows.Close()
+	r.AreaLabel = label
+	return AdminAreaRequest{AreaRequest: r,
+		Requester: AreaRequester{ID: r.UserID, Username: username, DisplayName: display, Deleted: deleted}}, nil
+}
+
+// Page sizes of the admin list of area requests.
+const (
+	DefaultAreaRequestPage = 50
+	MaxAreaRequestPage     = 200
+)
+
+// ErrRequestCursor: the cursor of the admin list is malformed.
+var ErrRequestCursor = errors.New("geodata: invalid area request cursor")
+
+// AreaRequestListOptions selects a page of the admin list.
+type AreaRequestListOptions struct {
+	// Status filters by one status; "" lists all but the withdrawn ones.
+	// An unknown status lists nothing.
+	Status string
+	// Limit is the page size, 1..MaxAreaRequestPage; anything else is
+	// DefaultAreaRequestPage.
+	Limit int
+	// Cursor continues after the page that returned it; "" starts at the
+	// top.
+	Cursor string
+}
+
+// requestCursor is the position after the last request of a page: its
+// group (0 pending, 1 decided), its sort time (created_at of a pending
+// request, decided_at of a decided one) and its id.
+type requestCursor struct {
+	Group int       `json:"g"`
+	At    time.Time `json:"t"`
+	ID    string    `json:"id"`
+}
+
+func (c requestCursor) encode() string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func parseRequestCursor(s string) (*requestCursor, error) {
+	if s == "" {
+		return nil, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	var c requestCursor
+	if err != nil || json.Unmarshal(b, &c) != nil || (c.Group != 0 && c.Group != 1) || c.At.IsZero() ||
+		!validRequestID(c.ID) {
+		return nil, ErrRequestCursor
+	}
+	return &c, nil
+}
+
+// ListAreaRequests returns a page of the requests of every user for the
+// admins with their requester: pending requests first (oldest first), then
+// the decided ones (newest decision first). The state of a linked area is
+// derived with checks (fillAreaStates). The second result continues the
+// list (opts.Cursor of the next page); "" on the last page.
+// ErrRequestCursor for a malformed cursor.
+func ListAreaRequests(ctx context.Context, q Querier, opts AreaRequestListOptions,
+	checks ...FirstRunCheck) ([]AdminAreaRequest, string, error) {
+	limit := opts.Limit
+	if limit < 1 || limit > MaxAreaRequestPage {
+		limit = DefaultAreaRequestPage
+	}
+	cur, err := parseRequestCursor(opts.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	var (
+		group *int
+		at    *time.Time
+		after *string
+	)
+	if cur != nil {
+		group, at, after = &cur.Group, &cur.At, &cur.ID
+	}
+	rows, err := q.Query(ctx, adminRequestSelect+`
+		 WHERE CASE WHEN $1 = '' THEN r.status <> 'withdrawn' ELSE r.status = $1 END
+		   AND CASE
+		         WHEN $2::int IS NULL THEN true
+		         WHEN $2 = 0 THEN r.status <> 'pending' OR (r.created_at, r.id) > ($3::timestamptz, $4::uuid)
+		         ELSE r.status <> 'pending' AND (r.decided_at, r.id) < ($3::timestamptz, $4::uuid)
+		       END
+		 ORDER BY r.status <> 'pending',
+		          CASE WHEN r.status = 'pending' THEN r.created_at END,
+		          CASE WHEN r.status = 'pending' THEN r.id END,
+		          r.decided_at DESC, r.id DESC
+		 LIMIT $5`, opts.Status, group, at, after, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("list area requests: %w", err)
+	}
 	out := []AdminAreaRequest{}
 	for rows.Next() {
-		var (
-			label    *string
-			username string
-			display  *string
-		)
-		r, err := scanRequest(rows, &label, &username, &display)
+		r, err := scanAdminRequest(rows)
 		if err != nil {
-			return nil, err
+			rows.Close()
+			return nil, "", err
 		}
-		r.AreaLabel = label
-		out = append(out, AdminAreaRequest{AreaRequest: r,
-			Requester: AreaRequester{ID: r.UserID, Username: username, DisplayName: display}})
+		out = append(out, r)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[limit-1]
+		c := requestCursor{At: last.CreatedAt, ID: last.ID}
+		if last.Status != RequestPending && last.DecidedAt != nil {
+			c = requestCursor{Group: 1, At: *last.DecidedAt, ID: last.ID}
+		}
+		next = c.encode()
+	}
+	reqs := make([]*AreaRequest, len(out))
+	for i := range out {
+		reqs[i] = &out[i].AreaRequest
+	}
+	if err := fillAreaStates(ctx, q, checks, reqs); err != nil {
+		return nil, "", err
+	}
+	return out, next, nil
+}
+
+// GetAdminAreaRequest returns request id as the admins see it;
+// ErrRequestNotFound when it does not exist.
+func GetAdminAreaRequest(ctx context.Context, q Querier, id string) (AdminAreaRequest, error) {
+	if !validRequestID(id) {
+		return AdminAreaRequest{}, ErrRequestNotFound
+	}
+	return scanAdminRequest(q.QueryRow(ctx, adminRequestSelect+` WHERE r.id = $1::uuid`, id))
 }
 
 // WithdrawAreaRequest withdraws userID's pending request id. The row stays
