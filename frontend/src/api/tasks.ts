@@ -32,6 +32,12 @@ export interface TaskDefinition {
   /** Instance tasks run on every instance at this period and have no schedule row. */
   instance_every_s?: number
   param_fields: TaskParamField[] | null
+  /**
+   * Timing kinds admins may give schedules of the task; another kind is
+   * refused with 422 `schedule_kind_not_offered`. Absent from older servers
+   * (every kind but `event`).
+   */
+  schedule_kinds?: ScheduleKind[] | null
 }
 
 export type ScheduleKind = 'interval' | 'calendar' | 'once' | 'event'

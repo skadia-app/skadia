@@ -19,6 +19,7 @@ import {
   formFromTiming,
   initialParams,
   nextMatchingDay,
+  offeredFrequencies,
   startsOutsideWindow,
   supportedTimeZones,
   timingEditable,
@@ -37,7 +38,6 @@ import {
 } from '@/lib/taskLabels'
 
 const PREVIEW_DEBOUNCE_MS = 400
-const FREQUENCIES: ScheduleFrequency[] = ['once', 'interval', 'daily', 'weekly', 'monthly']
 
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100 disabled:opacity-50'
@@ -205,7 +205,7 @@ export default function TaskScheduleEditor({
                 value={form.frequency}
                 onChange={e => update({ frequency: e.target.value as ScheduleFrequency })}
               >
-                {FREQUENCIES.map(f => (
+                {offeredFrequencies(task, form.frequency).map(f => (
                   <option key={f} value={f}>
                     {t(`tasks.editor.frequencies.${f}`)}
                   </option>

@@ -10124,7 +10124,8 @@
       "run_at_in_past": "The time lies in the past. Choose a later one.",
       "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
       "body_too_large": "The request is too large.",
-      "unexpected": "Unexpected error. Please try again."
+      "unexpected": "Unexpected error. Please try again.",
+      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies."
     },
     "skipReasons": {
       "locked": "Another instance is doing this work right now.",

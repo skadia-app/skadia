@@ -10124,7 +10124,8 @@
       "run_at_in_past": "Cette heure est déjà passée. Choisis-en une plus tardive.",
       "engine_unavailable": "Aucun job d'arrière-plan ne tourne sur ce serveur pour le moment. Réessaie plus tard.",
       "body_too_large": "La requête est trop volumineuse.",
-      "unexpected": "Erreur inattendue. Réessaie."
+      "unexpected": "Erreur inattendue. Réessaie.",
+      "schedule_kind_not_offered": "Cette tâche ne peut pas être planifiée ainsi. Choisis l'une des fréquences proposées."
     },
     "skipReasons": {
       "locked": "Une autre instance effectue ce travail en ce moment.",
