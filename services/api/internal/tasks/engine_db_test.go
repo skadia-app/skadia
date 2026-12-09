@@ -1131,3 +1131,33 @@ func TestEngine_EndedHookRunsInTheCompletion(t *testing.T) {
 		t.Fatalf("hook saw %v", seen)
 	}
 }
+
+// A volume function that answers ErrNotThisWorker leaves the schedule due
+// without a run; once it allows the worker, the next claim runs it.
+func TestEngine_VolumesFnNotThisWorkerLeavesScheduleDue(t *testing.T) {
+	env := newEngineTestEnv(t)
+	var allowed atomic.Bool
+	var ran atomic.Int32
+	def := env.register("notthis", func(context.Context, RunContext) error { ran.Add(1); return nil },
+		func(d *Definition) {
+			d.VolumesFn = func(context.Context) ([]string, error) {
+				if !allowed.Load() {
+					return nil, fmt.Errorf("%w: test", ErrNotThisWorker)
+				}
+				return []string{VolumeRouting}, nil
+			}
+		})
+	id := env.insertSchedule(def.Key, Timing{}, dueNow())
+	a := env.engine("a")
+	ctx := context.Background()
+	a.claimPass(ctx)
+	if n := len(env.runs(id)); n != 0 || ran.Load() != 0 {
+		t.Fatalf("runs on a worker that must not run it = %d", n)
+	}
+	if s := env.schedule(id); s.NextRunAt == nil || !s.Enabled {
+		t.Fatalf("schedule not left due: %+v", s)
+	}
+	allowed.Store(true)
+	a.claimPass(ctx)
+	waitFor(t, "the run", func() bool { r := env.runs(id); return len(r) == 1 && r[0].status == "completed" })
+}
