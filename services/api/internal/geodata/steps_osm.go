@@ -734,16 +734,18 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{}, pipelineStepError(err)
 	}
 
+	// The pipeline replaced the area's rows: from here on the step changed
+	// the OSM tables, also when it fails or is stopped.
 	if a.Kind == AreaKindBBox {
 		if err := trimRectanglePoints(ctx, s.cfg.DB, a); err != nil {
 			if ctx.Err() != nil {
-				return StepResult{}, stopped(ctx)
+				return StepResult{Wrote: true, OSMChanged: true}, stopped(ctx)
 			}
-			return StepResult{}, &StepError{Code: CodeStepFailed, Message: err.Error(), Err: err}
+			return StepResult{Wrote: true, OSMChanged: true}, &StepError{Code: CodeStepFailed, Message: err.Error(), Err: err}
 		}
 	}
 
-	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
+	res := StepResult{Wrote: true, OSMChanged: true, Stats: StepStats{SourceBytes: sourceBytes}}
 	// The filtered copy stays on the osm volume for the next import.
 	if filtered, ok, _ := fileExists(filteredPath); ok {
 		res.Stats.FilteredBytes = filtered
@@ -870,7 +872,8 @@ func samplePeak(ctx context.Context, every time.Duration, size func(context.Cont
 // osmEnrich enriches the area's ways. It runs only when the effective
 // categories contain ways and the area has ways; an empty extent is an error,
 // never an enrichment of all ways. Either way the step succeeds and the area
-// counts as enriched.
+// counts as enriched. Only an enrichment that ran reports OSMChanged; a failed
+// or stopped one reports no change (the pass that completes it later does).
 func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
 	if !slices.Contains(a.EffectiveCategories(), "ways") {
@@ -900,7 +903,7 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		}
 		return StepResult{}, pipelineStepError(err)
 	}
-	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
+	res := StepResult{Wrote: true, OSMChanged: true, Stats: StepStats{SourceBytes: sourceBytes}}
 	// The growth of the first enrichment of an area is the plan's figure;
 	// a later one rewrites the rows of a reimport and says nothing about it.
 	if a.EnrichedGeneration == 0 && before > 0 {

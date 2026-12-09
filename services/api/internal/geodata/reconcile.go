@@ -3,6 +3,7 @@ package geodata
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -98,6 +99,11 @@ type ReconcileConfig struct {
 	// before the areas, so that the run and the storage view see the files
 	// as they are; nil skips it. A failure is logged.
 	InventoryPass *InventoryPass
+	// EmitEvent emits a scheduler event (tasks.EmitEvent). When the areas of
+	// a run are done, the run emits EventChanged once with the bboxes of the
+	// areas whose OSM rows changed, also when it was stopped in order; nil
+	// emits nothing. A failure is logged and does not fail the run.
+	EmitEvent func(ctx context.Context, key string, payload json.RawMessage) error
 }
 
 // RunPhase is work of a reconcile run after the areas: it reads what the
@@ -502,13 +508,14 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 
 	attempted := map[string]Work{}
 	wrote := map[CellKind]bool{}
+	changes := &osmChanges{}
 	failed, applied := 0, 0
 	var runErr error
 	for i, a := range queue {
 		if ctx.Err() != nil {
 			break
 		}
-		out, work, err := r.applyArea(ctx, rc, rep, a.ID, policy, versions, wrote)
+		out, work, err := r.applyArea(ctx, rc, rep, a.ID, policy, versions, wrote, changes)
 		if work != nil {
 			attempted[a.ID] = *work
 		}
@@ -530,6 +537,10 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 			break
 		}
 	}
+	// The OSM tables change only in the areas' steps (the phases write
+	// files): the change is reported as soon as the areas are done, also
+	// after a failure or a stop.
+	r.emitChanged(ctx, changes)
 
 	var phaseErr error
 	if runErr == nil && ctx.Err() == nil {
@@ -675,6 +686,7 @@ type areaRun struct {
 	broken     map[StepID]bool   // failed, or skipped because a prerequisite failed
 	kinds      []CellKind        // grid kinds of the steps executed in this pass
 	runWrote   map[CellKind]bool // grid kinds written in this run (shared by its areas; nil: not tracked)
+	changes    *osmChanges       // areas of this run whose OSM rows changed (shared; nil: not tracked)
 	policy     Policy            // derived data policy of the run
 	versions   VersionEnv        // version environment of the run (Snapshot)
 }
@@ -742,7 +754,7 @@ func (r *Reconciler) claimArea(ctx context.Context, jobID, id string, windowOpen
 // area was not started) and an error only for failures that stop the run
 // (database errors outside an area's steps, a lost area).
 func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string,
-	policy Policy, versions VersionEnv, wrote map[CellKind]bool) (areaOutcome, *Work, error) {
+	policy Policy, versions VersionEnv, wrote map[CellKind]bool, changes *osmChanges) (areaOutcome, *Work, error) {
 	run, out, err := r.claimArea(ctx, rc.JobID, id, r.cfg.WindowOpen())
 	if err != nil {
 		if ctx.Err() != nil {
@@ -757,7 +769,7 @@ func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tas
 		return out, nil, nil
 	}
 	work := run.work
-	run.runWrote = wrote
+	run.runWrote, run.changes = wrote, changes
 	run.policy, run.versions = policy, versions
 
 	// The estimate is computed once: it bounds the area in time and, after
@@ -1071,6 +1083,9 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 		for _, k := range step.CellKinds() {
 			run.runWrote[k] = true
 		}
+	}
+	if res.OSMChanged && run.changes != nil {
+		run.changes.add(run.area.BBox)
 	}
 	if res.CellsAdded > 0 {
 		run.attempt.DEMAdded = true
