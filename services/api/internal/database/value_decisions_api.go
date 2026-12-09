@@ -691,6 +691,9 @@ type ValueRequestOptions struct {
 	// QueueDistanceGPS: a distance gps decision runs on the
 	// value_transition worker instead of at once.
 	QueueDistanceGPS bool
+	// Bulk: the request is part of a batch (a bulk value action); passed
+	// to ApplyActivityTotalsTx as TotalsOptions.Bulk.
+	Bulk bool
 }
 
 // RequestResult is the outcome of RequestActivityValueDecision.
@@ -780,7 +783,7 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
 			return err
 		}
-		res.Change, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud})
+		res.Change, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud, Bulk: opt.Bulk})
 		return err
 	})
 	if err != nil {

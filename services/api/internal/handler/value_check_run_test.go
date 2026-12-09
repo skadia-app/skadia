@@ -397,8 +397,9 @@ func TestValueJobs_RunDetails(t *testing.T) {
 }
 
 // Cancel: an unclaimed job ends at once, a claimed one is asked to stop;
-// other users' jobs, other types and malformed ids are 404; a finished
-// job is 409 with its status.
+// other users' jobs and malformed ids are 404; a finished job is 409 with
+// its status; a value_bulk or value_transition job is 409
+// value_job_not_cancellable and keeps running.
 func TestValueJobs_Cancel(t *testing.T) {
 	e := newRVTEnv(t)
 	e.vtrCleanupJobs()
@@ -463,14 +464,36 @@ func TestValueJobs_Cancel(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("insert bulk job: %t, %v", ok, err)
 	}
-	for _, id := range []string{bulk, "not-an-id", uuid.NewString()} {
+	// A value_bulk or value_transition job exists but is never cancelled.
+	transition, ok, err := e.h.DB.InsertLeaseJob(e.ctx, e.userID, database.JobTypeValueTransition, []byte(`{}`))
+	if err != nil || !ok {
+		t.Fatalf("insert transition job: %t, %v", ok, err)
+	}
+	for _, id := range []string{bulk, transition} {
+		rec := cancel(e.userID, id)
+		if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &problem) != nil ||
+			problem.Code != valueCodeValueJobNotCancellable || problem.JobID != id {
+			t.Fatalf("cancel %s: %d %s, want 409 %s", id, rec.Code, rec.Body.String(), valueCodeValueJobNotCancellable)
+		}
+	}
+	// The 202 job id of a value transition resolves: status only.
+	if code, got := e.vcrunGet(e.userID, transition); code != http.StatusOK || got["job_type"] != database.JobTypeValueTransition ||
+		got["status"] != "running" || got["value_check"] != nil || got["value_bulk"] != nil {
+		t.Fatalf("GET transition job: %d %v", code, got)
+	}
+	for _, id := range []string{"not-an-id", uuid.NewString()} {
 		if rec := cancel(e.userID, id); rec.Code != http.StatusNotFound {
 			t.Fatalf("cancel %s: %d %s, want 404", id, rec.Code, rec.Body.String())
 		}
 	}
+	if rec := cancel(other, bulk); rec.Code != http.StatusNotFound {
+		t.Fatalf("cancel another user's bulk job: %d, want 404", rec.Code)
+	}
 	var status string
-	if err := e.pool.QueryRow(e.ctx, `SELECT status FROM background_jobs WHERE id = $1`, bulk).Scan(&status); err != nil || status != "running" {
-		t.Fatalf("bulk job status %q, %v; want running", status, err)
+	for _, id := range []string{bulk, transition} {
+		if err := e.pool.QueryRow(e.ctx, `SELECT status FROM background_jobs WHERE id = $1`, id).Scan(&status); err != nil || status != "running" {
+			t.Fatalf("job %s status %q, %v; want running", id, status, err)
+		}
 	}
 }
 

@@ -13,8 +13,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// valueJobTypes are the job types GET /value-jobs/{id} serves.
-var valueJobTypes = []string{database.JobTypeValueCheck, database.JobTypeValueBulk}
+// valueJobTypes are the job types GET /value-jobs/{id} serves. A
+// value_transition job (the id of a 202 from the value decision and split
+// routes) is served with its status and progress only: it is the user's
+// shared worker for every pending transition, so its end says nothing about
+// one request; GET …/value-check/status reports each transition.
+var valueJobTypes = []string{database.JobTypeValueCheck, database.JobTypeValueBulk, database.JobTypeValueTransition}
 
 // valueJobResponse is the status of a value job. ValueCheck and ValueBulk
 // carry the counts a value_check or value_bulk job stores after every
@@ -48,8 +52,13 @@ type valueJobSelection struct {
 	Filter     *database.ValueCheckFilter `json:"filter,omitempty"`
 }
 
-// Problem code of a cancel request for a value job that no longer runs.
-const valueCodeValueJobNotRunning = "value_job_not_running"
+// Problem codes of a cancel request: a value job that no longer runs, and a
+// value job of a type that cannot be cancelled (value_bulk,
+// value_transition).
+const (
+	valueCodeValueJobNotRunning     = "value_job_not_running"
+	valueCodeValueJobNotCancellable = "value_job_not_cancellable"
+)
 
 // valueJobNotRunningProblem is the 409 body of such a request: the problem
 // with the job's id and its status (job_status; status is the HTTP status
@@ -88,7 +97,16 @@ func (h *Handler) valueJobByID(w http.ResponseWriter, r *http.Request, userID st
 //
 // 404 for an id that is not a job id, a job of another user, or a job of
 // another type. The status is running until the job ends with completed,
-// completed_with_errors, failed or cancelled.
+// failed or cancelled (per-activity errors of a completed value_check or
+// value_bulk job are counted in its counts).
+//
+// The counts in the metadata are a progress report, counted at most once:
+// they are stored with the job's cursor, and a worker that takes over the
+// job after a crash or restart repeats the activities after the stored
+// cursor. Work those activities committed before the takeover is then not
+// counted again (value_check: such an activity counts as unchanged;
+// value_bulk: its item no longer matches or counts as skipped), so the
+// counts can be lower than the work done; the end state is complete.
 func (h *Handler) GetValueJob(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -110,9 +128,10 @@ func (h *Handler) GetValueJob(w http.ResponseWriter, r *http.Request) {
 // final counts (200, status running, cancel_requested true); a request
 // that reaches the worker after its last activity ends as completed. 404
 // for an id that is not a job id, another user's job or a job of another
-// type (a value_bulk job is not cancellable); 409 value_job_not_running
-// with job_id and job_status for the user's value_check job that no
-// longer runs.
+// type; 409 value_job_not_cancellable with job_id for the user's value_bulk
+// or value_transition job (it is never cancelled); 409
+// value_job_not_running with job_id and job_status for the user's
+// value_check job that no longer runs.
 func (h *Handler) CancelValueJob(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -126,8 +145,13 @@ func (h *Handler) CancelValueJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Read after the request so the body shows its effect.
-	job, ok := h.valueJobByID(w, r, userID, database.JobTypeValueCheck)
+	job, ok := h.valueJobByID(w, r, userID, valueJobTypes...)
 	if !ok {
+		return
+	}
+	if job.JobType != database.JobTypeValueCheck {
+		httputil.WriteProblemWithJob(w, http.StatusConflict, "Conflict",
+			"this value job cannot be cancelled", valueCodeValueJobNotCancellable, job.ID, r.URL.Path)
 		return
 	}
 	if res == "" {

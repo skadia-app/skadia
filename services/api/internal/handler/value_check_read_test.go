@@ -329,9 +329,9 @@ func TestValueJobStatus(t *testing.T) {
 	if rec := e.vcrGet(other, "/api/v1/value-jobs/"+jobID); rec.Code != http.StatusNotFound {
 		t.Fatalf("other user: %d, want 404", rec.Code)
 	}
-	otherType, ok, err := e.h.DB.InsertLeaseJob(e.ctx, e.userID, database.JobTypeValueTransition, nil)
+	otherType, ok, err := e.h.DB.InsertLeaseJob(e.ctx, e.userID, database.JobTypeStreamRecompute, nil)
 	if err != nil || !ok {
-		t.Fatalf("insert value_transition job: %t, %v", ok, err)
+		t.Fatalf("insert stream_recompute job: %t, %v", ok, err)
 	}
 	if rec := e.vcrGet(e.userID, "/api/v1/value-jobs/"+otherType); rec.Code != http.StatusNotFound {
 		t.Fatalf("other job type: %d, want 404", rec.Code)
