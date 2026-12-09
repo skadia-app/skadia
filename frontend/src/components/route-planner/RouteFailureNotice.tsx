@@ -4,13 +4,19 @@
 // Without routing data, the notice names the router that has none, and
 // admins get a link that adds the area with that router's feature in the
 // Daten tab.
+import { useQuery } from '@tanstack/react-query'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { getAdminSettings } from '@/api/adminSettings'
+import { maxBBoxSqDegFrom } from '@/api/geodata'
 import type { RouteWaypoint } from '@/api/routes'
 import { featureLabel } from '@/components/geodata/geodataLabels'
 import type { RouteCalculationError, RoutingEngine, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
 import { useUser } from '@/providers/UserProvider'
 import { ROUTING_ENGINE_FEATURE, routingDataAdminLink } from './routingDataLink'
+
+/** Query key of the admin settings (shared with the settings pages). */
+const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 
 /** Names of the routers, as on the router switch of the panel. */
 const ROUTER_NAME: Record<RoutingEngine, string> = { badrouter: 'BadRouter', brouter: 'BRouter' }
@@ -57,13 +63,23 @@ export default function RouteFailureNotice({
 }: RouteFailureNoticeProps) {
   const { t } = useTranslation()
   const { isAdmin } = useUser()
+  const offersAdminLink = isAdmin && error.kind === 'routing' && error.status === 'no_data'
+  // The largest rectangle an area may have: the link's rectangle keeps to it,
+  // so the Daten tab need not shrink it away from the points.
+  const { data: adminSettings } = useQuery({
+    queryKey: ADMIN_SETTINGS_KEY,
+    queryFn: getAdminSettings,
+    enabled: offersAdminLink,
+    staleTime: 60_000,
+  })
   // The router being unavailable is announced by a toast already.
   if (error.kind === 'unavailable') return null
 
   // Admins can add the missing area: the link opens the Daten tab on it.
+  // Until the limit is known, the rectangle holds only the first point.
   const adminLink =
-    isAdmin && error.kind === 'routing' && error.status === 'no_data'
-      ? routingDataAdminLink(error.noDataPoints, error.engine)
+    offersAdminLink && error.kind === 'routing'
+      ? routingDataAdminLink(error.noDataPoints, error.engine, adminSettings ? maxBBoxSqDegFrom(adminSettings) : 0)
       : null
 
   const text =

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,12 @@ const mockUser = vi.hoisted(() => ({ isAdmin: false }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUser,
+}))
+
+const mockSettings = vi.hoisted(() => ({ maxSqDeg: '25', getAdminSettings: vi.fn() }))
+
+vi.mock('@/api/adminSettings', () => ({
+  getAdminSettings: mockSettings.getAdminSettings,
 }))
 
 const waypoints: RouteWaypoint[] = [
@@ -39,15 +46,18 @@ function routingError(
 function renderNotice(error: RouteCalculationError) {
   const onMakeSegmentOffroad = vi.fn()
   const onDismiss = vi.fn()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
-    <MemoryRouter>
-      <RouteFailureNotice
-        error={error}
-        waypoints={waypoints}
-        onMakeSegmentOffroad={onMakeSegmentOffroad}
-        onDismiss={onDismiss}
-      />
-    </MemoryRouter>,
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <RouteFailureNotice
+          error={error}
+          waypoints={waypoints}
+          onMakeSegmentOffroad={onMakeSegmentOffroad}
+          onDismiss={onDismiss}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
   return { ...view, onMakeSegmentOffroad, onDismiss }
 }
@@ -55,6 +65,11 @@ function renderNotice(error: RouteCalculationError) {
 describe('RouteFailureNotice', () => {
   beforeEach(() => {
     mockUser.isAdmin = false
+    mockSettings.maxSqDeg = '25'
+    mockSettings.getAdminSettings.mockReset()
+    mockSettings.getAdminSettings.mockImplementation(async () => ({
+      geodata: { max_bbox_sq_deg: { value: mockSettings.maxSqDeg, source: 'default' } },
+    }))
   })
 
   it.each([
@@ -127,7 +142,7 @@ describe('RouteFailureNotice', () => {
       )
     })
 
-    it('covers every named point, also on a saved line', () => {
+    it('covers every named point within the limit, also on a saved line', async () => {
       mockUser.isAdmin = true
       renderNotice(
         noData({
@@ -138,10 +153,38 @@ describe('RouteFailureNotice', () => {
           ],
         }),
       )
-      expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
-        'href',
-        `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,12,47.7&features=routing_badrouter`,
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
+          'href',
+          `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,12,47.7&features=routing_badrouter`,
+        ),
       )
+    })
+
+    it('keeps the rectangle within the area limit around the first point', async () => {
+      mockUser.isAdmin = true
+      mockSettings.maxSqDeg = '1'
+      renderNotice(
+        noData({
+          source: 'saved_route',
+          noDataPoints: [
+            [47.1, 11.1],
+            [40.0, -3.0],
+          ],
+        }),
+      )
+      await waitFor(() => expect(mockSettings.getAdminSettings).toHaveBeenCalled())
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
+          'href',
+          `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3&features=routing_badrouter`,
+        ),
+      )
+    })
+
+    it('does not load the area limit for other users', () => {
+      renderNotice(noData())
+      expect(mockSettings.getAdminSettings).not.toHaveBeenCalled()
     })
 
     it('still offers the offroad segment', () => {
