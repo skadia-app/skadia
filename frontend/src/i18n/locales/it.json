@@ -3198,7 +3198,8 @@
       "applyToAllTitle": "Applica la regola a tutte le attività",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Le regole di sistema non possono essere eliminate",
-      "deleteRule": "Elimina regola"
+      "deleteRule": "Elimina regola",
+      "warningAt": "ultima: {{time}}"
     },
     "summary": {
       "if": "SE",
@@ -3225,7 +3226,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtuale",
         "set_commute": "Pendolarismo",
-        "set_field": "Imposta campo"
+        "set_field": "Imposta campo",
+        "run_task": "Avvia operazione"
       },
       "fields": {
         "sport_type": "Tipo di sport",
@@ -3349,7 +3351,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Sensazione"
-      }
+      },
+      "unknownSchedule": "pianificazione non trovata"
+    },
+    "warnings": {
+      "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è più disponibile. Controlla l'azione.",
+      "task_not_found": "L'operazione pianificata di questa regola non esiste più o non appartiene al tuo account. Scegline un'altra.",
+      "task_disabled": "L'operazione pianificata di questa regola è disattivata. Attivala nel Workshop, altrimenti la regola non avvia nulla.",
+      "task_not_startable": "L'operazione di questa regola non può essere avviata (guidata da eventi, ritirata o disattivata sul server). Scegli un'altra pianificazione.",
+      "unknown": "La regola ha segnalato un avviso nell'ultima esecuzione."
     }
   },
   "tagsPage": {
