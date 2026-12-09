@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { reprocessAllActivities } from '@/api/activities'
+import { startRecomputeAll, type RecomputeStartResult } from '@/api/activities'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { DEFAULT_SCOPES, toBackendScope, toggleScopeKey, type AnyReprocessKey } from '@/lib/reprocessScopes'
 import { ScopeCheckboxList } from '@/components/ScopeCheckboxList'
@@ -20,21 +20,27 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
   const { t } = useTranslation()
   const [mode, setMode] = useState<Mode>('all')
   const [selected, setSelected] = useState<Set<AnyReprocessKey>>(new Set(DEFAULT_SCOPES))
-  const [state, setState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'loading' | 'success' | 'busy' | 'error'>('idle')
   const queryClient = useQueryClient()
 
   const mutation = useMutation({
     mutationFn: () =>
-      // Routes to /admin/activities/recompute-all (handler/recompute.go), which
-      // accepts the full reprocess vocabulary including 'lifts' and stream modules.
-      // Do NOT redirect this scope set to /activities/re-enrich — re_enrich rejects
-      // 'lifts' because it requires the Stage-1 FIT reparse.
-      reprocessAllActivities({
+      // Starts the user's background recompute (/activities/recompute-all,
+      // handler/recompute.go), which accepts the full reprocess vocabulary
+      // including 'lifts' and stream modules. Do NOT redirect this scope set to
+      // /activities/re-enrich — re_enrich rejects 'lifts' because it requires
+      // the Stage-1 FIT reparse.
+      startRecomputeAll({
         ids: activityIds,
         scope: mode === 'all' ? undefined : toBackendScope(selected),
       }),
     onMutate: () => setState('loading'),
-    onSuccess: () => {
+    onSuccess: (result: RecomputeStartResult) => {
+      if (result.status === 'already_running') {
+        // One recompute per user at a time; these activities were not queued.
+        setState('busy')
+        return
+      }
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       activityIds.forEach(id => {
         queryClient.invalidateQueries({ queryKey: ['activity', id] })
@@ -112,6 +118,14 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
       {state === 'error' && <p className="text-sm text-red-500">{t('reprocessModal.recomputeError')}</p>}
       {state === 'success' && (
         <p className="text-sm text-green-600 dark:text-green-400">{t('reprocessModal.started')}</p>
+      )}
+      {state === 'busy' && (
+        <p
+          role="alert"
+          className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+        >
+          {t('workshopOperations.reprocess.toasts.alreadyRunningMessage')}
+        </p>
       )}
 
       {/* Buttons */}
