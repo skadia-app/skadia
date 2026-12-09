@@ -33,6 +33,7 @@ var valueTransitionWriters = map[string]string{
 	// reset-elevation through the handler's requestValueDecision).
 	"internal/database/value_decisions_api.go:RequestActivityValueDecision": "requireNoPendingSplitTx first under the stream lock, then the guarded primitives",
 	"internal/database/value_decisions_api.go:SetActivityValueDecision":     "requireNoPendingSplitTx under the stream lock, then the guarded CancelValueTransitionTx",
+	"internal/database/value_decisions_api.go:DismissFailedValueTransition": "reads the row FOR UPDATE and refuses any pending row (a split with ErrValueSplitInProgress) before the guarded CancelValueTransitionTx",
 
 	// The split endpoint.
 	"internal/handler/activity_edit_ops.go:SplitActivity": "a pending split answers a retry (same split_at, flag) with 202 and refuses every other split with ErrValueSplitInProgress before EnqueueSplitTransitionTx",

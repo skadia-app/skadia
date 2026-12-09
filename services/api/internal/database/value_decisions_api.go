@@ -850,6 +850,62 @@ func valueTransitionExistsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 	return exists, nil
 }
 
+// ErrValueTransitionPending refuses to dismiss a value transition that is
+// still pending or running: only a failed one can be dismissed.
+var ErrValueTransitionPending = errors.New("value transition still pending")
+
+// DismissFailedValueTransition removes the metric's failed value
+// transition under the activity's stream lock and bumps the metric's
+// version; the decision, the totals and the stored streams stay as they
+// are. ifVersion, when set, must equal the stored version (0 without a
+// row), else ErrValueDecisionVersion. No transition: nothing to do (nil).
+// A pending split in one step returns *SplitInProgressError, any other
+// pending transition ErrValueTransitionPending. ErrActivityNotFound and
+// ErrValueCheckNotApplicable as RequestActivityValueDecision.
+func (db *DB) DismissFailedValueTransition(ctx context.Context, activityID string, m valuecheck.Metric, ifVersion *int) error {
+	if _, ok := validValueSources[m]; !ok {
+		return fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, m)
+	}
+	return db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
+			return err
+		}
+		version := 0
+		err := tx.QueryRow(ctx, `
+			SELECT version FROM activity_value_decisions WHERE activity_id = $1 AND metric = $2`,
+			activityID, string(m)).Scan(&version)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read value decision: %w", err)
+		}
+		if ifVersion != nil && *ifVersion != version {
+			return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ifVersion, version)
+		}
+		var failed bool
+		var splitAt *time.Time
+		var splitID *string
+		err = tx.QueryRow(ctx, `
+			SELECT failed_code IS NOT NULL, split_at, split_activity_id::text
+			FROM activity_value_transitions WHERE activity_id = $1 AND metric = $2
+			FOR UPDATE`, activityID, string(m)).Scan(&failed, &splitAt, &splitID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("read value transition: %w", err)
+		}
+		if !failed {
+			if ps := transitionSplit(splitAt, splitID); ps != nil {
+				return &SplitInProgressError{Split: *ps}
+			}
+			return ErrValueTransitionPending
+		}
+		if err := CancelValueTransitionTx(ctx, tx, activityID, m); err != nil {
+			return err
+		}
+		return bumpValueDecisionVersionTx(ctx, tx, activityID, m)
+	})
+}
+
 // How RequestActivityValueDecision carries out a request.
 type requestRoute int
 

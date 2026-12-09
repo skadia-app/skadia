@@ -27,8 +27,9 @@ import (
 //	PUT    /api/v1/activities/{id}/value-decisions/{metric}              {source, source_activity_id?}
 //	DELETE /api/v1/activities/{id}/value-decisions/{metric}
 //	POST   /api/v1/activities/{id}/value-decisions/{metric}/acknowledge
+//	DELETE /api/v1/activities/{id}/value-decisions/{metric}/transition
 //
-// All three take an optional If-Match with the metric's version from
+// All four take an optional If-Match with the metric's version from
 // value_check (0 when the metric has no decision row yet): 3, "3" or
 // W/"3". A mismatch returns 409 with the current value_check. A decision
 // applied at once returns 200 with the resulting value_check and the
@@ -55,8 +56,9 @@ const (
 	// running (409).
 	valueCodeSplitInProgress = "split_in_progress"
 	// valueCodeTransitionPending refuses a request that must wait for a
-	// pending value transition (409): a split while a switch-back from the
-	// elevation model is pending.
+	// pending value transition (409): dismissing a transition that has not
+	// failed, or a split while a switch-back from the elevation model is
+	// pending.
 	valueCodeTransitionPending = "value_transition_pending"
 )
 
@@ -216,6 +218,27 @@ func (h *Handler) AcknowledgeActivityValueDecision(w http.ResponseWriter, r *htt
 		return
 	}
 	if err := h.DB.AcknowledgeActivityValueDecision(r.Context(), activity.ID, m, ifVersion); err != nil {
+		h.writeValueDecisionError(w, r, activity.ID, err)
+		return
+	}
+	h.writeValueCheckState(w, r, activity.ID, m)
+}
+
+// DismissActivityValueTransition removes the metric's failed value
+// transition (value_check.<metric>.transition with state failed) without
+// changing the decision, the totals or the stored streams, and returns 200
+// with the value check like the other decision routes. The metric's
+// version is bumped. Nothing to dismiss: 200 with the current state. 409
+// value_transition_pending while the transition is pending or running,
+// 409 split_in_progress for a pending split in one step.
+//
+// DELETE /api/v1/activities/{id}/value-decisions/{metric}/transition
+func (h *Handler) DismissActivityValueTransition(w http.ResponseWriter, r *http.Request) {
+	_, activity, m, ifVersion, ok := h.valueDecisionTarget(w, r)
+	if !ok {
+		return
+	}
+	if err := h.DB.DismissFailedValueTransition(r.Context(), activity.ID, m, ifVersion); err != nil {
 		h.writeValueDecisionError(w, r, activity.ID, err)
 		return
 	}
@@ -509,6 +532,9 @@ func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request
 		}
 	case errors.As(err, &inProgress):
 		writeSplitInProgress(w, r, inProgress.Split)
+	case errors.Is(err, database.ErrValueTransitionPending):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict",
+			"the value change is still pending; only a failed one can be dismissed", valueCodeTransitionPending, r.URL.Path)
 	case errors.As(err, &demRefused):
 		writeDEMUnavailable(w, r, demRefused.Reason, demRefused.CoveragePct)
 	case errors.Is(err, database.ErrRecordedAltitudeUnrestorable):
