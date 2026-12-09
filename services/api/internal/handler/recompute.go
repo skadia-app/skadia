@@ -248,12 +248,14 @@ func (h *Handler) RecomputeAllActivities(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-	// The run checks the scopes again when it starts; refusing here gives
-	// the caller the reason right away.
-	scope, _ := parseRecomputeScopeValues(filter.Scope)
-	if key, reason := h.recomputeScopeUnavailableReason(r.Context(), scope); key != "" {
-		writeFeatureUnavailable(w, r, key, reason)
-		return
+	// Named scopes are checked again when the run starts; refusing here
+	// gives the caller the reason right away. A filter without scopes
+	// recomputes every scope the server can serve then.
+	if scope, _ := parseRecomputeScopeValues(filter.Scope); len(scope) > 0 {
+		if key, reason := h.recomputeScopeUnavailableReason(r.Context(), scope); key != "" {
+			writeFeatureUnavailable(w, r, key, reason)
+			return
+		}
 	}
 	params, err := json.Marshal(filter)
 	if err != nil {

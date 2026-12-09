@@ -63,11 +63,12 @@ var recomputeRetry = []time.Duration{time.Hour}
 // them with RECOMPUTE_WORKERS workers and ends with the message
 // workshopOperations.reprocess.run.done {processed, failed, total}. It fails
 // without a retry when more than 10 % of the activities failed
-// (…run.tooManyFailures) or when a scope needs a feature this server cannot
-// serve (…run.scopeUnavailable). A run that follows a map update
-// recomputes only the map-data scopes of the schedule and only the
-// activities in the changed areas, and is skipped for good when the
-// schedule has no map-data scope or no activity lies in those areas. A run
+// (…run.tooManyFailures) or when a scope its params name needs a feature
+// this server cannot serve (…run.scopeUnavailable); params that name no
+// scope recompute every scope the server can serve at run time. A run that
+// follows a map update recomputes only the map-data scopes of the schedule
+// and only the activities in the changed areas, and is skipped for good
+// when no such scope is left or no activity lies in those areas. A run
 // stopped at its 12 h limit fails for good (engine code timeout; a retry
 // would start the same list again and take as long). Any other failure is
 // retried once an hour later; an interrupted run starts its list again.
@@ -279,19 +280,15 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 	if err != nil {
 		return tasks.PermanentError(err)
 	}
-	if isEvent {
-		// Only map-data scopes can change with the map; never fall back
-		// to all scopes.
-		scope = geoRecomputeScope(scope)
-		if len(scope) == 0 {
-			return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
-		}
-	}
-	// A scope that became unavailable would fail every activity: fail the
-	// run once with the reason instead.
-	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+	scope, ok, key, reason := h.recomputeRunScope(ctx, scope, isEvent)
+	if key != "" {
+		// A scope the params name became unavailable: it would fail every
+		// activity, so the run fails once with the reason instead.
 		rc.Reporter.SetMessage(recomputeMsgScopeUnavailable, map[string]any{"feature": key, "reason": reason})
 		return tasks.PermanentError(fmt.Errorf("feature %s unavailable: %s", key, reason))
+	}
+	if !ok {
+		return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
 	}
 	if isEvent {
 		var matched bool
@@ -314,6 +311,48 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 		rc.Reporter.SetMessage(recomputeMsgDone, map[string]any{"processed": 0, "failed": 0, "total": 0})
 	}
 	return nil
+}
+
+// recomputeRunScope returns the scopes a run computes (nil = the full
+// recompute). Scopes the params name are taken as named; when one of them
+// needs a feature this server cannot serve, key and reason name it and the
+// run must fail. Params that name no scope mean every scope this server
+// can serve: scopes whose feature is unavailable are left out, and with
+// none left out the run stays the full recompute. A run that follows a map
+// update keeps only the map-data scopes of that set, never falling back to
+// all scopes. ok is false when no scope is left (a final skip).
+func (h *Handler) recomputeRunScope(ctx context.Context, named map[string]bool, isEvent bool) (scope map[string]bool, ok bool, key, reason string) {
+	if len(named) > 0 {
+		scope = named
+		if isEvent {
+			scope = geoRecomputeScope(named)
+			if len(scope) == 0 {
+				return nil, false, "", ""
+			}
+		}
+		if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+			return nil, false, key, reason
+		}
+		return scope, true, "", ""
+	}
+	leaves := expandRecomputeScopeLeaves(nil)
+	if isEvent {
+		leaves = geoRecomputeScope(nil)
+	}
+	dropped := false
+	for leaf := range leaves {
+		if k, _ := h.recomputeScopeUnavailableReason(ctx, map[string]bool{leaf: true}); k != "" {
+			delete(leaves, leaf)
+			dropped = true
+		}
+	}
+	if len(leaves) == 0 {
+		return nil, false, "", ""
+	}
+	if !isEvent && !dropped {
+		return nil, true, "", ""
+	}
+	return leaves, true, "", ""
 }
 
 // restrictRecomputeToBoxes narrows filter to activities that also lie in
