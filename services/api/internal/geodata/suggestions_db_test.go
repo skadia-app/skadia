@@ -407,3 +407,41 @@ func TestSuggestionCache_KeyTTLErrorsAndSharing(t *testing.T) {
 		t.Fatalf("shared computation: calls %d", count())
 	}
 }
+
+// TestSuggestions_RegionBeingDeletedIsLeftOut: a region whose own area is
+// being deleted offers no action (a change answers area_deleting, an add
+// area_exists), so it is not listed, with or without OSM data; the area
+// still covers nothing.
+func TestSuggestions_RegionBeingDeletedIsLeftOut(t *testing.T) {
+	f := newSuggestionFixture(t)
+	polys := map[string]json.RawMessage{
+		"x": squarePolygon(-150, -40, -148, -38),
+		"y": squarePolygon(-147, -40, -145, -38),
+		"z": squarePolygon(-144, -40, -142, -38),
+	}
+	cat := suggestionTestCatalogue([]string{"x", "y", "z"}, polys)
+	a := f.user(false)
+	f.activity(a, -149, -39, activityOpts{})
+	f.activity(a, -146, -39, activityOpts{})
+	f.activity(a, -143, -39, activityOpts{})
+	deleting := []Op{OpDelete}
+	areas := []Area{
+		{ID: "x", Kind: AreaKindCatalog, BBox: BBox{MinLon: -150, MinLat: -40, MaxLon: -148, MaxLat: -38},
+			Features: []Feature{FeatureOSMData}, RequestedOps: deleting},
+		{ID: "y", Kind: AreaKindCatalog, BBox: BBox{MinLon: -147, MinLat: -40, MaxLon: -145, MaxLat: -38},
+			Features: []Feature{FeatureElevation}, RequestedOps: deleting},
+		// A rectangle being deleted inside z does not hide z.
+		{ID: "area-del", Kind: AreaKindBBox, BBox: BBox{MinLon: -143.5, MinLat: -39.5, MaxLon: -142.5, MaxLat: -38.5},
+			Features: []Feature{FeatureOSMData}, RequestedOps: deleting},
+	}
+	got, err := suggestionsFrom(context.Background(), f.tx, a, areas, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Suggestion{{RegionID: "z", OwnActivities: 1,
+		OwnBBox: &BBox{MinLon: -143, MinLat: -39, MaxLon: -143, MaxLat: -39}}}
+	if !reflect.DeepEqual(got, want) {
+		gj, _ := json.Marshal(got)
+		t.Fatalf("got %s, want only z", gj)
+	}
+}
