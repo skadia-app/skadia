@@ -11041,6 +11041,7 @@
   },
   "workshopTasks": {
     "title": "Geplante Aufgaben",
+    "description": "Deine geplanten Neuverarbeitungen und ihre Läufe. Neue planst du unter „Neu verarbeiten“.",
     "empty": "Du hast noch nichts geplant. Unter „Neu verarbeiten“ kannst du eine Neuverarbeitung einmalig oder regelmäßig planen.",
     "nextRun": "Nächster Lauf",
     "lastRun": "Letzter Lauf",
@@ -11049,9 +11050,27 @@
     "edit": "Bearbeiten",
     "delete": "Löschen",
     "deleteConfirm": "Diese geplante Aufgabe löschen? Sie läuft danach nicht mehr.",
+    "deleteTitle": "Geplante Aufgabe löschen?",
+    "deleteFor": "Löschen: {{name}}",
+    "deleted": "Geplante Aufgabe gelöscht",
+    "deleteFailed": "Löschen fehlgeschlagen",
+    "schedules": "Zeitpläne",
+    "openReprocess": "Zu „Neu verarbeiten“",
+    "progress": "{{current}} von {{total}}",
+    "triggerMapUpdate": "Kartenupdate",
+    "covers": {
+      "all": "Alle Aktivitäten",
+      "selection_one": "{{count}} ausgewählte Aktivität",
+      "selection_other": "{{count}} ausgewählte Aktivitäten",
+      "after": "ab {{date}}",
+      "before": "bis {{date}}",
+      "allScopes": "alle Auswertungen",
+      "scope": "Umfang: {{scopes}}"
+    },
     "afterMapUpdates": {
       "label": "Nach Kartenupdates betroffene Aktivitäten neu auswerten",
-      "hint": "Wenn der Server neue Kartendaten lädt, werden deine Aktivitäten in den geänderten Gebieten neu ausgewertet, höchstens einmal am Tag. Bei vielen Aktivitäten kann das lange dauern."
+      "hint": "Wenn der Server neue Kartendaten lädt, werden deine Aktivitäten in den geänderten Gebieten aus den Originaldateien neu ausgewertet, höchstens einmal am Tag. Erneuert werden nur die kartenbezogenen Auswertungen, etwa Gipfel, Orte und Wegoberflächen. Bei vielen Aktivitäten kann das eine Weile dauern.",
+      "saveFailed": "Die Einstellung konnte nicht gespeichert werden."
     },
     "errors": {
       "schedule_limit": "Du hast die Höchstzahl geplanter Aufgaben erreicht. Lösche eine, bevor du eine neue planst.",

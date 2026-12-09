@@ -11041,6 +11041,7 @@
   },
   "workshopTasks": {
     "title": "Tâches planifiées",
+    "description": "Tes reprocessings planifiés et leurs exécutions. Tu en planifies de nouveaux sous « Reprocesser ».",
     "empty": "Tu n'as encore rien planifié. Sous « Reprocesser », tu peux planifier un reprocessing une fois ou régulièrement.",
     "nextRun": "Prochaine exécution",
     "lastRun": "Dernière exécution",
@@ -11049,9 +11050,27 @@
     "edit": "Modifier",
     "delete": "Supprimer",
     "deleteConfirm": "Supprimer cette tâche planifiée ? Elle ne sera plus exécutée.",
+    "deleteTitle": "Supprimer la tâche planifiée ?",
+    "deleteFor": "Supprimer : {{name}}",
+    "deleted": "Tâche planifiée supprimée",
+    "deleteFailed": "Échec de la suppression",
+    "schedules": "Plannings",
+    "openReprocess": "Aller à « Reprocesser »",
+    "progress": "{{current}} sur {{total}}",
+    "triggerMapUpdate": "Mise à jour des données cartographiques",
+    "covers": {
+      "all": "Toutes les activités",
+      "selection_one": "{{count}} activité sélectionnée",
+      "selection_other": "{{count}} activités sélectionnées",
+      "after": "à partir du {{date}}",
+      "before": "jusqu’au {{date}}",
+      "allScopes": "toutes les analyses",
+      "scope": "Périmètre : {{scopes}}"
+    },
     "afterMapUpdates": {
       "label": "Reprocesser les activités concernées après les mises à jour des données cartographiques",
-      "hint": "Quand le serveur charge de nouvelles données cartographiques, tes activités dans les zones modifiées sont reprocessées, au plus une fois par jour. Avec beaucoup d’activités, cela peut prendre longtemps."
+      "hint": "Quand le serveur charge de nouvelles données cartographiques, tes activités dans les zones modifiées sont reprocessées à partir des fichiers originaux, au plus une fois par jour. Seules les analyses liées à la carte sont renouvelées, comme les sommets, les lieux et les revêtements. Avec beaucoup d’activités, cela peut prendre un moment.",
+      "saveFailed": "Le réglage n’a pas pu être enregistré."
     },
     "errors": {
       "schedule_limit": "Tu as atteint le nombre maximal de tâches planifiées. Supprimes-en une avant d’en planifier une nouvelle.",
