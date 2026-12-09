@@ -608,7 +608,7 @@ describe('useValueJob', () => {
 })
 
 describe('useDeviceRuleApply', () => {
-  const counts = { auto: 2, device_rule: 3, hints: 1, removals: 0 }
+  const counts = { auto: 2, device_rule: 3, hints: 1, new_hints: 0, removals: 0 }
 
   function stubApply(dryRunJob: string, applyJob: string) {
     mocks.apiClient.mockImplementation((path: string, opts?: { body?: { dry_run?: boolean } }) => {

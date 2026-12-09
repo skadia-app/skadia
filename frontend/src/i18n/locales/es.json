@@ -1282,7 +1282,8 @@
       "running": "En ejecución",
       "completed": "Completado",
       "failed": "Error",
-      "unknownCode": "Estado desconocido"
+      "unknownCode": "Estado desconocido",
+      "cancelled": "Cancelado"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1339,7 +1340,8 @@
       "dataImportHealth": "Importando datos de salud",
       "dataImportPhase": "Importando fase {{phase}}",
       "generic": "Procesando",
-      "unknownCode": "Fase desconocida"
+      "unknownCode": "Fase desconocida",
+      "valueCheckPreview": "Vista previa"
     },
     "segmentEntity": "Segmento \"{{name}}\"",
     "segmentFallback": "Segmento",
@@ -4026,6 +4028,10 @@
       "running_form": {
         "label": "Análisis de running form",
         "description": "Recalcular Duty Factor, Vertical Ratio y Fatigue Index."
+      },
+      "value_check": {
+        "label": "Comprobar valores del dispositivo",
+        "description": "Comprueba la distancia, el desnivel y el tiempo en movimiento de las actividades guardadas para detectar valores del dispositivo poco plausibles, sin volver a leer los archivos. Primero ves una vista previa; tus propias decisiones no cambian."
       }
     }
   },
@@ -10512,6 +10518,54 @@
       "generic": "No se pudo modificar el valor.",
       "alreadyRunning": "Ya hay una tarea de este tipo en curso.",
       "splitInProgress": "La actividad se está dividiendo; el desnivel se podrá modificar después."
+    },
+    "workshop": {
+      "exclusiveNote": "Se ejecuta por sí sola; las demás áreas quedan desactivadas.",
+      "previewButton": "Calcular vista previa",
+      "dialogTitle": "Comprobar valores del dispositivo",
+      "previewRunning": "Calculando vista previa … {{current}} de {{total}} actividades",
+      "previewSummary_one": "{{count}} actividad comprobada.",
+      "previewSummary_other": "{{count}} actividades comprobadas.",
+      "startButton": "Iniciar comprobación",
+      "applying": "Comprobando valores … {{current}} de {{total}}",
+      "applyingBackground": "Puedes salir de la página; el progreso aparece en el indicador de tareas.",
+      "done": "Comprobación terminada.",
+      "cancel": "Cancelar",
+      "cancelling": "Se detiene tras la actividad actual …",
+      "cancelled": "Comprobación cancelada. Las actividades ya comprobadas conservan su resultado.",
+      "previewCancelled": "Vista previa cancelada.",
+      "busyWorkshop": "Ya hay una comprobación del taller en curso.",
+      "busyDeviceRule": "Se está aplicando una regla de dispositivo a las actividades existentes.",
+      "cancelOtherTitle": "¿Cancelar la otra comprobación?",
+      "cancelOtherMessage": "Las actividades ya comprobadas conservan su resultado; el resto ya no se comprobará.",
+      "failed": "La comprobación ha fallado.",
+      "none": "Ninguna actividad coincide con la selección.",
+      "noChanges": "No cambia nada en las actividades seleccionadas.",
+      "autoOff": "Las nuevas correcciones automáticas están desactivadas; las reglas de dispositivo y las correcciones existentes siguen vigentes.",
+      "tooMany": "Como máximo {{max}} actividades a la vez — selecciona menos o usa los filtros.",
+      "attachedRunning": "Comprobando valores: {{current}} de {{total}}",
+      "attachedPreview": "Vista previa en curso: {{current}} de {{total}}",
+      "attachedOpen": "Mostrar",
+      "errors_one": "{{count}} actividad no se pudo comprobar.",
+      "errors_other": "{{count}} actividades no se pudieron comprobar.",
+      "invalidSelection": "La selección no es válida. Recarga la página e inténtalo de nuevo.",
+      "notRunning": "La comprobación ya ha terminado."
+    },
+    "run": {
+      "count": {
+        "changed_one": "En total cambian la distancia, el desnivel o el tiempo en movimiento en {{count}} actividad",
+        "changed_other": "En total cambian la distancia, el desnivel o el tiempo en movimiento en {{count}} actividades",
+        "deviceRule_one": "de ellas {{count}} por regla de dispositivo",
+        "deviceRule_other": "de ellas {{count}} por regla de dispositivo",
+        "auto_one": "de ellas {{count}} corregida automáticamente",
+        "auto_other": "de ellas {{count}} corregidas automáticamente",
+        "removals_one": "{{count}} actividad vuelve al valor importado",
+        "removals_other": "{{count}} actividades vuelven al valor importado",
+        "newHints_one": "{{count}} actividad recibe un aviso nuevo",
+        "newHints_other": "{{count}} actividades reciben un aviso nuevo",
+        "hints_one": "Después, {{count}} actividad muestra un aviso",
+        "hints_other": "Después, {{count}} actividades muestran un aviso"
+      }
     }
   },
   "placeSearch": {

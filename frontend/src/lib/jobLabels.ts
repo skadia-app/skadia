@@ -62,10 +62,13 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   value_bulk: 'valueBulk',
 }
 
-const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed'])
+const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed', 'cancelled'])
+// Statuses with a dedicated jobs.notification.<status> sentence; others use the generic "subject: status" form.
+const JOB_NOTIFICATION_STATUSES = new Set(['running', 'completed', 'failed'])
 
 const JOB_PHASE_LABEL_KEYS: Record<string, string> = {
   enrichment: 'enrichment',
+  value_check_preview: 'valueCheckPreview',
   splitting: 'splitting',
   download: 'download',
   filter: 'filter',
@@ -136,7 +139,7 @@ export function getJobNotificationTitle(
   const subject = job.entity_name
     ? i18n.t('jobs.notification.subjectWithEntity', { label, entity: job.entity_name })
     : label
-  if (!JOB_STATUS_LABEL_KEYS.has(job.status)) {
+  if (!JOB_NOTIFICATION_STATUSES.has(job.status)) {
     return i18n.t('jobs.notification.unknownStatus', { subject, status: getJobStatusLabel(job.status) })
   }
   return i18n.t(`jobs.notification.${job.status}`, { subject })

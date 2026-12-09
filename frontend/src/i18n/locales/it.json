@@ -1282,7 +1282,8 @@
       "running": "In esecuzione",
       "completed": "Completato",
       "failed": "Errore",
-      "unknownCode": "Stato sconosciuto"
+      "unknownCode": "Stato sconosciuto",
+      "cancelled": "Annullato"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1339,7 +1340,8 @@
       "dataImportHealth": "Importazione dati salute",
       "dataImportPhase": "Importazione fase {{phase}}",
       "generic": "Elaborazione",
-      "unknownCode": "Fase sconosciuta"
+      "unknownCode": "Fase sconosciuta",
+      "valueCheckPreview": "Anteprima"
     },
     "segmentEntity": "Segmento \"{{name}}\"",
     "segmentFallback": "Segmento",
@@ -4026,6 +4028,10 @@
       "running_form": {
         "label": "Analisi running form",
         "description": "Ricalcola Duty Factor, Vertical Ratio e Fatigue Index."
+      },
+      "value_check": {
+        "label": "Controlla i valori del dispositivo",
+        "description": "Controlla distanza, dislivello e tempo in movimento delle attività salvate per individuare valori del dispositivo non plausibili, senza rileggere i file. Prima vedi un'anteprima; le tue decisioni restano invariate."
       }
     }
   },
@@ -10512,6 +10518,54 @@
       "generic": "Il valore non ha potuto essere modificato.",
       "alreadyRunning": "Un'operazione di questo tipo è già in corso.",
       "splitInProgress": "L'attività è in fase di divisione; il dislivello potrà essere modificato in seguito."
+    },
+    "workshop": {
+      "exclusiveNote": "Viene eseguito da solo; le altre aree sono disattivate.",
+      "previewButton": "Calcola anteprima",
+      "dialogTitle": "Controlla i valori del dispositivo",
+      "previewRunning": "Calcolo dell'anteprima … {{current}} di {{total}} attività",
+      "previewSummary_one": "{{count}} attività controllata.",
+      "previewSummary_other": "{{count}} attività controllate.",
+      "startButton": "Avvia controllo",
+      "applying": "Controllo dei valori … {{current}} di {{total}}",
+      "applyingBackground": "Puoi lasciare la pagina; l'avanzamento è visibile nell'indicatore delle attività.",
+      "done": "Controllo completato.",
+      "cancel": "Annulla",
+      "cancelling": "Si ferma dopo l'attività corrente …",
+      "cancelled": "Controllo annullato. Le attività già controllate mantengono il risultato.",
+      "previewCancelled": "Anteprima annullata.",
+      "busyWorkshop": "È già in corso un controllo dall'officina.",
+      "busyDeviceRule": "Una regola del dispositivo è in corso di applicazione alle attività esistenti.",
+      "cancelOtherTitle": "Annullare l'altro controllo?",
+      "cancelOtherMessage": "Le attività già controllate mantengono il risultato, il resto non verrà più controllato.",
+      "failed": "Il controllo non è riuscito.",
+      "none": "Nessuna attività corrisponde alla selezione.",
+      "noChanges": "Nelle attività selezionate non cambia nulla.",
+      "autoOff": "Le nuove correzioni automatiche sono disattivate; le regole del dispositivo e le correzioni esistenti restano valide.",
+      "tooMany": "Al massimo {{max}} attività alla volta — selezionane meno o usa i filtri.",
+      "attachedRunning": "Controllo dei valori: {{current}} di {{total}}",
+      "attachedPreview": "Anteprima in corso: {{current}} di {{total}}",
+      "attachedOpen": "Mostra",
+      "errors_one": "{{count}} attività non ha potuto essere controllata.",
+      "errors_other": "{{count}} attività non hanno potuto essere controllate.",
+      "invalidSelection": "La selezione non è valida. Ricarica la pagina e riprova.",
+      "notRunning": "Il controllo è già terminato."
+    },
+    "run": {
+      "count": {
+        "changed_one": "In totale cambiano distanza, dislivello o tempo in movimento per {{count}} attività",
+        "changed_other": "In totale cambiano distanza, dislivello o tempo in movimento per {{count}} attività",
+        "deviceRule_one": "di cui {{count}} tramite regola del dispositivo",
+        "deviceRule_other": "di cui {{count}} tramite regola del dispositivo",
+        "auto_one": "di cui {{count}} corretta automaticamente",
+        "auto_other": "di cui {{count}} corrette automaticamente",
+        "removals_one": "{{count}} attività viene riportata al valore importato",
+        "removals_other": "{{count}} attività vengono riportate al valore importato",
+        "newHints_one": "{{count}} attività riceve un nuovo avviso",
+        "newHints_other": "{{count}} attività ricevono un nuovo avviso",
+        "hints_one": "Dopo, {{count}} attività mostra un avviso",
+        "hints_other": "Dopo, {{count}} attività mostrano un avviso"
+      }
     }
   },
   "placeSearch": {

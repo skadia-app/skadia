@@ -1282,7 +1282,8 @@
       "running": "Läuft",
       "completed": "Abgeschlossen",
       "failed": "Fehler",
-      "unknownCode": "Unbekannter Status"
+      "unknownCode": "Unbekannter Status",
+      "cancelled": "Abgebrochen"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1339,7 +1340,8 @@
       "dataImportHealth": "Importiere Gesundheitsdaten",
       "dataImportPhase": "Importiere Phase {{phase}}",
       "generic": "Wird verarbeitet",
-      "unknownCode": "Unbekannte Phase"
+      "unknownCode": "Unbekannte Phase",
+      "valueCheckPreview": "Vorschau"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -4026,6 +4028,10 @@
       "running_form": {
         "label": "Laufform-Analyse",
         "description": "Duty Factor, Vertical Ratio und Fatigue Index neu berechnen."
+      },
+      "value_check": {
+        "label": "Gerätewerte prüfen",
+        "description": "Prüft Distanz, Höhenmeter und Bewegungszeit gespeicherter Aktivitäten auf unplausible Gerätewerte, ohne Dateien neu einzulesen. Zuerst siehst du eine Vorschau; deine eigenen Entscheidungen bleiben unverändert."
       }
     }
   },
@@ -10512,6 +10518,54 @@
       "generic": "Der Wert konnte nicht geändert werden.",
       "alreadyRunning": "Es läuft bereits ein Auftrag dieser Art.",
       "splitInProgress": "Die Aktivität wird gerade geteilt; die Höhe kann danach wieder geändert werden."
+    },
+    "workshop": {
+      "exclusiveNote": "Läuft für sich allein; die anderen Bereiche sind dafür deaktiviert.",
+      "previewButton": "Vorschau berechnen",
+      "dialogTitle": "Gerätewerte prüfen",
+      "previewRunning": "Vorschau wird berechnet … {{current}} von {{total}} Aktivitäten",
+      "previewSummary_one": "{{count}} Aktivität geprüft.",
+      "previewSummary_other": "{{count}} Aktivitäten geprüft.",
+      "startButton": "Prüfung starten",
+      "applying": "Gerätewerte werden geprüft … {{current}} von {{total}}",
+      "applyingBackground": "Du kannst die Seite verlassen; der Fortschritt steht in der Aufgabenanzeige.",
+      "done": "Prüfung abgeschlossen.",
+      "cancel": "Abbrechen",
+      "cancelling": "Wird nach der aktuellen Aktivität beendet …",
+      "cancelled": "Prüfung abgebrochen. Bereits geprüfte Aktivitäten behalten ihr Ergebnis.",
+      "previewCancelled": "Vorschau abgebrochen.",
+      "busyWorkshop": "Es läuft bereits eine Prüfung aus der Werkstatt.",
+      "busyDeviceRule": "Gerade wird eine Geräteregel auf vorhandene Aktivitäten angewendet.",
+      "cancelOtherTitle": "Andere Prüfung abbrechen?",
+      "cancelOtherMessage": "Bereits geprüfte Aktivitäten behalten ihr Ergebnis, der Rest wird nicht mehr geprüft.",
+      "failed": "Die Prüfung ist fehlgeschlagen.",
+      "none": "Keine Aktivität passt zur Auswahl.",
+      "noChanges": "An den ausgewählten Aktivitäten ändert sich nichts.",
+      "autoOff": "Neue automatische Korrekturen sind ausgeschaltet; Geräteregeln und bestehende Korrekturen gelten weiter.",
+      "tooMany": "Höchstens {{max}} Aktivitäten auf einmal — wähle weniger aus oder nutze die Filter.",
+      "attachedRunning": "Gerätewerte werden geprüft: {{current}} von {{total}}",
+      "attachedPreview": "Vorschau läuft: {{current}} von {{total}}",
+      "attachedOpen": "Anzeigen",
+      "errors_one": "{{count}} Aktivität konnte nicht geprüft werden.",
+      "errors_other": "{{count}} Aktivitäten konnten nicht geprüft werden.",
+      "invalidSelection": "Die Auswahl ist ungültig. Lade die Seite neu und versuche es erneut.",
+      "notRunning": "Die Prüfung ist bereits beendet."
+    },
+    "run": {
+      "count": {
+        "changed_one": "Insgesamt ändern sich bei {{count}} Aktivität Distanz, Höhenmeter oder Bewegungszeit",
+        "changed_other": "Insgesamt ändern sich bei {{count}} Aktivitäten Distanz, Höhenmeter oder Bewegungszeit",
+        "deviceRule_one": "davon {{count}} per Geräteregel",
+        "deviceRule_other": "davon {{count}} per Geräteregel",
+        "auto_one": "davon {{count}} automatisch korrigiert",
+        "auto_other": "davon {{count}} automatisch korrigiert",
+        "removals_one": "{{count}} Aktivität wird auf den importierten Wert zurückgesetzt",
+        "removals_other": "{{count}} Aktivitäten werden auf den importierten Wert zurückgesetzt",
+        "newHints_one": "{{count}} Aktivität erhält einen neuen Hinweis",
+        "newHints_other": "{{count}} Aktivitäten erhalten einen neuen Hinweis",
+        "hints_one": "Danach zeigt {{count}} Aktivität einen Hinweis",
+        "hints_other": "Danach zeigen {{count}} Aktivitäten einen Hinweis"
+      }
     }
   },
   "placeSearch": {
