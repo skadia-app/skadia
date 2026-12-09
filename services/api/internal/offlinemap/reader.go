@@ -42,20 +42,73 @@ const (
 // directories or metadata).
 var ErrInvalidArchive = errors.New("offlinemap: invalid archive")
 
-// Archive is an opened archive with its header, metadata and root
-// directory read. It is safe for concurrent use. The metadata map is shared
-// and must not be modified.
+// Archive is an opened archive with its header, the metadata fields the
+// TileJSON passes on and the root directory read. It is safe for concurrent
+// use.
 type Archive struct {
 	id       string
 	obj      Object
 	header   pmtiles.HeaderV3
-	metadata map[string]any
+	metadata ArchiveMetadata
 	root     []pmtiles.EntryV3
-	size     int64 // decoded size, the archive cache's measure
+	size     int64 // bytes held in memory, the archive cache's measure
 
 	refs      atomic.Int64
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// ArchiveMetadata holds the fields of an archive's metadata that the
+// TileJSON passes on, each as the archive's own JSON (nil when absent or
+// null). Only these are kept, so an open archive holds no more of its
+// metadata than it serves.
+type ArchiveMetadata struct {
+	Name         json.RawMessage `json:"name"`
+	VectorLayers json.RawMessage `json:"vector_layers"`
+	Attribution  json.RawMessage `json:"attribution"`
+	Description  json.RawMessage `json:"description"`
+	Version      json.RawMessage `json:"version"`
+}
+
+// decodeArchiveMetadata decodes the metadata JSON (an object or null) and
+// keeps copies of the TileJSON fields, so the decoded document is not
+// retained.
+func decodeArchiveMetadata(b []byte) (ArchiveMetadata, error) {
+	var m ArchiveMetadata
+	if err := json.Unmarshal(b, &m); err != nil {
+		return ArchiveMetadata{}, err
+	}
+	for _, f := range m.fields() {
+		if bytes.Equal(*f, []byte("null")) {
+			*f = nil
+		} else {
+			*f = bytes.Clone(*f)
+		}
+	}
+	return m, nil
+}
+
+func (m *ArchiveMetadata) fields() []*json.RawMessage {
+	return []*json.RawMessage{&m.Name, &m.VectorLayers, &m.Attribution, &m.Description, &m.Version}
+}
+
+// bytes returns the bytes the kept fields occupy.
+func (m *ArchiveMetadata) bytes() int64 {
+	var n int64
+	for _, f := range m.fields() {
+		n += int64(len(*f))
+	}
+	return n
+}
+
+// cachedBytes returns the bytes obj keeps in memory while it is open, for
+// objects that report them (the bucket store keeps the first block of the
+// object).
+func cachedBytes(obj Object) int64 {
+	if c, ok := obj.(interface{ CachedBytes() int64 }); ok {
+		return max(c.CachedBytes(), 0)
+	}
+	return 0
 }
 
 // OpenArchive reads the header, root directory and metadata of obj. id
@@ -97,22 +150,18 @@ func OpenArchive(ctx context.Context, id string, obj Object) (*Archive, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: root directory: %w", ErrInvalidArchive, err)
 	}
-	metadata := map[string]any{}
-	var metadataJSON []byte
+	var metadata ArchiveMetadata
 	if h.MetadataLength > 0 {
 		raw, err := section(h.MetadataOffset, h.MetadataLength)
 		if err != nil {
 			return nil, err
 		}
-		metadataJSON, err = pmtiles.DeserializeMetadataBytes(bytes.NewReader(raw), h.InternalCompression)
+		metadataJSON, err := pmtiles.DeserializeMetadataBytes(bytes.NewReader(raw), h.InternalCompression)
 		if err != nil {
 			return nil, fmt.Errorf("%w: metadata: %w", ErrInvalidArchive, err)
 		}
-		if err := json.Unmarshal(metadataJSON, &metadata); err != nil {
+		if metadata, err = decodeArchiveMetadata(metadataJSON); err != nil {
 			return nil, fmt.Errorf("%w: metadata: %w", ErrInvalidArchive, err)
-		}
-		if metadata == nil {
-			metadata = map[string]any{}
 		}
 	}
 	a := &Archive{
@@ -121,7 +170,7 @@ func OpenArchive(ctx context.Context, id string, obj Object) (*Archive, error) {
 		header:   h,
 		metadata: metadata,
 		root:     root,
-		size:     archiveOverheadBytes + int64(len(root))*entryBytes + int64(len(metadataJSON)),
+		size:     archiveOverheadBytes + int64(len(root))*entryBytes + metadata.bytes() + cachedBytes(obj),
 	}
 	return a, nil
 }
@@ -168,8 +217,9 @@ func (a *Archive) ID() string { return a.id }
 // Header returns the archive header.
 func (a *Archive) Header() pmtiles.HeaderV3 { return a.header }
 
-// Metadata returns the decoded metadata object (shared; read only).
-func (a *Archive) Metadata() map[string]any { return a.metadata }
+// Metadata returns the metadata fields the TileJSON passes on (shared; read
+// only).
+func (a *Archive) Metadata() ArchiveMetadata { return a.metadata }
 
 // Close closes the underlying object. Archives held by an ArchiveCache are
 // closed by the cache.
@@ -344,8 +394,9 @@ func NewDirCache(maxBytes int64) *DirCache {
 // Stats returns the number of cached directories and their decoded size.
 func (c *DirCache) Stats() (entries int, bytes int64) { return c.lru.stats() }
 
-// ArchiveCache keeps open archives in a byte-bounded LRU counted by their
-// decoded size. An evicted archive is closed once its last user released
+// ArchiveCache keeps open archives in a byte-bounded LRU counted by the
+// bytes they hold in memory: decoded root directory, kept metadata fields
+// and the bytes their object caches. An evicted archive is closed once its last user released
 // it, and reopened on the next Acquire.
 type ArchiveCache struct {
 	maxBytes int64

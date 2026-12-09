@@ -48,7 +48,9 @@ type Store interface {
 
 // Object is an opened published archive. ReadAtContext is ReadAt bound to a
 // context; ReadAt uses context.Background. Both return io.EOF (possibly with
-// n > 0) when the range ends after the object.
+// n > 0) when the range ends after the object. An object that keeps part of
+// the archive in memory while open reports it with a method
+// CachedBytes() int64; the archive cache counts those bytes.
 type Object interface {
 	io.ReaderAt
 	io.Closer

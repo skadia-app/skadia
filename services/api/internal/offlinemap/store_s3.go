@@ -316,6 +316,9 @@ type s3Object struct {
 
 func (o *s3Object) Size() int64 { return o.size }
 
+// CachedBytes returns the size of the first block kept for reads inside it.
+func (o *s3Object) CachedBytes() int64 { return int64(len(o.head)) }
+
 func (o *s3Object) Close() error { return nil }
 
 func (o *s3Object) ReadAt(p []byte, off int64) (int, error) {
