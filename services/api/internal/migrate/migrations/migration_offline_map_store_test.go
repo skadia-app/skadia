@@ -126,6 +126,18 @@ func TestMigration_OfflineMapStore_CellAndKeyPatterns(t *testing.T) {
 	offlineMapCheck(t, tx, "key prefix of a longer cell", false, keyed, "6/1/2", "cells/6-1-21/20261207-1.pmtiles", "20261207", 7, 15)
 	offlineMapCheck(t, tx, "cell key for overview", false, keyed, "overview", "cells/6-0-0/20261207-1.pmtiles", "20261207", 0, 6)
 	offlineMapCheck(t, tx, "overview key for cell", false, keyed, "6/0/0", "overview/20261207-1.pmtiles", "20261207", 7, 15)
+
+	// The key carries the build of its row.
+	offlineMapCheck(t, tx, "cell key of another build", false, keyed, "6/3/3", "cells/6-3-3/20261207-1.pmtiles", "20261208", 7, 15)
+	offlineMapCheck(t, tx, "overview key of another build", false, keyed, "overview", "overview/20261130-2.pmtiles", "20261207", 0, 6)
+	offlineMapCheck(t, tx, "build only in the rev", false, keyed, "6/3/3", "cells/6-3-3/20261207-20261208.pmtiles", "20261208", 7, 15)
+	offlineMapCheck(t, tx, "matching build", true, keyed, "6/3/3", "cells/6-3-3/20261208-20261207.pmtiles", "20261208", 7, 15)
+	if _, err := tx.Exec(ctx, `INSERT INTO geo_offline_cells (cell, key, build, min_zoom, max_zoom) VALUES ('6/4/4', 'cells/6-4-4/20261207-5.pmtiles', '20261207', 7, 12)`); err != nil {
+		t.Fatalf("publish 6/4/4: %v", err)
+	}
+	offlineMapCheck(t, tx, "build changed without the key", false, `UPDATE geo_offline_cells SET build = '20261208' WHERE cell = '6/4/4'`)
+	offlineMapCheck(t, tx, "key and build moved together", true, `UPDATE geo_offline_cells SET key = 'cells/6-4-4/20261208-6.pmtiles', build = '20261208' WHERE cell = '6/4/4'`)
+	offlineMapCheck(t, tx, "key and build cleared", true, `UPDATE geo_offline_cells SET key = NULL, build = NULL WHERE cell = '6/4/4'`)
 }
 
 func TestMigration_OfflineMapStore_RowChecks(t *testing.T) {

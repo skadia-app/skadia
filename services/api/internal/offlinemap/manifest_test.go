@@ -159,6 +159,8 @@ func TestManifestAdd(t *testing.T) {
 		"missing build":    m.add("6/2/4", s("cells/6-2-4/20261207-2.pmtiles"), nil, z(10), nil),
 		"unparsable key":   m.add("6/2/4", s("cells/6-2-4/../x.pmtiles"), s("20261207"), z(10), nil),
 		"overview in cell": m.add("6/2/4", s("overview/20261207-1.pmtiles"), s("20261207"), z(6), nil),
+		"other build":      m.add("6/2/4", s("cells/6-2-4/20261207-2.pmtiles"), s("20261208"), z(10), nil),
+		"overview build":   m.add("overview", s("overview/20261207-3.pmtiles"), s("20261130"), z(6), nil),
 	} {
 		if err == nil {
 			t.Fatalf("%s accepted", name)

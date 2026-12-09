@@ -334,6 +334,9 @@ func (m *Manifest) add(cell string, key, build *string, maxZoom *int16, sizeByte
 	if k.CellName() != cell {
 		return fmt.Errorf("key %q does not belong to the cell", *key)
 	}
+	if k.Build != *build {
+		return fmt.Errorf("key %q does not carry the build %q of the row", *key, *build)
+	}
 	lo, hi := int16(CellZoom+1), int16(MaxTileZoom)
 	if k.Overview {
 		lo, hi = 0, CellZoom

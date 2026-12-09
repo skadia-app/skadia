@@ -61,6 +61,11 @@ CREATE TABLE geo_offline_cells (
     next_attempt_at timestamptz,
     updated_at      timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT geo_offline_cells_key_build_check CHECK ((key IS NULL) = (build IS NULL)),
+    -- A key carries the build of its row: <prefix>/<build>-<rev>.pmtiles.
+    CONSTRAINT geo_offline_cells_key_build_match_check CHECK (
+        key IS NULL
+        OR substring(key FROM '/([0-9]{8})-[0-9]+\.pmtiles$') IS NOT DISTINCT FROM build
+    ),
     -- A key names the cell it is stored under.
     CONSTRAINT geo_offline_cells_key_cell_check CHECK (
         key IS NULL
