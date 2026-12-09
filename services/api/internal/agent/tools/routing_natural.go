@@ -916,7 +916,8 @@ func areasForBBox(areas []geodata.Area, arts map[geodata.CellKind]map[string]geo
 		if !areaIntersects(a, bbox) {
 			continue
 		}
-		fs := geodata.AvailableFeatures(a, arts)
+		// Routing never needs the offline map: no offline states.
+		fs := geodata.AvailableFeatures(a, arts, nil)
 		if !slices.Contains(fs, geodata.FeatureOSMData) {
 			continue
 		}

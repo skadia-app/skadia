@@ -256,16 +256,19 @@ type offlineState struct {
 	LatestBuild                *string
 	LatestCheckedAt            *time.Time
 	BytesPerSecond             *float64
-	Now                        time.Time // database time of the read
+	// LegacyReplaceConfirmedAt is set once an admin confirmed that the
+	// managed map replaces the legacy archive.
+	LegacyReplaceConfirmedAt *time.Time
+	Now                      time.Time // database time of the read
 }
 
 func loadOfflineState(ctx context.Context, q Querier) (offlineState, error) {
 	var s offlineState
 	err := q.QueryRow(ctx, `
 		SELECT target_build, target_schema, move_since, move_requested_at, latest_build, latest_checked_at,
-		       bytes_per_second, clock_timestamp()
+		       bytes_per_second, legacy_replace_confirmed_at, clock_timestamp()
 		  FROM geo_offline_state`).Scan(&s.TargetBuild, &s.TargetSchema, &s.MoveSince, &s.MoveRequestedAt,
-		&s.LatestBuild, &s.LatestCheckedAt, &s.BytesPerSecond, &s.Now)
+		&s.LatestBuild, &s.LatestCheckedAt, &s.BytesPerSecond, &s.LegacyReplaceConfirmedAt, &s.Now)
 	if err != nil {
 		return s, fmt.Errorf("read offline map state: %w", err)
 	}

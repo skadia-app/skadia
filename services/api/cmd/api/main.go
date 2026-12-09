@@ -1160,6 +1160,7 @@ func main() {
 		coverage:       coverageHandle,
 		pngCache:       h.PNGCache,
 		offlineStore:   offlineMapStore,
+		offlineLegacy:  offlineMap.Legacy,
 	})
 	h.Geodata = geo.handler
 	h.GeodataReloader = geo.reloader
