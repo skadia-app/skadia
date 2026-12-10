@@ -7,7 +7,7 @@ import { ApiError, apiClient } from './client'
 // ── Features, ops and states ─────────────────────────────────────────────────
 
 /** Something an area installs (`geo_areas.features`). */
-export type GeoFeature = 'osm_data' | 'elevation' | 'routing_brouter' | 'routing_badrouter' | 'coverage'
+export type GeoFeature = 'osm_data' | 'elevation' | 'routing_brouter' | 'routing_badrouter' | 'coverage' | 'offline_map'
 
 /** Every feature in the canonical order (the order of the dialog and of stored lists). */
 export const GEO_FEATURES: readonly GeoFeature[] = [
@@ -16,6 +16,7 @@ export const GEO_FEATURES: readonly GeoFeature[] = [
   'routing_brouter',
   'routing_badrouter',
   'coverage',
+  'offline_map',
 ]
 
 /** Features a feature directly requires; selecting a feature adds them. */
@@ -25,6 +26,7 @@ export const GEO_FEATURE_REQUIRES: Readonly<Record<GeoFeature, readonly GeoFeatu
   routing_brouter: [],
   routing_badrouter: ['osm_data', 'elevation', 'coverage'],
   coverage: ['osm_data'],
+  offline_map: [],
 }
 
 /** Capability that must be configured for the feature to be offered on this server. */
@@ -34,6 +36,7 @@ export const GEO_FEATURE_CAPABILITY: Readonly<Record<GeoFeature, string>> = {
   routing_brouter: 'brouter_segment_download',
   routing_badrouter: 'routing_tiles',
   coverage: 'coverage',
+  offline_map: 'offline_map',
 }
 
 /** Requested operation on an area (`geo_areas.requested_ops`). */
@@ -169,6 +172,8 @@ export interface GeoFeatureStatus {
    * need a rebuild). Absent on servers that do not compare versions.
    */
   cells_outdated?: number
+  /** `offline_map`: the newest error among the area's cells; absent without one. */
+  error?: GeoErrorInfo | null
 }
 
 export interface GeoAreaUpdate {
@@ -220,6 +225,8 @@ export interface GeoArea extends GeoAreaNaming {
   working_job_id?: string | null
   /** Changes planned for a date, earliest first. Absent on servers without planned changes. */
   planned_changes?: GeoPlannedChange[] | null
+  /** Detail level (zoom) of the offline map; set exactly when the area has `offline_map`. */
+  offline_detail?: number | null
 }
 
 /**
@@ -245,6 +252,8 @@ export interface GeoPlannedChange {
   auto_update?: boolean | null
   /** The area is removed on that day. */
   delete?: boolean | null
+  /** Detail level of the offline map the change sets. */
+  offline_detail?: number | null
 }
 
 export type GeoPlanOp = 'add' | 'update' | 'remove' | 'refresh' | 'redownload' | 'rebuild' | 'reimport' | 'retry'
@@ -303,6 +312,31 @@ export interface GeoPlanArea {
   sources?: GeoPlanSource[] | null
   /** Estimated duration of the area; the figure the time limit and `long_run` use. */
   seconds: number
+  basis: GeoPlanBasis
+  /** Work of the change on the offline map; absent when the change gives it none. */
+  offline?: GeoPlanOffline | null
+}
+
+/**
+ * Offline map part of an area's plan. A cell several changed areas touch
+ * counts once, at the first of them. Without an upstream figure (see the
+ * warnings) `build` is empty and the sizes are 0.
+ */
+export interface GeoPlanOffline {
+  /** Detail level after the change; 0 when the area loses the offline map. */
+  max_zoom: number
+  /** The area's own tile data at `max_zoom`. */
+  bytes: number
+  /** The same for each detail level of the dialog (10-15, keyed by level); null without figures. */
+  by_zoom: Record<string, number> | null
+  /** Cells the change touches. */
+  cells: number
+  /** Of those, cells cut from a local archive or removed (no download). */
+  local_cells: number
+  download_bytes: number
+  seconds: number
+  /** Build the cells would be cut from (`YYYYMMDD`); empty when none could be resolved. */
+  build: string
   basis: GeoPlanBasis
 }
 
@@ -437,6 +471,141 @@ export interface GeoStorage {
    * do not report it, which counts as adopted.
    */
   adopted?: boolean
+  /** The offline map: what is served, its builds, cells and move. Absent on older servers. */
+  offline?: GeoOfflineStorage | null
+}
+
+// ── Offline map ──────────────────────────────────────────────────────────────
+
+/** Detail levels (zoom) the area dialog offers for the offline map. */
+export const GEO_OFFLINE_DETAILS: readonly number[] = [10, 11, 12, 13, 14, 15]
+/** Detail level of a new offline map area. */
+export const GEO_OFFLINE_DETAIL_DEFAULT = 13
+
+/** What the router serves as the offline map. */
+export type GeoOfflineMode = 'managed' | 'legacy' | 'none'
+
+/** Why no worker builds the offline map. */
+export type GeoOfflineUnavailableReason = 'no_worker' | 'store_unwritable'
+
+/** Plan warning codes of the offline map (each carries `params.area`). */
+export const GEO_OFFLINE_PLAN_WARNINGS = {
+  upstreamUnavailable: 'offline_upstream_unavailable',
+  schemaMismatch: 'offline_schema_mismatch',
+  legacyArchive: 'offline_legacy_archive',
+  unavailable: 'offline_unavailable',
+  seams: 'offline_seams',
+} as const
+
+/** Codes of the geodata admin API that concern the offline map (422 unless noted). */
+export const GEO_OFFLINE_API_ERRORS = {
+  detailInvalid: 'offline_detail_invalid',
+  detailWithoutFeature: 'offline_detail_without_feature',
+  /** `details.reason`: `no_worker` or `store_unwritable`. */
+  unavailable: 'offline_unavailable',
+  /** Saving needs `confirm_legacy_replace`: a manually placed archive is served. */
+  legacyConfirmRequired: 'offline_legacy_confirm_required',
+  /** 409: no area has the offline map. */
+  nothingDesired: 'offline_nothing_desired',
+  /** 409: no cell of the offline map failed. */
+  nothingFailed: 'offline_nothing_failed',
+  /** Dry run, 503; `details.reason`: `not_configured`, `unreachable`, `no_build` or `timeout`. */
+  upstreamUnavailable: 'offline_upstream_unavailable',
+  /** Dry run, 409; `details: {schema, supported_major}`. */
+  schemaMismatch: 'offline_schema_mismatch',
+} as const
+
+export interface GeoOfflineTarget {
+  /** Build (`YYYYMMDD`) new cells are cut from. */
+  build: string
+  schema_version: string | null
+  /** This version renders the build's tile schema. */
+  schema_compatible: boolean
+}
+
+export interface GeoOfflineOverview {
+  bytes: number
+  build: string | null
+  built_at: string | null
+}
+
+export interface GeoOfflineCells {
+  desired: number
+  present: number
+  failed: number
+  working: number
+  /** Size of every published cell archive, including cells waiting to be removed. */
+  bytes: number
+  /** Cells per build, newest first. */
+  builds: { build: string; cells: number }[]
+}
+
+/** Move of the whole map to another build. */
+export interface GeoOfflineMove {
+  to_build: string | null
+  since: string
+  done: number
+  total: number
+  failed: number
+}
+
+export interface GeoOfflineLegacy {
+  present: boolean
+  path: string | null
+  bytes: number | null
+  modified_at: string | null
+  /** The admin confirmed that the managed map replaces the file. */
+  replace_confirmed: boolean
+}
+
+export interface GeoOfflineAreaStorage {
+  id: string
+  max_zoom: number
+  state: GeoFeatureState
+  cells: number
+  /** Size of the cells the area touches; a shared cell counts in full for every area. */
+  cells_bytes: number
+}
+
+export interface GeoOfflineCellError {
+  /** `6/x/y` of the cell, or `overview`. */
+  cell: string
+  code: string
+  params: Record<string, unknown> | null
+  at: string | null
+}
+
+/** `offline` of `GET /admin/geodata/storage`. */
+export interface GeoOfflineStorage {
+  mode: GeoOfflineMode
+  store: 'local' | 's3'
+  /** A worker lists the offline map volume. */
+  available: boolean
+  unavailable_reason: GeoOfflineUnavailableReason | null
+  target: GeoOfflineTarget | null
+  latest_build: string | null
+  overview: GeoOfflineOverview | null
+  cells: GeoOfflineCells
+  move: GeoOfflineMove | null
+  /** Published cells per tile schema major, newest first. */
+  schemas: { major: number; cells: number }[]
+  legacy: GeoOfflineLegacy
+  areas: GeoOfflineAreaStorage[]
+  /** Failed cells, newest first, at most 20. */
+  errors: GeoOfflineCellError[]
+  settings: { refresh_days: number; move_budget_gb: number }
+}
+
+/** Body of `POST /offline/update` with `dry_run`: the size of the move. */
+export interface GeoOfflineEstimate {
+  to_build: string
+  cells: number
+  bytes: number
+}
+
+/** 202 body of the offline map actions; `status` is `requested` or `queued_after_current`. */
+export interface GeoOfflineRun {
+  status: string
 }
 
 /** Setting `geodata.derived_rebuild`: when outdated derived cells are rebuilt. */
@@ -500,6 +669,10 @@ interface CreateGeoAreaCommon {
   request_id?: string
   /** Note to the requester with that approval (at most `GEO_REQUEST_NOTE_MAX` characters). */
   request_note?: string
+  /** Detail level of `offline_map` (7-15; the server uses 13 without it). */
+  offline_detail?: number
+  /** Confirms that the managed offline map replaces a manually placed archive. */
+  confirm_legacy_replace?: boolean
 }
 
 export interface CreateGeoCatalogAreaRequest extends CreateGeoAreaCommon {
@@ -523,6 +696,9 @@ export interface UpdateGeoAreaRequest {
   auto_update?: boolean
   label?: string
   ignore_disk_check?: boolean
+  /** New detail level of an area with `offline_map`; alone it changes only the detail. */
+  offline_detail?: number
+  confirm_legacy_replace?: boolean
 }
 
 /**
@@ -619,6 +795,7 @@ export interface PlanGeoAreaChangeRequest {
   remove_features?: GeoFeature[]
   auto_update?: boolean
   delete?: true
+  offline_detail?: number
 }
 
 /** Codes of the planned-change endpoints besides the feature codes of PATCH. */
@@ -689,6 +866,27 @@ export async function requestGeoAreaAction(
   options: GeoActionOptions = {},
 ): Promise<void> {
   await apiClient(`${BASE}/areas/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: options })
+}
+
+// ── Offline map actions ──────────────────────────────────────────────────────
+
+/**
+ * Sizes the move of the whole offline map to the newest build without
+ * starting it (409 `offline_nothing_desired`, 503 `offline_upstream_unavailable`,
+ * 409 `offline_schema_mismatch`). Reads the upstream; it can take a minute.
+ */
+export async function estimateOfflineUpdate(): Promise<GeoOfflineEstimate> {
+  return apiClient<GeoOfflineEstimate>(`${BASE}/offline/update`, { method: 'POST', body: { dry_run: true } })
+}
+
+/** Starts the move of the whole offline map to the newest build. */
+export async function requestOfflineUpdate(): Promise<GeoOfflineRun> {
+  return apiClient<GeoOfflineRun>(`${BASE}/offline/update`, { method: 'POST', body: {} })
+}
+
+/** Retries the failed cells of the offline map (409 `offline_nothing_failed` when none failed). */
+export async function retryOfflineCells(): Promise<GeoOfflineRun> {
+  return apiClient<GeoOfflineRun>(`${BASE}/offline/retry`, { method: 'POST', body: {} })
 }
 
 // ── All users ────────────────────────────────────────────────────────────────

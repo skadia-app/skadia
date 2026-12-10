@@ -10336,6 +10336,11 @@
         "label": "Surroundings data",
         "short": "Surroundings",
         "help": "Landscape layers of the map (forest, water, protected areas, noise, traffic …) and the landscape preferences of route suggestions."
+      },
+      "offline_map": {
+        "label": "Offline map",
+        "short": "Offline",
+        "help": "Map tiles of the area for the map view without an internet connection; the detail level decides how far you can zoom in."
       }
     },
     "featureState": {

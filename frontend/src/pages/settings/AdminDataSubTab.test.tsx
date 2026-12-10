@@ -876,7 +876,7 @@ describe('AdminDataSubTab', () => {
     render(<AdminDataSubTab />, { wrapper })
     expect(
       await screen.findByText(
-        /^Nicht angeboten auf diesem Server: Routenplanung mit Vorschlägen \(BadRouter\), Umgebungsdaten\./,
+        /^Nicht angeboten auf diesem Server: Routenplanung mit Vorschlägen \(BadRouter\), Umgebungsdaten, Offline-Karte\./,
       ),
     ).toBeInTheDocument()
   })
