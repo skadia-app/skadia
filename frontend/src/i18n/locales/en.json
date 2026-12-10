@@ -1259,7 +1259,8 @@
       "geodataRefresh": "Update geodata",
       "geodataRebuildDerived": "Rebuild derived data",
       "geodataChangeArea": "Planned area change",
-      "activityDerivedRefresh": "Update gear and lift data"
+      "activityDerivedRefresh": "Update gear and lift data",
+      "geodataOfflineMap": "Offline map"
     },
     "status": {
       "running": "Running",
@@ -10000,7 +10001,7 @@
       "timezone": "Time zone",
       "timezoneHint": "Default for new schedules and time zone of the maintenance window.",
       "window": "Maintenance window",
-      "windowHint": "Automatic map work starts only inside the window. Runs you start yourself are exempt.",
+      "windowHint": "Automatic map work, including building the offline map, starts only inside the window. Runs you start yourself are exempt.",
       "windowStart": "Start",
       "windowEnd": "End",
       "windowInvalid": "Start and end must differ.",
@@ -10188,6 +10189,10 @@
       "activities_recompute": {
         "label": "Reprocess activities",
         "description": "Reprocesses activities with the chosen scope: right away, once at a planned time, regularly or after map data updates."
+      },
+      "geodata_offline_map": {
+        "label": "Build offline map",
+        "description": "Downloads the map tiles of the areas with the offline map, moves them to a newer build when needed and clears out what is outdated. Runs daily and starts at once when the offline map of an area is changed in the Data tab."
       }
     },
     "errors": {
