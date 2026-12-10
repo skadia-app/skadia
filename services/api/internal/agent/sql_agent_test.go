@@ -108,6 +108,15 @@ func TestTableWhitelistExcludesKnownUnscopedTables(t *testing.T) {
 		"object_access_scopes",
 		"object_access_grants",
 		"activity_tracks",
+		// Value plausibility internals: a cache keyed by a hash of the
+		// check inputs and two work queues (re-checks, source transitions).
+		// None holds an answer; the decisions table (whitelisted) does.
+		"activity_value_check_cache",
+		"activity_derived_recompute_queue",
+		"activity_value_transitions",
+		// The user's configuration of the check (device value rules), not
+		// data an answer evaluates.
+		"device_value_rules",
 	} {
 		if TableWhitelist[table] {
 			t.Fatalf("TableWhitelist[%q] = true, want false", table)
