@@ -814,29 +814,42 @@ var validValueSources = map[valuecheck.Metric][]valuecheck.Source{
 	valuecheck.MetricMovingTime: {valuecheck.SourceFile, valuecheck.SourceRecording},
 }
 
-func applyUserDecision(st totalsState, res *valuecheck.Result, ud *UserDecision, decisions map[valuecheck.Metric]*valueDecision) error {
-	sources, ok := validValueSources[ud.Metric]
+// valueMetricSources returns the sources a decision of m may name;
+// ErrInvalidValueDecision for a metric without decisions.
+func valueMetricSources(m valuecheck.Metric) ([]valuecheck.Source, error) {
+	sources, ok := validValueSources[m]
 	if !ok {
-		return fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, ud.Metric)
+		return nil, fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, m)
 	}
-	if ud.IfVersion != nil {
-		stored := 0
-		if r := st.Rows[ud.Metric]; r.Exists {
-			stored = r.Version
-		}
-		if *ud.IfVersion != stored {
-			return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ud.IfVersion, stored)
-		}
+	return sources, nil
+}
+
+// checkValueDecisionVersion returns ErrValueDecisionVersion when ifVersion
+// is set and differs from the stored version (0 without a row).
+func checkValueDecisionVersion(ifVersion *int, stored int) error {
+	if ifVersion != nil && *ifVersion != stored {
+		return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ifVersion, stored)
+	}
+	return nil
+}
+
+func applyUserDecision(st totalsState, res *valuecheck.Result, ud *UserDecision, decisions map[valuecheck.Metric]*valueDecision) error {
+	sources, err := valueMetricSources(ud.Metric)
+	if err != nil {
+		return err
+	}
+	stored := 0
+	if r := st.Rows[ud.Metric]; r.Exists {
+		stored = r.Version
+	}
+	if err := checkValueDecisionVersion(ud.IfVersion, stored); err != nil {
+		return err
 	}
 	if ud.Clear {
 		delete(decisions, ud.Metric)
 		return nil
 	}
-	valid := false
-	for _, s := range sources {
-		valid = valid || s == ud.Source
-	}
-	if !valid {
+	if !slices.Contains(sources, ud.Source) {
 		return fmt.Errorf("%w: source %q for %s", ErrInvalidValueDecision, ud.Source, ud.Metric)
 	}
 	if (ud.Source == valuecheck.SourceGroup) != (ud.SourceActivityID != "") {
