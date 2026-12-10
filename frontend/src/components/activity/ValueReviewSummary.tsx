@@ -3,44 +3,16 @@ import { useTranslation } from 'react-i18next'
 import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
 import { reviewDot } from '@/components/activity/valueCheckStyles'
 import { Spinner } from '@/components/ui/Spinner'
-import { metricKey } from '@/lib/valueCheckLabels'
 import {
+  correctionKind,
   revealValueReview,
   VALUE_REVIEW_SECTION_ID,
   type ValueReviewItem,
   valueReviewItems,
+  valueReviewLabel,
   valueReviewTone,
 } from '@/lib/valueReview'
 import { cn } from '@/lib/utils'
-
-type Translate = ReturnType<typeof useTranslation>['t']
-
-/** State text of one review item: marker label and the running and failure parts of the summary. */
-export function valueReviewLabel(t: Translate, item: ValueReviewItem): string {
-  const metric = t(metricKey(item.metric))
-  switch (item.kind) {
-    case 'split':
-      return t('valueCheck.notice.title.split')
-    case 'splitFailed':
-      return t(
-        item.transition.split?.done
-          ? 'valueCheck.notice.title.splitFailedAfter'
-          : 'valueCheck.notice.title.splitFailedBefore',
-      )
-    case 'pending':
-      return t('valueCheck.notice.title.pending', { metric })
-    case 'failed':
-      return t('valueCheck.notice.title.failed', { metric })
-    case 'fallback':
-      return t('valueCheck.marker.fallback')
-    case 'correction':
-      return t(
-        item.state.decision?.origin === 'device_rule' ? 'valueCheck.marker.deviceRule' : 'valueCheck.marker.auto',
-      )
-    case 'hint':
-      return t('valueCheck.marker.hint')
-  }
-}
 
 /**
  * Small state marker next to a summary metric's label: a dot in the state
@@ -75,7 +47,7 @@ function summaryCountKey(item: ValueReviewItem): 'hints' | 'fallback' | 'auto' |
     case 'fallback':
       return 'fallback'
     case 'correction':
-      return item.state.decision?.origin === 'device_rule' ? 'deviceRule' : 'auto'
+      return correctionKind(item.state)
     default:
       return null
   }
