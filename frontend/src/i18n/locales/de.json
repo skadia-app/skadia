@@ -10336,6 +10336,11 @@
         "label": "Umgebungsdaten",
         "short": "Umgebung",
         "help": "Landschaftsebenen der Karte (Wald, Wasser, Schutzgebiete, Lärm, Verkehr …) und Landschaftsvorlieben der Routenvorschläge."
+      },
+      "offline_map": {
+        "label": "Offline-Karte",
+        "short": "Offline",
+        "help": "Kartenkacheln des Gebiets für die Kartenansicht ohne Internetverbindung; die Detailstufe bestimmt, wie weit sich hineinzoomen lässt."
       }
     },
     "featureState": {

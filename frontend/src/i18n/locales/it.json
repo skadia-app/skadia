@@ -10336,6 +10336,11 @@
         "label": "Dati ambientali",
         "short": "Ambiente",
         "help": "Livelli paesaggistici della mappa (bosco, acqua, aree protette, rumore, traffico …) e preferenze paesaggistiche dei suggerimenti di percorso."
+      },
+      "offline_map": {
+        "label": "Mappa offline",
+        "short": "Offline",
+        "help": "Tile della mappa della zona per la visualizzazione della mappa senza connessione a Internet; il livello di dettaglio determina fino a dove si può ingrandire."
       }
     },
     "featureState": {

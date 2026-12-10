@@ -10336,6 +10336,11 @@
         "label": "Données d'environnement",
         "short": "Environnement",
         "help": "Couches paysagères de la carte (forêt, eau, zones protégées, bruit, trafic …) et préférences paysagères des suggestions d'itinéraires."
+      },
+      "offline_map": {
+        "label": "Carte hors ligne",
+        "short": "Hors ligne",
+        "help": "Tuiles de carte de la zone pour l’affichage de la carte sans connexion Internet ; le niveau de détail détermine jusqu’où on peut zoomer."
       }
     },
     "featureState": {

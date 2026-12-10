@@ -10336,6 +10336,11 @@
         "label": "Datos del entorno",
         "short": "Entorno",
         "help": "Capas de paisaje del mapa (bosque, agua, zonas protegidas, ruido, tráfico …) y preferencias de paisaje de las sugerencias de rutas."
+      },
+      "offline_map": {
+        "label": "Mapa sin conexión",
+        "short": "Sin conexión",
+        "help": "Teselas del mapa de la zona para la vista del mapa sin conexión a Internet; el nivel de detalle determina hasta dónde se puede acercar."
       }
     },
     "featureState": {
