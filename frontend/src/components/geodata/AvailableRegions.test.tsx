@@ -13,16 +13,23 @@ const mocks = vi.hoisted(() => ({
   caps: null as unknown,
   isAdmin: false,
   fetchAreas: vi.fn(),
+  fetchRequests: vi.fn(),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/geodata')>()),
   fetchAvailableGeoAreas: mocks.fetchAreas,
+  fetchGeoAreaRequests: mocks.fetchRequests,
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: mocks.caps, isLoading: false }),
 }))
+
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
+
+// The request dialog (with its map) is tested on its own.
+vi.mock('./AreaRequestDialog', () => ({ default: () => null }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ isAdmin: mocks.isAdmin }),
@@ -60,6 +67,8 @@ describe('AvailableRegions', () => {
     mocks.caps = capabilitiesWith(['osm_import', 'brouter_segment_download'])
     mocks.isAdmin = false
     mocks.fetchAreas.mockReset()
+    mocks.fetchRequests.mockReset()
+    mocks.fetchRequests.mockResolvedValue({ enabled: false, max_pending: 5, requests: [] })
   })
 
   it('lists each area with analysis, route planning and the date of its map data', async () => {
@@ -102,6 +111,14 @@ describe('AvailableRegions', () => {
     } finally {
       await i18n.changeLanguage('de')
     }
+  })
+
+  it('adds the entry "Gebiet anfragen" below the areas while the server accepts requests', async () => {
+    mocks.fetchAreas.mockResolvedValue([area({})])
+    mocks.fetchRequests.mockResolvedValue({ enabled: true, max_pending: 5, requests: [] })
+    render(<AvailableRegions />, { wrapper })
+    expect(await screen.findByRole('button', { name: 'Gebiet anfragen' })).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: 'Region A' })).toBeInTheDocument()
   })
 
   it('says when no area is set up', async () => {

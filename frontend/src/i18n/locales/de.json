@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Geplante Änderung nicht möglich: {{label}}",
         "body": "{{reason}} Geplant war: {{change}}."
+      },
+      "requestCreated": {
+        "title": "Neue Gebietsanfrage",
+        "body": "Angefragt: „{{name}}“ mit {{features}}. Du findest die Anfrage unter Admin › Daten."
+      },
+      "requestDeclined": {
+        "title": "Gebietsanfrage abgelehnt",
+        "body": "Deine Anfrage „{{name}}“ wurde abgelehnt.",
+        "bodyNote": "Deine Anfrage „{{name}}“ wurde abgelehnt. Hinweis der Admins: {{note}}"
+      },
+      "requestApproved": {
+        "title": "Gebietsanfrage angenommen: {{label}}",
+        "body": "Die Admins richten das Gebiet ein. Du bekommst eine Benachrichtigung, sobald die Daten bereit sind.",
+        "bodyNote": "Die Admins richten das Gebiet ein. Du bekommst eine Benachrichtigung, sobald die Daten bereit sind. Hinweis der Admins: {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Angefragtes Gebiet bereit: {{label}}",
+        "body": "Die Daten für „{{label}}“ sind eingerichtet und stehen jetzt zur Verfügung.",
+        "titleFailed": "Angefragtes Gebiet nicht eingerichtet: {{label}}",
+        "bodyFailed": "Beim Einrichten von „{{label}}“ ist ein Fehler aufgetreten. Sprich bei Bedarf die Admins an."
       }
     }
   },
@@ -10609,7 +10629,19 @@
       "removeLaterHint": "Zum Beispiel für eine Reise: Das Gebiet wird an diesem Tag mit seinen Kartendaten entfernt. Bis dahin kannst du das in der Zeile des Gebiets verwerfen.",
       "removalPlanned": "Das Entfernen am {{date}} ist geplant.",
       "removalNotPlanned": "{{label}} wurde hinzugefügt, das Entfernen aber nicht geplant",
-      "addFailedAfterOthers": "Bereits hinzugefügt: {{labels}}. {{label}} konnte nicht hinzugefügt werden: {{reason}}"
+      "addFailedAfterOthers": "Bereits hinzugefügt: {{labels}}. {{label}} konnte nicht hinzugefügt werden: {{reason}}",
+      "requestTitle": "Anfrage annehmen",
+      "addForRequest": "Gebiet anlegen und Anfrage annehmen",
+      "addedForRequest": "Gebiet angelegt, Anfrage angenommen",
+      "saveForRequest": "Speichern und Anfrage annehmen",
+      "savedForRequest": "Gebiet gespeichert, Anfrage angenommen",
+      "requestedRegion": "Angefragte Region: {{label}}",
+      "requestFrom": "Anfrage von {{user}}",
+      "requestExtends": "Die Region ist schon das Gebiet „{{label}}“. Die angefragten Funktionen sind ergänzt; nach dem Speichern wird die Anfrage damit verknüpft.",
+      "requestNote": "Notiz: {{note}}",
+      "requestNotOffered": "Nicht angeboten: {{features}}. Diese Funktionen bietet dieser Server nicht an; sie fehlen im Gebiet.",
+      "requestReply": "Hinweis für {{user}} (optional)",
+      "prefillClampedRequest": "Der angefragte Ausschnitt ist größer, als ein Gebiet sein darf. Er ist auf die erlaubte Größe verkleinert, um seine Mitte herum. Verschiebe oder ändere ihn bei Bedarf."
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",
@@ -11090,7 +11122,117 @@
       "stopped": "Das Berechnen wurde unterbrochen. Der nächste Lauf setzt es fort."
     },
     "prefillFeatureNotOffered_one": "Dieser Server bietet die Funktion „{{features}}“ nicht an. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
-    "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht."
+    "prefillFeatureNotOffered_other": "Dieser Server bietet diese Funktionen nicht an: {{features}}. Ein neues Gebiet liefert ihre Daten deshalb nicht.",
+    "requests": {
+      "rectangle": "Ausschnitt",
+      "bboxText": "von {{minLon}}, {{minLat}} bis {{maxLon}}, {{maxLat}} (Länge, Breite)",
+      "status": {
+        "pending": "Offen",
+        "approved": "Angenommen",
+        "declined": "Abgelehnt"
+      },
+      "button": "Gebiet anfragen",
+      "section": {
+        "title": "Gebiet anfragen",
+        "description": "Fehlt dir ein Gebiet für deine Auswertungen oder die Routenplanung? Frage es bei den Admins dieses Servers an. Sie entscheiden und richten das Gebiet ein.",
+        "pendingCount": "Offene Anfragen: {{pending}} von {{max}}",
+        "limitReached": "Du hast {{max}} offene Anfragen. Ziehe eine zurück oder warte auf die Entscheidung der Admins, bevor du eine weitere stellst.",
+        "disabled": "Neue Anfragen sind auf diesem Server derzeit ausgeschaltet.",
+        "listTitle": "Deine Anfragen",
+        "loadError": "Die Anfragen konnten nicht geladen werden."
+      },
+      "list": {
+        "createdAt": "Angefragt am {{date}}",
+        "decidedAt": "Entschieden am {{date}}",
+        "features": "Funktionen: {{features}}",
+        "yourNote": "Deine Notiz: {{note}}",
+        "decisionNote": "Hinweis der Admins: {{note}}",
+        "approvedPreparing": "Das Gebiet „{{label}}“ wird eingerichtet.",
+        "approvedReady": "Das Gebiet „{{label}}“ ist eingerichtet.",
+        "approvedFailed": "Das Gebiet „{{label}}“ konnte nicht eingerichtet werden. Die Admins können es erneut versuchen; sprich sie bei Bedarf an.",
+        "approvedNoArea": "Die Admins haben die Anfrage angenommen.",
+        "withdraw": "Zurückziehen",
+        "withdrawLabel": "Anfrage für {{name}} zurückziehen",
+        "withdrawn": "Anfrage zurückgezogen",
+        "withdrawFailed": "Die Anfrage konnte nicht zurückgezogen werden."
+      },
+      "dialog": {
+        "title": "Gebiet anfragen",
+        "intro": "Wähle eine Region aus der Liste oder zeichne den Ausschnitt, für den du Geodaten brauchst. Die Admins entscheiden darüber, und du bekommst eine Benachrichtigung.",
+        "note": "Notiz für die Admins (optional)",
+        "notePlaceholder": "Wofür brauchst du die Daten?",
+        "noteHint": "Den Ausschnitt und die Notiz sehen nur die Admins.",
+        "submit": "Anfrage senden",
+        "sent": "Anfrage gesendet",
+        "sentMessage": "Du bekommst eine Benachrichtigung, sobald die Admins entschieden haben.",
+        "installed": "schon ein Gebiet",
+        "present": "Dieses Gebiet hat schon: {{features}}. Frage mindestens eine Funktion an, die noch fehlt."
+      },
+      "errors": {
+        "limit": "Du hast schon {{max}} offene Anfragen. Ziehe eine zurück oder warte auf die Entscheidung der Admins.",
+        "duplicate": "Du hast für diese Region oder diesen Ausschnitt schon eine offene Anfrage.",
+        "featuresAvailable": "Für dieses Gebiet gibt es schon alles, was du angefragt hast: {{features}}. Wähle eine Funktion, die noch fehlt.",
+        "rate": "Du hast in den letzten 24 Stunden schon sehr viele Anfragen gestellt. Versuche es später erneut.",
+        "disabled": "Neue Anfragen sind auf diesem Server derzeit ausgeschaltet.",
+        "notFound": "Die Anfrage gibt es nicht mehr.",
+        "notPending": "Die Anfrage wurde inzwischen entschieden oder zurückgezogen.",
+        "areaNotFound": "Dieses Gebiet gibt es nicht mehr oder es wird gerade entfernt. Wähle ein anderes.",
+        "noteTooLong": "Die Notiz ist zu lang. Sie darf höchstens {{max}} Zeichen haben."
+      },
+      "admin": {
+        "title": "Anfragen von Nutzern",
+        "description": "Nutzer können Gebiete anfragen. Wenn du eine Anfrage annimmst, legst du das passende Gebiet an oder ergänzt ein vorhandenes.",
+        "enabledLabel": "Nutzer dürfen Gebiete anfragen",
+        "enabledHint": "Ist das aus, gibt es keine Schaltfläche „Gebiet anfragen“. Offene Anfragen bleiben bestehen.",
+        "enabledSaveFailed": "Die Einstellung konnte nicht gespeichert werden.",
+        "filter": "Anzeigen",
+        "filterOptions": {
+          "pending": "Offen",
+          "approved": "Angenommen",
+          "declined": "Abgelehnt",
+          "all": "Alle"
+        },
+        "empty": "Keine Anfragen in dieser Ansicht.",
+        "loadMore": "Weitere laden",
+        "loadError": "Die Anfragen konnten nicht geladen werden.",
+        "requester": "Von {{user}}",
+        "requesterDeleted": "{{user}} (Konto gelöscht)",
+        "requestedAt": "am {{date}}",
+        "note": "Notiz: {{note}}",
+        "approve": "Annehmen",
+        "approveLabel": "Anfrage von {{user}} annehmen",
+        "edit": "Gebiet bearbeiten",
+        "editLabel": "Gebiet für die Anfrage von {{user}} bearbeiten",
+        "link": "Mit Gebiet verknüpfen",
+        "linkLabel": "Anfrage von {{user}} mit einem Gebiet verknüpfen",
+        "decline": "Ablehnen",
+        "declineLabel": "Anfrage von {{user}} ablehnen",
+        "declineTitle": "Anfrage ablehnen",
+        "declineMessage": "Die Anfrage von {{user}} für {{name}} wird abgelehnt. Es wird nichts angelegt.",
+        "declineMessageRectangle": "Die Anfrage von {{user}} für den Ausschnitt wird abgelehnt. Es wird nichts angelegt.",
+        "declineNote": "Hinweis für {{user}} (optional)",
+        "declineNoteHint": "Der Hinweis steht in der Anfrage und in der Benachrichtigung.",
+        "declineConfirm": "Ablehnen",
+        "declined": "Anfrage abgelehnt",
+        "linkTitle": "Mit vorhandenem Gebiet verknüpfen",
+        "linkMessage": "Nimmt die Anfrage von {{user}} an, ohne ein Gebiet anzulegen: Wähle das Gebiet, das sie schon abdeckt.",
+        "linkArea": "Gebiet",
+        "linkChoose": "Gebiet wählen",
+        "linkNone": "Es gibt noch kein Gebiet, mit dem sich die Anfrage verknüpfen lässt.",
+        "linkNote": "Hinweis für {{user}} (optional)",
+        "linkConfirm": "Verknüpfen und annehmen",
+        "linked": "Anfrage angenommen",
+        "decidedWithArea": "Angenommen, Gebiet „{{label}}“",
+        "decidedNoArea": "Angenommen",
+        "declinedNote": "Hinweis: {{note}}",
+        "gone": "Die Anfrage wurde inzwischen entschieden oder zurückgezogen. Die Liste ist aktualisiert.",
+        "goneNothingCreated": "Die Anfrage wurde inzwischen entschieden oder zurückgezogen. Es wurde kein Gebiet angelegt.",
+        "goneAreaSaved": "Das Gebiet ist gespeichert. Die Anfrage wurde inzwischen entschieden oder zurückgezogen und ist nicht verknüpft.",
+        "linkFailedAreaSaved": "Das Gebiet ist gespeichert, die Anfrage ließ sich aber nicht verknüpfen.",
+        "rectangleInvalid": "Der angefragte Ausschnitt ist für ein Gebiet nicht zulässig. Lehne die Anfrage ab oder lege ein passendes Gebiet über „Region hinzufügen“ an und verknüpfe die Anfrage damit.",
+        "needsSetup": "Gebiete lassen sich gerade nicht anlegen."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Geplante Aufgaben",

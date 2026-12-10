@@ -107,3 +107,62 @@ func TestNotifyAdminsKeyed_ActiveAdminsOnly(t *testing.T) {
 		t.Fatalf("after rollback admin has %d notifications, want 1", got)
 	}
 }
+
+func TestNotifyUserKeyed_OneUserInTransaction(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+
+	newUser := func() string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO users (id, username, email, email_verified, registration_source)
+			VALUES ($1, $2, $3, true, 'test')`,
+			id, "nusr_"+id[:8], "nusr_"+id[:8]+"@example.com"); err != nil {
+			t.Fatalf("insert user: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM notifications WHERE user_id = $1`, id)
+			_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, id)
+		})
+		return id
+	}
+	target := newUser()
+	other := newUser()
+	key := "notifications.test.userKeyed"
+	marker := uuid.NewString()
+	count := func(userID string) int {
+		t.Helper()
+		var c int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*) FROM notifications
+			 WHERE user_id = $1 AND category = 'geodata' AND data->>'key' = $2 AND data->'params'->>'marker' = $3`,
+			userID, key, marker).Scan(&c); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return c
+	}
+
+	// A rolled-back transaction leaves nothing behind.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NotifyUserKeyed(ctx, tx, target, "geodata", "Titel", "", key, map[string]any{"marker": marker}); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Rollback(ctx)
+	if got := count(target); got != 0 {
+		t.Fatalf("after rollback: %d notifications, want 0", got)
+	}
+
+	if err := NotifyUserKeyed(ctx, pool, target, "geodata", "Titel", "", key, map[string]any{"marker": marker}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(target); got != 1 {
+		t.Fatalf("target has %d notifications, want 1", got)
+	}
+	if got := count(other); got != 0 {
+		t.Fatalf("another user has %d notifications, want 0", got)
+	}
+}

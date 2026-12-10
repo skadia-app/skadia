@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Cambio programado no posible: {{label}}",
         "body": "{{reason}} Estaba previsto: {{change}}."
+      },
+      "requestCreated": {
+        "title": "Nueva solicitud de zona",
+        "body": "Solicitado: «{{name}}» con {{features}}. Encontrarás la solicitud en Admin › Datos."
+      },
+      "requestDeclined": {
+        "title": "Solicitud de zona rechazada",
+        "body": "Tu solicitud «{{name}}» ha sido rechazada.",
+        "bodyNote": "Tu solicitud «{{name}}» ha sido rechazada. Nota de los administradores: {{note}}"
+      },
+      "requestApproved": {
+        "title": "Solicitud de zona aceptada: {{label}}",
+        "body": "Los administradores están configurando la zona. Recibirás una notificación en cuanto los datos estén listos.",
+        "bodyNote": "Los administradores están configurando la zona. Recibirás una notificación en cuanto los datos estén listos. Nota de los administradores: {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Zona solicitada lista: {{label}}",
+        "body": "Los datos de «{{label}}» están configurados y ya están disponibles.",
+        "titleFailed": "Zona solicitada no configurada: {{label}}",
+        "bodyFailed": "Se produjo un error al configurar «{{label}}». Si hace falta, ponte en contacto con los administradores."
       }
     }
   },
@@ -10609,7 +10629,19 @@
       "removeLaterHint": "Por ejemplo para un viaje: la zona se elimina con sus datos cartográficos ese día. Hasta entonces puedes descartarlo en la fila de la zona.",
       "removalPlanned": "La eliminación el {{date}} está programada.",
       "removalNotPlanned": "{{label}} se añadió, pero su eliminación no se programó",
-      "addFailedAfterOthers": "Ya añadidas: {{labels}}. No se pudo añadir {{label}}: {{reason}}"
+      "addFailedAfterOthers": "Ya añadidas: {{labels}}. No se pudo añadir {{label}}: {{reason}}",
+      "requestTitle": "Aceptar la solicitud",
+      "addForRequest": "Crear la zona y aceptar la solicitud",
+      "addedForRequest": "Zona creada, solicitud aceptada",
+      "saveForRequest": "Guardar y aceptar la solicitud",
+      "savedForRequest": "Zona guardada, solicitud aceptada",
+      "requestedRegion": "Región solicitada: {{label}}",
+      "requestFrom": "Solicitud de {{user}}",
+      "requestExtends": "La región ya es la zona «{{label}}». Se añaden las funciones solicitadas; al guardar, la solicitud se vincula a ella.",
+      "requestNote": "Nota: {{note}}",
+      "requestNotOffered": "No ofrecidas: {{features}}. Este servidor no ofrece estas funciones; la zona no las tendrá.",
+      "requestReply": "Nota para {{user}} (opcional)",
+      "prefillClampedRequest": "El recorte solicitado es mayor de lo que puede ser una zona. Se ha reducido al tamaño permitido alrededor de su centro. Muévelo o cámbialo si es necesario."
     },
     "bboxPicker": {
       "mapLabel": "Mapa para dibujar el recorte",
@@ -11090,7 +11122,117 @@
       "stopped": "Se interrumpió el cálculo. La próxima ejecución lo continúa."
     },
     "prefillFeatureNotOffered_one": "Este servidor no ofrece la función «{{features}}». Por eso, una zona nueva no aporta sus datos.",
-    "prefillFeatureNotOffered_other": "Este servidor no ofrece estas funciones: {{features}}. Por eso, una zona nueva no aporta sus datos."
+    "prefillFeatureNotOffered_other": "Este servidor no ofrece estas funciones: {{features}}. Por eso, una zona nueva no aporta sus datos.",
+    "requests": {
+      "rectangle": "Recorte",
+      "bboxText": "de {{minLon}}, {{minLat}} a {{maxLon}}, {{maxLat}} (longitud, latitud)",
+      "status": {
+        "pending": "Pendiente",
+        "approved": "Aceptada",
+        "declined": "Rechazada"
+      },
+      "button": "Solicitar una zona",
+      "section": {
+        "title": "Solicitar una zona",
+        "description": "¿Te falta una zona para tus análisis o la planificación de rutas? Pídela a los administradores de este servidor. Ellos deciden y configuran la zona.",
+        "pendingCount": "Solicitudes pendientes: {{pending}} de {{max}}",
+        "limitReached": "Tienes {{max}} solicitudes pendientes. Retira una o espera la decisión de los administradores antes de hacer otra.",
+        "disabled": "Las nuevas solicitudes están desactivadas ahora mismo en este servidor.",
+        "listTitle": "Tus solicitudes",
+        "loadError": "No se pudieron cargar las solicitudes."
+      },
+      "list": {
+        "createdAt": "Solicitada el {{date}}",
+        "decidedAt": "Decidida el {{date}}",
+        "features": "Funciones: {{features}}",
+        "yourNote": "Tu nota: {{note}}",
+        "decisionNote": "Nota de los administradores: {{note}}",
+        "approvedPreparing": "La zona «{{label}}» se está configurando.",
+        "approvedReady": "La zona «{{label}}» está configurada.",
+        "approvedFailed": "No se ha podido configurar la zona «{{label}}». Los administradores pueden volver a intentarlo; contacta con ellos si lo necesitas.",
+        "approvedNoArea": "Los administradores han aceptado la solicitud.",
+        "withdraw": "Retirar",
+        "withdrawLabel": "Retirar la solicitud de {{name}}",
+        "withdrawn": "Solicitud retirada",
+        "withdrawFailed": "No se pudo retirar la solicitud."
+      },
+      "dialog": {
+        "title": "Solicitar una zona",
+        "intro": "Elige una región de la lista o dibuja el recorte para el que necesitas geodatos. Los administradores deciden y recibirás una notificación.",
+        "note": "Nota para los administradores (opcional)",
+        "notePlaceholder": "¿Para qué necesitas los datos?",
+        "noteHint": "Solo los administradores ven el recorte y la nota.",
+        "submit": "Enviar solicitud",
+        "sent": "Solicitud enviada",
+        "sentMessage": "Recibirás una notificación en cuanto los administradores hayan decidido.",
+        "installed": "ya es una zona",
+        "present": "Esta zona ya tiene: {{features}}. Solicita al menos una función que todavía falte."
+      },
+      "errors": {
+        "limit": "Ya tienes {{max}} solicitudes pendientes. Retira una o espera la decisión de los administradores.",
+        "duplicate": "Ya tienes una solicitud pendiente para esta región o este recorte.",
+        "featuresAvailable": "Esta zona ya tiene todo lo que has solicitado: {{features}}. Elige una función que todavía falte.",
+        "rate": "Has hecho muchas solicitudes en las últimas 24 horas. Inténtalo de nuevo más tarde.",
+        "disabled": "Las nuevas solicitudes están desactivadas ahora mismo en este servidor.",
+        "notFound": "La solicitud ya no existe.",
+        "notPending": "Entretanto la solicitud ha sido decidida o retirada.",
+        "areaNotFound": "Esta zona ya no existe o se está eliminando. Elige otra.",
+        "noteTooLong": "La nota es demasiado larga. Puede tener como máximo {{max}} caracteres."
+      },
+      "admin": {
+        "title": "Solicitudes de usuarios",
+        "description": "Los usuarios pueden solicitar zonas. Al aceptar una solicitud, creas la zona correspondiente o completas una existente.",
+        "enabledLabel": "Los usuarios pueden solicitar zonas",
+        "enabledHint": "Si está desactivado, no aparece el botón «Solicitar una zona». Las solicitudes pendientes se mantienen.",
+        "enabledSaveFailed": "No se pudo guardar el ajuste.",
+        "filter": "Mostrar",
+        "filterOptions": {
+          "pending": "Pendientes",
+          "approved": "Aceptadas",
+          "declined": "Rechazadas",
+          "all": "Todas"
+        },
+        "empty": "No hay solicitudes en esta vista.",
+        "loadMore": "Cargar más",
+        "loadError": "No se pudieron cargar las solicitudes.",
+        "requester": "De {{user}}",
+        "requesterDeleted": "{{user}} (cuenta eliminada)",
+        "requestedAt": "el {{date}}",
+        "note": "Nota: {{note}}",
+        "approve": "Aceptar",
+        "approveLabel": "Aceptar la solicitud de {{user}}",
+        "edit": "Editar zona",
+        "editLabel": "Editar la zona para la solicitud de {{user}}",
+        "link": "Vincular a una zona",
+        "linkLabel": "Vincular la solicitud de {{user}} a una zona",
+        "decline": "Rechazar",
+        "declineLabel": "Rechazar la solicitud de {{user}}",
+        "declineTitle": "Rechazar la solicitud",
+        "declineMessage": "Se rechazará la solicitud de {{user}} para {{name}}. No se crea nada.",
+        "declineMessageRectangle": "Se rechazará la solicitud de {{user}} para el recorte. No se crea nada.",
+        "declineNote": "Nota para {{user}} (opcional)",
+        "declineNoteHint": "La nota aparece en la solicitud y en la notificación.",
+        "declineConfirm": "Rechazar",
+        "declined": "Solicitud rechazada",
+        "linkTitle": "Vincular a una zona existente",
+        "linkMessage": "Acepta la solicitud de {{user}} sin crear una zona: elige la zona que ya la cubre.",
+        "linkArea": "Zona",
+        "linkChoose": "Elegir una zona",
+        "linkNone": "Todavía no hay ninguna zona a la que vincular la solicitud.",
+        "linkNote": "Nota para {{user}} (opcional)",
+        "linkConfirm": "Vincular y aceptar",
+        "linked": "Solicitud aceptada",
+        "decidedWithArea": "Aceptada, zona «{{label}}»",
+        "decidedNoArea": "Aceptada",
+        "declinedNote": "Nota: {{note}}",
+        "gone": "Entretanto la solicitud ha sido decidida o retirada. La lista está actualizada.",
+        "goneNothingCreated": "Entretanto la solicitud ha sido decidida o retirada. No se ha creado ninguna zona.",
+        "goneAreaSaved": "La zona está guardada. La solicitud se decidió o se retiró entretanto y no está vinculada.",
+        "linkFailedAreaSaved": "La zona está guardada, pero no se ha podido vincular la solicitud.",
+        "rectangleInvalid": "El recorte solicitado no es válido para una zona. Rechaza la solicitud, o crea una zona adecuada con «Añadir región» y vincula la solicitud a ella.",
+        "needsSetup": "Ahora mismo no se pueden crear zonas."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Tareas programadas",

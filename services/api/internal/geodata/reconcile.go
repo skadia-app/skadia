@@ -113,6 +113,11 @@ type ReconcileConfig struct {
 	// also when it failed or was stopped in order; nil emits nothing. A
 	// failure is logged and does not fail the run.
 	EmitEvent func(ctx context.Context, key string, payload json.RawMessage) error
+	// FirstRunChecks are the checks of features other tasks serve that
+	// NotifyRequestedAreasReady applies at the end of every run, so that a
+	// requester learns that the approved area finished its first run only
+	// when all of its features settled. nil: reconcile work only.
+	FirstRunChecks []FirstRunCheck
 }
 
 // RunPhase is work of a reconcile run after the areas: it reads what the
@@ -629,6 +634,7 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 	if runErr == nil && (stopCause == nil || errors.Is(stopCause, tasks.ErrCauseTimeout)) {
 		r.requestForLeftovers(ctx, attempted)
 	}
+	r.notifyRequestedAreas(ctx)
 	switch {
 	case runErr != nil:
 		return runErr
@@ -638,6 +644,29 @@ func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Rep
 		return errors.Join(&areasFailedError{failed: failed, total: failed + applied}, phaseErr)
 	}
 	return phaseErr
+}
+
+// notifyRequestedAreas tells the requesters of approved area requests whose
+// area finished its first run (NotifyRequestedAreasReady), also after a
+// failed or stopped run: the areas it settled stay settled. It runs on a
+// context that outlives the run's; a failure is logged and retried at the
+// end of the next run, since the requests stay due. It also prunes old
+// requests (pruneAreaRequests), so that they go also when nobody creates
+// new ones.
+func (r *Reconciler) notifyRequestedAreas(ctx context.Context) {
+	nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := pruneAreaRequests(nctx, r.cfg.DB); err != nil {
+		slog.Warn("geodata: pruning old area requests failed", "error", err)
+	}
+	n, err := NotifyRequestedAreasReady(nctx, r.cfg.DB, nil, r.cfg.FirstRunChecks...)
+	if err != nil {
+		slog.Warn("geodata: notifying requesters of finished areas failed", "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("geodata: requesters told that their areas finished the first run", "requests", n)
+	}
 }
 
 // forcedTileRebuild reports whether an area of queue with routing tiles was
