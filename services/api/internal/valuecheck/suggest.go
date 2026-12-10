@@ -11,9 +11,10 @@ package valuecheck
 //     group candidate nothing is suggested, because the hint compares the
 //     file with that sibling and no other candidate;
 //  3. the metric's natural source (gps for distance, recording for
-//     elevation and moving time) when such a candidate exists, whatever
-//     its quality.
+//     elevation and moving time) when such a candidate exists.
 //
+// A candidate of poor quality or of value zero is never suggested
+// (suggestable): it does not describe the activity better than the file.
 // The elevation model is never suggested: its value exists only once it
 // is applied, and on elevation model altitude the natural recording
 // candidate is absent. ok is false when nothing can be suggested.
@@ -30,7 +31,7 @@ func SuggestedSource(mr MetricResult) (src Source, sourceActivityID string, ok b
 			}
 		}
 		for _, c := range mr.Candidates {
-			if c.Source == SourceGroup && siblingID != "" && c.SourceActivityID == siblingID {
+			if c.Source == SourceGroup && siblingID != "" && c.SourceActivityID == siblingID && suggestable(c) {
 				return SourceGroup, c.SourceActivityID, true
 			}
 		}
@@ -38,11 +39,17 @@ func SuggestedSource(mr MetricResult) (src Source, sourceActivityID string, ok b
 	}
 	natural := naturalSource(mr.Metric)
 	for _, c := range mr.Candidates {
-		if c.Source == natural {
+		if c.Source == natural && suggestable(c) {
 			return natural, "", true
 		}
 	}
 	return "", "", false
+}
+
+// suggestable reports whether c may be suggested: not of poor quality and
+// not zero. The replacement always is (finish only picks a good candidate).
+func suggestable(c Candidate) bool {
+	return c.Quality.Tier != TierPoor && c.Value > 0
 }
 
 // naturalSource is the candidate a metric is corrected to by default.
