@@ -277,26 +277,8 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		return err
 	}
 
-	// A row queued after the last claim found this job still running and
-	// inserted none: start the next job (Ruling R45). Rows that failed in
-	// this run wait for the next tick; newer rows wake the runner.
-	bg := context.WithoutCancel(ctx)
-	n, err := db.CountDerivedRecompute(bg, job.UserID)
-	if err != nil {
-		slog.Warn("stream_recompute job: queue re-check failed; the sweep restores the job", "user_id", job.UserID, "error", err)
-		return nil
-	}
-	if n == 0 {
-		return nil
-	}
-	started, err := db.InsertStreamRecomputeJob(bg, job.UserID)
-	if err != nil {
-		slog.Warn("stream_recompute job: re-enqueue failed; the sweep restores the job", "user_id", job.UserID, "error", err)
-		return nil
-	}
-	if started && n > int64(keptFailures) {
-		h.wakeLeaseJobs()
-	}
+	h.restartQueuedLeaseJob(ctx, database.JobTypeStreamRecompute, job.UserID, keptFailures,
+		db.CountDerivedRecompute, db.InsertStreamRecomputeJob)
 	return nil
 }
 
@@ -324,6 +306,33 @@ func (h *Handler) streamRecomputeItem(ctx context.Context, userID string, it dat
 func (h *Handler) wakeLeaseJobs() {
 	if r := leaseRunner; r != nil {
 		r.wake()
+	}
+}
+
+// restartQueuedLeaseJob runs after a queue-draining lease job of jobType
+// completed: a row queued after the job's last claim found the job still
+// running and inserted none, so a non-empty queue (count) starts the
+// user's next job (insert). keptFailures rows failed in the completed run
+// and wait for the next tick; newer rows wake the runner. A failure is
+// logged only: the sweep restores the job.
+func (h *Handler) restartQueuedLeaseJob(ctx context.Context, jobType, userID string, keptFailures int,
+	count func(context.Context, string) (int64, error), insert func(context.Context, string) (bool, error)) {
+	bg := context.WithoutCancel(ctx)
+	n, err := count(bg, userID)
+	if err != nil {
+		slog.Warn(jobType+" job: queue re-check failed; the sweep restores the job", "user_id", userID, "error", err)
+		return
+	}
+	if n == 0 {
+		return
+	}
+	started, err := insert(bg, userID)
+	if err != nil {
+		slog.Warn(jobType+" job: re-enqueue failed; the sweep restores the job", "user_id", userID, "error", err)
+		return
+	}
+	if started && n > int64(keptFailures) {
+		h.wakeLeaseJobs()
 	}
 }
 
