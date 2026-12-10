@@ -15,7 +15,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Spinner } from '@/components/ui/Spinner'
-import { useValueJob } from '@/hooks/useActivityValueCheck'
+import { VALUE_RESULT_TOAST_MS, useValueJob } from '@/hooks/useActivityValueCheck'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
 import { useToast } from '@/lib/toast'
 import { useActiveJobs } from '@/lib/useActiveJobs'
@@ -72,7 +72,11 @@ export function ValuePlausibilitySettingsSection() {
     const reset = (counts?.changed ?? 0) + (counts?.queued ?? 0)
     const errors = counts?.errors ?? 0
     if (reset > 0) {
-      addToast({ type: 'success', title: t('valueCheck.settings.revertAllDone', { count: reset }) })
+      addToast({
+        type: 'success',
+        title: t('valueCheck.settings.revertAllDone', { count: reset }),
+        duration: VALUE_RESULT_TOAST_MS,
+      })
     } else if (errors === 0) {
       addToast({ type: 'info', title: t('valueCheck.settings.revertAllNone') })
     }

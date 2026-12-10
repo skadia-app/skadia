@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -47,6 +47,10 @@ function job(overrides: Partial<ValueJob> = {}): ValueJob {
 let bulk: () => Promise<unknown>
 let jobAnswer: ValueJob | (() => ValueJob)
 let activeJobs: Array<{ id: string; job_type: string; status: string }>
+// Activities with an open entry, as the list total of the value_review=open filter.
+let openCount: number | 'fail'
+// Activities with an open automatic correction, as the list reports it with that filter.
+let openAuto: number | undefined
 
 function renderBar(selectedIds: string[], embedded = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -63,6 +67,18 @@ function renderBar(selectedIds: string[], embedded = false) {
   return { qc, spy, onDone, rerender: (ids: string[], emb: boolean) => view.rerender(tree(ids, emb)) }
 }
 
+/** Applying the suggestions changes values: the button opens a dialog, its button starts the job. */
+function applySuggestions() {
+  fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Vorschläge übernehmen' }))
+}
+
+/** Every open entry of the account: the action asks first, its dialog button starts the job. */
+function runForAll(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }))
+}
+
 function bulkCalls() {
   return mocks.apiClient.mock.calls.filter(c => c[0] === '/activities/value-decisions/bulk')
 }
@@ -74,7 +90,14 @@ beforeEach(async () => {
   bulk = () => Promise.resolve({ job_id: 'job-1', activities: 2 })
   jobAnswer = job()
   activeJobs = []
+  openCount = 7
+  openAuto = undefined
   mocks.apiClient.mockImplementation((path: string) => {
+    if (path.startsWith('/activities?')) {
+      return openCount === 'fail'
+        ? Promise.reject(new Error('count failed'))
+        : Promise.resolve({ activities: [], next_cursor: null, total: openCount, value_review_open_auto: openAuto })
+    }
     if (path === '/activities/value-decisions/bulk') return bulk()
     if (path === '/jobs/active') return Promise.resolve({ jobs: activeJobs, pending_enrichments: 0 })
     if (path.startsWith('/value-jobs/'))
@@ -86,19 +109,41 @@ beforeEach(async () => {
 describe('ValueReviewBulkBar', () => {
   it('without a selection: the three actions, all-open help texts and the account-wide scope', () => {
     renderBar([])
-    // Confirming is the one filled (accent) action; the others are outlined.
-    expect(
-      screen.getByRole('button', {
-        name: 'Automatische Korrekturen bestätigen',
-      }),
-    ).toHaveClass('bg-accent-DEFAULT')
-    expect(screen.getByRole('button', { name: 'Vorschläge übernehmen' })).not.toHaveClass('bg-accent-DEFAULT')
-    expect(screen.getByRole('button', { name: 'Hinweise ignorieren' })).not.toHaveClass('bg-accent-DEFAULT')
+    // No filled button: nothing is pre-selected as the safe default while the number of open corrections is unknown.
+    for (const name of ['Automatische Korrekturen bestätigen', 'Vorschläge übernehmen', 'Hinweise ignorieren']) {
+      expect(screen.getByRole('button', { name })).not.toHaveClass('bg-accent-DEFAULT')
+    }
     expect(screen.getByText(/Bestätigt alle offenen automatischen Korrekturen/)).toBeInTheDocument()
     expect(screen.getByText(/Übernimmt den Vorschlag aller offenen Hinweise/)).toBeInTheDocument()
     expect(screen.getByText(/Behält bei allen offenen Hinweisen den importierten Wert/)).toBeInTheDocument()
     expect(screen.getByText('Alle offenen Einträge (alle Aktivitäten)')).toBeInTheDocument()
     expect(screen.getByText(/die übrigen Listenfilter werden nicht berücksichtigt/)).toBeInTheDocument()
+  })
+
+  it('highlights confirming the automatic corrections only while some are open', async () => {
+    openAuto = 3
+    const { qc } = renderBar([])
+    const confirm = screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' })
+    await waitFor(() => expect(confirm).toHaveClass('bg-accent-DEFAULT'))
+    for (const name of ['Vorschläge übernehmen', 'Hinweise ignorieren']) {
+      expect(screen.getByRole('button', { name })).not.toHaveClass('bg-accent-DEFAULT')
+    }
+
+    openAuto = 0
+    await act(() => qc.invalidateQueries({ queryKey: ['activities', 'value-review-open-count'] }))
+    await waitFor(() => expect(confirm).not.toHaveClass('bg-accent-DEFAULT'))
+  })
+
+  it('does not highlight confirming in the selection bar: the selection may hold no automatic correction', async () => {
+    openAuto = 3
+    renderBar(['a1'], true)
+    await waitFor(() =>
+      expect(mocks.apiClient.mock.calls.some(c => String(c[0]).startsWith('/activities?'))).toBe(true),
+    )
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' })).not.toHaveClass(
+      'bg-accent-DEFAULT',
+    )
   })
 
   it('with a selection: a row for the selection bar with selection help texts and no count of its own', () => {
@@ -120,12 +165,13 @@ describe('ValueReviewBulkBar', () => {
 
   it('sends the selected ids and finishes with a plural toast and invalidations', async () => {
     const { spy, onDone } = renderBar(['a1', 'a2'], true)
-    fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+    applySuggestions()
 
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'success',
         title: '2 Werte verarbeitet',
+        duration: 8000,
       }),
     )
     expect(bulkCalls()[0][1]).toEqual({
@@ -147,12 +193,138 @@ describe('ValueReviewBulkBar', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
+  it('applying the suggestions asks first and names the selected activities; cancelling starts nothing', async () => {
+    renderBar(['a1', 'a2', 'a3'], true)
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Vorschläge übernehmen?')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('der 3 ausgewählten Aktivitäten wird der Vorschlag übernommen')
+    // A non-destructive confirmation: accent, not red.
+    expect(within(dialog).getByRole('button', { name: 'Vorschläge übernehmen' })).toHaveClass('bg-accent-DEFAULT')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(bulkCalls()).toHaveLength(0)
+  })
+
+  it('the all-open confirmation names the number of activities with open entries', async () => {
+    renderBar([])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Vorschläge übernehmen' })).toBeInTheDocument())
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('(7 Aktivitäten mit offenen Einträgen)')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Vorschläge übernehmen' }))
+    await waitFor(() => expect(bulkCalls()).toHaveLength(1))
+    expect(bulkCalls()[0][1]).toEqual({ method: 'POST', body: { action: 'apply_suggested' } })
+    // The dialog closes once the job has started.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('without a known count the all-open confirmation does not name one', async () => {
+    openCount = 'fail'
+    renderBar([])
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Für die offenen Hinweise aller Aktivitäten deines Kontos wird',
+    )
+  })
+
+  it('with a selection confirming and ignoring start at once, without a dialog', async () => {
+    renderBar(['a1'], true)
+    fireEvent.click(screen.getByRole('button', { name: 'Hinweise ignorieren' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(bulkCalls()).toHaveLength(1))
+    expect(bulkCalls()[0][1]).toEqual({ method: 'POST', body: { action: 'ignore', activity_ids: ['a1'] } })
+  })
+
+  it('for every open entry ignoring asks first and names the activities with open entries', async () => {
+    renderBar([])
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Hinweise ignorieren' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Hinweise ignorieren?')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('(7 Aktivitäten mit offenen Einträgen) bleibt der importierte Wert')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    expect(bulkCalls()).toHaveLength(0)
+  })
+
+  it('for every open entry confirming asks first and names the activities with an open correction', async () => {
+    openAuto = 3
+    renderBar([])
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Automatische Korrekturen bestätigen?')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('(3 Aktivitäten mit offener Korrektur)')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    await waitFor(() => expect(bulkCalls()).toHaveLength(1))
+    expect(bulkCalls()[0][1]).toEqual({ method: 'POST', body: { action: 'acknowledge' } })
+  })
+
+  it('without a known count of open corrections the confirmation does not name one', async () => {
+    renderBar([])
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Die offenen automatischen Korrekturen aller Aktivitäten deines Kontos werden bestätigt.',
+    )
+  })
+
+  it('hides the all-open bar without any open entry and shows it again with one', async () => {
+    openCount = 0
+    const { qc } = renderBar([])
+    await waitFor(() => expect(screen.queryByText('Alle offenen Einträge (alle Aktivitäten)')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Vorschläge übernehmen' })).not.toBeInTheDocument()
+    openCount = 2
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ['activities'] })
+    })
+    expect(await screen.findByText('Alle offenen Einträge (alle Aktivitäten)')).toBeInTheDocument()
+  })
+
+  it('keeps the selection row without open entries and still reports a job that ends while hidden', async () => {
+    openCount = 0
+    let finished = false
+    jobAnswer = () => (finished ? job() : job({ status: 'running', progress_current: 0 }))
+    const { rerender } = renderBar(['a1'], true)
+    expect(screen.getByText('Wertprüfung der ausgewählten Aktivitäten')).toBeInTheDocument()
+    applySuggestions()
+    await screen.findByText('Werte werden verarbeitet …')
+
+    // The selection is gone and nothing is open any more: the bar is hidden, its job is not lost.
+    rerender([], false)
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0))
+    })
+    finished = true
+    await waitFor(
+      () =>
+        expect(mocks.addToast).toHaveBeenCalledWith({
+          type: 'success',
+          title: '2 Werte verarbeitet',
+          duration: 8000,
+        }),
+      { timeout: 4000 },
+    )
+    expect(screen.queryByText('Alle offenen Einträge (alle Aktivitäten)')).not.toBeInTheDocument()
+  })
+
   it.each(['failed', 'cancelled'] as const)(
     'a job that ends %s shows the error and still refreshes what it changed',
     async status => {
       jobAnswer = job({ status, error: status === 'failed' ? 'boom' : null })
       const { spy } = renderBar([])
-      fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+      applySuggestions()
       await waitFor(() =>
         expect(mocks.addToast).toHaveBeenCalledWith({
           type: 'error',
@@ -177,13 +349,14 @@ describe('ValueReviewBulkBar', () => {
       },
     })
     renderBar([])
-    fireEvent.click(screen.getByRole('button', { name: 'Hinweise ignorieren' }))
+    runForAll('Hinweise ignorieren')
 
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'success',
         title: '1 Wert verarbeitet',
         message: '3 Werte wurden übersprungen.',
+        duration: 8000,
       }),
     )
     expect(bulkCalls()[0][1]).toEqual({
@@ -195,11 +368,7 @@ describe('ValueReviewBulkBar', () => {
   it('reports nothing to do when no job starts', async () => {
     bulk = () => Promise.resolve({ job_id: '', activities: 0 })
     renderBar([])
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Automatische Korrekturen bestätigen',
-      }),
-    )
+    runForAll('Automatische Korrekturen bestätigen')
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'info',
@@ -213,8 +382,10 @@ describe('ValueReviewBulkBar', () => {
       value_bulk: { action: 'apply_suggested', processed: 3, changed: 0, queued: 2, skipped: 0, errors: 1 },
     })
     renderBar([])
-    fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
-    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet' }))
+    applySuggestions()
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet', duration: 8000 }),
+    )
     expect(mocks.addToast).toHaveBeenCalledWith({
       type: 'warning',
       title: '1 Wert konnte nicht verarbeitet werden.',
@@ -230,7 +401,7 @@ describe('ValueReviewBulkBar', () => {
       value_bulk: { action: 'acknowledge', processed: 2, changed: 0, queued: 0, skipped: 0, errors: 2 },
     })
     renderBar([])
-    fireEvent.click(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    runForAll('Automatische Korrekturen bestätigen')
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'warning',
@@ -245,7 +416,7 @@ describe('ValueReviewBulkBar', () => {
     let finished = false
     jobAnswer = () => (finished ? job() : job({ status: 'running', progress_current: 0 }))
     const { rerender, onDone } = renderBar([])
-    fireEvent.click(screen.getByRole('button', { name: 'Vorschläge übernehmen' }))
+    applySuggestions()
     await screen.findByText('Werte werden verarbeitet …')
 
     // A row gets selected: the embedded bar takes over and is busy as well.
@@ -259,7 +430,8 @@ describe('ValueReviewBulkBar', () => {
     expect(screen.getByText('Werte werden verarbeitet …')).toBeInTheDocument()
     finished = true
     await waitFor(
-      () => expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet' }),
+      () =>
+        expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet', duration: 8000 }),
       { timeout: 4000 },
     )
     expect(mocks.addToast).toHaveBeenCalledTimes(1)
@@ -277,7 +449,8 @@ describe('ValueReviewBulkBar', () => {
     expect(screen.getByRole('button', { name: 'Hinweise ignorieren' })).toBeDisabled()
     finished = true
     await waitFor(
-      () => expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet' }),
+      () =>
+        expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet', duration: 8000 }),
       { timeout: 4000 },
     )
     expect(bulkCalls()).toHaveLength(0)
@@ -305,7 +478,7 @@ describe('ValueReviewBulkBar', () => {
     let finished = false
     jobAnswer = () => (finished ? job({ id: 'job-7' }) : job({ id: 'job-7', status: 'running' }))
     renderBar([])
-    fireEvent.click(screen.getByRole('button', { name: 'Hinweise ignorieren' }))
+    runForAll('Hinweise ignorieren')
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'info',
@@ -315,7 +488,8 @@ describe('ValueReviewBulkBar', () => {
     expect(await screen.findByText('Werte werden verarbeitet …')).toBeInTheDocument()
     finished = true
     await waitFor(
-      () => expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet' }),
+      () =>
+        expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet', duration: 8000 }),
       { timeout: 4000 },
     )
   })
@@ -323,7 +497,7 @@ describe('ValueReviewBulkBar', () => {
   it('a rate-limited start says to wait instead of reporting a data problem', async () => {
     bulk = () => Promise.reject(new ApiError(429, 'limited', { code: 'rate_limited' }))
     renderBar([])
-    fireEvent.click(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    runForAll('Automatische Korrekturen bestätigen')
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'warning',
@@ -336,11 +510,7 @@ describe('ValueReviewBulkBar', () => {
   it('reports an already running bulk job on 409', async () => {
     bulk = () => Promise.reject(new ApiError(409, 'conflict'))
     renderBar([])
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Automatische Korrekturen bestätigen',
-      }),
-    )
+    runForAll('Automatische Korrekturen bestätigen')
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith({
         type: 'info',

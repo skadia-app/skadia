@@ -352,6 +352,12 @@ export interface ActivitiesResponse {
   activities: Activity[]
   next_cursor: string | null
   total: number
+  /**
+   * With the `value_review=open` filter on the first page (no cursor)
+   * only: activities with an open automatic or device-rule correction
+   * (account-wide).
+   */
+  value_review_open_auto?: number
 }
 
 export interface StreamPoint {

@@ -402,6 +402,11 @@ type ActivityList struct {
 	Activities []Activity `json:"activities"`
 	NextCursor string     `json:"next_cursor,omitempty"`
 	Total      int        `json:"total"`
+	// ValueReviewOpenAuto is set with the value_review=open filter on the
+	// first page (no cursor) only: the number of the user's activities (hidden parts counted on their
+	// own) with an open automatic or device-rule correction, the items the
+	// bulk action acknowledge confirms. Account-wide, like that action.
+	ValueReviewOpenAuto *int64 `json:"value_review_open_auto,omitempty"`
 }
 
 // ActivityFilters holds filter parameters for the ListActivities query.
