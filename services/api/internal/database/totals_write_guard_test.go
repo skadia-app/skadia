@@ -85,8 +85,9 @@ var totalsWriterExceptions = []totalsWriterException{
 }
 
 var (
-	reInsertActivities = regexp.MustCompile(`(?is)\binsert\s+into\s+(?:public\.)?activities\s*\(([^)]*)\)`)
-	reUpdateActivities = regexp.MustCompile(`(?is)\bupdate\s+(?:only\s+)?(?:public\.)?activities\b(?:\s+(?:as\s+)?([a-z_][a-z0-9_]*))?\s+set\b(.*)`)
+	// The table name may be quoted ("activities").
+	reInsertActivities = regexp.MustCompile(`(?is)\binsert\s+into\s+(?:public\.)?"?activities"?\s*\(([^)]*)\)`)
+	reUpdateActivities = regexp.MustCompile(`(?is)\bupdate\s+(?:only\s+)?(?:public\.)?"?activities\b"?(?:\s+(?:as\s+)?([a-z_][a-z0-9_]*))?\s+set\b(.*)`)
 	reAssignTarget     = regexp.MustCompile(`(?is)^\s*(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*=`)
 	reAssignTuple      = regexp.MustCompile(`(?is)^\s*\(([^)]*)\)\s*=`)
 	reFormatVerb       = regexp.MustCompile(`%[-+# 0-9.]*[a-z]`)
@@ -263,9 +264,18 @@ func scanTotalsWrites(t *testing.T, root string) []totalsWriteFinding {
 // classifyTotalsSQL returns a description when s writes a governed column of
 // activities or builds a dynamic activities SET list, else "".
 func classifyTotalsSQL(s string) string {
+	return classifyActivityColumnSQL(s, governedTotalsColumns, true)
+}
+
+// classifyActivityColumnSQL returns a description when s writes one of cols
+// of activities (a literal UPDATE activities SET list or INSERT INTO
+// activities column list naming one) or builds a dynamic activities SET
+// list, else "". With fragments, a lone SET fragment of a dynamic builder
+// ("col = %s") naming one of cols counts as a write too.
+func classifyActivityColumnSQL(s string, cols []string, fragments bool) string {
 	if m := reInsertActivities.FindStringSubmatch(s); m != nil {
-		if cols := governedIn(strings.Split(m[1], ",")); len(cols) > 0 {
-			return "INSERT INTO activities (" + strings.Join(cols, ", ") + ")"
+		if found := columnsIn(strings.Split(m[1], ","), cols); len(found) > 0 {
+			return "INSERT INTO activities (" + strings.Join(found, ", ") + ")"
 		}
 	}
 	if m := reUpdateActivities.FindStringSubmatch(s); m != nil {
@@ -284,29 +294,33 @@ func classifyTotalsSQL(s string) string {
 				return "UPDATE activities with a dynamic SET list"
 			}
 		}
-		if cols := governedIn(targets); len(cols) > 0 {
-			return "UPDATE activities SET " + strings.Join(cols, ", ")
+		if found := columnsIn(targets, cols); len(found) > 0 {
+			return "UPDATE activities SET " + strings.Join(found, ", ")
 		}
 		return ""
 	}
 	// A SET fragment of a dynamic builder: "distance_m = %s".
+	if !fragments {
+		return ""
+	}
 	if t := reAssignTarget.FindStringSubmatch(s); t != nil && !strings.Contains(strings.ToLower(s), "select") {
-		if cols := governedIn([]string{t[1]}); len(cols) > 0 {
+		if found := columnsIn([]string{t[1]}, cols); len(found) > 0 {
 			return "SET fragment " + strings.TrimSpace(s)
 		}
 	}
 	return ""
 }
 
-// governedIn returns the governed columns among names (qualifiers dropped).
-func governedIn(names []string) []string {
+// columnsIn returns the columns among names (qualifiers dropped) that are
+// in cols.
+func columnsIn(names, cols []string) []string {
 	var out []string
 	for _, n := range names {
 		n = strings.ToLower(strings.TrimSpace(n))
 		if i := strings.LastIndexByte(n, '.'); i >= 0 {
 			n = n[i+1:]
 		}
-		if slices.Contains(governedTotalsColumns, n) && !slices.Contains(out, n) {
+		if slices.Contains(cols, n) && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
