@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 )
 
 var validActivitySorts = map[string]string{
@@ -566,15 +567,18 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 		"a.distance_m, a.elevation_gain_m, " +
 		"a.avg_heart_rate, a.max_heart_rate, a.avg_speed_ms, a.avg_power_w, " +
 		"a.start_city, a.start_state, a.start_country, a.visited_country_codes, " +
-		"a.tss, a.description, a.weather_temp_c, a.weather_condition, " +
+		"a.tss, a.description, w.temp_c AS weather_temp_c, " +
+		"CASE WHEN w.condition = ANY($3::text[]) THEN w.condition END AS weather_condition, " +
 		"g.name AS gear_name, " +
 		"(SELECT COUNT(*) FROM activity_photos ap WHERE ap.activity_id = a.id AND ap.user_id = a.user_id) AS photo_count, " +
 		"(SELECT COUNT(*) FROM activity_geo_tags gt WHERE gt.activity_id = a.id) AS geo_tag_count " +
 		"FROM activities a " +
 		"LEFT JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' " +
 		"LEFT JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id " +
+		"LEFT JOIN LATERAL (SELECT aw.temp_c, aw.condition FROM activity_weather aw WHERE aw.activity_id = a.id " +
+		"ORDER BY CASE aw.reading_type WHEN 'single' THEN 0 WHEN 'start' THEN 1 ELSE 2 END, aw.created_at LIMIT 1) w ON true " +
 		"WHERE a.user_id = $1 AND a.id = $2"
-	return sql, []any{userID, activityID}, nil
+	return sql, []any{userID, activityID, enrichment.WeatherConditionLabels()}, nil
 }
 
 func queryPeriodStats(ctx context.Context, deps *Deps, userID, start, end string, args comparePeriodsArgs) (map[string]any, error) {

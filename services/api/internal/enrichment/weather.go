@@ -234,6 +234,21 @@ func mapWeatherCode(code int) (string, []string) {
 	}
 }
 
+// WeatherConditionLabels returns every condition label mapWeatherCode can
+// produce. Stored conditions outside this set did not come from enrichment.
+func WeatherConditionLabels() []string {
+	seen := map[string]bool{}
+	var labels []string
+	for code := 0; code <= 99; code++ {
+		label, _ := mapWeatherCode(code)
+		if !seen[label] {
+			seen[label] = true
+			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
 // BuildWeatherRequests constructs the 1–2 WeatherRequest values for an activity.
 // When summit/midpoint lat/lng are provided (non-zero), they are used;
 // otherwise falls back to start coordinates.
