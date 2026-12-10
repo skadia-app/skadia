@@ -24,7 +24,7 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { TASK_SCHEDULES_KEY } from '@/api/tasks'
-import { FeatureList, OfflineDetailSelect } from './AreaDialog'
+import { FeatureList, OfflineDetailSelect, offlineDetailChange } from './AreaDialog'
 import {
   areaDeleteMessage,
   areaName,
@@ -69,12 +69,7 @@ export function plannedChangeRequest(
   const remove = sortFeatures(area.features.filter(f => !features.includes(f)))
   // Automatic updates only refresh map data.
   const auto = features.includes('osm_data') && autoUpdate !== area.auto_update ? autoUpdate : undefined
-  // The detail level goes with the feature when it is added, else only when it changes.
-  const detail =
-    features.includes('offline_map') &&
-    (!area.features.includes('offline_map') || offlineDetail !== (area.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT))
-      ? offlineDetail
-      : undefined
+  const detail = offlineDetailChange(area, features, offlineDetail)
   if (add.length === 0 && remove.length === 0 && auto === undefined && detail === undefined) return null
   return {
     date,
