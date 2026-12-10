@@ -103,8 +103,9 @@ export function sourceOptions(
       source: 'dem',
       value,
       lossValue,
-      // No model value before the model has been applied.
-      note: applied ? undefined : text.demAfterApply,
+      // No model value before the model has been applied; a model that cannot
+      // be applied says why instead (the reason below).
+      note: applied || disabled ? undefined : text.demAfterApply,
       tier: applied ? demCandidate?.quality.tier : undefined,
       reasons: applied ? (demCandidate?.quality.reasons ?? []).map(text.qualityReason) : undefined,
       disabled,

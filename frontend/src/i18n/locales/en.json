@@ -10373,6 +10373,12 @@
       "splitPending": "The elevation changes once the split has finished.",
       "applyDem": "Apply elevation model",
       "applyRecording": "Restore recorded altitude",
+      "ownChoice": "You chose this source yourself.",
+      "useAutomatic": "Choose automatically",
+      "confirmed": {
+        "auto": "Corrected automatically · confirmed",
+        "deviceRule": "Corrected by device rule · confirmed"
+      },
       "nothingToChoose": "All values come from the import. There is no other source to choose from and nothing to review."
     },
     "derived": {

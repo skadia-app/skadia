@@ -10373,6 +10373,12 @@
       "splitPending": "Il dislivello cambia al termine della divisione.",
       "applyDem": "Applica il modello altimetrico",
       "applyRecording": "Ripristina l'altitudine registrata",
+      "ownChoice": "Hai scelto tu questa fonte.",
+      "useAutomatic": "Scegli automaticamente",
+      "confirmed": {
+        "auto": "Corretto automaticamente · confermato",
+        "deviceRule": "Corretto da una regola del dispositivo · confermato"
+      },
       "nothingToChoose": "Tutti i valori provengono dall'importazione. Non ci sono altre fonti tra cui scegliere né segnalazioni."
     },
     "derived": {

@@ -10373,6 +10373,12 @@
       "splitPending": "El desnivel cambia cuando termina la división.",
       "applyDem": "Aplicar el modelo de elevación",
       "applyRecording": "Restaurar la altitud grabada",
+      "ownChoice": "Has elegido tú esta fuente.",
+      "useAutomatic": "Elegir automáticamente",
+      "confirmed": {
+        "auto": "Corregido automáticamente · confirmado",
+        "deviceRule": "Corregido por una regla del dispositivo · confirmado"
+      },
       "nothingToChoose": "Todos los valores proceden de la importación. No hay otra fuente que elegir ni avisos."
     },
     "derived": {

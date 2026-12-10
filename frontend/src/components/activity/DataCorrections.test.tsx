@@ -8,6 +8,7 @@ import type { Activity, RecordingGroup } from '@/api/types'
 import type { ValueCheck, ValueMetricState, ValueTransition } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 import { offeredDevicePolicy } from '@/lib/valueCheckFormat'
+import { demReasonKey } from '@/lib/valueCheckLabels'
 import { DataCorrectionsSection } from './DataCorrections'
 
 const mocks = vi.hoisted(() => ({
@@ -377,6 +378,21 @@ describe('DataCorrectionsSection elevation model', () => {
     expect(reason).toBeInTheDocument()
     expect(radio).toHaveAttribute('aria-describedby', reason.id)
     expect(radio.closest('label')).toHaveAttribute('title', 'Elevation model not fully loaded for this region (82 %)')
+  })
+
+  it('names only the reason for a model that is not loaded, not that the value is known after applying', () => {
+    renderSection(
+      check({
+        elevation: elevation({
+          dem_availability: { available: false, applied: false, reason: 'coverage_none' },
+        }),
+      }),
+    )
+    const block = metricBlock('elevation')
+    const radio = within(block).getByRole('radio', { name: /Elevation model \(DEM\)/ })
+    expect(radio).toBeDisabled()
+    expect(within(block).getByText(i18n.t(demReasonKey('coverage_none')))).toBeInTheDocument()
+    expect(within(block).queryByText('The value is known once the model has been applied.')).toBeNull()
   })
 
   it.each(['capability_unavailable', 'not_checked'])('hides the model for %s', reason => {
@@ -764,6 +780,112 @@ describe('DataCorrectionsSection decisions', () => {
       path: `/activities/${ACTIVITY_ID}/value-decisions/distance`,
       body: { source: 'group', source_activity_id: SIBLING_ID },
     })
+  })
+
+  it('offers to go back to automatic after an own choice and removes the decision with one DELETE', async () => {
+    renderSection(
+      check({
+        distance: metric({
+          effective_source: 'file',
+          candidates: [GPS],
+          decision: { source: 'file', origin: 'user' },
+          review_state: 'acknowledged',
+        }),
+      }),
+    )
+    const block = metricBlock('distance')
+    expect(within(block).getByText('You chose this source yourself.')).toBeInTheDocument()
+    fireEvent.click(within(block).getByRole('button', { name: 'Choose automatically' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      method: 'DELETE',
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance`,
+      headers: { 'If-Match': '3' },
+    })
+  })
+
+  it('offers no way back to automatic without an own choice, while an option is marked, or during a change', () => {
+    const own = { source: 'gps' as const, origin: 'user' as const }
+    const { unmount } = renderSection(
+      check({
+        distance: metric({ candidates: [GPS], decision: { source: 'gps', origin: 'auto' }, effective_source: 'gps' }),
+        moving_time: metric({ candidates: [GPS], review_state: null }),
+      }),
+    )
+    expect(screen.queryByRole('button', { name: 'Choose automatically' })).toBeNull()
+    unmount()
+
+    renderSection(check({ distance: metric({ candidates: [GPS, GROUP], effective_source: 'gps', decision: own }) }))
+    const block = metricBlock('distance')
+    expect(within(block).getByRole('button', { name: 'Choose automatically' })).toBeInTheDocument()
+    fireEvent.click(within(block).getByRole('radio', { name: /Imported value/ }))
+    expect(within(block).queryByRole('button', { name: 'Choose automatically' })).toBeNull()
+  })
+
+  it('does not send the removal while a change of the metric runs', () => {
+    renderSection(
+      check({
+        distance: metric({
+          candidates: [GPS],
+          decision: { source: 'gps', origin: 'user' },
+          transition: transition({ target_source: 'gps' }),
+        }),
+      }),
+    )
+    const button = within(metricBlock('distance')).getByRole('button', { name: 'Choose automatically' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(button)
+    expect(decisionCalls()).toHaveLength(0)
+  })
+
+  it('tells a confirmed automatic correction from an own choice', () => {
+    renderSection(
+      check({
+        distance: metric({
+          effective_source: 'gps',
+          effective_value: 17240,
+          candidates: [GPS],
+          decision: { source: 'gps', origin: 'auto' },
+          review_state: 'acknowledged',
+        }),
+        moving_time: metric({
+          effective_source: 'gps',
+          candidates: [GPS],
+          decision: { source: 'gps', origin: 'user' },
+          review_state: 'acknowledged',
+        }),
+        elevation: elevation({
+          effective_source: 'recording',
+          candidates: [RECORDING],
+          decision: { source: 'recording', origin: 'device_rule', rule_device_id: DEVICE_ID },
+          review_state: 'acknowledged',
+        }),
+      }),
+    )
+    expect(within(metricBlock('distance')).getByText('Corrected automatically · confirmed')).toBeInTheDocument()
+    expect(within(metricBlock('elevation')).getByText('Corrected by device rule · confirmed')).toBeInTheDocument()
+    const own = metricBlock('moving_time')
+    expect(within(own).queryByText(/confirmed/)).toBeNull()
+    expect(within(own).getByText('You chose this source yourself.')).toBeInTheDocument()
+    // An automatic correction has no own-choice action; the source selection changes it.
+    expect(within(metricBlock('distance')).queryByRole('button', { name: 'Choose automatically' })).toBeNull()
+  })
+
+  it('does not call an open automatic correction confirmed', () => {
+    renderSection(
+      check({
+        distance: metric({
+          effective_source: 'gps',
+          effective_value: 17240,
+          candidates: [GPS],
+          decision: { source: 'gps', origin: 'auto' },
+          review_state: 'open',
+          verdict: 'impossible',
+          reason_code: 'distance_impossible',
+        }),
+      }),
+    )
+    expect(screen.queryByText(/confirmed/)).toBeNull()
   })
 
   it('choosing the imported value is a PUT, never a DELETE', async () => {

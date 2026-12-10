@@ -10373,6 +10373,12 @@
       "splitPending": "Die Höhe ändert sich, sobald das Teilen abgeschlossen ist.",
       "applyDem": "Höhenmodell anwenden",
       "applyRecording": "Aufgezeichnete Höhe wiederherstellen",
+      "ownChoice": "Du hast diese Quelle selbst gewählt.",
+      "useAutomatic": "Automatisch wählen lassen",
+      "confirmed": {
+        "auto": "Automatisch korrigiert · bestätigt",
+        "deviceRule": "Per Geräteregel korrigiert · bestätigt"
+      },
       "nothingToChoose": "Alle Werte stammen aus dem Import. Es gibt keine weitere Quelle zur Auswahl und keine Hinweise."
     },
     "derived": {
