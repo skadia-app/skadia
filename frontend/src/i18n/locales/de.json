@@ -10280,6 +10280,7 @@
       "large_gaps": "Lücke ohne GPS-Punkte von mehr als 10 Minuten",
       "gps_rejected_high": "Viele GPS-Punkte als Ausreißer verworfen",
       "gps_bridged": "Große Strecken über GPS-Lücken geradlinig überbrückt",
+      "gps_misses_movement": "Gerät hat Bewegung gezählt, die das GPS nicht erfasst",
       "stationary_heavy": "Mindestens die Hälfte der Zeit im Stillstand",
       "altitude_gps_only": "Höhe stammt vermutlich aus dem GPS",
       "altitude_source_unknown": "Herkunft der Höhe nicht bestimmbar",

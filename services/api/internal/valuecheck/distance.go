@@ -49,6 +49,12 @@ type DistanceResult struct {
 	// distance it spans. Gaps add nothing to the lower bound, so a lift
 	// without fixes adds nothing here either.
 	LowerBoundLiftM float64
+	// LooseM is TotalM without the stop gate: every step between
+	// consecutive accepted fixes counts, inside stops too, plus the same
+	// straight lines across gaps. It is the upper edge of the distance band
+	// (a device may count the slow movement at a stop that the gate
+	// removes).
+	LooseM float64
 	// FixCount is the number of usable fixes the result was derived from.
 	FixCount int
 }
@@ -191,7 +197,7 @@ func CleanGPSDistance(in Input, opt MotionOptions) DistanceResult {
 	}
 
 	set := make([]bool, n)
-	res.TotalM, res.BridgedM = accumulate(pieces, res.CumulativeM, set)
+	res.TotalM, res.BridgedM, res.LooseM = accumulate(pieces, res.CumulativeM, set)
 	cur := 0.0
 	for i := range n {
 		if set[i] {
@@ -559,8 +565,9 @@ func gated(stops []TimeRange, a, b time.Time) bool {
 // stop counts the straight line from the anchor, so the net displacement
 // across a stop is kept. The first fix of a piece that follows a gap is
 // joined to the anchor by a straight line; those lines are also returned
-// as bridged.
-func accumulate(pieces []piece, cum []float64, set []bool) (total, bridged float64) {
+// as bridged. loose is the total without the stop gate (DistanceResult.
+// LooseM).
+func accumulate(pieces []piece, cum []float64, set []bool) (total, bridged, loose float64) {
 	var anchor, prev *fix
 	for _, pc := range pieces {
 		if pc.join == joinNone {
@@ -572,6 +579,12 @@ func accumulate(pieces []piece, cum []float64, set []bool) (total, bridged float
 				continue
 			}
 			f := &pc.fixes[k]
+			switch {
+			case prev != nil:
+				loose += prev.dist(*f)
+			case anchor != nil: // first fix of a piece joined across a gap
+				loose += anchor.dist(*f)
+			}
 			switch {
 			case anchor == nil:
 				anchor = f
@@ -593,7 +606,7 @@ func accumulate(pieces []piece, cum []float64, set []bool) (total, bridged float
 			prev = f
 		}
 	}
-	return total, bridged
+	return total, bridged, loose
 }
 
 // accumulateLifts walks the same steps as accumulate, between consecutive

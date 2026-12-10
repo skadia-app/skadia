@@ -33,6 +33,10 @@ const (
 	// distance margin of the cleaned GPS distance (bridgesWithinMargin).
 	// Set on the gps distance candidate only, which is then at best fair.
 	ReasonGPSBridged Reason = "gps_bridged"
+	// ReasonGPSMissesMovement: the device counted movement the GPS
+	// derivation leaves out, inside timer pauses or GPS stops
+	// (gpsMissesMovement); the tier is poor.
+	ReasonGPSMissesMovement Reason = "gps_misses_movement"
 	// ReasonStationaryHeavy: half or more of the window is stop-gated.
 	// Informational; it does not lower the tier.
 	ReasonStationaryHeavy Reason = "stationary_heavy"
@@ -110,11 +114,13 @@ type GPSQuality struct {
 // AssessGPS rates the GPS recording:
 //
 //   - good: coverage ≥ 90 %, no gap > 10 min, rejected share < 2 %;
-//   - poor: no usable fix, coverage < 50 %, rejected share ≥ 10 %, or a
-//     window that leaves much of the recording outside (windowMismatch);
+//   - poor: no usable fix, coverage < 50 %, rejected share ≥ 10 %, a
+//     window that leaves much of the recording outside (windowMismatch), or
+//     GPS that misses movement the device counted (gpsMissesMovement);
 //   - fair: everything else.
 //
-// d must be CleanGPSDistance(in).
+// d must be CleanGPSDistance(in). The own check and the sibling summary
+// both rate the GPS here, so a sibling is never better than its own check.
 func AssessGPS(in Input, d DistanceResult) GPSQuality {
 	var times []time.Time
 	accSum, accN := 0.0, 0
@@ -174,6 +180,10 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 		q.Tier = TierFair
 	default:
 		q.Tier = TierGood
+	}
+	if q.Tier != TierPoor && gpsMissesMovement(in, d) {
+		q.Tier = TierPoor
+		reasons = append(reasons, ReasonGPSMissesMovement)
 	}
 	if q.StationaryShare >= stationaryHeavyShare {
 		reasons = append(reasons, ReasonStationaryHeavy)

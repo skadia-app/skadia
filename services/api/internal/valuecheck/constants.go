@@ -130,6 +130,22 @@ const (
 	stationaryHeavyShare = 0.50
 )
 
+// GPS that misses movement (gpsMissesMovement). The GPS derivation counts
+// nothing inside timer pauses and GPS stops. When the device distance
+// counter advances there by at least max(gpsMissMinM, gpsMissShare × its
+// total), or, without a counter, the device speed exceeds
+// deviceSpeedMovingMS there for at least max(gpsMissMinTime, gpsMissShare
+// × its moving time), the GPS did not record the movement (a stationary
+// receiver indoors, timer events that do not stop the device) and the
+// recording quality is poor. A single counter step above gpsMissMaxStepM is
+// a counter jump, not movement.
+const (
+	gpsMissMinM     = 500.0
+	gpsMissShare    = 0.25
+	gpsMissMinTime  = 10 * time.Minute
+	gpsMissMaxStepM = 2000.0
+)
+
 // Altitude quality.
 const (
 	// altitudeStepMinM and altitudeStepWindow: an altitude change larger

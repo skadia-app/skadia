@@ -4,6 +4,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sort"
+	"time"
 )
 
 // Metric names a checked total.
@@ -49,7 +51,10 @@ type Sibling struct {
 	// GPSBridgedM is the part of GPSDistanceM bridged across fix gaps
 	// (DistanceResult.BridgedM); see measuredSibling.
 	GPSBridgedM float64
-	GPSQuality  Tier
+	// GPSLooseM is the sibling's loose GPS distance (DistanceResult.
+	// LooseM), the upper edge of its distance band; see siblingEvidence.
+	GPSLooseM  float64
+	GPSQuality Tier
 	// GPSCoverage is the sibling's own GPS coverage (GPSQuality.Coverage):
 	// the share of its active window near a usable fix; see groupCandidate.
 	GPSCoverage float64
@@ -86,6 +91,7 @@ func SummariseSibling(activityID string, sin Input, deviceID string, altitudeIsD
 		ActivityID:   activityID,
 		GPSDistanceM: d.TotalM,
 		GPSBridgedM:  d.BridgedM,
+		GPSLooseM:    d.LooseM,
 		GPSQuality:   gq.Tier,
 		GPSCoverage:  gq.Coverage,
 		Recording:    Fingerprint(sin, deviceID),
@@ -174,8 +180,11 @@ type GPSSummary struct {
 	LiftDistanceM     float64 `json:"lift_distance_m"`
 	// BridgedM is the part of TotalM bridged by straight lines across fix
 	// gaps (DistanceResult.BridgedM).
-	BridgedM float64     `json:"bridged_m"`
-	Frozen   FrozenStats `json:"frozen"`
+	BridgedM float64 `json:"bridged_m"`
+	// LooseM is the upper edge of the distance band (DistanceResult.
+	// LooseM).
+	LooseM float64     `json:"loose_m"`
+	Frozen FrozenStats `json:"frozen"`
 }
 
 // AltitudeSummary carries the altitude figures behind the elevation result.
@@ -257,6 +266,7 @@ func Check(ci CheckInput) Result {
 		LowerBoundM:     d.LowerBoundM,
 		LiftDistanceM:   d.LiftM,
 		BridgedM:        d.BridgedM,
+		LooseM:          d.LooseM,
 		Frozen:          DeviceFrozen(in, d),
 	}
 	res := Result{AlgorithmVersion: AlgorithmVersion, GPS: gps, Speeds: speedSummary(in, d)}
@@ -329,11 +339,16 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 					hard = append(hard, h)
 				}
 			}
-			if q.Tier == TierGood && softDiffersAll(file, distanceRefs(d.TotalM, gps.LiftDistanceM, ci.LiftInclusion), softDistRel, softDistAbsM) {
+			if q.Tier == TierGood && !distanceInBand(ci, file, d) {
 				soft = append(soft, RuleHit{Rule: RuleDistDiffers, Params: map[string]float64{ParamFileValue: file, ParamCandidateValue: d.TotalM}})
 			}
 		}
-		soft = append(soft, siblingEvidence(ci, file, q.Tier, gps.LiftDistanceM)...)
+		// The own GPS, measured and not poor, that agrees with the file
+		// outweighs the group: no evidence then.
+		ownAgrees := d.FixCount > 0 && q.Tier != TierPoor && bridgesWithinMargin(d.TotalM, d.BridgedM) && distanceInBand(ci, file, d)
+		if !ownAgrees {
+			soft = append(soft, siblingEvidence(ci, file, q.Tier, gps.LiftDistanceM)...)
+		}
 		m.Rules = append(hard, soft...)
 	}
 	contradicted := false
@@ -342,6 +357,78 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 	}
 	finish(&m, repl, ci.File.DistanceM != nil, contradicted)
 	return m
+}
+
+// distanceInBand reports whether the file distance agrees with this
+// recording, like for like (distanceRefs): it lies inside the distance band
+// [cleaned GPS distance, DistanceResult.LooseM] or outside it by no more
+// than the soft margins of the nearer edge. A device may count the slow
+// movement at stops that the stop gate leaves out, so an over-count up to
+// the ungated step sum is explained by this recording.
+func distanceInBand(ci CheckInput, file float64, d DistanceResult) bool {
+	ref := d.TotalM
+	if loose := max(d.LooseM, d.TotalM); file > loose {
+		ref = loose
+	} else if file >= d.TotalM {
+		return true
+	}
+	return !softDiffersAll(file, distanceRefs(ref, d.LiftM, ci.LiftInclusion), softDistRel, softDistAbsM)
+}
+
+// gpsMissesMovement reports whether the device counted movement where the
+// GPS derivation counts none: inside timer pauses or GPS stops (see the
+// gpsMiss constants). The steps run between consecutive samples inside the
+// window (exact duplicates dropped, paused samples kept); a step longer than
+// gapThreshold or backward in time is skipped. Step times and the stop test
+// use the spread sample times (spreadTimes), the time basis of
+// d.StopWindows; timer pauses use the stored times like the derivation. Its
+// device distance is the counter increase (decreases, missing or non-finite
+// values and jumps above gpsMissMaxStepM count as nothing); its moving time
+// is its duration when the end sample's device speed exceeds
+// deviceSpeedMovingMS. The counter decides when the stream has one; the
+// speed only without it.
+func gpsMissesMovement(in Input, d DistanceResult) bool {
+	stops := mergeRanges(d.StopWindows)
+	var totD, missD, totT, missT float64
+	for _, seg := range normalise(in) {
+		ts := spreadTimes(in, seg)
+		for k := 1; k < len(seg); k++ {
+			p, q := &in.Points[seg[k-1]], &in.Points[seg[k]]
+			dt := ts[k].Sub(ts[k-1])
+			if dt <= 0 || dt > gapThreshold {
+				continue
+			}
+			missed := in.pauseBetween(p.Time, q.Time) || in.paused(q.Time) || insideOneRange(stops, ts[k-1], ts[k])
+			if p.DistanceM != nil && q.DistanceM != nil {
+				if inc := *q.DistanceM - *p.DistanceM; inc > 0 && inc <= gpsMissMaxStepM {
+					totD += inc
+					if missed {
+						missD += inc
+					}
+				}
+			}
+			if q.SpeedMS != nil && *q.SpeedMS > deviceSpeedMovingMS {
+				totT += dt.Seconds()
+				if missed {
+					missT += dt.Seconds()
+				}
+			}
+		}
+	}
+	switch {
+	case totD > 0:
+		return missD >= max(gpsMissMinM, gpsMissShare*totD)
+	case totT > 0:
+		return missT >= max(gpsMissMinTime.Seconds(), gpsMissShare*totT)
+	}
+	return false
+}
+
+// insideOneRange reports whether [a, b] lies inside a single range of the
+// sorted, disjoint ranges rs.
+func insideOneRange(rs []TimeRange, a, b time.Time) bool {
+	k := sort.Search(len(rs), func(k int) bool { return !rs[k].End.Before(b) })
+	return k < len(rs) && !a.Before(rs[k].Start)
 }
 
 // countingDistanceSibling reports whether a sibling's GPS distance counts
@@ -371,8 +458,9 @@ func distanceContradicted(ci CheckInput, file, repl float64) bool {
 // (IndependentSibling) and cover the same time (SameSpan). They are
 // evidence only while the own gps candidate is not good (ownTier; a good
 // own gps candidate is judged by dist_differs) and only by consensus:
-// every counting sibling differs from the file by the soft margins, all on
-// the same side of it. liftM is the own GPS lift distance.
+// every counting sibling's band (siblingBandRef) differs from the file by
+// the soft margins, all on the same side of it. liftM is the own GPS lift
+// distance.
 func siblingEvidence(ci CheckInput, file float64, ownTier Tier, liftM float64) []RuleHit {
 	if ownTier == TierGood {
 		return nil
@@ -384,10 +472,11 @@ func siblingEvidence(ci CheckInput, file float64, ownTier Tier, liftM float64) [
 		if !countingDistanceSibling(own, span, s) {
 			continue
 		}
-		if !softDiffersAll(file, distanceRefs(s.GPSDistanceM, liftM, ci.LiftInclusion), softDistRel, softDistAbsM) {
+		ref, agrees := siblingBandRef(file, s)
+		if agrees || !softDiffersAll(file, distanceRefs(ref, liftM, ci.LiftInclusion), softDistRel, softDistAbsM) {
 			return nil
 		}
-		if s.GPSDistanceM < file {
+		if ref < file {
 			below++
 		} else {
 			above++
@@ -402,6 +491,19 @@ func siblingEvidence(ci CheckInput, file float64, ownTier Tier, liftM float64) [
 		return nil
 	}
 	return hits
+}
+
+// siblingBandRef judges the file distance against a sibling's distance
+// band [GPSDistanceM, GPSLooseM], the band distanceInBand uses for the own
+// GPS: a file inside it agrees; otherwise ref is the nearer edge. The
+// sibling's cleaned distance leaves out the same slow movement at stops as
+// the own one, so only a file beyond its loose distance is evidence of an
+// over-count.
+func siblingBandRef(file float64, s Sibling) (ref float64, agrees bool) {
+	if loose := max(s.GPSLooseM, s.GPSDistanceM); file > loose {
+		return loose, false
+	}
+	return s.GPSDistanceM, file >= s.GPSDistanceM
 }
 
 // bridgesWithinMargin reports whether a GPS distance was measured rather
