@@ -24,16 +24,21 @@ type FileValues struct {
 	ElevationGainM *float64
 	ElevationLossM *float64
 	MovingTimeS    *float64
+	// MovingTimeDerived: the file moving time was not counted by the
+	// device; a parser derived it from the points or a platform reported
+	// it. Equal to the elapsed time (within movingElapsedTolS) it says no
+	// moving time was imported and is checked as absent.
+	MovingTimeDerived bool
 }
 
 // Finite returns fv with its non-finite values absent (see FinitePoint).
 func (fv FileValues) Finite() FileValues {
-	return FileValues{
-		DistanceM:      finiteOrNil(fv.DistanceM),
-		ElevationGainM: finiteOrNil(fv.ElevationGainM),
-		ElevationLossM: finiteOrNil(fv.ElevationLossM),
-		MovingTimeS:    finiteOrNil(fv.MovingTimeS),
-	}
+	out := fv
+	out.DistanceM = finiteOrNil(fv.DistanceM)
+	out.ElevationGainM = finiteOrNil(fv.ElevationGainM)
+	out.ElevationLossM = finiteOrNil(fv.ElevationLossM)
+	out.MovingTimeS = finiteOrNil(fv.MovingTimeS)
+	return out
 }
 
 // ActivityFlags are the activity facts eligibility needs beyond the stream.
@@ -222,6 +227,9 @@ type Result struct {
 // a metric that was not checked; the GPS and altitude summaries are still
 // reported.
 func Check(ci CheckInput) Result {
+	if movingTimeIsElapsed(ci) {
+		ci.File.MovingTimeS = nil
+	}
 	in := ci.Input
 	er := DeriveElevation(in, ci.AltitudeIsDEM)
 	d := CleanGPSDistance(in, MotionOptionsFor(er))
@@ -292,8 +300,12 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 	m := MetricResult{Metric: MetricDistance, Eligibility: e, FileValue: ci.File.DistanceM, Candidates: []Candidate{}}
 	var repl *Candidate
 	q := distanceQuality(gps.Quality, d)
+	// A GPS distance below minGPSCandidateM describes a receiver that never
+	// moved, not the activity: it is no candidate and no rule compares with
+	// it.
+	hasGPS := d.FixCount > 0 && d.TotalM >= minGPSCandidateM
 	if e.Status != EligibilityUnknown {
-		if d.FixCount > 0 {
+		if hasGPS {
 			m.Candidates = append(m.Candidates, Candidate{Source: SourceGPS, Value: d.TotalM, Quality: q})
 		}
 		span := ownSpan(ci)
@@ -305,7 +317,7 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 				Source: SourceGroup, SourceActivityID: s.ActivityID, Value: s.GPSDistanceM, Quality: Quality{Tier: s.GPSQuality},
 			})
 		}
-		if d.FixCount > 0 {
+		if hasGPS {
 			repl = &m.Candidates[0]
 		}
 	}
@@ -313,7 +325,7 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 	if e.Status != EligibilityUnknown && ci.File.DistanceM != nil {
 		file := *ci.File.DistanceM
 		var hard, soft []RuleHit
-		if d.FixCount > 0 {
+		if hasGPS {
 			if gps.Frozen.Checked {
 				// Like condition (a), which never counts a step across a
 				// gap, condition (b) compares with the measured distance:
@@ -345,7 +357,7 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 		}
 		// The own GPS, measured and not poor, that agrees with the file
 		// outweighs the group: no evidence then.
-		ownAgrees := d.FixCount > 0 && q.Tier != TierPoor && bridgesWithinMargin(d.TotalM, d.BridgedM) && distanceInBand(ci, file, d)
+		ownAgrees := hasGPS && q.Tier != TierPoor && bridgesWithinMargin(d.TotalM, d.BridgedM) && distanceInBand(ci, file, d)
 		if !ownAgrees {
 			soft = append(soft, siblingEvidence(ci, file, q.Tier, gps.LiftDistanceM)...)
 		}
@@ -781,7 +793,10 @@ func elevBandParams(file, strict, loose float64) map[string]float64 {
 func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq Quality) MetricResult {
 	m := MetricResult{Metric: MetricMovingTime, Eligibility: e, FileValue: ci.File.MovingTimeS, Candidates: []Candidate{}}
 	var repl *Candidate
-	if mt.Available && e.Status != EligibilityUnknown {
+	// A moving time of zero (a device speed that never exceeds
+	// deviceSpeedMovingMS, a receiver that never moved) describes no
+	// activity: it is no candidate.
+	if mt.Available && mt.Seconds > 0 && e.Status != EligibilityUnknown {
 		q := gq
 		if mt.Method == MovingMethodDeviceSpeed {
 			// Derived inside the window like every candidate: a window
@@ -807,7 +822,11 @@ func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq
 			if h, ok := ruleMovingBelow(file, repl.Value); ok {
 				hard = append(hard, h)
 			}
-			if softDiffers(file, repl.Value, softMovingRel, softMovingAbsS) {
+			// Only a device that counts less raises the hint: the
+			// recording's stop gate leaves out slow movement that a device
+			// counts as moving, so a higher device count is no evidence
+			// (counting more than the elapsed time is the hard rule).
+			if file < repl.Value && softDiffers(file, repl.Value, softMovingRel, softMovingAbsS) {
 				soft = append(soft, RuleHit{Rule: RuleMovingDiffers, Params: map[string]float64{ParamFileValue: file, ParamCandidateValue: repl.Value}})
 			}
 		}
@@ -815,6 +834,16 @@ func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq
 	}
 	finish(&m, repl, ci.File.MovingTimeS != nil, false)
 	return m
+}
+
+// movingTimeIsElapsed reports whether the file moving time only repeats the
+// elapsed time (FileValues.MovingTimeDerived): no moving time was imported.
+func movingTimeIsElapsed(ci CheckInput) bool {
+	if !ci.File.MovingTimeDerived || ci.File.MovingTimeS == nil {
+		return false
+	}
+	elapsed, ok := elapsedOf(ci)
+	return ok && math.Abs(*ci.File.MovingTimeS-elapsed) <= movingElapsedTolS
 }
 
 func elapsedOf(ci CheckInput) (float64, bool) {

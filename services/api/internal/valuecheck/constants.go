@@ -204,6 +204,13 @@ const (
 	deviceSpeedMovingMS = 0.3
 )
 
+// Candidates.
+const (
+	// minGPSCandidateM: a cleaned GPS distance below this value is no
+	// candidate (a receiver that never moved).
+	minGPSCandidateM = 1.0
+)
+
 // Eligibility.
 const (
 	// minGPSCoverage: below this share of the active window covered by
