@@ -5,9 +5,12 @@ import type { ValueCheck } from '@/api/valueCheck'
 import ActivityActionBar from '@/components/activity/ActivityActionBar'
 import ActivityContextCard from '@/components/activity/ActivityContextCard'
 import ActivitySourceTabs from '@/components/activity/ActivitySourceTabs'
+import { DataCorrectionsDialog } from '@/components/activity/DataCorrectionsDialog'
 import { StatsGrid } from '@/components/activity/StatsGrid'
 import { ValueReviewPartsHint } from '@/components/activity/ValueReviewPartsHint'
 import { ValueReviewSummary } from '@/components/activity/ValueReviewSummary'
+import { useValueCheckPolling } from '@/hooks/useActivityValueCheck'
+import { useValueReviewDialog } from '@/hooks/useValueReviewDialog'
 
 interface ActivityOverviewProps {
   activity: Activity
@@ -32,6 +35,8 @@ export default function ActivityOverview({
   weatherDisplayFields,
 }: ActivityOverviewProps) {
   const { t } = useTranslation()
+  const valueDialog = useValueReviewDialog()
+  const polling = useValueCheckPolling(activity.id)
   const sourceCount = recordingGroup?.members.length ?? 1
   const subtitle =
     sourceCount > 1
@@ -53,8 +58,13 @@ export default function ActivityOverview({
               {t('activityDetail.overview.metrics')}
             </h2>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">{subtitle}</p>
+            {/* One line for open findings; reasons and actions are in the value corrections dialog. */}
+            {valueCheck && <ValueReviewSummary valueCheck={valueCheck} onOpen={valueDialog.open} polling={polling} />}
           </div>
-          <ActivityActionBar activity={activity} />
+          <ActivityActionBar
+            activity={activity}
+            onOpenValueSources={valueCheck ? () => valueDialog.open(null) : undefined}
+          />
         </div>
 
         <ActivitySourceTabs
@@ -65,12 +75,15 @@ export default function ActivityOverview({
 
         {activity.sport_type !== 'multisport' && (
           <div className="mt-3">
-            <StatsGrid activity={activity} variant="overview" valueCheck={valueCheck} />
+            <StatsGrid
+              activity={activity}
+              variant="overview"
+              valueCheck={valueCheck}
+              onOpenValueReview={valueCheck ? valueDialog.open : undefined}
+            />
           </div>
         )}
 
-        {/* Reasons and actions are in the source selection further down. */}
-        {valueCheck && <ValueReviewSummary valueCheck={valueCheck} />}
         {/* Open items on parts hidden under this activity are on the parts' pages. */}
         <ValueReviewPartsHint
           activityId={activeActivityId ?? activity.id}
@@ -78,6 +91,15 @@ export default function ActivityOverview({
           onActiveActivityChange={onActiveActivityChange}
         />
       </div>
+      {valueCheck && valueDialog.request && (
+        <DataCorrectionsDialog
+          activity={activity}
+          valueCheck={valueCheck}
+          recordingGroup={recordingGroup}
+          metric={valueDialog.request.metric}
+          onClose={valueDialog.close}
+        />
+      )}
     </section>
   )
 }

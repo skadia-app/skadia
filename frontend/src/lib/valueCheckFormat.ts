@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Activity, RecordingGroupMember } from '@/api/types'
@@ -10,6 +11,8 @@ import type {
   ValueVerdict,
 } from '@/api/valueCheck'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { metricKey, sourceKey } from '@/lib/valueCheckLabels'
+import type { ValueReviewItem } from '@/lib/valueReview'
 import { formatDuration } from '@/lib/utils'
 
 // Formatting helpers of the source selector (data corrections) and the
@@ -91,6 +94,26 @@ export function findCandidate(
   return state.candidates.find(
     c => c.source === source && (source !== 'group' || c.source_activity_id === sourceActivityId),
   )
+}
+
+/**
+ * Heading of a finding of the value check (hint, or preliminary finding of an
+ * activity that was not checked yet): the imported value looks implausible,
+ * with the suggested value when a candidate backs the suggestion.
+ */
+export function findingHeading(
+  t: TFunction,
+  fmt: ValueFormatters,
+  item: Extract<ValueReviewItem, { kind: 'hint' | 'preliminary' }>,
+): string {
+  const s = item.state
+  const m = item.metric
+  const suggested = item.kind === 'hint' ? s.suggested : item.preliminary.suggested
+  const candidate = suggested ? findCandidate(s, suggested.source, suggested.source_activity_id) : undefined
+  const from = s.file_value == null ? t(sourceKey(m, 'file', null)) : fmt.value(m, s.file_value)
+  const metric = t(metricKey(m))
+  if (candidate) return t(`valueCheck.notice.title.${item.kind}`, { metric, from, to: fmt.value(m, candidate.value) })
+  return t(`valueCheck.notice.title.${item.kind}NoSuggestion`, { metric, from })
 }
 
 /** Display name of a recording-group member, for group candidates. */

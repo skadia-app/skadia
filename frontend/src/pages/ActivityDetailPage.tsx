@@ -58,7 +58,6 @@ import { ChartTabs } from '@/components/activity/ChartTabs'
 import { RunningDynamicsStats } from '@/components/activity/RunningDynamicsStats'
 import { DiveStats } from '@/components/activity/DiveStats'
 import { DiveGasTable } from '@/components/activity/DiveGasTable'
-import { DataCorrectionsSection } from '@/components/activity/DataCorrections'
 import { StrengthSetsTable } from '@/components/activity/StrengthSetsTable'
 import { WorkoutOverview } from '@/components/activity/WorkoutOverview'
 import { BallSportStats } from '@/components/activity/BallSportStats'
@@ -1170,9 +1169,6 @@ export default function ActivityDetailPage() {
         hiddenModules={effectiveHiddenModules}
         onToggleModule={toggleModule}
       />
-
-      {/* Source of distance, elevation and moving time */}
-      <DataCorrectionsSection activity={activity} valueCheck={valueCheck} recordingGroup={recordingGroup} />
 
       {/* Detected laps */}
       <DetectedLapsTable activityId={activity.id} sportType={activity.sport_type} />

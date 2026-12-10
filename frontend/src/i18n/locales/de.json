@@ -2788,7 +2788,6 @@
     "movingTime": "Bewegungszeit",
     "ascent": "Anstieg",
     "descent": "Abstieg",
-    "demCorrectedElevation": "Höhe via DEM korrigiert",
     "avgPace": "Ø Pace",
     "bestPace": "Beste Pace",
     "avgSpeed": "Ø Geschwindigkeit",
@@ -3674,7 +3673,8 @@
       "smoothingFailed": "Glätten fehlgeschlagen",
       "restoreSuccess": "Trackdaten aus Originaldatei wiederhergestellt",
       "restoreFailed": "Zurücksetzen fehlgeschlagen"
-    }
+    },
+    "valueSources": "Werte korrigieren…"
   },
   "importsPage": {
     "title": "Datenimport",
@@ -4097,9 +4097,6 @@
         "routeAlreadyExists": "Strecke bereits in Pendel-Regel vorhanden",
         "createFailed": "Fehler beim Erstellen der Regel"
       }
-    },
-    "dataCorrections": {
-      "title": "Datenkorrekturen"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} Fahrzeuge erkannt",
@@ -10298,7 +10295,9 @@
         "failed": "{{metric}}: Umstellung fehlgeschlagen",
         "split": "Aktivität wird geteilt …",
         "splitFailedBefore": "Teilen fehlgeschlagen, die Aktivität ist unverändert",
-        "splitFailedAfter": "Geteilt, das Höhenmodell konnte auf Teil 1 nicht erneut angewendet werden"
+        "splitFailedAfter": "Geteilt, das Höhenmodell konnte auf Teil 1 nicht erneut angewendet werden",
+        "preliminary": "{{metric}}: noch nicht geprüft, {{from}} wirkt unplausibel, Vorschlag {{to}}",
+        "preliminaryNoSuggestion": "{{metric}}: noch nicht geprüft, {{from}} wirkt unplausibel"
       },
       "actions": {
         "confirm": "Bestätigen",
@@ -10310,14 +10309,16 @@
         "openEditor": "Im Editor öffnen",
         "refreshStatus": "Status aktualisieren",
         "openPart2": "Teil 2 öffnen",
-        "dismiss": "Ausblenden"
+        "dismiss": "Ausblenden",
+        "applySuggestion": "Vorschlag übernehmen"
       },
       "liftIncluded": "Werte inklusive Liftstrecke; die Kennzahlen oben ziehen {{lift}} ab.",
       "liftIncludedElevation": "Werte inklusive Liftaufstieg und -abstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg und {{descent}} Abstieg ab.",
       "liftIncludedAscent": "Werte inklusive Liftaufstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg ab.",
       "liftIncludedDescent": "Werte inklusive Liftabstieg; die Kennzahlen oben ziehen {{descent}} Abstieg ab.",
       "started": "{{metric}}: Umstellung läuft im Hintergrund.",
-      "lossLine": "Abstieg: {{from}} → {{to}}"
+      "lossLine": "Abstieg: {{from}} → {{to}}",
+      "preliminaryNote": "Vorläufige Einschätzung: Die Aktivität wurde noch nicht geprüft, deshalb zählt dieser Hinweis nirgends als offen. Prüfen lassen kannst du sie unter Werkstatt → Neu verarbeiten → Wertprüfung."
     },
     "reason": {
       "dist_lower_bound": "Die importierte Distanz ({{file_value}}) ist kürzer als die Luftlinie entlang der Aufzeichnung ({{lower_bound_m}}).",
@@ -10360,13 +10361,13 @@
       "unknownCode": "Das Höhenmodell ist nicht verfügbar."
     },
     "selector": {
-      "title": "Quelle des Werts",
       "recordingRequiresSwitchBack": "Die aufgezeichnete Höhe wird wiederhergestellt; das Höhenmodell wird dabei entfernt.",
       "demValueAfterApply": "Der Wert steht nach dem Anwenden fest.",
       "groupMember": "Zugehörige Aufzeichnung",
       "splitPending": "Die Höhe ändert sich, sobald das Teilen abgeschlossen ist.",
       "applyDem": "Höhenmodell anwenden",
-      "applyRecording": "Aufgezeichnete Höhe wiederherstellen"
+      "applyRecording": "Aufgezeichnete Höhe wiederherstellen",
+      "nothingToChoose": "Alle Werte stammen aus dem Import. Es gibt keine weitere Quelle zur Auswahl und keine Hinweise."
     },
     "derived": {
       "charts_one": "Diagramme: {{fields}} folgt der gewählten Quelle.",
@@ -10382,14 +10383,12 @@
         "ascent_rate_ms": "Steigrate"
       }
     },
-    "badge": {
-      "computed": "berechnet"
-    },
     "marker": {
       "hint": "Wert wirkt unplausibel",
       "fallback": "Gewählte Quelle nicht verfügbar",
       "auto": "Automatisch korrigiert",
-      "deviceRule": "Per Geräteregel korrigiert"
+      "deviceRule": "Per Geräteregel korrigiert",
+      "preliminary": "Noch nicht geprüft: Wert wirkt unplausibel"
     },
     "summary": {
       "hints_one": "{{count}} Wert wirkt unplausibel",
@@ -10401,7 +10400,9 @@
       "deviceRule_one": "{{count}} per Geräteregel korrigiert",
       "deviceRule_other": "{{count}} per Geräteregel korrigiert",
       "recompute": "Werte werden aktualisiert …",
-      "review": "Prüfen"
+      "review": "Prüfen",
+      "preliminary_one": "{{count}} Wert wirkt unplausibel (noch nicht geprüft)",
+      "preliminary_other": "{{count}} Werte wirken unplausibel (noch nicht geprüft)"
     },
     "parts": {
       "title_one": "{{count}} Teil dieser Aktivität hat eine offene Wertprüfung",
@@ -10564,6 +10565,20 @@
         "hints_one": "Danach zeigt {{count}} Aktivität einen Hinweis",
         "hints_other": "Danach zeigen {{count}} Aktivitäten einen Hinweis"
       }
+    },
+    "dialog": {
+      "title": "Werte korrigieren",
+      "description": "Distanz, Höhenmeter und Bewegungszeit: Quelle wählen"
+    },
+    "tile": {
+      "source": {
+        "gps": "Aus der GPS-Aufzeichnung berechnet",
+        "recording": "Aus der Aufzeichnung berechnet",
+        "dem": "Mit dem Höhenmodell (DEM) berechnet",
+        "group": "Von der zugehörigen Aufzeichnung übernommen"
+      },
+      "corrected": "{{state}}: {{source}}",
+      "openLabel": "Werte korrigieren: {{metric}}"
     }
   },
   "placeSearch": {

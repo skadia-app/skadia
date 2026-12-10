@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ValueCheck, ValueCheckStatus, ValueMetricState, ValueTransition } from '@/api/valueCheck'
+import type {
+  ValueCheck,
+  ValueCheckStatus,
+  ValueMetricState,
+  ValuePreliminary,
+  ValueTransition,
+} from '@/api/valueCheck'
 import { valueCheckFingerprint } from './valueCheckFingerprint'
 
 function metric(version: number, transition: ValueTransition | null = null): ValueMetricState {
@@ -87,5 +93,48 @@ describe('valueCheckFingerprint', () => {
     const none = valueCheckFingerprint({ recompute_pending: false, metrics: null })
     expect(none).toBe(JSON.stringify([false, null, null, null]))
     expect(none).not.toBe(valueCheckFingerprint(full()))
+  })
+
+  describe('preliminary assessment', () => {
+    const prelim: ValuePreliminary = {
+      verdict: 'impossible',
+      reason_code: 'elevation_gain_impossible',
+      reason_params: { gain_m: 727 },
+      suggested: { source: 'recording' },
+    }
+    const withPrelim = (p: ValuePreliminary | null) => full({ elevation: { ...metric(5, pending), preliminary: p } })
+
+    it('changes with each part of the preliminary assessment', () => {
+      const base = valueCheckFingerprint(withPrelim(prelim))
+      expect(base).not.toBe(valueCheckFingerprint(full()))
+      const variants: (ValuePreliminary | null)[] = [
+        null,
+        { ...prelim, verdict: 'notable' },
+        { ...prelim, reason_code: 'other' },
+        { ...prelim, reason_params: { gain_m: 800 } },
+        { ...prelim, suggested: null },
+        { ...prelim, suggested: { source: 'group', source_activity_id: 'sib-1' } },
+      ]
+      for (const v of variants) expect(valueCheckFingerprint(withPrelim(v))).not.toBe(base)
+    })
+
+    it('treats an absent and a null assessment alike', () => {
+      expect(valueCheckFingerprint(withPrelim(null))).toBe(valueCheckFingerprint(full()))
+    })
+
+    it('does not make a status that cannot report it differ from its full read', () => {
+      const vc = withPrelim(prelim)
+      expect(valueCheckFingerprint(statusOf(vc))).not.toBe(valueCheckFingerprint(vc))
+      expect(valueCheckFingerprint(statusOf(vc), vc)).toBe(valueCheckFingerprint(vc))
+    })
+
+    it('follows a status that does report it', () => {
+      const vc = withPrelim(prelim)
+      const status = statusOf(vc)
+      status.metrics!.elevation.preliminary = { ...prelim, verdict: 'notable' }
+      expect(valueCheckFingerprint(status, vc)).not.toBe(valueCheckFingerprint(vc))
+      status.metrics!.elevation.preliminary = prelim
+      expect(valueCheckFingerprint(status, vc)).toBe(valueCheckFingerprint(vc))
+    })
   })
 })

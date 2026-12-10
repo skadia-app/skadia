@@ -2788,7 +2788,6 @@
     "movingTime": "Moving time",
     "ascent": "Ascent",
     "descent": "Descent",
-    "demCorrectedElevation": "Elevation corrected via DEM",
     "avgPace": "Avg pace",
     "bestPace": "Best pace",
     "avgSpeed": "Avg speed",
@@ -3674,7 +3673,8 @@
       "smoothingFailed": "Smoothing failed",
       "restoreSuccess": "Track data restored from original file",
       "restoreFailed": "Reset failed"
-    }
+    },
+    "valueSources": "Correct values…"
   },
   "importsPage": {
     "title": "Data import",
@@ -4097,9 +4097,6 @@
         "routeAlreadyExists": "Route already exists in commute rule",
         "createFailed": "Error creating rule"
       }
-    },
-    "dataCorrections": {
-      "title": "Data corrections"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} vehicles detected",
@@ -10298,7 +10295,9 @@
         "failed": "{{metric}} could not be changed",
         "split": "Activity is being split …",
         "splitFailedBefore": "Split failed, the activity is unchanged",
-        "splitFailedAfter": "Split done, but the elevation model could not be applied to part 1 again"
+        "splitFailedAfter": "Split done, but the elevation model could not be applied to part 1 again",
+        "preliminary": "{{metric}}: not checked yet, {{from}} looks implausible, suggested {{to}}",
+        "preliminaryNoSuggestion": "{{metric}}: not checked yet, {{from}} looks implausible"
       },
       "actions": {
         "confirm": "Confirm",
@@ -10310,14 +10309,16 @@
         "openEditor": "Open in editor",
         "refreshStatus": "Refresh status",
         "openPart2": "Open part 2",
-        "dismiss": "Dismiss"
+        "dismiss": "Dismiss",
+        "applySuggestion": "Apply suggestion"
       },
       "liftIncluded": "Values include the lift section; the figures above subtract {{lift}}.",
       "liftIncludedElevation": "Values include the lift ascent and descent; the figures above subtract {{ascent}} ascent and {{descent}} descent.",
       "liftIncludedAscent": "Values include the lift ascent; the figures above subtract {{ascent}} ascent.",
       "liftIncludedDescent": "Values include the lift descent; the figures above subtract {{descent}} descent.",
       "started": "{{metric}} is being changed in the background.",
-      "lossLine": "Descent: {{from}} → {{to}}"
+      "lossLine": "Descent: {{from}} → {{to}}",
+      "preliminaryNote": "Preliminary assessment: this activity has not been checked yet, so this hint is not counted as open anywhere. You can have it checked under Workshop → Reprocess → Value check."
     },
     "reason": {
       "dist_lower_bound": "The imported distance ({{file_value}}) is shorter than the straight line along the recording ({{lower_bound_m}}).",
@@ -10360,13 +10361,13 @@
       "unknownCode": "The elevation model is not available."
     },
     "selector": {
-      "title": "Source of the value",
       "recordingRequiresSwitchBack": "The recorded altitude is restored; the elevation model is removed in the process.",
       "demValueAfterApply": "The value is known once the model has been applied.",
       "groupMember": "Matching recording",
       "splitPending": "The elevation changes once the split has finished.",
       "applyDem": "Apply elevation model",
-      "applyRecording": "Restore recorded altitude"
+      "applyRecording": "Restore recorded altitude",
+      "nothingToChoose": "All values come from the import. There is no other source to choose from and nothing to review."
     },
     "derived": {
       "charts_one": "Charts: {{fields}} follows the chosen source.",
@@ -10382,14 +10383,12 @@
         "ascent_rate_ms": "Ascent rate"
       }
     },
-    "badge": {
-      "computed": "computed"
-    },
     "marker": {
       "hint": "Value looks implausible",
       "fallback": "Chosen source not available",
       "auto": "Corrected automatically",
-      "deviceRule": "Corrected by a device rule"
+      "deviceRule": "Corrected by a device rule",
+      "preliminary": "Not checked yet: value looks implausible"
     },
     "summary": {
       "hints_one": "{{count}} value looks implausible",
@@ -10401,7 +10400,9 @@
       "deviceRule_one": "{{count}} corrected by a device rule",
       "deviceRule_other": "{{count}} corrected by a device rule",
       "recompute": "Values are being updated …",
-      "review": "Review"
+      "review": "Review",
+      "preliminary_one": "{{count}} value looks implausible (not checked yet)",
+      "preliminary_other": "{{count}} values look implausible (not checked yet)"
     },
     "parts": {
       "title_one": "{{count}} part of this activity has an open value check",
@@ -10564,6 +10565,20 @@
         "hints_one": "Afterwards {{count}} activity shows a hint",
         "hints_other": "Afterwards {{count}} activities show a hint"
       }
+    },
+    "dialog": {
+      "title": "Correct values",
+      "description": "Distance, elevation and moving time: choose a source"
+    },
+    "tile": {
+      "source": {
+        "gps": "Computed from the GPS recording",
+        "recording": "Computed from the recording",
+        "dem": "Computed with the elevation model (DEM)",
+        "group": "Taken from the matching recording"
+      },
+      "corrected": "{{state}}: {{source}}",
+      "openLabel": "Correct values: {{metric}}"
     }
   },
   "placeSearch": {

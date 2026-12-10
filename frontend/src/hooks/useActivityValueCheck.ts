@@ -239,7 +239,7 @@ export function useActivityValueCheck(id: string | undefined): ValueCheck | null
   const fullAt = full.dataUpdatedAt
   useEffect(() => {
     if (!id || !statusData || !valueCheck || statusAt <= fullAt) return
-    const statusPrint = valueCheckFingerprint(statusData)
+    const statusPrint = valueCheckFingerprint(statusData, valueCheck)
     if (statusPrint === valueCheckFingerprint(valueCheck)) {
       requested.current = null
       return

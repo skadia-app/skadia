@@ -269,8 +269,10 @@ describe('DataCorrectionsSection visibility', () => {
     expect(renderSection(undefined).container).toBeEmptyDOMElement()
   })
 
-  it('renders nothing when no metric has an option besides the imported value', () => {
-    expect(renderSection(check()).container).toBeEmptyDOMElement()
+  it('says so when no metric has an option besides the imported value', () => {
+    renderSection(check())
+    expect(screen.getByText(i18n.t('valueCheck.selector.nothingToChoose'))).toBeInTheDocument()
+    expect(document.querySelector('[data-metric]')).toBeNull()
   })
 
   it('shows only the metrics that have another option', () => {
@@ -1230,12 +1232,75 @@ describe('DataCorrectionsSection review state', () => {
     ).toBeInTheDocument()
   })
 
-  it('each group is a focus target with a stable id for the summary link', () => {
+  it('each group is a focus target with a stable id for opening the dialog at a metric', () => {
     renderSection(check({ distance: distanceAuto() }))
     const block = metricBlock('distance')
     expect(block).toHaveAttribute('id', 'value-check-group-distance')
     expect(block).toHaveAttribute('tabindex', '-1')
-    expect(document.getElementById('value-check-corrections')).toBeInTheDocument()
+    expect(within(block).getByRole('heading', { level: 3, name: 'Distance' })).toBeInTheDocument()
+  })
+})
+
+describe('DataCorrectionsSection preliminary finding', () => {
+  const prelim = (overrides: Partial<ValueMetricState> = {}) =>
+    distanceHint({
+      suggested: null,
+      verdict: null,
+      reason_code: null,
+      review_state: null,
+      preliminary: {
+        verdict: 'impossible',
+        reason_code: 'dist_lower_bound',
+        reason_params: { file_value: 12130, lower_bound_m: 13000 },
+        suggested: { source: 'gps' },
+      },
+      ...overrides,
+    })
+
+  it('shows what looks implausible, that it is not checked yet, and offers the suggestion', () => {
+    renderSection(check({ distance: prelim() }), activity({ recording_device_id: null }))
+    const line = stateLine('distance') as HTMLElement
+    expect(line).toHaveAttribute('data-kind', 'preliminary')
+    expect(
+      within(line).getByText('Distance: not checked yet, 12.1 km looks implausible, suggested 17.2 km'),
+    ).toBeInTheDocument()
+    expect(within(line).getByText(/is shorter than the straight line along the recording/)).toBeInTheDocument()
+    expect(within(line).getByText(i18n.t('valueCheck.notice.preliminaryNote'))).toBeInTheDocument()
+    expect(within(line).getByRole('button', { name: 'Apply suggestion' })).toHaveClass('bg-accent-DEFAULT')
+    // Nothing is stored for it, so there is nothing to ignore or confirm.
+    expect(within(line).queryByRole('button', { name: 'Ignore' })).toBeNull()
+    expect(within(line).queryByRole('button', { name: 'Confirm' })).toBeNull()
+  })
+
+  it('Apply suggestion stores the suggested source with the metric version as If-Match', async () => {
+    renderSection(check({ distance: prelim({ version: 5 }) }), activity({ recording_device_id: null }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    expect(decisionCalls()[0]).toMatchObject({
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance`,
+      method: 'PUT',
+      body: { source: 'gps' },
+      headers: { 'If-Match': '5' },
+    })
+  })
+
+  it('names the finding without a suggestion and offers no apply button', () => {
+    renderSection(
+      check({
+        distance: prelim({
+          candidates: [],
+          preliminary: { verdict: 'notable', reason_code: 'dist_differs', suggested: null },
+        }),
+      }),
+    )
+    const line = stateLine('distance') as HTMLElement
+    expect(within(line).getByText('Distance: not checked yet, 12.1 km looks implausible')).toBeInTheDocument()
+    expect(within(line).queryByRole('button')).toBeNull()
+  })
+
+  it('is ignored when the activity has a stored assessment', () => {
+    renderSection(check({ distance: prelim({ review_state: 'acknowledged' }) }))
+    expect(stateLine('distance')).toBeNull()
   })
 })
 

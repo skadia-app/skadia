@@ -2788,7 +2788,6 @@
     "movingTime": "Tiempo en movimiento",
     "ascent": "Ascenso",
     "descent": "Descenso",
-    "demCorrectedElevation": "Altitud corregida mediante DEM",
     "avgPace": "Pace medio",
     "bestPace": "Mejor pace",
     "avgSpeed": "Velocidad media",
@@ -3674,7 +3673,8 @@
       "smoothingFailed": "Error al suavizar",
       "restoreSuccess": "Datos de track restaurados desde el archivo original",
       "restoreFailed": "Restablecimiento fallido"
-    }
+    },
+    "valueSources": "Corregir valores…"
   },
   "importsPage": {
     "title": "Importación de datos",
@@ -4097,9 +4097,6 @@
         "routeAlreadyExists": "La ruta ya existe en la regla de trayecto",
         "createFailed": "Error al crear la regla"
       }
-    },
-    "dataCorrections": {
-      "title": "Correcciones de datos"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} vehículos detectados",
@@ -10298,7 +10295,9 @@
         "failed": "{{metric}}: no se pudo realizar el cambio",
         "split": "Dividiendo la actividad …",
         "splitFailedBefore": "Error al dividir, la actividad no ha cambiado",
-        "splitFailedAfter": "Actividad dividida, pero no se pudo volver a aplicar el modelo de elevación a la parte 1"
+        "splitFailedAfter": "Actividad dividida, pero no se pudo volver a aplicar el modelo de elevación a la parte 1",
+        "preliminary": "{{metric}}: aún sin comprobar, {{from}} parece poco plausible, sugerencia {{to}}",
+        "preliminaryNoSuggestion": "{{metric}}: aún sin comprobar, {{from}} parece poco plausible"
       },
       "actions": {
         "confirm": "Confirmar",
@@ -10310,14 +10309,16 @@
         "openEditor": "Abrir en el editor",
         "refreshStatus": "Actualizar estado",
         "openPart2": "Abrir la parte 2",
-        "dismiss": "Ocultar"
+        "dismiss": "Ocultar",
+        "applySuggestion": "Aplicar la sugerencia"
       },
       "liftIncluded": "Los valores incluyen el tramo en remonte; los indicadores de arriba descuentan {{lift}}.",
       "liftIncludedElevation": "Los valores incluyen el ascenso y el descenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso y {{descent}} de descenso.",
       "liftIncludedAscent": "Los valores incluyen el ascenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso.",
       "liftIncludedDescent": "Los valores incluyen el descenso en remonte; los indicadores de arriba descuentan {{descent}} de descenso.",
       "started": "{{metric}}: cambio en curso en segundo plano.",
-      "lossLine": "Descenso: {{from}} → {{to}}"
+      "lossLine": "Descenso: {{from}} → {{to}}",
+      "preliminaryNote": "Valoración provisional: la actividad aún no se ha comprobado, por eso este aviso no cuenta como abierto en ningún sitio. Puedes comprobarla en Taller → Reprocesar → Comprobación de valores."
     },
     "reason": {
       "dist_lower_bound": "La distancia importada ({{file_value}}) es menor que la línea recta a lo largo de la grabación ({{lower_bound_m}}).",
@@ -10360,13 +10361,13 @@
       "unknownCode": "El modelo de elevación no está disponible."
     },
     "selector": {
-      "title": "Fuente del valor",
       "recordingRequiresSwitchBack": "Se restablece la altitud grabada; el modelo de elevación se elimina.",
       "demValueAfterApply": "El valor se conoce una vez aplicado el modelo.",
       "groupMember": "Grabación asociada",
       "splitPending": "El desnivel cambia cuando termina la división.",
       "applyDem": "Aplicar el modelo de elevación",
-      "applyRecording": "Restaurar la altitud grabada"
+      "applyRecording": "Restaurar la altitud grabada",
+      "nothingToChoose": "Todos los valores proceden de la importación. No hay otra fuente que elegir ni avisos."
     },
     "derived": {
       "charts_one": "Gráficos: {{fields}} sigue la fuente elegida.",
@@ -10382,14 +10383,12 @@
         "ascent_rate_ms": "Velocidad de ascenso"
       }
     },
-    "badge": {
-      "computed": "calculado"
-    },
     "marker": {
       "hint": "El valor parece poco plausible",
       "fallback": "Fuente elegida no disponible",
       "auto": "Corrección automática",
-      "deviceRule": "Corrección por regla del dispositivo"
+      "deviceRule": "Corrección por regla del dispositivo",
+      "preliminary": "Aún sin comprobar: el valor parece poco plausible"
     },
     "summary": {
       "hints_one": "{{count}} valor parece poco plausible",
@@ -10401,7 +10400,9 @@
       "deviceRule_one": "{{count}} valor corregido por regla del dispositivo",
       "deviceRule_other": "{{count}} valores corregidos por regla del dispositivo",
       "recompute": "Actualizando los valores …",
-      "review": "Revisar"
+      "review": "Revisar",
+      "preliminary_one": "{{count}} valor parece poco plausible (aún sin comprobar)",
+      "preliminary_other": "{{count}} valores parecen poco plausibles (aún sin comprobar)"
     },
     "parts": {
       "title_one": "{{count}} parte de esta actividad tiene una comprobación de valores abierta",
@@ -10564,6 +10565,20 @@
         "hints_one": "Después, {{count}} actividad muestra un aviso",
         "hints_other": "Después, {{count}} actividades muestran un aviso"
       }
+    },
+    "dialog": {
+      "title": "Corregir valores",
+      "description": "Distancia, desnivel y tiempo en movimiento: elige la fuente"
+    },
+    "tile": {
+      "source": {
+        "gps": "Calculado a partir de la grabación GPS",
+        "recording": "Calculado a partir de la grabación",
+        "dem": "Calculado con el modelo de elevación (DEM)",
+        "group": "Tomado de la grabación asociada"
+      },
+      "corrected": "{{state}}: {{source}}",
+      "openLabel": "Corregir valores: {{metric}}"
     }
   },
   "placeSearch": {
