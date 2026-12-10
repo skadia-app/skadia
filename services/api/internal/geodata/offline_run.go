@@ -143,11 +143,11 @@ type OfflineConfig struct {
 	// Invalidate drops cached capabilities (capabilities.InvalidateCache)
 	// after the overview was published or removed; nil does nothing.
 	Invalidate func()
-	// AfterRun is called at the end of every run with the areas whose
-	// offline cells are all settled (built or failed) for the first time
-	// in this run; the first-run notification of area requests hangs here.
-	// nil does nothing; an error is logged.
-	AfterRun func(ctx context.Context, q Querier, settledAreaIDs []string) error
+	// AfterRun is called at the end of every run that kept its job: the
+	// first-run notification of area requests hangs here and checks every
+	// request still due, whichever areas the run settled. nil does
+	// nothing; an error is logged.
+	AfterRun func(ctx context.Context, q Querier) error
 	// Now defaults to time.Now (ages of store objects and scratch files).
 	Now func() time.Time
 	// WindowOpen defaults to tasks.WindowOpen.
@@ -710,32 +710,6 @@ func (p *offlinePlan) moveOpen() bool {
 	return false
 }
 
-// builtAreas returns the areas whose every cell holds an archive built for
-// the area (its input in the cell's inputs); with failed, a cell with an
-// error counts as well.
-func builtAreas(desired OfflineDesired, rows map[string]*offlineCellRow, failed bool) map[string]bool {
-	out := map[string]bool{}
-	for _, a := range desired.Areas {
-		if len(a.Cells) == 0 {
-			continue
-		}
-		ref := a.Spec.Ref()
-		ok := true
-		for _, c := range a.Cells {
-			r := rows[c.String()]
-			if r != nil && failed && r.Err != nil {
-				continue
-			}
-			if r == nil || r.Key == nil || !slices.Contains(r.Inputs, ref) {
-				ok = false
-				break
-			}
-		}
-		out[a.ID] = ok
-	}
-	return out
-}
-
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -799,7 +773,6 @@ func (b *OfflineBuilder) run(ctx context.Context, rc tasks.RunContext, rep tasks
 	if err := r.load(ctx, !rc.AdminRequested()); err != nil {
 		return err
 	}
-	builtBefore := builtAreas(r.plan.desired, r.plan.rows, false)
 	if err := r.startMove(ctx); err != nil {
 		return err
 	}
@@ -838,7 +811,9 @@ func (b *OfflineBuilder) run(ctx context.Context, rc tasks.RunContext, rep tasks
 		cfg.Invalidate()
 	}
 	if !lost && cfg.AfterRun != nil {
-		r.afterRun(fctx, builtBefore)
+		if err := cfg.AfterRun(fctx, r.db); err != nil {
+			slog.Warn("geodata: offline map: after-run hook failed", "error", err)
+		}
 	}
 	if r.windowDeferred && !lost {
 		if err := cfg.Request(fctx, tasks.Automatic); err != nil {
@@ -1796,26 +1771,6 @@ func (r *offlineRun) finishMove(ctx context.Context) error {
 		r.plan.state.MoveSince = nil
 	}
 	return nil
-}
-
-// afterRun calls the AfterRun hook with the areas whose cells are all
-// settled now and were not all built for them before the run.
-func (r *offlineRun) afterRun(ctx context.Context, builtBefore map[string]bool) {
-	rows, err := loadOfflineCells(ctx, r.db)
-	if err != nil {
-		slog.Warn("geodata: offline map: reading cells for the run's end failed", "error", err)
-		return
-	}
-	var ids []string
-	for id, settled := range builtAreas(r.plan.desired, rows, true) {
-		if settled && !builtBefore[id] {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	if err := r.b.cfg.AfterRun(ctx, r.db, ids); err != nil {
-		slog.Warn("geodata: offline map: after-run hook failed", "error", err)
-	}
 }
 
 // ---------------------------------------------------------------------------

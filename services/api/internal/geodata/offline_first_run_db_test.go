@@ -147,7 +147,7 @@ func newFirstRunHarness(t *testing.T) *firstRunHarness {
 	offlineWorkers(t, h.tx, true)
 	h.rec = recHarnessOn(t, h.tx)
 	h.admin = requestTestUser(t, h.tx, true)
-	h.b.cfg.AfterRun = func(ctx context.Context, _ Querier, _ []string) error {
+	h.b.cfg.AfterRun = func(ctx context.Context, _ Querier) error {
 		_, err := NotifyRequestedAreasReady(ctx, h.tx, nil, OfflineFirstRunCheck)
 		return err
 	}
