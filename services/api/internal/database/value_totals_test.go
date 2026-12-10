@@ -587,6 +587,24 @@ func TestApplyActivityTotals_FileMerge(t *testing.T) {
 		}
 	})
 
+	t.Run("platform elevation totals raise no hint", func(t *testing.T) {
+		for _, tc := range []struct {
+			origin model.TotalsOrigin
+			want   valuecheck.Verdict
+		}{
+			{model.OriginPlatform, valuecheck.VerdictPlausible},
+			{model.OriginDeviceSession, valuecheck.VerdictNotable},
+		} {
+			id := e.activity(vtAct{})
+			f := vtFile(ref.GPS, ref.Gain*1.6, ref.Loss, ref.Moving)
+			f.Origins.Elevation = tc.origin
+			e.apply(id, TotalsOptions{File: f})
+			if el := e.rows(id)[valuecheck.MetricElevation]; el.Verdict != tc.want || el.FileOrigin != tc.origin {
+				t.Fatalf("origin %s: row %s %q, want %s", tc.origin, el.Verdict, el.FileOrigin, tc.want)
+			}
+		}
+	})
+
 	t.Run("migrated decision with unknown file value", func(t *testing.T) {
 		id := e.activity(vtAct{})
 		e.exec(`UPDATE activities SET distance_m = 1234, distance_source = 'computed', avg_speed_ms = 0.5, max_speed_ms = 4 WHERE id = $1`, id)

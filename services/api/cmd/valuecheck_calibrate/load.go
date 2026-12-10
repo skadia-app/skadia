@@ -75,6 +75,7 @@ func (r activityRow) fileValues() valuecheck.FileValues {
 		ElevationGainM:    r.GainM,
 		ElevationLossM:    r.LossM,
 		MovingTimeDerived: o.MovingTime == model.OriginParserDerived || o.MovingTime == model.OriginPlatform,
+		ElevationPlatform: o.Elevation == model.OriginPlatform,
 	}
 	if r.MovingS != nil {
 		x := float64(*r.MovingS)

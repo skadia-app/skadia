@@ -129,6 +129,7 @@ func TestValueCheckKeyHash(t *testing.T) {
 		{"file distance nil", func(k *ValueCheckKey) { k.File.DistanceM = nil }},
 		{"file gain", func(k *ValueCheckKey) { k.File.ElevationGainM = vcF(301) }},
 		{"file moving time derived", func(k *ValueCheckKey) { k.File.MovingTimeDerived = true }},
+		{"file elevation platform", func(k *ValueCheckKey) { k.File.ElevationPlatform = true }},
 		{"file loss", func(k *ValueCheckKey) { k.File.ElevationLossM = vcF(291) }},
 		{"file moving time", func(k *ValueCheckKey) { k.File.MovingTimeS = vcF(3401) }},
 		{"file moving time fallback nil", func(k *ValueCheckKey) { k.File.MovingTimeS = nil }},

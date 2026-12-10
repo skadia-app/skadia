@@ -29,6 +29,11 @@ type FileValues struct {
 	// it. Equal to the elapsed time (within movingElapsedTolS) it says no
 	// moving time was imported and is checked as absent.
 	MovingTimeDerived bool
+	// ElevationPlatform: the elevation totals came from a platform without
+	// the original file. Such totals were found to run well above the
+	// device count, so they raise no elevation hint; the hard rules still
+	// apply.
+	ElevationPlatform bool
 }
 
 // Finite returns fv with its non-finite values absent (see FinitePoint).
@@ -657,7 +662,7 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult) Metr
 				if h, ok := ruleElevGain(*g, er.GainM, er.GainBoundM, er.MaxRiseM); ok {
 					hard = append(hard, h)
 				}
-				if elevSoftDiffers(*g, er.GainM, looseGain) {
+				if !ci.File.ElevationPlatform && elevSoftDiffers(*g, er.GainM, looseGain) {
 					soft = append(soft, RuleHit{Rule: RuleElevGainDiffers, Params: elevBandParams(*g, er.GainM, looseGain)})
 				}
 			}
@@ -667,7 +672,7 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult) Metr
 				if h, ok := ruleElevLoss(*l, er.LossM, er.LossBoundM, er.MaxDropM); ok {
 					hard = append(hard, h)
 				}
-				if elevSoftDiffers(*l, er.LossM, looseLoss) {
+				if !ci.File.ElevationPlatform && elevSoftDiffers(*l, er.LossM, looseLoss) {
 					soft = append(soft, RuleHit{Rule: RuleElevLossDiffers, Params: elevBandParams(*l, er.LossM, looseLoss)})
 				}
 			}

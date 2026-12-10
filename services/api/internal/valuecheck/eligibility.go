@@ -19,7 +19,7 @@ const (
 	EligReasonNoStreams        = "no_streams"
 	EligReasonManual           = "manual"
 	EligReasonMultisportParent = "multisport_parent"
-	EligReasonPoolSwim         = "pool_swim"
+	EligReasonWaterNoGPS       = "water_no_gps"
 	EligReasonOpenWater        = "open_water"
 	EligReasonVirtualOrIndoor  = "virtual_or_indoor"
 	EligReasonNoGPS            = "no_gps"
@@ -68,7 +68,8 @@ type Eligibility struct {
 //
 //  1. no stream or manual activity: all unknown;
 //  2. multisport parent: all unknown (aggregated from the children);
-//  3. pool swim (water sport without GPS): all unknown;
+//  3. water sport without GPS (water_no_gps; a pool swim, or open water
+//     with the receiver under water): all unknown;
 //  4. open-water swim: distance and moving time hint-only, elevation
 //     unknown;
 //  5. virtual or indoor: distance and elevation unknown, moving time
@@ -100,7 +101,7 @@ func Eligible(e EligibilityInput) Eligibility {
 	case e.MultisportParent:
 		return all(EligibilityUnknown, EligReasonMultisportParent)
 	case e.WaterSport && noGPS:
-		return all(EligibilityUnknown, EligReasonPoolSwim)
+		return all(EligibilityUnknown, EligReasonWaterNoGPS)
 	case e.OpenWater:
 		hint := MetricEligibility{Status: EligibilityHintOnly, Reason: EligReasonOpenWater}
 		return Eligibility{Distance: hint, Elevation: unknown(EligReasonOpenWater), MovingTime: hint}

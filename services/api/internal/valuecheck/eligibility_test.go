@@ -28,7 +28,7 @@ func TestEligible(t *testing.T) {
 		{"no GPS with altitude", with(func(e *EligibilityInput) { e.GPSCoverage = 0.19 }), U, C, U, EligReasonNoGPS},
 		{"no GPS without altitude", with(func(e *EligibilityInput) { e.GPSCoverage = 0; e.HasAltitude = false }), U, U, U, EligReasonNoGPS},
 		{"GPS coverage at the threshold", with(func(e *EligibilityInput) { e.GPSCoverage = minGPSCoverage }), C, C, C, ""},
-		{"pool swim", with(func(e *EligibilityInput) { e.WaterSport = true; e.GPSCoverage = 0 }), U, U, U, EligReasonPoolSwim},
+		{"water sport without GPS", with(func(e *EligibilityInput) { e.WaterSport = true; e.GPSCoverage = 0 }), U, U, U, EligReasonWaterNoGPS},
 		{"open-water swim", with(func(e *EligibilityInput) { e.WaterSport = true; e.OpenWater = true }), H, U, H, EligReasonOpenWater},
 		{"water sport with GPS (paddling)", with(func(e *EligibilityInput) { e.WaterSport = true }), C, C, C, ""},
 		{"multisport parent", with(func(e *EligibilityInput) { e.MultisportParent = true }), U, U, U, EligReasonMultisportParent},
