@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity } from '@/api/types'
 import type { ValueCheck, ValueMetricState, ValueSource } from '@/api/valueCheck'
@@ -126,42 +126,102 @@ function valueCheck(sources: {
   }
 }
 
+const tile = (label: string) => screen.getByText(label).closest('div.rounded-lg') as HTMLElement
+
 describe('StatsGrid value sources', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
   })
 
-  it('shows no badge for imported values or without a value check', () => {
+  it('shows no marker for imported values or without a value check', () => {
     const { rerender } = render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} />)
-    expect(screen.queryByText('computed')).not.toBeInTheDocument()
-    expect(screen.queryByText('DEM')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-review]')).toBeNull()
     rerender(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={null} />)
-    expect(screen.queryByText('computed')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-review]')).toBeNull()
   })
 
-  it('marks distance, ascent, descent and moving time from another source as computed', () => {
+  it('marks distance, elevation (once, at the ascent) and moving time from another source with the source', () => {
     render(
       <StatsGrid
         activity={activity({ moving_time_s: 3000 })}
         valueCheck={valueCheck({ distance: 'gps', elevation: 'recording', moving_time: 'recording' })}
       />,
     )
-    const badges = screen.getAllByText('computed')
-    expect(badges).toHaveLength(4)
-    expect(badges.map(b => b.getAttribute('title'))).toEqual([
-      'GPS recording',
-      'Computed from the recording',
-      'Recorded altitude',
-      'Recorded altitude',
-    ])
+    expect(within(tile('Distance')).getByRole('img', { name: 'Computed from the GPS recording' })).toBeInTheDocument()
+    expect(within(tile('Moving time')).getByRole('img', { name: 'Computed from the recording' })).toBeInTheDocument()
+    expect(within(tile('Ascent')).getByRole('img', { name: 'Computed from the recording' })).toBeInTheDocument()
+    expect(within(tile('Descent')).queryByRole('img')).toBeNull()
+    expect(screen.queryByText('computed')).not.toBeInTheDocument()
   })
 
-  it('takes the DEM badge from the value check', () => {
-    const { rerender } = render(<StatsGrid activity={activity()} valueCheck={valueCheck({})} />)
-    expect(screen.queryByText('DEM')).not.toBeInTheDocument()
-    rerender(<StatsGrid activity={activity()} valueCheck={valueCheck({ elevation: 'dem' })} />)
-    expect(screen.getByText('DEM')).toBeInTheDocument()
-    expect(screen.queryByText('computed')).not.toBeInTheDocument()
+  it('names the elevation model for a DEM value and the matching recording for a group value', () => {
+    const { rerender } = render(<StatsGrid activity={activity()} valueCheck={valueCheck({ elevation: 'dem' })} />)
+    expect(within(tile('Ascent')).getByRole('img', { name: 'Computed with the elevation model (DEM)' })).toBeVisible()
+    rerender(<StatsGrid activity={activity()} valueCheck={valueCheck({ distance: 'group' })} />)
+    expect(within(tile('Distance')).getByRole('img', { name: 'Taken from the matching recording' })).toBeVisible()
+  })
+
+  it('names an automatic correction with its source', () => {
+    const vc = valueCheck({ distance: 'gps' })
+    vc.distance = { ...vc.distance, decision: { source: 'gps', origin: 'auto' }, review_state: 'open' }
+    render(<StatsGrid activity={activity()} valueCheck={vc} />)
+    const marker = within(tile('Distance')).getByRole('img', {
+      name: 'Corrected automatically: Computed from the GPS recording',
+    })
+    expect(marker).toHaveAttribute('data-review', 'correction')
+  })
+
+  it('makes the markers buttons that open the dialog at their metric when it can be opened', () => {
+    const onOpen = vi.fn()
+    const vc = valueCheck({ distance: 'gps', elevation: 'recording', moving_time: 'recording' })
+    render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={vc} onOpenValueReview={onOpen} />)
+    expect(screen.queryByRole('img')).toBeNull()
+    fireEvent.click(within(tile('Distance')).getByRole('button', { name: 'Computed from the GPS recording' }))
+    fireEvent.click(within(tile('Ascent')).getByRole('button', { name: 'Computed from the recording' }))
+    fireEvent.click(within(tile('Moving time')).getByRole('button', { name: 'Computed from the recording' }))
+    expect(onOpen.mock.calls).toEqual([['distance'], ['elevation'], ['moving_time']])
+  })
+})
+
+describe('StatsGrid tile labels', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+
+  it('opens the dialog at the metric from the label of distance, ascent and moving time, also without a marker', () => {
+    const onOpen = vi.fn()
+    render(
+      <StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} onOpenValueReview={onOpen} />,
+    )
+    expect(document.querySelector('[data-review]')).toBeNull()
+    fireEvent.click(within(tile('Distance')).getByRole('button', { name: 'Correct values: Distance' }))
+    fireEvent.click(within(tile('Ascent')).getByRole('button', { name: 'Correct values: Ascent' }))
+    fireEvent.click(within(tile('Moving time')).getByRole('button', { name: 'Correct values: Moving time' }))
+    expect(onOpen.mock.calls).toEqual([['distance'], ['elevation'], ['moving_time']])
+  })
+
+  it('keeps the other labels plain and has no label button without a value check or a way to open the dialog', () => {
+    const onOpen = vi.fn()
+    const { rerender } = render(
+      <StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} onOpenValueReview={onOpen} />,
+    )
+    expect(within(tile('Duration')).queryByRole('button')).toBeNull()
+    rerender(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={null} onOpenValueReview={onOpen} />)
+    expect(screen.queryByRole('button')).toBeNull()
+    rerender(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} />)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('is reachable by keyboard next to the marker, which keeps its own button', () => {
+    const onOpen = vi.fn()
+    const vc = valueCheck({ distance: 'gps' })
+    render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={vc} onOpenValueReview={onOpen} />)
+    const buttons = within(tile('Distance')).getAllByRole('button')
+    expect(buttons.map(b => b.getAttribute('aria-label'))).toEqual([
+      'Correct values: Distance',
+      'Computed from the GPS recording',
+    ])
+    expect(buttons.every(b => b.tabIndex === 0)).toBe(true)
   })
 })
 
@@ -169,8 +229,6 @@ describe('StatsGrid value check markers', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
   })
-
-  const tile = (label: string) => screen.getByText(label).closest('div.rounded-lg') as HTMLElement
 
   it('shows no marker while nothing is open or running', () => {
     render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} />)
@@ -187,9 +245,11 @@ describe('StatsGrid value check markers', () => {
     }
     render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={vc} />)
 
-    const distance = within(tile('Distance')).getByRole('img', { name: 'Corrected automatically' })
-    expect(distance).toHaveAttribute('title', 'Corrected automatically')
-    expect(distance.querySelector('.border-accent-DEFAULT')).not.toBeNull()
+    const distance = within(tile('Distance')).getByRole('img', {
+      name: 'Corrected automatically: Computed from the GPS recording',
+    })
+    expect(distance).toHaveAttribute('title', 'Corrected automatically: Computed from the GPS recording')
+    expect(distance.querySelector('svg')).not.toBeNull()
     const moving = within(tile('Moving time')).getByRole('img', { name: 'Value looks implausible' })
     expect(moving.querySelector('.bg-amber-600')).not.toBeNull()
     // Elevation covers ascent and descent: one marker, at the ascent.
@@ -230,7 +290,7 @@ describe('StatsGrid value check markers', () => {
     expect(screen.queryByText('Descent')).not.toBeInTheDocument()
   })
 
-  it('carries the DEM label to the descent when the ascent tile is hidden', () => {
+  it('carries the source marker to the descent when the ascent tile is hidden', () => {
     render(
       <StatsGrid
         activity={activity({ elevation_gain_m: 300, lift_ascent_m: 300, elevation_loss_m: 120 })}
@@ -238,7 +298,31 @@ describe('StatsGrid value check markers', () => {
       />,
     )
     expect(screen.queryByText('Ascent')).not.toBeInTheDocument()
-    expect(within(tile('Descent')).getByText('DEM')).toBeInTheDocument()
+    expect(
+      within(tile('Descent')).getAllByRole('img', { name: 'Computed with the elevation model (DEM)' }),
+    ).toHaveLength(1)
+  })
+
+  it('marks a preliminary finding of an unchecked activity with the amber dot', () => {
+    const vc = valueCheck({})
+    vc.distance = {
+      ...vc.distance,
+      verdict: null,
+      preliminary: { verdict: 'impossible', reason_code: 'dist_lower_bound', suggested: { source: 'gps' } },
+    }
+    render(<StatsGrid activity={activity()} valueCheck={vc} />)
+    const marker = within(tile('Distance')).getByRole('img', { name: 'Not checked yet: value looks implausible' })
+    expect(marker.querySelector('.bg-amber-600')).not.toBeNull()
+    expect(marker).toHaveAttribute('data-review', 'preliminary')
+  })
+
+  it('opens the dialog from the amber dot', () => {
+    const onOpen = vi.fn()
+    const vc = valueCheck({})
+    vc.moving_time = { ...vc.moving_time, verdict: 'notable', review_state: 'open' }
+    render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={vc} onOpenValueReview={onOpen} />)
+    fireEvent.click(within(tile('Moving time')).getByRole('button', { name: 'Value looks implausible' }))
+    expect(onOpen).toHaveBeenCalledWith('moving_time')
   })
 
   it('marks a failed change in red', () => {

@@ -1,12 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Activity } from '@/api/types'
 import type { ValueCheck, ValueMetricState, ValueTransition } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
-import { DataCorrectionsSection } from './DataCorrections'
 import { ValueReviewSummary } from './ValueReviewSummary'
 
 vi.mock('@/api/client', async importOriginal => ({
@@ -45,6 +41,12 @@ function metric(overrides: Partial<ValueMetricState> = {}): ValueMetricState {
 }
 
 const GPS = { source: 'gps' as const, value: 17240, quality: { tier: 'good' as const } }
+const PRELIMINARY = {
+  verdict: 'impossible' as const,
+  reason_code: 'dist_lower_bound',
+  reason_params: { file_value: 12130, lower_bound_m: 13000 },
+  suggested: { source: 'gps' as const },
+}
 const hint = (overrides: Partial<ValueMetricState> = {}) =>
   metric({ candidates: [GPS], verdict: 'notable', reason_code: 'dist_differs', review_state: 'open', ...overrides })
 const auto = (origin: 'auto' | 'device_rule' = 'auto') =>
@@ -82,49 +84,17 @@ function check(overrides: Partial<ValueCheck> = {}): ValueCheck {
   }
 }
 
-const ACTIVITY = {
-  id: 'act-0001',
-  user_id: 'user-1',
-  title: 'Synthetic hike',
-  sport_type: 'hiking',
-  sub_type: null,
-  is_electric: false,
-  is_virtual: false,
-  is_commute: false,
-  is_indoor: false,
-  exclude_from_heatmap: false,
-  exclude_from_stats: false,
-  started_at: '2026-01-02T08:00:00Z',
-  elapsed_time_s: 20000,
-  distance_m: 17240,
-  elevation_gain_m: 745,
-  elevation_loss_m: 855,
-  tags: [],
-  visibility: 'private',
-  enrichment_status: 'complete',
-  needs_classification: false,
-  has_gps: true,
-  created_at: '2026-01-02T12:00:00Z',
-  updated_at: '2026-01-02T12:00:00Z',
-  recording_device_id: null,
-} as Activity
+const onOpen = vi.fn()
 
-function renderSummary(vc: ValueCheck, withSection = false) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>
-        <ValueReviewSummary valueCheck={vc} />
-        {withSection && <DataCorrectionsSection activity={ACTIVITY} valueCheck={vc} />}
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+function renderSummary(vc: ValueCheck) {
+  return render(<ValueReviewSummary valueCheck={vc} onOpen={onOpen} />)
 }
 
-const line = () => screen.getByRole('link').closest('p') as HTMLElement
+const line = () => screen.getByRole('button').closest('p') as HTMLElement
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
+  onOpen.mockReset()
 })
 
 afterEach(() => {
@@ -137,24 +107,52 @@ describe('ValueReviewSummary', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('counts the open items in one plain line with one link', () => {
+  it('counts several open items in one plain line with one button', () => {
     renderSummary(check({ distance: auto(), elevation: hint(), moving_time: hint() }))
     expect(line()).toHaveTextContent('2 values look implausible · 1 corrected automatically Review')
     expect(line().className).not.toMatch(/bg-|border/)
-    expect(line().querySelectorAll('button')).toHaveLength(0)
-    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    expect(screen.queryByRole('link')).toBeNull()
   })
 
-  it('uses the singular and names device-rule corrections and fallbacks apart', () => {
+  it('names the value of a single finding instead of counting it', () => {
+    renderSummary(check({ distance: hint({ suggested: { source: 'gps' } }) }))
+    expect(line()).toHaveTextContent('Distance looks implausible: 12.1 km, suggested 17.2 km Review')
+  })
+
+  it('names a single finding without a suggestion', () => {
+    renderSummary(check({ distance: hint() }))
+    expect(line()).toHaveTextContent('Distance looks implausible: 12.1 km Review')
+  })
+
+  it('names a single preliminary finding of an activity that was not checked yet', () => {
+    renderSummary(check({ distance: metric({ candidates: [GPS], preliminary: PRELIMINARY }) }))
+    expect(line()).toHaveTextContent('Distance: not checked yet, 12.1 km looks implausible, suggested 17.2 km Review')
+  })
+
+  it('counts several preliminary findings apart from hints', () => {
     renderSummary(
       check({
-        distance: auto('device_rule'),
-        elevation: metric({ fallback: true, review_state: 'open', reason_code: 'dem_unavailable' }),
+        distance: metric({ candidates: [GPS], preliminary: PRELIMINARY }),
+        elevation: metric({ preliminary: { ...PRELIMINARY, suggested: null } }),
         moving_time: hint(),
       }),
     )
     expect(line()).toHaveTextContent(
-      '1 value looks implausible · 1 chosen source not available · 1 corrected by a device rule',
+      'Moving time looks implausible: 3h 22min · 2 values look implausible (not checked yet) Review',
+    )
+  })
+
+  it('names device-rule corrections and fallbacks apart', () => {
+    renderSummary(
+      check({
+        distance: auto('device_rule'),
+        elevation: metric({ fallback: true, review_state: 'open', reason_code: 'dem_unavailable' }),
+        moving_time: auto(),
+      }),
+    )
+    expect(line()).toHaveTextContent(
+      '1 chosen source not available · 1 corrected automatically · 1 corrected by a device rule',
     )
   })
 
@@ -184,30 +182,7 @@ describe('ValueReviewSummary', () => {
         elevation: metric({ transition: transition({ state: 'failed', failed_code: 'coverage_partial' }) }),
       }),
     )
-    expect(line()).toHaveTextContent('Elevation could not be changed · 1 value looks implausible')
-  })
-
-  it('the link scrolls to the source selection and focuses the first affected group', () => {
-    const scrolled: Element[] = []
-    const original = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this)
-    }
-    try {
-      renderSummary(check({ elevation: hint({ candidates: [] }), moving_time: auto() }), true)
-      const link = screen.getByRole('link', { name: /Review/ })
-      expect(link).toHaveAttribute('href', '#value-check-corrections')
-      const click = new MouseEvent('click', { bubbles: true, cancelable: true })
-      fireEvent(link, click)
-      expect(click.defaultPrevented).toBe(true)
-      const group = document.getElementById('value-check-group-elevation')
-      expect(document.activeElement).toBe(group)
-      expect(scrolled).toHaveLength(1)
-      // jsdom has no layout: the section heading counts as visible together with the group.
-      expect(scrolled[0]).toBe(document.getElementById('value-check-corrections'))
-    } finally {
-      Element.prototype.scrollIntoView = original
-    }
+    expect(line()).toHaveTextContent('Elevation could not be changed · Distance looks implausible: 12.1 km')
   })
 
   it.each([
@@ -225,16 +200,50 @@ describe('ValueReviewSummary', () => {
       () => check({ distance: auto(), moving_time: hint({ effective_value: 9973, file_value: 9973 }) }),
       'moving_time',
     ],
-  ])('the link focuses the metric of the first listed part: %s', (_name, vc, expected) => {
-    renderSummary(vc(), true)
-    fireEvent.click(screen.getByRole('link', { name: /Review/ }))
-    expect(document.activeElement).toBe(document.getElementById(`value-check-group-${expected}`))
+    ['the recompute alone', () => check({ recompute_pending: true }), null],
+  ])('the button opens the dialog at the metric of the first listed part: %s', (_name, vc, expected) => {
+    renderSummary(vc())
+    fireEvent.click(screen.getByRole('button', { name: /Review/ }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledWith(expected)
   })
 
-  it('the link keeps its default when the section is not on the page', () => {
+  it('marks the button as opening a dialog', () => {
     renderSummary(check({ distance: auto() }))
-    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
-    fireEvent(screen.getByRole('link', { name: /Review/ }), click)
-    expect(click.defaultPrevented).toBe(false)
+    expect(screen.getByRole('button', { name: /Review/ })).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+})
+
+describe('ValueReviewSummary when status polling stopped', () => {
+  const refreshStatus = vi.fn()
+
+  it('says the status is stale and refreshes it', () => {
+    render(<ValueReviewSummary valueCheck={check()} onOpen={onOpen} polling={{ stopped: true, refreshStatus }} />)
+    const p = screen.getByText(/The status is no longer updated automatically/)
+    expect(p).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }))
+    expect(refreshStatus).toHaveBeenCalledTimes(1)
+    // Nothing open: no link to the dialog.
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+  })
+
+  it('adds the stale status after the open findings', () => {
+    render(
+      <ValueReviewSummary
+        valueCheck={check({ distance: hint() })}
+        onOpen={onOpen}
+        polling={{ stopped: true, refreshStatus }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Review' }).closest('p')).toHaveTextContent(
+      'Distance looks implausible: 12.1 km Review · The status is no longer updated automatically Refresh status',
+    )
+  })
+
+  it('renders nothing while polling runs and nothing is open', () => {
+    const { container } = render(
+      <ValueReviewSummary valueCheck={check()} onOpen={onOpen} polling={{ stopped: false, refreshStatus }} />,
+    )
+    expect(container).toBeEmptyDOMElement()
   })
 })

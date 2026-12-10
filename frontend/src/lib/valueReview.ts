@@ -4,6 +4,7 @@ import {
   type ValueCheck,
   type ValueMetricName,
   type ValueMetricState,
+  type ValuePreliminary,
   type ValueTransition,
 } from '@/api/valueCheck'
 import { metricKey } from '@/lib/valueCheckLabels'
@@ -17,6 +18,7 @@ export type ValueReviewItem =
   | { kind: 'fallback'; metric: ValueMetricName; state: ValueMetricState }
   | { kind: 'correction'; metric: ValueMetricName; state: ValueMetricState }
   | { kind: 'hint'; metric: ValueMetricName; state: ValueMetricState }
+  | { kind: 'preliminary'; metric: ValueMetricName; state: ValueMetricState; preliminary: ValuePreliminary }
 
 export type ValueReviewKind = ValueReviewItem['kind']
 
@@ -32,6 +34,10 @@ export function valueReviewItem(metric: ValueMetricName, state: ValueMetricState
   if (tr?.split && tr.state === 'failed') return { kind: 'splitFailed', metric, transition: tr }
   if (tr?.state === 'pending') return { kind: 'pending', metric }
   if (tr?.state === 'failed') return { kind: 'failed', metric, transition: tr }
+  // Not checked so far: the finding is computed on read and stored nowhere.
+  if (state.review_state == null && state.preliminary) {
+    return { kind: 'preliminary', metric, state, preliminary: state.preliminary }
+  }
   if (state.review_state !== 'open') return null
   if (state.fallback) return { kind: 'fallback', metric, state }
   if (state.decision && (state.decision.origin === 'auto' || state.decision.origin === 'device_rule')) {
@@ -80,6 +86,8 @@ export function valueReviewLabel(t: TFunction, item: ValueReviewItem): string {
       return t(`valueCheck.marker.${correctionKind(item.state)}`)
     case 'hint':
       return t('valueCheck.marker.hint')
+    case 'preliminary':
+      return t('valueCheck.marker.preliminary')
   }
 }
 
@@ -96,38 +104,29 @@ export function valueReviewTone(kind: ValueReviewKind): ValueReviewTone {
       return 'error'
     case 'fallback':
     case 'hint':
+    case 'preliminary':
       return 'warning'
     case 'correction':
       return 'correction'
   }
 }
 
-/** Element id of the source selection section ("Datenkorrekturen"). */
-export const VALUE_REVIEW_SECTION_ID = 'value-check-corrections'
-
 /** Element id of one metric group in the source selection. */
 export const valueReviewGroupId = (metric: ValueMetricName) => `value-check-group-${metric}`
 
-/** Space kept above a scrolled-to element for the sticky page header (`scroll-mt-20`). */
-const SCROLL_MARGIN_PX = 80
+const HASH_PREFIX = '#value-check'
+// Anchor of the former "Datenkorrekturen" section: links to it open the dialog.
+const LEGACY_HASH = '#value-check-corrections'
+
+/** URL hash that opens the value corrections dialog, at `metric` when given. */
+export const valueReviewHash = (metric: ValueMetricName | null) => (metric ? `${HASH_PREFIX}-${metric}` : HASH_PREFIX)
 
 /**
- * Scrolls to the source selection and moves the focus to the group of
- * `metric` (or to the section without a metric). The section's heading stays
- * in view when the group fits below it; otherwise the group itself is
- * scrolled to the top. Returns false when the section is not on the page.
+ * The dialog a URL hash asks for: `null` when it asks for none, else the
+ * metric to start at (`null` for the dialog as a whole).
  */
-export function revealValueReview(metric: ValueMetricName | null): boolean {
-  const section = document.getElementById(VALUE_REVIEW_SECTION_ID)
-  if (!section) return false
-  const target = (metric && document.getElementById(valueReviewGroupId(metric))) || section
-  const fits =
-    target.getBoundingClientRect().bottom - section.getBoundingClientRect().top + SCROLL_MARGIN_PX <= window.innerHeight
-  const reduce =
-    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const scrollTarget = fits ? section : target
-  // jsdom has no scrollIntoView.
-  scrollTarget.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
-  target.focus({ preventScroll: true })
-  return true
+export function parseValueReviewHash(hash: string): { metric: ValueMetricName | null } | null {
+  if (hash === HASH_PREFIX || hash === LEGACY_HASH) return { metric: null }
+  const metric = VALUE_METRICS.find(m => hash === valueReviewHash(m))
+  return metric ? { metric } : null
 }

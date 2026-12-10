@@ -337,6 +337,24 @@ describe('useActivityValueCheck status polling', () => {
     expect(server.statusCalls).toBe(afterRefresh + 1)
   })
 
+  it('does not refetch the full read because the status cannot report the preliminary assessment', async () => {
+    server.full = check({
+      distance: metric({ transition: pending() }),
+      elevation: metric({
+        preliminary: {
+          verdict: 'impossible',
+          reason_code: 'elevation_gain_impossible',
+          suggested: { source: 'recording' },
+        },
+      }),
+    })
+    const qc = newClient()
+    renderHook(() => usePage('a1'), { wrapper: wrapperFor(qc) })
+    await advance(30_000)
+    expect(server.statusCalls).toBeGreaterThan(5)
+    expect(server.fullCalls).toBe(1)
+  })
+
   it('refetches the full value check once per status change', async () => {
     const before = check({ distance: metric({ transition: pending() }), recompute_pending: true })
     server.full = before

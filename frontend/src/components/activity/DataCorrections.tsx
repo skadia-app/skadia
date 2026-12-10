@@ -11,6 +11,7 @@ import {
   type ValueMetricState,
   type ValuePolicy,
   type ValueSource,
+  type ValueSuggestion,
 } from '@/api/valueCheck'
 import { DeviceRuleOffer } from '@/components/activity/DeviceRuleOffer'
 import { QualityPill } from '@/components/activity/QualityPill'
@@ -20,6 +21,7 @@ import { useValueCheckPolling, useValueDecision } from '@/hooks/useActivityValue
 import { cn } from '@/lib/utils'
 import {
   findCandidate,
+  findingHeading,
   groupMemberName,
   offeredDevicePolicy,
   type UserDecisionAction,
@@ -44,7 +46,6 @@ import {
 } from '@/lib/valueSourceOptions'
 import {
   correctionKind,
-  VALUE_REVIEW_SECTION_ID,
   type ValueReviewItem,
   valueReviewGroupId,
   valueReviewItem,
@@ -60,15 +61,17 @@ interface DataCorrectionsSectionProps {
   recordingGroup?: RecordingGroup | null
 }
 
-const sectionBox =
-  'scroll-mt-20 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT'
+const blockList =
+  'divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800'
 
 /**
  * Source of distance, elevation and moving time per activity: the imported
  * value, the values computed from the recording, the matching recording of
  * the group, and the elevation model. Each metric group starts with what the
- * value check found or is changing (correction, hint, running or failed
- * change) and its actions; the summary line at the metrics links here.
+ * value check found or is changing (correction, hint, preliminary finding,
+ * running or failed change) and its actions. It is the body of the values and
+ * sources dialog (`DataCorrectionsDialog`), which the metrics' menu entry,
+ * markers and summary line open.
  * Selecting an option only marks it; the apply button below the group
  * stores the user decision, so stepping through the radios with the arrow
  * keys saves nothing and starts no job. The elevation model and the recorded
@@ -282,8 +285,6 @@ function SourceSelector({
   })).filter(g => g.options.length > 1 || g.item)
   const runningGroup = groups.some(g => g.item?.kind === 'pending' || g.item?.kind === 'split')
 
-  if (groups.length === 0 && !valueCheck.recompute_pending && !polling.stopped) return null
-
   // After a user decision: offer the matching device rule once per metric.
   // Each request carries its own callback, so the offer of a metric whose
   // request ends first survives another metric's request.
@@ -394,6 +395,29 @@ function SourceSelector({
       )
     const fileValue = (s: ValueMetricState) =>
       s.file_value == null ? t(sourceKey(m, 'file', null)) : fmt.value(m, s.file_value)
+    // The suggestion of a finding (hint or preliminary) when a candidate
+    // backs it; adds the descent line when the suggestion has a descent.
+    const findingSuggestion = (
+      f: Extract<ValueReviewItem, { kind: 'hint' | 'preliminary' }>,
+    ): ValueSuggestion | null => {
+      const s = f.state
+      const sug = f.kind === 'hint' ? s.suggested : f.preliminary.suggested
+      const candidate = sug ? findCandidate(s, sug.source, sug.source_activity_id) : undefined
+      if (candidate && s.file_loss_value != null && candidate.loss_value != null) {
+        lines.push(
+          t('valueCheck.notice.lossLine', {
+            from: fmt.value(m, s.file_loss_value),
+            to: fmt.value(m, candidate.loss_value),
+          }),
+        )
+      }
+      return sug && candidate ? sug : null
+    }
+    // Selects the suggested option and applies it in one step.
+    const applyButton = (label: string, sug: ValueSuggestion) =>
+      button(primaryButtonXs, 'apply', label, () =>
+        putSource(m, options, sug.source, sug.source_activity_id, { kind: 'choose', source: sug.source }),
+      )
     const confirmButton = () =>
       button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
         request(m, '')
@@ -508,37 +532,24 @@ function SourceSelector({
         )
         break
       }
+      case 'preliminary': {
+        // Computed on read, stored nowhere: applying the suggestion is the user's own decision.
+        const p = item.preliminary
+        heading = findingHeading(t, fmt, item)
+        const sug = findingSuggestion(item)
+        lines.push(t(reasonKey(p.reason_code, p.reason_params), fmt.reasonParams(m, p.reason_params)))
+        lines.push(t('valueCheck.notice.preliminaryNote'))
+        withLift = true
+        if (sug) actions.push(applyButton(t('valueCheck.notice.actions.applySuggestion'), sug))
+        break
+      }
       case 'hint': {
         const s = item.state
-        const sug = s.suggested
-        const candidate = sug ? findCandidate(s, sug.source, sug.source_activity_id) : undefined
-        if (sug && candidate) {
-          heading = t('valueCheck.notice.title.hint', {
-            metric: metricName,
-            from: fileValue(s),
-            to: fmt.value(m, candidate.value),
-          })
-          if (s.file_loss_value != null && candidate.loss_value != null) {
-            lines.push(
-              t('valueCheck.notice.lossLine', {
-                from: fmt.value(m, s.file_loss_value),
-                to: fmt.value(m, candidate.loss_value),
-              }),
-            )
-          }
-        } else {
-          heading = t('valueCheck.notice.title.hintNoSuggestion', { metric: metricName, from: fileValue(s) })
-        }
+        heading = findingHeading(t, fmt, item)
+        const sug = findingSuggestion(item)
         lines.push(reasonText(m, s))
         withLift = true
-        if (sug && candidate) {
-          // Selects the suggested option and applies it in one step.
-          actions.push(
-            button(primaryButtonXs, 'apply', t('valueCheck.notice.actions.apply'), () =>
-              putSource(m, options, sug.source, sug.source_activity_id, { kind: 'choose', source: sug.source }),
-            ),
-          )
-        }
+        if (sug) actions.push(applyButton(t('valueCheck.notice.actions.apply'), sug))
         // One PUT closes the hint: a user decision needs no acknowledgement.
         actions.push(
           button(secondaryButtonXs, 'ignore', t('valueCheck.notice.actions.ignore'), () =>
@@ -578,137 +589,132 @@ function SourceSelector({
   }
 
   return (
-    <section
-      id={VALUE_REVIEW_SECTION_ID}
-      tabIndex={-1}
-      aria-labelledby={`${VALUE_REVIEW_SECTION_ID}-title`}
-      className={sectionBox}
-    >
-      <div className="px-4 py-3 bg-neutral-50 dark:bg-neutral-900/60 border-b border-neutral-200 dark:border-neutral-800">
-        <h3
-          id={`${VALUE_REVIEW_SECTION_ID}-title`}
-          className="text-sm font-semibold text-neutral-700 dark:text-neutral-300"
-        >
-          {t('activityDetail.dataCorrections.title')}
-        </h3>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('valueCheck.selector.title')}</p>
-      </div>
-      <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-        {groups.map(({ metric, state, item, options }) => {
-          const tr = state.transition
-          const pendingTransition = tr?.state === 'pending'
-          const inFlight = decision.pendingMetrics.has(metric)
-          const locked = state.split_pending || pendingTransition || inFlight
-          const markedOption = options.find(o => o.key === marked[metric] && !isSelected(state, o)) ?? null
-          // Spinner on the option the change goes to.
-          const spinnerKey = inFlight
-            ? (requested[metric] ?? null)
-            : pendingTransition
-              ? (options.find(o => o.source === (tr.clear ? 'file' : tr.target_source))?.key ?? null)
-              : null
-          const legendId = `value-source-${metric}-legend`
-          // Notes for a metric without a state line (whose lines carry them otherwise).
-          const notes: ReactNode[] = []
-          if (state.fallback && !item) {
-            // Acknowledged fallback: the imported value still applies.
-            notes.push(
-              <p key="fallback" className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {reasonText(metric, state)}
-              </p>,
-            )
-          }
-          const lift = fmt.liftNote(activity, metric)
-          const liftInState = item?.kind === 'fallback' || item?.kind === 'correction' || item?.kind === 'hint'
-          if (lift && !liftInState) notes.push(<p key="lift">{lift}</p>)
+    <div className="space-y-3">
+      {groups.length === 0 && (
+        <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800/50 dark:text-neutral-400">
+          {t('valueCheck.selector.nothingToChoose')}
+        </p>
+      )}
+      {groups.length > 0 && (
+        <div className={blockList}>
+          {groups.map(({ metric, state, item, options }) => {
+            const tr = state.transition
+            const pendingTransition = tr?.state === 'pending'
+            const inFlight = decision.pendingMetrics.has(metric)
+            const locked = state.split_pending || pendingTransition || inFlight
+            const markedOption = options.find(o => o.key === marked[metric] && !isSelected(state, o)) ?? null
+            // Spinner on the option the change goes to.
+            const spinnerKey = inFlight
+              ? (requested[metric] ?? null)
+              : pendingTransition
+                ? (options.find(o => o.source === (tr.clear ? 'file' : tr.target_source))?.key ?? null)
+                : null
+            const legendId = `value-source-${metric}-legend`
+            // Notes for a metric without a state line (whose lines carry them otherwise).
+            const notes: ReactNode[] = []
+            if (state.fallback && !item) {
+              // Acknowledged fallback: the imported value still applies.
+              notes.push(
+                <p key="fallback" className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {reasonText(metric, state)}
+                </p>,
+              )
+            }
+            const lift = fmt.liftNote(activity, metric)
+            const liftInState =
+              item?.kind === 'fallback' ||
+              item?.kind === 'correction' ||
+              item?.kind === 'hint' ||
+              item?.kind === 'preliminary'
+            if (lift && !liftInState) notes.push(<p key="lift">{lift}</p>)
 
-          return (
-            // Focus target of the summary link; the fieldset below names the group once.
-            <div
-              key={metric}
-              id={valueReviewGroupId(metric)}
-              tabIndex={-1}
-              className="scroll-mt-20 px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4"
-              data-metric={metric}
-            >
-              <div id={legendId} className="pb-2 text-sm font-medium text-neutral-800 dark:text-neutral-200 sm:pt-1.5">
-                {t(metricKey(metric))}
-              </div>
-              <div className="min-w-0 space-y-1">
-                {item && renderState(item, options, inFlight, !markedOption)}
-                {/* Not `disabled` while locked: that would drop the keyboard focus
-                    to the page. Locked radios are aria-disabled and ignore changes. */}
-                <fieldset
-                  ref={el => {
-                    groupRefs.current[metric] = el
-                  }}
-                  aria-labelledby={legendId}
-                  aria-busy={locked || undefined}
+            return (
+              // Focus target when the dialog opens at a metric; the fieldset below names the group once.
+              <div
+                key={metric}
+                id={valueReviewGroupId(metric)}
+                tabIndex={-1}
+                className="scroll-mt-4 px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4"
+                data-metric={metric}
+              >
+                <h3
+                  id={legendId}
+                  className="pb-2 text-sm font-semibold text-neutral-800 dark:text-neutral-200 sm:pt-1.5"
                 >
-                  <ul className="space-y-0.5">
-                    {options.map(o => (
-                      <SourceOptionRow
-                        key={o.key}
-                        metric={metric}
-                        option={o}
-                        fileOrigin={state.file_value == null ? null : state.file_origin}
-                        selected={markedOption ? markedOption.key === o.key : isSelected(state, o)}
-                        locked={locked}
-                        spinning={spinnerKey === o.key}
-                        onToggle={() => mark(metric, isSelected(state, o) ? null : o.key)}
-                      />
-                    ))}
-                  </ul>
-                  {markedOption && (inFlight || !locked) && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-2">
-                      <button
-                        type="button"
-                        className={cn(primaryButtonXs, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
-                        aria-disabled={inFlight || undefined}
-                        onClick={() => {
-                          if (!inFlight) choose(metric, markedOption)
-                        }}
-                      >
-                        {applyLabel(metric, markedOption, state)}
-                      </button>
-                      <button
-                        type="button"
-                        className={cn(linkButtonXs, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
-                        aria-disabled={inFlight || undefined}
-                        onClick={() => {
-                          if (!inFlight) mark(metric, null)
-                        }}
-                      >
-                        {t('common.cancel')}
-                      </button>
-                    </div>
+                  {t(metricKey(metric))}
+                </h3>
+                <div className="min-w-0 space-y-1">
+                  {item && renderState(item, options, inFlight, !markedOption)}
+                  {/* Not `disabled` while locked: that would drop the keyboard focus
+                    to the page. Locked radios are aria-disabled and ignore changes. */}
+                  <fieldset
+                    ref={el => {
+                      groupRefs.current[metric] = el
+                    }}
+                    aria-labelledby={legendId}
+                    aria-busy={locked || undefined}
+                  >
+                    <ul className="space-y-0.5">
+                      {options.map(o => (
+                        <SourceOptionRow
+                          key={o.key}
+                          metric={metric}
+                          option={o}
+                          fileOrigin={state.file_value == null ? null : state.file_origin}
+                          selected={markedOption ? markedOption.key === o.key : isSelected(state, o)}
+                          locked={locked}
+                          spinning={spinnerKey === o.key}
+                          onToggle={() => mark(metric, isSelected(state, o) ? null : o.key)}
+                        />
+                      ))}
+                    </ul>
+                    {markedOption && (inFlight || !locked) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-2">
+                        <button
+                          type="button"
+                          className={cn(primaryButtonXs, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
+                          aria-disabled={inFlight || undefined}
+                          onClick={() => {
+                            if (!inFlight) choose(metric, markedOption)
+                          }}
+                        >
+                          {applyLabel(metric, markedOption, state)}
+                        </button>
+                        <button
+                          type="button"
+                          className={cn(linkButtonXs, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
+                          aria-disabled={inFlight || undefined}
+                          onClick={() => {
+                            if (!inFlight) mark(metric, null)
+                          }}
+                        >
+                          {t('common.cancel')}
+                        </button>
+                      </div>
+                    )}
+                  </fieldset>
+                  {notes.length > 0 && (
+                    <div className="space-y-1 px-2 text-xs text-neutral-500 dark:text-neutral-400">{notes}</div>
                   )}
-                </fieldset>
-                {notes.length > 0 && (
-                  <div className="space-y-1 px-2 text-xs text-neutral-500 dark:text-neutral-400">{notes}</div>
-                )}
-                {offers[metric] && deviceId && (
-                  <DeviceRuleOffer
-                    key={`${metric}-${offers[metric]}`}
-                    deviceId={deviceId}
-                    metric={metric}
-                    policy={offers[metric]}
-                    onDismiss={() => dismissOffer(metric)}
-                  />
-                )}
+                  {offers[metric] && deviceId && (
+                    <DeviceRuleOffer
+                      key={`${metric}-${offers[metric]}`}
+                      deviceId={deviceId}
+                      metric={metric}
+                      policy={offers[metric]}
+                      onDismiss={() => dismissOffer(metric)}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-          )
-        })}
-      </div>
+            )
+          })}
+        </div>
+      )}
       {/* Activity-wide states; a stopped poll of a metric change shows in its group. */}
       {(valueCheck.recompute_pending || (polling.stopped && !runningGroup)) && (
-        <div
-          className={cn(
-            'space-y-1 px-4 py-2 text-xs text-neutral-500 dark:text-neutral-400',
-            groups.length > 0 && 'border-t border-neutral-100 dark:border-neutral-800',
-          )}
-        >
+        <div className="space-y-1 text-xs text-neutral-500 dark:text-neutral-400">
           {valueCheck.recompute_pending && (
             <p className="flex items-center gap-2">
               <Spinner className="h-3.5 w-3.5 text-accent-DEFAULT" />
@@ -718,6 +724,6 @@ function SourceSelector({
           {polling.stopped && !runningGroup && <p>{pollingStopped}</p>}
         </div>
       )}
-    </section>
+    </div>
   )
 }

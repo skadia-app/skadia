@@ -2,9 +2,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
 import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
-import { ValueReviewMarker } from '@/components/activity/ValueReviewSummary'
-import { sourceKey } from '@/lib/valueCheckLabels'
-import { valueReviewItem } from '@/lib/valueReview'
+import { hasValueTileMarker, ValueTileMarker } from '@/components/activity/ValueTileMarker'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
@@ -22,8 +20,10 @@ import {
 interface StatsGridProps {
   activity: Activity
   variant?: 'default' | 'overview'
-  /** From useActivityValueCheck: marks values from another source than the imported one. */
+  /** From useActivityValueCheck: marks values from another source than the imported one, and open findings. */
   valueCheck?: ValueCheck | null
+  /** Opens the value corrections dialog at a metric; the markers are plain images without it. */
+  onOpenValueReview?: (metric: ValueMetricName) => void
 }
 
 interface StatItem {
@@ -31,9 +31,10 @@ interface StatItem {
   value: string | null
   /** Smaller secondary value shown below the primary (e.g. speed below pace) */
   secondary?: string
-  badge?: ReactNode
-  /** Value check state marker next to the label. */
+  /** Value check marker next to the label. */
   marker?: ReactNode
+  /** Value check metric the label opens in the corrections dialog. */
+  metric?: ValueMetricName
   title?: string
 }
 
@@ -58,7 +59,7 @@ function formatSignedElevation(
   return `${sign}${formatElevation(meters, options)}`
 }
 
-export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGridProps) {
+export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenValueReview }: StatsGridProps) {
   const { t } = useTranslation()
   const { locale, units } = useUser()
   const unitOptions = { locale: localeForLanguage(locale), units }
@@ -66,73 +67,47 @@ export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGr
   const net = getNetActivityTotals(activity)
   const gain = formatSignedElevation(net.elevationGainM, '+', unitOptions)
   const loss = formatSignedElevation(net.elevationLossM, '−', unitOptions)
-  const isDEM = valueCheck?.elevation.effective_source === 'dem'
 
-  // "computed" label when the effective value comes neither from the file nor
-  // from the elevation model (which keeps its own DEM label); same shape as
-  // the DEM label, in neutral because it marks a source, not a state.
-  const computedBadge = (metric: ValueMetricName): ReactNode => {
+  // Value check marker of a metric: an open finding or running change, or the
+  // source of a value that does not come from the imported file. The reasons
+  // and actions are in the value corrections dialog.
+  const valueMarker = (metric: ValueMetricName): ReactNode => {
     const state = valueCheck?.[metric]
-    if (!state || state.effective_source === 'file' || state.effective_source === 'dem') return undefined
-    const fileOrigin = state.file_value == null ? null : state.file_origin
-    return (
-      <span
-        className="ml-1 text-xs font-normal text-neutral-500 dark:text-neutral-400"
-        title={t(sourceKey(metric, state.effective_source, fileOrigin))}
-      >
-        {t('valueCheck.badge.computed')}
-      </span>
-    )
+    return state && hasValueTileMarker(metric, state) ? (
+      <ValueTileMarker metric={metric} state={state} onOpen={onOpenValueReview} />
+    ) : undefined
   }
-  // Open item or running change of the metric: a small marker next to the
-  // label; the reasons and actions are in the source selection.
-  const reviewMarker = (metric: ValueMetricName): ReactNode => {
-    const state = valueCheck?.[metric]
-    const item = state ? valueReviewItem(metric, state) : null
-    return item ? <ValueReviewMarker item={item} /> : undefined
-  }
-  const elevationBadge = isDEM ? (
-    <span
-      className="text-xs text-emerald-600 dark:text-emerald-400 ml-1 font-normal"
-      title={t('activityStats.demCorrectedElevation')}
-    >
-      DEM
-    </span>
-  ) : (
-    computedBadge('elevation')
-  )
 
-  const elevationMarker = reviewMarker('elevation')
+  const elevationMarker = valueMarker('elevation')
   const ascent = gain ?? (loss == null && elevationMarker ? `+${formatElevation(0, unitOptions)}` : null)
 
   const stats: (StatItem | null)[] = [
     {
       label: t('activityStats.distance'),
       value: formatDistance(net.distanceM, unitOptions),
-      badge: computedBadge('distance'),
-      marker: reviewMarker('distance'),
+      marker: valueMarker('distance'),
+      metric: 'distance',
     },
     { label: t('activityStats.duration'), value: formatDuration(activity.elapsed_time_s ?? 0) },
     {
       label: t('activityStats.movingTime'),
       value: activity.moving_time_s ? formatDuration(activity.moving_time_s) : null,
-      badge: computedBadge('moving_time'),
-      marker: reviewMarker('moving_time'),
+      marker: valueMarker('moving_time'),
+      metric: 'moving_time',
     },
     // One elevation marker: at the ascent, or at the descent when the ascent
     // tile is hidden (no net ascent), so it is shown and announced once. With
     // neither tile to show, a zero ascent stays visible as long as the marker
-    // has something to say. The DEM label follows the marker's tile.
+    // has something to say.
     {
       label: t('activityStats.ascent'),
       value: ascent,
-      badge: elevationBadge,
       marker: ascent ? elevationMarker : undefined,
+      metric: 'elevation',
     },
     {
       label: t('activityStats.descent'),
       value: loss,
-      badge: ascent ? (isDEM ? undefined : computedBadge('elevation')) : elevationBadge,
       marker: ascent ? undefined : elevationMarker,
     },
 
@@ -384,16 +359,25 @@ export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGr
           : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4'
       }
     >
-      {visible.map(({ label, value, secondary, badge, marker, title }) => (
+      {visible.map(({ label, value, secondary, marker, metric, title }) => (
         <div key={label} className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
           <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1 flex items-center gap-1.5">
-            <span title={title}>{label}</span>
+            {metric && onOpenValueReview && valueCheck?.[metric] ? (
+              <button
+                type="button"
+                aria-label={t('valueCheck.tile.openLabel', { metric: label })}
+                aria-haspopup="dialog"
+                className="-mx-1 cursor-pointer rounded px-1 text-left underline-offset-2 transition-colors hover:text-neutral-800 hover:underline hover:decoration-dotted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:hover:text-neutral-200"
+                onClick={() => onOpenValueReview(metric)}
+              >
+                {label}
+              </button>
+            ) : (
+              <span title={title}>{label}</span>
+            )}
             {marker}
           </div>
-          <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-            {value}
-            {badge}
-          </div>
+          <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">{value}</div>
           {secondary && (
             <div className="text-xs text-neutral-400 dark:text-neutral-500 tabular-nums mt-0.5">{secondary}</div>
           )}

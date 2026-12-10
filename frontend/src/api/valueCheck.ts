@@ -58,6 +58,19 @@ export interface ValueSuggestion {
   source_activity_id?: string
 }
 
+/**
+ * Finding of the value check on an activity that has no stored assessment yet
+ * (not checked so far): computed on read, nothing is stored until the user
+ * decides or the activity is checked. Open review entries and the list filter
+ * do not count it.
+ */
+export interface ValuePreliminary {
+  verdict: Extract<ValueVerdict, 'impossible' | 'impossible_unverified' | 'notable'>
+  reason_code: string
+  reason_params?: Record<string, number>
+  suggested: ValueSuggestion | null
+}
+
 export interface ValueDecision {
   source: ValueSource
   origin: ValueOrigin
@@ -78,6 +91,8 @@ export interface ValueMetricState {
   verdict: ValueVerdict | null
   reason_code: string | null
   reason_params?: Record<string, number>
+  /** Optional: older responses carry no preliminary assessment. */
+  preliminary?: ValuePreliminary | null
   decision: ValueDecision | null
   fallback: boolean
   review_state: string | null
@@ -101,6 +116,8 @@ export interface ValueCheck {
 export interface ValueMetricStatus {
   version: number
   transition: ValueTransition | null
+  /** Optional: the status read does not report the preliminary assessment (see `valueCheckFingerprint`). */
+  preliminary?: ValuePreliminary | null
 }
 
 export interface ValueCheckStatus {

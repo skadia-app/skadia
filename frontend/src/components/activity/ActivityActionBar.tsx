@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   RotateCcw,
   SlidersHorizontal,
+  Waypoints,
 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
@@ -31,9 +32,15 @@ import SportConflictModal from '@/components/SportConflictModal'
 
 interface ActivityActionBarProps {
   activity: Activity
+  /**
+   * Opens the value corrections dialog; the menu entry is only there with
+   * it. Passed only with a value check, so the server decides (a multisport
+   * parent has none, whatever its sport type).
+   */
+  onOpenValueSources?: () => void
 }
 
-export default function ActivityActionBar({ activity }: ActivityActionBarProps) {
+export default function ActivityActionBar({ activity, onOpenValueSources }: ActivityActionBarProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -299,6 +306,19 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
               >
                 {t('activityActions.editTrack')}
               </Link>
+            )}
+            {onOpenValueSources && (
+              <button
+                onClick={() => {
+                  setMenuOpen(false)
+                  onOpenValueSources()
+                }}
+                aria-haspopup="dialog"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <Waypoints className="h-4 w-4" />
+                {t('activityActions.valueSources')}
+              </button>
             )}
             {(activity.fusion_memberships?.length ?? 0) > 0 && (
               <button
