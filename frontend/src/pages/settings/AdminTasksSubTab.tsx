@@ -13,6 +13,8 @@ import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import {
   TASK_RUNS_PAGE_SIZE,
+  TASK_SCHEDULES_KEY,
+  TASK_SETTINGS_KEY,
   cancelTaskRun,
   fetchTaskDbJobs,
   fetchTaskRuns,
@@ -64,7 +66,6 @@ import {
 } from '@/lib/taskSchedule'
 import TaskScheduleEditor from './TaskScheduleEditor'
 
-const SCHEDULES_KEY = ['admin-task-schedules'] as const
 const RUNS_KEY = ['admin-task-runs'] as const
 const USER_SCHEDULES_KEY = ['admin-user-task-schedules'] as const
 const DB_JOBS_KEY = ['admin-task-db-jobs'] as const
@@ -1085,7 +1086,7 @@ export default function AdminTasksSubTab() {
 
   const tasksQuery = useQuery({ queryKey: ['admin-tasks'], queryFn: fetchTasks })
   const schedulesQuery = useQuery({
-    queryKey: SCHEDULES_KEY,
+    queryKey: TASK_SCHEDULES_KEY,
     queryFn: () => fetchTaskSchedules('system'),
     refetchInterval: systemPoll,
   })
@@ -1094,7 +1095,7 @@ export default function AdminTasksSubTab() {
     queryFn: fetchTaskWorkers,
     refetchInterval: 30_000,
   })
-  const settingsQuery = useQuery({ queryKey: ['admin-task-settings'], queryFn: fetchTaskSettings })
+  const settingsQuery = useQuery({ queryKey: TASK_SETTINGS_KEY, queryFn: fetchTaskSettings })
 
   const [includeHidden, setIncludeHidden] = useState(false)
   const runsQuery = useInfiniteQuery({
@@ -1181,7 +1182,7 @@ export default function AdminTasksSubTab() {
         type: 'info',
         title: status === 'queued_after_current' ? t('tasks.runNow.queued') : t('tasks.runNow.requested'),
       })
-      void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+      void queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
       void queryClient.invalidateQueries({ queryKey: RUNS_KEY })
     } catch (err) {
       addToast({
@@ -1350,7 +1351,7 @@ export default function AdminTasksSubTab() {
                 affectedFor={affectedFor}
                 fallbackZone={windowZone}
                 onSaved={saved => {
-                  queryClient.setQueryData(['admin-task-settings'], saved)
+                  queryClient.setQueryData(TASK_SETTINGS_KEY, saved)
                 }}
               />
             )}
@@ -1386,10 +1387,10 @@ export default function AdminTasksSubTab() {
           windowApplies={windowAppliesToTask(tasksByKey.get(editing.task_key), tasksByKey)}
           onClose={() => setEditing(null)}
           onSaved={saved => {
-            queryClient.setQueryData<TaskSchedule[]>(SCHEDULES_KEY, prev =>
+            queryClient.setQueryData<TaskSchedule[]>(TASK_SCHEDULES_KEY, prev =>
               prev ? prev.map(s => (s.id === saved.id ? saved : s)) : prev,
             )
-            void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+            void queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
             setEditing(null)
           }}
         />

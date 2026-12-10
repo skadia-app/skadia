@@ -15,6 +15,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import {
   GEODATA_ADMIN_REQUESTS_KEY,
   GEODATA_AREAS_KEY,
@@ -33,7 +34,6 @@ import { areaName, featureList, formatDate } from './geodataLabels'
 
 /** Setting that lets users ask for areas. */
 export const REQUESTS_ENABLED_KEY = 'geodata.requests_enabled'
-const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 
 type Filter = GeoAdminRequestFilter | 'all'
 const FILTERS: readonly Filter[] = ['pending', 'approved', 'declined', 'all']

@@ -78,8 +78,15 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { fetchOSMStatus } from '@/api/osm'
-import { cancelTaskRun, fetchTaskSchedules, fetchTaskSettings } from '@/api/tasks'
+import {
+  TASK_SCHEDULES_KEY,
+  TASK_SETTINGS_KEY,
+  cancelTaskRun,
+  fetchTaskSchedules,
+  fetchTaskSettings,
+} from '@/api/tasks'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { describeTiming } from '@/lib/taskLabels'
@@ -191,7 +198,7 @@ function MaxBBoxEditor() {
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const fieldId = useId()
-  const { data: settings } = useQuery({ queryKey: ['admin-settings'], queryFn: getAdminSettings, staleTime: 60_000 })
+  const { data: settings } = useQuery({ queryKey: ADMIN_SETTINGS_KEY, queryFn: getAdminSettings, staleTime: 60_000 })
   const field = settings?.geodata?.max_bbox_sq_deg
   const [draft, setDraft] = useState<string | null>(null)
   const current = field && field.source !== 'default' ? field.value : ''
@@ -199,7 +206,7 @@ function MaxBBoxEditor() {
   const save = useMutation({
     mutationFn: (v: string) => putAdminSettings({ [MAX_BBOX_KEY]: v === '' ? null : v }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-settings'] })
+      queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
       setDraft(null)
       addToast({ type: 'success', title: t('geodata.defaults.maxBBoxSaved') })
     },
@@ -378,18 +385,18 @@ export default function AdminDataSubTab() {
     queryFn: fetchGeodataDefaults,
   })
   const { data: adminSettings, isPending: settingsPending } = useQuery({
-    queryKey: ['admin-settings'],
+    queryKey: ADMIN_SETTINGS_KEY,
     queryFn: getAdminSettings,
     staleTime: 60_000,
   })
   const maxSqDeg = maxBBoxSqDegFrom(adminSettings)
   const { data: schedules } = useQuery({
-    queryKey: ['admin-task-schedules'],
+    queryKey: TASK_SCHEDULES_KEY,
     queryFn: () => fetchTaskSchedules('system'),
   })
   // Planned changes run at the start of their day in the zone of the tasks.
   const { data: taskSettings } = useQuery({
-    queryKey: ['admin-task-settings'],
+    queryKey: TASK_SETTINGS_KEY,
     queryFn: fetchTaskSettings,
     staleTime: 60_000,
   })
@@ -473,7 +480,7 @@ export default function AdminDataSubTab() {
   const reloadPlanned = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY }),
-      queryClient.invalidateQueries({ queryKey: ['admin-task-schedules'] }),
+      queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY }),
     ])
   const discardMutation = useMutation({
     mutationFn: async (change: GeoPlannedChange) => {
