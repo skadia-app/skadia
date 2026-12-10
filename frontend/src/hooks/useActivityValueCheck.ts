@@ -57,6 +57,8 @@ export const STATUS_POLL_LIMIT_MS = 15 * 60_000
 /** After a 202 the transition may not be visible yet: poll this long regardless. */
 export const EXPECT_CHANGE_WINDOW_MS = 15_000
 export const VALUE_JOB_INTERVAL_MS = 2_000
+/** Result toasts of value jobs carry counts: they stay longer than the default. */
+export const VALUE_RESULT_TOAST_MS = 8_000
 /**
  * How long the value check carried by a detail response counts as current:
  * the detail and the value-check read compute the same thing, so a page load

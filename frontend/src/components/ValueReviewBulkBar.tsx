@@ -14,8 +14,10 @@ import {
   valueErrorCode,
 } from '@/api/valueCheck'
 import { primaryButtonXs, secondaryButtonXs } from '@/components/activity/valueCheckStyles'
+import ConfirmModal from '@/components/ConfirmModal'
 import { Spinner } from '@/components/ui/Spinner'
-import { useValueJob } from '@/hooks/useActivityValueCheck'
+import { VALUE_RESULT_TOAST_MS, useValueJob } from '@/hooks/useActivityValueCheck'
+import { useOpenValueReviewCount } from '@/hooks/useOpenValueReviewCount'
 import { useToast } from '@/lib/toast'
 import { invalidateAfterValueRun } from '@/lib/valueCheckInvalidation'
 import { valueJobQueryKey } from '@/lib/valueCheckQueryKeys'
@@ -32,27 +34,46 @@ const ACTIONS: {
   /** Help text without a selection (every open entry) and with one. */
   help: string
   helpSelected: string
-  /** The one filled button: confirming keeps values the check already set. */
-  primary?: boolean
+  /**
+   * The question asked first: always when the action changes values
+   * (`selected` set), else only for every open entry of the account (no
+   * selection), which the action closes at once.
+   */
+  confirm: { title: string; all: string; allUnknown: string; selected?: string }
 }[] = [
   {
     action: 'acknowledge',
     label: 'valueCheck.list.bulkConfirm',
     help: 'valueCheck.list.bulkConfirmHelp',
     helpSelected: 'valueCheck.list.bulkConfirmHelpSelected',
-    primary: true,
+    confirm: {
+      title: 'valueCheck.list.acknowledgeConfirmTitle',
+      all: 'valueCheck.list.acknowledgeConfirmAll',
+      allUnknown: 'valueCheck.list.acknowledgeConfirmAllUnknown',
+    },
   },
   {
     action: 'apply_suggested',
     label: 'valueCheck.list.bulkApply',
     help: 'valueCheck.list.bulkApplyHelp',
     helpSelected: 'valueCheck.list.bulkApplyHelpSelected',
+    confirm: {
+      title: 'valueCheck.list.applyConfirmTitle',
+      all: 'valueCheck.list.applyConfirmAll',
+      allUnknown: 'valueCheck.list.applyConfirmAllUnknown',
+      selected: 'valueCheck.list.applyConfirmSelected',
+    },
   },
   {
     action: 'ignore',
     label: 'valueCheck.list.bulkIgnore',
     help: 'valueCheck.list.bulkIgnoreHelp',
     helpSelected: 'valueCheck.list.bulkIgnoreHelpSelected',
+    confirm: {
+      title: 'valueCheck.list.ignoreConfirmTitle',
+      all: 'valueCheck.list.ignoreConfirmAll',
+      allUnknown: 'valueCheck.list.ignoreConfirmAllUnknown',
+    },
   },
 ]
 
@@ -72,12 +93,18 @@ interface Props {
  * request carries the ids and the actions sit in the selection bar; without
  * one they cover every open entry of the account, whatever the other list
  * filters are (the request has no filter parameters), and the bar says so.
+ * Applying the suggestions changes values, so it asks first; confirming and
+ * ignoring ask first when they cover every open entry of the account. Each
+ * question names how many activities it covers. Without any open entry the standalone bar is hidden,
+ * but it stays mounted: it reports the end of a job that is still running.
  */
 export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDone }: Props) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const { addToast } = useToast()
   const [starting, setStarting] = useState(false)
+  const [confirming, setConfirming] = useState<(typeof ACTIONS)[number] | null>(null)
+  const { count: openCount, autoCount } = useOpenValueReviewCount()
   const { data: followed } = useQuery<string | null>({
     queryKey: BULK_JOB_KEY,
     queryFn: skipToken,
@@ -137,6 +164,7 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
         type: 'success',
         title: t('valueCheck.list.bulkDone', { count: processed }),
         ...(skipped > 0 ? { message: t('valueCheck.list.bulkSkipped', { count: skipped }) } : {}),
+        duration: VALUE_RESULT_TOAST_MS,
       })
     } else if (errors === 0) {
       addToast({ type: 'info', title: t('valueCheck.list.bulkNone') })
@@ -179,11 +207,18 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
       }
     } finally {
       setStarting(false)
+      setConfirming(null)
     }
   }
 
   const busy = starting || jobId !== null
   const scoped = selectedIds.length > 0
+  // The whole bar has nothing to act on without an open entry (the count is
+  // account-wide, like the all-open actions); a selection keeps its row.
+  const nothingOpen = !embedded && !busy && openCount === 0
+  // Confirming is the suggested step only while automatic corrections are
+  // open; the count is account-wide, so the selection row never highlights.
+  const highlight = (action: ValueBulkAction) => action === 'acknowledge' && !embedded && (autoCount ?? 0) > 0
 
   const actions = (
     <>
@@ -193,20 +228,49 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
           {t('valueCheck.list.bulkRunning')}
         </span>
       )}
-      {ACTIONS.map(({ action, label, help, helpSelected, primary }) => (
-        <div key={action} className="flex max-w-56 flex-col gap-1">
-          <button
-            type="button"
-            onClick={() => void start(action)}
-            disabled={busy}
-            className={primary ? primaryButtonXs : secondaryButtonXs}
-          >
-            {t(label)}
-          </button>
-          <span className="text-xs text-neutral-500 dark:text-neutral-400">{t(scoped ? helpSelected : help)}</span>
-        </div>
-      ))}
+      {ACTIONS.map(a => {
+        const asks = !scoped || a.confirm.selected !== undefined
+        return (
+          <div key={a.action} className="flex max-w-56 flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => (asks ? setConfirming(a) : void start(a.action))}
+              disabled={busy}
+              aria-haspopup={asks ? 'dialog' : undefined}
+              className={highlight(a.action) ? primaryButtonXs : secondaryButtonXs}
+            >
+              {t(a.label)}
+            </button>
+            <span className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t(scoped ? a.helpSelected : a.help)}
+            </span>
+          </div>
+        )
+      })}
     </>
+  )
+
+  // Names the activities the confirmed action covers: the selection, else
+  // every open one (for confirming: every one with an open automatic
+  // correction).
+  const allCount = confirming?.action === 'acknowledge' ? autoCount : openCount
+  const confirmMessage = !confirming
+    ? ''
+    : scoped && confirming.confirm.selected
+      ? t(confirming.confirm.selected, { count: selectedIds.length })
+      : allCount != null
+        ? t(confirming.confirm.all, { count: allCount })
+        : t(confirming.confirm.allUnknown)
+  const confirmDialog = confirming && (
+    <ConfirmModal
+      title={t(confirming.confirm.title)}
+      message={confirmMessage}
+      confirmLabel={t(confirming.label)}
+      confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+      isPending={starting}
+      onConfirm={() => void start(confirming.action)}
+      onClose={() => setConfirming(null)}
+    />
   )
 
   if (embedded) {
@@ -216,9 +280,12 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
           {t('valueCheck.list.selectionLabel')}
         </span>
         {actions}
+        {confirmDialog}
       </div>
     )
   }
+
+  if (nothingOpen) return null
 
   return (
     <div className="sticky bottom-0 z-20 flex flex-wrap items-start gap-3 border-t border-neutral-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] dark:border-neutral-800 dark:bg-neutral-900">
@@ -227,6 +294,7 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
         <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('valueCheck.list.allOpenScope')}</p>
       </div>
       {actions}
+      {confirmDialog}
     </div>
   )
 }

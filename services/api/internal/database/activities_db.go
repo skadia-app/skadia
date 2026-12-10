@@ -1518,6 +1518,19 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 		Activities: activities,
 		Total:      total,
 	}
+	// Account-wide, so the first page carries it; a follow-up page (with
+	// a cursor) does not count again.
+	if filters.ValueReview == "open" && cursor == "" {
+		n, err := db.CountValueBulkActivities(ctx, ValueBulkSelection{
+			UserID:  userID,
+			Action:  ValueBulkAcknowledge,
+			Metrics: valueMetrics,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result.ValueReviewOpenAuto = &n
+	}
 
 	if len(activities) > limit {
 		result.Activities = activities[:limit]

@@ -77,6 +77,73 @@ func TestListActivitiesValueReviewFilter(t *testing.T) {
 	if list.Total != 4 {
 		t.Errorf("total = %d, want 4", list.Total)
 	}
+	// None of the open items is an automatic correction.
+	if list.ValueReviewOpenAuto == nil || *list.ValueReviewOpenAuto != 0 {
+		t.Errorf("open automatic corrections = %v, want 0", list.ValueReviewOpenAuto)
+	}
+	// An open automatic correction counts; an acknowledged one, a user
+	// decision and an availability fallback do not.
+	decided := func(origin, review, reason string) {
+		id := insert(nil)
+		e.exec(`INSERT INTO activity_value_decisions (activity_id, user_id, metric, source, origin, review_state, reason_code)
+		        VALUES ($1, $2, 'distance', 'gps', $3, $4, NULLIF($5, ''))`, id, e.user, origin, review, reason)
+	}
+	decided("auto", open, "")
+	decided("device_rule", open, "")
+	decided("auto", ack, "")
+	decided("user", ack, "")
+	decided("auto", open, "source_unavailable")
+	list, err = e.db.ListActivities(e.ctx, e.user, "", 50, "started_at", "desc", model.ActivityFilters{ValueReview: "open"})
+	if err != nil {
+		t.Fatalf("ListActivities: %v", err)
+	}
+	if list.ValueReviewOpenAuto == nil || *list.ValueReviewOpenAuto != 2 {
+		t.Errorf("open automatic corrections = %v, want 2", list.ValueReviewOpenAuto)
+	}
+	// A follow-up page does not count again.
+	first, err := e.db.ListActivities(e.ctx, e.user, "", 1, "started_at", "desc", model.ActivityFilters{ValueReview: "open"})
+	if err != nil {
+		t.Fatalf("ListActivities: %v", err)
+	}
+	if first.NextCursor == "" || first.ValueReviewOpenAuto == nil {
+		t.Fatalf("first page: cursor %q, count %v, want both", first.NextCursor, first.ValueReviewOpenAuto)
+	}
+	next, err := e.db.ListActivities(e.ctx, e.user, first.NextCursor, 1, "started_at", "desc", model.ActivityFilters{ValueReview: "open"})
+	if err != nil {
+		t.Fatalf("ListActivities: %v", err)
+	}
+	if len(next.Activities) == 0 || next.ValueReviewOpenAuto != nil {
+		t.Errorf("follow-up page: %d activities, count %v, want activities without a count", len(next.Activities), next.ValueReviewOpenAuto)
+	}
+	// Another user's open automatic correction does not count; one of a
+	// hidden part (a multisport part) counts on its own.
+	other := vcUser(t, e.ctx, e.pool)
+	var otherAct string
+	if err := e.pool.QueryRow(e.ctx, `
+		INSERT INTO activities (user_id, sport_type, title, started_at)
+		VALUES ($1, 'hiking', 'Synthetic', now()) RETURNING id`, other).Scan(&otherAct); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	e.exec(`INSERT INTO activity_value_decisions (activity_id, user_id, metric, source, origin, review_state)
+	        VALUES ($1, $2, 'distance', 'gps', 'auto', 'open')`, otherAct, other)
+	autoPart := insert(&parent)
+	e.exec(`INSERT INTO activity_value_decisions (activity_id, user_id, metric, source, origin, review_state)
+	        VALUES ($1, $2, 'distance', 'gps', 'auto', 'open')`, autoPart, e.user)
+	list, err = e.db.ListActivities(e.ctx, e.user, "", 50, "started_at", "desc", model.ActivityFilters{ValueReview: "open"})
+	if err != nil {
+		t.Fatalf("ListActivities: %v", err)
+	}
+	if list.ValueReviewOpenAuto == nil || *list.ValueReviewOpenAuto != 3 {
+		t.Errorf("open automatic corrections with a part and another user's = %v, want 3", list.ValueReviewOpenAuto)
+	}
+	// Without the filter the count is not computed.
+	all, err := e.db.ListActivities(e.ctx, e.user, "", 1, "started_at", "desc", model.ActivityFilters{})
+	if err != nil {
+		t.Fatalf("ListActivities: %v", err)
+	}
+	if all.ValueReviewOpenAuto != nil {
+		t.Errorf("open automatic corrections without the filter = %v, want absent", *all.ValueReviewOpenAuto)
+	}
 }
 
 // vrParts builds the hidden parts of visible activities: a multisport child, a

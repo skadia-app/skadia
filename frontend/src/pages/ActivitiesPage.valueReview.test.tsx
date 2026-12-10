@@ -134,7 +134,11 @@ describe('ActivitiesPage value review bulk bar', () => {
   it('a job started without a selection survives selecting and clearing rows', async () => {
     renderPage('?value_review=open')
     await screen.findByText('Synthetic ride one')
+    // Confirming every open entry asks first.
     fireEvent.click(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Automatische Korrekturen bestätigen' }),
+    )
     await screen.findByText('Werte werden verarbeitet …')
 
     // The embedded bar takes over the running job: busy, no second start.
@@ -149,7 +153,8 @@ describe('ActivitiesPage value review bulk bar', () => {
     expect(screen.getByText('Werte werden verarbeitet …')).toBeInTheDocument()
     jobDone = true
     await waitFor(
-      () => expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet' }),
+      () =>
+        expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 Werte verarbeitet', duration: 8000 }),
       { timeout: 4000 },
     )
     expect(mocks.addToast).toHaveBeenCalledTimes(1)
