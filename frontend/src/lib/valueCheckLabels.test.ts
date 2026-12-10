@@ -53,6 +53,8 @@ const QUALITY_REASONS = [
   'altitude_steps',
   'altitude_start_drift',
   'altitude_ambiguous',
+  'altitude_coverage_low',
+  'altitude_group_conflict',
   'window_mismatch',
   'moving_time_device_speed',
 ]

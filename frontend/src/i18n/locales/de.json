@@ -10286,6 +10286,8 @@
       "altitude_steps": "Höhensprünge ohne passende Bewegung",
       "altitude_start_drift": "Höhe driftet in den ersten Minuten",
       "altitude_ambiguous": "Zwei Höhenverläufe unter denselben Zeitstempeln",
+      "altitude_coverage_low": "Höhe deckt weniger als 90 % der Zeit ab oder hat eine Lücke von mehr als 10 Minuten",
+      "altitude_group_conflict": "Höhe widerspricht den anderen Aufzeichnungen derselben Aktivität",
       "window_mismatch": "Aufzeichnung passt nicht zum Zeitraum der Aktivität",
       "moving_time_device_speed": "Aus der Gerätegeschwindigkeit abgeleitet",
       "unknownCode": "Unbekannter Hinweis"

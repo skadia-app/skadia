@@ -316,17 +316,7 @@ func vskSiblingsPerSiblingReads(t *testing.T, ctx context.Context, q Querier, ke
 			Points: points, Start: sk.StartedAt, End: sk.EndedAt,
 			Paused: paused, Lifts: lifts, WindowEdited: edited,
 		}
-		d := valuecheck.CleanGPSDistance(sin, valuecheck.MotionOptionsFor(valuecheck.DeriveElevation(sin, sk.AltitudeIsDEM)))
-		gq := valuecheck.AssessGPS(sin, d)
-		out = append(out, valuecheck.Sibling{
-			ActivityID:   sk.ActivityID,
-			GPSDistanceM: d.TotalM,
-			GPSBridgedM:  d.BridgedM,
-			GPSQuality:   gq.Tier,
-			GPSCoverage:  gq.Coverage,
-			Recording:    valuecheck.Fingerprint(sin, sk.RecordingDeviceID),
-			Span:         valuecheck.TimeRange{Start: sin.Start, End: sin.End},
-		})
+		out = append(out, valuecheck.SummariseSibling(sk.ActivityID, sin, sk.RecordingDeviceID, sk.AltitudeIsDEM))
 	}
 	return out
 }

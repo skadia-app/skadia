@@ -54,6 +54,14 @@ const (
 	// ReasonAltitudeAmbiguous: two altitude series are stored under the
 	// same timestamps, so the stored altitude has no defined gain.
 	ReasonAltitudeAmbiguous Reason = "altitude_ambiguous"
+	// ReasonAltitudeCoverageLow: the altitude samples cover less than 90 %
+	// of the active window, or leave a gap longer than 10 min (the
+	// thresholds of the GPS quality); the quality is at best fair.
+	ReasonAltitudeCoverageLow Reason = "altitude_coverage_low"
+	// ReasonAltitudeGroupConflict: every counting recording-group sibling
+	// counts an elevation band apart from this recording's by the soft
+	// elevation margin (altitudeGroupConflict); the quality is at best fair.
+	ReasonAltitudeGroupConflict Reason = "altitude_group_conflict"
 )
 
 // Window reason code, set on the GPS recording, the altitude and every
@@ -138,43 +146,13 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 		return q
 	}
 
-	start, end := in.Start, in.End
-	if start.IsZero() || end.IsZero() {
-		lo, hi, ok := windowBounds(in)
-		if !ok {
-			lo, hi = times[0], times[len(times)-1]
-		}
-		if start.IsZero() {
-			start = lo
-		}
-		if end.IsZero() {
-			end = hi
-		}
-	}
-	pauses := mergeRanges(clipRanges(in.Paused, start, end))
-	active := subtractRanges(TimeRange{Start: start, End: end}, pauses)
-	activeDur := totalDuration(active)
-
-	cover := make([]TimeRange, len(times))
-	for i, t := range times {
-		cover[i] = TimeRange{Start: t.Add(-coverageFixRadius), End: t.Add(coverageFixRadius)}
-	}
-	if activeDur > 0 {
-		q.Coverage = float64(intersectDuration(active, mergeRanges(cover))) / float64(activeDur)
-		q.StationaryShare = float64(totalDuration(d.StopWindows)) / float64(activeDur)
+	wc := windowCoverage(in, times)
+	q.Coverage, q.LargestGap = wc.Coverage, wc.LargestGap
+	if wc.ActiveDur > 0 {
+		q.StationaryShare = float64(totalDuration(d.StopWindows)) / float64(wc.ActiveDur)
 	}
 	// A window of zero length covers no recording time: coverage stays 0,
 	// so the activity is rated poor and is not checked (no usable GPS).
-
-	bounds := append(append([]time.Time{start}, times...), end)
-	for k := 1; k < len(bounds); k++ {
-		a, b := bounds[k-1], bounds[k]
-		if !b.After(a) {
-			continue
-		}
-		gap := b.Sub(a) - intersectDuration([]TimeRange{{Start: a, End: b}}, pauses)
-		q.LargestGap = max(q.LargestGap, gap)
-	}
 
 	var reasons []Reason
 	if q.Coverage < goodMinCoverage {
@@ -202,6 +180,60 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 	}
 	q.Reasons = reasons
 	return q
+}
+
+// coverageOfWindow is the coverage of the active window by a set of
+// sample times (windowCoverage).
+type coverageOfWindow struct {
+	// Coverage is the share of the active window (activity window minus
+	// timer pauses) that lies within coverageFixRadius of a sample.
+	Coverage float64
+	// LargestGap is the longest stretch between samples (window boundaries
+	// included), not counting paused time.
+	LargestGap time.Duration
+	// ActiveDur is the length of the active window.
+	ActiveDur time.Duration
+}
+
+// windowCoverage measures how well the sorted, non-empty sample times
+// cover the active window. An open side of the activity window takes the
+// first or last point inside it, else the first or last sample time.
+func windowCoverage(in Input, times []time.Time) coverageOfWindow {
+	var c coverageOfWindow
+	start, end := in.Start, in.End
+	if start.IsZero() || end.IsZero() {
+		lo, hi, ok := windowBounds(in)
+		if !ok {
+			lo, hi = times[0], times[len(times)-1]
+		}
+		if start.IsZero() {
+			start = lo
+		}
+		if end.IsZero() {
+			end = hi
+		}
+	}
+	pauses := mergeRanges(clipRanges(in.Paused, start, end))
+	active := subtractRanges(TimeRange{Start: start, End: end}, pauses)
+	c.ActiveDur = totalDuration(active)
+
+	cover := make([]TimeRange, len(times))
+	for i, t := range times {
+		cover[i] = TimeRange{Start: t.Add(-coverageFixRadius), End: t.Add(coverageFixRadius)}
+	}
+	if c.ActiveDur > 0 {
+		c.Coverage = float64(intersectDuration(active, mergeRanges(cover))) / float64(c.ActiveDur)
+	}
+	bounds := append(append([]time.Time{start}, times...), end)
+	for k := 1; k < len(bounds); k++ {
+		a, b := bounds[k-1], bounds[k]
+		if !b.After(a) {
+			continue
+		}
+		gap := b.Sub(a) - intersectDuration([]TimeRange{{Start: a, End: b}}, pauses)
+		c.LargestGap = max(c.LargestGap, gap)
+	}
+	return c
 }
 
 // windowMismatch reports whether the activity window leaves more than

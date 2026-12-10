@@ -564,9 +564,10 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 	return out, nil
 }
 
-// loadValueCheckSiblings summarises each sibling with its own cleaned GPS
-// distance, GPS quality and recording fingerprint, using the window context
-// its key carries. Siblings without stream rows are left out.
+// loadValueCheckSiblings summarises each sibling (valuecheck.SummariseSibling:
+// cleaned GPS distance, GPS quality, recording fingerprint and elevation
+// band), using the window context its key carries. Siblings without stream
+// rows are left out.
 func loadValueCheckSiblings(ctx context.Context, q Querier, keys []ValueCheckSiblingKey) ([]valuecheck.Sibling, error) {
 	var out []valuecheck.Sibling
 	for _, sk := range keys {
@@ -583,17 +584,7 @@ func loadValueCheckSiblings(ctx context.Context, q Querier, keys []ValueCheckSib
 		}
 		// The elevation_source mirror (written with the elevation decision)
 		// says whether the sibling's stored altitude came from the DEM.
-		d := valuecheck.CleanGPSDistance(sin, valuecheck.MotionOptionsFor(valuecheck.DeriveElevation(sin, sk.AltitudeIsDEM)))
-		gq := valuecheck.AssessGPS(sin, d)
-		out = append(out, valuecheck.Sibling{
-			ActivityID:   sk.ActivityID,
-			GPSDistanceM: d.TotalM,
-			GPSBridgedM:  d.BridgedM,
-			GPSQuality:   gq.Tier,
-			GPSCoverage:  gq.Coverage,
-			Recording:    valuecheck.Fingerprint(sin, sk.RecordingDeviceID),
-			Span:         valuecheck.TimeRange{Start: sin.Start, End: sin.End},
-		})
+		out = append(out, valuecheck.SummariseSibling(sk.ActivityID, sin, sk.RecordingDeviceID, sk.AltitudeIsDEM))
 	}
 	return out, nil
 }
