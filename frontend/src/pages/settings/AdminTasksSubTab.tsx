@@ -4,9 +4,10 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Ban, Check, ChevronDown, ChevronRight, CircleMinus, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, X } from 'lucide-react'
 import ConfirmModal from '@/components/ConfirmModal'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { RunMessageLine, RunStatusBadge } from '@/components/tasks/RunDisplay'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
@@ -41,7 +42,6 @@ import {
   getDisabledReason,
   getFailure,
   getRunNote,
-  getRunStatusLabel,
   getScheduleFailure,
   getScheduleOffReason,
   getSkipReasonText,
@@ -81,28 +81,6 @@ const inputClass =
 
 // ── Status display ───────────────────────────────────────────────────────────
 
-function StatusBadge({ status }: { status: string | null | undefined }) {
-  const label = getRunStatusLabel(status)
-  const icon =
-    status === 'completed' ? (
-      <Check size={13} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-    ) : status === 'failed' ? (
-      <X size={13} className="text-red-600 dark:text-red-400" aria-hidden="true" />
-    ) : status === 'cancelled' ? (
-      <Ban size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
-    ) : status === 'skipped' ? (
-      <CircleMinus size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
-    ) : status === 'running' ? (
-      <RefreshCw size={13} className="animate-spin text-accent-DEFAULT" aria-hidden="true" />
-    ) : null
-  return (
-    <span className="inline-flex items-center gap-1 font-medium">
-      {icon}
-      {label}
-    </span>
-  )
-}
-
 /** Note for a task the server configuration switches off, with the raw setting as detail. */
 function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
   const { text, detail } = getDisabledReason(task)
@@ -128,21 +106,6 @@ function FailureNote({ failure }: { failure: RunMessage }) {
         <div>
           <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{failure.detail}</code>
         </div>
-      )}
-    </div>
-  )
-}
-
-/** Note a run left (e.g. files a cleanup kept), with its technical detail as code. */
-function RunMessageNote({ message }: { message: RunMessage }) {
-  return (
-    <div className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-      {message.text}
-      {message.detail && (
-        <>
-          {' '}
-          <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{message.detail}</code>
-        </>
       )}
     </div>
   )
@@ -249,15 +212,15 @@ function ScheduleRow({
       </td>
       <td className={tdClass}>
         {running ? (
-          <StatusBadge status="running" />
+          <RunStatusBadge status="running" />
         ) : lastStatus ? (
-          <StatusBadge status={lastStatus} />
+          <RunStatusBadge status={lastStatus} />
         ) : (
           t('tasks.empty')
         )}
         {failure && <FailureNote failure={failure} />}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-        {note && <RunMessageNote message={note} />}
+        {note && <RunMessageLine message={note} tone="note" />}
         {(runNowState || schedule.rerun_requested) && (
           <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
             {runNowState === 'requested'
@@ -434,10 +397,10 @@ function RunHistoryTable({
               <td className={`${tdClass} whitespace-nowrap`}>{formatRunTime(run.started_at)}</td>
               <td className={`${tdClass} whitespace-nowrap`}>{formatDuration(run.started_at, run.finished_at)}</td>
               <td className={tdClass}>
-                <StatusBadge status={status} />
+                <RunStatusBadge status={status} />
                 {failure && <FailureNote failure={failure} />}
                 {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-                {note && <RunMessageNote message={note} />}
+                {note && <RunMessageLine message={note} tone="note" />}
                 {cancelling && (
                   <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                     {t('tasks.cancel.requested')}
@@ -832,15 +795,15 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
       </td>
       <td className={tdClass}>
         {running ? (
-          <StatusBadge status="running" />
+          <RunStatusBadge status="running" />
         ) : lastStatus ? (
-          <StatusBadge status={lastStatus} />
+          <RunStatusBadge status={lastStatus} />
         ) : (
           t('tasks.empty')
         )}
         {failure && <FailureNote failure={failure} />}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-        {note && <RunMessageNote message={note} />}
+        {note && <RunMessageLine message={note} tone="note" />}
       </td>
       <td className={tdClass}>
         {schedule.enabled && (
@@ -1092,7 +1055,7 @@ function DbJobsSection() {
                     <div className="whitespace-nowrap">
                       {job.last_run_started_at ? formatRunTime(job.last_run_started_at) : t('tasks.scheduled.never')}
                     </div>
-                    {status && <StatusBadge status={status} />}
+                    {status && <RunStatusBadge status={status} />}
                   </td>
                   <td
                     className={`${tdClass} tabular-nums ${job.total_failures > 0 ? 'text-red-700 dark:text-red-400' : ''}`}

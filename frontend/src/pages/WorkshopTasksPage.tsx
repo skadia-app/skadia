@@ -6,11 +6,11 @@ import { useId, useMemo, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { Ban, Check, CircleMinus, RefreshCw, X } from 'lucide-react'
 import ConfirmModal from '@/components/ConfirmModal'
 import Toggle from '@/components/Toggle'
 import { Spinner } from '@/components/ui/Spinner'
-import { analysisModuleLabelKeyForScope } from '@/components/ScopeCheckboxList'
+import { RunMessageLine, RunStatusBadge } from '@/components/tasks/RunDisplay'
+import { reprocessScopeLabelKey } from '@/components/ScopeCheckboxList'
 import TaskScheduleEditor from '@/pages/settings/TaskScheduleEditor'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -30,7 +30,6 @@ import {
   taskApiErrorCode,
   taskRunCursor,
   updateUserTaskSchedule,
-  userTaskErrorText,
   type TaskRun,
   type UserScheduleParams,
   type UserTaskInfo,
@@ -48,12 +47,11 @@ import {
   getScheduleFailure,
   getScheduleOffReason,
   getSkipReasonText,
-  getTaskApiErrorText,
   getTaskLabel,
   getTriggeredByLabel,
+  getUserTaskApiErrorText,
   runDisplayStatus,
   scheduleDisplayStatus,
-  type RunMessage,
 } from '@/lib/taskLabels'
 import { browserTimeZone, pendingRunNowStatus, type RunNowSnapshot, type ScheduleFrequency } from '@/lib/taskSchedule'
 
@@ -125,45 +123,6 @@ function compareSchedules(a: UserTaskSchedule, b: UserTaskSchedule): number {
   return a.id.localeCompare(b.id)
 }
 
-// ── Status display ───────────────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: string | null | undefined }) {
-  const icon =
-    status === 'completed' ? (
-      <Check size={13} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-    ) : status === 'failed' ? (
-      <X size={13} className="text-red-600 dark:text-red-400" aria-hidden="true" />
-    ) : status === 'cancelled' ? (
-      <Ban size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
-    ) : status === 'skipped' ? (
-      <CircleMinus size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
-    ) : status === 'running' ? (
-      <RefreshCw size={13} className="animate-spin text-accent-DEFAULT" aria-hidden="true" />
-    ) : null
-  return (
-    <span className="inline-flex items-center gap-1 font-medium">
-      {icon}
-      {getRunStatusLabel(status)}
-    </span>
-  )
-}
-
-function MessageLine({ message, tone }: { message: RunMessage; tone: 'error' | 'note' }) {
-  return (
-    <div
-      className={`mt-0.5 text-xs ${tone === 'error' ? 'text-red-700 dark:text-red-400' : 'text-neutral-600 dark:text-neutral-400'}`}
-    >
-      {message.text}
-      {message.detail && (
-        <>
-          {' '}
-          <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{message.detail}</code>
-        </>
-      )}
-    </div>
-  )
-}
-
 /** What a recompute schedule covers: activities, sports, file format, period and scopes. */
 function useCoverage() {
   const { t, i18n } = useTranslation()
@@ -184,12 +143,7 @@ function useCoverage() {
     if (p.before) parts.push(t('workshopTasks.covers.before', { date: date(p.before) }))
     const scopes =
       p.scope && p.scope.length > 0
-        ? p.scope
-            .map(key => {
-              const scopeKey = `reprocessScopes.items.${key}.label`
-              return t(i18n.exists(scopeKey) ? scopeKey : analysisModuleLabelKeyForScope(key))
-            })
-            .join(', ')
+        ? p.scope.map(key => t(reprocessScopeLabelKey(key))).join(', ')
         : t('workshopTasks.covers.allScopes')
     parts.push(t('workshopTasks.covers.scope', { scopes }))
     return parts
@@ -305,15 +259,15 @@ function ScheduleItem({
           <dt className="text-xs text-neutral-500 dark:text-neutral-400">{t('tasks.scheduled.columns.result')}</dt>
           <dd className="text-neutral-800 dark:text-neutral-200">
             {running ? (
-              <StatusBadge status="running" />
+              <RunStatusBadge status="running" />
             ) : lastStatus ? (
-              <StatusBadge status={lastStatus} />
+              <RunStatusBadge status={lastStatus} />
             ) : (
               t('tasks.empty')
             )}
-            {failure && <MessageLine message={failure} tone="error" />}
+            {failure && <RunMessageLine message={failure} tone="error" />}
             {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-            {note && <MessageLine message={note} tone="note" />}
+            {note && <RunMessageLine message={note} tone="note" />}
             {runNowState && (
               <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                 {runNowState === 'queued_after_current' ? t('tasks.runNow.queued') : t('tasks.runNow.requested')}
@@ -378,7 +332,7 @@ function AfterMapUpdatesSwitch({ task, schedule, ready, pending, onChange }: Aft
                     })
                   : t('workshopTasks.afterMapUpdates.lastRunTime', { time: lastTime })}
               </p>
-              {!running && lastFailure && <MessageLine message={lastFailure} tone="error" />}
+              {!running && lastFailure && <RunMessageLine message={lastFailure} tone="error" />}
               {!running && lastSkipNote && <p>{lastSkipNote}</p>}
             </div>
           )}
@@ -451,15 +405,15 @@ function RunHistory({ runs, cancelPending, cancelRequested, onCancel }: RunHisto
                 <td className={`${tdClass} whitespace-nowrap`}>{formatRunTime(run.started_at)}</td>
                 <td className={`${tdClass} whitespace-nowrap`}>{formatDuration(run.started_at, run.finished_at)}</td>
                 <td className={tdClass}>
-                  <StatusBadge status={status} />
+                  <RunStatusBadge status={status} />
                   {run.status === 'running' && run.progress_total > 0 && (
                     <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                       {t('workshopTasks.progress', { current: run.progress_current, total: run.progress_total })}
                     </div>
                   )}
-                  {failure && <MessageLine message={failure} tone="error" />}
+                  {failure && <RunMessageLine message={failure} tone="error" />}
                   {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-                  {note && <MessageLine message={note} tone="note" />}
+                  {note && <RunMessageLine message={note} tone="note" />}
                   {cancelling && (
                     <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                       {t('tasks.cancel.requested')}
@@ -526,11 +480,6 @@ export default function WorkshopTasksPage() {
   const queryClient = useQueryClient()
   const userId = useCurrentUserId()
   const coverageOf = useCoverage()
-
-  function errorText(err: unknown): string {
-    const text = userTaskErrorText(err)
-    return text ? t(text.key, text.params) : getTaskApiErrorText(err)
-  }
 
   const schedulesKey = useMemo(() => [...USER_TASK_SCHEDULES_QUERY_KEY, userId], [userId])
   const runsKey = useMemo(() => [...USER_TASK_RUNS_QUERY_KEY, userId], [userId])
@@ -612,7 +561,7 @@ export default function WorkshopTasksPage() {
       })
       refreshAll()
     } catch (err) {
-      addToast({ type: 'error', title: t('tasks.runNow.failed'), message: errorText(err), duration: 0 })
+      addToast({ type: 'error', title: t('tasks.runNow.failed'), message: getUserTaskApiErrorText(err), duration: 0 })
       void queryClient.invalidateQueries({ queryKey: schedulesKey })
     } finally {
       setRunNowPending(null)
@@ -627,7 +576,12 @@ export default function WorkshopTasksPage() {
       addToast({ type: 'success', title: t('workshopTasks.deleted') })
       setDeleting(null)
     } catch (err) {
-      addToast({ type: 'error', title: t('workshopTasks.deleteFailed'), message: errorText(err), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('workshopTasks.deleteFailed'),
+        message: getUserTaskApiErrorText(err),
+        duration: 0,
+      })
     } finally {
       setDeletePending(false)
       void queryClient.invalidateQueries({ queryKey: schedulesKey })
@@ -675,7 +629,7 @@ export default function WorkshopTasksPage() {
       addToast({
         type: 'error',
         title: t('workshopTasks.afterMapUpdates.saveFailed'),
-        message: errorText(err),
+        message: getUserTaskApiErrorText(err),
         duration: 0,
       })
     } finally {

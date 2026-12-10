@@ -4,6 +4,7 @@ import { i18n } from '@/i18n/i18n'
 import { prepareMessageParams } from '@/lib/messageParams'
 import {
   taskApiErrorCode,
+  userTaskErrorText,
   type ScheduleTiming,
   type TaskDefinition,
   type TaskRun,
@@ -380,6 +381,15 @@ export function getTaskApiErrorText(err: unknown): string {
   const code = taskApiErrorCode(err)
   if (code && i18n.exists(`tasks.errors.${code}`)) return i18n.t(`tasks.errors.${code}`)
   return i18n.t('tasks.errors.unexpected')
+}
+
+/**
+ * Localized text for an error of the user schedule API: the text of its own
+ * codes (with their count), else the generic task API text.
+ */
+export function getUserTaskApiErrorText(err: unknown): string {
+  const text = userTaskErrorText(err)
+  return text ? i18n.t(text.key, text.params) : getTaskApiErrorText(err)
 }
 
 /**

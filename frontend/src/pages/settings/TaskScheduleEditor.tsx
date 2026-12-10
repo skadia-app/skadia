@@ -10,7 +10,6 @@ import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import {
   adminTaskScheduleClient,
-  userTaskErrorText,
   userTaskScheduleClient,
   type MaintenanceWindow,
   type ScheduleParams,
@@ -47,6 +46,7 @@ import {
   getTaskParamLabel,
   getTaskParamOptionLabel,
   getTaskApiErrorText,
+  getUserTaskApiErrorText,
   getTaskTimingSource,
   weekdayName,
 } from '@/lib/taskLabels'
@@ -231,11 +231,7 @@ export default function TaskScheduleEditor(props: TaskScheduleEditorProps) {
     startsOutsideWindow(new Date(windowNoteRun), maintenanceWindow, windowZone)
 
   function saveFailedText(err: unknown): string {
-    if (props.client === 'user') {
-      const text = userTaskErrorText(err)
-      if (text) return t(text.key, text.params)
-    }
-    return getTaskApiErrorText(err)
+    return props.client === 'user' ? getUserTaskApiErrorText(err) : getTaskApiErrorText(err)
   }
 
   /** Saves through the API of the editor's client; null when nothing was sent. */
