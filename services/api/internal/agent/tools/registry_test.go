@@ -148,8 +148,8 @@ func TestAgentCapabilityManifestTool(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(capabilities), "get_agent_service_status") {
 		t.Fatalf("capabilities missing service status tool: %#v", capabilities)
 	}
-	if !strings.Contains(fmt.Sprint(got["tool_loading"]), "intent") {
-		t.Fatalf("tool_loading missing intent note: %#v", got["tool_loading"])
+	if !strings.Contains(fmt.Sprint(got["tool_loading"]), "load_tools") {
+		t.Fatalf("tool_loading does not describe load_tools: %#v", got["tool_loading"])
 	}
 }
 

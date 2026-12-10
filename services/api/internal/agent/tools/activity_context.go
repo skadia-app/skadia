@@ -154,7 +154,7 @@ func QueryActivityTerrainSummaryTool() *Tool {
 	return &Tool{
 		Name:        "query_activity_terrain_summary",
 		Description: "Return stored terrain, elevation, grade, and environmental context for owned activities.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"activity_id":{"type":"string","format":"uuid"},"title_query":{"type":"string"},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Natural sport phrase to resolve via Skadia taxonomy"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"activity_id":{"type":"string","format":"uuid"},"title_query":{"type":"string"},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: true,
 		ExecuteRead: executeQueryActivityTerrainSummary,
@@ -276,7 +276,7 @@ func executeQueryWeatherAtPointTime(ctx context.Context, deps *Deps, userID stri
 			return nil, &errExternalReadConfirmNeeded{
 				ToolName: "query_weather_at_point_time",
 				Purpose:  "live_weather",
-				Summary:  "Live-Wetter extern abfragen?",
+				Summary:  "Query live weather from an external service?",
 				Preview: map[string]any{
 					"kind":       "external_read",
 					"purpose":    "live_weather",
@@ -423,27 +423,27 @@ func weatherNextActionForDetail(detailStatus string) string {
 func weatherToolUserMessage(detailStatus string) string {
 	switch detailStatus {
 	case "ok":
-		return "Wetterdaten wurden gefunden."
+		return "Weather data was found."
 	case "no_stored_weather":
-		return "Zu dieser Anfrage sind keine gespeicherten Wetterdaten vorhanden."
+		return "No stored weather data exists for this request."
 	case "live_weather_disabled":
-		return "Live-Wetterabfragen sind deaktiviert."
+		return "Live weather lookups are disabled."
 	case "skipped_by_privacy_policy":
-		return "Externe Wetterabfragen sind durch die Datenschutzrichtlinie blockiert."
+		return "External weather lookups are blocked by the privacy policy."
 	case "requires_user_confirmation":
-		return "Fuer die Live-Wetterabfrage ist eine manuelle Bestaetigung erforderlich."
+		return "The live weather lookup needs a manual confirmation."
 	case "live_weather_manual_confirmation_not_supported":
-		return "Externe Wetterabfragen mit manueller Bestaetigung werden hier noch nicht unterstuetzt."
+		return "External weather lookups with manual confirmation are not supported here yet."
 	case "live_weather_unconfigured":
-		return "Live-Wetterabfragen sind nicht konfiguriert."
+		return "Live weather lookups are not configured."
 	case "no_point_for_time":
-		return "Fuer diese Wetterabfrage fehlt ein eindeutiger Ort und Zeitpunkt."
+		return "This weather lookup lacks an unambiguous place and time."
 	case "live_weather_unreachable":
-		return "Der Wetteranbieter ist derzeit nicht erreichbar."
+		return "The weather service is currently unreachable."
 	case "rate_limited":
-		return "Das Wetter-Abfragelimit ist erreicht."
+		return "The weather lookup limit has been reached."
 	default:
-		return "Wetterdaten sind fuer diese Anfrage nicht verfuegbar."
+		return "Weather data is not available for this request."
 	}
 }
 

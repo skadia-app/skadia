@@ -3,3 +3,10 @@ dist
 public/basemap-assets
 .git
 *.log
+**/.opencode
+**/opencode.json
+**/opencode.jsonc
+**/.opencode-copy-*.tmp
+**/AGENTS.md
+**/CLAUDE.md
+**/GEMINI.md

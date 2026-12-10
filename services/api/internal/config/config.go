@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -180,6 +182,14 @@ type Config struct {
 	// brouter, coverage, library); empty means all. Parsed and validated by
 	// tasks.ParseVolumes at server start.
 	TaskVolumes string
+	// GeosearchOnlineURL is the endpoint of the optional online place
+	// search (a Photon-compatible /api endpoint); "" when the instance
+	// turned online search off. Users still opt in per account.
+	// Env: SKADIA_GEOSEARCH_ONLINE_URL (unset: the public endpoint
+	// geocoding.DefaultPhotonSearchURL; "off": no online search; another URL:
+	// that endpoint, which must pass geocoding.ValidateBaseURL, otherwise
+	// online search is off and a warning is logged).
+	GeosearchOnlineURL string
 }
 
 const (
@@ -409,6 +419,7 @@ func Load() (*Config, error) {
 	}
 	cfg.TaskWorker = strings.TrimSpace(os.Getenv("SKADIA_TASK_WORKER"))
 	cfg.TaskVolumes = strings.TrimSpace(os.Getenv("SKADIA_TASK_VOLUMES"))
+	cfg.GeosearchOnlineURL = geosearchOnlineURL(os.Getenv("SKADIA_GEOSEARCH_ONLINE_URL"))
 	if strings.TrimSpace(os.Getenv("SKADIA_REPLICA_COUNT")) != "" && cfg.APIReplicaCount < 1 {
 		return nil, fmt.Errorf("SKADIA_REPLICA_COUNT must be >= 1, got %d", cfg.APIReplicaCount)
 	}
@@ -925,4 +936,22 @@ func validateTrustedProxyCIDRs(raw string) error {
 		return fmt.Errorf("TRUSTED_PROXY_CIDRS contains invalid CIDR or IP %q", entry)
 	}
 	return nil
+}
+
+// geosearchOnlineURL resolves SKADIA_GEOSEARCH_ONLINE_URL (see
+// Config.GeosearchOnlineURL). An invalid URL turns online search off rather
+// than failing the start: the search works without it.
+func geosearchOnlineURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	switch {
+	case raw == "":
+		return geocoding.DefaultPhotonSearchURL
+	case strings.EqualFold(raw, "off"):
+		return ""
+	}
+	if err := geocoding.ValidateOperatorURL(raw); err != nil {
+		slog.Warn("SKADIA_GEOSEARCH_ONLINE_URL is invalid; online place search is off", "error", err)
+		return ""
+	}
+	return raw
 }

@@ -69,6 +69,7 @@ func UpdateActivityMetadataTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateActivityMetadata,
+		SummaryParams:        []string{"activity", "fields"},
 		ExecuteWrite:         executeUpdateActivityMetadata,
 	}
 }
@@ -83,6 +84,7 @@ func RenameActivityTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRenameActivity,
+		SummaryParams:        []string{"activity", "title"},
 		ExecuteWrite:         executeRenameActivity,
 	}
 }
@@ -97,6 +99,7 @@ func TagActivityTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeTagActivity,
+		SummaryParams:        []string{"action", "activity", "tag"},
 		ExecuteWrite:         executeTagActivity,
 	}
 }
@@ -183,7 +186,7 @@ func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID st
 		return map[string]any{
 			"code":           "TAG_NOT_FOUND",
 			"ask_user":       true,
-			"question":       fmt.Sprintf("Der Tag '%s' existiert noch nicht. Soll ich ihn anlegen?", in.TagName),
+			"question":       fmt.Sprintf("The tag %q does not exist yet. Should I create it?", in.TagName),
 			"next_tool":      "create_tag",
 			"suggested_args": map[string]any{"name": in.TagName},
 		}, fmt.Errorf("TAG_NOT_FOUND")
@@ -194,47 +197,57 @@ func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID st
 	return map[string]any{"affected_id": in.ActivityID, "activity_id": in.ActivityID, "tag_id": tag.ID, "status": "ok"}, nil
 }
 
-func summarizeUpdateActivityMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeUpdateActivityMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in updateActivityMetadataArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Aktivität '%s' anpassen: %s", name, strings.Join(activityFieldNames(in), ", ")), nil
+	fields := strings.Join(activityFieldNames(in), ", ")
+	return WriteSummary{
+		Text:   fmt.Sprintf("Update activity '%s': %s", name, fields),
+		Params: map[string]any{"activity": name, "fields": fields},
+	}, nil
 }
 
-func summarizeRenameActivity(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeRenameActivity(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in renameActivityArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Aktivität '%s' umbenennen zu '%s'", name, in.Title), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Rename activity '%s' to '%s'", name, in.Title),
+		Params: map[string]any{"activity": name, "title": in.Title},
+	}, nil
 }
 
-func summarizeTagActivity(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeTagActivity(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in tagActivityArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	tag, err := deps.DB.FindTagByNameForAgent(ctx, userID, strings.TrimSpace(in.TagName))
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	if tag == nil {
-		return "", fmt.Errorf("TAG_NOT_FOUND")
+		return WriteSummary{}, fmt.Errorf("TAG_NOT_FOUND")
 	}
 	name, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Tags der Aktivität '%s': %s %s", name, in.Mode, in.TagName), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Tags of activity '%s': %s %s", name, in.Mode, in.TagName),
+		Params: map[string]any{"activity": name, "action": in.Mode, "tag": in.TagName},
+	}, nil
 }
 
 func activityFieldNames(in updateActivityMetadataArgs) []string {

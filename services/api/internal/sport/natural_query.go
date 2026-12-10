@@ -1,6 +1,7 @@
 package sport
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -90,8 +91,98 @@ func buildNaturalSportTerms() {
 			}
 		}
 	}
+	addLocalizedSportTerms(add, seen)
 
 	sortNaturalSportTerms()
+}
+
+// addLocalizedSportTerms feeds the per-locale labels, auto titles and details
+// of sports and sub-types. It runs after every older term was added so that
+// existing matches keep their precedence. A localized term shared by several
+// tuples (for example a generic "indoor" sub-type label) is ambiguous and is
+// skipped rather than resolved to an arbitrary tuple.
+func addLocalizedSportTerms(add func(string, Tuple, ModifierPatch, bool), seen map[string]bool) {
+	locales := generatedSportLocales()
+	owners := map[string]map[Tuple]bool{}
+	type candidate struct {
+		raw   string
+		term  string
+		tuple Tuple
+	}
+	var candidates []candidate
+	collect := func(tuple Tuple, texts ...map[string]string) {
+		for _, locale := range locales {
+			for _, texts := range texts {
+				raw := texts[locale]
+				term := normalizeSportSearchText(raw)
+				if term == "" || seen[term] {
+					continue
+				}
+				if owners[term] == nil {
+					owners[term] = map[Tuple]bool{}
+				}
+				owners[term][tuple] = true
+				candidates = append(candidates, candidate{raw: raw, term: term, tuple: tuple})
+			}
+		}
+	}
+	for _, def := range generatedSportDefs {
+		collect(Tuple{SportType: def.SportType}, def.Labels, def.AutoTitles)
+		for _, subType := range def.SubTypeOrder {
+			st := def.SubTypes[subType]
+			collect(Tuple{SportType: def.SportType, SubType: st.SubType}, st.Labels, st.Details, st.AutoTitles)
+		}
+	}
+	for _, c := range candidates {
+		if winner, ok := unambiguousOwner(owners[c.term]); ok && winner == c.tuple {
+			add(c.raw, c.tuple, ModifierPatch{}, false)
+		}
+	}
+}
+
+// unambiguousOwner picks the tuple a localized term resolves to. A single
+// owner wins; when a sport and some of its own sub-types share a term (a
+// default sub-type titled like its sport), the sport-level tuple wins, matching
+// the German precedence. Terms shared across different sports have no owner.
+func unambiguousOwner(owners map[Tuple]bool) (Tuple, bool) {
+	var sportLevel Tuple
+	hasSportLevel := false
+	sportType := ""
+	for tuple := range owners {
+		if sportType == "" {
+			sportType = tuple.SportType
+		}
+		if tuple.SportType != sportType {
+			return Tuple{}, false
+		}
+		if tuple.SubType == "" {
+			sportLevel, hasSportLevel = tuple, true
+		}
+	}
+	if len(owners) == 1 {
+		for tuple := range owners {
+			return tuple, true
+		}
+	}
+	return sportLevel, hasSportLevel
+}
+
+// generatedSportLocales returns the locales present in the generated sport
+// labels, excluding "de" whose terms are added by the primary pass.
+func generatedSportLocales() []string {
+	set := map[string]bool{}
+	for _, def := range generatedSportDefs {
+		for locale := range def.Labels {
+			set[locale] = true
+		}
+	}
+	delete(set, "de")
+	locales := make([]string, 0, len(set))
+	for locale := range set {
+		locales = append(locales, locale)
+	}
+	sort.Strings(locales)
+	return locales
 }
 
 func sortNaturalSportTerms() {

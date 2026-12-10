@@ -40,6 +40,11 @@ type ChatRequest struct {
 	MaxTokens                *int             `json:"max_tokens,omitempty"`
 	IncludeUsage             bool             `json:"include_usage,omitempty"`
 	DisableParallelToolCalls bool             `json:"disable_parallel_tool_calls,omitempty"`
+	// PromptCache asks backends with explicit prompt caching to mark the
+	// stable request prefix: the last tool definition and the stable part of
+	// the first system message (ChatMessage.StablePrefixLen). Backends with
+	// automatic prefix caching ignore it.
+	PromptCache bool `json:"prompt_cache,omitempty"`
 }
 
 type ChatMessage struct {
@@ -51,6 +56,10 @@ type ChatMessage struct {
 	IsError          bool              `json:"is_error,omitempty"`
 	ReasoningContent string            `json:"reasoning_content,omitempty"`
 	ReasoningDetails json.RawMessage   `json:"reasoning_details,omitempty"`
+	// StablePrefixLen is, for a system message, the length in bytes of the
+	// leading part of Content that stays the same across requests; the rest
+	// changes per turn. Zero means no stable prefix is marked.
+	StablePrefixLen int `json:"-"`
 }
 
 type ChatContentPart struct {
@@ -101,12 +110,39 @@ type ChatUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+	// CachedPromptTokens is the part of PromptTokens read from the
+	// provider's prompt cache.
+	CachedPromptTokens int `json:"cached_prompt_tokens,omitempty"`
+}
+
+// UnmarshalJSON reads the chat completions usage object. The cache count
+// comes from prompt_tokens_details.cached_tokens; a missing or malformed
+// detail object is ignored so it never fails a response.
+func (u *ChatUsage) UnmarshalJSON(raw []byte) error {
+	type usageFields ChatUsage
+	var wire struct {
+		usageFields
+		PromptTokensDetails json.RawMessage `json:"prompt_tokens_details"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return err
+	}
+	*u = ChatUsage(wire.usageFields)
+	if u.CachedPromptTokens == 0 && len(wire.PromptTokensDetails) > 0 {
+		var details struct {
+			CachedTokens int `json:"cached_tokens"`
+		}
+		if json.Unmarshal(wire.PromptTokensDetails, &details) == nil && details.CachedTokens > 0 {
+			u.CachedPromptTokens = details.CachedTokens
+		}
+	}
+	return nil
 }
 
 type ChatError struct {
-	Message string `json:"message"`
-	Type    string `json:"type,omitempty"`
-	Code    string `json:"code,omitempty"`
+	Message string    `json:"message"`
+	Type    string    `json:"type,omitempty"`
+	Code    ErrorCode `json:"code,omitempty"`
 }
 
 type ChatStream interface {

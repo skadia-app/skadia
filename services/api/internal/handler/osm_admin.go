@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -14,8 +15,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/geosearch/geoareas"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
@@ -287,8 +290,9 @@ func (h *Handler) GetOSMDiskUsage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// SearchAddress searches imported map data and reports optional external lookup status.
-// GET /api/v1/geo/search?q=...&type=street|place|all&limit=20&lat=1.2&lng=3.4&external=1
+// SearchAddress searches imported map data and, when the user turned it on
+// and the instance allows it, the online place search.
+// GET /api/v1/geo/search?q=...&type=street|place|all|external&limit=20&lat=1.2&lng=3.4&sources=external&lang=de
 func (h *Handler) SearchAddress(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if utf8.RuneCountInString(q) < 2 {
@@ -315,22 +319,31 @@ func (h *Handler) SearchAddress(w http.ResponseWriter, r *http.Request) {
 		Limit:           limit,
 		UserID:          middleware.GetUserID(r.Context()),
 		IncludeExternal: geoSearchIncludesExternal(r),
+		Lang:            geoSearchLang(r),
 	}
-	if hasLocation {
+	if hasLocation && validLatLng(lat, lng) {
 		opts.Near = &geosearch.Point{Lat: lat, Lng: lng}
 	}
 
 	var local geosearch.LocalSearcher
 	if h.DB != nil && h.DB.Pool != nil {
-		local = geosearch.NewLocalDBSearcher(h.DB.Pool)
+		searcher := geosearch.NewLocalDBSearcher(h.DB.Pool)
+		searcher.Areas = geoareas.New(h.DB)
+		local = searcher
 	}
-	policy := h.geoSearchExternalPolicy(r.Context(), opts.UserID, opts.IncludeExternal)
-	svc := geosearch.NewService(geosearch.ServiceConfig{
-		Local:        local,
-		Policy:       policy,
-		Cache:        geoSearchCache,
-		QuotaLimiter: h.geoSearchQuotaLimiter(),
-	})
+	onlineEnabled := h.geoSearchOnlineEnabled(r.Context(), opts.UserID)
+	cfg := geosearch.ServiceConfig{
+		Local:         local,
+		Policy:        geosearch.ExternalPolicyDisabled,
+		Cache:         geoSearchCache,
+		QuotaLimiter:  h.geoSearchQuotaLimiter(),
+		OnlineEnabled: onlineEnabled,
+	}
+	if onlineEnabled {
+		cfg.Policy = geosearch.ExternalPolicyAllowed
+		cfg.External = &geocoding.PhotonSearch{BaseURL: h.geoSearchOnlineURL()}
+	}
+	svc := geosearch.NewService(cfg)
 	result, err := svc.Search(r.Context(), opts)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
@@ -411,18 +424,51 @@ func geoSearchIncludesExternal(r *http.Request) bool {
 	return sources == "all" || sources == "external"
 }
 
-func (h *Handler) geoSearchExternalPolicy(ctx context.Context, userID string, requested bool) geosearch.ExternalPolicy {
-	if !requested || userID == "" || h.DB == nil {
-		return geosearch.ExternalPolicyDisabled
+// geoSearchOnlineURL is the online place search endpoint of the instance,
+// "" when the instance turned online search off.
+func (h *Handler) geoSearchOnlineURL() string {
+	if h == nil || h.Config == nil {
+		return ""
 	}
-	settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
-	if err != nil || settings == nil {
-		return geosearch.ExternalPolicyDisabled
+	return h.Config.GeosearchOnlineURL
+}
+
+// geoSearchOnlineEnabled reports whether online place search is available on
+// the instance and turned on by the user. Without a user, database or
+// setting it is off, so a search text never leaves the server by default.
+func (h *Handler) geoSearchOnlineEnabled(ctx context.Context, userID string) bool {
+	if h.geoSearchOnlineURL() == "" || userID == "" || h.DB == nil || h.DB.Pool == nil {
+		return false
 	}
-	if strings.TrimSpace(settings.GeocodeFallbackProvider) == "" || settings.GeocodeFallbackProvider == "off" {
-		return geosearch.ExternalPolicyDisabled
+	enabled, err := h.DB.GeosearchOnlineEnabled(ctx, userID)
+	if err != nil {
+		slog.Warn("geosearch online setting lookup failed", "error", err)
+		return false
 	}
-	return geosearch.ExternalPolicyDisabled
+	return enabled
+}
+
+// geoSearchLangs are the interface languages; online results are requested
+// in the language of the interface.
+var geoSearchLangs = map[string]bool{"de": true, "en": true, "fr": true, "it": true, "es": true}
+
+// geoSearchLang returns the language of the request: the lang parameter, or
+// the first language of Accept-Language; "" when neither is supported.
+func geoSearchLang(r *http.Request) string {
+	if lang := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang"))); geoSearchLangs[lang] {
+		return lang
+	}
+	first, _, _ := strings.Cut(r.Header.Get("Accept-Language"), ",")
+	first, _, _ = strings.Cut(first, ";")
+	first, _, _ = strings.Cut(strings.TrimSpace(first), "-")
+	if lang := strings.ToLower(first); geoSearchLangs[lang] {
+		return lang
+	}
+	return ""
+}
+
+func validLatLng(lat, lng float64) bool {
+	return !math.IsNaN(lat) && !math.IsNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
 }
 
 // GetDEMStatus returns available DEM data sources and tile counts.

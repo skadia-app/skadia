@@ -9,11 +9,28 @@ import { getToken, refreshToken, clearToken, redirectToLogin } from '@/lib/auth'
 import { API_BASE } from '@/api/client'
 import ChatMessageList, { type StreamMessage } from '@/components/chat/ChatMessageList'
 import ChatInput from '@/components/chat/ChatInput'
+import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 
 function generateId(): string {
   return crypto.randomUUID()
+}
+
+// persistedContent splits a stored message into its plain content and the
+// coded tail rendered at display time. Only the appended fallback text
+// (metadata.code_text) is the coded part, so a partial answer streamed before
+// an error or a question stays.
+function persistedContent(msg: ChatMessage): Pick<StreamMessage, 'content' | 'codedTail'> {
+  const meta = msg.metadata
+  if (!meta?.code) return { content: msg.content }
+  const codeText = meta.code_text
+  if (codeText) {
+    if (!msg.content.endsWith(codeText)) return { content: msg.content }
+    const partial = msg.content.slice(0, msg.content.length - codeText.length)
+    return { content: partial, codedTail: { code: meta.code, params: meta.params, fallback: codeText } }
+  }
+  return { content: '', codedTail: { code: meta.code, params: meta.params, fallback: msg.content } }
 }
 
 function chatMessageToStream(msg: ChatMessage): StreamMessage {
@@ -31,9 +48,9 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
       ? {
           names: meta.loaded_tools.names,
           reason: meta.loaded_tools.reason,
-          intent: meta.loaded_tools.intent,
-          expansionLevel: meta.loaded_tools.expansion_level,
-          omittedTools: normalizeOmittedTools(meta.loaded_tools.omitted_tools),
+          mode: meta.loaded_tools.mode,
+          preselectedFrom: meta.loaded_tools.preselected_from,
+          evicted: meta.loaded_tools.evicted,
         }
       : undefined
   const confirmations =
@@ -42,6 +59,7 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
           toolCallID: c.tool_call_id,
           tool: c.tool,
           summary: c.summary,
+          summaryParams: c.summary_params,
           preview: c.preview,
           expiresAtISO: c.expires_at_iso ?? '',
           sessionID: msg.session_id,
@@ -54,13 +72,14 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
   return {
     id: msg.id,
     role: msg.role === 'assistant' ? 'assistant' : 'user',
-    content: msg.content,
+    ...persistedContent(msg),
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(loadedTools ? { loadedTools } : {}),
     ...(confirmations ? { confirmations } : {}),
     ...(meta?.usage ? { usage: meta.usage } : {}),
     ...(meta?.context_usage ? { contextUsage: meta.context_usage } : {}),
     ...(meta?.hops != null ? { hops: meta.hops } : {}),
+    ...(meta?.stop_reason ? { stopReason: meta.stop_reason } : {}),
     ...(meta?.context_window ? { contextWindow: meta.context_window } : {}),
     ...(msg.is_error ? { isError: true } : {}),
   }
@@ -133,7 +152,7 @@ export default function ChatPage() {
     getMessages(activeSessionId)
       .then(data => {
         if (cancelled || activeSessionIdRef.current !== sessionId) return
-        setMessages(data.filter(m => m.role === 'user' || m.role === 'assistant').map(chatMessageToStream))
+        setMessages(data.filter(m => m.role === 'user' || m.role === 'assistant').map(m => chatMessageToStream(m)))
       })
       .catch(() => {
         if (cancelled || activeSessionIdRef.current !== sessionId) return
@@ -359,18 +378,22 @@ export default function ChatPage() {
               tool_call_id?: string
               args?: unknown
               summary?: string
+              summary_params?: Record<string, string | number>
               preview?: unknown
               expires_at_iso?: string
               sources?: string[]
               error?: string
+              code?: string
+              params?: Record<string, string | number>
               question?: string
               reason?: string
-              intent?: string
-              omitted_tools?: Array<string | { name: string; reason?: string }>
-              expansion_level?: number
+              mode?: string
+              preselected_from?: Record<string, string>
+              evicted?: string[]
               usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               context_usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               hops?: number
+              stop_reason?: 'completed' | 'hop_limit'
               context_window?: number
             }
             try {
@@ -385,11 +408,19 @@ export default function ChatPage() {
 
             switch (evt.type) {
               case 'chat.thinking':
-                setThinking(evt.step ?? t('chatPage.thinking.default'))
+                setThinking(renderAgentCode(t, i18n, evt.code, evt.params, evt.step ?? t('chatPage.thinking.default')))
                 break
 
               case 'chat.progress':
-                setThinking(evt.delta ?? evt.step ?? t('chatPage.thinking.progress'))
+                setThinking(
+                  renderAgentCode(
+                    t,
+                    i18n,
+                    evt.code,
+                    evt.params,
+                    evt.delta ?? evt.step ?? t('chatPage.thinking.progress'),
+                  ),
+                )
                 break
 
               case 'chat.tools_loaded':
@@ -401,9 +432,9 @@ export default function ChatPage() {
                           loadedTools: {
                             names: evt.tools ?? [],
                             reason: evt.reason,
-                            intent: evt.intent,
-                            expansionLevel: evt.expansion_level,
-                            omittedTools: normalizeOmittedTools(evt.omitted_tools),
+                            mode: evt.mode,
+                            preselectedFrom: evt.preselected_from,
+                            evicted: evt.evicted,
                           },
                         }
                       : m,
@@ -477,6 +508,7 @@ export default function ChatPage() {
                         args: evt.args,
                         preview: evt.preview,
                         summary: evt.summary ?? t('chatPage.inline.confirmAction'),
+                        summaryParams: evt.summary_params,
                         expiresAtISO: evt.expires_at_iso ?? new Date(Date.now() + 5 * 60_000).toISOString(),
                         sessionID: streamSessionId,
                         status: 'pending',
@@ -524,7 +556,12 @@ export default function ChatPage() {
                     m.id === assistantId
                       ? {
                           ...m,
-                          content: evt.question ?? t('chatPage.inline.needsClarification'),
+                          content: '',
+                          codedTail: {
+                            code: evt.code,
+                            params: evt.params,
+                            fallback: evt.question ?? t('chatPage.inline.needsClarification'),
+                          },
                           isStreaming: false,
                         }
                       : m,
@@ -545,6 +582,7 @@ export default function ChatPage() {
                           ...(evt.usage ? { usage: evt.usage } : {}),
                           ...(evt.context_usage ? { contextUsage: evt.context_usage } : {}),
                           ...(evt.hops != null ? { hops: evt.hops } : {}),
+                          ...(evt.stop_reason ? { stopReason: evt.stop_reason } : {}),
                           ...(evt.context_window ? { contextWindow: evt.context_window } : {}),
                         }
                       : m,
@@ -555,7 +593,8 @@ export default function ChatPage() {
 
               case 'chat.error':
                 {
-                  const errorMessage = evt.error ?? t('chatPage.inline.unknownError')
+                  const errorFallback = evt.error ?? t('chatPage.inline.unknownError')
+                  const errorMessage = renderAgentCode(t, i18n, evt.code, evt.params, errorFallback)
                   setThinking(null)
                   addToast({
                     type: 'error',
@@ -566,8 +605,17 @@ export default function ChatPage() {
                   updateStreamMessages(prev =>
                     prev.map(m => {
                       if (m.id !== assistantId) return m
-                      const content = m.content.trim() ? `${m.content}\n\n${errorMessage}` : errorMessage
-                      return { ...m, isStreaming: false, isError: true, content }
+                      return {
+                        ...m,
+                        isStreaming: false,
+                        isError: true,
+                        codedTail: {
+                          code: evt.code,
+                          params: evt.params,
+                          fallback: errorFallback,
+                          separator: m.content.trim() ? '\n\n' : '',
+                        },
+                      }
                     }),
                   )
                   setIsStreaming(false)
@@ -609,7 +657,7 @@ export default function ChatPage() {
         }
       }
     },
-    [activeSessionId, isStreaming, addToast, t],
+    [activeSessionId, isStreaming, addToast, t, i18n],
   )
 
   const activeSession = sessions.find(s => s.id === activeSessionId)
@@ -696,13 +744,4 @@ export default function ChatPage() {
       />
     </div>
   )
-}
-
-function normalizeOmittedTools(
-  omittedTools: Array<string | { name: string; reason?: string }> | undefined,
-): Array<{ name: string; reason?: string }> | undefined {
-  if (!omittedTools || omittedTools.length === 0) return undefined
-  return omittedTools
-    .map(tool => (typeof tool === 'string' ? { name: tool } : tool))
-    .filter(tool => tool.name.trim() !== '')
 }

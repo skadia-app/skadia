@@ -984,6 +984,7 @@ func main() {
 			MaxUploadSize:               cfg.MaxUploadSize,
 			ImportAllowedDirs:           cfg.ImportAllowedDirs,
 			OSMDataDir:                  cfg.OSMDataDir,
+			GeosearchOnlineURL:          cfg.GeosearchOnlineURL,
 			DEMDataDir:                  cfg.DEMDataDir,
 			BRouterSegmentsDir:          cfg.BRouterSegmentsDir,
 			BRouterProfilesDir:          cfg.BRouterProfilesDir,

@@ -569,6 +569,43 @@ describe('LLMSettingsPage', () => {
     expect(screen.getByRole('button', { name: 'Verbindung testen' })).toBeDisabled()
   })
 
+  it('fills the context window from the provider preset until the user enters a value', async () => {
+    mockState.configs = [
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'http://host.containers.internal:8000/v1',
+        model_name: 'local-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    const providerSelect = await screen.findByLabelText('Anbieter')
+    const contextWindow = screen.getByLabelText('Kontextfenster') as HTMLInputElement
+    expect(contextWindow.value).toBe('')
+
+    await user.selectOptions(providerSelect, 'anthropic')
+    expect(contextWindow.value).toBe('200000')
+
+    // A preset default is replaced by the next provider's default, or cleared if it has none.
+    await user.selectOptions(providerSelect, 'google_ai_studio')
+    expect(contextWindow.value).toBe('1048576')
+    await user.selectOptions(providerSelect, 'ollama')
+    expect(contextWindow.value).toBe('')
+
+    // A value typed by the user survives provider switches.
+    await user.type(contextWindow, '24576')
+    await user.selectOptions(providerSelect, 'openai')
+    expect(contextWindow.value).toBe('24576')
+  })
+
   it('passes matching role with stored key to testLLMConnection from shared card', async () => {
     vi.mocked(testLLMConnection).mockResolvedValueOnce({
       success: true,

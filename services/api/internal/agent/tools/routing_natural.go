@@ -453,7 +453,7 @@ func executeSuggestRouteGoal(ctx context.Context, deps *Deps, userID string, raw
 			"status":                  "unsupported_constraint",
 			"unsupported_constraints": []string{"target_duration_min"},
 			"unsupported_reason":      "duration is not a supported route-planning input; use distance, ascent, difficulty, route type, or profile constraints",
-			"clarification_question":  "Welche Distanz, welchen Anstieg, welche Schwierigkeit oder welches Profil soll die Route haben?",
+			"clarification_question":  "Which distance, ascent, difficulty or profile should the route have?",
 			"variants":                []any{},
 			"applied_constraints":     []string{},
 			"post_validation":         map[string]any{"status": "not_run"},

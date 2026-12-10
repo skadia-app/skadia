@@ -601,6 +601,12 @@ export interface EnrichmentSettings {
   geocode_fallback_url?: string | null
   geocode_fallback_timeout_s?: number
   summit_detection_radius_m: number
+  // Online place search (forward search on an online service). Migration 000415.
+  geosearch_online_enabled?: boolean
+  /** Read-only: the instance offers online place search. */
+  geosearch_online_available?: boolean
+  /** Read-only: host of the online place search service. */
+  geosearch_online_host?: string
 }
 
 export interface Climb {
