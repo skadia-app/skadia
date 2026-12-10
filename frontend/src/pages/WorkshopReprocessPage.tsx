@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { fmtDateCompact } from '@/lib/format'
 import { fetchActivities, reprocessAllActivities, isReprocessAccepted } from '@/api/activities'
 import type { ReprocessFilter, ReprocessCompleted } from '@/api/activities'
@@ -29,7 +29,9 @@ import {
 import { analysisModuleLabelKeyForScope, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 import { Spinner } from '@/components/ui/Spinner'
 import { ValueCheckRunDialog } from '@/components/workshop/ValueCheckRunDialog'
+import { linkButtonXs } from '@/components/activity/valueCheckStyles'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useOpenValueReviewCount } from '@/hooks/useOpenValueReviewCount'
 import { type ValueCheckRunStart, useValueCheckRun } from '@/hooks/useActivityValueCheck'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
@@ -52,7 +54,12 @@ export default function WorkshopReprocessPage() {
   const [search, setSearch] = useState('')
   const [showConfirm, setShowConfirm] = useState(false)
   const [result, setResult] = useState<ReprocessCompleted | null>(null)
-  const [scope, setScope] = useState<Set<AnyReprocessKey>>(new Set(DEFAULT_SCOPES))
+  // A `scope` parameter naming the value check (the Workshop card) starts with it selected.
+  const [searchParams] = useSearchParams()
+  const [scope, setScope] = useState<Set<AnyReprocessKey>>(
+    () => new Set(searchParams.get('scope') === VALUE_CHECK_SCOPE ? [VALUE_CHECK_SCOPE] : DEFAULT_SCOPES),
+  )
+  const { count: openValueReviews } = useOpenValueReviewCount()
   const searchQuery = search.trim()
   const { data: capabilities } = useCapabilities()
   const availableScopeKeys = availableReprocessScopeKeys(capabilities)
@@ -525,6 +532,15 @@ export default function WorkshopReprocessPage() {
             capabilities={capabilities}
             workshopScopes={WORKSHOP_SCOPE_KEYS}
             disabledKeys={disabledScopeKeys}
+            workshopScopeFooter={key =>
+              key === VALUE_CHECK_SCOPE ? (
+                <Link to="/activities?value_review=open" className={linkButtonXs}>
+                  {openValueReviews
+                    ? t('valueCheck.workshop.showOpenCount', { count: openValueReviews })
+                    : t('valueCheck.workshop.showOpen')}
+                </Link>
+              ) : null
+            }
           />
           {valueCheckMode && (
             <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">

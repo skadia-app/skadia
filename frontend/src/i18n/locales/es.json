@@ -8835,7 +8835,12 @@
         "fusionTitle": "Candidatos Fusion",
         "fusionDescription": "Detectar y fusionar actividades de varios dispositivos",
         "reviewTitle": "Importaciones sin resolver",
-        "reviewDescription": "Revisar, asignar o descartar archivos importados que necesitan trabajo manual"
+        "reviewDescription": "Revisar, asignar o descartar archivos importados que necesitan trabajo manual",
+        "valuesTitle": "Valores del dispositivo",
+        "valuesDescription": "Comprobar y corregir la distancia, el desnivel y el tiempo en movimiento",
+        "valuesOpen_one": "{{count}} aviso abierto",
+        "valuesOpen_other": "{{count}} avisos abiertos",
+        "valuesNone": "Ningún aviso abierto"
       }
     },
     "reprocess": {
@@ -10549,7 +10554,9 @@
       "errors_one": "{{count}} actividad no se pudo comprobar.",
       "errors_other": "{{count}} actividades no se pudieron comprobar.",
       "invalidSelection": "La selección no es válida. Recarga la página e inténtalo de nuevo.",
-      "notRunning": "La comprobación ya ha terminado."
+      "notRunning": "La comprobación ya ha terminado.",
+      "showOpen": "Mostrar los avisos abiertos",
+      "showOpenCount": "Mostrar los avisos abiertos ({{count}})"
     },
     "run": {
       "count": {

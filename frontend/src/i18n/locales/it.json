@@ -8835,7 +8835,12 @@
         "fusionTitle": "Candidati Fusion",
         "fusionDescription": "Rileva e fondi attività da più dispositivi",
         "reviewTitle": "Importazioni irrisolte",
-        "reviewDescription": "Verifica, assegna o scarta file importati che richiedono intervento manuale"
+        "reviewDescription": "Verifica, assegna o scarta file importati che richiedono intervento manuale",
+        "valuesTitle": "Valori del dispositivo",
+        "valuesDescription": "Controllare e correggere distanza, dislivello e tempo in movimento",
+        "valuesOpen_one": "{{count}} segnalazione aperta",
+        "valuesOpen_other": "{{count}} segnalazioni aperte",
+        "valuesNone": "Nessuna segnalazione aperta"
       }
     },
     "reprocess": {
@@ -10549,7 +10554,9 @@
       "errors_one": "Non è stato possibile controllare {{count}} attività.",
       "errors_other": "Non è stato possibile controllare {{count}} attività.",
       "invalidSelection": "La selezione non è valida. Ricarica la pagina e riprova.",
-      "notRunning": "Il controllo è già terminato."
+      "notRunning": "Il controllo è già terminato.",
+      "showOpen": "Mostra le segnalazioni aperte",
+      "showOpenCount": "Mostra le segnalazioni aperte ({{count}})"
     },
     "run": {
       "count": {

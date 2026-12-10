@@ -8835,7 +8835,12 @@
         "fusionTitle": "Fusionskandidaten",
         "fusionDescription": "Aktivitäten aus mehreren Geräten erkennen und zusammenführen",
         "reviewTitle": "Ungeklärte Importe",
-        "reviewDescription": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen"
+        "reviewDescription": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen",
+        "valuesTitle": "Gerätewerte",
+        "valuesDescription": "Distanz, Höhenmeter und Bewegungszeit prüfen und korrigieren",
+        "valuesOpen_one": "{{count}} offener Hinweis",
+        "valuesOpen_other": "{{count}} offene Hinweise",
+        "valuesNone": "Keine offenen Hinweise"
       }
     },
     "reprocess": {
@@ -10549,7 +10554,9 @@
       "errors_one": "{{count}} Aktivität konnte nicht geprüft werden.",
       "errors_other": "{{count}} Aktivitäten konnten nicht geprüft werden.",
       "invalidSelection": "Die Auswahl ist ungültig. Lade die Seite neu und versuche es erneut.",
-      "notRunning": "Die Prüfung ist bereits beendet."
+      "notRunning": "Die Prüfung ist bereits beendet.",
+      "showOpen": "Offene Hinweise anzeigen",
+      "showOpenCount": "Offene Hinweise anzeigen ({{count}})"
     },
     "run": {
       "count": {
