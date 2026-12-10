@@ -442,7 +442,7 @@ func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 		params := delta.notificationParams(subject.of(a), "")
 		params["run_requested"] = runRequested
 		if _, err := database.NotifyAdminsKeyed(ctx, tx, NotificationCategory,
-			"Geplante Änderung ausgeführt: "+a.Label, "", NotifyPlannedChangeApplied, params); err != nil {
+			"Planned change applied: "+a.Label, "", NotifyPlannedChangeApplied, params); err != nil {
 			return err
 		}
 		return markApplied(ctx, tx, rc.JobID)
@@ -526,7 +526,7 @@ func (c *AreaChanger) refuse(ctx context.Context, rc tasks.RunContext, p ChangeA
 		rc.Reporter.SetMessage(MessagePlannedChangeRefused, params)
 	}
 	if _, nerr := database.NotifyAdminsKeyed(ctx, c.cfg.DB, NotificationCategory,
-		"Geplante Änderung abgelehnt: "+s.label, "", NotifyPlannedChangeFailed, params); nerr != nil {
+		"Planned change refused: "+s.label, "", NotifyPlannedChangeFailed, params); nerr != nil {
 		slog.Warn("geodata: notifying the admins of a refused planned change failed", "area", p.AreaID, "error", nerr)
 		return failure
 	}
@@ -553,7 +553,7 @@ func refusedChange(err error) bool {
 // and ends the run as skipped for good.
 func (c *AreaChanger) skip(ctx context.Context, p ChangeAreaParams, s changeSubject, reason string) error {
 	if _, err := database.NotifyAdminsKeyed(ctx, c.cfg.DB, NotificationCategory,
-		"Geplante Änderung übersprungen: "+s.label, "", NotifyPlannedChangeSkipped,
+		"Planned change skipped: "+s.label, "", NotifyPlannedChangeSkipped,
 		p.planned().notificationParams(s, reason)); err != nil {
 		return err
 	}
