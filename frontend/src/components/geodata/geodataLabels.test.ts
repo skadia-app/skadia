@@ -231,6 +231,12 @@ describe('offline map API errors', () => {
       ),
     ).toBe('Die Größe lässt sich nicht berechnen: die Quelle hat zu lange nicht geantwortet.')
   })
+
+  it('explains that an area beyond the map projection has no offline map', () => {
+    expect(geodataApiErrorText(new ApiError(422, '', { error: 'offline_no_cells' }))).toBe(
+      'Das Gebiet liegt vollständig jenseits von ±85,05° Breite, dem Bereich der Karte. Dafür gibt es keine Offline-Karte.',
+    )
+  })
 })
 
 describe('segment mode in texts', () => {

@@ -675,8 +675,8 @@ func (g *GeodataHandler) missingBBox() error {
 // picks.
 // POST /api/v1/admin/geodata/areas → 201 Area (a rectangle's also carries
 // warnings, the source choice's plan warnings); 409 id exists or adoption
-// pending; 422 rules (bbox_invalid, no_source, unknown_region, the feature
-// and category codes). With request_id the area approves that request in
+// pending; 422 rules (bbox_invalid, no_source, unknown_region, the feature,
+// category and offline_* codes such as offline_no_cells). With request_id the area approves that request in
 // the same transaction, with request_note as the note to the requester:
 // 404 request_not_found, 409 request_not_pending, 422 note_too_long
 // (nothing is created).

@@ -10833,6 +10833,7 @@
       "offline_detail_invalid": "El nivel de detalle debe estar entre {{min}} y {{max}}.",
       "offline_detail_without_feature": "Un nivel de detalle solo existe con la función «Mapa sin conexión».",
       "offline_unavailable": "Ahora mismo no se puede añadir el mapa sin conexión: {{reason}}",
+      "offline_no_cells": "La zona se encuentra por completo más allá de ±85,05° de latitud, el límite del mapa. No hay mapa sin conexión para ella.",
       "offline_legacy_confirm_required": "Confirma primero que el mapa sin conexión gestionado sustituye al archivo colocado a mano.",
       "offline_nothing_desired": "Ninguna zona tiene el mapa sin conexión.",
       "offline_nothing_failed": "Ninguna celda del mapa sin conexión ha fallado.",

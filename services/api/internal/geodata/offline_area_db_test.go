@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -475,4 +476,55 @@ func TestOfflineArea_MapOnlyAreaLeavesAreaVolumes(t *testing.T) {
 	if !slices.Equal(before, after) || slices.Contains(after, "") {
 		t.Fatalf("AreaVolumes = %q, want %q", after, before)
 	}
+}
+
+// An area with offline_map whose geometry has no cells (beyond the latitude
+// limit of the map tiles) is refused when it is added, gains the feature or
+// a new detail, in the preview and when a change is planned; an area stored
+// before keeps its other edits.
+func TestOfflineArea_RefusedWithoutCells(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	polar := BBox{MinLon: 0, MinLat: 86, MaxLon: 10, MaxLat: 89}
+	opts := ActionOptions{IgnoreDisk: true}
+
+	n := offlineArea("st-om-polar", nil)
+	n.BBox = polar
+	_, err := CreateArea(ctx, tx, n, opts)
+	wantAreaCode(t, "add with offline_map", err, CodeOfflineNoCells)
+
+	osm := newTestArea("st-om-polar-osm", FeatureOSMData)
+	osm.BBox = polar
+	if _, err := CreateArea(ctx, tx, osm, opts); err != nil {
+		t.Fatalf("add without offline_map: %v", err)
+	}
+	_, err = PatchArea(ctx, tx, osm.ID, AreaPatch{Features: []Feature{FeatureOSMData, FeatureOfflineMap}}, opts)
+	wantAreaCode(t, "gain offline_map", err, CodeOfflineNoCells)
+	_, err = EditArea(ctx, tx, osm.ID, EditRequest{AddFeatures: []string{"offline_map"}}, nil, opts)
+	wantAreaCode(t, "edit gaining offline_map", err, CodeOfflineNoCells)
+
+	// The preview of the same edit.
+	_, err = BuildPlan(ctx, PlanEnv{DB: tx, Volumes: Volumes{Probe: fakeProbe(5 << 30)}, Now: time.Now},
+		[]PlanChange{{Op: ChangeUpdate, ID: osm.ID, Area: &PlanAreaInput{Features: []string{"osm_data", "offline_map"}}}})
+	wantAreaCode(t, "preview gaining offline_map", err, CodeOfflineNoCells)
+
+	// A planned change.
+	a, err := GetArea(ctx, tx, osm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = CheckPlannedChange(a, ChangeAreaParams{AddFeatures: []Feature{FeatureOfflineMap}}, BRouterModeDownload, nil)
+	wantAreaCode(t, "planned gain", err, CodeOfflineNoCells)
+
+	// An area stored with offline_map before: other edits pass, a new
+	// detail is refused.
+	if _, err := tx.Exec(ctx, `
+		UPDATE geo_areas SET features = '{osm_data,offline_map}', offline_max_zoom = 10 WHERE id = $1`, osm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PatchArea(ctx, tx, osm.ID, AreaPatch{Label: new("Polar")}, opts); err != nil {
+		t.Fatalf("label of a stored area: %v", err)
+	}
+	_, err = PatchArea(ctx, tx, osm.ID, AreaPatch{OfflineMaxZoom: new(12)}, opts)
+	wantAreaCode(t, "new detail", err, CodeOfflineNoCells)
 }

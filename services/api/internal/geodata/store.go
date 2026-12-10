@@ -628,7 +628,8 @@ type NewSource struct {
 // feature) and the area must be allowed to gain the feature
 // (checkOfflineGain with opts.Offline, in the transaction that inserts the
 // area, which also clears the errors of the area's cells:
-// clearOfflineErrorsOf). ErrAreaExists when the id is taken. With n.Approve the request is
+// clearOfflineErrorsOf); an area whose geometry has no cells is refused
+// (CodeOfflineNoCells). ErrAreaExists when the id is taken. With n.Approve the request is
 // approved with the area (ErrRequestNotFound, ErrRequestNotPending,
 // *AreaError CodeRequestNoteTooLong for its note).
 func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
@@ -651,6 +652,10 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 	}
 	detail, err := offlineDetail(n.Features, n.OfflineMaxZoom, nil)
 	if err != nil {
+		return Area{}, err
+	}
+	if err := checkOfflineCells(Area{ID: n.ID, Kind: n.Kind, BBox: n.BBox, Features: n.Features,
+		OfflineMaxZoom: detail}); err != nil {
 		return Area{}, err
 	}
 	sourceIDs := make([]string, 0, len(n.Sources))
@@ -1005,8 +1010,9 @@ func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 // or removing offline_map, or changing its detail, does not bump either when
 // it is the only change; it gives geodata.offline_map work (ActionEffect)
 // and, when the area gains the feature, is checked with opts.Offline
-// (checkOfflineGain). Gaining the feature or changing its detail clears the
-// errors of the area's cells (clearOfflineErrorsOf).
+// (checkOfflineGain). Gaining the feature or changing its detail is refused
+// for an area whose geometry has no cells (CodeOfflineNoCells) and clears
+// the errors of the area's cells (clearOfflineErrorsOf).
 // Low-level: it does not check whether added features are offered; the API
 // and planned changes edit areas through EditArea.
 func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
@@ -1128,6 +1134,9 @@ func patchLocked(ctx context.Context, tx pgx.Tx, a *Area, p AreaPatch, cats []st
 	}
 	if res.offline && a.HasFeature(FeatureOfflineMap) {
 		// Gained or detail changed: its cells are to be built for it.
+		if err := checkOfflineCells(*a); err != nil {
+			return actionResult{}, err
+		}
 		if err := clearOfflineErrorsOf(ctx, tx, *a); err != nil {
 			return actionResult{}, err
 		}

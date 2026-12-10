@@ -153,9 +153,13 @@ func TestOfflineAreaStates(t *testing.T) {
 	}
 
 	// An area whose geometry lies beyond the projection's limit has no
-	// cells: never ready.
-	polar := offlineTestArea("vs-polar", BBox{MinLon: 0, MinLat: 86, MaxLon: 10, MaxLat: 89}, 10, true)
+	// cells: never ready. Writes refuse such an area (offline_no_cells); one
+	// stored before stays.
+	polar := offlineTestArea("vs-polar", BBox{MinLon: 0, MinLat: 46, MaxLon: 10, MaxLat: 47}, 10, true)
 	if _, err := CreateArea(ctx, tx, polar, ActionOptions{IgnoreDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE geo_areas SET min_lat = 86, max_lat = 89 WHERE id = 'vs-polar'`); err != nil {
 		t.Fatal(err)
 	}
 	if s := states()["vs-polar"]; s.Ready || s.Cells != 0 || s.State != OfflineStateOK {

@@ -218,8 +218,9 @@ func plannedParams(a Area, add, remove []Feature, in PlannedChangeInput) (Change
 // resulting set are complete, also those of the segment mode mode
 // (CheckSegmentMode, as PATCH checks them), every feature the area gains is
 // offered (configured is capabilities' Configured lookup; nil skips the
-// check), and an offline detail is given only when the area has or gains
-// offline_map (CodeOfflineDetailWithoutFeature). It gives the admin the
+// check), an offline detail is given only when the area has or gains
+// offline_map (CodeOfflineDetailWithoutFeature), and an area that gains
+// offline_map or a new detail has cells (CodeOfflineNoCells). It gives the admin the
 // answer when planning; the run checks again against the area as it is then,
 // together with the worker state and the legacy archive for an area gaining
 // offline_map, which can change until then.
@@ -235,7 +236,7 @@ func CheckPlannedChange(a Area, p ChangeAreaParams, mode string, configured func
 		return errOfflineDetailWithoutFeature()
 	}
 	if len(p.AddFeatures) == 0 && len(p.RemoveFeatures) == 0 {
-		return nil
+		return checkPlannedCells(a, next, p.OfflineDetail)
 	}
 	if len(next) == 0 {
 		return &FeatureError{Code: CodeNoFeature}
@@ -248,16 +249,31 @@ func CheckPlannedChange(a Area, p ChangeAreaParams, mode string, configured func
 			return err
 		}
 	}
-	if configured == nil {
-		return nil
-	}
-	var gained []Feature
-	for _, f := range next {
-		if !a.HasFeature(f) {
-			gained = append(gained, f)
+	if configured != nil {
+		var gained []Feature
+		for _, f := range next {
+			if !a.HasFeature(f) {
+				gained = append(gained, f)
+			}
+		}
+		if err := CheckOffered(gained, configured); err != nil {
+			return err
 		}
 	}
-	return CheckOffered(gained, configured)
+	return checkPlannedCells(a, next, p.OfflineDetail)
+}
+
+// checkPlannedCells refuses a planned change after which area a has
+// features next and offline_map at a new detail, or gains it, while its
+// geometry has no cells (CodeOfflineNoCells), as PatchArea does.
+func checkPlannedCells(a Area, next []Feature, requested *int) error {
+	detail, err := offlineDetail(next, requested, a.OfflineMaxZoom)
+	if err != nil || !offlineCellsChange(a.HasFeature(FeatureOfflineMap), a.OfflineMaxZoom, next, detail) {
+		return nil
+	}
+	h := a
+	h.Features, h.OfflineMaxZoom = next, detail
+	return checkOfflineCells(h)
 }
 
 // features returns the feature set fs after the change of p (not for a

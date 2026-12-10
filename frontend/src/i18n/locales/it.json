@@ -10833,6 +10833,7 @@
       "offline_detail_invalid": "Il livello di dettaglio deve essere compreso tra {{min}} e {{max}}.",
       "offline_detail_without_feature": "Un livello di dettaglio esiste solo con la funzione «Mappa offline».",
       "offline_unavailable": "Al momento la mappa offline non può essere aggiunta: {{reason}}",
+      "offline_no_cells": "La zona si trova interamente oltre ±85,05° di latitudine, l’estensione della mappa. Per essa non esiste una mappa offline.",
       "offline_legacy_confirm_required": "Conferma prima che la mappa offline gestita sostituisce il file collocato a mano.",
       "offline_nothing_desired": "Nessuna zona ha la mappa offline.",
       "offline_nothing_failed": "Nessuna cella della mappa offline non è riuscita.",

@@ -206,7 +206,8 @@ func TestPlannedChange_ListLeavesOutOtherSchedules(t *testing.T) {
 }
 
 func TestCheckPlannedChange(t *testing.T) {
-	a := Area{ID: "x", Features: []Feature{FeatureOSMData, FeatureCoverage}}
+	a := Area{ID: "x", Kind: AreaKindBBox, BBox: BBox{MinLon: 9, MinLat: 47, MaxLon: 10, MaxLat: 48},
+		Features: []Feature{FeatureOSMData, FeatureCoverage}}
 	offeredAll := func(string) bool { return true }
 	noBRouter := func(c string) bool { return c != FeatureRoutingBRouter.Capability() }
 	noCoverage := func(c string) bool { return c != FeatureCoverage.Capability() }

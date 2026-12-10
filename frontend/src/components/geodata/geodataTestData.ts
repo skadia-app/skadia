@@ -147,6 +147,7 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'offline_detail_invalid',
   'offline_detail_without_feature',
   'offline_unavailable',
+  'offline_no_cells',
   'offline_legacy_confirm_required',
   'offline_nothing_desired',
   'offline_nothing_failed',

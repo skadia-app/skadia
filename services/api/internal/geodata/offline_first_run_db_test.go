@@ -39,10 +39,15 @@ func TestOfflineFirstRunCheck(t *testing.T) {
 
 	box := BBox{MinLon: 12.1, MinLat: 46.1, MaxLon: 12.4, MaxLat: 46.4}
 	for _, n := range []NewArea{offlineTestArea("fr-a", box, 10, true), newTestArea("fr-osm", FeatureOSMData),
-		offlineTestArea("fr-polar", BBox{MinLon: 0, MinLat: 86, MaxLon: 10, MaxLat: 89}, 10, true)} {
+		offlineTestArea("fr-polar", box, 10, true)} {
 		if _, err := CreateArea(ctx, tx, n, ActionOptions{IgnoreDisk: true}); err != nil {
 			t.Fatalf("create %s: %v", n.ID, err)
 		}
+	}
+	// An area stored before writes refused geometries without cells.
+	if _, err := tx.Exec(ctx, `UPDATE geo_areas SET min_lon = 0, min_lat = 86, max_lon = 10, max_lat = 89
+		WHERE id = 'fr-polar'`); err != nil {
+		t.Fatal(err)
 	}
 	spec, err := OfflineAreaSpec("fr-a", AreaKindCatalog, box, 10)
 	if err != nil {
