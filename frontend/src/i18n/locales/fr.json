@@ -10899,7 +10899,7 @@
     },
     "available": {
       "title": "Zones disponibles sur ce serveur",
-      "description": "Le serveur fournit des géodonnées pour ces zones : les analyses de tes activités et la planification d'itinéraires les utilisent.",
+      "description": "Le serveur fournit des géodonnées pour ces zones : les analyses de tes activités et la planification d'itinéraires les utilisent. La colonne Carte hors ligne indique où les tuiles de la carte sont disponibles sans connexion Internet.",
       "area": "Zone",
       "analysis": "Analyse",
       "routing": "Planification d'itinéraires",

@@ -16,7 +16,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useUser } from '@/providers/UserProvider'
 import AreaRequestsSection from './AreaRequestsSection'
-import { areaName, formatDate } from './geodataLabels'
+import { areaName, featureLabel, formatDate } from './geodataLabels'
 
 /** Link target of the admin hint: the Daten sub-tab. */
 export const GEODATA_ADMIN_PATH = '/settings?tab=admin&section=data'
@@ -56,8 +56,8 @@ function sortedByName(areas: readonly AvailableGeoArea[], locale: string): Named
 
 /**
  * Section "Verfügbare Gebiete auf diesem Server": per area whether analyses
- * ("Auswertung" = map data) and route planning (a routing feature) work, and
- * the date of its map data.
+ * ("Auswertung" = map data) and route planning (a routing feature) work,
+ * whether its offline map is ready, and the date of its map data.
  */
 export default function AvailableRegions() {
   const { t, i18n } = useTranslation()
@@ -73,6 +73,7 @@ export default function AvailableRegions() {
   const areas = sortedByName(data ?? [], i18n.language)
   const analysisLabel = t('geodata.available.analysis')
   const routingLabel = t('geodata.available.routing')
+  const offlineLabel = featureLabel('offline_map')
 
   return (
     <>
@@ -97,6 +98,9 @@ export default function AvailableRegions() {
                   <th scope="col" className="text-center font-medium pb-2 px-4">
                     {routingLabel}
                   </th>
+                  <th scope="col" className="text-center font-medium pb-2 px-4">
+                    {offlineLabel}
+                  </th>
                   <th scope="col" className="text-left font-medium pb-2 pl-4">
                     {t('geodata.available.asOf')}
                   </th>
@@ -117,6 +121,9 @@ export default function AvailableRegions() {
                     </td>
                     <td className="py-2 px-4 text-center">
                       <Availability ok={area.features.some(f => ROUTING_FEATURES.includes(f))} label={routingLabel} />
+                    </td>
+                    <td className="py-2 px-4 text-center">
+                      <Availability ok={area.features.includes('offline_map')} label={offlineLabel} />
                     </td>
                     <td className="py-2 pl-4 text-neutral-500 dark:text-neutral-400 tabular-nums">
                       {formatDate(area.source_timestamp)}

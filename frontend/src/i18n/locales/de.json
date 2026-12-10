@@ -10899,7 +10899,7 @@
     },
     "available": {
       "title": "Verfügbare Gebiete auf diesem Server",
-      "description": "Für diese Gebiete hält der Server Geodaten bereit: Auswertungen deiner Aktivitäten und die Routenplanung nutzen sie.",
+      "description": "Für diese Gebiete hält der Server Geodaten bereit: Auswertungen deiner Aktivitäten und die Routenplanung nutzen sie. Die Spalte Offline-Karte zeigt, wo die Kartenkacheln auch ohne Internetverbindung bereitstehen.",
       "area": "Gebiet",
       "analysis": "Auswertung",
       "routing": "Routenplanung",
