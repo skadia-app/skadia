@@ -7,8 +7,8 @@
 import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { X } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { ModalHeader } from '@/components/ui/ModalHeader'
 import ConfirmModal from '@/components/ConfirmModal'
 import { useToast } from '@/lib/toast'
 import {
@@ -137,19 +137,9 @@ export default function PlanChangeDialog({
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-lg" ariaLabelledBy={titleId} className="w-[95vw]">
       <div className="flex max-h-[85vh] flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('geodata.planned.dialogTitle', { label })}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="rounded p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
+        <ModalHeader titleId={titleId} onClose={onClose}>
+          {t('geodata.planned.dialogTitle', { label })}
+        </ModalHeader>
 
         <div className="space-y-5 overflow-y-auto pr-1">
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.planned.intro')}</p>
