@@ -4029,7 +4029,8 @@
       },
       "value_check": {
         "label": "Gerätewerte prüfen",
-        "description": "Prüft Distanz, Höhenmeter und Bewegungszeit gespeicherter Aktivitäten auf unplausible Gerätewerte, ohne Dateien neu einzulesen. Zuerst siehst du eine Vorschau; deine eigenen Entscheidungen bleiben unverändert."
+        "description": "Prüft Distanz, Höhenmeter und Bewegungszeit auf unplausible Gerätewerte, ohne Dateien neu einzulesen. Zuerst siehst du eine Vorschau; deine eigenen Entscheidungen bleiben unverändert.",
+        "heading": "Wertprüfung"
       }
     }
   },

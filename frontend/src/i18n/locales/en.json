@@ -4029,7 +4029,8 @@
       },
       "value_check": {
         "label": "Check device values",
-        "description": "Checks distance, elevation and moving time of stored activities for implausible device values without re-reading files. You see a preview first; your own decisions stay unchanged."
+        "description": "Checks distance, elevation and moving time for implausible device values without re-reading files. You see a preview first; your own decisions stay unchanged.",
+        "heading": "Value check"
       }
     }
   },
