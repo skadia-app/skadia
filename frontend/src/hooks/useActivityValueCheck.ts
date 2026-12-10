@@ -15,6 +15,7 @@ import {
   acknowledgeValueDecision,
   applyDeviceValueRules,
   cancelValueJob,
+  conflictingValueJobId,
   deleteValueDecision,
   dismissValueTransition,
   fetchValueCheck,
@@ -45,6 +46,7 @@ import {
   type ValueInvalidationContext,
 } from '@/lib/valueCheckInvalidation'
 import { demReasonKey, metricKey, transitionFailureKey } from '@/lib/valueCheckLabels'
+import { valueCheckQueryKey, valueCheckStatusQueryKey, valueJobQueryKey } from '@/lib/valueCheckQueryKeys'
 
 // Status polling (light status read): fast at first, slower after a minute,
 // never in a background tab, and not longer than 15 minutes per pending state.
@@ -61,9 +63,6 @@ export const VALUE_JOB_INTERVAL_MS = 2_000
  * reads it once.
  */
 export const DETAIL_SEED_FRESH_MS = 10_000
-
-export const valueCheckQueryKey = (id: string | undefined) => ['activity-value-check', id] as const
-export const valueCheckStatusQueryKey = (id: string | undefined) => ['activity-value-check-status', id] as const
 
 // Client-only state kept in the query cache (never fetched): shared by every
 // component of the page, per QueryClient, and wiped with the cache on logout.
@@ -356,6 +355,13 @@ type DecisionRequest = (
 ) &
   ValueDecisionCallOptions
 
+// 409 answers that only mean "read again": an info toast, no error.
+const CONFLICT_TOAST_KEYS: ReadonlyMap<string, string> = new Map([
+  ['value_decision_version_conflict', 'valueCheck.errors.versionConflict'],
+  ['split_in_progress', 'valueCheck.errors.splitInProgress'],
+  ['value_transition_pending', 'valueCheck.errors.transitionPending'],
+])
+
 const decisionMutationKey = (id: string) => ['activity-value-decision', id] as const
 
 /**
@@ -407,19 +413,10 @@ export function useValueDecision(
     onError: err => {
       const status = err instanceof ApiError ? err.status : 0
       const code = valueErrorCode(err)
-      if (status === 409 && code === 'value_decision_version_conflict') {
+      const conflictKey = status === 409 && code ? CONFLICT_TOAST_KEYS.get(code) : undefined
+      if (conflictKey) {
         invalidateValueCheck(qc, id)
-        addToast({ type: 'info', title: t('valueCheck.errors.versionConflict') })
-        return
-      }
-      if (status === 409 && code === 'split_in_progress') {
-        invalidateValueCheck(qc, id)
-        addToast({ type: 'info', title: t('valueCheck.errors.splitInProgress') })
-        return
-      }
-      if (status === 409 && code === 'value_transition_pending') {
-        invalidateValueCheck(qc, id)
-        addToast({ type: 'info', title: t('valueCheck.errors.transitionPending') })
+        addToast({ type: 'info', title: t(conflictKey) })
         return
       }
       if (status === 422 && code === 'dem_unavailable') {
@@ -499,7 +496,7 @@ export function useValueDecision(
  */
 export function useValueJob(jobId: string | null | undefined) {
   return useQuery({
-    queryKey: ['value-job', jobId],
+    queryKey: valueJobQueryKey(jobId),
     queryFn: () => fetchValueJob(jobId as string),
     enabled: !!jobId,
     staleTime: 0,
@@ -616,9 +613,7 @@ export function useValueCheckRun(
       }))
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        const runningId = err.json?.job_id
-        const running = typeof runningId === 'string' && runningId !== '' ? runningId : null
-        setState({ ...IDLE_RUN, phase: 'busy', jobId: running })
+        setState({ ...IDLE_RUN, phase: 'busy', jobId: conflictingValueJobId(err) })
         return
       }
       setState({ ...IDLE_RUN, phase: 'failed', errorCode: valueErrorCode(err) })
@@ -674,14 +669,14 @@ export function useValueCheckRun(
       // The answer is the job itself: a cancelled job ends the phase at once,
       // a running one keeps polling until the worker stops. A poll still in
       // flight must not overwrite it with the older state.
-      await qc.cancelQueries({ queryKey: ['value-job', id] })
-      qc.setQueryData(['value-job', id], answered)
+      await qc.cancelQueries({ queryKey: valueJobQueryKey(id) })
+      qc.setQueryData(valueJobQueryKey(id), answered)
       return 'requested'
     } catch (err) {
       setState(s => (s.jobId === id ? { ...s, cancelRequested: false } : s))
       if (valueErrorCode(err) === 'value_job_not_running') {
         // Already ended: the next poll reports how.
-        qc.invalidateQueries({ queryKey: ['value-job', id] })
+        qc.invalidateQueries({ queryKey: valueJobQueryKey(id) })
         return 'notRunning'
       }
       return 'failed'
@@ -690,7 +685,7 @@ export function useValueCheckRun(
 
   const attach = useCallback(
     (running: ValueJob) => {
-      qc.setQueryData(['value-job', running.id], running)
+      qc.setQueryData(valueJobQueryKey(running.id), running)
       setState({
         ...IDLE_RUN,
         phase: running.dry_run ? 'checking' : 'applying',

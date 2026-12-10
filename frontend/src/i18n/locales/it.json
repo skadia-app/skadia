@@ -10509,6 +10509,7 @@
       "sourceUnavailable": "La fonte scelta non è disponibile.",
       "notApplicable": "Per questa attività non viene eseguito alcun controllo dei valori.",
       "generic": "Non è stato possibile modificare il valore.",
+      "rateLimited": "Troppe richieste in poco tempo. Attendi un momento e riprova.",
       "alreadyRunning": "Un'operazione di questo tipo è già in corso.",
       "splitInProgress": "L'attività è in fase di divisione; il dislivello potrà essere modificato in seguito.",
       "transitionPending": "La modifica è ancora in corso. La visualizzazione è stata aggiornata."

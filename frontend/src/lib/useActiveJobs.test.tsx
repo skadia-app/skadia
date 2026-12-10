@@ -101,6 +101,17 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
   })
 
+  it('refreshes the value check of the parent and of the re-checked children after a multisport recompute', () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'recompute_multisport', entity_id: 'parent-1' }))
+
+    // The child ids are not known here, so the whole value-check roots go stale.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check-status'] })
+  })
+
   it('invalidates all track summaries after enrichment backfill and imports', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')

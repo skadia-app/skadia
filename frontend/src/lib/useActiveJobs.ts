@@ -5,6 +5,7 @@ import { fetchActiveJobs } from '@/api/jobs'
 import type { ActiveJob } from '@/api/jobs'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 import { invalidateForFinishedValueJob, invalidateValueCheck } from '@/lib/valueCheckInvalidation'
+import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 
 export type { ActiveJob }
 
@@ -63,6 +64,10 @@ export function invalidateQueriesForCompletedJob(
       queryClient.invalidateQueries({ queryKey: ['lift-candidates'] })
     }
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
+    // The parent and its children are re-checked; the children's ids are not
+    // known here, so every value-check read is marked stale.
+    queryClient.invalidateQueries({ queryKey: [VALUE_CHECK_ROOT] })
+    queryClient.invalidateQueries({ queryKey: [VALUE_CHECK_STATUS_ROOT] })
     return
   }
 

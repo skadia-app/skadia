@@ -254,6 +254,18 @@ describe('ValuePlausibilitySettingsSection', () => {
     expect(keys).toEqual(expect.arrayContaining(['activities', 'activity-value-check-status']))
   })
 
+  it('a rate-limited revert says to wait instead of reporting a failure', async () => {
+    server.bulk = () => Promise.reject(new ApiError(429, 'limited', { code: 'rate_limited' }))
+    renderSection()
+    await advance(0)
+    await confirmRevert()
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'warning',
+      title: 'Too many requests in a short time. Please wait a moment and try again.',
+    })
+    expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+  })
+
   it('reports a running bulk job on 409', async () => {
     server.bulk = () => Promise.reject(new ApiError(409, 'conflict', { code: 'already_running', job_id: 'job-other' }))
     renderSection()

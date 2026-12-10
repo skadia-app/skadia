@@ -12,9 +12,8 @@ import {
 import { Spinner } from '@/components/ui/Spinner'
 import { useDeviceRuleApply } from '@/hooks/useActivityValueCheck'
 import { useToast } from '@/lib/toast'
+import { deviceValueRulesQueryKey } from '@/lib/valueCheckQueryKeys'
 import { cn } from '@/lib/utils'
-
-export const deviceValueRulesQueryKey = (deviceId: string) => ['device-value-rules', deviceId] as const
 
 interface DeviceRuleOfferProps {
   /** The recording device (`activity.recording_device_id`). */

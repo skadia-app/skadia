@@ -192,6 +192,7 @@ describe('value re-check run', () => {
   it('maps the run problem codes to message keys', () => {
     expect(valueCheckRunErrorKey('invalid_value_check_selection')).toBe('valueCheck.workshop.invalidSelection')
     expect(valueCheckRunErrorKey('value_job_not_running')).toBe('valueCheck.workshop.notRunning')
+    expect(valueCheckRunErrorKey('rate_limited')).toBe('valueCheck.errors.rateLimited')
     expect(valueCheckRunErrorKey('other')).toBeNull()
     expect(valueCheckRunErrorKey(null)).toBeNull()
   })

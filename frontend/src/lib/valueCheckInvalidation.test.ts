@@ -151,7 +151,29 @@ describe('value check invalidation', () => {
   })
 })
 
+// Readers of one activity (`[root, id, …]`): reached by prefix, so only the
+// mounted ones refetch and the rest are marked stale.
+const PER_ACTIVITY_READERS = [
+  ['activity-streams'],
+  ['activity-laps'],
+  ['activity-splits'],
+  ['activity-climbpro'],
+  ['zone-distribution'],
+  ['activity-track-summary'],
+  ['geo-tags'],
+  ['activity-geo-tags'],
+  ['multisport-streams'],
+  ['recording-group'],
+  ['activity-best-efforts'],
+  ['activity-segments'],
+  ['activity-climbs'],
+  ['activity-stops'],
+  ['activity-intervals'],
+  ['detected-laps'],
+]
+
 const ACCOUNT_WIDE = sorted([
+  ...PER_ACTIVITY_READERS,
   ['activity'],
   ['activity-value-check'],
   ['activity-value-check-status'],
@@ -216,6 +238,25 @@ describe('account-wide invalidation after value runs', () => {
     const { qc, keys } = setup()
     invalidateAfterValueRun(qc)
     expect(keys()).toEqual(ACCOUNT_WIDE)
+  })
+
+  it('marks cached per-activity readers of other activities stale and leaves the stored streams alone', () => {
+    const qc = new QueryClient()
+    const stored = ['activity-streams', 'other', 'stored']
+    const effective = ['activity-streams', 'other']
+    const laps = ['activity-laps', 'other']
+    const track = ['activity-track', 'other']
+    for (const key of [stored, effective, laps, track]) qc.setQueryData(key, [])
+    const invalidated = (key: string[]) => qc.getQueryState(key)?.isInvalidated
+
+    invalidateAfterValueRun(qc)
+
+    expect(invalidated(effective)).toBe(true)
+    expect(invalidated(laps)).toBe(true)
+    // The editor's file values do not depend on the governed values; the
+    // track is geometry that only a trim changes.
+    expect(invalidated(stored)).toBe(false)
+    expect(invalidated(track)).toBe(false)
   })
 
   it.each([

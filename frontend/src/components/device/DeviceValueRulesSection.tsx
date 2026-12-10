@@ -10,7 +10,6 @@ import {
   type ValueMetricName,
   type ValuePolicy,
 } from '@/api/valueCheck'
-import { deviceValueRulesQueryKey } from '@/components/activity/DeviceRuleOffer'
 import { linkButtonXs, noticeFrame, primaryButtonXs } from '@/components/activity/valueCheckStyles'
 import {
   DeviceRuleApplyDialog,
@@ -20,6 +19,7 @@ import {
 import { Spinner } from '@/components/ui/Spinner'
 import { useDeviceRuleApply } from '@/hooks/useActivityValueCheck'
 import { metricKey } from '@/lib/valueCheckLabels'
+import { deviceValueRulesQueryKey } from '@/lib/valueCheckQueryKeys'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 

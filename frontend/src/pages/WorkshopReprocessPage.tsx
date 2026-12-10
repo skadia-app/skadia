@@ -8,12 +8,11 @@ import { fetchActivities, reprocessAllActivities, isReprocessAccepted } from '@/
 import type { ReprocessFilter, ReprocessCompleted } from '@/api/activities'
 import type { Activity } from '@/api/types'
 import {
-  fetchValueJob,
+  findRunningValueCheckJob,
   MAX_VALUE_RUN_ACTIVITY_IDS,
   startValueCheckRun,
   type ValueCheckRunFilter,
   type ValueCheckRunRequest,
-  type ValueJob,
   valueCheckRunErrorKey,
 } from '@/api/valueCheck'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -35,7 +34,6 @@ import { type ValueCheckRunStart, useValueCheckRun } from '@/hooks/useActivityVa
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
 import { valueCheckCountLines } from '@/lib/valueCheckCounts'
-import { isValueCheckJob } from '@/lib/valueCheckInvalidation'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 type ReprocessMode = 'all' | 'selection'
@@ -172,16 +170,10 @@ export default function WorkshopReprocessPage() {
   useEffect(() => {
     if (attachCheckedRef.current || !activeJobsLoaded) return
     attachCheckedRef.current = true
-    const running = activeJobs.find(j => isValueCheckJob(j) && j.status === 'running')
-    if (!running) return
-    fetchValueJob(running.id)
-      .then((job: ValueJob) => {
-        if (job.origin !== 'workshop' || job.status !== 'running' || runPhaseRef.current !== 'idle') return
-        attachRun(job)
-      })
-      .catch(() => {
-        // The indicator still shows the job; the page simply does not follow it.
-      })
+    void findRunningValueCheckJob(activeJobs).then(job => {
+      if (job?.origin !== 'workshop' || runPhaseRef.current !== 'idle') return
+      attachRun(job)
+    })
   }, [activeJobs, activeJobsLoaded, attachRun])
 
   // Outcomes of a run are toasts, also when the dialog was closed meanwhile.

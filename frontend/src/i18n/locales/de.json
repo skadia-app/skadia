@@ -10509,6 +10509,7 @@
       "sourceUnavailable": "Die gewählte Quelle ist nicht verfügbar.",
       "notApplicable": "Für diese Aktivität wird keine Wertprüfung durchgeführt.",
       "generic": "Der Wert konnte nicht geändert werden.",
+      "rateLimited": "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment und versuche es dann erneut.",
       "alreadyRunning": "Es läuft bereits ein Auftrag dieser Art.",
       "splitInProgress": "Die Aktivität wird gerade geteilt; die Höhe kann danach wieder geändert werden.",
       "transitionPending": "Die Änderung läuft noch. Die Anzeige wurde aktualisiert."
