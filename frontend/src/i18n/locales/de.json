@@ -10464,6 +10464,7 @@
       "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "Die Geräteregeln konnten nicht geladen werden.",
       "applyOffer": "Gespeichert. Vorhandene Aktivitäten dieses Geräts ändern sich erst, wenn du die Regeln auf sie anwendest.",
+      "removedNote": "Regel entfernt. Aktivitäten, deren Werte diese Regel korrigiert hatte, werden jetzt neu geprüft: Die Korrekturen bleiben nur, wenn die automatische Korrektur sie ebenfalls vornimmt.",
       "applyOpen": "Auf vorhandene Aktivitäten anwenden …"
     },
     "settings": {

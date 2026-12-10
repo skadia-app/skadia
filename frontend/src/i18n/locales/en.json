@@ -10464,6 +10464,7 @@
       "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "The device rules could not be loaded.",
       "applyOffer": "Saved. The device's existing activities change only when you apply the rules to them.",
+      "removedNote": "Rule removed. Activities whose values this rule had corrected are being checked again: the corrections stay only if the automatic correction would make them as well.",
       "applyOpen": "Apply to existing activities …"
     },
     "settings": {
