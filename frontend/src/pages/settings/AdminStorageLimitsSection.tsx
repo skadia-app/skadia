@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { useToast } from '@/lib/toast'
 import { getAdminSettings, putAdminSettings, type SettingField } from '@/api/adminSettings'
 
@@ -126,7 +127,7 @@ export function AdminStorageLimitsSection() {
     isLoading,
     isError,
   } = useQuery({
-    queryKey: ['admin-settings'],
+    queryKey: ADMIN_SETTINGS_KEY,
     queryFn: getAdminSettings,
     staleTime: 60_000,
   })
@@ -172,7 +173,7 @@ export function AdminStorageLimitsSection() {
     mutationFn: (updates: Record<string, string | null>) => putAdminSettings(updates),
     onSuccess: () => {
       addToast({ type: 'success', title: t('settings.adminStorageLimits.saveSuccess') })
-      queryClient.invalidateQueries({ queryKey: ['admin-settings'] })
+      queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
     },
     onError: () => {
       addToast({
