@@ -13,12 +13,17 @@ export interface PreparedMessageParams {
 /**
  * Message codes whose plural form follows a param other than `count`
  * (geodata.errors.areas_failed: failed of total areas;
- * geodata.errors.landmarks_failed: failures on the same routing tiles).
+ * geodata.errors.landmarks_failed: failures on the same routing tiles;
+ * geodata.errors.offline_cells_failed: failed of total offline map cells).
  */
 export const MESSAGE_COUNT_PARAM: Readonly<Record<string, string>> = {
   'geodata.errors.areas_failed': 'failed',
   'geodata.errors.landmarks_failed': 'failures',
+  'geodata.errors.offline_cells_failed': 'failed',
 }
+
+/** Message code of the progress of the offline map run; its `cell` is a tile id or `overview`. */
+export const OFFLINE_PROGRESS_CODE = 'geodata.offline.progress'
 
 /** Code of a refused planned area change; its params name the area and the refusal. */
 export const PLANNED_CHANGE_REFUSED_CODE = 'geodata.errors.planned_change_refused'
@@ -45,6 +50,7 @@ export function prepareMessageParams(
   if (countParam && typeof rest[countParam] === 'number' && typeof rest.count !== 'number') {
     out.count = rest[countParam]
   }
+  if (code === OFFLINE_PROGRESS_CODE && rest.cell === 'overview') out.cell = i18n.t('geodata.offline.overviewName')
   if (code === PLANNED_CHANGE_REFUSED_CODE) {
     out.label = messageAreaName(rest)
     out.reason = plannedChangeRefusalText(rest)
