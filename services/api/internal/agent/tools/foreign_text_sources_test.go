@@ -29,6 +29,7 @@ var noneToolSourceReviews = map[string]map[string]string{
 	"get_activity_detail": {
 		"activity_geo_tags": "only COUNT(*) as geo_tag_count, no names",
 		"activity_photos":   "only COUNT(*) as photo_count, no content",
+		"activity_weather":  "reads temp_c (number) and condition; condition is returned only when it equals a label of enrichment.WeatherConditionLabels (the fixed set mapWeatherCode produces), otherwise NULL, because the column also takes arbitrary text from data imports; the free-text columns label, tags and model are not read",
 	},
 	"get_isochrone": {
 		"osm_ways":              "routing graph costs only, no names",
