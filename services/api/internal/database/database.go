@@ -31,6 +31,10 @@ type DB struct {
 	// valueTotalsChanged runs after a background re-check changed the
 	// governed totals of an activity (SetValueTotalsChangedHook).
 	valueTotalsChanged atomic.Pointer[func(ctx context.Context, userID, activityID string)]
+	// valueCheckExtra is the process's semaphore of extra value_check
+	// workers (SetValueCheckExtraWorkers); nil runs every value_check job
+	// sequentially.
+	valueCheckExtra atomic.Pointer[chan struct{}]
 }
 
 func New(ctx context.Context, databaseURL string) (*DB, error) {

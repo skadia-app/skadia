@@ -191,6 +191,30 @@ func boundLeaseJobConcurrency(configured int, maxConns int32) int {
 	return max(n, config.MinLeaseJobConcurrency)
 }
 
+// leaseJobExtraConns is the number of pool connections this process's
+// value_check runs may use for extra workers on top of their slots
+// (database.SetValueCheckExtraWorkers; each extra worker holds one
+// connection at a time). boundLeaseJobConcurrency gives every slot a share
+// of leaseJobConnsPerSlot connections of which half is in use at most, so
+// as many slots as the pool allows use maxConns/2 at most and the other
+// half stays with the API requests. The slots that exist use slots ×
+// leaseJobConnsPerSlot/2 of that half; the rest of it is the extra budget:
+//
+//	extra = max(0, maxConns/2 − slots × leaseJobConnsPerSlot/2)
+//
+// So the lease jobs together never use more than half of the pool. With
+// the default pool of 40 and 2 slots that is 16; a pool of 4 (2 slots,
+// the minimum, already above the pool bound) gives 0, so every run checks
+// one activity at a time. Without a pool size (maxConns 0) there is no
+// budget. A run's follow-up refresh after a totals change, which may hold
+// a second connection, runs one at a time per run as before.
+func leaseJobExtraConns(maxConns int32, slots int) int {
+	if maxConns <= 0 {
+		return 0
+	}
+	return max(0, int(maxConns)/2-slots*(leaseJobConnsPerSlot/2))
+}
+
 func newLeaseJobRunner(h *Handler) *leaseJobRunner {
 	host, _ := os.Hostname()
 	if host == "" {
@@ -219,6 +243,8 @@ func (h *Handler) StartLeaseJobRunner() {
 	leaseRunnerOnce.Do(func() {
 		r := newLeaseJobRunner(h)
 		leaseRunner = r
+		_, _, maxConns := h.leaseJobConcurrency()
+		h.DB.SetValueCheckExtraWorkers(leaseJobExtraConns(maxConns, cap(r.slots)))
 		h.DB.SetDerivedRecomputeWake(func(string) { r.wake() })
 		h.DB.SetValueTotalsChangedHook(h.refreshActivityMetaCompanion)
 		shutdown.Go("lease-job-runner", r.loop)

@@ -124,9 +124,10 @@ func (h *Handler) GetValueJob(w http.ResponseWriter, r *http.Request) {
 //
 // A job no worker holds is cancelled at once (200, status cancelled). A
 // job a worker runs gets the request and stays running until the worker
-// has finished its current activity and ends the job as cancelled with its
-// final counts (200, status running, cancel_requested true); a request
-// that reaches the worker after its last activity ends as completed. 404
+// has finished the activities in progress (up to four at once) and ends
+// the job as cancelled with its final counts (200, status running,
+// cancel_requested true); a request that reaches the worker after its
+// last activity ends as completed. 404
 // for an id that is not a job id, another user's job or a job of another
 // type; 409 value_job_not_cancellable with job_id for the user's value_bulk
 // or value_transition job (it is never cancelled); 409
