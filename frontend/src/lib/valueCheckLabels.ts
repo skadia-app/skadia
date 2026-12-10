@@ -37,6 +37,7 @@ const QUALITY_REASON_CODES: ReadonlySet<string> = new Set([
   'large_gaps',
   'gps_rejected_high',
   'gps_bridged',
+  'gps_misses_movement',
   'stationary_heavy',
   'altitude_gps_only',
   'altitude_source_unknown',

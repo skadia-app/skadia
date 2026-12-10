@@ -10280,6 +10280,7 @@
       "large_gaps": "Trou sans point GPS de plus de 10 minutes",
       "gps_rejected_high": "Beaucoup de points GPS rejetés comme aberrants",
       "gps_bridged": "Longs tronçons reliés en ligne droite par-dessus des trous GPS",
+      "gps_misses_movement": "L'appareil a compté un déplacement que le GPS n'a pas enregistré",
       "stationary_heavy": "Au moins la moitié du temps à l'arrêt",
       "altitude_gps_only": "L'altitude provient probablement du GPS",
       "altitude_source_unknown": "L'origine de l'altitude est indéterminable",

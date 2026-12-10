@@ -10280,6 +10280,7 @@
       "large_gaps": "Intervallo senza punti GPS di oltre 10 minuti",
       "gps_rejected_high": "Molti punti GPS scartati come anomali",
       "gps_bridged": "Lunghi tratti collegati in linea retta sopra interruzioni del GPS",
+      "gps_misses_movement": "Il dispositivo ha contato un movimento che il GPS non ha registrato",
       "stationary_heavy": "Almeno metà del tempo da fermo",
       "altitude_gps_only": "L'altitudine proviene probabilmente dal GPS",
       "altitude_source_unknown": "L'origine dell'altitudine non è determinabile",

@@ -10280,6 +10280,7 @@
       "large_gaps": "Hueco sin puntos GPS de más de 10 minutos",
       "gps_rejected_high": "Muchos puntos GPS descartados como atípicos",
       "gps_bridged": "Tramos largos unidos en línea recta sobre huecos del GPS",
+      "gps_misses_movement": "El dispositivo contó un movimiento que el GPS no registró",
       "stationary_heavy": "Al menos la mitad del tiempo parado",
       "altitude_gps_only": "La altitud procede probablemente del GPS",
       "altitude_source_unknown": "No se puede determinar el origen de la altitud",

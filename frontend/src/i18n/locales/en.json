@@ -10280,6 +10280,7 @@
       "large_gaps": "Gap without GPS points of more than 10 minutes",
       "gps_rejected_high": "Many GPS points rejected as outliers",
       "gps_bridged": "Long stretches bridged by straight lines across GPS gaps",
+      "gps_misses_movement": "The device counted movement the GPS did not record",
       "stationary_heavy": "At least half of the time spent standing still",
       "altitude_gps_only": "Altitude probably comes from GPS",
       "altitude_source_unknown": "Origin of the altitude cannot be determined",
