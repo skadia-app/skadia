@@ -604,18 +604,6 @@
       "glo30Description": "Source standard pour les tuiles DEM, utile comme fallback hors des régions haute résolution.",
       "benefit": "Une résolution plus élevée améliore les profils d’altitude, le calcul des pentes et les coûts de routage."
     },
-    "offline": {
-      "checkingAvailability": "Vérification de la disponibilité...",
-      "available": "Carte hors ligne disponible",
-      "missing": "Carte hors ligne indisponible",
-      "downloadInstruction": "Télécharger un extrait PMTiles (indiquer la zone et le zoom maximal ; le serveur de tuiles le détecte automatiquement) :",
-      "targetFileHint": "Nom de fichier attendu :",
-      "requires": "Requiert",
-      "protomapsProject": "Ouvrir le projet Protomaps",
-      "styleAvailablePrefix": "Le style de carte",
-      "styleAvailableSuffix": "est disponible.",
-      "styleName": "Hors ligne (Protomaps)"
-    },
     "filters": {
       "title": "Filtres",
       "dateRange": "Période",
@@ -1741,16 +1729,6 @@
         "description": "Modèle numérique d’altitude pour la correction d’altitude et le routage.",
         "active": "DEM actif",
         "missingArtifacts": "Les données d'altitude sont configurées, mais pas encore installées. Choisis la fonction « Données d'altitude » pour une zone afin de les charger."
-      },
-      "offline": {
-        "title": "Serveur de tuiles et carte hors ligne",
-        "description": "Sources des tuiles vectorielles et de la basemap hors ligne.",
-        "tileServer": "Serveur de tuiles vectorielles",
-        "tileServerDescription": "Serveur local de tuiles vectorielles, accessible via le proxy API authentifié sous",
-        "tileSources": "Sources de tuiles ({{count}})",
-        "basemap": "Basemap hors ligne (PMTiles)",
-        "basemapDescription": "Fichier PMTiles comme basemap hors ligne pour la vue carte.",
-        "missingArtifacts": "Les cartes hors ligne sont configurées, mais les artefacts PMTiles ne sont pas disponibles actuellement."
       }
     },
     "adminStorageLimits": {
@@ -11302,7 +11280,90 @@
         "cancelled": "Annulé. Nouvelle tentative automatique après un jour."
       },
       "featureWithDetail": "{{label}} (niveau {{zoom}})",
-      "areaError": "Carte hors ligne : {{reason}}"
+      "areaError": "Carte hors ligne : {{reason}}",
+      "section": {
+        "title": "Carte hors ligne",
+        "description": "La carte hors ligne conserve des tuiles pour les zones qui l’utilisent. Ce serveur la tient à jour.",
+        "unavailable": "La carte hors ligne ne peut pas être construite pour le moment : {{reason}}",
+        "mode": "Affichée",
+        "modes": {
+          "managed": "la carte hors ligne gérée",
+          "legacy": "le fichier déposé à la main",
+          "none": "aucune carte hors ligne"
+        },
+        "store": "Stockage",
+        "stores": {
+          "local": "local sur ce serveur",
+          "s3": "stockage d’objets"
+        },
+        "target": "État cible",
+        "targetValue": "État {{date}} (schéma de tuiles {{schema}})",
+        "targetNone": "aucun choisi pour l’instant",
+        "schemaIncompatible": "– cette version ne sait pas afficher le schéma",
+        "latest": "État le plus récent de la source",
+        "latestNone": "inconnu",
+        "overview": "Vue d’ensemble",
+        "overviewValue": "{{size}}, état {{date}}",
+        "overviewMissing": "pas encore construite",
+        "cells": "Cellules",
+        "cellsValue": "{{present}} sur {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} en cours",
+        "cellsWorking_other": "{{count}} en cours",
+        "cellsFailed_one": "{{count}} échouée",
+        "cellsFailed_other": "{{count}} échouées",
+        "cellsPerBuild_one": "État {{date}} : {{count}} cellule",
+        "cellsPerBuild_other": "État {{date}} : {{count}} cellules",
+        "areaLine_one": "{{label}} : niveau {{zoom}} · {{count}} cellule · {{size}}",
+        "areaLine_other": "{{label}} : niveau {{zoom}} · {{count}} cellules · {{size}}",
+        "move": "La carte hors ligne passe à l’état {{date}} : {{done}} cellules sur {{total}}",
+        "moveNoTarget": "La carte hors ligne passe à un état plus récent : {{done}} cellules sur {{total}}",
+        "moveFailed_one": "{{count}} cellule a échoué.",
+        "moveFailed_other": "{{count}} cellules ont échoué.",
+        "moveProgress": "Progression de la mise à jour de la carte hors ligne",
+        "moveSince": "Depuis {{time}}",
+        "schemas": "Cellules par schéma de tuiles (version majeure)",
+        "schemaLine_one": "Schéma {{major}} : {{count}} cellule",
+        "schemaLine_other": "Schéma {{major}} : {{count}} cellules",
+        "errors": "Cellules échouées",
+        "errorLine": "{{cell}} : {{reason}}",
+        "retry": "Réessayer",
+        "retryRequested": "Les cellules échouées sont réessayées.",
+        "update": "Mettre à jour",
+        "updating": "Calcul de la taille …",
+        "updateHint": "Retélécharge les cellules de toutes les zones avec carte hors ligne depuis l’état le plus récent de la source.",
+        "updateRequested": "La carte hors ligne est en cours de mise à jour.",
+        "alreadyCurrent": "La carte hors ligne est déjà à l’état {{date}}.",
+        "estimateFailed": "La taille de la mise à jour n’a pas pu être calculée",
+        "none": "Aucune zone n’utilise la carte hors ligne. Choisis la fonction « Carte hors ligne » pour une zone.",
+        "updateConfirm": {
+          "title": "Mettre à jour la carte hors ligne ?",
+          "message_one": "{{count}} cellule ({{size}}) sera téléchargée depuis l’état {{date}}.",
+          "message_other": "{{count}} cellules ({{size}}) seront téléchargées depuis l’état {{date}}.",
+          "note": "Cela peut prendre du temps et s’exécute en arrière-plan. La carte actuelle reste en place d’ici là."
+        },
+        "legacy": {
+          "title": "Fichier déposé à la main",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "Il n’est plus affiché et peut être supprimé à la main.",
+          "inUse": "Il est affiché jusqu’à ce que la carte hors ligne gérée soit prête."
+        },
+        "settings": {
+          "title": "Réglages",
+          "saved": "Enregistré",
+          "saveFailed": "Le réglage n’a pas pu être enregistré",
+          "invalid": "Saisis un nombre entier de {{min}} à {{max}}.",
+          "refreshDays": "Mettre à jour après",
+          "refreshDaysHint": "Dès que la cellule la plus ancienne d’une zone à mise à jour automatique atteint cet âge, le serveur retélécharge toutes les cellules de ces zones, depuis l’état hebdomadaire préféré.",
+          "daysUnit": "jours",
+          "moveBudget": "Volume de données par exécution lors du passage à un nouvel état",
+          "moveBudgetHint": "Limite ce qui est téléchargé par exécution lors du passage à un nouvel état et de la mise à jour après les mises à jour de l’application. Les modifications de zones et la vue d’ensemble sont toujours construites et ne comptent pas. 0 supprime la limite."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Serveur de tuiles vectorielles",
+      "description": "Serveur local de tuiles vectorielles, accessible via le proxy API authentifié sous",
+      "sources": "Sources de tuiles ({{count}})"
     }
   },
   "workshopTasks": {

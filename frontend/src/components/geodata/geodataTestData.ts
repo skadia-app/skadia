@@ -5,6 +5,7 @@ import type {
   GeoArea,
   GeoCatalogEntry,
   GeoDefaults,
+  GeoOfflineStorage,
   GeoPlan,
   GeoPlanArea,
   GeoPlanFilesystem,
@@ -452,6 +453,37 @@ export function makeAdminRequest(overrides: Partial<GeoAdminAreaRequest> = {}): 
     requester_deleted: false,
     decided_by: null,
     area_id: null,
+    ...overrides,
+  }
+}
+
+/** `offline` of `GET /admin/geodata/storage`: a managed map with two areas, nothing moving or failed. */
+export function makeOfflineStorage(overrides: Partial<GeoOfflineStorage> = {}): GeoOfflineStorage {
+  return {
+    mode: 'managed',
+    store: 'local',
+    available: true,
+    unavailable_reason: null,
+    target: { build: '20261207', schema_version: '4.0.0', schema_compatible: true },
+    latest_build: '20261207',
+    overview: { bytes: 52 * 1024 ** 2, build: '20261207', built_at: '2026-12-08T03:00:00Z' },
+    cells: {
+      desired: 7,
+      present: 7,
+      failed: 0,
+      working: 0,
+      bytes: 3 * 1024 ** 3,
+      builds: [{ build: '20261207', cells: 7 }],
+    },
+    move: null,
+    schemas: [{ major: 4, cells: 7 }],
+    legacy: { present: false, path: null, bytes: null, modified_at: null, replace_confirmed: false },
+    areas: [
+      { id: 'region-a', max_zoom: 13, state: 'ok', cells: 4, cells_bytes: 2 * 1024 ** 3 },
+      { id: 'region-b', max_zoom: 12, state: 'ok', cells: 3, cells_bytes: 1024 ** 3 },
+    ],
+    errors: [],
+    settings: { refresh_days: 30, move_budget_gb: 20 },
     ...overrides,
   }
 }

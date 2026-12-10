@@ -604,18 +604,6 @@
       "glo30Description": "Fonte standard per tile DEM, utile come fallback fuori dalle regioni ad alta risoluzione.",
       "benefit": "Una risoluzione più alta migliora profili altimetrici, calcolo delle pendenze e costi di routing."
     },
-    "offline": {
-      "checkingAvailability": "Verifica disponibilità...",
-      "available": "Mappa offline disponibile",
-      "missing": "Mappa offline non disponibile",
-      "downloadInstruction": "Scarica un estratto PMTiles (indica il rettangolo e lo zoom massimo; il server di tile lo rileva automaticamente):",
-      "targetFileHint": "Nome file atteso:",
-      "requires": "Richiede",
-      "protomapsProject": "Apri il progetto Protomaps",
-      "styleAvailablePrefix": "Lo stile mappa",
-      "styleAvailableSuffix": "è disponibile.",
-      "styleName": "Offline (Protomaps)"
-    },
     "filters": {
       "title": "Filtri",
       "dateRange": "Periodo",
@@ -1741,16 +1729,6 @@
         "description": "Modello digitale di elevazione per correzione altimetrica e routing.",
         "active": "DEM attivo",
         "missingArtifacts": "I dati altimetrici sono configurati, ma non ancora installati. Scegli la funzione «Dati altimetrici» per una zona per caricarli."
-      },
-      "offline": {
-        "title": "Server dei tile e mappa offline",
-        "description": "Fonti per tile vettoriali e basemap offline.",
-        "tileServer": "Server tile vettoriali",
-        "tileServerDescription": "Server locale di tile vettoriali, accessibile tramite il proxy API autenticato su",
-        "tileSources": "Fonti tile ({{count}})",
-        "basemap": "Basemap offline (PMTiles)",
-        "basemapDescription": "File PMTiles come basemap offline per la vista mappa.",
-        "missingArtifacts": "Le mappe offline sono configurate, ma gli artefatti PMTiles non sono disponibili al momento."
       }
     },
     "adminStorageLimits": {
@@ -11302,7 +11280,90 @@
         "cancelled": "Annullato. Nuovo tentativo automatico dopo un giorno."
       },
       "featureWithDetail": "{{label}} (livello {{zoom}})",
-      "areaError": "Mappa offline: {{reason}}"
+      "areaError": "Mappa offline: {{reason}}",
+      "section": {
+        "title": "Mappa offline",
+        "description": "La mappa offline tiene a disposizione i riquadri per le aree che la usano. Questo server la mantiene aggiornata.",
+        "unavailable": "Al momento la mappa offline non può essere creata: {{reason}}",
+        "mode": "Mostrata",
+        "modes": {
+          "managed": "la mappa offline gestita",
+          "legacy": "il file inserito a mano",
+          "none": "nessuna mappa offline"
+        },
+        "store": "Archivio",
+        "stores": {
+          "local": "locale su questo server",
+          "s3": "archivio di oggetti"
+        },
+        "target": "Versione di destinazione",
+        "targetValue": "Versione {{date}} (schema dei riquadri {{schema}})",
+        "targetNone": "non ancora scelta",
+        "schemaIncompatible": "– questa versione non sa mostrare lo schema",
+        "latest": "Versione più recente della fonte",
+        "latestNone": "sconosciuta",
+        "overview": "Panoramica",
+        "overviewValue": "{{size}}, versione {{date}}",
+        "overviewMissing": "non ancora creata",
+        "cells": "Celle",
+        "cellsValue": "{{present}} di {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} in corso",
+        "cellsWorking_other": "{{count}} in corso",
+        "cellsFailed_one": "{{count}} non riuscita",
+        "cellsFailed_other": "{{count}} non riuscite",
+        "cellsPerBuild_one": "Versione {{date}}: {{count}} cella",
+        "cellsPerBuild_other": "Versione {{date}}: {{count}} celle",
+        "areaLine_one": "{{label}}: livello {{zoom}} · {{count}} cella · {{size}}",
+        "areaLine_other": "{{label}}: livello {{zoom}} · {{count}} celle · {{size}}",
+        "move": "La mappa offline passa alla versione {{date}}: {{done}} di {{total}} celle",
+        "moveNoTarget": "La mappa offline passa a una versione più recente: {{done}} di {{total}} celle",
+        "moveFailed_one": "{{count}} cella non è riuscita.",
+        "moveFailed_other": "{{count}} celle non sono riuscite.",
+        "moveProgress": "Avanzamento dell’aggiornamento della mappa offline",
+        "moveSince": "Da {{time}}",
+        "schemas": "Celle per schema dei riquadri (versione principale)",
+        "schemaLine_one": "Schema {{major}}: {{count}} cella",
+        "schemaLine_other": "Schema {{major}}: {{count}} celle",
+        "errors": "Celle non riuscite",
+        "errorLine": "{{cell}}: {{reason}}",
+        "retry": "Riprova",
+        "retryRequested": "Le celle non riuscite vengono riprovate.",
+        "update": "Porta all’ultima versione",
+        "updating": "Calcolo delle dimensioni …",
+        "updateHint": "Scarica di nuovo le celle di tutte le aree con mappa offline dalla versione più recente della fonte.",
+        "updateRequested": "La mappa offline viene aggiornata.",
+        "alreadyCurrent": "La mappa offline è già alla versione {{date}}.",
+        "estimateFailed": "Non è stato possibile calcolare le dimensioni dell’aggiornamento",
+        "none": "Nessuna area usa la mappa offline. Scegli la funzione «Mappa offline» per un’area.",
+        "updateConfirm": {
+          "title": "Aggiornare la mappa offline?",
+          "message_one": "{{count}} cella ({{size}}) verrà scaricata dalla versione {{date}}.",
+          "message_other": "{{count}} celle ({{size}}) verranno scaricate dalla versione {{date}}.",
+          "note": "Può richiedere del tempo e viene eseguito in background. Nel frattempo resta la mappa attuale."
+        },
+        "legacy": {
+          "title": "File inserito a mano",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "Non viene più mostrato e può essere eliminato a mano.",
+          "inUse": "Viene mostrato finché la mappa offline gestita non è pronta."
+        },
+        "settings": {
+          "title": "Impostazioni",
+          "saved": "Salvato",
+          "saveFailed": "Non è stato possibile salvare l’impostazione",
+          "invalid": "Inserisci un numero intero da {{min}} a {{max}}.",
+          "refreshDays": "Aggiorna dopo",
+          "refreshDaysHint": "Non appena la cella più vecchia di una zona con aggiornamento automatico raggiunge questa età, il server scarica di nuovo tutte le celle di tali zone, dalla versione settimanale preferita.",
+          "daysUnit": "giorni",
+          "moveBudget": "Quantità di dati per esecuzione nel passaggio a una nuova versione",
+          "moveBudgetHint": "Limita quanto viene scaricato per esecuzione nel passaggio a una nuova versione e nell’aggiornamento dopo gli aggiornamenti dell’app. Le modifiche delle zone e la panoramica vengono sempre create e non contano. 0 toglie il limite."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Server tile vettoriali",
+      "description": "Server locale di tile vettoriali, accessibile tramite il proxy API autenticato su",
+      "sources": "Fonti tile ({{count}})"
     }
   },
   "workshopTasks": {

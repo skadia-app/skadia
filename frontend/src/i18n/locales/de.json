@@ -604,18 +604,6 @@
       "glo30Description": "Standardquelle für DEM-Kacheln, geeignet als Fallback außerhalb hochauflösender Regionen.",
       "benefit": "Höhere Auflösung verbessert Höhenprofile, Steigungsberechnung und Routing-Kosten."
     },
-    "offline": {
-      "checkingAvailability": "Verfügbarkeit wird geprüft...",
-      "available": "Offline-Karte verfügbar",
-      "missing": "Offline-Karte nicht verfügbar",
-      "downloadInstruction": "PMTiles-Ausschnitt herunterladen (BBox und Maximal-Zoom angeben; der Kachelserver lädt die Datei automatisch):",
-      "targetFileHint": "Erwarteter Dateiname:",
-      "requires": "Benötigt die",
-      "protomapsProject": "Protomaps-Projekt öffnen",
-      "styleAvailablePrefix": "Der Kartenstil",
-      "styleAvailableSuffix": "ist verfügbar.",
-      "styleName": "Offline (Protomaps)"
-    },
     "filters": {
       "title": "Filter",
       "dateRange": "Zeitraum",
@@ -1741,16 +1729,6 @@
         "description": "Digitales Höhenmodell für Höhenkorrektur und Routing.",
         "active": "DEM aktiv",
         "missingArtifacts": "Höhendaten sind konfiguriert, aber noch nicht installiert. Wähle bei einem Gebiet die Funktion „Höhendaten“, um sie zu laden."
-      },
-      "offline": {
-        "title": "Kachel-Server und Offline-Karte",
-        "description": "Quellen für Vektorkacheln und Offline-Basemap.",
-        "tileServer": "Vektorkachel-Server",
-        "tileServerDescription": "Lokaler Vektorkachel-Server, erreichbar über den authentifizierten API-Proxy unter",
-        "tileSources": "Tile-Quellen ({{count}})",
-        "basemap": "Offline-Basemap (PMTiles)",
-        "basemapDescription": "PMTiles-Datei als Offline-Basemap für die Kartenansicht.",
-        "missingArtifacts": "Offline-Karten sind konfiguriert, aber die PMTiles-Artefakte sind aktuell nicht verfügbar."
       }
     },
     "adminStorageLimits": {
@@ -11302,7 +11280,90 @@
         "cancelled": "Abgebrochen. Neuer Versuch automatisch nach einem Tag."
       },
       "featureWithDetail": "{{label}} (Stufe {{zoom}})",
-      "areaError": "Offline-Karte: {{reason}}"
+      "areaError": "Offline-Karte: {{reason}}",
+      "section": {
+        "title": "Offline-Karte",
+        "description": "Die Offline-Karte hält Kartenkacheln für die Gebiete bereit, die sie nutzen. Sie wird von diesem Server aktuell gehalten.",
+        "unavailable": "Die Offline-Karte lässt sich derzeit nicht bauen: {{reason}}",
+        "mode": "Angezeigt wird",
+        "modes": {
+          "managed": "die verwaltete Offline-Karte",
+          "legacy": "die von Hand abgelegte Datei",
+          "none": "keine Offline-Karte"
+        },
+        "store": "Speicher",
+        "stores": {
+          "local": "lokal auf diesem Server",
+          "s3": "Objektspeicher"
+        },
+        "target": "Zielstand",
+        "targetValue": "Stand {{date}} (Kachelschema {{schema}})",
+        "targetNone": "noch keiner gewählt",
+        "schemaIncompatible": "– diese Version stellt das Schema nicht dar",
+        "latest": "Neuester Stand der Quelle",
+        "latestNone": "unbekannt",
+        "overview": "Übersicht",
+        "overviewValue": "{{size}}, Stand {{date}}",
+        "overviewMissing": "noch nicht gebaut",
+        "cells": "Zellen",
+        "cellsValue": "{{present}} von {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} in Arbeit",
+        "cellsWorking_other": "{{count}} in Arbeit",
+        "cellsFailed_one": "{{count}} fehlgeschlagen",
+        "cellsFailed_other": "{{count}} fehlgeschlagen",
+        "cellsPerBuild_one": "Stand {{date}}: {{count}} Zelle",
+        "cellsPerBuild_other": "Stand {{date}}: {{count}} Zellen",
+        "areaLine_one": "{{label}}: Stufe {{zoom}} · {{count}} Zelle · {{size}}",
+        "areaLine_other": "{{label}}: Stufe {{zoom}} · {{count}} Zellen · {{size}}",
+        "move": "Offline-Karte wird auf Stand {{date}} gehoben: {{done}} von {{total}} Zellen",
+        "moveNoTarget": "Offline-Karte wird auf einen neueren Stand gehoben: {{done}} von {{total}} Zellen",
+        "moveFailed_one": "{{count}} Zelle ist fehlgeschlagen.",
+        "moveFailed_other": "{{count}} Zellen sind fehlgeschlagen.",
+        "moveProgress": "Fortschritt der Aktualisierung der Offline-Karte",
+        "moveSince": "Seit {{time}}",
+        "schemas": "Zellen je Kachelschema (Hauptversion)",
+        "schemaLine_one": "Schema {{major}}: {{count}} Zelle",
+        "schemaLine_other": "Schema {{major}}: {{count}} Zellen",
+        "errors": "Fehlgeschlagene Zellen",
+        "errorLine": "{{cell}}: {{reason}}",
+        "retry": "Erneut versuchen",
+        "retryRequested": "Fehlgeschlagene Zellen werden erneut versucht.",
+        "update": "Auf neuesten Stand bringen",
+        "updating": "Größe wird berechnet …",
+        "updateHint": "Lädt die Zellen aller Gebiete mit Offline-Karte aus dem neuesten Stand der Quelle nach.",
+        "updateRequested": "Die Offline-Karte wird aktualisiert.",
+        "alreadyCurrent": "Die Offline-Karte ist bereits auf Stand {{date}}.",
+        "estimateFailed": "Die Größe der Aktualisierung ließ sich nicht berechnen",
+        "none": "Kein Gebiet nutzt die Offline-Karte. Wähle die Funktion „Offline-Karte“ bei einem Gebiet.",
+        "updateConfirm": {
+          "title": "Offline-Karte aktualisieren?",
+          "message_one": "{{count}} Zelle ({{size}}) wird aus Stand {{date}} geladen.",
+          "message_other": "{{count}} Zellen ({{size}}) werden aus Stand {{date}} geladen.",
+          "note": "Das kann länger dauern und läuft im Hintergrund. Bis dahin bleibt die bisherige Karte erhalten."
+        },
+        "legacy": {
+          "title": "Von Hand abgelegte Datei",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "Sie wird nicht mehr angezeigt und kann von Hand gelöscht werden.",
+          "inUse": "Sie wird angezeigt, bis die verwaltete Offline-Karte fertig ist."
+        },
+        "settings": {
+          "title": "Einstellungen",
+          "saved": "Gespeichert",
+          "saveFailed": "Die Einstellung ließ sich nicht speichern",
+          "invalid": "Gib eine ganze Zahl von {{min}} bis {{max}} ein.",
+          "refreshDays": "Aktualisieren nach",
+          "refreshDaysHint": "Sobald die älteste Zelle eines Gebiets mit automatischer Aktualisierung so alt ist, lädt der Server alle Zellen solcher Gebiete neu, aus dem bevorzugten wöchentlichen Stand.",
+          "daysUnit": "Tagen",
+          "moveBudget": "Datenmenge je Lauf beim Heben auf einen neuen Stand",
+          "moveBudgetHint": "Begrenzt, wie viel pro Lauf beim Heben auf einen neuen Stand und bei der Aktualisierung nach App-Updates nachgeladen wird. Gebietsänderungen und die Übersicht werden immer gebaut und zählen nicht mit. 0 hebt die Begrenzung auf."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Vektorkachel-Server",
+      "description": "Lokaler Vektorkachel-Server, erreichbar über den authentifizierten API-Proxy unter",
+      "sources": "Tile-Quellen ({{count}})"
     }
   },
   "workshopTasks": {
