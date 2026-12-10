@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import {
   VALUE_METRICS,
   type ValueCheck,
@@ -5,6 +6,7 @@ import {
   type ValueMetricState,
   type ValueTransition,
 } from '@/api/valueCheck'
+import { metricKey } from '@/lib/valueCheckLabels'
 
 /** What a metric of the value check currently asks of the user, if anything. */
 export type ValueReviewItem =
@@ -49,6 +51,36 @@ export function valueReviewItems(vc: ValueCheck): ValueReviewItem[] {
     if (item) out.push(item)
   }
   return out
+}
+
+/** Whether a done correction came from a device rule or from the automatic correction. */
+export function correctionKind(state: ValueMetricState): 'deviceRule' | 'auto' {
+  return state.decision?.origin === 'device_rule' ? 'deviceRule' : 'auto'
+}
+
+/** State text of one review item: marker label, notice heading of the running and failed states, summary part. */
+export function valueReviewLabel(t: TFunction, item: ValueReviewItem): string {
+  const metric = t(metricKey(item.metric))
+  switch (item.kind) {
+    case 'split':
+      return t('valueCheck.notice.title.split')
+    case 'splitFailed':
+      return t(
+        item.transition.split?.done
+          ? 'valueCheck.notice.title.splitFailedAfter'
+          : 'valueCheck.notice.title.splitFailedBefore',
+      )
+    case 'pending':
+      return t('valueCheck.notice.title.pending', { metric })
+    case 'failed':
+      return t('valueCheck.notice.title.failed', { metric })
+    case 'fallback':
+      return t('valueCheck.marker.fallback')
+    case 'correction':
+      return t(`valueCheck.marker.${correctionKind(item.state)}`)
+    case 'hint':
+      return t('valueCheck.marker.hint')
+  }
 }
 
 /** Colour family of a review item: marker dot, state icon. */

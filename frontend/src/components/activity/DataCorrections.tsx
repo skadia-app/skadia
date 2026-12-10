@@ -6,7 +6,6 @@ import type { Activity, RecordingGroup } from '@/api/types'
 import {
   VALUE_METRICS,
   type DEMAvailability,
-  type QualityTier,
   type ValueCheck,
   type ValueMetricName,
   type ValueMetricState,
@@ -36,10 +35,20 @@ import {
   transitionFailureKey,
 } from '@/lib/valueCheckLabels'
 import {
+  failedGroupTarget,
+  isSelected,
+  optionKeyFor,
+  type SourceOption,
+  sourceBody,
+  sourceOptions,
+} from '@/lib/valueSourceOptions'
+import {
+  correctionKind,
   VALUE_REVIEW_SECTION_ID,
   type ValueReviewItem,
   valueReviewGroupId,
   valueReviewItem,
+  valueReviewLabel,
   valueReviewTone,
 } from '@/lib/valueReview'
 
@@ -49,138 +58,6 @@ interface DataCorrectionsSectionProps {
   valueCheck?: ValueCheck | null
   /** Names the group candidates (values of the matching recordings). */
   recordingGroup?: RecordingGroup | null
-}
-
-/** One selectable source of a metric. */
-export interface SourceOption {
-  /** Unique within the metric (group options by sibling id). */
-  key: string
-  source: ValueSource
-  sourceActivityId?: string
-  /** Gain (elevation) or the value; null renders as a dash. */
-  value: number | null
-  lossValue?: number | null
-  /** Text instead of the value (DEM before applying, recording under DEM). */
-  note?: string
-  tier?: QualityTier
-  /** Translated quality reasons of a candidate, under the label. */
-  reasons?: string[]
-  /** Line under the label: member name, method, origin. */
-  sub?: string | null
-  disabled: boolean
-  /** Visible reason of a disabled option. */
-  disabledReason?: string
-}
-
-// DEM reasons that hide the option instead of greying it out: the server has
-// no elevation model, or the elevation was not checked (nothing to replace).
-const DEM_HIDDEN_REASONS: ReadonlySet<string> = new Set(['capability_unavailable', 'not_checked'])
-
-function demVisible(metric: ValueMetricName, state: ValueMetricState, da: DEMAvailability | undefined): boolean {
-  if (metric !== 'elevation' || !da) return false
-  if (state.effective_source === 'dem') return true
-  return !DEM_HIDDEN_REASONS.has(da.reason ?? '')
-}
-
-/** Whether an option is the effective source (group by the decision's sibling). */
-function isSelected(state: ValueMetricState, o: SourceOption): boolean {
-  if (state.effective_source !== o.source) return false
-  if (o.source !== 'group') return true
-  return state.decision?.source_activity_id === o.sourceActivityId
-}
-
-/**
- * Options of one metric: the imported value, each candidate, the elevation
- * model (elevation, unless hidden), the recorded altitude while the model is
- * applied, and the decided source when no candidate carries it any more.
- * Translated texts come from `text`.
- */
-export function sourceOptions(
-  metric: ValueMetricName,
-  state: ValueMetricState,
-  text: {
-    groupName: (activityId: string | undefined) => string
-    method: (method: string) => string
-    fileOrigin: (origin: string) => string
-    qualityReason: (code: string) => string
-    demReason: (da: DEMAvailability) => string
-    demAfterApply: string
-    switchBack: string
-  },
-): SourceOption[] {
-  const fileKnown = state.file_value != null && state.file_origin != null
-  const out: SourceOption[] = [
-    {
-      key: 'file',
-      source: 'file',
-      value: state.file_value,
-      lossValue: state.file_loss_value,
-      sub: fileKnown && state.file_origin ? text.fileOrigin(state.file_origin) : null,
-      disabled: false,
-    },
-  ]
-  for (const [i, c] of state.candidates.entries()) {
-    // The model's own candidate (on model altitude) is the DEM option below.
-    if (c.source === 'dem' || c.source === 'file') continue
-    out.push({
-      key: c.source === 'group' ? `group-${c.source_activity_id ?? i}` : c.source,
-      source: c.source,
-      sourceActivityId: c.source_activity_id,
-      value: c.value,
-      lossValue: c.loss_value,
-      tier: c.quality.tier,
-      reasons: (c.quality.reasons ?? []).map(text.qualityReason),
-      sub: c.source === 'group' ? text.groupName(c.source_activity_id) : c.method ? text.method(c.method) : null,
-      disabled: false,
-    })
-  }
-
-  const da = state.dem_availability
-  if (demVisible(metric, state, da) && da) {
-    const applied = da.applied || state.effective_source === 'dem'
-    const demCandidate = state.candidates.find(c => c.source === 'dem')
-    const value = applied
-      ? (demCandidate?.value ?? (state.effective_source === 'dem' ? state.effective_value : null))
-      : null
-    const lossValue = applied
-      ? (demCandidate?.loss_value ?? (state.effective_source === 'dem' ? state.effective_loss_value : null))
-      : null
-    const disabled = !da.available && !applied
-    out.push({
-      key: 'dem',
-      source: 'dem',
-      value,
-      lossValue,
-      // No model value before the model has been applied.
-      note: applied ? undefined : text.demAfterApply,
-      tier: applied ? demCandidate?.quality.tier : undefined,
-      reasons: applied ? (demCandidate?.quality.reasons ?? []).map(text.qualityReason) : undefined,
-      disabled,
-      disabledReason: disabled ? text.demReason(da) : undefined,
-    })
-    // The recorded altitude is not stored while the model is applied:
-    // choosing it restores it in one job.
-    if (da.applied && !out.some(o => o.source === 'recording')) {
-      out.push({ key: 'recording', source: 'recording', value: null, note: text.switchBack, disabled: false })
-    }
-  }
-
-  const d = state.decision
-  if (d && d.source !== 'file' && !out.some(o => isSelected(state, o))) {
-    // A decided source without a candidate (e.g. the sibling left the group).
-    if (state.effective_source === d.source) {
-      out.push({
-        key: `decision-${d.source}`,
-        source: d.source,
-        sourceActivityId: d.source_activity_id,
-        value: state.effective_value,
-        lossValue: state.effective_loss_value,
-        sub: d.source === 'group' ? text.groupName(d.source_activity_id) : null,
-        disabled: false,
-      })
-    }
-  }
-  return out
 }
 
 const sectionBox =
@@ -210,22 +87,110 @@ export function DataCorrectionsSection({ activity, valueCheck, recordingGroup }:
   )
 }
 
-/**
- * Sibling a failed change to the group pointed at: the transition does not
- * name it, so only the decided sibling or the group's only candidate qualify.
- */
-export function failedGroupTarget(state: ValueMetricState): string | null {
-  if (state.decision?.source === 'group' && state.decision.source_activity_id) return state.decision.source_activity_id
-  const siblings = state.candidates.filter(c => c.source === 'group' && c.source_activity_id)
-  return siblings.length === 1 ? (siblings[0].source_activity_id ?? null) : null
+interface SourceOptionRowProps {
+  metric: ValueMetricName
+  option: SourceOption
+  /** Origin of the imported value; null when it is unknown. */
+  fileOrigin: string | null
+  /** Radio state: the marked option, else the effective source. */
+  selected: boolean
+  /** A request or transition of the metric is running: the radios ignore changes. */
+  locked: boolean
+  /** A request goes to this option. */
+  spinning: boolean
+  /** The radio was changed (mark the option, or clear the mark when it is the effective source). */
+  onToggle: () => void
 }
 
-/** Key of the option a source points at (group options by sibling id). */
-function optionKeyFor(options: SourceOption[], source: ValueSource, sourceActivityId?: string): string {
+function SourceOptionRow({
+  metric,
+  option: o,
+  fileOrigin,
+  selected,
+  locked,
+  spinning,
+  onToggle,
+}: SourceOptionRowProps) {
+  const { t } = useTranslation()
+  const fmt = useValueFormatters()
+  const label = t(sourceKey(metric, o.source, fileOrigin))
+  const reasonId = o.disabledReason ? `value-source-${metric}-${o.key}-reason` : undefined
+  // An option with a note has no value yet; the note sits under the label so
+  // it never squeezes the label on narrow screens.
+  const gain = o.note
+    ? null
+    : metric === 'elevation' && o.value != null
+      ? `+${fmt.value(metric, o.value)}`
+      : fmt.value(metric, o.value)
+  const loss = !o.note && metric === 'elevation' && o.lossValue != null ? `−${fmt.value(metric, o.lossValue)}` : null
   return (
-    options.find(o => o.source === source && (source !== 'group' || o.sourceActivityId === sourceActivityId))?.key ??
-    source
+    <li>
+      <label
+        title={o.disabledReason}
+        className={cn(
+          'flex items-start gap-3 rounded-lg px-2 py-1.5 text-sm transition-colors',
+          selected
+            ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
+            : 'hover:bg-neutral-100 dark:hover:bg-neutral-800',
+          o.disabled || locked ? 'cursor-not-allowed' : 'cursor-pointer',
+          o.disabled && 'hover:bg-transparent dark:hover:bg-transparent',
+          // Locked options are only aria-disabled (focus stays): look disabled anyway.
+          locked && 'opacity-60',
+        )}
+      >
+        <input
+          type="radio"
+          name={`value-source-${metric}`}
+          value={o.key}
+          className="mt-1 h-3.5 w-3.5 shrink-0 accent-accent-DEFAULT"
+          checked={selected}
+          disabled={o.disabled}
+          aria-disabled={locked || undefined}
+          aria-describedby={reasonId}
+          onChange={() => {
+            if (!locked) onToggle()
+          }}
+        />
+        <span className="min-w-0 flex-1">
+          <span
+            className={cn(
+              'flex items-center gap-1.5',
+              // Greyed label only: the reason below must stay readable.
+              o.disabled ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-800 dark:text-neutral-200',
+            )}
+          >
+            {label}
+            {spinning && (
+              <span role="img" aria-label={t('valueCheck.notice.title.pending', { metric: t(metricKey(metric)) })}>
+                <Spinner className="h-3.5 w-3.5 text-accent-DEFAULT" />
+              </span>
+            )}
+          </span>
+          {o.sub && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.sub}</span>}
+          {o.reasons && o.reasons.length > 0 && (
+            <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.reasons.join(' · ')}</span>
+          )}
+          {o.disabledReason && (
+            <span id={reasonId} className="block text-xs text-neutral-500 dark:text-neutral-400">
+              {o.disabledReason}
+            </span>
+          )}
+          {o.note && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.note}</span>}
+        </span>
+        <span className="shrink-0 text-right tabular-nums text-neutral-900 dark:text-neutral-100">
+          {gain && <span className="block">{gain}</span>}
+          {loss && <span className="block text-xs text-neutral-500 dark:text-neutral-400">{loss}</span>}
+        </span>
+        <span className="flex w-14 shrink-0 justify-end pt-0.5">{o.tier && <QualityPill tier={o.tier} />}</span>
+      </label>
+    </li>
   )
+}
+
+function omit<K extends string, V>(record: Partial<Record<K, V>>, keys: readonly K[]): Partial<Record<K, V>> {
+  const next = { ...record }
+  for (const key of keys) delete next[key]
+  return next
 }
 
 function SourceSelector({
@@ -263,16 +228,8 @@ function SourceSelector({
     const settled = VALUE_METRICS.filter(m => lastInFlight.current.has(m) && !now.has(m))
     lastInFlight.current = now
     if (settled.length === 0) return
-    setMarked(prev => {
-      const next = { ...prev }
-      for (const m of settled) delete next[m]
-      return next
-    })
-    setRequested(prev => {
-      const next = { ...prev }
-      for (const m of settled) delete next[m]
-      return next
-    })
+    setMarked(prev => omit(prev, settled))
+    setRequested(prev => omit(prev, settled))
     const active = document.activeElement
     for (const m of settled) {
       const group = groupRefs.current[m]
@@ -332,12 +289,9 @@ function SourceSelector({
   // request ends first survives another metric's request.
   const offerAfter = (metric: ValueMetricName, action: UserDecisionAction) => () => {
     const policy = offeredDevicePolicy(metric, action)
-    setOffers(prev => {
-      const next = { ...prev }
-      if (deviceId && policy && !dismissed.has(metric)) next[metric] = policy
-      else delete next[metric]
-      return next
-    })
+    setOffers(prev =>
+      deviceId && policy && !dismissed.has(metric) ? { ...prev, [metric]: policy } : omit(prev, [metric]),
+    )
   }
 
   const request = (metric: ValueMetricName, key: string) => setRequested(prev => ({ ...prev, [metric]: key }))
@@ -352,33 +306,29 @@ function SourceSelector({
     decision.put(metric, body, action ? { onSuccess: offerAfter(metric, action) } : undefined)
   }
 
+  // A source of the metric's options: the spinner goes to its option.
+  const putSource = (
+    metric: ValueMetricName,
+    options: SourceOption[],
+    source: ValueSource,
+    sourceActivityId?: string,
+    action?: UserDecisionAction,
+  ) => put(metric, optionKeyFor(options, source, sourceActivityId), sourceBody(source, sourceActivityId), action)
+
   const choose = (metric: ValueMetricName, o: SourceOption) =>
-    put(
-      metric,
-      o.key,
-      o.source === 'group' && o.sourceActivityId
-        ? { source: o.source, source_activity_id: o.sourceActivityId }
-        : { source: o.source },
-      { kind: 'choose', source: o.source },
-    )
+    put(metric, o.key, sourceBody(o.source, o.source === 'group' ? o.sourceActivityId : undefined), {
+      kind: 'choose',
+      source: o.source,
+    })
 
   const dismissOffer = (metric: ValueMetricName) => {
     refocusAfterOffer.current = metric
     setDismissed(prev => new Set(prev).add(metric))
-    setOffers(prev => {
-      const next = { ...prev }
-      delete next[metric]
-      return next
-    })
+    setOffers(prev => omit(prev, [metric]))
   }
 
   const mark = (metric: ValueMetricName, key: string | null) =>
-    setMarked(prev => {
-      const next = { ...prev }
-      if (key === null) delete next[metric]
-      else next[metric] = key
-      return next
-    })
+    setMarked(prev => (key === null ? omit(prev, [metric]) : { ...prev, [metric]: key }))
 
   // Label of the apply button: the elevation model and the recorded altitude
   // start a background job, so the button names it.
@@ -388,6 +338,9 @@ function SourceSelector({
       return t('valueCheck.selector.applyRecording')
     return t('valueCheck.notice.actions.apply')
   }
+
+  const reasonText = (metric: ValueMetricName, s: ValueMetricState) =>
+    t(reasonKey(s.reason_code, s.reason_params), fmt.reasonParams(metric, s.reason_params))
 
   const pollingStopped = (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -437,12 +390,15 @@ function SourceSelector({
     )
     const reapplyDem = () =>
       button(secondaryButtonXs, 'reapplyDem', t('valueCheck.notice.actions.reapplyDem'), () =>
-        put(m, optionKeyFor(options, 'dem'), { source: 'dem' }),
+        putSource(m, options, 'dem'),
       )
     const fileValue = (s: ValueMetricState) =>
       s.file_value == null ? t(sourceKey(m, 'file', null)) : fmt.value(m, s.file_value)
-    const reasonText = (s: ValueMetricState) =>
-      t(reasonKey(s.reason_code, s.reason_params), fmt.reasonParams(m, s.reason_params))
+    const confirmButton = () =>
+      button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
+        request(m, '')
+        decision.acknowledge(m)
+      })
     // Removes the failed change only: the decision and its origin stay.
     const dismissFailure = () =>
       actions.push(
@@ -455,14 +411,14 @@ function SourceSelector({
     switch (item.kind) {
       case 'split':
         icon = <Spinner className="h-4 w-4" />
-        heading = t('valueCheck.notice.title.split')
+        heading = valueReviewLabel(t, item)
         // Replaces the elevation actions: the backend refuses them until the split is done.
         lines.push(t('valueCheck.selector.splitPending'))
         if (polling.stopped) lines.push(pollingStopped)
         break
       case 'pending':
         icon = <Spinner className="h-4 w-4" />
-        heading = t('valueCheck.notice.title.pending', { metric: metricName })
+        heading = valueReviewLabel(t, item)
         if (polling.stopped) lines.push(pollingStopped)
         break
       case 'splitFailed': {
@@ -470,7 +426,7 @@ function SourceSelector({
         const split = item.transition.split
         lines.push(t(transitionFailureKey(item.transition.failed_code)))
         if (split?.done) {
-          heading = t('valueCheck.notice.title.splitFailedAfter')
+          heading = valueReviewLabel(t, item)
           actions.push(reapplyDem())
           actions.push(
             <Link key="part2" to={`/activities/${split.new_activity_id}`} className={linkButtonXs}>
@@ -479,7 +435,7 @@ function SourceSelector({
           )
           dismissFailure()
         } else {
-          heading = t('valueCheck.notice.title.splitFailedBefore')
+          heading = valueReviewLabel(t, item)
           actions.push(
             <Link key="editor" to={`/activities/${id}/edit`} className={linkButtonXs}>
               {t('valueCheck.notice.actions.openEditor')}
@@ -491,7 +447,7 @@ function SourceSelector({
       }
       case 'failed': {
         icon = <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-        heading = t('valueCheck.notice.title.failed', { metric: metricName })
+        heading = valueReviewLabel(t, item)
         lines.push(t(transitionFailureKey(item.transition.failed_code)))
         const tr = item.transition
         const retry = t('valueCheck.notice.actions.retry')
@@ -507,15 +463,11 @@ function SourceSelector({
           // The transition does not name the sibling: retry only when it is unambiguous.
           const sibling = failedGroupTarget(valueCheck[m])
           if (sibling) {
-            actions.push(
-              button(linkButtonXs, 'retry', retry, () =>
-                put(m, optionKeyFor(options, 'group', sibling), { source: 'group', source_activity_id: sibling }),
-              ),
-            )
+            actions.push(button(linkButtonXs, 'retry', retry, () => putSource(m, options, 'group', sibling)))
           }
         } else if (tr.target_source) {
           const source = tr.target_source
-          actions.push(button(linkButtonXs, 'retry', retry, () => put(m, optionKeyFor(options, source), { source })))
+          actions.push(button(linkButtonXs, 'retry', retry, () => putSource(m, options, source)))
         }
         dismissFailure()
         break
@@ -524,22 +476,16 @@ function SourceSelector({
         icon = <AlertTriangle className="h-4 w-4" aria-hidden="true" />
         const s = item.state
         heading = t('valueCheck.notice.title.fallback', { metric: metricName })
-        lines.push(reasonText(s))
+        lines.push(reasonText(m, s))
         withLift = true
-        actions.push(
-          button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
-            request(m, '')
-            decision.acknowledge(m)
-          }),
-        )
+        actions.push(confirmButton())
         if (s.reason_code === 'dem_unavailable' && s.dem_availability?.available) actions.push(reapplyDem())
         break
       }
       case 'correction': {
         icon = <Sparkles className="h-4 w-4" aria-hidden="true" />
         const s = item.state
-        const key = s.decision?.origin === 'device_rule' ? 'deviceRule' : 'auto'
-        heading = t(`valueCheck.notice.title.${key}`, {
+        heading = t(`valueCheck.notice.title.${correctionKind(s)}`, {
           metric: metricName,
           from: fileValue(s),
           to: fmt.value(m, s.effective_value),
@@ -552,14 +498,9 @@ function SourceSelector({
             }),
           )
         }
-        lines.push(reasonText(s))
+        lines.push(reasonText(m, s))
         withLift = true
-        actions.push(
-          button(primaryButtonXs, 'confirm', t('valueCheck.notice.actions.confirm'), () => {
-            request(m, '')
-            decision.acknowledge(m)
-          }),
-        )
+        actions.push(confirmButton())
         actions.push(
           button(secondaryButtonXs, 'undo', t('valueCheck.notice.actions.undo'), () =>
             put(m, 'file', { source: 'file' }, { kind: 'undo' }),
@@ -588,19 +529,13 @@ function SourceSelector({
         } else {
           heading = t('valueCheck.notice.title.hintNoSuggestion', { metric: metricName, from: fileValue(s) })
         }
-        lines.push(reasonText(s))
+        lines.push(reasonText(m, s))
         withLift = true
         if (sug && candidate) {
-          const body = sug.source_activity_id
-            ? { source: sug.source, source_activity_id: sug.source_activity_id }
-            : { source: sug.source }
           // Selects the suggested option and applies it in one step.
           actions.push(
             button(primaryButtonXs, 'apply', t('valueCheck.notice.actions.apply'), () =>
-              put(m, optionKeyFor(options, sug.source, sug.source_activity_id), body, {
-                kind: 'choose',
-                source: sug.source,
-              }),
+              putSource(m, options, sug.source, sug.source_activity_id, { kind: 'choose', source: sug.source }),
             ),
           )
         }
@@ -679,7 +614,7 @@ function SourceSelector({
             notes.push(
               <p key="fallback" className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {t(reasonKey(state.reason_code, state.reason_params), fmt.reasonParams(metric, state.reason_params))}
+                {reasonText(metric, state)}
               </p>,
             )
           }
@@ -711,101 +646,18 @@ function SourceSelector({
                   aria-busy={locked || undefined}
                 >
                   <ul className="space-y-0.5">
-                    {options.map(o => {
-                      const selected = markedOption ? markedOption.key === o.key : isSelected(state, o)
-                      const fileOrigin = state.file_value == null ? null : state.file_origin
-                      const label = t(sourceKey(metric, o.source, fileOrigin))
-                      const reasonId = o.disabledReason ? `value-source-${metric}-${o.key}-reason` : undefined
-                      // An option with a note has no value yet; the note sits under the label so
-                      // it never squeezes the label on narrow screens.
-                      const gain = o.note
-                        ? null
-                        : metric === 'elevation' && o.value != null
-                          ? `+${fmt.value(metric, o.value)}`
-                          : fmt.value(metric, o.value)
-                      const loss =
-                        !o.note && metric === 'elevation' && o.lossValue != null
-                          ? `−${fmt.value(metric, o.lossValue)}`
-                          : null
-                      return (
-                        <li key={o.key}>
-                          <label
-                            title={o.disabledReason}
-                            className={cn(
-                              'flex items-start gap-3 rounded-lg px-2 py-1.5 text-sm transition-colors',
-                              selected
-                                ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
-                                : 'hover:bg-neutral-100 dark:hover:bg-neutral-800',
-                              o.disabled || locked ? 'cursor-not-allowed' : 'cursor-pointer',
-                              o.disabled && 'hover:bg-transparent dark:hover:bg-transparent',
-                              // Locked options are only aria-disabled (focus stays): look disabled anyway.
-                              locked && 'opacity-60',
-                            )}
-                          >
-                            <input
-                              type="radio"
-                              name={`value-source-${metric}`}
-                              value={o.key}
-                              className="mt-1 h-3.5 w-3.5 shrink-0 accent-accent-DEFAULT"
-                              checked={selected}
-                              disabled={o.disabled}
-                              aria-disabled={locked || undefined}
-                              aria-describedby={reasonId}
-                              onChange={() => {
-                                if (locked) return
-                                mark(metric, isSelected(state, o) ? null : o.key)
-                              }}
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span
-                                className={cn(
-                                  'flex items-center gap-1.5',
-                                  // Greyed label only: the reason below must stay readable.
-                                  o.disabled
-                                    ? 'text-neutral-400 dark:text-neutral-500'
-                                    : 'text-neutral-800 dark:text-neutral-200',
-                                )}
-                              >
-                                {label}
-                                {spinnerKey === o.key && (
-                                  <span
-                                    role="img"
-                                    aria-label={t('valueCheck.notice.title.pending', { metric: t(metricKey(metric)) })}
-                                  >
-                                    <Spinner className="h-3.5 w-3.5 text-accent-DEFAULT" />
-                                  </span>
-                                )}
-                              </span>
-                              {o.sub && (
-                                <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.sub}</span>
-                              )}
-                              {o.reasons && o.reasons.length > 0 && (
-                                <span className="block text-xs text-neutral-500 dark:text-neutral-400">
-                                  {o.reasons.join(' · ')}
-                                </span>
-                              )}
-                              {o.disabledReason && (
-                                <span id={reasonId} className="block text-xs text-neutral-500 dark:text-neutral-400">
-                                  {o.disabledReason}
-                                </span>
-                              )}
-                              {o.note && (
-                                <span className="block text-xs text-neutral-500 dark:text-neutral-400">{o.note}</span>
-                              )}
-                            </span>
-                            <span className="shrink-0 text-right tabular-nums text-neutral-900 dark:text-neutral-100">
-                              {gain && <span className="block">{gain}</span>}
-                              {loss && (
-                                <span className="block text-xs text-neutral-500 dark:text-neutral-400">{loss}</span>
-                              )}
-                            </span>
-                            <span className="flex w-14 shrink-0 justify-end pt-0.5">
-                              {o.tier && <QualityPill tier={o.tier} />}
-                            </span>
-                          </label>
-                        </li>
-                      )
-                    })}
+                    {options.map(o => (
+                      <SourceOptionRow
+                        key={o.key}
+                        metric={metric}
+                        option={o}
+                        fileOrigin={state.file_value == null ? null : state.file_origin}
+                        selected={markedOption ? markedOption.key === o.key : isSelected(state, o)}
+                        locked={locked}
+                        spinning={spinnerKey === o.key}
+                        onToggle={() => mark(metric, isSelected(state, o) ? null : o.key)}
+                      />
+                    ))}
                   </ul>
                   {markedOption && (inFlight || !locked) && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-2">
