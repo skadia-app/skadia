@@ -565,7 +565,7 @@ func TestNotifyRequestedAreasReady(t *testing.T) {
 	if len(got) != 1 || got[0]["outcome"] != FirstRunFailed {
 		t.Fatalf("failed notification = %+v", got)
 	}
-	if title := requestNotificationTitle(t, tx, failedUser, failed.ID); !strings.HasPrefix(title, "Angefragtes Gebiet nicht eingerichtet: ") {
+	if title := requestNotificationTitle(t, tx, failedUser, failed.ID); !strings.HasPrefix(title, "Requested area could not be set up: ") {
 		t.Fatalf("failed notification title = %q", title)
 	}
 
