@@ -10788,7 +10788,8 @@
       "tooOldMessageNoSize": "Die Kartendatei von {{label}} ist zu alt für ein Update und muss vollständig neu geladen werden.",
       "allCategoriesMessage": "Das Gebiet importiert danach alle Kategorien; dafür werden die Kartendaten neu importiert.",
       "start": "Starten",
-      "startAnyway": "Trotzdem starten"
+      "startAnyway": "Trotzdem starten",
+      "offlineRestKeepsBuild": "Die übrige Offline-Karte bleibt auf ihrem Stand."
     },
     "delete": {
       "title": "{{label}} entfernen?",
@@ -11299,7 +11300,9 @@
         "disk_lowNoAmount": "Gestoppt, weil der Speicherplatz knapp wurde. Danach „Erneut versuchen“.",
         "interrupted": "Unterbrochen, weil die Instanz beendet wurde. Danach „Erneut versuchen“.",
         "cancelled": "Abgebrochen. Neuer Versuch automatisch nach einem Tag."
-      }
+      },
+      "featureWithDetail": "{{label}} (Stufe {{zoom}})",
+      "areaError": "Offline-Karte: {{reason}}"
     }
   },
   "workshopTasks": {

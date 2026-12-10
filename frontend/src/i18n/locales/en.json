@@ -10788,7 +10788,8 @@
       "tooOldMessageNoSize": "The map file of {{label}} is too old for an update and must be downloaded again in full.",
       "allCategoriesMessage": "The area then imports all categories; its map data is imported again for this.",
       "start": "Start",
-      "startAnyway": "Start anyway"
+      "startAnyway": "Start anyway",
+      "offlineRestKeepsBuild": "The rest of the offline map stays at its build."
     },
     "delete": {
       "title": "Remove {{label}}?",
@@ -11299,7 +11300,9 @@
         "disk_lowNoAmount": "Stopped because storage ran low. Then “Try again”.",
         "interrupted": "Interrupted because the instance stopped. Then “Try again”.",
         "cancelled": "Cancelled. It is tried again automatically after a day."
-      }
+      },
+      "featureWithDetail": "{{label}} (level {{zoom}})",
+      "areaError": "Offline map: {{reason}}"
     }
   },
   "workshopTasks": {

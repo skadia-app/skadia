@@ -10788,7 +10788,8 @@
       "tooOldMessageNoSize": "Le fichier cartographique de {{label}} est trop ancien pour une mise à jour et doit être retéléchargé en entier.",
       "allCategoriesMessage": "La zone importe ensuite toutes les catégories ; ses données cartographiques sont réimportées pour cela.",
       "start": "Démarrer",
-      "startAnyway": "Démarrer quand même"
+      "startAnyway": "Démarrer quand même",
+      "offlineRestKeepsBuild": "Le reste de la carte hors ligne garde son état."
     },
     "delete": {
       "title": "Supprimer {{label}} ?",
@@ -11299,7 +11300,9 @@
         "disk_lowNoAmount": "Arrêté parce que l’espace devenait insuffisant. Ensuite « Réessayer ».",
         "interrupted": "Interrompu parce que l’instance s’est arrêtée. Ensuite « Réessayer ».",
         "cancelled": "Annulé. Nouvelle tentative automatique après un jour."
-      }
+      },
+      "featureWithDetail": "{{label}} (niveau {{zoom}})",
+      "areaError": "Carte hors ligne : {{reason}}"
     }
   },
   "workshopTasks": {

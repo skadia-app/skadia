@@ -10788,7 +10788,8 @@
       "tooOldMessageNoSize": "Il file cartografico di {{label}} è troppo vecchio per un aggiornamento e deve essere scaricato di nuovo per intero.",
       "allCategoriesMessage": "La zona importerà poi tutte le categorie; per questo i suoi dati cartografici vengono reimportati.",
       "start": "Avvia",
-      "startAnyway": "Avvia comunque"
+      "startAnyway": "Avvia comunque",
+      "offlineRestKeepsBuild": "Il resto della mappa offline resta al suo stato."
     },
     "delete": {
       "title": "Rimuovere {{label}}?",
@@ -11299,7 +11300,9 @@
         "disk_lowNoAmount": "Interrotto perché lo spazio stava finendo. Poi «Riprova».",
         "interrupted": "Interrotto perché l’istanza si è fermata. Poi «Riprova».",
         "cancelled": "Annullato. Nuovo tentativo automatico dopo un giorno."
-      }
+      },
+      "featureWithDetail": "{{label}} (livello {{zoom}})",
+      "areaError": "Mappa offline: {{reason}}"
     }
   },
   "workshopTasks": {
