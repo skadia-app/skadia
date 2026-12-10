@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -64,12 +65,16 @@ func deref(s *string) string {
 	return *s
 }
 
-// fileValues returns the stored totals as the file values to check.
+// fileValues returns the stored totals as the file values to check, with
+// the origin flags the default origins of the activity's file format imply
+// (model.TotalsOrigins.OrDefault, as the totals write path applies them).
 func (r activityRow) fileValues() valuecheck.FileValues {
+	o := model.TotalsOrigins{}.OrDefault(r.Format, r.PlatformLinked && r.Format == "")
 	fv := valuecheck.FileValues{
-		DistanceM:      r.DistanceM,
-		ElevationGainM: r.GainM,
-		ElevationLossM: r.LossM,
+		DistanceM:         r.DistanceM,
+		ElevationGainM:    r.GainM,
+		ElevationLossM:    r.LossM,
+		MovingTimeDerived: o.MovingTime == model.OriginParserDerived || o.MovingTime == model.OriginPlatform,
 	}
 	if r.MovingS != nil {
 		x := float64(*r.MovingS)

@@ -692,13 +692,18 @@ func (st *totalsState) dropAutomaticDecisions() {
 }
 
 // checkFile returns the file values the check judges. A moving time that
-// fell back to the elapsed time is passed as absent (verdict unknown).
+// fell back to the elapsed time is passed as absent (verdict unknown). A
+// moving time a parser derived or a platform reported is marked
+// (valuecheck.FileValues.MovingTimeDerived): equal to the elapsed time, the
+// check treats it as absent too.
 func (st *totalsState) checkFile() valuecheck.FileValues {
+	mtOrigin := st.File.MovingTime.Origin
 	fv := valuecheck.FileValues{
-		DistanceM:      st.File.Distance.Value,
-		ElevationGainM: st.File.Elevation.Value,
-		ElevationLossM: st.File.Elevation.Loss,
-		MovingTimeS:    st.File.MovingTime.Value,
+		DistanceM:         st.File.Distance.Value,
+		ElevationGainM:    st.File.Elevation.Value,
+		ElevationLossM:    st.File.Elevation.Loss,
+		MovingTimeS:       st.File.MovingTime.Value,
+		MovingTimeDerived: mtOrigin == model.OriginParserDerived || mtOrigin == model.OriginPlatform,
 	}
 	if st.File.MovingTimeIsElapsedFallback {
 		fv.MovingTimeS = nil

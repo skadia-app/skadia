@@ -563,6 +563,30 @@ func TestApplyActivityTotals_FileMerge(t *testing.T) {
 		}
 	})
 
+	t.Run("derived moving time equal to the elapsed time is checked as absent", func(t *testing.T) {
+		h := vtDefaultHike()
+		for _, tc := range []struct {
+			origin  model.TotalsOrigin
+			unknown bool
+		}{
+			{model.OriginParserDerived, true},
+			{model.OriginPlatform, true},
+			{model.OriginDeviceSession, false},
+		} {
+			id := e.activity(vtAct{hike: h})
+			f := vtFile(ref.GPS, ref.Gain, ref.Loss, float64(h.DurationS))
+			f.Origins.MovingTime = tc.origin
+			e.apply(id, TotalsOptions{File: f})
+			m := e.rows(id)[valuecheck.MetricMovingTime]
+			if (m.Verdict == valuecheck.VerdictUnknown) != tc.unknown || !vtNear(m.FileValue, float64(h.DurationS)) || m.FileOrigin != tc.origin {
+				t.Fatalf("origin %s: row %s %v %q, want unknown %t", tc.origin, m.Verdict, m.FileValue, m.FileOrigin, tc.unknown)
+			}
+			if c := e.cols(id); c.MovingTimeS == nil || *c.MovingTimeS != float64(h.DurationS) {
+				t.Fatalf("origin %s: column %v", tc.origin, c.MovingTimeS)
+			}
+		}
+	})
+
 	t.Run("migrated decision with unknown file value", func(t *testing.T) {
 		id := e.activity(vtAct{})
 		e.exec(`UPDATE activities SET distance_m = 1234, distance_source = 'computed', avg_speed_ms = 0.5, max_speed_ms = 4 WHERE id = $1`, id)
