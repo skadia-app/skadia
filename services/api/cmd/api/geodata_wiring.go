@@ -161,6 +161,10 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	}
 	rc := geodata.NewReconcileConfig(pool, steps, env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
+	// Both tasks that serve features of an area check the same condition
+	// before they tell a requester that the area finished its first run.
+	firstRun := geodataFirstRunChecks()
+	rc.FirstRunChecks = firstRun
 	rc.InventoryPass = inventory
 	// The areas whose map data changed go to the users' "after map updates"
 	// schedules (geodata.changed).
@@ -176,7 +180,7 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	cleanup := &geodata.Cleanup{DB: pool, Dirs: dirs, Reload: reloader.Reload}
 	rc.Phases = []geodata.RunPhase{cleanup.Phase, steps.LandmarksPhase(landmarks)}
 	gate := geodata.NewAdoptionGate(pool)
-	upstream, offline := newOfflineBuilder(d, pool)
+	upstream, offline := newOfflineBuilder(d, pool, firstRun)
 	// One check of an area gaining offline_map for the API and planned
 	// changes.
 	areaGate := offlineGate(pool, d.offlineLegacy)
@@ -196,16 +200,17 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		upstream:  upstream,
 		inventory: inventory,
 		handler: &handler.GeodataHandler{
-			DB:            pool,
-			Volumes:       volumes,
-			Configured:    configured,
-			Settings:      d.settings,
-			Sizes:         env.Sizes,
-			Replication:   env.Replication,
-			Adopted:       geodataAdopted(gate, pool),
-			Versions:      versions,
-			Policy:        policy,
-			InventoryPass: storageInventory(d.cfg, inventory),
+			DB:             pool,
+			Volumes:        volumes,
+			Configured:     configured,
+			Settings:       d.settings,
+			Sizes:          env.Sizes,
+			Replication:    env.Replication,
+			Adopted:        geodataAdopted(gate, pool),
+			Versions:       versions,
+			Policy:         policy,
+			InventoryPass:  storageInventory(d.cfg, inventory),
+			FirstRunChecks: firstRun,
 			Offline: handler.GeodataOffline{
 				Gate:     areaGate,
 				Legacy:   d.offlineLegacy,
@@ -217,11 +222,40 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	}
 }
 
+// geodataFirstRunChecks returns the checks of the features that
+// geodata.reconcile does not serve (the offline map), applied by every task
+// that tells requesters about the first run of their areas and by the
+// request lists.
+func geodataFirstRunChecks() []geodata.FirstRunCheck {
+	return []geodata.FirstRunCheck{geodata.OfflineFirstRunCheck}
+}
+
+// offlineAfterRun returns the AfterRun hook of the offline map: it tells
+// the requesters of approved areas that finished their first run
+// (geodata.NotifyRequestedAreasReady with checks, the checks of
+// geodata.reconcile). It works on db, not on the querier of the hook: the
+// notification needs a transaction of its own, with the row locks that
+// keep a concurrent reconcile run from notifying twice. It checks every
+// request still due, so that a notification that failed at the end of an
+// earlier run is sent by the next one.
+func offlineAfterRun(db geodata.DB, checks []geodata.FirstRunCheck) func(context.Context, geodata.Querier) error {
+	return func(ctx context.Context, _ geodata.Querier) error {
+		n, err := geodata.NotifyRequestedAreasReady(ctx, db, nil, checks...)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			slog.Info("geodata: requesters told that their areas finished the first run", "requests", n)
+		}
+		return nil
+	}
+}
+
 // newOfflineBuilder returns the process's upstream client and the builder
-// of the offline map. config.Load validated the upstream URL with the same
-// rule; should it still be refused, the builder is missing and the run is
-// not registered.
-func newOfflineBuilder(d geodataDeps, pool geodata.DB) (*offlinemap.Upstream, *geodata.OfflineBuilder) {
+// of the offline map; its runs end with offlineAfterRun(pool, checks).
+// config.Load validated the upstream URL with the same rule; should it
+// still be refused, the builder is missing and the run is not registered.
+func newOfflineBuilder(d geodataDeps, pool geodata.DB, checks []geodata.FirstRunCheck) (*offlinemap.Upstream, *geodata.OfflineBuilder) {
 	up, err := offlinemap.NewUpstream(offlinemap.UpstreamConfig{BaseURL: d.cfg.OfflineMapUpstreamURL})
 	if err != nil {
 		slog.Error("geodata: offline map upstream unusable; the offline map is not built", "error", err)
@@ -233,6 +267,7 @@ func newOfflineBuilder(d geodataDeps, pool geodata.DB) (*offlinemap.Upstream, *g
 		ScratchDir: offlinemap.ScratchDir(d.cfg.OfflineMapDir),
 		Upstream:   up,
 		Invalidate: capabilities.InvalidateCache,
+		AfterRun:   offlineAfterRun(pool, checks),
 	}
 	// A nil settings store stays a nil source (the registered defaults),
 	// not a typed nil.

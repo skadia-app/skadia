@@ -627,7 +627,8 @@ type NewSource struct {
 // (CodeOfflineDetailInvalid; CodeOfflineDetailWithoutFeature without the
 // feature) and the area must be allowed to gain the feature
 // (checkOfflineGain with opts.Offline, in the transaction that inserts the
-// area). ErrAreaExists when the id is taken. With n.Approve the request is
+// area, which also clears the errors of the area's cells:
+// clearOfflineErrorsOf). ErrAreaExists when the id is taken. With n.Approve the request is
 // approved with the area (ErrRequestNotFound, ErrRequestNotPending,
 // *AreaError CodeRequestNoteTooLong for its note).
 func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
@@ -699,6 +700,11 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 		}
 		if err := InsertAreaRow(ctx, tx, a); err != nil {
 			return err
+		}
+		if detail != nil {
+			if err := clearOfflineErrorsOf(ctx, tx, a); err != nil {
+				return err
+			}
 		}
 		// The new area may need cells an admin asked to delete.
 		if _, err := ClearDesiredCleanupRequests(ctx, tx); err != nil {
@@ -999,7 +1005,8 @@ func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
 // or removing offline_map, or changing its detail, does not bump either when
 // it is the only change; it gives geodata.offline_map work (ActionEffect)
 // and, when the area gains the feature, is checked with opts.Offline
-// (checkOfflineGain).
+// (checkOfflineGain). Gaining the feature or changing its detail clears the
+// errors of the area's cells (clearOfflineErrorsOf).
 // Low-level: it does not check whether added features are offered; the API
 // and planned changes edit areas through EditArea.
 func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
@@ -1118,6 +1125,12 @@ func patchLocked(ctx context.Context, tx pgx.Tx, a *Area, p AreaPatch, cats []st
 			res.bump, res.work = true, true
 		}
 		a.Categories = cats
+	}
+	if res.offline && a.HasFeature(FeatureOfflineMap) {
+		// Gained or detail changed: its cells are to be built for it.
+		if err := clearOfflineErrorsOf(ctx, tx, *a); err != nil {
+			return actionResult{}, err
+		}
 	}
 	return res, nil
 }
