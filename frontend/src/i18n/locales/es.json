@@ -11089,7 +11089,8 @@
         "add": "añadir {{features}}",
         "remove": "quitar {{features}}",
         "autoUpdateOn": "activar las actualizaciones automáticas",
-        "autoUpdateOff": "desactivar las actualizaciones automáticas"
+        "autoUpdateOff": "desactivar las actualizaciones automáticas",
+        "offlineDetail": "ajustar el nivel de detalle del mapa sin conexión al nivel {{zoom}}"
       },
       "dialogTitle": "Programar un cambio – {{label}}",
       "intro": "El cambio se realiza un día posterior, por ejemplo al final de un viaje. Hasta entonces puedes descartarlo en la fila de la zona.",

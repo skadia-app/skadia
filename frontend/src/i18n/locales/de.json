@@ -11089,7 +11089,8 @@
         "add": "{{features}} hinzufügen",
         "remove": "{{features}} entfernen",
         "autoUpdateOn": "automatische Updates einschalten",
-        "autoUpdateOff": "automatische Updates ausschalten"
+        "autoUpdateOff": "automatische Updates ausschalten",
+        "offlineDetail": "Detailstufe der Offline-Karte auf Stufe {{zoom}} setzen"
       },
       "dialogTitle": "Änderung planen – {{label}}",
       "intro": "Die Änderung wird an einem späteren Tag ausgeführt, zum Beispiel am Ende einer Reise. Bis dahin kannst du sie in der Zeile des Gebiets verwerfen.",

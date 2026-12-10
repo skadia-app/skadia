@@ -11089,7 +11089,8 @@
         "add": "ajouter {{features}}",
         "remove": "retirer {{features}}",
         "autoUpdateOn": "activer les mises à jour automatiques",
-        "autoUpdateOff": "désactiver les mises à jour automatiques"
+        "autoUpdateOff": "désactiver les mises à jour automatiques",
+        "offlineDetail": "régler le niveau de détail de la carte hors ligne sur le niveau {{zoom}}"
       },
       "dialogTitle": "Planifier une modification – {{label}}",
       "intro": "La modification est effectuée un jour ultérieur, par exemple à la fin d'un voyage. D'ici là, tu peux l'abandonner dans la ligne de la zone.",

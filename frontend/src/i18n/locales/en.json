@@ -11089,7 +11089,8 @@
         "add": "add {{features}}",
         "remove": "remove {{features}}",
         "autoUpdateOn": "turn automatic updates on",
-        "autoUpdateOff": "turn automatic updates off"
+        "autoUpdateOff": "turn automatic updates off",
+        "offlineDetail": "set the detail level of the offline map to level {{zoom}}"
       },
       "dialogTitle": "Plan a change – {{label}}",
       "intro": "The change is made on a later day, for example at the end of a trip. Until then you can discard it in the area's row.",

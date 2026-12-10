@@ -333,6 +333,7 @@ export interface PlannedChangeContent {
   add_features?: readonly string[] | null
   remove_features?: readonly string[] | null
   auto_update?: boolean | null
+  offline_detail?: number | null
   delete?: boolean | null
 }
 
@@ -355,6 +356,9 @@ export function plannedChangeText(change: PlannedChangeContent): string {
   if (remove.length > 0) parts.push(i18n.t('geodata.planned.change.remove', { features: featureList(remove) }))
   if (change.auto_update === true) parts.push(i18n.t('geodata.planned.change.autoUpdateOn'))
   if (change.auto_update === false) parts.push(i18n.t('geodata.planned.change.autoUpdateOff'))
+  if (typeof change.offline_detail === 'number') {
+    parts.push(i18n.t('geodata.planned.change.offlineDetail', { zoom: change.offline_detail }))
+  }
   return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(parts)
 }
 
@@ -445,7 +449,7 @@ export function plannedChangeRefusalText(params: Record<string, unknown>): strin
 /**
  * Title and body of a planned-change notification from its params
  * `{label, area_id, kind, region_id, add_features, remove_features,
- * auto_update, delete}` plus `run_requested` (applied), `reason` (skipped:
+ * auto_update, offline_detail, delete}` plus `run_requested` (applied), `reason` (skipped:
  * a skip reason; failed: an API error code with `feature`, `requires`);
  * null for other keys. An applied change carries the effective change.
  */
@@ -459,6 +463,7 @@ export function plannedChangeNotification(
     add_features: strings(params.add_features),
     remove_features: strings(params.remove_features),
     auto_update: typeof params.auto_update === 'boolean' ? params.auto_update : null,
+    offline_detail: typeof params.offline_detail === 'number' ? params.offline_detail : null,
     delete: params.delete === true,
   })
   const title = i18n.t(`${key}.title`, { label: messageAreaName(params) })

@@ -97,6 +97,40 @@ export type AddTab = RegionTab
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
 
+interface OfflineDetailSelectProps {
+  value: number
+  onChange: (zoom: number) => void
+  /** Size per detail level in bytes; a level without a figure shows no size. */
+  sizes?: Record<number, number> | null
+}
+
+/** Detail level of the offline map with the size of every level where it is known. */
+export function OfflineDetailSelect({ value, onChange, sizes }: OfflineDetailSelectProps) {
+  const { t } = useTranslation()
+  const id = useId()
+  const options = [...new Set([...GEO_OFFLINE_DETAILS, value])].sort((a, b) => a - b)
+  return (
+    <div className="ml-6 space-y-1">
+      <label htmlFor={id} className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
+        {t('geodata.offline.detail')}
+      </label>
+      <select id={id} value={value} onChange={e => onChange(Number(e.target.value))} className={inputClass}>
+        {options.map(zoom => {
+          const bytes = sizes?.[zoom]
+          return (
+            <option key={zoom} value={zoom}>
+              {bytes != null && bytes > 0
+                ? t('geodata.offline.detailOption', { zoom, size: formatBytes(bytes) })
+                : t('geodata.offline.detailOptionNoSize', { zoom })}
+            </option>
+          )
+        })}
+      </select>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.offline.detailHelp')}</p>
+    </div>
+  )
+}
+
 /**
  * Text of an error of the geodata admin API; a refused rectangle names the
  * broken rule with the picker's texts.
@@ -368,7 +402,6 @@ export default function AreaDialog({
   const removeLaterId = useId()
   const removeDateId = useId()
   const removeHintId = useId()
-  const offlineDetailId = useId()
   const legacyConfirmId = useId()
 
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
@@ -549,7 +582,6 @@ export default function AreaDialog({
     retry: false,
   })
   const sizes = offlineSizes(planNeeded ? plan : sizingQuery.data)
-  const offlineDetailOptions = [...new Set([...GEO_OFFLINE_DETAILS, offlineDetail])].sort((a, b) => a - b)
   const planWarnings = planNeeded ? (plan?.warnings ?? []) : []
   const unavailableWarning = hasOffline
     ? planWarnings.find(w => w.code === GEO_OFFLINE_PLAN_WARNINGS.unavailable)
@@ -937,34 +969,7 @@ export default function AreaDialog({
               brouterMode={brouterMode}
               onToggle={toggleFeature}
             />
-            {hasOffline && (
-              <div className="ml-6 space-y-1">
-                <label
-                  htmlFor={offlineDetailId}
-                  className="block text-sm font-medium text-neutral-800 dark:text-neutral-200"
-                >
-                  {t('geodata.offline.detail')}
-                </label>
-                <select
-                  id={offlineDetailId}
-                  value={offlineDetail}
-                  onChange={e => setOfflineDetail(Number(e.target.value))}
-                  className={inputClass}
-                >
-                  {offlineDetailOptions.map(zoom => {
-                    const bytes = sizes?.[zoom]
-                    return (
-                      <option key={zoom} value={zoom}>
-                        {bytes != null && bytes > 0
-                          ? t('geodata.offline.detailOption', { zoom, size: formatBytes(bytes) })
-                          : t('geodata.offline.detailOptionNoSize', { zoom })}
-                      </option>
-                    )
-                  })}
-                </select>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.offline.detailHelp')}</p>
-              </div>
-            )}
+            {hasOffline && <OfflineDetailSelect value={offlineDetail} onChange={setOfflineDetail} sizes={sizes} />}
             {removesOSM && (
               <p role="alert" className="text-xs text-red-700 dark:text-red-400">
                 {t('geodata.dialog.removesMapData')}

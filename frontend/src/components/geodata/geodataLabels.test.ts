@@ -374,6 +374,10 @@ describe('planned changes', () => {
     )
     expect(plannedChangeText({ auto_update: false })).toBe('automatische Updates ausschalten')
     expect(plannedChangeText({ delete: true, add_features: ['elevation'] })).toBe('Gebiet entfernen')
+    expect(plannedChangeText({ offline_detail: 12 })).toBe('Detailstufe der Offline-Karte auf Stufe 12 setzen')
+    expect(plannedChangeText({ add_features: ['offline_map'], offline_detail: 11 })).toBe(
+      'Offline-Karte hinzufügen und Detailstufe der Offline-Karte auf Stufe 11 setzen',
+    )
     expect(plannedChangeText({ add_features: null, remove_features: null, auto_update: null })).toBe('')
   })
 
@@ -407,6 +411,19 @@ describe('planned changes', () => {
     ).toEqual({
       title: 'Geplante Änderung ausgeführt: Region B',
       body: 'Änderung: Höhendaten hinzufügen. Sie wird im Hintergrund angewendet.',
+    })
+    // A change of the detail level alone is a change.
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeApplied', {
+        label: 'Region B',
+        add_features: [],
+        remove_features: [],
+        auto_update: null,
+        offline_detail: 12,
+      }),
+    ).toEqual({
+      title: 'Geplante Änderung ausgeführt: Region B',
+      body: 'Änderung: Detailstufe der Offline-Karte auf Stufe 12 setzen.',
     })
     // The effective change was empty: the area already had that state.
     expect(
