@@ -21,6 +21,10 @@ import {
   type CreateGeoAreaRequest,
   type CreateGeoBBoxAreaRequest,
   GEO_BBOX_API_ERRORS,
+  GEO_OFFLINE_API_ERRORS,
+  GEO_OFFLINE_DETAILS,
+  GEO_OFFLINE_DETAIL_DEFAULT,
+  GEO_OFFLINE_PLAN_WARNINGS,
   GEO_REQUEST_API_ERRORS,
   GEO_REQUEST_NOTE_MAX,
   type GeoArea,
@@ -29,6 +33,7 @@ import {
   type GeoCatalogEntry,
   type GeoDefaults,
   type GeoFeature,
+  type GeoPlan,
   type GeoPlanChange,
   type UpdateGeoAreaRequest,
   approveGeoAreaRequest,
@@ -70,8 +75,10 @@ import {
   featureHelp,
   featureLabel,
   featureList,
+  formatBytes,
   formatDay,
   geodataApiErrorText,
+  offlineUnavailableText,
   planWarningText,
   regionName,
 } from './geodataLabels'
@@ -207,7 +214,7 @@ export interface AreaDialogRequest {
   note: string
 }
 
-export type PresetKey = 'all' | 'analysis' | 'routing'
+export type PresetKey = 'all' | 'analysis' | 'routing' | 'offlineOnly'
 
 interface Preset {
   key: PresetKey
@@ -229,7 +236,21 @@ function presetsFor(offered: GeoFeature[], defaults: GeoDefaults | undefined): P
     { key: 'analysis', features: restrict(['osm_data', 'elevation']), autoUpdate: false },
     // In build mode the routing segments need the map data they are built from.
     { key: 'routing', features: restrict(withRequirements(['routing_brouter'], mode)) },
+    { key: 'offlineOnly', features: restrict(['offline_map']) },
   ]
+}
+
+/** Sizes of the offline map's detail levels, summed over the areas of a plan; null without figures. */
+function offlineSizes(plan: GeoPlan | undefined): Record<number, number> | null {
+  const sums: Record<number, number> = {}
+  let any = false
+  for (const a of plan?.areas ?? []) {
+    const byZoom = a.offline?.by_zoom
+    if (!byZoom) continue
+    any = true
+    for (const [zoom, bytes] of Object.entries(byZoom)) sums[Number(zoom)] = (sums[Number(zoom)] ?? 0) + bytes
+  }
+  return any ? sums : null
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
@@ -347,6 +368,8 @@ export default function AreaDialog({
   const removeLaterId = useId()
   const removeDateId = useId()
   const removeHintId = useId()
+  const offlineDetailId = useId()
+  const legacyConfirmId = useId()
 
   const presets = useMemo(() => presetsFor(offered, defaults), [offered, defaults])
   const brouterMode = defaults?.brouter_mode
@@ -388,6 +411,12 @@ export default function AreaDialog({
   const [explicitCategories, setExplicitCategories] = useState<string[] | null>(initialCategories)
   const [showCategories, setShowCategories] = useState(initialCategories !== null)
   const [ignoreDisk, setIgnoreDisk] = useState(false)
+  // Detail level (zoom) of the offline map; sent only while the feature is selected.
+  const [offlineDetail, setOfflineDetail] = useState<number>(area?.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT)
+  // The managed offline map replaces a manually placed archive: confirmed by the admin.
+  const [confirmLegacy, setConfirmLegacy] = useState(false)
+  // The server asked for the confirmation although the preview did not.
+  const [legacyRequired, setLegacyRequired] = useState(false)
   const [confirmRemoveOSM, setConfirmRemoveOSM] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   // Note to the requester with the approval.
@@ -425,6 +454,9 @@ export default function AreaDialog({
 
   const listedFeatures = sortFeatures([...offered, ...(area?.features ?? [])])
   const hasOSM = features.includes('osm_data')
+  const hasOffline = features.includes('offline_map')
+  const hadOffline = mode === 'edit' && !!area?.features.includes('offline_map')
+  const offlineBody = hasOffline ? { offline_detail: offlineDetail } : {}
   const removesOSM = mode === 'edit' && !!area?.features.includes('osm_data') && !hasOSM
 
   // ── Request bodies and the plan of the change ──
@@ -439,6 +471,7 @@ export default function AreaDialog({
     // Automatic updates only refresh map data.
     ...(hasOSM ? { auto_update: autoUpdate } : {}),
     ...(allSelected ? {} : { categories: categoriesValue }),
+    ...offlineBody,
   })
   const rectName = rectLabel.trim()
   const rectangleReady =
@@ -450,6 +483,7 @@ export default function AreaDialog({
     features,
     ...(hasOSM ? { auto_update: autoUpdate } : {}),
     ...(allSelected ? {} : { categories: categoriesValue }),
+    ...offlineBody,
   })
   const addReady = tab === 'catalog' ? regionIds.length > 0 : rectangleReady
   const patchBody: UpdateGeoAreaRequest = {}
@@ -460,11 +494,18 @@ export default function AreaDialog({
       patchBody.categories = categoriesValue
     }
     if (hasOSM && autoUpdate !== area.auto_update) patchBody.auto_update = autoUpdate
+    // The detail level goes with the feature when it is added, else only when it changes.
+    if (hasOffline && (!hadOffline || offlineDetail !== (area.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT))) {
+      patchBody.offline_detail = offlineDetail
+    }
   }
   // Linking a request to an area is a change of its own, also without a change of the area.
   const hasChanges = mode === 'add' ? addReady : Object.keys(patchBody).length > 0 || !!request
   // Only feature and category changes cause work; automatic updates alone need no plan.
-  const planNeeded = mode === 'add' ? addReady : patchBody.features !== undefined || patchBody.categories !== undefined
+  const planNeeded =
+    mode === 'add'
+      ? addReady
+      : patchBody.features !== undefined || patchBody.categories !== undefined || patchBody.offline_detail !== undefined
   const changes: GeoPlanChange[] = !planNeeded
     ? []
     : mode === 'add'
@@ -491,6 +532,31 @@ export default function AreaDialog({
   // A change the server rejects (unknown category, function not offered, …)
   // would fail the same way on submit.
   const planRefused = planNeeded && planQuery.isError && planRejected(planQuery.error)
+
+  // An area that has the offline map already shows the sizes of the detail
+  // levels before anything changes: a preview of a change to another level
+  // carries the figures of every level. A failed request leaves the plain labels.
+  const sizingArea = mode === 'edit' && hadOffline && hasOffline && !planNeeded ? area : undefined
+  const sizingQuery = useQuery({
+    queryKey: [...GEODATA_PLAN_KEY, 'offline-sizes', sizingArea?.id, sizingArea?.offline_detail],
+    queryFn: () => {
+      const stored = sizingArea?.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT
+      const other = stored === 15 ? 14 : 15
+      return planGeodataChanges([{ op: 'update', id: sizingArea?.id, area: { offline_detail: other } }])
+    },
+    enabled: sizingArea !== undefined,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const sizes = offlineSizes(planNeeded ? plan : sizingQuery.data)
+  const offlineDetailOptions = [...new Set([...GEO_OFFLINE_DETAILS, offlineDetail])].sort((a, b) => a - b)
+  const planWarnings = planNeeded ? (plan?.warnings ?? []) : []
+  const unavailableWarning = hasOffline
+    ? planWarnings.find(w => w.code === GEO_OFFLINE_PLAN_WARNINGS.unavailable)
+    : undefined
+  const offlineUnavailable = unavailableWarning !== undefined
+  const needsLegacyConfirm =
+    hasOffline && (legacyRequired || planWarnings.some(w => w.code === GEO_OFFLINE_PLAN_WARNINGS.legacyArchive))
 
   const regionLabel = (id: string) => {
     const entry = catalogEntry(id)
@@ -560,9 +626,10 @@ export default function AreaDialog({
       // The plan never sees the request id: only the add itself accepts the request.
       const note = requestNote.trim()
       const accepting = request ? { request_id: request.id, ...(note ? { request_note: note } : {}) } : {}
+      const legacy = hasOffline && confirmLegacy ? { confirm_legacy_replace: true } : {}
       if (mode === 'add' && tab === 'bbox') {
         if (!rectangleReady) throw new Error('no rectangle')
-        const created = await createGeoArea({ ...rectangleBody(), ...override, ...accepting })
+        const created = await createGeoArea({ ...rectangleBody(), ...override, ...legacy, ...accepting })
         const removalsPlanned = await planRemoval(created.id, rectName)
         const label = (id: string) => (id === created.id ? rectName : areaLabel(id))
         return { count: 1, warnings: (created.warnings ?? []).map(w => planWarningText(w, label)), removalsPlanned }
@@ -575,7 +642,7 @@ export default function AreaDialog({
         for (const id of regionIds) {
           let createdArea: GeoArea
           try {
-            createdArea = await createGeoArea({ ...createBodyFor(id), ...override, ...accepting })
+            createdArea = await createGeoArea({ ...createBodyFor(id), ...override, ...legacy, ...accepting })
           } catch (err) {
             throw new AddRegionError(id, created, err)
           }
@@ -586,7 +653,7 @@ export default function AreaDialog({
       }
       if (!area) throw new Error('no area')
       if (Object.keys(patchBody).length > 0) {
-        await updateGeoArea(area.id, { ...patchBody, ...(planNeeded ? override : {}) }, removesOSM)
+        await updateGeoArea(area.id, { ...patchBody, ...legacy, ...(planNeeded ? override : {}) }, removesOSM)
       }
       if (request) await linkRequest(area, note)
       return { count: 1, warnings: [], removalsPlanned: true }
@@ -625,6 +692,7 @@ export default function AreaDialog({
       setConfirmRemoval(false)
       const reason = err instanceof AddRegionError ? err.reason : err
       const reasonCode = geodataApiErrorCode(reason)
+      if (reasonCode === GEO_OFFLINE_API_ERRORS.legacyConfirmRequired) setLegacyRequired(true)
       if (
         request &&
         (reasonCode === GEO_REQUEST_API_ERRORS.notPending || reasonCode === GEO_REQUEST_API_ERRORS.notFound)
@@ -704,6 +772,8 @@ export default function AreaDialog({
     !planBlocks &&
     !planPending &&
     !planRefused &&
+    !offlineUnavailable &&
+    !(needsLegacyConfirm && !confirmLegacy) &&
     !(offersRemoval && removeLater && !removeDateValid) &&
     !saveMutation.isPending
 
@@ -867,6 +937,34 @@ export default function AreaDialog({
               brouterMode={brouterMode}
               onToggle={toggleFeature}
             />
+            {hasOffline && (
+              <div className="ml-6 space-y-1">
+                <label
+                  htmlFor={offlineDetailId}
+                  className="block text-sm font-medium text-neutral-800 dark:text-neutral-200"
+                >
+                  {t('geodata.offline.detail')}
+                </label>
+                <select
+                  id={offlineDetailId}
+                  value={offlineDetail}
+                  onChange={e => setOfflineDetail(Number(e.target.value))}
+                  className={inputClass}
+                >
+                  {offlineDetailOptions.map(zoom => {
+                    const bytes = sizes?.[zoom]
+                    return (
+                      <option key={zoom} value={zoom}>
+                        {bytes != null && bytes > 0
+                          ? t('geodata.offline.detailOption', { zoom, size: formatBytes(bytes) })
+                          : t('geodata.offline.detailOptionNoSize', { zoom })}
+                      </option>
+                    )
+                  })}
+                </select>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.offline.detailHelp')}</p>
+              </div>
+            )}
             {removesOSM && (
               <p role="alert" className="text-xs text-red-700 dark:text-red-400">
                 {t('geodata.dialog.removesMapData')}
@@ -1037,6 +1135,28 @@ export default function AreaDialog({
                     : t('geodata.dialog.chooseRegion')
                   : t('geodata.plan.noWork')}
               </p>
+            )}
+            {needsLegacyConfirm && (
+              <div className="flex items-start gap-2 pt-2">
+                <input
+                  id={legacyConfirmId}
+                  type="checkbox"
+                  className="mt-0.5 accent-accent-DEFAULT"
+                  checked={confirmLegacy}
+                  disabled={offlineUnavailable}
+                  onChange={e => setConfirmLegacy(e.target.checked)}
+                />
+                <label htmlFor={legacyConfirmId} className="text-xs text-neutral-700 dark:text-neutral-300">
+                  {t('geodata.offline.legacyConfirm')}
+                  {offlineUnavailable && (
+                    <span className="block text-neutral-500 dark:text-neutral-400">
+                      {t('geodata.offline.legacyConfirmBlocked', {
+                        reason: offlineUnavailableText(unavailableWarning?.params?.reason),
+                      })}
+                    </span>
+                  )}
+                </label>
+              </div>
             )}
           </section>
 

@@ -225,6 +225,16 @@ describe('maintenance window', () => {
     expect(windowAppliesToTask(refresh, byKey)).toBe(true)
     expect(windowAppliesToTask(cleanup, byKey)).toBe(false)
   })
+
+  it('applies to the offline map task and to a task that requests it', () => {
+    const offline = task({ key: 'geodata.offline_map', resource: 'offline_map', requests: [] })
+    const requester = task({ key: 'geodata.offline_refresh', resource: '', requests: ['geodata.offline_map'] })
+    const other = task({ key: 'maintenance.token_cleanup', resource: '', requests: [] })
+    const byKey = new Map([offline, requester, other].map(t => [t.key, t]))
+    expect(windowAppliesToTask(offline, byKey)).toBe(true)
+    expect(windowAppliesToTask(requester, byKey)).toBe(true)
+    expect(windowAppliesToTask(other, byKey)).toBe(false)
+  })
 })
 
 describe('buildSchedulePatch', () => {

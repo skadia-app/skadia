@@ -604,18 +604,6 @@
       "glo30Description": "Standardquelle für DEM-Kacheln, geeignet als Fallback außerhalb hochauflösender Regionen.",
       "benefit": "Höhere Auflösung verbessert Höhenprofile, Steigungsberechnung und Routing-Kosten."
     },
-    "offline": {
-      "checkingAvailability": "Verfügbarkeit wird geprüft...",
-      "available": "Offline-Karte verfügbar",
-      "missing": "Offline-Karte nicht verfügbar",
-      "downloadInstruction": "PMTiles-Ausschnitt herunterladen (BBox und Maximal-Zoom angeben; der Kachelserver lädt die Datei automatisch):",
-      "targetFileHint": "Erwarteter Dateiname:",
-      "requires": "Benötigt die",
-      "protomapsProject": "Protomaps-Projekt öffnen",
-      "styleAvailablePrefix": "Der Kartenstil",
-      "styleAvailableSuffix": "ist verfügbar.",
-      "styleName": "Offline (Protomaps)"
-    },
     "filters": {
       "title": "Filter",
       "dateRange": "Zeitraum",
@@ -1271,7 +1259,8 @@
       "geodataRefresh": "Geodaten aktualisieren",
       "geodataRebuildDerived": "Abgeleitete Daten neu bauen",
       "geodataChangeArea": "Geplante Gebietsänderung",
-      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren"
+      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
+      "geodataOfflineMap": "Offline-Karte"
     },
     "status": {
       "running": "Läuft",
@@ -1741,16 +1730,6 @@
         "description": "Digitales Höhenmodell für Höhenkorrektur und Routing.",
         "active": "DEM aktiv",
         "missingArtifacts": "Höhendaten sind konfiguriert, aber noch nicht installiert. Wähle bei einem Gebiet die Funktion „Höhendaten“, um sie zu laden."
-      },
-      "offline": {
-        "title": "Kachel-Server und Offline-Karte",
-        "description": "Quellen für Vektorkacheln und Offline-Basemap.",
-        "tileServer": "Vektorkachel-Server",
-        "tileServerDescription": "Lokaler Vektorkachel-Server, erreichbar über den authentifizierten API-Proxy unter",
-        "tileSources": "Tile-Quellen ({{count}})",
-        "basemap": "Offline-Basemap (PMTiles)",
-        "basemapDescription": "PMTiles-Datei als Offline-Basemap für die Kartenansicht.",
-        "missingArtifacts": "Offline-Karten sind konfiguriert, aber die PMTiles-Artefakte sind aktuell nicht verfügbar."
       }
     },
     "adminStorageLimits": {
@@ -10022,7 +10001,7 @@
       "timezone": "Zeitzone",
       "timezoneHint": "Standard für neue Zeitpläne und Zeitzone des Wartungsfensters.",
       "window": "Wartungsfenster",
-      "windowHint": "Automatische Kartenarbeit startet nur innerhalb des Fensters. Läufe, die du selbst startest, sind davon ausgenommen.",
+      "windowHint": "Automatische Kartenarbeit, auch der Aufbau der Offline-Karte, startet nur innerhalb des Fensters. Läufe, die du selbst startest, sind davon ausgenommen.",
       "windowStart": "Beginn",
       "windowEnd": "Ende",
       "windowInvalid": "Beginn und Ende dürfen nicht gleich sein.",
@@ -10210,6 +10189,10 @@
       "activities_recompute": {
         "label": "Aktivitäten neu verarbeiten",
         "description": "Verarbeitet Aktivitäten mit dem gewählten Umfang erneut: sofort, einmalig geplant, regelmäßig oder nach Kartenupdates."
+      },
+      "geodata_offline_map": {
+        "label": "Offline-Karte bauen",
+        "description": "Lädt die Kartenkacheln der Gebiete mit Offline-Karte, hebt sie bei Bedarf auf einen neueren Stand und räumt Überholtes auf. Läuft täglich und startet sofort, wenn im Tab Daten die Offline-Karte eines Gebiets geändert wird."
       }
     },
     "errors": {
@@ -10336,6 +10319,11 @@
         "label": "Umgebungsdaten",
         "short": "Umgebung",
         "help": "Landschaftsebenen der Karte (Wald, Wasser, Schutzgebiete, Lärm, Verkehr …) und Landschaftsvorlieben der Routenvorschläge."
+      },
+      "offline_map": {
+        "label": "Offline-Karte",
+        "short": "Offline",
+        "help": "Kartenkacheln des Gebiets für die Kartenansicht ohne Internetverbindung; die Detailstufe bestimmt, wie weit sich hineinzoomen lässt."
       }
     },
     "featureState": {
@@ -10455,7 +10443,8 @@
       "brouter": "BRouter",
       "routing": "Routing",
       "coverage": "Umgebungsdaten",
-      "database": "Datenbank"
+      "database": "Datenbank",
+      "offline_map": "Offline-Karte"
     },
     "space": {
       "missingOn": "{{amount}} auf dem Laufwerk für {{volumes}}"
@@ -10524,7 +10513,9 @@
       "planned_change_refused": "Die geplante Änderung am Gebiet „{{label}}“ war nicht möglich. {{reason}}",
       "plannedChangeRefusedUnknown": "Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen.",
       "areas_failedLandmarksToo_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.",
-      "areas_failedLandmarksToo_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten."
+      "areas_failedLandmarksToo_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.",
+      "offline_cells_failed_one": "{{count}} von {{total}} Zellen der Offline-Karte ist fehlgeschlagen; den Grund zeigt die Offline-Karte unter Daten.",
+      "offline_cells_failed_other": "{{count}} von {{total}} Zellen der Offline-Karte sind fehlgeschlagen; die Gründe zeigt die Offline-Karte unter Daten."
     },
     "plan": {
       "title": "Was passiert",
@@ -10550,7 +10541,15 @@
       "sourceSizeUnknown": "Größe unbekannt",
       "sourcePresent": "vorhanden",
       "sourceItem": "{{name}} ({{detail}})",
-      "sources": "Quellen: {{sources}}"
+      "sources": "Quellen: {{sources}}",
+      "offlineLine": "Offline-Karte: {{parts}}",
+      "offlineCells_one": "{{count}} Zelle",
+      "offlineCells_other": "{{count}} Zellen",
+      "offlineLocal_one": "davon {{count}} lokal",
+      "offlineLocal_other": "davon {{count}} lokal",
+      "offlineBuild": "aus Stand {{date}}",
+      "offlineRemoved_one": "Offline-Karte wird entfernt: {{count}} Zelle betroffen",
+      "offlineRemoved_other": "Offline-Karte wird entfernt: {{count}} Zellen betroffen"
     },
     "planWarnings": {
       "long_run": "{{area}}: dauert ca. {{duration}}. Währenddessen läuft keine andere Geodaten-Arbeit; ein Neustart des Servers während Import oder Anreichern lässt diesen Schritt neu beginnen.",
@@ -10567,12 +10566,18 @@
       "source_missingNoSource": "{{area}}: Eine Region dieses Gebiets wird nicht mehr angeboten und deshalb als Quelle übersprungen. Dieser Teil hat möglicherweise keine Kartendaten.",
       "source_missing": "{{area}}: Die Region {{source}} wird nicht mehr angeboten und deshalb als Quelle übersprungen. Dieser Teil hat möglicherweise keine Kartendaten.",
       "outside_coverage": "Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten (offenes Meer ist der Normalfall).",
-      "source_gone": "{{area}}: Die Region {{source}} wird nicht mehr angeboten. Die vorhandenen Daten bleiben, werden aber nicht mehr aktualisiert. Ersetze das Gebiet durch ein Rechteck oder eine andere Region."
+      "source_gone": "{{area}}: Die Region {{source}} wird nicht mehr angeboten. Die vorhandenen Daten bleiben, werden aber nicht mehr aktualisiert. Ersetze das Gebiet durch ein Rechteck oder eine andere Region.",
+      "offline_upstream_unavailable": "{{area}}: Für die Offline-Karte gibt es keine Größenangaben: {{reason}}. Das Gebiet lässt sich trotzdem speichern; jede Zelle prüft ihren Speicherbedarf beim Bauen selbst.",
+      "offline_schema_mismatch": "{{area}}: Der neueste Stand hat das Kachelschema {{schema}}, das diese Version nicht darstellt (unterstützt: Hauptversion {{supported}}). Die Zellen schlagen fehl, bis ein passender Stand angeboten wird.",
+      "offline_legacy_archive": "{{area}}: Auf diesem Server liegt eine von Hand abgelegte Offline-Karte ({{path}}, {{size}}, vom {{date}}). Mit der verwalteten Offline-Karte wird sie nicht mehr angezeigt; die Datei bleibt liegen und kann von Hand gelöscht werden. Außerhalb der Gebiete mit Offline-Karte bleiben danach nur grobe Übersichtskacheln.",
+      "offline_unavailable": "{{area}}: Die Offline-Karte lässt sich nicht hinzufügen. {{reason}}",
+      "offline_seams": "{{area}}: Nachbarzellen bleiben bis zur nächsten Aktualisierung auf Stand {{old}}; an Zellgrenzen können Straßen versetzt sein."
     },
     "presets": {
       "all": "Alles (Server-Standard)",
       "analysis": "Nur Auswertung",
-      "routing": "Nur Routing"
+      "routing": "Nur Routing",
+      "offlineOnly": "Nur Offline-Karte"
     },
     "dialog": {
       "addTitle": "Region hinzufügen",
@@ -10766,7 +10771,8 @@
       "tooOldMessageNoSize": "Die Kartendatei von {{label}} ist zu alt für ein Update und muss vollständig neu geladen werden.",
       "allCategoriesMessage": "Das Gebiet importiert danach alle Kategorien; dafür werden die Kartendaten neu importiert.",
       "start": "Starten",
-      "startAnyway": "Trotzdem starten"
+      "startAnyway": "Trotzdem starten",
+      "offlineRestKeepsBuild": "Die übrige Offline-Karte bleibt auf ihrem Stand."
     },
     "delete": {
       "title": "{{label}} entfernen?",
@@ -10823,7 +10829,15 @@
       "requirement_missingNamed": "„{{feature}}“ braucht „{{requires}}“. Wähle „{{requires}}“ dazu oder entferne „{{feature}}“.",
       "feature_not_offeredNamed": "Dieser Server bietet „{{feature}}“ nicht an.",
       "planned_change_not_found": "Die geplante Änderung gibt es nicht mehr. Sie wurde schon ausgeführt oder verworfen.",
-      "planned_change_running": "Die geplante Änderung wird gerade ausgeführt und lässt sich nicht mehr verwerfen."
+      "planned_change_running": "Die geplante Änderung wird gerade ausgeführt und lässt sich nicht mehr verwerfen.",
+      "offline_detail_invalid": "Die Detailstufe muss zwischen {{min}} und {{max}} liegen.",
+      "offline_detail_without_feature": "Eine Detailstufe gibt es nur mit der Funktion „Offline-Karte“.",
+      "offline_unavailable": "Die Offline-Karte lässt sich derzeit nicht hinzufügen: {{reason}}",
+      "offline_legacy_confirm_required": "Bestätige zuerst, dass die verwaltete Offline-Karte die von Hand abgelegte Datei ersetzt.",
+      "offline_nothing_desired": "Kein Gebiet hat die Offline-Karte.",
+      "offline_nothing_failed": "Keine Zelle der Offline-Karte ist fehlgeschlagen.",
+      "offline_upstream_unavailable": "Die Größe lässt sich nicht berechnen: {{reason}}.",
+      "offline_schema_mismatch": "Der neueste Stand hat das Kachelschema {{schema}}, das diese Version nicht darstellt (unterstützt: Hauptversion {{supported}})."
     },
     "storage": {
       "label": "Speicher:",
@@ -11232,6 +11246,129 @@
         "rectangleInvalid": "Der angefragte Ausschnitt ist für ein Gebiet nicht zulässig. Lehne die Anfrage ab oder lege ein passendes Gebiet über „Region hinzufügen“ an und verknüpfe die Anfrage damit.",
         "needsSetup": "Gebiete lassen sich gerade nicht anlegen."
       }
+    },
+    "offline": {
+      "detail": "Detailstufe",
+      "detailOption": "Stufe {{zoom}} · {{size}}",
+      "detailOptionNoSize": "Stufe {{zoom}}",
+      "detailHelp": "Höhere Stufen zeigen beim Hineinzoomen mehr Einzelheiten, brauchen aber deutlich mehr Speicherplatz. Stufe 13 reicht für die meisten Touren.",
+      "legacyConfirm": "Die verwaltete Offline-Karte ersetzt die von Hand abgelegte Datei. Außerhalb der Gebiete mit Offline-Karte bleiben danach nur grobe Übersichtskacheln.",
+      "legacyConfirmBlocked": "Erst möglich, wenn die Offline-Karte gebaut werden kann. {{reason}}",
+      "overviewName": "Übersicht",
+      "progress": "Offline-Karte: {{cell}} ({{done}} von {{total}} erledigt)",
+      "unavailableReasons": {
+        "no_worker": "Keine laufende Instanz hat das Verzeichnis der Offline-Karte eingebunden.",
+        "store_unwritable": "Der Speicher der Offline-Karte ist nicht beschreibbar.",
+        "unknown": "Der Grund ist unbekannt."
+      },
+      "upstreamReasons": {
+        "not_configured": "für die Kartenkacheln ist keine Quelle eingerichtet",
+        "unreachable": "die Quelle der Kartenkacheln ist nicht erreichbar",
+        "no_build": "die Quelle bietet keinen aktuellen Stand an",
+        "timeout": "die Quelle hat zu lange nicht geantwortet",
+        "unknown": "der Grund ist unbekannt"
+      },
+      "cellErrors": {
+        "upstream_unavailable": "Die Quelle der Kartenkacheln war nicht erreichbar. Neuer Versuch automatisch nach einem Tag oder mit „Erneut versuchen“.",
+        "upstream_build_gone": "Der Stand ist bei der Quelle nicht mehr verfügbar. Der nächste Lauf wählt einen neuen Stand.",
+        "schema_mismatch": "Der Stand hat das Kachelschema {{version}}, das diese Version nicht darstellt (unterstützt: Hauptversion {{supported}}). Der nächste Lauf prüft einen neueren Stand.",
+        "schema_mismatchNoDetail": "Das Kachelschema des Stands passt nicht zu dieser Version. Der nächste Lauf prüft einen neueren Stand.",
+        "insufficient_disk": "Nicht genug Speicherplatz für die Zelle: es fehlen {{size}}. Jeder automatische Versuch prüft erneut.",
+        "insufficient_diskNoAmount": "Nicht genug Speicherplatz für die Zelle. Jeder automatische Versuch prüft erneut.",
+        "verify_failed": "Die gebaute Zelle ließ sich nicht prüfen. Neuer Versuch automatisch nach einem Tag oder mit „Erneut versuchen“.",
+        "store_failed": "Die Zelle ließ sich nicht speichern. Neuer Versuch automatisch nach einem Tag oder mit „Erneut versuchen“.",
+        "timeout": "Zeitlimit ({{duration}}) für die Zelle überschritten; es richtet sich nach der gemessenen Geschwindigkeit (mindestens 1 Stunde). Versuche es mit „Erneut versuchen“ noch einmal. Dauert es wieder zu lange, schalte unter Aufgaben das Zeitlimit für Kartenarbeit ab (0).",
+        "timeoutNoLimit": "Zeitlimit für die Zelle überschritten; es richtet sich nach der gemessenen Geschwindigkeit (mindestens 1 Stunde). Versuche es mit „Erneut versuchen“ noch einmal. Dauert es wieder zu lange, schalte unter Aufgaben das Zeitlimit für Kartenarbeit ab (0).",
+        "disk_low": "Gestoppt, weil der Speicherplatz knapp wurde (noch {{free}} frei). Danach „Erneut versuchen“.",
+        "disk_lowNoAmount": "Gestoppt, weil der Speicherplatz knapp wurde. Danach „Erneut versuchen“.",
+        "interrupted": "Unterbrochen, weil die Instanz beendet wurde. Danach „Erneut versuchen“.",
+        "cancelled": "Abgebrochen. Neuer Versuch automatisch nach einem Tag."
+      },
+      "featureWithDetail": "{{label}} (Stufe {{zoom}})",
+      "areaError": "Offline-Karte: {{reason}}",
+      "section": {
+        "title": "Offline-Karte",
+        "description": "Die Offline-Karte hält Kartenkacheln für die Gebiete bereit, die sie nutzen. Sie wird von diesem Server aktuell gehalten.",
+        "unavailable": "Die Offline-Karte lässt sich derzeit nicht bauen: {{reason}}",
+        "mode": "Angezeigt wird",
+        "modes": {
+          "managed": "die verwaltete Offline-Karte",
+          "legacy": "die von Hand abgelegte Datei",
+          "none": "keine Offline-Karte"
+        },
+        "store": "Speicher",
+        "stores": {
+          "local": "lokal auf diesem Server",
+          "s3": "Objektspeicher"
+        },
+        "target": "Zielstand",
+        "targetValue": "Stand {{date}} (Kachelschema {{schema}})",
+        "targetNone": "noch keiner gewählt",
+        "schemaIncompatible": "– diese Version stellt das Schema nicht dar",
+        "latest": "Neuester Stand der Quelle",
+        "latestNone": "unbekannt",
+        "overview": "Übersicht",
+        "overviewValue": "{{size}}, Stand {{date}}",
+        "overviewMissing": "noch nicht gebaut",
+        "cells": "Zellen",
+        "cellsValue": "{{present}} von {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} in Arbeit",
+        "cellsWorking_other": "{{count}} in Arbeit",
+        "cellsFailed_one": "{{count}} fehlgeschlagen",
+        "cellsFailed_other": "{{count}} fehlgeschlagen",
+        "cellsPerBuild_one": "Stand {{date}}: {{count}} Zelle",
+        "cellsPerBuild_other": "Stand {{date}}: {{count}} Zellen",
+        "areaLine_one": "{{label}}: Stufe {{zoom}} · {{count}} Zelle · {{size}}",
+        "areaLine_other": "{{label}}: Stufe {{zoom}} · {{count}} Zellen · {{size}}",
+        "move": "Offline-Karte wird auf Stand {{date}} gehoben: {{done}} von {{total}} Zellen",
+        "moveNoTarget": "Offline-Karte wird auf einen neueren Stand gehoben: {{done}} von {{total}} Zellen",
+        "moveFailed_one": "{{count}} Zelle ist fehlgeschlagen.",
+        "moveFailed_other": "{{count}} Zellen sind fehlgeschlagen.",
+        "moveProgress": "Fortschritt der Aktualisierung der Offline-Karte",
+        "moveSince": "Seit {{time}}",
+        "schemas": "Zellen je Kachelschema (Hauptversion)",
+        "schemaLine_one": "Schema {{major}}: {{count}} Zelle",
+        "schemaLine_other": "Schema {{major}}: {{count}} Zellen",
+        "errors": "Fehlgeschlagene Zellen",
+        "errorLine": "{{cell}}: {{reason}}",
+        "retry": "Erneut versuchen",
+        "retryRequested": "Fehlgeschlagene Zellen werden erneut versucht.",
+        "update": "Auf neuesten Stand bringen",
+        "updating": "Größe wird berechnet …",
+        "updateHint": "Lädt die Zellen aller Gebiete mit Offline-Karte aus dem neuesten Stand der Quelle nach.",
+        "updateRequested": "Die Offline-Karte wird aktualisiert.",
+        "alreadyCurrent": "Die Offline-Karte ist bereits auf Stand {{date}}.",
+        "estimateFailed": "Die Größe der Aktualisierung ließ sich nicht berechnen",
+        "none": "Kein Gebiet nutzt die Offline-Karte. Wähle die Funktion „Offline-Karte“ bei einem Gebiet.",
+        "updateConfirm": {
+          "title": "Offline-Karte aktualisieren?",
+          "message_one": "{{count}} Zelle ({{size}}) wird aus Stand {{date}} geladen.",
+          "message_other": "{{count}} Zellen ({{size}}) werden aus Stand {{date}} geladen.",
+          "note": "Das kann länger dauern und läuft im Hintergrund. Bis dahin bleibt die bisherige Karte erhalten."
+        },
+        "legacy": {
+          "title": "Von Hand abgelegte Datei",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "Sie wird nicht mehr angezeigt und kann von Hand gelöscht werden.",
+          "inUse": "Sie wird angezeigt, bis die verwaltete Offline-Karte fertig ist."
+        },
+        "settings": {
+          "title": "Einstellungen",
+          "saved": "Gespeichert",
+          "saveFailed": "Die Einstellung ließ sich nicht speichern",
+          "invalid": "Gib eine ganze Zahl von {{min}} bis {{max}} ein.",
+          "refreshDays": "Aktualisieren nach",
+          "refreshDaysHint": "Sobald die älteste Zelle eines Gebiets mit automatischer Aktualisierung so alt ist, lädt der Server alle Zellen solcher Gebiete neu, aus dem bevorzugten wöchentlichen Stand.",
+          "daysUnit": "Tagen",
+          "moveBudget": "Datenmenge je Lauf beim Heben auf einen neuen Stand",
+          "moveBudgetHint": "Begrenzt, wie viel pro Lauf beim Heben auf einen neuen Stand und bei der Aktualisierung nach App-Updates nachgeladen wird. Gebietsänderungen und die Übersicht werden immer gebaut und zählen nicht mit. 0 hebt die Begrenzung auf."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Vektorkachel-Server",
+      "description": "Lokaler Vektorkachel-Server, erreichbar über den authentifizierten API-Proxy unter",
+      "sources": "Tile-Quellen ({{count}})"
     }
   },
   "workshopTasks": {
