@@ -711,25 +711,10 @@ func (h *Handler) runValueTransitionJob(ctx context.Context, job *database.Lease
 		return err
 	}
 
-	// A row requested after the last claim found this job still running and
-	// inserted none: start the next job. Rows that failed transiently in
-	// this run wait for the next tick; newer rows wake the runner.
-	bg := context.WithoutCancel(ctx)
-	n, err := db.CountPendingValueTransitions(bg, job.UserID)
-	if err != nil {
-		slog.Warn("value_transition job: queue re-check failed; the sweep restores the job", "user_id", job.UserID, "error", err)
-		return nil
-	}
-	if n == 0 {
-		return nil
-	}
-	_, started, err := db.InsertValueTransitionJob(bg, job.UserID)
-	if err != nil {
-		slog.Warn("value_transition job: re-enqueue failed; the sweep restores the job", "user_id", job.UserID, "error", err)
-		return nil
-	}
-	if started && n > int64(len(failedHere)) {
-		h.wakeLeaseJobs()
-	}
+	h.restartQueuedLeaseJob(ctx, database.JobTypeValueTransition, job.UserID, len(failedHere),
+		db.CountPendingValueTransitions, func(ctx context.Context, userID string) (bool, error) {
+			_, started, err := db.InsertValueTransitionJob(ctx, userID)
+			return started, err
+		})
 	return nil
 }

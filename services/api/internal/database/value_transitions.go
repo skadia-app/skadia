@@ -606,38 +606,14 @@ func (db *DB) InsertValueTransitionJob(ctx context.Context, userID string) (jobI
 
 // EnsureValueTransitionJobs inserts a value_transition job for every user
 // with pending transitions and no running job, and returns how many it
-// inserted (the sweep that restores a job lost by a crash or a
-// complete-vs-enqueue race). Concurrent sweeps of several processes are
-// safe: the unique running-job index lets one insert win.
+// inserted (startUserJobs).
 func (db *DB) EnsureValueTransitionJobs(ctx context.Context) (int, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT DISTINCT q.user_id::text
-		FROM activity_value_transitions q
-		WHERE q.failed_code IS NULL
-		  AND NOT EXISTS (
-			SELECT 1 FROM background_jobs j
-			WHERE j.user_id = q.user_id::text
-			  AND j.job_type = $1
-			  AND j.status = 'running'
-		)
-		ORDER BY 1
-	`, JobTypeValueTransition)
+	users, err := db.usersWithoutRunningJob(ctx, "activity_value_transitions", "q.failed_code IS NULL", JobTypeValueTransition)
 	if err != nil {
 		return 0, fmt.Errorf("users with pending value transitions: %w", err)
 	}
-	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return 0, fmt.Errorf("users with pending value transitions: %w", err)
-	}
-	n := 0
-	for _, u := range users {
+	return startUserJobs(users, func(u string) (bool, error) {
 		_, started, err := db.InsertValueTransitionJob(ctx, u)
-		if err != nil {
-			return n, err
-		}
-		if started {
-			n++
-		}
-	}
-	return n, nil
+		return started, err
+	})
 }

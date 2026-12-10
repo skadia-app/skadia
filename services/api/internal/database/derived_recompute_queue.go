@@ -182,10 +182,22 @@ func (db *DB) CountDerivedRecompute(ctx context.Context, userID string) (int64, 
 // activities and no running job of jobType (the sweep that restores a job
 // lost by a crash or a complete-vs-enqueue race).
 func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType string) ([]string, error) {
+	users, err := db.usersWithoutRunningJob(ctx, "activity_derived_recompute_queue", "true", jobType)
+	if err != nil {
+		return nil, fmt.Errorf("users with pending derived recompute: %w", err)
+	}
+	return users, nil
+}
+
+// usersWithoutRunningJob returns, in order, the distinct users with a row
+// of the queue table that matches pending (a condition on the row q) and no
+// running job of jobType.
+func (db *DB) usersWithoutRunningJob(ctx context.Context, table, pending, jobType string) ([]string, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT DISTINCT q.user_id::text
-		FROM activity_derived_recompute_queue q
-		WHERE NOT EXISTS (
+		FROM `+table+` q
+		WHERE (`+pending+`)
+		  AND NOT EXISTS (
 			SELECT 1 FROM background_jobs j
 			WHERE j.user_id = q.user_id::text
 			  AND j.job_type = $1
@@ -194,13 +206,27 @@ func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType stri
 		ORDER BY 1
 	`, jobType)
 	if err != nil {
-		return nil, fmt.Errorf("users with pending derived recompute: %w", err)
+		return nil, err
 	}
-	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("users with pending derived recompute: %w", err)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// startUserJobs calls insert for every user, in order, and returns how many
+// jobs it started (the sweep that restores a job lost by a crash or a
+// complete-vs-enqueue race). Concurrent sweeps of several processes are
+// safe: the unique running-job index lets one insert win.
+func startUserJobs(users []string, insert func(userID string) (bool, error)) (int, error) {
+	n := 0
+	for _, u := range users {
+		started, err := insert(u)
+		if err != nil {
+			return n, err
+		}
+		if started {
+			n++
+		}
 	}
-	return users, nil
+	return n, nil
 }
 
 // StreamRecomputeJobParams are the run_params of a stream_recompute lease
@@ -249,24 +275,13 @@ var skipStreamRecomputeJobInsert func() bool
 
 // EnsureDerivedRecomputeJobs inserts a stream_recompute job for every user
 // with queued activities and no running job, and returns how many it
-// inserted. Concurrent sweeps of several processes are safe: the unique
-// running-job index lets one insert win.
+// inserted (startUserJobs).
 func (db *DB) EnsureDerivedRecomputeJobs(ctx context.Context) (int, error) {
 	users, err := db.UsersWithPendingDerivedRecompute(ctx, JobTypeStreamRecompute)
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for _, u := range users {
-		started, err := db.InsertStreamRecomputeJob(ctx, u)
-		if err != nil {
-			return n, err
-		}
-		if started {
-			n++
-		}
-	}
-	return n, nil
+	return startUserJobs(users, func(u string) (bool, error) { return db.InsertStreamRecomputeJob(ctx, u) })
 }
 
 // IsMultisportParent reports whether the activity is a multisport parent
