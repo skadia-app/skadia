@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatPage from './ChatPage'
 import { ToastContainer } from '@/components/Toast'
 import { ToastProvider } from '@/lib/toast'
 import { createSession, getMessages, listSessions, type ChatMessage } from '@/api/chat'
+import { i18n } from '@/i18n/i18n'
 import { clearToken, redirectToLogin, refreshToken } from '@/lib/auth'
 
 vi.mock('@/api/chat', () => ({
@@ -181,8 +182,8 @@ describe('ChatPage', () => {
           {
             type: 'chat.tools_loaded',
             tools: ['query_segments', 'resolve_entity'],
-            reason: 'segments/read',
-            expansion_level: 0,
+            reason: 'budget',
+            mode: 'full',
           },
           { type: 'chat.chunk', delta: 'Fertig.' },
           { type: 'chat.done' },
@@ -200,18 +201,24 @@ describe('ChatPage', () => {
     expect(screen.getByText(/query_segments/)).toBeInTheDocument()
   })
 
-  it('shows tool-plan debug details only after expanding the summary', async () => {
+  it('shows mode, origin and displaced tools only after expanding the summary', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
         sseResponse([
           {
             type: 'chat.tools_loaded',
-            tools: ['query_activities', 'resolve_sport_query'],
-            reason: 'activities/read',
-            intent: 'read.activities.lookup',
-            expansion_level: 0,
-            omitted_tools: [{ name: 'create_gear', reason: 'write intent not requested' }],
+            tools: ['load_tools', 'resolve_entity', 'find_gear', 'query_segments', 'rename_activity', 'query_bikes'],
+            mode: 'index',
+            preselected_from: {
+              resolve_entity: 'core',
+              find_gear: 'previous_turn',
+              query_segments: 'core_fill',
+              rename_activity: 'follow_up',
+              query_bikes: 'entity',
+            },
+            evicted: ['query_records'],
+            reason: 'budget',
           },
           { type: 'chat.chunk', delta: 'Fertig.' },
           { type: 'chat.done' },
@@ -220,13 +227,74 @@ describe('ChatPage', () => {
     )
 
     renderPage()
-    await sendMessage('When was my last swim?')
+    await sendMessage('Welche Ausruestung nutze ich?')
+
+    const summary = await screen.findByRole('button', { name: /Tools: 5 geladen/i })
+    expect(screen.queryByText('Verdrängt')).not.toBeInTheDocument()
+    fireEvent.click(summary)
+    expect(screen.getByText('Verzeichnis, bei Bedarf nachgeladen')).toBeInTheDocument()
+    expect(screen.getByText(/Immer dabei/)).toBeInTheDocument()
+    expect(screen.getByText(/Aus der vorigen Antwort/)).toBeInTheDocument()
+    expect(screen.getByText(/Vorab geladen/)).toBeInTheDocument()
+    expect(screen.getByText(/Für eine Änderung im Anschluss/)).toBeInTheDocument()
+    expect(screen.getByText(/Passend zum gefundenen Objekt/)).toBeInTheDocument()
+    expect(screen.queryByText(/follow_up|\bentity\b/)).not.toBeInTheDocument()
+    expect(screen.getByText('Kontextbudget')).toBeInTheDocument()
+    expect(screen.getByText('query_records')).toBeInTheDocument()
+    expect(screen.queryByText(/load_tools/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/passte nicht ins Kontextfenster/)).not.toBeInTheDocument()
+  })
+
+  it('warns when the chosen tool provision did not fit the context window', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tools_loaded',
+            tools: ['resolve_entity'],
+            mode: 'domains',
+            reason: 'full_did_not_fit',
+          },
+          { type: 'chat.chunk', delta: 'Fertig.' },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage('Hallo')
+
+    fireEvent.click(await screen.findByRole('button', { name: /Tools: 1 geladen/i }))
+    expect(screen.getByText(/passte nicht ins Kontextfenster/)).toBeInTheDocument()
+    expect(screen.getByText('Bereiche, bei Bedarf nachgeladen')).toBeInTheDocument()
+  })
+
+  it('uses the last tools_loaded event of a reply', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tools_loaded', tools: ['load_tools', 'resolve_entity'], mode: 'index' },
+          {
+            type: 'chat.tools_loaded',
+            tools: ['load_tools', 'resolve_entity', 'find_gear'],
+            mode: 'index',
+            preselected_from: { find_gear: 'load_tools' },
+          },
+          { type: 'chat.chunk', delta: 'Fertig.' },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage('Hallo')
 
     const summary = await screen.findByRole('button', { name: /Tools: 2 geladen/i })
-    expect(screen.queryByText(/read.activities.lookup/)).not.toBeInTheDocument()
     fireEvent.click(summary)
-    expect(screen.getByText(/read.activities.lookup/)).toBeInTheDocument()
-    expect(screen.getByText(/write intent not requested/)).toBeInTheDocument()
+    expect(screen.getByText(/find_gear/)).toBeInTheDocument()
+    expect(screen.getByText(/Nachgeladen/)).toBeInTheDocument()
   })
 
   it('updates visible status when the stream sends progress events', async () => {
@@ -383,6 +451,67 @@ describe('ChatPage', () => {
     })
   })
 
+  it('shows a visible notice when the answer stopped at the work-step limit', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.chunk', delta: 'Teilergebnis.' },
+          { type: 'chat.done', stop_reason: 'hop_limit' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText(/möglicherweise unvollständig/)).toBeInTheDocument()
+  })
+
+  it('shows no work-step notice when the answer completed normally', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.chunk', delta: 'Fertig.' },
+          { type: 'chat.done', stop_reason: 'completed' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText('Fertig.')).toBeInTheDocument()
+    expect(screen.queryByText(/möglicherweise unvollständig/)).not.toBeInTheDocument()
+  })
+
+  it('shows the work-step notice for persisted messages with stop_reason hop_limit', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-hop',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Zwischenstand.',
+        metadata: { stop_reason: 'hop_limit' },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+      {
+        id: 'm-ok',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Alles erledigt.',
+        metadata: { stop_reason: 'completed' },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText('Zwischenstand.')).toBeInTheDocument()
+    expect(screen.getAllByText(/möglicherweise unvollständig/)).toHaveLength(1)
+  })
+
   it('rehydrates persisted tool calls, loaded tools, read-only confirmations, error badge, and last-hop context usage', async () => {
     vi.mocked(getMessages).mockResolvedValueOnce([
       {
@@ -400,8 +529,11 @@ describe('ChatPage', () => {
         tool_calls: [{ id: 'tc-1', tool: 'query_weather_at_point_time', args: { lat: 47.1 }, result: '14 C' }],
         metadata: {
           loaded_tools: {
-            names: ['query_weather_at_point_time'],
-            intent: 'read.weather',
+            names: ['load_tools', 'query_weather_at_point_time'],
+            mode: 'index',
+            preselected_from: { query_weather_at_point_time: 'previous_turn' },
+            evicted: ['query_records'],
+            reason: 'profile_setting_does_not_fit',
           },
           confirmations: [
             {
@@ -436,7 +568,11 @@ describe('ChatPage', () => {
     renderPage()
 
     expect(await screen.findByText('Es war 14 °C und sonnig.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Tools: 1 geladen/i })).toBeInTheDocument()
+    const toolsSummary = screen.getByRole('button', { name: /Tools: 1 geladen/i })
+    fireEvent.click(toolsSummary)
+    expect(screen.getByText(/Aus der vorigen Antwort/)).toBeInTheDocument()
+    expect(screen.getByText('query_records')).toBeInTheDocument()
+    expect(screen.getByText(/passte nicht ins Kontextfenster/)).toBeInTheDocument()
     expect(screen.getByText('Live-Wetter über externen Dienst abrufen?')).toBeInTheDocument()
     // Historical confirmation card must be read-only (no alertdialog, no confirm/cancel buttons).
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -449,5 +585,234 @@ describe('ChatPage', () => {
     expect(screen.getByText('(Fehler)')).toBeInTheDocument()
     expect(screen.getByText('Zeitlimit überschritten.')).toBeInTheDocument()
     expect(screen.queryByText(/NaN%/)).not.toBeInTheDocument()
+  })
+
+  it('renders a live write confirmation from summary_params', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            summary_params: { activity: 'Old', title: 'New' },
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText("Aktivität 'Old' in 'New' umbenennen")).toBeInTheDocument()
+    expect(screen.queryByText("Rename activity 'Old' to 'New'")).not.toBeInTheDocument()
+  })
+
+  it('shows the English summary when a live confirmation has no summary_params', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText("Rename activity 'Old' to 'New'")).toBeInTheDocument()
+  })
+
+  it('renders persisted write confirmations from summary_params and falls back without them', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-asst',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Erledigt.',
+        metadata: {
+          confirmations: [
+            {
+              tool_call_id: 'tc-1',
+              tool: 'start_recompute_activities',
+              summary: 'Recompute 5 activities',
+              summary_params: { count: 5 },
+              status: 'confirmed',
+            },
+            {
+              tool_call_id: 'tc-2',
+              tool: 'retire_gear',
+              summary: 'Retire gear Old Bike',
+              status: 'declined',
+            },
+          ],
+        },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText('5 Aktivitäten neu berechnen')).toBeInTheDocument()
+    expect(screen.getByText('Retire gear Old Bike')).toBeInTheDocument()
+  })
+
+  it('renders chat.error from its code and retry_after_s', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.error',
+            error: 'Rate limited',
+            code: 'rate_limited',
+            params: { retry_after_s: 12 },
+          },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage('Analysiere sehr viel')
+
+    expect((await screen.findAllByText(/Bitte versuche es in 12 s noch einmal/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText('Rate limited')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the error text when chat.error carries no code', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => sseResponse([{ type: 'chat.error', error: 'Plain failure text' }])),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect((await screen.findAllByText('Plain failure text')).length).toBeGreaterThan(0)
+  })
+
+  it('renders chat.thinking hop codes with their parameters', async () => {
+    const deferredStream = createDeferredSSE()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => deferredStream.response),
+    )
+
+    renderPage()
+    await sendMessage()
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalled()
+    })
+
+    deferredStream.emit({ type: 'chat.thinking', step: 'Step 2/8...', code: 'hop', params: { n: 2, max: 8 } })
+    expect(await screen.findByText(/Schritt 2\/8/)).toBeInTheDocument()
+    expect(screen.queryByText(/Step 2/)).not.toBeInTheDocument()
+    deferredStream.emit({ type: 'chat.done' })
+    deferredStream.close()
+  })
+
+  it('renders persisted error messages from metadata.code', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-err-code',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Rate limited',
+        is_error: true,
+        metadata: { code: 'rate_limited', params: { retry_after_s: 30 } },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText(/Bitte versuche es in 30 s noch einmal/)).toBeInTheDocument()
+    expect(screen.queryByText('Rate limited')).not.toBeInTheDocument()
+  })
+
+  it('keeps the partial answer and translates only the stored error text', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-err-partial',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Partial answer line\n\nModel request timed out',
+        is_error: true,
+        metadata: { code: 'timeout', code_text: 'Model request timed out' },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText(/Partial answer line/)).toBeInTheDocument()
+    expect(screen.getByText(/Zeitlimit überschritten/)).toBeInTheDocument()
+    expect(screen.queryByText(/Model request timed out/)).not.toBeInTheDocument()
+  })
+
+  it('re-renders coded errors and questions when the interface language changes', async () => {
+    vi.mocked(getMessages).mockResolvedValue([
+      {
+        id: 'm-user',
+        session_id: 'session-1',
+        role: 'user',
+        content: 'Hallo',
+        created_at: '2026-12-07T10:00:00Z',
+      },
+      {
+        id: 'm-err',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Partial answer line\n\nChat is currently disabled.',
+        is_error: true,
+        metadata: { code: 'chat_disabled', code_text: '\n\nChat is currently disabled.' },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+    ] as ChatMessage[])
+
+    renderPage()
+    expect(await screen.findByText(/Der Chat ist derzeit deaktiviert\./)).toBeInTheDocument()
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    expect(await screen.findByText(/Chat is currently disabled\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Der Chat ist derzeit deaktiviert/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Partial answer line/)).toBeInTheDocument()
+    await act(async () => {
+      await i18n.changeLanguage('de')
+    })
+  })
+
+  it('re-renders a streamed coded error after a language switch', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([{ type: 'chat.error', code: 'chat_disabled', error: 'Chat is currently disabled.' }]),
+      ),
+    )
+    renderPage()
+    await sendMessage('Hallo')
+    expect(await screen.findAllByText(/Der Chat ist derzeit deaktiviert\./)).not.toHaveLength(0)
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    await waitFor(() => expect(screen.getAllByText(/Chat is currently disabled\./).length).toBeGreaterThan(0))
+    await act(async () => {
+      await i18n.changeLanguage('de')
+    })
   })
 })

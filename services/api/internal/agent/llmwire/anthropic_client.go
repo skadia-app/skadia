@@ -117,7 +117,7 @@ func (c *AnthropicMessagesClient) Complete(ctx context.Context, req ChatRequest)
 			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			retryAfterHeader := resp.Header.Get("Retry-After")
 			resp.Body.Close()
-			httpErr := fmt.Errorf("anthropic messages returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawErr)))
+			httpErr := newUpstreamHTTPError("anthropic messages", resp.StatusCode, retryAfterHeader, rawErr)
 			if attempt < maxAttempts && isRetryableHTTPStatus(resp.StatusCode) {
 				delay, ok := rcfg.computeDelay(attempt, retryAfterHeader)
 				if ok && waitRetry(ctx, delay) {
@@ -145,9 +145,10 @@ func (c *AnthropicMessagesClient) Complete(ctx context.Context, req ChatRequest)
 		if out.Usage != nil {
 			prompt := out.Usage.InputTokens + out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
 			usage = &ChatUsage{
-				PromptTokens:     prompt,
-				CompletionTokens: out.Usage.OutputTokens,
-				TotalTokens:      prompt + out.Usage.OutputTokens,
+				PromptTokens:       prompt,
+				CompletionTokens:   out.Usage.OutputTokens,
+				TotalTokens:        prompt + out.Usage.OutputTokens,
+				CachedPromptTokens: out.Usage.CacheReadInputTokens,
 			}
 		}
 		return ChatResponse{
@@ -290,17 +291,7 @@ func (s *anthropicStream) Next() bool {
 }
 
 func anthropicStreamProviderError(chatErr *ChatError) error {
-	if chatErr == nil {
-		return nil
-	}
-	msg := strings.TrimSpace(chatErr.Message)
-	if msg == "" {
-		msg = "provider stream error"
-	}
-	if chatErr.Type != "" {
-		return fmt.Errorf("anthropic stream error: %s (type=%s)", msg, chatErr.Type)
-	}
-	return fmt.Errorf("anthropic stream error: %s", msg)
+	return NewUpstreamStreamError("anthropic", chatErr)
 }
 
 func (s *anthropicStream) Current() ChatStreamEvent { return s.current }
@@ -353,7 +344,7 @@ func (s *anthropicStream) open() bool {
 			retryAfterHeader := resp.Header.Get("Retry-After")
 			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
-			httpErr := fmt.Errorf("anthropic messages returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawErr)))
+			var httpErr error = newUpstreamHTTPError("anthropic messages", resp.StatusCode, retryAfterHeader, rawErr)
 			if retry && s.retryBeforeFirstEvent(attempt, retryAfterHeader) {
 				continue
 			}
@@ -389,10 +380,12 @@ func (s *anthropicStream) closeBody() {
 }
 
 type anthropicRequest struct {
-	Model       string               `json:"model"`
-	MaxTokens   int                  `json:"max_tokens"`
-	Stream      bool                 `json:"stream"`
-	System      string               `json:"system,omitempty"`
+	Model     string `json:"model"`
+	MaxTokens int    `json:"max_tokens"`
+	Stream    bool   `json:"stream"`
+	// System is a string, or a []anthropicSystemBlock when the request
+	// carries cache breakpoints; nil omits it.
+	System      any                  `json:"system,omitempty"`
 	Messages    []anthropicMessage   `json:"messages"`
 	Tools       []anthropicTool      `json:"tools,omitempty"`
 	ToolChoice  *anthropicToolChoice `json:"tool_choice,omitempty"`
@@ -425,9 +418,26 @@ type anthropicImageSource struct {
 }
 
 type anthropicTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	InputSchema  json.RawMessage        `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+// anthropicCacheControl marks a cache breakpoint: the request prefix up to
+// and including the marked block (tools, then system, then messages) is
+// cached. A request may carry at most 4 breakpoints; this client sets at most
+// two (last tool definition, end of the stable system part).
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+}
+
+var anthropicEphemeralCache = &anthropicCacheControl{Type: "ephemeral"}
+
+type anthropicSystemBlock struct {
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -481,6 +491,9 @@ func buildAnthropicRequest(req ChatRequest, stream bool) (anthropicRequest, erro
 				InputSchema: schema,
 			})
 		}
+		if req.PromptCache {
+			out.Tools[len(out.Tools)-1].CacheControl = anthropicEphemeralCache
+		}
 		switch req.ToolChoice {
 		case "required":
 			out.ToolChoice = &anthropicToolChoice{
@@ -499,7 +512,8 @@ func buildAnthropicRequest(req ChatRequest, stream bool) (anthropicRequest, erro
 		}
 	}
 
-	var systemParts []string
+	var systemBlocks []anthropicSystemBlock
+	stableMarked := false
 	var rawMessages []anthropicMessage
 	// activeToolUseIDs tracks tool_use IDs emitted in the immediately preceding
 	// assistant message so orphaned tool_result blocks are never sent.
@@ -508,8 +522,20 @@ func buildAnthropicRequest(req ChatRequest, stream bool) (anthropicRequest, erro
 	for _, msg := range req.Messages {
 		switch msg.Role {
 		case "system":
+			// Only the first stable prefix gets a breakpoint: nothing that
+			// changes per turn can precede it.
+			if req.PromptCache && !stableMarked && msg.StablePrefixLen > 0 && msg.StablePrefixLen <= len(msg.Content) {
+				stableMarked = true
+				if stable := strings.TrimSpace(msg.Content[:msg.StablePrefixLen]); stable != "" {
+					systemBlocks = append(systemBlocks, anthropicSystemBlock{Type: "text", Text: stable, CacheControl: anthropicEphemeralCache})
+				}
+				if rest := strings.TrimSpace(msg.Content[msg.StablePrefixLen:]); rest != "" {
+					systemBlocks = append(systemBlocks, anthropicSystemBlock{Type: "text", Text: rest})
+				}
+				continue
+			}
 			if trimmed := strings.TrimSpace(msg.Content); trimmed != "" {
-				systemParts = append(systemParts, trimmed)
+				systemBlocks = append(systemBlocks, anthropicSystemBlock{Type: "text", Text: trimmed})
 			}
 
 		case "user":
@@ -578,7 +604,15 @@ func buildAnthropicRequest(req ChatRequest, stream bool) (anthropicRequest, erro
 		return anthropicRequest{}, errors.New("anthropic request requires at least one user message")
 	}
 
-	out.System = strings.Join(systemParts, "\n\n")
+	if stableMarked {
+		out.System = systemBlocks
+	} else if len(systemBlocks) > 0 {
+		texts := make([]string, 0, len(systemBlocks))
+		for _, block := range systemBlocks {
+			texts = append(texts, block.Text)
+		}
+		out.System = strings.Join(texts, "\n\n")
+	}
 	out.Messages = rawMessages
 	return out, nil
 }

@@ -19,6 +19,10 @@ frontend/GEMINI.MD
 .claire/
 .clone/
 .codex
+**/.opencode
+**/opencode.json
+**/opencode.jsonc
+**/.opencode-copy-*.tmp
 .superpowers/
 
 .env

@@ -5460,6 +5460,14 @@
       "previewSuffix": "(Vorschau)",
       "reset": "Zurücksetzen",
       "resetAll": "Alle Farben zurücksetzen"
+    },
+    "geosearchOnline": {
+      "title": "Online-Suche",
+      "description": "Die Ortssuche auf der Karte kann online nach Hausnummern, Postleitzahlen und Orten suchen, die die lokalen Kartendaten nicht kennen.",
+      "toggle": "Online-Suche verwenden",
+      "unavailable": "Die Online-Suche ist auf dieser Instanz abgeschaltet.",
+      "privacyNotice": "Bei eingeschalteter Online-Suche sendet der Server deinen Suchtext und die ungefähre Kartenposition (≈ 10 km) an den Online-Dienst ({{host}}) – nur wenn du in der Trefferliste „Online weitersuchen“ wählst, eine Anfrage je Wahl. Beim Tippen bleibt die Suche lokal.",
+      "saved": "Online-Suche gespeichert"
     }
   },
   "routesPage": {
@@ -6551,7 +6559,8 @@
         "saveFailed": "Fehler beim Speichern"
       },
       "validation": {
-        "contextTokens": "Max. Kontext-Tokens muss zwischen {{min}} und {{max}} liegen."
+        "contextTokens": "Max. Kontext-Tokens muss zwischen {{min}} und {{max}} liegen.",
+        "maxHops": "Max. Arbeitsschritte muss zwischen {{min}} und {{max}} liegen."
       },
       "sections": {
         "basic": "Grundeinstellungen",
@@ -6578,10 +6587,6 @@
           "custom": "Benutzerdefiniert"
         }
       },
-      "semanticRouting": {
-        "label": "Semantic Routing",
-        "description": "Intent-basierte Tool-Auswahl"
-      },
       "sqlAgent": {
         "label": "SQL-Agent",
         "description": "Direkte DB-Abfragen erlauben"
@@ -6605,7 +6610,48 @@
       "maxTools": "Max. Tools pro Anfrage",
       "maxContextTokensPlaceholder": "Modell-Kontextfenster ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Modell-Kontextfenster",
-      "maxContextTokensHint": "Leer lassen, um das konfigurierte Modell-Kontextfenster automatisch zu nutzen. Im Modus \"Benutzerdefiniert\" optional als Obergrenze setzbar."
+      "maxContextTokensHint": "Leer lassen, um das konfigurierte Modell-Kontextfenster automatisch zu nutzen. Im Modus \"Benutzerdefiniert\" optional als Obergrenze setzbar.",
+      "capability": {
+        "label": "Modellklasse",
+        "hint": "Wie leistungsfähig der Agent das Modell einstuft. Automatisch richtet sich nach dem Modellnamen.",
+        "disabledHint": "Eine feste Voreinstellung gilt zugleich für Budget und Modellklasse."
+      },
+      "axes": {
+        "budget": "Budget: {{profile}} ({{origin}})",
+        "capability": "Modellklasse: {{profile}} ({{origin}})",
+        "hint": "Das Budget legt fest, wie viel Platz Chat-Verlauf, Tool-Ergebnisse und Antworten bekommen. Es folgt dem Kontextfenster. Die Modellklasse legt fest, wie ausführlich der Agent angeleitet wird."
+      },
+      "origin": {
+        "contextWindow": "aus Kontextfenster {{tokens}}",
+        "contextWindowUnknown": "aus Kontextfenster",
+        "modelName": "aus Modellname",
+        "userOverride": "selbst gewählt"
+      },
+      "toolExposure": {
+        "label": "Tool-Bereitstellung",
+        "options": {
+          "auto": {
+            "label": "Automatisch",
+            "description": "Der Agent zeigt dem Modell so viele Tools wie in das Kontextfenster passen und wechselt bei Platzmangel selbst zur kompakteren Form."
+          },
+          "full": {
+            "label": "Alle Tools",
+            "description": "Das Modell sieht alle Tools mit voller Beschreibung. Am genauesten, braucht aber am meisten Platz."
+          },
+          "index": {
+            "label": "Tool-Verzeichnis",
+            "description": "Das Modell sieht eine Liste aller Tool-Namen und lädt benötigte Tools bei Bedarf nach."
+          },
+          "domains": {
+            "label": "Bereiche",
+            "description": "Das Modell sieht nur Themenbereiche (z. B. Aktivitäten, Routing) und lädt dazu passende Tools nach. Spart am meisten Platz."
+          }
+        }
+      },
+      "maxToolsHint": "Begrenzt nur, wie viele Tools gleichzeitig vollständig geladen sind. Den Modus ändert es nie, und bei „Alle Tools“ wirkt es nicht.",
+      "maxHops": "Max. Arbeitsschritte",
+      "maxHopsHint": "Maximale Arbeitsschritte pro Antwort (Tool-Aufruf, Auswertung, nächster Aufruf …).",
+      "contextCapWarning": "Dieses Limit ({{cap}}) liegt deutlich unter dem Kontextfenster des Modells ({{window}}). Der Agent nutzt nur einen Teil des verfügbaren Kontexts."
     },
     "chatWriteToolSettings": {
       "title": "AI-Agent-Berechtigungen",
@@ -7257,10 +7303,29 @@
     "messages": {
       "empty": "Stell mir eine Frage zu deinen Trainingsdaten",
       "toolsLoaded": "Tools: {{count}} geladen",
-      "intent": "Intent",
+      "mode": "Modus",
       "reason": "Grund",
-      "level": "Stufe",
-      "omitted": "Ausgelassen",
+      "evicted": "Verdrängt",
+      "doesNotFit": "Die gewählte Bereitstellung der Tools passte nicht ins Kontextfenster des Modells und wurde angepasst.",
+      "hopLimit": "Die Antwort ist möglicherweise unvollständig: Die maximale Zahl an Arbeitsschritten für diese Antwort wurde erreicht. Du kannst nachfragen oder „Max. Arbeitsschritte“ unter Einstellungen › KI & ML › AI-Agent erhöhen.",
+      "modes": {
+        "full": "Alle Tools",
+        "index": "Verzeichnis, bei Bedarf nachgeladen",
+        "domains": "Bereiche, bei Bedarf nachgeladen"
+      },
+      "reasons": {
+        "budget": "Kontextbudget",
+        "profile_setting": "Einstellung im Profil",
+        "no_context_window": "Kontextfenster unbekannt"
+      },
+      "origin": {
+        "core": "Immer dabei",
+        "core_fill": "Vorab geladen",
+        "follow_up": "Für eine Änderung im Anschluss",
+        "entity": "Passend zum gefundenen Objekt",
+        "previous_turn": "Aus der vorigen Antwort",
+        "load_tools": "Nachgeladen"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} Hop",
       "hops_other": "{{count}} Hops",
@@ -7310,12 +7375,163 @@
           }
         }
       },
-      "confirmedDone": "Bestätigt"
+      "confirmedDone": "Bestätigt",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Aktivität '{{activity}}' ändern: {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Aktivität '{{activity}}' in '{{title}}' umbenennen"
+        },
+        "tag_activity": {
+          "summary": "Aktivität '{{activity}}': Tag '{{tag}}' {{action}}"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag '{{tag}}' bei {{count}} Aktivitäten {{action}}",
+          "summary_one": "Tag '{{tag}}' bei {{count}} Aktivität {{action}}",
+          "summary_other": "Tag '{{tag}}' bei {{count}} Aktivitäten {{action}}"
+        },
+        "create_tag": {
+          "summary": "Neuen Tag '{{tag}}' anlegen ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Tag '{{tag}}' ändern: {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf"
+        },
+        "merge_tags": {
+          "summary": "Tag '{{source}}' mit '{{target}}' zusammenführen"
+        },
+        "create_automation_rule": {
+          "summary": "Neue Automatisierungsregel '{{rule}}' anlegen (Auslöser: {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Regel '{{rule}}' ändern: {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Regel '{{rule}}' löschen"
+        },
+        "enable_automation_rule": {
+          "summary": "Regel '{{rule}}' aktivieren"
+        },
+        "disable_automation_rule": {
+          "summary": "Regel '{{rule}}' deaktivieren"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Regel '{{rule}}' nachträglich auf alle Aktivitäten anwenden"
+        },
+        "start_recompute_activities": {
+          "summary": "{{count}} Aktivitäten neu berechnen",
+          "summary_one": "{{count}} Aktivität neu berechnen",
+          "summary_other": "{{count}} Aktivitäten neu berechnen"
+        },
+        "save_planned_route": {
+          "summary": "Route '{{route}}' speichern"
+        },
+        "create_gear": {
+          "summary": "Neues Gear anlegen: {{gear}} ({{type}}), Komponenten: {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Gear {{gear}} ändern: {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Gear {{gear}} ausmustern"
+        },
+        "set_activity_gear": {
+          "summary": "Gear {{gear}} der Aktivität {{activity}} als primäres Gear zuweisen"
+        },
+        "add_gear_component": {
+          "summary": "Komponente {{component}} ({{type}}) zu Gear {{gear}} hinzufügen"
+        },
+        "update_gear_component_status": {
+          "summary": "Status der Komponente {{component}} auf {{status}} setzen"
+        },
+        "record_gear_service_event": {
+          "summary": "{{description}} für Komponente {{component}} am {{date}} erfassen"
+        },
+        "create_chain_rotation": {
+          "summary": "Kettenrotation {{name}} für Gear {{gear}} mit {{count}} Komponenten anlegen",
+          "summary_one": "Kettenrotation {{name}} für Gear {{gear}} mit {{count}} Komponente anlegen",
+          "summary_other": "Kettenrotation {{name}} für Gear {{gear}} mit {{count}} Komponenten anlegen"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Standardbedingungen von Gear {{gear}} ersetzen ({{count}} Bedingungen)",
+          "summary_one": "Standardbedingungen von Gear {{gear}} ersetzen ({{count}} Bedingung)",
+          "summary_other": "Standardbedingungen von Gear {{gear}} ersetzen ({{count}} Bedingungen)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen",
+          "summary_one": "Gear {{gear}} für {{count}} Aktivität als primäres Gear setzen",
+          "summary_other": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen"
+        },
+        "record_health_metric": {
+          "summary": "{{metric}} = {{value}} für {{date}} erfassen"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Routing-Profilvariante '{{profile}}' auf Basis von '{{base}}' anlegen"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "hinzufügen",
+          "remove": "entfernen"
+        },
+        "kind": {
+          "auto_rule": "mit Auto-Regel",
+          "plain": "ohne Auto-Regel"
+        },
+        "zone": {
+          "none": "keine Zone",
+          "one": "eine Zone"
+        },
+        "status": {
+          "active": "aktiv",
+          "stored": "eingelagert",
+          "retired": "ausgemustert"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "Schlafdauer (Stunden)",
+          "weight_kg": "Gewicht (kg)"
+        },
+        "description": {
+          "empty": "Service-Eintrag"
+        }
+      }
     },
     "toolCard": {
       "preview": "Vorschau",
       "args": "Argumente",
       "result": "Ergebnis"
+    },
+    "codes": {
+      "analyze": "Analysiere Frage",
+      "reasoning": "Denke nach",
+      "hop": "Schritt {{n}}/{{max}}",
+      "model_wait": "Das Modell arbeitet noch. Du kannst die Sitzung wechseln oder eine neue Sitzung starten.",
+      "chat_disabled": "Der Chat ist derzeit deaktiviert.",
+      "context_window_exceeded": "Chat nicht verfügbar: Die Anfrage passt nicht in das konfigurierte Kontextfenster.",
+      "context_window_too_small": "Chat nicht verfügbar: Das Kontextfenster ist zu klein (mindestens {{required}} Tokens nötig, {{configured}} konfiguriert).",
+      "truncated_max_tokens": "Die Antwort wurde abgeschnitten, weil das Längenlimit erreicht wurde. Bitte stelle eine kleinere Anfrage.",
+      "truncated_reasoning": "Das Modell hat sein Denkbudget aufgebraucht, bevor es antworten konnte. Bitte stelle eine kleinere Anfrage.",
+      "content_filter": "Die Antwort wurde vom Inhaltsfilter des Modellanbieters blockiert.",
+      "timeout": "Chat nicht verfügbar: Zeitlimit überschritten. Bitte stelle eine kleinere Anfrage.",
+      "llm_role_disabled": "Chat nicht verfügbar: Das Chat-Modell ist deaktiviert.",
+      "llm_role_incomplete": "Chat nicht verfügbar: Die Modellkonfiguration für den Chat ist unvollständig.",
+      "rate_limited": "Der Modellanbieter hat gerade zu viele Anfragen erhalten. Bitte versuche es gleich noch einmal.",
+      "rate_limited_retry": "Der Modellanbieter hat gerade zu viele Anfragen erhalten. Bitte versuche es in {{retry_after_s}} s noch einmal.",
+      "provider_overloaded": "Der Modellanbieter ist gerade überlastet. Bitte versuche es später noch einmal.",
+      "upstream_auth": "Chat nicht verfügbar: Die Anmeldung beim Modellanbieter ist fehlgeschlagen. Bitte prüfe den API-Schlüssel.",
+      "upstream_rejected": "Der Modellanbieter hat die Anfrage abgelehnt.",
+      "unavailable": "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar.",
+      "unknown": "Chat nicht verfügbar: unbekannter Fehler.",
+      "cancelled": "Chat abgebrochen.",
+      "create_missing_object": "Dieser Eintrag ({{object}}) existiert noch nicht. Soll ich ihn anlegen?",
+      "create_missing_object_named": "Der Eintrag „{{name}}“ ({{object}}) existiert noch nicht. Soll ich ihn anlegen?",
+      "objects": {
+        "tag": "Tag"
+      }
     }
   },
   "analyticsStats": {
@@ -9901,6 +10117,20 @@
         "description": "Automatisch für erkannte Pendelaktivitäten gesetzt."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "Online",
+    "onlineResult": "Online-Treffer",
+    "onlineLoading": "Online-Suche läuft …",
+    "rateLimitedUntil": "Online-Limit erreicht, wieder ab {{time}}",
+    "rateLimited": "Online-Limit erreicht, bitte später erneut versuchen",
+    "unreachable": "Online-Suche gerade nicht erreichbar",
+    "onlineNothingNew": "Online nichts weiter gefunden",
+    "searchOnline": "Online weitersuchen",
+    "addressHint": "Hausnummern und Postleitzahlen findet die Online-Suche (Einstellungen).",
+    "addressHintLink": "Hausnummern und Postleitzahlen findet die Online-Suche (<settings>Einstellungen</settings>).",
+    "nothingFound": "Nichts gefunden",
+    "resultsLabel": "Suchtreffer"
   },
   "tasks": {
     "loadError": "Aufgaben konnten nicht geladen werden.",

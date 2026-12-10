@@ -5460,6 +5460,14 @@
       "previewSuffix": "(Vista previa)",
       "reset": "Restablecer",
       "resetAll": "Restablecer todos los colores"
+    },
+    "geosearchOnline": {
+      "title": "Búsqueda en línea",
+      "description": "La búsqueda de lugares en el mapa puede buscar en línea números de portal, códigos postales y lugares que los datos de mapa locales no conocen.",
+      "toggle": "Usar la búsqueda en línea",
+      "unavailable": "La búsqueda en línea está desactivada en esta instancia.",
+      "privacyNotice": "Con la búsqueda en línea activada, el servidor envía tu texto de búsqueda y la posición aproximada del mapa (≈ 10 km) al servicio en línea ({{host}}) – solo cuando eliges «Buscar en línea» en la lista de resultados, una solicitud por elección. Mientras escribes, la búsqueda sigue siendo local.",
+      "saved": "Búsqueda en línea guardada"
     }
   },
   "routesPage": {
@@ -6551,7 +6559,8 @@
         "saveFailed": "Error al guardar"
       },
       "validation": {
-        "contextTokens": "Los tokens máximos de contexto deben estar entre {{min}} y {{max}}."
+        "contextTokens": "Los tokens máximos de contexto deben estar entre {{min}} y {{max}}.",
+        "maxHops": "Los pasos de trabajo máx. deben estar entre {{min}} y {{max}}."
       },
       "sections": {
         "basic": "Ajustes básicos",
@@ -6578,10 +6587,6 @@
           "custom": "Personalizado"
         }
       },
-      "semanticRouting": {
-        "label": "Enrutamiento semántico",
-        "description": "Selección de herramientas según intención"
-      },
       "sqlAgent": {
         "label": "Agente SQL",
         "description": "Permitir consultas directas a la base de datos"
@@ -6605,7 +6610,48 @@
       "maxTools": "Máx. herramientas por solicitud",
       "maxContextTokensPlaceholder": "Ventana de contexto del modelo ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Ventana de contexto del modelo",
-      "maxContextTokensHint": "Déjalo vacío para usar automáticamente la ventana de contexto configurada del modelo. En modo \"Personalizado\" puedes fijar opcionalmente un límite inferior."
+      "maxContextTokensHint": "Déjalo vacío para usar automáticamente la ventana de contexto configurada del modelo. En modo \"Personalizado\" puedes fijar opcionalmente un límite inferior.",
+      "capability": {
+        "label": "Clase del modelo",
+        "hint": "Qué capacidad le atribuye el agente al modelo. Automático sigue el nombre del modelo.",
+        "disabledHint": "Un perfil fijo se aplica a la vez al presupuesto y a la clase del modelo."
+      },
+      "axes": {
+        "budget": "Presupuesto: {{profile}} ({{origin}})",
+        "capability": "Clase del modelo: {{profile}} ({{origin}})",
+        "hint": "El presupuesto define cuánto espacio reciben el historial del chat, los resultados de herramientas y las respuestas. Sigue la ventana de contexto. La clase del modelo define lo detalladas que son las instrucciones al agente."
+      },
+      "origin": {
+        "contextWindow": "según la ventana de contexto {{tokens}}",
+        "contextWindowUnknown": "según la ventana de contexto",
+        "modelName": "según el nombre del modelo",
+        "userOverride": "elegido por ti"
+      },
+      "toolExposure": {
+        "label": "Exposición de herramientas",
+        "options": {
+          "auto": {
+            "label": "Automática",
+            "description": "El agente muestra al modelo tantas herramientas como quepan en la ventana de contexto y cambia solo a una forma más compacta cuando falta espacio."
+          },
+          "full": {
+            "label": "Todas las herramientas",
+            "description": "El modelo ve todas las herramientas con su descripción completa. Lo más preciso, pero ocupa más espacio."
+          },
+          "index": {
+            "label": "Directorio de herramientas",
+            "description": "El modelo ve una lista con los nombres de todas las herramientas y carga las que necesita."
+          },
+          "domains": {
+            "label": "Áreas",
+            "description": "El modelo solo ve áreas temáticas (p. ej. actividades, rutas) y carga las herramientas correspondientes. Ahorra más espacio."
+          }
+        }
+      },
+      "maxToolsHint": "Solo limita cuántas herramientas están cargadas por completo a la vez. Nunca cambia el modo y no tiene efecto con \"Todas las herramientas\".",
+      "maxHops": "Pasos de trabajo máx.",
+      "maxHopsHint": "Máximo de pasos de trabajo por respuesta (llamada a herramienta, evaluación, siguiente llamada ...).",
+      "contextCapWarning": "Este límite ({{cap}}) está muy por debajo de la ventana de contexto del modelo ({{window}}). El agente solo usará una parte del contexto disponible."
     },
     "chatWriteToolSettings": {
       "title": "Permisos del agente de IA",
@@ -7257,10 +7303,29 @@
     "messages": {
       "empty": "Pregúntame algo sobre tus datos de entrenamiento",
       "toolsLoaded": "Tools: {{count}} cargadas",
-      "intent": "Intent",
+      "mode": "Modo",
       "reason": "Motivo",
-      "level": "Nivel",
-      "omitted": "Omitidas",
+      "evicted": "Desplazadas",
+      "doesNotFit": "La provisión de tools elegida no cabía en la ventana de contexto del modelo y se ha ajustado.",
+      "hopLimit": "La respuesta puede estar incompleta: se alcanzó el número máximo de pasos de trabajo para esta respuesta. Puedes hacer una pregunta de seguimiento o aumentar «Pasos de trabajo máx.» en Ajustes › AI & ML › Asistente de IA.",
+      "modes": {
+        "full": "Todas las tools",
+        "index": "Directorio, cargado bajo demanda",
+        "domains": "Áreas, cargadas bajo demanda"
+      },
+      "reasons": {
+        "budget": "Presupuesto de contexto",
+        "profile_setting": "Ajuste del perfil",
+        "no_context_window": "Ventana de contexto desconocida"
+      },
+      "origin": {
+        "core": "Siempre incluidas",
+        "core_fill": "Precargado",
+        "follow_up": "Para un cambio a continuación",
+        "entity": "Acorde con el objeto encontrado",
+        "previous_turn": "De la respuesta anterior",
+        "load_tools": "Cargada bajo demanda"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} paso",
       "hops_other": "{{count}} pasos",
@@ -7310,12 +7375,163 @@
           }
         }
       },
-      "confirmedDone": "Confirmado"
+      "confirmedDone": "Confirmado",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Modificar la actividad '{{activity}}': {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Renombrar la actividad '{{activity}}' a '{{title}}'"
+        },
+        "tag_activity": {
+          "summary": "Actividad '{{activity}}': {{action}} el tag '{{tag}}'"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag '{{tag}}': {{action}} en {{count}} actividades",
+          "summary_one": "Tag '{{tag}}': {{action}} en {{count}} actividad",
+          "summary_other": "Tag '{{tag}}': {{action}} en {{count}} actividades"
+        },
+        "create_tag": {
+          "summary": "Crear nuevo tag '{{tag}}' ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Modificar el tag '{{tag}}': {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas y {{removals}} entradas del historial de eliminación"
+        },
+        "merge_tags": {
+          "summary": "Fusionar el tag '{{source}}' con '{{target}}'"
+        },
+        "create_automation_rule": {
+          "summary": "Crear nueva regla de automatización '{{rule}}' (disparador: {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Modificar la regla '{{rule}}': {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Eliminar la regla '{{rule}}'"
+        },
+        "enable_automation_rule": {
+          "summary": "Activar la regla '{{rule}}'"
+        },
+        "disable_automation_rule": {
+          "summary": "Desactivar la regla '{{rule}}'"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Aplicar la regla '{{rule}}' retroactivamente a todas las actividades"
+        },
+        "start_recompute_activities": {
+          "summary": "Recalcular {{count}} actividades",
+          "summary_one": "Recalcular {{count}} actividad",
+          "summary_other": "Recalcular {{count}} actividades"
+        },
+        "save_planned_route": {
+          "summary": "Guardar la ruta '{{route}}'"
+        },
+        "create_gear": {
+          "summary": "Crear nuevo Gear: {{gear}} ({{type}}), componentes: {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Modificar el Gear {{gear}}: {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Retirar el Gear {{gear}}"
+        },
+        "set_activity_gear": {
+          "summary": "Asignar el Gear {{gear}} a la actividad {{activity}} como principal"
+        },
+        "add_gear_component": {
+          "summary": "Añadir el componente {{component}} ({{type}}) al Gear {{gear}}"
+        },
+        "update_gear_component_status": {
+          "summary": "Establecer el estado del componente {{component}} en {{status}}"
+        },
+        "record_gear_service_event": {
+          "summary": "Registrar {{description}} del componente {{component}} el {{date}}"
+        },
+        "create_chain_rotation": {
+          "summary": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componentes",
+          "summary_one": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componente",
+          "summary_other": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componentes"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condiciones)",
+          "summary_one": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condición)",
+          "summary_other": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condiciones)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Establecer el Gear {{gear}} como principal para {{count}} actividades",
+          "summary_one": "Establecer el Gear {{gear}} como principal para {{count}} actividad",
+          "summary_other": "Establecer el Gear {{gear}} como principal para {{count}} actividades"
+        },
+        "record_health_metric": {
+          "summary": "Registrar {{metric}} = {{value}} para el {{date}}"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Crear la variante de perfil de enrutamiento '{{profile}}' a partir de '{{base}}'"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "añadir",
+          "remove": "quitar"
+        },
+        "kind": {
+          "auto_rule": "con regla automática",
+          "plain": "sin regla automática"
+        },
+        "zone": {
+          "none": "ninguna zona",
+          "one": "una zona"
+        },
+        "status": {
+          "active": "activo",
+          "stored": "almacenado",
+          "retired": "retirado"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "duración del sueño (horas)",
+          "weight_kg": "peso (kg)"
+        },
+        "description": {
+          "empty": "Evento de mantenimiento"
+        }
+      }
     },
     "toolCard": {
       "preview": "Vista previa",
       "args": "Argumentos",
       "result": "Resultado"
+    },
+    "codes": {
+      "analyze": "Analizando la pregunta",
+      "reasoning": "Pensando",
+      "hop": "Paso {{n}}/{{max}}",
+      "model_wait": "El modelo sigue trabajando. Puedes cambiar de sesión o iniciar una nueva.",
+      "chat_disabled": "El chat está desactivado actualmente.",
+      "context_window_exceeded": "Chat no disponible: la solicitud no cabe en la ventana de contexto configurada.",
+      "context_window_too_small": "Chat no disponible: la ventana de contexto es demasiado pequeña (se necesitan al menos {{required}} tokens, hay {{configured}} configurados).",
+      "truncated_max_tokens": "La respuesta se cortó porque se alcanzó el límite de longitud. Haz una pregunta más breve.",
+      "truncated_reasoning": "El modelo agotó su presupuesto de razonamiento antes de poder responder. Haz una pregunta más breve.",
+      "content_filter": "El filtro de contenido del proveedor del modelo bloqueó la respuesta.",
+      "timeout": "Chat no disponible: se superó el tiempo límite. Haz una pregunta más breve.",
+      "llm_role_disabled": "Chat no disponible: el modelo del chat está desactivado.",
+      "llm_role_incomplete": "Chat no disponible: la configuración del modelo para el chat está incompleta.",
+      "rate_limited": "El proveedor del modelo ha recibido demasiadas solicitudes. Inténtalo de nuevo en un momento.",
+      "rate_limited_retry": "El proveedor del modelo ha recibido demasiadas solicitudes. Inténtalo de nuevo en {{retry_after_s}} s.",
+      "provider_overloaded": "El proveedor del modelo está sobrecargado en este momento. Inténtalo de nuevo más tarde.",
+      "upstream_auth": "Chat no disponible: falló el inicio de sesión en el proveedor del modelo. Comprueba la clave de API.",
+      "upstream_rejected": "El proveedor del modelo rechazó la solicitud.",
+      "unavailable": "Chat no disponible: el modelo o una herramienta no está accesible en este momento.",
+      "unknown": "Chat no disponible: error desconocido.",
+      "cancelled": "Chat cancelado.",
+      "create_missing_object": "Este elemento ({{object}}) aún no existe. ¿Quieres que lo cree?",
+      "create_missing_object_named": "El elemento «{{name}}» ({{object}}) aún no existe. ¿Quieres que lo cree?",
+      "objects": {
+        "tag": "tag"
+      }
     }
   },
   "analyticsStats": {
@@ -9901,6 +10117,20 @@
         "description": "Se aplica automáticamente para desplazamientos detectados."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "En línea",
+    "onlineResult": "Resultado en línea",
+    "onlineLoading": "Buscando en línea …",
+    "rateLimitedUntil": "Límite en línea alcanzado, disponible de nuevo a las {{time}}",
+    "rateLimited": "Límite en línea alcanzado, inténtalo más tarde",
+    "unreachable": "La búsqueda en línea no está disponible en este momento",
+    "onlineNothingNew": "No se encontró nada más en línea",
+    "searchOnline": "Buscar en línea",
+    "addressHint": "Los números de portal y códigos postales los encuentra la búsqueda en línea (Ajustes).",
+    "addressHintLink": "Los números de portal y códigos postales los encuentra la búsqueda en línea (<settings>Ajustes</settings>).",
+    "nothingFound": "No se encontró nada",
+    "resultsLabel": "Resultados de búsqueda"
   },
   "tasks": {
     "loadError": "No se pudieron cargar las tareas.",

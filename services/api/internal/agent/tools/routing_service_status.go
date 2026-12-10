@@ -217,20 +217,20 @@ func weatherStatusMissing(cfg liveWeatherConfig, liveStatus string) []string {
 
 func weatherStatusUserMessage(status, liveStatus string) string {
 	if liveStatus == "manual_confirm" {
-		return "Live-Wetterabfragen sind mit manueller Bestaetigung verfuegbar; gespeicherte Aktivitaets-Wetterdaten bleiben lokal verfuegbar."
+		return "Live weather lookups are available with manual confirmation; stored activity weather data remains available locally."
 	}
 	if status == "ok" {
-		return "Wetterabfragen fuer Orte und Zeitpunkte sind konfiguriert; gespeicherte Aktivitaets-Wetterdaten bleiben lokal verfuegbar."
+		return "Weather lookups for places and times are configured; stored activity weather data remains available locally."
 	}
 	switch liveStatus {
 	case "unconfigured":
-		return "Wetterabfragen fuer Orte und Zeitpunkte sind nicht konfiguriert. In dieser Installation kann ich gespeicherte Aktivitaets-Wetterdaten auswerten."
+		return "Weather lookups for places and times are not configured. This installation can evaluate stored activity weather data."
 	case "manual_confirmation_not_supported":
-		return "Externe Wetterabfragen brauchen eine Bestaetigung, die dieses Tool noch nicht ausfuehren kann. Gespeicherte Aktivitaets-Wetterdaten bleiben verfuegbar."
+		return "External weather lookups need a confirmation that this tool cannot run yet. Stored activity weather data remains available."
 	case "skipped_by_privacy_policy":
-		return "Externe Wetterabfragen sind durch die Datenschutzrichtlinie blockiert. Gespeicherte Aktivitaets-Wetterdaten bleiben verfuegbar."
+		return "External weather lookups are blocked by the privacy policy. Stored activity weather data remains available."
 	default:
-		return "Live-Wetterabfragen sind deaktiviert. Gespeicherte Aktivitaets-Wetterdaten bleiben verfuegbar."
+		return "Live weather lookups are disabled. Stored activity weather data remains available."
 	}
 }
 

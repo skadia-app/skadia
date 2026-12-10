@@ -26,10 +26,11 @@ type ToolExecutionRequest struct {
 }
 
 type PreparedConfirmation struct {
-	Summary   string
-	ExpiresAt time.Time
-	Cached    *json.RawMessage
-	Response  <-chan agent.ConfirmResponse
+	Summary       string
+	SummaryParams map[string]any
+	ExpiresAt     time.Time
+	Cached        *json.RawMessage
+	Response      <-chan agent.ConfirmResponse
 }
 
 type ExecutionEnvelope struct {
@@ -61,7 +62,7 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 		cached := append(json.RawMessage(nil), status.Detail...)
 		return &PreparedConfirmation{Cached: &cached}, nil
 	}
-	return &PreparedConfirmation{Summary: prepared.Summary, ExpiresAt: prepared.ExpiresAt, Response: prepared.Response}, nil
+	return &PreparedConfirmation{Summary: prepared.Summary, SummaryParams: prepared.SummaryParams, ExpiresAt: prepared.ExpiresAt, Response: prepared.Response}, nil
 }
 
 func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutionRequest) (any, error) {

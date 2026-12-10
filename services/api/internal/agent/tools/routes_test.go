@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -42,17 +41,6 @@ func TestRegisterRouteToolsOwnershipSplit(t *testing.T) {
 		}
 		if err := validateSchema(name, tool.InputSchema); err != nil {
 			t.Fatalf("%s schema invalid: %v", name, err)
-		}
-	}
-}
-
-func TestRoutingDomainToolsAllRegistered(t *testing.T) {
-	reg := NewRegistry()
-	RegisterAll(reg)
-
-	for _, name := range agent.DomainTools["routing"] {
-		if _, ok := reg.Get(name); !ok {
-			t.Fatalf("routing domain tool %q is not registered", name)
 		}
 	}
 }

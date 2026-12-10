@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,13 +18,12 @@ import (
 )
 
 const (
+	// defaultMaxHops is used when the profile sets no round limit.
 	defaultMaxHops          = 5
 	defaultResultCharFactor = 200
 	defaultContextWindow    = 8000
 	minResponseTokens       = 256
 )
-
-var dataQuestionPattern = regexp.MustCompile(`(?i)\b(wann|when|wie viele|how many|wieviele|wie oft|how often|welche|welcher|welches|which|wo|where|wieviel|how much|was war|what was|was ist|what is|zuletzt|last|latest|recent|letzte|letzten|letztes|höchste|hoechste|highest|schnellste|fastest|längste|laengste|longest|bestzeit|personal record|rekord|record|pr|zeige|show|finde|find|suche|search|trend|trends|zeitreihe|zeitreihen|pro jahr|pro monat|jahresvergleich|bestwert|bestwerte)\b`)
 
 type Config struct {
 	DB             *database.DB
@@ -35,6 +34,12 @@ type Config struct {
 	Tools          ToolRuntime
 	DefaultProfile string
 	StreamChat     ChatStreamFunc
+	// FirstStep is the first-step policy of index and domains mode
+	// (FirstStepNone, FirstStepTool, FirstStepRoute); "" uses the default.
+	// Other values than the default are used to measure the policies.
+	FirstStep string
+	// Now returns the current time for the turn context; nil uses time.Now.
+	Now func() time.Time
 }
 
 type Agent struct {
@@ -46,6 +51,8 @@ type Agent struct {
 	tools          ToolRuntime
 	defaultProfile string
 	streamChat     ChatStreamFunc
+	firstStep      string
+	now            func() time.Time
 }
 
 func New(cfg Config) *Agent {
@@ -58,6 +65,11 @@ func New(cfg Config) *Agent {
 		tools:          cfg.Tools,
 		defaultProfile: cfg.DefaultProfile,
 		streamChat:     cfg.StreamChat,
+		firstStep:      normalizeFirstStep(cfg.FirstStep),
+		now:            cfg.Now,
+	}
+	if a.now == nil {
+		a.now = time.Now
 	}
 	if a.defaultProfile == "" {
 		a.defaultProfile = "auto"
@@ -80,18 +92,24 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 
 	setting, hasSetting := loadUserProfileSetting(ctx, a.profileStore, req.UserID)
 	if hasSetting && setting.Enabled != nil && !*setting.Enabled {
-		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: "Chat ist deaktiviert."})
+		sendChatError(sink, req.MessageID, ErrChatProfileDisabled)
 		return ErrChatProfileDisabled
 	}
 
 	cfg, err := a.resolveLLM(ctx, req.UserID)
 	if err != nil {
-		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
+		sendChatError(sink, req.MessageID, err)
 		return err
 	}
 
-	resolvedProfile := resolveProfileFromSetting(setting, hasSetting, a.defaultProfile, cfg.Model)
+	resolvedProfile, profileResolution := resolveProfileFromSetting(setting, hasSetting, a.defaultProfile, cfg.Model, cfg.ContextWindow)
 	profile := &resolvedProfile
+	slog.Debug("chat profile resolved",
+		"budget_profile", profileResolution.BudgetProfile,
+		"budget_resolved_from", profileResolution.BudgetResolvedFrom,
+		"capability_profile", profileResolution.CapabilityProfile,
+		"capability_resolved_from", profileResolution.CapabilityResolvedFrom,
+	)
 
 	prefs, err := a.loadPrefs(ctx, req.UserID)
 	if err != nil {
@@ -99,20 +117,20 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		prefs = &ChatPreferences{}
 	}
 
-	toolPlan := BuildToolPlan(req.Message, profile, prefs)
-	domains := toolPlan.Intent.Domains
-	activeSkills := a.skillsForDomains(domains)
-	systemPrompt := AssembleSystemPrompt(*profile, activeSkills, time.Now())
-	toolNames := toolPlan.Tools
-	toolDefs := a.toolDefinitions(toolNames, prefs, req.IsAdmin)
-	requireTool := shouldRequireTool(req.Message, domains, toolDefs)
+	contextWindow := effectiveContextWindow(profile, cfg)
+	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now(), Locale: req.Locale}, a.firstStep)
+	if err != nil {
+		sendChatError(sink, req.MessageID, err)
+		return err
+	}
+	exposure.preselect(buildPreselection(profile, req.PreviousTurnTools))
 
-	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Step: ThinkingAnalyze}); err != nil {
+	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Code: CodeAnalyze, Step: ThinkingAnalyze}); err != nil {
 		return err
 	}
 
-	contextWindow := effectiveContextWindow(profile, cfg)
-	messages := buildConversation(systemPrompt, req.History, req.Message, profile.HistoryMessages)
+	// The system message is set from the exposure before every step.
+	messages := buildConversation("", req.History, req.Message, profile.HistoryMessages, replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed})
 	resultLimit := profile.ToolResultLimit * defaultResultCharFactor
 	if resultLimit <= 0 {
 		resultLimit = 1000
@@ -137,39 +155,72 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	var usage TokenUsage
 	var lastHopUsage TokenUsage
 	hasStreamedContent := false
+	maxHops := maxHopsForProfile(profile)
 	hops := 0
-	for hops < defaultMaxHops {
-		allowTools := len(toolDefs) > 0 && hops < defaultMaxHops-1
-		passToolsForHistory := !allowTools && len(toolDefs) > 0 && cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages)
-		activeTools := []llmwire.ToolDefinition(nil)
-		if allowTools || passToolsForHistory {
-			activeTools = toolDefs
+	metaSteps := 0
+	// routePending: the next call is the tool-choice step. forcePending: the
+	// next call over the whole offer requires a tool call.
+	routePending := exposure.routeFirst
+	forcePending := exposure.forceFirstTool
+	lastOffer := ""
+	stopReason := ""
+	for hops < maxHops {
+		// The last round offers no tools, so the model has to answer.
+		toolsAllowed := hops < maxHops-1
+		routing := routePending && toolsAllowed && !exposure.answerWithoutTools
+		routePending = false
+		offer := func() []llmwire.ToolDefinition {
+			if routing {
+				return exposure.choiceDefs()
+			}
+			if toolsAllowed {
+				if defs := exposure.activeDefs(); len(defs) > 0 {
+					return defs
+				}
+			}
+			if cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages) {
+				return exposure.historyDefs()
+			}
+			return nil
 		}
-		fit, ok := fitChatRequest(messages, activeTools, profile, contextWindow, toolPlan.RequiredTools)
+		messages[0] = exposure.systemMessage()
+		// The choice step's offer does not hold the loaded tools, so evicting
+		// them would not shrink the request.
+		fit, ok := fitExposedRequest(messages, exposure, offer, toolsAllowed && !routing, profile, contextWindow)
 		if !ok {
-			msg := "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-			return fmt.Errorf("chat request exceeds configured context window")
+			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
+			return ErrContextWindowExceeded
 		}
 		messages = fit.Messages
-		activeTools = fit.Tools
-		if hops == 0 && len(activeTools) > 0 {
-			if err := sink.Send(toolLoadedEvent(req.MessageID, activeTools, toolPlan)); err != nil {
-				return err
+		activeTools := fit.Tools
+		passToolsForHistory := len(activeTools) > 0 && (!toolsAllowed || exposure.answerWithoutTools)
+		// A tool-choice step with only the meta tools is not reported; the
+		// offer is reported once it holds tools.
+		if !passToolsForHistory && len(activeTools) > 0 && (!routing || len(activeTools) > 2) {
+			if key := exposure.mode + "|" + strings.Join(toolDefinitionNames(activeTools), ","); key != lastOffer {
+				lastOffer = key
+				if err := sink.Send(exposure.toolsLoadedEvent(req.MessageID, activeTools)); err != nil {
+					return err
+				}
 			}
 		}
 		toolChoice := ""
-		if passToolsForHistory && len(activeTools) > 0 {
+		if passToolsForHistory {
 			toolChoice = "none"
-		} else if requireTool && hops == 0 && len(activeTools) > 0 {
+		} else if routing {
 			toolChoice = "required"
+		} else if forcePending && len(activeTools) > 0 {
+			toolChoice = "required"
+			forcePending = false
+		} else {
+			forcePending = false
 		}
 		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, toolChoice, fit.MaxTokens)
 		stream := streamHop(ctx, cfg, params)
 
 		res, err := collectLLMStream(req.MessageID, stream, sink, &usage)
 		if err != nil {
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
+			sendChatError(sink, req.MessageID, err)
 			return err
 		}
 		if res.usage.TotalTokens > 0 {
@@ -177,36 +228,41 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 		toolCalls := res.toolCalls
 		finishReason := res.finishReason
-		if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "" || finishReason == "stop") {
+		// Calls returned in a step that offered no callable tools (last
+		// round, after answer_without_tools, or nothing offered) are not run.
+		ignoreCalls := passToolsForHistory || len(activeTools) == 0
+		if len(toolCalls) > 0 && !ignoreCalls && (finishReason == "" || finishReason == "stop") {
 			finishReason = "tool_calls"
 		}
-		if finishReason != "tool_calls" || len(toolCalls) == 0 || passToolsForHistory {
-			if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "length" || finishReason == "content_filter") {
-				msg := "Antwort wurde durch das Token-Limit abgeschnitten."
+		if finishReason != "tool_calls" || len(toolCalls) == 0 || ignoreCalls {
+			if len(toolCalls) > 0 && !ignoreCalls && (finishReason == "length" || finishReason == "content_filter") {
+				cause := ErrTruncatedMaxTokens
 				if finishReason == "content_filter" {
-					msg = "Antwort wurde durch den Inhaltsfilter des Modells blockiert."
+					cause = ErrContentFiltered
 				}
-				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-				return fmt.Errorf("tool call aborted (%s)", finishReason)
+				sendChatError(sink, req.MessageID, cause)
+				return fmt.Errorf("tool call aborted (%s): %w", finishReason, cause)
 			}
 			if !res.streamed && finishReason == "length" && res.hasReasoning {
-				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
-				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+				sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
+				return ErrTruncatedReasoning
 			}
 			hasStreamedContent = hasStreamedContent || res.streamed
+			stopReason = StopReasonCompleted
+			// The tool-free last round is only reached when the step before
+			// still called tools, so the answer may be cut short even if the
+			// model would have stopped there; the note errs on that side.
+			if !toolsAllowed {
+				stopReason = StopReasonHopLimit
+			}
 			break
 		}
 
-		maxCalls := profile.MaxToolsPerTurn
-		if maxCalls <= 0 {
-			maxCalls = 1
-		}
-		if len(toolCalls) > maxCalls {
-			slog.Warn("chat tool-call cap reached", "count", len(toolCalls), "max", maxCalls)
-			toolCalls = toolCalls[:maxCalls]
-		}
-
+		// Every call keeps its place in the assistant message and gets a
+		// result, so call/result pairs stay complete. Calls run in the
+		// delivered order; registry calls over the per-step limit are
+		// answered with notExecutedToolResult instead of running.
+		overLimit := registryCallsOverLimit(toolCalls, profile.MaxToolsPerTurn)
 		messages = append(messages, conversationMessage{
 			Role:             "assistant",
 			Content:          res.content,
@@ -214,13 +270,35 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			ReasoningContent: res.reasoningContent,
 			ReasoningDetails: res.reasoningDetails,
 		})
-		for _, call := range toolCalls {
-			resultText, stop, execErr := a.executeToolCall(ctx, req, call, sink, activeTools, toolPlan.Intent)
+		executedRegistryTool := false
+		// Read tools for a resolved entity are loaded after the step, so
+		// loading them cannot evict a tool a later call of the step uses.
+		var entityLoads [][2]string
+		exposure.choosing = routing
+		for idx, call := range toolCalls {
+			if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
+				messages = append(messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
+				continue
+			}
+			if overLimit[idx] {
+				if err := a.reportNotExecutedToolCall(req, call, hops+1, sink, exposure); err != nil {
+					return err
+				}
+				messages = append(messages, conversationMessage{Role: "tool", Content: notExecutedToolResult, ToolCallID: call.ID})
+				continue
+			}
+			executedRegistryTool = true
+			resultText, stop, execErr := a.executeToolCall(ctx, req, call, hops+1, sink, exposure)
 			if execErr != nil && resultText == "" {
 				resultText = safeToolErrorSummary(execErr)
 			}
 			if stop {
+				exposure.choosing = false
 				return nil
+			}
+			exposure.markCalled(call.Name)
+			if call.Name == "resolve_entity" && execErr == nil {
+				entityLoads = append(entityLoads, [2]string{call.Args, resultText})
 			}
 			messages = append(messages, conversationMessage{
 				Role:       "tool",
@@ -230,63 +308,75 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			})
 		}
 
-		if expandedPlan, expandedDefs := a.expandToolPlanAfterResults(toolPlan, prefs, req.IsAdmin, toolDefs, messages); len(expandedDefs) > len(toolDefs) {
-			toolPlan = expandedPlan
-			toolDefs = expandedDefs
-			if err := sink.Send(toolLoadedEvent(req.MessageID, toolDefs, toolPlan)); err != nil {
-				return err
-			}
+		exposure.choosing = false
+		for _, load := range entityLoads {
+			exposure.loadForEntity(load[0], load[1])
+		}
+		// A choice step that already ran a tool was the required first call.
+		if routing && executedRegistryTool {
+			forcePending = false
 		}
 
+		// Steps with only load_tools or answer_without_tools do not count as a
+		// step; their number is bounded by the load_tools limit.
+		if !executedRegistryTool && metaSteps < maxMetaStepsPerTurn {
+			metaSteps++
+			continue
+		}
 		hops++
 		compressOldToolResults(messages)
 		if err := sink.Send(SSEEvent{
-			Type: EventThinking,
-			ID:   req.MessageID,
-			Step: fmt.Sprintf(ThinkingHopFmt, hops, defaultMaxHops),
+			Type:   EventThinking,
+			ID:     req.MessageID,
+			Code:   CodeHop,
+			Params: map[string]any{ParamHopN: hops, ParamHopMax: maxHops},
+			Step:   fmt.Sprintf(ThinkingHopFmt, hops, maxHops),
 		}); err != nil {
 			return err
 		}
+	}
+	if stopReason == "" {
+		// The loop ran out of rounds: the model returned tool calls even in
+		// the last round.
+		stopReason = StopReasonHopLimit
 	}
 
 	if !hasStreamedContent && hops > 0 {
 		messages = append(messages, conversationMessage{
 			Role: "user",
-			Content: "Du hast Tool-Ergebnisse erhalten aber noch keine Antwort gegeben. " +
-				"Fasse die Ergebnisse jetzt knapp und sachlich zusammen. Wenn keine Daten gefunden wurden, sag das kurz.",
+			Content: "You received tool results but have not answered yet. " +
+				"Summarize the results now, briefly and factually, in the language of the user's last message. If no data was found, say so briefly.",
 			IsSummaryPrompt: true,
 		})
 		var summaryTools []llmwire.ToolDefinition
 		summaryToolChoice := ""
-		if len(toolDefs) > 0 && cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages) {
-			summaryTools = toolDefs
+		if cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages) {
+			summaryTools = exposure.historyDefs()
 			summaryToolChoice = "none"
 		}
-		fit, ok := fitChatRequest(messages, summaryTools, profile, contextWindow, nil)
+		fit, ok := fitChatRequest(messages, summaryTools, profile, contextWindow)
 		if !ok {
-			msg := "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-			return fmt.Errorf("chat request exceeds configured context window")
+			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
+			return ErrContextWindowExceeded
 		}
 		messages = fit.Messages
 		params := a.chatParams(cfg, profile, messages, fit.Tools, len(fit.Tools) > 0, summaryToolChoice, fit.MaxTokens)
 		stream := streamHop(ctx, cfg, params)
 		if res, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
+			sendChatError(sink, req.MessageID, err)
 			return err
 		} else {
 			if res.usage.TotalTokens > 0 {
 				lastHopUsage = res.usage
 			}
 			if !res.streamed && res.finishReason == "length" && res.hasReasoning {
-				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
-				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+				sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
+				return ErrTruncatedReasoning
 			}
 		}
 	}
 
-	done := SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"llm"}, Hops: hops, ContextWindow: contextWindow}
+	done := SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"llm"}, Hops: hops, StopReason: stopReason, ContextWindow: contextWindow}
 	if usage.TotalTokens > 0 {
 		done.Usage = &usage
 	}
@@ -301,13 +391,19 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 		maxTokens = profile.MaxResponseTokens
 	}
 	params := llmwire.ChatRequest{
-		Model:                    cfg.Model,
-		Messages:                 toLLMMessages(messages),
-		Temperature:              floatPtr(profile.Temperature),
-		TopP:                     floatPtr(profile.TopP),
-		MaxTokens:                intPtr(maxTokens),
-		IncludeUsage:             cfg.SupportsStreamingUsage(),
-		DisableParallelToolCalls: allowTools && toolChoice != "none" && cfg.SupportsParallelToolControl(),
+		Model:        cfg.Model,
+		Messages:     toLLMMessages(messages),
+		Temperature:  floatPtr(profile.Temperature),
+		TopP:         floatPtr(profile.TopP),
+		MaxTokens:    intPtr(maxTokens),
+		IncludeUsage: cfg.SupportsStreamingUsage(),
+		// Parallel tool calls are only switched off when the profile allows a
+		// single registry call per step; otherwise calls over the limit get a
+		// not_executed result.
+		DisableParallelToolCalls: allowTools && toolChoice != "none" && profile.MaxToolsPerTurn <= 1 && cfg.SupportsParallelToolControl(),
+		// Tool definitions and the fixed system part form a stable prefix;
+		// backends with explicit cache breakpoints mark it.
+		PromptCache: true,
 	}
 	if profile.PresencePenalty != 0 && cfg.BackendType != model.LLMBackendAnthropic {
 		params.PresencePenalty = floatPtr(profile.PresencePenalty)
@@ -379,14 +475,13 @@ type fittedChatRequest struct {
 	MaxTokens int
 }
 
-func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefinition, profile *ModelProfile, contextWindow int, requiredTools []string) (fittedChatRequest, bool) {
+// fitChatRequest fits a request with a fixed tool list (the summary step).
+func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefinition, profile *ModelProfile, contextWindow int) (fittedChatRequest, bool) {
 	maxTokens := responseTokenBudget(profile, contextWindow)
 	if contextWindow <= 0 {
 		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
 	}
-	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
-	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
-	tools = trimToolsToContext(messages, tools, maxTokens, contextWindow, requiredTools)
+	messages = trimReplayToContext(messages, tools, maxTokens, contextWindow)
 	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
 	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
 	if estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
@@ -411,12 +506,12 @@ func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.
 		return messages
 	}
 	const minKeepRunes = 200
-	const suffix = "...[gekürzt]"
+	const suffix = "...[truncated]"
 	out := append([]conversationMessage(nil), messages...)
 	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
 		longest := -1
 		for idx, msg := range out {
-			if msg.Role == "tool" && len(msg.Content) > minKeepRunes+len(suffix) && (longest == -1 || len(msg.Content) > len(out[longest].Content)) {
+			if msg.Role == "tool" && !msg.IsMeta && len(msg.Content) > minKeepRunes+len(suffix) && (longest == -1 || len(msg.Content) > len(out[longest].Content)) {
 				longest = idx
 			}
 		}
@@ -497,31 +592,6 @@ func trimConversationToContext(messages []conversationMessage, tools []llmwire.T
 	return out
 }
 
-func trimToolsToContext(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int, contextWindow int, requiredTools []string) []llmwire.ToolDefinition {
-	if contextWindow <= 0 || len(tools) == 0 {
-		return tools
-	}
-	required := map[string]bool{}
-	for _, name := range requiredTools {
-		required[name] = true
-	}
-	out := append([]llmwire.ToolDefinition(nil), tools...)
-	for len(out) > 0 && estimatedRequestTokens(messages, out, maxTokens) > contextWindow {
-		drop := -1
-		for idx := len(out) - 1; idx >= 0; idx-- {
-			if !required[out[idx].Name] {
-				drop = idx
-				break
-			}
-		}
-		if drop == -1 {
-			return out
-		}
-		out = append(out[:drop], out[drop+1:]...)
-	}
-	return out
-}
-
 func estimatedRequestTokens(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int) int {
 	raw, _ := json.Marshal(struct {
 		Messages []llmwire.ChatMessage    `json:"messages"`
@@ -537,83 +607,33 @@ func estimatedRequestTokens(messages []conversationMessage, tools []llmwire.Tool
 	return total
 }
 
-func shouldRequireTool(message string, domains []string, toolDefs []llmwire.ToolDefinition) bool {
-	if len(toolDefs) == 0 || !dataQuestionPattern.MatchString(message) {
-		return false
-	}
-	for _, domain := range domains {
-		switch domain {
-		case "activities", "health", "training", "gear", "geo", "segments", "photos", "routing", "documents":
-			return true
-		}
-	}
-	return false
-}
-
-func toolLoadedEvent(messageID string, tools []llmwire.ToolDefinition, plan ToolPlan) SSEEvent {
-	loadedTools := make([]string, 0, len(tools))
-	for _, def := range tools {
-		loadedTools = append(loadedTools, def.Name)
-	}
-	expansionLevel := plan.Intent.ExpansionLevel
-	return SSEEvent{
-		Type:           EventToolsLoaded,
-		ID:             messageID,
-		Tools:          loadedTools,
-		Reason:         plan.Reason,
-		Intent:         plan.Intent.DebugLabel(),
-		ExpansionLevel: &expansionLevel,
-		OmittedTools:   omittedToolsAfterFit(plan.OmittedTools, plan.Tools, loadedTools),
-	}
-}
-
-func omittedToolsAfterFit(existing []ToolOmission, planned []string, loaded []string) []ToolOmission {
-	out := make([]ToolOmission, 0, len(existing)+len(planned))
-	for _, name := range planned {
-		if containsToolName(loaded, name) || containsOmittedTool(out, name) {
-			continue
-		}
-		out = append(out, ToolOmission{Name: name, Reason: "context_budget"})
-	}
-	for _, omission := range existing {
-		if !containsToolName(loaded, omission.Name) && !containsOmittedTool(out, omission.Name) {
-			out = append(out, omission)
-		}
-	}
-	return out
-}
-
-func containsOmittedTool(values []ToolOmission, want string) bool {
-	for _, value := range values {
-		if value.Name == want {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, sink SSESink, activeTools []llmwire.ToolDefinition, intent AgentIntent) (string, bool, error) {
+// executeToolCall runs a registry tool. Only tools of the current offer are
+// executable; a visible tool that is not loaded gets a hint to load it.
+// step numbers the turn's steps with registry calls from 1; it is stored
+// with the call for replay.
+func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState) (string, bool, error) {
 	args := json.RawMessage(call.Args)
 	if len(strings.TrimSpace(string(args))) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	allowedTools := toolDefinitionNames(activeTools)
-	if !containsToolName(allowedTools, call.Name) {
-		resultText := fmt.Sprintf("Error: tool %q was not available for this turn", call.Name)
-		if err := sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText}); err != nil {
+	allowedTools := exposure.allowedNames()
+	if !slices.Contains(allowedTools, call.Name) {
+		resultText := exposure.notLoadedMessage(call.Name)
+		event := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText, ToolStep: step}
+		if exposure.replayAllowed(call.Name) {
+			event.ModelArgs, event.ModelResult = args, resultText
+		}
+		if err := sink.Send(event); err != nil {
 			return "", false, err
 		}
-		return resultText, false, fmt.Errorf("tool %q was not planned for this turn", call.Name)
+		return resultText, false, fmt.Errorf("tool %q was not available for this turn", call.Name)
 	}
-	var publicArgs json.RawMessage
-	if gate, ok := a.tools.(interface {
-		PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool)
-	}); ok {
-		if sanitized, include := gate.PublicToolCallArgs(call.Name, args); include {
-			publicArgs = sanitized
-		}
+	replay := exposure.replayAllowed(call.Name)
+	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
+	if replay {
+		callEvent.ModelArgs = args
 	}
-	if err := sink.Send(SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: publicArgs}); err != nil {
+	if err := sink.Send(callEvent); err != nil {
 		return "", false, err
 	}
 	if a.tools == nil {
@@ -628,15 +648,22 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		Args:         args,
 		AllowedTools: allowedTools,
 		EnforceTools: true,
-		WriteIntent:  intent.WriteRequested,
 		IsAdmin:      req.IsAdmin,
 	}, sink)
 	if result.AskUser {
 		question := result.Question
 		if question == "" {
-			question = "Soll ich das fehlende Objekt zuerst anlegen?"
+			question = "Should I create the missing item first?"
 		}
-		_ = sink.Send(SSEEvent{Type: EventUserQuestion, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Question: question})
+		_ = sink.Send(SSEEvent{
+			Type:       EventUserQuestion,
+			ID:         req.MessageID,
+			ToolCallID: call.ID,
+			Tool:       call.Name,
+			Code:       result.QuestionCode,
+			Params:     result.QuestionParams,
+			Question:   question,
+		})
 		return "", true, nil
 	}
 	resultText := result.Summary
@@ -647,10 +674,145 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		slog.Warn("agent tool execution failed", "tool", call.Name, "error", err)
 		resultText = safeToolErrorSummary(err)
 	}
-	if sendErr := sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: truncate(resultText, 500)}); sendErr != nil {
+	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: truncate(resultText, 500), ToolStep: step}
+	if replay {
+		resultEvent.ModelResult = condenseForReplay(resultText)
+	}
+	if sendErr := sink.Send(resultEvent); sendErr != nil {
 		return "", false, sendErr
 	}
 	return resultText, false, err
+}
+
+// notExecutedToolResult is the tool result of a registry call over the
+// per-step limit. The model may call the tool again in the next step.
+const notExecutedToolResult = `{"status":"not_executed","reason":"per_step_limit"}`
+
+// maxHopsForProfile returns the round limit of a turn.
+func maxHopsForProfile(profile *ModelProfile) int {
+	if profile == nil || profile.MaxHops <= 0 {
+		return defaultMaxHops
+	}
+	return profile.MaxHops
+}
+
+// registryCallsOverLimit marks, in delivered order, the registry tool calls
+// of a step after the first maxCalls. Meta tool calls are never marked and do
+// not count towards the limit.
+func registryCallsOverLimit(calls []pendingToolCall, maxCalls int) []bool {
+	if maxCalls <= 0 {
+		maxCalls = 1
+	}
+	over := make([]bool, len(calls))
+	registry := 0
+	skipped := 0
+	for idx, call := range calls {
+		if isMetaTool(call.Name) {
+			continue
+		}
+		if registry >= maxCalls {
+			over[idx] = true
+			skipped++
+			continue
+		}
+		registry++
+	}
+	if skipped > 0 {
+		slog.Info("chat tool calls over the per-step limit", "count", len(calls), "max", maxCalls, "not_executed", skipped)
+	}
+	return over
+}
+
+// publicToolCallArgs returns the arguments of a call that may be shown to the
+// user, or nil.
+func (a *Agent) publicToolCallArgs(name string, args json.RawMessage) json.RawMessage {
+	if gate, ok := a.tools.(interface {
+		PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool)
+	}); ok {
+		if sanitized, include := gate.PublicToolCallArgs(name, args); include {
+			return sanitized
+		}
+	}
+	return nil
+}
+
+// reportNotExecutedToolCall sends the call and its not_executed result like a
+// regular tool call, so it shows in the chat and in the stored history.
+func (a *Agent) reportNotExecutedToolCall(req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState) error {
+	args := json.RawMessage(call.Args)
+	if len(strings.TrimSpace(string(args))) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
+	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult, ToolStep: step}
+	if exposure.replayAllowed(call.Name) {
+		callEvent.ModelArgs = args
+		resultEvent.ModelResult = notExecutedToolResult
+	}
+	if err := sink.Send(callEvent); err != nil {
+		return err
+	}
+	return sink.Send(resultEvent)
+}
+
+// fitExposedRequest fits a request into the context window. It trims, in
+// order, the history, then unprotected loaded tools (when adjustOffer), then
+// tool results of the running turn. In full mode tools are never removed;
+// when trimming the history is not enough, the turn continues in index mode.
+func fitExposedRequest(messages []conversationMessage, exposure *exposureState, offer func() []llmwire.ToolDefinition, adjustOffer bool, profile *ModelProfile, contextWindow int) (fittedChatRequest, bool) {
+	maxTokens := responseTokenBudget(profile, contextWindow)
+	if contextWindow <= 0 {
+		return fittedChatRequest{Messages: messages, Tools: offer(), MaxTokens: maxTokens}, true
+	}
+	over := func() bool { return estimatedRequestTokens(messages, offer(), maxTokens) > contextWindow }
+	messages = trimReplayToContext(messages, offer(), maxTokens, contextWindow)
+	messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
+	if adjustOffer && over() && exposure.mode == ExposureFull {
+		exposure.switchToIndex()
+		messages[0] = exposure.systemMessage()
+		messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
+	}
+	for adjustOffer && over() {
+		if _, ok := exposure.evictOne(); !ok {
+			break
+		}
+	}
+	tools := offer()
+	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
+	if estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
+		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
+	}
+	available := contextWindow - estimatedRequestTokens(messages, tools, 0)
+	if available < minResponseTokens {
+		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, false
+	}
+	if maxTokens > available {
+		maxTokens = available
+	}
+	return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
+}
+
+// toolCatalog describes the tools visible to the user in this turn, with the
+// tool schemas as the model sees them.
+func (a *Agent) toolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
+	return withModelFacingSchemas(a.registryToolCatalog(ctx, prefs, isAdmin, profile))
+}
+
+func (a *Agent) registryToolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
+	req := ToolCatalogRequest{Prefs: prefs, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile)}
+	if provider, ok := a.tools.(ToolCatalogProvider); ok {
+		return provider.ToolCatalog(ctx, req)
+	}
+	catalog := ToolCatalog{Unavailable: map[string]string{}, Areas: []ToolArea{{Name: "other", Description: "Tools"}}}
+	for _, def := range a.toolDefinitions(nil, prefs, isAdmin) {
+		if def.Name == "run_sql" && !req.SQLEnabled {
+			catalog.Unavailable[def.Name] = ToolUnavailableDisabledByUser
+			continue
+		}
+		catalog.Visible = append(catalog.Visible, ToolInfo{Name: def.Name, Area: "other", Summary: truncate(def.Description, 90), Definition: def})
+	}
+	slices.SortFunc(catalog.Visible, func(x, y ToolInfo) int { return strings.Compare(x.Name, y.Name) })
+	return catalog
 }
 
 func safeToolErrorSummary(err error) string {
@@ -698,191 +860,6 @@ func (a *Agent) toolDefinitions(filter []string, prefs *ChatPreferences, isAdmin
 	return a.tools.Definitions(filter, prefs)
 }
 
-func (a *Agent) expandToolPlanAfterResults(plan ToolPlan, prefs *ChatPreferences, isAdmin bool, currentDefs []llmwire.ToolDefinition, messages []conversationMessage) (ToolPlan, []llmwire.ToolDefinition) {
-	if a.tools == nil {
-		return plan, currentDefs
-	}
-	candidates := toolExpansionCandidates(messages)
-	if len(candidates) == 0 {
-		return plan, currentDefs
-	}
-	candidates = filterNewToolNames(candidates, plan.Tools)
-	if len(candidates) == 0 {
-		return plan, currentDefs
-	}
-	next := plan
-	next.Intent.ExpansionLevel++
-	additional := len(candidates)
-	if additional > 4 {
-		additional = 4
-	}
-	candidates = candidates[:additional]
-	next.RequiredTools = appendUniqueToolNames(next.RequiredTools, candidates...)
-	next.Tools = appendUniqueToolNames(next.Tools, candidates...)
-	next.OmittedTools = removeToolOmissions(next.OmittedTools, candidates)
-	defs := a.toolDefinitions(next.Tools, prefs, isAdmin)
-	if len(defs) <= len(currentDefs) {
-		return plan, currentDefs
-	}
-	return next, defs
-}
-
-func toolExpansionCandidates(messages []conversationMessage) []string {
-	candidateSet := map[string]bool{}
-	for idx := len(messages) - 1; idx >= 0; idx-- {
-		msg := messages[idx]
-		if msg.Role != "tool" {
-			continue
-		}
-		content := strings.ToLower(msg.Content)
-		needs := toolResultNeedTokens(msg.Content)
-		if len(needs) == 0 && (strings.Contains(content, `"status":"not_found"`) ||
-			strings.Contains(content, `"status":"insufficient_capability"`) ||
-			strings.Contains(content, `"ambiguous":true`)) {
-			needs = append(needs, "resolve", "context")
-		}
-		for _, need := range needs {
-			for _, name := range expansionToolsForNeed(need) {
-				candidateSet[name] = true
-			}
-		}
-	}
-	out := []string{}
-	for _, name := range knownExpansionToolOrder() {
-		if candidateSet[name] && !containsToolName(out, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-func filterNewToolNames(candidates, existing []string) []string {
-	out := []string{}
-	for _, name := range candidates {
-		if !containsToolName(existing, name) && !containsToolName(out, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-func removeToolOmissions(values []ToolOmission, names []string) []ToolOmission {
-	out := values[:0]
-	for _, value := range values {
-		if !containsToolName(names, value.Name) {
-			out = append(out, value)
-		}
-	}
-	return out
-}
-
-func toolResultNeedTokens(content string) []string {
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(content), &doc); err != nil {
-		return nil
-	}
-	out := []string{}
-	add := func(value string) {
-		value = strings.ToLower(strings.TrimSpace(value))
-		if value != "" && !containsToolName(out, value) {
-			out = append(out, value)
-		}
-	}
-	for _, key := range []string{"status", "blocking_reason", "next_action"} {
-		if raw, ok := doc[key].(string); ok {
-			add(raw)
-		}
-	}
-	switch raw := doc["needs"].(type) {
-	case string:
-		add(raw)
-	case []any:
-		for _, item := range raw {
-			if value, ok := item.(string); ok {
-				add(value)
-			}
-		}
-	}
-	if ambiguous, ok := doc["ambiguous"].(bool); ok && ambiguous {
-		add("ambiguous")
-	}
-	return out
-}
-
-func expansionToolsForNeed(need string) []string {
-	switch {
-	case strings.Contains(need, "weather"):
-		return []string{"query_weather_at_point_time", "get_agent_service_status"}
-	case strings.Contains(need, "coverage"):
-		return []string{"get_routing_coverage", "query_coverage", "get_agent_service_status"}
-	case strings.Contains(need, "profile"):
-		return []string{"list_routing_profiles"}
-	case strings.Contains(need, "planning") || strings.Contains(need, "plan_route") || strings.Contains(need, "routing_planning"):
-		return []string{"plan_route_between", "plan_route", "suggest_route_goal", "list_routing_profiles", "get_routing_coverage"}
-	case strings.Contains(need, "route"):
-		return []string{"plan_route_between", "plan_route", "suggest_route_goal"}
-	case strings.Contains(need, "place") || strings.Contains(need, "geocode") || strings.Contains(need, "resolve") || strings.Contains(need, "ambiguous") || strings.Contains(need, "not_found"):
-		return []string{"geocode_place", "resolve_route_place", "resolve_route_feature", "resolve_entity"}
-	case strings.Contains(need, "terrain") || strings.Contains(need, "surface") || strings.Contains(need, "forest") || strings.Contains(need, "water"):
-		return []string{"query_activity_terrain_summary", "query_geo_features", "search_pois_nearby", "search_trails_by_difficulty"}
-	case strings.Contains(need, "rule") || strings.Contains(need, "dry_run"):
-		return []string{"dry_run_rule", "resolve_entity"}
-	case strings.Contains(need, "component") || strings.Contains(need, "chain_rotation") || strings.Contains(need, "rotation"):
-		return []string{"find_gear", "add_gear_component", "create_chain_rotation", "query_gear_maintenance"}
-	case strings.Contains(need, "sql") || strings.Contains(need, "schema") || strings.Contains(need, "database"):
-		return []string{"run_sql"}
-	default:
-		return []string{"resolve_entity"}
-	}
-}
-
-func knownExpansionToolOrder() []string {
-	return []string{
-		"get_agent_service_status",
-		"geocode_place",
-		"resolve_user_location",
-		"resolve_route_place",
-		"resolve_route_feature",
-		"analyze_route_points",
-		"get_routing_coverage",
-		"query_coverage",
-		"list_routing_profiles",
-		"plan_route_between",
-		"suggest_route_goal",
-		"plan_route",
-		"query_weather_at_point_time",
-		"query_activity_terrain_summary",
-		"query_geo_features",
-		"search_pois_nearby",
-		"search_trails_by_difficulty",
-		"resolve_entity",
-		"dry_run_rule",
-		"find_gear",
-		"add_gear_component",
-		"create_chain_rotation",
-		"query_gear_maintenance",
-		"run_sql",
-	}
-}
-
-func chatUnavailableMessage(err error) string {
-	if err == nil {
-		return "Chat nicht verfügbar: unbekannter Fehler."
-	}
-	if errors.Is(err, context.Canceled) {
-		return "Chat abgebrochen."
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "Chat nicht verfügbar: Zeitlimit überschritten."
-	}
-	if errors.Is(err, ErrLLMRoleDisabled) ||
-		errors.Is(err, ErrLLMRoleNotApproved) ||
-		errors.Is(err, ErrLLMRoleIncomplete) {
-		return err.Error()
-	}
-	return "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar."
-}
-
 func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error) {
 	if a.llmResolver == nil {
 		return LLMConfig{}, fmt.Errorf("LLM resolver is not configured")
@@ -892,7 +869,7 @@ func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error
 		return LLMConfig{}, err
 	}
 	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.Model) == "" {
-		return LLMConfig{}, fmt.Errorf("LLM configuration is incomplete")
+		return LLMConfig{}, fmt.Errorf("LLM configuration is incomplete: %w", ErrLLMRoleIncomplete)
 	}
 	return cfg, nil
 }
@@ -901,23 +878,22 @@ func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences,
 	return a.preferences.LoadChatPreferences(ctx, userID)
 }
 
-func (a *Agent) skillsForDomains(domains []string) []*Skill {
-	out := make([]*Skill, 0, len(domains))
-	for _, domain := range domains {
-		if skill := a.skills[domain]; skill != nil {
-			out = append(out, skill)
-		}
-	}
-	return out
-}
-
 type conversationMessage struct {
-	Role             string
-	Content          string
-	ToolCallID       string
-	ToolCalls        []pendingToolCall
-	IsError          bool
-	IsSummaryPrompt  bool
+	Role    string
+	Content string
+	// SystemSuffix is, for the system message, the variable part of the
+	// system prompt; Content is then the fixed part.
+	SystemSuffix    string
+	ToolCallID      string
+	ToolCalls       []pendingToolCall
+	IsError         bool
+	IsSummaryPrompt bool
+	// IsMeta marks results of load_tools and answer_without_tools; they are
+	// neither truncated nor compressed.
+	IsMeta bool
+	// IsReplay marks tool call/result pairs replayed from earlier turns.
+	// They are already condensed and are trimmed first when space runs out.
+	IsReplay         bool
 	ReasoningContent string
 	ReasoningDetails json.RawMessage
 }
@@ -930,7 +906,7 @@ type pendingToolCall struct {
 	ExtraContent json.RawMessage
 }
 
-func buildConversation(systemPrompt string, history []ChatHistoryMessage, message string, limit int) []conversationMessage {
+func buildConversation(systemPrompt string, history []ChatHistoryMessage, message string, limit int, replay replayOptions) []conversationMessage {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -942,12 +918,24 @@ func buildConversation(systemPrompt string, history []ChatHistoryMessage, messag
 	for len(history) > 0 && history[0].Role != "user" {
 		history = history[1:]
 	}
+	// The stored tool steps of the last replay.Turns assistant turns are
+	// replayed before the turn's answer.
+	replayFrom := len(history)
+	for idx, remaining := len(history)-1, replay.Turns; idx >= 0 && remaining > 0; idx-- {
+		if history[idx].Role == "assistant" {
+			replayFrom = idx
+			remaining--
+		}
+	}
 	// Keep history turns separate until wire serialization (toLLMMessages) so
 	// trimConversationToContext can drop oldest turns individually without ever
 	// discarding the active user message.
-	for _, item := range history {
+	for idx, item := range history {
 		if item.Content == "" || (item.Role != "user" && item.Role != "assistant") {
 			continue
+		}
+		if item.Role == "assistant" && idx >= replayFrom {
+			msgs = append(msgs, replayedSteps(idx, item.ToolSteps, replay.Allowed)...)
 		}
 		msgs = append(msgs, conversationMessage{Role: item.Role, Content: item.Content})
 	}
@@ -971,7 +959,12 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 	for _, msg := range messages {
 		switch msg.Role {
 		case "system":
-			out = append(out, llmwire.ChatMessage{Role: "system", Content: msg.Content})
+			// The fixed part leads, so it is a stable prefix for caching.
+			out = append(out, llmwire.ChatMessage{
+				Role:            "system",
+				Content:         joinSystemPrompt(msg.Content, msg.SystemSuffix),
+				StablePrefixLen: len(msg.Content),
+			})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
 				out = append(out, llmwire.ChatMessage{
@@ -1061,7 +1054,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
-			return buildResult(nil), fmt.Errorf("%s", event.Error.Message)
+			return buildResult(nil), llmwire.NewUpstreamStreamError("chat", event.Error)
 		}
 		if event.Usage != nil {
 			// Providers may emit cumulative usage on every streaming chunk or split
@@ -1081,6 +1074,9 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 				if evTotal > hopUsage.TotalTokens {
 					hopUsage.TotalTokens = evTotal
 				}
+				if event.Usage.CachedPromptTokens > hopUsage.CachedPromptTokens {
+					hopUsage.CachedPromptTokens = event.Usage.CachedPromptTokens
+				}
 				if sum := hopUsage.PromptTokens + hopUsage.CompletionTokens; sum > hopUsage.TotalTokens {
 					hopUsage.TotalTokens = sum
 				}
@@ -1098,7 +1094,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 			}
 			if !emittedReasoning {
 				emittedReasoning = true
-				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Step: ThinkingReasoning}); err != nil {
+				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Code: CodeReasoning, Step: ThinkingReasoning}); err != nil {
 					return buildResult(nil), err
 				}
 			}
@@ -1158,6 +1154,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 		usage.PromptTokens += hopUsage.PromptTokens
 		usage.CompletionTokens += hopUsage.CompletionTokens
 		usage.TotalTokens += hopUsage.TotalTokens
+		usage.CachedPromptTokens += hopUsage.CachedPromptTokens
 	}
 	return buildResult(calls), nil
 }
@@ -1213,9 +1210,10 @@ func intPtr(value int) *int {
 }
 
 func compressOldToolResults(messages []conversationMessage) {
+	// Only steps of the running turn count; replayed pairs are condensed.
 	boundaries := make([]int, 0)
 	for idx, msg := range messages {
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 && !msg.IsReplay {
 			boundaries = append(boundaries, idx)
 		}
 	}
@@ -1223,9 +1221,9 @@ func compressOldToolResults(messages []conversationMessage) {
 		return
 	}
 	cutoff := boundaries[len(boundaries)-2]
-	const compressedSuffix = "...[komprimiert]"
+	const compressedSuffix = "...[compressed]"
 	for idx := 0; idx < cutoff; idx++ {
-		if messages[idx].Role == "tool" && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
+		if messages[idx].Role == "tool" && !messages[idx].IsMeta && !messages[idx].IsReplay && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
 			messages[idx].Content = truncate(messages[idx].Content, 400) + compressedSuffix
 		}
 	}

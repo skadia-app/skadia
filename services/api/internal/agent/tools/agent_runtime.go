@@ -66,11 +66,8 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	if !ok {
 		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
 	}
-	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
-	}
-	if tool.Permission != PermissionRead && req.EnforceTools && !req.WriteIntent {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("write tool is not available for this turn: %s", req.ToolName)
+	if err := CheckToolAdmission(req); err != nil {
+		return agent.ToolRuntimeResult{}, err
 	}
 	if err := requireAdminAccess(ctx, r.Deps, req.UserID, req.IsAdmin, tool); err != nil {
 		return agent.ToolRuntimeResult{}, err
@@ -102,6 +99,23 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	default:
 		return r.executeConfirmedWrite(ctx, req, sink, tool)
 	}
+}
+
+// CheckToolAdmission applies the per-turn admission rule for a tool call
+// before capability, admin, and executor checks: only tools offered or loaded
+// in this turn are executable. Write tools additionally pass the user's write
+// permission check in the executor. Test runtimes use it so they admit
+// exactly the calls the production runtime admits.
+func CheckToolAdmission(req agent.ToolRuntimeRequest) error {
+	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
+		return fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
+	}
+	return nil
+}
+
+// ValidateToolArgs validates call arguments against the tool's input schema.
+func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
+	return validateArgs(tool.Name, tool.InputSchema, args)
 }
 
 func stringInList(values []string, want string) bool {
@@ -180,7 +194,7 @@ func (r *AgentToolRuntime) executeGuardedRead(ctx context.Context, req agent.Too
 		needed := &errExternalReadConfirmNeeded{
 			ToolName: tool.Name,
 			Purpose:  purpose,
-			Summary:  fmt.Sprintf("Externe Abfrage für %s (%s) ausführen?", tool.Name, purpose),
+			Summary:  fmt.Sprintf("Run external query for %s (%s)?", tool.Name, purpose),
 			Preview: map[string]any{
 				"kind":    "external_read",
 				"purpose": purpose,
@@ -477,7 +491,13 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "TAG_NOT_FOUND") {
-			return agent.ToolRuntimeResult{AskUser: true, Question: tagNotFoundQuestion(req.Args)}, nil
+			question, params := tagNotFoundQuestion(req.Args)
+			return agent.ToolRuntimeResult{
+				AskUser:        true,
+				Question:       question,
+				QuestionCode:   agent.CodeCreateMissingObject,
+				QuestionParams: params,
+			}, nil
 		}
 		return agent.ToolRuntimeResult{}, err
 	}
@@ -493,13 +513,14 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 
 	expiresAt := prepared.ExpiresAt
 	if err := sink.Send(agent.SSEEvent{
-		Type:       agent.EventToolConfirmRequest,
-		ID:         req.MessageID,
-		ToolCallID: req.ToolCallID,
-		Tool:       req.ToolName,
-		Summary:    prepared.Summary,
-		Preview:    prepared.Preview,
-		ExpiresAt:  &expiresAt,
+		Type:          agent.EventToolConfirmRequest,
+		ID:            req.MessageID,
+		ToolCallID:    req.ToolCallID,
+		Tool:          req.ToolName,
+		Summary:       prepared.Summary,
+		SummaryParams: prepared.SummaryParams,
+		Preview:       prepared.Preview,
+		ExpiresAt:     &expiresAt,
 	}); err != nil {
 		detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -577,16 +598,20 @@ func marshalToolResult(result any) string {
 	return string(raw)
 }
 
-func tagNotFoundQuestion(args json.RawMessage) string {
+// tagNotFoundQuestion returns the English question for a missing tag and the
+// params of agent.CodeCreateMissingObject.
+func tagNotFoundQuestion(args json.RawMessage) (string, map[string]any) {
 	var in struct {
 		TagName string `json:"tag_name"`
 	}
 	_ = json.Unmarshal(args, &in)
+	params := map[string]any{agent.ParamObject: agent.MissingObjectTag}
 	name := strings.TrimSpace(in.TagName)
 	if name == "" {
-		return "Der Tag existiert noch nicht. Soll ich ihn zuerst erstellen?"
+		return "The tag does not exist yet. Should I create it first?", params
 	}
-	return fmt.Sprintf("Der Tag %q existiert noch nicht. Soll ich ihn zuerst erstellen?", name)
+	params[agent.ParamName] = name
+	return fmt.Sprintf("The tag %q does not exist yet. Should I create it first?", name), params
 }
 
 type ToolQuotaState struct {
