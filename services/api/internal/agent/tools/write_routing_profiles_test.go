@@ -57,7 +57,7 @@ func TestPrepareCreateRoutingProfileVariantNormalizesAndPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareCreateRoutingProfileVariant: %v", err)
 	}
-	if prepared.Summary != "Routing-Profilvariante 'Gravel Wald' erstellen" {
+	if prepared.Summary != "Create routing profile variant 'Gravel Wald' from 'gravel'" {
 		t.Fatalf("summary = %q", prepared.Summary)
 	}
 	preview := prepared.Preview.(map[string]any)

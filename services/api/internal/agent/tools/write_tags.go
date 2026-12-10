@@ -89,6 +89,7 @@ func CreateTagTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeCreateTag,
+		SummaryParams:        []string{"kind", "tag"},
 		ExecuteWrite:         executeCreateTag,
 	}
 }
@@ -103,6 +104,7 @@ func UpdateTagTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateTag,
+		SummaryParams:        []string{"fields", "tag"},
 		ExecuteWrite:         executeUpdateTag,
 	}
 }
@@ -117,6 +119,7 @@ func DeleteTagTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeDeleteTag,
+		SummaryParams:        []string{"assignments", "removals", "routes", "tag", "zone"},
 		ExecuteWrite:         executeDeleteTag,
 	}
 }
@@ -196,57 +199,76 @@ func executeDeleteTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	return map[string]any{"affected_id": in.TagID, "tag_id": in.TagID, "status": "ok"}, nil
 }
 
-func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessage) (string, error) {
+func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessage) (WriteSummary, error) {
 	in, err := decodeCreateTagArgs(args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	suffix := ""
+	name := strings.TrimSpace(in.Name)
+	kind := "plain"
+	text := fmt.Sprintf("Create new tag '%s'", name)
 	if tagHasAutomation(in.Conditions, in.ConditionGroups) {
-		suffix = " (Auto-Regel)"
+		kind = "auto_rule"
+		text += " (auto rule)"
 	}
-	return fmt.Sprintf("Neuen Tag '%s' anlegen%s", strings.TrimSpace(in.Name), suffix), nil
+	return WriteSummary{Text: text, Params: map[string]any{"tag": name, "kind": kind}}, nil
 }
 
-func summarizeUpdateTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeUpdateTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	in, err := decodeUpdateTagArgs(args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	tag, err := deps.DB.GetTagByID(ctx, in.TagID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	if tag == nil {
-		return "", fmt.Errorf("FORBIDDEN")
+		return WriteSummary{}, fmt.Errorf("FORBIDDEN")
 	}
-	return fmt.Sprintf("Tag '%s' aktualisieren: %s", tag.Name, strings.Join(updateTagFieldNames(in), ", ")), nil
+	fields := strings.Join(updateTagFieldNames(in), ", ")
+	return WriteSummary{
+		Text:   fmt.Sprintf("Update tag '%s': %s", tag.Name, fields),
+		Params: map[string]any{"tag": tag.Name, "fields": fields},
+	}, nil
 }
 
-func summarizeDeleteTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeDeleteTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in deleteTagArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	tag, err := deps.DB.GetTagByID(ctx, in.TagID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	if tag == nil {
-		return "", fmt.Errorf("FORBIDDEN")
+		return WriteSummary{}, fmt.Errorf("FORBIDDEN")
 	}
 	impact, err := deps.DB.GetTagDeleteImpact(ctx, userID, in.TagID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			return "", fmt.Errorf("FORBIDDEN")
+			return WriteSummary{}, fmt.Errorf("FORBIDDEN")
 		}
-		return "", err
+		return WriteSummary{}, err
 	}
-	zoneFlag := "keine Zone"
+	zone := "none"
+	zoneText := "no zone"
 	if impact.HasZone {
-		zoneFlag = "eine Zone"
+		zone = "one"
+		zoneText = "one zone"
 	}
-	return fmt.Sprintf("Tag '%s' löschen - entfernt %d Aktivitäts-Zuweisungen, %s, %d Routen-Links und %d Entfernungs-Historien", tag.Name, impact.ActivityAssignments, zoneFlag, impact.RouteLinks, impact.RemovalHistory), nil
+	return WriteSummary{
+		Text: fmt.Sprintf("Delete tag '%s' - removes %d activity assignments, %s, %d route links and %d removal history entries",
+			tag.Name, impact.ActivityAssignments, zoneText, impact.RouteLinks, impact.RemovalHistory),
+		Params: map[string]any{
+			"tag":         tag.Name,
+			"assignments": impact.ActivityAssignments,
+			"zone":        zone,
+			"routes":      impact.RouteLinks,
+			"removals":    impact.RemovalHistory,
+		},
+	}, nil
 }
 
 func decodeCreateTagArgs(args json.RawMessage) (createTagArgs, error) {

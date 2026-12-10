@@ -81,6 +81,7 @@ func MergeTagsTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeMergeTags,
+		SummaryParams:        []string{"source", "target"},
 		ExecuteWrite:         executeMergeTags,
 	}
 }
@@ -95,6 +96,7 @@ func ApplyAutomationRuleRetroactivelyTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeApplyAutomationRuleRetroactively,
+		SummaryParams:        []string{"rule"},
 		ExecuteWrite:         executeApplyAutomationRuleRetroactively,
 	}
 }
@@ -109,6 +111,7 @@ func StartRecomputeActivitiesTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeStartRecomputeActivities,
+		SummaryParams:        []string{"count"},
 		PrepareWrite:         prepareStartRecomputeActivities,
 		ExecuteWrite:         executeStartRecomputeActivities,
 	}
@@ -124,28 +127,32 @@ func SavePlannedRouteTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeSavePlannedRoute,
+		SummaryParams:        []string{"route"},
 		PrepareWrite:         prepareSavePlannedRoute,
 		ExecuteWrite:         executeSavePlannedRoute,
 	}
 }
 
-func summarizeMergeTags(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (string, error) {
+func summarizeMergeTags(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
 	var args mergeTagsArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	if args.SourceTagID == args.TargetTagID {
-		return "", fmt.Errorf("source and target tag must differ")
+		return WriteSummary{}, fmt.Errorf("source and target tag must differ")
 	}
 	source, err := deps.DB.GetTagByID(ctx, args.SourceTagID, userID)
 	if err != nil || source == nil {
-		return "", fmt.Errorf("source tag not found")
+		return WriteSummary{}, fmt.Errorf("source tag not found")
 	}
 	target, err := deps.DB.GetTagByID(ctx, args.TargetTagID, userID)
 	if err != nil || target == nil {
-		return "", fmt.Errorf("target tag not found")
+		return WriteSummary{}, fmt.Errorf("target tag not found")
 	}
-	return fmt.Sprintf("Tag '%s' in '%s' zusammenführen", source.Name, target.Name), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Merge tag '%s' into '%s'", source.Name, target.Name),
+		Params: map[string]any{"source": source.Name, "target": target.Name},
+	}, nil
 }
 
 func executeMergeTags(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
@@ -163,16 +170,19 @@ func executeMergeTags(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	return map[string]any{"status": "ok", "target_tag_id": merged.ID, "source_tag_id": args.SourceTagID}, nil
 }
 
-func summarizeApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (string, error) {
+func summarizeApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
 	var args applyAutomationRuleRetroArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	rule, err := deps.DB.GetRule(ctx, args.RuleID, userID)
 	if err != nil || rule == nil {
-		return "", fmt.Errorf("automation rule not found")
+		return WriteSummary{}, fmt.Errorf("automation rule not found")
 	}
-	return fmt.Sprintf("Regel '%s' rückwirkend auf alle Aktivitäten anwenden", rule.Name), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Apply rule '%s' retroactively to all activities", rule.Name),
+		Params: map[string]any{"rule": rule.Name},
+	}, nil
 }
 
 func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
@@ -218,12 +228,19 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}, nil
 }
 
-func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (string, error) {
+func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
 	var args startRecomputeActivitiesArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("%d Aktivitäten neu berechnen", len(args.ActivityIDs)), nil
+	return recomputeSummary(len(args.ActivityIDs)), nil
+}
+
+func recomputeSummary(count int) WriteSummary {
+	return WriteSummary{
+		Text:   fmt.Sprintf("Recompute %d activities", count),
+		Params: map[string]any{"count": count},
+	}
 }
 
 func prepareStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (*PreparedWrite, error) {
@@ -246,7 +263,8 @@ func prepareStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw j
 		return nil, err
 	}
 	return &PreparedWrite{
-		Summary: fmt.Sprintf("%d Aktivitäten neu berechnen", len(args.ActivityIDs)),
+		Summary:       recomputeSummary(len(args.ActivityIDs)).Text,
+		SummaryParams: recomputeSummary(len(args.ActivityIDs)).Params,
 		Preview: map[string]any{
 			"kind":           "activity_recompute",
 			"activity_count": len(args.ActivityIDs),
@@ -275,7 +293,7 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 	} else if running {
 		return nil, errors.New("an activity refresh is already running; try again after it has finished")
 	}
-	jobName := "Agent-Aktivitäts-Recompute"
+	jobName := "Assistant activity recompute"
 	jobID := uuid.NewString()
 	db := deps.DB
 	scope := recomputeScopeSet(args.Scope)
@@ -325,12 +343,20 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(args.ActivityIDs)}, nil
 }
 
-func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (string, error) {
+func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
 	var args savePlannedRouteArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Route '%s' speichern", strings.TrimSpace(args.Name)), nil
+	return savePlannedRouteSummary(args.Name), nil
+}
+
+func savePlannedRouteSummary(name string) WriteSummary {
+	name = strings.TrimSpace(name)
+	return WriteSummary{
+		Text:   fmt.Sprintf("Save route '%s'", name),
+		Params: map[string]any{"route": name},
+	}
 }
 
 func prepareSavePlannedRoute(_ context.Context, _ *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
@@ -347,7 +373,8 @@ func prepareSavePlannedRoute(_ context.Context, _ *Deps, userID string, raw json
 		return nil, err
 	}
 	return &PreparedWrite{
-		Summary: fmt.Sprintf("Route '%s' speichern", args.Name),
+		Summary:       savePlannedRouteSummary(args.Name).Text,
+		SummaryParams: savePlannedRouteSummary(args.Name).Params,
 		Preview: map[string]any{
 			"kind":             "planned_route",
 			"name":             args.Name,

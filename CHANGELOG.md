@@ -100,6 +100,34 @@ Changed:
 
 ---
 
+## 2026-12-09
+
+### Added
+
+- The chat assistant tells you when an answer ended because it reached the maximum number of work steps, so an incomplete answer is not mistaken for a complete one. The limit follows the chat profile (5 to 12 work steps) and can be changed in a custom chat profile (#256).
+- Follow-up questions in the chat can refer to what the assistant found in its earlier answers, for example "rename the first one" after a list of activities. How many earlier answers it remembers follows the chat profile, and a change you declined is not proposed again right away (#259).
+- The chat profile settings show the budget (from the context window) and the model class (from the model name) with where each came from, and let you choose the model class yourself. A custom profile can set how the assistant is offered its tools and the maximum number of work steps (#255).
+- The tool details under a chat answer show how the tools were offered for it: each tool with its origin, the mode and the reason for it, and tools that were displaced to make room (#254).
+- Selecting a provider preset in the AI settings fills in a context window that suits that provider, and the chat profile settings show a hint when a custom context limit is far below the model's window (#252).
+
+### Security
+
+- The activity list filter for activities without a location only shows your own activities. Before, it could also list and count other users' activities without a location, as well as parts of your multisport, grouped or merged activities that the list normally hides (#277).
+
+### Changed
+
+- The chat assistant no longer picks its tools from word lists in your message. Depending on the context window, it sees all tools, a list of tool names, or only topic areas, and loads the tools it needs while it answers. Tools you have enabled for changes can be reached in every message, in every interface language, and in follow-up questions (#254).
+- With a small context window, the chat assistant first chooses the tools an answer needs and then uses them. In a follow-up question it keeps the tools of the previous answer at hand, including the change tools you enabled for that topic, for example to rename an activity from a list it just showed. Once it has looked up an activity, a piece of gear or a segment by name, it has the tools to look at it in detail, and a status change for a chain or tire is told apart from retiring the whole bike (#254).
+- The chat limits for tools, history, and answer length follow the configured context window instead of the model name; the model class still sets how much guidance the assistant gives the model (#255).
+- The chat assistant can use more than four tool calls per answer: the number of work steps follows the chat profile, and tool calls beyond the per-step limit are reported back to the model instead of being dropped without notice (#256).
+- Errors, progress texts, and follow-up questions of the chat assistant, and the summaries on write confirmation cards, appear in your interface language (German, English, French, Italian, Spanish), also after you switch the language and for messages already in the history. Sport names such as mountain biking are understood in all five languages, and the assistant still answers in the language of your message (#251).
+- Chat requests are laid out so that providers which cache repeated request parts can reuse them. Connections that need explicit cache markers get them for the repeated part, and the stored token usage lists cached tokens separately (#257).
+
+### Fixed
+
+- The chat wait notice no longer calls the model local when a cloud provider is configured. A rate-limited or overloaded model provider, a rejected API key, and a rejected request now each get their own message instead of one generic error (#251).
+- A chat answer no longer runs a tool call that the model returns in its last step, in which no tools are offered.
+
 ## 2026-12-07
 
 ### Added

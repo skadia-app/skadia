@@ -1,23 +1,23 @@
 name: training
-description: "CTL, ATL, TSB, ACWR, Periodisierung, Trainingszonen"
+description: "CTL, ATL, TSB, ACWR, periodization, training zones"
 schema_excerpt: |
-  pmc_daily: user_id, date, tss REAL, ctl REAL (Fitness/42d), atl REAL (Müdigkeit/7d),
-    tsb REAL (Form = CTL - ATL)
+  pmc_daily: user_id, date, tss REAL, ctl REAL (Fitness/42d), atl REAL (fatigue/7d),
+    tsb REAL (form = CTL - ATL)
 domain_knowledge: |
-  - TSB (Form): <-30 überlastet, -30..-10 produktiv, -10..+5 optimal, >+15 Formverlust
-  - ACWR: ATL/CTL Ratio. <0.8 unterbelastet, 0.8-1.3 optimal, >1.5 Verletzungsrisiko
-  - CTL steigend = Fitnessaufbau, CTL fallend = Detraining
-  - TSS (Training Stress Score): basiert auf Dauer × Intensität relativ zu FTP
+  - TSB (Form): <-30 overloaded, -30..-10 productive, -10..+5 optimal, >+15 loss of form
+  - ACWR: ATL/CTL ratio. <0.8 underloaded, 0.8-1.3 optimal, >1.5 injury risk
+  - CTL rising = fitness build-up, CTL falling = detraining
+  - TSS (Training Stress Score): based on duration × intensity relative to FTP
 tools:
   - get_training_load
   - compare_periods
   - get_analytics
 few_shot_examples:
-  - q: "Wie ist meine aktuelle Form?"
+  - q: "What is my current form?"
     tool: get_training_load
     args: '{"days": 42}'
-    answer: "CTL 65 (Fitness aufbauend), ATL 72, TSB -7 (optimal). ACWR 1.11 (sweet spot)."
-  - q: "Trainiere ich zu viel?"
+    answer: "CTL 65 (fitness building), ATL 72, TSB -7 (optimal). ACWR 1.11."
+  - q: "Am I training too much?"
     tool: get_training_load
     args: '{"days": 30}'
-    answer: "ACWR 1.52 — erhöhtes Risiko! ATL stieg in 2 Wochen um 40%. Empfehlung: Regenerationswoche."
+    answer: "ACWR 1.52 (above 1.5: elevated injury risk). ATL rose 40% in 2 weeks."

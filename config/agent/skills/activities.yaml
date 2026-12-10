@@ -1,5 +1,5 @@
 name: activities
-description: "Aktivitäten, Trainings, Pace, Distanz, Sport-Typen"
+description: "Activities, workouts, pace, distance, sport types"
 schema_excerpt: |
   activities: id UUID, user_id UUID, sport_type TEXT, sub_type TEXT,
     is_electric BOOL, is_indoor BOOL, is_virtual BOOL, is_commute BOOL, title TEXT,
@@ -9,20 +9,20 @@ schema_excerpt: |
   activity_laps: activity_id, message_index, total_distance_m, total_elapsed_time_s, avg_heart_rate, max_heart_rate
   activity_splits: activity_id, message_index, total_distance_m, total_elapsed_time_s, avg_speed_ms
 domain_knowledge: |
-  - Pace berechnen: (1000.0 / avg_speed_ms) / 60.0 = min/km
-  - Speed berechnen: avg_speed_ms * 3.6 = km/h
-  - Dauer: elapsed_time_s / 3600 = Stunden
-  - Distanz: distance_m / 1000 = km
-  - Sport-Typen: running, cycling, hiking, walking, swimming,
+  - Compute pace: (1000.0 / avg_speed_ms) / 60.0 = min/km
+  - Compute speed: avg_speed_ms * 3.6 = km/h
+  - Duration: elapsed_time_s / 3600 = hours
+  - Distance: distance_m / 1000 = km
+  - Sport types: running, cycling, hiking, walking, swimming,
     skiing, alpine_skiing, cross_country_skiing, strength_training,
     mountaineering, paddling, canoeing
-  - Sub-Typen: MTB = sport_type cycling + sub_type mountain;
-    Gravel = cycling + gravel_cycling; Indoor-Rad = cycling + indoor_cycling;
-    Trail-Lauf = running + trail; Freiwasser = swimming + open_water
-  - E-Bike ist kein eigener Sport-Typ, sondern cycling + is_electric=true
-  - Indoor, Virtual und Pendeln sind Modifier: is_indoor/is_virtual/is_commute
-  - Allgemein vs. spezifisch: Ski allgemein = skiing; Alpin-Ski = alpine_skiing;
-    Krafttraining = strength_training
+  - Sub types: MTB = sport_type cycling + sub_type mountain;
+    Gravel = cycling + gravel_cycling; indoor cycling = cycling + indoor_cycling;
+    trail run = running + trail; open water = swimming + open_water
+  - E-bike is not a separate sport type but cycling + is_electric=true
+  - Indoor, virtual and commute are modifiers: is_indoor/is_virtual/is_commute
+  - General vs. specific: skiing in general = skiing; alpine skiing = alpine_skiing;
+    weight training = strength_training
 tools:
   - query_activities
   - aggregate_stats
@@ -30,19 +30,19 @@ tools:
   - query_records
   - compare_periods
 few_shot_examples:
-  - q: "Wie weit bin ich diese Woche gelaufen?"
+  - q: "How far did I run this week?"
     tool: aggregate_stats
     args: '{"metric": "total_distance", "sport_type": "running", "days": 7}'
-    answer: "Diese Woche 3 Läufe, 28.4 km gesamt. Längster: 12.1 km am Montag."
-  - q: "Was war mein schnellster 10k?"
+    answer: "This week: 3 runs, 28.4 km total. Longest: 12.1 km on Monday."
+  - q: "What was my fastest 10k?"
     tool: query_activities
     args: '{"sport_type": "running", "sort_by": "duration", "limit": 10}'
-    answer: "Dein schnellster Lauf über ~10 km: 48:12 min am 15.01. (Pace 4:49 min/km)."
-  - q: "Wie oft war ich letztes Jahr Rad fahren?"
+    answer: "Fastest run of about 10 km: 48:12 min on 15 Jan (pace 4:49 min/km)."
+  - q: "How often did I go cycling last year?"
     tool: aggregate_stats
     args: '{"metric": "count", "sport_type": "cycling", "days": 365}'
-    answer: "42 Radtouren in den letzten 12 Monaten, 1.847 km gesamt."
-  - q: "Wie viele Kilometer bin ich pro Jahr Gravel gefahren?"
+    answer: "42 rides in the last 12 months, 1,847 km total."
+  - q: "How many kilometers did I ride gravel per year?"
     tool: aggregate_time_series
     args: '{"metric": "total_distance", "bucket": "year", "sport_query": "Gravel", "days": 3650}'
-    answer: "Jahresübersicht Gravel: 2024 420 km, 2025 1.180 km, 2026 bisher 390 km."
+    answer: "Gravel per year: 2024 420 km, 2025 1,180 km, 2026 so far 390 km."

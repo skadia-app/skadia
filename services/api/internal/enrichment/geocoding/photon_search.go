@@ -1,0 +1,195 @@
+package geocoding
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+)
+
+// DefaultPhotonSearchURL is the forward search endpoint of the public
+// Photon instance.
+const DefaultPhotonSearchURL = "https://photon.komoot.io/api"
+
+const (
+	// photonSearchTimeout bounds one online search request.
+	photonSearchTimeout = 4 * time.Second
+	// maxPhotonSearchBody bounds the response read from the service.
+	maxPhotonSearchBody = 1 << 20
+)
+
+// photonSearchLimiter is the process-wide rate limiter of the interactive
+// place search, separate from photonLimiter so background reverse geocoding
+// never delays a search. Each user is limited further by the search quota.
+var photonSearchLimiter = rate.NewLimiter(rate.Limit(2), 2)
+
+// photonSearchLangs are the languages the public instance accepts; it
+// rejects others with HTTP 400.
+var photonSearchLangs = map[string]bool{"de": true, "en": true, "fr": true}
+
+// PhotonSearch is a forward search (geosearch.ForwardSearcher) on a
+// Photon-compatible endpoint.
+type PhotonSearch struct {
+	// BaseURL is the search endpoint, set by the instance operator; empty
+	// for DefaultPhotonSearchURL.
+	BaseURL string
+	Client  *http.Client
+}
+
+var _ geosearch.ForwardSearcher = (*PhotonSearch)(nil)
+
+type photonSearchResponse struct {
+	Features []struct {
+		Geometry struct {
+			Coordinates []float64 `json:"coordinates"`
+		} `json:"geometry"`
+		Properties struct {
+			Name        string `json:"name"`
+			Street      string `json:"street"`
+			Housenumber string `json:"housenumber"`
+			Postcode    string `json:"postcode"`
+			Locality    string `json:"locality"`
+			District    string `json:"district"`
+			City        string `json:"city"`
+			County      string `json:"county"`
+			State       string `json:"state"`
+			Country     string `json:"country"`
+			CountryCode string `json:"countrycode"`
+			OSMKey      string `json:"osm_key"`
+			OSMValue    string `json:"osm_value"`
+			Type        string `json:"type"`
+		} `json:"properties"`
+	} `json:"features"`
+}
+
+// ForwardSearch implements geosearch.ForwardSearcher. The query is sent as
+// typed; the reference point only rounded to one decimal.
+func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchOptions) ([]geosearch.Result, error) {
+	base := p.BaseURL
+	if base == "" {
+		base = DefaultPhotonSearchURL
+	}
+	// The endpoint comes from the instance configuration, not from a user.
+	if err := ValidateOperatorURL(base); err != nil {
+		return nil, fmt.Errorf("photon search base url: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, photonSearchTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := photonSearchLimiter.Wait(ctx); err != nil {
+		return nil, fmt.Errorf("photon search rate-limit wait: %w", err)
+	}
+
+	params := url.Values{}
+	params.Set("q", opts.Query)
+	limit := opts.Limit
+	if limit <= 0 || limit > 20 {
+		limit = 5
+	}
+	params.Set("limit", fmt.Sprint(limit))
+	if opts.Near != nil {
+		pt := geosearch.RoundOnlinePoint(*opts.Near)
+		params.Set("lat", fmt.Sprintf("%.1f", pt.Lat))
+		params.Set("lon", fmt.Sprintf("%.1f", pt.Lng))
+	}
+	if photonSearchLangs[opts.Lang] {
+		params.Set("lang", opts.Lang)
+	}
+	fullURL, err := buildProviderURL(base, params)
+	if err != nil {
+		return nil, fmt.Errorf("photon search build url: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("photon search build request: %w", err)
+	}
+	req.Header.Set("User-Agent", CurrentUserAgent())
+	req.Header.Set("Accept", "application/json")
+
+	client := p.Client
+	if client == nil {
+		client = &http.Client{Timeout: photonSearchTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("photon search request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("photon search status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPhotonSearchBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("photon search read: %w", err)
+	}
+	if len(body) > maxPhotonSearchBody {
+		return nil, fmt.Errorf("photon search response larger than %d bytes", maxPhotonSearchBody)
+	}
+	var parsed photonSearchResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("photon search decode: %w", err)
+	}
+	results := make([]geosearch.Result, 0, len(parsed.Features))
+	for _, f := range parsed.Features {
+		if len(f.Geometry.Coordinates) < 2 {
+			continue
+		}
+		if r, ok := photonSearchResult(f.Properties.Name, f.Properties.Street, f.Properties.Housenumber,
+			f.Properties.Type, f.Properties.OSMValue, f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]); ok {
+			props := f.Properties
+			r.Area = photonArea(props.Locality, props.District, props.City, props.County, props.State,
+				props.Country, props.CountryCode, props.Postcode)
+			if r.Type == "address" && props.Name != "" && props.Street != "" {
+				// A named building or point of interest: its street address.
+				r.Area.Street, r.Area.Housenumber = props.Street, props.Housenumber
+			}
+			results = append(results, r)
+		}
+	}
+	return results, nil
+}
+
+// photonSearchResult maps one feature to a result: a house number makes an
+// address (named after the building, or as street and number), a street
+// stays a street, everything else is a place with its OSM value as subtype.
+func photonSearchResult(name, street, housenumber, featureType, osmValue string, lat, lng float64) (geosearch.Result, bool) {
+	r := geosearch.Result{Lat: lat, Lng: lng, Source: geosearch.SourceExternal}
+	switch {
+	case featureType == "house" && housenumber != "":
+		r.Type = "address"
+		r.Name = name
+		if r.Name == "" {
+			r.Name = strings.TrimSpace(street + " " + housenumber)
+		}
+	case featureType == "street":
+		r.Type, r.Name = "street", name
+	default:
+		r.Type, r.Name, r.Subtype = "place", name, osmValue
+	}
+	if r.Name == "" {
+		r.Name = street
+	}
+	return r, r.Name != ""
+}
+
+func photonArea(locality, district, city, county, state, country, countryCode, postcode string) *geosearch.Area {
+	return &geosearch.Area{
+		Locality:     firstNonEmpty(locality, district),
+		Municipality: city,
+		District:     county,
+		State:        state,
+		Country:      country,
+		CountryCode:  strings.ToUpper(countryCode),
+		Postcode:     postcode,
+	}
+}

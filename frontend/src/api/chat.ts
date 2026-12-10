@@ -23,15 +23,16 @@ export interface PersistedToolCall {
 export interface PersistedLoadedTools {
   names: string[]
   reason?: string
-  intent?: string
-  expansion_level?: number
-  omitted_tools?: Array<{ name: string; reason?: string }>
+  mode?: string
+  preselected_from?: Record<string, string>
+  evicted?: string[]
 }
 
 export interface PersistedConfirmation {
   tool_call_id: string
   tool: string
   summary: string
+  summary_params?: Record<string, string | number>
   preview?: unknown
   expires_at_iso?: string
   status: 'confirmed' | 'declined' | 'expired'
@@ -44,7 +45,13 @@ export interface PersistedChatMetadata {
   usage?: ChatTokenUsage
   context_usage?: ChatTokenUsage
   hops?: number
+  stop_reason?: 'completed' | 'hop_limit'
   context_window?: number
+  code?: string
+  // code_text is the English fallback of the code, appended to the content;
+  // the view replaces only this part.
+  code_text?: string
+  params?: Record<string, string | number>
 }
 
 export interface ChatMessage {

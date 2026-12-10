@@ -5460,6 +5460,14 @@
       "previewSuffix": "(Preview)",
       "reset": "Reset",
       "resetAll": "Reset all colors"
+    },
+    "geosearchOnline": {
+      "title": "Online search",
+      "description": "The place search on the map can search online for house numbers, postcodes and places the local map data does not know.",
+      "toggle": "Use online search",
+      "unavailable": "Online search is turned off on this instance.",
+      "privacyNotice": "With online search turned on, the server sends your search text and the approximate map position (≈ 10 km) to the online service ({{host}}) – only when you choose “Search online” in the result list, one request per choice. While you type, the search stays local.",
+      "saved": "Online search saved"
     }
   },
   "routesPage": {
@@ -6551,7 +6559,8 @@
         "saveFailed": "Save failed"
       },
       "validation": {
-        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}."
+        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}.",
+        "maxHops": "Max. work steps must be between {{min}} and {{max}}."
       },
       "sections": {
         "basic": "Basic settings",
@@ -6578,10 +6587,6 @@
           "custom": "Custom"
         }
       },
-      "semanticRouting": {
-        "label": "Semantic routing",
-        "description": "Intent-based tool selection"
-      },
       "sqlAgent": {
         "label": "SQL agent",
         "description": "Allow direct DB queries"
@@ -6605,7 +6610,48 @@
       "maxTools": "Max. tools per request",
       "maxContextTokensPlaceholder": "Model context window ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Model context window",
-      "maxContextTokensHint": "Leave empty to automatically use the configured model context window. In \"Custom\" mode you can optionally set a lower cap."
+      "maxContextTokensHint": "Leave empty to automatically use the configured model context window. In \"Custom\" mode you can optionally set a lower cap.",
+      "capability": {
+        "label": "Model class",
+        "hint": "How capable the agent assumes the model to be. Automatic follows the model name.",
+        "disabledHint": "A fixed preset applies to both budget and model class."
+      },
+      "axes": {
+        "budget": "Budget: {{profile}} ({{origin}})",
+        "capability": "Model class: {{profile}} ({{origin}})",
+        "hint": "The budget sets how much room chat history, tool results, and answers get. It follows the context window. The model class sets how detailed the agent's guidance is."
+      },
+      "origin": {
+        "contextWindow": "from context window {{tokens}}",
+        "contextWindowUnknown": "from context window",
+        "modelName": "from model name",
+        "userOverride": "chosen by you"
+      },
+      "toolExposure": {
+        "label": "Tool exposure",
+        "options": {
+          "auto": {
+            "label": "Automatic",
+            "description": "The agent shows the model as many tools as fit into the context window and switches to a more compact form on its own when space runs out."
+          },
+          "full": {
+            "label": "All tools",
+            "description": "The model sees every tool with its full description. Most accurate, but needs the most space."
+          },
+          "index": {
+            "label": "Tool directory",
+            "description": "The model sees a list of all tool names and loads the ones it needs on demand."
+          },
+          "domains": {
+            "label": "Areas",
+            "description": "The model sees only topic areas (e.g. activities, routing) and loads matching tools on demand. Saves the most space."
+          }
+        }
+      },
+      "maxToolsHint": "Only limits how many tools are fully loaded at the same time. It never changes the mode, and it has no effect with \"All tools\".",
+      "maxHops": "Max. work steps",
+      "maxHopsHint": "Maximum work steps per answer (tool call, evaluation, next call, ...).",
+      "contextCapWarning": "This limit ({{cap}}) is well below the model's context window ({{window}}). The agent will only use part of the available context."
     },
     "chatWriteToolSettings": {
       "title": "AI agent permissions",
@@ -7257,10 +7303,29 @@
     "messages": {
       "empty": "Ask me a question about your training data",
       "toolsLoaded": "Tools: {{count}} loaded",
-      "intent": "Intent",
+      "mode": "Mode",
       "reason": "Reason",
-      "level": "Level",
-      "omitted": "Omitted",
+      "evicted": "Displaced",
+      "doesNotFit": "The selected tool provision did not fit into the model's context window and was adjusted.",
+      "hopLimit": "The answer may be incomplete: the maximum number of work steps for this answer was reached. You can ask a follow-up or raise “Max. work steps” under Settings › AI & ML › AI assistant.",
+      "modes": {
+        "full": "All tools",
+        "index": "Directory, loaded on demand",
+        "domains": "Areas, loaded on demand"
+      },
+      "reasons": {
+        "budget": "Context budget",
+        "profile_setting": "Profile setting",
+        "no_context_window": "Context window unknown"
+      },
+      "origin": {
+        "core": "Always included",
+        "core_fill": "Preloaded",
+        "follow_up": "For a follow-up change",
+        "entity": "Matches the object found",
+        "previous_turn": "From the previous reply",
+        "load_tools": "Loaded on demand"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} hop",
       "hops_other": "{{count}} hops",
@@ -7310,12 +7375,163 @@
           }
         }
       },
-      "confirmedDone": "Confirmed"
+      "confirmedDone": "Confirmed",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Update activity '{{activity}}': {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Rename activity '{{activity}}' to '{{title}}'"
+        },
+        "tag_activity": {
+          "summary": "Activity '{{activity}}': {{action}} tag '{{tag}}'"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag '{{tag}}': {{action}} {{count}} activities",
+          "summary_one": "Tag '{{tag}}': {{action}} {{count}} activity",
+          "summary_other": "Tag '{{tag}}': {{action}} {{count}} activities"
+        },
+        "create_tag": {
+          "summary": "Create new tag '{{tag}}' ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Update tag '{{tag}}': {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries"
+        },
+        "merge_tags": {
+          "summary": "Merge tag '{{source}}' into '{{target}}'"
+        },
+        "create_automation_rule": {
+          "summary": "Create new automation rule '{{rule}}' (trigger: {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Update rule '{{rule}}': {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Delete rule '{{rule}}'"
+        },
+        "enable_automation_rule": {
+          "summary": "Enable rule '{{rule}}'"
+        },
+        "disable_automation_rule": {
+          "summary": "Disable rule '{{rule}}'"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Apply rule '{{rule}}' retroactively to all activities"
+        },
+        "start_recompute_activities": {
+          "summary": "Recompute {{count}} activities",
+          "summary_one": "Recompute {{count}} activity",
+          "summary_other": "Recompute {{count}} activities"
+        },
+        "save_planned_route": {
+          "summary": "Save route '{{route}}'"
+        },
+        "create_gear": {
+          "summary": "Create new gear: {{gear}} ({{type}}), components: {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Update gear {{gear}}: {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Retire gear {{gear}}"
+        },
+        "set_activity_gear": {
+          "summary": "Assign gear {{gear}} to activity {{activity}} as primary"
+        },
+        "add_gear_component": {
+          "summary": "Add component {{component}} ({{type}}) to gear {{gear}}"
+        },
+        "update_gear_component_status": {
+          "summary": "Set status of component {{component}} to {{status}}"
+        },
+        "record_gear_service_event": {
+          "summary": "Record {{description}} for component {{component}} on {{date}}"
+        },
+        "create_chain_rotation": {
+          "summary": "Create chain rotation {{name}} for gear {{gear}} with {{count}} components",
+          "summary_one": "Create chain rotation {{name}} for gear {{gear}} with {{count}} component",
+          "summary_other": "Create chain rotation {{name}} for gear {{gear}} with {{count}} components"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Replace default predicates of gear {{gear}} ({{count}} predicates)",
+          "summary_one": "Replace default predicates of gear {{gear}} ({{count}} predicate)",
+          "summary_other": "Replace default predicates of gear {{gear}} ({{count}} predicates)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Set gear {{gear}} as primary for {{count}} activities",
+          "summary_one": "Set gear {{gear}} as primary for {{count}} activity",
+          "summary_other": "Set gear {{gear}} as primary for {{count}} activities"
+        },
+        "record_health_metric": {
+          "summary": "Record {{metric}} = {{value}} for {{date}}"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Create routing profile variant '{{profile}}' from '{{base}}'"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "add",
+          "remove": "remove"
+        },
+        "kind": {
+          "auto_rule": "with auto rule",
+          "plain": "without auto rule"
+        },
+        "zone": {
+          "none": "no zone",
+          "one": "one zone"
+        },
+        "status": {
+          "active": "active",
+          "stored": "stored",
+          "retired": "retired"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "sleep duration (hours)",
+          "weight_kg": "weight (kg)"
+        },
+        "description": {
+          "empty": "Service event"
+        }
+      }
     },
     "toolCard": {
       "preview": "Preview",
       "args": "Arguments",
       "result": "Result"
+    },
+    "codes": {
+      "analyze": "Analyzing question",
+      "reasoning": "Thinking",
+      "hop": "Step {{n}}/{{max}}",
+      "model_wait": "The model is still working. You can switch sessions or start a new one.",
+      "chat_disabled": "Chat is currently disabled.",
+      "context_window_exceeded": "Chat unavailable: the request does not fit into the configured context window.",
+      "context_window_too_small": "Chat unavailable: the context window is too small (at least {{required}} tokens required, {{configured}} configured).",
+      "truncated_max_tokens": "The answer was cut off because the length limit was reached. Please ask a smaller question.",
+      "truncated_reasoning": "The model used up its thinking budget before it could answer. Please ask a smaller question.",
+      "content_filter": "The answer was blocked by the model provider's content filter.",
+      "timeout": "Chat unavailable: time limit exceeded. Please ask a smaller question.",
+      "llm_role_disabled": "Chat unavailable: the chat model is disabled.",
+      "llm_role_incomplete": "Chat unavailable: the model configuration for chat is incomplete.",
+      "rate_limited": "The model provider has received too many requests. Please try again shortly.",
+      "rate_limited_retry": "The model provider has received too many requests. Please try again in {{retry_after_s}} s.",
+      "provider_overloaded": "The model provider is currently overloaded. Please try again later.",
+      "upstream_auth": "Chat unavailable: signing in to the model provider failed. Please check the API key.",
+      "upstream_rejected": "The model provider rejected the request.",
+      "unavailable": "Chat unavailable: the model or a tool is currently not reachable.",
+      "unknown": "Chat unavailable: unknown error.",
+      "cancelled": "Chat cancelled.",
+      "create_missing_object": "This item ({{object}}) does not exist yet. Should I create it?",
+      "create_missing_object_named": "The item “{{name}}” ({{object}}) does not exist yet. Should I create it?",
+      "objects": {
+        "tag": "tag"
+      }
     }
   },
   "analyticsStats": {
@@ -9901,6 +10117,20 @@
         "description": "Automatically set for detected commute activities."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "Online",
+    "onlineResult": "Online result",
+    "onlineLoading": "Searching online …",
+    "rateLimitedUntil": "Online limit reached, available again at {{time}}",
+    "rateLimited": "Online limit reached, please try again later",
+    "unreachable": "Online search is currently unavailable",
+    "onlineNothingNew": "Nothing more found online",
+    "searchOnline": "Search online",
+    "addressHint": "House numbers and postcodes are found by the online search (Settings).",
+    "addressHintLink": "House numbers and postcodes are found by the online search (<settings>Settings</settings>).",
+    "nothingFound": "Nothing found",
+    "resultsLabel": "Search results"
   },
   "tasks": {
     "loadError": "Tasks could not be loaded.",

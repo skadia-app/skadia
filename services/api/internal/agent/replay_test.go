@@ -1,0 +1,232 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestCondenseForReplayKeepsShortResults(t *testing.T) {
+	in := `{"status":"ok","id":"a1"}`
+	if got := condenseForReplay(in); got != in {
+		t.Fatalf("condenseForReplay changed a short result: %s", got)
+	}
+}
+
+func TestCondenseForReplayShortensListsFromTheEnd(t *testing.T) {
+	items := make([]map[string]any, 200)
+	for i := range items {
+		items[i] = map[string]any{
+			"activity_id": fmt.Sprintf("44444444-4444-4444-8444-%012d", i+1),
+			"title":       strings.Repeat("Morning ride ", 4),
+			"distance_km": 42.3,
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"activities": items, "count": len(items)})
+	got := condenseForReplay(string(raw))
+	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
+		t.Fatalf("condensed result has %d runes", n)
+	}
+	var decoded struct {
+		Activities []map[string]any `json:"activities"`
+		Count      int              `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil {
+		t.Fatalf("condensed result is not valid JSON: %v\n%s", err, got)
+	}
+	if decoded.Count != 200 || len(decoded.Activities) < 3 {
+		t.Fatalf("decoded = %+v", decoded)
+	}
+	if id := decoded.Activities[0]["activity_id"]; id != "44444444-4444-4444-8444-000000000001" {
+		t.Fatalf("first id = %v, want it complete", id)
+	}
+	last := decoded.Activities[len(decoded.Activities)-1]
+	omitted, ok := last[replayOmittedKey].(float64)
+	if !ok || len(last) != 1 {
+		t.Fatalf("last entry = %v, want the omitted marker", last)
+	}
+	if kept := len(decoded.Activities) - 1; kept+int(omitted) != 200 {
+		t.Fatalf("kept %d + omitted %v != 200", kept, omitted)
+	}
+}
+
+func TestCondenseForReplayShortensLongStrings(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{"id": "doc-1", "text": strings.Repeat("ä", 20000)})
+	got := condenseForReplay(string(raw))
+	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
+		t.Fatalf("condensed result has %d runes", n)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil || decoded["id"] != "doc-1" {
+		t.Fatalf("decoded = %v, err %v", decoded, err)
+	}
+}
+
+func TestCondenseForReplayKeepsWideObjectsValid(t *testing.T) {
+	wide := map[string]any{}
+	for i := range 400 {
+		wide[fmt.Sprintf("field_%03d", i)] = strings.Repeat("x", 60)
+	}
+	raw, _ := json.Marshal(wide)
+	got := condenseForReplay(string(raw))
+	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
+		t.Fatalf("condensed result has %d runes", n)
+	}
+	if !json.Valid([]byte(got)) {
+		t.Fatalf("condensed result is not valid JSON: %s", got)
+	}
+}
+
+func TestCondenseForReplayTruncatesPlainText(t *testing.T) {
+	got := condenseForReplay(strings.Repeat("Error: something ", 1000))
+	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
+		t.Fatalf("condensed text has %d runes", n)
+	}
+}
+
+func TestBuildConversationReplaysCompleteStepsOfLastTurns(t *testing.T) {
+	step := func(tool, result string) []HistoryToolCall {
+		return []HistoryToolCall{{Tool: tool, Args: json.RawMessage(`{"q":1}`), Result: result}}
+	}
+	history := []ChatHistoryMessage{
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1", ToolSteps: [][]HistoryToolCall{step("query_activities", `{"old":true}`)}},
+		{Role: "user", Content: "u2"},
+		{Role: "assistant", Content: "a2", ToolSteps: [][]HistoryToolCall{
+			step("query_activities", `{"r":2}`),
+			step("gear_list", ""),                 // no result: user question or abort
+			step("get_gear_documents", `{"d":1}`), // not allowed
+			{{Tool: "gear_list", Result: `{"g":1}`}, {Tool: "find_gear", Result: `{"f":1}`}},
+		}},
+		{Role: "user", Content: "u3"},
+		{Role: "assistant", Content: "a3", ToolSteps: [][]HistoryToolCall{step("aggregate_stats", `{"s":3}`)}},
+	}
+	allowed := func(name string) bool { return name != "get_gear_documents" }
+	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 2, Allowed: allowed})
+
+	var got []string
+	for _, m := range msgs {
+		switch {
+		case m.Role == "assistant" && len(m.ToolCalls) > 0:
+			names := []string{}
+			for _, c := range m.ToolCalls {
+				names = append(names, c.Name+"#"+c.ID+"("+c.Args+")")
+			}
+			got = append(got, "calls:"+strings.Join(names, ","))
+		case m.Role == "tool":
+			got = append(got, "result:"+m.ToolCallID+"="+m.Content)
+		default:
+			got = append(got, m.Role+":"+m.Content)
+		}
+	}
+	want := []string{
+		"system:sys",
+		"user:u1",
+		"assistant:a1",
+		"user:u2",
+		`calls:query_activities#replay_3_1_1({"q":1})`,
+		`result:replay_3_1_1={"r":2}`,
+		"calls:gear_list#replay_3_4_1({}),find_gear#replay_3_4_2({})",
+		`result:replay_3_4_1={"g":1}`,
+		`result:replay_3_4_2={"f":1}`,
+		"assistant:a2",
+		"user:u3",
+		`calls:aggregate_stats#replay_5_1_1({"q":1})`,
+		`result:replay_5_1_1={"s":3}`,
+		"assistant:a3",
+		"user:now",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("conversation:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, m := range msgs {
+		if (len(m.ToolCalls) > 0 || m.Role == "tool") && !m.IsReplay {
+			t.Fatalf("replayed message not marked: %+v", m)
+		}
+	}
+}
+
+func TestBuildConversationWithoutReplayTurns(t *testing.T) {
+	history := []ChatHistoryMessage{
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1", ToolSteps: [][]HistoryToolCall{{{Tool: "gear_list", Result: "{}"}}}},
+	}
+	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 0, Allowed: func(string) bool { return true }})
+	for _, m := range msgs {
+		if len(m.ToolCalls) > 0 || m.Role == "tool" {
+			t.Fatalf("replayed although Turns is 0: %+v", msgs)
+		}
+	}
+}
+
+func TestTrimReplayToContextDropsReplayBeforeHistory(t *testing.T) {
+	big := strings.Repeat("r", 3000)
+	history := []ChatHistoryMessage{
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1", ToolSteps: [][]HistoryToolCall{{{Tool: "gear_list", Result: big}}, {{Tool: "find_gear", Result: big}}}},
+	}
+	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 1, Allowed: func(string) bool { return true }})
+	full := estimatedRequestTokens(msgs, nil, 0)
+	// Room for everything but one replayed step.
+	trimmed := trimReplayToContext(msgs, nil, 0, full-500)
+	calls := 0
+	for _, m := range trimmed {
+		if len(m.ToolCalls) > 0 {
+			calls++
+			if m.ToolCalls[0].Name != "find_gear" {
+				t.Fatalf("kept %s, want the newer step", m.ToolCalls[0].Name)
+			}
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("replayed steps after trim = %d, want 1", calls)
+	}
+	for _, want := range []string{"u1", "a1", "now"} {
+		found := false
+		for _, m := range trimmed {
+			found = found || m.Content == want
+		}
+		if !found {
+			t.Fatalf("history message %q dropped before the replay", want)
+		}
+	}
+	for idx, m := range trimmed {
+		if m.Role == "tool" && (idx == 0 || (trimmed[idx-1].Role != "assistant" && trimmed[idx-1].Role != "tool")) {
+			t.Fatalf("orphaned tool result at %d", idx)
+		}
+	}
+}
+
+func TestCompressOldToolResultsIgnoresReplayedPairs(t *testing.T) {
+	long := strings.Repeat("x", 1000)
+	msgs := []conversationMessage{
+		{Role: "system", Content: "sys"},
+		{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "replay_1_1_1", Name: "gear_list"}}, IsReplay: true},
+		{Role: "tool", Content: long, ToolCallID: "replay_1_1_1", IsReplay: true},
+		{Role: "user", Content: "now"},
+		{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "c1", Name: "gear_list"}}},
+		{Role: "tool", Content: long, ToolCallID: "c1"},
+		{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "c2", Name: "gear_list"}}},
+		{Role: "tool", Content: long, ToolCallID: "c2"},
+	}
+	compressOldToolResults(msgs)
+	for _, m := range msgs {
+		if m.Role == "tool" && m.Content != long {
+			t.Fatalf("compressed %s although only two running-turn steps exist", m.ToolCallID)
+		}
+	}
+}
+
+func TestExposureReplayAllowedFollowsCatalog(t *testing.T) {
+	state := &exposureState{catalog: ToolCatalog{Visible: []ToolInfo{
+		{Name: "gear_list"},
+		{Name: "get_gear_documents", NoReplay: true},
+	}}}
+	for name, want := range map[string]bool{"gear_list": true, "get_gear_documents": false, "hidden_tool": false} {
+		if got := state.replayAllowed(name); got != want {
+			t.Errorf("replayAllowed(%s) = %v, want %v", name, got, want)
+		}
+	}
+}

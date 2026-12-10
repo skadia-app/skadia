@@ -33,7 +33,7 @@ func TestLoadSkillsParsesMovedYAMLs(t *testing.T) {
 	}
 
 	gear := skills["gear"]
-	if gear.Description != "Ausrüstung, Verschleiß, km-Stand, Wartung, Kosten" {
+	if gear.Description != "Gear, wear, mileage, maintenance, costs" {
 		t.Fatalf("gear description = %q", gear.Description)
 	}
 	if len(gear.Tools) != 8 {
@@ -61,7 +61,7 @@ func TestSkillGearContextStringMatchesPythonFormatting(t *testing.T) {
 	}
 
 	want := strings.Join([]string{
-		"## Kontext: Ausrüstung, Verschleiß, km-Stand, Wartung, Kosten",
+		"## Context: Gear, wear, mileage, maintenance, costs",
 		"",
 		"### Schema",
 		"gear: id UUID, user_id, name TEXT, type TEXT (e.g. bike.mtb/bike.gravel/shoes.running),",
@@ -78,20 +78,20 @@ func TestSkillGearContextStringMatchesPythonFormatting(t *testing.T) {
 		"gear_service_events: id, component_id, performed_at DATE,",
 		"  description TEXT, notes TEXT",
 		"",
-		"### Hinweise",
-		"- Laufschuhe: Lebensdauer 600-1000 km (je nach Modell/Untergrund)",
-		"- Fahrradkette: ~3000-5000 km, Kassette: ~10.000 km",
-		"- Bremsbeläge: ~5000-10.000 km (Scheibenbremse)",
-		"- Reifen (Rennrad): ~3000-6000 km, MTB: ~2000-4000 km",
-		"- Status: active = in Gebrauch, stored = eingelagert, retired = ausgemustert",
-		"- Mehrdeutige Namen: Wenn GET /api/gear?name=X mit 409 und gear.name_ambiguous",
-		"  antwortet, enthält die Response eine candidates-Liste. Dann beim User nachfragen",
-		"  welches Gerät gemeint ist und mit der konkreten gear_id wiederholen.",
-		"- gear_list filtert per status, scope, oder type-Präfix (z.B. 'bike' trifft alle bike.*-Typen). Ohne status-Filter werden nur nicht-ausgemusterte Gegenstände zurückgegeben (is_retired=false); include_retired=true für alle.",
-		"- gear_summary aggregiert km/Höhenmeter über mehrere Ausrüstungsgegenstände.",
-		"- gear_component_detail zeigt Komponenten (Kette, Reifen, …) mit km-Stand.",
-		"- gear_service_events zeigt Wartungshistorie pro Komponente oder Gerät.",
-		"- query_gear_maintenance fasst Komponenten, Wartungsintervalle, letzte Service-Events und fällige/überfällige Hinweise zusammen.",
+		"### Notes",
+		"- Running shoes: lifespan 600-1000 km (depending on model/surface)",
+		"- Bike chain: ~3000-5000 km, cassette: ~10,000 km",
+		"- Brake pads: ~5000-10,000 km (disc brakes)",
+		"- Tires (road bike): ~3000-6000 km, MTB: ~2000-4000 km",
+		"- Status: active = in use, stored = in storage, retired = decommissioned",
+		"- Ambiguous names: if GET /api/gear?name=X answers with 409 and gear.name_ambiguous,",
+		"  the response contains a candidates list. Then ask the user which item is meant",
+		"  and repeat the call with the concrete gear_id.",
+		"- gear_list filters by status, scope, or type prefix (e.g. 'bike' matches all bike.* types). Without a status filter only non-retired items are returned (is_retired=false); include_retired=true returns all.",
+		"- gear_summary aggregates km/elevation gain across several gear items.",
+		"- gear_component_detail shows components (chain, tires, …) with their mileage.",
+		"- gear_service_events shows the maintenance history per component or gear item.",
+		"- query_gear_maintenance summarizes components, maintenance intervals, latest service events and due/overdue notices.",
 	}, "\n")
 
 	if got := skills["gear"].ToContextString(); got != want {
@@ -106,18 +106,18 @@ func TestSkillGearFewShotsMatchPythonFormattingWithMultiStepExamples(t *testing.
 	}
 
 	want := strings.Join([]string{
-		"## Beispiele",
-		"Frage: \"Wie viele km haben meine Laufschuhe?\"",
+		"## Examples",
+		"Question: \"How many km do my running shoes have?\"",
 		"→ get_gear_stats({})",
-		"→ 3 aktive Laufschuhe: Nike Pegasus 41 (623 km — bald wechseln!), Hoka Mach 6 (234 km), Brooks Ghost 16 (89 km).",
+		"→ 3 active running shoes: Nike Pegasus 41 (623 km), Hoka Mach 6 (234 km), Brooks Ghost 16 (89 km).",
 		"",
-		"Frage: \"Was haben meine Laufschuhe gekostet?\"",
+		"Question: \"What did my running shoes cost?\"",
 		"→ gear_list({'scope': 'shoes', 'status': 'active'})",
 		"→ get_gear_documents({'gear_id': '<id from previous step>'})",
 		"",
-		"Frage: \"Wieviele km bin ich mit allen Rädern letztes Jahr gefahren?\"",
+		"Question: \"How many km did I ride on all bikes last year?\"",
 		"→ gear_summary({\"scope\": \"bike\", \"since\": \"2025-01-01\", \"until\": \"2026-01-01\"})",
-		"→ Mit allen Rädern 2025: 12.340 km auf 287 Aktivitäten.",
+		"→ All bikes in 2025: 12,340 km over 287 activities.",
 		"",
 	}, "\n")
 

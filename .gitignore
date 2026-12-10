@@ -82,6 +82,12 @@ TASKS.md
 .githooks/config.local.sh
 .githooks/private-patterns.local.re
 
+# Local agent project directory and config (personal, not tracked)
+.opencode
+opencode.json
+opencode.jsonc
+.opencode-copy-*.tmp
+
 # Codex CLI trust marker (per-project)
 .codex
 

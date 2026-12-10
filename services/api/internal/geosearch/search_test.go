@@ -3,47 +3,54 @@ package geosearch
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 )
 
 func TestSearchServiceBuildsLocalQueriesWithProximity(t *testing.T) {
-	opts := SearchOptions{
-		Query: "Example",
-		Type:  "all",
-		Limit: 7,
-		Near:  &Point{Lat: 1.2, Lng: 3.4},
-	}
+	in := queryInput{text: "Example", limit: 7, near: &Point{Lat: 1.2, Lng: 3.4}, streets: true, places: true}
 
-	streetSQL, streetArgs := buildStreetSearchQuery(opts)
-	if len(streetArgs) != 5 {
-		t.Fatalf("street args len = %d, want 5", len(streetArgs))
+	street := buildStreetSearchQuery(in)
+	if len(street.args) != 5 {
+		t.Fatalf("street args len = %d, want 5", len(street.args))
 	}
-	if streetArgs[0] != "Example" || streetArgs[1] != 3.4 || streetArgs[2] != 1.2 || streetArgs[3] != 7 || streetArgs[4] != streetSegmentsPerName(7) {
-		t.Fatalf("street args = %#v", streetArgs)
+	if street.args[0] != "Example" || street.args[1] != 7 || street.args[2] != streetSegmentsPerName(7) || street.args[3] != 3.4 || street.args[4] != 1.2 {
+		t.Fatalf("street args = %#v", street.args)
 	}
-	if !containsAll(streetSQL, []string{
+	pt := "ST_SetSRID(ST_MakePoint($4::float8, $5::float8), 4326)"
+	if !containsAll(street.sql, []string{
 		"FROM osm_ways",
 		"WHERE name % $1",
-		"LIMIT $4",
-		"ST_Distance(w.geom::geography, ST_Point($2,$3)::geography) AS dist_m",
-		"ORDER BY geom <-> ST_SetSRID(ST_MakePoint($2,$3), 4326), osm_id",
-		"LIMIT $5",
+		"LIMIT $2",
+		"ST_Distance(w.geom::geography, " + pt + "::geography) AS dist_m",
+		"ORDER BY geom <-> " + pt + ", osm_id LIMIT $3",
+		"(geom <-> " + pt + ") <= 0.3",
+		"NOT (geom <-> " + pt + ") <= 1.5",
 	}) {
-		t.Fatalf("street SQL missing expected proximity clauses:\n%s", streetSQL)
+		t.Fatalf("street SQL missing expected proximity clauses:\n%s", street.sql)
 	}
 
-	placeSQL, placeArgs := buildPlaceSearchQuery(opts)
-	if len(placeArgs) != 2 || placeArgs[0] != "Example" || placeArgs[1] != 7 {
-		t.Fatalf("place args = %#v", placeArgs)
+	place := buildPlaceSearchQuery(in)
+	if len(place.args) != 4 || place.args[0] != "Example" || place.args[1] != 7 {
+		t.Fatalf("place args = %#v", place.args)
 	}
-	if !containsAll(placeSQL, []string{
+	if !containsAll(place.sql, []string{
 		"FROM osm_pois",
 		"category IN ('settlement', 'summit', 'pass')",
-		"similarity(name, $1) DESC",
+		"similarity(name, $1) AS sim",
+		"ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($3::float8, $4::float8), 4326)::geography) AS dist_m",
 	}) {
-		t.Fatalf("place SQL missing expected clauses:\n%s", placeSQL)
+		t.Fatalf("place SQL missing expected clauses:\n%s", place.sql)
+	}
+
+	// A locality area is one more argument, applied to the names and rows.
+	in.area = []byte{1}
+	in.near = nil
+	names := buildPlaceNameQuery(in)
+	if len(names.args) != 3 || strings.Count(names.sql, "ST_Intersects(geom, ST_GeomFromWKB($3::bytea, 4326))") != 3 {
+		t.Fatalf("place name query with area: args %#v\n%s", names.args, names.sql)
 	}
 }
 
@@ -323,8 +330,8 @@ func TestSearchServiceManualConfirmUnconfiguredReturnsUnconfigured(t *testing.T)
 
 type emptyLocalSearcher struct{}
 
-func (emptyLocalSearcher) SearchLocal(context.Context, SearchOptions) ([]Result, error) {
-	return []Result{}, nil
+func (emptyLocalSearcher) SearchLocal(context.Context, SearchOptions) (LocalResult, error) {
+	return LocalResult{Results: []Result{}}, nil
 }
 
 type recordingForwardProvider struct {
@@ -377,58 +384,40 @@ func containsAt(s, substr string) bool {
 	return false
 }
 
-func TestRankLocalResultsMergesStreetsAndPlacesBySimilarity(t *testing.T) {
-	near := func(m float64) *float64 { return &m }
+func TestRankLocalResultsOrdersWithinMatchKinds(t *testing.T) {
+	dist := func(m float64) *float64 { return &m }
 	results := []Result{
 		{Name: "Example Lane", Type: "street", Similarity: 0.6},
-		{Name: "Upper Example Road", Type: "street", Similarity: 0.5, DistanceM: near(200)},
-		{Name: "Example Road", Type: "street", Similarity: 0.5, DistanceM: near(100)},
+		{Name: "Upper Example Road", Type: "street", Similarity: 0.5, DistanceM: dist(200)},
+		{Name: "Example Road", Type: "street", Similarity: 0.5, DistanceM: dist(100)},
 		{Name: "Example", Type: "street", Similarity: 1},
 		{Name: "Exampleton", Type: "settlement", Similarity: 0.7},
 		{Name: "Example", Type: "settlement", Similarity: 1},
 		{Name: "Example Peak", Type: "summit", Similarity: 0.5},
 	}
-
-	got := rankLocalResults(results, 5)
-
+	got := rankLocalResults(results, 6)
 	want := []string{
-		"Example/settlement", // exact place beats exact street on a tie
+		"Example/settlement", // equal score: the place first
 		"Example/street",
 		"Exampleton/settlement",
 		"Example Lane/street",
-		"Example Peak/summit", // place before streets on a tie
+		"Example Peak/summit",
+		"Example Road/street", // equal similarity: the nearer street first
 	}
-	if len(got) != len(want) {
-		t.Fatalf("len = %d, want %d: %#v", len(got), len(want), got)
+	if keys := rankKeys(got); strings.Join(keys, ",") != strings.Join(want, ",") {
+		t.Fatalf("results = %q, want %q", keys, want)
 	}
-	for i, r := range got {
-		if key := r.Name + "/" + r.Type; key != want[i] {
-			t.Fatalf("result %d = %s, want %s (all: %#v)", i, key, want[i], got)
-		}
-	}
-
-	// Streets with the same similarity keep the nearer one first.
-	tied := rankLocalResults([]Result{
-		{Name: "Far", Type: "street", Similarity: 0.5, DistanceM: near(900)},
-		{Name: "Near", Type: "street", Similarity: 0.5, DistanceM: near(10)},
-	}, 5)
-	if tied[0].Name != "Near" {
-		t.Fatalf("tie order = %#v, want nearer street first", tied)
-	}
-
-	// With a reference point similarity still ranks first: a near street with
-	// lower similarity follows a place with higher similarity.
-	withNear := rankLocalResults([]Result{
-		{Name: "Near Street", Type: "street", Similarity: 0.45, DistanceM: near(5)},
-		{Name: "Far Place", Type: "settlement", Similarity: 0.5},
-	}, 5)
-	if withNear[0].Name != "Far Place" {
-		t.Fatalf("near order = %#v, want higher similarity first", withNear)
-	}
-
 	if got := rankLocalResults(nil, 5); len(got) != 0 {
 		t.Fatalf("empty input = %#v, want empty", got)
 	}
+}
+
+func rankKeys(results []Result) []string {
+	keys := make([]string, len(results))
+	for i, r := range results {
+		keys[i] = r.Name + "/" + r.Type
+	}
+	return keys
 }
 
 func TestRankLocalResultsOrdersExactPrefixSimilar(t *testing.T) {
@@ -441,17 +430,97 @@ func TestRankLocalResultsOrdersExactPrefixSimilar(t *testing.T) {
 	}
 	got := rankLocalResults(results, 4)
 	want := []string{
-		"Example/settlement", // exact: places before streets
+		"Example/settlement", // exact: the place before the street of its name
 		"Example/street",
-		"Example Lane/street", // prefix: higher similarity first
+		"Example Lane/street", // prefix: by score
 		"Examplebrook/settlement",
 	}
-	if len(got) != len(want) {
-		t.Fatalf("len = %d, want %d: %#v", len(got), len(want), got)
+	if keys := rankKeys(got); strings.Join(keys, ",") != strings.Join(want, ",") {
+		t.Fatalf("results = %q, want %q", keys, want)
 	}
-	for i, r := range got {
-		if key := r.Name + "/" + r.Type; key != want[i] {
-			t.Fatalf("result %d = %s, want %s (all: %#v)", i, key, want[i], got)
+}
+
+// The ranking cases R1-R7 on result values; search_db_test.go checks the
+// same cases through the SQL ranking of the place queries.
+func TestRankLocalResultsPlaceCases(t *testing.T) {
+	km := func(k float64) *float64 { m := k * 1000; return &m }
+	place := func(name, subtype string, pop int64, d *float64, id int64) Result {
+		return Result{Name: name, Type: "settlement", Subtype: subtype, Similarity: 1, DistanceM: d, population: pop, osmID: id}
+	}
+	for _, tc := range []struct {
+		name    string
+		results []Result
+		want    []string
+	}{
+		{"R1 near hamlet before far village", []Result{
+			place("far village", "village", 0, km(300), 1),
+			place("near hamlet", "hamlet", 0, km(10), 2),
+		}, []string{"near hamlet", "far village"}},
+		{"R2 far city before near hamlet", []Result{
+			place("near hamlet", "hamlet", 0, km(5), 1),
+			place("far city", "city", 0, km(800), 2),
+		}, []string{"far city", "near hamlet"}},
+		{"R2 big cities by population, then distance", []Result{
+			place("near city", "city", 200000, km(10), 1),
+			place("large city", "town", 900000, km(500), 2),
+			place("small far city", "city", 200000, km(400), 3),
+		}, []string{"large city", "near city", "small far city"}},
+		{"R4 no reference point: city, village, hamlet, then osm_id", []Result{
+			place("hamlet b", "hamlet", 0, nil, 4),
+			place("hamlet a", "hamlet", 0, nil, 3),
+			place("village", "village", 0, nil, 2),
+			place("city", "city", 0, nil, 1),
+		}, []string{"city", "village", "hamlet a", "hamlet b"}},
+		{"R5 populous village before town", []Result{
+			place("town", "town", 0, km(20), 1),
+			place("village", "village", 50000, km(20), 2),
+		}, []string{"village", "town"}},
+	} {
+		got := rankLocalResults(tc.results, 10)
+		var names []string
+		for _, r := range got {
+			names = append(names, r.Name)
+		}
+		if strings.Join(names, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: %q, want %q", tc.name, names, tc.want)
+		}
+	}
+
+	// R3: an exact match far away before a prefix match next door.
+	exact := place("exact", "hamlet", 0, km(400), 1)
+	prefix := place("prefix", "village", 0, km(1), 2)
+	prefix.match = matchPrefix
+	if got := rankLocalResults([]Result{prefix, exact}, 2); got[0].Name != "exact" {
+		t.Errorf("R3: %q, want the exact match first", rankKeys(got))
+	}
+
+	// R6: a place before a street of the same name, even when farther; a
+	// place of another name keeps its rank by score.
+	street := Result{Name: "Example", Type: "street", Similarity: 1, DistanceM: km(1)}
+	village := place("example", "village", 0, km(50), 2)
+	other := place("Examples", "neighbourhood", 0, km(300), 3)
+	other.Similarity = 0.8
+	if got := rankLocalResults([]Result{other, street, village}, 3); got[0].Name != "example" || got[1].Type != "street" || got[2].Name != "Examples" {
+		t.Errorf("R6: %q, want the same-named place, the street, then the other place", rankKeys(got))
+	}
+}
+
+func TestProminence(t *testing.T) {
+	for _, tc := range []struct {
+		category, subtype string
+		pop               int64
+		want              float64
+	}{
+		{"settlement", "town", 0, 2.5},
+		{"settlement", "village", 0, 1.5},
+		{"settlement", "hamlet", 0, 0.8},
+		{"settlement", "locality", 0, 1},
+		{"summit", "peak", 0, 1},
+		{"settlement", "village", 50000, 4.69897 - 1.5 + 0.000000004},
+		{"settlement", "town", 100, 2.5},
+	} {
+		if got := prominence(tc.category, tc.subtype, tc.pop); got < tc.want-1e-6 || got > tc.want+1e-6 {
+			t.Errorf("prominence(%s, %s, %d) = %v, want %v", tc.category, tc.subtype, tc.pop, got, tc.want)
 		}
 	}
 }
