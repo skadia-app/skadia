@@ -345,8 +345,8 @@ func (db *DB) ValueDecisionVersion(ctx context.Context, activityID string, m val
 // ErrValueDecisionVersion; a metric without an item returns
 // ErrValueNothingToAcknowledge.
 func (db *DB) AcknowledgeActivityValueDecision(ctx context.Context, activityID string, m valuecheck.Metric, ifVersion *int) error {
-	if _, ok := validValueSources[m]; !ok {
-		return fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, m)
+	if _, err := valueMetricSources(m); err != nil {
+		return err
 	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -363,8 +363,8 @@ func (db *DB) AcknowledgeActivityValueDecision(ctx context.Context, activityID s
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("load value decision: %w", err)
 	}
-	if ifVersion != nil && *ifVersion != version {
-		return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ifVersion, version)
+	if err := checkValueDecisionVersion(ifVersion, version); err != nil {
+		return err
 	}
 	if !exists || review == nil {
 		return ErrValueNothingToAcknowledge
@@ -707,15 +707,15 @@ type RequestResult struct {
 // the errors of ApplyActivityTotalsTx. A failure of AfterTotalsChange is
 // returned with the committed change (Change.ActivityID set).
 func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, userID string, ud UserDecision, opt ValueRequestOptions) (RequestResult, error) {
-	sources, ok := validValueSources[ud.Metric]
-	if !ok {
-		return RequestResult{}, fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, ud.Metric)
+	sources, err := valueMetricSources(ud.Metric)
+	if err != nil {
+		return RequestResult{}, err
 	}
 	if !ud.Clear && !slices.Contains(sources, ud.Source) {
 		return RequestResult{}, fmt.Errorf("%w: source %q for %s", ErrInvalidValueDecision, ud.Source, ud.Metric)
 	}
 	var res RequestResult
-	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		res = RequestResult{}
 		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
 			return err
@@ -736,8 +736,8 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 		case err != nil:
 			return fmt.Errorf("read value decision: %w", err)
 		}
-		if ud.IfVersion != nil && *ud.IfVersion != version {
-			return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ud.IfVersion, version)
+		if err := checkValueDecisionVersion(ud.IfVersion, version); err != nil {
+			return err
 		}
 		target := ud.Source
 		if ud.Clear {
@@ -830,8 +830,8 @@ var ErrValueTransitionPending = errors.New("value transition still pending")
 // pending transition ErrValueTransitionPending. ErrActivityNotFound and
 // ErrValueCheckNotApplicable as RequestActivityValueDecision.
 func (db *DB) DismissFailedValueTransition(ctx context.Context, activityID string, m valuecheck.Metric, ifVersion *int) error {
-	if _, ok := validValueSources[m]; !ok {
-		return fmt.Errorf("%w: metric %q", ErrInvalidValueDecision, m)
+	if _, err := valueMetricSources(m); err != nil {
+		return err
 	}
 	return db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
@@ -844,8 +844,8 @@ func (db *DB) DismissFailedValueTransition(ctx context.Context, activityID strin
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read value decision: %w", err)
 		}
-		if ifVersion != nil && *ifVersion != version {
-			return fmt.Errorf("%w: have %d, stored %d", ErrValueDecisionVersion, *ifVersion, version)
+		if err := checkValueDecisionVersion(ifVersion, version); err != nil {
+			return err
 		}
 		var failed bool
 		var splitAt *time.Time
