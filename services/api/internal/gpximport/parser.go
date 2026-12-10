@@ -140,10 +140,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			sp.Lng = &lng
 		}
 
-		if pt.Elevation != nil {
-			alt := *pt.Elevation
-			sp.AltitudeM = &alt
-		}
+		sp.AltitudeM = activityutil.FinitePtr(pt.Elevation)
 
 		if pt.Extensions.TPExt.HR != nil {
 			hr := *pt.Extensions.TPExt.HR
@@ -153,8 +150,8 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			cad := *pt.Extensions.TPExt.Cad
 			sp.Cadence = &cad
 		}
-		if pt.Extensions.TPExt.Temp != nil {
-			temp := int16(*pt.Extensions.TPExt.Temp)
+		if t := activityutil.FinitePtr(pt.Extensions.TPExt.Temp); t != nil {
+			temp := int16(*t)
 			sp.TemperatureC = &temp
 		}
 
