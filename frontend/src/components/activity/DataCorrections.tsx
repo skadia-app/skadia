@@ -190,6 +190,15 @@ function SourceOptionRow({
   )
 }
 
+/**
+ * An automatic or device-rule correction the user has confirmed: it no longer
+ * has a review item, but it still is not the user's own choice.
+ */
+function confirmedCorrection(state: ValueMetricState, item: ValueReviewItem | null): boolean {
+  const d = state.decision
+  return !item && !!d && d.origin !== 'user' && d.source !== 'file' && state.review_state === 'acknowledged'
+}
+
 function omit<K extends string, V>(record: Partial<Record<K, V>>, keys: readonly K[]): Partial<Record<K, V>> {
   const next = { ...record }
   for (const key of keys) delete next[key]
@@ -646,6 +655,12 @@ function SourceSelector({
                 </h3>
                 <div className="min-w-0 space-y-1">
                   {item && renderState(item, options, inFlight, !markedOption)}
+                  {confirmedCorrection(state, item) && (
+                    <p className="flex items-center gap-1.5 px-2 pb-1 text-xs text-neutral-600 dark:text-neutral-400">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-DEFAULT" aria-hidden="true" />
+                      {t(`valueCheck.selector.confirmed.${correctionKind(state)}`)}
+                    </p>
+                  )}
                   {/* Not `disabled` while locked: that would drop the keyboard focus
                     to the page. Locked radios are aria-disabled and ignore changes. */}
                   <fieldset
@@ -694,6 +709,24 @@ function SourceSelector({
                       </div>
                     )}
                   </fieldset>
+                  {state.decision?.origin === 'user' && !markedOption && !state.split_pending && (
+                    // Removes the user's decision: the value check decides again (a hint returns, an automatic correction is redone).
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                      <span>{t('valueCheck.selector.ownChoice')}</span>
+                      <button
+                        type="button"
+                        className={cn(linkButtonXs, 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50')}
+                        aria-disabled={locked || undefined}
+                        onClick={() => {
+                          if (locked) return
+                          request(metric, '')
+                          decision.clear(metric)
+                        }}
+                      >
+                        {t('valueCheck.selector.useAutomatic')}
+                      </button>
+                    </div>
+                  )}
                   {notes.length > 0 && (
                     <div className="space-y-1 px-2 text-xs text-neutral-500 dark:text-neutral-400">{notes}</div>
                   )}
