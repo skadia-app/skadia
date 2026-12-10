@@ -222,6 +222,13 @@ export default function OfflineMapSection({ offline, areas, actionsDisabled = fa
         </p>
       )}
 
+      {offline.local_store_not_shared && (
+        <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          {t('geodata.offline.section.notShared')}
+        </p>
+      )}
+
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <Row label={t('geodata.offline.section.mode')}>{t(`geodata.offline.section.modes.${mode}`)}</Row>
         <Row label={t('geodata.offline.section.store')}>{t(`geodata.offline.section.stores.${offline.store}`)}</Row>

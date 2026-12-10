@@ -584,6 +584,11 @@ export interface GeoOfflineStorage {
   /** A worker lists the offline map volume. */
   available: boolean
   unavailable_reason: GeoOfflineUnavailableReason | null
+  /**
+   * The store is local, but several processes list the volume: other
+   * instances do not see the archives (absent from older servers).
+   */
+  local_store_not_shared?: boolean
   target: GeoOfflineTarget | null
   latest_build: string | null
   overview: GeoOfflineOverview | null

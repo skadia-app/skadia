@@ -11292,6 +11292,7 @@
         "title": "Carte hors ligne",
         "description": "La carte hors ligne conserve des tuiles pour les zones qui l’utilisent. Ce serveur la tient à jour.",
         "unavailable": "La carte hors ligne ne peut pas être construite pour le moment : {{reason}}",
+        "notShared": "Plusieurs instances peuvent construire la carte hors ligne, mais son stockage est local : les autres instances ne voient pas les archives. Configure un stockage d’objets partagé (OFFLINE_MAP_STORE=s3).",
         "mode": "Affichée",
         "modes": {
           "managed": "la carte hors ligne gérée",
