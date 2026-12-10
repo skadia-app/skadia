@@ -53,12 +53,26 @@ func TestSuggestedSource(t *testing.T) {
 			wantSrc: SourceGPS, wantOK: true,
 		},
 		{
-			name: "poor natural candidate is still suggested",
+			name: "poor natural candidate is not suggested",
 			mr: MetricResult{
 				Metric: MetricMovingTime, ReasonCode: RuleMovingExceedsElapsed,
 				Candidates: []Candidate{{Source: SourceRecording, Value: 3000, Quality: poor}},
 			},
-			wantSrc: SourceRecording, wantOK: true,
+		},
+		{
+			name: "natural candidate of zero is not suggested",
+			mr: MetricResult{
+				Metric: MetricDistance, ReasonCode: RuleDistLowerBound,
+				Candidates: []Candidate{{Source: SourceGPS, Value: 0, Quality: fair}},
+			},
+		},
+		{
+			name: "group candidate of poor quality is not suggested",
+			mr: MetricResult{
+				Metric: MetricDistance, ReasonCode: RuleDistGroupEvidence,
+				Candidates: []Candidate{{Source: SourceGroup, SourceActivityID: sibA, Value: 9000, Quality: poor}},
+				Rules:      []RuleHit{{Rule: RuleDistGroupEvidence, SourceActivityID: sibA}},
+			},
 		},
 		{
 			name: "no candidate",
