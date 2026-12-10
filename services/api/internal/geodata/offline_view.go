@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // States of the feature offline_map of an area (OfflineAreaState.State).
@@ -294,6 +296,11 @@ type OfflineStorage struct {
 	// otherwise, else null.
 	Available         bool    `json:"available"`
 	UnavailableReason *string `json:"unavailable_reason"`
+	// LocalStoreNotShared warns that the store is local while more than one
+	// live process runs tasks with the volume offline_map: each would build
+	// into a directory of its own unless the volume is one shared file
+	// system.
+	LocalStoreNotShared bool `json:"local_store_not_shared"`
 	// Target is the build new cells are cut from; null before the first
 	// overview build.
 	Target *OfflineStorageTarget `json:"target"`
@@ -442,6 +449,16 @@ func LoadOfflineStorage(ctx context.Context, q Querier, env OfflineStorageEnv) (
 	out.Available = reason == ""
 	if reason != "" {
 		out.UnavailableReason = &reason
+	}
+	if out.Store == offlinemap.StoreKindLocal {
+		var n int
+		if err := q.QueryRow(ctx, `
+			SELECT count(*) FROM task_workers
+			 WHERE runs_tasks AND $1 = ANY (volumes) AND heartbeat_at > now() - make_interval(secs => $2)`,
+			tasks.VolumeOfflineMap, database.WorkerAliveLease.Seconds()).Scan(&n); err != nil {
+			return out, fmt.Errorf("count offline map workers: %w", err)
+		}
+		out.LocalStoreNotShared = n > 1
 	}
 	d, err := loadOfflineViewData(ctx, q)
 	if err != nil {
