@@ -604,18 +604,6 @@
       "glo30Description": "Fuente estándar para tiles DEM, útil como fallback fuera de regiones de alta resolución.",
       "benefit": "Una resolución mayor mejora perfiles de altitud, cálculo de pendientes y costes de routing."
     },
-    "offline": {
-      "checkingAvailability": "Comprobando disponibilidad...",
-      "available": "Mapa sin conexión disponible",
-      "missing": "Mapa sin conexión no disponible",
-      "downloadInstruction": "Descargar un extracto PMTiles (indica el rectángulo y el zoom máximo; el servidor de tiles lo detecta automáticamente):",
-      "targetFileHint": "Nombre de archivo esperado:",
-      "requires": "Requiere",
-      "protomapsProject": "Abrir proyecto Protomaps",
-      "styleAvailablePrefix": "El estilo de mapa",
-      "styleAvailableSuffix": "está disponible.",
-      "styleName": "Sin conexión (Protomaps)"
-    },
     "filters": {
       "title": "Filtros",
       "dateRange": "Periodo",
@@ -1741,16 +1729,6 @@
         "description": "Modelo digital de elevación para corrección de altitud y routing.",
         "active": "DEM activo",
         "missingArtifacts": "Los datos de altitud están configurados, pero aún no instalados. Elige la función «Datos de altitud» para una zona para cargarlos."
-      },
-      "offline": {
-        "title": "Servidor de teselas y mapa sin conexión",
-        "description": "Fuentes para tiles vectoriales y basemap sin conexión.",
-        "tileServer": "Servidor de tiles vectoriales",
-        "tileServerDescription": "Servidor local de tiles vectoriales, servido a través del proxy API autenticado en",
-        "tileSources": "Fuentes de tiles ({{count}})",
-        "basemap": "Basemap sin conexión (PMTiles)",
-        "basemapDescription": "Archivo PMTiles como basemap sin conexión para la vista de mapa.",
-        "missingArtifacts": "Los mapas sin conexión están configurados, pero los artefactos PMTiles no están disponibles actualmente."
       }
     },
     "adminStorageLimits": {
@@ -11302,7 +11280,90 @@
         "cancelled": "Cancelado. Nuevo intento automático al cabo de un día."
       },
       "featureWithDetail": "{{label}} (nivel {{zoom}})",
-      "areaError": "Mapa sin conexión: {{reason}}"
+      "areaError": "Mapa sin conexión: {{reason}}",
+      "section": {
+        "title": "Mapa sin conexión",
+        "description": "El mapa sin conexión guarda teselas para las áreas que lo usan. Este servidor lo mantiene al día.",
+        "unavailable": "Ahora mismo no se puede crear el mapa sin conexión: {{reason}}",
+        "mode": "Se muestra",
+        "modes": {
+          "managed": "el mapa sin conexión gestionado",
+          "legacy": "el archivo colocado a mano",
+          "none": "ningún mapa sin conexión"
+        },
+        "store": "Almacenamiento",
+        "stores": {
+          "local": "local en este servidor",
+          "s3": "almacenamiento de objetos"
+        },
+        "target": "Versión de destino",
+        "targetValue": "Versión {{date}} (esquema de teselas {{schema}})",
+        "targetNone": "todavía no se ha elegido ninguna",
+        "schemaIncompatible": "– esta versión no puede mostrar el esquema",
+        "latest": "Versión más reciente de la fuente",
+        "latestNone": "desconocida",
+        "overview": "Vista general",
+        "overviewValue": "{{size}}, versión {{date}}",
+        "overviewMissing": "todavía no creada",
+        "cells": "Celdas",
+        "cellsValue": "{{present}} de {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} en curso",
+        "cellsWorking_other": "{{count}} en curso",
+        "cellsFailed_one": "{{count}} fallida",
+        "cellsFailed_other": "{{count}} fallidas",
+        "cellsPerBuild_one": "Versión {{date}}: {{count}} celda",
+        "cellsPerBuild_other": "Versión {{date}}: {{count}} celdas",
+        "areaLine_one": "{{label}}: nivel {{zoom}} · {{count}} celda · {{size}}",
+        "areaLine_other": "{{label}}: nivel {{zoom}} · {{count}} celdas · {{size}}",
+        "move": "El mapa sin conexión pasa a la versión {{date}}: {{done}} de {{total}} celdas",
+        "moveNoTarget": "El mapa sin conexión pasa a una versión más reciente: {{done}} de {{total}} celdas",
+        "moveFailed_one": "{{count}} celda ha fallado.",
+        "moveFailed_other": "{{count}} celdas han fallado.",
+        "moveProgress": "Progreso de la actualización del mapa sin conexión",
+        "moveSince": "Desde {{time}}",
+        "schemas": "Celdas por esquema de teselas (versión principal)",
+        "schemaLine_one": "Esquema {{major}}: {{count}} celda",
+        "schemaLine_other": "Esquema {{major}}: {{count}} celdas",
+        "errors": "Celdas fallidas",
+        "errorLine": "{{cell}}: {{reason}}",
+        "retry": "Reintentar",
+        "retryRequested": "Se reintentan las celdas fallidas.",
+        "update": "Poner al día",
+        "updating": "Calculando el tamaño …",
+        "updateHint": "Vuelve a descargar las celdas de todas las áreas con mapa sin conexión desde la versión más reciente de la fuente.",
+        "updateRequested": "Se está actualizando el mapa sin conexión.",
+        "alreadyCurrent": "El mapa sin conexión ya está en la versión {{date}}.",
+        "estimateFailed": "No se pudo calcular el tamaño de la actualización",
+        "none": "Ninguna área usa el mapa sin conexión. Elige la función «Mapa sin conexión» en un área.",
+        "updateConfirm": {
+          "title": "¿Actualizar el mapa sin conexión?",
+          "message_one": "Se descargará {{count}} celda ({{size}}) de la versión {{date}}.",
+          "message_other": "Se descargarán {{count}} celdas ({{size}}) de la versión {{date}}.",
+          "note": "Puede tardar y se ejecuta en segundo plano. Hasta entonces se mantiene el mapa actual."
+        },
+        "legacy": {
+          "title": "Archivo colocado a mano",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "Ya no se muestra y se puede borrar a mano.",
+          "inUse": "Se muestra hasta que el mapa sin conexión gestionado esté listo."
+        },
+        "settings": {
+          "title": "Ajustes",
+          "saved": "Guardado",
+          "saveFailed": "No se pudo guardar el ajuste",
+          "invalid": "Introduce un número entero de {{min}} a {{max}}.",
+          "refreshDays": "Actualizar tras",
+          "refreshDaysHint": "En cuanto la celda más antigua de una zona con actualización automática alcanza esta antigüedad, el servidor vuelve a descargar todas las celdas de esas zonas, desde la versión semanal preferida.",
+          "daysUnit": "días",
+          "moveBudget": "Cantidad de datos por ejecución al pasar a una versión nueva",
+          "moveBudgetHint": "Limita cuánto se descarga por ejecución al pasar a una versión nueva y al actualizar tras las actualizaciones de la aplicación. Los cambios de zonas y la vista general siempre se construyen y no cuentan. 0 quita el límite."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Servidor de tiles vectoriales",
+      "description": "Servidor local de tiles vectoriales, servido a través del proxy API autenticado en",
+      "sources": "Fuentes de tiles ({{count}})"
     }
   },
   "workshopTasks": {

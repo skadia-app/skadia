@@ -54,14 +54,7 @@ const scopedEnglishFallbackFragments = [
   'Save failed',
 ]
 
-const scopedCatalogPrefixes = [
-  'map.filters',
-  'map.layers',
-  'map.customMapPanel',
-  'map.customMaps',
-  'map.offline',
-  'lift.help',
-]
+const scopedCatalogPrefixes = ['map.filters', 'map.layers', 'map.customMapPanel', 'map.customMaps', 'lift.help']
 
 function collectScopedValues(value: unknown, path = ''): Array<{ path: string; value: string }> {
   if (typeof value === 'string') {

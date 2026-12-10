@@ -604,18 +604,6 @@
       "glo30Description": "Default source for DEM tiles, useful as a fallback outside high-resolution regions.",
       "benefit": "Higher resolution improves elevation profiles, gradient calculation, and routing costs."
     },
-    "offline": {
-      "checkingAvailability": "Checking availability...",
-      "available": "Offline map available",
-      "missing": "Offline map unavailable",
-      "downloadInstruction": "Download a PMTiles extract (pass a bounding box and max zoom; the tile server picks it up automatically):",
-      "targetFileHint": "Expected filename:",
-      "requires": "Requires the",
-      "protomapsProject": "Open Protomaps project",
-      "styleAvailablePrefix": "The map style",
-      "styleAvailableSuffix": "is available.",
-      "styleName": "Offline (Protomaps)"
-    },
     "filters": {
       "title": "Filters",
       "dateRange": "Date range",
@@ -1741,16 +1729,6 @@
         "description": "Digital elevation model for elevation correction and routing.",
         "active": "DEM active",
         "missingArtifacts": "Elevation data is configured but not installed yet. Choose the function “Elevation data” for an area to load it."
-      },
-      "offline": {
-        "title": "Tile server and offline map",
-        "description": "Sources for vector tiles and the offline basemap.",
-        "tileServer": "Vector tile server",
-        "tileServerDescription": "Local vector tile server, served through the authenticated API proxy at",
-        "tileSources": "Tile sources ({{count}})",
-        "basemap": "Offline basemap (PMTiles)",
-        "basemapDescription": "PMTiles file as offline basemap for the map view.",
-        "missingArtifacts": "Offline maps are configured, but PMTiles artifacts are currently unavailable."
       }
     },
     "adminStorageLimits": {
@@ -11302,7 +11280,90 @@
         "cancelled": "Cancelled. It is tried again automatically after a day."
       },
       "featureWithDetail": "{{label}} (level {{zoom}})",
-      "areaError": "Offline map: {{reason}}"
+      "areaError": "Offline map: {{reason}}",
+      "section": {
+        "title": "Offline map",
+        "description": "The offline map holds map tiles for the areas that use it. This server keeps it up to date.",
+        "unavailable": "The offline map cannot be built right now: {{reason}}",
+        "mode": "Served",
+        "modes": {
+          "managed": "the managed offline map",
+          "legacy": "the manually placed file",
+          "none": "no offline map"
+        },
+        "store": "Storage",
+        "stores": {
+          "local": "local on this server",
+          "s3": "object storage"
+        },
+        "target": "Target build",
+        "targetValue": "Build {{date}} (tile schema {{schema}})",
+        "targetNone": "none chosen yet",
+        "schemaIncompatible": "– this version cannot render the schema",
+        "latest": "Newest build of the source",
+        "latestNone": "unknown",
+        "overview": "Overview",
+        "overviewValue": "{{size}}, build {{date}}",
+        "overviewMissing": "not built yet",
+        "cells": "Cells",
+        "cellsValue": "{{present}} of {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} in progress",
+        "cellsWorking_other": "{{count}} in progress",
+        "cellsFailed_one": "{{count}} failed",
+        "cellsFailed_other": "{{count}} failed",
+        "cellsPerBuild_one": "Build {{date}}: {{count}} cell",
+        "cellsPerBuild_other": "Build {{date}}: {{count}} cells",
+        "areaLine_one": "{{label}}: level {{zoom}} · {{count}} cell · {{size}}",
+        "areaLine_other": "{{label}}: level {{zoom}} · {{count}} cells · {{size}}",
+        "move": "Moving the offline map to build {{date}}: {{done}} of {{total}} cells",
+        "moveNoTarget": "Moving the offline map to a newer build: {{done}} of {{total}} cells",
+        "moveFailed_one": "{{count}} cell failed.",
+        "moveFailed_other": "{{count}} cells failed.",
+        "moveProgress": "Progress of the offline map update",
+        "moveSince": "Since {{time}}",
+        "schemas": "Cells per tile schema (major version)",
+        "schemaLine_one": "Schema {{major}}: {{count}} cell",
+        "schemaLine_other": "Schema {{major}}: {{count}} cells",
+        "errors": "Failed cells",
+        "errorLine": "{{cell}}: {{reason}}",
+        "retry": "Try again",
+        "retryRequested": "Failed cells are tried again.",
+        "update": "Bring up to date",
+        "updating": "Calculating size …",
+        "updateHint": "Downloads the cells of all areas with the offline map again from the newest build of the source.",
+        "updateRequested": "The offline map is being updated.",
+        "alreadyCurrent": "The offline map is already at build {{date}}.",
+        "estimateFailed": "The size of the update could not be calculated",
+        "none": "No area uses the offline map. Choose the feature \"Offline map\" on an area.",
+        "updateConfirm": {
+          "title": "Update the offline map?",
+          "message_one": "{{count}} cell ({{size}}) will be downloaded from build {{date}}.",
+          "message_other": "{{count}} cells ({{size}}) will be downloaded from build {{date}}.",
+          "note": "This can take a while and runs in the background. The current map stays in place until then."
+        },
+        "legacy": {
+          "title": "Manually placed file",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "It is no longer shown and can be deleted by hand.",
+          "inUse": "It is shown until the managed offline map is ready."
+        },
+        "settings": {
+          "title": "Settings",
+          "saved": "Saved",
+          "saveFailed": "The setting could not be saved",
+          "invalid": "Enter a whole number from {{min}} to {{max}}.",
+          "refreshDays": "Update after",
+          "refreshDaysHint": "As soon as the oldest cell of an area with automatic updates reaches this age, the server downloads all cells of such areas again, from the preferred weekly build.",
+          "daysUnit": "days",
+          "moveBudget": "Amount of data per run when moving to a new build",
+          "moveBudgetHint": "Limits how much is downloaded per run when moving to a new build and when refreshing after app updates. Area changes and the overview are always built and do not count. 0 removes the limit."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Vector tile server",
+      "description": "Local vector tile server, served through the authenticated API proxy at",
+      "sources": "Tile sources ({{count}})"
     }
   },
   "workshopTasks": {

@@ -30,7 +30,9 @@ import DerivedSettingsEditor from '@/components/geodata/DerivedSettingsEditor'
 import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
 import { ExpertActionsPanel } from '@/components/geodata/ExpertActionsPanel'
 import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
+import OfflineMapSection from '@/components/geodata/OfflineMapSection'
 import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
+import { TileServerPanel } from '@/components/geodata/TileServerPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
@@ -888,7 +890,13 @@ export default function AdminDataSubTab() {
             {t('settings.adminMapTiles.routing.description')}
           </p>
           <RoutingServicesPanel />
+          <TileServerPanel />
         </Collapsible>
+        {storage?.offline && (
+          <Collapsible title={t('geodata.offline.section.title')}>
+            <OfflineMapSection offline={storage.offline} areas={areas} actionsDisabled={adoptionPending} />
+          </Collapsible>
+        )}
         {offered.length > 0 && (
           <Collapsible title={t('geodata.sections.defaults')}>
             <DefaultsEditor offered={offered} defaults={defaults} />

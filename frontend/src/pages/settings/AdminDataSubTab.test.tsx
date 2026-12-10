@@ -16,6 +16,7 @@ import {
   defaultsWithPolicy,
   storageWithCleanup,
   makeArea,
+  makeOfflineStorage,
   makePlan,
   planFilesystem,
   plannedChange,
@@ -869,6 +870,42 @@ describe('AdminDataSubTab', () => {
     await screen.findByRole('rowheader', { name: 'Region A' })
     expect(screen.queryByText('Vorhandene Geodaten werden übernommen')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Region hinzufügen' })).toBeEnabled()
+  })
+
+  describe('offline map and tile server sections', () => {
+    it('shows the section "Offline-Karte" from the storage view and nothing on a server without it', async () => {
+      mocks.storage = { ...storage, offline: makeOfflineStorage() }
+      const { unmount } = render(<AdminDataSubTab />, { wrapper })
+      const toggle = await screen.findByRole('button', { name: 'Offline-Karte' })
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.click(toggle)
+      expect(await screen.findByText('die verwaltete Offline-Karte')).toBeInTheDocument()
+      unmount()
+
+      mocks.storage = storage
+      render(<AdminDataSubTab />, { wrapper })
+      await screen.findByRole('button', { name: 'Dienste' })
+      expect(screen.queryByRole('button', { name: 'Offline-Karte' })).not.toBeInTheDocument()
+    })
+
+    it('shows the tile server status under "Dienste"', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(JSON.stringify({ tiles: { waters: {} } }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        ),
+      )
+      mocks.caps = capabilitiesWith(['system_layers_vector'])
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Dienste' }))
+      expect(await screen.findByRole('heading', { name: 'Vektorkachel-Server' })).toBeInTheDocument()
+      expect(await screen.findByText('Tile-Quellen (1)')).toBeInTheDocument()
+      vi.unstubAllGlobals()
+    })
   })
 
   describe('updating an area with the offline map', () => {
