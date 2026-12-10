@@ -21,7 +21,7 @@ import AreaDialog, {
 import AreaRequestsAdmin, { requestRegionArea, requesterName } from '@/components/geodata/AreaRequestsAdmin'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
-import PlanPreview from '@/components/geodata/PlanPreview'
+import PlanPreview, { planHasOffline } from '@/components/geodata/PlanPreview'
 import LandmarksStatus from '@/components/geodata/LandmarksStatus'
 import StorageSummary from '@/components/geodata/StorageSummary'
 import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
@@ -557,10 +557,13 @@ export default function AdminDataSubTab() {
     }
     // Informational warnings (database_unchecked, size_unknown, …) alone do
     // not ask: updating an area stays one click.
+    // An update that downloads offline map cells says which (and from which
+    // build) first.
     const needsDecision =
       planFailed ||
       plan === undefined ||
       planNeedsDecision(plan) ||
+      (action === 'refresh' && planHasOffline(plan, area.id)) ||
       action === 'reimport' ||
       action === 'redownload' ||
       action === 'all_categories'
@@ -601,6 +604,11 @@ export default function AdminDataSubTab() {
           {p.action === 'all_categories' && (
             <p className="text-sm text-neutral-700 dark:text-neutral-300">
               {t('geodata.confirm.allCategoriesMessage')}
+            </p>
+          )}
+          {p.action === 'refresh' && planHasOffline(p.plan, p.area.id) && (
+            <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              {t('geodata.confirm.offlineRestKeepsBuild')}
             </p>
           )}
           {p.planFailed ? (

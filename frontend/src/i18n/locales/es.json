@@ -10788,7 +10788,8 @@
       "tooOldMessageNoSize": "El archivo cartográfico de {{label}} es demasiado antiguo para una actualización y debe descargarse de nuevo entero.",
       "allCategoriesMessage": "Después, la zona importa todas las categorías; para ello se vuelven a importar sus datos cartográficos.",
       "start": "Iniciar",
-      "startAnyway": "Iniciar de todos modos"
+      "startAnyway": "Iniciar de todos modos",
+      "offlineRestKeepsBuild": "El resto del mapa sin conexión se queda en su estado."
     },
     "delete": {
       "title": "¿Eliminar {{label}}?",
@@ -11299,7 +11300,9 @@
         "disk_lowNoAmount": "Detenido porque el espacio se agotaba. Después, «Reintentar».",
         "interrupted": "Interrumpido porque la instancia se detuvo. Después, «Reintentar».",
         "cancelled": "Cancelado. Nuevo intento automático al cabo de un día."
-      }
+      },
+      "featureWithDetail": "{{label}} (nivel {{zoom}})",
+      "areaError": "Mapa sin conexión: {{reason}}"
     }
   },
   "workshopTasks": {

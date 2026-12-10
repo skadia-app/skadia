@@ -37,6 +37,64 @@ describe('AreaTable', () => {
     expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'refresh')
   })
 
+  describe('offline map', () => {
+    const mapOnly = (overrides: Partial<GeoArea> = {}) =>
+      makeArea({
+        features: ['offline_map'],
+        offline_detail: 13,
+        osm: { has_data: false, source_timestamp: null, generation: 0, last_import_failed: false },
+        features_status: {
+          offline_map: { state: 'ok', cells_present: 4, cells_empty: 0, cells_failed: 0, cells_total: 4 },
+        },
+        ...overrides,
+      })
+
+    it('shows the detail level and the cells of the offline map', () => {
+      renderTable([mapOnly()])
+      const r = row('Region A')
+      expect(within(r).getByText('Offline')).toBeInTheDocument()
+      expect(within(r).getByText(/Offline-Karte \(Stufe 13\) 4\/4/)).toBeInTheDocument()
+    })
+
+    it('offers the update for a map-only area and asks for it by area', async () => {
+      const h = renderTable([mapOnly()])
+      await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
+      expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'refresh')
+    })
+
+    it('offers no update for an area without map data and without the offline map', () => {
+      renderTable([
+        makeArea({
+          features: ['elevation'],
+          osm: { has_data: false, source_timestamp: null, generation: 0, last_import_failed: false },
+        }),
+      ])
+      expect(within(row('Region A')).queryByRole('button', { name: 'Aktualisieren' })).not.toBeInTheDocument()
+    })
+
+    it('names the newest cell error of a failed offline map', () => {
+      renderTable([
+        mapOnly({
+          features_status: {
+            offline_map: {
+              state: 'failed',
+              cells_present: 3,
+              cells_empty: 0,
+              cells_failed: 1,
+              cells_total: 4,
+              error: { code: 'upstream_unavailable', params: null, at: '2026-12-08T10:00:00Z' },
+            },
+          },
+        }),
+      ])
+      const r = row('Region A')
+      expect(within(r).getByText(/Offline-Karte \(Stufe 13\) 3\/4 \(1 fehlgeschlagen\)/)).toBeInTheDocument()
+      expect(
+        within(r).getByText(/^Offline-Karte: Die Quelle der Kartenkacheln war nicht erreichbar/),
+      ).toBeInTheDocument()
+    })
+  })
+
   it('shows empty and neutral cell counts', () => {
     renderTable([
       makeArea({
