@@ -329,7 +329,8 @@ export interface PlannedChangeContent {
   delete?: boolean | null
 }
 
-function featureList(features: readonly string[] | null | undefined): string {
+/** Features as a readable list, e.g. "Kartendaten und Höhendaten". */
+export function featureList(features: readonly string[] | null | undefined): string {
   const fs = (features ?? []).filter(f => typeof f === 'string')
   return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(fs.map(featureLabel))
 }

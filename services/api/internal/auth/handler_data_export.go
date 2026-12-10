@@ -624,6 +624,7 @@ func gdprExportTables() []gdprExportTableSpec {
 		{"data/activity_lift_candidates.json", "activity_lift_candidates", "activity_id IN (SELECT id FROM activities WHERE user_id = $1) ORDER BY activity_id, started_at"},
 		// Only the user's own schedules; system schedules carry no user_id.
 		{"data/task_schedules.json", "task_schedules", "scope = 'user' AND user_id = $1 ORDER BY created_at, id"},
+		{"data/geo_area_requests.json", "geo_area_requests", "user_id = $1 ORDER BY created_at, id"},
 	}
 }
 

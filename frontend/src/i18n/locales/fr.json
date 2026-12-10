@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Modification planifiée impossible : {{label}}",
         "body": "{{reason}} Prévu : {{change}}."
+      },
+      "requestCreated": {
+        "title": "Nouvelle demande de zone",
+        "body": "Demandé : « {{name}} » avec {{features}}. Tu trouveras la demande sous Admin › Données."
+      },
+      "requestDeclined": {
+        "title": "Demande de zone refusée",
+        "body": "Ta demande « {{name}} » a été refusée.",
+        "bodyNote": "Ta demande « {{name}} » a été refusée. Remarque des administrateurs : {{note}}"
+      },
+      "requestApproved": {
+        "title": "Demande de zone acceptée : {{label}}",
+        "body": "Les administrateurs mettent la zone en place. Tu recevras une notification dès que les données seront prêtes.",
+        "bodyNote": "Les administrateurs mettent la zone en place. Tu recevras une notification dès que les données seront prêtes. Remarque des administrateurs : {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Zone demandée prête : {{label}}",
+        "body": "Les données de « {{label}} » sont en place et disponibles.",
+        "titleFailed": "Zone demandée non mise en place : {{label}}",
+        "bodyFailed": "Une erreur s'est produite lors de la mise en place de « {{label}} ». Contacte les administrateurs si besoin."
       }
     }
   },
@@ -10609,7 +10629,19 @@
       "removeLaterHint": "Par exemple pour un voyage : la zone est supprimée avec ses données cartographiques ce jour-là. D'ici là, tu peux l'abandonner dans la ligne de la zone.",
       "removalPlanned": "La suppression le {{date}} est planifiée.",
       "removalNotPlanned": "{{label}} a été ajoutée, mais sa suppression n'a pas été planifiée",
-      "addFailedAfterOthers": "Déjà ajoutées : {{labels}}. {{label}} n'a pas pu être ajoutée : {{reason}}"
+      "addFailedAfterOthers": "Déjà ajoutées : {{labels}}. {{label}} n'a pas pu être ajoutée : {{reason}}",
+      "requestTitle": "Accepter la demande",
+      "addForRequest": "Créer la zone et accepter la demande",
+      "addedForRequest": "Zone créée, demande acceptée",
+      "saveForRequest": "Enregistrer et accepter la demande",
+      "savedForRequest": "Zone enregistrée, demande acceptée",
+      "requestedRegion": "Région demandée : {{label}}",
+      "requestFrom": "Demande de {{user}}",
+      "requestExtends": "La région est déjà la zone « {{label}} ». Les fonctions demandées sont ajoutées ; après l'enregistrement, la demande lui est liée.",
+      "requestNote": "Note : {{note}}",
+      "requestNotOffered": "Non proposé : {{features}}. Ce serveur ne propose pas ces fonctions ; la zone ne les aura pas.",
+      "requestReply": "Remarque pour {{user}} (facultative)",
+      "prefillClampedRequest": "L'extrait demandé est plus grand que ce qu'une zone peut être. Il a été réduit à la taille autorisée autour de son centre. Déplace-le ou modifie-le si besoin."
     },
     "bboxPicker": {
       "mapLabel": "Carte pour dessiner l'extrait",
@@ -11090,7 +11122,117 @@
       "stopped": "Le calcul a été interrompu. La prochaine exécution le poursuit."
     },
     "prefillFeatureNotOffered_one": "Ce serveur ne propose pas la fonction « {{features}} ». Une nouvelle zone ne fournit donc pas ses données.",
-    "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données."
+    "prefillFeatureNotOffered_other": "Ce serveur ne propose pas ces fonctions : {{features}}. Une nouvelle zone ne fournit donc pas leurs données.",
+    "requests": {
+      "rectangle": "Extrait",
+      "bboxText": "de {{minLon}}, {{minLat}} à {{maxLon}}, {{maxLat}} (longitude, latitude)",
+      "status": {
+        "pending": "En attente",
+        "approved": "Acceptée",
+        "declined": "Refusée"
+      },
+      "button": "Demander une zone",
+      "section": {
+        "title": "Demander une zone",
+        "description": "Il te manque une zone pour tes analyses ou la planification d'itinéraires ? Demande-la aux administrateurs de ce serveur. Ils décident et mettent la zone en place.",
+        "pendingCount": "Demandes en attente : {{pending}} sur {{max}}",
+        "limitReached": "Tu as {{max}} demandes en attente. Retires-en une ou attends la décision des administrateurs avant d'en faire une autre.",
+        "disabled": "Les nouvelles demandes sont actuellement désactivées sur ce serveur.",
+        "listTitle": "Tes demandes",
+        "loadError": "Impossible de charger les demandes."
+      },
+      "list": {
+        "createdAt": "Demandée le {{date}}",
+        "decidedAt": "Décidée le {{date}}",
+        "features": "Fonctions : {{features}}",
+        "yourNote": "Ta note : {{note}}",
+        "decisionNote": "Remarque des administrateurs : {{note}}",
+        "approvedPreparing": "La zone « {{label}} » est en cours de mise en place.",
+        "approvedReady": "La zone « {{label}} » est en place.",
+        "approvedFailed": "La zone « {{label}} » n'a pas pu être mise en place. Les administrateurs peuvent réessayer ; contacte-les si besoin.",
+        "approvedNoArea": "Les administrateurs ont accepté la demande.",
+        "withdraw": "Retirer",
+        "withdrawLabel": "Retirer la demande pour {{name}}",
+        "withdrawn": "Demande retirée",
+        "withdrawFailed": "Impossible de retirer la demande."
+      },
+      "dialog": {
+        "title": "Demander une zone",
+        "intro": "Choisis une région dans la liste ou dessine l'extrait pour lequel tu as besoin de géodonnées. Les administrateurs décident, et tu recevras une notification.",
+        "note": "Note pour les administrateurs (facultative)",
+        "notePlaceholder": "Pourquoi as-tu besoin de ces données ?",
+        "noteHint": "Seuls les administrateurs voient l'extrait et la note.",
+        "submit": "Envoyer la demande",
+        "sent": "Demande envoyée",
+        "sentMessage": "Tu recevras une notification dès que les administrateurs auront décidé.",
+        "installed": "déjà une zone",
+        "present": "Cette zone a déjà : {{features}}. Demande au moins une fonction qui manque encore."
+      },
+      "errors": {
+        "limit": "Tu as déjà {{max}} demandes en attente. Retires-en une ou attends la décision des administrateurs.",
+        "duplicate": "Tu as déjà une demande en attente pour cette région ou cet extrait.",
+        "featuresAvailable": "Cette zone a déjà tout ce que tu as demandé : {{features}}. Choisis une fonction qui manque encore.",
+        "rate": "Tu as fait beaucoup de demandes au cours des dernières 24 heures. Réessaie plus tard.",
+        "disabled": "Les nouvelles demandes sont actuellement désactivées sur ce serveur.",
+        "notFound": "Cette demande n'existe plus.",
+        "notPending": "La demande a entre-temps été décidée ou retirée.",
+        "areaNotFound": "Cette zone n'existe plus ou est en cours de suppression. Choisis-en une autre.",
+        "noteTooLong": "La note est trop longue. Elle ne peut pas dépasser {{max}} caractères."
+      },
+      "admin": {
+        "title": "Demandes des utilisateurs",
+        "description": "Les utilisateurs peuvent demander des zones. En acceptant une demande, tu crées la zone correspondante ou tu complètes une zone existante.",
+        "enabledLabel": "Les utilisateurs peuvent demander des zones",
+        "enabledHint": "Si c'est désactivé, le bouton « Demander une zone » n'apparaît pas. Les demandes en attente restent en place.",
+        "enabledSaveFailed": "Impossible d'enregistrer le réglage.",
+        "filter": "Afficher",
+        "filterOptions": {
+          "pending": "En attente",
+          "approved": "Acceptées",
+          "declined": "Refusées",
+          "all": "Toutes"
+        },
+        "empty": "Aucune demande dans cette vue.",
+        "loadMore": "Charger plus",
+        "loadError": "Impossible de charger les demandes.",
+        "requester": "De {{user}}",
+        "requesterDeleted": "{{user}} (compte supprimé)",
+        "requestedAt": "le {{date}}",
+        "note": "Note : {{note}}",
+        "approve": "Accepter",
+        "approveLabel": "Accepter la demande de {{user}}",
+        "edit": "Modifier la zone",
+        "editLabel": "Modifier la zone pour la demande de {{user}}",
+        "link": "Lier à une zone",
+        "linkLabel": "Lier la demande de {{user}} à une zone",
+        "decline": "Refuser",
+        "declineLabel": "Refuser la demande de {{user}}",
+        "declineTitle": "Refuser la demande",
+        "declineMessage": "La demande de {{user}} pour {{name}} sera refusée. Rien ne sera créé.",
+        "declineMessageRectangle": "La demande de {{user}} pour l’extrait sera refusée. Rien ne sera créé.",
+        "declineNote": "Remarque pour {{user}} (facultative)",
+        "declineNoteHint": "La remarque apparaît dans la demande et dans la notification.",
+        "declineConfirm": "Refuser",
+        "declined": "Demande refusée",
+        "linkTitle": "Lier à une zone existante",
+        "linkMessage": "Accepte la demande de {{user}} sans créer de zone : choisis la zone qui la couvre déjà.",
+        "linkArea": "Zone",
+        "linkChoose": "Choisir une zone",
+        "linkNone": "Il n'y a pas encore de zone à laquelle lier la demande.",
+        "linkNote": "Remarque pour {{user}} (facultative)",
+        "linkConfirm": "Lier et accepter",
+        "linked": "Demande acceptée",
+        "decidedWithArea": "Acceptée, zone « {{label}} »",
+        "decidedNoArea": "Acceptée",
+        "declinedNote": "Remarque : {{note}}",
+        "gone": "La demande a entre-temps été décidée ou retirée. La liste est à jour.",
+        "goneNothingCreated": "La demande a entre-temps été décidée ou retirée. Aucune zone n'a été créée.",
+        "goneAreaSaved": "La zone est enregistrée. La demande a été tranchée ou retirée entre-temps et n'est pas liée.",
+        "linkFailedAreaSaved": "La zone est enregistrée, mais la demande n'a pas pu être liée.",
+        "rectangleInvalid": "L'extrait demandé n'est pas autorisé pour une zone. Refuse la demande, ou crée une zone adaptée avec « Ajouter une région » et lie-lui la demande.",
+        "needsSetup": "Les zones ne peuvent pas être créées pour le moment."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Tâches planifiées",

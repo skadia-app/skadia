@@ -1421,6 +1421,26 @@
       "plannedChangeFailed": {
         "title": "Planned change not possible: {{label}}",
         "body": "{{reason}} It was planned to {{change}}."
+      },
+      "requestCreated": {
+        "title": "New area request",
+        "body": "Requested: \"{{name}}\" with {{features}}. You can find the request under Admin › Data."
+      },
+      "requestDeclined": {
+        "title": "Area request declined",
+        "body": "Your request \"{{name}}\" was declined.",
+        "bodyNote": "Your request \"{{name}}\" was declined. Note from the admins: {{note}}"
+      },
+      "requestApproved": {
+        "title": "Area request approved: {{label}}",
+        "body": "The admins are setting up the area. You will get a notification as soon as the data is ready.",
+        "bodyNote": "The admins are setting up the area. You will get a notification as soon as the data is ready. Note from the admins: {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Requested area ready: {{label}}",
+        "body": "The data for \"{{label}}\" is set up and available now.",
+        "titleFailed": "Requested area not set up: {{label}}",
+        "bodyFailed": "An error occurred while setting up \"{{label}}\". Contact the admins if needed."
       }
     }
   },
@@ -10609,7 +10629,19 @@
       "removeLaterHint": "For a trip, for example: the area is removed with its map data on this day. Until then you can discard this in the area's row.",
       "removalPlanned": "The removal on {{date}} is planned.",
       "removalNotPlanned": "{{label}} was added, but its removal was not planned",
-      "addFailedAfterOthers": "Already added: {{labels}}. {{label}} could not be added: {{reason}}"
+      "addFailedAfterOthers": "Already added: {{labels}}. {{label}} could not be added: {{reason}}",
+      "requestTitle": "Approve request",
+      "addForRequest": "Create area and approve request",
+      "addedForRequest": "Area created, request approved",
+      "saveForRequest": "Save and approve request",
+      "savedForRequest": "Area saved, request approved",
+      "requestedRegion": "Requested region: {{label}}",
+      "requestFrom": "Request from {{user}}",
+      "requestExtends": "The region is the area \"{{label}}\" already. The requested functions are added; after saving, the request is linked to it.",
+      "requestNote": "Note: {{note}}",
+      "requestNotOffered": "Not offered: {{features}}. This server does not offer these functions; the area will lack them.",
+      "requestReply": "Note for {{user}} (optional)",
+      "prefillClampedRequest": "The requested section is larger than an area may be. It has been reduced to the allowed size around its centre. Move or change it as needed."
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
@@ -11090,7 +11122,117 @@
       "stopped": "Computing them was interrupted. The next run continues it."
     },
     "prefillFeatureNotOffered_one": "This server does not offer the function “{{features}}”. A new area therefore does not provide its data.",
-    "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data."
+    "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data.",
+    "requests": {
+      "rectangle": "Section",
+      "bboxText": "from {{minLon}}, {{minLat}} to {{maxLon}}, {{maxLat}} (longitude, latitude)",
+      "status": {
+        "pending": "Open",
+        "approved": "Approved",
+        "declined": "Declined"
+      },
+      "button": "Request an area",
+      "section": {
+        "title": "Request an area",
+        "description": "Missing an area for your analyses or route planning? Ask the admins of this server for it. They decide and set the area up.",
+        "pendingCount": "Open requests: {{pending}} of {{max}}",
+        "limitReached": "You have {{max}} open requests. Withdraw one or wait for the admins to decide before you make another.",
+        "disabled": "New requests are currently turned off on this server.",
+        "listTitle": "Your requests",
+        "loadError": "The requests could not be loaded."
+      },
+      "list": {
+        "createdAt": "Requested on {{date}}",
+        "decidedAt": "Decided on {{date}}",
+        "features": "Functions: {{features}}",
+        "yourNote": "Your note: {{note}}",
+        "decisionNote": "Note from the admins: {{note}}",
+        "approvedPreparing": "The area \"{{label}}\" is being set up.",
+        "approvedReady": "The area \"{{label}}\" is set up.",
+        "approvedFailed": "The area \"{{label}}\" could not be set up. The admins can try again; contact them if needed.",
+        "approvedNoArea": "The admins approved the request.",
+        "withdraw": "Withdraw",
+        "withdrawLabel": "Withdraw the request for {{name}}",
+        "withdrawn": "Request withdrawn",
+        "withdrawFailed": "The request could not be withdrawn."
+      },
+      "dialog": {
+        "title": "Request an area",
+        "intro": "Choose a region from the list or draw the section you need geodata for. The admins decide on it, and you will get a notification.",
+        "note": "Note for the admins (optional)",
+        "notePlaceholder": "What do you need the data for?",
+        "noteHint": "Only the admins see the section and the note.",
+        "submit": "Send request",
+        "sent": "Request sent",
+        "sentMessage": "You will get a notification as soon as the admins have decided.",
+        "installed": "already an area",
+        "present": "This area already has: {{features}}. Request at least one function that is still missing."
+      },
+      "errors": {
+        "limit": "You already have {{max}} open requests. Withdraw one or wait for the admins to decide.",
+        "duplicate": "You already have an open request for this region or section.",
+        "featuresAvailable": "This area already has everything you requested: {{features}}. Choose a function that is still missing.",
+        "rate": "You have made a lot of requests in the last 24 hours. Try again later.",
+        "disabled": "New requests are currently turned off on this server.",
+        "notFound": "The request no longer exists.",
+        "notPending": "The request has been decided or withdrawn in the meantime.",
+        "areaNotFound": "This area no longer exists or is being removed. Choose another one.",
+        "noteTooLong": "The note is too long. It may have at most {{max}} characters."
+      },
+      "admin": {
+        "title": "Requests from users",
+        "description": "Users can request areas. When you approve a request, you create the matching area or extend an existing one.",
+        "enabledLabel": "Users may request areas",
+        "enabledHint": "When this is off, there is no \"Request an area\" button. Open requests stay as they are.",
+        "enabledSaveFailed": "The setting could not be saved.",
+        "filter": "Show",
+        "filterOptions": {
+          "pending": "Open",
+          "approved": "Approved",
+          "declined": "Declined",
+          "all": "All"
+        },
+        "empty": "No requests in this view.",
+        "loadMore": "Load more",
+        "loadError": "The requests could not be loaded.",
+        "requester": "From {{user}}",
+        "requesterDeleted": "{{user}} (account deleted)",
+        "requestedAt": "on {{date}}",
+        "note": "Note: {{note}}",
+        "approve": "Approve",
+        "approveLabel": "Approve the request from {{user}}",
+        "edit": "Edit area",
+        "editLabel": "Edit the area for the request from {{user}}",
+        "link": "Link to an area",
+        "linkLabel": "Link the request from {{user}} to an area",
+        "decline": "Decline",
+        "declineLabel": "Decline the request from {{user}}",
+        "declineTitle": "Decline request",
+        "declineMessage": "The request from {{user}} for {{name}} will be declined. Nothing is created.",
+        "declineMessageRectangle": "The request from {{user}} for the section will be declined. Nothing is created.",
+        "declineNote": "Note for {{user}} (optional)",
+        "declineNoteHint": "The note appears in the request and in the notification.",
+        "declineConfirm": "Decline",
+        "declined": "Request declined",
+        "linkTitle": "Link to an existing area",
+        "linkMessage": "Approves the request from {{user}} without creating an area: choose the area that already covers it.",
+        "linkArea": "Area",
+        "linkChoose": "Choose an area",
+        "linkNone": "There is no area yet that the request could be linked to.",
+        "linkNote": "Note for {{user}} (optional)",
+        "linkConfirm": "Link and approve",
+        "linked": "Request approved",
+        "decidedWithArea": "Approved, area \"{{label}}\"",
+        "decidedNoArea": "Approved",
+        "declinedNote": "Note: {{note}}",
+        "gone": "The request has been decided or withdrawn in the meantime. The list is up to date.",
+        "goneNothingCreated": "The request has been decided or withdrawn in the meantime. No area was created.",
+        "goneAreaSaved": "The area is saved. The request was decided or withdrawn meanwhile and is not linked.",
+        "linkFailedAreaSaved": "The area is saved, but the request could not be linked.",
+        "rectangleInvalid": "The requested section is not allowed for an area. Decline the request, or create a suitable area with \"Add region\" and link the request to it.",
+        "needsSetup": "Areas cannot be created right now."
+      }
+    }
   },
   "workshopTasks": {
     "title": "Scheduled tasks",

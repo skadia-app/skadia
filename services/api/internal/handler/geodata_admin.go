@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -56,6 +57,12 @@ type GeodataHandler struct {
 	Replication geodata.ReplicationProber
 	// CheckDisk is the disk check of plans; nil: tasks.CheckDisk.
 	CheckDisk func(ctx context.Context, need tasks.DiskNeed) tasks.DiskCheck
+	// FirstRunChecks are the checks of features other tasks serve that
+	// geodata.reconcile applies before it tells a requester that the area
+	// finished its first run (ReconcileConfig.FirstRunChecks); the request
+	// lists derive the state of a linked area with them. nil: reconcile
+	// work only.
+	FirstRunChecks []geodata.FirstRunCheck
 	// RequestRun asks for a run of geodata.reconcile after an admin action;
 	// nil: a manual request through the process-wide engine.
 	RequestRun func(ctx context.Context) error
@@ -124,6 +131,19 @@ func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Delete("/geodata/cleanup-intermediate", g.WithdrawCleanupIntermediate)
 	r.Get("/geodata/defaults", g.GetDefaults)
 	r.Put("/geodata/defaults", g.PutDefaults)
+	r.Get("/geodata/requests", g.ListRequests)
+	r.Post("/geodata/requests/{id}/approve", g.ApproveRequest)
+	r.Post("/geodata/requests/{id}/decline", g.DeclineRequest)
+}
+
+// UserRoutes registers the routes every signed-in user reaches on r, the
+// router of /api/v1 (session only: not registered for API keys).
+func (g *GeodataHandler) UserRoutes(r chi.Router) {
+	r.Get("/geodata/areas", g.ListAvailableAreas)
+	r.Get("/geodata/catalog", g.ListRequestableRegions)
+	r.Get("/geodata/requests", g.ListOwnRequests)
+	r.Post("/geodata/requests", g.CreateOwnRequest)
+	r.Delete("/geodata/requests/{id}", g.WithdrawOwnRequest)
 }
 
 func (g *GeodataHandler) now() time.Time {
@@ -265,6 +285,13 @@ func writeGeodataError(w http.ResponseWriter, r *http.Request, err error) {
 			map[string]any{"category": ce.Category})
 		return
 	}
+	if re, ok := errors.AsType[*geodata.RequestRateError](err); ok {
+		retryAfter := int(re.RetryAfter.Seconds())
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		httputil.WriteMachineError(w, http.StatusTooManyRequests, geodataErrRequestRate, re.Error(),
+			map[string]any{"max_per_day": geodata.MaxAreaRequestsPerDay, "retry_after": retryAfter})
+		return
+	}
 	type mapping struct {
 		target error
 		status int
@@ -281,6 +308,12 @@ func writeGeodataError(w http.ResponseWriter, r *http.Request, err error) {
 		{geodata.ErrNothingToBuild, http.StatusUnprocessableEntity, geodataErrNothingToBuild},
 		{geodata.ErrUnknownRegion, http.StatusUnprocessableEntity, geodataErrUnknownRegion},
 		{geodata.ErrInvalidArea, http.StatusUnprocessableEntity, geodataErrInvalidArea},
+		{geodata.ErrRequestNotFound, http.StatusNotFound, geodataErrRequestNotFound},
+		{geodata.ErrRequestNotPending, http.StatusConflict, geodataErrRequestNotPending},
+		{geodata.ErrRequestLimit, http.StatusConflict, geodataErrRequestLimit},
+		{geodata.ErrRequestRate, http.StatusTooManyRequests, geodataErrRequestRate},
+		{geodata.ErrRequestDuplicate, http.StatusConflict, geodataErrRequestDuplicate},
+		{geodata.ErrRequestAreaMissing, http.StatusUnprocessableEntity, geodataErrAreaNotFound},
 	} {
 		if errors.Is(err, m.target) {
 			httputil.WriteMachineError(w, m.status, m.code, err.Error(), nil)
@@ -340,6 +373,87 @@ type GeodataCatalogEntry struct {
 	SourceMissing bool `json:"source_missing"`
 }
 
+// installedRegionIDs maps the ids of the areas: a catalogue region is
+// installed when an area has its id.
+func installedRegionIDs(areas []geodata.Area) map[string]bool {
+	installed := make(map[string]bool, len(areas))
+	for _, a := range areas {
+		installed[a.ID] = true
+	}
+	return installed
+}
+
+// regionISO is the ISO codes of a region, never nil (it is a JSON array).
+func regionISO(reg osm.Region) []string {
+	if reg.ISO == nil {
+		return []string{}
+	}
+	return reg.ISO
+}
+
+// GeodataUserCatalogEntry is a catalogue region as signed-in users see it
+// when they pick one to request: no download size and no source state.
+type GeodataUserCatalogEntry struct {
+	ID string `json:"id"`
+	// Label is the default label of an area of this region.
+	Label string `json:"label"`
+	// Name is the upstream name.
+	Name string `json:"name"`
+	// Continent is the id of the top-level ancestor.
+	Continent string `json:"continent"`
+	// Parent is the id of the parent ("" at the top level).
+	Parent string          `json:"parent"`
+	Class  osm.RegionClass `json:"class"`
+	ISO    []string        `json:"iso"`
+	BBox   geodata.BBox    `json:"bbox"`
+	// Installed marks a region that is an area already; users see this in
+	// GET /geodata/areas as well.
+	Installed bool `json:"installed"`
+	// AreaFeatures are the features that area has or is being prepared
+	// for (empty when the region is no area, or its area is being
+	// removed): a request must ask for at least one other.
+	AreaFeatures []string `json:"area_features"`
+}
+
+// ListRequestableRegions returns the catalogue regions a user can ask for:
+// those that still exist upstream, marking the ones that are areas already
+// with the features of that area.
+// GET /api/v1/geodata/catalog
+func (g *GeodataHandler) ListRequestableRegions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := httputil.RequireUserID(w, r); !ok || !g.ready(w) {
+		return
+	}
+	areas, err := geodata.ListAreas(r.Context(), g.DB)
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	installed := installedRegionIDs(areas)
+	// Features of an area being removed do not count (as for a request).
+	features := make(map[string][]string, len(areas))
+	for _, a := range areas {
+		if !a.HasOp(geodata.OpDelete) {
+			features[a.ID] = geodata.FeatureStrings(geodata.SortFeatures(a.Features))
+		}
+	}
+	out := make([]GeodataUserCatalogEntry, 0, len(osm.Regions))
+	for _, reg := range osm.Regions {
+		if reg.SourceMissing {
+			continue
+		}
+		fs := features[reg.ID]
+		if fs == nil {
+			fs = []string{}
+		}
+		out = append(out, GeodataUserCatalogEntry{
+			ID: reg.ID, Label: reg.Label, Name: reg.Name, Continent: reg.Continent, Parent: reg.Parent,
+			Class: reg.Class, ISO: regionISO(reg), BBox: geodata.RegionBBox(reg), Installed: installed[reg.ID],
+			AreaFeatures: fs,
+		})
+	}
+	httputil.WriteJSON(w, http.StatusOK, out)
+}
+
 // GetCatalog returns the catalogue regions, marking those that are areas
 // and those that can no longer be added (source_missing). The size is the
 // remembered size of the source file when one is known, else the
@@ -360,10 +474,7 @@ func (g *GeodataHandler) GetCatalog(w http.ResponseWriter, r *http.Request) {
 		writeGeodataError(w, r, err)
 		return
 	}
-	installed := make(map[string]bool, len(areas))
-	for _, a := range areas {
-		installed[a.ID] = true
-	}
+	installed := installedRegionIDs(areas)
 	sizes := make(map[string]int64, len(sources))
 	for _, s := range sources {
 		if s.SizeBytes != nil && *s.SizeBytes > 0 {
@@ -372,13 +483,9 @@ func (g *GeodataHandler) GetCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]GeodataCatalogEntry, 0, len(osm.Regions))
 	for _, reg := range osm.Regions {
-		iso := reg.ISO
-		if iso == nil {
-			iso = []string{}
-		}
 		e := GeodataCatalogEntry{
 			ID: reg.ID, Label: reg.Label, Name: reg.Name, Continent: reg.Continent, Parent: reg.Parent,
-			Class: reg.Class, ISO: iso, BBox: geodata.RegionBBox(reg),
+			Class: reg.Class, ISO: regionISO(reg), BBox: geodata.RegionBBox(reg),
 			SizeMB: reg.SizeMB, Installed: installed[reg.ID], SourceMissing: reg.SourceMissing,
 		}
 		if b, ok := sizes[reg.ID]; ok {
@@ -449,6 +556,12 @@ type createAreaRequest struct {
 	Categories      *[]string     `json:"categories"`
 	AutoUpdate      *bool         `json:"auto_update"`
 	IgnoreDiskCheck bool          `json:"ignore_disk_check"`
+	// RequestID approves this pending area request with the new area in
+	// the same transaction.
+	RequestID string `json:"request_id"`
+	// RequestNote is the optional note to the requester with that
+	// approval.
+	RequestNote string `json:"request_note"`
 }
 
 // offeredRegion returns the catalogue region an add names. A region that
@@ -477,7 +590,10 @@ func (g *GeodataHandler) missingBBox() error {
 // POST /api/v1/admin/geodata/areas → 201 Area (a rectangle's also carries
 // warnings, the source choice's plan warnings); 409 id exists or adoption
 // pending; 422 rules (bbox_invalid, no_source, unknown_region, the feature
-// and category codes).
+// and category codes). With request_id the area approves that request in
+// the same transaction, with request_note as the note to the requester:
+// 404 request_not_found, 409 request_not_pending, 422 note_too_long
+// (nothing is created).
 func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -529,6 +645,11 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 		cats = *req.Categories
 	}
 	opts := geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck}
+	var approve *geodata.RequestApproval
+	if req.RequestID != "" {
+		approve = &geodata.RequestApproval{RequestID: req.RequestID, AdminID: middleware.GetUserID(r.Context()),
+			Note: req.RequestNote}
+	}
 	if req.Kind == geodata.AreaKindBBox {
 		if req.BBox == nil {
 			writeGeodataError(w, r, g.missingBBox())
@@ -536,6 +657,7 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 		}
 		a, warns, err := geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
 			Label: req.Label, BBox: *req.BBox, Features: fs, Categories: cats, AutoUpdate: autoUpdate,
+			Approve: approve,
 		}, g.maxBBoxSqDeg(), opts)
 		if err != nil {
 			writeGeodataError(w, r, err)
@@ -550,7 +672,7 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	a, err := geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
 		ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
 		Features: fs, Categories: cats, AutoUpdate: autoUpdate,
-		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
+		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}}, Approve: approve,
 	}, opts)
 	if err != nil {
 		writeGeodataError(w, r, err)

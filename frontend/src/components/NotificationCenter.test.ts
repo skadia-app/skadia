@@ -262,4 +262,55 @@ describe('localizeNotification', () => {
       body: 'Dieser Server bietet „Routenplanung mit Vorschlägen (BadRouter)“ nicht an. Geplant war: Routenplanung mit Vorschlägen (BadRouter) hinzufügen.',
     })
   })
+  it('renders the notifications about area requests with their region, area and note', () => {
+    const declined: NotificationItem = {
+      id: 'n-request-declined',
+      category: 'geodata',
+      title: 'Gebietsanfrage abgelehnt',
+      read: false,
+      created_at: '2026-12-09T00:00:00Z',
+      data: {
+        key: 'notifications.geodata.requestDeclined',
+        params: {
+          request_id: 'r1',
+          kind: 'bbox',
+          region_id: null,
+          iso: [],
+          label: '',
+          features: ['osm_data'],
+          note: 'Zu groß',
+        },
+      },
+    }
+    expect(localizeNotification(declined)).toEqual({
+      title: 'Gebietsanfrage abgelehnt',
+      body: 'Deine Anfrage „Ausschnitt“ wurde abgelehnt. Hinweis der Admins: Zu groß',
+    })
+
+    const approved: NotificationItem = {
+      ...declined,
+      id: 'n-request-approved',
+      title: 'Gebietsanfrage angenommen: Mein Gebiet',
+      data: {
+        key: 'notifications.geodata.requestApproved',
+        params: {
+          request_id: 'r1',
+          kind: 'bbox',
+          region_id: null,
+          iso: [],
+          label: '',
+          features: ['osm_data'],
+          note: '',
+          area: {
+            label: 'Mein Gebiet',
+            kind: 'bbox',
+            region_id: null,
+            iso: [],
+            label_default: true,
+          },
+        },
+      },
+    }
+    expect(localizeNotification(approved).title).toBe('Gebietsanfrage angenommen: Mein Gebiet')
+  })
 })

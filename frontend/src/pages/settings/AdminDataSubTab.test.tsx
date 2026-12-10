@@ -12,6 +12,7 @@ import {
   CATALOG,
   capabilitiesWith,
   emptyPlanArea,
+  makeAdminRequest,
   defaultsWithPolicy,
   storageWithCleanup,
   makeArea,
@@ -39,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   suggestions: [] as unknown[],
   planChange: vi.fn(),
   discard: vi.fn(),
+  requests: [] as unknown[],
+  create: vi.fn(),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
@@ -55,11 +58,16 @@ vi.mock('@/api/geodata', async importOriginal => ({
   deleteGeoArea: mocks.remove,
   planGeoAreaChange: mocks.planChange,
   discardGeoPlannedChange: mocks.discard,
+  fetchAdminGeoAreaRequests: vi.fn(async () => ({ requests: mocks.requests, next_cursor: null })),
+  createGeoArea: mocks.create,
 }))
 
 vi.mock('@/api/adminSettings', () => ({
   getAdminSettings: vi.fn(async () => ({
-    geodata: { max_bbox_sq_deg: { value: '25', source: 'default' } },
+    geodata: {
+      max_bbox_sq_deg: { value: '25', source: 'default' },
+      requests_enabled: { value: 'false', source: 'default' },
+    },
   })),
   putAdminSettings: mocks.putSettings,
 }))
@@ -184,6 +192,9 @@ describe('AdminDataSubTab', () => {
     mocks.planChange.mockResolvedValue({ id: 'pc-1', run_at: '2099-07-14T22:00:00Z', delete: true })
     mocks.discard.mockReset()
     mocks.discard.mockResolvedValue(undefined)
+    mocks.requests = []
+    mocks.create.mockReset()
+    mocks.create.mockImplementation(async () => makeArea())
     mocks.putDefaults.mockReset()
     mocks.putDefaults.mockImplementation(async (u: object) => ({ ...defaultsWithPolicy(), ...u }))
   })
@@ -880,5 +891,101 @@ describe('AdminDataSubTab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Region hinzufügen' }))
     expect(await screen.findByRole('checkbox', { name: /^Routenplanung \(BRouter\)/ })).toBeChecked()
     expect(screen.queryByRole('checkbox', { name: /^Kartendaten/ })).not.toBeInTheDocument()
+  })
+  describe('area requests of the users', () => {
+    it('lists the open requests in their own section', async () => {
+      mocks.requests = [makeAdminRequest({ note: 'For my tours' })]
+      render(<AdminDataSubTab />, { wrapper })
+      expect(await screen.findByRole('heading', { name: 'Anfragen von Nutzern' })).toBeInTheDocument()
+      expect(await screen.findByText('Notiz: For my tours')).toBeInTheDocument()
+      expect(screen.getByRole('switch', { name: 'Nutzer dürfen Gebiete anfragen' })).toBeInTheDocument()
+    })
+
+    it('opens the area dialog on the requested catalogue region and creates the area with the request id', async () => {
+      mocks.catalog = CATALOG
+      mocks.requests = [
+        makeAdminRequest({
+          kind: 'catalog',
+          region_id: 'region-b',
+          region_label: 'Region B',
+          bbox: null,
+          features: ['osm_data'],
+          note: 'For my tours',
+        }),
+      ]
+      mocks.create.mockImplementation(async () => makeArea({ id: 'region-b', label: 'Region B' }))
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Anfrage von alex annehmen' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByRole('heading', { name: 'Anfrage annehmen' })).toBeInTheDocument()
+      expect(within(dialog).getByText('Anfrage von alex')).toBeInTheDocument()
+      expect(within(dialog).getByText('Notiz: For my tours')).toBeInTheDocument()
+      expect(await within(dialog).findByText('Angefragte Region: Region B')).toBeInTheDocument()
+      const add = within(dialog).getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      await waitFor(() => expect(add).toBeEnabled(), { timeout: 3000 })
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          kind: 'catalog',
+          region_id: 'region-b',
+          features: ['osm_data'],
+          request_id: 'req-1',
+        }),
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    it('opens the area a requested region is already, with the requested functions added', async () => {
+      mocks.areas = [makeArea({ region_id: 'region-a' })]
+      mocks.requests = [
+        makeAdminRequest({
+          kind: 'catalog',
+          region_id: 'region-a',
+          region_label: 'Region A',
+          bbox: null,
+          features: ['coverage'],
+        }),
+      ]
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Gebiet für die Anfrage von alex bearbeiten' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByRole('heading', { name: 'Anfrage annehmen' })).toBeInTheDocument()
+      expect(within(dialog).getByText(/Die Region ist schon das Gebiet „Region A“/)).toBeInTheDocument()
+      expect(within(dialog).getByRole('checkbox', { name: /^Umgebungsdaten/ })).toBeChecked()
+      expect(within(dialog).getByRole('button', { name: 'Speichern und Anfrage annehmen' })).toBeInTheDocument()
+    })
+
+    it('opens a requested rectangle on the rectangle tab, cut to the allowed size and named as requested', async () => {
+      mocks.requests = [
+        makeAdminRequest({ bbox: { min_lon: 0, min_lat: 40, max_lon: 10, max_lat: 44 }, features: ['osm_data'] }),
+      ]
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Anfrage von alex annehmen' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByRole('note')).toHaveTextContent(/^Der angefragte Ausschnitt ist größer/)
+      expect(within(dialog).getByTestId('bbox-picker')).toBeInTheDocument()
+      expect(within(dialog).queryByRole('tablist')).not.toBeInTheDocument()
+    })
+
+    it('opens nothing and says so when the requested rectangle cannot be an area', async () => {
+      mocks.requests = [makeAdminRequest({ bbox: { min_lon: 10, min_lat: 46, max_lon: 10.01, max_lat: 46.01 } })]
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Anfrage von alex annehmen' }))
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'warning',
+          title: expect.stringMatching(/^Der angefragte Ausschnitt ist für ein Gebiet nicht zulässig/),
+        }),
+      )
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
+    it('cannot approve while the existing geodata is being taken over', async () => {
+      mocks.storage = { ...storage, adopted: false }
+      mocks.requests = [makeAdminRequest()]
+      render(<AdminDataSubTab />, { wrapper })
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Anfrage von alex annehmen' })).toBeDisabled())
+    })
   })
 })
