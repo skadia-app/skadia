@@ -11089,7 +11089,8 @@
         "add": "aggiungere {{features}}",
         "remove": "rimuovere {{features}}",
         "autoUpdateOn": "attivare gli aggiornamenti automatici",
-        "autoUpdateOff": "disattivare gli aggiornamenti automatici"
+        "autoUpdateOff": "disattivare gli aggiornamenti automatici",
+        "offlineDetail": "impostare il livello di dettaglio della mappa offline sul livello {{zoom}}"
       },
       "dialogTitle": "Pianifica una modifica – {{label}}",
       "intro": "La modifica viene eseguita in un giorno successivo, ad esempio alla fine di un viaggio. Fino ad allora puoi scartarla nella riga della zona.",
