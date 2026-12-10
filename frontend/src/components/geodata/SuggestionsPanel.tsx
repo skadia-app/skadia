@@ -4,10 +4,9 @@
 // that area), and a rectangle around the admin's own activities there. The
 // list is computed on the server and can take a while, so the section loads
 // in the background and opens by itself once it has suggestions or failed.
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight } from 'lucide-react'
 import {
   GEODATA_SUGGESTIONS_KEY,
   GEO_SUGGESTIONS_TIMEOUT,
@@ -16,6 +15,7 @@ import {
   fetchGeodataSuggestions,
   geodataApiErrorCode,
 } from '@/api/geodata'
+import Collapsible from './Collapsible'
 import { fitPrefillRectangle } from './AreaDialog'
 import { BBOX_MAX_LAT, BBOX_MAX_LON, ceilCoordinate, floorCoordinate } from './BBoxPicker'
 import { regionName } from './geodataLabels'
@@ -121,7 +121,6 @@ function SuggestionRow({
 
 export default function SuggestionsPanel(props: SuggestionsPanelProps) {
   const { t } = useTranslation()
-  const contentId = useId()
   // null: not toggled yet, the section opens by itself once it has
   // suggestions or its computation failed (the failure and the retry are
   // inside; a closed section would hide them).
@@ -139,53 +138,41 @@ export default function SuggestionsPanel(props: SuggestionsPanelProps) {
   const timedOut = query.isError && geodataApiErrorCode(query.error) === GEO_SUGGESTIONS_TIMEOUT
 
   return (
-    <section className="rounded-xl border border-neutral-200 dark:border-neutral-800">
-      <button
-        type="button"
-        className="flex w-full items-center gap-1.5 px-4 py-3 text-left text-sm font-medium text-neutral-800 dark:text-neutral-200 cursor-pointer"
-        aria-expanded={open}
-        aria-controls={contentId}
-        onClick={() => setToggled(!open)}
-      >
-        {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
-        {t('geodata.suggestions.title')}
-        {suggestions.length > 0 && (
+    <Collapsible
+      title={t('geodata.suggestions.title')}
+      badge={
+        suggestions.length > 0 ? (
           <span className="font-normal text-neutral-500 dark:text-neutral-400">({suggestions.length})</span>
-        )}
-      </button>
-      <div id={contentId} hidden={!open} className="space-y-2 px-4 pb-4">
-        {open && (
-          <>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.suggestions.description')}</p>
-            {query.isPending ? (
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.suggestions.loading')}</p>
-            ) : query.isError ? (
-              <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
-                {timedOut ? t('geodata.suggestions.timeout') : t('geodata.suggestions.loadError')}{' '}
-                <button
-                  type="button"
-                  className={linkButtonClass}
-                  disabled={query.isFetching}
-                  onClick={() => void query.refetch()}
-                >
-                  {t('geodata.actions.retry')}
-                </button>
-              </p>
-            ) : suggestions.length === 0 ? (
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.suggestions.empty')}</p>
-            ) : (
-              <ul
-                aria-label={t('geodata.suggestions.title')}
-                className="divide-y divide-neutral-200 dark:divide-neutral-800"
-              >
-                {suggestions.map(s => (
-                  <SuggestionRow key={s.region_id} suggestion={s} {...props} />
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </div>
-    </section>
+        ) : undefined
+      }
+      open={open}
+      onOpenChange={setToggled}
+      contentClassName="space-y-2 px-4 pb-4"
+    >
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.suggestions.description')}</p>
+      {query.isPending ? (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.suggestions.loading')}</p>
+      ) : query.isError ? (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {timedOut ? t('geodata.suggestions.timeout') : t('geodata.suggestions.loadError')}{' '}
+          <button
+            type="button"
+            className={linkButtonClass}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t('geodata.actions.retry')}
+          </button>
+        </p>
+      ) : suggestions.length === 0 ? (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.suggestions.empty')}</p>
+      ) : (
+        <ul aria-label={t('geodata.suggestions.title')} className="divide-y divide-neutral-200 dark:divide-neutral-800">
+          {suggestions.map(s => (
+            <SuggestionRow key={s.region_id} suggestion={s} {...props} />
+          ))}
+        </ul>
+      )}
+    </Collapsible>
   )
 }

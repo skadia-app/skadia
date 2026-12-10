@@ -3,11 +3,11 @@
 // next scheduled update, free space, and the collapsible sections
 // Statistik, Dienste, Server-Standard, Daten ohne Gebiet, Höhendaten-Details and
 // Experten-Aktionen.
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import { AlertTriangle, Plus } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
@@ -20,6 +20,7 @@ import AreaDialog, {
 } from '@/components/geodata/AreaDialog'
 import AreaRequestsAdmin, { requestRegionArea, requesterName } from '@/components/geodata/AreaRequestsAdmin'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
+import Collapsible from '@/components/geodata/Collapsible'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
 import PlanPreview from '@/components/geodata/PlanPreview'
 import LandmarksStatus from '@/components/geodata/LandmarksStatus'
@@ -95,30 +96,6 @@ const ACTIVE_POLL_MS = 15_000
 const primaryButtonClass =
   'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
 const linkButtonClass = 'underline underline-offset-2 cursor-pointer hover:text-neutral-800 dark:hover:text-neutral-200'
-
-// ── Collapsible section ──────────────────────────────────────────────────────
-
-function Collapsible({ title, children }: { title: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const contentId = useId()
-  return (
-    <section className="rounded-xl border border-neutral-200 dark:border-neutral-800">
-      <button
-        type="button"
-        className="flex w-full items-center gap-1.5 px-4 py-3 text-left text-sm font-medium text-neutral-800 dark:text-neutral-200 cursor-pointer"
-        aria-expanded={open}
-        aria-controls={contentId}
-        onClick={() => setOpen(o => !o)}
-      >
-        {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
-        {title}
-      </button>
-      <div id={contentId} hidden={!open} className="space-y-3 px-4 pb-4">
-        {open && children}
-      </div>
-    </section>
-  )
-}
 
 function StatisticsContent() {
   const { t } = useTranslation()
