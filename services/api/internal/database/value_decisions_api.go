@@ -114,6 +114,29 @@ type ActivityValueMetric struct {
 	// DEMAvailability (elevation only) says whether the elevation model can
 	// be selected; set by the API handler.
 	DEMAvailability *DEMAvailability `json:"dem_availability,omitempty"`
+	// Preliminary is the assessment a re-check would store for a metric
+	// that was never checked (no decision row, e.g. an activity imported
+	// before the check existed): the planned verdict, reason and
+	// suggestion of the current check result under the user's
+	// auto-correction setting and the recording device's value rules
+	// (the same plan the write path stores). It is set only when that
+	// plan would open a review item (a shown hint or a new automatic or
+	// device-rule decision) with verdict impossible,
+	// impossible_unverified or notable; null otherwise, with a stored
+	// row, and without a check result. Verdict, ReasonCode and
+	// ReasonParams stay those of the stored row; nothing is written.
+	Preliminary *ActivityValuePreliminary `json:"preliminary"`
+}
+
+// ActivityValuePreliminary is the unsaved assessment of a metric without a
+// decision row (ActivityValueMetric.Preliminary).
+type ActivityValuePreliminary struct {
+	Verdict      valuecheck.Verdict `json:"verdict"`
+	ReasonCode   string             `json:"reason_code"`
+	ReasonParams map[string]float64 `json:"reason_params,omitempty"`
+	// Suggested is the candidate the hint would offer to apply
+	// (valuecheck.SuggestedSource); null when nothing can be suggested.
+	Suggested *ActivityValueSuggestion `json:"suggested"`
 }
 
 // ActivityValueSuggestion is the source a hint offers to apply, with the
@@ -234,7 +257,7 @@ func buildActivityValueCheck(p preparedTotals, now time.Time) *ActivityValueChec
 		if !row.Exists || !row.sameContent(st.newRow(m, mp, p.Checked, now)) {
 			stale = true
 		}
-		*out.Metric(m) = valueMetricState(st, m, row, p.Result)
+		*out.Metric(m) = valueMetricState(st, m, row, mp, p.Result)
 	}
 	out.Stale = stale
 	return out
@@ -252,10 +275,14 @@ func columnsEqual(a, b totalsColumns) bool {
 		a.ElevationSource == b.ElevationSource
 }
 
-func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, res *valuecheck.Result) ActivityValueMetric {
+// valueMetricState builds the state of metric m from its stored row, its
+// plan mp (what a re-check would store now) and the check result res (nil
+// without a check).
+func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, mp *metricPlan, res *valuecheck.Result) ActivityValueMetric {
 	out := ActivityValueMetric{EffectiveSource: valuecheck.SourceFile, Candidates: []valuecheck.Candidate{}}
 	if res != nil {
 		mr := resultMetric(res, m)
+		out.Preliminary = preliminaryAssessment(row, mp, mr)
 		e := mr.Eligibility
 		out.Eligibility = &e
 		if mr.Candidates != nil {
@@ -300,6 +327,31 @@ func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, res *va
 	out.ReviewState = nullString(row.ReviewState)
 	out.AcknowledgedAt = row.AcknowledgedAt
 	out.Version = row.Version
+	return out
+}
+
+// preliminaryAssessment is the assessment a re-check would store for a
+// metric without a decision row (ActivityValueMetric.Preliminary), taken
+// from the metric's plan: nil with a row, without a checked plan, for a
+// plan that opens no review item (a hidden or no hint) and for a verdict
+// other than impossible, impossible_unverified or notable.
+func preliminaryAssessment(row valueRow, mp *metricPlan, mr *valuecheck.MetricResult) *ActivityValuePreliminary {
+	if row.Exists || mp == nil || !mp.Checked || mp.Review != valueReviewOpen {
+		return nil
+	}
+	switch mp.Verdict {
+	case valuecheck.VerdictImpossible, valuecheck.VerdictImpossibleUnverified, valuecheck.VerdictNotable:
+	default:
+		return nil
+	}
+	out := &ActivityValuePreliminary{
+		Verdict:      mp.Verdict,
+		ReasonCode:   mp.ReasonCode,
+		ReasonParams: cloneParams(mp.ReasonParams),
+	}
+	if src, sib, ok := valuecheck.SuggestedSource(*mr); ok {
+		out.Suggested = &ActivityValueSuggestion{Source: src, SourceActivityID: sib}
+	}
 	return out
 }
 
