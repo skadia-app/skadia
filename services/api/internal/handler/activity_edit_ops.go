@@ -849,15 +849,18 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	}
 
 	// Create the new activity for part 2 by copying the original's
-	// properties. The governed totals of the INSERT are its initial values;
-	// applyWindowTotals stores them as file values below.
+	// properties, including the check inputs that come from the recording
+	// (flags, recording device and, below, its sensors), so both parts are
+	// checked alike. The governed totals of the INSERT are its initial
+	// values; applyWindowTotals stores them as file values below.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO activities (
 			id, user_id,
 			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
 			fit_sport_id, fit_sub_sport_id,
 			title, description,
-			is_indoor, is_electric,
+			is_indoor, is_electric, is_virtual, is_manual_entry,
+			recording_device_id,
 			visibility,
 			enrichment_status,
 			source, source_device,
@@ -876,7 +879,8 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
 			fit_sport_id, fit_sub_sport_id,
 			$3, description,
-			is_indoor, is_electric,
+			is_indoor, is_electric, is_virtual, is_manual_entry,
+			recording_device_id,
 			visibility,
 			'pending',
 			source, source_device,
@@ -926,6 +930,26 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		return err
 	}); err != nil {
 		slog.Warn("split: copy gear assignment to new activity failed", "id", s.activityID, "new_id", s.newID, "error", err)
+	}
+
+	// Part 2 was recorded with the same sensors.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO activity_sensors (
+			activity_id, device_index, serial_number, source_type,
+			antplus_device_type, all_device_types, manufacturer, manufacturer_id,
+			garmin_product, garmin_product_id, product_name,
+			software_version, hardware_version, battery_status, battery_voltage,
+			ant_device_number, device_id
+		)
+		SELECT
+			$2, device_index, serial_number, source_type,
+			antplus_device_type, all_device_types, manufacturer, manufacturer_id,
+			garmin_product, garmin_product_id, product_name,
+			software_version, hardware_version, battery_status, battery_voltage,
+			ant_device_number, device_id
+		FROM activity_sensors WHERE activity_id = $1
+		ORDER BY device_index, id`, s.activityID, s.newID); err != nil {
+		return ch1, ch2, fmt.Errorf("copy part 2 sensors: %w", err)
 	}
 
 	// Part 2 is new in this transaction and stores no stream rows yet.
