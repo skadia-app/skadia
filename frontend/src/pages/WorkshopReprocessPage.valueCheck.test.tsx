@@ -113,12 +113,12 @@ const tr = (key: string, opts: Record<string, unknown> = {}) => i18n.t(key, opts
 const valueCheckBox = () => screen.getByLabelText(tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.label`))
 const previewButton = () => screen.getByRole('button', { name: tr('valueCheck.workshop.previewButton') })
 
-function renderPage() {
+function renderPage(entry = '/workshop/reprocess') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={qc}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[entry]}>
           <WorkshopReprocessPage />
         </MemoryRouter>
       </QueryClientProvider>
@@ -217,6 +217,57 @@ describe('Workshop value check scope', () => {
     expect(streams).toBeChecked()
     expect(sport).not.toBeChecked()
     expect(screen.getByRole('button', { name: tr('workshopOperations.reprocess.startButton') })).toBeEnabled()
+  })
+
+  it('has its own small heading and a visible explanation instead of a tooltip', async () => {
+    renderPage()
+    await advance(0)
+    const group = screen.getByRole('group', { name: tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.heading`) })
+    expect(group).toHaveTextContent(tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.description`))
+    // The explanation names the checkbox, and sits after the divider like the geo group's heading.
+    expect(valueCheckBox()).toHaveAccessibleDescription(tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.description`))
+    expect(group.parentElement).toHaveClass('border-t')
+    expect(within(group).getByText(tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.heading`))).toHaveClass('text-xs')
+    expect(tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.heading`)).toBe('Wertprüfung')
+    // Hovering for a second adds no tooltip: the text is already there.
+    fireEvent.mouseEnter(valueCheckBox().closest('label') as HTMLElement)
+    await advance(1100)
+    expect(screen.getAllByText(tr(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.description`))).toHaveLength(1)
+  })
+
+  it('starts with only the value check selected when opened from the Workshop card', async () => {
+    renderPage(`/workshop/reprocess?scope=${VALUE_CHECK_SCOPE}`)
+    await advance(0)
+    expect(valueCheckBox()).toBeChecked()
+    expect(screen.getByLabelText(tr('reprocessScopes.items.streams.label'))).toBeDisabled()
+    expect(screen.getByLabelText(tr('reprocessScopes.items.streams.label'))).not.toBeChecked()
+    expect(previewButton()).toBeEnabled()
+  })
+
+  it('keeps the usual default scopes for other or unknown scope values', async () => {
+    renderPage('/workshop/reprocess?scope=streams')
+    await advance(0)
+    expect(valueCheckBox()).not.toBeChecked()
+    expect(screen.getByLabelText(tr('reprocessScopes.items.streams.label'))).toBeChecked()
+  })
+
+  it('links to the activities with open hints, with their number', async () => {
+    mocks.fetchActivities.mockResolvedValue({ activities: [], next_cursor: null, total: 7 })
+    renderPage()
+    await advance(0)
+    const link = screen.getByRole('link', { name: tr('valueCheck.workshop.showOpenCount', { count: 7 }) })
+    expect(link).toHaveAttribute('href', '/activities?value_review=open')
+    expect(mocks.fetchActivities).toHaveBeenCalledWith(undefined, 1, undefined, undefined, { valueReview: 'open' })
+  })
+
+  it('links without a number while there is none to show', async () => {
+    mocks.fetchActivities.mockResolvedValue({ activities: [], next_cursor: null, total: 0 })
+    renderPage()
+    await advance(0)
+    expect(screen.getByRole('link', { name: tr('valueCheck.workshop.showOpen') })).toHaveAttribute(
+      'href',
+      '/activities?value_review=open',
+    )
   })
 
   it('ignores the scope selection for the start: enabled with no other scope selected', async () => {

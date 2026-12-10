@@ -8835,7 +8835,12 @@
         "fusionTitle": "Candidats Fusion",
         "fusionDescription": "Détecter et fusionner des activités de plusieurs appareils",
         "reviewTitle": "Imports non résolus",
-        "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle"
+        "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle",
+        "valuesTitle": "Valeurs de l'appareil",
+        "valuesDescription": "Vérifier et corriger la distance, le dénivelé et le temps en mouvement",
+        "valuesOpen_one": "{{count}} remarque ouverte",
+        "valuesOpen_other": "{{count}} remarques ouvertes",
+        "valuesNone": "Aucune remarque ouverte"
       }
     },
     "reprocess": {
@@ -10549,7 +10554,9 @@
       "errors_one": "{{count}} activité n'a pas pu être vérifiée.",
       "errors_other": "{{count}} activités n'ont pas pu être vérifiées.",
       "invalidSelection": "La sélection n'est pas valide. Recharge la page et réessaie.",
-      "notRunning": "La vérification est déjà terminée."
+      "notRunning": "La vérification est déjà terminée.",
+      "showOpen": "Afficher les remarques ouvertes",
+      "showOpenCount": "Afficher les remarques ouvertes ({{count}})"
     },
     "run": {
       "count": {

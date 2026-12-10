@@ -8835,7 +8835,12 @@
         "fusionTitle": "Fusion candidates",
         "fusionDescription": "Detect and merge activities from multiple devices",
         "reviewTitle": "Unresolved imports",
-        "reviewDescription": "Review, assign, or discard imported files that need manual work"
+        "reviewDescription": "Review, assign, or discard imported files that need manual work",
+        "valuesTitle": "Device values",
+        "valuesDescription": "Check and correct distance, elevation and moving time",
+        "valuesOpen_one": "{{count}} open hint",
+        "valuesOpen_other": "{{count}} open hints",
+        "valuesNone": "No open hints"
       }
     },
     "reprocess": {
@@ -10549,7 +10554,9 @@
       "errors_one": "{{count}} activity could not be checked.",
       "errors_other": "{{count}} activities could not be checked.",
       "invalidSelection": "The selection is invalid. Reload the page and try again.",
-      "notRunning": "The check has already finished."
+      "notRunning": "The check has already finished.",
+      "showOpen": "Show open hints",
+      "showOpenCount": "Show open hints ({{count}})"
     },
     "run": {
       "count": {
