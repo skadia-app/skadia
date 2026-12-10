@@ -79,7 +79,7 @@ type omHarness struct {
 	settings      omSettings
 	requests      []tasks.RequestMode
 	invalidations int
-	after         [][]string
+	afterRuns     int
 	sleeps        []time.Duration
 	// onPut runs before each Store.Put of the builder.
 	onPut func(key string)
@@ -154,9 +154,9 @@ func newOmHarness(t *testing.T) *omHarness {
 			return nil
 		},
 		Invalidate: func() { h.mu.Lock(); h.invalidations++; h.mu.Unlock() },
-		AfterRun: func(_ context.Context, _ Querier, ids []string) error {
+		AfterRun: func(context.Context, Querier) error {
 			h.mu.Lock()
-			h.after = append(h.after, slices.Clone(ids))
+			h.afterRuns++
 			h.mu.Unlock()
 			return nil
 		},
@@ -416,8 +416,8 @@ func TestOfflineRun_BuildsPublishesAndResumes(t *testing.T) {
 	if len(h.objects()) != 3 || len(h.garbage()) != 0 || h.invalidations != 1 || len(h.scratchFiles()) != 0 {
 		t.Fatalf("objects %v garbage %v invalidations %d scratch %v", h.objects(), h.garbage(), h.invalidations, h.scratchFiles())
 	}
-	if len(h.after) != 1 || !slices.Equal(h.after[0], []string{"om-a", "om-wide"}) {
-		t.Fatalf("after run = %v", h.after)
+	if h.afterRuns != 1 {
+		t.Fatalf("after-run hook called %d times", h.afterRuns)
 	}
 	m, err := offlinemap.LoadManifest(h.ctx, h.tx)
 	if err != nil || !m.Managed() || len(m.Cells) != 2 || m.MaxZoom() != 9 {
@@ -425,7 +425,7 @@ func TestOfflineRun_BuildsPublishesAndResumes(t *testing.T) {
 	}
 
 	// A run after it (as after a restart) skips everything published: no
-	// unit, no upstream request, no hook call for settled areas.
+	// unit, no upstream request; the hook is called at its end again.
 	gets, _, _ := h.host.counts()
 	h.resetUnits()
 	h.mustRun(false)
@@ -435,8 +435,8 @@ func TestOfflineRun_BuildsPublishesAndResumes(t *testing.T) {
 	if g, _, _ := h.host.counts(); g != gets {
 		t.Fatalf("second run sent %d GETs", g-gets)
 	}
-	if h.rev() != rev0+6 || len(h.after) != 2 || len(h.after[1]) != 0 {
-		t.Fatalf("second run: rev %d after %v", h.rev(), h.after)
+	if h.rev() != rev0+6 || h.afterRuns != 2 {
+		t.Fatalf("second run: rev %d after-run hook calls %d", h.rev(), h.afterRuns)
 	}
 }
 
@@ -1279,9 +1279,9 @@ func TestOfflineRun_CellFailures(t *testing.T) {
 			t.Fatalf("%s = %+v", name, r)
 		}
 	}
-	// Failed cells settle the area for the run's end.
-	if len(h.after) != 1 || !slices.Equal(h.after[0], []string{"om-wide"}) {
-		t.Fatalf("after run = %v", h.after)
+	// A run with failed cells calls the hook at its end as well.
+	if h.afterRuns != 1 {
+		t.Fatalf("after-run hook called %d times", h.afterRuns)
 	}
 	// Checked again at every automatic attempt.
 	h.disk = nil

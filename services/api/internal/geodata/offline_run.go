@@ -143,11 +143,11 @@ type OfflineConfig struct {
 	// Invalidate drops cached capabilities (capabilities.InvalidateCache)
 	// after the overview was published or removed; nil does nothing.
 	Invalidate func()
-	// AfterRun is called at the end of every run with the areas whose
-	// offline cells are all settled (built or failed) for the first time
-	// in this run; the first-run notification of area requests hangs here.
-	// nil does nothing; an error is logged.
-	AfterRun func(ctx context.Context, q Querier, settledAreaIDs []string) error
+	// AfterRun is called at the end of every run that kept its job: the
+	// first-run notification of area requests hangs here and checks every
+	// request still due, whichever areas the run settled. nil does
+	// nothing; an error is logged.
+	AfterRun func(ctx context.Context, q Querier) error
 	// Now defaults to time.Now (ages of store objects and scratch files).
 	Now func() time.Time
 	// WindowOpen defaults to tasks.WindowOpen.
@@ -277,23 +277,63 @@ func loadOfflineState(ctx context.Context, q Querier) (offlineState, error) {
 
 // offlineCellRow is one row of geo_offline_cells.
 type offlineCellRow struct {
-	Cell          string
-	Key           *string
-	Build         *string
-	Schema        *string
-	Fingerprint   *string
-	Inputs        []offlinemap.InputRef
-	BuiltAt       *time.Time
-	WorkingJobID  *string
-	Err           *ErrorInfo
+	Cell         string
+	Key          *string
+	Build        *string
+	Schema       *string
+	Fingerprint  *string
+	Inputs       []offlinemap.InputRef
+	BuiltAt      *time.Time
+	WorkingJobID *string
+	Err          *ErrorInfo
+	// ErrInputs are the inputs of the attempt that failed with Err; nil
+	// when they are not known (the overview, a removal, a run that ended
+	// without recording its cell: interrupted).
+	ErrInputs     []offlinemap.InputRef
 	NextAttemptAt *time.Time
+	SizeBytes     *int64
 }
 
-func loadOfflineCells(ctx context.Context, q Querier) (map[string]*offlineCellRow, error) {
-	rows, err := q.Query(ctx, `
+// offlineCellError is geo_offline_cells.error: the failure and the inputs
+// the failed attempt built the cell for, so that the failure is told only
+// to the areas it concerns (errorFor).
+type offlineCellError struct {
+	ErrorInfo
+	Inputs []offlinemap.InputRef `json:"inputs,omitempty"`
+}
+
+// errorFor reports whether the cell's error concerns the area with the
+// cell input ref: the failed attempt built the cell with the area among its
+// inputs, its inputs are not known, or the cell waits for an admin's
+// decision (no run builds it for the area until then). A failure of an
+// attempt made before the area touched the cell does not count: the area's
+// own first attempt decides (offline map runs retry the cell for it).
+func (r *offlineCellRow) errorFor(ref offlinemap.InputRef) bool {
+	if r == nil || r.Err == nil {
+		return false
+	}
+	return r.ErrInputs == nil || slices.Contains(r.ErrInputs, ref) || waitsForDecision(r.Err)
+}
+
+const offlineCellsSelect = `
 		SELECT cell, key, build, schema_version, fingerprint, inputs, built_at, working_job_id::text, error,
-		       next_attempt_at
-		  FROM geo_offline_cells`)
+		       next_attempt_at, size_bytes
+		  FROM geo_offline_cells`
+
+// loadOfflineCells returns every row of geo_offline_cells by cell name.
+func loadOfflineCells(ctx context.Context, q Querier) (map[string]*offlineCellRow, error) {
+	return queryOfflineCells(ctx, q, offlineCellsSelect)
+}
+
+// loadOfflineCellsNamed returns the rows of geo_offline_cells among names
+// (cell names or offlinemap.OverviewID) by cell name; a name without a row
+// is missing from the result.
+func loadOfflineCellsNamed(ctx context.Context, q Querier, names []string) (map[string]*offlineCellRow, error) {
+	return queryOfflineCells(ctx, q, offlineCellsSelect+` WHERE cell = ANY($1::text[])`, names)
+}
+
+func queryOfflineCells(ctx context.Context, q Querier, sql string, args ...any) (map[string]*offlineCellRow, error) {
+	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read offline map cells: %w", err)
 	}
@@ -305,18 +345,18 @@ func loadOfflineCells(ctx context.Context, q Querier) (map[string]*offlineCellRo
 			inputs, errRaw []byte
 		)
 		if err := rows.Scan(&r.Cell, &r.Key, &r.Build, &r.Schema, &r.Fingerprint, &inputs, &r.BuiltAt,
-			&r.WorkingJobID, &errRaw, &r.NextAttemptAt); err != nil {
+			&r.WorkingJobID, &errRaw, &r.NextAttemptAt, &r.SizeBytes); err != nil {
 			return nil, fmt.Errorf("scan offline map cell: %w", err)
 		}
 		if err := json.Unmarshal(inputs, &r.Inputs); err != nil {
 			return nil, fmt.Errorf("offline map cell %s: inputs: %w", r.Cell, err)
 		}
 		if len(errRaw) > 0 && string(errRaw) != "null" {
-			var info ErrorInfo
+			var info offlineCellError
 			if err := json.Unmarshal(errRaw, &info); err != nil {
 				return nil, fmt.Errorf("offline map cell %s: error: %w", r.Cell, err)
 			}
-			r.Err = &info
+			r.Err, r.ErrInputs = &info.ErrorInfo, info.Inputs
 		}
 		out[r.Cell] = &r
 	}
@@ -670,32 +710,6 @@ func (p *offlinePlan) moveOpen() bool {
 	return false
 }
 
-// builtAreas returns the areas whose every cell holds an archive built for
-// the area (its input in the cell's inputs); with failed, a cell with an
-// error counts as well.
-func builtAreas(desired OfflineDesired, rows map[string]*offlineCellRow, failed bool) map[string]bool {
-	out := map[string]bool{}
-	for _, a := range desired.Areas {
-		if len(a.Cells) == 0 {
-			continue
-		}
-		ref := a.Spec.Ref()
-		ok := true
-		for _, c := range a.Cells {
-			r := rows[c.String()]
-			if r != nil && failed && r.Err != nil {
-				continue
-			}
-			if r == nil || r.Key == nil || !slices.Contains(r.Inputs, ref) {
-				ok = false
-				break
-			}
-		}
-		out[a.ID] = ok
-	}
-	return out
-}
-
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -716,6 +730,10 @@ type offlineRun struct {
 	resolution  *offlinemap.Resolution
 	latest      string
 	upstreamErr error // the upstream gave up after its backoff: no more downloads this run
+
+	// unitRefs are the inputs of the unit in progress, recorded with its
+	// failure (offlineCellError).
+	unitRefs []offlinemap.InputRef
 
 	budget int64 // 0 = no bound
 	// budgetedDownloaded and budgetedBuilt count the downloads and the
@@ -755,7 +773,6 @@ func (b *OfflineBuilder) run(ctx context.Context, rc tasks.RunContext, rep tasks
 	if err := r.load(ctx, !rc.AdminRequested()); err != nil {
 		return err
 	}
-	builtBefore := builtAreas(r.plan.desired, r.plan.rows, false)
 	if err := r.startMove(ctx); err != nil {
 		return err
 	}
@@ -794,7 +811,9 @@ func (b *OfflineBuilder) run(ctx context.Context, rc tasks.RunContext, rep tasks
 		cfg.Invalidate()
 	}
 	if !lost && cfg.AfterRun != nil {
-		r.afterRun(fctx, builtBefore)
+		if err := cfg.AfterRun(fctx, r.db); err != nil {
+			slog.Warn("geodata: offline map: after-run hook failed", "error", err)
+		}
 	}
 	if r.windowDeferred && !lost {
 		if err := cfg.Request(fctx, tasks.Automatic); err != nil {
@@ -882,6 +901,7 @@ func (r *offlineRun) loop(ctx context.Context, work []offlineWork) error {
 func (r *offlineRun) unit(ctx context.Context, w offlineWork) error {
 	cfg := r.b.cfg
 	label := w.target.String()
+	r.unitRefs = w.refs
 	if r.plan.automatic && !cfg.WindowOpen() {
 		return errOfflineWindow
 	}
@@ -1577,9 +1597,10 @@ func (r *offlineRun) fail(ctx context.Context, cell, code string, params map[str
 	return nil
 }
 
-// recordError writes info on the claimed cell and releases it.
+// recordError writes info, with the inputs of the unit in progress, on
+// the claimed cell and releases it.
 func (r *offlineRun) recordError(ctx context.Context, cell string, info ErrorInfo) error {
-	raw, err := marshalJSON(info, "null")
+	raw, err := marshalJSON(offlineCellError{ErrorInfo: info, Inputs: r.unitRefs}, "null")
 	if err != nil {
 		return err
 	}
@@ -1750,26 +1771,6 @@ func (r *offlineRun) finishMove(ctx context.Context) error {
 		r.plan.state.MoveSince = nil
 	}
 	return nil
-}
-
-// afterRun calls the AfterRun hook with the areas whose cells are all
-// settled now and were not all built for them before the run.
-func (r *offlineRun) afterRun(ctx context.Context, builtBefore map[string]bool) {
-	rows, err := loadOfflineCells(ctx, r.db)
-	if err != nil {
-		slog.Warn("geodata: offline map: reading cells for the run's end failed", "error", err)
-		return
-	}
-	var ids []string
-	for id, settled := range builtAreas(r.plan.desired, rows, true) {
-		if settled && !builtBefore[id] {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	if err := r.b.cfg.AfterRun(ctx, r.db, ids); err != nil {
-		slog.Warn("geodata: offline map: after-run hook failed", "error", err)
-	}
 }
 
 // ---------------------------------------------------------------------------

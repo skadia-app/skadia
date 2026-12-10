@@ -41,8 +41,8 @@ type OfflineAreaState struct {
 	// do not take this away. An area without cells is never ready.
 	Ready bool
 	// Cells counts the cells the area's tiles touch; Present those holding
-	// the area's tiles, Failed those with an error, Working those a run
-	// builds now. Bytes is the size of the published archives of the
+	// the area's tiles, Failed those with an error that concerns the area
+	// (offlineCellRow.errorFor), Working those a run builds now. Bytes is the size of the published archives of the
 	// area's cells (a cell shared with other areas counts in full).
 	Cells, Present, Failed, Working int
 	Bytes                           int64
@@ -117,11 +117,10 @@ func offlineSpecOf(a Area) (offlinemap.AreaSpec, []offlinemap.CellID, bool) {
 }
 
 // offlineViewData is what the views of the offline map read once per
-// request: the state row, the cells and their sizes.
+// request: the state row and the cells.
 type offlineViewData struct {
 	state offlineState
 	rows  map[string]*offlineCellRow
-	sizes map[string]int64
 }
 
 func loadOfflineViewData(ctx context.Context, q Querier) (offlineViewData, error) {
@@ -130,26 +129,16 @@ func loadOfflineViewData(ctx context.Context, q Querier) (offlineViewData, error
 	if d.state, err = loadOfflineState(ctx, q); err != nil {
 		return d, err
 	}
-	if d.rows, err = loadOfflineCells(ctx, q); err != nil {
-		return d, err
+	d.rows, err = loadOfflineCells(ctx, q)
+	return d, err
+}
+
+// size returns the stored size of the cell name (0 when unknown).
+func (d offlineViewData) size(name string) int64 {
+	if r := d.rows[name]; r != nil && r.SizeBytes != nil {
+		return *r.SizeBytes
 	}
-	rows, err := q.Query(ctx, `SELECT cell, size_bytes FROM geo_offline_cells WHERE size_bytes IS NOT NULL`)
-	if err != nil {
-		return d, fmt.Errorf("read offline map cell sizes: %w", err)
-	}
-	defer rows.Close()
-	d.sizes = map[string]int64{}
-	for rows.Next() {
-		var (
-			cell string
-			n    int64
-		)
-		if err := rows.Scan(&cell, &n); err != nil {
-			return d, fmt.Errorf("scan offline map cell size: %w", err)
-		}
-		d.sizes[cell] = n
-	}
-	return d, rows.Err()
+	return 0
 }
 
 // overviewPublished reports whether the router serves the managed map.
@@ -196,7 +185,7 @@ func (d offlineViewData) cellsState(ref offlinemap.InputRef, cells []offlinemap.
 		if r.WorkingJobID != nil {
 			s.Working++
 		}
-		if r.Err != nil {
+		if r.errorFor(ref) {
 			s.Failed++
 			if s.Err == nil || newerError(r.Err, s.Err) {
 				s.Err = r.Err
@@ -205,7 +194,7 @@ func (d offlineViewData) cellsState(ref offlinemap.InputRef, cells []offlinemap.
 		if r.Key == nil {
 			continue
 		}
-		s.Bytes += d.sizes[name]
+		s.Bytes += d.size(name)
 		if !slices.Contains(r.Inputs, ref) {
 			continue
 		}
@@ -483,7 +472,7 @@ func LoadOfflineStorage(ctx context.Context, q Querier, env OfflineStorageEnv) (
 	}
 	out.LatestBuild = st.LatestBuild
 	if r := d.rows[offlinemap.OverviewID]; r != nil && r.Key != nil {
-		out.Overview = &OfflineStorageOverview{Bytes: d.sizes[offlinemap.OverviewID], Build: r.Build, BuiltAt: r.BuiltAt}
+		out.Overview = &OfflineStorageOverview{Bytes: d.size(offlinemap.OverviewID), Build: r.Build, BuiltAt: r.BuiltAt}
 	}
 
 	builds, majors := map[string]int{}, map[int]int{}
@@ -503,7 +492,7 @@ func LoadOfflineStorage(ctx context.Context, q Querier, env OfflineStorageEnv) (
 		if r.Key == nil {
 			continue
 		}
-		out.Cells.Bytes += d.sizes[name]
+		out.Cells.Bytes += d.size(name)
 		if r.Build != nil {
 			builds[*r.Build]++
 		}
