@@ -4,6 +4,33 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-10
+
+### Added
+
+- Distance, elevation gain and moving time of an activity are checked against its recording. A value that the recording clearly contradicts, such as a distance counter that stood still while the position moved, is corrected automatically and shown with the reason, and you can confirm or undo it. Smaller or uncertain differences show a hint with a suggested value that you can apply or ignore. The new section "Data corrections" on the activity page lets you choose the source of each value: the imported value, the GPS recording, the recorded altitude, a value calculated from the recording, the matching recording of another device, or the elevation model, with the quality of each source. Your choice is kept when the activity is processed again. Values in charts and laps that follow a chosen source are labelled as calculated.
+- The activity list can show the activities with an open value check ("Value check open") and confirm automatic corrections, apply suggestions or ignore hints for the selection or for all open entries at once. An activity whose hidden part, such as a multisport discipline, another device's recording or a merged source, has an open check names that part with a link.
+- Device rules decide per recording device how its values are handled: "Strict" corrects clearly wrong and noticeable values with a good replacement, "Trust" keeps the imported value. After you choose a source the page offers to create the rule, and the device page applies a rule to the existing activities after a preview of what would change.
+- The Workshop checks the values of many activities in one run ("Check device values"), with a preview of how many values would change and how many hints would appear, and the run can be cancelled. The setting "Correct impossible values automatically" switches automatic corrections off, and "Undo automatic corrections" reverts them all.
+- An activity whose altitude comes from the elevation model can be split with "Split and apply elevation model again", so the second part keeps the model altitude.
+- The ZIP of original files lists the activities it had to leave out, with the reason, in `missing.txt` and warns about them in the list. The export menu names the original file and the corrected export.
+- Administrators can set `LEASE_JOB_CONCURRENCY` (2 to 64, default 2) for how many resumable background jobs, such as value checks and recomputations, one API process runs at once.
+- API: value checks, decisions, open parts, value jobs and device rules (`/api/v1/activities/{id}/value-check`, `/api/v1/activities/{id}/value-decisions/{metric}`, `/api/v1/activities/value-check`, `/api/v1/activities/value-decisions/bulk`, `/api/v1/value-jobs/{id}`, `/api/v1/hardware/{id}/value-rules`), the activity list filter `value_review=open`, and `values=effective|stored` on the streams. Requests that start background work answer `429` with `Retry-After` when sent too often.
+
+### Changed
+
+- Laps, splits, climbs, intervals, best efforts, segment efforts, running form, training load and exported GPX, TCX and FIT files use the distance, speed and elevation of the chosen sources, so they agree with the totals of the activity. The track editor and the comparison of recordings keep showing the stored values.
+- The earlier buttons for correcting or resetting distance and elevation are replaced by the source selection. Corrections you made before are converted into your choices and kept, and the old correction routes keep working.
+- Trimming and splitting measure the distance of the remaining part between its first and last point that carry a distance, so a recording that starts or ends without a position fix keeps the distance covered inside the window.
+- Value checks and recomputations run as resumable jobs that another API process takes over after a restart, and a job that keeps failing on one activity skips that activity.
+
+### Fixed
+
+- The second part of a split activity keeps the recording device, the flags and the sensors of the original.
+- GPX and TCX files that contain NaN or infinite numbers no longer produce activities with invalid totals.
+- Changing the sport, the indoor or virtual flag, a tag that sets them, a recording group, a lift review or a device now re-checks the affected values instead of leaving the old ones until the next unrelated change.
+- The activity page no longer shows outdated values after applying or discarding edits in the track editor.
+
 ## 2026-12-09
 
 ### Added
