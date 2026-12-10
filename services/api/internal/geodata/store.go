@@ -601,6 +601,11 @@ type NewArea struct {
 	// ConfirmLegacyReplace is the admin's confirmation that the managed
 	// offline map replaces the manually placed archive (checkOfflineGain).
 	ConfirmLegacyReplace bool
+	// Approve, when set, approves a pending area request with the new area
+	// in the same transaction (approveLocked); a request that is not
+	// pending fails the add with ErrRequestNotPending and nothing is
+	// created.
+	Approve *RequestApproval
 }
 
 // NewSource names a source file and where it is downloaded from.
@@ -622,11 +627,20 @@ type NewSource struct {
 // (CodeOfflineDetailInvalid; CodeOfflineDetailWithoutFeature without the
 // feature) and the area must be allowed to gain the feature
 // (checkOfflineGain with opts.Offline, in the transaction that inserts the
-// area). ErrAreaExists when the id is taken.
+// area). ErrAreaExists when the id is taken. With n.Approve the request is
+// approved with the area (ErrRequestNotFound, ErrRequestNotPending,
+// *AreaError CodeRequestNoteTooLong for its note).
 func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area, error) {
 	cats, err := NormalizeCategories(n.Categories)
 	if err != nil {
 		return Area{}, err
+	}
+	var approval RequestApproval
+	if n.Approve != nil {
+		approval = *n.Approve
+		if approval.Note, err = requestNote(approval.Note); err != nil {
+			return Area{}, err
+		}
 	}
 	if len(n.Features) == 0 {
 		return Area{}, &FeatureError{Code: CodeNoFeature}
@@ -652,6 +666,11 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 	}
 	var out Area
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if n.Approve != nil {
+			if err := lockPendingRequest(ctx, tx, approval.RequestID); err != nil {
+				return err
+			}
+		}
 		mode, err := lockedSegmentMode(ctx, tx)
 		if err != nil {
 			return err
@@ -691,6 +710,10 @@ func CreateArea(ctx context.Context, db DB, n NewArea, opts ActionOptions) (Area
 			}
 		}
 		out, err = GetArea(ctx, tx, n.ID)
+		if err != nil || n.Approve == nil {
+			return err
+		}
+		_, err = approveLocked(ctx, tx, approval.RequestID, approval.AdminID, approval.Note, out)
 		return err
 	})
 	if err == nil && opts.Effect != nil {
@@ -709,6 +732,9 @@ type NewRectangle struct {
 	// OfflineMaxZoom and ConfirmLegacyReplace as in NewArea.
 	OfflineMaxZoom       *int
 	ConfirmLegacyReplace bool
+	// Approve approves a pending area request with the new area
+	// (NewArea.Approve).
+	Approve *RequestApproval
 }
 
 // rectangleIDAttempts bounds the retries of CreateRectangleArea when a
@@ -754,6 +780,7 @@ func CreateRectangleArea(ctx context.Context, db DB, n NewRectangle, maxSqDeg fl
 			ID: NewRectangleID(), Kind: AreaKindBBox, Label: n.Label, BBox: n.BBox, Features: n.Features,
 			Categories: n.Categories, AutoUpdate: n.AutoUpdate, Sources: sources,
 			OfflineMaxZoom: n.OfflineMaxZoom, ConfirmLegacyReplace: n.ConfirmLegacyReplace,
+			Approve: n.Approve,
 		}, opts)
 		if errors.Is(err, ErrAreaExists) {
 			continue

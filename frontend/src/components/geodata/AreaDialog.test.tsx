@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoFeature, GeoPlan } from '@/api/geodata'
-import AreaDialog from './AreaDialog'
+import AreaDialog, { type AreaDialogRequest } from './AreaDialog'
 import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
 
 const mocks = vi.hoisted(() => ({
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   planChange: vi.fn(),
+  approve: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -24,6 +25,7 @@ vi.mock('@/api/geodata', async importOriginal => ({
   createGeoArea: mocks.create,
   updateGeoArea: mocks.update,
   planGeoAreaChange: mocks.planChange,
+  approveGeoAreaRequest: mocks.approve,
 }))
 
 vi.mock('@/api/adminSettings', () => ({ getAdminSettings: mocks.settings }))
@@ -78,7 +80,9 @@ function renderDialog(
     offered?: GeoFeature[]
     initialBBox?: typeof SMALL_RECT
     initialBBoxClamped?: boolean
-    initialBBoxOrigin?: 'data' | 'activities' | 'link'
+    initialBBoxOrigin?: 'data' | 'activities' | 'link' | 'request'
+    initialTab?: 'catalog' | 'bbox'
+    request?: AreaDialogRequest
     initialRectLabel?: string
     initialRegionIds?: string[]
     initialPreset?: 'all' | 'analysis' | 'routing'
@@ -102,6 +106,8 @@ function renderDialog(
       initialBBox={props.initialBBox}
       initialBBoxClamped={props.initialBBoxClamped}
       initialBBoxOrigin={props.initialBBoxOrigin}
+      initialTab={props.initialTab}
+      request={props.request}
       initialRectLabel={props.initialRectLabel}
       initialRegionIds={props.initialRegionIds}
       initialPreset={props.initialPreset}
@@ -129,6 +135,8 @@ describe('AreaDialog', () => {
     mocks.update.mockImplementation(async () => makeArea())
     mocks.planChange.mockReset()
     mocks.planChange.mockImplementation(async () => ({ id: 'pc-1', run_at: '2099-07-14T22:00:00Z', delete: true }))
+    mocks.approve.mockReset()
+    mocks.approve.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
   })
 
@@ -823,6 +831,186 @@ describe('AreaDialog', () => {
       expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
       await userEvent.click(screen.getByRole('tab', { name: 'Land wählen' }))
       expect(screen.getByRole('checkbox', { name: /Region B/ })).toBeChecked()
+    })
+  })
+  describe('approving a request', () => {
+    const REQUEST: AreaDialogRequest = {
+      id: 'req-1',
+      features: ['osm_data', 'routing_badrouter'],
+      requester: 'Alex Example',
+      note: 'For my tours',
+    }
+
+    it('fixes the requested region, shows who asked and starts with the requested functions', async () => {
+      renderDialog({ request: REQUEST, initialTab: 'catalog', initialRegionIds: ['region-b'] })
+      expect(screen.getByRole('heading', { name: 'Anfrage annehmen' })).toBeInTheDocument()
+      expect(screen.getByText('Anfrage von Alex Example')).toBeInTheDocument()
+      expect(screen.getByText('Notiz: For my tours')).toBeInTheDocument()
+      // The region is not chosen again.
+      expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+      expect(screen.queryByRole('checkbox', { name: /Region B/ })).not.toBeInTheDocument()
+      expect(await screen.findByText('Angefragte Region: Region B')).toBeInTheDocument()
+      // The functions asked for, with what BadRouter routing requires.
+      expect(checkbox(/^Routenplanung mit Vorschlägen/)).toBeChecked()
+      expect(checkbox(/^Kartendaten/)).toBeChecked()
+      expect(checkbox(/^Höhendaten/)).toBeChecked()
+      expect(checkbox(/^Routenplanung \(BRouter\)/)).not.toBeChecked()
+    })
+
+    it('creates the area with the request id and says the request is accepted', async () => {
+      const { onClose } = renderDialog({ request: REQUEST, initialTab: 'catalog', initialRegionIds: ['region-b'] })
+      const add = screen.getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      // The plan never carries the request id.
+      expect(JSON.stringify(mocks.plan.mock.calls)).not.toContain('request_id')
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ kind: 'catalog', region_id: 'region-b', request_id: 'req-1' }),
+      )
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'success', title: 'Gebiet angelegt, Anfrage angenommen' }),
+      )
+    })
+
+    it('adds a requested rectangle under the name the admin gives it', async () => {
+      mocks.create.mockImplementation(async () => makeArea({ id: 'area-0a1b2c3d', kind: 'bbox', label: 'Gardasee' }))
+      renderDialog({ request: REQUEST, initialTab: 'bbox', initialBBox: SMALL_RECT, initialBBoxOrigin: 'request' })
+      expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+      expect(screen.getByTestId('bbox-picker')).toHaveAttribute('data-value', JSON.stringify(SMALL_RECT))
+      const add = screen.getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      expect(add).toBeDisabled()
+      await userEvent.type(screen.getByLabelText('Name'), 'Gardasee')
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ kind: 'bbox', label: 'Gardasee', bbox: SMALL_RECT, request_id: 'req-1' }),
+      )
+    })
+
+    it('says a requested rectangle was cut to the size limit', () => {
+      renderDialog({
+        request: REQUEST,
+        initialTab: 'bbox',
+        initialBBox: SMALL_RECT,
+        initialBBoxClamped: true,
+        initialBBoxOrigin: 'request',
+      })
+      expect(screen.getByRole('note')).toHaveTextContent('Der angefragte Ausschnitt ist größer')
+    })
+
+    it('closes with a warning and creates nothing when the request was decided meanwhile', async () => {
+      const { ApiError } = await import('@/api/client')
+      mocks.create.mockRejectedValue(new ApiError(409, '', { error: 'request_not_pending' }))
+      const { onClose } = renderDialog({ request: REQUEST, initialTab: 'catalog', initialRegionIds: ['region-b'] })
+      const add = screen.getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'warning',
+          title: 'Die Anfrage wurde inzwischen entschieden oder zurückgezogen. Es wurde kein Gebiet angelegt.',
+        }),
+      )
+      expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }))
+    })
+
+    it('sends the note to the requester with the approval', async () => {
+      renderDialog({ request: REQUEST, initialTab: 'catalog', initialRegionIds: ['region-b'] })
+      await userEvent.type(screen.getByLabelText('Hinweis für Alex Example (optional)'), '  Ready next week  ')
+      const add = screen.getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ request_id: 'req-1', request_note: 'Ready next week' }),
+      )
+    })
+
+    it('names requested functions this server does not offer', () => {
+      renderDialog({
+        request: REQUEST,
+        initialTab: 'catalog',
+        initialRegionIds: ['region-b'],
+        offered: ['osm_data', 'elevation', 'routing_brouter', 'coverage'],
+      })
+      expect(screen.getByText(/^Nicht angeboten: Routenplanung mit Vorschlägen/)).toBeInTheDocument()
+    })
+
+    it('keeps the dialog open when the requested region has an area already', async () => {
+      const { ApiError } = await import('@/api/client')
+      mocks.create.mockRejectedValue(new ApiError(409, '', { error: 'area_exists' }))
+      const { onClose } = renderDialog({ request: REQUEST, initialTab: 'catalog', initialRegionIds: ['region-b'] })
+      const add = screen.getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      expect(await screen.findByRole('alert')).toHaveTextContent('Dieses Gebiet gibt es bereits.')
+      expect(onClose).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('approving a request for a region that is an area already', () => {
+    const REQUEST: AreaDialogRequest = {
+      id: 'req-2',
+      features: ['coverage'],
+      requester: 'Alex Example',
+      note: '',
+    }
+
+    it('adds the requested functions to the area and links the request after the save', async () => {
+      const area = makeArea()
+      const { onClose } = renderDialog({ mode: 'edit', area, request: REQUEST })
+      expect(screen.getByRole('heading', { name: 'Anfrage annehmen' })).toBeInTheDocument()
+      expect(screen.getByText(/Die Region ist schon das Gebiet „Region A“/)).toBeInTheDocument()
+      // The area's functions stay, the requested one is added.
+      expect(checkbox(/^Umgebungsdaten/)).toBeChecked()
+      expect(checkbox(/^Kartendaten/)).toBeChecked()
+      expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
+      await userEvent.type(screen.getByLabelText('Hinweis für Alex Example (optional)'), 'Added')
+      const save = screen.getByRole('button', { name: 'Speichern und Anfrage annehmen' })
+      await waitFor(() => expect(save).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(save)
+      await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith('req-2', 'region-a', 'Added'))
+      expect(mocks.update).toHaveBeenCalledWith(
+        'region-a',
+        expect.objectContaining({ features: expect.arrayContaining(['coverage', 'osm_data']) }),
+        false,
+      )
+      expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(mocks.approve.mock.invocationCallOrder[0])
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'success', title: 'Gebiet gespeichert, Anfrage angenommen' }),
+      )
+    })
+
+    it('only links the request when the area has the functions already', async () => {
+      renderDialog({ mode: 'edit', area: makeArea(), request: { ...REQUEST, features: ['elevation'] } })
+      const save = screen.getByRole('button', { name: 'Speichern und Anfrage annehmen' })
+      await waitFor(() => expect(save).toBeEnabled())
+      await userEvent.click(save)
+      await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith('req-2', 'region-a', undefined))
+      expect(mocks.update).not.toHaveBeenCalled()
+    })
+
+    it('keeps the saved area and says so when the request was decided meanwhile', async () => {
+      const { ApiError } = await import('@/api/client')
+      mocks.approve.mockRejectedValue(new ApiError(409, '', { error: 'request_not_pending' }))
+      const { onClose } = renderDialog({ mode: 'edit', area: makeArea(), request: REQUEST })
+      const save = screen.getByRole('button', { name: 'Speichern und Anfrage annehmen' })
+      await waitFor(() => expect(save).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(save)
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(mocks.update).toHaveBeenCalledTimes(1)
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'warning',
+          title:
+            'Das Gebiet ist gespeichert. Die Anfrage wurde inzwischen entschieden oder zurückgezogen und ist nicht verknüpft.',
+        }),
+      )
     })
   })
 })

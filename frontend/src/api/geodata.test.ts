@@ -10,9 +10,15 @@ vi.mock('./client', async importOriginal => ({
 import { ApiError } from './client'
 import { defaultsWithPolicy, storageWithCleanup } from '@/components/geodata/geodataTestData'
 import {
+  approveGeoAreaRequest,
+  createGeoAreaRequest,
+  declineGeoAreaRequest,
   deleteGeoArea,
   dependentsOf,
   discardGeoPlannedChange,
+  fetchAdminGeoAreaRequests,
+  fetchGeoAreaRequests,
+  fetchRequestableRegions,
   fetchGeoAreas,
   fetchGeodataDefaults,
   fetchGeodataStorage,
@@ -27,6 +33,7 @@ import {
   requestGeoAreaAction,
   updateGeoArea,
   withRequirements,
+  withdrawGeoAreaRequest,
   withdrawGeodataCleanup,
   withdrawGeodataIntermediateCleanup,
 } from './geodata'
@@ -219,6 +226,74 @@ describe('geodata storage, cleanup and defaults', () => {
     expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/defaults', {
       method: 'PUT',
       body: { features: ['elevation'], auto_update: true, derived_rebuild: 'manual', brouter_mode: 'download' },
+    })
+  })
+})
+
+describe('area requests', () => {
+  beforeEach(() => {
+    apiClient.mockReset()
+    apiClient.mockResolvedValue(null)
+  })
+
+  it('reads the own requests with the switch and the limit', async () => {
+    const limits = { enabled: true, max_pending: 5, max_per_day: 10, max_bbox_sq_deg: 25 }
+    apiClient.mockResolvedValue({ ...limits, requests: null })
+    expect(await fetchGeoAreaRequests()).toEqual({ ...limits, requests: [] })
+    expect(apiClient).toHaveBeenCalledWith('/geodata/requests')
+  })
+
+  it('reads the regions a user can request and treats null as empty', async () => {
+    expect(await fetchRequestableRegions()).toEqual([])
+    expect(apiClient).toHaveBeenCalledWith('/geodata/catalog')
+  })
+
+  it('creates a catalogue request', async () => {
+    await createGeoAreaRequest({ kind: 'catalog', region_id: 'luxembourg', features: ['osm_data'] })
+    expect(apiClient).toHaveBeenLastCalledWith('/geodata/requests', {
+      method: 'POST',
+      body: { kind: 'catalog', region_id: 'luxembourg', features: ['osm_data'] },
+    })
+  })
+
+  it('creates a rectangle request and withdraws a request by id', async () => {
+    const bbox = { min_lon: 6, min_lat: 49.6, max_lon: 6.2, max_lat: 49.8 }
+    await createGeoAreaRequest({ kind: 'bbox', bbox, features: ['osm_data'], note: 'hello' })
+    expect(apiClient).toHaveBeenLastCalledWith('/geodata/requests', {
+      method: 'POST',
+      body: { kind: 'bbox', bbox, features: ['osm_data'], note: 'hello' },
+    })
+    await withdrawGeoAreaRequest('a/b')
+    expect(apiClient).toHaveBeenLastCalledWith('/geodata/requests/a%2Fb', { method: 'DELETE' })
+  })
+
+  it('lists a page of the admin requests, optionally by status and after a cursor', async () => {
+    expect(await fetchAdminGeoAreaRequests()).toEqual({ requests: [], next_cursor: null })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests?limit=50')
+    apiClient.mockResolvedValue({ requests: null, next_cursor: 'c1' })
+    expect(await fetchAdminGeoAreaRequests('pending')).toEqual({ requests: [], next_cursor: 'c1' })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests?limit=50&status=pending')
+    await fetchAdminGeoAreaRequests(undefined, 'a/b')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests?limit=50&cursor=a%2Fb')
+  })
+
+  it('links an area and declines with an optional note', async () => {
+    await approveGeoAreaRequest('r1', 'region-a')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests/r1/approve', {
+      method: 'POST',
+      body: { area_id: 'region-a' },
+    })
+    await approveGeoAreaRequest('r1', 'region-a', 'ok')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests/r1/approve', {
+      method: 'POST',
+      body: { area_id: 'region-a', note: 'ok' },
+    })
+    await declineGeoAreaRequest('r1')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests/r1/decline', { method: 'POST', body: {} })
+    await declineGeoAreaRequest('r1', 'too big')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/requests/r1/decline', {
+      method: 'POST',
+      body: { note: 'too big' },
     })
   })
 })

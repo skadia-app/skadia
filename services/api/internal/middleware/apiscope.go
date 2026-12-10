@@ -494,8 +494,9 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodGet, "/api/v1/admin/osm-regions/status", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/osm-disk-usage", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment", adminScope(ScopeAdminOps))
-	// Geodata areas. The list every user sees
-	// (GET /api/v1/geodata/areas) is deliberately not registered: session only.
+	// Geodata areas. The list every user sees (GET /api/v1/geodata/areas)
+	// and the user's area requests (/api/v1/geodata/requests) are
+	// deliberately not registered: session only.
 	add(http.MethodGet, "/api/v1/admin/geodata/catalog", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/areas", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/geodata/plan", adminScope(ScopeAdminOps))
@@ -515,6 +516,9 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodDelete, "/api/v1/admin/geodata/cleanup-intermediate", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/defaults", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/geodata/defaults", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/geodata/requests", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/requests/{id}/approve", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/requests/{id}/decline", adminScope(ScopeAdminOps))
 	// DEM
 	add(http.MethodGet, "/api/v1/admin/dem-status", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/dem/status", adminScope(ScopeAdminOps))
