@@ -25,7 +25,7 @@ import {
   toggleScopeKey,
   type AnyReprocessKey,
 } from '@/lib/reprocessScopes'
-import { analysisModuleLabelKeyForScope, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
+import { reprocessScopeLabelKey, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -264,11 +264,6 @@ export default function WorkshopReprocessPage() {
     setPlan(null)
   }
 
-  function reprocessScopeLabel(key: string): string {
-    const scopeKey = `reprocessScopes.items.${key}.label`
-    return t(i18n.exists(scopeKey) ? scopeKey : analysisModuleLabelKeyForScope(key))
-  }
-
   function toggleId(id: string) {
     setSelectedIds(prev => {
       const next = new Set(prev)
@@ -311,7 +306,7 @@ export default function WorkshopReprocessPage() {
         {t('workshopOperations.reprocess.scopeSummary')}:{' '}
         {selectedScopeKeys.length === 0
           ? t('workshopOperations.reprocess.noScopeSelected')
-          : selectedScopeKeys.map(key => reprocessScopeLabel(key)).join(', ')}
+          : selectedScopeKeys.map(key => t(reprocessScopeLabelKey(key))).join(', ')}
       </p>
     </>
   )
