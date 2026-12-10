@@ -1259,7 +1259,8 @@
       "geodataRefresh": "Geodaten aktualisieren",
       "geodataRebuildDerived": "Abgeleitete Daten neu bauen",
       "geodataChangeArea": "Geplante Gebietsänderung",
-      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren"
+      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
+      "geodataOfflineMap": "Offline-Karte"
     },
     "status": {
       "running": "Läuft",
@@ -10000,7 +10001,7 @@
       "timezone": "Zeitzone",
       "timezoneHint": "Standard für neue Zeitpläne und Zeitzone des Wartungsfensters.",
       "window": "Wartungsfenster",
-      "windowHint": "Automatische Kartenarbeit startet nur innerhalb des Fensters. Läufe, die du selbst startest, sind davon ausgenommen.",
+      "windowHint": "Automatische Kartenarbeit, auch der Aufbau der Offline-Karte, startet nur innerhalb des Fensters. Läufe, die du selbst startest, sind davon ausgenommen.",
       "windowStart": "Beginn",
       "windowEnd": "Ende",
       "windowInvalid": "Beginn und Ende dürfen nicht gleich sein.",
@@ -10188,6 +10189,10 @@
       "activities_recompute": {
         "label": "Aktivitäten neu verarbeiten",
         "description": "Verarbeitet Aktivitäten mit dem gewählten Umfang erneut: sofort, einmalig geplant, regelmäßig oder nach Kartenupdates."
+      },
+      "geodata_offline_map": {
+        "label": "Offline-Karte bauen",
+        "description": "Lädt die Kartenkacheln der Gebiete mit Offline-Karte, hebt sie bei Bedarf auf einen neueren Stand und räumt Überholtes auf. Läuft täglich und startet sofort, wenn im Tab Daten die Offline-Karte eines Gebiets geändert wird."
       }
     },
     "errors": {

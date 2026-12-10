@@ -14,6 +14,8 @@ import {
   getRunNote,
   getScheduleFailure,
   getScheduleOffReason,
+  getTaskDescription,
+  getTaskLabel,
   getTriggeredByLabel,
   getRunStatusLabel,
   getSkipReasonText,
@@ -381,6 +383,27 @@ describe('getFailure', () => {
     expect(getRunMessage({ message_code: 'geodata.errors.landmarks_failed', params: { failures: 4 } })?.text).toMatch(
       /4-mal hintereinander/,
     )
+  })
+
+  it('words the progress and the failed cells of an offline map run', () => {
+    expect(
+      getRunMessage({ message_code: 'geodata.offline.progress', params: { done: 2, total: 9, cell: '6/33/22' } })?.text,
+    ).toBe('Offline-Karte: 6/33/22 (2 von 9 erledigt)')
+    expect(
+      getRunMessage({ message_code: 'geodata.offline.progress', params: { done: 0, total: 9, cell: 'overview' } })
+        ?.text,
+    ).toBe('Offline-Karte: Übersicht (0 von 9 erledigt)')
+    expect(
+      getRunMessage({ message_code: 'geodata.errors.offline_cells_failed', params: { failed: 1, total: 9 } })?.text,
+    ).toBe('1 von 9 Zellen der Offline-Karte ist fehlgeschlagen; den Grund zeigt die Offline-Karte unter Daten.')
+    expect(
+      getRunMessage({ message_code: 'geodata.errors.offline_cells_failed', params: { failed: 3, total: 9 } })?.text,
+    ).toMatch(/^3 von 9 Zellen der Offline-Karte sind fehlgeschlagen/)
+  })
+
+  it('labels the offline map task', () => {
+    expect(getTaskLabel('geodata.offline_map')).toBe('Offline-Karte bauen')
+    expect(getTaskDescription('geodata.offline_map')).toMatch(/^Lädt die Kartenkacheln/)
   })
 
   it('names the area and the reason of a refused planned change', () => {

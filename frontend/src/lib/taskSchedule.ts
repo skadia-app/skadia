@@ -447,17 +447,20 @@ export function isValidWindow(window: Pick<MaintenanceWindow, 'start' | 'end'>):
   return TIME_RE.test(window.start) && TIME_RE.test(window.end) && window.start !== window.end
 }
 
+/** Resource classes whose automatic runs wait for the maintenance window. */
+const WINDOW_RESOURCES: readonly string[] = ['geodata', 'offline_map']
+
 /**
  * Whether the maintenance window applies to a task: tasks of class `geodata`
- * and tasks that request a run of one.
+ * or `offline_map` and tasks that request a run of one.
  */
 export function windowAppliesToTask(
   task: TaskDefinition | undefined,
   tasksByKey: Map<string, TaskDefinition>,
 ): boolean {
   if (!task) return false
-  if (task.resource === 'geodata') return true
-  return (task.requests ?? []).some(key => tasksByKey.get(key)?.resource === 'geodata')
+  if (WINDOW_RESOURCES.includes(task.resource)) return true
+  return (task.requests ?? []).some(key => WINDOW_RESOURCES.includes(tasksByKey.get(key)?.resource ?? ''))
 }
 
 /**

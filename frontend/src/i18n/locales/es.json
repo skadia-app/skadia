@@ -1259,7 +1259,8 @@
       "geodataRefresh": "Actualizar los geodatos",
       "geodataRebuildDerived": "Reconstruir datos derivados",
       "geodataChangeArea": "Cambio de zona programado",
-      "activityDerivedRefresh": "Actualizar datos de equipo y remontes"
+      "activityDerivedRefresh": "Actualizar datos de equipo y remontes",
+      "geodataOfflineMap": "Mapa sin conexión"
     },
     "status": {
       "running": "En ejecución",
@@ -10000,7 +10001,7 @@
       "timezone": "Zona horaria",
       "timezoneHint": "Predeterminada para nuevas programaciones y zona horaria de la ventana de mantenimiento.",
       "window": "Ventana de mantenimiento",
-      "windowHint": "El trabajo cartográfico automático solo empieza dentro de la ventana. Las ejecuciones que inicias tú quedan exentas.",
+      "windowHint": "El trabajo cartográfico automático, incluida la creación del mapa sin conexión, solo empieza dentro de la ventana. Las ejecuciones que inicias tú quedan exentas.",
       "windowStart": "Inicio",
       "windowEnd": "Fin",
       "windowInvalid": "El inicio y el fin deben ser distintos.",
@@ -10188,6 +10189,10 @@
       "activities_recompute": {
         "label": "Reprocesar actividades",
         "description": "Reprocesa las actividades con el alcance elegido: ahora mismo, una vez a la hora programada, con regularidad o tras las actualizaciones de los datos cartográficos."
+      },
+      "geodata_offline_map": {
+        "label": "Crear el mapa sin conexión",
+        "description": "Descarga las teselas de las zonas con mapa sin conexión, las pasa a una versión más reciente cuando hace falta y elimina lo desactualizado. Se ejecuta a diario y empieza enseguida cuando se cambia el mapa sin conexión de una zona en la pestaña Datos."
       }
     },
     "errors": {

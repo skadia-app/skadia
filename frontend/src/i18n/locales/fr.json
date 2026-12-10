@@ -1259,7 +1259,8 @@
       "geodataRefresh": "Mettre à jour les géodonnées",
       "geodataRebuildDerived": "Reconstruire les données dérivées",
       "geodataChangeArea": "Modification de zone planifiée",
-      "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées"
+      "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées",
+      "geodataOfflineMap": "Carte hors ligne"
     },
     "status": {
       "running": "En cours",
@@ -10000,7 +10001,7 @@
       "timezone": "Fuseau horaire",
       "timezoneHint": "Valeur par défaut des nouvelles planifications et fuseau de la fenêtre de maintenance.",
       "window": "Fenêtre de maintenance",
-      "windowHint": "Le travail cartographique automatique ne démarre que dans la fenêtre. Les exécutions que tu lances toi-même n'y sont pas soumises.",
+      "windowHint": "Le travail cartographique automatique, y compris la construction de la carte hors ligne, ne démarre que dans la fenêtre. Les exécutions que tu lances toi-même n'y sont pas soumises.",
       "windowStart": "Début",
       "windowEnd": "Fin",
       "windowInvalid": "Le début et la fin doivent être différents.",
@@ -10188,6 +10189,10 @@
       "activities_recompute": {
         "label": "Reprocesser les activités",
         "description": "Reprocesse les activités avec le périmètre choisi : tout de suite, une fois à une heure planifiée, régulièrement ou après les mises à jour des données cartographiques."
+      },
+      "geodata_offline_map": {
+        "label": "Construire la carte hors ligne",
+        "description": "Télécharge les tuiles des zones avec carte hors ligne, les passe à un état plus récent si nécessaire et supprime ce qui est obsolète. S’exécute chaque jour et démarre aussitôt quand la carte hors ligne d’une zone est modifiée dans l’onglet Données."
       }
     },
     "errors": {

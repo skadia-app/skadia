@@ -27,6 +27,7 @@ describe('jobLabels', () => {
   it('returns localized labels for known job types', async () => {
     expect(getJobTypeLabel('garmin_import')).toBe('Garmin-Import')
     expect(getJobTypeLabel('lift_recompute')).toBe('Lift-Erkennung neu berechnen')
+    expect(getJobTypeLabel('geodata.offline_map')).toBe('Offline-Karte')
 
     await i18n.changeLanguage('en')
 

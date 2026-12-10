@@ -1259,7 +1259,8 @@
       "geodataRefresh": "Aggiorna i geodati",
       "geodataRebuildDerived": "Ricostruisci i dati derivati",
       "geodataChangeArea": "Modifica di zona pianificata",
-      "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift"
+      "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift",
+      "geodataOfflineMap": "Mappa offline"
     },
     "status": {
       "running": "In esecuzione",
@@ -10000,7 +10001,7 @@
       "timezone": "Fuso orario",
       "timezoneHint": "Predefinito per le nuove pianificazioni e fuso orario della finestra di manutenzione.",
       "window": "Finestra di manutenzione",
-      "windowHint": "Il lavoro cartografico automatico parte solo all'interno della finestra. Le esecuzioni che avvii tu stesso ne sono escluse.",
+      "windowHint": "Il lavoro cartografico automatico, compresa la creazione della mappa offline, parte solo all'interno della finestra. Le esecuzioni che avvii tu stesso ne sono escluse.",
       "windowStart": "Inizio",
       "windowEnd": "Fine",
       "windowInvalid": "Inizio e fine devono essere diversi.",
@@ -10188,6 +10189,10 @@
       "activities_recompute": {
         "label": "Rielabora attività",
         "description": "Rielabora le attività con l'ambito scelto: subito, una volta all'ora pianificata, regolarmente o dopo gli aggiornamenti dei dati cartografici."
+      },
+      "geodata_offline_map": {
+        "label": "Crea la mappa offline",
+        "description": "Scarica i riquadri delle zone con mappa offline, li porta a una versione più recente quando serve e rimuove ciò che è obsoleto. Viene eseguita ogni giorno e parte subito quando la mappa offline di una zona viene modificata nella scheda Dati."
       }
     },
     "errors": {
