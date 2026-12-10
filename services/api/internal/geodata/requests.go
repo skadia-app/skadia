@@ -372,7 +372,7 @@ func CreateAreaRequest(ctx context.Context, db DB, n NewAreaRequest, maxSqDeg fl
 		if err != nil {
 			return fmt.Errorf("insert area request: %w", err)
 		}
-		_, err = database.NotifyAdminsKeyed(ctx, tx, NotificationCategory, "Neue Gebietsanfrage", "",
+		_, err = database.NotifyAdminsKeyed(ctx, tx, NotificationCategory, "New area request", "",
 			NotifyAreaRequestCreated, requestParams(out))
 		return err
 	})
@@ -744,7 +744,7 @@ func DeclineAreaRequest(ctx context.Context, db DB, id, adminID, note string) (A
 		}
 		params := requestParams(out)
 		params["note"] = note
-		return database.NotifyUserKeyed(ctx, tx, out.UserID, NotificationCategory, "Gebietsanfrage abgelehnt", "",
+		return database.NotifyUserKeyed(ctx, tx, out.UserID, NotificationCategory, "Area request declined", "",
 			NotifyAreaRequestDeclined, params)
 	})
 	if err != nil {
@@ -798,7 +798,7 @@ func approveLocked(ctx context.Context, tx pgx.Tx, id, adminID, note string, a A
 	params := requestParams(out)
 	params["note"] = note
 	params["area"] = requesterAreaParams(a)
-	if err := database.NotifyUserKeyed(ctx, tx, out.UserID, NotificationCategory, "Gebietsanfrage angenommen: "+a.Label, "",
+	if err := database.NotifyUserKeyed(ctx, tx, out.UserID, NotificationCategory, "Area request approved: "+a.Label, "",
 		NotifyAreaRequestApproved, params); err != nil {
 		return AreaRequest{}, err
 	}
@@ -1024,10 +1024,10 @@ func NotifyRequestedAreasReady(ctx context.Context, db DB, areaIDs []string, che
 			params["note"] = note
 			params["area"] = requesterAreaParams(v.area)
 			outcome := FirstRunOK
-			title := "Angefragtes Gebiet bereit: " + v.area.Label
+			title := "Requested area ready: " + v.area.Label
 			if v.failed {
 				outcome = FirstRunFailed
-				title = "Angefragtes Gebiet nicht eingerichtet: " + v.area.Label
+				title = "Requested area could not be set up: " + v.area.Label
 			}
 			params["outcome"] = outcome
 			if err := database.NotifyUserKeyed(ctx, tx, d.req.UserID, NotificationCategory,
