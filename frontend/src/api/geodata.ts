@@ -505,6 +505,8 @@ export const GEO_OFFLINE_API_ERRORS = {
   unavailable: 'offline_unavailable',
   /** Saving needs `confirm_legacy_replace`: a manually placed archive is served. */
   legacyConfirmRequired: 'offline_legacy_confirm_required',
+  /** The area lies entirely beyond the map projection (±85.05° latitude), so it has no cells. */
+  noCells: 'offline_no_cells',
   /** 409: no area has the offline map. */
   nothingDesired: 'offline_nothing_desired',
   /** 409: no cell of the offline map failed. */

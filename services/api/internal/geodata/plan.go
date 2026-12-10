@@ -2258,6 +2258,9 @@ func setNewAreaDetail(a *Area, requested *int) error {
 		return err
 	}
 	a.OfflineMaxZoom = detail
+	if err := checkOfflineCells(*a); err != nil {
+		return err
+	}
 	if IsMapOnly(a.Features) {
 		a.AppliedRev = a.DesiredRev
 	}
@@ -2314,6 +2317,7 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 		if err != nil {
 			return err
 		}
+		hadOffline, oldDetail := a.HasFeature(FeatureOfflineMap), a.OfflineMaxZoom
 		if c.Area.Features != nil {
 			fs, err := ParseFeatures(c.Area.Features)
 			if err != nil {
@@ -2349,6 +2353,12 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 			}
 		}
 		a.OfflineMaxZoom = detail
+		if offlineCellsChange(hadOffline, oldDetail, a.Features, detail) {
+			// As PatchArea refuses it.
+			if err := checkOfflineCells(*a); err != nil {
+				return err
+			}
+		}
 		if c.Area.Categories != nil {
 			cats, err := NormalizeCategories(*c.Area.Categories)
 			if err != nil {

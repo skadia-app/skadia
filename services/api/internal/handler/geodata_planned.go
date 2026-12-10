@@ -74,7 +74,7 @@ type plannedChangeRequest struct {
 // change; 400 malformed body or date; 404 unknown area; 409 area_deleting,
 // planned_change_exists (same area and day), adoption_pending; 422
 // confirm_required, run_at_in_past, nothing_planned, offline_detail_invalid,
-// offline_detail_without_feature and the feature codes. Whether a worker can
+// offline_detail_without_feature, offline_no_cells and the feature codes. Whether a worker can
 // build the offline map and the legacy archive are checked when it runs.
 func (g *GeodataHandler) PlanAreaChange(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {

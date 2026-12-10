@@ -10833,6 +10833,7 @@
       "offline_detail_invalid": "Le niveau de détail doit être compris entre {{min}} et {{max}}.",
       "offline_detail_without_feature": "Un niveau de détail n’existe qu’avec la fonction « Carte hors ligne ».",
       "offline_unavailable": "La carte hors ligne ne peut pas être ajoutée pour le moment : {{reason}}",
+      "offline_no_cells": "La zone se trouve entièrement au-delà de ±85,05° de latitude, l’étendue de la carte. Il n’y a pas de carte hors ligne pour elle.",
       "offline_legacy_confirm_required": "Confirme d’abord que la carte hors ligne gérée remplace le fichier placé à la main.",
       "offline_nothing_desired": "Aucune zone n’a la carte hors ligne.",
       "offline_nothing_failed": "Aucune cellule de la carte hors ligne n’a échoué.",

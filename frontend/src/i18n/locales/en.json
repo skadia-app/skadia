@@ -10833,6 +10833,7 @@
       "offline_detail_invalid": "The detail level must be between {{min}} and {{max}}.",
       "offline_detail_without_feature": "A detail level only exists with the “Offline map” function.",
       "offline_unavailable": "The offline map cannot be added right now: {{reason}}",
+      "offline_no_cells": "The area lies entirely beyond ±85.05° latitude, the extent of the map. There is no offline map for it.",
       "offline_legacy_confirm_required": "First confirm that the managed offline map replaces the manually placed file.",
       "offline_nothing_desired": "No area has the offline map.",
       "offline_nothing_failed": "No cell of the offline map failed.",

@@ -10833,6 +10833,7 @@
       "offline_detail_invalid": "Die Detailstufe muss zwischen {{min}} und {{max}} liegen.",
       "offline_detail_without_feature": "Eine Detailstufe gibt es nur mit der Funktion „Offline-Karte“.",
       "offline_unavailable": "Die Offline-Karte lässt sich derzeit nicht hinzufügen: {{reason}}",
+      "offline_no_cells": "Das Gebiet liegt vollständig jenseits von ±85,05° Breite, dem Bereich der Karte. Dafür gibt es keine Offline-Karte.",
       "offline_legacy_confirm_required": "Bestätige zuerst, dass die verwaltete Offline-Karte die von Hand abgelegte Datei ersetzt.",
       "offline_nothing_desired": "Kein Gebiet hat die Offline-Karte.",
       "offline_nothing_failed": "Keine Zelle der Offline-Karte ist fehlgeschlagen.",

@@ -35,6 +35,10 @@ const (
 	// offline map replace the manually placed archive, and the admin has
 	// not confirmed that yet.
 	CodeOfflineLegacyConfirmRequired = "offline_legacy_confirm_required"
+	// CodeOfflineNoCells: the area gains offline_map or a new detail, but
+	// nothing of its geometry lies within the latitude limit of the map
+	// tiles (about ±85.05°), so it has no cells to build.
+	CodeOfflineNoCells = "offline_no_cells"
 )
 
 // Reasons of CodeOfflineUnavailable.
@@ -123,6 +127,29 @@ func offlineDetail(fs []Feature, requested, stored *int) (*int, error) {
 		return new(*stored), nil
 	}
 	return new(DefaultOfflineDetail), nil
+}
+
+// checkOfflineCells refuses offline_map for area a, with the features and
+// the detail it has after the change, when its geometry has no cells
+// (CodeOfflineNoCells). An area without offline_map passes. The callers
+// check it only when the area gains the feature or a new detail, so an
+// area stored before this check keeps its other edits.
+func checkOfflineCells(a Area) error {
+	if !a.HasFeature(FeatureOfflineMap) || a.OfflineMaxZoom == nil {
+		return nil
+	}
+	if _, _, ok := offlineSpecOf(a); ok {
+		return nil
+	}
+	return &AreaError{Code: CodeOfflineNoCells,
+		Message: "the area lies beyond the latitude limit of the offline map and has no cells"}
+}
+
+// offlineCellsChange reports whether an area that had hadOffline at detail
+// before gets offline cells to be built by a change to features fs at detail
+// after: it gains offline_map or keeps it at another detail.
+func offlineCellsChange(hadOffline bool, before *int, fs []Feature, after *int) bool {
+	return slices.Contains(fs, FeatureOfflineMap) && (!hadOffline || !sameDetail(before, after))
 }
 
 // sameDetail reports whether two stored details are equal (nil = none).
