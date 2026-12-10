@@ -357,14 +357,14 @@ func TestGeodataAPI_OfflineMapStorage(t *testing.T) {
 		t.Errorf("filesystems = %+v, want the offline_map volume", body.FileSystems)
 	}
 	o := body.Offline
-	for _, k := range []string{"mode", "store", "available", "unavailable_reason", "target", "latest_build", "overview",
+	for _, k := range []string{"mode", "store", "available", "unavailable_reason", "local_store_not_shared", "target", "latest_build", "overview",
 		"cells", "move", "schemas", "legacy", "areas", "errors", "settings"} {
 		if _, ok := o[k]; !ok {
 			t.Errorf("offline has no %q: %v", k, o)
 		}
 	}
 	if o["mode"] != "managed" || o["store"] != "local" || o["available"] != false || o["unavailable_reason"] != "no_worker" ||
-		o["move"] != nil {
+		o["local_store_not_shared"] != false || o["move"] != nil {
 		t.Errorf("offline = %v", o)
 	}
 	areas, _ := o["areas"].([]any)

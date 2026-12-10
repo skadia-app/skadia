@@ -305,3 +305,42 @@ func TestLoadOfflineStorage(t *testing.T) {
 		}
 	}
 }
+
+// The storage view warns about a local store that more than one live
+// process lists the volume offline_map for.
+func TestLoadOfflineStorage_LocalStoreNotShared(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	notShared := func(store string) bool {
+		t.Helper()
+		s, err := LoadOfflineStorage(ctx, tx, OfflineStorageEnv{Store: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.LocalStoreNotShared
+	}
+	exec(`DELETE FROM task_workers`)
+	exec(`INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES
+		('w-1', 'h1', true, '{offline_map}'), ('w-osm', 'h2', true, '{osm}'), ('w-api', 'h3', false, '{offline_map}')`)
+	if notShared(offlinemap.StoreKindLocal) {
+		t.Fatal("one process with the volume warned")
+	}
+	exec(`INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes, heartbeat_at)
+		VALUES ('w-dead', 'h4', true, '{offline_map}', now() - interval '1 hour')`)
+	if notShared(offlinemap.StoreKindLocal) {
+		t.Fatal("a dead process counted")
+	}
+	exec(`INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ('w-2', 'h5', true, '{osm,offline_map}')`)
+	if !notShared(offlinemap.StoreKindLocal) {
+		t.Fatal("two live processes with a local store not warned")
+	}
+	if notShared(offlinemap.StoreKindS3) {
+		t.Fatal("a bucket store warned")
+	}
+}
