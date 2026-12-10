@@ -179,7 +179,7 @@ type Config struct {
 	TaskWorker string
 	// TaskVolumes is the raw SKADIA_TASK_VOLUMES value: a comma list of the
 	// shared data volumes this instance mounts read-write (osm, dem, routing,
-	// brouter, coverage, library); empty means all. Parsed and validated by
+	// brouter, coverage, library, offline_map); empty means all. Parsed and validated by
 	// tasks.ParseVolumes at server start.
 	TaskVolumes string
 	// GeosearchOnlineURL is the endpoint of the optional online place
