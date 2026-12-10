@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 )
 
 // Detail levels of the offline map: the max zoom of an area's tiles in its
@@ -170,6 +172,32 @@ func checkOfflineGain(ctx context.Context, tx pgx.Tx, gate *OfflineGate, confirm
 		   SET legacy_replace_confirmed_at = COALESCE(geo_offline_state.legacy_replace_confirmed_at, now()),
 		       updated_at = now()`); err != nil {
 		return fmt.Errorf("store the legacy replacement confirmation: %w", err)
+	}
+	return nil
+}
+
+// clearOfflineErrorsOf runs inside the transaction of an admin action that
+// gives area a cells of the offline map to be built for it (added with
+// offline_map, the feature gained, its detail changed, also by a planned
+// change): it clears error and next_attempt_at of the cells a touches and
+// of the overview while none is published, of each one no run holds, as
+// "Erneut versuchen" does. A failure left by an attempt for other areas
+// then neither counts against a (OfflineFirstRunCheck, the views) nor keeps
+// the runs from building the cell for it (a cell waiting for a decision or
+// its retry time). A cell a run holds keeps its row; its attempt was made
+// without a, so its failure does not count for a either
+// (offlineCellRow.errorFor).
+func clearOfflineErrorsOf(ctx context.Context, tx pgx.Tx, a Area) error {
+	_, cells, _ := offlineSpecOf(a)
+	names := make([]string, len(cells))
+	for i, c := range cells {
+		names[i] = c.String()
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE geo_offline_cells SET error = NULL, next_attempt_at = NULL, updated_at = now()
+		 WHERE error IS NOT NULL AND working_job_id IS NULL
+		   AND (cell = ANY ($1::text[]) OR (cell = $2 AND key IS NULL))`, names, offlinemap.OverviewID); err != nil {
+		return fmt.Errorf("clear the offline map errors of area %s: %w", a.ID, err)
 	}
 	return nil
 }
