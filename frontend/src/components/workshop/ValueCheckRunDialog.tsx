@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ValueCheckJobSelection } from '@/api/valueCheck'
+import { dialogPrimaryButton } from '@/components/activity/valueCheckStyles'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
@@ -15,10 +16,6 @@ import { canStartValueCheck } from '@/lib/valueCheckCounts'
 
 type ValueCheckRun = ReturnType<typeof useValueCheckRun>
 
-// Pressed buttons are aria-disabled, not disabled, while their request runs:
-// a disabled button would drop the keyboard focus out of the dialog.
-const primaryButton =
-  'cursor-pointer flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors'
 const secondaryButton =
   'cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 transition-colors'
 const quietButton =
@@ -34,22 +31,18 @@ interface ValueCheckRunDialogProps {
   onClose: () => void
 }
 
-function ProgressBar({ current, total }: { current: number; total: number }) {
+/** Counter line and bar of a running job; outside the live region, so the ticks are not announced. */
+function Progress({ label, current, total }: { label: string; current: number; total: number }) {
   const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0
   return (
-    <div className="h-1 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-700" aria-hidden="true">
-      <div className="h-full rounded-full bg-accent-DEFAULT transition-all duration-500" style={{ width: `${pct}%` }} />
-    </div>
-  )
-}
-
-/** Counter and bar of a running job; outside the live region, so the ticks are not announced. */
-function Progress({ current, total }: { current: number; total: number }) {
-  const { t } = useTranslation()
-  return (
     <div className="space-y-1.5">
-      <p className="tabular-nums text-neutral-500">{t('valueCheck.workshop.progressCount', { current, total })}</p>
-      <ProgressBar current={current} total={total} />
+      <p className="tabular-nums text-neutral-500">{label}</p>
+      <div className="h-1 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-700" aria-hidden="true">
+        <div
+          className="h-full rounded-full bg-accent-DEFAULT transition-all duration-500"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
     </div>
   )
 }
@@ -88,6 +81,7 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
   const selectionSummary = useSelectionSummary(run.selection)
   const { phase, counts, progress, busyJob } = run
   const canStart = phase === 'preview' && canStartValueCheck(counts)
+  const counter = { current: progress?.current ?? 0, total: progress?.total ?? 0 }
 
   const requestCancel = async () => {
     setCancelPending(true)
@@ -141,7 +135,7 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
           <button
             key="preview"
             type="button"
-            className={primaryButton}
+            className={dialogPrimaryButton}
             onClick={() => {
               if (!run.requesting) onStartPreview()
             }}
@@ -163,7 +157,7 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
           {cancelling && <p className="text-neutral-500">{t('valueCheck.workshop.cancelling')}</p>}
         </div>
       )
-      detail = <Progress current={progress?.current ?? 0} total={progress?.total ?? 0} />
+      detail = <Progress label={t('valueCheck.workshop.progressCount', counter)} {...counter} />
       actions = (
         <>
           {closeButton}
@@ -206,7 +200,7 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
           <button
             key="start"
             type="button"
-            className={primaryButton}
+            className={dialogPrimaryButton}
             onClick={() => {
               if (!run.requesting) void run.confirm()
             }}
@@ -238,15 +232,14 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
         </div>
       )
       detail = busyJob && progress && (
-        <div className="space-y-1.5">
-          <p className="tabular-nums text-neutral-500">
-            {t(busyJob.dry_run ? 'valueCheck.workshop.attachedPreview' : 'valueCheck.workshop.attachedRunning', {
-              current: progress.current,
-              total: progress.total,
-            })}
-          </p>
-          <ProgressBar current={progress.current} total={progress.total} />
-        </div>
+        <Progress
+          label={t(busyJob.dry_run ? 'valueCheck.workshop.attachedPreview' : 'valueCheck.workshop.attachedRunning', {
+            current: progress.current,
+            total: progress.total,
+          })}
+          current={progress.current}
+          total={progress.total}
+        />
       )
       actions = (
         <>
@@ -268,7 +261,7 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
           </p>
         </div>
       )
-      detail = <Progress current={progress?.current ?? 0} total={progress?.total ?? 0} />
+      detail = <Progress label={t('valueCheck.workshop.progressCount', counter)} {...counter} />
       actions = (
         <>
           {closeButton}

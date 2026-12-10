@@ -19,6 +19,14 @@ export const secondaryButtonXs =
 export const linkButtonXs =
   'cursor-pointer text-xs font-medium text-accent-DEFAULT hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline'
 
+/**
+ * Filled accent button of a value check dialog. Pressed buttons are
+ * aria-disabled, not disabled, while their request runs: a disabled button
+ * would drop the keyboard focus out of the dialog.
+ */
+export const dialogPrimaryButton =
+  'cursor-pointer flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors'
+
 export type NoticeTone = 'neutral' | 'warning' | 'error'
 
 /** Notice frame per state: amber for hints and warnings, red for failures, neutral otherwise. */

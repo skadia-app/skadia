@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { type NoticeTone, noticeFrame } from '@/components/activity/valueCheckStyles'
+import { dialogPrimaryButton, type NoticeTone, noticeFrame } from '@/components/activity/valueCheckStyles'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { ValueCheckCountList } from '@/components/valueCheck/ValueCheckCountList'
@@ -138,7 +138,7 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
               type="button"
               onClick={() => void confirm()}
               aria-disabled={busy || undefined}
-              className="cursor-pointer flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors"
+              className={dialogPrimaryButton}
             >
               {confirming && <Spinner className="h-4 w-4" />}
               {t('valueCheck.deviceRule.applyConfirm')}
