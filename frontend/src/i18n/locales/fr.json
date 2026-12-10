@@ -10464,6 +10464,7 @@
       "firmware": "Firmware : <version>{{version}}</version>",
       "loadFailed": "Les règles de l'appareil n'ont pas pu être chargées.",
       "applyOffer": "Enregistré. Les activités existantes de cet appareil ne changent que lorsque tu leur appliques les règles.",
+      "removedNote": "Règle supprimée. Les activités dont cette règle avait corrigé les valeurs sont revérifiées : les corrections ne sont conservées que si la correction automatique les aurait faites aussi.",
       "applyOpen": "Appliquer aux activités existantes …"
     },
     "settings": {

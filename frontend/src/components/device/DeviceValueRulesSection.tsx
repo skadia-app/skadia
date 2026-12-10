@@ -43,10 +43,11 @@ interface RuleChange {
 /**
  * Per-metric value rules of a recording device (none / strict / trust).
  * Picking a policy only stages it: "Speichern" stores it, so stepping
- * through the options with the arrow keys stores nothing. A stored or
- * removed rule changes no activity by itself: the section offers to apply
- * the rules to the device's existing activities, and keeps that action
- * available while the device has a rule. The action opens a dialog that runs
+ * through the options with the arrow keys stores nothing. A stored rule
+ * changes no activity by itself: the section offers to apply the rules to
+ * the device's existing activities, and keeps that action available while
+ * the device has a rule. Removing a rule is different: the server re-checks
+ * the activities the rule had corrected at once, and the section says so. The action opens a dialog that runs
  * a dry run (its counts, total first) and applies on confirm.
  */
 export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionProps) {
@@ -55,8 +56,9 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
   const { addToast } = useToast()
   const apply = useDeviceRuleApply(deviceId)
   const dialog = useDeviceRuleDialog(apply)
-  // After a change: the offer to apply the rules.
-  const [offerOpen, setOfferOpen] = useState(false)
+  // After a change: what the user is told next. A stored rule changes nothing
+  // until applied; a removed rule re-checks the activities it had corrected.
+  const [offer, setOffer] = useState<'saved' | 'removed' | null>(null)
   // Staged policy per metric, until saved or set back to the stored one.
   const [drafts, setDrafts] = useState<Partial<Record<ValueMetricName, PolicyChoice>>>({})
   const selectRefs = useRef<Partial<Record<ValueMetricName, HTMLSelectElement | null>>>({})
@@ -94,9 +96,8 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
         type: 'success',
         title: t(choice === 'none' ? 'valueCheck.deviceRule.deleted' : 'valueCheck.deviceRule.created'),
       })
-      // A changed or removed rule changes nothing until applied (stale check).
       apply.reset()
-      setOfferOpen(true)
+      setOffer(choice === 'none' ? 'removed' : 'saved')
     },
     onError: () => {
       addToast({ type: 'error', title: t('valueCheck.deviceRule.saveFailed'), duration: 0 })
@@ -114,7 +115,7 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
   }, [phase, qc, deviceId])
 
   const openDialog = () => {
-    setOfferOpen(false)
+    setOffer(null)
     dialog.openAndStart()
   }
 
@@ -122,7 +123,8 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
   // Rules stay as they are while a check or apply runs on them.
   const selectsDisabled = !rules.isSuccess || jobActive
   const saving = change.isPending
-  const offerShown = offerOpen && phase === 'idle'
+  const offerShown = offer !== null && phase === 'idle'
+  const removed = offer === 'removed'
   const hasRules = (rules.data?.length ?? 0) > 0
   const applyLocked = !rules.isSuccess || jobActive || saving
 
@@ -229,13 +231,13 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
         <div className={cn('mt-4', offerShown && cn(noticeFrame.neutral, 'px-3 py-2 text-sm'))}>
           {offerShown && (
             <p role="status" className="text-neutral-800 dark:text-neutral-200">
-              {t('valueCheck.deviceRules.applyOffer')}
+              {t(removed ? 'valueCheck.deviceRules.removedNote' : 'valueCheck.deviceRules.applyOffer')}
             </p>
           )}
           <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2', offerShown && 'mt-2')}>
             <button
               type="button"
-              className={cn(offerShown ? primaryButtonXs : linkButtonXs, lockable)}
+              className={cn(offerShown && !removed ? primaryButtonXs : linkButtonXs, lockable)}
               aria-disabled={applyLocked || undefined}
               onClick={() => {
                 if (!applyLocked) openDialog()
@@ -244,8 +246,8 @@ export function DeviceValueRulesSection({ deviceId }: DeviceValueRulesSectionPro
               {t('valueCheck.deviceRules.applyOpen')}
             </button>
             {offerShown && (
-              <button type="button" className={linkButtonXs} onClick={() => setOfferOpen(false)}>
-                {t('valueCheck.deviceRule.dismiss')}
+              <button type="button" className={linkButtonXs} onClick={() => setOffer(null)}>
+                {t(removed ? 'common.close' : 'valueCheck.deviceRule.dismiss')}
               </button>
             )}
           </div>

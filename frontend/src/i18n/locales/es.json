@@ -10464,6 +10464,7 @@
       "firmware": "Firmware: <version>{{version}}</version>",
       "loadFailed": "No se pudieron cargar las reglas del dispositivo.",
       "applyOffer": "Guardado. Las actividades existentes de este dispositivo solo cambian cuando les aplicas las reglas.",
+      "removedNote": "Regla eliminada. Las actividades cuyos valores había corregido esta regla se comprueban de nuevo: las correcciones se mantienen solo si la corrección automática también las aplicaría.",
       "applyOpen": "Aplicar a las actividades existentes …"
     },
     "settings": {

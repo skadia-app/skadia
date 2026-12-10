@@ -252,6 +252,14 @@ describe('DeviceValueRulesSection', () => {
 
     expect(writeCalls()).toEqual([['DELETE', `${BASE}/value-rules/elevation`, undefined]])
     expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: 'Device rule removed' })
+    // Removing re-checks the activities the rule had corrected at once: no "changes only when you apply".
+    const note = screen.getByRole('status')
+    expect(note).toHaveTextContent(
+      'Rule removed. Activities whose values this rule had corrected are being checked again',
+    )
+    expect(note).not.toHaveTextContent('only when')
+    expect(screen.queryByRole('button', { name: 'No, thanks' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply to existing activities …' })).not.toHaveClass('bg-accent-DEFAULT')
     fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
     await advance(0)
     const lines = Array.from(screen.getByRole('dialog').querySelectorAll('li')).map(li => li.textContent)
@@ -261,6 +269,15 @@ describe('DeviceValueRulesSection', () => {
       '2 activities are reset to the imported value',
     ])
     expect(screen.getByLabelText('Elevation')).toHaveValue('none')
+  })
+
+  it('closes the note of a removed rule', async () => {
+    renderSection()
+    await advance(0)
+    choose('Elevation', 'none')
+    await advance(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('dismisses the offer, and cancelling the dialog applies nothing', async () => {
