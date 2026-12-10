@@ -11292,6 +11292,7 @@
         "title": "Mappa offline",
         "description": "La mappa offline tiene a disposizione i riquadri per le aree che la usano. Questo server la mantiene aggiornata.",
         "unavailable": "Al momento la mappa offline non può essere creata: {{reason}}",
+        "notShared": "Più istanze possono costruire la mappa offline, ma il suo archivio è locale: le altre istanze non vedono gli archivi. Configura un archivio di oggetti condiviso (OFFLINE_MAP_STORE=s3).",
         "mode": "Mostrata",
         "modes": {
           "managed": "la mappa offline gestita",

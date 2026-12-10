@@ -11292,6 +11292,7 @@
         "title": "Offline map",
         "description": "The offline map holds map tiles for the areas that use it. This server keeps it up to date.",
         "unavailable": "The offline map cannot be built right now: {{reason}}",
+        "notShared": "Several instances can build the offline map, but its storage is local: other instances do not see the archives. Set up a shared object storage (OFFLINE_MAP_STORE=s3).",
         "mode": "Served",
         "modes": {
           "managed": "the managed offline map",

@@ -11292,6 +11292,7 @@
         "title": "Offline-Karte",
         "description": "Die Offline-Karte hält Kartenkacheln für die Gebiete bereit, die sie nutzen. Sie wird von diesem Server aktuell gehalten.",
         "unavailable": "Die Offline-Karte lässt sich derzeit nicht bauen: {{reason}}",
+        "notShared": "Mehrere Instanzen können die Offline-Karte bauen, ihr Speicher ist aber lokal: Andere Instanzen sehen die Archive nicht. Richte einen gemeinsamen Objektspeicher ein (OFFLINE_MAP_STORE=s3).",
         "mode": "Angezeigt wird",
         "modes": {
           "managed": "die verwaltete Offline-Karte",

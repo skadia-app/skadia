@@ -216,6 +216,14 @@ describe('OfflineMapSection', () => {
     ).toBeInTheDocument()
   })
 
+  it('warns when several instances build into a local store that the others do not see', () => {
+    const { unmount } = renderSection(makeOfflineStorage())
+    expect(screen.queryByText(/Andere Instanzen sehen die Archive nicht/)).not.toBeInTheDocument()
+    unmount()
+    renderSection(makeOfflineStorage({ local_store_not_shared: true }))
+    expect(screen.getByText(/Andere Instanzen sehen die Archive nicht/)).toHaveTextContent('OFFLINE_MAP_STORE=s3')
+  })
+
   it('blocks the actions while they are disabled', () => {
     renderSection(makeOfflineStorage({ errors: [{ cell: '6/1/1', code: 'timeout', params: null, at: null }] }), {
       actionsDisabled: true,

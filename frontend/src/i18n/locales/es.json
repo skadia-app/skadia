@@ -11292,6 +11292,7 @@
         "title": "Mapa sin conexión",
         "description": "El mapa sin conexión guarda teselas para las áreas que lo usan. Este servidor lo mantiene al día.",
         "unavailable": "Ahora mismo no se puede crear el mapa sin conexión: {{reason}}",
+        "notShared": "Varias instancias pueden construir el mapa sin conexión, pero su almacenamiento es local: las demás instancias no ven los archivos. Configura un almacenamiento de objetos compartido (OFFLINE_MAP_STORE=s3).",
         "mode": "Se muestra",
         "modes": {
           "managed": "el mapa sin conexión gestionado",
