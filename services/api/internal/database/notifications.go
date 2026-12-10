@@ -83,6 +83,22 @@ func NotifyAdminsKeyed(ctx context.Context, q notificationExecer, category, titl
 	return int(tag.RowsAffected()), nil
 }
 
+// NotifyUserKeyed creates one keyed notification (CreateNotificationKeyed)
+// for userID through q, which may be a transaction, so that the
+// notification is stored together with the change it reports.
+func NotifyUserKeyed(ctx context.Context, q notificationExecer, userID, category, title, body, messageKey string, params map[string]any) error {
+	payload, err := json.Marshal(structuredNotificationData(messageKey, params))
+	if err != nil {
+		return fmt.Errorf("marshal notification data: %w", err)
+	}
+	if _, err := q.Exec(ctx,
+		"INSERT INTO notifications (user_id, category, title, body, data) VALUES ($1, $2, $3, $4, $5)",
+		userID, category, title, body, payload); err != nil {
+		return fmt.Errorf("create notification: %w", err)
+	}
+	return nil
+}
+
 // ListNotifications returns up to limit recent notifications for a user, newest first.
 func (db *DB) ListNotifications(ctx context.Context, userID string, limit int) ([]model.Notification, error) {
 	if limit <= 0 {

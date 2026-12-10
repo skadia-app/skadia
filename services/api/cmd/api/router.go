@@ -521,9 +521,10 @@ func mountAPIRoutes(
 			r.Put("/settings/library-dir", h.UpdateLibraryDir)
 
 			r.Get("/capabilities", h.GetCapabilities)
-			// The areas this server provides, for every signed-in user; not
-			// in the API key policy (session only, like /capabilities).
-			r.Get("/geodata/areas", geodataH.ListAvailableAreas)
+			// The areas this server provides and the caller's area requests,
+			// for every signed-in user; not in the API key policy (session
+			// only, like /capabilities).
+			geodataH.UserRoutes(r)
 
 			r.Get("/gear/schema", h.GetGearSchema)
 			r.Get("/gear/summary", h.GetGearSummary)

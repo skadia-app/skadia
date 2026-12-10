@@ -41,6 +41,15 @@ export interface CatalogRegionListProps {
   loading: boolean
   selected: string[]
   onChange: (ids: string[]) => void
+  /**
+   * One region at a time: the rows are radio buttons, choosing one replaces
+   * the choice, and "select all visible" is not offered.
+   */
+  single?: boolean
+  /** Text next to a region that is an area already (default: "bereits vorhanden"). */
+  installedLabel?: string
+  /** A region that is an area already can be chosen too (default: it cannot). */
+  installedSelectable?: boolean
 }
 
 /** Catalogue index: offered entries, names, and subdivisions per country or subdivision. */
@@ -95,10 +104,19 @@ function useCatalogIndex(catalog: GeoCatalogEntry[] | undefined, language: strin
   }, [catalog, language])
 }
 
-export default function CatalogRegionList({ catalog, loading, selected, onChange }: CatalogRegionListProps) {
+export default function CatalogRegionList({
+  catalog,
+  loading,
+  selected,
+  onChange,
+  single = false,
+  installedLabel,
+  installedSelectable = false,
+}: CatalogRegionListProps) {
   const { t, i18n } = useTranslation()
   const language = i18n.language || 'de'
   const searchId = useId()
+  const radioName = useId()
   const groupFilterId = useId()
   const headingPrefix = useId()
   const [search, setSearch] = useState('')
@@ -161,7 +179,8 @@ export default function CatalogRegionList({ catalog, loading, selected, onChange
   const narrowed = query !== '' || groupFilter !== ''
 
   function toggle(id: string, checked: boolean) {
-    onChange(checked ? [...selected.filter(x => x !== id), id] : selected.filter(x => x !== id))
+    if (single) onChange(checked ? [id] : [])
+    else onChange(checked ? [...selected.filter(x => x !== id), id] : selected.filter(x => x !== id))
   }
 
   function toggleExpanded(id: string) {
@@ -234,6 +253,9 @@ export default function CatalogRegionList({ catalog, loading, selected, onChange
                       expanded={expanded.has(row.entry.id)}
                       onToggle={toggle}
                       onToggleExpanded={toggleExpanded}
+                      installedLabel={installedLabel}
+                      selectable={installedSelectable || !row.entry.installed}
+                      radioName={single ? radioName : undefined}
                     />
                   ))}
                 </ul>
@@ -243,7 +265,7 @@ export default function CatalogRegionList({ catalog, loading, selected, onChange
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        {narrowed && (
+        {narrowed && !single && (
           <button
             type="button"
             className={linkButtonClass}
@@ -269,12 +291,19 @@ function RegionRow({
   expanded,
   onToggle,
   onToggleExpanded,
+  installedLabel,
+  selectable,
+  radioName,
 }: {
   row: Row
   checked: boolean
   expanded: boolean
   onToggle: (id: string, checked: boolean) => void
   onToggleExpanded: (id: string) => void
+  installedLabel?: string
+  selectable: boolean
+  /** Name of the radio group in single mode; checkboxes without one. */
+  radioName?: string
 }) {
   const { t } = useTranslation()
   const { entry, name, depth, children, context } = row
@@ -298,24 +327,27 @@ function RegionRow({
       )}
       <label
         className={`flex flex-1 items-center justify-between gap-3 py-1.5 ${
-          entry.installed
-            ? 'text-neutral-400 dark:text-neutral-500'
-            : 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/60'
+          selectable
+            ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/60'
+            : 'text-neutral-400 dark:text-neutral-500'
         }`}
       >
         <span className="flex items-center gap-2">
           <input
-            type="checkbox"
+            type={radioName ? 'radio' : 'checkbox'}
+            name={radioName}
             className="accent-accent-DEFAULT"
             value={entry.id}
             checked={checked}
-            disabled={entry.installed}
+            disabled={!selectable}
             onChange={e => onToggle(entry.id, e.target.checked)}
           />
           {name}
           {context && <span className="text-xs text-neutral-500 dark:text-neutral-400">{context}</span>}
           {entry.installed && (
-            <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.dialog.installed')}</span>
+            <span className="text-xs text-neutral-500 dark:text-neutral-400">
+              {installedLabel ?? t('geodata.dialog.installed')}
+            </span>
           )}
         </span>
         {entry.size_mb > 0 && (

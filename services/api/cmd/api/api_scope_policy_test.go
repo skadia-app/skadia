@@ -134,6 +134,9 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		route(http.MethodPost, "/api/v1/admin/activities/recompute-all"),
 		route(http.MethodGet, "/api/v1/admin/activities/recompute-status"),
 		route(http.MethodGet, "/api/v1/admin/task-db-jobs"),
+		route(http.MethodGet, "/api/v1/admin/geodata/requests"),
+		route(http.MethodPost, "/api/v1/admin/geodata/requests/{id}/approve"),
+		route(http.MethodPost, "/api/v1/admin/geodata/requests/{id}/decline"),
 	} {
 		if _, ok := validRoutes[rk]; !ok {
 			t.Errorf("route %s %s is not registered", rk.Method, rk.Pattern)
@@ -182,6 +185,23 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 			if middleware.ScopesSatisfy([]string{userScope}, rule.AnyOf) {
 				t.Errorf("offline map route %s %s satisfied by user scope %s", rk.Method, rk.Pattern, userScope)
 			}
+		}
+	}
+
+	// 7. Geodata: the areas list and the area requests of users are
+	// session only; a request's rectangle and note never reach an API key.
+	for _, rk := range []middleware.RouteKey{
+		route(http.MethodGet, "/api/v1/geodata/areas"),
+		route(http.MethodGet, "/api/v1/geodata/catalog"),
+		route(http.MethodGet, "/api/v1/geodata/requests"),
+		route(http.MethodPost, "/api/v1/geodata/requests"),
+		route(http.MethodDelete, "/api/v1/geodata/requests/{id}"),
+	} {
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("user geodata route %s %s is not registered", rk.Method, rk.Pattern)
+		}
+		if _, ok := policy[rk]; ok {
+			t.Errorf("user geodata route %s %s must stay session only", rk.Method, rk.Pattern)
 		}
 	}
 }

@@ -75,6 +75,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"tags":                         Export,
 	"training_zones":               Export,
 	"task_schedules":               Export, // user-scope task schedules (Mig task_engine); system rows have no user_id
+	"geo_area_requests":            Export, // a user's requests for geodata areas (Mig geo_area_requests)
 	"user_enrichment_settings":     Export,
 	"user_file_schemas":            Export,
 	"user_files":                   Export, // Metadaten; Binaries via ShadowFS
@@ -293,6 +294,7 @@ var ExportedTables = []string{
 	"file_attachments",
 	"training_zones",
 	"task_schedules",
+	"geo_area_requests",
 	"activity_edits",
 	"tag_zones",
 	"route_tags",

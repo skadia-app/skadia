@@ -1,6 +1,7 @@
 // Synthetic areas and plans for the geodata component tests. The shapes
 // follow the JSON of the geodata handlers (field and param names included).
 import type {
+  GeoAdminAreaRequest,
   GeoArea,
   GeoCatalogEntry,
   GeoDefaults,
@@ -391,6 +392,31 @@ export function defaultsWithPolicy(overrides: Partial<GeoDefaults> = {}): GeoDef
     derived_rebuild: 'manual',
     brouter_mode: 'download',
     offered: { derived_rebuild: ['manual', 'monthly'], brouter_mode: ['download'] },
+    ...overrides,
+  }
+}
+
+/** A pending rectangle request of a synthetic user, as the admin list returns it. */
+export function makeAdminRequest(overrides: Partial<GeoAdminAreaRequest> = {}): GeoAdminAreaRequest {
+  return {
+    id: 'req-1',
+    kind: 'bbox',
+    region_id: null,
+    iso: [],
+    region_label: '',
+    bbox: { min_lon: 10.5, min_lat: 45.5, max_lon: 11, max_lat: 46 },
+    features: ['osm_data', 'elevation'],
+    note: '',
+    status: 'pending',
+    created_at: '2026-12-01T10:00:00Z',
+    decided_at: null,
+    decision_note: null,
+    area_label: null,
+    area_state: null,
+    requester: { id: 'user-1', username: 'alex', display_name: null },
+    requester_deleted: false,
+    decided_by: null,
+    area_id: null,
     ...overrides,
   }
 }

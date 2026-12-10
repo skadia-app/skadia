@@ -196,3 +196,20 @@ func TestGeodataOfflineSettings(t *testing.T) {
 		t.Errorf("move budget = %d, %v", n, err)
 	}
 }
+
+func TestGeodataRequestsEnabledValidation(t *testing.T) {
+	kd, ok := KeysByKey[GeodataRequestsEnabledKey]
+	if !ok || kd.Group != "geodata" || kd.Default != "false" {
+		t.Fatalf("%s missing, in the wrong group or not off by default: %+v", GeodataRequestsEnabledKey, kd)
+	}
+	for _, v := range []string{"true", "false"} {
+		if err := kd.Validate(v); err != nil {
+			t.Errorf("%q rejected: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "1", "yes", "TRUE"} {
+		if err := kd.Validate(v); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+}

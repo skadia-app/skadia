@@ -492,6 +492,14 @@ interface CreateGeoAreaCommon {
   categories?: string[]
   auto_update?: boolean
   ignore_disk_check?: boolean
+  /**
+   * Area request this add approves: the same transaction creates the area
+   * and marks the request approved (404 `request_not_found`, 409
+   * `request_not_pending`; nothing is created then).
+   */
+  request_id?: string
+  /** Note to the requester with that approval (at most `GEO_REQUEST_NOTE_MAX` characters). */
+  request_note?: string
 }
 
 export interface CreateGeoCatalogAreaRequest extends CreateGeoAreaCommon {
@@ -705,6 +713,156 @@ export const GEODATA_AVAILABLE_AREAS_KEY = ['geodata-available-areas'] as const
 
 export async function fetchAvailableGeoAreas(): Promise<AvailableGeoArea[]> {
   return (await apiClient<AvailableGeoArea[] | null>('/geodata/areas')) ?? []
+}
+
+// ── Area requests ────────────────────────────────────────────────────────────
+
+export type GeoAreaRequestStatus = 'pending' | 'approved' | 'declined'
+
+/** How the area of an approved request stands now, derived on read by the server. */
+export type GeoRequestAreaState = 'preparing' | 'ready' | 'failed'
+
+/** A request as its requester sees it (`GET /geodata/requests`); `withdrawn` ones never appear. */
+export interface GeoAreaRequest {
+  id: string
+  kind: GeoAreaKind
+  /** Catalogue id of a catalogue request; null for a rectangle. */
+  region_id: string | null
+  iso: string[]
+  /** The catalogue's label of the region; empty for a rectangle or a region the catalogue dropped. */
+  region_label: string
+  /** The requested rectangle; null for a catalogue request. */
+  bbox: GeoBBox | null
+  features: GeoFeature[]
+  note: string
+  status: GeoAreaRequestStatus
+  created_at: string
+  decided_at: string | null
+  /** Note of the admin's decision; null without one. */
+  decision_note: string | null
+  /** Label of the area an approval created or linked; null before an approval or after its removal. */
+  area_label: string | null
+  /** How that area stands now; null without one. */
+  area_state: GeoRequestAreaState | null
+}
+
+/** Body of `GET /geodata/requests`. */
+export interface GeoAreaRequests {
+  /** New requests are accepted (setting `geodata.requests_enabled`). */
+  enabled: boolean
+  /** Most pending requests a user may have. */
+  max_pending: number
+  /** Most requests a user may create within 24 hours. */
+  max_per_day: number
+  /** Largest rectangle a request may name, in square degrees (setting `geodata.max_bbox_sq_deg`). */
+  max_bbox_sq_deg: number
+  requests: GeoAreaRequest[]
+}
+
+/** A request as the admins see it. */
+export interface GeoAdminAreaRequest extends GeoAreaRequest {
+  requester: { id: string; username: string; display_name: string | null }
+  /** The requester's account is in its deletion period (it can still be restored). */
+  requester_deleted: boolean
+  decided_by: string | null
+  area_id: string | null
+}
+
+/** A page of the admin list (`GET /admin/geodata/requests`). */
+export interface GeoAdminAreaRequests {
+  requests: GeoAdminAreaRequest[]
+  /** Cursor of the next page; null on the last one. */
+  next_cursor: string | null
+}
+
+export type CreateGeoAreaRequestBody =
+  | { kind: 'catalog'; region_id: string; features: GeoFeature[]; note?: string }
+  | { kind: 'bbox'; bbox: GeoBBox; features: GeoFeature[]; note?: string }
+
+/** Status filter of the admin list; absent = every request but withdrawn ones. */
+export type GeoAdminRequestFilter = GeoAreaRequestStatus
+
+/** Codes of the request API that the area error texts do not cover. */
+export const GEO_REQUEST_API_ERRORS = {
+  /** 403: the setting `geodata.requests_enabled` is off. */
+  disabled: 'requests_disabled',
+  /** 404: unknown, someone else's or not a request id. */
+  notFound: 'request_not_found',
+  /** 409: the request was decided or withdrawn in the meantime. */
+  notPending: 'request_not_pending',
+  /** 409: the user has `max_pending` pending requests. */
+  limit: 'request_limit',
+  /** 409: the user has a pending request for the same region or rectangle. */
+  duplicate: 'request_duplicate',
+  /** 422: the region is an area with every requested function already (`details.features`). */
+  featuresAvailable: 'features_already_available',
+  /** 429: too many requests created within 24 hours. */
+  rate: 'request_rate',
+  /** 422: the area to link does not exist (any more). */
+  areaNotFound: 'area_not_found',
+  noteTooLong: 'note_too_long',
+} as const
+
+/** Longest note of a request or a decision, in characters. */
+export const GEO_REQUEST_NOTE_MAX = 1000
+
+/** A catalogue region as every signed-in user may request it (`GET /geodata/catalog`). */
+export type GeoUserCatalogEntry = Omit<GeoCatalogEntry, 'size_mb' | 'source_missing'> & {
+  /** Functions the region's area has or is being prepared for; empty when it is no area. */
+  area_features: GeoFeature[]
+}
+
+export const GEODATA_USER_CATALOG_KEY = ['geodata-user-catalog'] as const
+
+export async function fetchRequestableRegions(): Promise<GeoUserCatalogEntry[]> {
+  return (await apiClient<GeoUserCatalogEntry[] | null>('/geodata/catalog')) ?? []
+}
+
+export const GEODATA_REQUESTS_KEY = ['geodata-requests'] as const
+export const GEODATA_ADMIN_REQUESTS_KEY = ['geodata-admin-requests'] as const
+
+export async function fetchGeoAreaRequests(): Promise<GeoAreaRequests> {
+  const body = await apiClient<GeoAreaRequests>('/geodata/requests')
+  return { ...body, requests: body.requests ?? [] }
+}
+
+export async function createGeoAreaRequest(req: CreateGeoAreaRequestBody): Promise<GeoAreaRequest> {
+  return apiClient<GeoAreaRequest>('/geodata/requests', { method: 'POST', body: req })
+}
+
+/** Withdraws a pending request of the caller (204). */
+export async function withdrawGeoAreaRequest(id: string): Promise<void> {
+  await apiClient(`/geodata/requests/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** Page size of the admin list. */
+export const GEO_ADMIN_REQUESTS_PAGE = 50
+
+/** One page of the admin list; `cursor` is `next_cursor` of the previous page. */
+export async function fetchAdminGeoAreaRequests(
+  status?: GeoAdminRequestFilter,
+  cursor?: string,
+): Promise<GeoAdminAreaRequests> {
+  const params = new URLSearchParams({ limit: String(GEO_ADMIN_REQUESTS_PAGE) })
+  if (status) params.set('status', status)
+  if (cursor) params.set('cursor', cursor)
+  const body = await apiClient<GeoAdminAreaRequests | null>(`${BASE}/requests?${params}`)
+  return { requests: body?.requests ?? [], next_cursor: body?.next_cursor ?? null }
+}
+
+/** Approves a request by linking an area that already exists (idempotent for the same area). */
+export async function approveGeoAreaRequest(id: string, areaId: string, note?: string): Promise<GeoAdminAreaRequest> {
+  return apiClient<GeoAdminAreaRequest>(`${BASE}/requests/${encodeURIComponent(id)}/approve`, {
+    method: 'POST',
+    body: { area_id: areaId, ...(note ? { note } : {}) },
+  })
+}
+
+export async function declineGeoAreaRequest(id: string, note?: string): Promise<GeoAdminAreaRequest> {
+  return apiClient<GeoAdminAreaRequest>(`${BASE}/requests/${encodeURIComponent(id)}/decline`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  })
 }
 
 export async function fetchGeodataStorage(): Promise<GeoStorage> {
