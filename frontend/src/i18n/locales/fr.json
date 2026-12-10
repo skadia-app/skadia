@@ -4029,7 +4029,8 @@
       },
       "value_check": {
         "label": "Vérifier les valeurs de l'appareil",
-        "description": "Vérifie la distance, le dénivelé et le temps en mouvement des activités enregistrées pour détecter des valeurs d'appareil peu plausibles, sans relire les fichiers. Tu vois d'abord un aperçu ; tes propres décisions restent inchangées."
+        "description": "Vérifie la distance, le dénivelé et le temps en mouvement pour détecter des valeurs d'appareil peu plausibles, sans relire les fichiers. Tu vois d'abord un aperçu ; tes propres décisions restent inchangées.",
+        "heading": "Vérification des valeurs"
       }
     }
   },

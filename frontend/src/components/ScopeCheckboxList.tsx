@@ -14,9 +14,20 @@ interface CheckboxItemProps {
   badge?: ReactNode
   /** Shown with its state but not toggleable. */
   disabled?: boolean
+  /** Id of a visible explanation of the checkbox. */
+  describedBy?: string
 }
 
-function CheckboxItem({ label, description, checked, onChange, isInline, badge, disabled = false }: CheckboxItemProps) {
+function CheckboxItem({
+  label,
+  description,
+  checked,
+  onChange,
+  isInline,
+  badge,
+  disabled = false,
+  describedBy,
+}: CheckboxItemProps) {
   const [visible, setVisible] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -50,6 +61,7 @@ function CheckboxItem({ label, description, checked, onChange, isInline, badge, 
         }}
         disabled={disabled}
         aria-disabled={disabled || undefined}
+        aria-describedby={describedBy}
         className={cn('accent-accent-DEFAULT', isInline && 'rounded', 'disabled:cursor-not-allowed')}
       />
       <span
@@ -84,6 +96,8 @@ interface Props {
   workshopScopes?: readonly string[]
   /** Scopes shown with their state but not toggleable. */
   disabledKeys?: ReadonlySet<string>
+  /** Extra content under a workshop scope's explanation (a link to its results, for example). */
+  workshopScopeFooter?: (key: string) => ReactNode
 }
 
 const NO_DISABLED_KEYS: ReadonlySet<string> = new Set()
@@ -115,6 +129,7 @@ export function ScopeCheckboxList({
   capabilities,
   workshopScopes = [],
   disabledKeys = NO_DISABLED_KEYS,
+  workshopScopeFooter,
 }: Props) {
   const { t, i18n } = useTranslation()
   const isInline = layout === 'inline'
@@ -169,9 +184,9 @@ export function ScopeCheckboxList({
         />
       ))}
       {workshopScopes.length > 0 && (
-        // Its own group: these scopes run through their own route, not the reprocess.
+        // Its own groups: these scopes run through their own route, not the reprocess.
+        // Each has a small heading and a visible explanation instead of a hover tooltip.
         <div
-          role="group"
           className={
             isInline
               ? 'flex w-full flex-wrap gap-x-5 gap-y-1.5 border-t border-neutral-200 pt-2 dark:border-neutral-800'
@@ -179,15 +194,31 @@ export function ScopeCheckboxList({
           }
         >
           {workshopScopes.map(key => (
-            <CheckboxItem
+            <div
               key={key}
-              label={scopeLabel(key)}
-              description={scopeDescription(key)}
-              checked={selected.has(key)}
-              onChange={() => onToggle(key)}
-              isInline={isInline}
-              disabled={disabledKeys.has(key)}
-            />
+              role="group"
+              aria-labelledby={`workshop-scope-${key}-heading`}
+              className="w-full space-y-1.5"
+            >
+              <p id={`workshop-scope-${key}-heading`} className="text-xs text-neutral-400 dark:text-neutral-500">
+                {t(`reprocessScopes.items.${key}.heading`)}
+              </p>
+              <CheckboxItem
+                label={scopeLabel(key)}
+                checked={selected.has(key)}
+                onChange={() => onToggle(key)}
+                isInline={isInline}
+                disabled={disabledKeys.has(key)}
+                describedBy={`workshop-scope-${key}-description`}
+              />
+              <p
+                id={`workshop-scope-${key}-description`}
+                className="text-xs leading-snug text-neutral-500 dark:text-neutral-400"
+              >
+                {scopeDescription(key)}
+              </p>
+              {workshopScopeFooter?.(key)}
+            </div>
           ))}
         </div>
       )}

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ReprocessScopeModal from '@/components/activity/ReprocessScopeModal'
 import RecomputeModal from '@/components/RecomputeModal'
@@ -63,6 +63,21 @@ describe('ScopeCheckboxList workshop scopes and disabled keys', () => {
     rerender(<ScopeCheckboxList selected={new Set()} onToggle={() => {}} workshopScopes={WORKSHOP_SCOPE_KEYS} />)
     const boxes = screen.getAllByRole('checkbox')
     expect(boxes.at(-1)).toBe(screen.getByLabelText(valueCheckLabel()))
+  })
+
+  it('gives a workshop scope a heading, a visible explanation and room for a footer', () => {
+    render(
+      <ScopeCheckboxList
+        selected={new Set()}
+        onToggle={() => {}}
+        workshopScopes={WORKSHOP_SCOPE_KEYS}
+        workshopScopeFooter={key => <a href="#results">{`results of ${key}`}</a>}
+      />,
+    )
+    const group = screen.getByRole('group', { name: i18n.t(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.heading`) })
+    expect(group).toHaveTextContent(i18n.t(`reprocessScopes.items.${VALUE_CHECK_SCOPE}.description`))
+    expect(within(group).getByLabelText(valueCheckLabel())).toBeInTheDocument()
+    expect(within(group).getByRole('link', { name: `results of ${VALUE_CHECK_SCOPE}` })).toBeInTheDocument()
   })
 
   it('shows disabled scopes with their state and does not toggle them', () => {
