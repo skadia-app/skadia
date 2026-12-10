@@ -10286,6 +10286,8 @@
       "altitude_steps": "Altitude jumps without matching movement",
       "altitude_start_drift": "Altitude drifts during the first minutes",
       "altitude_ambiguous": "Two altitude series under the same timestamps",
+      "altitude_coverage_low": "Altitude covers less than 90 % of the time or has a gap of more than 10 minutes",
+      "altitude_group_conflict": "Altitude contradicts the other recordings of the same activity",
       "window_mismatch": "Recording does not match the activity's time span",
       "moving_time_device_speed": "Derived from the device speed",
       "unknownCode": "Unknown note"

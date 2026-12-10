@@ -170,7 +170,7 @@ func DeriveElevation(in Input, altitudeIsDEM bool) ElevationResult {
 	}
 	ambiguous := float64(conflicts) >= altitudeConflictShare*float64(len(all))
 	trend, drift, _ := startDrift(all)
-	res.Quality = altitudeQuality(source, steps, drift, ambiguous, windowMismatch(in))
+	res.Quality = altitudeQuality(source, steps, drift, ambiguous, altitudeCoverageLow(in, all), windowMismatch(in))
 	res.Quality.StartDriftM = trend
 	return res
 }
@@ -471,14 +471,30 @@ func blockTrend(ss []altSample) (trend float64, ok bool) {
 	return slope * startDriftWindow.Seconds(), true
 }
 
+// altitudeCoverageLow reports whether the altitude samples cover the active
+// window worse than a good GPS recording must (windowCoverage): less than
+// goodMinCoverage of it, or a gap longer than goodMaxGap. Totals counted
+// over the whole recording can then differ from the recording's altitude
+// by whatever happened in the uncovered time.
+func altitudeCoverageLow(in Input, all []altSample) bool {
+	times := make([]time.Time, len(all))
+	for i, s := range all {
+		times[i] = s.t
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	c := windowCoverage(in, times)
+	return c.Coverage < goodMinCoverage || c.LargestGap > goodMaxGap
+}
+
 // altitudeQuality rates the altitude: barometric or DEM altitude starts at
 // good, GPS-only or flat altitude at fair, an undetectable source at poor.
-// A detected step and a detected start drift each lower the tier by one.
+// A detected step and a detected start drift each lower the tier by one;
+// altitude that covers the window poorly (coverageLow) is at best fair.
 // Interleaved altitude series (ambiguous) make the tier poor outright: the
 // altitude is then no reference for any elevation rule. So does a window
 // that leaves much of the recording outside (windowMismatch): the altitude
 // inside it does not describe the recording.
-func altitudeQuality(source string, steps int, drift, ambiguous, windowMismatch bool) AltitudeQuality {
+func altitudeQuality(source string, steps int, drift, ambiguous, coverageLow, windowMismatch bool) AltitudeQuality {
 	q := AltitudeQuality{Source: source, Steps: steps}
 	level := 0 // 0 good, 1 fair, 2 poor
 	switch source {
@@ -500,6 +516,10 @@ func altitudeQuality(source string, steps int, drift, ambiguous, windowMismatch 
 	if drift {
 		level++
 		q.Reasons = append(q.Reasons, ReasonAltitudeStartDrift)
+	}
+	if coverageLow {
+		level = max(level, 1)
+		q.Reasons = append(q.Reasons, ReasonAltitudeCoverageLow)
 	}
 	if ambiguous {
 		level = 2

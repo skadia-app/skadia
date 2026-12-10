@@ -10286,6 +10286,8 @@
       "altitude_steps": "Saltos de altitud sin movimiento correspondiente",
       "altitude_start_drift": "La altitud deriva durante los primeros minutos",
       "altitude_ambiguous": "Dos series de altitud con las mismas marcas de tiempo",
+      "altitude_coverage_low": "La altitud cubre menos del 90 % del tiempo o tiene un hueco de más de 10 minutos",
+      "altitude_group_conflict": "La altitud contradice las demás grabaciones de la misma actividad",
       "window_mismatch": "La grabación no coincide con el período de la actividad",
       "moving_time_device_speed": "Derivado de la velocidad del dispositivo",
       "unknownCode": "Nota desconocida"

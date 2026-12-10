@@ -577,6 +577,11 @@ func TestLoadValueCheckInput_Siblings(t *testing.T) {
 		if !s.Span.Start.Equal(vcAt(0)) || !s.Span.End.Equal(vcAt(120)) {
 			t.Errorf("sibling span = %+v", s.Span)
 		}
+		// The sibling's own elevation band (its altitude rises 1 m per
+		// second over 120 s).
+		if a := s.Altitude; a == nil || a.DEM || a.GainM < 50 || a.LooseGainM < a.GainM {
+			t.Errorf("sibling altitude = %+v", a)
+		}
 	}
 
 	// A sibling's stream rewrite changes the key.

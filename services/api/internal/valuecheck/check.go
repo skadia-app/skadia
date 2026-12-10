@@ -58,6 +58,46 @@ type Sibling struct {
 	// candidate or evidence only when its window and this activity's
 	// window cover the same time (SameSpan); a zero span never is.
 	Span TimeRange
+	// Altitude is the elevation band of the sibling's own altitude; nil
+	// when it has fewer than two altitude samples.
+	Altitude *SiblingAltitude
+}
+
+// SiblingAltitude is the elevation band of a sibling's own altitude
+// (DeriveElevation): the recording count and the loose count of gain and
+// loss, the altitude tier, and whether the altitude is DEM altitude.
+type SiblingAltitude struct {
+	GainM, LooseGainM float64
+	LossM, LooseLossM float64
+	Tier              Tier
+	DEM               bool
+}
+
+// SummariseSibling summarises a recording-group sibling from its own stored
+// stream and window context (sin) for the check of another activity:
+// cleaned GPS distance, GPS quality, recording fingerprint, span and
+// elevation band. altitudeIsDEM marks the sibling's altitude as rewritten
+// from the elevation model.
+func SummariseSibling(activityID string, sin Input, deviceID string, altitudeIsDEM bool) Sibling {
+	er := DeriveElevation(sin, altitudeIsDEM)
+	d := CleanGPSDistance(sin, MotionOptionsFor(er))
+	gq := AssessGPS(sin, d)
+	s := Sibling{
+		ActivityID:   activityID,
+		GPSDistanceM: d.TotalM,
+		GPSBridgedM:  d.BridgedM,
+		GPSQuality:   gq.Tier,
+		GPSCoverage:  gq.Coverage,
+		Recording:    Fingerprint(sin, deviceID),
+		Span:         TimeRange{Start: sin.Start, End: sin.End},
+	}
+	if er.Available {
+		s.Altitude = &SiblingAltitude{
+			GainM: er.GainM, LooseGainM: er.LooseGainM, LossM: er.LossM, LooseLossM: er.LooseLossM,
+			Tier: er.Quality.Tier, DEM: altitudeIsDEM,
+		}
+	}
+	return s
 }
 
 // CheckInput is everything Check reads.
@@ -177,6 +217,10 @@ func Check(ci CheckInput) Result {
 	er := DeriveElevation(in, ci.AltitudeIsDEM)
 	d := CleanGPSDistance(in, MotionOptionsFor(er))
 	gq := AssessGPS(in, d)
+	if er.Quality.Tier == TierGood && altitudeGroupConflict(ci, er) {
+		er.Quality.Tier = TierFair
+		er.Quality.Reasons = append(er.Quality.Reasons, ReasonAltitudeGroupConflict)
+	}
 
 	hasStreams, hasSpeed := false, false
 	for _, seg := range usablePoints(in) {
@@ -292,8 +336,34 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 		soft = append(soft, siblingEvidence(ci, file, q.Tier, gps.LiftDistanceM)...)
 		m.Rules = append(hard, soft...)
 	}
-	finish(&m, repl, ci.File.DistanceM != nil)
+	contradicted := false
+	if repl != nil && ci.File.DistanceM != nil {
+		contradicted = distanceContradicted(ci, *ci.File.DistanceM, repl.Value)
+	}
+	finish(&m, repl, ci.File.DistanceM != nil, contradicted)
 	return m
+}
+
+// countingDistanceSibling reports whether a sibling's GPS distance counts
+// as evidence about this activity's distance (span is ownSpan, own its
+// fingerprint): good GPS, measured (measuredSibling), independent
+// (IndependentSibling) and over the same time (SameSpan).
+func countingDistanceSibling(own RecordingFingerprint, span TimeRange, s Sibling) bool {
+	return s.GPSQuality == TierGood && measuredSibling(s) && IndependentSibling(own, s.Recording) && SameSpan(span, s.Span)
+}
+
+// distanceContradicted reports whether a counting sibling
+// (countingDistanceSibling) lies nearer the file distance than the
+// replacement: the group does not confirm the replacement, so it is no
+// automatic correction (finish).
+func distanceContradicted(ci CheckInput, file, repl float64) bool {
+	own, span := ownFingerprint(ci), ownSpan(ci)
+	for _, s := range ci.Siblings {
+		if countingDistanceSibling(own, span, s) && math.Abs(s.GPSDistanceM-file) < math.Abs(s.GPSDistanceM-repl) {
+			return true
+		}
+	}
+	return false
 }
 
 // siblingEvidence returns the dist_group_evidence hits. Siblings count
@@ -311,7 +381,7 @@ func siblingEvidence(ci CheckInput, file float64, ownTier Tier, liftM float64) [
 	var hits []RuleHit
 	below, above := 0, 0
 	for _, s := range ci.Siblings {
-		if s.GPSQuality != TierGood || !measuredSibling(s) || !IndependentSibling(own, s.Recording) || !SameSpan(span, s.Span) {
+		if !countingDistanceSibling(own, span, s) {
 			continue
 		}
 		if !softDiffersAll(file, distanceRefs(s.GPSDistanceM, liftM, ci.LiftInclusion), softDistRel, softDistAbsM) {
@@ -490,8 +560,109 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult) Metr
 		}
 		m.Rules = append(hard, soft...)
 	}
-	finish(&m, repl, hasFile)
+	contradicted := false
+	if repl != nil {
+		contradicted = elevationContradicted(ci, repl)
+	}
+	finish(&m, repl, hasFile, contradicted)
 	return m
+}
+
+// countingAltitudeSibling reports whether a sibling's own altitude counts as
+// evidence about this activity's elevation (span is ownSpan, own its
+// fingerprint): good recorded (not DEM) altitude, independent
+// (IndependentSibling) and over the same time (SameSpan).
+func countingAltitudeSibling(own RecordingFingerprint, span TimeRange, s Sibling) bool {
+	a := s.Altitude
+	return a != nil && !a.DEM && a.Tier == TierGood && IndependentSibling(own, s.Recording) && SameSpan(span, s.Span)
+}
+
+// altitudeGroupConflict reports whether this activity's recorded altitude
+// disagrees with every counting sibling (countingAltitudeSibling): the own
+// band [recording, loose count] of the gain or of the loss lies apart from
+// that sibling's band by the soft elevation margin (bandsApart). At least
+// one sibling must count. DEM altitude is not judged. Several independent
+// recordings of the same time that agree with each other and not with this
+// one show that this altitude record is wrong, however clean it looks on
+// its own (a sensor drifting over minutes shows neither steps nor a start
+// drift).
+func altitudeGroupConflict(ci CheckInput, er ElevationResult) bool {
+	if !er.Available || ci.AltitudeIsDEM {
+		return false
+	}
+	own, span := ownFingerprint(ci), ownSpan(ci)
+	counting := 0
+	for _, s := range ci.Siblings {
+		if !countingAltitudeSibling(own, span, s) {
+			continue
+		}
+		counting++
+		a := s.Altitude
+		if !bandsApart(er.GainM, er.LooseGainM, a.GainM, a.LooseGainM) && !bandsApart(er.LossM, er.LooseLossM, a.LossM, a.LooseLossM) {
+			return false
+		}
+	}
+	return counting > 0
+}
+
+// bandsApart reports whether two elevation bands [lo, hi] (a hi below lo
+// is raised to lo) lie apart by the soft elevation margin: the lower band's
+// upper edge and the upper band's lower edge differ by more than
+// softElevRel × that upper edge and softElevAbsM.
+func bandsApart(loA, hiA, loB, hiB float64) bool {
+	hiA, hiB = max(hiA, loA), max(hiB, loB)
+	switch {
+	case loA > hiB:
+		return softDiffers(loA, hiB, softElevRel, softElevAbsM)
+	case loB > hiA:
+		return softDiffers(loB, hiA, softElevRel, softElevAbsM)
+	}
+	return false
+}
+
+// elevationContradicted reports whether a counting sibling
+// (countingAltitudeSibling) lies nearer the file than the replacement for
+// every file value present (gain, and loss when both have one): the
+// distance from the sibling's band to the file value is smaller than to the
+// replacement. The group then does not confirm the replacement, so it is no
+// automatic correction (finish). A sibling nearer the file on one value
+// only, and on the other nearer the replacement, confirms neither.
+func elevationContradicted(ci CheckInput, repl *Candidate) bool {
+	own, span := ownFingerprint(ci), ownSpan(ci)
+	g, l := ci.File.ElevationGainM, ci.File.ElevationLossM
+	if repl.LossValue == nil {
+		l = nil
+	}
+	if g == nil && l == nil {
+		return false
+	}
+	for _, s := range ci.Siblings {
+		if !countingAltitudeSibling(own, span, s) {
+			continue
+		}
+		a := s.Altitude
+		if g != nil && bandDistance(*g, a.GainM, a.LooseGainM) >= bandDistance(repl.Value, a.GainM, a.LooseGainM) {
+			continue
+		}
+		if l != nil && bandDistance(*l, a.LossM, a.LooseLossM) >= bandDistance(*repl.LossValue, a.LossM, a.LooseLossM) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// bandDistance is the distance of v from the band [lo, hi] (a hi below lo
+// is raised to lo); 0 inside it.
+func bandDistance(v, lo, hi float64) float64 {
+	hi = max(hi, lo)
+	switch {
+	case v < lo:
+		return lo - v
+	case v > hi:
+		return v - hi
+	}
+	return 0
 }
 
 // elevBandParams are the parameters of an elevation soft-rule hit: the file
@@ -540,7 +711,7 @@ func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq
 		}
 		m.Rules = append(hard, soft...)
 	}
-	finish(&m, repl, ci.File.MovingTimeS != nil)
+	finish(&m, repl, ci.File.MovingTimeS != nil, false)
 	return m
 }
 
@@ -554,9 +725,12 @@ func elapsedOf(ci CheckInput) (float64, bool) {
 	return ci.End.Sub(ci.Start).Seconds(), true
 }
 
-// finish sets the replacement, the verdict and the leading reason.
-func finish(m *MetricResult, repl *Candidate, hasFile bool) {
-	good := repl != nil && repl.Quality.Tier == TierGood
+// finish sets the replacement, the verdict and the leading reason. A
+// replacement the recording group contradicts (a counting sibling lies
+// nearer the file value) is no replacement: it is not taken automatically,
+// and a hard rule then gives impossible_unverified.
+func finish(m *MetricResult, repl *Candidate, hasFile, contradicted bool) {
+	good := repl != nil && repl.Quality.Tier == TierGood && !contradicted
 	if good {
 		m.Replacement = repl.Source
 	}

@@ -10286,6 +10286,8 @@
       "altitude_steps": "Sauts d'altitude sans mouvement correspondant",
       "altitude_start_drift": "L'altitude dérive pendant les premières minutes",
       "altitude_ambiguous": "Deux séries d'altitude sous les mêmes horodatages",
+      "altitude_coverage_low": "L'altitude couvre moins de 90 % du temps ou présente une lacune de plus de 10 minutes",
+      "altitude_group_conflict": "L'altitude contredit les autres enregistrements de la même activité",
       "window_mismatch": "L'enregistrement ne correspond pas à la période de l'activité",
       "moving_time_device_speed": "Déduit de la vitesse de l'appareil",
       "unknownCode": "Remarque inconnue"
