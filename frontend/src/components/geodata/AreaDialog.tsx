@@ -128,6 +128,17 @@ export function OfflineDetailSelect({ value, onChange, sizes }: OfflineDetailSel
   )
 }
 
+/** Detail level to send for an area: with the feature when it is added, else only when it changes. */
+export function offlineDetailChange(
+  area: GeoArea,
+  features: readonly GeoFeature[],
+  detail: number,
+): number | undefined {
+  if (!features.includes('offline_map')) return undefined
+  const changed = detail !== (area.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT)
+  return !area.features.includes('offline_map') || changed ? detail : undefined
+}
+
 /**
  * Text of an error of the geodata admin API; a refused rectangle names the
  * broken rule with the picker's texts.
@@ -524,10 +535,8 @@ export default function AreaDialog({
       patchBody.categories = categoriesValue
     }
     if (hasOSM && autoUpdate !== area.auto_update) patchBody.auto_update = autoUpdate
-    // The detail level goes with the feature when it is added, else only when it changes.
-    if (hasOffline && (!hadOffline || offlineDetail !== (area.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT))) {
-      patchBody.offline_detail = offlineDetail
-    }
+    const detailChange = offlineDetailChange(area, features, offlineDetail)
+    if (detailChange !== undefined) patchBody.offline_detail = detailChange
   }
   // Linking a request to an area is a change of its own, also without a change of the area.
   const hasChanges = mode === 'add' ? addReady : Object.keys(patchBody).length > 0 || !!request
