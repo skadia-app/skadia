@@ -75,6 +75,7 @@ export function ValuePlausibilitySettingsSection() {
       addToast({
         type: 'success',
         title: t('valueCheck.settings.revertAllDone', { count: reset }),
+        message: t('valueCheck.notice.revertOpenNote', { count: reset }),
         duration: VALUE_RESULT_TOAST_MS,
       })
     } else if (errors === 0) {

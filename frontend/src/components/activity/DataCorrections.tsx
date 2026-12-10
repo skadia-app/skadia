@@ -534,10 +534,15 @@ function SourceSelector({
         lines.push(reasonText(m, s))
         withLift = true
         actions.push(confirmButton())
+        // An automatic correction is taken back with its finding left open;
+        // a device rule's correction becomes the user's own file decision.
         actions.push(
-          button(secondaryButtonXs, 'undo', t('valueCheck.notice.actions.undo'), () =>
-            put(m, 'file', { source: 'file' }, { kind: 'undo' }),
-          ),
+          button(secondaryButtonXs, 'undo', t('valueCheck.notice.actions.undo'), () => {
+            if (s.decision?.origin === 'auto') {
+              request(m, 'file')
+              decision.revert(m, { onSuccess: offerAfter(m, { kind: 'undo' }) })
+            } else put(m, 'file', { source: 'file' }, { kind: 'undo' })
+          }),
         )
         break
       }

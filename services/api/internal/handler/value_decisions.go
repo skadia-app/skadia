@@ -27,9 +27,10 @@ import (
 //	PUT    /api/v1/activities/{id}/value-decisions/{metric}              {source, source_activity_id?}
 //	DELETE /api/v1/activities/{id}/value-decisions/{metric}
 //	POST   /api/v1/activities/{id}/value-decisions/{metric}/acknowledge
+//	POST   /api/v1/activities/{id}/value-decisions/{metric}/revert
 //	DELETE /api/v1/activities/{id}/value-decisions/{metric}/transition
 //
-// All four take an optional If-Match with the metric's version from
+// All five take an optional If-Match with the metric's version from
 // value_check (0 when the metric has no decision row yet): 3, "3" or
 // W/"3". A mismatch returns 409 with the current value_check. A decision
 // applied at once returns 200 with the resulting value_check and the
@@ -50,6 +51,7 @@ const (
 	valueCodeDEMUnavailable       = "dem_unavailable"
 	valueCodeNotApplicable        = "value_check_not_applicable"
 	valueCodeNothingToAcknowledge = "nothing_to_acknowledge"
+	valueCodeNothingToRevert      = "nothing_to_revert"
 	valueCodeInvalidIfMatch       = "invalid_if_match"
 	// valueCodeSplitInProgress refuses an elevation request (and another
 	// split) while a split in one step of the activity is pending or
@@ -222,6 +224,23 @@ func (h *Handler) AcknowledgeActivityValueDecision(w http.ResponseWriter, r *htt
 		return
 	}
 	h.writeValueCheckState(w, r, activity.ID, m)
+}
+
+// RevertActivityValueDecision takes back the metric's automatic correction
+// (decision origin auto): the imported value applies again, the finding
+// stays open as a hint, and the check makes no new automatic correction for
+// it until the imported value changes or the user or a device rule decides.
+// 422 nothing_to_revert without an automatic correction that can be taken
+// back (the user's own decision or a device rule's).
+//
+// POST /api/v1/activities/{id}/value-decisions/{metric}/revert
+func (h *Handler) RevertActivityValueDecision(w http.ResponseWriter, r *http.Request) {
+	userID, activity, m, ifVersion, ok := h.valueDecisionTarget(w, r)
+	if !ok {
+		return
+	}
+	h.requestValueDecision(w, r, userID, activity.ID,
+		database.UserDecision{Metric: m, Revert: true, IfVersion: ifVersion}, database.ValueRequestOptions{})
 }
 
 // DismissActivityValueTransition removes the metric's failed value
@@ -559,6 +578,9 @@ func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request
 	case errors.Is(err, database.ErrValueNothingToAcknowledge):
 		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Nothing To Acknowledge",
 			"the metric has no open item", valueCodeNothingToAcknowledge, r.URL.Path)
+	case errors.Is(err, database.ErrValueNothingToRevert):
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Nothing To Revert",
+			"the metric has no automatic correction to take back", valueCodeNothingToRevert, r.URL.Path)
 	default:
 		slog.Error("value decision failed", "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to store value decision", r.URL.Path)

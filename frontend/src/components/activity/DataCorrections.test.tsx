@@ -1048,11 +1048,36 @@ describe('DataCorrectionsSection review state', () => {
     })
   })
 
-  it('Undo stores the imported value with one PUT', async () => {
+  it('Undo takes back the automatic correction with one request', async () => {
+    decisionResult = check({
+      distance: distanceAuto({ decision: null, effective_source: 'file', review_state: 'open' }),
+    })
     renderSection(check({ distance: distanceAuto() }), activity({ recording_device_id: null }))
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(decisionCalls()).toHaveLength(1))
-    expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'file' } })
+    expect(decisionCalls()[0]).toMatchObject({
+      method: 'POST',
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance/revert`,
+    })
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({
+        type: 'info',
+        title: 'The hint stays open; you can apply or ignore the suggestion later.',
+      }),
+    )
+  })
+
+  it('Undo says nothing about an open hint when the returned finding is not open', async () => {
+    decisionResult = check({
+      distance: distanceAuto({ decision: null, effective_source: 'file', review_state: 'acknowledged' }),
+    })
+    renderSection(check({ distance: distanceAuto() }), activity({ recording_device_id: null }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
+    await settled()
+    expect(mocks.addToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'The hint stays open; you can apply or ignore the suggestion later.' }),
+    )
   })
 
   it('shows the unknown imported value', () => {
@@ -1485,6 +1510,17 @@ describe('device-rule offer', () => {
     renderSection(check({ distance: distanceAuto() }))
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+    // Taking back keeps the finding open: no decision of the user.
+    expect(decisionCalls()[0]).toMatchObject({
+      method: 'POST',
+      path: `/activities/${ACTIVITY_ID}/value-decisions/distance/revert`,
+    })
+  })
+
+  it('undoing a device-rule correction keeps the imported value as the user decision', async () => {
+    renderSection(check({ distance: distanceAuto({ decision: { source: 'gps', origin: 'device_rule' } }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(decisionCalls()).toHaveLength(1))
     expect(decisionCalls()[0]).toMatchObject({ method: 'PUT', body: { source: 'file' } })
   })
 

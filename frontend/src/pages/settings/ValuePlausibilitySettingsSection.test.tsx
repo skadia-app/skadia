@@ -179,7 +179,12 @@ describe('ValuePlausibilitySettingsSection', () => {
 
     await advance(2_000)
     expect(server.jobCalls).toBe(2)
-    expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '4 values reset', duration: 8000 })
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: '4 values reset',
+      message: 'The hints stay open; you can apply or ignore the suggestions later.',
+      duration: 8000,
+    })
     for (const key of ['activities', 'activities-infinite', 'analytics', 'gear']) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
     }
@@ -200,7 +205,12 @@ describe('ValuePlausibilitySettingsSection', () => {
     renderSection()
     await advance(0)
     await confirmRevert()
-    expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '1 value reset', duration: 8000 })
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: '1 value reset',
+      message: 'The hint stays open; you can apply or ignore the suggestion later.',
+      duration: 8000,
+    })
   })
 
   it('reports nothing to undo when no job starts', async () => {
@@ -235,7 +245,12 @@ describe('ValuePlausibilitySettingsSection', () => {
     renderSection()
     await advance(0)
     await confirmRevert()
-    expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 values reset', duration: 8000 })
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: '2 values reset',
+      message: 'The hints stay open; you can apply or ignore the suggestions later.',
+      duration: 8000,
+    })
     expect(mocks.addToast).toHaveBeenCalledWith({
       type: 'warning',
       title: '1 value could not be reset.',
@@ -303,7 +318,12 @@ describe('ValuePlausibilitySettingsSection', () => {
     expect(screen.getByRole('button', { name: 'Undoing corrections …' })).toBeDisabled()
     expect(mocks.addToast).not.toHaveBeenCalled()
     await advance(2_000)
-    expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '3 values reset', duration: 8000 })
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: '3 values reset',
+      message: 'The hints stay open; you can apply or ignore the suggestions later.',
+      duration: 8000,
+    })
     expect(screen.getByRole('button', { name: 'Undo automatic corrections' })).toBeEnabled()
   })
 

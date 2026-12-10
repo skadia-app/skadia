@@ -298,10 +298,11 @@ func TestValueBulk_Actions(t *testing.T) {
 				m.noSuggestion: {valuecheck.MetricDistance, "file", "user", "acknowledged"},
 			}
 		}},
+		// The file value applies again and the finding stays open.
 		{database.ValueBulkRevertAuto, 2, 2, 0, func(m vbMix) map[string]vbExpect {
 			return map[string]vbExpect{
-				m.autoOpen:  {valuecheck.MetricDistance, "file", "user", "acknowledged"},
-				m.autoAcked: {valuecheck.MetricDistance, "file", "user", "acknowledged"},
+				m.autoOpen:  {valuecheck.MetricDistance, "<nil>", "<nil>", "open"},
+				m.autoAcked: {valuecheck.MetricDistance, "<nil>", "<nil>", "open"},
 			}
 		}},
 	} {
@@ -339,17 +340,26 @@ func TestValueBulk_Actions(t *testing.T) {
 				}
 			}
 
-			// .meta: refreshed for every user decision written, for nothing
-			// else (an acknowledgement writes no decision).
+			// .meta: refreshed for every decision written or taken back,
+			// for nothing else (an acknowledgement writes no decision).
+			reverts := c.action == database.ValueBulkRevertAuto
 			for _, id := range m.all() {
 				fs.metaMu.Lock()
 				_, wrote := fs.metas[m.files[id]]
 				fs.metaMu.Unlock()
 				w, changed := want[id]
-				if expect := changed && w.origin == "user"; wrote != expect {
+				if expect := changed && (w.origin == "user" || reverts); wrote != expect {
 					t.Errorf("%s: .meta written %t, want %t", id, wrote, expect)
 				}
-				if wrote && !hasMetaDecision(fs.metaDecisions(t, m.files[id]), w.metric, valuecheck.Source(w.source)) {
+				switch {
+				case !wrote:
+				case reverts:
+					for _, d := range fs.metaDecisions(t, m.files[id]) {
+						if d.Metric == string(w.metric) {
+							t.Errorf("%s: .meta lists %+v after the revert, want no %s decision", id, d, w.metric)
+						}
+					}
+				case !hasMetaDecision(fs.metaDecisions(t, m.files[id]), w.metric, valuecheck.Source(w.source)):
 					t.Errorf("%s: .meta lists %+v, want %s %s", id, fs.metaDecisions(t, m.files[id]), w.metric, w.source)
 				}
 			}
@@ -365,23 +375,25 @@ func TestValueBulk_Actions(t *testing.T) {
 	}
 }
 
-// revert_auto writes user decisions file that a later re-check under the
-// switch keeps; a migrated distance whose imported value is unknown is
-// queued as a transition (no .meta refresh until the transition job runs).
-func TestValueBulk_RevertAutoSurvivesRecheckAndQueues(t *testing.T) {
+// revert_auto restores the file value with the finding open, and a later
+// re-check under the switch makes no new automatic correction. An automatic
+// decision whose imported value is not known (no write path leaves one; the
+// row is set up by hand) is skipped and stays as it is: the value it would
+// restore is unknown, and the user's file decision would close the finding.
+func TestValueBulk_RevertAutoSurvivesRecheck(t *testing.T) {
 	e, fs := newVCEnv(t)
 	e.vtrCleanupJobs()
 	_, total := rvtTrack()
 	e.setSwitch(true)
 	reverted, _ := e.activity(rvtFIT(t, rvtRound(total*0.5)))
-	migrated, migratedFile := e.activity(rvtFIT(t, rvtRound(total*0.5)))
-	e.exec(`DELETE FROM activity_value_decisions WHERE activity_id = $1 AND metric = 'distance'`, migrated)
-	e.exec(`UPDATE activities SET distance_m = $2, distance_source = 'computed' WHERE id = $1`, migrated, total)
+	unknown, unknownFile := e.activity(rvtFIT(t, rvtRound(total*0.5)))
+	e.exec(`DELETE FROM activity_value_decisions WHERE activity_id = $1 AND metric = 'distance'`, unknown)
+	e.exec(`UPDATE activities SET distance_m = $2, distance_source = 'computed' WHERE id = $1`, unknown, total)
 	e.exec(`
 		INSERT INTO activity_value_decisions (activity_id, user_id, metric, source, origin,
-			applied_value, reason_code, algorithm_version, review_state, acknowledged_at)
-		VALUES ($1, $2, 'distance', 'gps', 'auto', $3, 'migrated', 1, 'acknowledged', now())`,
-		migrated, e.userID, total)
+			applied_value, algorithm_version, review_state, acknowledged_at)
+		VALUES ($1, $2, 'distance', 'gps', 'auto', $3, 1, 'acknowledged', now())`,
+		unknown, e.userID, total)
 	fs.metaMu.Lock()
 	clear(fs.metas)
 	fs.metaMu.Unlock()
@@ -390,40 +402,33 @@ func TestValueBulk_RevertAutoSurvivesRecheckAndQueues(t *testing.T) {
 	if _, _, err := e.vbRun(e.ctx); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if status, c := e.vbJob(jobID); status != "completed" || c.Processed != 2 || c.Changed != 1 || c.Queued != 1 || c.Skipped != 0 || c.Errors != 0 {
-		t.Fatalf("job %s counts %+v, want changed 1 queued 1", status, c)
+	if status, c := e.vbJob(jobID); status != "completed" || c.Processed != 2 || c.Changed != 1 || c.Queued != 0 || c.Skipped != 1 || c.Errors != 0 {
+		t.Fatalf("job %s counts %+v, want changed 1 skipped 1", status, c)
 	}
-	if st, ok := e.vtrState(migrated, valuecheck.MetricDistance); !ok || st.State != database.ValueTransitionPending || st.Target != valuecheck.SourceFile {
-		t.Fatalf("migrated transition %+v (exists %t), want pending file", st, ok)
+	if st, ok := e.vtrState(unknown, valuecheck.MetricDistance); ok {
+		t.Fatalf("transition %+v for the decision with an unknown file value, want none", st)
 	}
-	if e.vtrRunningJobs() != 1 {
-		t.Fatalf("value_transition jobs %d, want 1 started for the queued item", e.vtrRunningJobs())
+	if n := e.vtrRunningJobs(); n != 0 {
+		t.Fatalf("value_transition jobs %d, want none", n)
 	}
 	fs.metaMu.Lock()
-	_, wrote := fs.metas[migratedFile]
+	_, wrote := fs.metas[unknownFile]
 	fs.metaMu.Unlock()
 	if wrote {
-		t.Fatal(".meta refreshed for a queued item")
+		t.Fatal(".meta refreshed for a skipped item")
 	}
-	if r, _ := e.row(migrated, valuecheck.MetricDistance); rvtStr(r.Origin) != "auto" {
-		t.Fatalf("queued item written at once: %s", rvtStr(r.Origin))
+	if r, _ := e.row(unknown, valuecheck.MetricDistance); rvtStr(r.Source) != "gps" || rvtStr(r.Origin) != "auto" || rvtStr(r.Review) != "acknowledged" {
+		t.Fatalf("skipped item: %s/%s/%s, want the automatic decision unchanged", rvtStr(r.Source), rvtStr(r.Origin), rvtStr(r.Review))
 	}
 
-	// The reverted decision survives a re-check with the switch on.
+	// The revert survives a re-check with the switch on: no new automatic
+	// correction, the finding stays open.
 	e.exec(`DELETE FROM activity_value_check_cache WHERE activity_id = $1`, reverted)
 	if _, err := e.h.DB.ApplyActivityTotals(e.ctx, reverted, database.TotalsOptions{}); err != nil {
 		t.Fatalf("re-check: %v", err)
 	}
-	if r, _ := e.row(reverted, valuecheck.MetricDistance); rvtStr(r.Source) != "file" || rvtStr(r.Origin) != "user" {
-		t.Fatalf("after re-check: %s/%s, want user file", rvtStr(r.Source), rvtStr(r.Origin))
-	}
-
-	// The transition job carries out the queued item.
-	if _, err := e.vtrRun(vtrTTL); err != nil {
-		t.Fatalf("run transition: %v", err)
-	}
-	if r, _ := e.row(migrated, valuecheck.MetricDistance); rvtStr(r.Source) != "file" || rvtStr(r.Origin) != "user" {
-		t.Fatalf("migrated after transition: %s/%s, want user file", rvtStr(r.Source), rvtStr(r.Origin))
+	if r, _ := e.row(reverted, valuecheck.MetricDistance); r.Source != nil || r.Origin != nil || rvtStr(r.Review) != "open" {
+		t.Fatalf("after re-check: %s/%s/%s, want an open hint without a decision", rvtStr(r.Source), rvtStr(r.Origin), rvtStr(r.Review))
 	}
 }
 

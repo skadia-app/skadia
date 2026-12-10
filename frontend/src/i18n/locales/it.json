@@ -10326,6 +10326,8 @@
       "liftIncludedAscent": "I valori includono la salita in impianto; gli indicatori sopra ne sottraggono {{ascent}} di salita.",
       "liftIncludedDescent": "I valori includono la discesa in impianto; gli indicatori sopra ne sottraggono {{descent}} di discesa.",
       "started": "{{metric}}: modifica in corso in background.",
+      "revertOpenNote_one": "La segnalazione resta aperta; puoi applicare o ignorare il suggerimento più tardi.",
+      "revertOpenNote_other": "Le segnalazioni restano aperte; puoi applicare o ignorare i suggerimenti più tardi.",
       "lossLine": "Discesa: {{from}} → {{to}}",
       "preliminaryNote": "Valutazione provvisoria: l'attività non è ancora stata controllata, quindi questa segnalazione non risulta aperta da nessuna parte. Puoi farla controllare in Workshop → Rielabora → Controllo dei valori."
     },

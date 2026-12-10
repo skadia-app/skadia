@@ -113,6 +113,7 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		{Method: http.MethodPut, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}"},
 		{Method: http.MethodDelete, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}"},
 		{Method: http.MethodPost, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}/acknowledge"},
+		{Method: http.MethodPost, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}/revert"},
 		{Method: http.MethodDelete, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}/transition"},
 	} {
 		rule, ok := policy[rk]

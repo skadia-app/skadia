@@ -10326,6 +10326,8 @@
       "liftIncludedAscent": "Les valeurs incluent la montée en remontée mécanique ; les indicateurs ci-dessus en déduisent {{ascent}} de montée.",
       "liftIncludedDescent": "Les valeurs incluent la descente en remontée mécanique ; les indicateurs ci-dessus en déduisent {{descent}} de descente.",
       "started": "{{metric}} : changement en cours en arrière-plan.",
+      "revertOpenNote_one": "La remarque reste ouverte ; tu peux appliquer ou ignorer la suggestion plus tard.",
+      "revertOpenNote_other": "Les remarques restent ouvertes ; tu peux appliquer ou ignorer les suggestions plus tard.",
       "lossLine": "Descente : {{from}} → {{to}}",
       "preliminaryNote": "Évaluation provisoire : l'activité n'a pas encore été vérifiée, cette remarque n'est donc comptée comme ouverte nulle part. Tu peux la faire vérifier sous Atelier → Reprocesser → Vérification des valeurs."
     },

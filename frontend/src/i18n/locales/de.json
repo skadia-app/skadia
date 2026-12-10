@@ -10326,6 +10326,8 @@
       "liftIncludedAscent": "Werte inklusive Liftaufstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg ab.",
       "liftIncludedDescent": "Werte inklusive Liftabstieg; die Kennzahlen oben ziehen {{descent}} Abstieg ab.",
       "started": "{{metric}}: Umstellung läuft im Hintergrund.",
+      "revertOpenNote_one": "Der Hinweis bleibt offen; du kannst den Vorschlag später übernehmen oder ignorieren.",
+      "revertOpenNote_other": "Die Hinweise bleiben offen; du kannst die Vorschläge später übernehmen oder ignorieren.",
       "lossLine": "Abstieg: {{from}} → {{to}}",
       "preliminaryNote": "Vorläufige Einschätzung: Die Aktivität wurde noch nicht geprüft, deshalb zählt dieser Hinweis nirgends als offen. Prüfen lassen kannst du sie unter Werkstatt → Neu verarbeiten → Wertprüfung."
     },

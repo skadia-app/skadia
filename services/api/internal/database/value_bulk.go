@@ -29,8 +29,9 @@ const (
 	// decision file.
 	ValueBulkIgnore ValueBulkAction = "ignore"
 	// ValueBulkRevertAuto takes back every automatic correction (origin
-	// auto, open or acknowledged): a user decision file. A device_rule
-	// decision stays with its rule.
+	// auto, open or acknowledged; UserDecision.Revert): the file value
+	// applies and the finding stays open as a hint. A device_rule decision
+	// stays with its rule.
 	ValueBulkRevertAuto ValueBulkAction = "revert_auto"
 )
 

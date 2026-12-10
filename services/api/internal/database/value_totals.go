@@ -27,6 +27,11 @@ var (
 	// ErrValueSourceUnavailable: the checked activity offers no candidate
 	// for the requested source.
 	ErrValueSourceUnavailable = errors.New("value decision source unavailable")
+	// ErrValueNothingToRevert: UserDecision.Revert on a metric without an
+	// automatic decision that can be taken back (none, the user's own, a
+	// device rule's, an availability fallback, or a file value that is not
+	// known).
+	ErrValueNothingToRevert = errors.New("value decision has no automatic correction to revert")
 )
 
 // Reason codes and parameters stored by ApplyActivityTotals next to the
@@ -52,6 +57,12 @@ const (
 	// decision does, so the down migration still finds the row.
 	valueReasonMigrated = "migrated"
 	valueParamMigrated  = "migrated"
+	// valueParamAutoReverted (value 1): the user took back the metric's
+	// automatic correction (UserDecision.Revert). The file value applies
+	// with the finding as a hint, and no new automatic decision is made
+	// while the marker stands. Any decision, a decision of the user and a
+	// changed file value drop it.
+	valueParamAutoReverted = "auto_reverted"
 )
 
 // migrated reports whether the row is a decision carried over from a
@@ -180,6 +191,12 @@ type UserDecision struct {
 	// Clear removes the metric's decision instead; the policy then decides
 	// again.
 	Clear bool
+	// Revert takes back the metric's automatic decision (origin auto)
+	// instead: the file value applies, the finding stays as an open hint,
+	// and no new automatic decision is made for it (valueParamAutoReverted)
+	// until the file value changes or the user or a device rule decides.
+	// Without such a decision it fails with ErrValueNothingToRevert.
+	Revert bool
 	// IfVersion, when set, must equal the stored version of the metric's
 	// row (0 without a row), else ErrValueDecisionVersion.
 	IfVersion *int
@@ -853,6 +870,21 @@ func applyUserDecision(st totalsState, res *valuecheck.Result, ud *UserDecision,
 	if err := checkValueDecisionVersion(ud.IfVersion, stored); err != nil {
 		return err
 	}
+	if ud.Revert {
+		if ud.Clear || ud.Source != "" || ud.SourceActivityID != "" {
+			return fmt.Errorf("%w: revert names no source", ErrInvalidValueDecision)
+		}
+		if res == nil {
+			return fmt.Errorf("%w: revert needs the check (SkipCheck)", ErrInvalidValueDecision)
+		}
+		d := decisions[ud.Metric]
+		if d == nil || d.Origin != valuecheck.OriginAuto || isValueFallbackReason(st.Rows[ud.Metric].ReasonCode) ||
+			!st.File.metric(ud.Metric).known() {
+			return fmt.Errorf("%w: %s", ErrValueNothingToRevert, ud.Metric)
+		}
+		delete(decisions, ud.Metric)
+		return nil
+	}
 	if ud.Clear {
 		delete(decisions, ud.Metric)
 		return nil
@@ -925,6 +957,11 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 	row := st.Rows[m]
 	file := *st.File.metric(m)
 	p := &metricPlan{Decision: existing, Hint: valuecheck.HintNone}
+	userDecides := st.UserDecision != nil && st.UserDecision.Metric == m
+	// reverted: the user took back the automatic decision now or before
+	// (valueParamAutoReverted) and nothing has changed it since.
+	reverted := userDecides && st.UserDecision.Revert ||
+		!userDecides && existing == nil && !file.Changed && row.ReasonParams[valueParamAutoReverted] == 1
 
 	if mr != nil {
 		var ex *valuecheck.Decision
@@ -939,8 +976,8 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 			CandidateGood: mr.Replacement != "",
 			// With the switch off no new auto decision is made, but an
 			// existing one stays. A device_rule decision whose rule is
-			// gone counts as auto.
-			GlobalSwitch: settings.AutoCorrection || keepsAutoDecision(existing, policy),
+			// gone counts as auto. A reverted metric gets no new one.
+			GlobalSwitch: settings.AutoCorrection && !reverted || keepsAutoDecision(existing, policy),
 			HintOnly:     mr.Eligibility.Status == valuecheck.EligibilityHintOnly,
 		})
 		switch sel.Action {
@@ -1007,7 +1044,7 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 			p.ReasonCode = valueReasonDEMUnavailable
 		}
 	}
-	if row.migrated() && row.Decision.equal(p.Decision) && (st.UserDecision == nil || st.UserDecision.Metric != m) {
+	if row.migrated() && row.Decision.equal(p.Decision) && !userDecides {
 		// The carried-over decision stands: keep its marker. A new user
 		// decision for the metric is the user's own and drops it.
 		if p.ReasonParams == nil {
@@ -1020,6 +1057,13 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 			p.ReasonParams = map[string]float64{}
 		}
 		p.ReasonParams[valueParamFileElapsedFallback] = 1
+	}
+	delete(p.ReasonParams, valueParamAutoReverted)
+	if reverted && p.Decision == nil {
+		if p.ReasonParams == nil {
+			p.ReasonParams = map[string]float64{}
+		}
+		p.ReasonParams[valueParamAutoReverted] = 1
 	}
 	p.Review = reviewState(row, p)
 	return p
