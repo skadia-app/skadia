@@ -5,8 +5,9 @@
 import { useId, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, X } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { ModalHeader } from '@/components/ui/ModalHeader'
 import ConfirmModal from '@/components/ConfirmModal'
 import { useDebounce } from '@/lib/useDebounce'
 import { useToast } from '@/lib/toast'
@@ -51,6 +52,8 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { getAdminSettings } from '@/api/adminSettings'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
+import { TASK_SCHEDULES_KEY } from '@/api/tasks'
 import BBoxPicker, {
   BBOX_MAX_LAT,
   BBOX_MAX_LON,
@@ -82,12 +85,6 @@ import {
   planWarningText,
   regionName,
 } from './geodataLabels'
-
-/** Query key of the admin settings (shared with the settings pages). */
-const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
-
-/** Query key of the task schedules (a planned removal is one of them). */
-const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
 
 /** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
 const NEW_RECTANGLE_PLAN_ID = 'new-1'
@@ -812,23 +809,13 @@ export default function AreaDialog({
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-2xl" ariaLabelledBy={titleId} className="w-[95vw]">
       <div className="flex max-h-[85vh] flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {request
-              ? t('geodata.dialog.requestTitle')
-              : mode === 'add'
-                ? t('geodata.dialog.addTitle')
-                : t('geodata.dialog.editTitle', { label: area ? areaName(area) : '' })}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="rounded p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
+        <ModalHeader titleId={titleId} onClose={onClose}>
+          {request
+            ? t('geodata.dialog.requestTitle')
+            : mode === 'add'
+              ? t('geodata.dialog.addTitle')
+              : t('geodata.dialog.editTitle', { label: area ? areaName(area) : '' })}
+        </ModalHeader>
 
         <div className="space-y-5 overflow-y-auto pr-1">
           {request && (

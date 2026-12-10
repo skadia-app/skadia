@@ -4,14 +4,17 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Ban, Check, ChevronDown, ChevronRight, CircleMinus, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, X } from 'lucide-react'
 import ConfirmModal from '@/components/ConfirmModal'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { RunMessageLine, RunStatusBadge } from '@/components/tasks/RunDisplay'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import {
   TASK_RUNS_PAGE_SIZE,
+  TASK_SCHEDULES_KEY,
+  TASK_SETTINGS_KEY,
   cancelTaskRun,
   fetchTaskDbJobs,
   fetchTaskRuns,
@@ -41,7 +44,6 @@ import {
   getDisabledReason,
   getFailure,
   getRunNote,
-  getRunStatusLabel,
   getScheduleFailure,
   getScheduleOffReason,
   getSkipReasonText,
@@ -64,7 +66,6 @@ import {
 } from '@/lib/taskSchedule'
 import TaskScheduleEditor from './TaskScheduleEditor'
 
-const SCHEDULES_KEY = ['admin-task-schedules'] as const
 const RUNS_KEY = ['admin-task-runs'] as const
 const USER_SCHEDULES_KEY = ['admin-user-task-schedules'] as const
 const DB_JOBS_KEY = ['admin-task-db-jobs'] as const
@@ -80,28 +81,6 @@ const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
 
 // ── Status display ───────────────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: string | null | undefined }) {
-  const label = getRunStatusLabel(status)
-  const icon =
-    status === 'completed' ? (
-      <Check size={13} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-    ) : status === 'failed' ? (
-      <X size={13} className="text-red-600 dark:text-red-400" aria-hidden="true" />
-    ) : status === 'cancelled' ? (
-      <Ban size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
-    ) : status === 'skipped' ? (
-      <CircleMinus size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
-    ) : status === 'running' ? (
-      <RefreshCw size={13} className="animate-spin text-accent-DEFAULT" aria-hidden="true" />
-    ) : null
-  return (
-    <span className="inline-flex items-center gap-1 font-medium">
-      {icon}
-      {label}
-    </span>
-  )
-}
 
 /** Note for a task the server configuration switches off, with the raw setting as detail. */
 function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
@@ -128,21 +107,6 @@ function FailureNote({ failure }: { failure: RunMessage }) {
         <div>
           <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{failure.detail}</code>
         </div>
-      )}
-    </div>
-  )
-}
-
-/** Note a run left (e.g. files a cleanup kept), with its technical detail as code. */
-function RunMessageNote({ message }: { message: RunMessage }) {
-  return (
-    <div className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-      {message.text}
-      {message.detail && (
-        <>
-          {' '}
-          <code className="break-all font-mono text-neutral-500 dark:text-neutral-500">{message.detail}</code>
-        </>
       )}
     </div>
   )
@@ -249,15 +213,15 @@ function ScheduleRow({
       </td>
       <td className={tdClass}>
         {running ? (
-          <StatusBadge status="running" />
+          <RunStatusBadge status="running" />
         ) : lastStatus ? (
-          <StatusBadge status={lastStatus} />
+          <RunStatusBadge status={lastStatus} />
         ) : (
           t('tasks.empty')
         )}
         {failure && <FailureNote failure={failure} />}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-        {note && <RunMessageNote message={note} />}
+        {note && <RunMessageLine message={note} tone="note" />}
         {(runNowState || schedule.rerun_requested) && (
           <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
             {runNowState === 'requested'
@@ -434,10 +398,10 @@ function RunHistoryTable({
               <td className={`${tdClass} whitespace-nowrap`}>{formatRunTime(run.started_at)}</td>
               <td className={`${tdClass} whitespace-nowrap`}>{formatDuration(run.started_at, run.finished_at)}</td>
               <td className={tdClass}>
-                <StatusBadge status={status} />
+                <RunStatusBadge status={status} />
                 {failure && <FailureNote failure={failure} />}
                 {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-                {note && <RunMessageNote message={note} />}
+                {note && <RunMessageLine message={note} tone="note" />}
                 {cancelling && (
                   <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                     {t('tasks.cancel.requested')}
@@ -832,15 +796,15 @@ function UserScheduleRow({ schedule, task, lastRun, fallbackZone, onDisable }: U
       </td>
       <td className={tdClass}>
         {running ? (
-          <StatusBadge status="running" />
+          <RunStatusBadge status="running" />
         ) : lastStatus ? (
-          <StatusBadge status={lastStatus} />
+          <RunStatusBadge status={lastStatus} />
         ) : (
           t('tasks.empty')
         )}
         {failure && <FailureNote failure={failure} />}
         {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
-        {note && <RunMessageNote message={note} />}
+        {note && <RunMessageLine message={note} tone="note" />}
       </td>
       <td className={tdClass}>
         {schedule.enabled && (
@@ -1092,7 +1056,7 @@ function DbJobsSection() {
                     <div className="whitespace-nowrap">
                       {job.last_run_started_at ? formatRunTime(job.last_run_started_at) : t('tasks.scheduled.never')}
                     </div>
-                    {status && <StatusBadge status={status} />}
+                    {status && <RunStatusBadge status={status} />}
                   </td>
                   <td
                     className={`${tdClass} tabular-nums ${job.total_failures > 0 ? 'text-red-700 dark:text-red-400' : ''}`}
@@ -1122,7 +1086,7 @@ export default function AdminTasksSubTab() {
 
   const tasksQuery = useQuery({ queryKey: ['admin-tasks'], queryFn: fetchTasks })
   const schedulesQuery = useQuery({
-    queryKey: SCHEDULES_KEY,
+    queryKey: TASK_SCHEDULES_KEY,
     queryFn: () => fetchTaskSchedules('system'),
     refetchInterval: systemPoll,
   })
@@ -1131,7 +1095,7 @@ export default function AdminTasksSubTab() {
     queryFn: fetchTaskWorkers,
     refetchInterval: 30_000,
   })
-  const settingsQuery = useQuery({ queryKey: ['admin-task-settings'], queryFn: fetchTaskSettings })
+  const settingsQuery = useQuery({ queryKey: TASK_SETTINGS_KEY, queryFn: fetchTaskSettings })
 
   const [includeHidden, setIncludeHidden] = useState(false)
   const runsQuery = useInfiniteQuery({
@@ -1218,7 +1182,7 @@ export default function AdminTasksSubTab() {
         type: 'info',
         title: status === 'queued_after_current' ? t('tasks.runNow.queued') : t('tasks.runNow.requested'),
       })
-      void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+      void queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
       void queryClient.invalidateQueries({ queryKey: RUNS_KEY })
     } catch (err) {
       addToast({
@@ -1387,7 +1351,7 @@ export default function AdminTasksSubTab() {
                 affectedFor={affectedFor}
                 fallbackZone={windowZone}
                 onSaved={saved => {
-                  queryClient.setQueryData(['admin-task-settings'], saved)
+                  queryClient.setQueryData(TASK_SETTINGS_KEY, saved)
                 }}
               />
             )}
@@ -1423,10 +1387,10 @@ export default function AdminTasksSubTab() {
           windowApplies={windowAppliesToTask(tasksByKey.get(editing.task_key), tasksByKey)}
           onClose={() => setEditing(null)}
           onSaved={saved => {
-            queryClient.setQueryData<TaskSchedule[]>(SCHEDULES_KEY, prev =>
+            queryClient.setQueryData<TaskSchedule[]>(TASK_SCHEDULES_KEY, prev =>
               prev ? prev.map(s => (s.id === saved.id ? saved : s)) : prev,
             )
-            void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+            void queryClient.invalidateQueries({ queryKey: TASK_SCHEDULES_KEY })
             setEditing(null)
           }}
         />

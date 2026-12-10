@@ -390,6 +390,12 @@ export const userTaskScheduleClient: TaskScheduleClient<UserScheduleParams> = {
 /** Key of the recompute job users schedule. */
 export const RECOMPUTE_TASK_KEY = 'activities.recompute'
 
+/** Query key of the system task schedules (admin). */
+export const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
+
+/** Query key of the task engine settings (admin). */
+export const TASK_SETTINGS_KEY = ['admin-task-settings'] as const
+
 /** Query key of the user's own schedules; refreshed after a schedule was planned. */
 export const USER_TASK_SCHEDULES_QUERY_KEY = ['user-task-schedules'] as const
 

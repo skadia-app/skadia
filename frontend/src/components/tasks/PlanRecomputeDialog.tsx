@@ -11,7 +11,6 @@ import {
   createUserTaskSchedule,
   RECOMPUTE_TASK_KEY,
   USER_TASK_SCHEDULES_QUERY_KEY,
-  userTaskErrorText,
   type UserScheduleParams,
   type UserTaskSchedule,
 } from '@/api/tasks'
@@ -23,7 +22,7 @@ import {
   zonedDate,
   type ScheduleFormError,
 } from '@/lib/taskSchedule'
-import { formatRunTime, getTaskApiErrorText } from '@/lib/taskLabels'
+import { formatRunTime, getUserTaskApiErrorText } from '@/lib/taskLabels'
 
 const DEFAULT_TIME = '03:00'
 const DAY_MS = 86_400_000
@@ -64,11 +63,6 @@ export default function PlanRecomputeDialog({
   const [serverError, setServerError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  function errorFor(err: unknown): string {
-    const text = userTaskErrorText(err)
-    return text ? t(text.key, text.params) : getTaskApiErrorText(err)
-  }
-
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setServerError(null)
@@ -100,7 +94,7 @@ export default function PlanRecomputeDialog({
       onPlanned?.(schedule)
       onClose()
     } catch (err) {
-      setServerError(errorFor(err))
+      setServerError(getUserTaskApiErrorText(err))
     } finally {
       setSaving(false)
     }
