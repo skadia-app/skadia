@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -357,18 +358,28 @@ func decisionCounts(st totalsState, plan totalsPlan) map[valuecheck.Metric]Value
 // selected activities of the user (valueCheckSelection) in id order after
 // the job's cursor, 50 per batch, and re-evaluates each with
 // ApplyActivityTotals (no file values; a bulk run) or, in a dry run, with
-// PreviewActivityTotals. Before every activity it stores cursor, progress
-// and counts with the activity as the item in progress (LeaseRun.Begin);
-// a heartbeat renews the lease while one activity runs long and stops the
-// run once the lease is lost. Each step is idempotent (the check cache and
-// unchanged rows), so a takeover after a crash repeats at most the
-// activity in progress.
+// PreviewActivityTotals. A batch checks up to valueCheckJobMaxWorkers
+// activities at once (valueCheckJobRunBatch, with the workers the
+// process's budget grants, SetValueCheckExtraWorkers); without extra
+// workers, and on the claim after a worker died without progress, it
+// checks one activity at a time. Before every activity it stores cursor,
+// progress and counts and renews the lease (LeaseRun.Begin; one at a time
+// with the activity as the item in progress); a heartbeat renews the
+// lease while activities run long and stops the run once the lease is
+// lost.
+//
+// The stored cursor, progress and counts cover only the activities up to
+// the highest gap-free finished prefix in id order: an activity finished
+// while an earlier one still runs is counted once the earlier one is done.
+// Each step is idempotent (the check cache and unchanged rows), so a
+// takeover after a crash repeats at most the activities in progress.
 //
 // The store before every activity also reads a cancel request
-// (RequestLeaseJobCancel): the job then completes as cancelled with the
-// counts of the activities processed so far. Each activity is checked on
-// its own, so the activities finished before the cancel keep their result
-// and the rest stay as they were. A panic in one activity counts as its
+// (RequestLeaseJobCancel): the run starts no further activity, waits for
+// the ones in progress and completes the job as cancelled with the counts
+// of the activities processed so far. Each activity is checked on its
+// own, so the activities finished before the cancel keep their result and
+// the rest stay as they were. A panic in one activity counts as its
 // error; when the workers died on one activity repeatedly
 // (LeaseJob.Crashed), the run skips it as an error.
 //
@@ -449,62 +460,85 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 		}
 	}
 
+	// fold adds a finished activity to the stored state; the batch calls
+	// it in id order for the gap-free finished prefix only.
+	fold := func(id string, res valueCheckStepResult, err error) {
+		if err != nil {
+			slog.Warn("value_check job: activity failed",
+				"job_id", job.ID, "user_id", job.UserID, "activity_id", id, "error", err)
+		}
+		run.Lock()
+		if err != nil {
+			counts.Errors++
+		} else {
+			res.addTo(&counts)
+		}
+		counts.Processed++
+		progress++
+		cursor = id
+		run.Unlock()
+		if valueCheckJobAfterStepHook != nil {
+			valueCheckJobAfterStepHook(id)
+		}
+	}
+	// after serializes the follow-up refreshes of the run's workers
+	// (valueCheckJobStep).
+	var after sync.Mutex
 	for {
 		if rctx.Err() != nil {
 			return run.Stopped()
 		}
 		run.Lock()
-		after := cursor
+		from := cursor
 		run.Unlock()
-		ids, err := db.valueCheckJobBatch(rctx, job.UserID, after, params)
+		ids, err := db.valueCheckJobBatch(rctx, job.UserID, from, params)
 		if err != nil {
 			return onErr(err)
 		}
 		if len(ids) == 0 {
 			break
 		}
-		for _, id := range ids {
-			cancel, err := run.Begin(id)
-			if err != nil {
+		workers, release := 1, func() {}
+		// job.Claims counts the claims since the job last made progress or
+		// was given back cleanly; above one, an earlier claim ended without
+		// progress (a worker died, or a restart took the job over without
+		// giving it back). Such a claim runs one activity at a time, so the
+		// item in progress it stores is exact and a repeated death on one
+		// activity ends in its skip (Crashed). job.Claims is the count at
+		// claim time: progress made in this run does not reset it, so the
+		// whole claim stays sequential.
+		if job.Claims <= 1 {
+			workers, release = db.acquireValueCheckWorkers(min(valueCheckJobMaxWorkers, len(ids)))
+		}
+		var keys []string
+		if workers > 1 {
+			if keys, err = db.valueCheckConflictKeys(rctx, ids); err != nil {
+				release()
 				return onErr(err)
 			}
-			if cancel {
-				// Store cursor and progress with the final counts, then
-				// end the job; the user asked for it, so no notification.
-				run.Lock()
-				meta := metadata()
-				run.Unlock()
-				if err := run.Advance(); err != nil {
-					return onErr(err)
-				}
-				return run.Complete(LeaseJobCompletion{Cancelled: true, Metadata: meta})
-			}
-			var res valueCheckStepResult
-			err = RecoverLeaseItem(job, id, func() error {
-				var serr error
-				res, serr = db.valueCheckJobStep(rctx, id, params.DryRun)
-				return serr
-			})
-			if rctx.Err() != nil {
-				return run.Stopped()
-			}
-			if err != nil {
-				slog.Warn("value_check job: activity failed",
-					"job_id", job.ID, "user_id", job.UserID, "activity_id", id, "error", err)
-			}
+		}
+		b := valueCheckBatch{
+			db: db, job: job, lease: run, ids: ids, keys: keys,
+			workers: workers, dryRun: params.DryRun, after: &after, fold: fold,
+		}
+		cancelled, err := b.run(rctx)
+		release()
+		if rctx.Err() != nil {
+			return run.Stopped()
+		}
+		if err != nil {
+			return onErr(err)
+		}
+		if cancelled {
+			// Store cursor and progress with the final counts, then end
+			// the job; the user asked for it, so no notification.
 			run.Lock()
-			if err != nil {
-				counts.Errors++
-			} else {
-				res.addTo(&counts)
-			}
-			counts.Processed++
-			progress++
-			cursor = id
+			meta := metadata()
 			run.Unlock()
-			if valueCheckJobAfterStepHook != nil {
-				valueCheckJobAfterStepHook(id)
+			if err := run.Advance(); err != nil {
+				return onErr(err)
 			}
+			return run.Complete(LeaseJobCompletion{Cancelled: true, Metadata: meta})
 		}
 		if err := run.Advance(); err != nil {
 			return onErr(err)
@@ -515,6 +549,196 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 	meta := metadata()
 	run.Unlock()
 	return run.Complete(LeaseJobCompletion{Metadata: meta, Notify: notify})
+}
+
+// valueCheckJobMaxWorkers is the most activities one value_check run
+// checks at once. Each worker beyond the first takes one connection of the
+// process's budget (SetValueCheckExtraWorkers).
+const valueCheckJobMaxWorkers = 4
+
+// SetValueCheckExtraWorkers sets the number of extra workers (beyond one
+// per run) the value_check runs of this process may use together, each
+// holding at most one pool connection at a time; the lease runner derives
+// it from the connection pool. 0 (the default) runs every value_check job
+// one activity at a time. A run takes what is free for each batch, without
+// waiting, and gives it back after the batch.
+func (db *DB) SetValueCheckExtraWorkers(n int) {
+	if n <= 0 {
+		db.valueCheckExtra.Store(nil)
+		return
+	}
+	ch := make(chan struct{}, n)
+	db.valueCheckExtra.Store(&ch)
+}
+
+// acquireValueCheckWorkers returns how many workers (at least 1, at most
+// want) a batch may use and the func that gives the extra ones back.
+func (db *DB) acquireValueCheckWorkers(want int) (int, func()) {
+	p := db.valueCheckExtra.Load()
+	if p == nil || want <= 1 {
+		return 1, func() {}
+	}
+	ch := *p
+	got := 0
+take:
+	for got < want-1 {
+		select {
+		case ch <- struct{}{}:
+			got++
+		default:
+			break take
+		}
+	}
+	return 1 + got, func() {
+		for range got {
+			<-ch
+		}
+	}
+}
+
+// valueCheckConflictKeys returns, per id, the recording group of the
+// activity ("" without one). The check of an activity reads its group
+// siblings' stored state, and a sibling's check may change part of it
+// (the elevation_source mirror), so a batch never checks two activities
+// of one group at once and keeps their id order.
+func (db *DB) valueCheckConflictKeys(ctx context.Context, ids []string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT activity_id::text, group_id::text FROM recording_group_members
+		WHERE activity_id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load recording groups: %w", err)
+	}
+	group := map[string]string{}
+	var a, g string
+	if _, err := pgx.ForEachRow(rows, []any{&a, &g}, func() error {
+		group[a] = g
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("load recording groups: %w", err)
+	}
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = group[id]
+	}
+	return keys, nil
+}
+
+// valueCheckBatch checks one batch of a value_check run with up to workers
+// activities at once.
+//
+// Activities start strictly in id order: the next one starts once a
+// worker is free and no running activity shares its conflict key
+// (valueCheckConflictKeys); until then the start waits, so the started
+// activities always form a gap-free range after the stored cursor.
+// Activities may finish in any order; fold receives them in id order for
+// the gap-free finished prefix, so the stored cursor, progress and counts
+// never pass an activity that is not finished.
+//
+// Before each start the run stores its state and renews the lease
+// (LeaseRun.Begin; with one worker the activity is stored as the item in
+// progress, with more none is). A cancel request or a failed store stops
+// further starts; the activities in progress finish (on a lost lease they
+// are aborted instead, so nothing is written after it) and are folded.
+// When ctx ends, the results still arriving are dropped: their activities
+// are repeated after a takeover, which the idempotent steps allow.
+//
+// Two activities of different conflict keys share no lock: each step
+// locks only its own activity's stream, rows and queue row, and the
+// follow-up refreshes after a totals change (gear usage, parent
+// aggregate, analytics cache), which read and write state shared between
+// activities, run one at a time (after).
+type valueCheckBatch struct {
+	db      *DB
+	job     *LeaseJob
+	lease   *LeaseRun
+	ids     []string
+	keys    []string // nil: no conflicts
+	workers int
+	dryRun  bool
+	after   *sync.Mutex
+	fold    func(id string, res valueCheckStepResult, err error)
+}
+
+type valueCheckOutcome struct {
+	i   int
+	res valueCheckStepResult
+	err error
+}
+
+// run checks the batch. cancelled reports a cancel request; err is the
+// error of a failed store (ErrLeaseLost when the lease is lost). The
+// caller checks ctx afterwards.
+func (b *valueCheckBatch) run(ctx context.Context) (cancelled bool, err error) {
+	sctx, abort := context.WithCancel(ctx)
+	defer abort()
+	results := make(chan valueCheckOutcome, len(b.ids))
+	var wg sync.WaitGroup
+	key := func(i int) string {
+		if b.keys == nil {
+			return ""
+		}
+		return b.keys[i]
+	}
+	finished := make([]*valueCheckOutcome, len(b.ids))
+	busy := map[string]bool{}
+	next, folded, running := 0, 0, 0
+	stopping := false
+	for {
+		for !stopping && next < len(b.ids) && running < b.workers && (key(next) == "" || !busy[key(next)]) {
+			item := ""
+			if b.workers == 1 {
+				item = b.ids[next]
+			}
+			cancel, serr := b.lease.Begin(item)
+			if serr != nil {
+				stopping, err = true, serr
+				if errors.Is(serr, ErrLeaseLost) {
+					abort()
+				}
+				break
+			}
+			if cancel {
+				stopping, cancelled = true, true
+				break
+			}
+			i := next
+			if k := key(i); k != "" {
+				busy[k] = true
+			}
+			next++
+			running++
+			wg.Go(func() {
+				o := valueCheckOutcome{i: i}
+				o.err = RecoverLeaseItem(b.job, b.ids[i], func() error {
+					var serr error
+					o.res, serr = b.db.valueCheckJobStep(sctx, b.ids[i], b.dryRun, b.after)
+					return serr
+				})
+				results <- o
+			})
+		}
+		if running == 0 {
+			break
+		}
+		o := <-results
+		running--
+		if k := key(o.i); k != "" {
+			delete(busy, k)
+		}
+		if sctx.Err() != nil {
+			// Ended or aborted: drop the result, start nothing more.
+			stopping = true
+			continue
+		}
+		finished[o.i] = &o
+		for folded < next && finished[folded] != nil {
+			f := finished[folded]
+			b.fold(b.ids[folded], f.res, f.err)
+			folded++
+		}
+	}
+	wg.Wait()
+	return cancelled, err
 }
 
 // valueCheckJobFault injects errors into the job loop in tests; nil in
@@ -555,6 +779,21 @@ func (db *DB) valueCheckJobBatch(ctx context.Context, userID, cursor string, p V
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// valueCheckJobAfterChange runs AfterTotalsChange and the totals-changed
+// hook after a committed change, under after when it is not nil (released
+// also when a step panics).
+func (db *DB) valueCheckJobAfterChange(ctx context.Context, ch TotalsChange, after *sync.Mutex) error {
+	if after != nil {
+		after.Lock()
+		defer after.Unlock()
+	}
+	err := db.AfterTotalsChange(ctx, ch)
+	// The transaction committed even when a follow-up step failed, so the
+	// hook runs before the error is handled.
+	db.notifyValueTotalsChanged(ctx, ch)
+	return err
+}
+
 // valueCheckStepResult is what one activity adds to the job's counts.
 type valueCheckStepResult struct {
 	// counted: the activity's metrics count (not a deleted activity or a
@@ -574,8 +813,14 @@ func (r valueCheckStepResult) addTo(c *ValueCheckJobCounts) {
 }
 
 // valueCheckJobStep re-evaluates (or previews) one activity. An activity
-// deleted since the batch was listed is skipped.
-func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun bool) (valueCheckStepResult, error) {
+// deleted since the batch was listed is skipped. after, when not nil,
+// serializes the follow-up refreshes of a totals change
+// (AfterTotalsChange and the totals-changed hook) with the other workers
+// of the run: they recompute state shared between activities (gear usage,
+// a multisport parent's aggregate) from the committed rows, and one at a
+// time, each after its own commit, the last one sees every commit before
+// it.
+func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun bool, after *sync.Mutex) (valueCheckStepResult, error) {
 	var res valueCheckStepResult
 	if valueCheckJobStepHook != nil {
 		valueCheckJobStepHook(activityID)
@@ -593,10 +838,16 @@ func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun b
 		}
 		return res, nil
 	}
-	ch, err := db.ApplyActivityTotals(ctx, activityID, TotalsOptions{Bulk: true})
-	// The transaction committed even when a follow-up step failed (ch is
-	// then set), so the hook runs before the error is handled.
-	db.notifyValueTotalsChanged(ctx, ch)
+	// ApplyActivityTotals with the follow-up steps under after.
+	var ch TotalsChange
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		var err error
+		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{Bulk: true})
+		return err
+	})
+	if err == nil && ch.EffectiveChanged {
+		err = db.valueCheckJobAfterChange(ctx, ch, after)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return res, nil
 	}
