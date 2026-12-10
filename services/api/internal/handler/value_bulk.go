@@ -466,9 +466,13 @@ func (h *Handler) valueBulkActivity(ctx context.Context, userID string, action d
 			res, err = h.applyBulkValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
 				Metric: m, Source: sug.Source, SourceActivityID: sug.SourceActivityID, IfVersion: &version,
 			})
-		case database.ValueBulkIgnore, database.ValueBulkRevertAuto:
+		case database.ValueBulkIgnore:
 			res, err = h.applyBulkValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
 				Metric: m, Source: valuecheck.SourceFile, IfVersion: &version,
+			})
+		case database.ValueBulkRevertAuto:
+			res, err = h.applyBulkValueDecision(ctx, userID, it.ActivityID, database.UserDecision{
+				Metric: m, Revert: true, IfVersion: &version,
 			})
 		}
 		switch {
@@ -497,6 +501,7 @@ func (h *Handler) valueBulkActivity(ctx context.Context, userID string, action d
 func valueBulkSkip(err error) bool {
 	return errors.Is(err, database.ErrValueDecisionVersion) ||
 		errors.Is(err, database.ErrValueNothingToAcknowledge) ||
+		errors.Is(err, database.ErrValueNothingToRevert) ||
 		errors.Is(err, database.ErrValueSourceUnavailable) ||
 		errors.Is(err, database.ErrValueCheckNotApplicable) ||
 		errors.Is(err, database.ErrValueSplitInProgress) ||

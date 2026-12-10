@@ -743,6 +743,9 @@ type RequestResult struct {
 //     queued (the worker re-reads the original); without
 //     opt.OriginalReadable ErrDistanceFileUnrestorable;
 //   - distance gps with opt.QueueDistanceGPS → queued;
+//   - revert (UserDecision.Revert) → applied at once; a metric without an
+//     automatic decision (origin auto, no fallback, known file value) gets
+//     ErrValueNothingToRevert before anything changes;
 //   - anything else is applied at once (ApplyActivityTotalsTx), then
 //     AfterTotalsChange runs.
 //
@@ -763,7 +766,7 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 	if err != nil {
 		return RequestResult{}, err
 	}
-	if !ud.Clear && !slices.Contains(sources, ud.Source) {
+	if !ud.Clear && !ud.Revert && !slices.Contains(sources, ud.Source) {
 		return RequestResult{}, fmt.Errorf("%w: source %q for %s", ErrInvalidValueDecision, ud.Source, ud.Metric)
 	}
 	var res RequestResult
@@ -778,10 +781,12 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 			return err
 		}
 		version, fileUnknown, rowExists := 0, false, true
+		var origin, reason string
 		err := tx.QueryRow(ctx, `
-			SELECT version, file_origin IS NULL FROM activity_value_decisions
+			SELECT version, file_origin IS NULL, COALESCE(origin, ''), COALESCE(reason_code, '')
+			FROM activity_value_decisions
 			WHERE activity_id = $1 AND metric = $2`,
-			activityID, string(ud.Metric)).Scan(&version, &fileUnknown)
+			activityID, string(ud.Metric)).Scan(&version, &fileUnknown, &origin, &reason)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			rowExists = false
@@ -790,6 +795,17 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 		}
 		if err := checkValueDecisionVersion(ud.IfVersion, version); err != nil {
 			return err
+		}
+		if ud.Revert && (valuecheck.DecisionOrigin(origin) != valuecheck.OriginAuto || isValueFallbackReason(reason) || fileUnknown) {
+			// Only an automatic decision is taken back, never the user's
+			// own (a carried-over legacy correction included) or a device
+			// rule's. An automatic decision always has a known file value
+			// (the check needs it to find the file impossible); file_origin
+			// is NULL only on carried-over rows. Should one lack it anyway,
+			// nothing changes: the file value it would restore is not known,
+			// and turning the revert into the user's file decision would
+			// close the finding.
+			return fmt.Errorf("%w: %s", ErrValueNothingToRevert, ud.Metric)
 		}
 		target := ud.Source
 		if ud.Clear {
@@ -939,6 +955,11 @@ const (
 // RequestActivityValueDecision). The caller holds the stream lock;
 // fileUnknown is the stored decision row's NULL file_origin.
 func classifyValueRequestTx(ctx context.Context, tx pgx.Tx, activityID string, ud UserDecision, fileUnknown bool, opt ValueRequestOptions) (requestRoute, error) {
+	if ud.Revert {
+		// Taking back an automatic decision whose file value is known
+		// changes no stored stream: an automatic decision is never dem.
+		return requestApply, nil
+	}
 	switch ud.Metric {
 	case valuecheck.MetricElevation:
 		facts, err := GetDEMAvailabilityFacts(ctx, tx, activityID)

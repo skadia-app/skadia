@@ -294,6 +294,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPut, "/api/v1/activities/{id}/value-decisions/{metric}", userScope(ScopeActivitiesWrite))
 	add(http.MethodDelete, "/api/v1/activities/{id}/value-decisions/{metric}", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/value-decisions/{metric}/acknowledge", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/activities/{id}/value-decisions/{metric}/revert", userScope(ScopeActivitiesWrite))
 	add(http.MethodDelete, "/api/v1/activities/{id}/value-decisions/{metric}/transition", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/activities/{id}/splits/{splitId}", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/gear-assignments", userScope(ScopeActivitiesWrite))

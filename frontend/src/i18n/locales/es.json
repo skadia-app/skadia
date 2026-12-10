@@ -10326,6 +10326,8 @@
       "liftIncludedAscent": "Los valores incluyen el ascenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso.",
       "liftIncludedDescent": "Los valores incluyen el descenso en remonte; los indicadores de arriba descuentan {{descent}} de descenso.",
       "started": "{{metric}}: cambio en curso en segundo plano.",
+      "revertOpenNote_one": "El aviso sigue abierto; puedes aplicar o ignorar la sugerencia más tarde.",
+      "revertOpenNote_other": "Los avisos siguen abiertos; puedes aplicar o ignorar las sugerencias más tarde.",
       "lossLine": "Descenso: {{from}} → {{to}}",
       "preliminaryNote": "Valoración provisional: la actividad aún no se ha comprobado, por eso este aviso no cuenta como abierto en ningún sitio. Puedes comprobarla en Taller → Reprocesar → Comprobación de valores."
     },

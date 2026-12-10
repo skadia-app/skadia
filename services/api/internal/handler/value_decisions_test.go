@@ -28,6 +28,7 @@ func (e *rvtEnv) valueRouter() http.Handler {
 	r.Put("/api/v1/activities/{id}/value-decisions/{metric}", e.h.PutActivityValueDecision)
 	r.Delete("/api/v1/activities/{id}/value-decisions/{metric}", e.h.DeleteActivityValueDecision)
 	r.Post("/api/v1/activities/{id}/value-decisions/{metric}/acknowledge", e.h.AcknowledgeActivityValueDecision)
+	r.Post("/api/v1/activities/{id}/value-decisions/{metric}/revert", e.h.RevertActivityValueDecision)
 	r.Delete("/api/v1/activities/{id}/value-decisions/{metric}/transition", e.h.DismissActivityValueTransition)
 	return r
 }
@@ -426,6 +427,74 @@ func TestValueDecisionAPI_Acknowledge(t *testing.T) {
 	// Elevation is plausible: nothing to acknowledge.
 	if rec := e.acknowledge(id, valuecheck.MetricElevation, ""); rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeNothingToAcknowledge {
 		t.Fatalf("acknowledge plausible: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// POST …/revert takes back the automatic correction: the file value applies
+// again, the finding stays open as a hint, a re-check under the switch makes
+// no new automatic correction, and the user can still apply or ignore it.
+func TestValueDecisionAPI_Revert(t *testing.T) {
+	e, fs := newVCEnv(t)
+	e.setSwitch(true)
+	_, total := rvtTrack()
+	file := rvtRound(total * 0.5)
+	id, fileID := e.activity(rvtFIT(t, file))
+	revert := func(ifMatch string) *httptest.ResponseRecorder {
+		return e.valueReq(e.userID, http.MethodPost, "/api/v1/activities/"+id+"/value-decisions/distance/revert", ifMatch, nil)
+	}
+
+	r, _ := e.row(id, valuecheck.MetricDistance)
+	if rvtStr(r.Origin) != "auto" {
+		t.Fatalf("after import: %s, want auto", rvtStr(r.Origin))
+	}
+	if rec := revert(quoted(r.Version + 5)); rec.Code != http.StatusConflict {
+		t.Fatalf("revert with stale If-Match: %d", rec.Code)
+	}
+	rec := revert(quoted(r.Version))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", rec.Code, rec.Body.String())
+	}
+	d := decodeValueCheck(t, rec).Distance
+	if d.Decision != nil || d.EffectiveSource != valuecheck.SourceFile || rvtStr(d.ReviewState) != "open" ||
+		d.Verdict == nil || *d.Verdict != string(valuecheck.VerdictImpossible) || d.Suggested == nil || d.Suggested.Source != valuecheck.SourceGPS {
+		t.Fatalf("after revert: %+v, want an open hint with the gps suggestion", d)
+	}
+	if c := e.cols(id); rvtStr(c.DistanceSource) != "device" || c.DistanceM == nil || *c.DistanceM != file {
+		t.Fatalf("column %v %s, want the file value", c.DistanceM, rvtStr(c.DistanceSource))
+	}
+	for _, md := range fs.metaDecisions(t, fileID) {
+		if md.Metric == string(valuecheck.MetricDistance) {
+			t.Fatalf(".meta still lists %+v", md)
+		}
+	}
+
+	// A re-check under the switch makes no new automatic correction.
+	e.exec(`DELETE FROM activity_value_check_cache WHERE activity_id = $1`, id)
+	if _, err := e.h.DB.ApplyActivityTotals(e.ctx, id, database.TotalsOptions{}); err != nil {
+		t.Fatalf("re-check: %v", err)
+	}
+	if r2, _ := e.row(id, valuecheck.MetricDistance); r2.Origin != nil || rvtStr(r2.Review) != "open" {
+		t.Fatalf("after re-check: %s/%s, want an open hint", rvtStr(r2.Origin), rvtStr(r2.Review))
+	}
+
+	// Nothing left to take back.
+	if rec := revert(""); rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeNothingToRevert {
+		t.Fatalf("second revert: %d %s", rec.Code, rec.Body.String())
+	}
+	// The hint can still be applied.
+	if rec := e.putDecision(id, valuecheck.MetricDistance, "", map[string]string{"source": "gps"}); rec.Code != http.StatusOK ||
+		decodeValueCheck(t, rec).Distance.Decision == nil {
+		t.Fatalf("apply after revert: %d %s", rec.Code, rec.Body.String())
+	}
+	// The user's own decision is not taken back, also when its file value
+	// is not known (a carried-over correction).
+	e.exec(`UPDATE activity_value_decisions SET file_value = NULL, file_origin = NULL
+		WHERE activity_id = $1 AND metric = 'distance'`, id)
+	if rec := revert(""); rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeNothingToRevert {
+		t.Fatalf("revert of the user's decision: %d %s", rec.Code, rec.Body.String())
+	}
+	if r3, _ := e.row(id, valuecheck.MetricDistance); rvtStr(r3.Origin) != "user" || rvtStr(r3.Source) != "gps" {
+		t.Fatalf("after refused revert: %s/%s, want the user's gps decision", rvtStr(r3.Origin), rvtStr(r3.Source))
 	}
 }
 

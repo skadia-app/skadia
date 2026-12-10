@@ -327,6 +327,24 @@ export function acknowledgeValueDecision(id: string, metric: ValueMetricName, ve
 }
 
 /**
+ * Takes back the metric's automatic correction: the imported value applies
+ * again and the finding stays open as a hint (apply or ignore it later); the
+ * check makes no new automatic correction for it. 422 nothing_to_revert
+ * without an automatic correction. An imported distance that is not stored
+ * is restored by a job (202).
+ */
+export function revertValueDecision(
+  id: string,
+  metric: ValueMetricName,
+  version: number,
+): Promise<ValueCheck | ValueJobStarted> {
+  return apiClient<ValueCheck | ValueJobStarted>(`${decisionPath(id, metric)}/revert`, {
+    method: 'POST',
+    headers: ifMatch(version),
+  })
+}
+
+/**
  * Removes the metric's failed value change and nothing else: the decision,
  * its origin and the totals stay. 409 value_transition_pending while the
  * change has not failed yet.

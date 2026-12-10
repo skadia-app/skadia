@@ -13,6 +13,7 @@ import { ApiError } from '@/api/client'
 import {
   type ActivityDetail,
   acknowledgeValueDecision,
+  revertValueDecision,
   applyDeviceValueRules,
   cancelValueJob,
   conflictingValueJobId,
@@ -353,6 +354,7 @@ type DecisionRequest = (
   | { kind: 'put'; metric: ValueMetricName; body: { source: ValueSource; source_activity_id?: string } }
   | { kind: 'clear'; metric: ValueMetricName }
   | { kind: 'acknowledge'; metric: ValueMetricName }
+  | { kind: 'revert'; metric: ValueMetricName }
   | { kind: 'dismiss'; metric: ValueMetricName }
 ) &
   ValueDecisionCallOptions
@@ -397,6 +399,8 @@ export function useValueDecision(
           return deleteValueDecision(id, req.metric, version)
         case 'acknowledge':
           return acknowledgeValueDecision(id, req.metric, version)
+        case 'revert':
+          return revertValueDecision(id, req.metric, version)
         case 'dismiss':
           return dismissValueTransition(id, req.metric, version)
       }
@@ -409,6 +413,11 @@ export function useValueDecision(
       } else {
         qc.setQueryData(valueCheckQueryKey(id), result)
         invalidateAfterValueDecision(qc, id, ctxRef.current)
+      }
+      // A taken-back automatic correction leaves its finding open; say so
+      // only when the returned state shows the open hint.
+      if (req.kind === 'revert' && !isValueJobStarted(result) && result[req.metric].review_state === 'open') {
+        addToast({ type: 'info', title: t('valueCheck.notice.revertOpenNote', { count: 1 }) })
       }
       req.onSuccess?.(result)
     },
@@ -465,6 +474,12 @@ export function useValueDecision(
       mutate({ kind: 'acknowledge', metric, onSuccess: options?.onSuccess }),
     [mutate],
   )
+  /** Takes back the automatic correction; the finding stays open. */
+  const revert = useCallback(
+    (metric: ValueMetricName, options?: ValueDecisionCallOptions) =>
+      mutate({ kind: 'revert', metric, onSuccess: options?.onSuccess }),
+    [mutate],
+  )
 
   const dismiss = useCallback(
     (metric: ValueMetricName, options?: ValueDecisionCallOptions) =>
@@ -484,6 +499,7 @@ export function useValueDecision(
     put,
     clear,
     acknowledge,
+    revert,
     /** Removes the metric's failed change; the decision stays. */
     dismiss,
     /** Metrics with a request in flight. */

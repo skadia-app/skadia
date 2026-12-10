@@ -410,6 +410,7 @@ func mountAPIRoutes(
 			r.Put("/activities/{id}/value-decisions/{metric}", h.PutActivityValueDecision)
 			r.Delete("/activities/{id}/value-decisions/{metric}", h.DeleteActivityValueDecision)
 			r.Post("/activities/{id}/value-decisions/{metric}/acknowledge", h.AcknowledgeActivityValueDecision)
+			r.Post("/activities/{id}/value-decisions/{metric}/revert", h.RevertActivityValueDecision)
 			r.Delete("/activities/{id}/value-decisions/{metric}/transition", h.DismissActivityValueTransition)
 			r.Get("/activities/{id}/value-check", h.GetActivityValueCheck)
 			r.Get("/activities/{id}/value-check/status", h.GetActivityValueCheckStatus)

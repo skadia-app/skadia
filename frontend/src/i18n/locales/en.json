@@ -10326,6 +10326,8 @@
       "liftIncludedAscent": "Values include the lift ascent; the figures above subtract {{ascent}} ascent.",
       "liftIncludedDescent": "Values include the lift descent; the figures above subtract {{descent}} descent.",
       "started": "{{metric}} is being changed in the background.",
+      "revertOpenNote_one": "The hint stays open; you can apply or ignore the suggestion later.",
+      "revertOpenNote_other": "The hints stay open; you can apply or ignore the suggestions later.",
       "lossLine": "Descent: {{from}} → {{to}}",
       "preliminaryNote": "Preliminary assessment: this activity has not been checked yet, so this hint is not counted as open anywhere. You can have it checked under Workshop → Reprocess → Value check."
     },
