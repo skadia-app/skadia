@@ -1,4 +1,5 @@
 import { ApiError, apiClient } from './client'
+import type { ActiveJob } from './jobs'
 import type { Activity } from './types'
 
 export type ValueSource = 'file' | 'gps' | 'recording' | 'dem' | 'group'
@@ -251,6 +252,12 @@ export function valueErrorCode(err: unknown): string | null {
   return typeof code === 'string' ? code : null
 }
 
+/** Id of the job a 409 (another value job holds the user's slot) names, if it names one. */
+export function conflictingValueJobId(err: ApiError): string | null {
+  const id = err.json?.job_id
+  return typeof id === 'string' && id !== '' ? id : null
+}
+
 const decisionPath = (id: string, metric: ValueMetricName) => `/activities/${id}/value-decisions/${metric}`
 
 // The explicit If-Match (the metric's version) wins over any cached ETag, which
@@ -326,9 +333,17 @@ export function cancelValueJob(id: string): Promise<ValueJob> {
   return apiClient<ValueJob>(`/value-jobs/${id}/cancel`, { method: 'POST' })
 }
 
+/** Problem code of a 429 from the per-user limits on the value routes. */
+export const VALUE_RATE_LIMITED_CODE = 'rate_limited'
+
+/** i18n key of the message for a refused-by-rate-limit request. */
+export const VALUE_RATE_LIMITED_KEY = 'valueCheck.errors.rateLimited'
+
 /** i18n key of the Workshop re-check message for a start/cancel problem code, or null if unmapped. */
 export function valueCheckRunErrorKey(code: string | null): string | null {
   switch (code) {
+    case VALUE_RATE_LIMITED_CODE:
+      return VALUE_RATE_LIMITED_KEY
     case 'invalid_value_check_selection':
       return 'valueCheck.workshop.invalidSelection'
     case 'value_job_not_running':
@@ -341,6 +356,28 @@ export function valueCheckRunErrorKey(code: string | null): string | null {
 export function fetchValueJob(id: string): Promise<ValueJob> {
   return apiClient<ValueJob>(`/value-jobs/${id}`)
 }
+
+/**
+ * The job of `jobType` in `jobs` (an active-jobs list) that is still running
+ * when read, or null (none listed, ended meanwhile, or the read failed: the
+ * job indicator still shows it).
+ */
+async function findRunningJob(jobs: readonly ActiveJob[], jobType: string): Promise<ValueJob | null> {
+  const listed = jobs.find(j => j.job_type === jobType && j.status === 'running')
+  if (!listed) return null
+  try {
+    const found = await fetchValueJob(listed.id)
+    return found.status === 'running' ? found : null
+  } catch {
+    return null
+  }
+}
+
+/** The running value re-check (`value_check`) of an active-jobs list, once read. */
+export const findRunningValueCheckJob = (jobs: readonly ActiveJob[]) => findRunningJob(jobs, 'value_check')
+
+/** The running bulk decision job (`value_bulk`) of an active-jobs list, once read. */
+export const findRunningValueBulkJob = (jobs: readonly ActiveJob[]) => findRunningJob(jobs, 'value_bulk')
 
 export async function listDeviceValueRules(deviceId: string): Promise<DeviceValueRule[]> {
   const res = await apiClient<{ rules: DeviceValueRule[] }>(`/hardware/${deviceId}/value-rules`)

@@ -3,7 +3,14 @@ import { Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
-import { bulkValueDecisions, fetchValueJob, isTerminalJobStatus } from '@/api/valueCheck'
+import {
+  bulkValueDecisions,
+  findRunningValueBulkJob,
+  isTerminalJobStatus,
+  VALUE_RATE_LIMITED_CODE,
+  VALUE_RATE_LIMITED_KEY,
+  valueErrorCode,
+} from '@/api/valueCheck'
 import ConfirmModal from '@/components/ConfirmModal'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
@@ -37,16 +44,10 @@ export function ValuePlausibilitySettingsSection() {
   useEffect(() => {
     if (attachCheckedRef.current || !activeJobsLoaded) return
     attachCheckedRef.current = true
-    const running = activeJobs.find(j => j.job_type === 'value_bulk' && j.status === 'running')
-    if (!running) return
-    fetchValueJob(running.id)
-      .then(found => {
-        if (found.action !== 'revert_auto' || found.status !== 'running') return
-        setJobId(current => current ?? found.id)
-      })
-      .catch(() => {
-        // The job indicator still shows it; this section simply does not follow it.
-      })
+    // A job that is not followed here still shows in the job indicator.
+    void findRunningValueBulkJob(activeJobs).then(found => {
+      if (found?.action === 'revert_auto') setJobId(current => current ?? found.id)
+    })
   }, [activeJobs, activeJobsLoaded])
 
   // Automatic correction is on unless the user switched it off, so it reads as
@@ -96,6 +97,8 @@ export function ValuePlausibilitySettingsSection() {
       setConfirmOpen(false)
       if (err instanceof ApiError && err.status === 409) {
         addToast({ type: 'info', title: t('valueCheck.errors.alreadyRunning') })
+      } else if (valueErrorCode(err) === VALUE_RATE_LIMITED_CODE) {
+        addToast({ type: 'warning', title: t(VALUE_RATE_LIMITED_KEY) })
       } else {
         addToast({ type: 'error', title: t('valueCheck.settings.revertAllFailed'), duration: 0 })
       }

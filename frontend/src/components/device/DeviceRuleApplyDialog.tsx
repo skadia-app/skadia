@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { VALUE_RATE_LIMITED_CODE, VALUE_RATE_LIMITED_KEY } from '@/api/valueCheck'
 import { dialogPrimaryButton, type NoticeTone, noticeFrame } from '@/components/activity/valueCheckStyles'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
@@ -194,7 +195,9 @@ export function DeviceRuleApplyStatus({
       break
     case 'failed':
       tone = 'error'
-      body = t('valueCheck.deviceRule.applyFailed')
+      body = t(
+        apply.errorCode === VALUE_RATE_LIMITED_CODE ? VALUE_RATE_LIMITED_KEY : 'valueCheck.deviceRule.applyFailed',
+      )
       break
   }
   return (

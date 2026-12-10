@@ -6,9 +6,7 @@ import { fetchValueReviewOpenParts, type ValueReviewOpenPart, type ValueReviewPa
 import { deviceLabel } from '@/lib/deviceUtils'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { metricKey } from '@/lib/valueCheckLabels'
-import { VALUE_REVIEW_OPEN_PARTS_KEY } from '@/lib/valueCheckInvalidation'
-
-export const valueReviewOpenPartsQueryKey = (id: string | undefined) => [VALUE_REVIEW_OPEN_PARTS_KEY, id] as const
+import { valueReviewOpenPartsQueryKey } from '@/lib/valueCheckQueryKeys'
 
 const KIND_KEYS: Record<ValueReviewPartKind, string> = {
   multisport_child: 'valueCheck.parts.kind.multisportChild',

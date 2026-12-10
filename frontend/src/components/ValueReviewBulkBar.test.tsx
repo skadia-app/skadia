@@ -320,6 +320,19 @@ describe('ValueReviewBulkBar', () => {
     )
   })
 
+  it('a rate-limited start says to wait instead of reporting a data problem', async () => {
+    bulk = () => Promise.reject(new ApiError(429, 'limited', { code: 'rate_limited' }))
+    renderBar([])
+    fireEvent.click(screen.getByRole('button', { name: 'Automatische Korrekturen bestätigen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({
+        type: 'warning',
+        title: 'Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment und versuche es dann erneut.',
+      }),
+    )
+    expect(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+  })
+
   it('reports an already running bulk job on 409', async () => {
     bulk = () => Promise.reject(new ApiError(409, 'conflict'))
     renderBar([])

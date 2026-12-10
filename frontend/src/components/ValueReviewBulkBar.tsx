@@ -3,13 +3,22 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
 import { fetchActiveJobs } from '@/api/jobs'
-import { bulkValueDecisions, fetchValueJob, isTerminalJobStatus } from '@/api/valueCheck'
-import type { ValueBulkAction } from '@/api/valueCheck'
+import {
+  bulkValueDecisions,
+  conflictingValueJobId,
+  findRunningValueBulkJob,
+  isTerminalJobStatus,
+  type ValueBulkAction,
+  VALUE_RATE_LIMITED_CODE,
+  VALUE_RATE_LIMITED_KEY,
+  valueErrorCode,
+} from '@/api/valueCheck'
 import { primaryButtonXs, secondaryButtonXs } from '@/components/activity/valueCheckStyles'
 import { Spinner } from '@/components/ui/Spinner'
 import { useValueJob } from '@/hooks/useActivityValueCheck'
 import { useToast } from '@/lib/toast'
 import { invalidateAfterValueRun } from '@/lib/valueCheckInvalidation'
+import { valueJobQueryKey } from '@/lib/valueCheckQueryKeys'
 
 // The bulk job the list follows, kept in the query cache (never fetched): the
 // bar renders as two instances (on its own without a selection, inside the
@@ -92,19 +101,15 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
     if (attachChecked.current || !active) return
     attachChecked.current = true
     if (qc.getQueryData(BULK_JOB_KEY)) return
-    const running = active.jobs.find(j => j.job_type === 'value_bulk' && j.status === 'running')
-    if (!running) return
     // The list may lag: follow only a job that is still running, so a job
-    // this bar has already reported is not reported twice.
-    fetchValueJob(running.id)
-      .then(found => {
-        if (found.status !== 'running' || qc.getQueryData(BULK_JOB_KEY)) return
-        qc.setQueryData(['value-job', found.id], found)
-        qc.setQueryData(BULK_JOB_KEY, found.id)
-      })
-      .catch(() => {
-        // The job indicator still shows it; a start answers 409 and attaches then.
-      })
+    // this bar has already reported is not reported twice. A job that is not
+    // followed here still shows in the job indicator; a start answers 409
+    // and attaches then.
+    void findRunningValueBulkJob(active.jobs).then(found => {
+      if (!found || qc.getQueryData(BULK_JOB_KEY)) return
+      qc.setQueryData(valueJobQueryKey(found.id), found)
+      qc.setQueryData(BULK_JOB_KEY, found.id)
+    })
   }, [active, qc])
 
   useEffect(() => {
@@ -156,15 +161,15 @@ export default function ValueReviewBulkBar({ selectedIds, embedded = false, onDo
       qc.setQueryData(BULK_JOB_KEY, accepted.job_id)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        const running = err.json?.job_id
-        if (typeof running === 'string' && running !== '') {
-          // Another bulk job holds the slot: follow it and report when it ends.
-          qc.setQueryData(BULK_JOB_KEY, running)
-        }
+        const running = conflictingValueJobId(err)
+        // Another bulk job holds the slot: follow it and report when it ends.
+        if (running) qc.setQueryData(BULK_JOB_KEY, running)
         addToast({
           type: 'info',
           title: t('valueCheck.errors.alreadyRunning'),
         })
+      } else if (valueErrorCode(err) === VALUE_RATE_LIMITED_CODE) {
+        addToast({ type: 'warning', title: t(VALUE_RATE_LIMITED_KEY) })
       } else {
         addToast({
           type: 'error',

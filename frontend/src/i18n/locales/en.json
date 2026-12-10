@@ -10509,6 +10509,7 @@
       "sourceUnavailable": "The chosen source is not available.",
       "notApplicable": "No value check is performed for this activity.",
       "generic": "The value could not be changed.",
+      "rateLimited": "Too many requests in a short time. Please wait a moment and try again.",
       "alreadyRunning": "A job of this kind is already running.",
       "splitInProgress": "The activity is currently being split; the elevation can be changed again afterwards.",
       "transitionPending": "The change is still running. The display has been refreshed."

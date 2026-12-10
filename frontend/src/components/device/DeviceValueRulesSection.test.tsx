@@ -410,6 +410,21 @@ describe('DeviceValueRulesSection', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
+  it('a rate-limited start says to wait instead of a generic failure', async () => {
+    mocks.apiClient.mockImplementation((path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
+      if (path === `${BASE}/value-rules/apply`) {
+        return Promise.reject(new ApiError(429, '', { code: 'rate_limited' }))
+      }
+      return routeApi(path, opts)
+    })
+    renderSection()
+    await advance(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to existing activities …' }))
+    await advance(0)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Too many requests in a short time.')
+  })
+
   it('a busy slot closes the dialog for good: it does not come back when the other job ends', async () => {
     mocks.apiClient.mockImplementation((path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
       if (path === `${BASE}/value-rules/apply`) {
