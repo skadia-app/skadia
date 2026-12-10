@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import PlanPreview, { summarizePlan } from './PlanPreview'
+import PlanPreview, { planHasOffline, summarizePlan } from './PlanPreview'
 import { makePlan, planFilesystem } from './geodataTestData'
 
 const label = (id: string) => (id === 'region-b' ? 'Region B' : id)
@@ -147,5 +147,81 @@ describe('PlanPreview', () => {
     // The area estimate, not the sum of the step figures (1500).
     expect(s.seconds).toBe(1800)
     expect(s.rough).toBe(true)
+  })
+  describe('offline map', () => {
+    const offlineOnly = () =>
+      makePlan({
+        areas: [
+          {
+            id: 'region-b',
+            steps: [],
+            seconds: 0,
+            basis: 'measured',
+            offline: {
+              max_zoom: 13,
+              bytes: 1_800_000_000,
+              by_zoom: { '13': 1_800_000_000 },
+              cells: 1,
+              local_cells: 0,
+              download_bytes: 900 * 1024 ** 2,
+              seconds: 60,
+              build: '20261207',
+              basis: 'measured',
+            },
+          },
+        ],
+        totals: {
+          download_bytes: 900 * 1024 ** 2,
+          filesystems: [planFilesystem({ volumes: ['offline_map'] })],
+          database_bytes: 0,
+        },
+      })
+
+    it('shows the cells, the download and the build of an area that has no steps', () => {
+      render(<PlanPreview plan={offlineOnly()} areaLabel={label} />)
+      expect(screen.getByText('Offline-Karte: 1 Zelle · Download 900 MB · aus Stand 07.12.2026')).toBeInTheDocument()
+      expect(screen.queryByText('Keine Arbeit nötig.')).not.toBeInTheDocument()
+      expect(screen.getByText(/^Download 900 MB/)).toBeInTheDocument()
+    })
+
+    it('shows an offline line below the steps of an area that has both', () => {
+      const plan = makePlan()
+      plan.areas[0].offline = {
+        max_zoom: 12,
+        bytes: 1,
+        by_zoom: null,
+        cells: 3,
+        local_cells: 2,
+        download_bytes: 0,
+        seconds: 0,
+        build: '',
+        basis: 'measured',
+      }
+      render(<PlanPreview plan={plan} areaLabel={label} />)
+      expect(screen.getByText('Kartendatei laden')).toBeInTheDocument()
+      expect(screen.getByText('Offline-Karte: 3 Zellen · davon 2 lokal')).toBeInTheDocument()
+    })
+
+    it('says the offline map is removed', () => {
+      const plan = offlineOnly()
+      plan.areas[0].offline = {
+        ...(plan.areas[0].offline as NonNullable<(typeof plan.areas)[0]['offline']>),
+        max_zoom: 0,
+        bytes: 0,
+        by_zoom: null,
+        download_bytes: 0,
+        build: '',
+        cells: 2,
+      }
+      render(<PlanPreview plan={plan} areaLabel={label} />)
+      expect(screen.getByText('Offline-Karte wird entfernt: 2 Zellen betroffen')).toBeInTheDocument()
+    })
+
+    it('knows which areas carry offline work', () => {
+      expect(planHasOffline(offlineOnly(), 'region-b')).toBe(true)
+      expect(planHasOffline(offlineOnly(), 'region-c')).toBe(false)
+      expect(planHasOffline(makePlan(), 'region-b')).toBe(false)
+      expect(planHasOffline(undefined, 'region-b')).toBe(false)
+    })
   })
 })

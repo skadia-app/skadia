@@ -30,6 +30,33 @@ export const BACKEND_PLAN_WARNINGS: { code: string; params: Record<string, unkno
   { code: 'source_gone', params: { area: 'region-b', source: 'region-c' } },
   { code: 'approximate_border', params: { area: 'region-b', a: 'AT', b: 'IT' } },
   { code: 'inside_area', params: { area: 'new-1', inside: 'region-c' } },
+  { code: 'offline_upstream_unavailable', params: { area: 'region-b', reason: 'unreachable' } },
+  { code: 'offline_schema_mismatch', params: { area: 'region-b', schema: '5.0.0', supported_major: 4 } },
+  {
+    code: 'offline_legacy_archive',
+    params: {
+      area: 'region-b',
+      path: 'data/tiles/basemap.pmtiles',
+      bytes: 106_430_464,
+      modified_at: '2026-11-02T10:00:00Z',
+    },
+  },
+  { code: 'offline_unavailable', params: { area: 'region-b', reason: 'store_unwritable' } },
+  { code: 'offline_seams', params: { area: 'region-b', build_date: '20261207', neighbour_dates: ['20261130'] } },
+]
+
+/** Failure codes of an offline map cell (`geodata.Code*` of the offline map run); each needs a localized text. */
+export const BACKEND_OFFLINE_CELL_ERROR_CODES: readonly string[] = [
+  'upstream_unavailable',
+  'upstream_build_gone',
+  'schema_mismatch',
+  'insufficient_disk',
+  'verify_failed',
+  'store_failed',
+  'timeout',
+  'disk_low',
+  'interrupted',
+  'cancelled',
 ]
 
 /**
@@ -116,6 +143,14 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'run_at_in_past',
   'nothing_planned',
   'suggestions_timeout',
+  'offline_detail_invalid',
+  'offline_detail_without_feature',
+  'offline_unavailable',
+  'offline_legacy_confirm_required',
+  'offline_nothing_desired',
+  'offline_nothing_failed',
+  'offline_upstream_unavailable',
+  'offline_schema_mismatch',
 ]
 
 /** Codes of `POST /admin/geodata/cleanup` that refuse a cell (`details.cell`). */
