@@ -10460,7 +10460,8 @@
       "brouter": "BRouter",
       "routing": "routing",
       "coverage": "surroundings data",
-      "database": "database"
+      "database": "database",
+      "offline_map": "Offline map"
     },
     "space": {
       "missingOn": "{{amount}} on the drive for {{volumes}}"
@@ -10529,7 +10530,9 @@
       "planned_change_refused": "The planned change of the area “{{label}}” was not possible. {{reason}}",
       "plannedChangeRefusedUnknown": "The server refused it without giving a known reason.",
       "areas_failedLandmarksToo_one": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
-      "areas_failedLandmarksToo_other": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data."
+      "areas_failedLandmarksToo_other": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
+      "offline_cells_failed_one": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reason.",
+      "offline_cells_failed_other": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reasons."
     },
     "plan": {
       "title": "What happens",
@@ -10555,7 +10558,15 @@
       "sourceSizeUnknown": "size unknown",
       "sourcePresent": "present",
       "sourceItem": "{{name}} ({{detail}})",
-      "sources": "Sources: {{sources}}"
+      "sources": "Sources: {{sources}}",
+      "offlineLine": "Offline map: {{parts}}",
+      "offlineCells_one": "{{count}} cell",
+      "offlineCells_other": "{{count}} cells",
+      "offlineLocal_one": "{{count}} of them local",
+      "offlineLocal_other": "{{count}} of them local",
+      "offlineBuild": "as of {{date}}",
+      "offlineRemoved_one": "Offline map is removed: {{count}} cell affected",
+      "offlineRemoved_other": "Offline map is removed: {{count}} cells affected"
     },
     "planWarnings": {
       "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
@@ -10572,12 +10583,18 @@
       "source_missingNoSource": "{{area}}: a region of this area is no longer offered, so it is skipped as a source. This part may stay without map data.",
       "source_missing": "{{area}}: the region {{source}} is no longer offered, so it is skipped as a source. This part may stay without map data.",
       "outside_coverage": "Parts of the section lie outside the available map data (open sea is the usual case).",
-      "source_gone": "{{area}}: the region {{source}} is no longer offered. The present data is kept but is no longer updated. Replace the area with a rectangle or another region."
+      "source_gone": "{{area}}: the region {{source}} is no longer offered. The present data is kept but is no longer updated. Replace the area with a rectangle or another region.",
+      "offline_upstream_unavailable": "{{area}}: There are no figures for the offline map: {{reason}}. The area can still be saved; each cell checks its own storage need when it is built.",
+      "offline_schema_mismatch": "{{area}}: The newest build has tile schema {{schema}}, which this version does not render (supported: major version {{supported}}). The cells fail until a matching build is offered.",
+      "offline_legacy_archive": "{{area}}: A manually placed offline map ({{path}}, {{size}}, from {{date}}) lies on this server. With the managed offline map it is no longer shown; the file stays and can be deleted by hand. Outside the areas with an offline map, only coarse overview tiles remain.",
+      "offline_unavailable": "{{area}}: The offline map cannot be added. {{reason}}",
+      "offline_seams": "{{area}}: Neighbouring cells stay at the {{old}} state until their next update; roads can be offset at cell borders."
     },
     "presets": {
       "all": "Everything (server standard)",
       "analysis": "Analysis only",
-      "routing": "Routing only"
+      "routing": "Routing only",
+      "offlineOnly": "Offline map only"
     },
     "dialog": {
       "addTitle": "Add region",
@@ -10828,7 +10845,15 @@
       "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”.",
       "feature_not_offeredNamed": "This server does not offer “{{feature}}”.",
       "planned_change_not_found": "The planned change no longer exists. It has already run or been discarded.",
-      "planned_change_running": "The planned change is running right now and can no longer be discarded."
+      "planned_change_running": "The planned change is running right now and can no longer be discarded.",
+      "offline_detail_invalid": "The detail level must be between {{min}} and {{max}}.",
+      "offline_detail_without_feature": "A detail level only exists with the “Offline map” function.",
+      "offline_unavailable": "The offline map cannot be added right now: {{reason}}",
+      "offline_legacy_confirm_required": "First confirm that the managed offline map replaces the manually placed file.",
+      "offline_nothing_desired": "No area has the offline map.",
+      "offline_nothing_failed": "No cell of the offline map failed.",
+      "offline_upstream_unavailable": "The size cannot be calculated: {{reason}}.",
+      "offline_schema_mismatch": "The newest build has tile schema {{schema}}, which this version does not render (supported: major version {{supported}})."
     },
     "storage": {
       "label": "Storage:",
@@ -11236,6 +11261,44 @@
         "linkFailedAreaSaved": "The area is saved, but the request could not be linked.",
         "rectangleInvalid": "The requested section is not allowed for an area. Decline the request, or create a suitable area with \"Add region\" and link the request to it.",
         "needsSetup": "Areas cannot be created right now."
+      }
+    },
+    "offline": {
+      "detail": "Detail level",
+      "detailOption": "Level {{zoom}} · {{size}}",
+      "detailOptionNoSize": "Level {{zoom}}",
+      "detailHelp": "Higher levels show more detail when you zoom in but need much more storage. Level 13 is enough for most tours.",
+      "legacyConfirm": "The managed offline map replaces the manually placed file. Outside the areas with an offline map, only coarse overview tiles remain.",
+      "legacyConfirmBlocked": "Possible only once the offline map can be built. {{reason}}",
+      "overviewName": "Overview",
+      "progress": "Offline map: {{cell}} ({{done}} of {{total}} done)",
+      "unavailableReasons": {
+        "no_worker": "No running instance has the offline map directory mounted.",
+        "store_unwritable": "The offline map storage is not writable.",
+        "unknown": "The reason is unknown."
+      },
+      "upstreamReasons": {
+        "not_configured": "no source is set up for the map tiles",
+        "unreachable": "the source of the map tiles is not reachable",
+        "no_build": "the source offers no current build",
+        "timeout": "the source took too long to answer",
+        "unknown": "the reason is unknown"
+      },
+      "cellErrors": {
+        "upstream_unavailable": "The source of the map tiles was not reachable. It is tried again automatically after a day, or with “Try again”.",
+        "upstream_build_gone": "The build is no longer available at the source. The next run picks a new build.",
+        "schema_mismatch": "The build has tile schema {{version}}, which this version does not render (supported: major version {{supported}}). The next run checks for a newer build.",
+        "schema_mismatchNoDetail": "The tile schema of the build does not match this version. The next run checks for a newer build.",
+        "insufficient_disk": "Not enough storage for the cell: {{size}} missing. Every automatic attempt checks again.",
+        "insufficient_diskNoAmount": "Not enough storage for the cell. Every automatic attempt checks again.",
+        "verify_failed": "The built cell could not be verified. It is tried again automatically after a day, or with “Try again”.",
+        "store_failed": "The cell could not be stored. It is tried again automatically after a day, or with “Try again”.",
+        "timeout": "Time limit ({{duration}}) for the cell exceeded; it follows the measured speed (at least 1 hour). Try again with “Try again”. If it takes too long again, switch off the time limit for map work under Tasks (0).",
+        "timeoutNoLimit": "Time limit for the cell exceeded; it follows the measured speed (at least 1 hour). Try again with “Try again”. If it takes too long again, switch off the time limit for map work under Tasks (0).",
+        "disk_low": "Stopped because storage ran low ({{free}} still free). Then “Try again”.",
+        "disk_lowNoAmount": "Stopped because storage ran low. Then “Try again”.",
+        "interrupted": "Interrupted because the instance stopped. Then “Try again”.",
+        "cancelled": "Cancelled. It is tried again automatically after a day."
       }
     }
   },

@@ -10460,7 +10460,8 @@
       "brouter": "BRouter",
       "routing": "routage",
       "coverage": "données d'environnement",
-      "database": "base de données"
+      "database": "base de données",
+      "offline_map": "Carte hors ligne"
     },
     "space": {
       "missingOn": "{{amount}} sur le disque pour {{volumes}}"
@@ -10529,7 +10530,9 @@
       "planned_change_refused": "La modification planifiée de la zone « {{label}} » n'était pas possible. {{reason}}",
       "plannedChangeRefusedUnknown": "Le serveur l'a refusée sans donner de raison connue.",
       "areas_failedLandmarksToo_one": "{{count}} zone sur {{total}} a échoué, ainsi que le calcul des repères ; les raisons figurent sous Données.",
-      "areas_failedLandmarksToo_other": "{{count}} zones sur {{total}} ont échoué, ainsi que le calcul des repères ; les raisons figurent sous Données."
+      "areas_failedLandmarksToo_other": "{{count}} zones sur {{total}} ont échoué, ainsi que le calcul des repères ; les raisons figurent sous Données.",
+      "offline_cells_failed_one": "{{count}} cellule sur {{total}} de la carte hors ligne a échoué ; la carte hors ligne sous Données en indique la raison.",
+      "offline_cells_failed_other": "{{count}} cellules sur {{total}} de la carte hors ligne ont échoué ; la carte hors ligne sous Données en indique les raisons."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10555,7 +10558,15 @@
       "sourceSizeUnknown": "taille inconnue",
       "sourcePresent": "présente",
       "sourceItem": "{{name}} ({{detail}})",
-      "sources": "Sources : {{sources}}"
+      "sources": "Sources : {{sources}}",
+      "offlineLine": "Carte hors ligne : {{parts}}",
+      "offlineCells_one": "{{count}} cellule",
+      "offlineCells_other": "{{count}} cellules",
+      "offlineLocal_one": "dont {{count}} locale",
+      "offlineLocal_other": "dont {{count}} locales",
+      "offlineBuild": "à partir de l’état du {{date}}",
+      "offlineRemoved_one": "La carte hors ligne est supprimée : {{count}} cellule concernée",
+      "offlineRemoved_other": "La carte hors ligne est supprimée : {{count}} cellules concernées"
     },
     "planWarnings": {
       "long_run": "{{area}} : dure environ {{duration}}. Aucun autre travail sur les géodonnées ne s'exécute pendant ce temps ; un redémarrage du serveur pendant l'import ou l'enrichissement fait recommencer cette étape.",
@@ -10572,12 +10583,18 @@
       "source_missingNoSource": "{{area}} : une région de cette zone n'est plus proposée ; elle est donc ignorée comme source. Cette partie peut rester sans données cartographiques.",
       "source_missing": "{{area}} : la région {{source}} n'est plus proposée ; elle est donc ignorée comme source. Cette partie peut rester sans données cartographiques.",
       "outside_coverage": "Des parties de l'extrait se trouvent en dehors des données cartographiques disponibles (la haute mer est le cas habituel).",
-      "source_gone": "{{area}} : la région {{source}} n'est plus proposée. Les données présentes sont conservées, mais ne sont plus mises à jour. Remplace la zone par un rectangle ou une autre région."
+      "source_gone": "{{area}} : la région {{source}} n'est plus proposée. Les données présentes sont conservées, mais ne sont plus mises à jour. Remplace la zone par un rectangle ou une autre région.",
+      "offline_upstream_unavailable": "{{area}} : il n’y a pas de chiffres pour la carte hors ligne : {{reason}}. La zone peut quand même être enregistrée ; chaque cellule vérifie elle-même son besoin d’espace lors de la construction.",
+      "offline_schema_mismatch": "{{area}} : l’état le plus récent a le schéma de tuiles {{schema}}, que cette version ne rend pas (pris en charge : version majeure {{supported}}). Les cellules échouent tant qu’aucun état compatible n’est proposé.",
+      "offline_legacy_archive": "{{area}} : une carte hors ligne placée à la main ({{path}}, {{size}}, du {{date}}) se trouve sur ce serveur. Avec la carte hors ligne gérée, elle n’est plus affichée ; le fichier reste en place et peut être supprimé à la main. En dehors des zones avec carte hors ligne, il ne reste ensuite que des tuiles de vue d’ensemble grossières.",
+      "offline_unavailable": "{{area}} : la carte hors ligne ne peut pas être ajoutée. {{reason}}",
+      "offline_seams": "{{area}} : les cellules voisines restent à l’état du {{old}} jusqu’à leur prochaine mise à jour ; aux limites des cellules, les routes peuvent être décalées."
     },
     "presets": {
       "all": "Tout (standard du serveur)",
       "analysis": "Analyse uniquement",
-      "routing": "Routage uniquement"
+      "routing": "Routage uniquement",
+      "offlineOnly": "Carte hors ligne uniquement"
     },
     "dialog": {
       "addTitle": "Ajouter une région",
@@ -10828,7 +10845,15 @@
       "requirement_missingNamed": "« {{feature}} » nécessite « {{requires}} ». Ajoute « {{requires}} » ou retire « {{feature}} ».",
       "feature_not_offeredNamed": "Ce serveur ne propose pas « {{feature}} ».",
       "planned_change_not_found": "La modification planifiée n'existe plus. Elle a déjà été exécutée ou abandonnée.",
-      "planned_change_running": "La modification planifiée est en cours d'exécution et ne peut plus être abandonnée."
+      "planned_change_running": "La modification planifiée est en cours d'exécution et ne peut plus être abandonnée.",
+      "offline_detail_invalid": "Le niveau de détail doit être compris entre {{min}} et {{max}}.",
+      "offline_detail_without_feature": "Un niveau de détail n’existe qu’avec la fonction « Carte hors ligne ».",
+      "offline_unavailable": "La carte hors ligne ne peut pas être ajoutée pour le moment : {{reason}}",
+      "offline_legacy_confirm_required": "Confirme d’abord que la carte hors ligne gérée remplace le fichier placé à la main.",
+      "offline_nothing_desired": "Aucune zone n’a la carte hors ligne.",
+      "offline_nothing_failed": "Aucune cellule de la carte hors ligne n’a échoué.",
+      "offline_upstream_unavailable": "La taille ne peut pas être calculée : {{reason}}.",
+      "offline_schema_mismatch": "L’état le plus récent a le schéma de tuiles {{schema}}, que cette version ne rend pas (pris en charge : version majeure {{supported}})."
     },
     "storage": {
       "label": "Stockage :",
@@ -11236,6 +11261,44 @@
         "linkFailedAreaSaved": "La zone est enregistrée, mais la demande n'a pas pu être liée.",
         "rectangleInvalid": "L'extrait demandé n'est pas autorisé pour une zone. Refuse la demande, ou crée une zone adaptée avec « Ajouter une région » et lie-lui la demande.",
         "needsSetup": "Les zones ne peuvent pas être créées pour le moment."
+      }
+    },
+    "offline": {
+      "detail": "Niveau de détail",
+      "detailOption": "Niveau {{zoom}} · {{size}}",
+      "detailOptionNoSize": "Niveau {{zoom}}",
+      "detailHelp": "Les niveaux élevés montrent plus de détails en zoomant, mais demandent beaucoup plus d’espace. Le niveau 13 suffit pour la plupart des sorties.",
+      "legacyConfirm": "La carte hors ligne gérée remplace le fichier placé à la main. En dehors des zones avec carte hors ligne, il ne reste ensuite que des tuiles de vue d’ensemble grossières.",
+      "legacyConfirmBlocked": "Possible seulement lorsque la carte hors ligne peut être construite. {{reason}}",
+      "overviewName": "Vue d’ensemble",
+      "progress": "Carte hors ligne : {{cell}} ({{done}} sur {{total}} terminés)",
+      "unavailableReasons": {
+        "no_worker": "Aucune instance en cours n’a monté le répertoire de la carte hors ligne.",
+        "store_unwritable": "Le stockage de la carte hors ligne n’est pas accessible en écriture.",
+        "unknown": "La raison est inconnue."
+      },
+      "upstreamReasons": {
+        "not_configured": "aucune source n’est configurée pour les tuiles de carte",
+        "unreachable": "la source des tuiles de carte est injoignable",
+        "no_build": "la source ne propose aucun état récent",
+        "timeout": "la source a mis trop de temps à répondre",
+        "unknown": "la raison est inconnue"
+      },
+      "cellErrors": {
+        "upstream_unavailable": "La source des tuiles de carte était injoignable. Nouvelle tentative automatique après un jour, ou avec « Réessayer ».",
+        "upstream_build_gone": "L’état n’est plus disponible chez la source. La prochaine exécution en choisit un nouveau.",
+        "schema_mismatch": "L’état a le schéma de tuiles {{version}}, que cette version ne rend pas (pris en charge : version majeure {{supported}}). La prochaine exécution vérifie un état plus récent.",
+        "schema_mismatchNoDetail": "Le schéma de tuiles de l’état ne correspond pas à cette version. La prochaine exécution vérifie un état plus récent.",
+        "insufficient_disk": "Pas assez d’espace pour la cellule : il manque {{size}}. Chaque tentative automatique revérifie.",
+        "insufficient_diskNoAmount": "Pas assez d’espace pour la cellule. Chaque tentative automatique revérifie.",
+        "verify_failed": "La cellule construite n’a pas pu être vérifiée. Nouvelle tentative automatique après un jour, ou avec « Réessayer ».",
+        "store_failed": "La cellule n’a pas pu être enregistrée. Nouvelle tentative automatique après un jour, ou avec « Réessayer ».",
+        "timeout": "Délai ({{duration}}) dépassé pour la cellule ; il suit la vitesse mesurée (au moins 1 heure). Relance avec « Réessayer ». Si cela dure de nouveau trop longtemps, désactive sous Tâches le délai du travail cartographique (0).",
+        "timeoutNoLimit": "Délai dépassé pour la cellule ; il suit la vitesse mesurée (au moins 1 heure). Relance avec « Réessayer ». Si cela dure de nouveau trop longtemps, désactive sous Tâches le délai du travail cartographique (0).",
+        "disk_low": "Arrêté parce que l’espace devenait insuffisant ({{free}} encore libres). Ensuite « Réessayer ».",
+        "disk_lowNoAmount": "Arrêté parce que l’espace devenait insuffisant. Ensuite « Réessayer ».",
+        "interrupted": "Interrompu parce que l’instance s’est arrêtée. Ensuite « Réessayer ».",
+        "cancelled": "Annulé. Nouvelle tentative automatique après un jour."
       }
     }
   },
