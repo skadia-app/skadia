@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import Toggle from '@/components/Toggle'
 import ConfirmModal from '@/components/ConfirmModal'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { useToast } from '@/lib/toast'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { FALLBACK_LANGUAGE, isSupportedLanguage, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
@@ -1234,13 +1235,13 @@ export default function AdminSystemTab() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ['admin-settings'],
+    queryKey: ADMIN_SETTINGS_KEY,
     queryFn: getAdminSettings,
     staleTime: 60_000,
   })
 
   function handleSaved() {
-    queryClient.invalidateQueries({ queryKey: ['admin-settings'] })
+    queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
   }
 
   const smtpConfigured = isSmtpDeliveryConfigured(

@@ -80,7 +80,7 @@ const buttonClass =
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
 
-// ── Status display ───────────────────────────────────────────────────────────
+// ── Display helpers ──────────────────────────────────────────────────────────
 
 /** Note for a task the server configuration switches off, with the raw setting as detail. */
 function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
