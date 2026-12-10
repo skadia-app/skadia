@@ -695,7 +695,9 @@ func (st *totalsState) dropAutomaticDecisions() {
 // fell back to the elapsed time is passed as absent (verdict unknown). A
 // moving time a parser derived or a platform reported is marked
 // (valuecheck.FileValues.MovingTimeDerived): equal to the elapsed time, the
-// check treats it as absent too.
+// check treats it as absent too. Elevation totals a platform reported
+// without the original file are marked (valuecheck.FileValues.
+// ElevationPlatform): they raise no elevation hint.
 func (st *totalsState) checkFile() valuecheck.FileValues {
 	mtOrigin := st.File.MovingTime.Origin
 	fv := valuecheck.FileValues{
@@ -704,6 +706,7 @@ func (st *totalsState) checkFile() valuecheck.FileValues {
 		ElevationLossM:    st.File.Elevation.Loss,
 		MovingTimeS:       st.File.MovingTime.Value,
 		MovingTimeDerived: mtOrigin == model.OriginParserDerived || mtOrigin == model.OriginPlatform,
+		ElevationPlatform: st.File.Elevation.Origin == model.OriginPlatform,
 	}
 	if st.File.MovingTimeIsElapsedFallback {
 		fv.MovingTimeS = nil

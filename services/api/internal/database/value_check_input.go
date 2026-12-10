@@ -125,6 +125,7 @@ type canonKey struct {
 	FileLossM          *string        `json:"file_loss_m"`
 	FileMovingTimeS    *string        `json:"file_moving_time_s"`
 	FileMovingDerived  bool           `json:"file_moving_time_derived"`
+	FileElevPlatform   bool           `json:"file_elevation_platform"`
 	IsManual           bool           `json:"is_manual"`
 	IsVirtual          bool           `json:"is_virtual"`
 	IsIndoor           bool           `json:"is_indoor"`
@@ -179,6 +180,7 @@ func (k ValueCheckKey) Hash() string {
 		FileLossM:          canonFloat(k.File.ElevationLossM),
 		FileMovingTimeS:    canonFloat(k.File.MovingTimeS),
 		FileMovingDerived:  k.File.MovingTimeDerived,
+		FileElevPlatform:   k.File.ElevationPlatform,
 		IsManual:           k.Flags.IsManual,
 		IsVirtual:          k.Flags.IsVirtual,
 		IsIndoor:           k.Flags.IsIndoor,
