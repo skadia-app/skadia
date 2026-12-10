@@ -5,8 +5,8 @@
 import { useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { X } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { ModalHeader } from '@/components/ui/ModalHeader'
 import { useToast } from '@/lib/toast'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
@@ -149,19 +149,9 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-2xl" ariaLabelledBy={titleId} className="w-[95vw]">
       <div className="flex max-h-[85vh] flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('geodata.requests.dialog.title')}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="rounded p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
+        <ModalHeader titleId={titleId} onClose={onClose}>
+          {t('geodata.requests.dialog.title')}
+        </ModalHeader>
 
         <div className="space-y-5 overflow-y-auto pr-1">
           <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('geodata.requests.dialog.intro')}</p>
