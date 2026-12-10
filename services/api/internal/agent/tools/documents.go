@@ -67,6 +67,8 @@ func DocumentTools() []*Tool {
 			AuditMode:   AuditRead,
 			IsUserOwned: true,
 			ExecuteRead: executeSearchDocuments,
+			// Snippets depend on the document sharing setting.
+			Replay: ReplayNever,
 			RequiredCapabilities: []string{
 				capabilities.KeyDocumentML,
 			},

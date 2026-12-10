@@ -157,6 +157,9 @@ type HandlerConfig struct {
 	BadRouterProfilesReason     string
 	MaxUploadSize               int64 // maximum upload size in bytes
 	// Data directories
+	// GeosearchOnlineURL is the online place search endpoint, "" when the
+	// instance turned online search off (config.Config.GeosearchOnlineURL).
+	GeosearchOnlineURL string
 	OSMDataDir         string // directory for OSM PBF files (default /data/osm)
 	DEMDataDir         string // directory for DEM/HGT files (default /data/dem)
 	BRouterSegmentsDir string // directory for BRouter segment files (default /data/brouter/segments)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -91,7 +92,17 @@ type Tool struct {
 	Permission           Permission
 	RequiresConfirmation bool
 	AuditMode            AuditMode
-	SummaryForUser       func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error)
+	// SummaryForUser describes a write for the confirmation card. Text is an
+	// English fallback; Params carry the variable parts so the frontend can
+	// render chatPage.confirm.tools.<tool>.summary in the user's language.
+	SummaryForUser func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error)
+	// SummaryParams declares the parameter names SummaryForUser (and
+	// PrepareWrite, when it sets a summary) return. The frontend translation
+	// of the summary must use exactly these {{placeholders}}.
+	SummaryParams []string
+	// SummaryWithoutParams marks a write whose summary text has no variable
+	// parts; SummaryParams is then empty.
+	SummaryWithoutParams bool
 	RequiresAdmin        bool
 	// RateLimitPerHour applies per user and tool in the agent runtime.
 	RateLimitPerHour int
@@ -102,7 +113,25 @@ type Tool struct {
 
 	Capability           *ToolCapability
 	RequiredCapabilities []string
+	// Requires lists tools loaded together with this tool (resolved
+	// transitively). Register fills it from toolDependencies when unset.
+	Requires []string
+	// Replay says whether the tool's results may be sent to the model again
+	// in later turns of the session.
+	Replay ReplayPolicy
 }
+
+// ReplayPolicy controls whether a tool's results are replayed in later turns.
+type ReplayPolicy string
+
+const (
+	// ReplayAllowed is the default: results are stored for replay.
+	ReplayAllowed ReplayPolicy = ""
+	// ReplayNever is for tools whose result content depends on a data-sharing
+	// setting of the user. Their results are never stored for replay, so a
+	// revoked setting takes effect in the next request.
+	ReplayNever ReplayPolicy = "never"
+)
 
 type ToolCapability struct {
 	Area              string
@@ -110,10 +139,18 @@ type ToolCapability struct {
 	Limits            []string
 }
 
+// WriteSummary is the confirmation summary of a write tool: an English
+// fallback sentence plus the parameters of its translated form.
+type WriteSummary struct {
+	Text   string
+	Params map[string]any
+}
+
 type PreparedWrite struct {
-	Summary string
-	Preview any
-	Args    json.RawMessage
+	Summary       string
+	SummaryParams map[string]any
+	Preview       any
+	Args          json.RawMessage
 }
 
 type WriteExecutionDeps struct {
@@ -228,6 +265,9 @@ func (r *Registry) Register(t *Tool) {
 		capability := inferToolCapability(t)
 		t.Capability = &capability
 	}
+	if t.Requires == nil {
+		t.Requires = slices.Clone(toolDependencies[t.Name])
+	}
 	r.tools[t.Name] = t
 }
 
@@ -293,6 +333,14 @@ func (r *Registry) ExecuteRead(ctx context.Context, deps *Deps, userID, toolName
 		return nil, err
 	}
 	return t.ExecuteRead(ctx, deps, userID, args)
+}
+
+// Names returns all registered tool names in sorted order.
+func (r *Registry) Names() []string {
+	if r == nil {
+		return nil
+	}
+	return r.sortedNames()
 }
 
 func (r *Registry) Get(name string) (*Tool, bool) {

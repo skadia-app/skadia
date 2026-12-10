@@ -227,6 +227,7 @@ func CreateAutomationRuleTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeCreateAutomationRule,
+		SummaryParams:        []string{"rule", "trigger"},
 		ExecuteWrite:         executeCreateAutomationRule,
 	}
 }
@@ -241,6 +242,7 @@ func UpdateAutomationRuleTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateAutomationRule,
+		SummaryParams:        []string{"fields", "rule"},
 		ExecuteWrite:         executeUpdateAutomationRule,
 	}
 }
@@ -255,6 +257,7 @@ func DeleteAutomationRuleTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeDeleteAutomationRule,
+		SummaryParams:        []string{"rule"},
 		ExecuteWrite:         executeDeleteAutomationRule,
 	}
 }
@@ -276,7 +279,8 @@ func toggleAutomationRuleTool(name, description string, active bool) *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser: func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+		SummaryParams:        []string{"rule"},
+		SummaryForUser: func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 			return summarizeToggleAutomationRule(ctx, deps, userID, args, active)
 		},
 		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -361,52 +365,65 @@ func executeToggleAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
 }
 
-func summarizeCreateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeCreateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	create, err := decodeCreateAutomationRuleArgs(ctx, deps, userID, args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Neue Automation-Regel '%s' anlegen (Trigger: %s)", create.Name, create.TriggerEvent), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Create new automation rule '%s' (trigger: %s)", create.Name, create.TriggerEvent),
+		Params: map[string]any{"rule": create.Name, "trigger": create.TriggerEvent},
+	}, nil
 }
 
-func summarizeUpdateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeUpdateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	in, _, err := decodeUpdateAutomationRuleArgs(ctx, deps, userID, args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	rule, err := ownedAutomationRule(ctx, deps, userID, in.RuleID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Regel '%s' aktualisieren: %s", rule.Name, strings.Join(updateAutomationRuleFieldNames(in), ", ")), nil
+	fields := strings.Join(updateAutomationRuleFieldNames(in), ", ")
+	return WriteSummary{
+		Text:   fmt.Sprintf("Update rule '%s': %s", rule.Name, fields),
+		Params: map[string]any{"rule": rule.Name, "fields": fields},
+	}, nil
 }
 
-func summarizeDeleteAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeDeleteAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	in, err := decodeAutomationRuleIDArgs(args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	rule, err := ownedAutomationRule(ctx, deps, userID, in.RuleID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Regel '%s' löschen", rule.Name), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Delete rule '%s'", rule.Name),
+		Params: map[string]any{"rule": rule.Name},
+	}, nil
 }
 
-func summarizeToggleAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage, active bool) (string, error) {
+func summarizeToggleAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage, active bool) (WriteSummary, error) {
 	in, err := decodeAutomationRuleIDArgs(args)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	rule, err := ownedAutomationRule(ctx, deps, userID, in.RuleID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	action := "deaktivieren"
+	verb := "Disable"
 	if active {
-		action = "aktivieren"
+		verb = "Enable"
 	}
-	return fmt.Sprintf("Regel '%s' %s", rule.Name, action), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("%s rule '%s'", verb, rule.Name),
+		Params: map[string]any{"rule": rule.Name},
+	}, nil
 }
 
 func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*model.AutomationRuleCreate, error) {

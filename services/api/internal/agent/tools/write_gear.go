@@ -114,6 +114,7 @@ func CreateGearTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeCreateGear,
+		SummaryParams:        []string{"components", "gear", "type"},
 		ExecuteWrite:         executeCreateGear,
 	}
 }
@@ -128,6 +129,7 @@ func UpdateGearMetadataTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateGearMetadata,
+		SummaryParams:        []string{"fields", "gear"},
 		ExecuteWrite:         executeUpdateGearMetadata,
 	}
 }
@@ -135,13 +137,14 @@ func UpdateGearMetadataTool() *Tool {
 func RetireGearTool() *Tool {
 	return &Tool{
 		Name:                 "retire_gear",
-		Description:          "Mark an existing gear item as retired after user confirmation.",
+		Description:          "Retire a whole gear item such as a bike or shoe, not a component, after user confirmation.",
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRetireGear,
+		SummaryParams:        []string{"gear"},
 		ExecuteWrite:         executeRetireGear,
 	}
 }
@@ -156,6 +159,7 @@ func SetActivityGearTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeSetActivityGear,
+		SummaryParams:        []string{"activity", "gear"},
 		ExecuteWrite:         executeSetActivityGear,
 	}
 }
@@ -304,18 +308,18 @@ func executeSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userI
 	return map[string]any{"affected_id": in.ActivityID, "activity_id": in.ActivityID, "gear_id": in.GearID, "status": "ok"}, nil
 }
 
-func summarizeCreateGear(_ context.Context, _ *Deps, _ string, args json.RawMessage) (string, error) {
+func summarizeCreateGear(_ context.Context, _ *Deps, _ string, args json.RawMessage) (WriteSummary, error) {
 	var in createGearArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	if err := validateAgentGearType(in.GearType); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	if len(in.Components) > 0 {
-		return fmt.Sprintf("Neues Gear anlegen: %s (%s), Komponenten: %d", in.Name, in.GearType, len(in.Components)), nil
-	}
-	return fmt.Sprintf("Neues Gear anlegen: %s (%s)", in.Name, in.GearType), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Create new gear: %s (%s), components: %d", in.Name, in.GearType, len(in.Components)),
+		Params: map[string]any{"gear": in.Name, "type": in.GearType, "components": len(in.Components)},
+	}, nil
 }
 
 func validateAgentGearType(typeKey string) error {
@@ -369,44 +373,54 @@ func normalizeAgentComponentType(typeKey string) (string, error) {
 	return "", fmt.Errorf("gear.unknown_component_type")
 }
 
-func summarizeUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in updateGearMetadataArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Gear %s aktualisieren: %s", gearName, strings.Join(updateGearFieldNames(in), ", ")), nil
+	fields := strings.Join(updateGearFieldNames(in), ", ")
+	return WriteSummary{
+		Text:   fmt.Sprintf("Update gear %s: %s", gearName, fields),
+		Params: map[string]any{"gear": gearName, "fields": fields},
+	}, nil
 }
 
-func summarizeRetireGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeRetireGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in retireGearArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Gear %s in den Ruhestand versetzen", gearName), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Retire gear %s", gearName),
+		Params: map[string]any{"gear": gearName},
+	}, nil
 }
 
-func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (string, error) {
+func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
 	var in setActivityGearArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
 	activityName, err := ownedActivityName(ctx, deps, in.ActivityID, userID)
 	if err != nil {
-		return "", err
+		return WriteSummary{}, err
 	}
-	return fmt.Sprintf("Gear %s der Aktivität %s als primary zuweisen", gearName, activityName), nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Assign gear %s to activity %s as primary", gearName, activityName),
+		Params: map[string]any{"gear": gearName, "activity": activityName},
+	}, nil
 }
 
 func requireOwnedGear(ctx context.Context, deps *WriteExecutionDeps, gearID, userID string) error {

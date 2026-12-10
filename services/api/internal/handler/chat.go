@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -325,6 +327,11 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 	if messages == nil {
 		messages = []*model.ChatMessage{}
 	}
+	for _, m := range messages {
+		if m != nil {
+			m.ToolCalls = clientToolCalls(m.ToolCalls)
+		}
+	}
 	httputil.WriteJSON(w, http.StatusOK, messages)
 }
 
@@ -423,6 +430,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Build history slice for the agent, excluding only the just-added user message.
 	historyPayload := chatHistoryPayload(history, req.Message)
+	previousTools := previousTurnTools(history)
+	locale := h.chatUserLocale(r.Context(), userID)
 
 	// SSE response setup
 	flusher, ok := w.(http.Flusher)
@@ -466,8 +475,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 					_ = sink.Send(agent.SSEEvent{
 						Type:  agent.EventProgress,
 						ID:    req.MessageID,
-						Step:  "model_wait",
-						Delta: "Das lokale Modell arbeitet noch. Du kannst die Sitzung wechseln oder eine neue Sitzung starten.",
+						Step:  agent.CodeModelWait,
+						Code:  agent.CodeModelWait,
+						Delta: agent.ModelWaitText,
 					})
 				}
 			case <-heartbeatDone:
@@ -484,6 +494,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		Message:   req.Message,
 		History:   historyPayload,
 		IsAdmin:   middleware.GetIsAdmin(r.Context()),
+
+		PreviousTurnTools: previousTools,
+		Locale:            locale,
 	}, sink)
 
 	// Join the heartbeat goroutine BEFORE fallback error emission, snapshot, or
@@ -497,7 +510,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			slog.Error("agent chat stream failed", "error", streamErr)
 			doneSent, errorSent := sink.streamTerminated()
 			if !doneSent && !errorSent {
-				_ = sink.Send(agent.SSEEvent{Type: agent.EventError, ID: req.MessageID, Error: safeChatStreamError(streamErr.Error())})
+				_ = sink.Send(agent.ChatErrorFor(streamErr).Event(req.MessageID))
 			}
 		}
 	}
@@ -512,17 +525,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		if len(snap.sources) > 0 {
 			sourcesJSON, _ = json.Marshal(snap.sources)
 		}
-		meta := persistedChatMetadata{
-			LoadedTools:   snap.loadedTools,
-			Confirmations: snap.confirmations,
-			Usage:         snap.usage,
-			ContextUsage:  snap.contextUsage,
-			Hops:          snap.hops,
-			ContextWindow: snap.contextWindow,
-		}
-		if meta.LoadedTools != nil || len(meta.Confirmations) > 0 || meta.Usage != nil || meta.ContextUsage != nil || meta.Hops > 0 || meta.ContextWindow > 0 {
-			metadataJSON, _ = json.Marshal(meta)
-		}
+		metadataJSON = snap.metadataJSON()
 		assistantMsg := &model.ChatMessage{
 			SessionID: sessionID,
 			Role:      "assistant",
@@ -545,24 +548,35 @@ type persistedToolCall struct {
 	Tool   string          `json:"tool"`
 	Args   json.RawMessage `json:"args,omitempty"`
 	Result string          `json:"result,omitempty"`
+	// Step numbers the turn's steps with tool calls from 1; calls stored
+	// before steps were recorded have none and are never replayed.
+	Step int `json:"step,omitempty"`
+	// ModelArgs and ModelResult are what the model sent and saw (result
+	// condensed to at most 4096 runes). They are replayed in later turns and
+	// are removed from the messages API (see clientToolCalls).
+	ModelArgs   json.RawMessage `json:"model_args,omitempty"`
+	ModelResult string          `json:"model_result,omitempty"`
 }
 
 type persistedLoadedTools struct {
-	Names          []string             `json:"names"`
-	Reason         string               `json:"reason,omitempty"`
-	Intent         string               `json:"intent,omitempty"`
-	ExpansionLevel *int                 `json:"expansion_level,omitempty"`
-	OmittedTools   []agent.ToolOmission `json:"omitted_tools,omitempty"`
+	Names           []string          `json:"names"`
+	Reason          string            `json:"reason,omitempty"`
+	Mode            string            `json:"mode,omitempty"`
+	PreselectedFrom map[string]string `json:"preselected_from,omitempty"`
+	Evicted         []string          `json:"evicted,omitempty"`
 }
 
 type persistedConfirmation struct {
-	ToolCallID   string `json:"tool_call_id"`
-	Tool         string `json:"tool"`
-	Summary      string `json:"summary"`
-	Preview      any    `json:"preview,omitempty"`
-	ExpiresAtISO string `json:"expires_at_iso,omitempty"`
-	Status       string `json:"status"` // confirmed, declined, expired
-	Reason       string `json:"reason,omitempty"`
+	ToolCallID string `json:"tool_call_id"`
+	Tool       string `json:"tool"`
+	Summary    string `json:"summary"`
+	// SummaryParams are the parameters of the translated summary; Summary is
+	// the English fallback for confirmations stored without them.
+	SummaryParams map[string]any `json:"summary_params,omitempty"`
+	Preview       any            `json:"preview,omitempty"`
+	ExpiresAtISO  string         `json:"expires_at_iso,omitempty"`
+	Status        string         `json:"status"` // confirmed, declined, expired
+	Reason        string         `json:"reason,omitempty"`
 }
 
 type persistedChatMetadata struct {
@@ -571,7 +585,17 @@ type persistedChatMetadata struct {
 	Usage         *agent.TokenUsage       `json:"usage,omitempty"`
 	ContextUsage  *agent.TokenUsage       `json:"context_usage,omitempty"`
 	Hops          int                     `json:"hops,omitempty"`
-	ContextWindow int                     `json:"context_window,omitempty"`
+	// StopReason is the stop_reason of chat.done (completed or hop_limit).
+	StopReason    string `json:"stop_reason,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+	// Code and Params are the code of a chat.error or chat.user_question
+	// message; the history view renders the message from them.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
+	// CodeText is the English fallback text of the code, appended to the
+	// content; the view replaces only this tail, so a partial answer streamed
+	// before an error or a question stays.
+	CodeText string `json:"code_text,omitempty"`
 }
 
 type chatPersistSnapshot struct {
@@ -583,8 +607,34 @@ type chatPersistSnapshot struct {
 	usage         *agent.TokenUsage
 	contextUsage  *agent.TokenUsage
 	hops          int
+	stopReason    string
 	contextWindow int
 	isError       bool
+	code          string
+	params        map[string]any
+	codeText      string
+}
+
+// metadataJSON returns the value of chat_messages.metadata, or nil when the
+// turn has no metadata.
+func (snap chatPersistSnapshot) metadataJSON() []byte {
+	meta := persistedChatMetadata{
+		LoadedTools:   snap.loadedTools,
+		Confirmations: snap.confirmations,
+		Usage:         snap.usage,
+		ContextUsage:  snap.contextUsage,
+		Hops:          snap.hops,
+		StopReason:    snap.stopReason,
+		ContextWindow: snap.contextWindow,
+		Code:          snap.code,
+		Params:        snap.params,
+		CodeText:      snap.codeText,
+	}
+	if meta.LoadedTools == nil && len(meta.Confirmations) == 0 && meta.Usage == nil && meta.ContextUsage == nil && meta.Hops == 0 && meta.StopReason == "" && meta.ContextWindow == 0 && meta.Code == "" {
+		return nil
+	}
+	raw, _ := json.Marshal(meta)
+	return raw
 }
 
 type chatPersistSink struct {
@@ -598,10 +648,14 @@ type chatPersistSink struct {
 	usage            *agent.TokenUsage
 	contextUsage     *agent.TokenUsage
 	hops             int
+	stopReason       string
 	contextWindow    int
 	doneSent         bool
 	errorSent        bool
 	isError          bool
+	code             string
+	params           map[string]any
+	codeText         string
 }
 
 func (s *chatPersistSink) streamTerminated() (doneSent, errorSent bool) {
@@ -632,7 +686,8 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	if s.loadedTools != nil {
 		cp := *s.loadedTools
 		cp.Names = append([]string(nil), s.loadedTools.Names...)
-		cp.OmittedTools = append([]agent.ToolOmission(nil), s.loadedTools.OmittedTools...)
+		cp.PreselectedFrom = maps.Clone(s.loadedTools.PreselectedFrom)
+		cp.Evicted = append([]string(nil), s.loadedTools.Evicted...)
 		loaded = &cp
 	}
 	var usageCopy, ctxUsageCopy *agent.TokenUsage
@@ -654,8 +709,12 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 		usage:         usageCopy,
 		contextUsage:  ctxUsageCopy,
 		hops:          s.hops,
+		stopReason:    s.stopReason,
 		contextWindow: s.contextWindow,
 		isError:       s.isError,
+		code:          s.code,
+		params:        maps.Clone(s.params),
+		codeText:      s.codeText,
 	}
 }
 
@@ -667,17 +726,12 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			s.assistantContent.WriteString(event.Delta)
 		}
 	case agent.EventToolsLoaded:
-		var expLevel *int
-		if event.ExpansionLevel != nil {
-			v := *event.ExpansionLevel
-			expLevel = &v
-		}
 		s.loadedTools = &persistedLoadedTools{
-			Names:          append([]string(nil), event.Tools...),
-			Reason:         event.Reason,
-			Intent:         event.Intent,
-			ExpansionLevel: expLevel,
-			OmittedTools:   append([]agent.ToolOmission(nil), event.OmittedTools...),
+			Names:           append([]string(nil), event.Tools...),
+			Reason:          event.Reason,
+			Mode:            event.Mode,
+			PreselectedFrom: maps.Clone(event.PreselectedFrom),
+			Evicted:         append([]string(nil), event.Evicted...),
 		}
 	case agent.EventToolCall:
 		var argsCopy json.RawMessage
@@ -685,17 +739,24 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			argsCopy = append(json.RawMessage(nil), event.Args...)
 		}
 		s.toolCalls = append(s.toolCalls, persistedToolCall{
-			ID:   event.ToolCallID,
-			Tool: event.Tool,
-			Args: argsCopy,
+			ID:        event.ToolCallID,
+			Tool:      event.Tool,
+			Args:      argsCopy,
+			Step:      event.ToolStep,
+			ModelArgs: append(json.RawMessage(nil), event.ModelArgs...),
 		})
 	case agent.EventToolResult:
 		summary := sanitizePersistedToolSummary(event.Summary)
+		modelResult := ""
+		if event.ModelResult != "" {
+			modelResult = sanitizePersistedToolSummary(event.ModelResult)
+		}
 		updated := false
 		if event.ToolCallID != "" {
 			for i := len(s.toolCalls) - 1; i >= 0; i-- {
 				if s.toolCalls[i].ID == event.ToolCallID {
 					s.toolCalls[i].Result = summary
+					s.toolCalls[i].ModelResult = modelResult
 					updated = true
 					break
 				}
@@ -704,6 +765,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			for i := len(s.toolCalls) - 1; i >= 0; i-- {
 				if s.toolCalls[i].Tool == event.Tool && s.toolCalls[i].Result == "" {
 					s.toolCalls[i].Result = summary
+					s.toolCalls[i].ModelResult = modelResult
 					updated = true
 					break
 				}
@@ -712,9 +774,12 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		if !updated {
 			// Upsert for unplanned tool calls that emit EventToolResult without prior EventToolCall.
 			s.toolCalls = append(s.toolCalls, persistedToolCall{
-				ID:     event.ToolCallID,
-				Tool:   event.Tool,
-				Result: summary,
+				ID:          event.ToolCallID,
+				Tool:        event.Tool,
+				Result:      summary,
+				Step:        event.ToolStep,
+				ModelArgs:   append(json.RawMessage(nil), event.ModelArgs...),
+				ModelResult: modelResult,
 			})
 		}
 	case agent.EventToolConfirmRequest:
@@ -723,12 +788,13 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			expiresISO = event.ExpiresAt.UTC().Format(time.RFC3339)
 		}
 		entry := persistedConfirmation{
-			ToolCallID:   event.ToolCallID,
-			Tool:         event.Tool,
-			Summary:      event.Summary,
-			Preview:      event.Preview,
-			ExpiresAtISO: expiresISO,
-			Status:       "pending",
+			ToolCallID:    event.ToolCallID,
+			Tool:          event.Tool,
+			Summary:       event.Summary,
+			SummaryParams: event.SummaryParams,
+			Preview:       event.Preview,
+			ExpiresAtISO:  expiresISO,
+			Status:        "pending",
 		}
 		replaced := false
 		for i := range s.confirmations {
@@ -781,16 +847,23 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			})
 		}
 	case agent.EventUserQuestion:
-		if q := strings.TrimSpace(event.Question); q != "" {
+		q := strings.TrimSpace(event.Question)
+		if q != "" {
 			if s.assistantContent.Len() > 0 {
 				s.assistantContent.WriteString("\n\n")
 			}
 			s.assistantContent.WriteString(q)
 		}
+		if event.Code != "" {
+			s.code = event.Code
+			s.params = maps.Clone(event.Params)
+			s.codeText = q
+		}
 	case agent.EventDone:
 		s.doneSent = true
 		s.sources = append([]string(nil), event.Sources...)
 		s.hops = event.Hops
+		s.stopReason = event.StopReason
 		s.contextWindow = event.ContextWindow
 		if event.Usage != nil {
 			cp := *event.Usage
@@ -803,11 +876,17 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 	case agent.EventError:
 		s.errorSent = true
 		s.isError = true
-		if errText := strings.TrimSpace(event.Error); errText != "" {
+		errText := strings.TrimSpace(event.Error)
+		if errText != "" {
 			if s.assistantContent.Len() > 0 {
 				s.assistantContent.WriteString("\n\n")
 			}
 			s.assistantContent.WriteString(errText)
+		}
+		if event.Code != "" {
+			s.code = event.Code
+			s.params = maps.Clone(event.Params)
+			s.codeText = errText
 		}
 	}
 	s.mu.Unlock()
@@ -846,22 +925,44 @@ func sanitizePersistedToolSummary(value string) string {
 	return truncatePersistRunes(value, 4096)
 }
 
-func safeChatStreamError(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "Unbekannter Fehler"
+// chatUserLocale returns the user's interface language for the chat prompt,
+// or "" when it cannot be read; the chat then works without it.
+func (h *Handler) chatUserLocale(ctx context.Context, userID string) string {
+	user, err := h.DB.GetUserByID(ctx, userID)
+	if err != nil || user == nil {
+		slog.Debug("chat: user locale unavailable", "error", err)
+		return ""
 	}
-	lower := strings.ToLower(value)
-	switch {
-	case strings.Contains(lower, "context deadline exceeded"):
-		return "Chat nicht verfügbar: Zeitlimit überschritten."
-	case strings.Contains(lower, "context canceled"):
-		return "Chat abgebrochen."
-	case strings.Contains(lower, "context window"):
-		return "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
-	default:
-		return "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar."
+	if !model.IsSupportedUserLocale(user.Locale) {
+		return ""
 	}
+	return user.Locale
+}
+
+// previousTurnTools returns the tools called in the most recent assistant turn
+// of the session, in call order and without duplicates. The agent preloads
+// them so follow-up requests reach the same tools in any language.
+func previousTurnTools(history []*model.ChatMessage) []string {
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		m := history[idx]
+		if m == nil || m.Role != "assistant" {
+			continue
+		}
+		var calls []persistedToolCall
+		if len(m.ToolCalls) > 0 {
+			if err := json.Unmarshal(m.ToolCalls, &calls); err != nil {
+				return nil
+			}
+		}
+		out := []string{}
+		for _, call := range calls {
+			if call.Tool != "" && !slices.Contains(out, call.Tool) {
+				out = append(out, call.Tool)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func chatHistoryPayload(history []*model.ChatMessage, currentMessage string) []agent.ChatHistoryMessage {
@@ -885,9 +986,66 @@ func chatHistoryPayload(history []*model.ChatMessage, currentMessage string) []a
 		if m.Role == "assistant" && strings.HasPrefix(trimmed, "(Fehler)") {
 			continue
 		}
-		historyPayload = append(historyPayload, agent.ChatHistoryMessage{Role: m.Role, Content: m.Content})
+		item := agent.ChatHistoryMessage{Role: m.Role, Content: m.Content}
+		if m.Role == "assistant" {
+			item.ToolSteps = historyToolSteps(m.ToolCalls)
+		}
+		historyPayload = append(historyPayload, item)
 	}
 	return historyPayload
+}
+
+// historyToolSteps groups the stored tool calls of an assistant message by
+// step for replay. Calls without a step number are left out; the agent drops
+// steps with a call that has no model result.
+func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
+	if len(raw) == 0 {
+		return nil
+	}
+	var calls []persistedToolCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil
+	}
+	byStep := map[int][]agent.HistoryToolCall{}
+	steps := []int{}
+	for _, call := range calls {
+		if call.Step <= 0 || call.Tool == "" {
+			continue
+		}
+		if _, seen := byStep[call.Step]; !seen {
+			steps = append(steps, call.Step)
+		}
+		byStep[call.Step] = append(byStep[call.Step], agent.HistoryToolCall{Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult})
+	}
+	slices.Sort(steps)
+	out := make([][]agent.HistoryToolCall, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, byStep[step])
+	}
+	return out
+}
+
+// clientToolCalls removes the fields kept only for replay (model_args,
+// model_result, step) from stored tool calls before they are sent to the
+// browser.
+func clientToolCalls(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var calls []persistedToolCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil
+	}
+	for i := range calls {
+		calls[i].Step = 0
+		calls[i].ModelArgs = nil
+		calls[i].ModelResult = ""
+	}
+	out, err := json.Marshal(calls)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 type confirmChatToolCallRequest struct {

@@ -54,6 +54,12 @@ func localSearchTestTx(t *testing.T) pgx.Tx {
 	return tx
 }
 
+// searchLocal returns the results of a local search.
+func searchLocal(s *LocalDBSearcher, ctx context.Context, opts SearchOptions) ([]Result, error) {
+	res, err := s.SearchLocal(ctx, opts)
+	return res.Results, err
+}
+
 func ftoa(f float64) string {
 	return strconv.FormatFloat(f, 'f', -1, 64)
 }
@@ -67,6 +73,26 @@ type countingQueryer struct {
 func (q *countingQueryer) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	q.queries = append(q.queries, sql)
 	return q.inner.Query(ctx, sql, args...)
+}
+
+// Begin opens a transaction that records its queries too; the search runs
+// every query in its own transaction.
+func (q *countingQueryer) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := q.inner.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return countingTx{Tx: tx, q: q}, nil
+}
+
+type countingTx struct {
+	pgx.Tx
+	q *countingQueryer
+}
+
+func (t countingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	t.q.queries = append(t.q.queries, sql)
+	return t.Tx.Query(ctx, sql, args...)
 }
 
 func (q *countingQueryer) similarQueries() int {
@@ -96,7 +122,7 @@ func TestLocalSearchShortQueryRanksExactThenPrefixWithoutSimilar(t *testing.T) {
 	tx := localSearchTestTx(t)
 	for _, query := range []string{"Vq", "vq", "VQ"} {
 		db := &countingQueryer{inner: tx}
-		got, err := NewLocalDBSearcher(db).SearchLocal(context.Background(), SearchOptions{Query: query, Type: "all", Limit: 10})
+		got, err := searchLocal(NewLocalDBSearcher(db), context.Background(), SearchOptions{Query: query, Type: "all", Limit: 10})
 		if err != nil {
 			t.Fatalf("%s: SearchLocal: %v", query, err)
 		}
@@ -105,7 +131,7 @@ func TestLocalSearchShortQueryRanksExactThenPrefixWithoutSimilar(t *testing.T) {
 			"Vq/settlement/hamlet",
 			"Vq/street/track", // streets of one name in osm_id order
 			"Vq/street/residential",
-			"Vqrin/settlement/village", // prefix, by similarity
+			"Vqrin/settlement/village", // prefix: by score (similarity, prominence, distance)
 			"Vqlane/street/residential",
 			"Vqwater/summit/peak",
 		}
@@ -139,7 +165,7 @@ func TestLocalSearchSimilarNames(t *testing.T) {
 	// A five-character typo: no exact or prefix match. Similar places are
 	// searched from four characters, similar streets only from six.
 	db := &countingQueryer{inner: tx}
-	got, err := NewLocalDBSearcher(db).SearchLocal(ctx, SearchOptions{Query: "Vqrim", Type: "all", Limit: 10})
+	got, err := searchLocal(NewLocalDBSearcher(db), ctx, SearchOptions{Query: "Vqrim", Type: "all", Limit: 10})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -152,7 +178,7 @@ func TestLocalSearchSimilarNames(t *testing.T) {
 
 	// A six-character typo with room left also searches similar streets.
 	db = &countingQueryer{inner: tx}
-	got, err = NewLocalDBSearcher(db).SearchLocal(ctx, SearchOptions{Query: "Vqlame", Type: "all", Limit: 10})
+	got, err = searchLocal(NewLocalDBSearcher(db), ctx, SearchOptions{Query: "Vqlame", Type: "all", Limit: 10})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -165,7 +191,7 @@ func TestLocalSearchSimilarNames(t *testing.T) {
 
 	// Matches that fill the limit leave no room for similar streets.
 	db = &countingQueryer{inner: tx}
-	got, err = NewLocalDBSearcher(db).SearchLocal(ctx, SearchOptions{Query: "Vqlane", Type: "all", Limit: 1})
+	got, err = searchLocal(NewLocalDBSearcher(db), ctx, SearchOptions{Query: "Vqlane", Type: "all", Limit: 1})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -177,7 +203,7 @@ func TestLocalSearchSimilarNames(t *testing.T) {
 	}
 
 	// A similar name never repeats a prefix match.
-	got, err = NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Vqri", Type: "place", Limit: 10})
+	got, err = searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{Query: "Vqri", Type: "place", Limit: 10})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -218,7 +244,7 @@ func TestLocalSearchFindsPlaceWithQueryAsWord(t *testing.T) {
 	}
 
 	db := &countingQueryer{inner: tx}
-	got, err := NewLocalDBSearcher(db).SearchLocal(ctx, SearchOptions{Query: "Vqxo", Type: "all", Limit: limit})
+	got, err := searchLocal(NewLocalDBSearcher(db), ctx, SearchOptions{Query: "Vqxo", Type: "all", Limit: limit})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -273,12 +299,10 @@ func TestLocalSearchNameQueriesUseNameIndexes(t *testing.T) {
 		name, index string
 		query       string
 	}{
-		{"streets", "idx_osm_ways_name_lower", func() string { q, _ := buildStreetNameQuery(SearchOptions{Query: "x", Limit: 8}); return q }()},
-		{"streets near", "idx_osm_ways_name_lower", func() string {
-			q, _ := buildStreetNameQuery(SearchOptions{Query: "x", Limit: 8, Near: &Point{Lat: 47, Lng: 11}})
-			return q
-		}()},
-		{"places", "idx_osm_pois_place_name_lower", func() string { q, _ := buildPlaceNameQuery(SearchOptions{Query: "x", Limit: 8}); return q }()},
+		{"streets", "idx_osm_ways_name_lower", buildStreetNameQuery(queryInput{text: "x", limit: 8}).sql},
+		{"streets near", "idx_osm_ways_name_lower", buildStreetNameQuery(queryInput{text: "x", limit: 8, near: &Point{Lat: 47, Lng: 11}}).sql},
+		{"places", "idx_osm_pois_place_name_lower", buildPlaceNameQuery(queryInput{text: "x", limit: 8}).sql},
+		{"places near", "idx_osm_pois_place_name_lower", buildPlaceNameQuery(queryInput{text: "x", limit: 8, near: &Point{Lat: 47, Lng: 11}}).sql},
 	} {
 		plan := explain(tc.query)
 		if !strings.Contains(plan, "Index Only Scan using "+tc.index) {
@@ -290,7 +314,7 @@ func TestLocalSearchNameQueriesUseNameIndexes(t *testing.T) {
 func TestLocalSearchTreatsQueryLiterally(t *testing.T) {
 	tx := localSearchTestTx(t)
 	for _, query := range []string{"V%", "V_", `V\`} {
-		got, err := NewLocalDBSearcher(tx).SearchLocal(context.Background(), SearchOptions{Query: query, Type: "all", Limit: 10})
+		got, err := searchLocal(NewLocalDBSearcher(tx), context.Background(), SearchOptions{Query: query, Type: "all", Limit: 10})
 		if err != nil {
 			t.Fatalf("%q: SearchLocal: %v", query, err)
 		}
@@ -302,7 +326,7 @@ func TestLocalSearchTreatsQueryLiterally(t *testing.T) {
 
 func TestLocalSearchNearOrdersEqualStreetsByDistance(t *testing.T) {
 	tx := localSearchTestTx(t)
-	got, err := NewLocalDBSearcher(tx).SearchLocal(context.Background(), SearchOptions{
+	got, err := searchLocal(NewLocalDBSearcher(tx), context.Background(), SearchOptions{
 		Query: "Vq",
 		Type:  "street",
 		Limit: 10,
@@ -354,7 +378,7 @@ func TestLocalSearchCollapsesStreetSegments(t *testing.T) {
 		way{-950001, "Wzxroad", "service", 10.500, 0.001},
 	)
 
-	got, err := NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Wzxroad", Type: "all", Limit: 5})
+	got, err := searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{Query: "Wzxroad", Type: "all", Limit: 5})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -368,7 +392,7 @@ func TestLocalSearchCollapsesStreetSegments(t *testing.T) {
 
 	// With a reference point the nearer street comes first, and a merged
 	// street is as far away as its nearest segment.
-	got, err = NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{
+	got, err = searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{
 		Query: "Wzxroad", Type: "street", Limit: 5, Near: &Point{Lat: 47, Lng: 10.0205},
 	})
 	if err != nil {
@@ -405,7 +429,7 @@ func TestLocalSearchRanksMajorPlacesBeforePrefixMatches(t *testing.T) {
 	}
 	insertWays(t, tx, testWay{-960101, "Wzyqb", "residential", 14, 0.001})
 
-	got, err := NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Wzyq", Type: "all", Limit: 10})
+	got, err := searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{Query: "Wzyq", Type: "all", Limit: 10})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -431,9 +455,10 @@ func TestLocalSearchRanksMajorPlacesBeforePrefixMatches(t *testing.T) {
 	if sim["Wzyqa"] <= sim["Bad Wzyq"] || sim["Wzyqb"] <= sim["Bad Wzyq"] {
 		t.Fatalf("similarities = %v, want the village and the street above the city", sim)
 	}
-	// The whole-word village ranks with the prefix matches by similarity.
-	if got[5].Name != "Upper Wzyq" {
-		t.Fatalf("results = %q, want Upper Wzyq last (lowest similarity among the prefix matches)", resultKeys(got))
+	// The whole-word village ranks with the prefix places by score, before
+	// the prefix street.
+	if got[4].Name != "Upper Wzyq" || got[5].Name != "Wzyqb" {
+		t.Fatalf("results = %q, want Upper Wzyq last of the places (lowest similarity), then the street", resultKeys(got))
 	}
 }
 
@@ -464,7 +489,7 @@ func TestLocalSearchLongStreetSkipsSimilarStreets(t *testing.T) {
 
 	for _, query := range []string{"Wzqstreet", "Wzqstree"} {
 		db := &countingQueryer{inner: tx}
-		got, err := NewLocalDBSearcher(db).SearchLocal(ctx, SearchOptions{Query: query, Type: "all", Limit: 5})
+		got, err := searchLocal(NewLocalDBSearcher(db), ctx, SearchOptions{Query: query, Type: "all", Limit: 5})
 		if err != nil {
 			t.Fatalf("%s: SearchLocal: %v", query, err)
 		}
@@ -487,7 +512,7 @@ func TestLocalSearchBoundsMergedStreetExtent(t *testing.T) {
 		ways = append(ways, testWay{int64(-975000 - i), "Wzpchain", "secondary", 12 + float64(i)*0.01, 0.01})
 	}
 	insertWays(t, tx, ways...)
-	got, err := NewLocalDBSearcher(tx).SearchLocal(context.Background(), SearchOptions{Query: "Wzpchain", Type: "street", Limit: 5})
+	got, err := searchLocal(NewLocalDBSearcher(tx), context.Background(), SearchOptions{Query: "Wzpchain", Type: "street", Limit: 5})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}
@@ -512,7 +537,7 @@ func TestLocalSearchFindsPrefixTownBehindSimilarVillages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Wzr", Type: "place", Limit: 3})
+	got, err := searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{Query: "Wzr", Type: "place", Limit: 3})
 	if err != nil {
 		t.Fatalf("SearchLocal: %v", err)
 	}

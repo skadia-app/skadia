@@ -103,7 +103,7 @@ func (c *ChatCompletionsClient) Complete(ctx context.Context, req ChatRequest) (
 				}
 			}
 
-			httpErr := fmt.Errorf("chat completions returned HTTP %d: %s", resp.StatusCode, errMsg)
+			httpErr := newUpstreamHTTPError("chat completions", resp.StatusCode, retryAfterHeader, rawErr)
 			if attempt < maxAttempts && isRetryableHTTPStatus(resp.StatusCode) {
 				delay, ok := rcfg.computeDelay(attempt, retryAfterHeader)
 				if ok && waitRetry(ctx, delay) {
@@ -333,17 +333,7 @@ func (s *chatCompletionsStream) Next() bool {
 }
 
 func chatStreamProviderError(chatErr *ChatError) error {
-	if chatErr == nil {
-		return nil
-	}
-	msg := strings.TrimSpace(chatErr.Message)
-	if msg == "" {
-		msg = "provider stream error"
-	}
-	if chatErr.Code != "" || chatErr.Type != "" {
-		return fmt.Errorf("chat completions stream error: %s (type=%s code=%s)", msg, chatErr.Type, chatErr.Code)
-	}
-	return fmt.Errorf("chat completions stream error: %s", msg)
+	return NewUpstreamStreamError("chat completions", chatErr)
 }
 
 func (s *chatCompletionsStream) Current() ChatStreamEvent {
@@ -395,7 +385,7 @@ func (s *chatCompletionsStream) open() bool {
 				}
 			}
 
-			httpErr := fmt.Errorf("chat completions returned HTTP %d: %s", resp.StatusCode, errMsg)
+			var httpErr error = newUpstreamHTTPError("chat completions", resp.StatusCode, retryAfterHeader, rawBody)
 			if retry && s.retryBeforeFirstEvent(attempt, retryAfterHeader) {
 				continue
 			}

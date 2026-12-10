@@ -148,3 +148,22 @@ func isPrivateV4(ip net.IP) bool {
 	}
 	return false
 }
+
+// ValidateOperatorURL checks an endpoint URL the instance operator
+// configured (an environment variable, never a user setting): scheme http
+// or https and a host. Unlike ValidateBaseURL it accepts private and
+// loopback addresses, since an operator may run the service next to the
+// instance; users cannot point it anywhere.
+func ValidateOperatorURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("%w: parse: %v", ErrInvalidBaseURL, err)
+	}
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return fmt.Errorf("%w: scheme %q not allowed (only http, https)", ErrInvalidBaseURL, u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("%w: host is empty", ErrInvalidBaseURL)
+	}
+	return nil
+}
