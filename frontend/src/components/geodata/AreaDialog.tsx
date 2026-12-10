@@ -46,6 +46,8 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { getAdminSettings } from '@/api/adminSettings'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
+import { TASK_SCHEDULES_KEY } from '@/api/tasks'
 import BBoxPicker, {
   BBOX_MAX_LAT,
   BBOX_MAX_LON,
@@ -75,12 +77,6 @@ import {
   planWarningText,
   regionName,
 } from './geodataLabels'
-
-/** Query key of the admin settings (shared with the settings pages). */
-const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
-
-/** Query key of the task schedules (a planned removal is one of them). */
-const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
 
 /** Plan entry id of the rectangle the dialog adds (the first rectangle add of the plan). */
 const NEW_RECTANGLE_PLAN_ID = 'new-1'

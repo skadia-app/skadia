@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { getAdminSettings } from '@/api/adminSettings'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { maxBBoxSqDegFrom } from '@/api/geodata'
 import type { RouteWaypoint } from '@/api/routes'
 import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
@@ -15,9 +16,6 @@ import { featureLabel } from '@/components/geodata/geodataLabels'
 import type { RouteCalculationError, RoutingEngine, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
 import { useUser } from '@/providers/UserProvider'
 import { ROUTING_ENGINE_FEATURE, routingDataAdminLink } from './routingDataLink'
-
-/** Query key of the admin settings (shared with the settings pages). */
-const ADMIN_SETTINGS_KEY = ['admin-settings'] as const
 
 /** Names of the routers, as on the router switch of the panel. */
 const ROUTER_NAME: Record<RoutingEngine, string> = { badrouter: 'BadRouter', brouter: 'BRouter' }

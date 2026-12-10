@@ -21,6 +21,7 @@ import {
   sortFeatures,
   withRequirements,
 } from '@/api/geodata'
+import { TASK_SCHEDULES_KEY } from '@/api/tasks'
 import { FeatureList } from './AreaDialog'
 import {
   areaDeleteMessage,
@@ -30,9 +31,6 @@ import {
   geodataApiErrorText,
   plannedChangeText,
 } from './geodataLabels'
-
-/** Query key of the task schedules: a planned change is one of them. */
-const TASK_SCHEDULES_KEY = ['admin-task-schedules'] as const
 
 const inputClass =
   'rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100'
