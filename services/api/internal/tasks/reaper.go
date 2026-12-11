@@ -55,7 +55,10 @@ const (
 // of another worker that owns running rows ends before that: after a crash
 // and a quick restart, the dead worker's rows are reaped right when its
 // lease (or TakeoverAfter for a takeover) ends, not up to one interval
-// later. Which rows are reaped is decided by the pass alone.
+// later. Which rows are reaped is decided by the pass alone. Until this
+// worker's own heartbeat has settled (reapSettleLeft) passes are skipped;
+// the loop then wakes when it has settled, neither earlier nor a whole
+// interval later.
 func (e *Engine) reaperLoop() {
 	ctx := e.loopsCtx
 	for {
@@ -64,10 +67,29 @@ func (e *Engine) reaperLoop() {
 		if d, ok := e.nextLeaseEnd(ctx); ok && d+reapDueSlack < wait {
 			wait = max(d+reapDueSlack, reapMinWait)
 		}
+		if left := e.reapSettleLeft(); left > 0 {
+			wait = max(left, reapMinWait)
+		}
 		if !sleepCtx(ctx, wait) {
 			return
 		}
 	}
+}
+
+// reapSettleLeft returns how long the reaper still has to wait before it
+// may judge other workers by their heartbeats; 0 when it may now. A worker
+// is judged dead when its heartbeat is older than the lease, which after a
+// database outage longer than the lease is true of every worker until it
+// has heartbeated again. A pass therefore needs this worker's own heartbeat
+// to be fresh, and ReapSettle to have passed since it (re)started, so that
+// peers alive through the outage had their chance to heartbeat too.
+// Without a fresh heartbeat it returns ReapSettle as the time to look again.
+func (e *Engine) reapSettleLeft() time.Duration {
+	since := e.hbSince.Load()
+	if since == 0 || e.fenced.Load() || e.claimPaused() {
+		return max(e.t.ReapSettle, reapMinWait)
+	}
+	return max(e.t.ReapSettle-e.now().Sub(time.Unix(0, since)), 0)
 }
 
 // nextLeaseEnd returns the time until the next point at which the reaper
@@ -126,9 +148,14 @@ type orphanRow struct {
 	cancelReq bool
 }
 
-// ReapOnce runs one reaper pass (§4.7) if this instance gets the reaper lock.
+// ReapOnce runs one reaper pass (§4.7) if this instance's heartbeat has
+// settled (reapSettleLeft) and it gets the reaper lock.
 func (e *Engine) ReapOnce(ctx context.Context) {
 	if ctx.Err() != nil {
+		return
+	}
+	if left := e.reapSettleLeft(); left > 0 {
+		slog.Debug("tasks: reaper waits for the own heartbeat to settle", "left", left)
 		return
 	}
 	lctx, cancel := e.stmtCtx(ctx)

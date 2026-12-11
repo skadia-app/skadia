@@ -83,6 +83,7 @@ func (env *engineTestEnv) engine(name string, mut ...func(*Config)) *testEngine 
 			Heartbeat: 50 * time.Millisecond, Claim: 50 * time.Millisecond, ClaimJitter: -1,
 			Reaper: time.Hour, DiskGuard: 50 * time.Millisecond, StartJitter: -1,
 			StatementTO: 10 * time.Second, ProgressEvery: time.Millisecond,
+			ReapSettle: -1, // reaper_settle_db_test.go covers the wait
 		},
 	}
 	cfg.manualHeartbeat = true // tests drive heartbeatOnce; mut may switch the loops on
