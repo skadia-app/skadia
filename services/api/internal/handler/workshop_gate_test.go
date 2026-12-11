@@ -82,6 +82,10 @@ func TestWorkshopGate(t *testing.T) {
 
 	// ── Step 3: score up to 10 pairs ─────────────────────────────────────────
 	const wantScored = 10
+	// Scores use GPSRouteCoveragePercent, the measure CheckTier2 uses for the
+	// fusion queue (route coverage against the full polyline). Gate results
+	// from before that change used the point-to-point GPSOverlapPercent and
+	// are not directly comparable: long tracks now score higher.
 	const radius = 50.0 // metres, matches CheckTier2
 
 	var overlaps []float64
@@ -119,7 +123,7 @@ func TestWorkshopGate(t *testing.T) {
 			continue
 		}
 
-		overlap := importer.GPSOverlapPercent(trackA, trackB, radius)
+		overlap := importer.GPSRouteCoveragePercent(trackA, trackB, radius)
 		t.Logf("PAIR group=%s actA=%s actB=%s overlap=%.1f%%", pair.GroupID, pair.ActivityA, pair.ActivityB, overlap)
 		overlaps = append(overlaps, overlap)
 	}
@@ -172,7 +176,7 @@ func TestWorkshopGate(t *testing.T) {
 	// Log the result clearly so the CI / human runner can act on it.
 }
 
-// extractLatLng converts model.StreamResponse slices to LatLng slices for GPSOverlapPercent.
+// extractLatLng converts model.StreamResponse slices to LatLng slices for GPSRouteCoveragePercent.
 // Mirrors the unexported extractLatLng in importer/duplicate_detector.go.
 func extractLatLng(streams []model.StreamResponse) []importer.LatLng {
 	out := make([]importer.LatLng, 0, len(streams))

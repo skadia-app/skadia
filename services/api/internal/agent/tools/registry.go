@@ -119,6 +119,15 @@ type Tool struct {
 	// Replay says whether the tool's results may be sent to the model again
 	// in later turns of the session.
 	Replay ReplayPolicy
+	// Impact classifies a write tool for write-trust levels. Register fills
+	// it from toolImpacts when unset.
+	Impact Impact
+	// ForeignText says whether results can carry third-party text. Register
+	// fills it from toolForeignText when unset; use ResultForeignText to read.
+	ForeignText ForeignText
+	// ForeignTextFor optionally narrows ForeignText per call. Register fills
+	// it from toolForeignTextFor when unset.
+	ForeignTextFor func(args json.RawMessage) ForeignText
 }
 
 // ReplayPolicy controls whether a tool's results are replayed in later turns.
@@ -267,6 +276,17 @@ func (r *Registry) Register(t *Tool) {
 	}
 	if t.Requires == nil {
 		t.Requires = slices.Clone(toolDependencies[t.Name])
+	}
+	if !t.Impact.Classified() && t.Permission != PermissionRead {
+		if impact, ok := toolImpacts[t.Name]; ok {
+			t.Impact = impact
+		}
+	}
+	if t.ForeignText == "" {
+		t.ForeignText = toolForeignText[t.Name]
+	}
+	if t.ForeignTextFor == nil {
+		t.ForeignTextFor = toolForeignTextFor[t.Name]
 	}
 	r.tools[t.Name] = t
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -81,7 +82,7 @@ func enrichStreamAscents(ctx context.Context, db *database.DB, userID, activityI
 	// 2. Load sport group for sport-adaptive classification.
 	// Also load elevation_source: when 'dem', the device track was replaced with
 	// DEM-derived elevation (3m hysteresis via FilterElevationGainLoss). Ascent
-	// detection here uses SmoothElevation rather than HysteresisGainLoss, so
+	// detection here uses elevfilter.SmoothElevation rather than elevfilter.HysteresisGainLoss, so
 	// elevation_source does not change the algorithm directly — but it is loaded
 	// here so future callers (e.g. a hysteresis-aware pass) can branch on it
 	// without an additional DB round-trip.
@@ -187,7 +188,7 @@ func detectAscentsFromSeries(altitudes, distances []float64, minGradient, minEle
 	}
 
 	altitudes = removeTransientAltitudeExcursions(altitudes, distances)
-	smoothed := SmoothElevation(altitudes, distances)
+	smoothed := elevfilter.SmoothElevation(altitudes, distances)
 	return detectAscentsFromSmoothed(smoothed, distances, minGradient, minElevation)
 }
 

@@ -38,6 +38,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"chat_messages":                Export,
 	"chat_sessions":                Export,
 	"chat_user_preferences":        Export,
+	"chat_write_trust":             Export, // per-model write-trust levels; identity is a hash, the API host is not stored
 	"component_assignments":        Export,
 	"custom_map_markers":           Export,
 	"custom_maps":                  Export,
@@ -82,6 +83,8 @@ var GDPRRegistry = map[string]TableCategory{
 	"user_map_layers":              Export, // per-user custom tile-URL layers (Mig 000333)
 	"user_privacy_zones":           Export,
 	"user_readiness_preferences":   Export, // Setting (Mig 000343)
+	"activity_value_decisions":     Export, // per-activity value decisions, file values and review state
+	"device_value_rules":           Export, // per-device value policies
 	"activity_fusion_memberships":  Export, // Join-Tabelle: welche Quell-Activity trägt welches Feld zur Merged-Activity bei. DeleteVia: CASCADE via activities(merged_id|source_id) und users(user_id)
 	"workouts":                     Export,
 	"workout_steps":                Export,
@@ -137,6 +140,9 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_tag_removals":                          Derived,
 	"activity_time_in_zone":                          Derived, // FIT-zone data, cascades from activities
 	"activity_tracks":                                Derived,
+	"activity_value_check_cache":                     Derived, // regenerable plausibility check results
+	"activity_derived_recompute_queue":               Derived, // pending recompute markers, regenerable
+	"activity_value_transitions":                     Derived, // pending value source transitions: transient requests; the resulting decision is exported with activity_value_decisions
 	"analytics_cache":                                Derived,
 	"enrichment_errors":                              Derived,
 	"fusion_candidates":                              Derived,
@@ -270,6 +276,7 @@ var ExportedTables = []string{
 	"chat_sessions",
 	"chat_messages",
 	"chat_user_preferences",
+	"chat_write_trust",
 	"route_photos",
 	"gear_documents",
 	"activity_tags",
@@ -316,6 +323,8 @@ var ExportedTables = []string{
 	// must be exported so that soft-reject decisions survive a GDPR
 	// import/export round-trip.
 	"activity_lift_candidates",
+	"activity_value_decisions",
+	"device_value_rules",
 	// Health tables are exported dynamically via database.AllHealthTables():
 	"health_daily_summary",
 	"health_sleep",

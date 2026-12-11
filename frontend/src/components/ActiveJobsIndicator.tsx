@@ -11,8 +11,14 @@ function formatCount(n: number): string {
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
   return String(n)
 }
-import { RefreshCw, Check, X } from 'lucide-react'
-import { getJobMessageLabel, getJobPhaseLabel, getJobStatusLabel, getJobTypeLabel } from '@/lib/jobLabels'
+import { RefreshCw, Check, X, Ban } from 'lucide-react'
+import {
+  getJobMessageLabel,
+  getJobPhaseLabel,
+  getJobRowPhaseLabel,
+  getJobStatusLabel,
+  getJobTypeLabel,
+} from '@/lib/jobLabels'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import type { ActiveJob } from '@/lib/useActiveJobs'
 import { useJobStream } from '@/lib/useJobStream'
@@ -110,6 +116,7 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
       : null
 
   const isEnrichmentJob = job.job_type === 'osm_enrichment'
+  const rowPhaseLabel = getJobRowPhaseLabel(job)
   const structuredMessage = getJobMessageLabel(job)
 
   // Enrichment subLabel: show formatted progress (e.g., "4.4k / 4.5M ways")
@@ -133,6 +140,7 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
         {job.status === 'running' && <RefreshCw size={13} className="animate-spin text-accent-DEFAULT" />}
         {job.status === 'completed' && <Check size={13} className="text-green-500" />}
         {job.status === 'failed' && <X size={13} className="text-red-500" />}
+        {job.status === 'cancelled' && <Ban size={13} className="text-neutral-400" />}
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200 truncate">
@@ -208,6 +216,7 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
         {/* Standard job progress bar and sub-label. */}
         {!isOSMJob && !isGDPRImport && (
           <>
+            {rowPhaseLabel && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{rowPhaseLabel}</p>}
             {job.status === 'running' && (
               <div className="mt-1 h-1 bg-neutral-100 dark:bg-neutral-700 rounded-full overflow-hidden relative">
                 {pct !== null ? (

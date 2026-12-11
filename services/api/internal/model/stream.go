@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // BestEffortPoint provides the minimal fields needed for best-effort computation.
 // Implemented by both StreamPoint (full) and StreamPointLight (lightweight).
@@ -280,4 +283,77 @@ type StreamResponse struct {
 	// DeveloperFieldsFormat mirrors StreamPoint.DeveloperFieldsFormat; it is
 	// not part of the API response.
 	DeveloperFieldsFormat int `json:"-"`
+}
+
+// EffectiveStreamSources says which per-point values the effective stream
+// layer derives for one activity. It is plain data so bulk callers can load
+// it once per run and pass it along.
+type EffectiveStreamSources struct {
+	ActivityID string
+	StartedAt  time.Time
+	EndedAt    *time.Time
+	// DistanceSource is the effective distance source: "file", "gps" or
+	// "group". A decision that does not apply (fallback, mirror not set)
+	// is "file".
+	DistanceSource string
+	// DistanceAppliedM is the applied value of the distance decision (the
+	// group target, and the reference of the gps stale test).
+	DistanceAppliedM *float64
+	// AlgorithmVersion is the algorithm version of the distance decision;
+	// 0 without one.
+	AlgorithmVersion int
+	// ElevationDEM marks stored altitude rewritten from the elevation
+	// model (activities.elevation_source = 'dem').
+	ElevationDEM bool
+	// MirrorStale marks a distance_source mirror that says computed while
+	// no applicable distance decision backs it; the file distance applies.
+	MirrorStale bool
+	// PointCountHint is the expected number of stream rows (a slice
+	// capacity hint); 0 when unknown.
+	PointCountHint int
+}
+
+// DerivesDistance reports whether the distance (and with it the speed) is
+// derived per point.
+func (s EffectiveStreamSources) DerivesDistance() bool {
+	return s.DistanceSource == "gps" || s.DistanceSource == "group"
+}
+
+// DerivesGrade reports whether the grade is derived per point: the distance
+// is not the file value, or the altitude is from the elevation model.
+func (s EffectiveStreamSources) DerivesGrade() bool {
+	return s.DerivesDistance() || s.ElevationDEM
+}
+
+// Derives reports whether any per-point value is derived; otherwise the
+// stored rows apply unchanged.
+func (s EffectiveStreamSources) Derives() bool { return s.DerivesGrade() }
+
+// WindowDegenerate reports a window that ends at or before its start; the
+// effective loads then read the stream unwindowed.
+func (s EffectiveStreamSources) WindowDegenerate() bool {
+	return s.EndedAt != nil && !s.EndedAt.After(s.StartedAt)
+}
+
+// DerivedFields lists the stream fields the effective layer replaces or
+// drops, in a stable order: distance, speed, grade and the device
+// grade-adjusted speed when the distance is derived, plus the grade and the
+// two device altitude-rate fields for elevation-model altitude (the device
+// rates contradict that altitude); nil otherwise.
+func (s EffectiveStreamSources) DerivedFields() []string {
+	var f []string
+	add := func(names ...string) {
+		for _, n := range names {
+			if !slices.Contains(f, n) {
+				f = append(f, n)
+			}
+		}
+	}
+	if s.DerivesDistance() {
+		add("distance_m", "speed_ms", "grade_pct", "gap_speed_ms")
+	}
+	if s.ElevationDEM {
+		add("grade_pct", "vertical_speed_ms", "ascent_rate_ms")
+	}
+	return f
 }

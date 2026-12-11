@@ -30,11 +30,12 @@ type WindowTotals struct {
 // (activityutil.StreamMovingTime, with the window's elapsed time when the
 // points carry neither speed nor positions). A device timer covers the whole
 // recording, not the window, so it does not bound a window's moving time.
+// Distance and average speed follow WindowStreamMetrics.
 func WindowMetrics(points []model.StreamPoint, sportType, subType string) (WindowTotals, error) {
 	if len(points) < 2 {
 		return WindowTotals{}, ErrWindowTooFewPoints
 	}
-	t := WindowTotals{StreamMetrics: MetricsFromStreams(points)}
+	t := WindowTotals{StreamMetrics: WindowStreamMetrics(points)}
 	t.MovingS = min(activityutil.StreamMovingTime(points, sportType, subType, t.ElapsedS), t.ElapsedS)
 	for i := range points {
 		if p := points[i]; p.Lat != nil && p.Lng != nil {
@@ -49,4 +50,46 @@ func WindowMetrics(points []model.StreamPoint, sportType, subType string) (Windo
 		}
 	}
 	return t, nil
+}
+
+// WindowStreamMetrics is MetricsFromStreams over the stream points of an
+// edit window (in time order) with the window distance rule: the distance is
+// the difference of the cumulative distance between the first and the last
+// window point that carry one, so a window whose edge points have none (a
+// recording that starts or ends without a position fix) still gets the
+// distance covered inside it; the average speed is that distance over the
+// window's elapsed time. Only a window without any cumulative distance has
+// none. Every path that derives values from an edit window (trim, split, the
+// reprocess of an edited activity, the recalculation after stream edits)
+// uses it, so they agree.
+func WindowStreamMetrics(points []model.StreamPoint) StreamMetrics {
+	m := MetricsFromStreams(points)
+	if d, ok := windowDistance(points); ok && m.ElapsedS > 0 {
+		m.DistanceM = d
+		m.AvgSpeedMS = d / float64(m.ElapsedS)
+	}
+	return m
+}
+
+// windowDistance returns the cumulative distance between the first and the
+// last point that carry one; ok is false when no point carries one.
+func windowDistance(points []model.StreamPoint) (float64, bool) {
+	first := -1
+	for i := range points {
+		if points[i].DistanceM != nil {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return 0, false
+	}
+	last := first
+	for i := len(points) - 1; i > first; i-- {
+		if points[i].DistanceM != nil {
+			last = i
+			break
+		}
+	}
+	return *points[last].DistanceM - *points[first].DistanceM, true
 }

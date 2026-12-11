@@ -38,6 +38,22 @@ type migrateRecord struct {
 	HasSidecar     bool
 }
 
+// migrateScope optionally restricts a migration run to one user's rows. The
+// zero value selects every user; only tests set a user so that rows left in a
+// shared database by other runs do not influence the outcome.
+type migrateScope struct {
+	userID string
+}
+
+// arg returns the bind value for a `$n::uuid IS NULL OR user_id = $n::uuid`
+// filter: NULL when unscoped, the user ID otherwise.
+func (s migrateScope) arg() any {
+	if s.userID == "" {
+		return nil
+	}
+	return s.userID
+}
+
 // RunMigrateStorage is the entry point for the migrate-storage subcommand.
 // It migrates all user_files rows whose storage_backend differs from targetName
 // from source to target backend, verifying checksums after copy.
@@ -54,6 +70,24 @@ func RunMigrateStorage(
 	batchSize, workers int,
 	cleanupSource bool,
 ) error {
+	return runMigrateStorage(ctx, pool, source, target, targetName, bucketFn, basePath,
+		renderer, store, dryRun, batchSize, workers, cleanupSource, migrateScope{})
+}
+
+func runMigrateStorage(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	source, target StorageBackend,
+	targetName string,
+	bucketFn func(string) string,
+	basePath string,
+	renderer *SchemaRenderer,
+	store *settings.SettingsStore,
+	dryRun bool,
+	batchSize, workers int,
+	cleanupSource bool,
+	scope migrateScope,
+) error {
 	// Determine source backend name.
 	sourceName := "local"
 	if targetName == "local" {
@@ -66,7 +100,7 @@ func RunMigrateStorage(
 
 	// ── Dry-Run ──────────────────────────────────────────────────────────────
 	if dryRun {
-		return runDryRun(ctx, pool, source, target, sourceName, targetName, bucketFn, renderer, store)
+		return runDryRun(ctx, pool, source, target, sourceName, targetName, bucketFn, renderer, store, scope)
 	}
 
 	// ── Set maintenance mode ──────────────────────────────────────────────────
@@ -96,7 +130,7 @@ func RunMigrateStorage(
 	}()
 
 	// ── Pre-Pass: fill NULL file_hash entries ─────────────────────────────────
-	if err := fillNullHashes(ctx, pool, source, sourceName, bucketFn, batchSize); err != nil {
+	if err := fillNullHashes(ctx, pool, source, sourceName, bucketFn, batchSize, scope); err != nil {
 		return fmt.Errorf("migrate-storage: pre-pass hash fill: %w", err)
 	}
 
@@ -110,13 +144,15 @@ func RunMigrateStorage(
 	// Get grand total for progress display.
 	var grandTotal int64
 	_ = pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM user_files WHERE storage_backend = $1 AND status != 'purging'`,
-		sourceName).Scan(&grandTotal)
+		`SELECT COUNT(*) FROM user_files
+		 WHERE storage_backend = $1 AND status != 'purging'
+		   AND ($2::uuid IS NULL OR user_id = $2::uuid)`,
+		sourceName, scope.arg()).Scan(&grandTotal)
 
 	start := time.Now()
 
 	for {
-		rows, err := fetchMigrateBatch(ctx, pool, sourceName, batchSize)
+		rows, err := fetchMigrateBatch(ctx, pool, sourceName, batchSize, scope)
 		if err != nil {
 			return fmt.Errorf("migrate-storage: fetch batch: %w", err)
 		}
@@ -131,7 +167,7 @@ func RunMigrateStorage(
 		}
 	}
 
-	pathOnlySidecars, err := migratePathOnlySidecars(ctx, pool, source, target, bucketFn)
+	pathOnlySidecars, err := migratePathOnlySidecars(ctx, pool, source, target, bucketFn, scope)
 	if err != nil {
 		return fmt.Errorf("migrate-storage: path-only sidecars: %w", err)
 	}
@@ -149,7 +185,7 @@ func RunMigrateStorage(
 	// ── Cleanup-Source pass ────────────────────────────────────────────────────
 	if cleanupSource {
 		fmt.Fprintf(os.Stderr, "migrate-storage: starting source cleanup pass...\n")
-		if err := cleanupSourceFiles(ctx, pool, sourceName); err != nil {
+		if err := cleanupSourceFiles(ctx, pool, sourceName, scope); err != nil {
 			return fmt.Errorf("migrate-storage: cleanup-source: %w", err)
 		}
 	}
@@ -167,13 +203,16 @@ func runDryRun(
 	bucketFn func(string) string,
 	renderer *SchemaRenderer,
 	store *settings.SettingsStore,
+	scope migrateScope,
 ) error {
 	var count int64
 	var totalBytes int64
 	err := pool.QueryRow(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)
-		 FROM user_files WHERE storage_backend = $1 AND status != 'purging'`,
-		sourceName).Scan(&count, &totalBytes)
+		 FROM user_files
+		 WHERE storage_backend = $1 AND status != 'purging'
+		   AND ($2::uuid IS NULL OR user_id = $2::uuid)`,
+		sourceName, scope.arg()).Scan(&count, &totalBytes)
 	if err != nil {
 		return fmt.Errorf("dry-run: count: %w", err)
 	}
@@ -181,10 +220,10 @@ func runDryRun(
 	fmt.Fprintf(os.Stderr, "dry-run: %d files to migrate (%s) from %s → %s\n",
 		count, formatMigrBytes(totalBytes), sourceName, targetName)
 
-	if err := validateDryRunFiles(ctx, pool, source, target, sourceName, targetName, bucketFn, renderer, store); err != nil {
+	if err := validateDryRunFiles(ctx, pool, source, target, sourceName, targetName, bucketFn, renderer, store, scope); err != nil {
 		return err
 	}
-	pathOnly, err := validateDryRunPathOnlySidecars(ctx, pool, source, target, bucketFn)
+	pathOnly, err := validateDryRunPathOnlySidecars(ctx, pool, source, target, bucketFn, scope)
 	if err != nil {
 		return err
 	}
@@ -192,7 +231,7 @@ func runDryRun(
 		fmt.Fprintf(os.Stderr, "dry-run: %d path-only sidecars found on source backend\n", pathOnly)
 	}
 
-	probeFileTypes, err := dryRunTargetProbeFileTypes(ctx, pool, sourceName)
+	probeFileTypes, err := dryRunTargetProbeFileTypes(ctx, pool, sourceName, scope)
 	if err != nil {
 		return err
 	}
@@ -223,6 +262,7 @@ func fillNullHashes(
 	sourceName string,
 	bucketFn func(string) string,
 	batchSize int,
+	scope migrateScope,
 ) error {
 	var filled int64
 	for {
@@ -230,8 +270,9 @@ func fillNullHashes(
 			`SELECT id, file_type, storage_path
 			 FROM user_files
 			 WHERE storage_backend = $1 AND file_hash IS NULL AND status != 'purging'
+			   AND ($3::uuid IS NULL OR user_id = $3::uuid)
 			 LIMIT $2`,
-			sourceName, batchSize)
+			sourceName, batchSize, scope.arg())
 		if err != nil {
 			return fmt.Errorf("fillNullHashes: query: %w", err)
 		}
@@ -294,16 +335,17 @@ func fillNullHashes(
 }
 
 // fetchMigrateBatch fetches the next batch of files that need migration.
-func fetchMigrateBatch(ctx context.Context, pool *pgxpool.Pool, sourceName string, batchSize int) ([]migrateRecord, error) {
+func fetchMigrateBatch(ctx context.Context, pool *pgxpool.Pool, sourceName string, batchSize int, scope migrateScope) ([]migrateRecord, error) {
 	rows, err := pool.Query(ctx,
 		`SELECT id, user_id, file_type, storage_backend, storage_path, content_type,
 		 file_name, size_bytes, COALESCE(file_hash, ''),
 		 COALESCE(parent_type, ''), parent_id, has_sidecar
 		 FROM user_files
 		 WHERE storage_backend = $1 AND status != 'purging'
+		   AND ($3::uuid IS NULL OR user_id = $3::uuid)
 		 ORDER BY size_bytes ASC
 		 LIMIT $2`,
-		sourceName, batchSize)
+		sourceName, batchSize, scope.arg())
 	if err != nil {
 		return nil, err
 	}
@@ -590,6 +632,7 @@ func validateDryRunFiles(
 	bucketFn func(string) string,
 	renderer *SchemaRenderer,
 	store *settings.SettingsStore,
+	scope migrateScope,
 ) error {
 	rows, err := pool.Query(ctx,
 		`SELECT id, user_id, file_type, storage_backend, storage_path, content_type,
@@ -597,8 +640,9 @@ func validateDryRunFiles(
 		 COALESCE(parent_type, ''), parent_id, has_sidecar
 		 FROM user_files
 		 WHERE storage_backend = $1 AND status != 'purging'
+		   AND ($2::uuid IS NULL OR user_id = $2::uuid)
 		 ORDER BY size_bytes ASC`,
-		sourceName)
+		sourceName, scope.arg())
 	if err != nil {
 		return fmt.Errorf("dry-run: list source files: %w", err)
 	}
@@ -660,13 +704,14 @@ func validateDryRunFiles(
 	return nil
 }
 
-func dryRunTargetProbeFileTypes(ctx context.Context, pool *pgxpool.Pool, sourceName string) ([]string, error) {
+func dryRunTargetProbeFileTypes(ctx context.Context, pool *pgxpool.Pool, sourceName string, scope migrateScope) ([]string, error) {
 	rows, err := pool.Query(ctx,
 		`SELECT DISTINCT file_type
 		 FROM user_files
 		 WHERE storage_backend = $1 AND status != 'purging'
+		   AND ($2::uuid IS NULL OR user_id = $2::uuid)
 		 ORDER BY file_type`,
-		sourceName)
+		sourceName, scope.arg())
 	if err != nil {
 		return nil, fmt.Errorf("dry-run: target probe file types: %w", err)
 	}
@@ -686,9 +731,9 @@ func dryRunTargetProbeFileTypes(ctx context.Context, pool *pgxpool.Pool, sourceN
 	return fileTypes, nil
 }
 
-func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string) (int64, error) {
+func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string, scope migrateScope) (int64, error) {
 	var count int64
-	err := forEachPathOnlySidecar(ctx, pool, func(path string) error {
+	err := forEachPathOnlySidecar(ctx, pool, scope, func(path string) error {
 		opts := migrBucketOpts(bucketFn, fusionCompanionFileType)
 		exists, err := source.Exists(ctx, path, opts)
 		if err != nil {
@@ -716,10 +761,10 @@ func validateDryRunPathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, sou
 	return count, err
 }
 
-func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string) (int64, error) {
+func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, target StorageBackend, bucketFn func(string) string, scope migrateScope) (int64, error) {
 	var migrated int64
 	opts := migrBucketOpts(bucketFn, fusionCompanionFileType)
-	err := forEachPathOnlySidecar(ctx, pool, func(path string) error {
+	err := forEachPathOnlySidecar(ctx, pool, scope, func(path string) error {
 		exists, err := source.Exists(ctx, path, opts)
 		if err != nil {
 			return fmt.Errorf("check path-only sidecar source %s: %w", path, err)
@@ -752,12 +797,13 @@ func migratePathOnlySidecars(ctx context.Context, pool *pgxpool.Pool, source, ta
 	return migrated, err
 }
 
-func forEachPathOnlySidecar(ctx context.Context, pool *pgxpool.Pool, fn func(path string) error) error {
+func forEachPathOnlySidecar(ctx context.Context, pool *pgxpool.Pool, scope migrateScope, fn func(path string) error) error {
 	rows, err := pool.Query(ctx,
 		`SELECT id::text, user_id::text
 		 FROM activities
 		 WHERE file_id IS NULL
-		 ORDER BY user_id, id`)
+		   AND ($1::uuid IS NULL OR user_id = $1::uuid)
+		 ORDER BY user_id, id`, scope.arg())
 	if err != nil {
 		return fmt.Errorf("list path-only sidecar candidates: %w", err)
 	}
@@ -959,11 +1005,13 @@ func isUniqueViolation(err error) bool {
 // Physical deletion of objects must be done via the storage backend's own tooling
 // (e.g., `garage bucket purge` or `find /data/library -delete`) since the DB
 // records have already been updated to the target backend.
-func cleanupSourceFiles(ctx context.Context, pool *pgxpool.Pool, sourceName string) error {
+func cleanupSourceFiles(ctx context.Context, pool *pgxpool.Pool, sourceName string, scope migrateScope) error {
 	var count int64
 	if err := pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM user_files WHERE storage_backend = $1 AND status != 'purging'`,
-		sourceName).Scan(&count); err != nil {
+		`SELECT COUNT(*) FROM user_files
+		 WHERE storage_backend = $1 AND status != 'purging'
+		   AND ($2::uuid IS NULL OR user_id = $2::uuid)`,
+		sourceName, scope.arg()).Scan(&count); err != nil {
 		return fmt.Errorf("cleanup: count remaining: %w", err)
 	}
 	if count > 0 {

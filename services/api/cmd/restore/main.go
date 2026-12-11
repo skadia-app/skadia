@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -26,6 +28,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 var (
@@ -208,6 +211,12 @@ func run(ctx context.Context) error {
 
 	var res result
 
+	// idMap maps the activity ids recorded in the .meta files to the ids the
+	// activities have after the restore; pending holds the value decisions
+	// to re-apply once every activity of the run exists.
+	idMap := make(map[string]string)
+	var pending []pendingDecisions
+
 	for i, e := range entries {
 		filename := filepath.Base(e.activityKey)
 		prefix := fmt.Sprintf("[%d/%d] %s", i+1, total, filename)
@@ -219,12 +228,20 @@ func run(ctx context.Context) error {
 			continue
 		}
 
-		status, importErr := restoreOne(ctx, db, userID, e.meta, e.activityKey, e.relPath, e.fileSize, e.fileHash, e.contentType, strategy, s3Client)
+		status, restoredID, importErr := restoreOne(ctx, db, userID, e.meta, e.activityKey, e.relPath, e.fileSize, e.fileHash, e.contentType, strategy, s3Client)
 		if importErr != nil {
 			fmt.Printf("%s ... FEHLER: %v\n", prefix, importErr)
 			res.errors++
 		} else {
 			fmt.Printf("%s ... %s\n", prefix, status)
+			if restoredID != "" {
+				if e.meta.SkadiaID != "" {
+					idMap[e.meta.SkadiaID] = restoredID
+				}
+				if len(e.meta.ValueDecisions) > 0 && (status == "OK" || status == "PARTIAL") {
+					pending = append(pending, pendingDecisions{activityID: restoredID, decisions: e.meta.ValueDecisions})
+				}
+			}
 			switch status {
 			case "OK":
 				res.ok++
@@ -235,8 +252,98 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	for _, p := range pending {
+		restoreValueDecisions(ctx, db, p.activityID, p.decisions, idMap)
+	}
+
 	fmt.Printf("\nErgebnis: %d OK, %d Skip, %d Fehler\n", res.ok, res.skipped, res.errors)
 	return nil
+}
+
+type pendingDecisions struct {
+	activityID string
+	decisions  []sidecar.MetaValueDecision
+}
+
+// restoreValueDecisions re-applies the user's value decisions of a restored
+// activity through the totals write path, after its file values and streams
+// are in place. A group decision names its source activity by the id from
+// the .meta file: it is mapped through idMap (activities restored in this
+// run), else kept when that activity still exists for the same user, else
+// skipped; the check then decides without it. A decision the activity cannot
+// satisfy (no such source in the recording) is skipped as well. A dem
+// decision is restored through restoreDEMDecision. Best-effort.
+func restoreValueDecisions(ctx context.Context, db *database.DB, activityID string, decisions []sidecar.MetaValueDecision, idMap map[string]string) {
+	for _, d := range decisions {
+		ud := database.UserDecision{
+			Metric: valuecheck.Metric(d.Metric),
+			Source: valuecheck.Source(d.Source),
+		}
+		if ud.Metric == valuecheck.MetricElevation && ud.Source == valuecheck.SourceDEM {
+			restoreDEMDecision(ctx, db, activityID)
+			continue
+		}
+		if ud.Source == valuecheck.SourceGroup {
+			src, ok := resolveGroupSource(ctx, db, activityID, d.SourceActivityID, idMap)
+			if !ok {
+				slog.Warn("restore: value decision skipped, source activity not available",
+					"activity_id", activityID, "metric", d.Metric)
+				continue
+			}
+			ud.SourceActivityID = src
+		}
+		if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{UserDecision: &ud}); err != nil {
+			slog.Warn("restore: apply value decision failed",
+				"activity_id", activityID, "metric", d.Metric, "source", d.Source, "error", err)
+		}
+	}
+}
+
+// restoreDEMDecision re-applies the elevation model to a restored activity
+// (the decision dem is valid only with the rewrite). When the model cannot
+// be applied now, because a GPS point lies outside the loaded tiles (also
+// when no tile is loaded at all), the
+// user's choice is kept as a dem decision with the dem_unavailable fallback:
+// the file value applies, and the next reprocess that rewrites the stream
+// applies the elevation model. Best-effort.
+func restoreDEMDecision(ctx context.Context, db *database.DB, activityID string) {
+	_, _, err := db.ApplyDEMElevation(ctx, activityID, nil)
+	switch {
+	case err == nil:
+		return
+	case errors.Is(err, database.ErrDEMCoverageIncomplete):
+		slog.Info("restore: elevation model not applicable now, keeping the dem decision as fallback",
+			"activity_id", activityID, "reason", err)
+		if err := db.RecordDEMFallbackDecision(ctx, activityID); err != nil {
+			slog.Warn("restore: record dem fallback decision failed", "activity_id", activityID, "error", err)
+		}
+	default:
+		slog.Warn("restore: apply elevation model failed", "activity_id", activityID, "error", err)
+	}
+}
+
+func resolveGroupSource(ctx context.Context, db *database.DB, activityID, metaID string, idMap map[string]string) (string, bool) {
+	if metaID == "" {
+		return "", false
+	}
+	if id, ok := idMap[metaID]; ok {
+		return id, true
+	}
+	// An id that is no uuid names no activity; a parsed one is compared
+	// as uuid, so the lookup uses the primary key.
+	src, err := uuid.Parse(metaID)
+	if err != nil {
+		return "", false
+	}
+	var exists bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM activities s
+			JOIN activities a ON a.user_id = s.user_id
+			WHERE s.id = $1::uuid AND a.id = $2)`, src.String(), activityID).Scan(&exists); err != nil || !exists {
+		return "", false
+	}
+	return src.String(), true
 }
 
 // scanLocal scans the local library directory for .meta sidecars.
@@ -479,7 +586,7 @@ func restoreOne(
 	contentType string,
 	strategy importer.ConflictStrategy,
 	s3Client *s3.Client,
-) (string, error) {
+) (string, string, error) {
 	var fileBytes []byte
 	if s3Client != nil {
 		// S3 mode: fetch on-demand (streaming, no pre-load during scan).
@@ -488,24 +595,24 @@ func restoreOne(
 			Key:    aws.String(activityPath),
 		})
 		if err != nil {
-			return "", fmt.Errorf("s3 GetObject %s: %w", activityPath, err)
+			return "", "", fmt.Errorf("s3 GetObject %s: %w", activityPath, err)
 		}
 		fileBytes, err = io.ReadAll(actOut.Body)
 		actOut.Body.Close()
 		if err != nil {
-			return "", fmt.Errorf("s3 body lesen %s: %w", activityPath, err)
+			return "", "", fmt.Errorf("s3 body lesen %s: %w", activityPath, err)
 		}
 	} else {
 		var err error
 		fileBytes, err = os.ReadFile(activityPath)
 		if err != nil {
-			return "", fmt.Errorf("activity file lesen: %w", err)
+			return "", "", fmt.Errorf("activity file lesen: %w", err)
 		}
 	}
 
 	format := importutil.DetectFormat(fileBytes, activityPath)
 	if format == "" {
-		return "", fmt.Errorf("unbekanntes Dateiformat: %s", activityPath)
+		return "", "", fmt.Errorf("unbekanntes Dateiformat: %s", activityPath)
 	}
 
 	// Datei parsen.
@@ -520,10 +627,10 @@ func restoreOne(
 		actData, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), filepath.Base(activityPath))
 	default:
 		// L53: Explicit default case prevents nil actData panic for unsupported formats.
-		return "", fmt.Errorf("unsupported format: %s", format)
+		return "", "", fmt.Errorf("unsupported format: %s", format)
 	}
 	if err != nil {
-		return "", fmt.Errorf("parse %s: %w", format, err)
+		return "", "", fmt.Errorf("parse %s: %w", format, err)
 	}
 
 	// Duplikat-Check (Tier-1).
@@ -539,11 +646,16 @@ func restoreOne(
 	if match != nil {
 		switch strategy {
 		case importer.StrategySkip:
-			return fmt.Sprintf("SKIP (duplicate, id=%s, confidence=%s)", match.ExistingActivityID, match.Confidence), nil
+			return fmt.Sprintf("SKIP (duplicate, id=%s, confidence=%s)", match.ExistingActivityID, match.Confidence), match.ExistingActivityID, nil
 
 		case importer.StrategyReplaceAll:
 			if replaceErr := importer.ReplaceActivity(ctx, db, match.ExistingActivityID, actData); replaceErr != nil {
-				return "", fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, replaceErr)
+				return "", "", fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, replaceErr)
+			}
+			// ReplaceActivity stores the file values without a check; the
+			// restore keeps the stored streams, so re-evaluate against them.
+			if _, applyErr := db.ApplyActivityTotals(ctx, match.ExistingActivityID, database.TotalsOptions{}); applyErr != nil {
+				return "", "", fmt.Errorf("apply activity totals %s: %w", match.ExistingActivityID, applyErr)
 			}
 			activityID = match.ExistingActivityID
 
@@ -554,7 +666,7 @@ func restoreOne(
 			}
 			n, enrichErr := importer.EnrichActivity(ctx, db, match.ExistingActivityID, existing, actData)
 			if enrichErr != nil {
-				return "", fmt.Errorf("enrich activity %s: %w", match.ExistingActivityID, enrichErr)
+				return "", "", fmt.Errorf("enrich activity %s: %w", match.ExistingActivityID, enrichErr)
 			}
 			activityID = match.ExistingActivityID
 			_ = n
@@ -581,6 +693,11 @@ func restoreOne(
 				return fmt.Errorf("insert activity: %w", insertErr)
 			}
 			activityID = activity.ID
+			// The activity is new in this transaction and stores no stream
+			// rows yet: the stream insert below widens a valid time range.
+			if err := database.InitNewActivityStreamTimeRangeTx(ctx, tx, activityID); err != nil {
+				return fmt.Errorf("init stream time range: %w", err)
+			}
 
 			// Register file in user_files and link back to activity.file_id.
 			// ON CONFLICT: if the row already exists (idempotent re-run), still attempt
@@ -617,7 +734,7 @@ func restoreOne(
 			return nil
 		})
 		if txErr != nil {
-			return "", txErr
+			return "", "", txErr
 		}
 
 		// Sub-Daten best-effort außerhalb TX (identisch zum normalen Importer-Pattern).
@@ -628,6 +745,13 @@ func restoreOne(
 				slog.Warn("insert streams fehlgeschlagen", "id", activityID, "error", err)
 				subErr = err
 			}
+		}
+
+		// Store the parsed totals as file values and check them against the
+		// stored stream; runs without a stream too (eligibility decides).
+		if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: importer.FileTotals(actData)}); err != nil {
+			slog.Warn("apply activity totals fehlgeschlagen", "id", activityID, "error", err)
+			subErr = err
 		}
 
 		// Track einfügen.
@@ -753,9 +877,9 @@ func restoreOne(
 	}
 
 	if subErr != nil {
-		return "PARTIAL", nil
+		return "PARTIAL", activityID, nil
 	}
-	return "OK", nil
+	return "OK", activityID, nil
 }
 
 // applyMetaUserFields updates user-editable fields on the restored activity from the .meta sidecar.

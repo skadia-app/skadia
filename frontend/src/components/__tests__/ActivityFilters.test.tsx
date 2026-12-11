@@ -44,6 +44,14 @@ describe('ActivityFilters commute modifier', () => {
     expect(filtersToApiParams(filters)).toEqual(expect.objectContaining({ liftReview: 'pending' }))
   })
 
+  it('serializes open value review filters through URL and API params', () => {
+    const filters: ActivityFilterState = { ...EMPTY_FILTERS, valueReviewOpen: true }
+
+    expect(filtersToParams(filters).get('value_review')).toBe('open')
+    expect(paramsToFilters(new URLSearchParams('value_review=open')).valueReviewOpen).toBe(true)
+    expect(filtersToApiParams(filters)).toEqual(expect.objectContaining({ valueReview: 'open' }))
+  })
+
   it('serializes country filters through URL and API params', () => {
     const filters: ActivityFilterState = { ...EMPTY_FILTERS, countryCodes: ['CH', 'IT'] }
 
@@ -94,5 +102,16 @@ describe('ActivityFilters commute modifier', () => {
     fireEvent.click(screen.getByLabelText('Liftprüfung offen'))
 
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ liftReviewPending: false }))
+  })
+
+  it('shows open value review as a direct filter option and chip', () => {
+    const onChange = renderFilters({ ...EMPTY_FILTERS, valueReviewOpen: true })
+
+    expect(screen.getByText('Wertprüfung offen')).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Filter/ })[0])
+    fireEvent.click(screen.getByLabelText('Wertprüfung offen'))
+
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ valueReviewOpen: false }))
   })
 })

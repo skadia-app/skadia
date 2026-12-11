@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -189,6 +189,10 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	maxEle = -math.MaxFloat64
 
 	for _, lap := range act.Laps {
+		// "NaN" and "Infinity" parse as floats; such values count as absent.
+		lap.TotalTimeSeconds = activityutil.FiniteValue(lap.TotalTimeSeconds)
+		lap.DistanceMeters = activityutil.FiniteValue(lap.DistanceMeters)
+		lap.MaximumSpeed = activityutil.FinitePtr(lap.MaximumSpeed)
 		totalTime += lap.TotalTimeSeconds
 		totalDistance += lap.DistanceMeters
 
@@ -270,15 +274,8 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 					sp.Lng = &lng
 				}
 
-				if pt.Altitude != nil {
-					alt := *pt.Altitude
-					sp.AltitudeM = &alt
-				}
-
-				if pt.Distance != nil {
-					dist := *pt.Distance
-					sp.DistanceM = &dist
-				}
+				sp.AltitudeM = activityutil.FinitePtr(pt.Altitude)
+				sp.DistanceM = activityutil.FinitePtr(pt.Distance)
 
 				if pt.HR != nil {
 					hr := int16(pt.HR.Value)
@@ -295,10 +292,7 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 					sp.PowerW = &v
 				}
 
-				if pt.Extension.TPX.Speed != nil {
-					spd := *pt.Extension.TPX.Speed
-					sp.SpeedMS = &spd
-				}
+				sp.SpeedMS = activityutil.FinitePtr(pt.Extension.TPX.Speed)
 
 				streams = append(streams, sp)
 			}
@@ -366,9 +360,12 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	// (activityutil.RecomputeMovingTimeForSport).
 	data.DeviceMovingTimeS = int(totalTime)
 	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(streams, sport, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+	activityutil.SetDeviceMovingTimeOrigin(data)
 
 	// Distance / Elevation
 	data.DistanceM = totalDistance
+	data.TotalsOrigins.Distance = model.OriginParserDerived
+	data.TotalsOrigins.Elevation = model.OriginParserDerived
 
 	// Apply Savitzky-Goyal filter to reduce elevation noise (GPS ±5-15m)
 	// Calculate average speed for determining filter window size
@@ -377,7 +374,7 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		avgSpeed = totalDistance / totalTime
 	}
 	if len(allElevations) > 0 {
-		elevGain, elevLoss = enrichment.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
+		elevGain, elevLoss = elevfilter.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
 	}
 
 	data.ElevationGainM = elevGain

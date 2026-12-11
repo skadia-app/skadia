@@ -2,13 +2,17 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
+import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { EditorMap } from '@/components/editor/EditorMap'
 import { TrimSplitControls } from '@/components/editor/TrimSplitControls'
+import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
+import { invalidateAfterEditApply } from '@/lib/valueCheckInvalidation'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -20,6 +24,7 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import {
   draftTrimIndices,
   isTrimOutsideSplitError,
+  isTrimStateChangedError,
   type SplitWindow,
   splitWindowIndexBounds,
 } from '@/lib/editorDraftTrim'
@@ -246,9 +251,19 @@ export default function ActivityEditorPage() {
     enabled: !!id,
   })
 
+  // Value check of the edited activity: status polling follows a split in
+  // one step, which the split controls report and invalidate.
+  const valueCheck = useActivityValueCheck(id)
+  const { data: recordingGroup } = useQuery({
+    queryKey: ['recording-group', activity?.recording_group_id],
+    queryFn: () => fetchRecordingGroup(activity!.recording_group_id!),
+    enabled: !!activity?.recording_group_id,
+    staleTime: 5 * 60 * 1000,
+  })
+
   const { data: streams = [], isLoading: streamsLoading } = useQuery({
-    queryKey: ['activity-streams', id],
-    queryFn: () => fetchActivityStreams(id!),
+    queryKey: ['activity-streams', id, 'stored'],
+    queryFn: () => fetchActivityStreams(id!, { values: 'stored' }),
     enabled: !!id,
   })
 
@@ -271,6 +286,20 @@ export default function ActivityEditorPage() {
       coordinates: gpsPoints.map(s => [s.lng!, s.lat!]),
     }
   }, [streams])
+
+  // Other value changes settle here (detail, lists, group members, parent).
+  // Splits are followed by the split controls, mounted with the track: they
+  // report the outcome and invalidate both parts, so only one toast shows.
+  useValueCheckSettle(
+    id,
+    valueCheck,
+    {
+      groupId: activity?.recording_group_id,
+      memberIds: recordingGroup?.members.map(m => m.activity_id),
+      parentId: activity?.parent_id,
+    },
+    { splitsFollowed: !!trackGeoJSON },
+  )
 
   // Saved GPS outlier timestamps from sidecar
   const savedGPSOutlierTimestamps = useMemo(
@@ -419,6 +448,18 @@ export default function ActivityEditorPage() {
     }
   }
 
+  // Applying or discarding edits rewrites the activity's window and its
+  // governed totals (file values of the value check, effective values, lists,
+  // group and parent), like a value decision.
+  function invalidateAfterEdits() {
+    if (!id) return
+    invalidateAfterEditApply(queryClient, id, {
+      groupId: activity?.recording_group_id,
+      memberIds: recordingGroup?.members.map(m => m.activity_id),
+      parentId: activity?.parent_id,
+    })
+  }
+
   // Apply edits (trigger recompute)
   async function handleApply() {
     if (!id) return
@@ -428,17 +469,14 @@ export default function ActivityEditorPage() {
       setDetectedSpikes([])
       setDetectedGPSOutliers([])
       setShowPreview(false)
-      queryClient.invalidateQueries({ queryKey: ['activity', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-streams', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
+      invalidateAfterEdits()
       await refetchSidecar()
       showStatus(t('activityEditor.status.applied'), 5000)
     } catch (err) {
-      showStatus(
-        t(
-          isTrimOutsideSplitError(err) ? 'activityEditor.status.trimOutsideSplit' : 'activityEditor.status.applyFailed',
-        ),
-      )
+      let key = 'activityEditor.status.applyFailed'
+      if (isTrimOutsideSplitError(err)) key = 'activityEditor.status.trimOutsideSplit'
+      else if (isTrimStateChangedError(err)) key = 'activityEditor.status.trimStateChanged'
+      showStatus(t(key))
     } finally {
       setIsApplying(false)
     }
@@ -460,9 +498,7 @@ export default function ActivityEditorPage() {
       await refetchSidecar()
       didInitTrim.current = false
       // Discarding a trim rebuilds the activity's values from the whole recording.
-      queryClient.invalidateQueries({ queryKey: ['activity', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-streams', id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
+      invalidateAfterEdits()
       showStatus(t('activityEditor.status.resetDone'))
     } catch {
       showStatus(t('activityEditor.status.resetFailed'))
@@ -585,7 +621,7 @@ export default function ActivityEditorPage() {
           showMoreEdit={false}
           onClose={() => setQuickEditOpen(false)}
           onSaved={updated => {
-            queryClient.setQueryData(['activity', activity.id], updated)
+            setActivityDetail(queryClient, activity.id, updated)
           }}
         />
       )}
@@ -644,6 +680,7 @@ export default function ActivityEditorPage() {
             onModeChange={setTrimSplitMode}
             sectionRef={splitSectionRef}
             initialMode={searchParams.get('section') === 'split' ? 'split' : 'trim'}
+            valueCheck={valueCheck}
           />
         </div>
       )}

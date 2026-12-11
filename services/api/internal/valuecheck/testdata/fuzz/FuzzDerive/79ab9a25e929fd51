@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("00000001000\xff000010")
+byte('\x00')
+float64(1234.5)

@@ -168,10 +168,15 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		IsIndoor:       req.IsIndoor,
 		IsVirtual:      req.IsVirtual,
 		IsManualEntry:  true,
-		FileHash:       hashStr,
-		FileFormat:     "manual",
-		OriginalName:   "manual.json",
-		Source:         "manual",
+		TotalsOrigins: model.TotalsOrigins{
+			Distance:   model.OriginParserDerived,
+			Elevation:  model.OriginParserDerived,
+			MovingTime: model.OriginParserDerived,
+		},
+		FileHash:     hashStr,
+		FileFormat:   "manual",
+		OriginalName: "manual.json",
+		Source:       "manual",
 	}
 	if req.WorkoutFeel != nil {
 		data.WorkoutFeel = *req.WorkoutFeel

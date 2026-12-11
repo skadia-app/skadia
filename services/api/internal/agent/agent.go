@@ -40,6 +40,8 @@ type Config struct {
 	FirstStep string
 	// Now returns the current time for the turn context; nil uses time.Now.
 	Now func() time.Time
+	// TrustStore holds write-trust levels; nil makes every write ask.
+	TrustStore TrustStore
 }
 
 type Agent struct {
@@ -53,6 +55,7 @@ type Agent struct {
 	streamChat     ChatStreamFunc
 	firstStep      string
 	now            func() time.Time
+	trustStore     TrustStore
 }
 
 func New(cfg Config) *Agent {
@@ -67,6 +70,7 @@ func New(cfg Config) *Agent {
 		streamChat:     cfg.StreamChat,
 		firstStep:      normalizeFirstStep(cfg.FirstStep),
 		now:            cfg.Now,
+		trustStore:     cfg.TrustStore,
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -127,6 +131,13 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 
 	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Code: CodeAnalyze, Step: ThinkingAnalyze}); err != nil {
 		return err
+	}
+
+	trust := NewWriteTrustTurn(a.trustStore, req.UserID, req.SessionID, cfg)
+	// Earlier turns of the history (and the tool results replayed from them)
+	// put their tool results in front of the model again.
+	if a.historyHasForeignText(req.History) {
+		trust.MarkForeignContent(ctx)
 	}
 
 	// The system message is set from the exposure before every step.
@@ -288,7 +299,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				continue
 			}
 			executedRegistryTool = true
-			resultText, stop, execErr := a.executeToolCall(ctx, req, call, hops+1, sink, exposure)
+			resultText, stop, execErr := a.executeToolCall(ctx, req, call, hops+1, sink, exposure, trust)
 			if execErr != nil && resultText == "" {
 				resultText = safeToolErrorSummary(execErr)
 			}
@@ -611,7 +622,7 @@ func estimatedRequestTokens(messages []conversationMessage, tools []llmwire.Tool
 // executable; a visible tool that is not loaded gets a hint to load it.
 // step numbers the turn's steps with registry calls from 1; it is stored
 // with the call for replay.
-func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState) (string, bool, error) {
+func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState, trust *WriteTrustTurn) (string, bool, error) {
 	args := json.RawMessage(call.Args)
 	if len(strings.TrimSpace(string(args))) == 0 {
 		args = json.RawMessage(`{}`)
@@ -619,7 +630,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	allowedTools := exposure.allowedNames()
 	if !slices.Contains(allowedTools, call.Name) {
 		resultText := exposure.notLoadedMessage(call.Name)
-		event := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText, ToolStep: step}
+		event := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText, ToolStep: step, NotExecuted: true}
 		if exposure.replayAllowed(call.Name) {
 			event.ModelArgs, event.ModelResult = args, resultText
 		}
@@ -649,7 +660,15 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		AllowedTools: allowedTools,
 		EnforceTools: true,
 		IsAdmin:      req.IsAdmin,
+		ChoiceStep:   exposure.choosing,
+		WriteTrust:   trust,
 	}, sink)
+	// The call reached the runtime: whatever it returns, an error included,
+	// can carry third-party text. Mark it before the result goes to the
+	// model and before any later write of this turn is decided.
+	if a.resultHasForeignText(call.Name, args) {
+		trust.MarkForeignContent(ctx)
+	}
 	if result.AskUser {
 		question := result.Question
 		if question == "" {
@@ -682,6 +701,43 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		return "", false, sendErr
 	}
 	return resultText, false, err
+}
+
+// resultHasForeignText reports whether a registry tool result can carry
+// third-party text. Without a classifying runtime every result counts.
+func (a *Agent) resultHasForeignText(toolName string, args json.RawMessage) bool {
+	if isMetaTool(toolName) {
+		return false
+	}
+	classifier, ok := a.tools.(ForeignTextClassifier)
+	if !ok {
+		return true
+	}
+	return classifier.ResultHasForeignText(toolName, args)
+}
+
+// historyHasForeignText reports whether a stored tool call of the history
+// can have put third-party text in front of the model. Calls stored as not
+// executed are skipped; every other stored call counts, an error result
+// included, like a live call (see executeToolCall).
+// ToolCalls already holds every stored call; ToolSteps is scanned as well
+// as a fail-closed safety net (see ChatHistoryMessage).
+func (a *Agent) historyHasForeignText(history []ChatHistoryMessage) bool {
+	for _, item := range history {
+		for _, call := range item.ToolCalls {
+			if !call.NotExecuted && a.resultHasForeignText(call.Tool, call.Args) {
+				return true
+			}
+		}
+		for _, step := range item.ToolSteps {
+			for _, call := range step {
+				if !call.NotExecuted && a.resultHasForeignText(call.Tool, call.Args) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // notExecutedToolResult is the tool result of a registry call over the
@@ -744,7 +800,7 @@ func (a *Agent) reportNotExecutedToolCall(req ChatRequest, call pendingToolCall,
 		args = json.RawMessage(`{}`)
 	}
 	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
-	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult, ToolStep: step}
+	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult, ToolStep: step, NotExecuted: true}
 	if exposure.replayAllowed(call.Name) {
 		callEvent.ModelArgs = args
 		resultEvent.ModelResult = notExecutedToolResult

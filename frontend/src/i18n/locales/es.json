@@ -277,7 +277,7 @@
       "loadFailed": "Error al cargar la cola."
     },
     "page": {
-      "title": "Por revisar",
+      "title": "Importaciones sin resolver",
       "description": "Revisa, asigna o descarta archivos importados que requieren intervención manual."
     }
   },
@@ -363,10 +363,12 @@
   "activities": {
     "export": {
       "label": "Exportar",
+      "originalFilesZip": "Archivos originales (ZIP)",
+      "skippedWarning_one": "{{count}} actividad no se exportó (sin archivo original o no exportable). Los detalles están en missing.txt dentro del ZIP.",
+      "skippedWarning_other": "{{count}} actividades no se exportaron (sin archivo original o no exportables). Los detalles están en missing.txt dentro del ZIP.",
       "originalFiles": "archivos originales",
       "loading": "Cargando...",
-      "download": "Descargar",
-      "downloadZip": "Descargar como ZIP"
+      "download": "Descargar"
     },
     "openTabsDialog": {
       "title_one": "Abrir 1 actividad",
@@ -1260,13 +1262,18 @@
       "geodataRebuildDerived": "Reconstruir datos derivados",
       "geodataChangeArea": "Cambio de zona programado",
       "activityDerivedRefresh": "Actualizar datos de equipo y remontes",
-      "geodataOfflineMap": "Mapa sin conexión"
+      "geodataOfflineMap": "Mapa sin conexión",
+      "valueCheck": "Comprobación de valores",
+      "streamRecompute": "Recálculo de los datos del recorrido",
+      "valueTransition": "Cambio de valor",
+      "valueBulk": "Modificación masiva de valores"
     },
     "status": {
       "running": "En ejecución",
       "completed": "Completado",
       "failed": "Error",
-      "unknownCode": "Estado desconocido"
+      "unknownCode": "Estado desconocido",
+      "cancelled": "Cancelado"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1323,7 +1330,8 @@
       "dataImportHealth": "Importando datos de salud",
       "dataImportPhase": "Importando fase {{phase}}",
       "generic": "Procesando",
-      "unknownCode": "Fase desconocida"
+      "unknownCode": "Fase desconocida",
+      "valueCheckPreview": "Vista previa"
     },
     "segmentEntity": "Segmento \"{{name}}\"",
     "segmentFallback": "Segmento",
@@ -2739,7 +2747,6 @@
     "movingTime": "Tiempo en movimiento",
     "ascent": "Ascenso",
     "descent": "Descenso",
-    "demCorrectedElevation": "Altitud corregida mediante DEM",
     "avgPace": "Pace medio",
     "bestPace": "Mejor pace",
     "avgSpeed": "Velocidad media",
@@ -3625,7 +3632,8 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (archivos originales)",
       "downloadOriginal": "Descargar original",
-      "exportAs": "Exportar como {{format}}"
+      "downloadOriginalFormat": "Archivo original ({{format}})",
+      "exportAsCorrected": "Exportar como {{format}} (con correcciones)"
     },
     "reprocessTitle": "Recalcular actividad",
     "recomputing": "Recalculando...",
@@ -3649,7 +3657,8 @@
       "smoothingFailed": "Error al suavizar",
       "restoreSuccess": "Datos de track restaurados desde el archivo original",
       "restoreFailed": "Restablecimiento fallido"
-    }
+    },
+    "valueSources": "Corregir valores…"
   },
   "importsPage": {
     "title": "Importación de datos",
@@ -3664,7 +3673,7 @@
       "tablistAria": "Vistas de importación",
       "views": {
         "import": "Importar",
-        "review": "Por revisar",
+        "review": "Sin resolver",
         "queue": "Cola",
         "history": "Historial"
       },
@@ -3741,7 +3750,7 @@
       "pagination": "{{start}}–{{end}} de {{total}} entradas",
       "hideError": "Ocultar mensaje de error",
       "showError": "Mostrar mensaje de error",
-      "reviewTitle": "Por revisar",
+      "reviewTitle": "Importaciones sin resolver",
       "reviewDescription": "Revisa los archivos importados que requieren trabajo manual, asígnalos o descártalos.",
       "fileImportTitle": "Importar archivos",
       "fileImportDescription": "Sube FIT, GPX, TCX, imágenes y PDF directamente.",
@@ -4001,6 +4010,11 @@
       "running_form": {
         "label": "Análisis de running form",
         "description": "Recalcular Duty Factor, Vertical Ratio y Fatigue Index."
+      },
+      "value_check": {
+        "label": "Comprobar valores del dispositivo",
+        "description": "Comprueba la distancia, el desnivel y el tiempo en movimiento para detectar valores del dispositivo poco plausibles, sin volver a leer los archivos. Primero ves una vista previa; tus propias decisiones no cambian.",
+        "heading": "Comprobación de valores"
       }
     }
   },
@@ -4067,36 +4081,6 @@
         "routeAdded": "Trayecto recurrente añadido",
         "routeAlreadyExists": "La ruta ya existe en la regla de trayecto",
         "createFailed": "Error al crear la regla"
-      }
-    },
-    "dataCorrections": {
-      "title": "Correcciones de datos",
-      "elevation": "Altitud",
-      "distance": "Distancia",
-      "source": "Fuente",
-      "device": "Dispositivo",
-      "applyDemTitle": "Corregir altitud mediante raster DEM (EEA-10)",
-      "applyDem": "Aplicar corrección DEM",
-      "resetElevationTitle": "Restaurar valores de altitud GPS desde el archivo original",
-      "resetToGps": "Restablecer a GPS",
-      "computeDistanceTitle": "Recalcular distancia desde el track GPS mediante Haversine",
-      "computeFromGps": "Calcular desde GPS",
-      "resetDistanceTitle": "Restaurar la distancia original desde el archivo de actividad",
-      "reset": "Restablecer",
-      "toasts": {
-        "elevationCorrectionStarted": "Corrección de altitud DEM iniciada",
-        "elevationCorrectionMessage": "La altitud se está corrigiendo en segundo plano.",
-        "elevationCorrectionFailed": "Error en la corrección DEM",
-        "elevationResetStarted": "Restableciendo altitud",
-        "elevationResetMessage": "Los valores de altitud GPS se están restaurando desde el archivo original.",
-        "elevationResetFailed": "Error al restablecer la altitud",
-        "distanceCorrectionStarted": "Corrección de distancia iniciada",
-        "distanceCorrectionMessage": "La distancia se está recalculando desde el track GPS.",
-        "distanceCorrectionFailed": "Error en la corrección de distancia",
-        "distanceResetStarted": "Restableciendo distancia",
-        "distanceResetMessage": "Se está restaurando la distancia original del archivo.",
-        "distanceResetFailed": "Error al restablecer la distancia",
-        "retry": "Vuelve a intentarlo."
       }
     },
     "radarSummary": {
@@ -6911,6 +6895,57 @@
         "saved": "Modelo de chat guardado",
         "saveFailed": "No se pudo guardar el modelo de chat"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Cambios sin preguntar",
+      "description": "Elige cuándo puede el asistente hacer cambios directamente, sin que confirmes cada uno. El ajuste se aplica por modelo de chat.",
+      "loadError": "No se pudo cargar el ajuste.",
+      "noModel": "No hay ningún modelo de chat configurado. Cuando haya uno disponible, podrás elegir aquí cuánta confianza darle.",
+      "levelLegend": "Nivel para el modelo {{model}}",
+      "levelNotAllowed": "No permitido en esta instancia",
+      "maxLevel": "Nivel máximo que permite esta instancia: {{level}}",
+      "effectiveLevel": "Vigente ahora: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Preguntar siempre",
+          "description": "Antes de cada cambio ves una vista previa y lo confirmas tú."
+        },
+        "auto_single": {
+          "label": "Cambios individuales automáticos",
+          "description": "Los cambios en un solo elemento se ejecutan sin preguntar. Eliminar, cambiar varios elementos y las reglas para datos futuros siguen preguntando."
+        },
+        "auto_all": {
+          "label": "Todos los cambios automáticos",
+          "description": "Los cambios habilitados se ejecutan sin preguntar, también las eliminaciones. Las acciones cuyo alcance no se conoce de antemano (por ejemplo, fusionar etiquetas o aplicar una regla con efecto retroactivo) y los cambios en más de 25 elementos siguen preguntando. Lo confirmas una vez al activarlo."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Esta instancia permite como máximo «{{level}}». Un nivel superior solo es posible si un administrador sube el límite.",
+        "foreign_content": "En esta sesión el asistente ha leído textos escritos por terceros. Por eso vuelve a preguntar por cada cambio hasta el final de la sesión."
+      },
+      "models": {
+        "title": "Modelos guardados",
+        "empty": "No hay ningún nivel guardado para ningún modelo. Los modelos nuevos empiezan siempre con «Preguntar siempre».",
+        "active": "activo",
+        "remove": "Quitar",
+        "removeAria": "Quitar {{model}} de la lista"
+      },
+      "dialog": {
+        "title": "¿Ejecutar todos los cambios automáticamente?",
+        "intro": "El asistente con el modelo {{model}} podrá entonces ejecutar los cambios habilitados sin tu confirmación.",
+        "pointDelete": "Esto incluye los cambios que eliminan datos, siempre que su alcance se conozca de antemano.",
+        "pointLimits": "Hay límites: como máximo 5 cambios automáticos por mensaje. Los cambios en más de 25 elementos y las acciones cuyo alcance no se conoce de antemano (por ejemplo, fusionar etiquetas o aplicar una regla con efecto retroactivo) siempre preguntan.",
+        "pointForeign": "Si el asistente ha leído textos de terceros (por ejemplo de documentos o fotos), vuelve a preguntar hasta el final de la sesión.",
+        "pointUndo": "Solo puedes deshacer los cambios a mano. Aquí puedes restablecer el nivel en cualquier momento.",
+        "confirm": "Permitir todo automáticamente"
+      },
+      "toasts": {
+        "saveFailed": "No se pudo guardar el nivel",
+        "removeFailed": "No se pudo quitar el modelo",
+        "instanceLimit": "Esta instancia no permite este nivel",
+        "modelChanged": "El modelo de chat ha cambiado. Los ajustes se han vuelto a cargar. Elige de nuevo el nivel.",
+        "modelUnavailable": "No hay ningún modelo de chat configurado"
+      }
     }
   },
   "adminUsers": {
@@ -7234,6 +7269,29 @@
       "evalPassed": "El modelo alternativo \"{{model}}\" superó la evaluación y está aprobado para usuarios.",
       "evalFailed": "La evaluación de \"{{model}}\" falló.",
       "evalFailedWithCases": "La evaluación de \"{{model}}\" falló ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Cambios automáticos en el chat",
+      "description": "Define el nivel máximo hasta el que los usuarios pueden permitir al asistente hacer cambios sin preguntar. Los usuarios no pueden superar el nivel definido aquí.",
+      "loadError": "No se pudo cargar el límite.",
+      "saveFailed": "No se pudo guardar el límite.",
+      "saved": "Guardado.",
+      "defaultBadge": "(predeterminado)",
+      "defaultHint": "Sin un ajuste propio se aplica el valor predeterminado: {{level}}. Si bajas el límite, se aplica de inmediato, también a los usuarios que ya eligieron un nivel superior. Si más tarde lo vuelves a subir, vuelve a aplicarse un nivel superior elegido antes.",
+      "levels": {
+        "ask": {
+          "label": "Sin cambios automáticos",
+          "description": "El asistente siempre pregunta. Los usuarios no pueden activar ninguna automatización."
+        },
+        "auto_single": {
+          "label": "Cambios individuales automáticos",
+          "description": "Los usuarios pueden dejar que los cambios en un solo elemento se ejecuten sin preguntar."
+        },
+        "auto_all": {
+          "label": "Todos los cambios automáticos",
+          "description": "Los usuarios también pueden dejar que se ejecuten sin preguntar los cambios habilitados, incluidas las eliminaciones. Las acciones cuyo alcance no se conoce de antemano y los cambios en más de 25 elementos siguen preguntando."
+        }
+      }
     }
   },
   "chatPage": {
@@ -7248,7 +7306,8 @@
       "sendFailed": "No se pudo enviar",
       "streamingUnavailable": "Streaming no disponible",
       "assistantError": "Error del Assistant",
-      "connectionError": "Error de conexión"
+      "connectionError": "Error de conexión",
+      "sessionTrustFailed": "No se pudo cambiar el ajuste de esta sesión"
     },
     "inline": {
       "abortedBracket": "(Interrumpido)",
@@ -7271,7 +7330,12 @@
       "none": "Sin sesión",
       "empty": "Sin sesiones",
       "delete": "Eliminar sesión",
-      "new": "Nueva"
+      "new": "Nueva",
+      "trust": {
+        "active": "Cambios individuales de esta sesión sin preguntar",
+        "paused": "Cambios individuales sin preguntar en pausa: se leyeron textos de terceros",
+        "disable": "Desactivar"
+      }
     },
     "input": {
       "placeholder": "Pregúntame algo…",
@@ -7477,6 +7541,33 @@
         "description": {
           "empty": "Evento de mantenimiento"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmado automáticamente",
+        "showPreview": "Mostrar vista previa",
+        "hidePreview": "Ocultar vista previa",
+        "sources": {
+          "auto_single": "Base: nivel «Cambios individuales automáticos» para este modelo",
+          "auto_all": "Base: nivel «Todos los cambios automáticos» para este modelo",
+          "auto_session": "Base: ajuste de esta sesión («cambios individuales sin preguntar»)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Ejecutar los cambios individuales de esta sesión sin preguntar",
+        "hint": "Vale para el modelo actual y solo para cambios en un único elemento. Este cambio lo confirmas igualmente tú.",
+        "instanceLimit": "Esta instancia no permite cambios automáticos.",
+        "modelChanged": "El modelo de chat ha cambiado. El ajuste no se ha aplicado.",
+        "failed": "No se pudo guardar el ajuste."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La confirmación automática no está activada para este modelo.",
+        "instance_limit": "Se te pregunta porque esta instancia no permite cambios automáticos.",
+        "foreign_content": "Se te pregunta porque en esta sesión el asistente ha leído textos de terceros (por ejemplo de documentos, fotos o mapas). Por eso pregunta por cada cambio hasta el final de la sesión.",
+        "choice_step": "Se te pregunta porque el asistente propuso este cambio ya en el primer paso, antes de haber elegido sus herramientas. En este paso siempre pregunta.",
+        "not_single_object": "Se te pregunta porque solo los cambios en un único elemento se ejecutan sin preguntar. Eliminar y los cambios de gran alcance siempre preguntan.",
+        "object_limit": "Se te pregunta porque este cambio afecta a más de 25 elementos o su alcance no se conoce de antemano.",
+        "message_limit": "Se te pregunta porque ya se han ejecutado 5 cambios automáticamente para este mensaje.",
+        "unavailable": "Se te pregunta porque ahora mismo no se pudo leer el ajuste de cambios automáticos."
       }
     },
     "toolCard": {
@@ -7670,7 +7761,8 @@
       "to": "Hasta",
       "countries": "Países",
       "reset": "Restablecer filtros",
-      "removeFilter": "Quitar filtro: {{label}}"
+      "removeFilter": "Quitar filtro: {{label}}",
+      "valueReviewOpen": "Comprobación de valores abierta"
     },
     "lifts": {
       "title": "Trayectos en remonte",
@@ -8507,6 +8599,7 @@
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
       "trimOutsideSplit": "El recorte va más allá de la división. Elige el inicio y el fin dentro de esta parte de la actividad.",
+      "trimStateChanged": "La actividad acaba de cambiar. Aplica los cambios de nuevo.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
@@ -8651,8 +8744,13 @@
         "documentReviewDescription": "Revisar y confirmar equipo detectado en facturas",
         "fusionTitle": "Candidatos Fusion",
         "fusionDescription": "Detectar y fusionar actividades de varios dispositivos",
-        "reviewTitle": "Por revisar",
+        "reviewTitle": "Importaciones sin resolver",
         "reviewDescription": "Revisar, asignar o descartar archivos importados que necesitan trabajo manual",
+        "valuesTitle": "Valores del dispositivo",
+        "valuesDescription": "Comprobar y corregir la distancia, el desnivel y el tiempo en movimiento",
+        "valuesOpen_one": "{{count}} aviso abierto",
+        "valuesOpen_other": "{{count}} avisos abiertos",
+        "valuesNone": "Ningún aviso abierto",
         "tasksTitle": "Tareas programadas",
         "tasksDescription": "Ver, cambiar y ejecutar al momento tus reprocesamientos programados y periódicos"
       }
@@ -8813,8 +8911,6 @@
       "configuredFields_other": "{{count}} campos configurados",
       "merging": "Fusion en curso...",
       "merge": "Fusionar",
-      "setPrimaryQuestion": "¿Establecer el resultado fusionado como actividad primaria del grupo?",
-      "setPrimaryYes": "Sí, establecer como primaria",
       "fieldTable": {
         "headers": {
           "field": "Campo",
@@ -8854,9 +8950,7 @@
         "completedTitle": "Fusion completada",
         "completedMessage": "La actividad se fusionó correctamente.",
         "failedTitle": "Fusion fallida",
-        "primarySetTitle": "Actividad primaria establecida",
-        "primarySetMessage": "La actividad fusionada ahora es primaria para el grupo.",
-        "primarySetFailedTitle": "No se pudo establecer como primaria"
+        "primarySetMessage": "La actividad fusionada ahora es primaria para el grupo."
       }
     },
     "recordingGroup": {
@@ -10095,6 +10189,384 @@
         "label": "Desplazamiento",
         "description": "Se aplica automáticamente para desplazamientos detectados."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distancia",
+      "elevation": "Desnivel",
+      "movingTime": "Tiempo en movimiento"
+    },
+    "source": {
+      "file": "Valor importado",
+      "fileDevice": "Valor importado (del dispositivo)",
+      "fileUnknown": "Valor importado desconocido (corregido antes de la comprobación de valores)",
+      "gps": "Grabación GPS",
+      "recordingElevation": "Altitud grabada",
+      "recordingMovingTime": "Calculado a partir de la grabación",
+      "group": "Valor de la grabación asociada",
+      "dem": "Modelo de elevación (DEM)",
+      "unknownCode": "Fuente desconocida"
+    },
+    "fileOrigin": {
+      "device_session": "Indicado por el dispositivo de grabación",
+      "parser_derived": "Calculado a partir de los puntos grabados",
+      "stream_min": "Reducido según los datos de movimiento",
+      "platform": "Tomado de la plataforma de origen",
+      "edited": "Modificado manualmente",
+      "unknown": "Origen desconocido"
+    },
+    "movingMethod": {
+      "displacement": "a partir del cambio de posición",
+      "device_speed": "a partir de la velocidad del dispositivo"
+    },
+    "quality": {
+      "good": "Buena",
+      "fair": "Media",
+      "poor": "Baja"
+    },
+    "qualityReason": {
+      "no_gps": "Ningún punto GPS utilizable",
+      "gps_coverage_low": "El GPS cubre menos del 90 % del tiempo",
+      "large_gaps": "Hueco sin puntos GPS de más de 10 minutos",
+      "gps_rejected_high": "Muchos puntos GPS descartados como atípicos",
+      "gps_bridged": "Tramos largos unidos en línea recta sobre huecos del GPS",
+      "gps_misses_movement": "El dispositivo contó un movimiento que el GPS no registró",
+      "stationary_heavy": "Al menos la mitad del tiempo parado",
+      "altitude_gps_only": "La altitud procede probablemente del GPS",
+      "altitude_source_unknown": "No se puede determinar el origen de la altitud",
+      "altitude_steps": "Saltos de altitud sin movimiento correspondiente",
+      "altitude_start_drift": "La altitud deriva durante los primeros minutos",
+      "altitude_ambiguous": "Dos series de altitud con las mismas marcas de tiempo",
+      "altitude_coverage_low": "La altitud cubre menos del 90 % del tiempo o tiene un hueco de más de 10 minutos",
+      "altitude_group_conflict": "La altitud contradice las demás grabaciones de la misma actividad",
+      "window_mismatch": "La grabación no coincide con el período de la actividad",
+      "moving_time_device_speed": "Derivado de la velocidad del dispositivo",
+      "unknownCode": "Nota desconocida"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}}: corrección automática, {{from}} → {{to}}",
+        "deviceRule": "{{metric}}: corrección por regla del dispositivo, {{from}} → {{to}}",
+        "hint": "{{metric}} parece poco plausible: {{from}}, sugerencia {{to}}",
+        "hintNoSuggestion": "{{metric}} parece poco plausible: {{from}}",
+        "fallback": "{{metric}}: la fuente elegida no está disponible, se aplica el valor importado",
+        "pending": "{{metric}}: cambio en curso …",
+        "failed": "{{metric}}: no se pudo realizar el cambio",
+        "split": "Dividiendo la actividad …",
+        "splitFailedBefore": "Error al dividir, la actividad no ha cambiado",
+        "splitFailedAfter": "Actividad dividida, pero no se pudo volver a aplicar el modelo de elevación a la parte 1",
+        "preliminary": "{{metric}}: aún sin comprobar, {{from}} parece poco plausible, sugerencia {{to}}",
+        "preliminaryNoSuggestion": "{{metric}}: aún sin comprobar, {{from}} parece poco plausible"
+      },
+      "actions": {
+        "confirm": "Confirmar",
+        "undo": "Deshacer",
+        "apply": "Aplicar",
+        "ignore": "Ignorar",
+        "retry": "Reintentar",
+        "reapplyDem": "Volver a aplicar el modelo de elevación",
+        "openEditor": "Abrir en el editor",
+        "refreshStatus": "Actualizar estado",
+        "openPart2": "Abrir la parte 2",
+        "dismiss": "Ocultar",
+        "applySuggestion": "Aplicar la sugerencia"
+      },
+      "liftIncluded": "Los valores incluyen el tramo en remonte; los indicadores de arriba descuentan {{lift}}.",
+      "liftIncludedElevation": "Los valores incluyen el ascenso y el descenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso y {{descent}} de descenso.",
+      "liftIncludedAscent": "Los valores incluyen el ascenso en remonte; los indicadores de arriba descuentan {{ascent}} de ascenso.",
+      "liftIncludedDescent": "Los valores incluyen el descenso en remonte; los indicadores de arriba descuentan {{descent}} de descenso.",
+      "started": "{{metric}}: cambio en curso en segundo plano.",
+      "revertOpenNote_one": "El aviso sigue abierto; puedes aplicar o ignorar la sugerencia más tarde.",
+      "revertOpenNote_other": "Los avisos siguen abiertos; puedes aplicar o ignorar las sugerencias más tarde.",
+      "lossLine": "Descenso: {{from}} → {{to}}",
+      "preliminaryNote": "Valoración provisional: la actividad aún no se ha comprobado, por eso este aviso no cuenta como abierto en ningún sitio. Puedes comprobarla en Taller → Reprocesar → Comprobación de valores."
+    },
+    "reason": {
+      "dist_lower_bound": "La distancia importada ({{file_value}}) es menor que la línea recta a lo largo de la grabación ({{lower_bound_m}}).",
+      "dist_frozen": "El contador de distancia se quedó parado durante {{frozen_points}} puntos grabados mientras la posición cambiaba {{frozen_distance_m}}.",
+      "elev_gain": "El desnivel positivo importado ({{file_value}}) es inferior al mínimo que indica la grabación ({{elev_bound_m}}); mayor subida entre dos puntos: {{max_rise_m}}.",
+      "elev_loss": "El desnivel negativo importado ({{file_value}}) es inferior al mínimo que indica la grabación ({{elev_bound_m}}); mayor bajada entre dos puntos: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "El tiempo en movimiento importado ({{file_value}}) supera la duración total de la grabación ({{elapsed_s}}).",
+      "moving_below_recording": "El tiempo en movimiento importado ({{file_value}}) es mucho menor que el calculado a partir de la grabación ({{candidate_value}}).",
+      "dist_differs": "La distancia importada ({{file_value}}) difiere de la distancia GPS ({{candidate_value}}).",
+      "dist_group_evidence": "La distancia importada ({{file_value}}) difiere de la de la grabación simultánea ({{sibling_value}}).",
+      "elev_gain_differs": "El desnivel positivo importado ({{file_value}}) difiere del valor grabado ({{candidate_value}}).",
+      "elev_gain_differsBand": "El desnivel positivo importado ({{file_value}}) difiere del valor grabado, que está entre {{candidate_value}} y {{band_upper_value}}.",
+      "elev_loss_differs": "El desnivel negativo importado ({{file_value}}) difiere del valor grabado ({{candidate_value}}).",
+      "elev_group_evidence": "El desnivel positivo importado ({{file_value}}) difiere del de la grabación simultánea ({{sibling_value}}).",
+      "elev_loss_differsBand": "El desnivel negativo importado ({{file_value}}) difiere del valor grabado, que está entre {{candidate_value}} y {{band_upper_value}}.",
+      "moving_differs": "El tiempo en movimiento importado ({{file_value}}) difiere del calculado a partir de la grabación ({{candidate_value}}).",
+      "source_unavailable": "La fuente elegida no está disponible para esta actividad; se aplica el valor importado.",
+      "dem_unavailable": "El modelo de elevación no está disponible para esta actividad; se aplica el valor importado.",
+      "migrated": "Tomado de una corrección anterior.",
+      "unknownCode": "El valor parece poco plausible."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "El modelo de elevación no está disponible en este servidor.",
+      "no_gps": "La actividad no tiene datos GPS.",
+      "coverage_partial": "El modelo de elevación no cubre todo el recorrido.",
+      "source_unavailable": "La fuente elegida ya no está disponible.",
+      "not_applicable": "No aplicable a esta actividad.",
+      "no_original_file": "Falta el archivo original.",
+      "parse_failed": "No se pudo leer el archivo original.",
+      "unsupported": "Este cambio no es compatible.",
+      "split_invalid": "La actividad ya no permite dividir en este punto.",
+      "unknownCode": "No se pudo realizar el cambio."
+    },
+    "demReason": {
+      "capability_unavailable": "El modelo de elevación no está configurado en este servidor.",
+      "not_checked": "Aún no comprobado.",
+      "no_gps": "Sin datos GPS.",
+      "no_original_file": "Falta el archivo original.",
+      "coverage_partial": "Modelo de elevación no cargado por completo para esta región ({{pct}} %)",
+      "coverage_none": "No hay ningún modelo de elevación cargado para esta región.",
+      "unknownCode": "El modelo de elevación no está disponible."
+    },
+    "selector": {
+      "recordingRequiresSwitchBack": "Se restablece la altitud grabada; el modelo de elevación se elimina.",
+      "demValueAfterApply": "El valor se conoce una vez aplicado el modelo.",
+      "groupMember": "Grabación asociada",
+      "splitPending": "El desnivel cambia cuando termina la división.",
+      "applyDem": "Aplicar el modelo de elevación",
+      "applyRecording": "Restaurar la altitud grabada",
+      "ownChoice": "Has elegido tú esta fuente.",
+      "useAutomatic": "Elegir automáticamente",
+      "confirmed": {
+        "auto": "Corregido automáticamente · confirmado",
+        "deviceRule": "Corregido por una regla del dispositivo · confirmado"
+      },
+      "nothingToChoose": "Todos los valores proceden de la importación. No hay otra fuente que elegir ni avisos."
+    },
+    "derived": {
+      "charts_one": "Gráficos: {{fields}} sigue la fuente elegida.",
+      "charts_other": "Gráficos: {{fields}} siguen la fuente elegida.",
+      "laps_one": "Vueltas: {{fields}} sigue la fuente elegida.",
+      "laps_other": "Vueltas: {{fields}} siguen la fuente elegida.",
+      "field": {
+        "distance_m": "Distancia",
+        "speed_ms": "Velocidad",
+        "grade_pct": "Pendiente",
+        "gap_speed_ms": "Ritmo ajustado a la pendiente",
+        "vertical_speed_ms": "Velocidad vertical",
+        "ascent_rate_ms": "Velocidad de ascenso"
+      }
+    },
+    "marker": {
+      "hint": "El valor parece poco plausible",
+      "fallback": "Fuente elegida no disponible",
+      "auto": "Corrección automática",
+      "deviceRule": "Corrección por regla del dispositivo",
+      "preliminary": "Aún sin comprobar: el valor parece poco plausible"
+    },
+    "summary": {
+      "hints_one": "{{count}} valor parece poco plausible",
+      "hints_other": "{{count}} valores parecen poco plausibles",
+      "fallback_one": "{{count}} fuente elegida no disponible",
+      "fallback_other": "{{count}} fuentes elegidas no disponibles",
+      "auto_one": "{{count}} valor corregido automáticamente",
+      "auto_other": "{{count}} valores corregidos automáticamente",
+      "deviceRule_one": "{{count}} valor corregido por regla del dispositivo",
+      "deviceRule_other": "{{count}} valores corregidos por regla del dispositivo",
+      "recompute": "Actualizando los valores …",
+      "review": "Revisar",
+      "preliminary_one": "{{count}} valor parece poco plausible (aún sin comprobar)",
+      "preliminary_other": "{{count}} valores parecen poco plausibles (aún sin comprobar)"
+    },
+    "parts": {
+      "title_one": "{{count}} parte de esta actividad tiene una comprobación de valores abierta",
+      "title_other": "{{count}} partes de esta actividad tienen comprobaciones de valores abiertas",
+      "kind": {
+        "multisportChild": "Disciplina multideporte",
+        "groupSecondary": "Otro dispositivo",
+        "groupSecondaryChild": "Disciplina de otro dispositivo",
+        "fusionSource": "Origen de fusión"
+      }
+    },
+    "recomputePending": "Se están actualizando los valores de la actividad …",
+    "pollingStopped": "El estado ya no se actualiza automáticamente",
+    "deviceRule": {
+      "offerStrict": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo?",
+      "offerStrictElevation": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo cuando una segunda fuente la respalde (un contador de distancia que se quedó parado u otro dispositivo que grabó la misma actividad)?",
+      "offerStrictMovingTime": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo cuando la respalde un contador de distancia que se quedó parado o el tiempo en movimiento supere la duración total de la grabación?",
+      "offerTrust": "¿Confiar a partir de ahora en los valores importados de este dispositivo?",
+      "replacesRule": "Esto sustituye la regla actual del dispositivo para este valor ({{current}}).",
+      "accept": "Crear regla",
+      "dismiss": "No, gracias",
+      "created": "Regla del dispositivo guardada",
+      "deleted": "Regla del dispositivo eliminada",
+      "applyTitle": "Aplicar la regla a las actividades existentes",
+      "applyConfirm": "Aplicar",
+      "applyRunning": "Comprobando actividades …",
+      "applyDone": "La regla se ha aplicado.",
+      "applyBusy": "Ya hay una comprobación en curso. Espera a que termine.",
+      "noActivities": "Este dispositivo no tiene actividades.",
+      "noChanges": "Nada cambia en las actividades existentes.",
+      "applyFailed": "No se pudo aplicar la regla a las actividades existentes.",
+      "saveFailed": "No se pudo guardar la regla del dispositivo.",
+      "close": "Cerrar",
+      "applyApplying": "Aplicando la regla …"
+    },
+    "deviceRules": {
+      "title": "Comprobación de valores para este dispositivo",
+      "description": "Elige cómo se tratan la distancia, el desnivel y el tiempo en movimiento de este dispositivo.",
+      "policy": {
+        "none": "Sin regla",
+        "strict": "Estricta",
+        "trust": "Confianza"
+      },
+      "policyHelp": {
+        "none": "Sigue el ajuste general de la corrección automática.",
+        "strict": "Corrige automáticamente los valores imposibles y poco plausibles con la fuente calculada si su calidad es buena, aunque la corrección automática esté desactivada en general. El desnivel y el tiempo en movimiento solo con una segunda fuente: un contador de distancia que se quedó parado o, para el desnivel, otro dispositivo que grabó la misma actividad. Un tiempo en movimiento que supera la duración total de la grabación se corrige incluso sin segunda fuente.",
+        "trust": "No corrige nada automáticamente y solo muestra un aviso para valores imposibles."
+      },
+      "firmware": "Firmware: <version>{{version}}</version>",
+      "loadFailed": "No se pudieron cargar las reglas del dispositivo.",
+      "applyOffer": "Guardado. Las actividades existentes de este dispositivo solo cambian cuando les aplicas las reglas.",
+      "removedNote": "Regla eliminada. Las actividades cuyos valores había corregido esta regla se comprueban de nuevo: las correcciones se mantienen solo si la corrección automática también las aplicaría.",
+      "applyOpen": "Aplicar a las actividades existentes …"
+    },
+    "settings": {
+      "title": "Comprobación de valores",
+      "description": "Comprueba la distancia, el desnivel y el tiempo en movimiento de las actividades importadas en busca de valores imposibles.",
+      "autoCorrection": "Corregir automáticamente los valores imposibles",
+      "autoCorrectionHelp": "Si la opción está desactivada, solo aparecen avisos. El desnivel y el tiempo en movimiento solo se corrigen con una segunda fuente, por ejemplo un contador de distancia que se quedó parado; un tiempo en movimiento que supera la duración total de la grabación, también sin ella. Cada corrección se puede deshacer en la actividad.",
+      "revertAll": "Deshacer las correcciones automáticas",
+      "revertAllConfirm": "¿Restablecer todos los valores corregidos automáticamente al valor importado? Tus propias decisiones y las reglas de dispositivo se conservan.",
+      "revertAllRunning": "Deshaciendo correcciones …",
+      "revertAllNone": "No hay correcciones automáticas.",
+      "revertAllDone_one": "{{count}} valor restablecido",
+      "revertAllDone_other": "{{count}} valores restablecidos",
+      "revertAllFailed": "No se pudieron deshacer las correcciones automáticas.",
+      "revertAllErrors_one": "No se pudo restablecer {{count}} valor.",
+      "revertAllErrors_other": "No se pudieron restablecer {{count}} valores."
+    },
+    "list": {
+      "bulkConfirm": "Confirmar las correcciones automáticas",
+      "bulkConfirmHelp": "Confirma todas las correcciones automáticas abiertas; los avisos no cambian.",
+      "bulkApply": "Aplicar las sugerencias",
+      "bulkApplyHelp": "Aplica la sugerencia de cada aviso abierto; las correcciones automáticas no cambian.",
+      "bulkIgnore": "Ignorar los avisos",
+      "bulkIgnoreHelp": "Mantiene el valor importado en cada aviso abierto; las correcciones automáticas no cambian.",
+      "bulkRunning": "Procesando valores …",
+      "bulkNone": "No hay nada que procesar.",
+      "allOpen": "Todos los elementos abiertos (todas las actividades)",
+      "bulkDone_one": "{{count}} valor procesado",
+      "bulkDone_other": "{{count}} valores procesados",
+      "bulkSkipped_one": "Se omitió {{count}} valor.",
+      "bulkSkipped_other": "Se omitieron {{count}} valores.",
+      "bulkErrors_one": "No se pudo procesar {{count}} valor.",
+      "bulkErrors_other": "No se pudieron procesar {{count}} valores.",
+      "applyConfirmTitle": "¿Aplicar las sugerencias?",
+      "applyConfirmSelected_one": "La sugerencia se aplica a los avisos abiertos de la actividad seleccionada. El valor cambia; puedes deshacerlo en la actividad.",
+      "applyConfirmSelected_other": "La sugerencia se aplica a los avisos abiertos de las {{count}} actividades seleccionadas. Los valores cambian; puedes deshacerlos en cada actividad.",
+      "applyConfirmAll_one": "La sugerencia se aplica a los avisos abiertos de todas las actividades de tu cuenta ({{count}} actividad con entradas abiertas). Los valores cambian; puedes deshacerlos en cada actividad.",
+      "applyConfirmAll_other": "La sugerencia se aplica a los avisos abiertos de todas las actividades de tu cuenta ({{count}} actividades con entradas abiertas). Los valores cambian; puedes deshacerlos en cada actividad.",
+      "applyConfirmAllUnknown": "La sugerencia se aplica a los avisos abiertos de todas las actividades de tu cuenta. Los valores cambian; puedes deshacerlos en cada actividad.",
+      "ignoreConfirmTitle": "¿Ignorar los avisos?",
+      "ignoreConfirmAll_one": "Se mantiene el valor importado en los avisos abiertos de todas las actividades de tu cuenta ({{count}} actividad con entradas abiertas). Los avisos se cierran; puedes elegir otro valor en cada actividad.",
+      "ignoreConfirmAll_other": "Se mantiene el valor importado en los avisos abiertos de todas las actividades de tu cuenta ({{count}} actividades con entradas abiertas). Los avisos se cierran; puedes elegir otro valor en cada actividad.",
+      "ignoreConfirmAllUnknown": "Se mantiene el valor importado en los avisos abiertos de todas las actividades de tu cuenta. Los avisos se cierran; puedes elegir otro valor en cada actividad.",
+      "acknowledgeConfirmTitle": "¿Confirmar las correcciones automáticas?",
+      "acknowledgeConfirmAll_one": "Se confirman las correcciones automáticas abiertas de todas las actividades de tu cuenta ({{count}} actividad con una corrección abierta). Puedes seguir cambiando los valores en cada actividad.",
+      "acknowledgeConfirmAll_other": "Se confirman las correcciones automáticas abiertas de todas las actividades de tu cuenta ({{count}} actividades con correcciones abiertas). Puedes seguir cambiando los valores en cada actividad.",
+      "acknowledgeConfirmAllUnknown": "Se confirman las correcciones automáticas abiertas de todas las actividades de tu cuenta. Puedes seguir cambiando los valores en cada actividad.",
+      "allOpenScope": "Afecta a todas las actividades de tu cuenta; los demás filtros de la lista no se tienen en cuenta.",
+      "selectionLabel": "Comprobación de valores de las actividades seleccionadas",
+      "bulkConfirmHelpSelected": "Confirma las correcciones automáticas abiertas de las actividades seleccionadas; los avisos no cambian.",
+      "bulkApplyHelpSelected": "Aplica la sugerencia de los avisos abiertos de las actividades seleccionadas; las correcciones automáticas no cambian.",
+      "bulkIgnoreHelpSelected": "Mantiene el valor importado en los avisos abiertos de las actividades seleccionadas; las correcciones automáticas no cambian."
+    },
+    "split": {
+      "requiresRecorded": "El desnivel de esta actividad procede del modelo de elevación. Para dividirla, se restablece la altitud grabada y después se vuelve a aplicar el modelo de elevación a la parte 1.",
+      "requiresRecordedPending": "Se está aplicando el modelo de elevación a esta actividad. Para dividirla, se restablece la altitud grabada y después se vuelve a aplicar el modelo de elevación a la parte 1.",
+      "oneStep": "Dividir y volver a aplicar el modelo de elevación",
+      "oneStepNoDem": "Dividir (modelo de elevación no disponible después)",
+      "oneStepUnavailable": "No se puede dividir: falta el archivo original.",
+      "running": "Dividiendo la actividad …",
+      "notFound": "No se encontró la segunda parte; revisa la actividad.",
+      "alreadySplit": "La actividad ya está dividida en este punto.",
+      "inProgress": "La actividad se está dividiendo.",
+      "waitsForElevationChange": "El desnivel de la actividad se está modificando; divídela cuando termine el cambio."
+    },
+    "errors": {
+      "versionConflict": "El valor se modificó entretanto. La vista se ha actualizado.",
+      "demUnavailable": "El modelo de elevación no está disponible para esta actividad.",
+      "noOriginalFile": "Falta el archivo original.",
+      "sourceUnavailable": "La fuente elegida no está disponible.",
+      "notApplicable": "No se realiza ninguna comprobación de valores para esta actividad.",
+      "generic": "No se pudo modificar el valor.",
+      "rateLimited": "Demasiadas solicitudes en poco tiempo. Espera un momento y vuelve a intentarlo.",
+      "alreadyRunning": "Ya hay una tarea de este tipo en curso.",
+      "splitInProgress": "La actividad se está dividiendo; el desnivel se podrá modificar después.",
+      "transitionPending": "El cambio todavía está en curso. La vista se ha actualizado."
+    },
+    "workshop": {
+      "exclusiveNote": "Se ejecuta por sí sola; las demás áreas quedan desactivadas.",
+      "previewButton": "Calcular vista previa",
+      "dialogTitle": "Comprobar valores del dispositivo",
+      "previewRunning": "Calculando vista previa …",
+      "previewSummary_one": "{{count}} actividad comprobada.",
+      "previewSummary_other": "{{count}} actividades comprobadas.",
+      "filterPart": "{{label}}: {{value}}",
+      "startButton": "Iniciar comprobación",
+      "applying": "Comprobando valores …",
+      "progressCount": "{{current}} de {{total}} actividades",
+      "applyingBackground": "Puedes salir de la página; el progreso aparece en el indicador de tareas.",
+      "done": "Comprobación terminada.",
+      "cancel": "Cancelar",
+      "cancelling": "Se detiene tras la actividad actual …",
+      "cancelled": "Comprobación cancelada. Las actividades ya comprobadas conservan su resultado.",
+      "previewCancelled": "Vista previa cancelada.",
+      "busyWorkshop": "Ya hay una comprobación del taller en curso.",
+      "busyDeviceRule": "Se está aplicando una regla de dispositivo a las actividades existentes.",
+      "busyOther": "Ya hay otra comprobación en curso.",
+      "cancelOtherTitle": "¿Cancelar la otra comprobación?",
+      "cancelOtherMessage": "Las actividades ya comprobadas conservan su resultado; el resto ya no se comprobará.",
+      "failed": "La comprobación ha fallado.",
+      "none": "Ninguna actividad coincide con la selección.",
+      "noChanges": "No cambia nada en las actividades seleccionadas.",
+      "autoOff": "Las nuevas correcciones automáticas están desactivadas; las reglas de dispositivo y las correcciones existentes siguen vigentes.",
+      "tooMany": "Como máximo {{max}} actividades a la vez — selecciona menos o usa los filtros.",
+      "attachedRunning": "Comprobando valores: {{current}} de {{total}}",
+      "attachedPreview": "Vista previa en curso: {{current}} de {{total}}",
+      "attachedOpen": "Mostrar",
+      "errors_one": "{{count}} actividad no se pudo comprobar.",
+      "errors_other": "{{count}} actividades no se pudieron comprobar.",
+      "invalidSelection": "La selección no es válida. Recarga la página e inténtalo de nuevo.",
+      "notRunning": "La comprobación ya ha terminado.",
+      "showOpen": "Mostrar los avisos abiertos",
+      "showOpenCount": "Mostrar los avisos abiertos ({{count}})"
+    },
+    "run": {
+      "count": {
+        "changed_one": "En total cambian la distancia, el desnivel o el tiempo en movimiento en {{count}} actividad",
+        "changed_other": "En total cambian la distancia, el desnivel o el tiempo en movimiento en {{count}} actividades",
+        "deviceRule_one": "de ellas {{count}} por regla de dispositivo",
+        "deviceRule_other": "de ellas {{count}} por regla de dispositivo",
+        "auto_one": "de ellas {{count}} corregida automáticamente",
+        "auto_other": "de ellas {{count}} corregidas automáticamente",
+        "removals_one": "{{count}} actividad vuelve al valor importado",
+        "removals_other": "{{count}} actividades vuelven al valor importado",
+        "newHints_one": "{{count}} actividad recibe un aviso nuevo",
+        "newHints_other": "{{count}} actividades reciben un aviso nuevo",
+        "hints_one": "Después, {{count}} actividad muestra un aviso",
+        "hints_other": "Después, {{count}} actividades muestran un aviso"
+      }
+    },
+    "dialog": {
+      "title": "Corregir valores",
+      "description": "Distancia, desnivel y tiempo en movimiento: elige la fuente"
+    },
+    "tile": {
+      "source": {
+        "gps": "Calculado a partir de la grabación GPS",
+        "recording": "Calculado a partir de la grabación",
+        "dem": "Calculado con el modelo de elevación (DEM)",
+        "group": "Tomado de la grabación asociada"
+      },
+      "corrected": "{{state}}: {{source}}",
+      "openLabel": "Corregir valores: {{metric}}"
     }
   },
   "placeSearch": {

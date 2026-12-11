@@ -83,7 +83,10 @@ func (db *DB) CompleteAudit(ctx context.Context, tx pgx.Tx, id int64, status str
 	return nil
 }
 
-func (db *DB) CompletePendingAudit(ctx context.Context, tx pgx.Tx, id int64, status string, detail json.RawMessage) error {
+// CompletePendingAuditWithSource completes a pending audit row and records
+// how its confirmation was given (agent_audit_log.confirmation_source). An
+// empty source stores NULL.
+func (db *DB) CompletePendingAuditWithSource(ctx context.Context, tx pgx.Tx, id int64, status, source string, detail json.RawMessage) error {
 	if tx == nil {
 		return fmt.Errorf("CompletePendingAudit requires tx")
 	}
@@ -91,14 +94,19 @@ func (db *DB) CompletePendingAudit(ctx context.Context, tx pgx.Tx, id int64, sta
 	if len(detail) > 0 {
 		detailArg = detail
 	}
+	var sourceArg any
+	if source != "" {
+		sourceArg = source
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE agent_audit_log
 		SET result_status = $2,
 		    result_detail = $3::jsonb,
+		    confirmation_source = $4,
 		    completed_at = now()
 		WHERE id = $1
 		  AND result_status = 'pending'
-	`, id, status, detailArg)
+	`, id, status, detailArg, sourceArg)
 	if err != nil {
 		return err
 	}

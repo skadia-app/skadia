@@ -29,6 +29,10 @@ func pairKey(a, b string) string {
 //     - Eines in Clique → prüfen ob das andere passt (Overlap mit ALLEN Mitgliedern ≥ threshold) → hinzufügen oder überspringen
 //     - Keines in Clique → neue Clique {A, B} erstellen
 //  4. Liste der Cliquen zurückgeben
+//
+// OverlapPercent is the mutual route coverage of a pair, so a partial
+// recording (a short track inside a long one) stays below the threshold and
+// neither starts a clique nor joins one.
 func BuildCliques(pairs []model.PairData, threshold float64) []Clique {
 	// 1. Overlap-Lookup aufbauen
 	overlapMap := make(map[string]float64, len(pairs))
@@ -107,31 +111,4 @@ func BuildCliques(pairs []model.PairData, threshold float64) []Clique {
 	}
 
 	return cliques
-}
-
-// BestPrimary gibt die Aktivitäts-ID mit dem höchsten FieldRichness in der Clique zurück.
-// Bei Gleichstand gewinnt die erste in der Paarliste.
-func BestPrimary(pairs []model.PairData, clique Clique) string {
-	if len(clique) == 0 {
-		return ""
-	}
-
-	// FieldRichness je ID aus den Paaren ermitteln
-	richness := make(map[string]int, len(clique))
-	for _, p := range pairs {
-		if r, exists := richness[p.ActivityIDA]; !exists || p.FieldRichnessA > r {
-			richness[p.ActivityIDA] = p.FieldRichnessA
-		}
-		if r, exists := richness[p.ActivityIDB]; !exists || p.FieldRichnessB > r {
-			richness[p.ActivityIDB] = p.FieldRichnessB
-		}
-	}
-
-	best := clique[0]
-	for _, id := range clique[1:] {
-		if richness[id] > richness[best] {
-			best = id
-		}
-	}
-	return best
 }

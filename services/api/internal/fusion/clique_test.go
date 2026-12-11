@@ -78,18 +78,3 @@ func TestBuildCliques_SixDevices(t *testing.T) {
 		}
 	}
 }
-
-// TestBestPrimary: gibt die ID mit dem höchsten FieldRichness zurück
-func TestBestPrimary(t *testing.T) {
-	pairs := []model.PairData{
-		{ActivityIDA: "A", ActivityIDB: "B", OverlapPercent: 90.0, FieldRichnessA: 5, FieldRichnessB: 12},
-		{ActivityIDA: "B", ActivityIDB: "C", OverlapPercent: 88.0, FieldRichnessA: 12, FieldRichnessB: 3},
-		{ActivityIDA: "A", ActivityIDB: "C", OverlapPercent: 85.0, FieldRichnessA: 5, FieldRichnessB: 3},
-	}
-	clique := Clique{"A", "B", "C"}
-
-	best := BestPrimary(pairs, clique)
-	if best != "B" {
-		t.Errorf("expected best primary to be %q (richness 12), got %q", "B", best)
-	}
-}

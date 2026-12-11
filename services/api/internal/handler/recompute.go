@@ -28,7 +28,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -39,7 +38,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
 // segCollector accumulates segment IDs that need rank updates across concurrent
@@ -677,6 +675,9 @@ dispatch:
 	return processed, failed, nil
 }
 
+// errReprocessParse marks the failure to parse the stored original.
+var errReprocessParse = errors.New("original file could not be parsed")
+
 // errNoOriginalFile reports that an activity has no stored original file.
 var errNoOriginalFile = errors.New("no original file stored")
 
@@ -811,17 +812,13 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	var data *model.ActivityData
 	var fromSidecar bool
 	switch info.FileFormat {
-	case "fit":
-		data, err = parseFITForReprocess(fileBytes, info.OriginalFilename)
-	case "gpx":
-		data, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), info.OriginalFilename)
-	case "tcx":
-		data, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), info.OriginalFilename)
+	case "fit", "gpx", "tcx":
+		data, err = parseOriginalStreams(info, fileBytes)
 	case "manual", "strava_csv":
 		fromSidecar = true
 		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
 		if parseErr != nil {
-			return fmt.Errorf("parse %s JSON: %w", info.FileFormat, parseErr)
+			return fmt.Errorf("%w: parse %s JSON: %w", errReprocessParse, info.FileFormat, parseErr)
 		}
 		strava.RecoverSidecarTotalsFromSourceFields(mf)
 		data = activityDataFromManualSidecar(mf)
@@ -839,7 +836,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return fmt.Errorf("unknown format %q for activity %s", info.FileFormat, activityID)
 	}
 	if err != nil {
-		return fmt.Errorf("parse %s: %w", info.FileFormat, err)
+		return fmt.Errorf("%w: parse %s: %w", errReprocessParse, info.FileFormat, err)
 	}
 
 	// A sidecar carries no streams, sensors or laps, so replacing the stored
@@ -883,25 +880,39 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 
 	// 4. Replace streams and track together: one transaction under the
-	// activity's stream lock, so a failure keeps both as stored.
+	// activity's stream lock, so a failure keeps both as stored. While the
+	// elevation decision is dem, the elevation model is re-applied to the
+	// re-parsed altitude before it is stored, and the totals are
+	// re-evaluated in the same transaction: when the model does not cover
+	// every GPS point or corrects none, the recorded altitude is stored and
+	// the decision falls back to the file value (dem_unavailable).
 	if doStreams {
+		var demTotals database.TotalsChange
 		err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-			if err := h.DB.ReplaceStreamsTx(ctx, tx, activityID, data.Streams); err != nil {
-				return fmt.Errorf("replace streams: %w", err)
-			}
-			if err := h.DB.DeleteTrackTx(ctx, tx, activityID); err != nil {
+			demStream, _, err := h.DB.ReapplyDEMToParsedStreamsTx(ctx, tx, activityID, data.Streams)
+			if err != nil {
 				return err
 			}
-			if err := h.DB.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
+			if err := h.replaceStreamsAndTrackTx(ctx, tx, activityID, userID, data); err != nil {
 				return err
 			}
-			if len(data.TrackPoints) >= 2 {
-				return h.DB.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID)
+			if demStream != database.DEMStreamUnchanged {
+				ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{
+					DEMStream:         demStream,
+					AltitudeRewritten: true,
+				})
+				if err != nil {
+					return fmt.Errorf("apply totals after DEM: %w", err)
+				}
+				demTotals = ch
 			}
 			return nil
 		})
 		if err != nil {
 			return err
+		}
+		if err := h.DB.AfterTotalsChange(ctx, demTotals); err != nil {
+			return fmt.Errorf("after totals change: %w", err)
 		}
 		if len(data.RRIntervals) > 0 {
 			if err := h.DB.InsertRRIntervals(ctx, activityID, data.RRIntervals); err != nil {
@@ -909,25 +920,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 
-		// Heatmap rows are derived data, rebuilt best-effort below; failures
-		// are logged and do not affect streams or track.
-		// Refresh heatmap data (lines + points)
-		if err := h.DB.DeleteHeatmapData(ctx, activityID); err != nil {
-			slog.Error("reprocess: delete heatmap data failed", "id", activityID, "error", err)
-		}
-		var excludeHeatmap bool
-		_ = h.DB.Pool.QueryRow(ctx, "SELECT exclude_from_heatmap FROM activities WHERE id = $1", activityID).Scan(&excludeHeatmap)
-		if !excludeHeatmap && len(data.TrackPoints) >= 2 {
-			var subTypePtr *string
-			if activitySubType != "" {
-				subTypePtr = &activitySubType
-			}
-			interval, _ := h.DB.GetUserHeatmapInterval(ctx, userID)
-			if err := h.DB.InsertHeatmapData(ctx, userID, activityID, activitySport, subTypePtr, data.StartedAt, interval); err != nil {
-				slog.Error("reprocess: insert heatmap data failed", "id", activityID, "error", err)
-			}
-			h.DB.InvalidateTerraIncognitaCache(ctx, userID)
-		}
+		// Heatmap rows are derived data, rebuilt best-effort; failures are
+		// logged and do not affect streams or track.
+		h.rebuildActivityHeatmap(ctx, userID, activityID, activitySport, activitySubType, data)
 	}
 
 	// 5. Delete + re-insert sensors.
@@ -1097,6 +1092,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 		if metricsErr != nil {
 			return fmt.Errorf("update metrics: %w", metricsErr)
+		}
+	} else if doStreams || doDetails || doSensors {
+		// The check reads the stream, the timer events and the sensors;
+		// re-evaluate the stored file values on the rewritten inputs.
+		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); err != nil {
+			return fmt.Errorf("apply totals: %w", err)
 		}
 	}
 
@@ -1293,6 +1294,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			// re_enrich.go path for the same reason.
 			surfSettings, _ := h.DB.GetEnrichmentSettings(ctx, userID)
 			if surfSettings == nil {
+				// Surface settings only; not a full settings value.
 				surfSettings = &model.EnrichmentSettings{}
 			}
 			surfSettings.EnableSurfaceDetection = true
@@ -1309,6 +1311,10 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		// recompute scopes. Embeddings remain Stage-2-dispatched but are
 		// handled by the Stage-1 publisher path, not this per-submodule block.
 	}
+
+	// Lift detection above rewrote the lift segments the check reads;
+	// RunStreamEnrichment re-evaluated the totals right after it, before the
+	// automation rules below read them.
 
 	if doStage1 || doGeo {
 		if err := h.DB.RefreshActivityVisitedCountries(ctx, activityID); err != nil {
@@ -1338,11 +1344,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		// supersedes existing active efforts instead of deleting history.
 		affectedSegIDs, _ := h.DB.GetAffectedSegmentIDs(ctx, activityID)
 
-		// Detected laps are not versioned yet, so they still use replace semantics.
-		if err := h.DB.DeleteDetectedLaps(ctx, activityID); err != nil {
-			slog.Error("reprocess: delete detected laps failed", "id", activityID, "error", err)
-		}
-
 		// Re-run segment matching synchronously (includes lap detection).
 		var gearIDPtr *string
 		activityStartedAt := data.StartedAt
@@ -1356,16 +1357,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		matchSportType, matchSubType := segmentMatchSportTupleForReprocess(data, activity)
 		MatchActivitySegments(ctx, h.DB, activityID, userID, matchSportType, matchSubType, gearIDPtr, activityStartedAt)
 
-		// Lap detection.
-		if h.DB.IsLapDetectionEnabled(ctx, userID) {
-			gpsStream, gpsErr := h.DB.GetActivityGPSStream(ctx, activityID)
-			if gpsErr == nil && len(gpsStream) >= 20 {
-				if laps := DetectLaps(activityID, gpsStream); len(laps) > 0 {
-					if err := h.DB.InsertDetectedLaps(ctx, activityID, laps); err != nil {
-						slog.Error("reprocess: insert detected laps failed", "id", activityID, "error", err)
-					}
-				}
-			}
+		// Lap detection on the effective GPS stream (replace semantics).
+		if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {
+			slog.Error("reprocess: detect laps failed", "id", activityID, "error", err)
 		}
 
 		// Segment rank updates: either defer into the collector (bulk recompute)
@@ -1410,6 +1404,11 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 				slog.Error("reprocess: update smoothed speeds failed", "id", activityID, "error", err)
 			} else {
 				slog.Info("reprocess: speed smoothing applied", "activity_id", activityID, "window", smoothWindow)
+				// The stored speed is a check input; the decisions must
+				// match the rewritten stream.
+				if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
+					slog.Warn("reprocess: apply totals after speed smoothing failed (non-fatal)", "id", activityID, "error", err)
+				}
 			}
 		}
 	}
@@ -1577,6 +1576,11 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 		IsIndoor:        mf.IsIndoor,
 		IsVirtual:       mf.IsVirtual,
 		IsCommute:       mf.IsCommute,
+		TotalsOrigins: model.TotalsOrigins{
+			Distance:   model.OriginParserDerived,
+			Elevation:  model.OriginParserDerived,
+			MovingTime: model.OriginParserDerived,
+		},
 	}
 	if mf.ElapsedTimeS > 0 {
 		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)
@@ -1586,8 +1590,8 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 
 // keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
 // from the activity row, so the .meta companion shows the same values the
-// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them
-// in SQL).
+// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them:
+// in SQL for its own columns, as kept file values for the governed totals).
 //
 // A zero value in the sidecar means "absent", not "zero": sidecar numbers are
 // written with omitempty, and older sidecars omit fields added later. A
@@ -1730,8 +1734,8 @@ func recomputeWorkerCount() int {
 	return 4
 }
 
-// recomputeBestEffortsAndRunningForm loads an activity's stored stream once
-// and recomputes Best Efforts and/or Running Form from it.
+// recomputeBestEffortsAndRunningForm loads an activity's effective stream
+// once and recomputes Best Efforts and/or Running Form from it.
 func (h *Handler) recomputeBestEffortsAndRunningForm(
 	ctx context.Context,
 	activityID, sportType string,
@@ -1745,7 +1749,9 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 	}
 
 	var errs []error
-	sharedStream, sharedStreamErr := h.DB.GetStreamPoints(ctx, activityID)
+	// Effective per-point distance (best efforts); running form reads no
+	// governed column and shares the load.
+	sharedStream, _, sharedStreamErr := h.DB.GetEffectiveStreamPoints(ctx, activityID)
 	if sharedStreamErr != nil {
 		slog.Error("reprocess: get stream points failed", "id", activityID, "error", sharedStreamErr)
 		errs = append(errs, fmt.Errorf("load streams: %w", sharedStreamErr))
@@ -1792,30 +1798,34 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 // recomputeDerivedFromStoredStreams recomputes only the derived consumers that
 // read directly from activity_streams (Best Efforts, GPS Stream Enrichment,
 // and Running Form). It intentionally does NOT recalculate session summary
-// metrics (distance_m, avg/max speed, avg/max heart rate) and does NOT rebuild
-// activity_tracks or heatmap data.
+// metrics from the stream (the governed totals are re-evaluated only through
+// the lift step of RunStreamEnrichment; callers that rewrote the stream
+// re-evaluate them before) and does NOT rebuild activity_tracks or heatmap
+// data.
 //
 // Callers MUST invoke this outside WithActivityStreamsLock so no nested
 // transaction or lock re-entry occurs.
 func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool) error {
 	var errs []error
+	// Stream enrichment first: its lift detection re-evaluates the totals,
+	// which the best efforts below read through the effective stream.
+	if hasGPS {
+		streamSettings := enrichment.AllStreamEnabled()
+		if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
+			streamSettings = enrichment.StreamSettingsFromModel(userSettings)
+		}
+		streamSettings.SkipGearRefresh = true
+		// The stream dedup job runs over many activities.
+		streamSettings.Bulk = true
+		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
+			slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+			errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
+		}
+	}
+
 	if err := h.recomputeBestEffortsAndRunningForm(ctx, activityID, sportType, true, true); err != nil {
 		errs = append(errs, err)
-	}
-
-	if !hasGPS {
-		return errors.Join(errs...)
-	}
-
-	streamSettings := enrichment.AllStreamEnabled()
-	if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
-		streamSettings = enrichment.StreamSettingsFromModel(userSettings)
-	}
-	streamSettings.SkipGearRefresh = true
-	streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-	if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-		slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
-		errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
 	}
 	return errors.Join(errs...)
 }

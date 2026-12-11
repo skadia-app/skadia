@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestActivityContextToolsMetadata(t *testing.T) {
@@ -428,4 +431,87 @@ func requireWeatherToolNestedMap(t *testing.T, parent map[string]any, key string
 		t.Fatalf("%s type = %T, want map", key, parent[key])
 	}
 	return m
+}
+
+// The terrain summary reports the effective grade statistics for an
+// activity with a derived grade and the stored ones otherwise.
+func TestQueryActivityTerrainSummaryOverlaysEffectiveGradeStats(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertActivityToolUser(t, pool)
+	derivedID := insertActivityToolActivity(t, pool, userID, "Hoehenmodell")
+	fileID := insertActivityToolActivity(t, pool, userID, "Dateiwerte")
+
+	start := time.Now().UTC().Add(-26 * time.Hour).Truncate(time.Second)
+	const seconds = 600
+	for _, id := range []string{derivedID, fileID} {
+		if _, err := pool.Exec(ctx, `UPDATE activities SET started_at = $2, ended_at = $3,
+			avg_grade_pct = 77, avg_pos_grade_pct = 77, avg_neg_grade_pct = -77,
+			max_pos_grade_pct = 77, max_neg_grade_pct = -77 WHERE id = $1`,
+			id, start, start.Add(seconds*time.Second)); err != nil {
+			t.Fatalf("update activity: %v", err)
+		}
+		pts := make([]model.StreamPoint, 0, seconds+1)
+		for s := 0; s <= seconds; s++ {
+			pts = append(pts, model.StreamPoint{
+				Time:      start.Add(time.Duration(s) * time.Second),
+				Lat:       new(47.0 + float64(s)*1e-5),
+				Lng:       new(8.0),
+				AltitudeM: new(500 + 20*math.Sin(float64(s)/60)),
+				DistanceM: new(float64(s) * 1.5),
+				GradePct:  new(99.0),
+			})
+		}
+		if err := db.InsertStreams(ctx, id, pts); err != nil {
+			t.Fatalf("insert streams: %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET elevation_source = 'dem' WHERE id = $1`, derivedID); err != nil {
+		t.Fatalf("set elevation source: %v", err)
+	}
+	// Derived grade but no stream points: no value, the stored one stays.
+	emptyID := insertActivityToolActivity(t, pool, userID, "Ohne Punkte")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET started_at = $2, ended_at = $3, elevation_source = 'dem',
+		avg_grade_pct = 77, avg_pos_grade_pct = 77, max_neg_grade_pct = -77 WHERE id = $1`,
+		emptyID, start, start.Add(seconds*time.Second)); err != nil {
+		t.Fatalf("update empty activity: %v", err)
+	}
+	srcs, err := database.LoadEffectiveStreamSources(ctx, pool, []string{derivedID})
+	if err != nil || !srcs[derivedID].DerivesGrade() {
+		t.Fatalf("sources %+v, %v: want a derived grade", srcs[derivedID], err)
+	}
+	want, err := db.EffectiveSessionGradeStats(ctx, srcs[derivedID])
+	if err != nil || want == nil || want.AvgPosGradePct == nil {
+		t.Fatalf("effective stats %+v, %v", want, err)
+	}
+
+	result, err := executeQueryActivityTerrainSummary(ctx, &Deps{DB: db, Readonly: pool}, userID, json.RawMessage(`{"days":30,"limit":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := result.(map[string]any)["activities"].([]map[string]any)
+	byID := map[string]map[string]any{}
+	for _, row := range rows {
+		byID[row["activity_id"].(string)] = row
+	}
+	if len(byID) != 3 {
+		t.Fatalf("rows %d, want 3", len(byID))
+	}
+	for col, want := range map[string]string{"avg_grade_pct": "77", "avg_pos_grade_pct": "77", "max_neg_grade_pct": "-77"} {
+		if fmt.Sprint(byID[emptyID][col]) != want {
+			t.Errorf("activity without points %s = %v, want stored %s", col, byID[emptyID][col], want)
+		}
+	}
+	if got := byID[derivedID]["avg_pos_grade_pct"]; got != *want.AvgPosGradePct {
+		t.Errorf("derived avg_pos_grade_pct = %v, want %v", got, *want.AvgPosGradePct)
+	}
+	if got := byID[derivedID]["max_pos_grade_pct"]; got != *want.MaxPosGradePct {
+		t.Errorf("derived max_pos_grade_pct = %v, want %v", got, *want.MaxPosGradePct)
+	}
+	for _, col := range []string{"avg_grade_pct", "avg_pos_grade_pct", "max_pos_grade_pct"} {
+		if fmt.Sprint(byID[fileID][col]) != "77" {
+			t.Errorf("file activity %s = %v, want stored 77", col, byID[fileID][col])
+		}
+	}
 }

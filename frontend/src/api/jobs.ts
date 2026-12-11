@@ -73,10 +73,15 @@ export interface ActiveJob {
     | 'pmc_recalc'
     | 'best_efforts_recalc'
     | 'segment_matching'
+    // Value plausibility
+    | 'value_check'
+    | 'stream_recompute'
+    | 'value_transition'
+    | 'value_bulk'
     | string
   entity_id?: string
   entity_name?: string
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
   phase?: // OSM pipeline phases (source: osm/pipeline.go, osm/osmium.go)
     | 'download'
     | 'filter'
@@ -110,6 +115,8 @@ export interface ActiveJob {
     | 'data_import_activities'
     | 'data_import_health'
     | `data_import_phase_${number}`
+    // Value re-check dry run, set at insert (source: handler/lease_jobs.go)
+    | 'value_check_preview'
     // Dynamic: BRouter preprocessing steps e.g. brouter_OsmFastCutter (source: osm/brouter.go)
     | `brouter_${string}`
     // Dynamic: per-region import progress e.g. region_1_europe (source: handler/osm_import.go)

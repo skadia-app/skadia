@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/api/client'
-import { draftTrimIndices, isTrimOutsideSplitError, splitWindowIndexBounds } from './editorDraftTrim'
+import {
+  draftTrimIndices,
+  isTrimOutsideSplitError,
+  isTrimStateChangedError,
+  splitWindowIndexBounds,
+} from './editorDraftTrim'
 
 const points = Array.from({ length: 10 }, (_, i) => ({
   time: new Date(Date.UTC(2021, 5, 13, 7, 0, i * 10, 500)).toISOString().replace('Z', '250Z'),
@@ -62,5 +67,18 @@ describe('isTrimOutsideSplitError', () => {
     expect(isTrimOutsideSplitError(new ApiError(400, '', { code: 'trim_outside_window' }))).toBe(false)
     expect(isTrimOutsideSplitError(new ApiError(500, ''))).toBe(false)
     expect(isTrimOutsideSplitError(new Error('x'))).toBe(false)
+  })
+})
+
+describe('isTrimStateChangedError', () => {
+  it('recognises the coded 409 response', () => {
+    expect(isTrimStateChangedError(new ApiError(409, '', { code: 'trim_state_changed' }))).toBe(true)
+  })
+
+  it('ignores other errors', () => {
+    expect(isTrimStateChangedError(new ApiError(409, '', { code: 'split_in_progress' }))).toBe(false)
+    expect(isTrimStateChangedError(new ApiError(400, '', { code: 'trim_state_changed' }))).toBe(false)
+    expect(isTrimStateChangedError(new ApiError(500, ''))).toBe(false)
+    expect(isTrimStateChangedError(new Error('x'))).toBe(false)
   })
 })

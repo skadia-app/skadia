@@ -11,15 +11,26 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
-// fieldRichnessExpr is the SQL CASE expression that counts non-nil data-rich
-// fields on an activity row. Used in all recording-group queries that return
-// RecordingGroupMemberDetail.field_richness.
-const fieldRichnessExpr = `(CASE WHEN a.avg_heart_rate IS NOT NULL THEN 1 ELSE 0 END +
-				 CASE WHEN a.avg_power_w IS NOT NULL THEN 1 ELSE 0 END +
-				 CASE WHEN a.has_gps THEN 1 ELSE 0 END +
-				 CASE WHEN a.avg_temperature_c IS NOT NULL THEN 1 ELSE 0 END +
-				 CASE WHEN a.avg_cadence IS NOT NULL THEN 1 ELSE 0 END +
-				 CASE WHEN a.elevation_gain_m IS NOT NULL THEN 1 ELSE 0 END)`
+// fieldRichnessExpr counts the present optional summary fields of the
+// activity row a. Used in all recording-group queries that return
+// RecordingGroupMemberDetail.field_richness. It calls the same SQL function
+// the automatic primary rule (fn_recording_group_pick_primary) ranks by, so
+// the value shown for a member is the value the rule used.
+const fieldRichnessExpr = `fn_recording_group_field_richness(a.avg_heart_rate, a.avg_power_w, a.has_gps,
+				 a.avg_temperature_c, a.avg_cadence, a.elevation_gain_m)`
+
+// Origins of a recording group's primary activity (recording_groups.primary_choice).
+const (
+	// PrimaryChoiceAuto: chosen by the automatic rule; the rule chooses again
+	// whenever a member joins or leaves the group.
+	PrimaryChoiceAuto = "auto"
+	// PrimaryChoiceUser: chosen by the user (or the result of a fusion into
+	// the group); the automatic rule keeps it while it is a member.
+	PrimaryChoiceUser = "user"
+	// PrimaryChoiceLegacy: the group predates the origin column; kept like a
+	// user choice while it is a member.
+	PrimaryChoiceLegacy = "legacy"
+)
 
 const (
 	deviceNameSelect = "COALESCE(rd.custom_name, rd.product_name) AS recording_device_name"
@@ -38,6 +49,9 @@ type RecordingGroup struct {
 	IsVirtual         bool      `json:"is_virtual"`
 	CreatedAt         time.Time `json:"created_at"`
 	Confirmed         bool      `json:"confirmed"`
+	// PrimaryChoice is the origin of PrimaryActivityID: PrimaryChoiceAuto,
+	// PrimaryChoiceUser or PrimaryChoiceLegacy.
+	PrimaryChoice string `json:"primary_choice"`
 }
 
 type RecordingGroupSportTuple struct {
@@ -92,7 +106,15 @@ type RecordingGroupWithMembers struct {
 // CreateRecordingGroup creates a new recording group with the given member activity IDs.
 // Uses a transaction so the DEFERRABLE CONSTRAINT TRIGGER fires only at commit,
 // allowing all member inserts to complete before the trigger evaluates.
-// primaryActivityID may be empty — in that case the DB trigger picks the best primary.
+//
+// An empty primaryActivityID lets the membership trigger choose the primary
+// with the automatic rule (fn_recording_group_pick_primary) at commit; the
+// origin is PrimaryChoiceAuto and the returned group carries the chosen
+// primary. A non-empty primaryActivityID is an explicit choice by the caller
+// and is stored as PrimaryChoiceUser, so the automatic rule keeps it; if it is
+// not one of the members, the trigger replaces it with the rule's choice and
+// the origin becomes PrimaryChoiceAuto. Either way the returned group is read
+// back after the commit and reflects the stored primary and origin.
 func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberActivityIDs []string, primaryActivityID string, sportType string) (*RecordingGroup, error) {
 	if len(memberActivityIDs) < 2 {
 		return nil, fmt.Errorf("recording group requires at least 2 members, got %d", len(memberActivityIDs))
@@ -104,10 +126,12 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	var g RecordingGroup
+	var groupID string
 	var primaryArg any
+	primaryChoice := PrimaryChoiceAuto
 	if primaryActivityID != "" {
 		primaryArg = primaryActivityID
+		primaryChoice = PrimaryChoiceUser
 	}
 	var sportTypeArg any
 	if sportType != "" {
@@ -115,11 +139,11 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	}
 
 	err = tx.QueryRow(ctx,
-		`INSERT INTO recording_groups (user_id, primary_activity_id, sport_type)
-		 VALUES ($1, $2, $3)
-		 RETURNING id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed`,
-		userID, primaryArg, sportTypeArg,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed)
+		`INSERT INTO recording_groups (user_id, primary_activity_id, sport_type, primary_choice)
+		 VALUES ($1, $2, $3, $4)
+		 RETURNING id`,
+		userID, primaryArg, sportTypeArg, primaryChoice,
+	).Scan(&groupID)
 	if err != nil {
 		return nil, fmt.Errorf("insert recording group: %w", err)
 	}
@@ -128,7 +152,7 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	for _, actID := range memberActivityIDs {
 		batch.Queue(
 			`INSERT INTO recording_group_members (group_id, activity_id) VALUES ($1, $2)`,
-			g.ID, actID,
+			groupID, actID,
 		)
 	}
 	br := tx.SendBatch(ctx, batch)
@@ -141,22 +165,38 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	if err := br.Close(); err != nil {
 		return nil, fmt.Errorf("close member batch: %w", err)
 	}
+	// Group membership is a check input of the members' totals.
+	recheckUsers, err := enqueueValueRecheckIDsTx(ctx, tx, memberActivityIDs, false)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit recording group: %w", err)
 	}
 
-	return &g, nil
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+
+	// The membership trigger settles the primary and its origin at commit;
+	// return the stored state.
+	stored, err := db.GetRecordingGroup(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		return nil, fmt.Errorf("recording group %s dissolved at commit", groupID)
+	}
+	return stored, nil
 }
 
 // GetRecordingGroup returns a single recording group by ID, or nil if not found.
 func (db *DB) GetRecordingGroup(ctx context.Context, groupID string) (*RecordingGroup, error) {
 	var g RecordingGroup
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed
+		`SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
 		 FROM recording_groups WHERE id = $1`,
 		groupID,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed)
+	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -171,12 +211,12 @@ func (db *DB) GetRecordingGroup(ctx context.Context, groupID string) (*Recording
 func (db *DB) GetRecordingGroupForActivity(ctx context.Context, activityID string) (*RecordingGroup, error) {
 	var g RecordingGroup
 	err := db.Pool.QueryRow(ctx,
-		`SELECT rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed
+		`SELECT rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice
 		 FROM recording_groups rg
 		 JOIN recording_group_members rgm ON rgm.group_id = rg.id
 		 WHERE rgm.activity_id = $1`,
 		activityID,
-	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed)
+	).Scan(&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -195,7 +235,7 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 		return map[string]*RecordingGroup{}, nil
 	}
 	rows, err := db.Pool.Query(ctx,
-		`SELECT rgm.activity_id, rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed
+		`SELECT rgm.activity_id, rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice
 		 FROM recording_group_members rgm
 		 JOIN recording_groups rg ON rg.id = rgm.group_id
 		 WHERE rgm.activity_id = ANY($1)`,
@@ -210,7 +250,7 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 	for rows.Next() {
 		var actID string
 		var g RecordingGroup
-		if err := rows.Scan(&actID, &g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed); err != nil {
+		if err := rows.Scan(&actID, &g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice); err != nil {
 			return nil, fmt.Errorf("scan recording group for activity: %w", err)
 		}
 		result[actID] = &g
@@ -234,14 +274,14 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 	if limit > 0 {
 		rows, err = db.Pool.Query(ctx, `
 			WITH limited_groups AS (
-				SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed
+				SELECT id, user_id, primary_activity_id, sport_type, sub_type, is_electric, is_indoor, is_virtual, created_at, confirmed, primary_choice
 				FROM recording_groups
 				WHERE user_id = $1
 				ORDER BY created_at DESC
 				LIMIT $2 OFFSET $3
 			)
 			SELECT
-				lg.id, lg.user_id, lg.primary_activity_id, lg.sport_type, lg.sub_type, lg.is_electric, lg.is_indoor, lg.is_virtual, lg.created_at, lg.confirmed,
+				lg.id, lg.user_id, lg.primary_activity_id, lg.sport_type, lg.sub_type, lg.is_electric, lg.is_indoor, lg.is_virtual, lg.created_at, lg.confirmed, lg.primary_choice,
 				rgm.activity_id, rgm.is_fused,
 				(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
 				(lg.primary_activity_id = rgm.activity_id) AS is_primary,
@@ -260,7 +300,7 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 	} else {
 		rows, err = db.Pool.Query(ctx, `
 			SELECT
-				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed,
+				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
 				rgm.activity_id, rgm.is_fused, (SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
 				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
 						a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.sub_type,
@@ -292,7 +332,7 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 			member RecordingGroupMemberDetail
 		)
 		if err := rows.Scan(
-			&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed,
+			&g.ID, &g.UserID, &g.PrimaryActivityID, &g.SportType, &g.SubType, &g.IsElectric, &g.IsIndoor, &g.IsVirtual, &g.CreatedAt, &g.Confirmed, &g.PrimaryChoice,
 			&member.ActivityID, &member.IsFused, &member.FusionSourceCount, &member.IsPrimary,
 			&member.Title, &member.DisplayTitle, &member.TitleAuto, &member.TitleIsManual, &member.StartedAt, &member.SportType, &member.SubType,
 			&member.IsElectric, &member.IsIndoor, &member.IsVirtual,
@@ -344,12 +384,22 @@ func (db *DB) addMember(ctx context.Context, groupID, activityID string, isFused
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("add recording group member: no rows affected")
 	}
-	return tx.Commit(ctx)
+	recheckUsers, err := enqueueGroupValueRecheckTx(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
 }
 
 // AddRecordingGroupMember adds an activity to an existing recording group.
 // The DEFERRABLE CONSTRAINT TRIGGER fires at commit of the caller's transaction,
 // so this function uses its own transaction to ensure trigger execution.
+// When the group's primary origin is PrimaryChoiceAuto, the trigger applies
+// the automatic rule to the enlarged group; user and legacy choices stay.
 func (db *DB) AddRecordingGroupMember(ctx context.Context, groupID, activityID string) error {
 	return db.addMember(ctx, groupID, activityID, false)
 }
@@ -367,16 +417,28 @@ func (db *DB) AddRecordingGroupMemberFused(ctx context.Context, groupID, activit
 	if err := db.addMemberTx(ctx, tx, groupID, activityID, true); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id = $1`, activityID).Scan(&owner); err != nil {
+		return fmt.Errorf("add recording group member: load owner: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, owner)
+	return nil
 }
 
-// AddRecordingGroupMemberTx inserts a non-fused member inside an existing TX.
-// The caller owns the TX and is responsible for Commit/Rollback.
+// AddRecordingGroupMemberTx inserts a non-fused member inside an existing TX
+// and queues a re-check of the group's members in it. The caller owns the TX
+// and is responsible for Commit/Rollback, and calls StartQueuedRecompute
+// for the user after the commit.
 func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
 	return db.addMemberTx(ctx, tx, groupID, activityID, false)
 }
 
-// addMemberTx is the transaction-accepting variant of addMember.
+// addMemberTx is the transaction-accepting variant of addMember. Group
+// membership is a check input of the members' totals, so it queues a
+// re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.
 func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
 	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, $3)`
@@ -387,17 +449,24 @@ func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID st
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("add recording group member (tx): no rows affected")
 	}
+	if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
+		return err
+	}
 	return nil
 }
 
-// AddRecordingGroupMemberFusedTx inserts a fused member inside an existing TX.
-// The caller owns the TX and is responsible for Commit/Rollback.
+// AddRecordingGroupMemberFusedTx inserts a fused member inside an existing TX
+// and queues a re-check of the group's members in it. The caller owns the TX
+// and is responsible for Commit/Rollback, and calls StartQueuedRecompute
+// for the user after the commit.
 func (db *DB) AddRecordingGroupMemberFusedTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
 	return db.addMemberTx(ctx, tx, groupID, activityID, true)
 }
 
 // SetRecordingGroupPrimaryTx validates membership and updates primary_activity_id
 // inside an existing TX. The caller owns the TX and is responsible for Commit/Rollback.
+// The choice is stored as PrimaryChoiceUser: its only caller makes the result
+// of a user-started fusion the primary, and the automatic rule must keep it.
 func (db *DB) SetRecordingGroupPrimaryTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
 	var exists bool
 	err := tx.QueryRow(ctx,
@@ -412,8 +481,8 @@ func (db *DB) SetRecordingGroupPrimaryTx(ctx context.Context, tx pgx.Tx, groupID
 	}
 
 	tag, err := tx.Exec(ctx,
-		`UPDATE recording_groups SET primary_activity_id = $2 WHERE id = $1`,
-		groupID, activityID,
+		`UPDATE recording_groups SET primary_activity_id = $2, primary_choice = $3 WHERE id = $1`,
+		groupID, activityID, PrimaryChoiceUser,
 	)
 	if err != nil {
 		return fmt.Errorf("set recording group primary (tx): %w", err)
@@ -433,6 +502,13 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Read the members first: removing the second-to-last one dissolves the
+	// group, and every former member must be re-checked.
+	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+
 	// Clear is_group_secondary before removal so the trigger sees the correct state.
 	if _, err := tx.Exec(ctx,
 		`UPDATE activities SET is_group_secondary = FALSE WHERE id = $1`,
@@ -451,12 +527,21 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("remove recording group member: activity %s not found in group %s", activityID, groupID)
 	}
+	recheckUsers, err := enqueueValueRecheckIDsTx(ctx, tx, formerMembers, false)
+	if err != nil {
+		return err
+	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
 }
 
 // SetRecordingGroupPrimary sets the primary activity of a recording group owned
-// by userID. Validates that activityID is an actual member of the group before
+// by userID and stores it as PrimaryChoiceUser, so the automatic rule never
+// replaces it while the activity stays a member. Validates that activityID is an actual member of the group before
 // updating. The primary-sync trigger flips is_group_secondary for the old and
 // new primary, so the stored gear totals of their gear are recomputed in the
 // same transaction. Gear usage rules and the heatmap rows of the new primary
@@ -487,8 +572,8 @@ func (db *DB) SetRecordingGroupPrimary(ctx context.Context, userID, groupID, act
 	}
 
 	tag, err := tx.Exec(ctx,
-		`UPDATE recording_groups SET primary_activity_id = $2 WHERE id = $1 AND user_id = $3`,
-		groupID, activityID, userID,
+		`UPDATE recording_groups SET primary_activity_id = $2, primary_choice = $4 WHERE id = $1 AND user_id = $3`,
+		groupID, activityID, userID, PrimaryChoiceUser,
 	)
 	if err != nil {
 		return fmt.Errorf("set recording group primary: %w", err)
@@ -612,6 +697,11 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return err
 	}
 
+	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+
 	// Step 1: Clear is_group_secondary for all current members and remember
 	// which of them were secondaries; only those change derived state. The
 	// member rows are already locked in id order.
@@ -679,11 +769,18 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return err
 	}
 
+	// Step 5: Re-check the former members' totals; group membership is a
+	// check input.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, formerMembers, false); err != nil {
+		return err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit dissolve recording group: %w", err)
 	}
 
 	db.scheduleRecordingGroupRefreshTail(targets)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -742,11 +839,22 @@ func (db *DB) SetRecordingGroupSportType(ctx context.Context, groupID string, tu
 	if err := db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, tuple); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT user_id::text FROM recording_groups WHERE id = $1`, groupID).Scan(&owner); err != nil {
+		return fmt.Errorf("set recording group sport type: load owner: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, owner)
+	return nil
 }
 
 // SetRecordingGroupSportTypeTx updates a group's sport tuple and propagates the
 // explicit user decision to its member activities in the same transaction.
+// The sport tuple and the indoor/virtual flags are check inputs of the
+// members' totals, so a tuple that sets any of them queues a re-check of the
+// members in tx; the caller calls StartQueuedRecompute after the commit.
 func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, groupID string, tuple RecordingGroupSportTuple) error {
 	var sportTypeArg any
 	if tuple.SportType != "" {
@@ -798,6 +906,11 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 	)
 	if err != nil {
 		return fmt.Errorf("set recording group member sport type: %w", err)
+	}
+	if tuple.SportType != "" || tuple.IsIndoor != nil || tuple.IsVirtual != nil {
+		if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

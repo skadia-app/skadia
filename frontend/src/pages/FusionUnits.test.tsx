@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
 import type { FusionQueueEntry } from '@/api/importWizard'
+import { ToastContainer } from '@/components/Toast'
 import type { RecordingGroup, RecordingGroupMember } from '@/api/types'
 import FusionPage from './FusionPage'
 import FusionQueuePage from './FusionQueuePage'
@@ -14,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   fetchRecordingGroups: vi.fn(),
   fetchRecordingGroup: vi.fn(),
   fetchRecordingGroupMembers: vi.fn(),
-  setGroupPrimary: vi.fn(),
   getFusionQueue: vi.fn(),
   dismissFusionCandidate: vi.fn(),
   fetchActivity: vi.fn(),
@@ -30,7 +31,6 @@ vi.mock('@/api/recordingGroups', () => ({
   fetchRecordingGroups: mocks.fetchRecordingGroups,
   fetchRecordingGroup: mocks.fetchRecordingGroup,
   fetchRecordingGroupMembers: mocks.fetchRecordingGroupMembers,
-  setGroupPrimary: mocks.setGroupPrimary,
 }))
 
 vi.mock('@/api/importWizard', () => ({
@@ -180,6 +180,7 @@ const recordingGroup: RecordingGroup = {
   id: 'group-1',
   user_id: 'user-1',
   primary_activity_id: 'activity-a',
+  primary_choice: 'auto',
   sport_type: 'cycling',
   sub_type: 'road',
   is_electric: false,
@@ -219,5 +220,36 @@ describe('Fusion unit formatting', () => {
     expect(
       screen.queryByText((content, element) => element?.tagName === 'OPTION' && content.includes('1.6 km')),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('Fusion into a recording group', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.fetchRecordingGroups.mockResolvedValue([])
+    mocks.fetchRecordingGroup.mockResolvedValue(recordingGroup)
+    mocks.fetchRecordingGroupMembers.mockResolvedValue(groupMembers)
+    mocks.getFusionQueue.mockResolvedValue({ items: [], computing: false })
+    mocks.fetchActivity.mockResolvedValue(null)
+    mocks.fetchActivityStreams.mockResolvedValue([])
+    mocks.executeFusionMerge.mockResolvedValue({ id: 'fused-1' })
+  })
+
+  it('reports the result as the group primary without asking', async () => {
+    render(
+      <>
+        <FusionPage />
+        <ToastContainer />
+      </>,
+      { wrapper: wrapper('/fusion?group=group-1') },
+    )
+
+    const fuse = await screen.findByRole('button', { name: i18n.t('workshopOperations.fusion.merge') })
+    await waitFor(() => expect(fuse).toBeEnabled())
+    fireEvent.click(fuse)
+
+    expect(await screen.findByText(i18n.t('workshopOperations.fusion.toasts.primarySetMessage'))).toBeInTheDocument()
+    expect(mocks.executeFusionMerge).toHaveBeenCalledWith(expect.objectContaining({ group_id: 'group-1' }))
+    expect(screen.queryByRole('button', { name: i18n.t('common.no') })).not.toBeInTheDocument()
   })
 })

@@ -41,6 +41,9 @@ func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(
 	if prepared.ActionID == "" || prepared.Status != ActionStatusPending || prepared.ConfirmationURL != "" {
 		t.Fatalf("prepared action = %#v", prepared)
 	}
+	if prepared.Impact.ObjectsKnown || !prepared.Impact.Broad || !prepared.Impact.Destructive {
+		t.Fatalf("unclassified write reports impact %+v, want destructive, broad, unknown count", prepared.Impact)
+	}
 	preview, ok := prepared.Preview.(map[string]any)
 	if !ok || preview["tool"] != "update_activity_title" {
 		t.Fatalf("preview = %#v, want tool metadata", prepared.Preview)
@@ -51,6 +54,54 @@ func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(
 	}
 	if status.Status != ActionStatusPending || status.Caller.Transport != "local_mcp" || status.Caller.HostApprovalID != "host-ok" {
 		t.Fatalf("status = %#v, want pending caller metadata", status)
+	}
+}
+
+func TestPrepareActionReportsAffectedObjects(t *testing.T) {
+	reg := NewRegistry()
+	tool := testWriteTool("update_activity_title", func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
+		return map[string]any{"updated": true}, nil
+	})
+	tool.InputSchema = json.RawMessage(`{"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}}},"required":["ids"],"additionalProperties":false}`)
+	tool.Impact = Impact{Objects: ObjectsDynamic, CountObjects: func(args json.RawMessage) (int, error) {
+		var in struct {
+			IDs []string `json:"ids"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return 0, err
+		}
+		return len(in.IDs), nil
+	}, BroadWhen: func(args json.RawMessage) bool {
+		return strings.Contains(string(args), `"broad"`)
+	}}
+	reg.Register(tool)
+	db, userID := executionEnvelopeTestDB(t)
+	envelope := NewExecutionEnvelope(reg, actionDeps(db, userID))
+	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
+		UserID:     userID,
+		SessionID:  uuid.NewString(),
+		ToolCallID: "call-objects",
+		ToolName:   "update_activity_title",
+		Args:       json.RawMessage(`{"ids":["a1","a2","a3"]}`),
+	})
+	if err != nil {
+		t.Fatalf("PrepareAction: %v", err)
+	}
+	if prepared.Impact != (agent.WriteImpact{Objects: 3, ObjectsKnown: true}) {
+		t.Fatalf("impact = %+v, want 3 known objects, not broad", prepared.Impact)
+	}
+	broad, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
+		UserID:     userID,
+		SessionID:  uuid.NewString(),
+		ToolCallID: "call-objects-broad",
+		ToolName:   "update_activity_title",
+		Args:       json.RawMessage(`{"ids":["broad"]}`),
+	})
+	if err != nil {
+		t.Fatalf("PrepareAction: %v", err)
+	}
+	if !broad.Impact.Broad {
+		t.Fatal("prepared action does not report the per-call broad impact")
 	}
 }
 
