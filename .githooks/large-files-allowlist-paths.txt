@@ -17,3 +17,6 @@
 # already keeps it out of normal commits; the gate stays strict for the
 # `git add -f` corner case.
 frontend/dist/
+# Translation files grow with every feature; they are text sources reviewed
+# in their diffs, not binary payloads.
+frontend/src/i18n/locales/
