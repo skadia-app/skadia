@@ -16,6 +16,17 @@
 //     (a geodata job blocks every geodata job) until its row is ended by
 //     hand; the admin cancel refuses such rows because no worker could
 //     deliver the cancellation.
+//
+// A known limit of self-fencing: a worker without a heartbeat for longer
+// than FenceAfter stops only its local job set (engine runs and jobs started
+// through GoJob). Other jobs that handlers start through the shutdown
+// manager, and the import rows, keep running on it, while peers end their
+// rows as interrupted once the lease has passed; restarting such a job then
+// runs it twice. They are not stopped because they are not registered by
+// row, some ignore their context, and their handlers would report the stop
+// as an admin cancellation. The heartbeat falls back to the worker pool when
+// its own connection fails, so the limit applies only to a worker that
+// cannot reach the database at all while it keeps running.
 package tasks
 
 import (

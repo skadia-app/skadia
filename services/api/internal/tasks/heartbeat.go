@@ -57,6 +57,30 @@ func (e *Engine) withHB(ctx context.Context, fn func(conn *pgx.Conn) error) erro
 	return nil
 }
 
+// hbDo runs a heartbeat statement on the heartbeat connection and, when
+// that fails (the connection broke or cannot be opened again, for example
+// because max_connections is exhausted), once more on a connection of the
+// worker pool. A worker whose pool still works must not look dead: peers
+// would end its jobs, and fencing stops only the jobs in its local set.
+// The statements are idempotent, so running one twice is harmless. The
+// reaper lock is a session lock and stays on the heartbeat connection.
+func (e *Engine) hbDo(ctx context.Context, fn func(conn *pgx.Conn) error) error {
+	err := e.withHB(ctx, fn)
+	if err == nil || ctx.Err() != nil || errors.Is(err, errHeartbeatFault) {
+		return err
+	}
+	pc, aerr := e.pool.Acquire(ctx)
+	if aerr != nil {
+		return errors.Join(err, aerr)
+	}
+	defer pc.Release()
+	if perr := fn(pc.Conn()); perr != nil {
+		return errors.Join(err, perr)
+	}
+	slog.Debug("tasks: heartbeat statement ran on a pool connection", "worker_id", e.cfg.WorkerID, "error", err)
+	return nil
+}
+
 func (e *Engine) dropHBLocked() {
 	if e.hbConn != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -152,7 +176,7 @@ func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
 	var peers bool
 	var alive int
 	var dbNow time.Time
-	err := e.withHB(sctx, func(conn *pgx.Conn) error {
+	err := e.hbDo(sctx, func(conn *pgx.Conn) error {
 		err := conn.QueryRow(sctx, `UPDATE task_workers SET heartbeat_at = now() WHERE worker_id = $1 RETURNING now()`, me).Scan(&dbNow)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Our row is gone (deleted as long dead): register again.
@@ -182,7 +206,7 @@ func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
 	// cannot be judged by a result that might miss its row.
 	local := e.localIDs()
 	var rows []ownRow
-	err = e.withHB(sctx, func(conn *pgx.Conn) error {
+	err = e.hbDo(sctx, func(conn *pgx.Conn) error {
 		r, err := conn.Query(sctx, `
 			SELECT id::text, 'background_jobs', cancellable, cancel_requested_at IS NOT NULL, task_key,
 			       COALESCE(metadata ? 'shutdown_at', false), user_id, job_type, started_at, metadata
