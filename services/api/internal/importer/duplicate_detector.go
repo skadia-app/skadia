@@ -151,11 +151,16 @@ func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID stri
 		}
 
 		// Route coverage against the full polyline, so long tracks are not
-		// penalised for sparse subsampling (50 m radius).
-		pct := GPSRouteCoveragePercent(trackA, trackB, 50)
-		if pct < threshold {
+		// penalised for sparse subsampling (50 m radius). A pair is a candidate
+		// when either track lies on the other (max); the stored value is the
+		// mutual coverage (min), so only recordings of the same route reach
+		// the threshold for automatic grouping, while a partial recording
+		// stays in the queue for the user to decide.
+		aInB, bInA := GPSRouteCoverage(trackA, trackB, 50)
+		if math.Max(aInB, bInA) < threshold {
 			continue
 		}
+		pct := math.Min(aInB, bInA)
 
 		// Zeitdifferenz
 		var timeDiff float64

@@ -34,11 +34,11 @@ const routeCoverageMinCellM = 50.0
 // projection's reference point.
 const routeCoverageRefSamples = 1001
 
-// GPSRouteCoveragePercent measures how much of one track runs along the other.
+// GPSRouteCoverage measures how much of each track runs along the other.
 // Up to 300 points of A, subsampled by index, are tested against the full track
 // B as a polyline (point-to-segment distance) and vice versa; a point counts as
-// covered within radiusM metres. Returns max(A→B, B→A), the same asymmetric
-// semantics as GPSOverlapPercent.
+// covered within radiusM metres. aInB is the share (0–100) of A covered by B,
+// bInA the share of B covered by A.
 //
 // Only the target side is independent of point density. The query side is
 // subsampled by index, so it is weighted by recording time: a stop recorded
@@ -57,10 +57,10 @@ const routeCoverageRefSamples = 1001
 // tracks spanning a few hundred kilometres.
 //
 // Points with non-finite or out-of-range coordinates are dropped first.
-func GPSRouteCoveragePercent(a, b []LatLng, radiusM float64) float64 {
+func GPSRouteCoverage(a, b []LatLng, radiusM float64) (aInB, bInA float64) {
 	a, b = validLatLngs(a), validLatLngs(b)
 	if len(a) < 2 || len(b) < 2 {
-		return 0
+		return 0, 0
 	}
 	if radiusM <= 0 {
 		radiusM = 50
@@ -70,9 +70,15 @@ func GPSRouteCoveragePercent(a, b []LatLng, radiusM float64) float64 {
 	pa := proj.projectAll(a)
 	pb := proj.projectAll(b)
 
-	coveredA := routeCoverageDirection(pa, pb, radiusM)
-	coveredB := routeCoverageDirection(pb, pa, radiusM)
-	return math.Max(coveredA, coveredB)
+	return routeCoverageDirection(pa, pb, radiusM), routeCoverageDirection(pb, pa, radiusM)
+}
+
+// GPSRouteCoveragePercent returns max(A→B, B→A) of GPSRouteCoverage, the same
+// asymmetric semantics as GPSOverlapPercent: high when either track lies on
+// the other, including a short track inside a long one.
+func GPSRouteCoveragePercent(a, b []LatLng, radiusM float64) float64 {
+	aInB, bInA := GPSRouteCoverage(a, b, radiusM)
+	return math.Max(aInB, bInA)
 }
 
 // validLatLngs returns pts without points that cannot be projected: NaN or
