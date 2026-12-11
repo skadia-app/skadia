@@ -41,8 +41,14 @@ func TestMigration_TaskEngine_SchemaAndConstraints(t *testing.T) {
 		{"background_jobs", "worker_id"},
 		{"background_jobs", "cancellable"},
 		{"background_jobs", "cancel_requested_at"},
+		{"background_jobs", "writer_role"},
+		{"background_jobs", "writer_addr"},
 		{"garmin_import_jobs", "worker_id"},
+		{"garmin_import_jobs", "writer_role"},
+		{"garmin_import_jobs", "writer_addr"},
 		{"strava_import_jobs", "worker_id"},
+		{"strava_import_jobs", "writer_role"},
+		{"strava_import_jobs", "writer_addr"},
 		{"osm_import_regions", "update_duration_s"},
 	} {
 		var exists bool
@@ -234,6 +240,100 @@ func TestMigration_TaskEngine_StampTrigger(t *testing.T) {
 		if w == nil || *w != "worker-b" {
 			t.Fatalf("%s worker_id = %v, want worker-b", table, w)
 		}
+	}
+}
+
+// TestMigration_TaskEngine_StampTriggerRecordsUnstampedWriter checks that a
+// row an unstamped session sets running carries that session's login role
+// and client address, and that stamped rows and lease jobs carry none.
+func TestMigration_TaskEngine_StampTriggerRecordsUnstampedWriter(t *testing.T) {
+	pool := migrationTestPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var role string
+	var addr *string
+	if err := tx.QueryRow(ctx, `SELECT session_user::text, host(inet_client_addr())`).Scan(&role, &addr); err != nil {
+		t.Fatalf("session identity: %v", err)
+	}
+	owner := "mig-writer-" + uuid.NewString()[:8]
+	type writer struct {
+		role *string
+		addr *string
+	}
+	insert := func(status, runParams string) (string, writer) {
+		t.Helper()
+		id := uuid.NewString()
+		var w writer
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO background_jobs (id, user_id, job_type, status, run_params)
+			VALUES ($1, $2, $3, $4, NULLIF($5, '')::jsonb)
+			RETURNING writer_role, host(writer_addr)`, id, owner, "mig_writer_"+id[:8], status, runParams).
+			Scan(&w.role, &w.addr); err != nil {
+			t.Fatalf("insert job: %v", err)
+		}
+		return id, w
+	}
+	wantWriter := func(what string, w writer) {
+		t.Helper()
+		if w.role == nil || *w.role != role {
+			t.Fatalf("%s writer_role = %v, want %q", what, w.role, role)
+		}
+		if (w.addr == nil) != (addr == nil) || (addr != nil && *w.addr != *addr) {
+			t.Fatalf("%s writer_addr = %v, want %v", what, w.addr, addr)
+		}
+	}
+	wantNoWriter := func(what string, w writer) {
+		t.Helper()
+		if w.role != nil || w.addr != nil {
+			t.Fatalf("%s writer = %v/%v, want none", what, w.role, w.addr)
+		}
+	}
+
+	_, w := insert("running", "")
+	wantWriter("unstamped running insert", w)
+	_, w = insert("running", "{}")
+	wantNoWriter("lease job", w)
+	queued, w := insert("queued", "")
+	wantNoWriter("queued insert", w)
+
+	if _, err := tx.Exec(ctx, `SELECT set_config('skadia.worker_id', 'worker-a', true)`); err != nil {
+		t.Fatalf("set worker: %v", err)
+	}
+	_, w = insert("running", "")
+	wantNoWriter("stamped insert", w)
+	// A stamped transition clears a writer recorded before.
+	if _, err := tx.Exec(ctx, `UPDATE background_jobs SET status = 'running' WHERE id = $1`, queued); err != nil {
+		t.Fatalf("queued -> running: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT writer_role, host(writer_addr) FROM background_jobs WHERE id = $1`, queued).
+		Scan(&w.role, &w.addr); err != nil {
+		t.Fatalf("read writer: %v", err)
+	}
+	wantNoWriter("stamped queued -> running", w)
+	if _, err := tx.Exec(ctx, `SELECT set_config('skadia.worker_id', '', true)`); err != nil {
+		t.Fatalf("clear worker: %v", err)
+	}
+
+	userID := uuid.NewString()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		userID, "mig_taskwr_"+userID[:8], "mig_taskwr_"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	for _, table := range []string{"garmin_import_jobs", "strava_import_jobs"} {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO `+pgx.Identifier{table}.Sanitize()+` (user_id, source_path, status, started_at)
+			VALUES ($1, '/tmp/x', 'running', now()) RETURNING writer_role, host(writer_addr)`, userID).
+			Scan(&w.role, &w.addr); err != nil {
+			t.Fatalf("insert %s: %v", table, err)
+		}
+		wantWriter(table, w)
 	}
 }
 

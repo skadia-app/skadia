@@ -365,23 +365,25 @@ func (e *Engine) loadSchedule(ctx context.Context, id string) (scheduleRow, bool
 
 // CancelRun requests the cancellation of a running job (POST
 // /task-runs/{id}/cancel). The owning worker cancels it at its next
-// heartbeat; a local job is cancelled at once.
+// heartbeat; a local job is cancelled at once. A job set running by an
+// unstamped session (see endUnstampedRun) is ended at once.
 func (e *Engine) CancelRun(ctx context.Context, id string) error {
 	return e.cancelRun(ctx, id, "")
 }
 
 // cancelRun is CancelRun; a non-empty ownerID limits it to the jobs of that
-// user (background_jobs.user_id), any other job counts as not found.
+// user (background_jobs.user_id), any other job counts as not found, and
+// leaves jobs of unstamped sessions alone.
 func (e *Engine) cancelRun(ctx context.Context, id, ownerID string) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return notFound(ErrCodeNotFound)
 	}
-	var status string
-	var cancellable bool
+	var status, jobType string
+	var cancellable, leaseJob bool
 	var worker *string
-	err := e.pool.QueryRow(ctx, `SELECT status, cancellable, worker_id FROM background_jobs
+	err := e.pool.QueryRow(ctx, `SELECT status, cancellable, worker_id, job_type, run_params IS NOT NULL FROM background_jobs
 		WHERE id = $1::uuid AND ($2 = '' OR user_id = $2)`, id, ownerID).
-		Scan(&status, &cancellable, &worker)
+		Scan(&status, &cancellable, &worker, &jobType, &leaseJob)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return notFound(ErrCodeNotFound)
 	}
@@ -390,6 +392,9 @@ func (e *Engine) cancelRun(ctx context.Context, id, ownerID string) error {
 	}
 	if status != "running" {
 		return conflict(ErrCodeNotRunning, "job is not running")
+	}
+	if worker == nil && !leaseJob && jobType != foreignServiceJobType && ownerID == "" {
+		return e.endUnstampedRun(ctx, id)
 	}
 	if !cancellable || worker == nil {
 		return conflict(ErrCodeNotCancellable, "job cannot be cancelled")
@@ -404,5 +409,30 @@ func (e *Engine) cancelRun(ctx context.Context, id, ownerID string) error {
 		return conflict(ErrCodeNotRunning, "job is not running")
 	}
 	e.cancelLocal(id, ErrCauseCancelled)
+	return nil
+}
+
+// endUnstampedRun ends, as cancelled, a running job that an unstamped
+// session set running (a server of an earlier version, a command-line run).
+// No worker owns it, so a cancel request would never be acted on. The
+// reaper ends such a row by itself only once no session of its writer is
+// connected, which it cannot tell behind a shared address (Unix socket, NAT,
+// connection pooler) while other unstamped sessions come from there. An
+// administrator's cancel is the way out for those: it ends the row without
+// a notification. A process that still runs the job is not stopped by it.
+// Lease jobs and the ML service's rows are not ended here.
+func (e *Engine) endUnstampedRun(ctx context.Context, id string) error {
+	tag, err := e.pool.Exec(ctx, `
+		UPDATE background_jobs
+		   SET status = 'failed', finished_at = now(), error = $2, updated_at = now()
+		 WHERE id = $1::uuid AND status = 'running' AND worker_id IS NULL
+		   AND run_params IS NULL AND job_type <> $3`, id, CodeCancelled, foreignServiceJobType)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return conflict(ErrCodeNotRunning, "job is not running")
+	}
+	slog.Info("tasks: job of an unstamped session ended by cancel", "job_id", id)
 	return nil
 }

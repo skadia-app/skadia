@@ -17,14 +17,96 @@ const reaperLockKey = "skadia.tasks.reaper"
 // the shape the frontend already shows.
 const importInterruptedMessage = "Import durch Server-Neustart unterbrochen. Bitte erneut starten."
 
+// foreignServiceJobType is the job type the ML service writes into
+// background_jobs from its own sessions. Its rows are the ML service's: it
+// ends them at its own start, the engine never does.
+const foreignServiceJobType = "photo_clip_embed"
+
+// unstampedWriterGoneSQL is true for a row (alias j) set running by an
+// unstamped session whose writer can no longer be connected: the trigger
+// recorded the writing session's login role and client address, the role is
+// the reaper's own (so pg_stat_activity shows its sessions in full), and no
+// unstamped client session of that role from that address is connected to
+// this database. A process that does not stamp its rows (a server of an
+// earlier version, a command-line run) and holds any connection keeps its
+// rows; so does every process behind a shared address (Unix socket, NAT,
+// connection pooler) while another unstamped session from there is
+// connected. The worker pool's own sessions are stamped and do not count.
+// $1 is the application_name prefix of the worker sessions.
+const unstampedWriterGoneSQL = `
+	j.worker_id IS NULL AND j.writer_role IS NOT NULL AND j.writer_role = session_user::text
+	AND NOT EXISTS (
+	    SELECT 1 FROM pg_stat_activity a
+	     WHERE a.datname = current_database()
+	       AND a.backend_type = 'client backend'
+	       AND a.usename::text = j.writer_role
+	       AND a.client_addr IS NOT DISTINCT FROM j.writer_addr
+	       AND NOT starts_with(COALESCE(a.application_name, ''), $1))`
+
+// reapDueSlack is added to the time until the next lease end, so that the
+// pass sees the lease as ended on the database clock; reapMinWait keeps the
+// loop from spinning on a lease that ends in an instant.
+const (
+	reapDueSlack = 500 * time.Millisecond
+	reapMinWait  = time.Second
+)
+
+// reaperLoop runs a pass every Reaper interval, and earlier when the lease
+// of another worker that owns running rows ends before that: after a crash
+// and a quick restart, the dead worker's rows are reaped right when its
+// lease (or TakeoverAfter for a takeover) ends, not up to one interval
+// later. Which rows are reaped is decided by the pass alone.
 func (e *Engine) reaperLoop() {
 	ctx := e.loopsCtx
 	for {
 		e.ReapOnce(ctx)
-		if !sleepCtx(ctx, e.t.Reaper) {
+		wait := e.t.Reaper
+		if d, ok := e.nextLeaseEnd(ctx); ok && d+reapDueSlack < wait {
+			wait = max(d+reapDueSlack, reapMinWait)
+		}
+		if !sleepCtx(ctx, wait) {
 			return
 		}
 	}
+}
+
+// nextLeaseEnd returns the time until the next point at which the reaper
+// may act on rows of another worker: the end of the lease of a worker that
+// owns running rows, or the end of TakeoverAfter of a worker past its lease
+// that owns running legacy rows (resumable ones wait for it). ok is false
+// when no such point lies ahead.
+func (e *Engine) nextLeaseEnd(ctx context.Context) (time.Duration, bool) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	var secs *float64
+	err := e.pool.QueryRow(sctx, `
+		SELECT EXTRACT(EPOCH FROM min(d.due) - now())::float8 FROM (
+		    SELECT w.heartbeat_at + make_interval(secs => $2) AS due
+		      FROM task_workers w
+		     WHERE w.worker_id <> $1
+		       AND w.heartbeat_at > now() - make_interval(secs => $2)
+		       AND (EXISTS (SELECT 1 FROM background_jobs j WHERE j.worker_id = w.worker_id AND j.status = 'running')
+		            OR EXISTS (SELECT 1 FROM garmin_import_jobs j WHERE j.worker_id = w.worker_id AND j.status = 'running')
+		            OR EXISTS (SELECT 1 FROM strava_import_jobs j WHERE j.worker_id = w.worker_id AND j.status = 'running'))
+		    UNION ALL
+		    SELECT w.heartbeat_at + make_interval(secs => $3)
+		      FROM task_workers w
+		     WHERE w.worker_id <> $1
+		       AND w.heartbeat_at <= now() - make_interval(secs => $2)
+		       AND w.heartbeat_at > now() - make_interval(secs => $3)
+		       AND EXISTS (SELECT 1 FROM background_jobs j
+		                    WHERE j.worker_id = w.worker_id AND j.status = 'running' AND j.task_key IS NULL)
+		) d`, e.cfg.WorkerID, e.leaseSeconds(), e.t.TakeoverAfter.Seconds()).Scan(&secs)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Debug("tasks: reaper: next lease end unknown", "error", err)
+		}
+		return 0, false
+	}
+	if secs == nil || *secs < 0 {
+		return 0, false
+	}
+	return time.Duration(*secs * float64(time.Second)), true
 }
 
 // orphanRow is a running background_jobs row of a worker that is not alive.
@@ -69,16 +151,17 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 	}()
 
 	e.reapJobs(ctx)
+	e.reapUnstampedJobs(ctx)
 	e.reapImportJobs(ctx)
 	e.repairSchedules(ctx)
 	e.reapWorkerRows(ctx)
 }
 
 // reapJobs ends or takes over the running background_jobs rows of workers
-// that are not alive. Rows without a worker are never touched: rows of
-// unstamped sessions, and lease jobs (run_params set), which the stamp
-// trigger leaves unstamped because their lease decides which process runs
-// them and any process claims one whose lease is absent or expired.
+// that are not alive. Rows without a worker are left to reapUnstampedJobs;
+// lease jobs (run_params set), which the stamp trigger leaves unstamped
+// because their lease decides which process runs them and any process
+// claims one whose lease is absent or expired, are never touched.
 func (e *Engine) reapJobs(ctx context.Context) {
 	sctx, cancel := e.stmtCtx(ctx)
 	rows, err := e.pool.Query(sctx, `
@@ -205,17 +288,46 @@ func (e *Engine) takeOver(ctx context.Context, o orphanRow, job LegacyJob) {
 	}
 }
 
+// reapUnstampedJobs fails, as interrupted, the running background_jobs rows
+// set running by an unstamped session whose writer is gone
+// (unstampedWriterGoneSQL). No worker owns such a row, so none would ever end
+// it, and it would block its user's job type (idx_bg_jobs_one_running).
+// Lease jobs belong to their lease and the ML service's rows to that
+// service; both are left alone.
+func (e *Engine) reapUnstampedJobs(ctx context.Context) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	tag, err := e.pool.Exec(sctx, `
+		UPDATE background_jobs j
+		   SET status = 'failed', finished_at = now(), error = $2, updated_at = now()
+		 WHERE j.status = 'running' AND j.run_params IS NULL AND j.job_type <> $3
+		   AND `+unstampedWriterGoneSQL,
+		database.WorkerApplicationName(""), CodeInterrupted, foreignServiceJobType)
+	if err != nil {
+		slog.Warn("tasks: reaper: unstamped jobs failed", "error", err)
+		return
+	}
+	if n := tag.RowsAffected(); n > 0 {
+		e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Add(float64(n))
+		slog.Info("tasks: interrupted jobs of a gone unstamped process failed", "count", n)
+	}
+}
+
+// reapImportJobs fails the running import rows of workers that are not
+// alive, and those of gone unstamped writers (unstampedWriterGoneSQL).
 func (e *Engine) reapImportJobs(ctx context.Context) {
 	for _, table := range []string{"garmin_import_jobs", "strava_import_jobs"} {
 		sctx, cancel := e.stmtCtx(ctx)
 		tag, err := e.pool.Exec(sctx, `
 			UPDATE `+table+` j
-			   SET status = 'failed', completed_at = now(), errors = jsonb_build_array($3::text)
-			 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
-			   AND NOT EXISTS (SELECT 1 FROM task_workers w
-			                    WHERE w.worker_id = j.worker_id
-			                      AND w.heartbeat_at > now() - make_interval(secs => $2))`,
-			e.cfg.WorkerID, e.leaseSeconds(), importInterruptedMessage)
+			   SET status = 'failed', completed_at = now(), errors = jsonb_build_array($4::text)
+			 WHERE j.status = 'running'
+			   AND ((j.worker_id IS NOT NULL AND j.worker_id <> $2
+			         AND NOT EXISTS (SELECT 1 FROM task_workers w
+			                          WHERE w.worker_id = j.worker_id
+			                            AND w.heartbeat_at > now() - make_interval(secs => $3)))
+			        OR (`+unstampedWriterGoneSQL+`))`,
+			database.WorkerApplicationName(""), e.cfg.WorkerID, e.leaseSeconds(), importInterruptedMessage)
 		cancel()
 		if err != nil {
 			slog.Warn("tasks: reaper: import jobs failed", "table", table, "error", err)
