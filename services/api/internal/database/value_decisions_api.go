@@ -977,7 +977,9 @@ func classifyValueRequestTx(ctx context.Context, tx pgx.Tx, activityID string, u
 			}
 			return requestQueue, nil
 		}
-		if facts.Applied {
+		// A group elevation is offered only over recorded altitude: on DEM
+		// altitude the apply path refuses it as unavailable.
+		if facts.Applied && (ud.Clear || ud.Source != valuecheck.SourceGroup) {
 			if !facts.HasOriginal {
 				return requestApply, ErrRecordedAltitudeUnrestorable
 			}

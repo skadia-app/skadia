@@ -161,6 +161,8 @@ func TestValueCheckKeyHash(t *testing.T) {
 			k.Siblings[0].Lifts = []valuecheck.TimeRange{{Start: vcAt(1000), End: vcAt(1300)}}
 		}},
 		{"sibling window edited", func(k *ValueCheckKey) { k.Siblings[0].WindowEdited = true }},
+		{"sibling file gain", func(k *ValueCheckKey) { k.Siblings[0].FileGainM = new(1.0) }},
+		{"sibling file loss", func(k *ValueCheckKey) { k.Siblings[0].FileLossM = new(1.0) }},
 		{"sibling removed", func(k *ValueCheckKey) { k.Siblings = nil }},
 	}
 	seen := map[string]string{h0: "base"}
@@ -550,9 +552,44 @@ func TestLoadValueCheckInput_Siblings(t *testing.T) {
 		t.Fatalf("expected ids: %v", err)
 	}
 
+	// The sibling's file elevation, when its device reported it: from its
+	// columns without a decision row (a FIT file), from the row's file
+	// values with one (even when the columns differ). A total the parser
+	// counted is left out, with a row or by the format's default.
+	fileGain := map[string]*float64{wantIDs[0]: new(321.0), wantIDs[2]: new(432.0)}
+	fileLoss := map[string]*float64{wantIDs[0]: new(301.0)}
+	for _, u := range []struct {
+		id, format string
+	}{{wantIDs[0], "fit"}, {wantIDs[1], "gpx"}, {wantIDs[2], "fit"}, {wantIDs[3], "fit"}} {
+		if _, err := pool.Exec(ctx, `UPDATE activities SET elevation_gain_m = 321, elevation_loss_m = 301, original_file_format = $2
+		                             WHERE id = $1`, u.id, u.format); err != nil {
+			t.Fatalf("set sibling columns: %v", err)
+		}
+	}
+	for _, r := range []struct {
+		id, origin string
+		gain       float64
+	}{{wantIDs[2], "device_session", 432}, {wantIDs[3], "parser_derived", 543}} {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO activity_value_decisions (activity_id, user_id, metric, file_value, file_origin)
+			VALUES ($1, $2, 'elevation', $3, $4)`, r.id, userID, r.gain, r.origin); err != nil {
+			t.Fatalf("insert sibling decision row: %v", err)
+		}
+	}
+
 	ci, k := vcLoad(t, ctx, pool, own, valuecheck.FileValues{}, false)
 	if len(k.Siblings) != 4 {
 		t.Fatalf("key siblings = %d, want cap 4", len(k.Siblings))
+	}
+	for _, s := range k.Siblings {
+		if !floatPtrEqual(s.FileGainM, fileGain[s.ActivityID]) || !floatPtrEqual(s.FileLossM, fileLoss[s.ActivityID]) {
+			t.Errorf("sibling %s file elevation = %v/%v, want %v/%v", s.ActivityID, s.FileGainM, s.FileLossM, fileGain[s.ActivityID], fileLoss[s.ActivityID])
+		}
+	}
+	for _, s := range ci.Siblings {
+		if a := s.Altitude; a != nil && !floatPtrEqual(a.FileGainM, fileGain[s.ActivityID]) {
+			t.Errorf("sibling %s summary file gain = %v, want %v", s.ActivityID, a.FileGainM, fileGain[s.ActivityID])
+		}
 	}
 	for i, s := range k.Siblings {
 		if s.ActivityID != wantIDs[i] {

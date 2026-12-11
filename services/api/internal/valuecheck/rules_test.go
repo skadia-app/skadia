@@ -1,7 +1,6 @@
 package valuecheck
 
 import (
-	"math"
 	"testing"
 	"time"
 )
@@ -99,33 +98,49 @@ func TestSoftRuleBoundaries(t *testing.T) {
 }
 
 func TestElevationSoftDiffers(t *testing.T) {
-	// The band is [strict, loose]; outside it the margin is 15 % of the
-	// nearer edge and 50 m.
-	inf := math.Inf(1)
+	// Only a file value below the recording candidate is a hint; the
+	// margin is 15 % of the candidate and 50 m.
 	tests := []struct {
-		name                string
-		file, strict, loose float64
-		want                bool
+		name         string
+		file, strict float64
+		want         bool
+	}{
+		{"below: relative margin fires", 339, 400, true},
+		{"below: relative margin edge", 340, 400, false},
+		{"below: absolute margin fires", 149, 200, true},
+		{"below: absolute margin edge", 150, 200, false},
+		{"near the candidate", 401, 400, false},
+		{"far above stays plausible", 10000, 400, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := elevSoftDiffers(tc.file, tc.strict); got != tc.want {
+				t.Fatalf("elevSoftDiffers(%v, %v) = %v, want %v", tc.file, tc.strict, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOutsideBand(t *testing.T) {
+	// Outside the band [lo, hi] the margin is 15 % of the nearer edge and
+	// 50 m.
+	tests := []struct {
+		name      string
+		v, lo, hi float64
+		want      bool
 	}{
 		{"below: relative margin fires", 339, 400, 700, true},
 		{"below: relative margin edge", 340, 400, 700, false},
-		{"below: absolute margin fires", 149, 200, 300, true},
-		{"below: absolute margin edge", 150, 200, 300, false},
-		{"inside the band near the strict edge", 401, 400, 700, false},
-		{"inside the band at three times the strict edge", 1200, 400, 1300, false},
+		{"inside the band", 1200, 400, 1300, false},
 		{"above: relative margin fires", 576, 400, 500, true},
 		{"above: relative margin edge", 575, 400, 500, false},
 		{"above: absolute margin fires", 251, 100, 200, true},
 		{"above: absolute margin edge", 250, 100, 200, false},
-		{"loose below strict is raised to strict: fires", 461, 400, 300, true},
-		{"loose below strict is raised to strict: edge", 460, 400, 300, false},
-		{"no upper edge: far above stays plausible", 10000, 400, inf, false},
-		{"no upper edge: below still fires", 339, 400, inf, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := elevSoftDiffers(tc.file, tc.strict, tc.loose); got != tc.want {
-				t.Fatalf("elevSoftDiffers(%v, %v, %v) = %v, want %v", tc.file, tc.strict, tc.loose, got, tc.want)
+			if got := outsideBand(tc.v, tc.lo, tc.hi); got != tc.want {
+				t.Fatalf("outsideBand(%v, %v, %v) = %v, want %v", tc.v, tc.lo, tc.hi, got, tc.want)
 			}
 		})
 	}

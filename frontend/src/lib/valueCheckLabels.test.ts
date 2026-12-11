@@ -36,6 +36,7 @@ const REASONS = [
   'dist_group_evidence',
   'elev_gain_differs',
   'elev_loss_differs',
+  'elev_group_evidence',
   'moving_differs',
   'source_unavailable',
   'dem_unavailable',

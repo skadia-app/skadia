@@ -56,6 +56,12 @@ type ValueCheckSiblingKey struct {
 	Paused       []valuecheck.TimeRange
 	Lifts        []valuecheck.TimeRange
 	WindowEdited bool
+	// FileGainM and FileLossM are the elevation the sibling's device
+	// reported: its file values (the decision row's, without a row its
+	// columns) when their origin is device_session; nil otherwise. A total
+	// the parser or a platform counted from the stored altitude is no second
+	// count of it. The check compares them with the sibling's own recording.
+	FileGainM, FileLossM *float64
 
 	// pointCount is the sibling's activity_tracks.point_count (0 without a
 	// track), its stream loader's capacity hint. Not part of the hash.
@@ -109,6 +115,8 @@ type canonSibling struct {
 	Paused     []canonRange `json:"paused"`
 	Lifts      []canonRange `json:"lifts"`
 	Edited     bool         `json:"window_edited"`
+	FileGainM  *string      `json:"file_gain_m"`
+	FileLossM  *string      `json:"file_loss_m"`
 }
 
 type canonKey struct {
@@ -212,6 +220,8 @@ func (k ValueCheckKey) Hash() string {
 			Paused:     canonRanges(s.Paused),
 			Lifts:      canonRanges(s.Lifts),
 			Edited:     s.WindowEdited,
+			FileGainM:  canonFloat(s.FileGainM),
+			FileLossM:  canonFloat(s.FileLossM),
 		}
 	}
 	// Strings, bools, ints and slices of them cannot fail to marshal.
@@ -512,6 +522,9 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		SELECT a.id::text, a.streams_rev, a.started_at, a.ended_at, a.recording_device_id::text,
 		       COALESCE(a.elevation_source = 'dem', false),
 		       COALESCE((SELECT t.point_count FROM activity_tracks t WHERE t.activity_id = a.id), 0),
+		       d.activity_id IS NOT NULL, d.file_origin, a.original_file_format, `+platformLinkedSQL+`,
+		       CASE WHEN d.activity_id IS NULL THEN a.elevation_gain_m ELSE d.file_value END,
+		       CASE WHEN d.activity_id IS NULL THEN a.elevation_loss_m ELSE d.file_loss_value END,
 		       ev.at, ev.types, lf.starts, lf.ends,
 		       EXISTS (SELECT 1 FROM activity_edits ed
 		               WHERE ed.activity_id = a.id AND ed.edit_type IN ('trim', 'split'))
@@ -524,6 +537,7 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 			LIMIT $2
 		) sib
 		JOIN activities a ON a.id = sib.activity_id
+		LEFT JOIN activity_value_decisions d ON d.activity_id = a.id AND d.metric = 'elevation'
 		CROSS JOIN LATERAL (
 			SELECT array_agg(e.timestamp ORDER BY e.timestamp, e.id) AS at,
 			       array_agg(e.event_type ORDER BY e.timestamp, e.id) AS types
@@ -548,8 +562,10 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		var dev *string
 		var evAt, liftStarts, liftEnds []time.Time
 		var evTypes []int16
+		var hasRow, platformLinked bool
+		var rowOrigin, format *string
 		if err := rows.Scan(&s.ActivityID, &s.StreamsRev, &s.StartedAt, &ended, &dev, &s.AltitudeIsDEM, &s.pointCount,
-			&evAt, &evTypes, &liftStarts, &liftEnds, &s.WindowEdited); err != nil {
+			&hasRow, &rowOrigin, &format, &platformLinked, &s.FileGainM, &s.FileLossM, &evAt, &evTypes, &liftStarts, &liftEnds, &s.WindowEdited); err != nil {
 			return nil, fmt.Errorf("value check siblings scan: %w", err)
 		}
 		if len(evAt) != len(evTypes) || len(liftStarts) != len(liftEnds) {
@@ -560,6 +576,15 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		}
 		if dev != nil {
 			s.RecordingDeviceID = *dev
+		}
+		// The origin as newTotalsState resolves it: the row's, without a
+		// row the one the format implies.
+		origin := model.TotalsOrigin(strOrEmpty(rowOrigin))
+		if !hasRow {
+			origin = totalsActivity{OriginalFileFormat: strOrEmpty(format), PlatformLinked: platformLinked}.defaultOrigins().Elevation
+		}
+		if origin != model.OriginDeviceSession {
+			s.FileGainM, s.FileLossM = nil, nil
 		}
 		evs := make([]valueCheckTimerEvent, len(evAt))
 		for i := range evAt {
@@ -597,7 +622,8 @@ func loadValueCheckSiblings(ctx context.Context, q Querier, keys []ValueCheckSib
 		}
 		// The elevation_source mirror (written with the elevation decision)
 		// says whether the sibling's stored altitude came from the DEM.
-		out = append(out, valuecheck.SummariseSibling(sk.ActivityID, sin, sk.RecordingDeviceID, sk.AltitudeIsDEM))
+		file := valuecheck.FileValues{ElevationGainM: sk.FileGainM, ElevationLossM: sk.FileLossM}
+		out = append(out, valuecheck.SummariseSibling(sk.ActivityID, sin, sk.RecordingDeviceID, sk.AltitudeIsDEM, file))
 	}
 	return out, nil
 }

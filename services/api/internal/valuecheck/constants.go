@@ -195,6 +195,18 @@ const (
 	// and the 0.2 m storage quantisation, whose count grows with the number
 	// of samples rather than with the terrain.
 	looseDeadbandM = 1.0
+
+	// altitudeSpanLowQ and altitudeSpanHighQ bound the robust altitude
+	// span (ElevationResult.SpanM): single spikes and a short start drift
+	// do not move it.
+	altitudeSpanLowQ  = 0.02
+	altitudeSpanHighQ = 0.98
+	// siblingAltitudeSpanShare is the share of the own altitude span a
+	// sibling's span must reach to be group evidence about the elevation
+	// (sameTerrain). The same terrain at the same time gives a span ratio
+	// near 1; an altitude record that stays almost flat gives one far below
+	// 0.5.
+	siblingAltitudeSpanShare = 0.5
 )
 
 // Moving time (recording).

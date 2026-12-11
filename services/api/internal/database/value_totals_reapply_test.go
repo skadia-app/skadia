@@ -971,3 +971,73 @@ func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
 		recheckDrain(e)
 	})
 }
+
+// A change of what a recording-group member offers the others as a sibling
+// (its elevation file values, whether its altitude is elevation model
+// altitude) re-checks the others: a member that switches to elevation model
+// altitude no longer fixes their elevation, so their group evidence goes,
+// and comes back with the recorded altitude.
+func TestRecheck_GroupPeersAfterSiblingInputChange(t *testing.T) {
+	e := newVTEnv(t)
+	ref := vtReference(t, vtDefaultHike())
+	devA := vcDevice(t, e.ctx, e.pool, e.user)
+	devB := vcDevice(t, e.ctx, e.pool, e.user)
+	own := e.activity(vtAct{deviceID: devA})
+	sib := e.activity(vtAct{deviceID: devB})
+	// The sibling's file agrees with its recording, the own file counts
+	// far more. Both are stored before the group exists.
+	sibFile := vtPlausible(ref)
+	sibFile.ElevationGainM, sibFile.ElevationLossM = new(ref.Gain*1.05), new(ref.Loss*1.05)
+	e.apply(sib, TotalsOptions{File: sibFile})
+	ownFile := vtPlausible(ref)
+	ownFile.ElevationGainM, ownFile.ElevationLossM = new(ref.Gain*2.5), new(ref.Loss*2.5)
+	e.apply(own, TotalsOptions{File: ownFile})
+	var groupID string
+	if err := e.pool.QueryRow(e.ctx, `INSERT INTO recording_groups (user_id) VALUES ($1) RETURNING id`, e.user).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	e.exec(`INSERT INTO recording_group_members (group_id, activity_id, is_fused)
+	        SELECT $1, m.id, false FROM unnest($2::uuid[]) AS m(id)`, groupID, []string{own, sib})
+	e.apply(own, TotalsOptions{})
+	evidence := func(want bool) {
+		t.Helper()
+		el := e.rows(own)[valuecheck.MetricElevation]
+		if got := el.ReasonCode == string(valuecheck.RuleElevGroupEvidence); got != want {
+			t.Fatalf("own elevation %s %q, want group evidence %v", el.Verdict, el.ReasonCode, want)
+		}
+	}
+	evidence(true)
+	recheckDrain(e)
+
+	// A re-evaluation that leaves the sibling inputs as they were queues
+	// nothing for the others.
+	e.apply(sib, TotalsOptions{})
+	if r, ok := recheckLoad(e, own); ok {
+		t.Fatalf("queue row of the own activity %+v after an unchanged sibling", r)
+	}
+
+	// The sibling's altitude becomes elevation model altitude.
+	e.apply(sib, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM},
+		DEMStream: DEMStreamApplied})
+	recheckQueued(e, false, own)
+	if r, ok := recheckLoad(e, sib); ok && r.Recheck {
+		t.Fatalf("the changed member queued a re-check of itself: %+v", r)
+	}
+	recheckDrain(e)
+	evidence(false)
+
+	// Back to the recorded altitude, from a batch run: the re-check of the
+	// others is queued as a batch request.
+	e.apply(sib, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile}, Bulk: true})
+	recheckQueued(e, true, own)
+	recheckDrain(e)
+	evidence(true)
+
+	// A new file elevation of the sibling that no longer agrees with its
+	// recording: the evidence goes again.
+	sibFile.ElevationGainM = new(ref.Gain * 3)
+	e.apply(sib, TotalsOptions{File: sibFile})
+	recheckQueued(e, false, own)
+	recheckDrain(e)
+	evidence(false)
+}

@@ -588,6 +588,8 @@ func TestApplyActivityTotals_FileMerge(t *testing.T) {
 	})
 
 	t.Run("platform elevation totals raise no hint", func(t *testing.T) {
+		devA := vcDevice(t, e.ctx, e.pool, e.user)
+		devB := vcDevice(t, e.ctx, e.pool, e.user)
 		for _, tc := range []struct {
 			origin model.TotalsOrigin
 			want   valuecheck.Verdict
@@ -595,7 +597,17 @@ func TestApplyActivityTotals_FileMerge(t *testing.T) {
 			{model.OriginPlatform, valuecheck.VerdictPlausible},
 			{model.OriginDeviceSession, valuecheck.VerdictNotable},
 		} {
-			id := e.activity(vtAct{})
+			// An over-count shows only against a second source: a sibling
+			// whose file confirms its recording.
+			id := e.activity(vtAct{deviceID: devA})
+			sib := e.activity(vtAct{deviceID: devB})
+			var groupID string
+			if err := e.pool.QueryRow(e.ctx, `INSERT INTO recording_groups (user_id) VALUES ($1) RETURNING id`, e.user).Scan(&groupID); err != nil {
+				t.Fatalf("group: %v", err)
+			}
+			e.exec(`INSERT INTO recording_group_members (group_id, activity_id, is_fused)
+			        SELECT $1, m.id, false FROM unnest($2::uuid[]) AS m(id)`, groupID, []string{id, sib})
+			e.apply(sib, TotalsOptions{File: vtPlausible(ref)})
 			f := vtFile(ref.GPS, ref.Gain*1.6, ref.Loss, ref.Moving)
 			f.Origins.Elevation = tc.origin
 			e.apply(id, TotalsOptions{File: f})
@@ -712,6 +724,61 @@ func TestApplyActivityTotals_GroupAndAvailability(t *testing.T) {
 	if _, err := e.db.ApplyActivityTotals(e.ctx, own, TotalsOptions{UserDecision: &UserDecision{
 		Metric: valuecheck.MetricDistance, Source: valuecheck.SourceGroup, SourceActivityID: sib}}); !errors.Is(err, ErrValueSourceUnavailable) {
 		t.Fatalf("unavailable source: %v", err)
+	}
+}
+
+// An independent sibling whose file confirms its own recording is the
+// second source of an elevation over-count, and its file elevation is a
+// candidate the user may take.
+func TestApplyActivityTotals_ElevationGroup(t *testing.T) {
+	e := newVTEnv(t)
+	h := vtDefaultHike()
+	ref := vtReference(t, h)
+	devA := vcDevice(t, e.ctx, e.pool, e.user)
+	devB := vcDevice(t, e.ctx, e.pool, e.user)
+
+	own := e.activity(vtAct{deviceID: devA})
+	sib := e.activity(vtAct{deviceID: devB})
+	var groupID string
+	if err := e.pool.QueryRow(e.ctx, `INSERT INTO recording_groups (user_id) VALUES ($1) RETURNING id`, e.user).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	e.exec(`INSERT INTO recording_group_members (group_id, activity_id, is_fused)
+	        SELECT $1, m.id, false FROM unnest($2::uuid[]) AS m(id)`, groupID, []string{own, sib})
+
+	// The sibling's file agrees with its recording.
+	sibFile := vtPlausible(ref)
+	sibFile.ElevationGainM, sibFile.ElevationLossM = new(ref.Gain*1.05), new(ref.Loss*1.05)
+	e.apply(sib, TotalsOptions{File: sibFile})
+	// The own file counts far more.
+	ownFile := vtPlausible(ref)
+	ownFile.ElevationGainM, ownFile.ElevationLossM = new(ref.Gain*2.5), new(ref.Loss*2.5)
+	e.apply(own, TotalsOptions{File: ownFile})
+	el := e.rows(own)[valuecheck.MetricElevation]
+	if el.Verdict != valuecheck.VerdictNotable || el.ReasonCode != string(valuecheck.RuleElevGroupEvidence) || el.Decision != nil {
+		t.Fatalf("own elevation: %s %q %s, want notable %s without a decision", el.Verdict, el.ReasonCode, vtDecision(el), valuecheck.RuleElevGroupEvidence)
+	}
+	if !vtNear(e.cols(own).ElevationGainM, ref.Gain*2.5) {
+		t.Fatalf("own gain column %v, want the file value", *e.cols(own).ElevationGainM)
+	}
+
+	e.apply(own, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceGroup, SourceActivityID: sib}})
+	el, c := e.rows(own)[valuecheck.MetricElevation], e.cols(own)
+	if vtDecision(el) != "user/group" || el.Decision.SourceActivityID != sib {
+		t.Fatalf("group decision: %s", vtDecision(el))
+	}
+	if !vtNear(c.ElevationGainM, ref.Gain*1.05) || !vtNear(c.ElevationLossM, ref.Loss*1.05) || c.ElevationSource != "recording" {
+		t.Fatalf("group elevation %v/%v %q, want the sibling's file values mirrored as recording", *c.ElevationGainM, *c.ElevationLossM, c.ElevationSource)
+	}
+
+	// The sibling's file no longer agrees with its recording: the group
+	// candidate is gone and the file value applies.
+	sibFile.ElevationGainM = new(ref.Gain * 3)
+	e.apply(sib, TotalsOptions{File: sibFile})
+	e.apply(own, TotalsOptions{})
+	el, c = e.rows(own)[valuecheck.MetricElevation], e.cols(own)
+	if el.ReasonCode != valueReasonSourceUnavailable || !vtNear(c.ElevationGainM, ref.Gain*2.5) || c.ElevationSource != "device" {
+		t.Fatalf("after the sibling changed: %q %v %q, want the source_unavailable fallback", el.ReasonCode, *c.ElevationGainM, c.ElevationSource)
 	}
 }
 

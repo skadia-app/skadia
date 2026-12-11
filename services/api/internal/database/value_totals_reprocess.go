@@ -177,11 +177,15 @@ func (db *DB) applyParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID st
 
 // afterParserMetrics refreshes what depends on the rewritten metrics once
 // their transaction committed: AfterTotalsChange for the governed totals,
-// else the gear usage alone (it also counts non-governed metrics such as
-// the elapsed time).
+// else the gear usage (it also counts non-governed metrics such as the
+// elapsed time) and the re-check of the recording group peers
+// (AfterTotalsChange without an effective change).
 func (db *DB) afterParserMetrics(ctx context.Context, activityID string, ch TotalsChange) error {
 	if ch.EffectiveChanged {
 		return db.AfterTotalsChange(ctx, ch)
 	}
-	return db.refreshGearUsageForActivity(ctx, activityID)
+	if err := db.refreshGearUsageForActivity(ctx, activityID); err != nil {
+		return err
+	}
+	return db.AfterTotalsChange(ctx, ch)
 }
