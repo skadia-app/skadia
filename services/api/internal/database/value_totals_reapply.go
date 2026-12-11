@@ -210,6 +210,35 @@ func EnqueueGroupPeersValueRecheckTx(ctx context.Context, tx pgx.Tx, activityIDs
 		                       WHERE g.activity_id = ANY($1::uuid[]))`, activityIDs)
 }
 
+// recheckGroupPeers queues a re-check of the other members of every
+// recording group in which the activity is a sibling (not fused), in a
+// transaction of its own, and starts it (StartQueuedRecompute). Their check
+// reads the activity's elevation file values and altitude source as a
+// sibling (group elevation evidence and candidate), so a change of those
+// re-evaluates their stored decisions and findings. AfterTotalsChange calls
+// it after the commit of the change: queued in the changing transaction,
+// the key-share locks of enqueueValueRecheckTx on the peers would wait
+// while that transaction holds its own activity row locked, and two
+// members changing at once would deadlock. A crash between the two commits
+// leaves the peers' stored findings as they were until their next re-check.
+func (db *DB) recheckGroupPeers(ctx context.Context, activityID string, bulk bool) error {
+	var users []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var err error
+		users, err = enqueueValueRecheckTx(ctx, tx, bulk, `
+			SELECT m.activity_id
+			  FROM recording_group_members s
+			  JOIN recording_group_members m ON m.group_id = s.group_id AND m.activity_id <> s.activity_id
+			 WHERE s.activity_id = $1 AND NOT s.is_fused`, activityID)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("re-check recording group peers: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, users...)
+	return nil
+}
+
 // enqueueValueDecisionDependentsTx queues a re-check of the user's
 // activities outside ids whose value decisions use one of ids as their
 // group source. Call it in the transaction that deletes ids, before the

@@ -397,3 +397,21 @@ func TestAltitudeQualityAmbiguous(t *testing.T) {
 		}
 	})
 }
+
+func TestDeriveElevationSpan(t *testing.T) {
+	ps := genRolling(7200, 60, 2)
+	er := DeriveElevation(genInput(ps), false)
+	lo, hi := ps[0].altitudeM, ps[0].altitudeM
+	for _, p := range ps {
+		lo, hi = min(lo, p.altitudeM), max(hi, p.altitudeM)
+	}
+	if er.SpanM <= 0.8*(hi-lo) || er.SpanM > hi-lo {
+		t.Fatalf("span %.1f, want close to the range %.1f", er.SpanM, hi-lo)
+	}
+	// One spike far above the terrain does not move the robust span.
+	spiked := slices.Clone(ps)
+	spiked[len(spiked)/2].altitudeM += 500
+	if got := DeriveElevation(genInput(spiked), false).SpanM; math.Abs(got-er.SpanM) > 1 {
+		t.Fatalf("span with a spike %.1f, want %.1f", got, er.SpanM)
+	}
+}

@@ -10343,6 +10343,7 @@
       "elev_gain_differs": "The imported ascent ({{file_value}}) differs from the recorded value ({{candidate_value}}).",
       "elev_gain_differsBand": "The imported ascent ({{file_value}}) differs from the recorded value, which lies between {{candidate_value}} and {{band_upper_value}}.",
       "elev_loss_differs": "The imported descent ({{file_value}}) differs from the recorded value ({{candidate_value}}).",
+      "elev_group_evidence": "The imported ascent ({{file_value}}) differs from the ascent of the simultaneous recording ({{sibling_value}}).",
       "elev_loss_differsBand": "The imported descent ({{file_value}}) differs from the recorded value, which lies between {{candidate_value}} and {{band_upper_value}}.",
       "moving_differs": "The imported moving time ({{file_value}}) differs from the one computed from the recording ({{candidate_value}}).",
       "source_unavailable": "The chosen source is not available for this activity; the imported value applies.",

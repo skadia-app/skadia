@@ -316,7 +316,8 @@ func vskSiblingsPerSiblingReads(t *testing.T, ctx context.Context, q Querier, ke
 			Points: points, Start: sk.StartedAt, End: sk.EndedAt,
 			Paused: paused, Lifts: lifts, WindowEdited: edited,
 		}
-		out = append(out, valuecheck.SummariseSibling(sk.ActivityID, sin, sk.RecordingDeviceID, sk.AltitudeIsDEM))
+		file := valuecheck.FileValues{ElevationGainM: sk.FileGainM, ElevationLossM: sk.FileLossM}
+		out = append(out, valuecheck.SummariseSibling(sk.ActivityID, sin, sk.RecordingDeviceID, sk.AltitudeIsDEM, file))
 	}
 	return out
 }

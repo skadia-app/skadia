@@ -5,13 +5,20 @@ import (
 	"testing"
 )
 
+// terrainSpanM is the altitude span of the test siblings: above the span of
+// every own fixture, so they recorded the same terrain
+// (sameTerrain).
+const terrainSpanM = 1000
+
 // altSibling is an independent recording-group sibling over span whose own
 // altitude counts gain (strict) to loose.
 func altSibling(id string, span TimeRange, gain, loose float64, tier Tier, dem bool) Sibling {
 	return Sibling{
 		ActivityID: id, GPSQuality: TierFair, GPSCoverage: 1, Span: span,
 		Recording: RecordingFingerprint{DeviceID: "dev-" + id},
-		Altitude:  &SiblingAltitude{GainM: gain, LooseGainM: loose, LossM: gain, LooseLossM: loose, Tier: tier, DEM: dem},
+		Altitude: &SiblingAltitude{
+			GainM: gain, LooseGainM: loose, LossM: gain, LooseLossM: loose, Tier: tier, DEM: dem, SpanM: terrainSpanM,
+		},
 	}
 }
 

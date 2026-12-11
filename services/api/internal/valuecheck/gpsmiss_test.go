@@ -345,7 +345,7 @@ func TestCheckDistancePartnerMissesMovement(t *testing.T) {
 			}
 			ps[k].deviceDistM, ps[k].hasDeviceDst = d, true
 		}
-		return SummariseSibling("b", genInput(ps), "dev-b", false)
+		return SummariseSibling("b", genInput(ps), "dev-b", false, FileValues{})
 	}
 	check := func(sib Sibling) MetricResult {
 		return checkOf(own, func(ci *CheckInput) {

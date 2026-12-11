@@ -845,7 +845,7 @@ func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun b
 		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{Bulk: true})
 		return err
 	})
-	if err == nil && ch.EffectiveChanged {
+	if err == nil && (ch.EffectiveChanged || ch.GroupInputChanged) {
 		err = db.valueCheckJobAfterChange(ctx, ch, after)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {

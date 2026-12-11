@@ -50,7 +50,12 @@ type ElevationResult struct {
 	// what no counting convention, weather drift or pressure transient can
 	// explain (provableRiseDrop), summed over the same runs as MaxRiseM.
 	GainBoundM, LossBoundM float64
-	Quality                AltitudeQuality
+	// SpanM is the robust altitude range of the samples: the
+	// altitudeSpanHighQ quantile minus the altitudeSpanLowQ quantile. The
+	// same terrain recorded at the same time gives about the same span,
+	// whatever the counting convention (see sameTerrain).
+	SpanM   float64
+	Quality AltitudeQuality
 }
 
 // altSample is one usable sample with an altitude.
@@ -127,6 +132,7 @@ func DeriveElevation(in Input, altitudeIsDEM bool) ElevationResult {
 	for k, s := range all {
 		alts[k], dists[k] = s.alt, s.rawM
 	}
+	res.SpanM = quantileSpan(alts, altitudeSpanLowQ, altitudeSpanHighQ)
 	source := elevfilter.DetectElevationSource(alts, dists)
 	if altitudeIsDEM {
 		source = AltitudeSourceDEM
@@ -531,4 +537,16 @@ func altitudeQuality(source string, steps int, drift, ambiguous, coverageLow, wi
 	}
 	q.Tier = [...]Tier{TierGood, TierFair, TierPoor}[min(level, 2)]
 	return q
+}
+
+// quantileSpan returns the q-high quantile minus the q-low quantile of vs
+// (nearest rank on a sorted copy); 0 for fewer than two values.
+func quantileSpan(vs []float64, low, high float64) float64 {
+	if len(vs) < 2 {
+		return 0
+	}
+	s := slices.Clone(vs)
+	slices.Sort(s)
+	at := func(q float64) float64 { return s[int(math.Round(q*float64(len(s)-1)))] }
+	return at(high) - at(low)
 }

@@ -96,7 +96,7 @@ func TestCheckDistancePauseRelocation(t *testing.T) {
 		// copy nothing to apply.
 		in := genInput(ps)
 		in.Paused = []TimeRange{pause}
-		sib := SummariseSibling("rec", in, "dev-a", false)
+		sib := SummariseSibling("rec", in, "dev-a", false, FileValues{DistanceM: new(device)})
 		if sib.GPSQuality != TierPoor {
 			t.Fatalf("sibling gps quality %s, want poor like the recording's own check", sib.GPSQuality)
 		}
@@ -172,7 +172,7 @@ func TestCheckDistanceSlowPushing(t *testing.T) {
 		// one; its loose distance does not. The file lies inside the copy's
 		// band, so the copy is no evidence against it.
 		cp := resampled(ps)
-		sib := SummariseSibling("copy", genInput(cp), "", false)
+		sib := SummariseSibling("copy", genInput(cp), "", false, FileValues{})
 		if sib.GPSQuality != TierGood || !IndependentSibling(Fingerprint(genInput(ps), "dev-a"), sib.Recording) {
 			t.Fatalf("fixture: copy quality %s, want good and independent", sib.GPSQuality)
 		}
@@ -196,7 +196,7 @@ func TestCheckDistanceCopyWithPauseJump(t *testing.T) {
 	// not measured (measuredSibling), so it is never evidence against the
 	// device total.
 	ps, pause, device := relocationTrack()
-	sib := SummariseSibling("copy", genInput(resampled(ps)), "", false)
+	sib := SummariseSibling("copy", genInput(resampled(ps)), "", false, FileValues{})
 	if measuredSibling(sib) || sib.GPSDistanceM < 15000 {
 		t.Fatalf("fixture: copy gps %.0f bridged %.0f, want the jump bridged", sib.GPSDistanceM, sib.GPSBridgedM)
 	}

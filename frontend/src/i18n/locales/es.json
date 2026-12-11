@@ -10343,6 +10343,7 @@
       "elev_gain_differs": "El desnivel positivo importado ({{file_value}}) difiere del valor grabado ({{candidate_value}}).",
       "elev_gain_differsBand": "El desnivel positivo importado ({{file_value}}) difiere del valor grabado, que está entre {{candidate_value}} y {{band_upper_value}}.",
       "elev_loss_differs": "El desnivel negativo importado ({{file_value}}) difiere del valor grabado ({{candidate_value}}).",
+      "elev_group_evidence": "El desnivel positivo importado ({{file_value}}) difiere del de la grabación simultánea ({{sibling_value}}).",
       "elev_loss_differsBand": "El desnivel negativo importado ({{file_value}}) difiere del valor grabado, que está entre {{candidate_value}} y {{band_upper_value}}.",
       "moving_differs": "El tiempo en movimiento importado ({{file_value}}) difiere del calculado a partir de la grabación ({{candidate_value}}).",
       "source_unavailable": "La fuente elegida no está disponible para esta actividad; se aplica el valor importado.",

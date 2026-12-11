@@ -10343,6 +10343,7 @@
       "elev_gain_differs": "Il dislivello positivo importato ({{file_value}}) differisce dal valore registrato ({{candidate_value}}).",
       "elev_gain_differsBand": "Il dislivello positivo importato ({{file_value}}) differisce dal valore registrato, compreso tra {{candidate_value}} e {{band_upper_value}}.",
       "elev_loss_differs": "Il dislivello negativo importato ({{file_value}}) differisce dal valore registrato ({{candidate_value}}).",
+      "elev_group_evidence": "Il dislivello positivo importato ({{file_value}}) differisce da quello della registrazione simultanea ({{sibling_value}}).",
       "elev_loss_differsBand": "Il dislivello negativo importato ({{file_value}}) differisce dal valore registrato, compreso tra {{candidate_value}} e {{band_upper_value}}.",
       "moving_differs": "Il tempo in movimento importato ({{file_value}}) differisce da quello calcolato dalla registrazione ({{candidate_value}}).",
       "source_unavailable": "La fonte scelta non è disponibile per questa attività; vale il valore importato.",

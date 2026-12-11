@@ -10343,6 +10343,7 @@
       "elev_gain_differs": "Der importierte Aufstieg ({{file_value}}) weicht vom aufgezeichneten Wert ({{candidate_value}}) ab.",
       "elev_gain_differsBand": "Der importierte Aufstieg ({{file_value}}) weicht vom aufgezeichneten Wert ab, der zwischen {{candidate_value}} und {{band_upper_value}} liegt.",
       "elev_loss_differs": "Der importierte Abstieg ({{file_value}}) weicht vom aufgezeichneten Wert ({{candidate_value}}) ab.",
+      "elev_group_evidence": "Der importierte Aufstieg ({{file_value}}) weicht vom Aufstieg der gleichzeitigen Aufzeichnung ({{sibling_value}}) ab.",
       "elev_loss_differsBand": "Der importierte Abstieg ({{file_value}}) weicht vom aufgezeichneten Wert ab, der zwischen {{candidate_value}} und {{band_upper_value}} liegt.",
       "moving_differs": "Die importierte Bewegungszeit ({{file_value}}) weicht von der aus der Aufzeichnung berechneten ({{candidate_value}}) ab.",
       "source_unavailable": "Die gewählte Quelle ist für diese Aktivität nicht verfügbar; der importierte Wert gilt.",

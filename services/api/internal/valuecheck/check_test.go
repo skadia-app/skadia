@@ -606,7 +606,9 @@ func TestCheckElevationBand(t *testing.T) {
 		{"inside the band", (strict + loose) / 2, VerdictPlausible},
 		{"at the loose edge", loose, VerdictPlausible},
 		{"above the loose edge within the margin", loose * 1.14, VerdictPlausible},
-		{"above the loose edge beyond the margin", loose * 1.16, VerdictNotable},
+		// Above the band only a second source shows an over-count.
+		{"above the loose edge beyond the margin", loose * 1.16, VerdictPlausible},
+		{"far above the loose edge", loose * 3, VerdictPlausible},
 		{"below the strict edge within the margin", strict * 0.86, VerdictPlausible},
 		{"below the strict edge beyond the margin", strict * 0.84, VerdictNotable},
 	}
@@ -636,10 +638,16 @@ func TestCheckElevationBand(t *testing.T) {
 
 	t.Run("loss uses the same band", func(t *testing.T) {
 		res := checkOf(ps, func(ci *CheckInput) {
-			ci.File = FileValues{ElevationLossM: new(er.LooseLossM * 1.16)}
+			ci.File = FileValues{ElevationLossM: new(er.LossM * 0.84)}
 		})
 		if e := res.Elevation; e.Verdict != VerdictNotable || e.ReasonCode != RuleElevLossDiffers {
-			t.Fatalf("loss above the band: %s/%s, want notable/%s", e.Verdict, e.ReasonCode, RuleElevLossDiffers)
+			t.Fatalf("loss below the band: %s/%s, want notable/%s", e.Verdict, e.ReasonCode, RuleElevLossDiffers)
+		}
+		res = checkOf(ps, func(ci *CheckInput) {
+			ci.File = FileValues{ElevationLossM: new(er.LooseLossM * 1.16)}
+		})
+		if e := res.Elevation; e.Verdict != VerdictPlausible {
+			t.Fatalf("loss above the band: %s %+v, want plausible", e.Verdict, e.Rules)
 		}
 		res = checkOf(ps, func(ci *CheckInput) {
 			ci.File = FileValues{ElevationLossM: new(er.LooseLossM)}

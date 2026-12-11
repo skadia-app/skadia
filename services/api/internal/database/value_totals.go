@@ -226,6 +226,12 @@ type TotalsChange struct {
 	// recompute of the activity's derived results in the same transaction
 	// (activity_derived_recompute_queue).
 	RecomputeQueued bool
+	// GroupInputChanged: what the other members of the activity's
+	// recording groups read of it as a sibling changed (elevation file
+	// values and their origin, whether the stored altitude is elevation
+	// model altitude; see loadValueCheckSiblingKeys). AfterTotalsChange
+	// queues their re-check.
+	GroupInputChanged bool
 }
 
 // ApplyActivityTotals runs ApplyActivityTotalsTx in its own transaction
@@ -251,16 +257,31 @@ func (db *DB) ApplyActivityTotals(ctx context.Context, activityID string, opt To
 // usage, the user's analytics cache and, for a multisport child, the
 // parent's aggregate. When the change queued the stream-only recompute it
 // inserts the user's stream_recompute job and wakes the lease runner (or
-// leaves the row to the running job). It does nothing when no effective value
-// changed.
+// leaves the row to the running job). It does nothing of this when no
+// effective value changed.
+//
+// When the activity's sibling inputs changed (ch.GroupInputChanged), it
+// queues a re-check of the other members of its recording groups, in a
+// transaction of its own, and starts it (recheckGroupPeers).
 //
 // No step here notifies the user. A gear notifier added to this path (a
 // gear reminder by push or e-mail) must skip changes with ch.Bulk: a batch
 // re-check would otherwise send one message per re-checked activity.
 func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
-	if !ch.EffectiveChanged {
-		return nil
+	if ch.EffectiveChanged {
+		if err := db.afterEffectiveTotalsChange(ctx, ch); err != nil {
+			return err
+		}
 	}
+	if ch.GroupInputChanged {
+		return db.recheckGroupPeers(ctx, ch.ActivityID, ch.Bulk)
+	}
+	return nil
+}
+
+// afterEffectiveTotalsChange runs the steps of AfterTotalsChange that
+// follow an effective change.
+func (db *DB) afterEffectiveTotalsChange(ctx context.Context, ch TotalsChange) error {
 	if ch.RecomputeQueued && (skipStreamRecomputeJobInsert == nil || !skipStreamRecomputeJobInsert()) {
 		started, err := db.InsertStreamRecomputeJob(ctx, ch.UserID)
 		if err != nil {
@@ -334,8 +355,13 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 	}
 	now := time.Now().UTC()
 	for _, m := range valueMetrics {
-		if err := writeValueRow(ctx, tx, activityID, p.Act.UserID, m, st.Rows[m], st.newRow(m, plan.Metrics[m], p.Checked, now)); err != nil {
+		r := st.newRow(m, plan.Metrics[m], p.Checked, now)
+		if err := writeValueRow(ctx, tx, activityID, p.Act.UserID, m, st.Rows[m], r); err != nil {
 			return ch, err
+		}
+		if m == valuecheck.MetricElevation {
+			ch.GroupInputChanged = opt.AltitudeRewritten ||
+				siblingInputChanged(st.Rows[m], r, st.Columns.ElevationSource, plan.Columns.ElevationSource)
 		}
 	}
 	ch.Metrics = changedMetrics(st.Columns, plan.Columns)
@@ -353,6 +379,18 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 		ch.RecomputeQueued = true
 	}
 	return ch, nil
+}
+
+// siblingInputChanged reports whether a write of the elevation row (old to
+// r) and of the elevation_source mirror (oldSource to newSource) changes
+// what the activity's recording-group peers read of it as a sibling
+// (loadValueCheckSiblingKeys): the file values with their origin, and
+// whether the stored altitude is elevation model altitude. A first row
+// counts as a change: without one the peers read the activity's columns.
+func siblingInputChanged(old, r valueRow, oldSource, newSource string) bool {
+	return !old.Exists ||
+		!floatPtrEqual(old.FileValue, r.FileValue) || !floatPtrEqual(old.FileLossValue, r.FileLossValue) ||
+		old.FileOrigin != r.FileOrigin || (oldSource == "dem") != (newSource == "dem")
 }
 
 // preparedTotals is the outcome of prepareActivityTotalsTx: the stored
@@ -835,7 +873,7 @@ func resultMetric(res *valuecheck.Result, m valuecheck.Metric) *valuecheck.Metri
 // validValueSources lists the sources a decision may name per metric.
 var validValueSources = map[valuecheck.Metric][]valuecheck.Source{
 	valuecheck.MetricDistance:   {valuecheck.SourceFile, valuecheck.SourceGPS, valuecheck.SourceGroup},
-	valuecheck.MetricElevation:  {valuecheck.SourceFile, valuecheck.SourceRecording, valuecheck.SourceDEM},
+	valuecheck.MetricElevation:  {valuecheck.SourceFile, valuecheck.SourceRecording, valuecheck.SourceDEM, valuecheck.SourceGroup},
 	valuecheck.MetricMovingTime: {valuecheck.SourceFile, valuecheck.SourceRecording},
 }
 
@@ -1160,7 +1198,9 @@ func planColumns(st totalsState, res *valuecheck.Result, mp map[valuecheck.Metri
 	switch elev.Effective {
 	case valuecheck.SourceDEM:
 		col.ElevationSource = "dem"
-	case valuecheck.SourceRecording:
+	case valuecheck.SourceRecording, valuecheck.SourceGroup:
+		// Like a gps or group distance (computed), a group elevation is
+		// derived from a recording, not reported by this file.
 		col.ElevationSource = "recording"
 	default:
 		col.ElevationSource = "device"
@@ -1343,6 +1383,10 @@ func loadTotalsActivityForUpdate(ctx context.Context, tx pgx.Tx, activityID stri
 	return loadTotalsActivity(ctx, tx, activityID, true)
 }
 
+// platformLinkedSQL is true when activity a was imported from a platform
+// (model.TotalsOrigins.OrDefault).
+const platformLinkedSQL = `(a.komoot_tour_id IS NOT NULL OR a.strava_activity_id IS NOT NULL OR a.garmin_activity_id IS NOT NULL)`
+
 // loadTotalsActivity reads the activity row; forUpdate locks it.
 func loadTotalsActivity(ctx context.Context, q Querier, activityID string, forUpdate bool) (totalsActivity, error) {
 	var a totalsActivity
@@ -1352,7 +1396,7 @@ func loadTotalsActivity(ctx context.Context, q Querier, activityID string, forUp
 		SELECT a.user_id::text, `+multisportParentIDSQL+`,
 		       `+multisportParentSQL+`,
 		       a.recording_device_id::text, a.original_file_format,
-		       (a.komoot_tour_id IS NOT NULL OR a.strava_activity_id IS NOT NULL OR a.garmin_activity_id IS NOT NULL),
+		       `+platformLinkedSQL+`,
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.moving_time_s,
 		       a.avg_speed_ms, a.max_speed_ms, a.distance_source, a.elevation_source
 		FROM activities a

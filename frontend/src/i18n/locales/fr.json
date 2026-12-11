@@ -10343,6 +10343,7 @@
       "elev_gain_differs": "Le dénivelé positif importé ({{file_value}}) diffère de la valeur enregistrée ({{candidate_value}}).",
       "elev_gain_differsBand": "Le dénivelé positif importé ({{file_value}}) diffère de la valeur enregistrée, comprise entre {{candidate_value}} et {{band_upper_value}}.",
       "elev_loss_differs": "Le dénivelé négatif importé ({{file_value}}) diffère de la valeur enregistrée ({{candidate_value}}).",
+      "elev_group_evidence": "Le dénivelé positif importé ({{file_value}}) diffère de celui de l'enregistrement simultané ({{sibling_value}}).",
       "elev_loss_differsBand": "Le dénivelé négatif importé ({{file_value}}) diffère de la valeur enregistrée, comprise entre {{candidate_value}} et {{band_upper_value}}.",
       "moving_differs": "Le temps en mouvement importé ({{file_value}}) diffère de celui calculé à partir de l'enregistrement ({{candidate_value}}).",
       "source_unavailable": "La source choisie n'est pas disponible pour cette activité ; la valeur importée s'applique.",

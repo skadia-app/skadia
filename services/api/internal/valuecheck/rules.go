@@ -43,6 +43,7 @@ const (
 	RuleDistGroupEvidence RuleCode = "dist_group_evidence"
 	RuleElevGainDiffers   RuleCode = "elev_gain_differs"
 	RuleElevLossDiffers   RuleCode = "elev_loss_differs"
+	RuleElevGroupEvidence RuleCode = "elev_group_evidence"
 	RuleMovingDiffers     RuleCode = "moving_differs"
 )
 
@@ -71,7 +72,7 @@ type RuleHit struct {
 	Hard   bool               `json:"hard"`
 	Params map[string]float64 `json:"params,omitempty"`
 	// SourceActivityID names the recording-group sibling for
-	// RuleDistGroupEvidence.
+	// RuleDistGroupEvidence and RuleElevGroupEvidence.
 	SourceActivityID string `json:"source_activity_id,omitempty"`
 }
 
@@ -152,22 +153,19 @@ func ruleMovingBelow(file, recording float64) (RuleHit, bool) {
 }
 
 // elevSoftDiffers is the elevation soft-rule test: the file value lies
-// outside the band [strict, loose] by more than softElevRel × the nearer
-// edge and softElevAbsM. strict is the recording candidate (the strictest
-// noise convention in use), loose the unsmoothed count of the same
-// altitude with the looseDeadbandM deadband (the loosest convention that
-// still counts terrain). A file value inside the band is explained by a
-// noise convention applied to this recording. A loose edge below strict is
-// raised to strict; an infinite loose edge disables the upper test.
-func elevSoftDiffers(file, strict, loose float64) bool {
-	loose = max(loose, strict)
-	switch {
-	case file < strict:
-		return softDiffers(file, strict, softElevRel, softElevAbsM)
-	case file > loose:
-		return softDiffers(file, loose, softElevRel, softElevAbsM)
-	}
-	return false
+// below the band [strict, loose] by more than softElevRel × strict and
+// softElevAbsM. strict is the recording candidate (the strictest noise
+// convention in use), loose the unsmoothed count of the same altitude with
+// the looseDeadbandM deadband (the loosest convention that still counts
+// terrain). A file value inside the band is explained by a noise convention
+// applied to this recording.
+//
+// A file value above the band is no hint on this recording alone: a device
+// may count small real climbs that every smoothing of a noisy or coarse
+// altitude record leaves out, so only a second source can show an
+// over-count (elev_group_evidence).
+func elevSoftDiffers(file, strict float64) bool {
+	return file < strict && softDiffers(file, strict, softElevRel, softElevAbsM)
 }
 
 // softDiffers is the soft-rule test: |file − ref| exceeds both rel × ref
