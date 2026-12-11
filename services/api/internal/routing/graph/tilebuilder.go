@@ -143,18 +143,100 @@ func DiscoverTileIDs(ctx context.Context, pool *pgxpool.Pool) ([]uint32, error) 
 	return ids, rows.Err()
 }
 
-// BuildAllTiles discovers all tiles with OSM data and builds them in parallel
-// using errgroup. Already-existing tile files are skipped. Memory is freed
-// after each tile via GC + FreeOSMemory to stay within RAM limits.
+// TileBuildOptions configures BuildAllTilesOpts.
+type TileBuildOptions struct {
+	// Workers is the degree of parallelism (<= 0: default).
+	Workers int
+	// FilterBBox [minLon, minLat, maxLon, maxLat] limits the build to tiles
+	// touching it (inclusive); zero = all tiles.
+	FilterBBox [4]float64
+	// Cells, when non-nil, limits the build to exactly these tiles (tile
+	// ids); a listed tile without OSM data is not built. Applied together
+	// with FilterBBox when both are set.
+	Cells []uint32
+	// Skipped, when set, is called once before the build with the tiles of
+	// Cells that have no OSM data and are therefore not built. A file of such
+	// a tile from an earlier build is not touched here; the caller decides.
+	Skipped func(tileIDs []uint32)
+	// Force rebuilds existing tiles. The old file stays in place until the
+	// new one replaces it by rename, so a stopped build keeps it.
+	Force bool
+	// KeepNewerThan skips a tile whose file was written at or after this time,
+	// also with Force (a stopped build that is continued). Zero = off.
+	KeepNewerThan time.Time
+	// Progress is called per tile step. May be nil.
+	Progress func(tileID uint32, step string, pct int)
+}
+
+// AbsentCells returns the ids of cells that are not in discovered, in the
+// order of cells, without duplicates.
+func AbsentCells(discovered, cells []uint32) []uint32 {
+	have := make(map[uint32]bool, len(discovered))
+	for _, id := range discovered {
+		have[id] = true
+	}
+	var out []uint32
+	for _, id := range cells {
+		if !have[id] {
+			have[id] = true // report each id once
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// keepExistingTile decides whether the existing file of a tile stays.
+func keepExistingTile(info os.FileInfo, opts TileBuildOptions) bool {
+	if info.Size() == 0 {
+		return false
+	}
+	if !opts.KeepNewerThan.IsZero() && !info.ModTime().Before(opts.KeepNewerThan) {
+		return true
+	}
+	return !opts.Force
+}
+
+// selectTiles returns the discovered tiles the options ask for: those
+// touching FilterBBox (when set) and listed in Cells (when non-nil).
+func selectTiles(ids []uint32, opts TileBuildOptions) []uint32 {
+	var want map[uint32]bool
+	if opts.Cells != nil {
+		want = make(map[uint32]bool, len(opts.Cells))
+		for _, id := range opts.Cells {
+			want[id] = true
+		}
+	}
+	// FilterBBox uses [minLon, minLat, maxLon, maxLat] (geographic order);
+	// TileBBox returns [latMin, lonMin, latMax, lonMax].
+	minLon, minLat, maxLon, maxLat := opts.FilterBBox[0], opts.FilterBBox[1], opts.FilterBBox[2], opts.FilterBBox[3]
+	useBBox := opts.FilterBBox != [4]float64{}
+	out := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		if want != nil && !want[id] {
+			continue
+		}
+		if useBBox {
+			tb := TileBBox(id)
+			if tb[3] < minLon || tb[1] > maxLon || tb[2] < minLat || tb[0] > maxLat {
+				continue
+			}
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+// BuildAllTilesOpts discovers all tiles with OSM data and builds them in
+// parallel using errgroup. Already-existing tile files are skipped unless
+// opts.Force is set. Memory is freed after each tile via GC + FreeOSMemory to
+// stay within RAM limits.
 //
-// workers controls the degree of parallelism. If workers <= 0, it defaults to
-// min(max(NumCPU/4, 1), 2).
+// If opts.Workers <= 0, it defaults to min(max(NumCPU/4, 1), 4).
 // If coverageReader is non-nil, enrichment values are sampled from grids
-// instead of SQL columns (Phase 2 CoverageReader integration).
-func BuildAllTiles(ctx context.Context, pool *pgxpool.Pool, outputDir string,
-	hgtDirs []string, coverageReader CoverageReader, workers int,
-	filterBBox [4]float64, force bool,
-	progressFn func(tileID uint32, step string, pct int)) ([]TileBuildResult, error) {
+// instead of SQL columns.
+func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string,
+	hgtDirs []string, coverageReader CoverageReader, opts TileBuildOptions) ([]TileBuildResult, error) {
+	workers, progressFn := opts.Workers, opts.Progress
 
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", outputDir, err)
@@ -174,21 +256,13 @@ func BuildAllTiles(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	}
 	slog.Info("discovered tiles", "count", len(tileIDs))
 
-	// Filter tiles by region BBox if provided.
-	// filterBBox uses [minLon, minLat, maxLon, maxLat] convention (geographic order).
-	// NOTE: TileBBox() returns [latMin, lonMin, latMax, lonMax] — different order!
-	if filterBBox != [4]float64{} {
-		var filtered []uint32
-		minLon, minLat, maxLon, maxLat := filterBBox[0], filterBBox[1], filterBBox[2], filterBBox[3]
-		for _, id := range tileIDs {
-			tb := TileBBox(id) // [latMin, lonMin, latMax, lonMax]
-			tLatMin, tLonMin, tLatMax, tLonMax := tb[0], tb[1], tb[2], tb[3]
-			if tLonMax >= minLon && tLonMin <= maxLon && tLatMax >= minLat && tLatMin <= maxLat {
-				filtered = append(filtered, id)
-			}
-		}
-		slog.Info("tile build: filtered by region BBox", "total", len(tileIDs), "filtered", len(filtered))
-		tileIDs = filtered
+	total := len(tileIDs)
+	if opts.Skipped != nil && opts.Cells != nil {
+		opts.Skipped(AbsentCells(tileIDs, opts.Cells))
+	}
+	tileIDs = selectTiles(tileIDs, opts)
+	if len(tileIDs) != total {
+		slog.Info("tile build: filtered", "total", total, "filtered", len(tileIDs))
 	}
 
 	// Report total tile count for progress tracking.
@@ -212,15 +286,15 @@ func BuildAllTiles(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	for i, tileID := range tileIDs {
 		tilePath := TileFilePath(outputDir, tileID)
 
-		if info, err := os.Stat(tilePath); err == nil && info.Size() > 0 {
-			if !force {
-				slog.Info("tile already exists, skipping", "tile_id", tileID, "path", tilePath)
-				if progressFn != nil {
-					progressFn(tileID, fmt.Sprintf("tile %d/%d", i+1, len(tileIDs)), 100)
-				}
-				continue
+		// The writer replaces a tile by rename: an existing file is never
+		// deleted before its rebuild, so routing keeps the old tile until the
+		// new one is complete, and a stopped build leaves it in place.
+		if info, err := os.Stat(tilePath); err == nil && keepExistingTile(info, opts) {
+			slog.Info("tile already exists, skipping", "tile_id", tileID, "path", tilePath)
+			if progressFn != nil {
+				progressFn(tileID, fmt.Sprintf("tile %d/%d", i+1, len(tileIDs)), 100)
 			}
-			os.Remove(tilePath)
+			continue
 		}
 
 		g.Go(func() error {

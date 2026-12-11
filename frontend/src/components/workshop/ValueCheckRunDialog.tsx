@@ -273,7 +273,7 @@ export function ValueCheckRunDialog({ run, autoCorrectionOff, onStartPreview, on
 
   return (
     <>
-      <ModalShell onClose={onClose} maxWidth="max-w-md" className="mx-4 w-full" labelledBy={titleId}>
+      <ModalShell onClose={onClose} maxWidth="max-w-md" className="mx-4 w-full" ariaLabelledBy={titleId}>
         <div className="space-y-4">
           <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
             {t('valueCheck.workshop.dialogTitle')}

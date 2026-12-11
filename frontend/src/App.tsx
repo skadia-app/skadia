@@ -30,6 +30,7 @@ const GearDetailPage = lazy(() => import('@/pages/GearDetailPage'))
 const TagsPage = lazy(() => import('@/pages/TagsPage'))
 const WorkshopPage = lazy(() => import('@/pages/WorkshopPage'))
 const WorkshopReprocessPage = lazy(() => import('@/pages/WorkshopReprocessPage'))
+const WorkshopTasksPage = lazy(() => import('@/pages/WorkshopTasksPage'))
 const PhysiologicalProfilePage = lazy(() => import('@/pages/PhysiologicalProfilePage'))
 const CalendarPage = lazy(() => import('@/pages/CalendarPage'))
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'))
@@ -197,6 +198,7 @@ export default function App() {
                             <Route path="workouts/:id" element={<WorkoutDetailPage />} />
                             <Route path="workshop" element={<WorkshopPage />} />
                             <Route path="workshop/reprocess" element={<WorkshopReprocessPage />} />
+                            <Route path="workshop/tasks" element={<WorkshopTasksPage />} />
                             <Route path="workshop/profile" element={<PhysiologicalProfilePage />} />
                             <Route path="workshop/tags" element={<TagsPage />} />
                             <Route path="gear" element={<GearPage />} />

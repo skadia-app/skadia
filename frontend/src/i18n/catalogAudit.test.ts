@@ -61,7 +61,6 @@ const scopedCatalogPrefixes = [
   'map.customMaps',
   'map.offline',
   'lift.help',
-  'osm.regions',
 ]
 
 function collectScopedValues(value: unknown, path = ''): Array<{ path: string; value: string }> {

@@ -5,9 +5,13 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // KeyDef describes a single configurable setting.
@@ -74,6 +78,200 @@ func nonNegativeInt64(key string) func(string) error {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
 			return fmt.Errorf("%s must be a non-negative integer, got %q", key, v)
+		}
+		return nil
+	}
+}
+
+// Bounds of the setting geodata.max_bbox_sq_deg, the largest rectangle area
+// in square degrees. The default equals geodata.DefaultMaxBBoxSqDeg (the
+// geodata package imports this one, so it cannot be referenced here; a
+// handler test pins both). The minimum is the smallest rectangle the
+// constraints allow (0.05° × 0.05°). The maximum (20° × 20°) keeps the source
+// choice and the extract of one rectangle to a few dozen catalogue files; the
+// whole range of rectangles (360° × 170°) would mean hundreds.
+const (
+	GeodataMaxBBoxSqDegKey     = "geodata.max_bbox_sq_deg"
+	DefaultGeodataMaxBBoxSqDeg = "25"
+	MinGeodataMaxBBoxSqDeg     = 0.0025
+	MaxGeodataMaxBBoxSqDeg     = 400.0
+)
+
+// ParseGeodataMaxBBoxSqDeg parses and validates a geodata.max_bbox_sq_deg
+// value: a decimal number within [MinGeodataMaxBBoxSqDeg,
+// MaxGeodataMaxBBoxSqDeg].
+func ParseGeodataMaxBBoxSqDeg(v string) (float64, error) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || math.IsNaN(n) || n < MinGeodataMaxBBoxSqDeg || n > MaxGeodataMaxBBoxSqDeg {
+		return 0, fmt.Errorf("geodata.max_bbox_sq_deg must be a number from %g to %g, got %q",
+			MinGeodataMaxBBoxSqDeg, MaxGeodataMaxBBoxSqDeg, v)
+	}
+	return n, nil
+}
+
+// MaintenanceWindow is the value of the tasks.maintenance_window setting:
+// geodata work that no admin requested starts only between Start and End
+// (local times "HH:MM" in the tasks.timezone zone) while Enabled is set.
+type MaintenanceWindow struct {
+	Enabled bool   `json:"enabled"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+}
+
+// DefaultMaintenanceWindow is the stored default of tasks.maintenance_window.
+const DefaultMaintenanceWindow = `{"enabled":false,"start":"00:00","end":"06:00"}`
+
+// ParseMaintenanceWindow parses and validates a tasks.maintenance_window
+// value. Start and end must be distinct "HH:MM" times; an end before the
+// start spans midnight.
+func ParseMaintenanceWindow(v string) (MaintenanceWindow, error) {
+	var w MaintenanceWindow
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return w, fmt.Errorf("tasks.maintenance_window must be JSON {enabled,start,end}: %v", err)
+	}
+	for _, s := range []string{w.Start, w.End} {
+		if _, err := time.Parse("15:04", s); err != nil {
+			return w, fmt.Errorf("tasks.maintenance_window times must be HH:MM, got %q", s)
+		}
+	}
+	if w.Start == w.End {
+		return w, fmt.Errorf("tasks.maintenance_window start and end must differ")
+	}
+	return w, nil
+}
+
+// GeodataFeatureKeys lists the features of a geodata area (geodata.AllFeatures,
+// kept in sync by a test there; duplicated here to avoid an import cycle).
+var GeodataFeatureKeys = []string{"osm_data", "elevation", "routing_brouter", "routing_badrouter", "coverage"}
+
+// GeodataDefaults is the value of the geodata.defaults setting: the features
+// and the automatic-update switch the dialog preselects for a new area.
+// Consumers restrict Features to the features this server offers.
+type GeodataDefaults struct {
+	Features   []string `json:"features"`
+	AutoUpdate bool     `json:"auto_update"`
+}
+
+// DefaultGeodataDefaults is the stored default of geodata.defaults: every
+// feature, automatic updates on.
+const DefaultGeodataDefaults = `{"features":["osm_data","elevation","routing_brouter","routing_badrouter","coverage"],"auto_update":true}`
+
+// ParseGeodataDefaults parses and validates a geodata.defaults value: both
+// fields present, at least one feature, only known features, none twice.
+func ParseGeodataDefaults(v string) (GeodataDefaults, error) {
+	var raw struct {
+		Features   []string `json:"features"`
+		AutoUpdate *bool    `json:"auto_update"`
+	}
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return GeodataDefaults{}, fmt.Errorf("geodata.defaults must be JSON {features,auto_update}: %v", err)
+	}
+	if raw.AutoUpdate == nil {
+		return GeodataDefaults{}, fmt.Errorf("geodata.defaults: auto_update is required")
+	}
+	if len(raw.Features) == 0 {
+		return GeodataDefaults{}, fmt.Errorf("geodata.defaults: features must name at least one feature")
+	}
+	seen := make(map[string]bool, len(raw.Features))
+	for _, f := range raw.Features {
+		if !slices.Contains(GeodataFeatureKeys, f) {
+			return GeodataDefaults{}, fmt.Errorf("geodata.defaults: unknown feature %q", f)
+		}
+		if seen[f] {
+			return GeodataDefaults{}, fmt.Errorf("geodata.defaults: feature %q named twice", f)
+		}
+		seen[f] = true
+	}
+	return GeodataDefaults{Features: raw.Features, AutoUpdate: *raw.AutoUpdate}, nil
+}
+
+// GeodataRequestsEnabledKey switches area requests on: users may ask the
+// admins for an area only while it is "true" (default "false").
+const GeodataRequestsEnabledKey = "geodata.requests_enabled"
+
+// Settings of the derived geodata: when coverage, routing tiles and segments
+// follow map data updates, and where segments come from.
+const (
+	GeodataDerivedRebuildKey = "geodata.derived_rebuild"
+	GeodataBRouterModeKey    = "geodata.brouter_mode"
+)
+
+// Values of geodata.derived_rebuild.
+const (
+	DerivedRebuildManual      = "manual"       // only the admin action rebuilds outdated cells
+	DerivedRebuildMonthly     = "monthly"      // the monthly built-in task rebuilds outdated cells
+	DerivedRebuildWithUpdates = "with_updates" // a refresh pass continues with the outdated cells
+)
+
+// Values of geodata.brouter_mode.
+const (
+	BRouterModeDownload = "download" // segments come from upstream
+	BRouterModeBuild    = "build"    // segments are built from the areas' map data
+)
+
+// OfferedDerivedRebuild lists the values of geodata.derived_rebuild this
+// version offers, in display order. with_updates is offered because a weekly
+// full cycle of the installed areas fits a maintenance night (6 h) with
+// downloaded segments; with segments built here it does not (see
+// GeodataPolicyExclusions). A value not listed is refused on write and read
+// as the default.
+var OfferedDerivedRebuild = []string{DerivedRebuildManual, DerivedRebuildMonthly, DerivedRebuildWithUpdates}
+
+// OfferedBRouterModes lists the values of geodata.brouter_mode this version
+// offers. build is offered because one 5° segment builds within the memory
+// limit of the API container. build additionally needs the segment build
+// capability; the geodata package checks it.
+var OfferedBRouterModes = []string{BRouterModeDownload, BRouterModeBuild}
+
+// GeodataPolicyPair is one combination of geodata.derived_rebuild and
+// geodata.brouter_mode.
+type GeodataPolicyPair struct {
+	DerivedRebuild string `json:"derived_rebuild"`
+	BRouterMode    string `json:"brouter_mode"`
+}
+
+// GeodataPolicyExclusions lists the combinations of two offered values this
+// version does not offer together: with segments built here, the weekly full
+// cycle of with_updates outlasts a maintenance night (6 h).
+var GeodataPolicyExclusions = []GeodataPolicyPair{
+	{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeBuild},
+}
+
+// GeodataPolicyExcluded reports whether the combination of derivedRebuild
+// and brouterMode is one of GeodataPolicyExclusions.
+func GeodataPolicyExcluded(derivedRebuild, brouterMode string) bool {
+	return slices.Contains(GeodataPolicyExclusions,
+		GeodataPolicyPair{DerivedRebuild: derivedRebuild, BRouterMode: brouterMode})
+}
+
+// ParseGeodataDerivedRebuild validates a geodata.derived_rebuild value: one
+// of OfferedDerivedRebuild.
+func ParseGeodataDerivedRebuild(v string) (string, error) {
+	if !slices.Contains(OfferedDerivedRebuild, v) {
+		return "", fmt.Errorf("%s must be one of %s, got %q", GeodataDerivedRebuildKey,
+			strings.Join(OfferedDerivedRebuild, ", "), v)
+	}
+	return v, nil
+}
+
+// ParseGeodataBRouterMode validates a geodata.brouter_mode value: one of
+// OfferedBRouterModes.
+func ParseGeodataBRouterMode(v string) (string, error) {
+	if !slices.Contains(OfferedBRouterModes, v) {
+		return "", fmt.Errorf("%s must be one of %s, got %q", GeodataBRouterModeKey,
+			strings.Join(OfferedBRouterModes, ", "), v)
+	}
+	return v, nil
+}
+
+func boolString(key string) func(string) error {
+	return func(v string) error {
+		if v != "true" && v != "false" {
+			return fmt.Errorf("%s must be 'true' or 'false', got %q", key, v)
 		}
 		return nil
 	}
@@ -299,6 +497,79 @@ var AllKeys = []KeyDef{
 		Group:    "library",
 		Validate: defaultSchemaValidate,
 	},
+
+	// ── Background job engine (central scheduling) ──────────────────────
+	{
+		Key: "tasks.timezone", Default: "UTC", Group: "tasks",
+		Validate: func(v string) error {
+			if v == "" {
+				return fmt.Errorf("tasks.timezone must not be empty")
+			}
+			if _, err := LoadZone(v); err != nil {
+				return fmt.Errorf("tasks.timezone: %w", err)
+			}
+			return nil
+		},
+	},
+	{
+		Key: "tasks.maintenance_window", Default: DefaultMaintenanceWindow, Group: "tasks",
+		Validate: func(v string) error {
+			_, err := ParseMaintenanceWindow(v)
+			return err
+		},
+	},
+	{
+		Key: "tasks.min_free_disk_gb", Default: "10", Group: "tasks",
+		Validate: nonNegativeInt64("tasks.min_free_disk_gb"),
+	},
+	{
+		Key: "tasks.database_on_data_volume", Default: "true", Group: "tasks",
+		Validate: boolString("tasks.database_on_data_volume"),
+	},
+	{
+		Key: "tasks.geodata_max_runtime_hours", Default: "24", Group: "tasks",
+		Validate: func(v string) error {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || n > 720 {
+				return fmt.Errorf("tasks.geodata_max_runtime_hours must be integer 0-720, got %q", v)
+			}
+			return nil
+		},
+	},
+
+	// ── Geodata areas ───────────────────────────────────────────────────
+	{
+		Key: "geodata.defaults", Default: DefaultGeodataDefaults, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataDefaults(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataMaxBBoxSqDegKey, Default: DefaultGeodataMaxBBoxSqDeg, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataMaxBBoxSqDeg(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataDerivedRebuildKey, Default: DerivedRebuildManual, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataDerivedRebuild(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataBRouterModeKey, Default: BRouterModeDownload, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataBRouterMode(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataRequestsEnabledKey, Default: "false", Group: "geodata",
+		Validate: boolString(GeodataRequestsEnabledKey),
+	},
 }
 
 // KeysByKey maps key strings to their KeyDef for O(1) lookup.
@@ -322,4 +593,18 @@ func init() {
 		KeysByKey[kd.Key] = kd
 		KeysByGroup[kd.Group] = append(KeysByGroup[kd.Group], kd)
 	}
+}
+
+// LoadZone loads an IANA time zone by name. Unlike time.LoadLocation it
+// rejects "" and "Local", which name the process's own zone and therefore
+// differ between instances.
+func LoadZone(name string) (*time.Location, error) {
+	if name == "" || name == "Local" {
+		return nil, fmt.Errorf("%q is not an IANA time zone name", name)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("unknown time zone %q", name)
+	}
+	return loc, nil
 }

@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
@@ -344,7 +347,7 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 		nextAdminAction = "build routing tiles for the requested area"
 	} else if !canResolve && intent == "resolve_only" {
 		blockingReason = "missing_imported_osm_region"
-		nextAdminAction = "import OSM data for the requested region"
+		nextAdminAction = "add an area with map data that covers the requested region"
 	}
 	return map[string]any{
 		"intent":            intent,
@@ -859,40 +862,88 @@ func bboxForPoints(points []routeResolverRef) routeBBox {
 	return b
 }
 
+// regionsForBBox lists the areas whose map data is in place and whose bbox
+// intersects bbox, ordered by label; the bool reports whether there is one.
+// The areas are read with the service pool (a fixed query without user
+// input): the read-only role has no access to the area tables. Without a
+// database nothing can be verified and no area is listed.
 func regionsForBBox(ctx context.Context, deps *Deps, bbox *routeBBox) ([]map[string]any, bool) {
-	if bbox == nil || !validBBox(*bbox) {
+	if bbox == nil || !validBBox(*bbox) || deps == nil || deps.DB == nil || deps.DB.Pool == nil {
 		return []map[string]any{}, false
 	}
-	catalog := []map[string]any{}
-	regionIDs := []string{}
-	for _, region := range osm.Regions {
-		if region.MaxLat < bbox.MinLat || region.MinLat > bbox.MaxLat || region.MaxLon < bbox.MinLng || region.MinLon > bbox.MaxLng {
+	pool := deps.DB.Pool
+	areas, err := geodata.ListAreas(ctx, pool)
+	if err != nil {
+		slog.Warn("routing coverage: reading the geodata areas failed", "error", err)
+		return []map[string]any{}, false
+	}
+	areas = slices.DeleteFunc(areas, func(a geodata.Area) bool { return !areaIntersects(a, *bbox) })
+	arts := map[geodata.CellKind]map[string]geodata.Artifact{}
+	for _, k := range geodata.AvailableCellKinds(areas) {
+		cells := []string{}
+		for _, a := range areas {
+			cells = append(cells, geodata.CellIDsFor(k, a.BBox)...)
+		}
+		rows, err := geodata.ListArtifacts(ctx, pool, k, cells)
+		if err != nil {
+			slog.Warn("routing coverage: reading the geodata cells failed", "kind", k, "error", err)
+			return []map[string]any{}, false
+		}
+		arts[k] = rows
+	}
+	rows := areasForBBox(areas, arts, *bbox)
+	return rows, len(rows) > 0
+}
+
+func areaIntersects(a geodata.Area, bbox routeBBox) bool {
+	return a.BBox.MaxLat >= bbox.MinLat && a.BBox.MinLat <= bbox.MaxLat &&
+		a.BBox.MaxLon >= bbox.MinLng && a.BBox.MinLon <= bbox.MaxLng
+}
+
+// areasForBBox returns the rows of the areas that intersect bbox and whose
+// map data is in place, ordered by label. A row has the shape every user
+// sees of an area: label, kind, the features whose data is in place
+// (geodata.AvailableFeatures over the cell rows arts), the bbox rounded
+// outward to whole degrees and the date of the map data; the id only for a
+// catalogue region, never the exact bbox. Areas being deleted are left out.
+func areasForBBox(areas []geodata.Area, arts map[geodata.CellKind]map[string]geodata.Artifact, bbox routeBBox) []map[string]any {
+	type match struct {
+		area     geodata.Area
+		features []geodata.Feature
+	}
+	var matches []match
+	for _, a := range areas {
+		if !areaIntersects(a, bbox) {
 			continue
 		}
-		regionIDs = append(regionIDs, region.ID)
-		catalog = append(catalog, map[string]any{"region_id": region.ID, "label": region.Label, "status": "catalog_match", "bbox": map[string]any{"min_lat": region.MinLat, "min_lng": region.MinLon, "max_lat": region.MaxLat, "max_lng": region.MaxLon}})
-	}
-	if len(regionIDs) == 0 {
-		return []map[string]any{}, false
-	}
-	if deps == nil || (deps.DB == nil && deps.Readonly == nil) {
-		for _, row := range catalog {
-			row["verified"] = false
+		fs := geodata.AvailableFeatures(a, arts)
+		if !slices.Contains(fs, geodata.FeatureOSMData) {
+			continue
 		}
-		return catalog, true
+		matches = append(matches, match{area: a, features: fs})
 	}
-	rows, err := queryRows(ctx, deps, `
-SELECT region_id, label, status, categories, data_date, imported_at, last_updated_at
-FROM osm_import_regions
-WHERE region_id = ANY($1) AND status IN ('imported', 'needs_redownload')
-ORDER BY label`, regionIDs)
-	if err != nil || len(rows) == 0 {
-		return []map[string]any{}, false
+	slices.SortFunc(matches, func(x, y match) int { return strings.Compare(x.area.Label, y.area.Label) })
+	out := make([]map[string]any, 0, len(matches))
+	for _, m := range matches {
+		a := m.area
+		cells := a.BBox.Outward()
+		row := map[string]any{
+			"label":    a.Label,
+			"kind":     a.Kind,
+			"status":   "imported",
+			"features": geodata.FeatureStrings(m.features),
+			"cells":    map[string]any{"min_lat": cells.MinLat, "min_lng": cells.MinLon, "max_lat": cells.MaxLat, "max_lng": cells.MaxLon},
+			"verified": true,
+		}
+		if a.Kind == geodata.AreaKindCatalog {
+			row["region_id"] = a.ID
+		}
+		if a.OSMSourceTimestamp != nil {
+			row["data_date"] = a.OSMSourceTimestamp.UTC().Format(time.RFC3339)
+		}
+		out = append(out, row)
 	}
-	for _, row := range rows {
-		row["verified"] = true
-	}
-	return rows, true
+	return out
 }
 
 func demCellsForBBox(bbox *routeBBox) []string {

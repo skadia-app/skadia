@@ -169,41 +169,88 @@ export async function reprocessActivity(
   return apiClient<Activity | { job_id: string }>(`/activities/${id}/recompute${qs}`, { method: 'POST' })
 }
 
+/** Rectangle `[minLon, minLat, maxLon, maxLat]` in degrees (WGS 84); min below max, no antimeridian crossing. */
+export type ReprocessBBox = [number, number, number, number]
+
+/**
+ * Which activities a recompute covers and what it recomputes; also the
+ * params of a scheduled recompute (`activities.recompute`). Without `ids`
+ * the other filters combine; with `ids` only `scope` (and `bbox`) apply.
+ */
 export interface ReprocessFilter {
   sport_types?: string[]
   format?: string
   before?: string
   after?: string
+  /** At most 5,000 activity ids. */
   ids?: string[]
   scope?: string[]
+  /** Activities whose track (or, without one, start point) lies in one of the boxes; at most 50. */
+  bbox?: ReprocessBBox[]
 }
 
-// 202 Accepted response (background job started)
-export interface ReprocessAccepted {
-  job_id: string
-  status: 'running'
-  total: number
-}
+/**
+ * Answer of a recompute start: `requested` with the schedule that carries
+ * the run (it starts as soon as a worker has room), or `already_running`
+ * when the user has a recompute waiting or running.
+ */
+export type RecomputeStartResult =
+  | { status: 'requested'; schedule_id: string }
+  | { status: 'already_running'; schedule_id?: string; job_id?: string }
 
-// 200 OK response (synchronous completion — rare, legacy fallback)
-export interface ReprocessCompleted {
-  status?: 'already_running'
-  processed: number
-  errors: number
-  total: number
-}
-
-export type ReprocessResult = ReprocessAccepted | ReprocessCompleted
-
-export function isReprocessAccepted(r: ReprocessResult): r is ReprocessAccepted {
-  return 'job_id' in r
-}
-
-export async function reprocessAllActivities(filter?: ReprocessFilter): Promise<ReprocessResult> {
-  return apiClient<ReprocessResult>('/admin/activities/recompute-all', {
+/** Starts a recompute of the user's activities as a background run. */
+export async function startRecomputeAll(filter?: ReprocessFilter): Promise<RecomputeStartResult> {
+  return apiClient<RecomputeStartResult>('/activities/recompute-all', {
     method: 'POST',
     body: filter ?? undefined,
   })
+}
+
+/** Progress of the user's latest recompute (or of the run of `schedule_id`). */
+export interface RecomputeRunStatus {
+  /** `skipped`: the run found nothing to do; its reason is the `message_code` (e.g. `no_matching_scope`). */
+  status: 'running' | 'completed' | 'failed' | 'skipped'
+  job_id: string
+  schedule_id: string | null
+  /** Activities recomputed so far. */
+  processed: number
+  /** Activities whose recompute failed. */
+  errors: number
+  total: number
+  started_at: string
+  finished_at?: string | null
+  /**
+   * Message of the run: an i18n key (e.g. `workshopOperations.reprocess.run.tooManyFailures`),
+   * an engine code of a run the scheduler ended (`cancelled`, `timeout`, `disk_low`, …),
+   * or the reason of a skipped run.
+   */
+  message_code?: string | null
+}
+
+/**
+ * A recompute that waits for its run. `wait_reason` is `retry` while a
+ * failed attempt waits for its retry at `due_at`, else `queued` (not run yet,
+ * requested again, or started again after a server shutdown); `due_at` is
+ * when the run became or becomes due. A direct start that waits can be
+ * withdrawn by deleting its schedule (`deleteUserTaskSchedule`).
+ */
+export interface RecomputeWaitingStatus {
+  status: 'waiting'
+  schedule_id: string
+  /** RFC 3339 instant. */
+  due_at?: string | null
+  wait_reason?: 'queued' | 'retry'
+}
+
+/**
+ * `idle` without any recompute, `waiting` while a started recompute waits
+ * for a worker, else the state of the run.
+ */
+export type RecomputeStatus = { status: 'idle' } | RecomputeWaitingStatus | RecomputeRunStatus
+
+export async function fetchRecomputeStatus(scheduleId?: string): Promise<RecomputeStatus> {
+  const qs = scheduleId ? `?schedule_id=${encodeURIComponent(scheduleId)}` : ''
+  return apiClient<RecomputeStatus>(`/activities/recompute-status${qs}`)
 }
 
 export type ExportFormat = 'original' | 'gpx' | 'tcx' | 'fit' | 'zip'

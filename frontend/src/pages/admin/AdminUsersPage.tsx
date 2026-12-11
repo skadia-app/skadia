@@ -28,6 +28,7 @@ import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { fmtDateTime, parseUserAgent } from '@/lib/format'
 import { useDebounce } from '@/lib/useDebounce'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -1185,7 +1186,7 @@ export default function AdminUsersPage() {
 
   // Global hotfolder mode (to conditionally show hotfolder toggle)
   const { data: adminSettings } = useQuery({
-    queryKey: ['admin-settings'],
+    queryKey: ADMIN_SETTINGS_KEY,
     queryFn: getAdminSettings,
     staleTime: 60_000,
   })

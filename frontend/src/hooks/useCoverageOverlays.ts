@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Map as MaplibreMap } from 'maplibre-gl'
 import { apiClient } from '@/api/client'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { GEODATA_VERSION_PARAM, parseGeodataVersion } from '@/lib/mapRequestTransform'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { useSystemLayerVisibility } from './useSystemLayerVisibility'
 
@@ -95,6 +97,18 @@ async function fetchCoverageInfo(): Promise<{ buildTimestamp: string }> {
   return apiClient<{ buildTimestamp: string }>('/coverage/info')
 }
 
+/**
+ * URL template of a coverage tile layer. The build timestamp and the geodata
+ * version both act as cache keys: either one changes when the tiles do.
+ */
+export function coverageTileUrl(apiLayer: string, buildTimestamp: string, geodataVersion: number | null): string {
+  const params = new URLSearchParams()
+  if (buildTimestamp) params.set('b', buildTimestamp)
+  if (geodataVersion !== null) params.set(GEODATA_VERSION_PARAM, String(geodataVersion))
+  const query = params.toString()
+  return `/api/v1/coverage/tiles/${apiLayer}/{z}/{x}/{y}.png${query ? `?${query}` : ''}`
+}
+
 function syncLayerVisibility(map: MaplibreMap, state: CoverageOverlayState, adminEnabled: (key: string) => boolean) {
   const compositeKeys = Object.keys(COMPOSITE_LAYERS) as (keyof CoverageOverlayState)[]
   for (const compositeKey of compositeKeys) {
@@ -137,12 +151,14 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
     retry: false,
   })
   const buildTimestamp = coverageInfo?.buildTimestamp ?? ''
+  const { data: caps } = useCapabilities()
+  const geodataVersion = parseGeodataVersion(caps?.geodata_version)
 
   useEffect(() => {
     saveState(state)
   }, [state])
 
-  // Effect 1: Manage sources — only re-create when buildTimestamp or style changes
+  // Effect 1: Manage sources — only re-create when a cache key or the style changes
   useEffect(() => {
     if (!enabled || !mapInstance || styleVersion === 0) return
 
@@ -151,12 +167,9 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
     for (const apiLayer of allApiLayers) {
       const sourceId = `coverage-${apiLayer}`
       if (!mapInstance.getSource(sourceId)) {
-        const tileUrl = buildTimestamp
-          ? `/api/v1/coverage/tiles/${apiLayer}/{z}/{x}/{y}.png?v=${buildTimestamp}`
-          : `/api/v1/coverage/tiles/${apiLayer}/{z}/{x}/{y}.png`
         mapInstance.addSource(sourceId, {
           type: 'raster',
-          tiles: [tileUrl],
+          tiles: [coverageTileUrl(apiLayer, buildTimestamp, geodataVersion)],
           tileSize: 256,
           minzoom: 8,
           maxzoom: 15,
@@ -190,7 +203,7 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
         if (mapInstance.getSource(sourceId)) mapInstance.removeSource(sourceId)
       }
     }
-  }, [enabled, mapInstance, styleVersion, buildTimestamp, adminEnabled])
+  }, [enabled, mapInstance, styleVersion, buildTimestamp, geodataVersion, adminEnabled])
 
   // Effect 2: Sync visibility + opacity — no source/layer add/remove
   useEffect(() => {

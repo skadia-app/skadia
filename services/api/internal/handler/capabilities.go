@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -17,6 +19,7 @@ func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 
 	caps := h.detectCapabilitiesForGate(r.Context())
+	caps.GeodataVersion = h.readGeodataVersion(r.Context())
 
 	slog.Info("capabilities detected",
 		"user_id", userID,
@@ -28,4 +31,19 @@ func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
 	)
 
 	httputil.WriteJSON(w, http.StatusOK, caps)
+}
+
+// readGeodataVersion reads the geodata version past every cache (one indexed
+// row), so that clients see a change at once. Nil without a database or when
+// the read fails: clients then send no version.
+func (h *Handler) readGeodataVersion(ctx context.Context) *int64 {
+	if h.DB == nil || h.DB.Pool == nil {
+		return nil
+	}
+	v, err := geodata.ReadVersion(ctx, h.DB.Pool)
+	if err != nil {
+		slog.Warn("capabilities: reading the geodata version failed", "error", err)
+		return nil
+	}
+	return &v
 }

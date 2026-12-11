@@ -75,6 +75,8 @@ var GDPRRegistry = map[string]TableCategory{
 	"tag_zones":                    Export,
 	"tags":                         Export,
 	"training_zones":               Export,
+	"task_schedules":               Export, // user-scope task schedules (Mig task_engine); system rows have no user_id
+	"geo_area_requests":            Export, // a user's requests for geodata areas (Mig geo_area_requests)
 	"user_enrichment_settings":     Export,
 	"user_file_schemas":            Export,
 	"user_files":                   Export, // Metadaten; Binaries via ShadowFS
@@ -183,7 +185,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"email_tokens":               System,
 	"garmin_import_jobs":         System,
 	"garmin_import_mappings":     System,
-	"gear_idempotency_keys":      System, // transient dedup state; best-effort 24 h TTL via pg_cron when available; Go-side hourly fallback ticker when not (Mig 000355)
+	"gear_idempotency_keys":      System, // transient dedup state; 24 h TTL enforced by the hourly scheduled job maintenance.idempotency_keys
 	// System: state is fully reproducible from automation_rules + gear; no historical signal lost (Plan 2026-05-08 §11).
 	"gear_rule_action_state": System,
 	// hotfolder_imports removed — table never existed in DB (stale aspirational entry, Mig cleanup)
@@ -234,6 +236,12 @@ var GDPRRegistry = map[string]TableCategory{
 	// sport_taxonomy removed — table never existed in DB (stale aspirational entry, Mig cleanup)
 	"activity_trait_projection": Global,
 	"system_flags":              Global,
+	// Task engine worker registry — one row per API process, no user_id.
+	"task_workers": Global,
+	// Geodata areas, source files and grid cells — instance-wide, no user_id.
+	"geo_areas":     Global,
+	"geo_sources":   Global,
+	"geo_artifacts": Global,
 }
 
 // ExportedTables lists all tables exported via exportTable() in handler_data_export.go.
@@ -287,6 +295,8 @@ var ExportedTables = []string{
 	"user_readiness_preferences",
 	"file_attachments",
 	"training_zones",
+	"task_schedules",
+	"geo_area_requests",
 	"activity_edits",
 	"tag_zones",
 	"route_tags",

@@ -11,7 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type allUsersBestEffortsDB interface {
@@ -67,7 +67,7 @@ func (h *Handler) RecalcAllUsersBestEfforts(w http.ResponseWriter, r *http.Reque
 	}
 
 	svc := h.BestEfforts
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		runAllUsersBestEffortsRecalc(ctx, h.DB, svc, jobID)
 	})
 
@@ -147,6 +147,12 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 				DoneUserIDs:    doneUserIDs,
 			})
 		}); err != nil {
+			if ctx.Err() != nil {
+				// Stopped mid-user: the user is not done; the checkpoint
+				// written by the progress callback stays the resume point.
+				iterErr = ctx.Err()
+				break
+			}
 			failedUsers++
 			if firstUserErr == "" {
 				firstUserErr = err.Error()
@@ -171,6 +177,16 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 		})
 	}
 
+	if keepRowForHandOver(ctx) {
+		// recalc_best_efforts_all is resumable: the reaper hands the row to a
+		// live worker, which continues from the checkpoint.
+		slog.Info("all-users best-efforts recalc stopped, left for resume", "job_id", jobID, "reason", legacyJobStopCode(ctx))
+		return
+	}
+	if code := legacyJobStopCode(ctx); code != "" {
+		_ = db.CompleteBackgroundJob(context.Background(), jobID, true, code)
+		return
+	}
 	failed := iterErr != nil || failedUsers > 0
 	errText := allUsersBestEffortsErrorText(failedUsers, firstUserErr, iterErr)
 	_ = db.CompleteBackgroundJob(context.Background(), jobID, failed, errText)

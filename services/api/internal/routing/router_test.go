@@ -3,6 +3,7 @@ package routing
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -282,6 +283,25 @@ func TestRoute_ViaPoint_TwoLegs(t *testing.T) {
 	}
 	if len(result.Coordinates) < 3 {
 		t.Errorf("expected at least 3 coordinates, got %d", len(result.Coordinates))
+	}
+}
+
+// A waypoint without a passable edge nearby (e.g. in a tile that is not
+// there) makes RouteVia fail with ErrNoRoute, as Route does for its two
+// endpoints, so callers can tell "no route" from other failures.
+func TestRouteVia_UnsnappableWaypoint_IsNoRoute(t *testing.T) {
+	nodes := [][3]float64{
+		{47.0, 11.0, 5000},
+		{47.01, 11.0, 5000},
+	}
+	g := makeTestGraph(nodes, [][4]int{}) // no edges: no waypoint can snap
+	r := newTestRouter(g)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := r.RouteVia(ctx, []LatLon{{47.0, 11.0}, {47.005, 11.0}, {47.01, 11.0}}, simpleCostConfig())
+	if !errors.Is(err, ErrNoRoute) {
+		t.Fatalf("err = %v, want ErrNoRoute", err)
 	}
 }
 

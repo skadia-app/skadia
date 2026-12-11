@@ -3,11 +3,15 @@ package osm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,36 +64,97 @@ func chunkedExec(ctx context.Context, conn *pgxpool.Conn, sql string,
 	return total, nil
 }
 
+// ErrEmptyEnrichmentExtent is returned by RunSpatialEnrichmentOpts with
+// NoGlobalFallback when the region filter selects no ways (or is empty): the
+// enrichment would otherwise run over every way in the database.
+var ErrEmptyEnrichmentExtent = errors.New("enrichment: region has no ways; refusing global enrichment")
+
+// SpatialEnrichmentOptions tunes RunSpatialEnrichmentOpts.
+type SpatialEnrichmentOptions struct {
+	// NoGlobalFallback turns the fallback to a global enrichment (all ways)
+	// into ErrEmptyEnrichmentExtent: an empty region filter, a region without
+	// ways and an unusable extent are errors.
+	NoGlobalFallback bool
+	// Extent, when set, is the extent of the enrichment instead of the
+	// expanded extent of the regions' ways: the ways intersecting it. A
+	// rectangle area passes its rectangle with a margin.
+	Extent *ExtractBBox
+}
+
 // RunSpatialEnrichment runs all enrichment sub-phases on osm_ways using direct polygon joins.
 // Must be called BEFORE intersection splitting (enrichment values are inherited by split segments).
 // regionFilter: "" = global (all ways), "germany" = only DE + 50km buffer,
 // "germany,austria" = union of both + buffer.
 // Reports progress via progressFn(current, total) with absolute row counts.
+//
+// When the extent of the regions cannot be computed (no ways) it enriches
+// globally; RunSpatialEnrichmentOpts with NoGlobalFallback refuses instead.
 func RunSpatialEnrichment(ctx context.Context, pool *pgxpool.Pool, regionFilter string, progressFn func(current, total int64)) error {
+	return RunSpatialEnrichmentOpts(ctx, pool, regionFilter, SpatialEnrichmentOptions{}, progressFn)
+}
+
+// enrichmentBBoxClause returns the SQL clause restricting osm_ways w to
+// opts.Extent, else to the expanded extent of the regions' ways ("" =
+// global).
+func enrichmentBBoxClause(ctx context.Context, pool *pgxpool.Pool, regionFilter string, opts SpatialEnrichmentOptions) (string, error) {
+	if e := opts.Extent; e != nil {
+		vals := []float64{e.MinLon, e.MinLat, e.MaxLon, e.MaxLat}
+		if slices.ContainsFunc(vals, func(v float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) }) ||
+			e.MinLon >= e.MaxLon || e.MinLat >= e.MaxLat {
+			return "", fmt.Errorf("%w (invalid extent %s)", ErrEmptyEnrichmentExtent, e)
+		}
+		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+		wkt := fmt.Sprintf("POLYGON((%[1]s %[2]s,%[3]s %[2]s,%[3]s %[4]s,%[1]s %[4]s,%[1]s %[2]s))",
+			f(e.MinLon), f(e.MinLat), f(e.MaxLon), f(e.MaxLat))
+		slog.Info("enrichment: BBox-filtered enrichment active", "regions", regionFilter, "bbox", wkt)
+		return fmt.Sprintf(` AND ST_Intersects(w.geom, ST_GeomFromText('%s', 4326))`, wkt), nil
+	}
+	if regionFilter == "" {
+		if opts.NoGlobalFallback {
+			return "", ErrEmptyEnrichmentExtent
+		}
+		return "", nil
+	}
+	regions := strings.Split(regionFilter, ",")
+	for i := range regions {
+		regions[i] = strings.TrimSpace(regions[i])
+	}
+	var bboxWKT *string
+	err := pool.QueryRow(ctx, `
+		SELECT ST_AsText(ST_Expand(
+			(SELECT ST_Extent(w.geom) FROM osm_ways w
+			 JOIN osm_way_regions wr ON w.osm_id = wr.osm_id
+			 WHERE wr.region_id = ANY($1::text[])
+			   AND w.highway != 'ferry'), 0.5))`,
+		regions).Scan(&bboxWKT)
+	switch {
+	case err != nil && opts.NoGlobalFallback:
+		return "", fmt.Errorf("enrichment: compute extent of %s: %w", regionFilter, err)
+	case err != nil || bboxWKT == nil || *bboxWKT == "":
+		if opts.NoGlobalFallback {
+			return "", fmt.Errorf("%w (regions %s)", ErrEmptyEnrichmentExtent, regionFilter)
+		}
+		slog.Warn("enrichment: BBox computation failed, falling back to global", "regions", regionFilter, "error", err)
+		return "", nil
+	case !validWKTRe.MatchString(*bboxWKT):
+		if opts.NoGlobalFallback {
+			return "", fmt.Errorf("%w (invalid extent %q)", ErrEmptyEnrichmentExtent, *bboxWKT)
+		}
+		slog.Warn("enrichment: invalid BBox WKT, falling back to global", "wkt", *bboxWKT)
+		return "", nil
+	}
+	slog.Info("enrichment: BBox-filtered enrichment active", "regions", regionFilter, "bbox", *bboxWKT)
+	return fmt.Sprintf(` AND ST_Intersects(w.geom, ST_GeomFromText('%s', 4326))`, *bboxWKT), nil
+}
+
+// RunSpatialEnrichmentOpts is RunSpatialEnrichment with options.
+func RunSpatialEnrichmentOpts(ctx context.Context, pool *pgxpool.Pool, regionFilter string,
+	opts SpatialEnrichmentOptions, progressFn func(current, total int64)) error {
 	// Build BBox clause from region filter.
 	// Used to restrict the reset + all enrichment sub-functions to the affected area only.
-	bboxClause := ""
-	if regionFilter != "" {
-		regions := strings.Split(regionFilter, ",")
-		for i := range regions {
-			regions[i] = strings.TrimSpace(regions[i])
-		}
-		var bboxWKT string
-		err := pool.QueryRow(ctx, `
-			SELECT ST_AsText(ST_Expand(
-				(SELECT ST_Extent(w.geom) FROM osm_ways w
-				 JOIN osm_way_regions wr ON w.osm_id = wr.osm_id
-				 WHERE wr.region_id = ANY($1::text[])
-				   AND w.highway != 'ferry'), 0.5))`,
-			regions).Scan(&bboxWKT)
-		if err != nil || bboxWKT == "" {
-			slog.Warn("enrichment: BBox computation failed, falling back to global", "regions", regionFilter, "error", err)
-		} else if !validWKTRe.MatchString(bboxWKT) {
-			slog.Warn("enrichment: invalid BBox WKT, falling back to global", "wkt", bboxWKT)
-		} else {
-			bboxClause = fmt.Sprintf(` AND ST_Intersects(w.geom, ST_GeomFromText('%s', 4326))`, bboxWKT)
-			slog.Info("enrichment: BBox-filtered enrichment active", "regions", regionFilter, "bbox", bboxWKT)
-		}
+	bboxClause, err := enrichmentBBoxClause(ctx, pool, regionFilter, opts)
+	if err != nil {
+		return err
 	}
 
 	// Each enrichment sub-function acquires its own pinned connection and applies

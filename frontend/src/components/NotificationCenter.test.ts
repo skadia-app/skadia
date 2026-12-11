@@ -199,4 +199,118 @@ describe('localizeNotification', () => {
       expect(localizeNotification(multiple).title, `${lang} plural`).toBe(expectedMultiple)
     }
   })
+
+  it('names the change of a planned geodata area change with its features', async () => {
+    const item: NotificationItem = {
+      id: 'n9',
+      category: 'geodata',
+      title: 'Planned change applied',
+      read: false,
+      created_at: '2026-12-09T00:00:00Z',
+      data: {
+        key: 'notifications.geodata.plannedChangeApplied',
+        params: {
+          label: 'Region B',
+          area_id: 'area-b',
+          kind: 'bbox',
+          region_id: null,
+          add_features: ['elevation'],
+          remove_features: ['routing_brouter'],
+          auto_update: false,
+          delete: false,
+          run_requested: true,
+        },
+      },
+    }
+    expect(localizeNotification(item)).toEqual({
+      title: 'Geplante Änderung ausgeführt: Region B',
+      body: 'Änderung: Höhendaten hinzufügen, Routenplanung (BRouter) entfernen und automatische Updates ausschalten. Sie wird im Hintergrund angewendet.',
+    })
+    await i18n.changeLanguage('en')
+    expect(localizeNotification(item)).toEqual({
+      title: 'Planned change made: Region B',
+      body: 'Change: add Elevation data, remove Route planning (BRouter), and turn automatic updates off. It is applied in the background.',
+    })
+  })
+
+  it('names a refused planned change with its area and reason', () => {
+    const item: NotificationItem = {
+      id: 'n10',
+      category: 'geodata',
+      title: 'Planned change not possible',
+      read: false,
+      created_at: '2026-12-09T00:00:00Z',
+      data: {
+        key: 'notifications.geodata.plannedChangeFailed',
+        params: {
+          label: 'Europe',
+          area_id: 'area-eu',
+          kind: 'catalog',
+          region_id: 'europe',
+          reason: 'feature_not_offered',
+          feature: 'routing_badrouter',
+          requires: null,
+          add_features: ['routing_badrouter'],
+          remove_features: [],
+          auto_update: null,
+          delete: false,
+        },
+      },
+    }
+    expect(localizeNotification(item)).toEqual({
+      title: 'Geplante Änderung nicht möglich: Europa',
+      body: 'Dieser Server bietet „Routenplanung mit Vorschlägen (BadRouter)“ nicht an. Geplant war: Routenplanung mit Vorschlägen (BadRouter) hinzufügen.',
+    })
+  })
+  it('renders the notifications about area requests with their region, area and note', () => {
+    const declined: NotificationItem = {
+      id: 'n-request-declined',
+      category: 'geodata',
+      title: 'Gebietsanfrage abgelehnt',
+      read: false,
+      created_at: '2026-12-09T00:00:00Z',
+      data: {
+        key: 'notifications.geodata.requestDeclined',
+        params: {
+          request_id: 'r1',
+          kind: 'bbox',
+          region_id: null,
+          iso: [],
+          label: '',
+          features: ['osm_data'],
+          note: 'Zu groß',
+        },
+      },
+    }
+    expect(localizeNotification(declined)).toEqual({
+      title: 'Gebietsanfrage abgelehnt',
+      body: 'Deine Anfrage „Ausschnitt“ wurde abgelehnt. Hinweis der Admins: Zu groß',
+    })
+
+    const approved: NotificationItem = {
+      ...declined,
+      id: 'n-request-approved',
+      title: 'Gebietsanfrage angenommen: Mein Gebiet',
+      data: {
+        key: 'notifications.geodata.requestApproved',
+        params: {
+          request_id: 'r1',
+          kind: 'bbox',
+          region_id: null,
+          iso: [],
+          label: '',
+          features: ['osm_data'],
+          note: '',
+          area: {
+            label: 'Mein Gebiet',
+            kind: 'bbox',
+            region_id: null,
+            iso: [],
+            label_default: true,
+          },
+        },
+      },
+    }
+    expect(localizeNotification(approved).title).toBe('Gebietsanfrage angenommen: Mein Gebiet')
+  })
 })

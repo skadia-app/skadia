@@ -102,7 +102,7 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
         if (!busy) onClose()
       }}
       maxWidth="max-w-sm"
-      labelledBy={titleId}
+      ariaLabelledBy={titleId}
     >
       <div className="space-y-4">
         <h2 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">

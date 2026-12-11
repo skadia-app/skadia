@@ -136,6 +136,14 @@ func (c *PNGCache) Put(key PNGCacheKey, data []byte) {
 	c.entries[key] = e
 }
 
+// Reset drops every cached tile (the grids were reloaded).
+func (c *PNGCache) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = make(map[PNGCacheKey]*pngLRUEntry, c.maxEntries)
+	c.lruList.Init()
+}
+
 func (c *PNGCache) InvalidateIfStale(newTimestamp string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

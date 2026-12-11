@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useUser } from '@/providers/UserProvider'
 import { useTranslation } from 'react-i18next'
+import { useToast } from '@/lib/toast'
+import { cancelTaskRun, cancelUserTaskRun } from '@/api/tasks'
+import { getCancelErrorToast } from '@/lib/taskLabels'
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -37,8 +40,33 @@ function formatElapsed(startedAt: string, t: JobTranslator): string {
   return t('jobs.elapsed.hoursMinutes', { hours, minutes: remainMins.toString().padStart(2, '0') })
 }
 
-function JobRow({ job }: { job: ActiveJob }) {
+/** The signed-in user looking at the jobs popover. */
+export interface JobViewer {
+  userId: string | undefined
+  isAdmin: boolean
+}
+
+/**
+ * How the viewer may cancel a job, or null when not at all: the owner of a
+ * running cancellable job cancels it through the user endpoint, an admin
+ * cancels every other one (also system jobs) through the admin endpoint.
+ */
+export function jobCancelRoute(
+  job: Pick<ActiveJob, 'status' | 'cancellable' | 'user_id'>,
+  viewer: JobViewer,
+): 'owner' | 'admin' | null {
+  if (job.status !== 'running' || job.cancellable !== true) return null
+  if (viewer.userId && job.user_id === viewer.userId) return 'owner'
+  return viewer.isAdmin ? 'admin' : null
+}
+
+export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
   const { t } = useTranslation()
+  const { addToast } = useToast()
+  // 'pending' while the request is in flight, 'requested' once the server took it.
+  const [cancelState, setCancelState] = useState<'idle' | 'pending' | 'requested'>('idle')
+  const cancelRequested = cancelState === 'requested' || job.cancel_requested === true
+  const cancelRoute = jobCancelRoute(job, viewer)
   const isOSMJob = job.job_type === 'osm_import' || job.job_type === 'osm_enrichment'
   const isDataImport =
     job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
@@ -229,23 +257,35 @@ function JobRow({ job }: { job: ActiveJob }) {
           </p>
         )}
       </div>
-      {isOSMJob && job.status === 'running' && (
-        <button
-          onClick={async e => {
-            e.stopPropagation()
-            try {
-              const { apiClient } = await import('@/api/client')
-              await apiClient(`/admin/osm-import/cancel/${job.id}`, { method: 'POST' })
-            } catch (err) {
-              console.error('Cancel job failed:', err)
-            }
-          }}
-          className="flex-shrink-0 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors"
-          title={t('jobs.cancelImport')}
-        >
-          <X size={12} />
-        </button>
-      )}
+      {cancelRoute &&
+        (cancelRequested ? (
+          <span className="flex-shrink-0 text-xs text-neutral-400 dark:text-neutral-500" aria-live="polite">
+            {t('tasks.cancel.requested')}
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={cancelState === 'pending'}
+            onClick={async e => {
+              e.stopPropagation()
+              setCancelState('pending')
+              try {
+                if (cancelRoute === 'owner') await cancelUserTaskRun(job.id)
+                else await cancelTaskRun(job.id)
+                setCancelState('requested')
+                addToast({ type: 'info', title: t('tasks.cancel.requested') })
+              } catch (err) {
+                setCancelState('idle')
+                addToast(getCancelErrorToast(err))
+              }
+            }}
+            className="flex-shrink-0 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            title={t('jobs.cancelJob')}
+            aria-label={t('jobs.cancelJob')}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        ))}
     </div>
   )
 }
@@ -353,7 +393,8 @@ export function isEnrichmentActive(entry: EnrichmentActivityProgress): boolean {
 
 export default function ActiveJobsIndicator() {
   const { t } = useTranslation()
-  const { user } = useUser()
+  const { user, isAdmin } = useUser()
+  const viewer: JobViewer = { userId: user?.user_id, isAdmin }
   useJobStream(user?.user_id ?? '')
   const { jobs, isAnyActive } = useActiveJobs()
   const [open, setOpen] = useState(false)
@@ -426,7 +467,7 @@ export default function ActiveJobsIndicator() {
                   <EnrichmentRow key={entry.activityId} entry={entry} />
                 ))}
                 {runningJobs.map(job => (
-                  <JobRow key={job.id} job={job} />
+                  <JobRow key={job.id} job={job} viewer={viewer} />
                 ))}
               </div>
             )}
@@ -444,7 +485,7 @@ export default function ActiveJobsIndicator() {
                   <EnrichmentRow key={entry.activityId} entry={entry} />
                 ))}
                 {recentJobs.map(job => (
-                  <JobRow key={job.id} job={job} />
+                  <JobRow key={job.id} job={job} viewer={viewer} />
                 ))}
               </div>
             )}

@@ -1,6 +1,8 @@
 package coverage
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/paulmach/orb"
@@ -113,5 +115,17 @@ func TestTrafficClassification(t *testing.T) {
 	}
 	if ClassifyTraffic(70.0) != 6 {
 		t.Error("70.0 should be class 6")
+	}
+}
+
+func TestNonFatalReturnsTheStop(t *testing.T) {
+	failure := errors.New("query failed")
+	if err := nonFatal(context.Background(), "aerodrome query", failure); err != nil {
+		t.Fatalf("live context: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := nonFatal(ctx, "motorway junction override", failure); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped context: %v", err)
 	}
 }

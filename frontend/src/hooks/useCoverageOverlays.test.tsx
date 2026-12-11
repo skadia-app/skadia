@@ -16,7 +16,7 @@ vi.mock('@tanstack/react-query', async importOriginal => {
 })
 
 import { useMapLayers } from './useMapLayers'
-import { useCoverageOverlays } from './useCoverageOverlays'
+import { coverageTileUrl, useCoverageOverlays } from './useCoverageOverlays'
 import { useQuery } from '@tanstack/react-query'
 import type { UseMapLayersResult } from './useMapLayers'
 import type { SystemLayerVisibility } from '@/api/mapLayers'
@@ -135,5 +135,33 @@ describe('useCoverageOverlays — visibility filtering', () => {
       result.current.toggleLayer('nature', 'forest', false)
     })
     expect(result.current.coverageState.nature.layers.forest).toBe(false)
+  })
+
+  it('keys coverage tile URLs by build timestamp and geodata version', () => {
+    expect(coverageTileUrl('noise', '', null)).toBe('/api/v1/coverage/tiles/noise/{z}/{x}/{y}.png')
+    expect(coverageTileUrl('noise', '1700000000', 9)).toBe(
+      '/api/v1/coverage/tiles/noise/{z}/{x}/{y}.png?b=1700000000&v=9',
+    )
+  })
+
+  it('adds coverage sources with the geodata version of the capabilities', () => {
+    mockVisibility({})
+    const mockedUseQuery = useQuery as ReturnType<typeof vi.fn>
+    mockedUseQuery.mockImplementation((opts: { queryKey: readonly unknown[] }) =>
+      opts.queryKey[0] === 'capabilities'
+        ? { data: { geodata_version: 4 } }
+        : { data: opts.queryKey[0] === 'coverage-info' ? { buildTimestamp: 'b1' } : undefined },
+    )
+    const { map } = makeMapMock([])
+    map.getSource.mockReturnValue(undefined)
+
+    renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1))
+
+    expect(map.addSource).toHaveBeenCalledWith(
+      'coverage-noise',
+      expect.objectContaining({ tiles: ['/api/v1/coverage/tiles/noise/{z}/{x}/{y}.png?b=b1&v=4'] }),
+    )
+    mockedUseQuery.mockReset()
+    mockedUseQuery.mockReturnValue({ data: undefined })
   })
 })

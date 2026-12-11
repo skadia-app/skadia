@@ -68,9 +68,9 @@ func newTestRoutingHandler(t *testing.T) *testRoutingSetup {
 // coverage-based descriptors are computed from the EdgeTags2 forest bits
 // pre-encoded in the bottom-right quadrant edges.
 //
-// The stub DiskCoverageReader points at an empty temp directory; it will
+// The stub handle is loaded from an empty temp directory; it will
 // return errors/zeros for any actual tile read, but SuggestRoutes reads
-// coverage exclusively from EdgeTags2 and only needs CoverageReader≠nil
+// coverage exclusively from EdgeTags2 and only needs a loaded handle
 // to set the coverageAvailable flag.
 func newTestRoutingHandlerWithCoverage(t *testing.T) *testRoutingSetup {
 	t.Helper()
@@ -369,12 +369,11 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags bool)
 	})
 
 	// --- Coverage reader (optional stub) ---
-	var covReader *coverage.DiskCoverageReader
+	var covReader *coverage.Reloadable
 	if withCoverage {
-		covDir := t.TempDir()
-		covReader, err = coverage.NewDiskCoverageReader(covDir, 16)
-		if err != nil {
-			t.Fatalf("newTestRoutingHandler: NewDiskCoverageReader: %v", err)
+		covReader = coverage.NewReloadable(t.TempDir(), 16)
+		if !covReader.Loaded() {
+			t.Fatal("newTestRoutingHandler: coverage handle not loaded")
 		}
 	}
 

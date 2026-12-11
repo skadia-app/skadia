@@ -14,7 +14,7 @@ function Dialog({
   labelledBy?: string
 }) {
   return (
-    <ModalShell onClose={onClose} labelledBy={labelledBy}>
+    <ModalShell onClose={onClose} ariaLabelledBy={labelledBy}>
       <h2 id="shell-title">Synthetic title</h2>
       <button type="button">Close</button>
       {step === 'next' ? (
@@ -37,7 +37,7 @@ beforeEach(async () => {
 })
 
 describe('ModalShell', () => {
-  it('is named "Dialog" by default and by its title when labelledBy is given', () => {
+  it('is named "Dialog" by default and by its title when ariaLabelledBy is given', () => {
     const { unmount } = render(<Dialog step="start" />)
     expect(screen.getByRole('dialog', { name: 'Dialog' })).toBeInTheDocument()
     unmount()

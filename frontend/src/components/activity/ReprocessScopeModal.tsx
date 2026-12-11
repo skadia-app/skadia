@@ -36,7 +36,7 @@ function ReprocessScopeModal({
       }}
       maxWidth="max-w-sm"
       className="w-full mx-4 space-y-4"
-      labelledBy={titleId}
+      ariaLabelledBy={titleId}
     >
       <h3 id={titleId} className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
         {t('reprocessModal.selectDetailsTitle')}

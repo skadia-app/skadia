@@ -1,13 +1,60 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
+import { GEODATA_AREAS_KEY, GEODATA_AVAILABLE_AREAS_KEY, GEODATA_CATALOG_KEY, GEODATA_STORAGE_KEY } from '@/api/geodata'
 import { fetchActiveJobs } from '@/api/jobs'
+import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 import { invalidateForFinishedValueJob, invalidateValueCheck } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 
 export type { ActiveJob }
+
+/** Task keys of geodata runs whose end changes the areas of the Daten tab. */
+const GEODATA_AREA_TASKS = new Set(['geodata.reconcile', 'geodata.refresh'])
+
+/**
+ * Expert geodata jobs outside the area runs (local segment build, landmark
+ * rebuild, enrichment, elevation import): their end changes cells and
+ * inventory that the area rows show.
+ */
+const GEODATA_EXPERT_JOB_TYPES = new Set(['brouter_segment_build', 'tile_build', 'osm_enrichment', 'dem_import'])
+
+/** Whether the job is a run of a geodata task that changes areas. */
+export function isGeodataAreaJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
+  return GEODATA_AREA_TASKS.has(job.task_key ?? '') || GEODATA_AREA_TASKS.has(job.job_type)
+}
+
+/**
+ * Refetches the area overview and what a geodata run changes, including the
+ * capabilities: their geodata version keys the tile requests.
+ */
+export function invalidateGeodataAreaQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
+  queryClient.invalidateQueries({ queryKey: GEODATA_AVAILABLE_AREAS_KEY })
+  queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+  queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+  queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
+  queryClient.invalidateQueries({ queryKey: ['osm-status'] })
+  queryClient.invalidateQueries({ queryKey: ['dem-region-status'] })
+}
+
+/** Whether the job is a run of the recompute that users start or schedule. */
+export function isUserRecomputeJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
+  return job.job_type === 'activity_recompute_all' || job.task_key === 'activities.recompute'
+}
+
+/**
+ * Refreshes what shows a user's recompute runs (the status of the reprocess
+ * page, the schedules and the run history); those views do not poll while
+ * nothing runs, so a run that starts or ends is announced here.
+ */
+export function invalidateRecomputeRunQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: ['recompute-status'] })
+  queryClient.invalidateQueries({ queryKey: ['user-task-schedules'] })
+  queryClient.invalidateQueries({ queryKey: ['user-task-runs'] })
+}
 
 /**
  * Query invalidation for a job that just finished. `jobs` is the active-jobs
@@ -20,6 +67,10 @@ export function invalidateQueriesForCompletedJob(
   jobs: readonly ActiveJob[] = [],
 ) {
   if (invalidateForFinishedValueJob(queryClient, job, jobs)) return
+  if (isGeodataAreaJob(job)) {
+    invalidateGeodataAreaQueries(queryClient)
+    return
+  }
 
   if ((job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation') && job.entity_id) {
     queryClient.invalidateQueries({ queryKey: ['segment', job.entity_id] })
@@ -37,6 +88,7 @@ export function invalidateQueriesForCompletedJob(
     // Lift candidates may change when reprocess includes the lift module — refresh
     // so the activity-detail review modal/banner reacts to newly detected rides.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
+    queryClient.invalidateQueries({ queryKey: ['lift-candidates-inspector', job.entity_id] })
     // Re-enrichment recreates the activity's summit and pass visits.
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     // The reprocess re-checks the totals even when no effective value changed
@@ -73,6 +125,7 @@ export function invalidateQueriesForCompletedJob(
 
   if (
     job.job_type === 'activity_recompute_all' ||
+    job.job_type === 'activity_derived_refresh' ||
     job.job_type === 'backfill_activity_enrichments' ||
     job.job_type === 'data_import_enrichment'
   ) {
@@ -81,6 +134,10 @@ export function invalidateQueriesForCompletedJob(
     // Bulk reprocessing reruns lift detection on all activities — broadcast-invalidate.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates'] })
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    if (job.job_type === 'activity_derived_refresh') {
+      // Gear assignments are among the derived data this refresh rewrites.
+      queryClient.invalidateQueries({ queryKey: ['gear'] })
+    }
     if (job.entity_id) {
       queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
@@ -96,15 +153,13 @@ export function invalidateQueriesForCompletedJob(
     return
   }
 
-  if (job.job_type === 'osm_import') {
-    queryClient.invalidateQueries({ queryKey: ['osm-status'] })
-    queryClient.invalidateQueries({ queryKey: ['osm-regions-status'] })
+  if (GEODATA_EXPERT_JOB_TYPES.has(job.job_type)) {
+    invalidateGeodataAreaQueries(queryClient)
     return
   }
 
-  if (job.job_type === 'osm_enrichment') {
+  if (job.job_type === 'osm_import') {
     queryClient.invalidateQueries({ queryKey: ['osm-status'] })
-    queryClient.invalidateQueries({ queryKey: ['osm-regions'] })
     return
   }
 
@@ -190,6 +245,17 @@ export function useActiveJobs() {
       // have changed data up to the point it stopped.
       if ((wasRunning && (job.status === 'completed' || job.status === 'cancelled')) || newlyCompletedSilentRefresh) {
         invalidateQueriesForCompletedJob(queryClient, job, current)
+      } else if (isGeodataAreaJob(job) && initializedRef.current) {
+        // A geodata run changes area states when it starts and also when it
+        // fails (each failed area records its reason).
+        const started = job.status === 'running' && !wasRunning
+        const failed = wasRunning && job.status === 'failed'
+        if (started || failed) invalidateGeodataAreaQueries(queryClient)
+      }
+      if (initializedRef.current && isUserRecomputeJob(job)) {
+        const started = job.status === 'running' && !wasRunning
+        const ended = job.status !== 'running' && (wasRunning || !prevJob)
+        if (started || ended) invalidateRecomputeRunQueries(queryClient)
       }
     }
 

@@ -1,9 +1,18 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { reprocessAllActivities } from '@/api/activities'
+import { reprocessActivity, startRecomputeAll, type RecomputeStartResult } from '@/api/activities'
 import { ModalShell } from '@/components/ui/ModalShell'
-import { DEFAULT_SCOPES, toBackendScope, toggleScopeKey, type AnyReprocessKey } from '@/lib/reprocessScopes'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import {
+  ALL_REPROCESS_SCOPE_KEYS,
+  availableReprocessScopeKeys,
+  DEFAULT_SCOPES,
+  toBackendScope,
+  toggleScopeKey,
+  type AnyReprocessKey,
+} from '@/lib/reprocessScopes'
+import { getRecomputeStartErrorText } from '@/lib/taskLabels'
 import { ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 
 interface Props {
@@ -20,21 +29,48 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
   const { t } = useTranslation()
   const [mode, setMode] = useState<Mode>('all')
   const [selected, setSelected] = useState<Set<AnyReprocessKey>>(new Set(DEFAULT_SCOPES))
-  const [state, setState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'loading' | 'success' | 'busy' | 'error'>('idle')
+  const [errorText, setErrorText] = useState<string | null>(null)
   const queryClient = useQueryClient()
+  const { data: capabilities } = useCapabilities()
+
+  // What the server can recompute here. Without capabilities the server
+  // decides and answers with the reason it refuses.
+  const availableKeys = capabilities ? availableReprocessScopeKeys(capabilities) : undefined
+
+  function requestedScope(): string[] | undefined {
+    if (mode === 'scoped') return toBackendScope(selected, availableKeys)
+    // "Everything" is the server's full recompute while every scope is
+    // available; otherwise it covers the scopes that are.
+    if (!availableKeys || availableKeys.length === ALL_REPROCESS_SCOPE_KEYS.length) return undefined
+    return [...availableKeys]
+  }
 
   const mutation = useMutation({
-    mutationFn: () =>
-      // Routes to /admin/activities/recompute-all (handler/recompute.go), which
-      // accepts the full reprocess vocabulary including 'lifts' and stream modules.
-      // Do NOT redirect this scope set to /activities/re-enrich — re_enrich rejects
-      // 'lifts' because it requires the Stage-1 FIT reparse.
-      reprocessAllActivities({
-        ids: activityIds,
-        scope: mode === 'all' ? undefined : toBackendScope(selected),
-      }),
-    onMutate: () => setState('loading'),
-    onSuccess: () => {
+    // One activity goes through its own recompute (it also runs while a bulk
+    // recompute of the user waits or runs); several start the user's
+    // background recompute (/activities/recompute-all, handler/recompute.go).
+    // Both accept the full reprocess vocabulary including 'lifts' and stream
+    // modules. Do NOT redirect this scope set to /activities/re-enrich —
+    // re_enrich rejects 'lifts' because it requires the Stage-1 FIT reparse.
+    mutationFn: async (): Promise<RecomputeStartResult | { status: 'started' }> => {
+      const scope = requestedScope()
+      if (activityIds.length === 1) {
+        await reprocessActivity(activityIds[0], scope)
+        return { status: 'started' }
+      }
+      return startRecomputeAll({ ids: activityIds, scope })
+    },
+    onMutate: () => {
+      setState('loading')
+      setErrorText(null)
+    },
+    onSuccess: result => {
+      if (result.status === 'already_running') {
+        // One bulk recompute per user at a time; these activities were not queued.
+        setState('busy')
+        return
+      }
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       activityIds.forEach(id => {
         queryClient.invalidateQueries({ queryKey: ['activity', id] })
@@ -50,9 +86,9 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
         onClose()
       }, 1500)
     },
-    onError: () => {
+    onError: err => {
+      setErrorText(getRecomputeStartErrorText(err))
       setState('error')
-      setTimeout(() => setState('idle'), 3000)
     },
   })
 
@@ -99,7 +135,7 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
       {/* Scope checkboxes */}
       {mode === 'scoped' && (
         <div className="ml-7 border-l-2 border-neutral-100 dark:border-neutral-800 pl-4">
-          <ScopeCheckboxList selected={selected} onToggle={toggleScope} layout="vertical" />
+          <ScopeCheckboxList selected={selected} onToggle={toggleScope} layout="vertical" capabilities={capabilities} />
         </div>
       )}
 
@@ -109,9 +145,21 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
       </p>
 
       {/* State feedback */}
-      {state === 'error' && <p className="text-sm text-red-500">{t('reprocessModal.recomputeError')}</p>}
+      {state === 'error' && (
+        <p role="alert" className="text-sm text-red-500">
+          {errorText ?? t('reprocessModal.recomputeError')}
+        </p>
+      )}
       {state === 'success' && (
         <p className="text-sm text-green-600 dark:text-green-400">{t('reprocessModal.started')}</p>
+      )}
+      {state === 'busy' && (
+        <p
+          role="alert"
+          className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+        >
+          {t('workshopOperations.reprocess.toasts.alreadyRunningMessage')}
+        </p>
       )}
 
       {/* Buttons */}
@@ -125,7 +173,7 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
         </button>
         <button
           onClick={() => mutation.mutate()}
-          disabled={state === 'loading' || (mode === 'scoped' && selected.size === 0)}
+          disabled={state === 'loading' || (mode === 'scoped' && toBackendScope(selected, availableKeys).length === 0)}
           className="px-4 py-2 text-sm rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           {state === 'loading' ? t('reprocessModal.running') : t('reprocessModal.recompute')}

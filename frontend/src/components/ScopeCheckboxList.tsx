@@ -1,5 +1,6 @@
 import { useState, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { i18n } from '@/i18n/i18n'
 import type { Capabilities } from '@/api/routes'
 import { REPROCESS_SCOPE_KEYS, GEO_SCOPE_KEYS, scopeAvailable, type AnyReprocessKey } from '@/lib/reprocessScopes'
 import { ANALYSIS_MODULES, scopeRequiresML, type EnrichmentModuleName } from '@/lib/enrichmentModuleCatalog'
@@ -118,6 +119,12 @@ export function analysisModuleLabelKeyForScope(key: string): string {
   return `settingsPage.analysis.modules.${analysisModuleNameForScope(key)}.label`
 }
 
+/** i18n key of a scope's label: its own text, else the label of the analysis module it belongs to. */
+export function reprocessScopeLabelKey(key: string): string {
+  const scopeKey = `reprocessScopes.items.${key}.label`
+  return i18n.exists(scopeKey) ? scopeKey : analysisModuleLabelKeyForScope(key)
+}
+
 export function analysisModuleDescriptionKeyForScope(key: string): string {
   return `settingsPage.analysis.modules.${analysisModuleNameForScope(key)}.description`
 }
@@ -135,10 +142,7 @@ export function ScopeCheckboxList({
   const isInline = layout === 'inline'
   const visibleReprocessScopes = REPROCESS_SCOPE_KEYS.filter(key => scopeAvailable(capabilities, key))
   const visibleGeoScopes = GEO_SCOPE_KEYS.filter(key => scopeAvailable(capabilities, key))
-  const scopeLabel = (key: string) => {
-    const scopeKey = `reprocessScopes.items.${key}.label`
-    return t(i18n.exists(scopeKey) ? scopeKey : analysisModuleLabelKeyForScope(key))
-  }
+  const scopeLabel = (key: string) => t(reprocessScopeLabelKey(key))
   const scopeDescription = (key: string) => {
     const scopeKey = `reprocessScopes.items.${key}.description`
     const moduleKey = analysisModuleDescriptionKeyForScope(key)

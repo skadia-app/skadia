@@ -425,7 +425,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusInternalServerError, Title: "Routing Error", Detail: "reachability query failed"}
 	}
 
-	coverageAvailable := h.CoverageReader != nil
+	coverageAvailable := h.coverageLoaded()
 
 	if len(reachable) == 0 {
 		return RouteSuggestionResponse{

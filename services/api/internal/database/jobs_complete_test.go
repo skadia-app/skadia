@@ -56,8 +56,10 @@ func TestCompleteBackgroundJob_PersistsErrorAndDoesNotOverwriteCancelledJob(t *t
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE user_id = $1`, userID).Scan(&notifCount); err != nil {
 		t.Fatalf("count notifications: %v", err)
 	}
-	if notifCount != 1 {
-		t.Errorf("notification count = %d, want 1 (no duplicate after racing complete)", notifCount)
+	// A cancellation notifies nobody, and the racing completion matches no
+	// row, so it notifies nobody either.
+	if notifCount != 0 {
+		t.Errorf("notification count = %d, want 0 (cancelled job, racing complete)", notifCount)
 	}
 }
 

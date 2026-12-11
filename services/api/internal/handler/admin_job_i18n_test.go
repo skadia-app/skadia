@@ -41,9 +41,9 @@ func TestAdminJobConflictResponseKeepsLegacyErrorAndAddsStableCodes(t *testing.T
 
 func TestAdminJobAcceptedResponseKeepsLegacyFieldsAndAddsStableCodes(t *testing.T) {
 	resp := adminJobAcceptedResponse("job-1", map[string]any{"status": "started"}, adminJobI18n{
-		MessageCode: "admin.routing.tiles.started",
+		MessageCode: "admin.osm.enrichment.started",
 		StatusCode:  "started",
-		EntityKey:   "routing.tiles",
+		EntityKey:   "osm.enrichment",
 		Params: map[string]any{
 			"region_count": 2,
 			"force":        true,
@@ -56,11 +56,11 @@ func TestAdminJobAcceptedResponseKeepsLegacyFieldsAndAddsStableCodes(t *testing.
 	if resp["status"] != "started" {
 		t.Fatalf("legacy status = %q, want started", resp["status"])
 	}
-	if resp["message_code"] != "admin.routing.tiles.started" {
-		t.Fatalf("message_code = %q, want admin.routing.tiles.started", resp["message_code"])
+	if resp["message_code"] != "admin.osm.enrichment.started" {
+		t.Fatalf("message_code = %q, want admin.osm.enrichment.started", resp["message_code"])
 	}
-	if resp["entity_key"] != "routing.tiles" {
-		t.Fatalf("entity_key = %q, want routing.tiles", resp["entity_key"])
+	if resp["entity_key"] != "osm.enrichment" {
+		t.Fatalf("entity_key = %q, want osm.enrichment", resp["entity_key"])
 	}
 	params := resp["params"].(map[string]any)
 	if params["region_count"] != 2 {

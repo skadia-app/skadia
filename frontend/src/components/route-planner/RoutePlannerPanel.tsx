@@ -1,4 +1,5 @@
 import { memo, useState, useCallback, useRef } from 'react'
+import { AlertTriangle } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment, PlannedRoute } from '@/api/routes'
@@ -11,7 +12,9 @@ import { isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
 import ProfileEditor from './ProfileEditor'
+import RouteFailureNotice from './RouteFailureNotice'
 import {
   fetchAllProfiles,
   createProfile,
@@ -78,6 +81,8 @@ interface WaypointItemProps {
   onDropAt: (e: React.DragEvent, index: number) => void
   onDragEnd: () => void
   segmentAfter?: RouteSegment
+  /** The waypoint lies where the server has no routing data. */
+  noRoutingData?: boolean
   formatDistanceCompact: (meters: number | null | undefined) => string
   formatElevation: (meters: number | null | undefined) => string
 }
@@ -95,6 +100,7 @@ const WaypointItem = memo(function WaypointItem({
   onDropAt,
   onDragEnd,
   segmentAfter,
+  noRoutingData = false,
   formatDistanceCompact,
   formatElevation,
 }: WaypointItemProps) {
@@ -156,6 +162,13 @@ const WaypointItem = memo(function WaypointItem({
             </button>
           )}
         </div>
+
+        {noRoutingData && (
+          <div className="flex items-center gap-1 mt-0.5 text-[10px] text-amber-700 dark:text-amber-400">
+            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>{t('routePlanner.panel.waypointNoRoutingData')}</span>
+          </div>
+        )}
 
         {/* Segment info between waypoints */}
         {segmentAfter && (
@@ -250,14 +263,15 @@ export interface RoutePlannerPanelProps {
   onRemoveWaypoint: (id: string) => void
   onReorderWaypoints: (waypoints: RouteWaypoint[]) => void
   onRecalculateAll: () => void
-  onToggleSegmentMode: (waypointId: string) => void
+  /** Draws the segment between two neighbouring waypoints offroad (also when routing it failed). */
+  onMakeSegmentOffroad: (key: SegmentKey) => void
   onToggleHeatmap: (enabled: boolean) => void
   onClearRoute: () => void
   onSave: () => void // opens RouteSaveDialog in parent
   onSuggest: () => void // opens RouteSuggestionDialog in parent
   onClose: () => void
   // Error state
-  calculationError?: string | null
+  calculationError?: RouteCalculationError | null
   onClearError?: () => void
   // Optional: existing route being edited
   editingRoute?: PlannedRoute | null
@@ -286,7 +300,7 @@ export default function RoutePlannerPanel({
   onRemoveWaypoint,
   onReorderWaypoints,
   onRecalculateAll,
-  onToggleSegmentMode,
+  onMakeSegmentOffroad,
   onToggleHeatmap,
   onClearRoute,
   onSave,
@@ -553,6 +567,13 @@ export default function RoutePlannerPanel({
   }, [waypoints.length, onClearRoute, addToast, t])
 
   const anyElevationEstimated = segments.some(s => s.elevation_estimated === true)
+
+  // Waypoints in a place without routing data, marked in the list.
+  const noRoutingDataIds = new Set(
+    calculationError?.kind === 'routing' && calculationError.status === 'no_data'
+      ? calculationError.noDataWaypointIds
+      : [],
+  )
 
   // Find the segment between waypoint[i] and waypoint[i+1]
   function segmentAfterWaypoint(waypoint: RouteWaypoint, index: number): RouteSegment | undefined {
@@ -912,6 +933,7 @@ export default function RoutePlannerPanel({
                     onDropAt={handleDrop}
                     onDragEnd={handleDragEnd}
                     segmentAfter={segmentAfterWaypoint(wp, i)}
+                    noRoutingData={noRoutingDataIds.has(wp.id)}
                     formatDistanceCompact={formatDistanceCompact}
                     formatElevation={formatElevation}
                   />
@@ -920,36 +942,15 @@ export default function RoutePlannerPanel({
             )}
           </div>
 
-          {/* No-route inline dialog */}
-          {calculationError === 'no_route' && (
-            <div className="mx-3 mb-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5">
-              <p className="text-xs text-amber-800 dark:text-amber-300 font-medium mb-2">
-                {t('routePlanner.panel.noRouteFound')}
-              </p>
-              <p className="text-[10px] text-amber-600 dark:text-amber-400 mb-2.5">
-                {t('routePlanner.panel.noRouteDescription')}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => {
-                    const lastWpIdx = waypoints.length - 1
-                    if (lastWpIdx >= 1) {
-                      onToggleSegmentMode(waypoints[lastWpIdx - 1].id)
-                    }
-                    onClearError?.()
-                  }}
-                  className="flex-1 px-2 py-1.5 rounded-md bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 transition-colors cursor-pointer"
-                >
-                  {t('routePlanner.panel.createOffroadSegment')}
-                </button>
-                <button
-                  onClick={() => onClearError?.()}
-                  className="px-2 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-400 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors cursor-pointer"
-                >
-                  {t('routePlanner.panel.cancel')}
-                </button>
-              </div>
-            </div>
+          {/* Why the last route calculation failed */}
+          {calculationError && (
+            <RouteFailureNotice
+              error={calculationError}
+              waypoints={waypoints}
+              onMakeSegmentOffroad={onMakeSegmentOffroad}
+              onDismiss={onClearError}
+              badRouterAvailable={badRouterAvailable}
+            />
           )}
         </div>
 

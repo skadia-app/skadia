@@ -60,6 +60,20 @@ func mountAPIRoutes(
 	// Single shared authenticator instance for JWTs and scoped personal API keys.
 	authMW := middleware.NewAuthMiddleware(cfg.JWTSecretBytes, db, settingsStore, authRL, shutdownCtx)
 	apiScopeEnforcer := middleware.NewAPIScopeEnforcer(r, middleware.DefaultAPIScopePolicy())
+	// Without a Service the job handlers use the installed engine
+	// (tasks.Default()), looked up per request.
+	tasksAdmin := &handler.TasksAdminHandler{}
+	if db != nil {
+		// Not a typed nil: without a database the route answers 503.
+		tasksAdmin.DBJobs = db
+	}
+	tasksUser := &handler.TasksUserHandler{}
+	geodataH := h.Geodata
+	if geodataH == nil {
+		// Without the geodata wiring (tests, tools) the routes exist and
+		// answer 503.
+		geodataH = &handler.GeodataHandler{}
+	}
 
 	optionalJWTAuth := func(next http.Handler) http.Handler {
 		passwordGate := middleware.RequirePasswordChanged()
@@ -258,6 +272,8 @@ func mountAPIRoutes(
 				r.Post("/backfill-developer-apps", h.BackfillDeveloperApps)
 				r.Post("/backfill-developer-field-columns", h.BackfillDeveloperFieldColumns)
 				r.Post("/detect-max-hr", h.DetectMaxHR)
+				// Former paths of the bulk recompute; the same handlers as
+				// the user routes, acting for the calling admin.
 				r.Post("/activities/recompute-all", h.RecomputeAllActivities)
 				r.Get("/activities/recompute-status", h.RecomputeStatus)
 				r.Post("/recompute-tss", h.RecomputeAllTSS)
@@ -266,31 +282,24 @@ func mountAPIRoutes(
 				r.Get("/osm-status", h.GetOSMStatus)
 				r.Get("/osm-regions/status", h.GetOSMRegionStatus)
 				r.Get("/osm-disk-usage", h.GetOSMDiskUsage)
-				r.Post("/osm-regions/update-all", h.BatchUpdateAllRegions)
-				r.Delete("/osm-regions/{regionID}", h.DeleteOSMRegion)
-				r.Post("/osm-regions/{regionID}/update", h.TriggerOSMRegionUpdate)
-				r.Get("/osm-regions", h.ListOSMRegions)
-				r.Post("/osm-import/start", h.StartOSMImport)
-				r.Post("/osm-import/cancel/{jobID}", h.CancelOSMImport)
 				r.Post("/osm-import/retry-enrichment", h.RetryOSMEnrichment)
-				r.Get("/osm-schedule", h.GetOSMSchedule)
-				r.Post("/osm-schedule", h.SetOSMSchedule)
+
+				// Geodata areas: catalogue, areas, plan, storage, defaults
+				geodataH.Routes(r)
 
 				// DEM
 				r.Get("/dem-status", h.GetDEMStatus)
-				r.Post("/dem/download", h.DownloadDEM)
 				r.Get("/dem/status", h.GetDEMRegionStatus)
+				r.Post("/dem/import", h.ImportDEM)
+
+				// Background jobs: catalogue, schedules, runs, workers, settings
+				tasksAdmin.Routes(r)
 
 				// Routing infrastructure
-				r.Post("/routing/rebuild-tiles", h.RebuildRoutingTiles)
 				r.Get("/routing/vf-encoding-coverage", h.GetVfEncodingCoverage)
-				r.Post("/routing/rebuild-landmarks", h.RebuildLandmarks)
-				r.Post("/routing/build-brouter-segments", h.BuildBRouterSegments)
-				r.Post("/routing/download-brouter-segments", h.DownloadBRouterSegments)
 				r.Put("/routing/cache-budget", h.SetCacheBudget)
 				r.Post("/routing/brouter-profiles", h.HandleUploadBrouterProfile)
 				r.Delete("/routing/brouter-profiles/{name}", h.HandleDeleteBrouterProfile)
-				r.Post("/build-coverage", h.BuildCoverage)
 
 				// LLM config (system-level)
 				r.Get("/llm-config", h.GetLLMConfig)
@@ -404,6 +413,9 @@ func mountAPIRoutes(
 			r.Delete("/activities/{id}/gear-assignments/{assignmentID}", h.RemoveActivityGearAssignment)
 			r.Delete("/activities", h.DeleteActivities)
 			r.Post("/activities/{id}/recompute", h.RecomputeActivity)
+			// Bulk recompute of the caller's activities (a scheduled job).
+			r.Post("/activities/recompute-all", h.RecomputeAllActivities)
+			r.Get("/activities/recompute-status", h.RecomputeStatus)
 			r.Patch("/activities/{id}/resolve-sport-conflict", h.ResolveSportConflict)
 			r.Post("/activities/{id}/correct-elevation", h.CorrectActivityElevation)
 			r.Post("/activities/{id}/reset-elevation", h.ResetActivityElevation)
@@ -526,6 +538,10 @@ func mountAPIRoutes(
 			r.Put("/settings/library-dir", h.UpdateLibraryDir)
 
 			r.Get("/capabilities", h.GetCapabilities)
+			// The areas this server provides and the caller's area requests,
+			// for every signed-in user; not in the API key policy (session
+			// only, like /capabilities).
+			geodataH.UserRoutes(r)
 
 			r.Get("/gear/schema", h.GetGearSchema)
 			r.Get("/gear/summary", h.GetGearSummary)
@@ -581,6 +597,10 @@ func mountAPIRoutes(
 			r.Post("/automation-rules/apply", h.ApplyRules)
 			r.Post("/automation-rules/{id}/apply", h.ApplySingleRule)
 
+			// The caller's schedules and runs of background jobs (session
+			// only: not in the API-key scope policy).
+			tasksUser.Routes(r)
+
 			// Map layers — public read (authenticated users)
 			r.Get("/map-layers", h.GetMapLayers)
 
@@ -634,7 +654,6 @@ func mountAPIRoutes(
 			// DEM Elevation
 			r.Post("/elevation/query", h.QueryElevation)
 			r.Post("/elevation/profile", h.ElevationProfile)
-			r.Post("/dem/import", h.ImportDEM)
 
 			// Entdeckungskarte
 			r.Get("/terra-incognita/coverage", h.GetTerraIncognitaCoverage)

@@ -403,7 +403,7 @@ func TestCompleteBackgroundJobWithOptions_AndFusionVisibilityCap(t *testing.T) {
 		t.Fatalf("seed fusion jobs: %v", err)
 	}
 
-	active, err := db.ListActiveBackgroundJobs(ctx, userID)
+	active, err := db.ListActiveBackgroundJobs(ctx, userID, false, nil)
 	if err != nil {
 		t.Fatalf("ListActiveBackgroundJobs: %v", err)
 	}

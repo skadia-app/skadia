@@ -191,8 +191,9 @@ describe('Workshop value check scope', () => {
   it('runs alone: the other scopes are disabled with their selection kept, and restored on deselect', async () => {
     renderPage()
     await advance(0)
-    const streams = screen.getByLabelText(tr('reprocessScopes.items.streams.label'))
-    const sport = screen.getByLabelText(tr('reprocessScopes.items.sport_type.label'))
+    // The sport filter carries the same label: query the scope checkboxes by role.
+    const streams = screen.getByRole('checkbox', { name: tr('reprocessScopes.items.streams.label') })
+    const sport = screen.getByRole('checkbox', { name: tr('reprocessScopes.items.sport_type.label') })
     expect(streams).toBeChecked()
     expect(sport).not.toBeChecked()
     expect(screen.queryByText(tr('valueCheck.workshop.exclusiveNote'))).not.toBeInTheDocument()

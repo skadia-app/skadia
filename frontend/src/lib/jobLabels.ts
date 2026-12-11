@@ -1,5 +1,6 @@
 import { i18n } from '@/i18n/i18n'
 import type { ActiveJob } from '@/api/jobs'
+import { prepareMessageParams } from '@/lib/messageParams'
 
 export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   osm_import: 'osmImport',
@@ -20,6 +21,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   segment_matching: 'segmentMatching',
   activity_recompute: 'activityRecompute',
   activity_recompute_all: 'activityRecomputeAll',
+  activity_derived_refresh: 'activityDerivedRefresh',
   activity_re_enrich: 'activityReEnrich',
   backfill_activity_enrichments: 'backfillActivityEnrichments',
   recompute_multisport: 'recomputeMultisport',
@@ -56,6 +58,13 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   shadowfs_rename: 'shadowfsRename',
   compression_toggle: 'compressionToggle',
   device_orphan_cleanup: 'deviceOrphanCleanup',
+  osm_delete: 'osmDelete',
+  'geodata.osm_update': 'geodataOsmUpdate',
+  'geodata.reconcile': 'geodataReconcile',
+  'geodata.refresh': 'geodataRefresh',
+  'geodata.rebuild_derived': 'geodataRebuildDerived',
+  'geodata.change_area': 'geodataChangeArea',
+  'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
   value_check: 'valueCheck',
   stream_recompute: 'streamRecompute',
   value_transition: 'valueTransition',
@@ -97,7 +106,11 @@ const JOB_PHASE_LABEL_KEYS: Record<string, string> = {
 
 export function getJobTypeLabel(jobType: string): string {
   const labelKey = JOB_TYPE_LABEL_KEYS[jobType]
-  if (!labelKey) return i18n.t('jobs.type.unknownCode')
+  if (!labelKey) {
+    // Hidden maintenance tasks share one generic label.
+    if (jobType.startsWith('maintenance.')) return i18n.t('jobs.type.maintenance')
+    return i18n.t('jobs.type.unknownCode')
+  }
   return i18n.t(`jobs.type.${labelKey}`)
 }
 
@@ -111,6 +124,9 @@ export function getJobStatusLabel(status: string): string {
 export function getJobPhaseLabel(phase: string): string {
   const labelKey = JOB_PHASE_LABEL_KEYS[phase]
   if (labelKey) return i18n.t(`jobs.phase.${labelKey}`)
+  // Steps of applying a geodata area report their step id as the phase.
+  const geodataStepKey = `geodata.steps.${phase}`
+  if (phase !== 'unknown' && i18n.exists(geodataStepKey)) return i18n.t(geodataStepKey)
   if (phase.startsWith('landmarks:')) return i18n.t('jobs.phase.landmarks')
   if (phase.startsWith('region_')) return i18n.t('jobs.phase.region')
   if (phase.startsWith('brouter_')) return i18n.t('jobs.phase.brouterDynamic')
@@ -130,10 +146,11 @@ export function getJobRowPhaseLabel(job: Pick<ActiveJob, 'phase'>): string | nul
 }
 
 export function getJobMessageLabel(job: Pick<ActiveJob, 'message_code' | 'params'>): string | null {
-  if (!job.message_code || !i18n.exists(job.message_code)) {
-    return null
-  }
-  return i18n.t(job.message_code, job.params ?? {})
+  if (!job.message_code) return null
+  const params = prepareMessageParams(job.params, job.message_code).params
+  // With the params: a text with plural forms only exists for a count.
+  if (!i18n.exists(job.message_code, params)) return null
+  return i18n.t(job.message_code, params)
 }
 
 export function getJobNotificationTitle(

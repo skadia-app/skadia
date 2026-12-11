@@ -8,7 +8,9 @@ import { fetchTags } from '@/api/tags'
 import { fetchDevices } from '@/api/hardware'
 import type { Device } from '@/api/hardware'
 import { fetchSegments, type Segment } from '@/api/segments'
+import type { UserTaskSchedule } from '@/api/tasks'
 import type { AutomationRule, Gear, RuleCondition, RuleConditionGroup, RuleAction, RuleBranch } from '@/api/types'
+import { sameId, scheduleName, scheduleSummary, useRuleTargetSchedules } from '@/lib/ruleSchedules'
 import { SPORT_DEFS, getSportDef, normalizeSportTuple, sportLabel } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple, ruleTraitConditionFields, ruleTupleOptions } from '@/lib/ruleSportProjection'
 import { GEAR_RULE_CONDITION_CATEGORY } from '@/lib/ruleGearProjection'
@@ -661,6 +663,7 @@ const ACTION_TYPES = [
   { value: 'set_exclude_from_stats', labelKey: 'ruleEditor.actionTypes.setExcludeFromStats' },
   { value: 'set_exclude_from_heatmap', labelKey: 'ruleEditor.actionTypes.setExcludeFromHeatmap' },
   { value: 'set_hide_map', labelKey: 'ruleEditor.actionTypes.setHideMap' },
+  { value: 'run_task', labelKey: 'ruleEditor.actionTypes.runTask' },
 ]
 
 function actionTypeLabel(
@@ -2099,11 +2102,111 @@ function ConditionGroupBlock({
 // Actions
 // ---------------------------------------------------------------------------
 
+/** Rule triggers on which a "start task" action fires; the server skips it for every other one. */
+const RUN_TASK_TRIGGERS: readonly AutomationRule['trigger_event'][] = ['on_import', 'on_enrichment_complete']
+
+const RUN_TASK_TRIGGER_LABEL_KEYS: Record<AutomationRule['trigger_event'], string> = {
+  on_import: 'ruleEditor.triggers.onImport',
+  on_enrichment_complete: 'ruleEditor.triggers.onEnrichmentComplete',
+  on_manual_apply: 'ruleEditor.triggers.onManualApply',
+  on_gear_usage_update: 'ruleEditor.triggers.onGearUsageUpdate',
+}
+
+/**
+ * Schedule select of the "start task" action. A schedule that is no longer on
+ * the list (deleted, or from another account after an import) stays selected
+ * and is marked, so the action is not silently dropped on save.
+ */
+function RunTaskParams({
+  params,
+  schedules,
+  unusableSchedules,
+  schedulesLoaded,
+  triggerEvent,
+  onChange,
+  t,
+}: {
+  params: Record<string, any>
+  schedules: UserTaskSchedule[]
+  unusableSchedules: UserTaskSchedule[]
+  schedulesLoaded: boolean
+  triggerEvent: AutomationRule['trigger_event']
+  onChange: (params: Record<string, any>) => void
+  t: TFunction
+}) {
+  const scheduleId = typeof params.schedule_id === 'string' ? params.schedule_id : ''
+  const selected = schedules.find(s => sameId(s.id, scheduleId))
+  // A stored reference to a schedule a rule cannot start (one-off, event-driven,
+  // retired) stays selected and is marked, like one that is gone.
+  const unusable = selected ? undefined : unusableSchedules.find(s => sameId(s.id, scheduleId))
+  const missing = schedulesLoaded && scheduleId !== '' && !selected && !unusable
+  const firesOnTrigger = RUN_TASK_TRIGGERS.includes(triggerEvent)
+  return (
+    <div className="flex-1 min-w-0 space-y-1">
+      <select
+        aria-label={t('ruleEditor.actionParams.runTaskSchedule')}
+        aria-invalid={missing || !!unusable || undefined}
+        value={selected?.id ?? scheduleId}
+        onChange={e => onChange({ schedule_id: e.target.value })}
+        className={`${inputClass} w-full ${missing || unusable ? 'border-amber-400 dark:border-amber-600' : ''}`}
+      >
+        <option value="">{t('ruleEditor.actionParams.chooseSchedule')}</option>
+        {missing && <option value={scheduleId}>{t('ruleEditor.actionParams.scheduleMissingOption')}</option>}
+        {unusable && (
+          <option value={scheduleId}>
+            {t('ruleEditor.actionParams.scheduleUnusableOption', { name: scheduleSummary(unusable) })}
+          </option>
+        )}
+        {schedules.map(s => (
+          <option key={s.id} value={s.id}>
+            {s.enabled
+              ? scheduleSummary(s)
+              : t('ruleEditor.actionParams.scheduleDisabledOption', { name: scheduleSummary(s) })}
+          </option>
+        ))}
+      </select>
+      {missing && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {t('ruleEditor.actionParams.scheduleMissingWarning')}
+        </p>
+      )}
+      {unusable && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {t('ruleEditor.actionParams.scheduleUnusableWarning', { name: scheduleName(unusable) })}
+        </p>
+      )}
+      {schedulesLoaded && schedules.length === 0 && (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {t('ruleEditor.actionParams.noSchedules', { page: t('workshopOperations.reprocess.title') })}
+        </p>
+      )}
+      {selected && !selected.enabled && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          {t('ruleEditor.actionParams.scheduleDisabledWarning', { name: scheduleName(selected) })}
+        </p>
+      )}
+      <p
+        className={`text-xs ${firesOnTrigger ? 'text-neutral-500 dark:text-neutral-400' : 'text-amber-700 dark:text-amber-400'}`}
+      >
+        {firesOnTrigger
+          ? t('ruleEditor.actionParams.runTaskHint')
+          : t('ruleEditor.actionParams.runTaskNeverFires', {
+              trigger: t(RUN_TASK_TRIGGER_LABEL_KEYS[triggerEvent]),
+            })}
+      </p>
+    </div>
+  )
+}
+
 function ActionParams({
   action,
   params,
   gearList,
   tags,
+  schedules,
+  unusableSchedules,
+  schedulesLoaded,
+  triggerEvent,
   onChange,
   t,
   language,
@@ -2112,10 +2215,27 @@ function ActionParams({
   params: Record<string, any>
   gearList: any[]
   tags: Array<{ id: string; name: string; color: string }>
+  schedules: UserTaskSchedule[]
+  unusableSchedules: UserTaskSchedule[]
+  schedulesLoaded: boolean
+  triggerEvent: AutomationRule['trigger_event']
   onChange: (params: Record<string, any>) => void
   t: TFunction
   language: SupportedLanguage
 }) {
+  if (action === 'run_task') {
+    return (
+      <RunTaskParams
+        params={params}
+        schedules={schedules}
+        unusableSchedules={unusableSchedules}
+        schedulesLoaded={schedulesLoaded}
+        triggerEvent={triggerEvent}
+        onChange={onChange}
+        t={t}
+      />
+    )
+  }
   if (action === 'set_gear') {
     return (
       <select
@@ -2507,6 +2627,8 @@ function validateRuleActionForSubmit(action: RuleAction, t: TFunction): string |
   switch (action.action) {
     case 'set_gear':
       return nonEmptyParam(action.params, 'gear_id') ? null : t('ruleEditor.validation.chooseGear')
+    case 'run_task':
+      return nonEmptyParam(action.params, 'schedule_id') ? null : t('ruleEditor.validation.chooseSchedule')
     case 'add_tag':
     case 'remove_tag':
       return nonEmptyParam(action.params, 'tag_id') ? null : t('ruleEditor.validation.chooseTag')
@@ -2609,6 +2731,8 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
     queryKey: ['devices-sensors'],
     queryFn: () => fetchDevices('sensor'),
   })
+
+  const { schedules: targetSchedules, unusable: unusableSchedules, loaded: schedulesLoaded } = useRuleTargetSchedules()
 
   const tags = (tagList ?? []).map(t => ({ id: t.id, name: t.name, color: t.color }))
   const recorders = recorderList ?? []
@@ -2946,6 +3070,10 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                   params={act.params}
                   gearList={gearList ?? []}
                   tags={tags}
+                  schedules={targetSchedules}
+                  unusableSchedules={unusableSchedules}
+                  schedulesLoaded={schedulesLoaded}
+                  triggerEvent={triggerEvent}
                   onChange={params => updateAction(idx, act.action, params)}
                   t={t}
                   language={language}
@@ -3068,6 +3196,10 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                     params={act.params}
                     gearList={gearList ?? []}
                     tags={tags}
+                    schedules={targetSchedules}
+                    unusableSchedules={unusableSchedules}
+                    schedulesLoaded={schedulesLoaded}
+                    triggerEvent={triggerEvent}
                     onChange={params => updateBranchAction(branchIdx, actionIdx, act.action, params)}
                     t={t}
                     language={language}

@@ -1,30 +1,21 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { getDEMRegionStatus, downloadDEM, type DEMStatusResponse } from '@/api/osm'
-import { useToast } from '@/lib/toast'
-import { useActiveJobs } from '@/lib/useActiveJobs'
+import { getDEMRegionStatus, type DEMStatusResponse } from '@/api/osm'
 
+/** Query key of the elevation status per region. */
+export const DEM_REGION_STATUS_KEY = ['dem-region-status'] as const
+
+/**
+ * Elevation data status: cells present per region, the raster sources and
+ * the import guide for high-resolution data. Elevation data of an area is
+ * downloaded through its "Höhendaten" feature in the Daten tab.
+ */
 export function DEMSettings() {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const { addToast } = useToast()
-  const { jobs } = useActiveJobs()
-  const activeDEMJob = jobs.find(j => j.job_type === 'dem_download' && j.status === 'running')
 
   const { data } = useQuery<DEMStatusResponse>({
-    queryKey: ['dem-region-status'],
+    queryKey: DEM_REGION_STATUS_KEY,
     queryFn: getDEMRegionStatus,
-  })
-
-  const demDownloadMut = useMutation({
-    mutationFn: () => downloadDEM(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['dem-region-status'] })
-      addToast({ type: 'info', title: t('map.dem.toasts.downloadStarted') })
-    },
-    onError: (err: Error) => {
-      addToast({ type: 'error', title: t('map.dem.toasts.downloadFailed'), message: err.message, duration: 0 })
-    },
   })
 
   const sources = data?.sources ?? []
@@ -33,13 +24,6 @@ export function DEMSettings() {
   const hasImportedRegions = regions.length > 0
   const hgtPresent = regions.reduce((s, r) => s + r.tiles_present, 0)
   const allComplete = regions.every(r => r.complete)
-
-  const downloadDisabled = !!activeDEMJob || demDownloadMut.isPending
-  const downloadLabel = activeDEMJob
-    ? t('map.dem.downloadRunning')
-    : allComplete
-      ? t('map.dem.updateTiles')
-      : t('map.dem.downloadTiles')
 
   return (
     <div className="space-y-3">
@@ -124,19 +108,6 @@ export function DEMSettings() {
             </table>
           </div>
         </details>
-      )}
-
-      {/* Primary action — anchored at the bottom so it doesn't hover above narrative content */}
-      {hasImportedRegions && (
-        <div className="pt-1">
-          <button
-            onClick={() => demDownloadMut.mutate()}
-            disabled={downloadDisabled}
-            className="cursor-pointer w-full text-sm font-medium text-white px-4 py-2 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-accent-DEFAULT hover:bg-accent-DEFAULT/90"
-          >
-            {downloadLabel}
-          </button>
-        </div>
       )}
 
       <details className="text-xs">

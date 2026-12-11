@@ -2,284 +2,369 @@ package osm
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
-// BRouterPaths holds configurable filesystem paths for BRouter operations.
-// The JAR path is intentionally excluded — it is baked into the container image.
+// BRouterJarPath is the segment builder's jar. It is part of the container
+// image, not configurable at run time.
+const BRouterJarPath = "/brouter/brouter.jar"
+
+// SegmentBuildWorkPrefix is the name prefix of the working directories a
+// segment build creates inside the segment directory. A build removes its
+// directory when it returns; a killed one leaves it behind.
+const SegmentBuildWorkPrefix = ".segment-build-"
+
+// BRouterPaths holds the filesystem paths of a segment build.
 type BRouterPaths struct {
-	ProfilesDir string // e.g. /data/brouter/profiles (shared with BRouter container)
-	DEMDir      string // e.g. /data/dem (parent of sonny-05/ and glo30/ sub-dirs)
+	ProfilesDir string // e.g. /data/brouter/profiles: lookups.dat and the build profiles
+	DEMDir      string // e.g. /data/dem (parent of the sonny-05/ and glo30/ directories)
+	Jar         string // the builder's jar; "" = BRouterJarPath
 }
 
-// BuildBRouterSegments builds rd5 segment files from local PBF data using
-// BRouter's mapcreator classes (OsmFastCutter, PosUnifier, WayLinker).
-// This replaces the previous approach of downloading pre-built segments
-// from brouter.de which broke due to URL structure changes.
+func (p BRouterPaths) jar() string {
+	if p.Jar == "" {
+		return BRouterJarPath
+	}
+	return p.Jar
+}
+
+// SegmentCellBuild describes the local build of one 5° segment cell.
+type SegmentCellBuild struct {
+	// Cell is the segment id ("E10_N45"); the result is <Cell>.rd5.
+	Cell string
+	// Bounds is the cell itself. When the builder writes no segment for
+	// the cell, the ways of the builder's input inside Bounds decide
+	// whether the cell has no data or the build failed.
+	Bounds ExtractBBox
+	// Clip is the box every source is cut to before the merge: the cell
+	// plus a margin.
+	Clip ExtractBBox
+	// Sources are the map data files the cell is built from.
+	Sources []string
+	// SegmentsDir is the segment directory: the working directory is
+	// created inside it and the result renamed into it.
+	SegmentsDir string
+	Paths       BRouterPaths
+	// Progress, when set, is called after each tool call with the calls
+	// done and SegmentCellCommands(len(Sources)).
+	Progress func(done, total int64)
+}
+
+// SegmentCellResult is the outcome of a cell build that succeeded.
+type SegmentCellResult struct {
+	// Bytes is the size of the segment written.
+	Bytes int64
+	// NoData reports that the builder wrote no segment for the cell and
+	// its input holds no way the builder routes on inside the cell
+	// (cellHasRoutableWays). Nothing was written; an existing segment is
+	// left alone.
+	NoData bool
+}
+
+// mapCreatorSteps is the number of builder calls of a segment build.
+const mapCreatorSteps = 3
+
+// SegmentCellCommands returns the tool calls BuildSegmentCell makes for n
+// sources (its progress total): a cut per source, merge and one version
+// per object for several sources, the three builder steps.
+func SegmentCellCommands(n int) int {
+	c := n + mapCreatorSteps
+	if n > 1 {
+		c += 2
+	}
+	return c
+}
+
+// SegmentClipArgs returns the osmium arguments that cut the box out of src
+// into out, keeping every way that crosses the box whole (the router needs
+// the ways leaving the cell).
+func SegmentClipArgs(src, out string, b ExtractBBox) []string {
+	return []string{"extract", "--bbox", b.String(), "--strategy", "complete_ways",
+		src, "-o", out, "--overwrite", "-f", osmiumPBF}
+}
+
+// BuildSegmentCell builds the segment of one cell from local map data. Each
+// source is cut to b.Clip, the cuts are merged (one version per object), the
+// builder runs on the result in a working directory of its own inside
+// b.SegmentsDir, and only the target cell's segment is kept: it is renamed
+// into b.SegmentsDir, replacing an existing file atomically. The segments of
+// other cells the builder writes (the margin reaches into them) are
+// discarded. The working directory is removed when the call returns.
 //
-// The build mirrors the upstream create-routing-data.sh script from
-// ghcr.io/mjaschen/brouter-routingdata-builder but runs Java directly
-// inside the API container.
-func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths, regions []Region,
-	osmDataDir, segmentsDir string, reporter ProgressReporter) error {
-
-	// 1. Find PBF files for the imported regions (unfiltered *-latest.osm.pbf)
-	pbfFiles, err := findRegionPBFs(osmDataDir, regions)
+// A builder that ends without error but writes no segment for the cell is
+// trusted only when the input holds no routable way inside b.Bounds: the
+// result is then NoData. Otherwise the build failed (the builder can end
+// with exit status 0 after a worker thread died) and the existing segment
+// is not touched.
+func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResult, error) {
+	if len(b.Sources) == 0 {
+		return SegmentCellResult{}, errors.New("segment build: no source file")
+	}
+	if b.Cell == "" || strings.ContainsAny(b.Cell, `/\.`) {
+		return SegmentCellResult{}, fmt.Errorf("segment build: invalid cell %q", b.Cell)
+	}
+	if !(b.Bounds.MinLon < b.Bounds.MaxLon && b.Bounds.MinLat < b.Bounds.MaxLat) {
+		return SegmentCellResult{}, fmt.Errorf("segment build: invalid bounds %s of cell %s", b.Bounds, b.Cell)
+	}
+	if err := os.MkdirAll(b.SegmentsDir, 0o755); err != nil {
+		return SegmentCellResult{}, fmt.Errorf("create segments dir: %w", err)
+	}
+	work, err := os.MkdirTemp(b.SegmentsDir, SegmentBuildWorkPrefix+b.Cell+"-")
 	if err != nil {
-		return fmt.Errorf("find PBF files: %w", err)
+		return SegmentCellResult{}, fmt.Errorf("create segment work dir: %w", err)
 	}
-	if len(pbfFiles) == 0 {
-		return fmt.Errorf("no PBF files found in %s for %d regions", osmDataDir, len(regions))
-	}
-	slog.Info("brouter: found PBF files for segment build", "count", len(pbfFiles), "files", pbfFiles)
+	defer os.RemoveAll(work)
 
-	// 2. Merge PBFs with osmium if multiple, otherwise use directly
-	planetPBF, needsCleanup, err := mergePBFs(ctx, osmDataDir, pbfFiles)
-	if err != nil {
-		return fmt.Errorf("merge PBFs: %w", err)
+	total := int64(SegmentCellCommands(len(b.Sources)))
+	var done int64
+	tick := func() {
+		done++
+		if b.Progress != nil {
+			b.Progress(done, total)
+		}
 	}
-	if needsCleanup {
-		defer os.Remove(planetPBF)
+	osmium := func(args []string) error {
+		if err := ctx.Err(); err != nil {
+			return context.Cause(ctx)
+		}
+		if err := runOsmium(ctx, args...); err != nil {
+			return err
+		}
+		tick()
+		return nil
 	}
 
-	// 3. Create working directories
-	tmpBase := filepath.Join(segmentsDir, "brouter-tmp")
-	if err := os.MkdirAll(segmentsDir, 0o755); err != nil {
-		return fmt.Errorf("create segments dir: %w", err)
+	parts := make([]string, len(b.Sources))
+	for i, src := range b.Sources {
+		parts[i] = filepath.Join(work, fmt.Sprintf("clip-%d.osm.pbf", i))
+		if err := osmium(SegmentClipArgs(src, parts[i], b.Clip)); err != nil {
+			return SegmentCellResult{}, fmt.Errorf("cut %s: %w", filepath.Base(src), err)
+		}
 	}
-	if err := os.MkdirAll(tmpBase, 0o755); err != nil {
-		return fmt.Errorf("create tmp dir: %w", err)
-	}
-	defer os.RemoveAll(tmpBase)
-
-	tmpOutput := filepath.Join(tmpBase, "output")
-	for _, sub := range []string{"nodetiles", "waytiles", "waytiles55", "nodes55", "unodes55", "output"} {
-		if err := os.MkdirAll(filepath.Join(tmpBase, sub), 0o755); err != nil {
-			return fmt.Errorf("create %s dir: %w", sub, err)
+	input := parts[0]
+	if len(parts) > 1 {
+		merged := filepath.Join(work, "merged.osm.pbf")
+		if err := osmium(MergeArgs(parts, merged, osmiumPBF)); err != nil {
+			return SegmentCellResult{}, fmt.Errorf("merge cuts: %w", err)
+		}
+		for _, p := range parts {
+			if err := removeIfExists(p); err != nil {
+				return SegmentCellResult{}, fmt.Errorf("remove cut: %w", err)
+			}
+		}
+		input = filepath.Join(work, "input.osm.pbf")
+		if err := osmium(TimeFilterArgs(merged, input, osmiumPBF)); err != nil {
+			return SegmentCellResult{}, fmt.Errorf("one version per object: %w", err)
+		}
+		if err := removeIfExists(merged); err != nil {
+			return SegmentCellResult{}, fmt.Errorf("remove merge: %w", err)
 		}
 	}
 
-	// 4. BRouter paths — JAR is baked into the container image (not user-configurable).
-	// Profiles and DEM dirs come from BRouterPaths so callers can inject config values.
-	const jar = "/brouter/brouter.jar"
+	output, err := runMapCreator(ctx, work, input, b.Paths, tick)
+	if err != nil {
+		return SegmentCellResult{}, err
+	}
+	built := filepath.Join(output, b.Cell+".rd5")
+	fi, err := os.Stat(built)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		routable, cerr := cellHasRoutableWays(ctx, work, input, b.Bounds)
+		if cerr != nil {
+			return SegmentCellResult{}, fmt.Errorf("segment build wrote no output for the cell; check its input: %w", cerr)
+		}
+		if routable > 0 {
+			slog.Warn("brouter: segment build wrote no output for a cell with routable ways",
+				"cell", b.Cell, "ways", routable)
+			return SegmentCellResult{}, fmt.Errorf("segment build wrote no output for the cell (%d routable ways in it)", routable)
+		}
+		slog.Info("brouter: segment build found no data in the cell", "cell", b.Cell)
+		return SegmentCellResult{NoData: true}, nil
+	case err != nil:
+		return SegmentCellResult{}, fmt.Errorf("stat built segment: %w", err)
+	}
+	if err := os.Rename(built, filepath.Join(b.SegmentsDir, b.Cell+".rd5")); err != nil {
+		return SegmentCellResult{}, fmt.Errorf("move built segment: %w", err)
+	}
+	slog.Info("brouter: segment built", "cell", b.Cell, "sources", len(b.Sources), "bytes", fi.Size())
+	return SegmentCellResult{Bytes: fi.Size()}, nil
+}
 
+// routableWayFilters are the osmium tags-filter expressions of the ways the
+// builder keeps: the way context of the build profile all.brf gives every
+// way with a highway, railway, waterway or route tag a finite cost and drops
+// the rest. The filter takes every waterway (the profile excludes values
+// unknown to lookups.dat), so it errs on the side of "has data".
+var routableWayFilters = []string{"w/highway", "w/railway", "w/waterway", "w/route"}
+
+// CellCheckArgs returns the osmium calls that count the routable ways of in
+// inside cell: cut the cell (every way with a node in it), keep the
+// routable ways alone, count them (the output of the last call is the
+// number).
+func CellCheckArgs(in, cut, ways string, cell ExtractBBox) [3][]string {
+	return [3][]string{
+		{"extract", "--bbox", cell.String(), "--strategy", "simple", in, "-o", cut, "--overwrite", "-f", osmiumPBF},
+		append(append([]string{"tags-filter", cut}, routableWayFilters...),
+			"--omit-referenced", "-o", ways, "--overwrite", "-f", osmiumPBF),
+		{"fileinfo", "--extended", "--get", "data.count.ways", ways},
+	}
+}
+
+// cellHasRoutableWays returns the number of ways of input inside cell the
+// builder routes on. The files it writes lie in work.
+func cellHasRoutableWays(ctx context.Context, work, input string, cell ExtractBBox) (int64, error) {
+	calls := CellCheckArgs(input, filepath.Join(work, "cell.osm.pbf"), filepath.Join(work, "cell-ways.osm.pbf"), cell)
+	for _, args := range calls[:2] {
+		if err := runOsmium(ctx, args...); err != nil {
+			return 0, err
+		}
+	}
+	out, err := osmiumOutput(ctx, calls[2]...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("osmium fileinfo: unexpected way count %q", strings.TrimSpace(string(out)))
+	}
+	return n, nil
+}
+
+// osmiumOutput runs osmium with args and returns its standard output; tests
+// replace it.
+var osmiumOutput = func(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := extproc.Command(ctx, "osmium", args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("osmium %s: %w: %s", args[0], err, msg)
+		}
+		return nil, fmt.Errorf("osmium %s: %w", args[0], err)
+	}
+	return out, nil
+}
+
+// exitOnOOM makes the JVM end with an error status when it runs out of
+// heap. Without it an OutOfMemoryError in a worker thread of the builder
+// kills that thread only, and the process can still exit 0 with output
+// missing.
+const exitOnOOM = "-XX:+ExitOnOutOfMemoryError"
+
+// defaultBuilderJavaOpts are the JVM options of the builder when
+// BROUTER_JAVA_OPTS is unset. One 5° cell built from several sources needs
+// about 4 GiB of heap; 2 GiB ends in an out-of-memory error. The initial
+// heap stays small: the builder shares the memory limit of the API
+// process, and a JVM started with the maximum as its initial heap fills
+// all of it even for a cell that needs much less (the heap only grows on
+// demand and never shrinks below the initial size). The young generation
+// keeps its fixed size.
+var defaultBuilderJavaOpts = []string{"-Xmx4096m", "-Xms512m", "-Xmn256m"}
+
+// builderJavaOpts returns the JVM options of the builder: BROUTER_JAVA_OPTS
+// (or defaultBuilderJavaOpts) followed by exitOnOOM unless they already
+// turn it on. The JVM takes the last setting of a flag, so an appended
+// exitOnOOM also overrides a "-XX:-ExitOnOutOfMemoryError" in the options.
+func builderJavaOpts() []string {
+	opts := strings.Fields(os.Getenv("BROUTER_JAVA_OPTS"))
+	if len(opts) == 0 {
+		opts = slices.Clone(defaultBuilderJavaOpts)
+	}
+	on := false
+	for _, o := range opts {
+		switch o {
+		case exitOnOOM:
+			on = true
+		case "-XX:-ExitOnOutOfMemoryError":
+			on = false
+		}
+	}
+	if !on {
+		opts = append(opts, exitOnOOM)
+	}
+	return opts
+}
+
+// runJava runs the builder's java process in dir; tests replace it.
+var runJava = func(ctx context.Context, dir string, args ...string) error {
+	cmd := extproc.Command(ctx, "java", args...)
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return err
+	}
+	return nil
+}
+
+// runMapCreator runs the three builder steps on input inside work and
+// returns the directory holding the segments written. after (may be nil) is
+// called when a step succeeded.
+func runMapCreator(ctx context.Context, work, input string, paths BRouterPaths, after func()) (string, error) {
+	output := filepath.Join(work, "output")
+	for _, sub := range []string{"nodetiles", "waytiles", "waytiles55", "nodes55", "unodes55", "output"} {
+		if err := os.MkdirAll(filepath.Join(work, sub), 0o755); err != nil {
+			return "", fmt.Errorf("create %s dir: %w", sub, err)
+		}
+	}
+	jar := paths.jar()
 	lookups := filepath.Join(paths.ProfilesDir, "lookups.dat")
 	allBrf := filepath.Join(paths.ProfilesDir, "all.brf")
 	trekkingBrf := filepath.Join(paths.ProfilesDir, "trekking.brf")
 	softBrf := filepath.Join(paths.ProfilesDir, "softaccess.brf")
 
-	// DEM directories — BRouter accepts HGT files; we pass all available
-	// resolution tiers. PosUnifier takes two args: srtm1 and srtm3 dirs.
-	// We use our highest-res DEM as "srtm1" and GLO-30 as "srtm3" fallback.
+	// The elevation directories: the highest resolution as the builder's
+	// "srtm1", GLO-30 as its "srtm3" fallback. They may be empty.
 	srtm1Dir := filepath.Join(paths.DEMDir, "sonny-05")
 	srtm3Dir := filepath.Join(paths.DEMDir, "glo30")
+	_ = os.MkdirAll(srtm1Dir, 0o755)
+	_ = os.MkdirAll(srtm3Dir, 0o755)
 
-	// Ensure DEM dirs exist (may be empty if user hasn't downloaded DEM yet)
-	os.MkdirAll(srtm1Dir, 0o755)
-	os.MkdirAll(srtm3Dir, 0o755)
-
-	// Java memory settings — 2 GB is reasonable for regional extracts
-	javaOpts := strings.Split(os.Getenv("BROUTER_JAVA_OPTS"), " ")
-	if len(javaOpts) == 1 && javaOpts[0] == "" {
-		javaOpts = []string{"-Xmx2048m", "-Xms2048m", "-Xmn256m"}
-	}
-
-	// 5. Run the three BRouter mapcreator steps
-	type step struct {
+	javaOpts := builderJavaOpts()
+	w := func(name string) string { return filepath.Join(work, name) }
+	withOpts := func(args ...string) []string { return append(append([]string(nil), javaOpts...), args...) }
+	steps := []struct {
 		name string
 		args []string
+	}{
+		{"OsmFastCutter", withOpts("-cp", jar, "-DavoidMapPolling=true", "-Ddeletetmpfiles=false", "-DuseDenseMaps=true",
+			"btools.mapcreator.OsmFastCutter", lookups, w("nodetiles"), w("waytiles"), w("nodes55"), w("waytiles55"),
+			w("bordernids.dat"), w("relations.dat"), w("restrictions.dat"), allBrf, trekkingBrf, softBrf, input)},
+		{"PosUnifier", withOpts("-cp", jar, "-Ddeletetmpfiles=true", "-DuseDenseMaps=true",
+			"btools.mapcreator.PosUnifier", w("nodes55"), w("unodes55"), w("bordernids.dat"), w("bordernodes.dat"),
+			srtm1Dir, srtm3Dir)},
+		{"WayLinker", withOpts("-cp", jar, "-DuseDenseMaps=true", "-DskipEncodingCheck=true",
+			"btools.mapcreator.WayLinker", w("unodes55"), w("waytiles55"), w("bordernodes.dat"), w("restrictions.dat"),
+			lookups, allBrf, output, "rd5")},
 	}
-
-	steps := []step{
-		{
-			name: "OsmFastCutter",
-			args: append(javaOpts,
-				"-cp", jar,
-				"-DavoidMapPolling=true",
-				"-Ddeletetmpfiles=false",
-				"-DuseDenseMaps=true",
-				"btools.mapcreator.OsmFastCutter",
-				lookups,
-				filepath.Join(tmpBase, "nodetiles"),
-				filepath.Join(tmpBase, "waytiles"),
-				filepath.Join(tmpBase, "nodes55"),
-				filepath.Join(tmpBase, "waytiles55"),
-				filepath.Join(tmpBase, "bordernids.dat"),
-				filepath.Join(tmpBase, "relations.dat"),
-				filepath.Join(tmpBase, "restrictions.dat"),
-				allBrf,
-				trekkingBrf,
-				softBrf,
-				planetPBF,
-			),
-		},
-		{
-			name: "PosUnifier",
-			args: append(javaOpts,
-				"-cp", jar,
-				"-Ddeletetmpfiles=true",
-				"-DuseDenseMaps=true",
-				"btools.mapcreator.PosUnifier",
-				filepath.Join(tmpBase, "nodes55"),
-				filepath.Join(tmpBase, "unodes55"),
-				filepath.Join(tmpBase, "bordernids.dat"),
-				filepath.Join(tmpBase, "bordernodes.dat"),
-				srtm1Dir,
-				srtm3Dir,
-			),
-		},
-		{
-			name: "WayLinker",
-			args: append(javaOpts,
-				"-cp", jar,
-				"-DuseDenseMaps=true",
-				"-DskipEncodingCheck=true",
-				"btools.mapcreator.WayLinker",
-				filepath.Join(tmpBase, "unodes55"),
-				filepath.Join(tmpBase, "waytiles55"),
-				filepath.Join(tmpBase, "bordernodes.dat"),
-				filepath.Join(tmpBase, "restrictions.dat"),
-				lookups,
-				allBrf,
-				tmpOutput, // Write to temp dir, then merge with size-guard
-				"rd5",
-			),
-		},
-	}
-
 	for i, s := range steps {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return "", context.Cause(ctx)
 		}
-
-		reporter.SetPhase(fmt.Sprintf("brouter_%s", s.name))
-		reporter.SetProgress(int64(i * 100 / len(steps)))
 		slog.Info("brouter: running step", "step", s.name, "index", i+1, "total", len(steps))
-
-		cmd := exec.CommandContext(ctx, "java", s.args...)
-		cmd.Dir = tmpBase
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("brouter %s failed: %w", s.name, err)
+		if err := runJava(ctx, work, s.args...); err != nil {
+			return "", fmt.Errorf("brouter %s failed: %w", s.name, err)
 		}
-
-		slog.Info("brouter: step complete", "step", s.name)
-	}
-
-	// 6. Move built segments from tmpOutput into segmentsDir.
-	// CRITICAL: Only overwrite existing rd5 files if the new file is LARGER.
-	// Local PBF builds only cover a small region (e.g. Slowenien) but BRouter's
-	// WayLinker writes rd5 tiles for the entire 5°×5° grid that the PBF overlaps.
-	// These partial tiles are much smaller than pre-downloaded full tiles from
-	// brouter.de. Overwriting a 120MB downloaded E10_N45.rd5 with a 9MB
-	// Slowenien-only build destroys routing for Bayern/Österreich.
-	matches, _ := filepath.Glob(filepath.Join(tmpOutput, "*.rd5"))
-	var kept, replaced, added int
-	for _, src := range matches {
-		name := filepath.Base(src)
-		dst := filepath.Join(segmentsDir, name)
-
-		srcInfo, err := os.Stat(src)
-		if err != nil {
-			continue
-		}
-
-		dstInfo, dstErr := os.Stat(dst)
-		if dstErr == nil && dstInfo.Size() >= srcInfo.Size() {
-			// Existing file is same size or larger — keep it.
-			kept++
-			slog.Info("brouter: keeping existing segment (larger/equal)",
-				"file", name,
-				"existing_bytes", dstInfo.Size(),
-				"new_bytes", srcInfo.Size())
-			continue
-		}
-
-		// Copy new file (either doesn't exist or new is larger).
-		data, err := os.ReadFile(src)
-		if err != nil {
-			slog.Warn("brouter: failed to read built segment", "file", name, "error", err)
-			continue
-		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
-			slog.Warn("brouter: failed to write segment", "file", name, "error", err)
-			continue
-		}
-
-		if dstErr == nil {
-			replaced++
-			slog.Info("brouter: replaced segment (new is larger)",
-				"file", name,
-				"old_bytes", dstInfo.Size(),
-				"new_bytes", srcInfo.Size())
-		} else {
-			added++
-			slog.Info("brouter: added new segment", "file", name, "bytes", srcInfo.Size())
+		if after != nil {
+			after()
 		}
 	}
-
-	reporter.SetProgress(100)
-	slog.Info("brouter: segment build complete",
-		"segments_dir", segmentsDir,
-		"added", added,
-		"replaced", replaced,
-		"kept_existing", kept)
-	return nil
-}
-
-// findRegionPBFs locates the unfiltered *-latest.osm.pbf files for each region.
-// It matches by region ID embedded in the filename (e.g., "switzerland-latest.osm.pbf").
-func findRegionPBFs(osmDataDir string, regions []Region) ([]string, error) {
-	var pbfFiles []string
-	seen := make(map[string]bool)
-
-	for _, reg := range regions {
-		// Region IDs look like "europe/switzerland" — we want "switzerland"
-		parts := strings.Split(reg.ID, "/")
-		baseName := parts[len(parts)-1]
-
-		// Look for unfiltered PBF: <region>-latest.osm.pbf
-		pattern := filepath.Join(osmDataDir, baseName+"-latest.osm.pbf")
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return nil, fmt.Errorf("glob %s: %w", pattern, err)
-		}
-
-		for _, m := range matches {
-			if !seen[m] {
-				seen[m] = true
-				pbfFiles = append(pbfFiles, m)
-			}
-		}
-	}
-
-	return pbfFiles, nil
-}
-
-// mergePBFs merges multiple PBF files into one using osmium merge.
-// Returns the path to the merged file, whether it needs cleanup, and any error.
-// If only one file is provided, it is returned directly without merging.
-func mergePBFs(ctx context.Context, osmDataDir string, pbfFiles []string) (string, bool, error) {
-	if len(pbfFiles) == 1 {
-		return pbfFiles[0], false, nil
-	}
-
-	merged := filepath.Join(osmDataDir, "brouter-merged.osm.pbf")
-	args := append([]string{"merge", "-o", merged, "--overwrite"}, pbfFiles...)
-
-	slog.Info("brouter: merging PBF files", "count", len(pbfFiles), "output", merged)
-	cmd := exec.CommandContext(ctx, "osmium", args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return "", false, fmt.Errorf("osmium merge: %w", err)
-	}
-
-	return merged, true, nil
+	return output, nil
 }

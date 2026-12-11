@@ -587,17 +587,10 @@
       "tagLabel": "Tag"
     },
     "dem": {
-      "toasts": {
-        "downloadStarted": "DEM download started",
-        "downloadFailed": "DEM download failed"
-      },
-      "downloadRunning": "Download running...",
-      "updateTiles": "Update DEM tiles",
-      "downloadTiles": "Download DEM tiles",
       "hgtTiles": "HGT tiles",
-      "statusUnknown": "DEM status unknown - download once to determine coverage",
+      "statusUnknown": "Elevation data status unknown – it is determined by the next run of the areas with elevation data",
       "incomplete": "DEM data incomplete - required for routing tiles",
-      "noImportedRegions": "No imported regions. DEM tiles become available after OSM import.",
+      "noImportedRegions": "No elevation data installed yet. Choose the function “Elevation data” for an area in the “Data” tab.",
       "sourcesSummary": "Elevation data sources ({{count}} DB raster tiles)",
       "source": "Source",
       "resolution": "Resolution",
@@ -1235,7 +1228,7 @@
       "segmentPublish": "Publish segment",
       "segmentMatching": "Segment matching",
       "activityRecompute": "Recompute activity",
-      "activityRecomputeAll": "Recompute all activities",
+      "activityRecomputeAll": "Recompute activities",
       "activityReEnrich": "Enrichment update",
       "backfillActivityEnrichments": "Backfill track enrichments",
       "recomputeMultisport": "Recompute multisport",
@@ -1272,6 +1265,15 @@
       "shadowfsRename": "File storage rename",
       "compressionToggle": "Toggle data compression",
       "deviceOrphanCleanup": "Clean up orphaned devices",
+      "geodataOsmUpdate": "Update map data",
+      "maintenancePurgeDeletedUsers": "Permanently remove deleted accounts",
+      "osmDelete": "Delete OSM region",
+      "maintenance": "System maintenance",
+      "geodataReconcile": "Apply geodata areas",
+      "geodataRefresh": "Update geodata",
+      "geodataRebuildDerived": "Rebuild derived data",
+      "geodataChangeArea": "Planned area change",
+      "activityDerivedRefresh": "Update gear and lift data",
       "valueCheck": "Value check",
       "streamRecompute": "Recompute stream data",
       "valueTransition": "Change value",
@@ -1346,7 +1348,6 @@
     "segmentFallback": "Segment",
     "phaseProgress": "Phase {{current}} / {{total}} - {{elapsed}}",
     "progressWithElapsed": "{{progress}} - {{elapsed}}",
-    "cancelImport": "Cancel import",
     "runningJobs": "Running jobs",
     "panelTitle": "Jobs",
     "sectionRunning": "Running",
@@ -1376,7 +1377,8 @@
         "done": "Done",
         "error": "Error"
       }
-    }
+    },
+    "cancelJob": "Cancel job"
   },
   "notifications": {
     "panelTitle": "Notifications",
@@ -1407,22 +1409,50 @@
         "title_other": "{{count}} possible fusion candidates found",
         "body": "Review your activities for duplicate multi-device recordings."
       }
+    },
+    "geodata": {
+      "plannedChangeApplied": {
+        "title": "Planned change made: {{label}}",
+        "body": "Change: {{change}}.",
+        "bodyRunRequested": "Change: {{change}}. It is applied in the background.",
+        "bodyUnchanged": "The area was already in this state; there was nothing to change."
+      },
+      "plannedChangeSkipped": {
+        "title": "Planned change skipped: {{label}}",
+        "body": "{{reason}} It was planned to {{change}}.",
+        "reasons": {
+          "area_gone": "The area no longer exists.",
+          "area_deleting": "The area is already being removed.",
+          "unknown": "The change was no longer possible."
+        }
+      },
+      "plannedChangeFailed": {
+        "title": "Planned change not possible: {{label}}",
+        "body": "{{reason}} It was planned to {{change}}."
+      },
+      "requestCreated": {
+        "title": "New area request",
+        "body": "Requested: \"{{name}}\" with {{features}}. You can find the request under Admin › Data."
+      },
+      "requestDeclined": {
+        "title": "Area request declined",
+        "body": "Your request \"{{name}}\" was declined.",
+        "bodyNote": "Your request \"{{name}}\" was declined. Note from the admins: {{note}}"
+      },
+      "requestApproved": {
+        "title": "Area request approved: {{label}}",
+        "body": "The admins are setting up the area. You will get a notification as soon as the data is ready.",
+        "bodyNote": "The admins are setting up the area. You will get a notification as soon as the data is ready. Note from the admins: {{note}}"
+      },
+      "requestAreaReady": {
+        "title": "Requested area ready: {{label}}",
+        "body": "The data for \"{{label}}\" is set up and available now.",
+        "titleFailed": "Requested area not set up: {{label}}",
+        "bodyFailed": "An error occurred while setting up \"{{label}}\". Contact the admins if needed."
+      }
     }
   },
   "admin": {
-    "brouter": {
-      "segments": {
-        "build": {
-          "already_running": "BRouter segment build is already running",
-          "started": "BRouter segment build started"
-        },
-        "download": {
-          "already_running": "BRouter segment download is already running",
-          "completed": "BRouter segments downloaded",
-          "started": "BRouter segment download started"
-        }
-      }
-    },
     "dem": {
       "download": {
         "already_running": "DEM download is already running",
@@ -1455,17 +1485,10 @@
         "already_running": "OSM batch update is already running",
         "completed": "OSM batch update completed",
         "completed_tiles_skipped_missing_dem": "OSM batch update completed; tiles skipped because DEM is missing",
+        "enrichment_failed": "OSM enrichment failed after updating {{patched_regions}} regions",
+        "failed": "OSM update failed for {{failed_regions}} regions",
         "no_regions_patched": "No OSM regions were patched",
         "started": "OSM batch update started"
-      }
-    },
-    "routing": {
-      "landmarks": {
-        "started": "Landmark build started"
-      },
-      "tiles": {
-        "already_running": "Tile build is already running",
-        "started": "Tile build started"
       }
     },
     "storage": {
@@ -1580,7 +1603,9 @@
       "status": "Status",
       "storage": "Storage",
       "system": "System",
-      "maps": "Maps & tiles"
+      "data": "Data",
+      "tasks": "Tasks",
+      "layers": "Map layers"
     },
     "mlService": {
       "title": "ML service",
@@ -1685,7 +1710,6 @@
     },
     "adminMapTiles": {
       "checkingAvailability": "Checking availability...",
-      "scheduleSaveError": "Could not save update schedule",
       "capabilities": {
         "demCorrection": "DEM elevation correction",
         "surfaceEnrichment": "Surface enrichment",
@@ -1699,21 +1723,11 @@
         "unavailable": "Unavailable"
       },
       "routing": {
-        "title": "Routing services",
         "description": "Available routing engines and dependent map features.",
         "unavailableHint": "No routing service available. BRouter requires RD5 segments and .brf profiles. BadRouter requires routing tiles with DEM."
       },
       "osm": {
-        "title": "OSM geodata",
-        "brouterTitle": "BRouter segments",
-        "description": "Import regions, update lift segments, and review statistics.",
-        "brouterDescription": "Download RD5 segments for core routing.",
         "empty": "No OSM data imported.",
-        "missingArtifacts": "OSM geodata is configured, but runtime artifacts are currently missing. Import and update actions remain available.",
-        "importAssistant": "Import assistant",
-        "importing": "Importing...",
-        "importLiftSegments": "Import lift segments",
-        "importedLiftSegments": "{{count}} lift segments imported.",
         "stats": {
           "pois": "POIs",
           "paths": "Paths",
@@ -1731,37 +1745,13 @@
           "landuse": "Land use"
         }
       },
-      "schedule": {
-        "title": "Automatic map updates",
-        "interval": "Interval",
-        "weekday": "Weekday",
-        "dayOfMonth": "Day of month",
-        "time": "Time",
-        "nextUpdate": "Next update: {{date}}",
-        "futureHint": "Automatic updates will be enabled in a future version. This setting currently only stores the plan.",
-        "options": {
-          "manual": "Off (manual)",
-          "weekly": "Weekly",
-          "monthly": "Monthly"
-        },
-        "weekdays": {
-          "monday": "Monday",
-          "tuesday": "Tuesday",
-          "wednesday": "Wednesday",
-          "thursday": "Thursday",
-          "friday": "Friday",
-          "saturday": "Saturday",
-          "sunday": "Sunday"
-        }
-      },
       "dem": {
-        "title": "Elevation data (DEM)",
         "description": "Digital elevation model for elevation correction and routing.",
         "active": "DEM active",
-        "missingArtifacts": "Elevation data is configured, but correction artifacts are currently unavailable. Downloads remain available."
+        "missingArtifacts": "Elevation data is configured but not installed yet. Choose the function “Elevation data” for an area to load it."
       },
       "offline": {
-        "title": "Offline map",
+        "title": "Tile server and offline map",
         "description": "Sources for vector tiles and the offline basemap.",
         "tileServer": "Vector tile server",
         "tileServerDescription": "Local vector tile server, served through the authenticated API proxy at",
@@ -1769,30 +1759,6 @@
         "basemap": "Offline basemap (PMTiles)",
         "basemapDescription": "PMTiles file as offline basemap for the map view.",
         "missingArtifacts": "Offline maps are configured, but PMTiles artifacts are currently unavailable."
-      },
-      "osmCategories": {
-        "summit": "Summits",
-        "pass": "Passes",
-        "settlement": "Settlements",
-        "gastronomy": "Food and drink",
-        "accommodation": "Accommodation",
-        "shelter": "Shelters",
-        "water_supply": "Water supply",
-        "infrastructure": "Infrastructure",
-        "parking": "Parking",
-        "barrier": "Barriers",
-        "transport": "Transport",
-        "aerodrome": "Airfields",
-        "viewpoint": "Viewpoints",
-        "shop": "Shops",
-        "sport": "Sport",
-        "shooting_range": "Shooting ranges",
-        "wind_turbine": "Wind turbines",
-        "camping": "Campsites",
-        "information": "Information points",
-        "landmark": "Landmarks",
-        "religious": "Religious sites",
-        "unknown": "Unknown category"
       }
     },
     "adminStorageLimits": {
@@ -2442,7 +2408,22 @@
       "update": "Update",
       "save": "Save",
       "clearRoute": "Clear route",
-      "emptyHint": "Click the map to set start and finish. Or use \"Suggest route\" for an AI-generated route."
+      "emptyHint": "Click the map to set start and finish. Or use \"Suggest route\" for an AI-generated route.",
+      "failure": {
+        "unavailableTitle": "Routing service not reachable",
+        "unavailableDescription": "Try again later.",
+        "timeoutTitle": "Calculation took too long",
+        "timeoutDescription": "Place the waypoints closer together or try again.",
+        "errorTitle": "Route could not be calculated",
+        "errorDescription": "Try again or connect the waypoints with an offroad segment.",
+        "savedRouteKept": "The saved line is shown unchanged.",
+        "noDataTitle": "No routing data for {{router}} in this area",
+        "noDataDescription": "The administrators of this server can add routing data for the area.",
+        "noDataAdminDescription": "Add the area with the function “{{feature}}” under <a>Admin › Data</a>. The link opens a new tab, so your planning stays here. Then the route can be recalculated here.",
+        "unavailableSwitchDescription": "Try again later or choose the other router.",
+        "noDataAdminGeneralDescription": "Under <a>Admin › Data</a>, create an area with the function “{{feature}}” that contains your waypoints. The link opens a new tab, so your planning stays here."
+      },
+      "waypointNoRoutingData": "No routing data"
     },
     "hook": {
       "profileDefaultsLoadFailed": "Profile defaults could not be loaded",
@@ -2450,7 +2431,6 @@
       "notAvailable": "not available",
       "badRouterUnavailable": "BadRouter unavailable",
       "recalculateUnavailable": "This route cannot be recalculated with this profile ({{reason}}).",
-      "routeCalculationFailed": "Route calculation failed",
       "profileLoadFailedMessage": "Profile \"{{profile}}\" could not be loaded.",
       "elevationMigrationFailed": "Elevation profile migration failed",
       "elevationMigrationIncomplete": "Elevation profile remains incomplete - please reload the page.",
@@ -3123,7 +3103,8 @@
       "setIntensity": "Set intensity",
       "setExcludeFromStats": "Exclude from statistics",
       "setExcludeFromHeatmap": "Exclude from Heatmap",
-      "setHideMap": "Hide map"
+      "setHideMap": "Hide map",
+      "runTask": "Start task"
     },
     "actionParams": {
       "chooseGear": "Choose gear...",
@@ -3143,7 +3124,18 @@
       "noInclude": "No (include)",
       "yesHideMap": "Yes (hide map)",
       "noShowMap": "No (show map)",
-      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct."
+      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct.",
+      "runTaskSchedule": "Scheduled task",
+      "chooseSchedule": "Choose scheduled task...",
+      "scheduleMissingOption": "No longer available",
+      "scheduleMissingWarning": "This scheduled task no longer exists. Choose another one, otherwise the rule starts nothing.",
+      "scheduleUnusableOption": "{{name}} (cannot be started)",
+      "scheduleUnusableWarning": "“{{name}}” cannot be started by a rule because its schedule is one-off, event-driven or retired. Choose another schedule, otherwise the rule starts nothing.",
+      "scheduleDisabledOption": "{{name}} (disabled)",
+      "scheduleDisabledWarning": "“{{name}}” is disabled. The rule only starts it once you enable it again in the Workshop.",
+      "noSchedules": "You have no scheduled task a rule can start yet. Under “{{page}}”, choose “Plan regularly” and add a schedule “only by rules or manually”.",
+      "runTaskHint": "Starts the task on import and after Enrichment, not on “Apply rules” and not when reprocessing. The rule tries this at most once per hour; the task itself runs again only after its minimum interval. If a run of the same task is already due, the rule starts no further one.",
+      "runTaskNeverFires": "This rule runs on “{{trigger}}”. The action never starts a task then, only on import and after Enrichment."
     },
     "validation": {
       "chooseGear": "choose gear",
@@ -3159,7 +3151,8 @@
       "taxonomyConditionValueRequired": "Taxonomy condition needs at least one value in group {{index}}",
       "numericConditionValueRequired": "Numeric condition needs a valid number in group {{index}}",
       "numericConditionValueRequiredInBranch": "Numeric condition needs a valid number in “Else if” branch {{branch}}, group {{index}}",
-      "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}"
+      "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}",
+      "chooseSchedule": "Choose a scheduled task"
     },
     "errors": {
       "actionsConflict": "Actions conflict with each other",
@@ -3192,6 +3185,8 @@
       "rulesCouldNotBeEvaluated": "Rules could not be evaluated",
       "ruleCouldNotBeEvaluated": "Rule could not be evaluated",
       "deleteFailed": "Rule could not be deleted",
+      "saveFailed": "Rule could not be saved",
+      "scheduleUnavailable": "The selected schedule is no longer available. Choose another schedule in the “Scheduled task” action.",
       "ruleWillBeApplied": "Rule \"{{name}}\" is being applied",
       "backfillFailed": "Backfill failed",
       "ruleCouldNotBeApplied": "Rule could not be applied"
@@ -3234,7 +3229,8 @@
       "applyToAllTitle": "Apply rule to all activities",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "System rules cannot be deleted",
-      "deleteRule": "Delete rule"
+      "deleteRule": "Delete rule",
+      "warningAt": "last {{time}}"
     },
     "summary": {
       "if": "IF",
@@ -3261,7 +3257,8 @@
         "set_indoor": "Indoor",
         "set_virtual": "Virtual",
         "set_commute": "Commute",
-        "set_field": "Set field"
+        "set_field": "Set field",
+        "run_task": "Start task"
       },
       "fields": {
         "sport_type": "Sport type",
@@ -3385,7 +3382,15 @@
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
         "workout_feel": "Feel"
-      }
+      },
+      "unknownSchedule": "schedule not found"
+    },
+    "warnings": {
+      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is no longer available. Check the action.",
+      "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
+      "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
+      "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
+      "unknown": "The rule reported a notice on its last run."
     }
   },
   "tagsPage": {
@@ -5194,8 +5199,6 @@
     "map": {
       "title": "Map settings",
       "description": "Settings for the Heatmap and map view.",
-      "adminHintPrefix": "Admin options (DEM, offline maps, OSM regions, layer management) are now under",
-      "adminHintLink": "Settings → Admin → Maps & Tiles",
       "defaultStyle": "Default map style",
       "defaultStyleDescription": "Used the first time the map opens. During a session, the last used style is saved.",
       "missingCapability": "{{name}} (missing capability: {{capability}})",
@@ -5927,185 +5930,6 @@
     "powerPhaseLegend": {
       "left": "Left Power Phase",
       "right": "Right Power Phase"
-    }
-  },
-  "osm": {
-    "import": {
-      "title": "OSM-Import",
-      "download_failed": "OSM download failed",
-      "regions": "Regions",
-      "loadingRegions": "Loading regions...",
-      "largeRegionTitleSuffix": " - large region",
-      "dataCategories": "Data categories",
-      "selectAll": "Select all",
-      "deselectAll": "Deselect all",
-      "deselectGroup": "Deselect group",
-      "afterImport": "After import",
-      "selectionSummary": "{{regions}} regions, {{categories}} categories selected",
-      "start": "Start import",
-      "starting": "Starting...",
-      "groups": {
-        "pois": "POIs",
-        "ways": "Ways",
-        "areas": "Areas"
-      },
-      "categories": {
-        "summits": "Summits",
-        "passes": "Passes",
-        "settlements": "Settlements",
-        "gastronomy": "Food and drink",
-        "accommodation": "Accommodation",
-        "infrastructure": "Infrastructure",
-        "transport": "Transport",
-        "viewpoints": "Viewpoints",
-        "shops": "Shops",
-        "sport": "Sport",
-        "camping": "Camping",
-        "information": "Information",
-        "landmarks": "Landmarks",
-        "religion": "Religion",
-        "windTurbines": "Wind turbines",
-        "ways": "Ways",
-        "lifts": "Lifts",
-        "pistes": "Pistes",
-        "climbing": "Climbing",
-        "ferries": "Ferries",
-        "routes": "Routes",
-        "waterways": "Waterways",
-        "forests": "Forests",
-        "glaciers": "Glaciers",
-        "wetlands": "Wetlands",
-        "boundaries": "Boundaries",
-        "landuse": "Land use",
-        "railways": "Railways"
-      },
-      "dependencies": {
-        "requiresEnrichment": "Requires route membership",
-        "requiresDemDownload": "Requires DEM download"
-      },
-      "toasts": {
-        "started": "OSM import started",
-        "statusHint": "Progress appears in active jobs.",
-        "startFailed": "OSM import could not be started"
-      },
-      "options": {
-        "routeMembership": "Calculate route membership",
-        "routeMembershipHint": "for POI/route assignment",
-        "downloadDem": "Download DEM",
-        "downloadDemHint": "for elevation and routing tiles",
-        "alreadyAvailable": "already available",
-        "buildCoverage": "Build coverage grids",
-        "buildCoverageHint": "for Terra Incognita",
-        "buildRoutingTiles": "Build routing tiles",
-        "buildRoutingTilesHint": "for offline routing",
-        "buildBrouter": "Build BRouter segments",
-        "buildBrouterHint": "for BRouter routing"
-      },
-      "storage": {
-        "title": "Storage estimate",
-        "pbfDownload": "PBF download",
-        "demElevation": "DEM elevation tiles",
-        "tileEstimate": "({{count}} tiles estimated)",
-        "routingCoverage": "Routing/coverage",
-        "total": "Total",
-        "available": "Available",
-        "multiplierHint": "Estimate includes import tables and derived routing/coverage data."
-      },
-      "warnings": {
-        "replaceCategories": "Existing data for the same categories in selected regions will be replaced.",
-        "largeRegions": "Large regions can run for a long time and require significant storage.",
-        "resourceUsage": "Imports, DEM, and routing tiles can heavily use CPU, RAM, and I/O."
-      }
-    },
-    "regions": {
-      "toasts": {
-        "regionRemoved": "Region removed",
-        "regionRemoveFailed": "Region could not be removed",
-        "importCanceled": "Import canceled",
-        "importCancelFailed": "Import could not be canceled",
-        "enrichmentStarted": "Route membership started",
-        "enrichmentStartFailed": "Route membership could not be started",
-        "tileBuildStarted": "Tile build started",
-        "tileBuildStartFailed": "Tile build could not be started",
-        "brouterBuildStarted": "BRouter build started",
-        "brouterBuildStartFailed": "BRouter build could not be started",
-        "brouterDownloadStarted": "BRouter download started",
-        "brouterDownloadStartFailed": "BRouter download could not be started",
-        "coverageBuildStarted": "Coverage build started",
-        "coverageBuildStartFailed": "Coverage build could not be started",
-        "incrementalUpdateStarted": "Incremental update started",
-        "updateStartFailed": "Update could not be started",
-        "batchUpdateStarted": "Batch update started",
-        "batchUpdateStartFailed": "Batch update could not be started"
-      },
-      "batchUpdate": {
-        "title": "Update all regions?",
-        "message": "Update all imported regions with a replication URL. Optionally rebuild routing tiles afterwards.",
-        "no": "Update OSM only",
-        "yesBuildTiles": "Update + build tiles",
-        "running": "Update running...",
-        "allRegions": "Update all regions"
-      },
-      "brouter": {
-        "title": "BRouter segments",
-        "downloadCatalogDescription": "BRouter segments can be downloaded without full local geodata.",
-        "rd5Download": "RD5 download",
-        "description": "Generate BRouter segments locally or download prebuilt RD5 files.",
-        "localGenerate": "Generate locally",
-        "downloadFromBrouter": "Download from brouter.de"
-      },
-      "actions": {
-        "download": "Download",
-        "generate": "Generate",
-        "build": "Build",
-        "buildTiles": "Build tiles",
-        "calculate": "Calculate",
-        "incrementalUpdate": "Incremental update",
-        "reimportRegion": "Reimport region",
-        "remove": "Remove",
-        "removeFromTracking": "Remove from tracking"
-      },
-      "hints": {
-        "allCatalogRegions": "All catalog regions available.",
-        "noImportedRegions": "No imported regions available.",
-        "onlyImportedRegions": "Only imported regions can be selected.",
-        "onlyRegionsWithPbf": "Only regions with a local PBF can be selected."
-      },
-      "importRunning": "OSM import running",
-      "incompleteImportWarning": "OSM data is marked present, but no imported regions were found. Check import status.",
-      "importedRegions": "Imported regions",
-      "osmDataSize": "OSM data: {{size}}",
-      "total": "Total",
-      "empty": "No OSM regions imported yet.",
-      "table": {
-        "region": "Region",
-        "continent": "Continent",
-        "imported": "Imported",
-        "dataDate": "Data date",
-        "categories": "Categories",
-        "size": "Size",
-        "status": "Status",
-        "actions": "Actions"
-      },
-      "status": {
-        "imported": "Imported",
-        "importing": "Importing...",
-        "needsRedownload": "Update available",
-        "error": "Error"
-      },
-      "delete": {
-        "title": "Remove region?",
-        "message": "Remove \"{{label}}\" from OSM tracking?"
-      },
-      "pipelineActions": "Pipeline actions",
-      "pipeline": {
-        "routeMembershipDescription": "Assign OSM objects to routes, segments, and activities.",
-        "routingTilesDescription": "Build routing tiles from imported OSM and DEM data.",
-        "coverageDescription": "Build coverage grids for explored and unknown map areas.",
-        "routeMembershipTitle": "Route membership",
-        "routingTilesTitle": "Routing tiles",
-        "coverageTitle": "Coverage grids"
-      }
     }
   },
   "lift": {
@@ -8947,7 +8771,9 @@
         "valuesDescription": "Check and correct distance, elevation and moving time",
         "valuesOpen_one": "{{count}} open hint",
         "valuesOpen_other": "{{count}} open hints",
-        "valuesNone": "No open hints"
+        "valuesNone": "No open hints",
+        "tasksTitle": "Scheduled tasks",
+        "tasksDescription": "View, change and run your planned and regular reprocessing right away"
       }
     },
     "reprocess": {
@@ -8968,7 +8794,6 @@
       "scopeLabel": "What should be recomputed?",
       "processing": "Processing...",
       "startButton": "Reprocess",
-      "processedResult": "{{processed}} / {{total}} processed",
       "errorCount_one": "{{count}} error",
       "errorCount_other": "{{count}} errors",
       "confirmTitle": "Reprocess activities?",
@@ -8998,11 +8823,51 @@
         "strengthTraining": "Strength"
       },
       "toasts": {
-        "startedTitle": "Processing started",
-        "startedMessage_one": "{{count}} activity is being reprocessed.",
-        "startedMessage_other": "{{count}} activities are being reprocessed.",
-        "alreadyRunningTitle": "Job already running",
-        "alreadyRunningMessage": "A Recompute job is already active."
+        "alreadyRunningTitle": "Reprocessing already running",
+        "alreadyRunningMessage": "A reprocessing run is already waiting or running. Start the next one once it has finished.",
+        "requestedTitle": "Reprocessing requested",
+        "requestedMessage": "The run starts as soon as the server has capacity. You can follow its progress under jobs.",
+        "withdrawnTitle": "Start withdrawn",
+        "withdrawFailedTitle": "The start could not be withdrawn",
+        "startFailedTitle": "Reprocessing could not be started"
+      },
+      "run": {
+        "done": "Reprocessed: {{processed}} of {{total}}. Failed: {{failed}}.",
+        "tooManyFailures": "Too many activities could not be reprocessed ({{failed}} of {{total}}), so the run counts as failed.",
+        "scopeUnavailable": "Reprocessing was not possible: enrichment with geodata or path surfaces is currently not available on this server."
+      },
+      "waitingForStart": "waiting to start",
+      "waitingQueued": "waiting for a free server",
+      "waitingRetryAt": "new attempt at {{time}}",
+      "waitingRetryOn": "new attempt on {{time}}",
+      "withdrawStart": "Withdraw start",
+      "planOnce": "Plan once …",
+      "planRecurring": "Plan regularly …",
+      "planOnceTitle": "Plan reprocessing once",
+      "planRecurringTitle": "Reprocess on a schedule",
+      "status": {
+        "title": "Reprocessing",
+        "waitingHint": "It starts as soon as the server has capacity. This usually takes a few seconds; if other reprocessing runs are busy, it waits until one has finished.",
+        "running": "running – {{processed}} of {{total}} processed",
+        "waitingRetryHint": "The previous attempt did not finish. The run is tried again automatically.",
+        "runningPreparing": "running – finding activities …",
+        "completed": "finished",
+        "failed": "failed",
+        "cancelled": "cancelled",
+        "skipped": "skipped",
+        "loadError": "The state of the reprocessing could not be loaded."
+      },
+      "planDialog": {
+        "onceDescription": "Reprocessing runs once at the chosen time, with the settings of this page.",
+        "recurringDescription": "Reprocessing runs regularly with the settings of this page.",
+        "manualDescription": "Reprocessing runs with the settings of this page and has no fixed time. It starts only when a rule triggers it or you start it yourself.",
+        "zone": "Time zone: {{zone}}",
+        "submit": "Plan"
+      },
+      "planned": {
+        "title": "Reprocessing planned",
+        "onceMessage": "Start: {{time}}. You will find it in the Workshop under “{{page}}”.",
+        "recurringMessage": "You will find the schedule in the Workshop under “{{page}}”."
       }
     },
     "duplicateReview": {
@@ -10738,5 +10603,1385 @@
     "addressHintLink": "House numbers and postcodes are found by the online search (<settings>Settings</settings>).",
     "nothingFound": "Nothing found",
     "resultsLabel": "Search results"
+  },
+  "tasks": {
+    "loadError": "Tasks could not be loaded.",
+    "noWorkerBanner": "No instance runs tasks",
+    "noWorkerBannerHint": "Scheduled tasks stay due and start as soon as an instance runs tasks.",
+    "empty": "–",
+    "scheduled": {
+      "title": "Scheduled",
+      "emptyList": "No scheduled tasks.",
+      "columns": {
+        "name": "Name",
+        "schedule": "Schedule",
+        "nextRun": "Next run",
+        "lastRun": "Last run",
+        "result": "Result",
+        "actions": "Actions"
+      },
+      "disabled": "Disabled",
+      "running": "Running now",
+      "never": "Never",
+      "rerunPending": "Follow-up run requested",
+      "maintenanceGroup": "System maintenance ({{count}})",
+      "maintenanceAllOk": "all fine",
+      "maintenanceFailed_one": "{{count}} failed",
+      "maintenanceFailed_other": "{{count}} failed",
+      "unavailable": "Not available on this server. The schedule is kept but does not run.",
+      "instanceNoHistory": "Runs on each instance by itself; no history entries."
+    },
+    "status": {
+      "running": "Running",
+      "completed": "Succeeded",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "queued": "Waiting",
+      "pending": "Waiting",
+      "unknown": "Unknown",
+      "skipped": "Skipped"
+    },
+    "actions": {
+      "runNow": "Run now",
+      "runNowFor": "Run now: {{name}}",
+      "edit": "Edit",
+      "editFor": "Edit: {{name}}",
+      "cancelRun": "Cancel",
+      "cancelRunFor": "Cancel run: {{name}}",
+      "loadMore": "Load more"
+    },
+    "runNow": {
+      "requested": "Run requested",
+      "queued": "Running now – will run again afterwards",
+      "failed": "Run could not be requested"
+    },
+    "history": {
+      "title": "History",
+      "description": "Runs, newest first; {{count}} per page.",
+      "showMaintenance": "Show system maintenance",
+      "emptyList": "No runs yet.",
+      "columns": {
+        "task": "Task",
+        "start": "Start",
+        "duration": "Duration",
+        "result": "Result",
+        "trigger": "Trigger",
+        "actions": "Actions"
+      },
+      "attempt": "Attempt {{attempt}}"
+    },
+    "triggeredBy": {
+      "schedule": "Schedule",
+      "manual": "Manual",
+      "retry": "Retry",
+      "event": "Event",
+      "start": "Server start",
+      "task": "Another task",
+      "unknown": "Unknown",
+      "events": {
+        "geodata_changed": "Map data update"
+      }
+    },
+    "cancel": {
+      "requested": "Cancellation requested",
+      "notRunning": "The run has already ended.",
+      "notCancellable": "This run cannot be cancelled.",
+      "failed": "Cancellation failed"
+    },
+    "duration": {
+      "seconds": "{{seconds}} s",
+      "minutes": "{{minutes}} min {{seconds}} s",
+      "hours": "{{hours}} h {{minutes}} min"
+    },
+    "timing": {
+      "minutes_one": "every minute",
+      "minutes_other": "every {{count}} minutes",
+      "hours_one": "hourly",
+      "hours_other": "every {{count}} hours",
+      "days_one": "every 24 hours",
+      "days_other": "every {{count}} days",
+      "daily_one": "daily {{time}} {{zone}}",
+      "daily_other": "every {{count}} days {{time}} {{zone}}",
+      "weekly_one": "weekly {{weekday}} {{time}} {{zone}}",
+      "weekly_other": "every {{count}} weeks {{weekday}} {{time}} {{zone}}",
+      "monthly_one": "monthly on day {{day}} {{time}} {{zone}}",
+      "monthly_other": "every {{count}} months on day {{day}} {{time}} {{zone}}",
+      "once": "once {{datetime}} {{zone}}",
+      "event": "on event",
+      "events": {
+        "geodata_changed": "after map data updates"
+      },
+      "since": "{{schedule}} from {{date}}",
+      "perInstance": "on every instance {{interval}}",
+      "manual": "only by rules or manually"
+    },
+    "window": {
+      "note": "Work starts in the maintenance window from {{time}} ({{zone}})",
+      "affectedTitle": "These schedules lie outside the maintenance window. Their work starts at the next opening:"
+    },
+    "settings": {
+      "title": "Settings",
+      "timezone": "Time zone",
+      "timezoneHint": "Default for new schedules and time zone of the maintenance window.",
+      "window": "Maintenance window",
+      "windowHint": "Automatic map work starts only inside the window. Runs you start yourself are exempt.",
+      "windowStart": "Start",
+      "windowEnd": "End",
+      "windowInvalid": "Start and end must differ.",
+      "minFreeDisk": "Minimum free space reserve (GB)",
+      "minFreeDiskHint": "Free space that must remain on each file system after a run.",
+      "minFreeDiskInvalid": "Enter a whole number of 0 or more.",
+      "dbOnDataVolume": "Database is on the data volume",
+      "dbOnDataVolumeHint": "When on, the expected database growth counts against the free space of the map volume.",
+      "geodataLimit": "Time limit for map work (hours)",
+      "geodataLimitHint": "Lower bound per region: larger regions get more time automatically. 0 switches the limit off.",
+      "geodataLimitInvalid": "Allowed are 0 to 720 hours.",
+      "save": "Save",
+      "saved": "Settings saved",
+      "saveFailed": "Settings could not be saved"
+    },
+    "workers": {
+      "title": "Instances",
+      "summary_one": "{{count}} instance runs tasks",
+      "summary_other": "{{count}} instances run tasks",
+      "emptyList": "No instance registered.",
+      "columns": {
+        "host": "Host",
+        "started": "Started",
+        "heartbeat": "Last heartbeat",
+        "state": "State",
+        "runsTasks": "Runs tasks",
+        "volumes": "Volumes"
+      },
+      "alive": "Reachable",
+      "dead": "Unreachable",
+      "yes": "Yes",
+      "no": "No",
+      "noVolumes": "none"
+    },
+    "editor": {
+      "title": "Edit schedule",
+      "frequency": "Frequency",
+      "frequencies": {
+        "once": "Once",
+        "interval": "Interval",
+        "daily": "Daily",
+        "weekly": "Weekly",
+        "monthly": "Monthly",
+        "manual": "Only by rules or manually"
+      },
+      "every": "Every",
+      "everyUnit": {
+        "daily_one": "day",
+        "daily_other": "days",
+        "weekly_one": "week",
+        "weekly_other": "weeks",
+        "monthly_one": "month",
+        "monthly_other": "months"
+      },
+      "anchor": "from",
+      "anchorHint": "First day of the rhythm.",
+      "time": "Time",
+      "weekday": "Weekday",
+      "day": "Day of month",
+      "dayHint": "In shorter months on the last day.",
+      "timezone": "Time zone",
+      "intervalValue": "Every",
+      "intervalUnit": "Unit",
+      "intervalUnits": {
+        "minutes": "minutes",
+        "hours": "hours",
+        "days": "days"
+      },
+      "onceDate": "Date",
+      "preview": "Next runs",
+      "previewLoading": "Calculating …",
+      "previewError": "Preview not available.",
+      "previewEmpty": "No further run.",
+      "lockedTiming": "This task's schedule is set by the server configuration and cannot be changed here.",
+      "eventTiming": "This task starts on events; its timing cannot be set.",
+      "enabled": "Enabled",
+      "requiredHint": "This task is required for operation and cannot be disabled.",
+      "params": "Options",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saved": "Schedule saved",
+      "saveFailed": "Schedule could not be saved",
+      "errors": {
+        "time": "Enter a time.",
+        "weekday": "Choose a weekday.",
+        "day": "Enter a day between 1 and 31.",
+        "every": "Enter a number between 1 and 99.",
+        "anchor": "Enter a start date.",
+        "timezone": "Unknown time zone.",
+        "interval": "Enter a whole number of 1 or more.",
+        "intervalMin": "The interval must be at least one minute.",
+        "onceDate": "Enter a date.",
+        "belowMinInterval": "This rhythm is too short. Choose weekly or monthly, for example."
+      },
+      "manualHint": "This schedule has no fixed time. The task runs only when a rule starts it or you choose “Run now”."
+    },
+    "messages": {
+      "cancelled": "Cancelled",
+      "timeout": "Time limit exceeded",
+      "disk_low": "Stopped because disk space ran low",
+      "ownership_lost": "The instance lost its database connection",
+      "shutdown": "Interrupted by a restart; continues afterwards",
+      "interrupted": "Interrupted because the instance stopped",
+      "panic": "Internal error",
+      "insufficient_disk": "Not enough disk space",
+      "owner_not_permitted": "Switched off because the owner is no longer allowed to run this task",
+      "failedWithoutReason": "The run failed. The technical message is shown below."
+    },
+    "catalog": {
+      "maintenance_import_log_stale_cleanup": {
+        "label": "Clean up stalled import logs",
+        "description": "Marks import logs without progress as failed."
+      },
+      "maintenance_gdpr_artifacts": {
+        "label": "Clean up data exports",
+        "description": "Removes expired and failed export files and ends stalled export and import jobs."
+      },
+      "maintenance_local_transfer_files": {
+        "label": "Clean up local transfer files",
+        "description": "Deletes temporary export and import files of each instance."
+      },
+      "maintenance_token_cleanup": {
+        "label": "Delete expired tokens",
+        "description": "Removes expired sign-in and confirmation tokens."
+      },
+      "maintenance_purge_deleted_users": {
+        "label": "Permanently remove deleted accounts",
+        "description": "Removes deleted accounts and their files once the grace period has passed."
+      },
+      "maintenance_osm_required_indexes": {
+        "label": "Check map data indexes",
+        "description": "Creates missing database indexes for the OSM data."
+      },
+      "maintenance_job_retention": {
+        "label": "Delete old job entries",
+        "description": "Removes finished background jobs after the retention period."
+      },
+      "maintenance_shadowfs_reconcile": {
+        "label": "Reconcile library folders",
+        "description": "Aligns the library folder structure with the stored files."
+      },
+      "maintenance_readiness_reconcile": {
+        "label": "Reconcile analysis state",
+        "description": "Restarts missing analyses of activities.",
+        "timingSource": "The interval is set by RECONCILE_TICK_INTERVAL_HOURS."
+      },
+      "maintenance_device_orphan_cleanup": {
+        "label": "Clean up orphaned devices",
+        "description": "Removes devices no activity refers to any more."
+      },
+      "maintenance_idempotency_keys": {
+        "label": "Delete expired request keys",
+        "description": "Removes the keys that detect duplicate requests once they expire."
+      },
+      "geodata_osm_update": {
+        "label": "Update map data",
+        "description": "Updates all imported OSM regions one after another."
+      },
+      "geodata_reconcile": {
+        "label": "Apply areas",
+        "description": "Brings every area to its wanted state: downloads, imports, enriches and builds the chosen data. Every action of the Data tab needs this task."
+      },
+      "geodata_refresh": {
+        "label": "Update map data",
+        "description": "Marks areas with automatic updates for an update; \"Apply areas\" carries them out.",
+        "params": {
+          "redownload": "When the map file is too old for an update"
+        },
+        "paramOptions": {
+          "redownload": {
+            "never": "ask",
+            "when_too_old": "download again automatically when needed",
+            "always": "always download in full"
+          }
+        }
+      },
+      "geodata_rebuild_derived": {
+        "label": "Rebuild derived data monthly",
+        "description": "Marks areas with outdated routing and surroundings data for a rebuild: on schedule only when Data is set to \"Monthly\", when started by hand always. \"Apply areas\" carries it out."
+      },
+      "geodata_change_area": {
+        "label": "Planned area change",
+        "description": "Changes or removes an area on the day the change was planned for in the Data tab. It is then applied by “Apply areas”."
+      },
+      "activities_recompute": {
+        "label": "Reprocess activities",
+        "description": "Reprocesses activities with the chosen scope: right away, once at a planned time, regularly or after map data updates."
+      }
+    },
+    "errors": {
+      "disabled": "The schedule is disabled.",
+      "task_disabled": "This task is switched off by the server configuration.",
+      "required": "This task is required for operation and cannot be disabled.",
+      "timing_locked": "This task's schedule is set by the server configuration.",
+      "rate_limited": "This task was started only recently. Please try again later.",
+      "invalid_timing": "The schedule is invalid.",
+      "unknown_task": "The server does not know this task.",
+      "invalid_params": "The options are not valid for this task.",
+      "invalid_request": "The request is invalid.",
+      "invalid_settings": "The settings are invalid. Check the start and end of the maintenance window first.",
+      "not_found": "The schedule or run no longer exists.",
+      "retired": "This task no longer exists in this version.",
+      "builtin": "Built-in schedules cannot be deleted.",
+      "user_scope": "User schedules can only be disabled here.",
+      "not_running": "The run has already ended.",
+      "not_cancellable": "This run cannot be cancelled.",
+      "run_now_refused": "The task cannot be started right now.",
+      "run_now_not_offered": "This schedule only runs on its event and cannot be started by hand.",
+      "run_at_in_past": "The time lies in the past. Choose a later one.",
+      "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
+      "body_too_large": "The request is too large.",
+      "unexpected": "Unexpected error. Please try again.",
+      "schedule_kind_not_offered": "This task cannot be scheduled this way. Choose one of the offered frequencies.",
+      "feature_unavailable": "This feature is currently not available on this server. Choose a different scope.",
+      "invalid_selection": "The selection is invalid or too large. Choose fewer activities or a different filter."
+    },
+    "skipReasons": {
+      "locked": "Another instance is doing this work right now.",
+      "import_running": "A map data import is running.",
+      "schema_outdated": "The map database is still on an older version.",
+      "lock_busy": "Another instance is cleaning up right now.",
+      "area_gone": "The area no longer exists.",
+      "area_deleting": "The area is already being removed.",
+      "area_working": "The area is being applied right now; the run is repeated later.",
+      "no_matching_scope": "The chosen scope does not use map data; there was nothing to reprocess after the map data update.",
+      "no_matching_activities": "No activity matched the filter; there was nothing to do."
+    },
+    "disabledReasons": {
+      "osm_index_maintenance_off": "Switched off by the server configuration (map data index maintenance is off).",
+      "job_retention_off": "Switched off by the server configuration (both retention periods are 0).",
+      "geodata_not_adopted": "Waits until the existing geodata has been taken over. This happens when a server that runs the tasks and has every geodata directory mounted starts.",
+      "server_config": "Switched off by the server configuration.",
+      "unknown": "Switched off by the server configuration."
+    },
+    "systemTasks": {
+      "tab": "System tasks"
+    },
+    "userTasks": {
+      "tab": "Users' tasks",
+      "owner": "User",
+      "disable": "Disable",
+      "empty": "No user has scheduled any tasks.",
+      "description": "Schedules that users created for their own data. You can only disable them here.",
+      "disableFor": "Disable: {{name}} of {{owner}}",
+      "disableTitle": "Disable schedule?",
+      "disableMessage": "The schedule “{{name}}” of {{owner}} will then no longer start on its own.",
+      "disableHint": "Only {{owner}} can turn it back on, change or delete it.",
+      "disabled": "Schedule of {{owner}} disabled",
+      "disableFailed": "Schedule could not be disabled",
+      "cancelRunFor": "Cancel run: {{name}} of {{owner}}"
+    },
+    "dbJobs": {
+      "title": "Database tasks",
+      "name": "Name",
+      "interval": "Interval",
+      "nextStart": "Next start",
+      "lastRun": "Last run",
+      "failures": "Failures",
+      "empty": "The database has no background tasks of its own.",
+      "description": "Read-only: the database schedules and starts these tasks itself, for example compressing older data."
+    }
+  },
+  "geodata": {
+    "title": "Data",
+    "description": "Areas for which this server provides map data, elevation data and routing data. Changes are applied in the background.",
+    "addRegion": "Add region",
+    "empty": "No areas yet. Add a region to provide map data, elevation data or routing for it.",
+    "loadError": "The areas could not be loaded.",
+    "noFeatureOffered": "This server offers no geodata function.",
+    "none": "—",
+    "unassignedRows_one": "{{count}} map data record belongs to no area (an earlier import without a region). Add the region as an area; such data cannot be assigned to an area or removed on its own.",
+    "unassignedRows_other": "{{count}} map data records belong to no area (an earlier import without a region). Add the region as an area; such data cannot be assigned to an area or removed on its own.",
+    "nextUpdate": "Next update: {{time}} ({{schedule}})",
+    "nextUpdateUnknown": "Next update: not scheduled yet",
+    "autoUpdatesOff": "Automatic updates are switched off.",
+    "changeInTasks": "change under Tasks",
+    "hiresDem_one": "higher resolution available for {{count}} cell",
+    "hiresDem_other": "higher resolution available for {{count}} cells",
+    "categoriesCount_one": "{{count}} of {{total}} categories",
+    "categoriesCount_other": "{{count}} of {{total}} categories",
+    "table": {
+      "area": "Area",
+      "features": "Functions",
+      "dataDate": "Data as of",
+      "state": "State",
+      "actions": "Actions"
+    },
+    "features": {
+      "osm_data": {
+        "label": "Map data",
+        "short": "Map",
+        "help": "Places, summits, ways and land areas for analysis, search and the map."
+      },
+      "elevation": {
+        "label": "Elevation data",
+        "short": "Elevation",
+        "help": "Elevation model for correcting elevation profiles and for route planning."
+      },
+      "routing_brouter": {
+        "label": "Route planning (BRouter)",
+        "short": "BRouter",
+        "help": "Routing segments are downloaded.",
+        "helpBuild": "Routing segments are built on this server from the area's map data; the area needs map data for this."
+      },
+      "routing_badrouter": {
+        "label": "Route planning with suggestions (BadRouter)",
+        "short": "BadRouter",
+        "help": "Routing tiles for route suggestions and reachable areas; needs map data, elevation data and surroundings data."
+      },
+      "coverage": {
+        "label": "Surroundings data",
+        "short": "Surroundings",
+        "help": "Landscape layers of the map (forest, water, protected areas, noise, traffic …) and the landscape preferences of route suggestions."
+      }
+    },
+    "featureState": {
+      "ok": "✓",
+      "working": "running",
+      "pending": "pending",
+      "outdated": "outdated",
+      "failed": "failed"
+    },
+    "cells": {
+      "count": "{{present}}/{{total}}",
+      "partial": "{{present}} of {{total}} cells, the rest without data or never built",
+      "empty_one": "({{count}} without data)",
+      "empty_other": "({{count}} without data)",
+      "failed_one": "({{count}} failed)",
+      "failed_other": "({{count}} failed)",
+      "outdated_one": "({{count}} outdated)",
+      "outdated_other": "({{count}} outdated)"
+    },
+    "state": {
+      "ok": "up to date",
+      "working": "running",
+      "workingStep": "running: {{step}}",
+      "pending": "waiting for the next run",
+      "pendingManual": "will be applied shortly",
+      "continuesAt": "continues after the restart at {{step}}",
+      "deleting": "being removed",
+      "deleteFailed": "Removal failed: {{reason}}",
+      "failed": "Failed at {{step}}: {{reason}}",
+      "failedNoStep": "Failed: {{reason}}",
+      "withData": "{{text}} — data present",
+      "attention": "needs attention",
+      "oldData": "Map data {{age}} old",
+      "derivedOutdated": "Derived data outdated"
+    },
+    "hints": {
+      "autoOff": "automatic updates off",
+      "scheduleOff": "automatic updates off (schedule switched off)",
+      "oldAutoOff": "Map data {{age}} old, automatic updates off",
+      "derivedFrom": "Routing data is based on map data from {{date}}",
+      "derivedOutdated": "Routing data is based on older map data",
+      "derivedInputsChanged": "Routing data is outdated because its inputs changed, e.g. through an overlapping area",
+      "slowUpdate": "An update takes about {{duration}}, longer than the schedule (every {{period}}): updated about every {{every}}",
+      "nextAttempt": "next automatic attempt: {{time}}",
+      "timeLimit": "Time limit for map work:",
+      "diskRechecked": "The disk space is checked again at every automatic attempt."
+    },
+    "age": {
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months"
+    },
+    "duration": {
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} h",
+      "hours_other": "{{count}} h",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days"
+    },
+    "actions": {
+      "refresh": "Update",
+      "retry": "Try again",
+      "reimport": "Import again",
+      "rebuild": "Rebuild all derived data",
+      "redownload": "Download again",
+      "redownloadSize": "Download again ({{size}})",
+      "editFeatures": "Change functions",
+      "autoUpdateOn": "Automatic updates on",
+      "autoUpdateOff": "Automatic updates off",
+      "delete": "Remove",
+      "allCategories": "all categories",
+      "more": "More actions for {{label}}",
+      "cancelRun": "Cancel",
+      "planChange": "Plan a change …",
+      "rebuildOutdated": "Rebuild only outdated cells",
+      "rebuildOutdatedCount_one": "Rebuild only outdated cells ({{count}})",
+      "rebuildOutdatedCount_other": "Rebuild only outdated cells ({{count}})"
+    },
+    "steps": {
+      "source_fetch": "Load map file",
+      "osm_extract": "Create the section",
+      "osm_import": "Import map data",
+      "osm_enrich": "Enrich",
+      "dem_download": "Elevation data",
+      "brouter_segments": "BRouter segments",
+      "coverage_build": "Surroundings data",
+      "routing_tiles": "Routing tiles",
+      "finalize": "Finish",
+      "osm_remove": "Remove map data",
+      "source_remove": "Delete map file",
+      "unknown": "unknown step",
+      "routing_landmarks": "Compute landmarks",
+      "cleanup": "Delete cells",
+      "cleanup_intermediate": "Delete intermediate files"
+    },
+    "planSteps": {
+      "source_fetch": "Load map file",
+      "osm_extract": "Create the section",
+      "osm_import": "Import map data",
+      "osm_enrich": "Enrich",
+      "dem_download_one": "Elevation data ({{count}} cell)",
+      "dem_download_other": "Elevation data ({{count}} cells)",
+      "brouter_segments_one": "BRouter segments ({{count}})",
+      "brouter_segments_other": "BRouter segments ({{count}})",
+      "coverage_build_one": "Surroundings data ({{count}} cell)",
+      "coverage_build_other": "Surroundings data ({{count}} cells)",
+      "routing_tiles_one": "Routing tiles ({{count}})",
+      "routing_tiles_other": "Routing tiles ({{count}})",
+      "osm_remove": "Remove map data",
+      "source_remove": "Delete map file"
+    },
+    "volumes": {
+      "osm": "map data",
+      "dem": "elevation",
+      "brouter": "BRouter",
+      "routing": "routing",
+      "coverage": "surroundings data",
+      "database": "database"
+    },
+    "space": {
+      "missingOn": "{{amount}} on the drive for {{volumes}}"
+    },
+    "errors": {
+      "interrupted": "Interrupted at {{step}}",
+      "cancelled": "Cancelled at {{step}}",
+      "timeout": "Time limit ({{duration}}) exceeded. Raise the time limit for map work under Tasks or switch it off (0), then “Try again”.",
+      "timeoutNoLimit": "Time limit exceeded. Raise the time limit for map work under Tasks or switch it off (0), then “Try again”.",
+      "disk_low": "Stopped because disk space ran low ({{free}} free)",
+      "disk_lowNoAmount": "Stopped because disk space ran low",
+      "insufficient_disk": "Not enough disk space: {{missing}} missing",
+      "insufficient_diskNoAmount": "Not enough disk space",
+      "source_too_old": "Map file too old for an update",
+      "source_missing": "The map file is missing on the server",
+      "source_not_in_catalog": "Source no longer in the catalogue",
+      "no_data": "Import without data: the area contains no matching map data",
+      "failed_before_adoption": "Last import failed (reason from before this version unknown)",
+      "osm_import_download_failed": "Downloading the map file failed",
+      "osm_import_insufficient_disk_space": "Not enough disk space for the import",
+      "osm_import_osm2pgsql_failed": "Importing the map data failed",
+      "osm_import_osm2pgsql_start_failed": "The import program could not be started",
+      "osm_import_osmium_preprocess_failed": "Preparing the map file failed",
+      "osm_import_merge_failed": "Taking over the imported map data failed",
+      "osm_import_clear_data_failed": "Removing the old map data failed",
+      "osm_import_region_already_running": "An import is already running for this region",
+      "osm_import_advisory_lock_failed": "The database lock for the import could not be taken",
+      "osm_import_lock_connection_unavailable": "No database connection for the import lock",
+      "osm_import_data_dir_create_failed": "The data directory could not be created",
+      "osm_import_lua_write_failed": "The import configuration could not be written",
+      "osm_import_invalid_staging_schema": "Invalid staging schema for the import",
+      "osm_import_staging_schema_create_failed": "The staging schema for the import could not be created",
+      "osm_import_source_missing": "The map file for the import is missing on the server",
+      "osm_enrichment_spatial_failed": "Enriching the map data failed",
+      "osm_enrichment_empty_extent": "Enrichment not possible: the area contains no ways",
+      "withMessage": "Error: {{message}}",
+      "unknown": "Unknown error {{code}}",
+      "step_unavailable": "{{step}} is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
+      "volume_not_configured": "The data directory for {{volume}} is not set up on the server. Configure it, then try again.",
+      "source_fetch_failed": "Downloading or updating the map file failed. Check the internet connection and the free disk space, then try again.",
+      "osm_extract_failed": "Cutting the section out of the map files failed. Try again; if it keeps failing, check the server log.",
+      "cells_failed_one": "1 cell could not be downloaded. The rest was kept; try again to fetch the missing cell.",
+      "cells_failed_other": "{{count}} cells could not be downloaded. The rest was kept; try again to fetch the missing cells.",
+      "coverage_build_failed": "Building the surroundings data failed. Try again; if it keeps failing, check the server log.",
+      "coverage_not_loaded": "The routing tiles were not built because the surroundings data is not loaded. Update the surroundings data first, then build the routing tiles again.",
+      "routing_tiles_failed": "Building the routing tiles failed. Try again; if it keeps failing, check the server log.",
+      "routing_rebuild_in_progress": "Routing tiles are already being built on this server. Wait until that has finished, then try again.",
+      "osm_remove_failed": "Removing the map data failed. Try again; if it keeps failing, check the server log.",
+      "step_failed": "The step “{{step}}” failed. Check the server log for details.",
+      "interruptedNoStep": "Interrupted",
+      "cancelledNoStep": "Cancelled",
+      "step_failedNoStep": "A step failed. Check the server log for details.",
+      "step_unavailableNoStep": "A step is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
+      "build_unavailable": "The server standard builds routing segments on this server, but the instance running the map work cannot build segments. The existing segments stay. Switch to “Download” under Server standard, or run the map work on an instance that can build segments.",
+      "osm_import_failed": "Importing the map data failed. Check the server log for details.",
+      "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”.",
+      "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again.",
+      "source_gone": "The region is no longer offered: the present map file is kept but can no longer be updated. Replace the area with a rectangle or another region.",
+      "routing_landmarks_failed": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "routing_landmarks_stopped": "Computing the landmarks was interrupted. The next run continues it.",
+      "areas_failed_one": "{{count}} of {{total}} areas failed; the area under Data shows why.",
+      "areas_failed_other": "{{count}} of {{total}} areas failed; the areas under Data show why.",
+      "landmarks_failed_zero": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "landmarks_failed_one": "Computing the landmarks failed. The next run tries again; if it keeps failing, check the server log.",
+      "landmarks_failed_other": "Computing the landmarks failed {{count}} times in a row. Further attempts follow at longer intervals; check the server log.",
+      "planned_change_refused": "The planned change of the area “{{label}}” was not possible. {{reason}}",
+      "plannedChangeRefusedUnknown": "The server refused it without giving a known reason.",
+      "areas_failedLandmarksToo_one": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
+      "areas_failedLandmarksToo_other": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data."
+    },
+    "plan": {
+      "title": "What happens",
+      "loading": "Calculating …",
+      "loadError": "The preview could not be calculated. Disk space is still checked when the change is applied.",
+      "nothing": "No preview available.",
+      "noWork": "No work needed.",
+      "download": "Download {{size}}",
+      "disk": "Drive +{{persistent}} lasting, +{{transient}} temporary",
+      "database": "Database approx. +{{size}}",
+      "free": "{{size}} free",
+      "duration": "approx. {{duration}}",
+      "basisDefault": "Rough estimate",
+      "basisMeasured": "Estimate from earlier runs on this server",
+      "notEnoughSpace": "Not enough space on the drive for {{volumes}}: {{missing}} missing (free {{free}}; safety reserve included).",
+      "ignoreDisk": "Start anyway (skip the disk space check)",
+      "ignoreDiskHint": "Applies to this attempt only. If the drive fills up meanwhile, the run is stopped.",
+      "notEnoughSpaceNoAmount": "Not enough space on the drive for {{volumes}} (free {{free}}; safety reserve included).",
+      "freed": "frees {{size}}",
+      "conditional": "(only with new data)",
+      "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate.",
+      "rejected": "Not possible like this: {{reason}}",
+      "sourceSizeUnknown": "size unknown",
+      "sourcePresent": "present",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Sources: {{sources}}"
+    },
+    "planWarnings": {
+      "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
+      "redownload_needed": "{{area}}: map file too old for an update — it is downloaded again in full ({{size}}).",
+      "shared_cells": "{{area}}: cells that {{areas}} also uses are rebuilt.",
+      "database_unchecked": "The database's disk space cannot be checked; the database figures are only a hint.",
+      "unknown": "Note: {{code}}",
+      "source_shared": "{{area}}: the map file is kept because {{areas}} uses it.",
+      "size_unknown": "The size of the map file {{source}} is unknown; download and disk space are calculated without it.",
+      "disk_check_failed": "The free space could not be checked on every drive.",
+      "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again.",
+      "inside_area": "The section lies entirely within {{inside}}; this is only useful for other functions.",
+      "approximate_border": "The border between {{a}} and {{b}} is only approximate. Add one of the countries as a whole region to make it exact.",
+      "source_missingNoSource": "{{area}}: a region of this area is no longer offered, so it is skipped as a source. This part may stay without map data.",
+      "source_missing": "{{area}}: the region {{source}} is no longer offered, so it is skipped as a source. This part may stay without map data.",
+      "outside_coverage": "Parts of the section lie outside the available map data (open sea is the usual case).",
+      "source_gone": "{{area}}: the region {{source}} is no longer offered. The present data is kept but is no longer updated. Replace the area with a rectangle or another region."
+    },
+    "presets": {
+      "all": "Everything (server standard)",
+      "analysis": "Analysis only",
+      "routing": "Routing only"
+    },
+    "dialog": {
+      "addTitle": "Add region",
+      "editTitle": "Change functions – {{label}}",
+      "region": "Region",
+      "search": "Search region",
+      "searchPlaceholder": "Search …",
+      "continent": "Continent",
+      "allContinents": "All continents",
+      "catalogLoading": "Loading regions …",
+      "noRegions": "No matching region.",
+      "installed": "already present",
+      "selected": "Selected: {{label}}",
+      "chooseRegion": "Choose a region.",
+      "chooseSection": "Draw a section and give it a name.",
+      "rectOverlapNote": "If the section overlaps other areas, the map data of the overlap is stored twice.",
+      "rectNameHint": "The name is visible to all users of this server.",
+      "rectNamePlaceholder": "e.g. Dolomites",
+      "rectName": "Name",
+      "tabBBox": "Draw a section",
+      "tabCatalog": "Choose a country",
+      "tabsLabel": "Kind of area",
+      "features": "Functions",
+      "requiredBy": "Needed by: {{features}}",
+      "notOffered": "Not offered on this server",
+      "noFeatureOffered": "This server offers no function.",
+      "removesMapData": "Without map data, the map data of this area is deleted.",
+      "autoUpdate": "Keep up to date automatically",
+      "advancedCategories": "Advanced: categories",
+      "allCategories": "All categories",
+      "noCategory": "Choose at least one category.",
+      "categoryImpact": "Without {{categories}}, data is missing for: {{use}}",
+      "add": "Add",
+      "save": "Save",
+      "added": "Area added; it is applied in the background.",
+      "saved": "Change saved.",
+      "addedMany_one": "{{count}} area added; it is applied in the background.",
+      "addedMany_other": "{{count}} areas added; they are applied in the background.",
+      "addFailed": "{{label}} could not be added: {{reason}}",
+      "selectVisible": "Select all shown",
+      "clearSelection": "Clear selection",
+      "showSubdivisions": "Show subregions of {{name}}",
+      "largeGroupNote": "These regions overlap countries; their map files are large.",
+      "largeGroup": "Large collections",
+      "searchResults": "Search results",
+      "groupOther": "Other",
+      "autoUpdateNeedsMapData": "Automatic updates exist only with map data.",
+      "createWarnings": "Notes on the new area",
+      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed.",
+      "prefillClampedActivities": "Your activities are spread further than an area may be. The section has been reduced to the allowed size around their centre. Move or change it as needed.",
+      "prefillClampedLink": "The suggested section is larger than an area may be. It has been reduced to the allowed size around its centre. Move or change it as needed.",
+      "removeLater": "Remove again later",
+      "removeOn": "Remove on",
+      "removeLaterHint": "For a trip, for example: the area is removed with its map data on this day. Until then you can discard this in the area's row.",
+      "removalPlanned": "The removal on {{date}} is planned.",
+      "removalNotPlanned": "{{label}} was added, but its removal was not planned",
+      "addFailedAfterOthers": "Already added: {{labels}}. {{label}} could not be added: {{reason}}",
+      "requestTitle": "Approve request",
+      "addForRequest": "Create area and approve request",
+      "addedForRequest": "Area created, request approved",
+      "saveForRequest": "Save and approve request",
+      "savedForRequest": "Area saved, request approved",
+      "requestedRegion": "Requested region: {{label}}",
+      "requestFrom": "Request from {{user}}",
+      "requestExtends": "The region is the area \"{{label}}\" already. The requested functions are added; after saving, the request is linked to it.",
+      "requestNote": "Note: {{note}}",
+      "requestNotOffered": "Not offered: {{features}}. This server does not offer these functions; the area will lack them.",
+      "requestReply": "Note for {{user}} (optional)",
+      "prefillClampedRequest": "The requested section is larger than an area may be. It has been reduced to the allowed size around its centre. Move or change it as needed."
+    },
+    "bboxPicker": {
+      "mapLabel": "Map for drawing the section",
+      "mapLoading": "Loading map …",
+      "mapUnavailable": "The map cannot be shown in this browser. Enter the coordinates in the fields.",
+      "draw": "Draw rectangle",
+      "drawHint": "Drag a rectangle on the map.",
+      "fullscreenEnter": "Show the map in fullscreen",
+      "fullscreenExit": "Exit fullscreen",
+      "fullscreenLabel": "Map in fullscreen",
+      "existingArea": "Existing area: {{label}}",
+      "fieldsLegend": "Coordinates in degrees",
+      "west": "West – smallest longitude",
+      "westShort": "W",
+      "south": "South – smallest latitude",
+      "southShort": "S",
+      "east": "East – largest longitude",
+      "eastShort": "E",
+      "north": "North – largest latitude",
+      "northShort": "N",
+      "size": "Size: {{area}} square degrees (at most {{max}})",
+      "empty": "Draw a rectangle on the map or enter the four coordinates.",
+      "errors": {
+        "number": "Enter a number, for example {{example}}.",
+        "incomplete": "Enter all four coordinates.",
+        "range": "Longitude must be between −{{lon}} and {{lon}}, latitude between −{{lat}} and {{lat}}; west must be less than east and south less than north.",
+        "side": "Each side must be at least {{min}}° long.",
+        "area": "The section covers {{area}} square degrees; at most {{max}} are allowed."
+      }
+    },
+    "regions": {
+      "africa": "Africa",
+      "antarctica": "Antarctica",
+      "asia": "Asia",
+      "australia-oceania": "Australia and Oceania",
+      "central-america": "Central America",
+      "europe": "Europe",
+      "north-america": "North America",
+      "russia": "Russia",
+      "south-america": "South America",
+      "alps": "Alps",
+      "britain-and-ireland": "Britain and Ireland",
+      "central-asia": "Central Asia",
+      "dach": "Germany, Austria, Switzerland",
+      "east-africa": "East Africa",
+      "great-britain": "Great Britain",
+      "north-africa": "North Africa",
+      "southeast-asia": "Southeast Asia",
+      "us-midwest": "USA – Midwest",
+      "us-northeast": "USA – Northeast",
+      "us-pacific": "USA – Pacific",
+      "us-south": "USA – South",
+      "us-west": "USA – West",
+      "american-oceania": "American Oceania",
+      "azores": "Azores",
+      "canary-islands": "Canary Islands",
+      "comores": "Comoros",
+      "guernsey-jersey": "Guernsey and Jersey",
+      "isle-of-man": "Isle of Man",
+      "kosovo": "Kosovo",
+      "gcc-states": "Gulf States",
+      "haiti-and-domrep": "Haiti and Dominican Republic",
+      "israel-and-palestine": "Israel and Palestine",
+      "malaysia-singapore-brunei": "Malaysia, Singapore and Brunei",
+      "senegal-and-gambia": "Senegal and Gambia",
+      "ireland": "Ireland and Northern Ireland",
+      "north-macedonia": "North Macedonia",
+      "south-africa": "South Africa and Lesotho",
+      "ile-de-clipperton": "Clipperton Island"
+    },
+    "categoryGroups": {
+      "pois": "Places",
+      "ways": "Ways",
+      "areas": "Land areas"
+    },
+    "categoryUses": {
+      "routing_badrouter": "Route planning with suggestions (BadRouter)",
+      "coverage": "Surroundings data",
+      "summit_collection": "Summit collection"
+    },
+    "categories": {
+      "summits": "Summits",
+      "passes": "Passes",
+      "settlements": "Settlements",
+      "gastronomy": "Food and drink",
+      "accommodation": "Accommodation",
+      "infrastructure": "Infrastructure",
+      "transport": "Transport",
+      "viewpoints": "Viewpoints",
+      "shops": "Shops",
+      "sport": "Sport",
+      "camping": "Camping",
+      "information": "Information",
+      "landmarks": "Landmarks",
+      "religion": "Religion",
+      "wind_turbines": "Wind turbines",
+      "ways": "Ways",
+      "lifts": "Lifts",
+      "pistes": "Pistes",
+      "climbing": "Climbing",
+      "ferries": "Ferries",
+      "routes": "Routes",
+      "waterways": "Waterways",
+      "forests": "Forests",
+      "glaciers": "Glaciers",
+      "wetlands": "Wetlands",
+      "boundaries": "Boundaries",
+      "landuse": "Land use",
+      "railways": "Railways"
+    },
+    "confirm": {
+      "titles": {
+        "refresh": "Update {{label}}",
+        "redownload": "Download the map file of {{label}} again",
+        "rebuild": "Rebuild all derived data of {{label}}",
+        "reimport": "Import {{label}} again",
+        "all_categories": "All categories for {{label}}",
+        "retry": "Try {{label}} again"
+      },
+      "tooOldTitle": "Map file too old for an update",
+      "tooOldMessage": "The map file of {{label}} is too old for an update and must be downloaded again in full ({{size}}).",
+      "tooOldMessageNoSize": "The map file of {{label}} is too old for an update and must be downloaded again in full.",
+      "allCategoriesMessage": "The area then imports all categories; its map data is imported again for this.",
+      "start": "Start",
+      "startAnyway": "Start anyway"
+    },
+    "delete": {
+      "title": "Remove {{label}}?",
+      "message": "The area's map data is deleted. Visited summits, places and surfaces of activities in this area lose their map data.",
+      "sourceFreed": "The map file ({{size}}) is deleted.",
+      "sourceShared": "The map file stays because {{label}} uses it.",
+      "gridsKept": "Elevation data and routing files are kept.",
+      "confirm": "Remove"
+    },
+    "removeOSM": {
+      "title": "Delete the map data of {{label}}?",
+      "message": "The area's map data is deleted. Visited summits, places and surfaces of activities in this area lose their map data. The area and its other files stay.",
+      "confirm": "Delete map data"
+    },
+    "toasts": {
+      "requested": "Requested; applied in the background.",
+      "deleteRequested": "The area is being removed in the background.",
+      "actionFailed": "The action could not be carried out"
+    },
+    "apiErrors": {
+      "area_exists": "This area already exists.",
+      "area_working": "The area is being applied right now. Try again after the run.",
+      "area_deleting": "The area is being removed.",
+      "confirm_required": "Deleting the map data must be confirmed.",
+      "nothing_pending": "No work is pending for this area.",
+      "no_osm_data": "The area has no map data.",
+      "nothing_to_build": "The area has no derived data.",
+      "not_found": "The area no longer exists.",
+      "unknown_feature": "Unknown function.",
+      "duplicate_feature": "A function is given twice.",
+      "no_feature": "Choose at least one function.",
+      "requirement_missing": "A chosen function needs another one that is missing.",
+      "feature_not_offered": "This server does not offer a chosen function.",
+      "unknown_category": "Unknown category.",
+      "duplicate_category": "A category is given twice.",
+      "unknown_region": "This region is not or no longer in the catalogue.",
+      "no_source": "There is no map file for this section: it lies outside every country of the catalogue.",
+      "sources_invalid": "The map files do not fit the kind of the area.",
+      "bbox_invalid": "The section is not valid.",
+      "unexpected": "Unexpected error. Please try again.",
+      "adoption_pending": "The existing geodata is still being taken over. Areas can be added or changed only after that.",
+      "geodata_unavailable": "Geodata management is not available on this server.",
+      "invalid_request": "The request was invalid.",
+      "invalid_area": "The area is invalid.",
+      "body_too_large": "The request is too large.",
+      "settings_unavailable": "The geodata settings could not be read.",
+      "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value.",
+      "value_combination_not_offered": "This combination is not offered: with routing segments built on this server, the weekly update would take too long for one night. Reload the page and choose a different setting.",
+      "build_needs_map_data": "Routing segments can be built on this server only once every area with “Route planning (BRouter)” has map data. Without map data: {{areas}}.",
+      "planned_change_exists": "A change of this area is already planned for this day. Discard it first or choose another day.",
+      "run_at_in_past": "This day has already begun. Choose a day from tomorrow on.",
+      "nothing_planned": "The change does not change anything about the area.",
+      "suggestions_timeout": "The calculation took too long. Try again in a few minutes.",
+      "requirement_missingNamed": "“{{feature}}” needs “{{requires}}”. Add “{{requires}}” or remove “{{feature}}”.",
+      "feature_not_offeredNamed": "This server does not offer “{{feature}}”.",
+      "planned_change_not_found": "The planned change no longer exists. It has already run or been discarded.",
+      "planned_change_running": "The planned change is running right now and can no longer be discarded."
+    },
+    "storage": {
+      "label": "Storage:",
+      "freeOneDrive": "{{free}} free ({{volumes}} on one drive)",
+      "freeOn": "{{free}} free for {{volumes}}",
+      "showDetails": "Details",
+      "hideDetails": "Hide details",
+      "kinds": {
+        "dem_cell": "Elevation cells",
+        "brouter_segment": "BRouter segments",
+        "routing_tile": "Routing tiles",
+        "coverage_tile": "Surroundings cells",
+        "routing_landmarks": "Routing landmarks"
+      },
+      "sources": "Map files",
+      "database": "Map data in the database",
+      "countSize_one": "{{count}} · {{size}}",
+      "countSize_other": "{{count}} · {{size}}",
+      "extracts": "Rectangle area extracts"
+    },
+    "sections": {
+      "statistics": "Statistics",
+      "services": "Services",
+      "defaults": "Server standard",
+      "elevation": "Elevation details",
+      "expert": "Expert actions",
+      "unassigned": "Data without an area"
+    },
+    "defaults": {
+      "description": "Preselection for new areas (\"Everything (server standard)\" in the dialog).",
+      "saved": "Server standard saved",
+      "saveFailed": "The server standard could not be saved",
+      "maxBBoxLabel": "Largest rectangle area",
+      "maxBBoxUnit": "square degrees",
+      "maxBBoxHint": "Largest area of a rectangle area in square degrees (width × height).",
+      "maxBBoxInvalid": "Enter a number from {{min}} to {{max}}.",
+      "maxBBoxSaved": "Size limit for rectangle areas saved",
+      "maxBBoxSaveFailed": "Size limit for rectangle areas could not be saved"
+    },
+    "expert": {
+      "intro": "Actions without a counterpart on the areas. They act on all existing data.",
+      "none": "There are no expert actions on this server.",
+      "needsMapData": "Needs imported map data.",
+      "startFailed": "The action could not be started",
+      "enrichment": {
+        "title": "Repeat the enrichment",
+        "description": "Repeats the enrichment of the ways for all imported map data.",
+        "button": "Repeat",
+        "started": "Enrichment started"
+      },
+      "lifts": {
+        "title": "Import lift segments",
+        "description": "Creates segments from the lifts in the map data.",
+        "button": "Import",
+        "imported_one": "{{count}} lift segment imported",
+        "imported_other": "{{count}} lift segments imported"
+      }
+    },
+    "available": {
+      "title": "Available areas on this server",
+      "description": "The server provides geodata for these areas: analyses of your activities and route planning use it.",
+      "area": "Area",
+      "analysis": "Analysis",
+      "routing": "Route planning",
+      "asOf": "As of",
+      "available": "available",
+      "unavailable": "not available",
+      "empty": "No areas are set up on this server yet.",
+      "loadError": "The areas could not be loaded.",
+      "adminHint": "Manage the areas and geodata of this server under <a>Admin › Data</a>."
+    },
+    "source_remove": {
+      "file_kept": "The map file {{source}} could not be deleted and was kept on the server. The area was removed anyway. Delete the file manually to free the space."
+    },
+    "cancelRun": {
+      "title": "Cancel the geodata work for {{label}}?",
+      "message": "Stops the running geodata work. Steps already done are kept; waiting areas are applied with the next run.",
+      "confirm": "Cancel run",
+      "requested": "Cancellation requested"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "up to date",
+      "working": "running",
+      "pending": "waiting",
+      "attention": "needs attention",
+      "failed": "failed",
+      "deleting": "being removed"
+    },
+    "adoption": {
+      "title": "Existing geodata is being taken over",
+      "message": "Until the existing geodata has been taken over into areas, areas cannot be added or changed. The takeover is started by an instance that runs tasks and has every geodata volume mounted (osm, dem, routing, coverage, brouter). If it takes long, check that such an instance is running."
+    },
+    "someFeaturesNotOffered": "Not offered on this server: {{features}}. The server function they need is not set up.",
+    "cleanup": {
+      "cellsHeading": "Cells without an area",
+      "cellsIntro": "No area needs this data. You can create an area over it or delete it.",
+      "noCells": "Every cell belongs to an area.",
+      "bbox": "longitude {{w}}° to {{e}}°, latitude {{s}}° to {{n}}°",
+      "cellsMore_one": "{{cells}} and {{count}} more",
+      "cellsMore_other": "{{cells}} and {{count}} more",
+      "groupSummary_one": "{{count}} cell · {{size}}",
+      "groupSummary_other": "{{count}} cells · {{size}}",
+      "adopted": "present before areas were introduced",
+      "tooLarge": "Too large for one area: the dialog opens a reduced section.",
+      "createArea": "Create area here …",
+      "delete": "Delete …",
+      "deleteGroupLabel_one": "Delete {{kind}}: {{count}} cell",
+      "deleteGroupLabel_other": "Delete {{kind}}: {{count}} cells",
+      "intermediateHeading": "Intermediate files",
+      "noIntermediate": "No intermediate files.",
+      "filesSummary_one": "{{count}} file · {{size}}",
+      "filesSummary_other": "{{count}} files · {{size}}",
+      "deleteIntermediateLabel": "Delete {{label}}",
+      "intermediate": {
+        "source": {
+          "label": "Map files without an area",
+          "purpose": "Downloaded map files that no area uses any more. A new area of the same region would use them again."
+        },
+        "filtered": {
+          "label": "Filtered map files",
+          "purpose": "Copies of the map files prepared for the import. A later import recreates them when needed."
+        },
+        "extract": {
+          "label": "Rectangle area extracts",
+          "purpose": "Data of the rectangle areas cut from the map files. They are deleted with their area."
+        },
+        "part": {
+          "label": "Incomplete downloads",
+          "purpose": "Downloads that are running or were aborted. The next run cleans up aborted ones."
+        },
+        "patched": {
+          "label": "Update intermediate states",
+          "purpose": "Created while a map file is updated. The next run cleans up leftovers."
+        },
+        "segment_build": {
+          "label": "Segment build files",
+          "purpose": "Created when this server builds routing segments itself. The next run cleans up leftovers."
+        },
+        "landmark_checkpoint": {
+          "label": "Landmark checkpoints",
+          "purpose": "Let an interrupted landmark calculation continue. The next run cleans up leftovers."
+        },
+        "tile_temp": {
+          "label": "Unfinished routing tiles",
+          "purpose": "Routing tiles whose build was interrupted. The next run cleans them up."
+        },
+        "dem_source": {
+          "label": "Elevation source files",
+          "purpose": "The elevation data was imported into the database from these files. Without them the elevation data cannot be imported into the database again later."
+        }
+      },
+      "cellsTitle": "Delete {{kind}}?",
+      "cellsMessage_one": "{{count}} cell ({{size}}) is deleted in the next run. No area needs it; an area that needs it later downloads or builds it again.",
+      "cellsMessage_other": "{{count}} cells ({{size}}) are deleted in the next run. No area needs them; an area that needs them later downloads or builds them again.",
+      "cellList": "Cells",
+      "elevationWarning": "Elevation correction uses elevation data everywhere, not only in areas. Activities in this section can no longer be corrected with this data afterwards.",
+      "intermediateTitle": "Delete {{label}}?",
+      "intermediateMessage_one": "{{count}} file ({{size}}) is deleted in the next run.",
+      "intermediateMessage_other": "{{count}} files ({{size}}) are deleted in the next run.",
+      "demSourceWarning": "Afterwards the elevation data cannot be imported into the database again without downloading the source files again.",
+      "confirm": "Delete",
+      "requested": "Deletion requested. It happens in the next run.",
+      "errors": {
+        "invalid_cell": "The cell {{cell}} is invalid.",
+        "wrong_kind": "The cell {{cell}} belongs to a different kind of data.",
+        "no_row": "The cell {{cell}} no longer exists. The list is reloaded.",
+        "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
+        "confirm_required": "Deleting must be confirmed.",
+        "listing_changed_one": "The files have changed: there is now {{count}} file ({{size}}). Confirm again to delete it.",
+        "listing_changed_other": "The files have changed: there are now {{count}} files ({{size}}). Confirm again to delete them.",
+        "nothing_to_delete": "There are no files of this kind any more. The list is reloaded."
+      },
+      "skipped_desired_one": "One cell was not deleted because an area needs it now: {{cells}}",
+      "skipped_desired_other": "{{count}} cells were not deleted because an area needs them now: {{cells}}",
+      "files_kept_one": "One cell could not be deleted; the next run tries again: {{cells}}",
+      "files_kept_other": "{{count}} cells could not be deleted; the next run tries again: {{cells}}",
+      "intermediate_kept_zero": "{{kind}}: the directory is missing or not configured, so nothing was deleted. The deletion request stays; the next run tries again.",
+      "intermediate_kept_one": "{{kind}}: one file could not be deleted; the next run tries again.",
+      "intermediate_kept_other": "{{kind}}: {{count}} files could not be deleted; the next run tries again.",
+      "intermediate_changed_zero": "{{kind}}: deletion done. Confirmed files that are needed again or were already gone were left untouched.",
+      "intermediate_changed_one": "{{kind}}: deletion done as far as confirmed. One file ({{size}}) appeared after your confirmation and stays; delete it again if needed.",
+      "intermediate_changed_other": "{{kind}}: deletion done as far as confirmed. {{count}} files ({{size}}) appeared after your confirmation and stay; delete them again if needed.",
+      "requestedGroup": "Deletion requested ({{time}}); the next run deletes these cells",
+      "requestedSome_one": "Deletion requested for {{count}} of {{total}} cells ({{time}})",
+      "requestedSome_other": "Deletion requested for {{count}} of {{total}} cells ({{time}})",
+      "requestedFiles_one": "Deletion requested ({{time}}) for {{count}} file ({{size}}); the next run deletes only this one",
+      "requestedFiles_other": "Deletion requested ({{time}}) for {{count}} files ({{size}}); the next run deletes only these",
+      "withdraw": "Withdraw deletion",
+      "withdrawGroupLabel_one": "{{kind}}: withdraw the deletion of {{count}} cell",
+      "withdrawGroupLabel_other": "{{kind}}: withdraw the deletion of {{count}} cells",
+      "withdrawIntermediateLabel": "{{label}}: withdraw deletion",
+      "withdrawn": "Deletion withdrawn.",
+      "withdrawFailed": "The deletion could not be withdrawn",
+      "withdrawnNothing": "Nothing withdrawn: the deletion had already been carried out or was no longer requested.",
+      "withdrawnPartly_one": "Deletion withdrawn for {{count}} of {{total}} cells. The others had already been deleted or were no longer requested.",
+      "withdrawnPartly_other": "Deletion withdrawn for {{count}} of {{total}} cells. The others had already been deleted or were no longer requested."
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Rebuild derived data",
+      "rebuildHint": "When outdated routing and surroundings data is rebuilt. Change the time of the monthly run under Tasks.",
+      "rebuild": {
+        "manual": "Manually only",
+        "monthly": "Monthly",
+        "with_updates": "With every map data update"
+      },
+      "modeLabel": "Routing segments",
+      "mode": {
+        "download": "Download",
+        "build": "Build on this server"
+      },
+      "notOffered": "{{label}} (no longer offered)",
+      "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
+      "buildUnavailable": "No instance running the map work can build routing segments at the moment. Until one can, building the segments fails; the existing segments stay. Switch to “Download” to load segments instead.",
+      "buildNeedsMapData_one": "The area {{areas}} has “Route planning (BRouter)” without map data. Segments built here are made from the areas' map data: add map data to the area first, or remove “Route planning (BRouter)” from it.",
+      "buildNeedsMapData_other": "These areas have “Route planning (BRouter)” without map data: {{areas}}. Segments built here are made from the areas' map data: add map data to them first, or remove “Route planning (BRouter)” from them.",
+      "combinationHint": "“With every map data update” works only with downloaded routing segments: with segments built on this server, the weekly update would take too long for one night.",
+      "saved": "Settings for derived data saved",
+      "saveFailed": "Settings for derived data could not be saved"
+    },
+    "suggestions": {
+      "title": "Suggestions from activities",
+      "description": "Countries where activities start outside every area with map data. Other users' activities only count from three people on; where exactly they are stays hidden.",
+      "loading": "Calculating suggestions …",
+      "empty": "All activities start in areas with map data.",
+      "loadError": "The suggestions could not be loaded.",
+      "timeout": "Calculating the suggestions took too long. Try again in a few minutes.",
+      "own_one": "{{count}} own activity",
+      "own_other": "{{count}} own activities",
+      "others_one": "Activities of {{count}} other user",
+      "others_other": "Activities of {{count}} other users",
+      "areaWithoutMapData": "Exists as an area without map data.",
+      "addCountry": "Add country",
+      "aroundOwn": "Section around my activities",
+      "rectName": "{{region}} (section)",
+      "addCountryFor": "{{region}}: Add country",
+      "aroundOwnFor": "{{region}}: Section around my activities",
+      "editFeaturesFor": "{{region}}: Change functions"
+    },
+    "planned": {
+      "line": "from {{date}}: {{change}}",
+      "listLabel": "Planned changes",
+      "discard": "Discard",
+      "discardLabel": "Discard the change planned for {{date}}",
+      "discarded": "Planned change discarded.",
+      "change": {
+        "delete": "remove the area",
+        "add": "add {{features}}",
+        "remove": "remove {{features}}",
+        "autoUpdateOn": "turn automatic updates on",
+        "autoUpdateOff": "turn automatic updates off"
+      },
+      "dialogTitle": "Plan a change – {{label}}",
+      "intro": "The change is made on a later day, for example at the end of a trip. Until then you can discard it in the area's row.",
+      "date": "Day",
+      "dateHintZone": "The change is made at the start of the day (00:00, time zone {{zone}}).",
+      "dateInvalid": "Choose a day from {{date}} on.",
+      "kind": "What should change?",
+      "kindDelete": "Remove the area",
+      "noFeatureLeft": "Choose at least one function. To remove the whole area, choose “Remove the area”.",
+      "summary": "On {{date}}: {{change}}",
+      "nothing": "Choose what should change.",
+      "submit": "Plan change",
+      "submitConfirm": "Plan change …",
+      "saved": "Change planned for {{date}}.",
+      "deleteConfirm": {
+        "title": "Remove {{label}} on {{date}}?",
+        "confirm": "Plan removal on {{date}}"
+      },
+      "removeOSMConfirm": {
+        "title": "Delete the map data of {{label}} on {{date}}?",
+        "confirm": "Plan deletion on {{date}}"
+      },
+      "todayState": "The details about the files describe the state of today.",
+      "addAndRemoveConfirm": "Add and plan removal on {{date}}",
+      "lineWaiting": "from {{date}}: {{change}} – waiting to run",
+      "discardFailed": "Planned change not discarded"
+    },
+    "prefillInvalid": "The section from the link is invalid. Add the area with “Add region”.",
+    "actionErrors": {
+      "rebuild_outdated": {
+        "area_working": "The area is being applied right now. Rebuild the outdated cells after this run.",
+        "area_deleting": "The area is being removed; its cells are no longer rebuilt.",
+        "nothing_to_build": "The area has no data that is rebuilt: neither surroundings data nor routing data."
+      }
+    },
+    "landmarks": {
+      "label": "Routing landmarks:",
+      "current": "current, computed on {{time}}.",
+      "currentNoTime": "current.",
+      "outdated": "outdated because routing data changed. An automatic run in the maintenance window computes them again.",
+      "failedNext_one": "Computing them failed. The next run tries again.",
+      "failedNext_other": "Computing them failed {{count}} times in a row. The next run tries again; check the server log.",
+      "failedRetry_one": "Computing them failed. The next attempt follows no earlier than {{time}}.",
+      "failedRetry_other": "Computing them failed {{count}} times in a row. The next attempt follows no earlier than {{time}}; check the server log.",
+      "stopped": "Computing them was interrupted. The next run continues it."
+    },
+    "prefillFeatureNotOffered_one": "This server does not offer the function “{{features}}”. A new area therefore does not provide its data.",
+    "prefillFeatureNotOffered_other": "This server does not offer these functions: {{features}}. A new area therefore does not provide their data.",
+    "requests": {
+      "rectangle": "Section",
+      "bboxText": "from {{minLon}}, {{minLat}} to {{maxLon}}, {{maxLat}} (longitude, latitude)",
+      "status": {
+        "pending": "Open",
+        "approved": "Approved",
+        "declined": "Declined"
+      },
+      "button": "Request an area",
+      "section": {
+        "title": "Request an area",
+        "description": "Missing an area for your analyses or route planning? Ask the admins of this server for it. They decide and set the area up.",
+        "pendingCount": "Open requests: {{pending}} of {{max}}",
+        "limitReached": "You have {{max}} open requests. Withdraw one or wait for the admins to decide before you make another.",
+        "disabled": "New requests are currently turned off on this server.",
+        "listTitle": "Your requests",
+        "loadError": "The requests could not be loaded."
+      },
+      "list": {
+        "createdAt": "Requested on {{date}}",
+        "decidedAt": "Decided on {{date}}",
+        "features": "Functions: {{features}}",
+        "yourNote": "Your note: {{note}}",
+        "decisionNote": "Note from the admins: {{note}}",
+        "approvedPreparing": "The area \"{{label}}\" is being set up.",
+        "approvedReady": "The area \"{{label}}\" is set up.",
+        "approvedFailed": "The area \"{{label}}\" could not be set up. The admins can try again; contact them if needed.",
+        "approvedNoArea": "The admins approved the request.",
+        "withdraw": "Withdraw",
+        "withdrawLabel": "Withdraw the request for {{name}}",
+        "withdrawn": "Request withdrawn",
+        "withdrawFailed": "The request could not be withdrawn."
+      },
+      "dialog": {
+        "title": "Request an area",
+        "intro": "Choose a region from the list or draw the section you need geodata for. The admins decide on it, and you will get a notification.",
+        "note": "Note for the admins (optional)",
+        "notePlaceholder": "What do you need the data for?",
+        "noteHint": "Only the admins see the section and the note.",
+        "submit": "Send request",
+        "sent": "Request sent",
+        "sentMessage": "You will get a notification as soon as the admins have decided.",
+        "installed": "already an area",
+        "present": "This area already has: {{features}}. Request at least one function that is still missing."
+      },
+      "errors": {
+        "limit": "You already have {{max}} open requests. Withdraw one or wait for the admins to decide.",
+        "duplicate": "You already have an open request for this region or section.",
+        "featuresAvailable": "This area already has everything you requested: {{features}}. Choose a function that is still missing.",
+        "rate": "You have made a lot of requests in the last 24 hours. Try again later.",
+        "disabled": "New requests are currently turned off on this server.",
+        "notFound": "The request no longer exists.",
+        "notPending": "The request has been decided or withdrawn in the meantime.",
+        "areaNotFound": "This area no longer exists or is being removed. Choose another one.",
+        "noteTooLong": "The note is too long. It may have at most {{max}} characters."
+      },
+      "admin": {
+        "title": "Requests from users",
+        "description": "Users can request areas. When you approve a request, you create the matching area or extend an existing one.",
+        "enabledLabel": "Users may request areas",
+        "enabledHint": "When this is off, there is no \"Request an area\" button. Open requests stay as they are.",
+        "enabledSaveFailed": "The setting could not be saved.",
+        "filter": "Show",
+        "filterOptions": {
+          "pending": "Open",
+          "approved": "Approved",
+          "declined": "Declined",
+          "all": "All"
+        },
+        "empty": "No requests in this view.",
+        "loadMore": "Load more",
+        "loadError": "The requests could not be loaded.",
+        "requester": "From {{user}}",
+        "requesterDeleted": "{{user}} (account deleted)",
+        "requestedAt": "on {{date}}",
+        "note": "Note: {{note}}",
+        "approve": "Approve",
+        "approveLabel": "Approve the request from {{user}}",
+        "edit": "Edit area",
+        "editLabel": "Edit the area for the request from {{user}}",
+        "link": "Link to an area",
+        "linkLabel": "Link the request from {{user}} to an area",
+        "decline": "Decline",
+        "declineLabel": "Decline the request from {{user}}",
+        "declineTitle": "Decline request",
+        "declineMessage": "The request from {{user}} for {{name}} will be declined. Nothing is created.",
+        "declineMessageRectangle": "The request from {{user}} for the section will be declined. Nothing is created.",
+        "declineNote": "Note for {{user}} (optional)",
+        "declineNoteHint": "The note appears in the request and in the notification.",
+        "declineConfirm": "Decline",
+        "declined": "Request declined",
+        "linkTitle": "Link to an existing area",
+        "linkMessage": "Approves the request from {{user}} without creating an area: choose the area that already covers it.",
+        "linkArea": "Area",
+        "linkChoose": "Choose an area",
+        "linkNone": "There is no area yet that the request could be linked to.",
+        "linkNote": "Note for {{user}} (optional)",
+        "linkConfirm": "Link and approve",
+        "linked": "Request approved",
+        "decidedWithArea": "Approved, area \"{{label}}\"",
+        "decidedNoArea": "Approved",
+        "declinedNote": "Note: {{note}}",
+        "gone": "The request has been decided or withdrawn in the meantime. The list is up to date.",
+        "goneNothingCreated": "The request has been decided or withdrawn in the meantime. No area was created.",
+        "goneAreaSaved": "The area is saved. The request was decided or withdrawn meanwhile and is not linked.",
+        "linkFailedAreaSaved": "The area is saved, but the request could not be linked.",
+        "rectangleInvalid": "The requested section is not allowed for an area. Decline the request, or create a suitable area with \"Add region\" and link the request to it.",
+        "needsSetup": "Areas cannot be created right now."
+      }
+    }
+  },
+  "workshopTasks": {
+    "title": "Scheduled tasks",
+    "description": "Your scheduled reprocessing and its runs. Plan new ones under “Reprocess”.",
+    "empty": "You have nothing scheduled yet. Under “Reprocess” you can plan reprocessing once or regularly.",
+    "nextRun": "Next run",
+    "lastRun": "Last run",
+    "history": "History",
+    "runNow": "Run now",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this scheduled task? It will no longer run.",
+    "deleteTitle": "Delete scheduled task?",
+    "deleteFor": "Delete: {{name}}",
+    "deleted": "Scheduled task deleted",
+    "deleteFailed": "Delete failed",
+    "schedules": "Schedules",
+    "openReprocess": "Go to “Reprocess”",
+    "progress": "{{current}} of {{total}}",
+    "covers": {
+      "all": "All activities",
+      "selection_one": "{{count}} selected activity",
+      "selection_other": "{{count}} selected activities",
+      "after": "from {{date}}",
+      "before": "until {{date}}",
+      "allScopes": "all analyses",
+      "scope": "Scope: {{scopes}}"
+    },
+    "afterMapUpdates": {
+      "label": "Reprocess affected activities after map data updates",
+      "hint": "When the server loads new map data, your activities in the changed areas are reprocessed from their original files, at most once a day. Only the map-related analyses are renewed, such as summits, places and path surfaces. With many activities this can take a while.",
+      "saveFailed": "The setting could not be saved.",
+      "lastRunTime": "Last run: {{time}}",
+      "lastRunStatus": "Last run: {{time}} · {{status}}"
+    },
+    "errors": {
+      "schedule_limit": "You have reached the maximum number of scheduled tasks. Delete one before you plan a new one.",
+      "schedule_limit_one": "You can schedule at most {{count}} task. Delete it before you plan a new one.",
+      "schedule_limit_other": "You can schedule at most {{count}} tasks. Delete one before you plan a new one.",
+      "interval_below_minimum": "This rhythm is too short. Choose weekly or monthly, for example.",
+      "interval_below_minimum_one": "This rhythm is too short. There must be at least {{count}} day between two runs.",
+      "interval_below_minimum_other": "This rhythm is too short. There must be at least {{count}} days between two runs, for example weekly or monthly.",
+      "once_too_close": "This time is too close to another run of this task. Choose a later one.",
+      "once_too_close_one": "This time is too close to another run of this task. Keep at least {{count}} hour apart.",
+      "once_too_close_other": "This time is too close to another run of this task. Keep at least {{count}} hours apart.",
+      "event_schedule_exists": "Reprocessing after map data updates already exists. The page has been refreshed.",
+      "rate_limited": "This task ran only recently. Please try again later."
+    }
   }
 }

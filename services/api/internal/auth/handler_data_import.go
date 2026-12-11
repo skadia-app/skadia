@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -65,70 +64,46 @@ func isValidImportPath(path string) bool {
 	return strings.HasPrefix(cleaned, os.TempDir()) && strings.Contains(filepath.Base(cleaned), "skadia-import-")
 }
 
-var staleImportCleanupOnce sync.Once
-
-// startStaleImportCleanup runs the stale import job cleanup every 5 minutes.
-// Safe to call multiple times — only starts once.
-func (h *Handler) startStaleImportCleanup() {
-	staleImportCleanupOnce.Do(func() {
-		go func() {
-			ticker := time.NewTicker(5 * time.Minute)
-			defer ticker.Stop()
-			// Run once immediately at startup.
-			h.cleanupStaleImportJobs(h.shutdownCtx)
-			for {
-				select {
-				case <-h.shutdownCtx.Done():
-					return
-				case <-ticker.C:
-					h.cleanupStaleImportJobs(h.shutdownCtx)
-				}
-			}
-		}()
-	})
-}
-
-// cleanupStaleImportJobs removes files and marks stale import jobs as failed.
-// Called periodically by the background timer started via startStaleImportCleanup.
+// cleanupStaleImportJobs is the import part of RunGDPRArtifactMaintenance
+// (database and object-store work only; local temp files belong to
+// RunLocalTransferFileCleanup on the instance that wrote them):
 //
-// Two cleanup classes:
-//
-//  1. STALE: queued/running jobs that have not made progress in >30 min are
-//     marked as 'failed' (their pod must have crashed). Their tmp file (if
-//     any) is deleted.
-//
-//  2. EXPIRED: completed/failed jobs whose tmp file is older than 25 hours
-//     are deleted. The in-process cleanup goroutine started by runImportJob
-//     would normally do this, but is lost on pod-restart — without this
-//     fallback the file leaks indefinitely.
-func (h *Handler) cleanupStaleImportJobs(ctx context.Context) {
+//  1. STALE: queued/running jobs (and uploads without multipart state) that
+//     have not made progress in >30 min and whose owner is gone (no worker
+//     id or no live worker, see staleTransferOwnerGoneSQL) are marked as
+//     failed; their staged objects are deleted.
+//  2. EXPIRED: completed/failed jobs older than 25 hours lose their legacy
+//     file_path when no live instance owns the file, and their staged
+//     objects.
+//  3. Expired multipart uploads and failed imports without metadata release
+//     their storage.
+func (h *Handler) cleanupStaleImportJobs(ctx context.Context) error {
 	pool := h.DB.Pool
+	var errs []error
 
 	// Class 1: stale running/queued
 	staleRows, err := pool.Query(ctx,
-		`SELECT id, user_id, COALESCE(metadata->>'file_path', '') FROM background_jobs
+		`SELECT id, user_id FROM background_jobs
 		 WHERE job_type = 'data_import'
 		   AND updated_at < NOW() - INTERVAL '30 minutes'
 		   AND (
 		     status IN ('queued','running')
 		     OR (status = 'uploading' AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'import_upload'))
-		   )`)
+		   )
+		   AND `+staleTransferOwnerGoneSQL)
 	if err != nil {
-		slog.Error("data import cleanup: query stale jobs failed", "error", err)
+		errs = append(errs, fmt.Errorf("data import cleanup: query stale jobs: %w", err))
 	} else {
-		type staleImport struct{ id, userID, path string }
+		type staleImport struct{ id, userID string }
 		var staleImports []staleImport
 		for staleRows.Next() {
 			var e staleImport
-			if staleRows.Scan(&e.id, &e.userID, &e.path) == nil {
+			if staleRows.Scan(&e.id, &e.userID) == nil {
 				staleImports = append(staleImports, e)
 			}
 		}
 		staleRows.Close()
 		for _, e := range staleImports {
-			if e.path != "" && isValidImportPath(e.path) {
-				os.Remove(e.path)
-			}
 			if h.ArtifactStore == nil {
 				continue
 			}
@@ -142,46 +117,28 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) {
 	}
 
 	if _, err := pool.Exec(ctx,
-		`UPDATE background_jobs SET status = 'failed', error = 'stale: pod crash', updated_at = NOW()
+		`UPDATE background_jobs SET status = 'failed', error = 'stale: pod crash', updated_at = NOW(),
+		        metadata = `+dropUnownedFilePathSQL+`
 		 WHERE job_type = 'data_import'
 		   AND updated_at < NOW() - INTERVAL '30 minutes'
 		   AND (
 		     status IN ('queued','running')
 		     OR (status = 'uploading' AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'import_upload'))
-		   )`); err != nil {
-		slog.Error("data import cleanup: update stale jobs failed", "error", err)
+		   )
+		   AND `+staleTransferOwnerGoneSQL); err != nil {
+		errs = append(errs, fmt.Errorf("data import cleanup: update stale jobs: %w", err))
 	}
 
-	// Class 2: expired completed/failed jobs (file leaked because the
-	// in-process cleanup goroutine was lost on pod-restart).
-	expiredRows, err := pool.Query(ctx,
-		`SELECT id, metadata->>'file_path' FROM background_jobs
+	// Class 2: expired completed/failed jobs whose legacy local file belongs
+	// to no live instance. The file itself is removed by the temp dir sweep
+	// of RunLocalTransferFileCleanup.
+	if _, err := pool.Exec(ctx,
+		`UPDATE background_jobs SET metadata = metadata - 'file_path'
 		 WHERE job_type = 'data_import' AND status IN ('completed','failed')
-		 AND updated_at < NOW() - INTERVAL '25 hours'
-		 AND metadata->>'file_path' IS NOT NULL`)
-	if err != nil {
-		slog.Error("data import cleanup: query expired jobs failed", "error", err)
-		return
-	}
-	type expired struct{ id, path string }
-	var expiredJobs []expired
-	for expiredRows.Next() {
-		var e expired
-		if err := expiredRows.Scan(&e.id, &e.path); err == nil && e.path != "" {
-			expiredJobs = append(expiredJobs, e)
-		}
-	}
-	expiredRows.Close()
-
-	for _, e := range expiredJobs {
-		if isValidImportPath(e.path) {
-			os.Remove(e.path)
-		}
-		// Strip file_path from metadata so we don't keep retrying.
-		if _, err := pool.Exec(ctx,
-			`UPDATE background_jobs SET metadata = metadata - 'file_path' WHERE id = $1`, e.id); err != nil {
-			slog.Warn("data import cleanup: clear file_path failed", "job_id", e.id, "error", err)
-		}
+		   AND updated_at < NOW() - INTERVAL '25 hours'
+		   AND metadata->>'file_path' IS NOT NULL
+		   AND `+fileOwnerGoneSQL); err != nil {
+		errs = append(errs, fmt.Errorf("data import cleanup: clear expired file paths: %w", err))
 	}
 
 	expiredArtifactRows, err := pool.Query(ctx,
@@ -192,7 +149,7 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) {
 		   AND metadata ? 'artifact'
 		   AND updated_at < NOW() - INTERVAL '25 hours'`)
 	if err != nil {
-		slog.Error("data import cleanup: query expired artifact jobs failed", "error", err)
+		errs = append(errs, fmt.Errorf("data import cleanup: query expired artifact jobs: %w", err))
 	} else {
 		type expiredArtifact struct{ id, userID string }
 		var artifactJobs []expiredArtifact
@@ -237,8 +194,8 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) {
 		  AND status = 'uploading'
 		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz < NOW()`)
 	if err != nil {
-		slog.Error("data import cleanup: query expired multipart uploads failed", "error", err)
-		return
+		errs = append(errs, fmt.Errorf("data import cleanup: query expired multipart uploads: %w", err))
+		return errors.Join(errs...)
 	}
 	type expiredUpload struct{ id, userID string }
 	var uploads []expiredUpload
@@ -268,6 +225,7 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) {
 		}
 	}
 	h.cleanupFailedImportArtifactsWithoutMetadata(ctx)
+	return errors.Join(errs...)
 }
 
 func (h *Handler) cleanupFailedImportArtifactsWithoutMetadata(ctx context.Context) {
@@ -316,9 +274,6 @@ func (h *Handler) cleanupFailedImportArtifactsWithoutMetadata(ctx context.Contex
 func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
 	ctx := r.Context()
-
-	// Ensure the background stale-job cleanup timer is running (starts once per process).
-	h.startStaleImportCleanup()
 
 	// Limit request body to 4 GB.
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<30)
@@ -545,7 +500,6 @@ func buildImportUploadMetadata(artifact gdprartifacts.Artifact, ref gdprartifact
 func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
 	ctx := r.Context()
-	h.startStaleImportCleanup()
 	if h.ArtifactStore == nil {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return

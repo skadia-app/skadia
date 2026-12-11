@@ -3,6 +3,7 @@ import type { Tag } from './tags'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
 import type { ModifierFilters } from '@/lib/sportPredicates'
+import { setGeodataVersion } from '@/lib/mapRequestTransform'
 
 export type { RouteSubSegment }
 
@@ -192,7 +193,9 @@ export interface Capabilities {
   route_suggestion?: boolean
   ml_service?: boolean
   import_path_enabled?: boolean
-  [k: string]: boolean | string | Record<string, CapabilityFeatureState | undefined> | undefined
+  /** Counter raised by every change of geodata files or map data tables; cache key for tile requests. */
+  geodata_version?: number
+  [k: string]: boolean | string | number | Record<string, CapabilityFeatureState | undefined> | undefined
 }
 
 export interface CapabilityFeatureState {
@@ -373,7 +376,9 @@ export interface BRouterRequest {
 // === Capabilities ===
 
 export async function getCapabilities(): Promise<Capabilities> {
-  return apiClient('/capabilities')
+  const caps = await apiClient<Capabilities>('/capabilities')
+  setGeodataVersion(caps.geodata_version)
+  return caps
 }
 
 // === Routes CRUD ===

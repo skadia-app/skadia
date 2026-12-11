@@ -31,15 +31,27 @@ type FCOVHeader struct {
 }
 
 // WriteFCOV writes header + data to path. Creates parent directories.
+//
+// The file is written to a temporary file in the target directory and renamed
+// over path: readers that mapped the old file keep a valid mapping of the old
+// contents, and a stopped write never leaves a truncated file at path.
 func WriteFCOV(path string, h FCOVHeader, data []uint8) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
 
 	if err := binary.Write(f, binary.LittleEndian, &h); err != nil {
 		return fmt.Errorf("fcov: write header: %w", err)
@@ -47,7 +59,20 @@ func WriteFCOV(path string, h FCOVHeader, data []uint8) error {
 	if _, err := f.Write(data); err != nil {
 		return fmt.Errorf("fcov: write data: %w", err)
 	}
-	return f.Sync()
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("fcov: sync: %w", err)
+	}
+	if err := f.Chmod(0644); err != nil {
+		return fmt.Errorf("fcov: chmod: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("fcov: close: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("fcov: rename: %w", err)
+	}
+	ok = true
+	return nil
 }
 
 // ReadFCOV reads header + data from path (regular file I/O, no mmap).
@@ -114,14 +139,16 @@ func mmapFCOVFile(f *os.File, label string) (FCOVHeader, []byte, func(), error) 
 
 	fullData, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()),
 		syscall.PROT_READ, syscall.MAP_SHARED)
+	// The mapping stays valid after the file is closed: no descriptor is
+	// held for the lifetime of the mapping (readers keep many mappings, and
+	// retired ones for a while).
+	f.Close()
 	if err != nil {
-		f.Close()
 		return FCOVHeader{}, nil, nil, fmt.Errorf("fcov: mmap %s: %w", label, err)
 	}
 
 	cleanup := func() {
 		syscall.Munmap(fullData)
-		f.Close()
 	}
 
 	if len(fullData) < fcovHeaderSize {

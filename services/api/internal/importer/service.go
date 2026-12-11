@@ -85,9 +85,10 @@ type Service struct {
 	// avoid circular imports. Optional (nil is safe – the step is skipped).
 	SegmentMatcher SegmentMatcherFunc
 
-	// GraphReader provides tile-level graph access for surface enrichment.
-	// Optional — nil when no tiles are loaded.
-	GraphReader routing.GraphReader
+	// GraphReader returns the tile-level graph for surface enrichment, read
+	// per import because routing tiles may appear or change while the
+	// process runs. Optional — nil, or a nil result when no tiles are loaded.
+	GraphReader func() routing.GraphReader
 
 	// PMC is the PMC service used to immediately compute TSS after import.
 	// Optional — nil is safe; TSS will be populated on the next recompute.
@@ -372,7 +373,7 @@ func (s *Service) PostProcess(
 	// RunStreamEnrichment is called explicitly in Phase 2 after g.Wait().
 	// skipGeo=true: activity_tracks is written in Phase 1 (InsertTrack).
 	// RunGeoAndPublishStage2 is called explicitly in Phase 2 after g.Wait().
-	enrichment.RunStage1(ctx, s.DB, userID, activityID, data, s.Stage2ReadyPublisher, true, true, s.GraphReader, true, s.Stage1Deps)
+	enrichment.RunStage1(ctx, s.DB, userID, activityID, data, s.Stage2ReadyPublisher, true, true, s.graphReader(), true, s.Stage1Deps)
 
 	if allRules, err := s.DB.ListRules(ctx, userID); err == nil {
 		if rulesErr := automation.ApplyRulesToActivity(ctx, s.DB, activityID, userID, allRules, "on_import"); rulesErr != nil {
@@ -690,7 +691,7 @@ func (s *Service) PostProcess(
 	// Geo-Enrichment + Stage-2 NATS event run AFTER InsertTrack (Phase 1) because
 	// all geo queries read from activity_tracks.track_full.
 	// For non-GPS activities, geo queries are skipped internally but Stage-2 NATS event (embeddings) is still published.
-	enrichment.RunGeoAndPublishStage2(ctx, s.DB, userID, activityID, data.HasGPS, data.SportType, data.IsVirtual, s.Stage2ReadyPublisher, s.GraphReader)
+	enrichment.RunGeoAndPublishStage2(ctx, s.DB, userID, activityID, data.HasGPS, data.SportType, data.IsVirtual, s.Stage2ReadyPublisher, s.graphReader())
 	if err := s.DB.RefreshActivityVisitedCountries(ctx, activityID); err != nil {
 		slog.Warn("postprocess: refresh visited countries failed", "activity_id", activityID, "error", err)
 	}
@@ -1241,4 +1242,12 @@ func (s *Service) compareStreamRichness(ctx context.Context, newData *model.Acti
 	}
 
 	return newCount - existingCount
+}
+
+// graphReader returns the current tile graph, nil when none is loaded.
+func (s *Service) graphReader() routing.GraphReader {
+	if s.GraphReader == nil {
+		return nil
+	}
+	return s.GraphReader()
 }
