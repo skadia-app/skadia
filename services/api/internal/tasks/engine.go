@@ -90,6 +90,10 @@ type EngineTiming struct {
 	StartRecent     time.Duration // 10 min: RunAtStart skipped when the last run is younger
 	ProgressEvery   time.Duration // 1 s: progress write throttle
 	StatementTO     time.Duration // 15 s: timeout of single engine statements
+	// ReapSettle is how long the reaper waits after this worker's
+	// heartbeat (re)started before it judges other workers: default
+	// Heartbeat + StatementTO + 0.5 s; negative = no wait (tests).
+	ReapSettle time.Duration
 }
 
 func (t *EngineTiming) applyDefaults() {
@@ -120,6 +124,14 @@ func (t *EngineTiming) applyDefaults() {
 	def(&t.StartRecent, 10*time.Minute)
 	def(&t.ProgressEvery, time.Second)
 	def(&t.StatementTO, 15*time.Second)
+	// A peer's heartbeat attempt that started while the database was
+	// unreachable can take up to StatementTO to fail, and the peer then
+	// sleeps one Heartbeat before it tries again.
+	if t.ReapSettle < 0 {
+		t.ReapSettle = 0
+	} else if t.ReapSettle == 0 {
+		t.ReapSettle = t.Heartbeat + t.StatementTO + reapDueSlack
+	}
 }
 
 // Config configures an Engine.
@@ -243,7 +255,10 @@ type Engine struct {
 	fenced     atomic.Bool
 	peersKnown atomic.Bool
 	lastHB     atomic.Int64 // unix nanos (local clock) at which the last successful heartbeat was sent
-	hbStarted  atomic.Bool
+	// hbSince is the sending time (unix nanos, local clock) of the first
+	// heartbeat of the current run of successful ones; 0 after a failure.
+	hbSince   atomic.Int64
+	hbStarted atomic.Bool
 	// clockOffset is the database clock minus the local clock in
 	// nanoseconds, measured at every heartbeat (dbNow).
 	clockOffset atomic.Int64
@@ -371,6 +386,7 @@ func (e *Engine) RegisterWorker(ctx context.Context) error {
 		return fmt.Errorf("tasks: register worker: %w", err)
 	}
 	e.noteHeartbeat(sent, e.now(), dbNow)
+	e.hbSince.CompareAndSwap(0, sent.UnixNano())
 	e.registered.Store(true)
 	if !e.cfg.manualHeartbeat && e.hbStarted.CompareAndSwap(false, true) {
 		e.hbWG.Go(e.heartbeatLoop)

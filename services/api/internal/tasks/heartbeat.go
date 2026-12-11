@@ -106,11 +106,15 @@ func (e *Engine) heartbeatOnce(ctx context.Context) {
 	dbNow, err := e.heartbeat(ctx)
 	if err == nil {
 		e.noteHeartbeat(sent, e.now(), dbNow)
+		e.hbSince.CompareAndSwap(0, sent.UnixNano())
 		if e.fenced.CompareAndSwap(true, false) {
 			slog.Info("tasks: heartbeat recovered, claiming resumes", "worker_id", e.cfg.WorkerID)
 		}
 		return
 	}
+	// Peers may have missed their heartbeats for the same reason: the
+	// reaper waits until this worker's heartbeat has settled again.
+	e.hbSince.Store(0)
 	if ctx.Err() != nil {
 		return
 	}

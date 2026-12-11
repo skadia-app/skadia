@@ -175,7 +175,8 @@ func startTestEngine(t *testing.T, pool *pgxpool.Pool, cat *tasks.Catalog, hooks
 		Catalog:     cat,
 		Spawner:     mgr,
 		Metrics:     observability.NewTaskMetrics(prometheus.NewRegistry()),
-		Timing:      tasks.EngineTiming{Reaper: time.Hour, Heartbeat: time.Hour, Claim: time.Hour, StatementTO: 10 * time.Second},
+		Timing: tasks.EngineTiming{Reaper: time.Hour, Heartbeat: time.Hour, Claim: time.Hour, StatementTO: 10 * time.Second,
+			ReapSettle: -1}, // tests reap right after the registration
 	}, hooks)
 	if err != nil {
 		t.Fatalf("tasks.New: %v", err)
