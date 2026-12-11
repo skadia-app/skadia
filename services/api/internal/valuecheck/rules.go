@@ -305,7 +305,8 @@ const (
 // file distance with, like for like. Without lift distance it is the gross
 // distance. With known inclusion it is the gross or the net distance. With
 // unknown inclusion it is both: a soft rule then fires only when it fires
-// against both, so the inclusion question alone can never raise it.
+// against both on the same side (softDiffersAll), so the inclusion
+// question alone can never raise it.
 func distanceRefs(gross, liftM float64, inc LiftInclusion) []float64 {
 	if liftM <= 0 {
 		return []float64{gross}
@@ -321,13 +322,24 @@ func distanceRefs(gross, liftM float64, inc LiftInclusion) []float64 {
 	}
 }
 
+// softDiffersAll reports whether file differs from every reference
+// (distanceRefs) by the soft margins, all on the same side: above all of
+// them or below all of them. A file between the references (with unknown
+// lift inclusion: between the distance without and with lifts) is the open
+// inclusion question itself, never a hint. No reference never fires.
 func softDiffersAll(file float64, refs []float64, rel, abs float64) bool {
+	below, above := 0, 0
 	for _, r := range refs {
 		if !softDiffers(file, r, rel, abs) {
 			return false
 		}
+		if file < r {
+			below++
+		} else {
+			above++
+		}
 	}
-	return len(refs) > 0
+	return len(refs) > 0 && (below == 0 || above == 0)
 }
 
 // RecordingFingerprint identifies a recording for the sibling-independence
