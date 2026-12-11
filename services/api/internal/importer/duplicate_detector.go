@@ -150,7 +150,9 @@ func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID stri
 			continue
 		}
 
-		pct := GPSOverlapPercent(trackA, trackB, 50) // 50m radius
+		// Route coverage against the full polyline, so long tracks are not
+		// penalised for sparse subsampling (50 m radius).
+		pct := GPSRouteCoveragePercent(trackA, trackB, 50)
 		if pct < threshold {
 			continue
 		}
