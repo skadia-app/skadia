@@ -17,6 +17,32 @@ const reaperLockKey = "skadia.tasks.reaper"
 // the shape the frontend already shows.
 const importInterruptedMessage = "Import durch Server-Neustart unterbrochen. Bitte erneut starten."
 
+// foreignServiceJobType is the job type the ML service writes into
+// background_jobs from its own sessions. Its rows are the ML service's: it
+// ends them at its own start, the engine never does.
+const foreignServiceJobType = "photo_clip_embed"
+
+// unstampedWriterGoneSQL is true for a row (alias j) set running by an
+// unstamped session whose writer can no longer be connected: the trigger
+// recorded the writing session's login role and client address, the role is
+// the reaper's own (so pg_stat_activity shows its sessions in full), and no
+// unstamped client session of that role from that address is connected to
+// this database. A process that does not stamp its rows (a server of an
+// earlier version, a command-line run) and holds any connection keeps its
+// rows; so does every process behind a shared address (Unix socket, NAT,
+// connection pooler) while another unstamped session from there is
+// connected. The worker pool's own sessions are stamped and do not count.
+// $1 is the application_name prefix of the worker sessions.
+const unstampedWriterGoneSQL = `
+	j.worker_id IS NULL AND j.writer_role IS NOT NULL AND j.writer_role = session_user::text
+	AND NOT EXISTS (
+	    SELECT 1 FROM pg_stat_activity a
+	     WHERE a.datname = current_database()
+	       AND a.backend_type = 'client backend'
+	       AND a.usename::text = j.writer_role
+	       AND a.client_addr IS NOT DISTINCT FROM j.writer_addr
+	       AND NOT starts_with(COALESCE(a.application_name, ''), $1))`
+
 func (e *Engine) reaperLoop() {
 	ctx := e.loopsCtx
 	for {
@@ -69,16 +95,17 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 	}()
 
 	e.reapJobs(ctx)
+	e.reapUnstampedJobs(ctx)
 	e.reapImportJobs(ctx)
 	e.repairSchedules(ctx)
 	e.reapWorkerRows(ctx)
 }
 
 // reapJobs ends or takes over the running background_jobs rows of workers
-// that are not alive. Rows without a worker are never touched: rows of
-// unstamped sessions, and lease jobs (run_params set), which the stamp
-// trigger leaves unstamped because their lease decides which process runs
-// them and any process claims one whose lease is absent or expired.
+// that are not alive. Rows without a worker are left to reapUnstampedJobs;
+// lease jobs (run_params set), which the stamp trigger leaves unstamped
+// because their lease decides which process runs them and any process
+// claims one whose lease is absent or expired, are never touched.
 func (e *Engine) reapJobs(ctx context.Context) {
 	sctx, cancel := e.stmtCtx(ctx)
 	rows, err := e.pool.Query(sctx, `
@@ -205,17 +232,46 @@ func (e *Engine) takeOver(ctx context.Context, o orphanRow, job LegacyJob) {
 	}
 }
 
+// reapUnstampedJobs fails, as interrupted, the running background_jobs rows
+// set running by an unstamped session whose writer is gone
+// (unstampedWriterGoneSQL). No worker owns such a row, so none would ever end
+// it, and it would block its user's job type (idx_bg_jobs_one_running).
+// Lease jobs belong to their lease and the ML service's rows to that
+// service; both are left alone.
+func (e *Engine) reapUnstampedJobs(ctx context.Context) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	tag, err := e.pool.Exec(sctx, `
+		UPDATE background_jobs j
+		   SET status = 'failed', finished_at = now(), error = $2, updated_at = now()
+		 WHERE j.status = 'running' AND j.run_params IS NULL AND j.job_type <> $3
+		   AND `+unstampedWriterGoneSQL,
+		database.WorkerApplicationName(""), CodeInterrupted, foreignServiceJobType)
+	if err != nil {
+		slog.Warn("tasks: reaper: unstamped jobs failed", "error", err)
+		return
+	}
+	if n := tag.RowsAffected(); n > 0 {
+		e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Add(float64(n))
+		slog.Info("tasks: interrupted jobs of a gone unstamped process failed", "count", n)
+	}
+}
+
+// reapImportJobs fails the running import rows of workers that are not
+// alive, and those of gone unstamped writers (unstampedWriterGoneSQL).
 func (e *Engine) reapImportJobs(ctx context.Context) {
 	for _, table := range []string{"garmin_import_jobs", "strava_import_jobs"} {
 		sctx, cancel := e.stmtCtx(ctx)
 		tag, err := e.pool.Exec(sctx, `
 			UPDATE `+table+` j
-			   SET status = 'failed', completed_at = now(), errors = jsonb_build_array($3::text)
-			 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
-			   AND NOT EXISTS (SELECT 1 FROM task_workers w
-			                    WHERE w.worker_id = j.worker_id
-			                      AND w.heartbeat_at > now() - make_interval(secs => $2))`,
-			e.cfg.WorkerID, e.leaseSeconds(), importInterruptedMessage)
+			   SET status = 'failed', completed_at = now(), errors = jsonb_build_array($4::text)
+			 WHERE j.status = 'running'
+			   AND ((j.worker_id IS NOT NULL AND j.worker_id <> $2
+			         AND NOT EXISTS (SELECT 1 FROM task_workers w
+			                          WHERE w.worker_id = j.worker_id
+			                            AND w.heartbeat_at > now() - make_interval(secs => $3)))
+			        OR (`+unstampedWriterGoneSQL+`))`,
+			database.WorkerApplicationName(""), e.cfg.WorkerID, e.leaseSeconds(), importInterruptedMessage)
 		cancel()
 		if err != nil {
 			slog.Warn("tasks: reaper: import jobs failed", "table", table, "error", err)

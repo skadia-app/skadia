@@ -468,9 +468,51 @@ func TestEngine_CancelFlagAndConflicts(t *testing.T) {
 	if te, ok := AsError(b.CancelRun(ctx, plain)); !ok || te.Code != ErrCodeNotCancellable {
 		t.Fatalf("non-cancellable = %v", te)
 	}
-	unstamped := env.insertStampedJob("", env.key("unstamped"), true)
-	if te, ok := AsError(b.CancelRun(ctx, unstamped)); !ok || te.Code != ErrCodeNotCancellable {
-		t.Fatalf("unstamped = %v", te)
+	// No worker acts on a request for a row of an unstamped session: the
+	// admin cancel ends it at once, as cancelled.
+	unstamped := env.insertStampedJob("", env.key("unstamped"), false)
+	if err := b.CancelRun(ctx, unstamped); err != nil {
+		t.Fatalf("cancel unstamped: %v", err)
+	}
+	if st, e, _ := env.jobStatus(unstamped); st != "failed" || e == nil || *e != CodeCancelled {
+		t.Fatalf("unstamped after cancel = %s %v, want failed %q", st, e, CodeCancelled)
+	}
+	if te, ok := AsError(b.CancelRun(ctx, unstamped)); !ok || te.Code != ErrCodeNotRunning {
+		t.Fatalf("second cancel of the unstamped row = %v", te)
+	}
+	// A lease job belongs to its lease: never ended by a cancel.
+	var lease string
+	if err := env.pool.QueryRow(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status, run_params) VALUES ('system', $1, 'running', '{}'::jsonb)
+		RETURNING id::text`, env.key("lease")).Scan(&lease); err != nil {
+		t.Fatal(err)
+	}
+	if te, ok := AsError(b.CancelRun(ctx, lease)); !ok || te.Code != ErrCodeNotCancellable {
+		t.Fatalf("lease = %v", te)
+	}
+	if st, _, _ := env.jobStatus(lease); st != "running" {
+		t.Fatalf("lease job = %s, want running", st)
+	}
+}
+
+// TestEngine_UserCancelLeavesUnstampedRow: an owner's cancel does not end a
+// row of an unstamped session; only the admin cancel does.
+func TestEngine_UserCancelLeavesUnstampedRow(t *testing.T) {
+	env := newEngineTestEnv(t)
+	e := env.engine("a")
+	ctx := context.Background()
+	userID := env.evUser()
+	var id string
+	if err := env.pool.QueryRow(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status, cancellable) VALUES ($1, $2, 'running', true)
+		RETURNING id::text`, userID, env.key("unstamped")).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if te, ok := AsError(e.CancelUserRun(ctx, userID, id)); !ok || te.Code != ErrCodeNotCancellable {
+		t.Fatalf("owner cancel = %v", te)
+	}
+	if st, _, _ := env.jobStatus(id); st != "running" {
+		t.Fatalf("row = %s, want running", st)
 	}
 }
 
