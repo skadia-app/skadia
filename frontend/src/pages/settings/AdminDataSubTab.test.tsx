@@ -16,6 +16,7 @@ import {
   defaultsWithPolicy,
   storageWithCleanup,
   makeArea,
+  makeOfflineStorage,
   makePlan,
   planFilesystem,
   plannedChange,
@@ -871,12 +872,120 @@ describe('AdminDataSubTab', () => {
     expect(screen.getByRole('button', { name: 'Region hinzufügen' })).toBeEnabled()
   })
 
+  describe('offline map and tile server sections', () => {
+    it('shows the section "Offline-Karte" from the storage view and nothing on a server without it', async () => {
+      mocks.storage = { ...storage, offline: makeOfflineStorage() }
+      const { unmount } = render(<AdminDataSubTab />, { wrapper })
+      const toggle = await screen.findByRole('button', { name: 'Offline-Karte' })
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.click(toggle)
+      expect(await screen.findByText('die verwaltete Offline-Karte')).toBeInTheDocument()
+      unmount()
+
+      mocks.storage = storage
+      render(<AdminDataSubTab />, { wrapper })
+      await screen.findByRole('button', { name: 'Dienste' })
+      expect(screen.queryByRole('button', { name: 'Offline-Karte' })).not.toBeInTheDocument()
+    })
+
+    it('shows the tile server status under "Dienste"', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(JSON.stringify({ tiles: { waters: {} } }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        ),
+      )
+      mocks.caps = capabilitiesWith(['system_layers_vector'])
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Dienste' }))
+      expect(await screen.findByRole('heading', { name: 'Vektorkachel-Server' })).toBeInTheDocument()
+      expect(await screen.findByText('Tile-Quellen (1)')).toBeInTheDocument()
+      vi.unstubAllGlobals()
+    })
+  })
+
+  describe('updating an area with the offline map', () => {
+    const offlinePart = {
+      max_zoom: 13,
+      bytes: 1_800_000_000,
+      by_zoom: { '13': 1_800_000_000 },
+      cells: 7,
+      local_cells: 0,
+      download_bytes: 1_500_000_000,
+      seconds: 120,
+      build: '20261207',
+      basis: 'measured' as const,
+    }
+    const seams = {
+      code: 'offline_seams',
+      params: { area: 'region-a', build_date: '20261207', neighbour_dates: ['20261130'] },
+    }
+    const mapOnlyArea = () =>
+      makeArea({
+        features: ['offline_map'],
+        offline_detail: 13,
+        osm: { has_data: false, source_timestamp: null, generation: 0, last_import_failed: false },
+        features_status: {
+          offline_map: { state: 'ok', cells_present: 7, cells_empty: 0, cells_failed: 0, cells_total: 7 },
+        },
+      })
+
+    it('shows the cells to download, their build and the seams before it starts', async () => {
+      mocks.areas = [makeArea({ features: ['osm_data', 'offline_map'], offline_detail: 13 })]
+      mocks.plan.mockImplementation(async () =>
+        makePlan({
+          areas: [{ ...emptyPlanArea('region-a'), basis: 'measured', offline: offlinePart }],
+          warnings: [seams],
+        }),
+      )
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Aktualisieren' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText('Region A aktualisieren')).toBeInTheDocument()
+      expect(
+        within(dialog).getByText('Offline-Karte: 7 Zellen · Download 1,4 GB · aus Stand 07.12.2026'),
+      ).toBeInTheDocument()
+      expect(
+        within(dialog).getByText(/Nachbarzellen bleiben bis zur nächsten Aktualisierung auf Stand 30\.11\.2026/),
+      ).toBeInTheDocument()
+      expect(within(dialog).getByText('Die übrige Offline-Karte bleibt auf ihrem Stand.')).toBeInTheDocument()
+      expect(mocks.action).not.toHaveBeenCalled()
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Starten' }))
+      await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', {}))
+    })
+
+    it('offers the action for a map-only area and refreshes only its offline map', async () => {
+      mocks.areas = [mapOnlyArea()]
+      mocks.plan.mockImplementation(async () =>
+        makePlan({ areas: [{ ...emptyPlanArea('region-a'), basis: 'measured', offline: offlinePart }] }),
+      )
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Aktualisieren' }))
+      expect(mocks.plan).toHaveBeenCalledWith([{ op: 'refresh', id: 'region-a' }])
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(/^Offline-Karte: 7 Zellen/)).toBeInTheDocument()
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Starten' }))
+      await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', {}))
+    })
+
+    it('keeps the update of an area without offline work a single click', async () => {
+      render(<AdminDataSubTab />, { wrapper })
+      await userEvent.click(await screen.findByRole('button', { name: 'Aktualisieren' }))
+      await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'refresh', {}))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
+
   it('names the functions this server does not offer', async () => {
     mocks.caps = capabilitiesWith(['osm_import', 'dem_correction', 'brouter_segment_download'])
     render(<AdminDataSubTab />, { wrapper })
     expect(
       await screen.findByText(
-        /^Nicht angeboten auf diesem Server: Routenplanung mit Vorschlägen \(BadRouter\), Umgebungsdaten\./,
+        /^Nicht angeboten auf diesem Server: Routenplanung mit Vorschlägen \(BadRouter\), Umgebungsdaten, Offline-Karte\./,
       ),
     ).toBeInTheDocument()
   })

@@ -944,8 +944,9 @@ func requestAreaState(ctx context.Context, q Querier, a Area, checks []FirstRunC
 //
 // geodata.reconcile calls it at the end of every run with
 // ReconcileConfig.FirstRunChecks; a task that serves a feature reconcile
-// does not serve calls it at the end of its runs with the areas it settled
-// and the same checks, so whichever task finishes last notifies.
+// does not serve calls it at the end of its runs with the same checks
+// (geodata.offline_map through OfflineConfig.AfterRun, with OfflineFirstRunCheck),
+// so whichever task finishes last notifies.
 func NotifyRequestedAreasReady(ctx context.Context, db DB, areaIDs []string, checks ...FirstRunCheck) (int, error) {
 	notified := 0
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {

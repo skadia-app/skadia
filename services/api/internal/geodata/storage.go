@@ -39,9 +39,9 @@ func (v Volumes) databaseOnDataVolume() bool {
 }
 
 // FileSystems groups the configured geodata volumes by file system, in the
-// order of AllFeatures' volumes. The database joins the group of the osm
-// volume when tasks.database_on_data_volume is true. Volumes whose directory
-// cannot be probed are left out.
+// order of AllFeatures' volumes, the offline map's volume last. The database
+// joins the group of the osm volume when tasks.database_on_data_volume is
+// true. Volumes whose directory cannot be probed are left out.
 func (v Volumes) FileSystems() []FileSystem {
 	probe := v.Probe
 	if probe == nil {
@@ -63,7 +63,7 @@ func (v Volumes) FileSystems() []FileSystem {
 			TotalBytes: st.Total, stat: st,
 		})
 	}
-	for _, vol := range VolumesFor(AllFeatures) {
+	for _, vol := range append(VolumesFor(AllFeatures), tasks.VolumeOfflineMap) {
 		dir, ok := dirs[vol]
 		if !ok {
 			continue
@@ -125,6 +125,9 @@ type StorageSummary struct {
 	// Landmarks is the state of the landmark data over all routing tiles;
 	// nil when it was never computed (no routing_landmarks row).
 	Landmarks *LandmarkState `json:"landmarks"`
+	// Offline is the offline map (LoadOfflineStorage); Storage leaves it
+	// nil for the caller to fill.
+	Offline *OfflineStorage `json:"offline"`
 }
 
 // Storage summarises where the geodata space goes: free and total space per

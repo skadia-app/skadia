@@ -206,13 +206,17 @@ func TestPlannedChange_ListLeavesOutOtherSchedules(t *testing.T) {
 }
 
 func TestCheckPlannedChange(t *testing.T) {
-	a := Area{ID: "x", Features: []Feature{FeatureOSMData, FeatureCoverage}}
+	a := Area{ID: "x", Kind: AreaKindBBox, BBox: BBox{MinLon: 9, MinLat: 47, MaxLon: 10, MaxLat: 48},
+		Features: []Feature{FeatureOSMData, FeatureCoverage}}
 	offeredAll := func(string) bool { return true }
 	noBRouter := func(c string) bool { return c != FeatureRoutingBRouter.Capability() }
 	noCoverage := func(c string) bool { return c != FeatureCoverage.Capability() }
 	code := func(err error) string {
 		if fe, ok := errors.AsType[*FeatureError](err); ok {
 			return fe.Code
+		}
+		if ae, ok := errors.AsType[*AreaError](err); ok {
+			return ae.Code
 		}
 		if err != nil {
 			return err.Error()
@@ -234,10 +238,24 @@ func TestCheckPlannedChange(t *testing.T) {
 		{"none left", ChangeAreaParams{RemoveFeatures: []Feature{FeatureOSMData, FeatureCoverage}}, offeredAll, CodeNoFeature},
 		{"removal", ChangeAreaParams{Delete: true}, offeredAll, ""},
 		{"auto update", ChangeAreaParams{AutoUpdate: new(true)}, noCoverage, ""},
+		{"offline detail without feature", ChangeAreaParams{OfflineDetail: new(12)}, offeredAll, CodeOfflineDetailWithoutFeature},
+		{"offline detail with the feature added", ChangeAreaParams{AddFeatures: []Feature{FeatureOfflineMap},
+			OfflineDetail: new(12)}, offeredAll, ""},
+		{"offline map not offered", ChangeAreaParams{AddFeatures: []Feature{FeatureOfflineMap}},
+			func(c string) bool { return c != FeatureOfflineMap.Capability() }, CodeFeatureNotOffered},
 	} {
 		if got := code(CheckPlannedChange(a, tc.p, BRouterModeDownload, tc.configured)); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
+	}
+	withMap := a
+	withMap.Features, withMap.OfflineMaxZoom = []Feature{FeatureOSMData, FeatureCoverage, FeatureOfflineMap}, new(13)
+	if err := CheckPlannedChange(withMap, ChangeAreaParams{OfflineDetail: new(15)}, BRouterModeDownload, nil); err != nil {
+		t.Errorf("detail of an area with offline_map: %v", err)
+	}
+	if got := code(CheckPlannedChange(withMap, ChangeAreaParams{RemoveFeatures: []Feature{FeatureOfflineMap}, OfflineDetail: new(15)},
+		BRouterModeDownload, nil)); got != CodeOfflineDetailWithoutFeature {
+		t.Errorf("detail with the feature removed: %q", got)
 	}
 	deleting := a
 	deleting.RequestedOps = []Op{OpDelete}
@@ -283,5 +301,34 @@ func TestPlannedChange_ZoneAsStored(t *testing.T) {
 	u, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(4), AutoUpdate: new(false)}, now, nil)
 	if err != nil || u.Timezone != "UTC" || !u.RunAt.Equal(plannedDay(t, time.UTC, 4)) {
 		t.Errorf("day before in UTC: %+v, %v", u, err)
+	}
+}
+
+func TestPlannedChange_OfflineDetail(t *testing.T) {
+	h := newChangeHarness(t)
+	ctx := context.Background()
+	if _, err := h.tx.Exec(ctx, `DELETE FROM task_schedules WHERE task_key = $1`, ChangeAreaKey); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2031, 3, 1, 12, 0, 0, 0, time.UTC)
+	a := h.area("plan-off", FeatureOSMData)
+	_, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(5), OfflineDetail: new(12)}, now, nil)
+	if ae, ok := errors.AsType[*AreaError](err); !ok || ae.Code != CodeOfflineDetailWithoutFeature {
+		t.Fatalf("detail without feature = %v", err)
+	}
+	_, err = CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(5), OfflineDetail: new(20),
+		AddFeatures: []string{"offline_map"}}, now, nil)
+	if ae, ok := errors.AsType[*AreaError](err); !ok || ae.Code != CodeOfflineDetailInvalid {
+		t.Fatalf("detail out of range = %v", err)
+	}
+	c, err := CreatePlannedChange(ctx, h.tx, a.ID, PlannedChangeInput{Date: planDate(5), OfflineDetail: new(12),
+		AddFeatures: []string{"offline_map"}}, now, nil)
+	if err != nil || c.Params.OfflineDetail == nil || *c.Params.OfflineDetail != 12 {
+		t.Fatalf("planned detail: %+v, %v", c.Params, err)
+	}
+	p, err := ParseChangeAreaParams(storedPlanParams(t, h, c.ID))
+	if err != nil || p.OfflineDetail == nil || *p.OfflineDetail != 12 ||
+		!slices.Equal(p.AddFeatures, []Feature{FeatureOfflineMap}) {
+		t.Fatalf("stored params: %+v, %v", p, err)
 	}
 }

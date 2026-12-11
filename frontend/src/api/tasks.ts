@@ -7,7 +7,7 @@ import type { ReprocessFilter } from './activities'
 
 export type TaskScope = 'system' | 'user'
 export type TaskLocality = 'cluster' | 'instance'
-export type TaskResource = '' | 'geodata' | 'user_bulk'
+export type TaskResource = '' | 'geodata' | 'offline_map' | 'user_bulk'
 
 export interface TaskParamField {
   key: string

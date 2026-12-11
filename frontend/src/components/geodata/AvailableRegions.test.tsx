@@ -71,10 +71,10 @@ describe('AvailableRegions', () => {
     mocks.fetchRequests.mockResolvedValue({ enabled: false, max_pending: 5, requests: [] })
   })
 
-  it('lists each area with analysis, route planning and the date of its map data', async () => {
+  it('lists each area with analysis, route planning, offline map and the date of its map data', async () => {
     mocks.fetchAreas.mockResolvedValue([
       area({ label: 'Region B', features: ['osm_data'], source_timestamp: '2026-12-07T10:00:00Z' }),
-      area({ label: 'Region A' }),
+      area({ label: 'Region A', features: ['osm_data', 'elevation', 'routing_brouter', 'offline_map'] }),
       area({ label: 'Region C', features: ['routing_badrouter'], source_timestamp: null }),
     ])
     render(<AvailableRegions />, { wrapper })
@@ -82,11 +82,12 @@ describe('AvailableRegions', () => {
     expect(await screen.findByRole('rowheader', { name: 'Region A' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Verfügbare Gebiete auf diesem Server' })).toBeInTheDocument()
     expect(screen.getAllByRole('rowheader').map(h => h.textContent)).toEqual(['Region A', 'Region B', 'Region C'])
-    expect(cellsOf('Region A')).toEqual(['verfügbar', 'verfügbar', '21.04.2026'])
-    expect(cellsOf('Region B')).toEqual(['verfügbar', 'nicht verfügbar', '07.12.2026'])
+    expect(cellsOf('Region A')).toEqual(['verfügbar', 'verfügbar', 'verfügbar', '21.04.2026'])
+    expect(cellsOf('Region B')).toEqual(['verfügbar', 'nicht verfügbar', 'nicht verfügbar', '07.12.2026'])
     expect(cellsOf('Region C')[0]).toBe('nicht verfügbar')
     expect(cellsOf('Region C')[1]).toBe('verfügbar')
-    for (const name of ['Gebiet', 'Auswertung', 'Routenplanung', 'Stand']) {
+    expect(cellsOf('Region C')[2]).toBe('nicht verfügbar')
+    for (const name of ['Gebiet', 'Auswertung', 'Routenplanung', 'Offline-Karte', 'Stand']) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
     }
   })

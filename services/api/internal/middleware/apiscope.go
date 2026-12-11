@@ -540,6 +540,8 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/{id}", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/suggestions", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/storage", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/offline/update", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/offline/retry", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
 	add(http.MethodDelete, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/geodata/cleanup-intermediate", adminScope(ScopeAdminOps))

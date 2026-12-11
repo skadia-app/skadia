@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -17,6 +20,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap/pmtiles"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -33,6 +38,10 @@ func TestAdoptsGeodata(t *testing.T) {
 		{"no task worker", false, tasks.AllVolumes, false},
 		{"missing coverage", true, all[:4], false},
 		{"library only", true, []string{tasks.VolumeLibrary}, false},
+		// The offline map is built by its own run: its volume is neither
+		// needed for nor enough for the adoption.
+		{"offline map only", true, []string{tasks.VolumeOfflineMap}, false},
+		{"every geodata volume and the offline map", true, append(slices.Clone(all), tasks.VolumeOfflineMap), true},
 	} {
 		if got := adoptsGeodata(tc.runsTasks, tc.volumes); got != tc.want {
 			t.Errorf("%s: adoptsGeodata = %v, want %v", tc.name, got, tc.want)
@@ -82,14 +91,16 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	ref := geodata.NewRefresher(geodata.RefreshConfig{DB: tx})
 	reb := geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{DB: tx})
 	chg := geodata.NewAreaChanger(geodata.ChangeAreaConfig{DB: tx})
+	off := geodata.NewOfflineBuilder(geodata.OfflineConfig{DB: tx})
 	cat := tasks.NewCatalog()
-	registerGeodataTasks(cat.Register, rec, ref, reb, chg, gate)
+	registerGeodataTasks(cat.Register, rec, ref, reb, chg, off, gate)
 
 	if _, ok := cat.Lookup("geodata.osm_update"); ok {
 		t.Error("the retired geodata.osm_update is still registered")
 	}
 	var defs []*tasks.Definition
-	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey, geodata.ChangeAreaKey} {
+	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey, geodata.ChangeAreaKey,
+		geodata.OfflineMapKey} {
 		def, ok := cat.Lookup(key)
 		if !ok {
 			t.Fatalf("%s not registered", key)
@@ -121,9 +132,22 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	ca, _ := cat.Lookup(geodata.ChangeAreaKey)
 	if ca.Resource != tasks.ResourceNone || ca.Builtin != nil || ca.MaxRuntime != 15*time.Minute ||
 		!slices.Equal(ca.Retry, []time.Duration{5 * time.Minute, 30 * time.Minute}) ||
-		!slices.Equal(ca.Requests, []string{geodata.ReconcileKey}) || ca.ValidateParams == nil || ca.Hidden {
+		!slices.Equal(ca.Requests, []string{geodata.ReconcileKey, geodata.OfflineMapKey}) || ca.ValidateParams == nil || ca.Hidden {
 		t.Errorf("change_area definition = resource %q, builtin %+v, max %s, retry %v, requests %v, validate %v, hidden %v",
 			ca.Resource, ca.Builtin, ca.MaxRuntime, ca.Retry, ca.Requests, ca.ValidateParams != nil, ca.Hidden)
+	}
+
+	om, _ := cat.Lookup(geodata.OfflineMapKey)
+	if om.Resource != tasks.ResourceOfflineMap || !slices.Equal(om.NeedsVolumes, []string{tasks.VolumeOfflineMap}) ||
+		om.Ended == nil || om.Builtin == nil || !om.Builtin.Required {
+		t.Errorf("offline_map definition = resource %q, volumes %v, ended %v, builtin %+v",
+			om.Resource, om.NeedsVolumes, om.Ended != nil, om.Builtin)
+	}
+	// Without a builder (an unusable upstream URL) the run is not offered.
+	bare := tasks.NewCatalog()
+	registerGeodataTasks(bare.Register, rec, ref, reb, chg, nil, gate)
+	if _, ok := bare.Lookup(geodata.OfflineMapKey); ok {
+		t.Error("offline_map registered without a builder")
 	}
 
 	runGeodataAdoption(ctx, tx, geodata.AdoptEnv{}, gate, time.Millisecond)
@@ -304,5 +328,85 @@ func TestEmitTaskEvent_ReachesTheRecomputeEventSchedule(t *testing.T) {
 	}
 	if len(got.BBoxes) != 1 || got.BBoxes[0] != [4]float64{7.1, 46.1, 7.4, 46.3} || trigger == nil || *trigger != tasks.TriggerEvent {
 		t.Fatalf("pending event = %s, trigger %v", pending, trigger)
+	}
+}
+
+// writeLegacyArchive writes a minimal servable vector archive (one tile)
+// as the legacy file of tilesDir.
+func writeLegacyArchive(t *testing.T, tilesDir string) {
+	t.Helper()
+	var tile bytes.Buffer
+	zw := gzip.NewWriter(&tile)
+	_, _ = zw.Write([]byte("synthetic tile"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root, err := pmtiles.SerializeEntries([]pmtiles.EntryV3{{TileID: 0, Length: uint32(tile.Len()), RunLength: 1}}, pmtiles.Gzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := pmtiles.SerializeMetadata(map[string]any{"name": "synthetic"}, pmtiles.Gzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := pmtiles.HeaderV3{SpecVersion: 3, Clustered: true, InternalCompression: pmtiles.Gzip,
+		TileCompression: pmtiles.Gzip, TileType: pmtiles.Mvt, AddressedTilesCount: 1, TileEntriesCount: 1,
+		TileContentsCount: 1}
+	h.RootOffset, h.RootLength = pmtiles.HeaderV3LenBytes, uint64(len(root))
+	h.MetadataOffset, h.MetadataLength = h.RootOffset+h.RootLength, uint64(len(meta))
+	h.LeafDirectoryOffset = h.MetadataOffset + h.MetadataLength
+	h.TileDataOffset, h.TileDataLength = h.LeafDirectoryOffset, uint64(tile.Len())
+	var out bytes.Buffer
+	out.Write(pmtiles.SerializeHeader(h))
+	out.Write(root)
+	out.Write(meta)
+	out.Write(tile.Bytes())
+	if err := os.WriteFile(offlinemap.LegacyPath(tilesDir), out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The offline gate of the planned area changes reads the worker state and
+// the legacy archive at each call.
+func TestOfflineGate(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	exec := func(q string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`DELETE FROM task_workers`)
+	exec(`UPDATE geo_offline_state SET store_probe_errors = '{}'`)
+	dir := t.TempDir()
+	gate := offlineGate(tx, func(ctx context.Context) (offlinemap.LegacyInfo, bool) {
+		return offlinemap.LegacyArchive(ctx, dir)
+	})
+
+	g, err := gate(ctx)
+	if err != nil || g == nil || g.Unavailable != geodata.OfflineNoWorker || g.LegacyArchive {
+		t.Fatalf("no worker, no archive: %+v %v", g, err)
+	}
+	exec(`INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ('w-om', 'h', true, '{offline_map}')`)
+	writeLegacyArchive(t, dir)
+	if g, err = gate(ctx); err != nil || g.Unavailable != "" || !g.LegacyArchive {
+		t.Fatalf("worker and archive: %+v %v", g, err)
+	}
+	// An unreadable file is no legacy archive.
+	if err := os.WriteFile(offlinemap.LegacyPath(dir), []byte("not an archive"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if g, err = gate(ctx); err != nil || g.LegacyArchive {
+		t.Fatalf("invalid archive: %+v %v", g, err)
+	}
+	// Without a legacy check there is none either.
+	if g, err = offlineGate(tx, nil)(ctx); err != nil || g.LegacyArchive || g.Unavailable != "" {
+		t.Fatalf("no legacy check: %+v %v", g, err)
 	}
 }

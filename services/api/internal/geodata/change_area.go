@@ -60,10 +60,11 @@ const (
 // catalogue region of a catalogue area as the area view does, so that the
 // area can be shown by its localized name while it keeps the default
 // label). Applied and skipped add
-// {add_features, remove_features, auto_update, delete, reason}; applied
-// carries the effective change (what the area did not have or keep
-// already; auto_update null when unchanged) and run_requested (whether a
-// run to apply the area was requested). Failed carries the params of
+// {add_features, remove_features, auto_update, offline_detail, delete,
+// reason}; applied carries the effective change (what the area did not have
+// or keep already; auto_update and offline_detail null when unchanged) and
+// run_requested (whether a run to apply the area, of geodata.reconcile or
+// of geodata.offline_map, was requested). Failed carries the params of
 // MessagePlannedChangeRefused.
 const (
 	NotifyPlannedChangeApplied = "notifications.geodata.plannedChangeApplied"
@@ -92,7 +93,10 @@ const CodeNothingPlanned = "nothing_planned"
 // (a catalogue area's id is its region id), and a plan must not apply to an
 // area added again after the planned one was deleted. The features are a
 // change of the stored set (EditRequest), so that edits made between
-// planning and the run stay.
+// planning and the run stay. OfflineDetail sets the detail of offline_map;
+// it is valid only when the change adds offline_map or the area has it,
+// and a planned change never confirms the replacement of the manually
+// placed basemap archive (CodeOfflineLegacyConfirmRequired then refuses it).
 type ChangeAreaParams struct {
 	AreaID        string    `json:"area_id"`
 	AreaCreatedAt time.Time `json:"area_created_at"`
@@ -103,6 +107,7 @@ type ChangeAreaParams struct {
 	AddFeatures    []Feature `json:"add_features,omitempty"`
 	RemoveFeatures []Feature `json:"remove_features,omitempty"`
 	AutoUpdate     *bool     `json:"auto_update,omitempty"`
+	OfflineDetail  *int      `json:"offline_detail,omitempty"`
 	Delete         bool      `json:"delete,omitempty"`
 	// Confirmed is the admin's confirmation, given when planning, of a
 	// removal of the area or of its map data.
@@ -111,12 +116,15 @@ type ChangeAreaParams struct {
 
 // ParseChangeAreaParams parses and checks the params of a planned change:
 // a valid area id and creation time; known features without repeats, none
-// both added and removed; a removal of the area alone (no other change);
-// at least one change (an *AreaError CodeNothingPlanned otherwise); the
+// both added and removed; an offline detail within MinOfflineDetail to
+// MaxOfflineDetail and not with a removal of offline_map
+// (CodeOfflineDetailInvalid, CodeOfflineDetailWithoutFeature); a removal of
+// the area alone (no other change); at least one change, the detail alone
+// counting as one (an *AreaError CodeNothingPlanned otherwise); the
 // confirmation for a removal of the area or of osm_data (ErrConfirmRequired
 // otherwise). Feature errors are *FeatureError, others wrap ErrInvalidArea.
-// Unknown fields are refused. Whether the features are offered is checked
-// when the change runs.
+// Unknown fields are refused. Whether the features are offered, and whether
+// the area has offline_map for a detail, is checked when the change runs.
 func ParseChangeAreaParams(raw json.RawMessage) (ChangeAreaParams, error) {
 	var p ChangeAreaParams
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -147,10 +155,16 @@ func ParseChangeAreaParams(raw json.RawMessage) (ChangeAreaParams, error) {
 		}
 	}
 	p.AddFeatures, p.RemoveFeatures = nilIfEmpty(add), nilIfEmpty(remove)
-	if p.Delete && (len(add) > 0 || len(remove) > 0 || p.AutoUpdate != nil) {
+	if err := checkOfflineDetail(p.OfflineDetail); err != nil {
+		return ChangeAreaParams{}, err
+	}
+	if p.OfflineDetail != nil && slices.Contains(remove, FeatureOfflineMap) {
+		return ChangeAreaParams{}, errOfflineDetailWithoutFeature()
+	}
+	if p.Delete && (len(add) > 0 || len(remove) > 0 || p.AutoUpdate != nil || p.OfflineDetail != nil) {
 		return ChangeAreaParams{}, fmt.Errorf("%w: a planned removal cannot change the area as well", ErrInvalidArea)
 	}
-	if !p.Delete && len(add) == 0 && len(remove) == 0 && p.AutoUpdate == nil {
+	if !p.Delete && len(add) == 0 && len(remove) == 0 && p.AutoUpdate == nil && p.OfflineDetail == nil {
 		return ChangeAreaParams{}, &AreaError{Code: CodeNothingPlanned, Message: "the planned change changes nothing"}
 	}
 	if (p.Delete || slices.Contains(remove, FeatureOSMData)) && !p.Confirmed {
@@ -173,6 +187,7 @@ func (p ChangeAreaParams) editRequest() EditRequest {
 		RemoveFeatures:   FeatureStrings(p.RemoveFeatures),
 		AutoUpdate:       p.AutoUpdate,
 		ConfirmRemoveOSM: p.Confirmed,
+		OfflineMaxZoom:   p.OfflineDetail,
 	}
 }
 
@@ -229,20 +244,25 @@ func (s changeSubject) params() map[string]any {
 	return params
 }
 
-// changeDelta is a change of an area's features and automatic updates.
+// changeDelta is a change of an area's features, automatic updates and
+// offline detail.
 type changeDelta struct {
-	add, remove []Feature
-	autoUpdate  *bool
-	delete      bool
+	add, remove   []Feature
+	autoUpdate    *bool
+	offlineDetail *int
+	delete        bool
 }
 
 // planned is the change p asks for.
 func (p ChangeAreaParams) planned() changeDelta {
-	return changeDelta{add: p.AddFeatures, remove: p.RemoveFeatures, autoUpdate: p.AutoUpdate, delete: p.Delete}
+	return changeDelta{add: p.AddFeatures, remove: p.RemoveFeatures, autoUpdate: p.AutoUpdate,
+		offlineDetail: p.OfflineDetail, delete: p.Delete}
 }
 
 // effectiveDelta is the change from before to after: the features after
-// gained and lost, automatic updates when they changed, and the removal.
+// gained and lost, automatic updates and the offline detail when they
+// changed (a detail that went away with offline_map is no detail change),
+// and the removal.
 func effectiveDelta(before, after Area, removal bool) changeDelta {
 	d := changeDelta{delete: removal}
 	for _, f := range after.Features {
@@ -257,6 +277,9 @@ func effectiveDelta(before, after Area, removal bool) changeDelta {
 	}
 	if before.AutoUpdate != after.AutoUpdate {
 		d.autoUpdate = new(after.AutoUpdate)
+	}
+	if after.OfflineMaxZoom != nil && !sameDetail(before.OfflineMaxZoom, after.OfflineMaxZoom) {
+		d.offlineDetail = new(*after.OfflineMaxZoom)
 	}
 	return d
 }
@@ -273,10 +296,14 @@ func (d changeDelta) notificationParams(s changeSubject, reason string) map[stri
 	params["add_features"] = FeatureStrings(d.add)
 	params["remove_features"] = FeatureStrings(d.remove)
 	params["auto_update"] = nil
+	params["offline_detail"] = nil
 	params["delete"] = d.delete
 	params["reason"] = nil
 	if d.autoUpdate != nil {
 		params["auto_update"] = *d.autoUpdate
+	}
+	if d.offlineDetail != nil {
+		params["offline_detail"] = *d.offlineDetail
 	}
 	if reason != "" {
 		params["reason"] = reason
@@ -314,6 +341,9 @@ func refusalReason(err error) string {
 	if fe, ok := errors.AsType[*FeatureError](err); ok {
 		return fe.Code
 	}
+	if ae, ok := errors.AsType[*AreaError](err); ok && ae.Code != "" {
+		return ae.Code
+	}
 	if ce, ok := errors.AsType[*CategoryError](err); ok {
 		return ce.Code
 	}
@@ -332,6 +362,13 @@ type ChangeAreaConfig struct {
 	// RequestRun requests a run of geodata.reconcile; defaults to
 	// tasks.RequestRun of its built-in schedule.
 	RequestRun func(ctx context.Context, mode tasks.RequestMode) error
+	// RequestOfflineRun requests a run of geodata.offline_map; defaults to
+	// tasks.RequestRun of its built-in schedule.
+	RequestOfflineRun func(ctx context.Context, mode tasks.RequestMode) error
+	// OfflineGate returns the state an area gaining offline_map is checked
+	// against (ActionOptions.Offline: worker state, legacy archive); nil
+	// skips those checks.
+	OfflineGate func(ctx context.Context) (*OfflineGate, error)
 }
 
 // AreaChanger is the run of geodata.change_area.
@@ -344,12 +381,19 @@ func NewAreaChanger(cfg ChangeAreaConfig) *AreaChanger {
 	if cfg.RequestRun == nil {
 		cfg.RequestRun = requestReconcile
 	}
+	if cfg.RequestOfflineRun == nil {
+		cfg.RequestOfflineRun = func(ctx context.Context, mode tasks.RequestMode) error {
+			_, err := tasks.RequestRun(ctx, OfflineMapKey, mode)
+			return err
+		}
+	}
 	return &AreaChanger{cfg: cfg}
 }
 
 // ChangeAreaDefinition returns the catalogue entry of geodata.change_area:
 // it edits or removes one area as the API would, without the manual marker,
-// and requests an automatic run of geodata.reconcile. No resource: it only
+// and requests an automatic run of geodata.reconcile and, when the offline
+// map is touched, of geodata.offline_map. No resource: it only
 // edits rows. It has no built-in schedule; planned changes create once
 // schedules with ChangeAreaParams. Admins may give it once schedules only:
 // a change applied in every period would notify every admin each time.
@@ -363,7 +407,7 @@ func ChangeAreaDefinition(c *AreaChanger, gate *AdoptionGate) tasks.Definition {
 		Retry:         changeAreaRetry,
 		Enabled:       gate.Enabled,
 		DisabledCode:  DisabledNotAdopted,
-		Requests:      []string{ReconcileKey},
+		Requests:      []string{ReconcileKey, OfflineMapKey},
 		ScheduleKinds: []string{tasks.KindOnce},
 		ValidateParams: func(raw json.RawMessage) error {
 			_, err := ParseChangeAreaParams(raw)
@@ -382,7 +426,8 @@ func ChangeAreaDefinition(c *AreaChanger, gate *AdoptionGate) tasks.Definition {
 // removal requested through RequestDelete, as an automatic action; the
 // admins are notified of the effective change and the run is marked as
 // having applied it, all in the same transaction, and a run of
-// geodata.reconcile is requested when work is pending. A retry of a run
+// geodata.reconcile is requested when the change left it work, one of
+// geodata.offline_map when it touched the offline map. A retry of a run
 // whose change was committed (its completion failed after the commit)
 // finds the mark and ends without applying or notifying again. A change
 // the rules refuse (a feature no longer offered, a broken requirement)
@@ -418,12 +463,19 @@ func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 		return c.skip(ctx, p, subject, SkipAreaDeleting)
 	}
 
-	opts := ActionOptions{Automatic: true, CreatedAt: &p.AreaCreatedAt}
+	var gate *OfflineGate
+	if c.cfg.OfflineGate != nil {
+		if gate, err = c.cfg.OfflineGate(ctx); err != nil {
+			return fmt.Errorf("planned change: offline map state: %w", err)
+		}
+	}
 	var (
 		a            Area
 		delta        changeDelta
+		effect       ActionEffect
 		runRequested bool
 	)
+	opts := ActionOptions{Automatic: true, CreatedAt: &p.AreaCreatedAt, Offline: gate, Effect: &effect}
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		before, err := GetAreaForUpdate(ctx, tx, p.AreaID)
 		if err != nil {
@@ -438,7 +490,8 @@ func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 			return err
 		}
 		delta = effectiveDelta(before, a, p.Delete)
-		runRequested = delta.changesFeatures() && a.Pending()
+		effect.Reconcile = effect.Reconcile && delta.changesFeatures()
+		runRequested = effect.Reconcile || effect.Offline
 		params := delta.notificationParams(subject.of(a), "")
 		params["run_requested"] = runRequested
 		if _, err := database.NotifyAdminsKeyed(ctx, tx, NotificationCategory,
@@ -462,14 +515,23 @@ func (c *AreaChanger) Run(ctx context.Context, rc tasks.RunContext) error {
 		return err
 	}
 	slog.Info("geodata: planned change applied", "area", p.AreaID, "delete", p.Delete,
-		"add", delta.add, "remove", delta.remove, "run_requested", runRequested)
+		"add", delta.add, "remove", delta.remove, "offline_detail", delta.offlineDetail,
+		"run_requested", runRequested)
 	if runRequested {
 		// The change is stored: a failed request is logged only, the daily
 		// run of the schedule applies the area.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 		defer cancel()
-		if err := c.cfg.RequestRun(rctx, tasks.Automatic); err != nil {
-			slog.Warn("geodata: requesting a run after a planned change failed", "area", p.AreaID, "error", err)
+		if effect.Reconcile {
+			if err := c.cfg.RequestRun(rctx, tasks.Automatic); err != nil {
+				slog.Warn("geodata: requesting a run after a planned change failed", "area", p.AreaID, "error", err)
+			}
+		}
+		if effect.Offline {
+			if err := c.cfg.RequestOfflineRun(rctx, tasks.Automatic); err != nil {
+				slog.Warn("geodata: requesting an offline map run after a planned change failed",
+					"area", p.AreaID, "error", err)
+			}
 		}
 	}
 	return nil

@@ -29,6 +29,11 @@ const (
 	adoptionRecheck = 30 * time.Second
 	// adoptionReadTimeout bounds one read of the adoption marker.
 	adoptionReadTimeout = 2 * time.Second
+	// offlineMaxRuntime is the default limit of one unit of the offline map
+	// run; each cell passes its own limit to BeginUnit.
+	offlineMaxRuntime = 24 * time.Hour
+	// offlineInterval is the rhythm of the built-in offline map schedule.
+	offlineInterval = 24 * time.Hour
 )
 
 // AdoptionGate is the Enabled function of the geodata tasks: they are not
@@ -164,6 +169,35 @@ func RefreshDefinition(f *Refresher, gate *AdoptionGate) tasks.Definition {
 			// Weekly, Monday 03:00; timezone empty: the engine uses the
 			// tasks.timezone setting.
 			Timing: tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Every: 1, Weekday: 1, Time: "03:00"},
+		},
+	}
+}
+
+// OfflineMapDefinition returns the catalogue entry of geodata.offline_map:
+// it builds the cells and the overview of the offline map from the offline
+// areas (resource class offline_map, cluster-wide one run, apart from the
+// class geodata; volume offline_map; disk guard; a time limit per cell).
+// Its built-in daily schedule is required: it carries the age and schema
+// moves, the garbage and the work the budget or the window left. The end of
+// every run releases the cells it could not record itself.
+func OfflineMapDefinition(b *OfflineBuilder, gate *AdoptionGate) tasks.Definition {
+	return tasks.Definition{
+		Key:          OfflineMapKey,
+		Scope:        tasks.ScopeSystem,
+		Locality:     tasks.Cluster,
+		Resource:     tasks.ResourceOfflineMap,
+		NeedsVolumes: []string{tasks.VolumeOfflineMap},
+		MaxRuntime:   offlineMaxRuntime,
+		DiskGuard:    true,
+		Enabled:      gate.Enabled,
+		DisabledCode: DisabledNotAdopted,
+		Requests:     []string{OfflineMapKey},
+		Ended:        ReleaseOfflineCells,
+		Run:          b.Run,
+		Builtin: &tasks.BuiltinSchedule{
+			Key:      OfflineMapKey,
+			Timing:   tasks.Timing{Kind: tasks.KindInterval, IntervalSeconds: int(offlineInterval / time.Second)},
+			Required: true,
 		},
 	}
 }

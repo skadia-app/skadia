@@ -10,6 +10,7 @@ import {
   formatApproxDuration,
   formatBytes,
   geodataApiErrorText,
+  offlinePlanText,
   planStepLabel,
   planWarningText,
   regionName,
@@ -77,6 +78,11 @@ export function summarizePlan(plan: GeoPlan): PlanSummary {
   }
 }
 
+/** Whether the plan carries offline map work for the area. */
+export function planHasOffline(plan: GeoPlan | undefined, areaId: string): boolean {
+  return plan?.areas.some(a => a.id === areaId && a.offline != null) ?? false
+}
+
 interface PlanPreviewProps {
   plan: GeoPlan | undefined
   loading?: boolean
@@ -140,7 +146,10 @@ export default function PlanPreview({
   if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: formatBytes(s.freeBytes) }))
   if (s.seconds != null) parts.push(t('geodata.plan.duration', { duration: formatApproxDuration(s.seconds) }))
 
-  const multipleAreas = plan.areas.filter(a => a.steps.length > 0).length > 1
+  // An area with only offline map work has no steps; it still has a line.
+  const shownAreas = plan.areas.filter(a => a.steps.length > 0 || a.offline != null)
+  const hasOffline = plan.areas.some(a => a.offline != null)
+  const multipleAreas = shownAreas.length > 1
   const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
   const sourceText = (src: GeoPlanSource) =>
     t('geodata.plan.sourceItem', {
@@ -155,22 +164,23 @@ export default function PlanPreview({
 
   return (
     <div className="space-y-2 text-sm" aria-busy={loading || undefined}>
-      {s.stepCount === 0 ? (
+      {s.stepCount === 0 && !hasOffline ? (
         <p className="text-neutral-600 dark:text-neutral-300">{t('geodata.plan.noWork')}</p>
       ) : (
         <>
           <p className="text-neutral-800 dark:text-neutral-200">{parts.join(' · ')}</p>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {s.rough ? t('geodata.plan.basisDefault') : t('geodata.plan.basisMeasured')}
-            {s.conditional && ` ${t('geodata.plan.conditionalNote')}`}
-          </p>
-          {plan.areas
-            .filter(a => a.steps.length > 0)
-            .map(area => (
-              <div key={area.id}>
-                {multipleAreas && (
-                  <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{areaLabel(area.id)}</p>
-                )}
+          {s.stepCount > 0 && (
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {s.rough ? t('geodata.plan.basisDefault') : t('geodata.plan.basisMeasured')}
+              {s.conditional && ` ${t('geodata.plan.conditionalNote')}`}
+            </p>
+          )}
+          {shownAreas.map(area => (
+            <div key={area.id}>
+              {multipleAreas && (
+                <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{areaLabel(area.id)}</p>
+              )}
+              {area.steps.length > 0 && (
                 <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-300">
                   {area.steps.map((step, i) => (
                     <li key={`${step.step}-${i}`}>
@@ -182,13 +192,17 @@ export default function PlanPreview({
                     </li>
                   ))}
                 </ol>
-                {(area.sources ?? []).length > 0 && (
-                  <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
-                    {t('geodata.plan.sources', { sources: listFormat.format((area.sources ?? []).map(sourceText)) })}
-                  </p>
-                )}
-              </div>
-            ))}
+              )}
+              {(area.sources ?? []).length > 0 && (
+                <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                  {t('geodata.plan.sources', { sources: listFormat.format((area.sources ?? []).map(sourceText)) })}
+                </p>
+              )}
+              {area.offline && (
+                <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">{offlinePlanText(area.offline)}</p>
+              )}
+            </div>
+          ))}
         </>
       )}
 

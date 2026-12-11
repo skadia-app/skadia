@@ -1,0 +1,51 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/auth', () => ({
+  getToken: () => 'test-token',
+}))
+
+import { GEODATA_VERSION_PARAM, mapRequestTransform, setGeodataVersion } from './mapRequestTransform'
+
+const basemapTile = (query: string) => `${window.location.origin}/api/v1/tiles/basemap/7/68/44${query}`
+
+describe('mapRequestTransform', () => {
+  afterEach(() => {
+    setGeodataVersion(null)
+  })
+
+  it('keeps the basemap revision parameter when it sets the geodata version', () => {
+    setGeodataVersion(42)
+
+    const out = new URL(mapRequestTransform(basemapTile('?mr=m17.1')).url)
+
+    expect(out.searchParams.get('mr')).toBe('m17.1')
+    expect(out.searchParams.get(GEODATA_VERSION_PARAM)).toBe('42')
+  })
+
+  it('replaces a stale geodata version and keeps the revision parameter', () => {
+    setGeodataVersion(43)
+
+    const out = new URL(mapRequestTransform(basemapTile('?mr=l1733700000123456789-52428800.1&v=1')).url)
+
+    expect(out.searchParams.get('mr')).toBe('l1733700000123456789-52428800.1')
+    expect(out.searchParams.getAll(GEODATA_VERSION_PARAM)).toEqual(['43'])
+  })
+
+  it('leaves the URL unchanged without a geodata version', () => {
+    const url = basemapTile('?mr=m17.1')
+
+    const out = mapRequestTransform(url)
+
+    expect(out.url).toBe(url)
+    expect(out.headers).toEqual({ Authorization: 'Bearer test-token' })
+  })
+
+  it('does not touch requests to other origins', () => {
+    setGeodataVersion(42)
+    const url = 'https://tiles.example.invalid/api/v1/tiles/basemap/7/68/44?mr=m17.1'
+
+    const out = mapRequestTransform(url)
+
+    expect(out).toEqual({ url })
+  })
+})
