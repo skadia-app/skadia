@@ -59,13 +59,19 @@ func guardTile[T any](fn func() (T, error)) (v T, err error) {
 
 // CheckTile reports ErrOutOfRange unless z <= MaxTileZoom and x, y < 2^z.
 func CheckTile(z, x, y uint32) error {
+	_, err := tileAt(z, x, y)
+	return err
+}
+
+// tileAt checks (z, x, y) like CheckTile and returns it as a tile address.
+func tileAt(z, x, y uint32) (pmtiles.Zxy, error) {
 	if z > MaxTileZoom {
-		return fmt.Errorf("%w: zoom %d above %d", ErrOutOfRange, z, MaxTileZoom)
+		return pmtiles.Zxy{}, fmt.Errorf("%w: zoom %d above %d", ErrOutOfRange, z, MaxTileZoom)
 	}
 	if n := uint32(1) << z; x >= n || y >= n {
-		return fmt.Errorf("%w: %d/%d/%d", ErrOutOfRange, z, x, y)
+		return pmtiles.Zxy{}, fmt.Errorf("%w: %d/%d/%d", ErrOutOfRange, z, x, y)
 	}
-	return nil
+	return pmtiles.Zxy{Z: uint8(z), X: x, Y: y}, nil
 }
 
 // OverzoomOptions configures an Overzoomer. Zero values take the defaults.
