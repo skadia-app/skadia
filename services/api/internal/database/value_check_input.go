@@ -131,6 +131,9 @@ type canonKey struct {
 	IsIndoor           bool           `json:"is_indoor"`
 	WaterSport         bool           `json:"water_sport"`
 	OpenWater          bool           `json:"open_water"`
+	Swim               bool           `json:"swim"`
+	SwimUntyped        bool           `json:"swim_untyped"`
+	PoolSwim           bool           `json:"pool_swim"`
 	MultisportParent   bool           `json:"multisport_parent"`
 	DistanceFromSensor bool           `json:"distance_from_sensor"`
 	SportType          string         `json:"sport_type"`
@@ -186,6 +189,9 @@ func (k ValueCheckKey) Hash() string {
 		IsIndoor:           k.Flags.IsIndoor,
 		WaterSport:         k.Flags.WaterSport,
 		OpenWater:          k.Flags.OpenWater,
+		Swim:               k.Flags.Swim,
+		SwimUntyped:        k.Flags.SwimUntyped,
+		PoolSwim:           k.Flags.PoolSwim,
 		MultisportParent:   k.Flags.MultisportParent,
 		DistanceFromSensor: k.Flags.DistanceFromSensor,
 		SportType:          k.SportType,
@@ -266,6 +272,9 @@ func ValueCheckKeyTx(ctx context.Context, q Querier, activityID string, file val
 	if def, ok := sport.GetSportDef(k.SportType); ok && def.CategoryKey == "water" {
 		k.Flags.WaterSport = true
 		k.Flags.OpenWater = k.SubType == "open_water"
+		k.Flags.Swim = k.SportType == "swimming"
+		k.Flags.SwimUntyped = k.Flags.Swim && k.SubType == ""
+		k.Flags.PoolSwim = k.Flags.Swim && k.SubType == "lap_swimming"
 	}
 	if k.SubType == "track" {
 		k.Flags.DistanceFromSensor = true
