@@ -341,3 +341,45 @@ func TestSegmentRecomputeKind(t *testing.T) {
 		}
 	}
 }
+
+// A transient error while loading a taken-over job leaves its row running
+// on the worker that took it over, marked cancellable for the scheduler's
+// own-orphan path, which resumes it again later.
+func TestTakenOverJobSurvivesLoadError(t *testing.T) {
+	env := newResumeTestEnv(t)
+	e := startResumeEngine(t, env)
+	jobID, _ := env.insertRunningJob(t, "segment_recompute")
+	if _, err := env.pool.Exec(context.Background(),
+		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
+		t.Fatalf("mark orphan: %v", err)
+	}
+	prev := resumeLoadTimeout
+	resumeLoadTimeout = time.Nanosecond // the load times out
+	t.Cleanup(func() { resumeLoadTimeout = prev })
+
+	e.ReapOnce(context.Background())
+
+	status, errText, worker, cancellable := env.jobState(t, jobID)
+	if status != "running" || worker == nil || *worker != e.WorkerID() || !cancellable {
+		t.Fatalf("after a load error: status %s (error %q) worker %v cancellable %v, want running on %s and cancellable",
+			status, errText, worker, cancellable, e.WorkerID())
+	}
+
+	// The scheduler resumes it again; this time the load succeeds.
+	resumeLoadTimeout = prev
+	env.h.ResumeJob(tasks.LegacyJob{ID: jobID, UserID: env.userID, JobType: "segment_recompute", StartedAt: time.Now()})
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		status, errText, _, _ := env.jobState(t, jobID)
+		if status == "completed" {
+			return
+		}
+		if status != "running" {
+			t.Fatalf("status = %s (error %q), want resumed and completed", status, errText)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("job still running after the second resume")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
