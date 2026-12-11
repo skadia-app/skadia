@@ -354,6 +354,16 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 		trig       *string
 		now        time.Time
 	)
+	// The schedule is locked before the run row. Deleting a schedule locks
+	// it and then, through the foreign key background_jobs.schedule_id (ON
+	// DELETE SET NULL), its run rows; the reverse order here would deadlock
+	// with such a delete. A schedule deleted meanwhile is not found below.
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM task_schedules s
+		 WHERE s.id = (SELECT j.schedule_id FROM background_jobs j WHERE j.id = $1::uuid)
+		   FOR UPDATE OF s`, c.jobID); err != nil {
+		return false, fmt.Errorf("lock schedule: %w", err)
+	}
 	err = tx.QueryRow(ctx, `
 		UPDATE background_jobs
 		   SET status = $3, finished_at = now(), error = $4,
