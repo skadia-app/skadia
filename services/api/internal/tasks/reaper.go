@@ -322,11 +322,16 @@ func (e *Engine) taskWorkerAlive(ctx context.Context) (bool, error) {
 // READ COMMITTED an update that waited for the other one's row lock
 // re-checks its conditions on the new row version, so whichever commits
 // first wins and the other matches no row.
+//
+// The row is marked cancellable, as GoJob would mark it: when the resume
+// function cannot start (Resume failed to load the job), the heartbeat's
+// own-orphan path, which acts on cancellable rows only, resumes it again
+// or ends it.
 func (e *Engine) takeOver(ctx context.Context, o orphanRow, job LegacyJob) {
 	cctx, cancel := e.stmtCtx(ctx)
 	var id string
 	err := e.pool.QueryRow(cctx, `
-		UPDATE background_jobs SET worker_id = $3, updated_at = now()
+		UPDATE background_jobs SET worker_id = $3, cancellable = true, updated_at = now()
 		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running' AND cancel_requested_at IS NULL
 		   AND updated_at IS NOT DISTINCT FROM $4
 		RETURNING id::text`, o.id, o.worker, e.cfg.WorkerID, o.updatedAt).Scan(&id)
