@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/paulmach/orb"
+
+	"github.com/skadia-app/skadia/services/api/internal/fusion"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // Synthetic reference point for all generated tracks.
@@ -384,6 +387,69 @@ func TestSegmentGrid_MatchesNaiveScan(t *testing.T) {
 				t.Errorf("radius %.1f trial %d: %d mismatches between grid and naive scan", r, trial, mismatches)
 			}
 		}
+	}
+}
+
+// shortInLongPairs returns two full recordings X and Y of an 80 km route and a
+// recording Z of a 10 km stretch of it, as fusion candidate pairs the way
+// CheckTier2 stores them (mutual coverage), plus the one-sided coverage of
+// the partial pair.
+func shortInLongPairs(t *testing.T) (pairs []model.PairData, zInX, xInZ float64) {
+	t.Helper()
+	const length = 80000
+	c := newRouteCurve(length, routeHeading)
+	rng := rand.New(rand.NewPCG(13, 14))
+	x := sampleTrack(c, 0, length, 5, 0, 5, rng)
+	y := sampleTrack(c, 10, length-10, 6.5, 0, 5, rng)
+	z := sampleTrack(c, 30000, 40000, 4, 0, 5, rng)
+
+	pair := func(idA, idB string, a, b []LatLng) model.PairData {
+		aInB, bInA := GPSRouteCoverage(a, b, 50)
+		if math.Max(aInB, bInA) < 75 {
+			t.Fatalf("%s-%s is not a candidate: %.1f / %.1f", idA, idB, aInB, bInA)
+		}
+		return model.PairData{ActivityIDA: idA, ActivityIDB: idB, OverlapPercent: math.Min(aInB, bInA)}
+	}
+	zInX, xInZ = GPSRouteCoverage(z, x, 50)
+	return []model.PairData{pair("x", "y", x, y), pair("x", "z", x, z), pair("y", "z", y, z)}, zInX, xInZ
+}
+
+func TestGPSRouteCoverage_ShortInsideLongIsCandidateButNotMutual(t *testing.T) {
+	pairs, zInX, xInZ := shortInLongPairs(t)
+	if zInX < 95 {
+		t.Errorf("short track inside long: one-sided coverage %.1f%%, want >= 95%%", zInX)
+	}
+	// 10 of 80 km of the long track lie on the short one.
+	if xInZ < 8 || xInZ > 18 {
+		t.Errorf("long track covered by short: %.1f%%, want about 12.5%%", xInZ)
+	}
+	for _, p := range pairs {
+		full := p.ActivityIDB == "y"
+		if full && p.OverlapPercent < 75 {
+			t.Errorf("full dual recording %s-%s: mutual %.1f%%, want >= 75%%", p.ActivityIDA, p.ActivityIDB, p.OverlapPercent)
+		}
+		if !full && p.OverlapPercent >= 75 {
+			t.Errorf("partial recording %s-%s: mutual %.1f%%, want < 75%%", p.ActivityIDA, p.ActivityIDB, p.OverlapPercent)
+		}
+	}
+}
+
+func TestGPSRouteCoverage_ShortInsideLongIsNotGrouped(t *testing.T) {
+	pairs, _, _ := shortInLongPairs(t)
+
+	// The full dual recording forms a clique; the partial one does not join it.
+	cliques := fusion.BuildCliques(pairs, 75)
+	if len(cliques) != 1 {
+		t.Fatalf("cliques = %v, want exactly one", cliques)
+	}
+	got := slices.Sorted(slices.Values(cliques[0]))
+	if !slices.Equal(got, []string{"x", "y"}) {
+		t.Errorf("clique = %v, want [x y]", got)
+	}
+
+	// Without the full pair, the partial pair alone does not start a clique.
+	if cl := fusion.BuildCliques(pairs[1:2], 75); len(cl) != 0 {
+		t.Errorf("partial pair alone: cliques = %v, want none", cl)
 	}
 }
 
