@@ -401,6 +401,7 @@ func processActivity(
 	settings := enrichment.StreamEnrichmentSettings{
 		EnableLiftDetection: true,
 		SkipGearRefresh:     true,
+		Bulk:                true,
 	}
 	if err := enrichment.RunStreamEnrichment(ctx, db, userID, act.ID, settings); err != nil {
 		return 0, nil, fmt.Errorf("run stream enrichment: %w", err)

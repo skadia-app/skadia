@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -140,10 +140,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			sp.Lng = &lng
 		}
 
-		if pt.Elevation != nil {
-			alt := *pt.Elevation
-			sp.AltitudeM = &alt
-		}
+		sp.AltitudeM = activityutil.FinitePtr(pt.Elevation)
 
 		if pt.Extensions.TPExt.HR != nil {
 			hr := *pt.Extensions.TPExt.HR
@@ -153,8 +150,8 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			cad := *pt.Extensions.TPExt.Cad
 			sp.Cadence = &cad
 		}
-		if pt.Extensions.TPExt.Temp != nil {
-			temp := int16(*pt.Extensions.TPExt.Temp)
+		if t := activityutil.FinitePtr(pt.Extensions.TPExt.Temp); t != nil {
+			temp := int16(*t)
 			sp.TemperatureC = &temp
 		}
 
@@ -260,6 +257,11 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	data.MovingTimeS = activityutil.StreamMovingTime(streams, sport, subType, data.ElapsedTimeS)
 
 	data.DistanceM = totalDistance
+	data.TotalsOrigins = model.TotalsOrigins{
+		Distance:   model.OriginParserDerived,
+		Elevation:  model.OriginParserDerived,
+		MovingTime: model.OriginParserDerived,
+	}
 
 	// Apply Savitzky-Golay filter to reduce elevation noise (GPS ±5-15m)
 	// Calculate average speed for determining filter window size
@@ -268,7 +270,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		avgSpeed = totalDistance / float64(data.ElapsedTimeS)
 	}
 	if len(allElevations) > 0 {
-		elevGain, elevLoss = enrichment.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
+		elevGain, elevLoss = elevfilter.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
 	}
 
 	data.ElevationGainM = elevGain

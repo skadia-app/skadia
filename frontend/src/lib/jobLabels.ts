@@ -65,12 +65,19 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   'geodata.rebuild_derived': 'geodataRebuildDerived',
   'geodata.change_area': 'geodataChangeArea',
   'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
+  value_check: 'valueCheck',
+  stream_recompute: 'streamRecompute',
+  value_transition: 'valueTransition',
+  value_bulk: 'valueBulk',
 }
 
-const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed'])
+const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed', 'cancelled'])
+// Statuses with a dedicated jobs.notification.<status> sentence; others use the generic "subject: status" form.
+const JOB_NOTIFICATION_STATUSES = new Set(['running', 'completed', 'failed'])
 
 const JOB_PHASE_LABEL_KEYS: Record<string, string> = {
   enrichment: 'enrichment',
+  value_check_preview: 'valueCheckPreview',
   splitting: 'splitting',
   download: 'download',
   filter: 'filter',
@@ -129,6 +136,15 @@ export function getJobPhaseLabel(phase: string): string {
   return i18n.t('jobs.phase.unknownCode')
 }
 
+// Phases the job list names for every job type: a value re-check preview
+// must not read as a run that changes data.
+const JOB_ROW_PHASES = new Set(['value_check_preview'])
+
+/** The phase label a job row shows under its type label, or null. */
+export function getJobRowPhaseLabel(job: Pick<ActiveJob, 'phase'>): string | null {
+  return job.phase && JOB_ROW_PHASES.has(job.phase) ? getJobPhaseLabel(job.phase) : null
+}
+
 export function getJobMessageLabel(job: Pick<ActiveJob, 'message_code' | 'params'>): string | null {
   if (!job.message_code) return null
   const params = prepareMessageParams(job.params, job.message_code).params
@@ -149,7 +165,7 @@ export function getJobNotificationTitle(
   const subject = job.entity_name
     ? i18n.t('jobs.notification.subjectWithEntity', { label, entity: job.entity_name })
     : label
-  if (!JOB_STATUS_LABEL_KEYS.has(job.status)) {
+  if (!JOB_NOTIFICATION_STATUSES.has(job.status)) {
     return i18n.t('jobs.notification.unknownStatus', { subject, status: getJobStatusLabel(job.status) })
   }
   return i18n.t(`jobs.notification.${job.status}`, { subject })

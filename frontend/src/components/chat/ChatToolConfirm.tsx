@@ -2,10 +2,17 @@ import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Check, X } from 'lucide-react'
-import { confirmChatToolCall } from '@/api/chat'
+import {
+  confirmChatToolCall,
+  writeTrustErrorCode,
+  WRITE_TRUST_INSTANCE_LIMIT,
+  WRITE_TRUST_MODEL_CHANGED,
+  type ConfirmationSource,
+} from '@/api/chat'
 import { cn } from '@/lib/utils'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { renderWriteSummary, type WriteSummaryParams } from './writeSummary'
+import { useConfirmText } from './confirmFormat'
+import type { SessionGrantChange } from './useSessionWriteTrust'
+import type { WriteSummaryParams } from './writeSummary'
 
 export interface ToolConfirmRequest {
   toolCallID: string
@@ -19,23 +26,59 @@ export interface ToolConfirmRequest {
   status?: 'pending' | 'confirmed' | 'declined' | 'expired'
   reason?: string
   readOnly?: boolean
+  // Set for a write that ran without a click; the card then reports it.
+  source?: ConfirmationSource
+  // Why this write asks although a write-trust level exists.
+  autoConfirmReason?: string
+  // True when a session grant would let single changes run without asking.
+  sessionAutoConfirmOffer?: boolean
+  // Identity hash of the model that asked; a session grant names it. Without
+  // it no session grant is offered.
+  modelIdentityHash?: string
 }
 
 interface ChatToolConfirmProps {
   request: ToolConfirmRequest
   onConfirmed: () => void
   onDeclined: (reason: string) => void
+  // Grants or revokes the session grant; rejects with the API error. Without
+  // it the confirmation offers no session checkbox.
+  onSetSessionGrant?: (change: SessionGrantChange) => Promise<void>
 }
 
-export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: ChatToolConfirmProps) {
-  const { t, i18n } = useTranslation()
-  const { formatDistance } = useUnitFormatters()
-  const locale = i18n.language || 'de'
+const SESSION_GRANT_ERROR_KEYS: Record<string, string> = {
+  [WRITE_TRUST_INSTANCE_LIMIT]: 'chatPage.confirm.sessionGrant.instanceLimit',
+  [WRITE_TRUST_MODEL_CHANGED]: 'chatPage.confirm.sessionGrant.modelChanged',
+}
+
+// Reasons the backend reports in auto_confirm_reason. model_not_trusted is the
+// default for users who have not enabled automatic confirmation, so it is
+// shown more quietly than the reasons that interrupt an enabled level.
+const AUTO_REASONS = [
+  'model_not_trusted',
+  'instance_limit',
+  'foreign_content',
+  'choice_step',
+  'not_single_object',
+  'object_limit',
+  'message_limit',
+  'unavailable',
+] as const
+type AutoReason = (typeof AUTO_REASONS)[number]
+
+function isAutoReason(value: string | undefined): value is AutoReason {
+  return AUTO_REASONS.some(reason => reason === value)
+}
+
+export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSetSessionGrant }: ChatToolConfirmProps) {
+  const { t } = useTranslation()
   const [now, setNow] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
   const [announcement, setAnnouncement] = useState('')
   const [error, setError] = useState('')
   const [localStatus, setLocalStatus] = useState<ToolConfirmRequest['status']>()
+  const [sessionGrant, setSessionGrant] = useState(false)
+  const [sessionGrantBusy, setSessionGrantBusy] = useState(false)
   const isReadOnly = Boolean(request.readOnly)
   const expiresAt = useMemo(
     () => (request.expiresAtISO ? new Date(request.expiresAtISO).getTime() : Number.NaN),
@@ -47,15 +90,14 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
   const remainingSeconds = Math.ceil(remainingMs / 1000)
   const expired = effectiveStatus === 'expired' || (!isReadOnly && Number.isFinite(expiresAt) && remainingMs <= 0)
   const disabled = isReadOnly || busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
-  const displaySummary = useMemo(() => formatConfirmSummary(request, t, i18n), [request, t, i18n])
-  const previewText = useMemo(
-    () => formatPreview(request.preview, t, formatDistance, locale),
-    [formatDistance, locale, request.preview, t],
-  )
+  const { summary: displaySummary, previewText } = useConfirmText(request)
+  // A grant is only offered for the model that asked.
+  const sessionGrantHash = request.modelIdentityHash
 
   useEffect(() => {
     setLocalStatus(undefined)
     setError('')
+    setSessionGrant(false)
   }, [request.toolCallID])
 
   useEffect(() => {
@@ -76,6 +118,20 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
     event.preventDefault()
     event.stopPropagation()
     void submit(false)
+  }
+
+  async function changeSessionGrant(next: boolean, identityHash: string) {
+    if (sessionGrantBusy || !onSetSessionGrant) return
+    setSessionGrantBusy(true)
+    setError('')
+    try {
+      await onSetSessionGrant(next ? { enabled: true, identityHash } : { enabled: false })
+      setSessionGrant(next)
+    } catch (err) {
+      setError(t(SESSION_GRANT_ERROR_KEYS[writeTrustErrorCode(err)] ?? 'chatPage.confirm.sessionGrant.failed'))
+    } finally {
+      setSessionGrantBusy(false)
+    }
   }
 
   async function submit(confirmed: boolean) {
@@ -122,6 +178,18 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
           {previewText}
         </pre>
       )}
+      {!isReadOnly && isAutoReason(request.autoConfirmReason) && (
+        <div
+          className={cn(
+            'mt-2',
+            request.autoConfirmReason === 'model_not_trusted'
+              ? 'text-[11px] text-neutral-500'
+              : 'text-xs text-neutral-600 dark:text-neutral-400',
+          )}
+        >
+          {t(`chatPage.confirm.autoReasons.${request.autoConfirmReason}`)}
+        </div>
+      )}
       {error && (
         <div
           role="alert"
@@ -140,6 +208,21 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
       )}
       {isReadOnly && effectiveStatus === 'expired' && (
         <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.expired')}</div>
+      )}
+      {!isReadOnly && request.sessionAutoConfirmOffer && sessionGrantHash && onSetSessionGrant && !disabled && (
+        <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent-DEFAULT"
+            checked={sessionGrant}
+            disabled={sessionGrantBusy}
+            onChange={e => void changeSessionGrant(e.target.checked, sessionGrantHash)}
+          />
+          <span>
+            {t('chatPage.confirm.sessionGrant.label')}
+            <span className="block text-neutral-500">{t('chatPage.confirm.sessionGrant.hint')}</span>
+          </span>
+        </label>
       )}
       {!isReadOnly && (
         <>
@@ -179,129 +262,6 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
   )
 }
 
-function formatConfirmSummary(
-  request: ToolConfirmRequest,
-  t: TFunction,
-  i18n: { exists: (key: string) => boolean },
-): string {
-  const { summary, preview } = request
-  if (isRecord(preview) && textValue(preview.kind) === 'external_read') {
-    const purpose = textValue(preview.purpose)
-    if (purpose === 'live_weather') {
-      return t('chatPage.confirm.preview.externalRead.summaries.live_weather')
-    }
-    if (purpose === 'external_geocoding') {
-      return t('chatPage.confirm.preview.externalRead.summaries.external_geocoding')
-    }
-    return t('chatPage.confirm.preview.externalRead.summaries.default')
-  }
-  return renderWriteSummary(t, i18n, request.tool, request.summaryParams, summary)
-}
-
-function formatLocalizedTimestamp(raw: string, locale: string): string {
-  const parsed = new Date(raw)
-  if (Number.isNaN(parsed.getTime())) return raw
-  return parsed.toLocaleString(locale)
-}
-
-function formatPreview(
-  preview: unknown,
-  t: TFunction,
-  formatDistance: (meters: number | null | undefined) => string,
-  locale: string,
-): string {
-  if (preview == null) return ''
-  if (typeof preview === 'string') return preview
-  if (isRecord(preview)) {
-    const lines: string[] = []
-    const kind = textValue(preview.kind)
-    if (kind === 'external_read') {
-      const purpose = textValue(preview.purpose)
-      if (purpose) {
-        const purposeLabel = formatExternalReadPurpose(purpose, t)
-        lines.push(`${t('chatPage.confirm.preview.externalRead.purpose')}: ${purposeLabel}`)
-      }
-      const provider = textValue(preview.provider)
-      if (provider) {
-        lines.push(`${t('chatPage.confirm.preview.externalRead.provider')}: ${provider}`)
-      }
-      const query = textValue(preview.query)
-      if (query) {
-        lines.push(`${t('chatPage.confirm.preview.externalRead.query')}: ${query}`)
-      }
-      if (typeof preview.lat === 'number' && typeof preview.lng === 'number') {
-        lines.push(
-          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.lat.toFixed(4)}, ${preview.lng.toFixed(4)}`,
-        )
-      } else if (
-        isRecord(preview.near) &&
-        typeof preview.near.lat === 'number' &&
-        typeof preview.near.lng === 'number'
-      ) {
-        lines.push(
-          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.near.lat.toFixed(4)}, ${preview.near.lng.toFixed(4)}`,
-        )
-      }
-      const timeStr = textValue(preview.time)
-      if (timeStr) {
-        lines.push(`${t('chatPage.confirm.preview.externalRead.time')}: ${formatLocalizedTimestamp(timeStr, locale)}`)
-      }
-      if (lines.length > 0) return lines.join('\n')
-    }
-    const count = preview.activity_count ?? preview.count ?? preview.affected_count
-    if (kind) lines.push(`${t('chatPage.confirm.preview.type')}: ${kind}`)
-    if (typeof count === 'number') lines.push(`${t('chatPage.confirm.preview.affectedActivities')}: ${count}`)
-    const tagName = textValue(preview.tag_name)
-    if (tagName) lines.push(`${t('chatPage.confirm.preview.tag')}: ${tagName}`)
-    const mode = textValue(preview.mode)
-    if (mode) lines.push(`${t('chatPage.confirm.preview.action')}: ${formatMode(mode, t)}`)
-    const gearName = textValue(preview.gear_name)
-    if (gearName) lines.push(`${t('chatPage.confirm.preview.gear')}: ${gearName}`)
-    const routeName = textValue(preview.name)
-    if (routeName) lines.push(`${t('chatPage.confirm.preview.name')}: ${routeName}`)
-    const profile = textValue(preview.profile)
-    if (profile) lines.push(`${t('chatPage.confirm.preview.profile')}: ${profile}`)
-    if (typeof preview.total_distance_m === 'number') {
-      lines.push(`${t('chatPage.confirm.preview.distance')}: ${formatDistance(preview.total_distance_m)}`)
-    }
-    if (isRecord(preview.criteria)) {
-      lines.push(`${t('chatPage.confirm.preview.selection')}:`)
-      lines.push(formatObjectLines(preview.criteria, '  '))
-    }
-    if (Array.isArray(preview.sample_activities) && preview.sample_activities.length > 0) {
-      lines.push(`${t('chatPage.confirm.preview.examples')}:`)
-      lines.push(
-        ...preview.sample_activities.slice(0, 5).map(item => `  - ${formatActivitySample(item, t, formatDistance)}`),
-      )
-    }
-    if (Array.isArray(preview.sample_ids) && preview.sample_ids.length > 0) {
-      lines.push(`${t('chatPage.confirm.preview.sampleIds')}: ${preview.sample_ids.slice(0, 5).join(', ')}`)
-    }
-    if (isRecord(preview.cap)) {
-      lines.push(`${t('chatPage.confirm.preview.limits')}:`)
-      lines.push(formatObjectLines(preview.cap, '  '))
-    }
-    if (lines.length > 0) return lines.join('\n')
-  }
-  try {
-    return JSON.stringify(preview, null, 2)
-  } catch {
-    return ''
-  }
-}
-
-function formatMode(mode: string, t: TFunction): string {
-  if (mode === 'remove') return t('chatPage.confirm.preview.mode.remove')
-  if (mode === 'add') return t('chatPage.confirm.preview.mode.add')
-  return mode
-}
-
-function formatExternalReadPurpose(purpose: string, t: TFunction): string {
-  if (purpose === 'live_weather') return t('chatPage.confirm.preview.externalRead.purposes.live_weather')
-  if (purpose === 'external_geocoding') return t('chatPage.confirm.preview.externalRead.purposes.external_geocoding')
-  return purpose
-}
-
 function errorMessage(err: unknown, t: TFunction): string {
   if (typeof err === 'string' && err.trim()) return err
   const maybeStructured = err as { json?: Record<string, unknown>; body?: string } | null
@@ -325,49 +285,4 @@ function errorMessage(err: unknown, t: TFunction): string {
 
   if (err instanceof Error && err.message.trim()) return err.message
   return t('chatPage.confirm.sendFailed')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function textValue(value: unknown): string {
-  return typeof value === 'string' && value.trim() ? value : ''
-}
-
-function formatObjectLines(record: Record<string, unknown>, prefix: string): string {
-  return Object.entries(record)
-    .map(([key, value]) => `${prefix}${key}: ${formatPreviewValue(value)}`)
-    .join('\n')
-}
-
-function formatPreviewValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join(', ')
-  if (isRecord(value)) return JSON.stringify(value)
-  if (value == null) return '-'
-  return String(value)
-}
-
-function formatActivitySample(
-  value: unknown,
-  t: TFunction,
-  formatDistance: (meters: number | null | undefined) => string,
-): string {
-  if (!isRecord(value)) return String(value)
-  const title =
-    textValue(value.title) ||
-    textValue(value.name) ||
-    textValue(value.id) ||
-    t('chatPage.confirm.preview.activityFallback')
-  const startedAt = textValue(value.started_at) || textValue(value.date)
-  const sportType = textValue(value.sport_type) || textValue(value.sport)
-  const distance =
-    typeof value.distance_km === 'number'
-      ? formatDistance(value.distance_km * 1000)
-      : typeof value.km === 'number'
-        ? formatDistance(value.km * 1000)
-        : typeof value.distance_m === 'number'
-          ? formatDistance(value.distance_m)
-          : ''
-  return [title, startedAt, sportType, distance].filter(Boolean).join(' · ')
 }

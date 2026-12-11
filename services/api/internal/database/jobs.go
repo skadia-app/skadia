@@ -36,6 +36,10 @@ type BackgroundJob struct {
 	// Cancellable tells clients that the job honours a cancel request.
 	Cancellable bool   `json:"cancellable"`
 	Metadata    []byte `json:"-"`
+	// RunParams are a lease job's run_params (nil for other jobs). Read
+	// only by GetBackgroundJobByType; never serialised, because they can
+	// hold long id lists.
+	RunParams []byte `json:"-"`
 }
 
 type backgroundJobI18nMetadata struct {
@@ -177,19 +181,20 @@ func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bo
 }
 
 // GetBackgroundJobByType loads a single background job by ID, scoped to
-// (userID, jobType). Returns (nil, nil) when no matching job exists.
+// (userID, jobType), including its run_params. Returns (nil, nil) when no
+// matching job exists.
 func (db *DB) GetBackgroundJobByType(ctx context.Context, userID, jobType, jobID string) (*BackgroundJob, error) {
 	var j BackgroundJob
 	err := db.Pool.QueryRow(ctx, `
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
 		       progress_current, progress_total, started_at, finished_at, error,
-		       COALESCE(metadata, '{}'::jsonb)
+		       COALESCE(metadata, '{}'::jsonb), run_params
 		FROM background_jobs
 		WHERE id = $1 AND user_id = $2 AND job_type = $3
 	`, jobID, userID, jobType).Scan(
 		&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
 		&j.Status, &j.Phase, &j.ProgressCurrent, &j.ProgressTotal,
-		&j.StartedAt, &j.FinishedAt, &j.Error, &j.Metadata,
+		&j.StartedAt, &j.FinishedAt, &j.Error, &j.Metadata, &j.RunParams,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -295,9 +300,19 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 		return nil
 	}
 
-	// Best-effort: the job completion itself already succeeded.
-	_ = NotifyJobOwner(ctx, db.Pool, userID, jobType, entityName, failed)
+	db.notifyJobCompletion(ctx, userID, jobType, entityName, failed)
 	return nil
+}
+
+// notifyJobCompletion stores the best-effort in-app notification for a
+// finished job. System jobs belong to no user: their successes notify
+// nobody (a failure needs its error text and is handled by the caller).
+func (db *DB) notifyJobCompletion(ctx context.Context, userID, jobType string, entityName *string, failed bool) {
+	if userID == SystemJobUserID {
+		return
+	}
+	// Best-effort: a failed insert does not fail the job.
+	_ = NotifyJobOwner(ctx, db.Pool, userID, jobType, entityName, failed)
 }
 
 // NotifyJobOwner inserts the completion notification (job / job_error) for the
@@ -473,14 +488,27 @@ func hasRecentJobFailureNotification(ctx context.Context, q Querier, userID, job
 // recomputes). It is not a users.id.
 const SystemJobUserID = "system"
 
+// collapsedCompletionJobTypes are internal job types that complete often
+// in the background: ListActiveBackgroundJobs lists only the most recent
+// completion of each, within 30 seconds. A stream_recompute job completes
+// whenever the user's derived recompute queue runs empty and the next
+// changed activity starts a new one, so a value re-check over many
+// activities completes one per few activities; value_transition likewise
+// for bulk value changes.
+var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeValueTransition}
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
-// completed or failed jobs for one user. With includeSystem (admins) the
-// installation's system jobs (user_id = 'system') are included.
-// hiddenTaskKeys names the tasks whose runs stay out of the list unless they
-// failed; the scheduler's catalogue owns that list. Completed internal fusion_queue_compute
-// cache refreshes are capped to the single most recent completion within 30s so
-// SSE clients still observe completion for query invalidation without flooding
-// the Jobs popover; shutdown-cancelled and restart-interrupted
+// completed, failed or cancelled jobs for one user (a cancelled job stays
+// listed like a completed one, so clients watching the list see it end).
+// With includeSystem (admins) the installation's system jobs
+// (user_id = 'system') are included. hiddenTaskKeys names the tasks whose
+// runs stay out of the list unless they failed; the scheduler's catalogue
+// owns that list. Completions of the internal job types in
+// collapsedCompletionJobTypes (fusion queue cache refreshes, derived
+// recomputes, value transitions) are capped to the single most recent
+// completion per type within 30s so SSE clients still observe completion
+// for query invalidation without flooding the Jobs popover;
+// shutdown-cancelled and restart-interrupted
 // fusion_queue_compute rows are omitted from the 5-minute failure display.
 func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, includeSystem bool, hiddenTaskKeys []string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
@@ -504,10 +532,12 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, inclu
 			            AND finished_at > NOW() - INTERVAL '5 minutes'
 			            AND NOT (job_type = 'fusion_queue_compute' AND COALESCE(error, '') IN ('cancelled', 'interrupted')))
 			        OR (status = 'completed'
-			            AND job_type != 'fusion_queue_compute'
+			            AND NOT (job_type = ANY($5::text[]))
+			            AND finished_at > NOW() - INTERVAL '5 minutes')
+			        OR (status = 'cancelled'
 			            AND finished_at > NOW() - INTERVAL '5 minutes')
 			        OR (status = 'completed'
-			            AND job_type = 'fusion_queue_compute'
+			            AND job_type = ANY($5::text[])
 			            AND finished_at > NOW() - INTERVAL '30 seconds')
 			      )
 		)
@@ -516,14 +546,14 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, inclu
 		       task_key, cancellable
 		FROM ranked
 		WHERE status != 'completed'
-		   OR job_type != 'fusion_queue_compute'
+		   OR NOT (job_type = ANY($5::text[]))
 		   OR status_rank = 1
 		ORDER BY
 			CASE WHEN status = 'running' THEN 0 ELSE 1 END,
 			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,
 			started_at DESC,
 			id ASC
-	`, userID, includeSystem, SystemJobUserID, hiddenTaskKeys)
+	`, userID, includeSystem, SystemJobUserID, hiddenTaskKeys, collapsedCompletionJobTypes)
 	if err != nil {
 		return nil, err
 	}

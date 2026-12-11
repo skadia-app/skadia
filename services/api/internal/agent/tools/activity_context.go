@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -193,12 +194,57 @@ func executeQueryActivityTerrainSummary(ctx context.Context, deps *Deps, userID 
 	if err != nil {
 		return nil, err
 	}
+	if err := overlayTerrainGradeStats(ctx, deps, rows); err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"activities": rows,
 		"count":      len(rows),
 		"criteria":   criteria,
 		"status":     terrainSummaryStatus(rows),
 	}, nil
+}
+
+// overlayTerrainGradeStats replaces the five session grade statistics of the
+// rows whose grade is derived with the values of the effective grade. The ids
+// come from the owner-scoped query, so ownership is already checked.
+func overlayTerrainGradeStats(ctx context.Context, deps *Deps, rows []map[string]any) error {
+	if deps == nil || deps.DB == nil || len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if id, ok := row["activity_id"].(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	srcs, err := database.LoadEffectiveStreamSources(ctx, deps.DB.Pool, ids)
+	if err != nil {
+		return fmt.Errorf("load stream sources for terrain summary: %w", err)
+	}
+	for _, row := range rows {
+		id, _ := row["activity_id"].(string)
+		src, ok := srcs[id]
+		if !ok || !src.DerivesGrade() {
+			continue
+		}
+		stats, err := deps.DB.EffectiveSessionGradeStats(ctx, src)
+		if err != nil {
+			return fmt.Errorf("effective grade statistics for terrain summary: %w", err)
+		}
+		for col, v := range map[string]*float64{
+			"avg_grade_pct":     stats.AvgGradePct,
+			"avg_pos_grade_pct": stats.AvgPosGradePct,
+			"avg_neg_grade_pct": stats.AvgNegGradePct,
+			"max_pos_grade_pct": stats.MaxPosGradePct,
+			"max_neg_grade_pct": stats.MaxNegGradePct,
+		} {
+			if v != nil {
+				row[col] = *v
+			}
+		}
+	}
+	return nil
 }
 
 func executeQueryWeatherAtPointTime(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {

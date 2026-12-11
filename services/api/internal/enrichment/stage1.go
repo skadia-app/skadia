@@ -334,9 +334,15 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		fields["intensity"] = intensityTag
 	}
 
-	// DEM-Höhenkorrektur via Open-Meteo (best-effort, vor Reverse-Geocoding)
+	// DEM elevation correction via Open-Meteo (best effort, before reverse
+	// geocoding). Disabled (enableDEMEnrichment). It writes no
+	// elevation_source: that mirror belongs to the totals write path
+	// (database.ApplyActivityTotalsTx). Enabling this block requires storing
+	// the dem elevation decision for the corrected altitude through that
+	// path; without it the DEM altitude would sit under a device mirror and
+	// the check would treat it as recorded altitude.
 	if enableDEMEnrichment && data.HasGPS && len(data.Streams) > 0 {
-		// Koordinaten aus Streams extrahieren
+		// Collect the coordinates from the streams.
 		demLats := make([]float64, 0, len(data.Streams))
 		demLngs := make([]float64, 0, len(data.Streams))
 		demIndices := make([]int, 0, len(data.Streams))
@@ -349,27 +355,20 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 		if len(demLats) > 0 {
 			if demElevs, err := FetchDEMElevations(ctx, demLats, demLngs); err == nil {
-				// Altitude-Pointer-Slice für applyDEMCorrectionToStreams aufbauen
+				// Altitude pointer slice for applyDEMCorrectionToStreams.
 				altPtrs := make([]*float64, len(data.Streams))
 				for i := range data.Streams {
 					altPtrs[i] = data.Streams[i].AltitudeM
 				}
 				applyDEMCorrectionToStreams(altPtrs, demElevs, demIndices)
-				// Korrigierte Werte zurückschreiben
+				// Write the corrected values back.
 				for i := range data.Streams {
 					data.Streams[i].AltitudeM = altPtrs[i]
 				}
-				fields["elevation_source"] = "dem"
 			} else {
 				slog.Warn("DEM elevation fetch failed (non-fatal)", "activity_id", activityID, "err", err)
-				fields["elevation_source"] = "device"
 			}
 		}
-	}
-
-	// Setze elevation_source default falls DEM deaktiviert oder nicht applicable.
-	if _, ok := fields["elevation_source"]; !ok {
-		fields["elevation_source"] = "device"
 	}
 
 	// Reverse geocoding (PostGIS primary; optional external fallback via user

@@ -152,3 +152,16 @@ func TestMapWeatherCodeReturnsCorrectConditions(t *testing.T) {
 		}
 	}
 }
+
+func TestWeatherConditionLabelsCoverEveryMappedCode(t *testing.T) {
+	labels := WeatherConditionLabels()
+	for code := 0; code <= 99; code++ {
+		label, _ := mapWeatherCode(code)
+		if !slices.Contains(labels, label) {
+			t.Errorf("label %q of code %d missing from WeatherConditionLabels", label, code)
+		}
+	}
+	if unknown, _ := mapWeatherCode(-1); !slices.Contains(labels, unknown) {
+		t.Errorf("fallback label %q missing from WeatherConditionLabels", unknown)
+	}
+}

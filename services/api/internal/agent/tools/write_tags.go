@@ -114,7 +114,7 @@ func DeleteTagTool() *Tool {
 		Name:                 "delete_tag",
 		Description:          "Delete a user-owned tag after user confirmation.",
 		InputSchema:          deleteTagInputSchema,
-		Permission:           PermissionWriteSafe,
+		Permission:           PermissionWriteDestructive,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,

@@ -221,3 +221,24 @@ func TestUpdateEnrichmentSettings_bool_zero_not_clobbered(t *testing.T) {
 		t.Errorf("ClimbMinGradientPct = %v, want 7.5 (patch value)", out.ClimbMinGradientPct)
 	}
 }
+
+// TestUpdateEnrichmentSettings_value_auto_correction_patch pins that a patch
+// carrying only enable_value_auto_correction=false flips that field and keeps
+// every other field untouched.
+func TestUpdateEnrichmentSettings_value_auto_correction_patch(t *testing.T) {
+	existing := baseSettings()
+	existing.EnableValueAutoCorrection = true
+
+	out := mergeEnrichmentSettingsForTest(t, existing, []byte(`{"enable_value_auto_correction": false}`))
+	if out.EnableValueAutoCorrection {
+		t.Error("EnableValueAutoCorrection = true, want false (patch value)")
+	}
+
+	want := *existing
+	want.EnableValueAutoCorrection = false
+	wantJSON, _ := json.Marshal(want)
+	gotJSON, _ := json.Marshal(out)
+	if string(wantJSON) != string(gotJSON) {
+		t.Errorf("other fields changed by the patch:\n got %s\nwant %s", gotJSON, wantJSON)
+	}
+}

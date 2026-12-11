@@ -252,7 +252,7 @@ func DeleteAutomationRuleTool() *Tool {
 		Name:                 "delete_automation_rule",
 		Description:          "Delete an automation rule after user confirmation.",
 		InputSchema:          ruleIDInputSchema,
-		Permission:           PermissionWriteSafe,
+		Permission:           PermissionWriteDestructive,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,

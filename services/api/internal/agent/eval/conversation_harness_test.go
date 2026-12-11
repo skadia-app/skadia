@@ -121,6 +121,11 @@ type recordedToolCall struct {
 	Args     json.RawMessage `json:"args,omitempty"`
 	Admitted bool            `json:"admitted"`
 	Error    string          `json:"error,omitempty"`
+	// AutoConfirm is the confirmation source of a write that ran without a
+	// click; AskReason why an admitted write asked. Both stay empty when the
+	// run has no trust store.
+	AutoConfirm string `json:"auto_confirm,omitempty"`
+	AskReason   string `json:"ask_reason,omitempty"`
 }
 
 // fixtureToolRuntime serves the real registry's definitions and answers calls
@@ -129,6 +134,11 @@ type recordedToolCall struct {
 type fixtureToolRuntime struct {
 	reg     *tools.Registry
 	results map[string]json.RawMessage
+	// preparedObjects stands in for PrepareWrite: the number of objects a
+	// write's prepared arguments touch, by tool name. It only replaces the
+	// object count of Tool.WriteImpactFor over the call's arguments; tools
+	// without an entry keep the resolved count.
+	preparedObjects map[string]int
 
 	mu    sync.Mutex
 	calls []recordedToolCall
@@ -154,7 +164,12 @@ func (r *fixtureToolRuntime) ToolCatalog(_ context.Context, req agent.ToolCatalo
 	return r.reg.Catalog(req, nil)
 }
 
-func (r *fixtureToolRuntime) Execute(_ context.Context, req agent.ToolRuntimeRequest, _ agent.SSESink) (agent.ToolRuntimeResult, error) {
+// ResultHasForeignText classifies results like the production runtime.
+func (r *fixtureToolRuntime) ResultHasForeignText(toolName string, args json.RawMessage) bool {
+	return tools.RegistryResultHasForeignText(r.reg, toolName, args)
+}
+
+func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, _ agent.SSESink) (agent.ToolRuntimeResult, error) {
 	record := recordedToolCall{Tool: req.ToolName, Args: append(json.RawMessage(nil), req.Args...)}
 	defer func() {
 		r.mu.Lock()
@@ -179,6 +194,18 @@ func (r *fixtureToolRuntime) Execute(_ context.Context, req agent.ToolRuntimeReq
 		return agent.ToolRuntimeResult{}, fmt.Errorf("invalid tool arguments: %w", err)
 	}
 	record.Admitted = true
+	if tool.Permission != tools.PermissionRead && req.WriteTrust != nil {
+		impact := tool.WriteImpactFor(req.Args)
+		if n, ok := r.preparedObjects[tool.Name]; ok {
+			impact.Objects, impact.ObjectsKnown = n, true
+		}
+		decision := tools.DecideWriteTrust(ctx, req, impact)
+		if decision.Auto {
+			record.AutoConfirm = decision.Source
+		} else {
+			record.AskReason = decision.Reason
+		}
+	}
 	result := r.resultFor(tool)
 	return agent.ToolRuntimeResult{Result: result, Summary: string(result)}, nil
 }
@@ -388,7 +415,14 @@ type harnessRun struct {
 	// ProfileJSON, when set, is the stored chat_profile setting and replaces
 	// Profile.
 	ProfileJSON []byte
+	// TrustStore holds write-trust state; nil runs without it.
+	TrustStore agent.TrustStore
 }
+
+const (
+	harnessUserID    = "00000000-0000-4000-8000-0000000000aa"
+	harnessSessionID = "00000000-0000-4000-8000-0000000000bb"
+)
 
 type turnOutcome struct {
 	Turn        int                `json:"turn"`
@@ -446,8 +480,8 @@ func (run harnessRun) profileSetting() []byte {
 	return profileSetting(run.Profile)
 }
 
-func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
-	conn := run.Connection
+// harnessResolver resolves the tool_agent role of the connection.
+func harnessResolver(conn harnessConnection) *agent.LLMResolver {
 	backend := conn.BackendType
 	if backend == "" {
 		backend = model.LLMBackendOpenAI
@@ -474,9 +508,13 @@ func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 		}
 		resolverCfg.EndpointPolicy = policy
 	}
+	return agent.NewLLMResolver(fixtureLLMStore{system: system, keyEnc: conn.APIKeyEnc}, resolverCfg)
+}
+
+func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 	prefs := run.Prefs
 	return agent.New(agent.Config{
-		LLMResolver:  agent.NewLLMResolver(fixtureLLMStore{system: system, keyEnc: conn.APIKeyEnc}, resolverCfg),
+		LLMResolver:  harnessResolver(run.Connection),
 		ProfileStore: fixtureProfileStore{setting: run.profileSetting()},
 		Preferences: &agent.PreferenceLoader{LoadFunc: func(context.Context, string) (*agent.ChatPreferences, error) {
 			copied := *prefs
@@ -486,7 +524,8 @@ func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 		Tools:      run.Runtime,
 		StreamChat: stream,
 
-		FirstStep: run.FirstStep,
+		FirstStep:  run.FirstStep,
+		TrustStore: run.TrustStore,
 	})
 }
 
@@ -508,8 +547,8 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 		turnCtx, cancel := context.WithTimeout(ctx, timeout)
 		started := time.Now()
 		err := ag.Stream(turnCtx, agent.ChatRequest{
-			UserID:    "00000000-0000-4000-8000-0000000000aa",
-			SessionID: "00000000-0000-4000-8000-0000000000bb",
+			UserID:    harnessUserID,
+			SessionID: harnessSessionID,
 			MessageID: fmt.Sprintf("%s-%s-%d", scenario.ID, language, idx),
 			Message:   message,
 			History:   append([]agent.ChatHistoryMessage(nil), history...),
@@ -562,7 +601,11 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 		}
 		history = append(history, agent.ChatHistoryMessage{Role: "user", Content: message})
 		if result.Error == "" && strings.TrimSpace(result.Answer) != "" {
-			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer, ToolSteps: storedToolSteps(sink.events)})
+			calls := make([]agent.HistoryToolCall, 0, len(result.Calls))
+			for _, call := range result.Calls {
+				calls = append(calls, agent.HistoryToolCall{Tool: call.Tool, Args: call.Args})
+			}
+			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer, ToolSteps: storedToolSteps(sink.events), ToolCalls: calls})
 		}
 	}
 	return outcome
@@ -589,13 +632,14 @@ func storedToolSteps(events []agent.SSEEvent) [][]agent.HistoryToolCall {
 		case agent.EventToolResult:
 			if r, ok := byID[event.ToolCallID]; ok {
 				steps[r.step][r.idx].Result = event.ModelResult
+				steps[r.step][r.idx].NotExecuted = event.NotExecuted
 			} else if event.ToolStep > 0 {
 				// A result without a call event (tool not loaded), stored
 				// like the handler's upsert.
 				if _, seen := steps[event.ToolStep]; !seen {
 					order = append(order, event.ToolStep)
 				}
-				steps[event.ToolStep] = append(steps[event.ToolStep], agent.HistoryToolCall{Tool: event.Tool, Args: event.ModelArgs, Result: event.ModelResult})
+				steps[event.ToolStep] = append(steps[event.ToolStep], agent.HistoryToolCall{Tool: event.Tool, Args: event.ModelArgs, Result: event.ModelResult, NotExecuted: event.NotExecuted})
 			}
 		}
 	}

@@ -48,6 +48,8 @@ vi.mock('@/api/llmSettings', () => ({
   runLLMEval: vi.fn(),
   deleteLLMModelEval: vi.fn(),
   waiveLLMEval: vi.fn(),
+  fetchWriteTrustLimit: vi.fn(async () => ({ max_auto_confirm_level: 'auto_single', default_level: 'auto_single' })),
+  saveWriteTrustLimit: vi.fn(),
 }))
 
 vi.mock('@/api/enrichment', () => ({

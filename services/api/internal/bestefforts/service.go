@@ -92,12 +92,12 @@ type Store interface {
 	// GetBestEffortActivityInfo is retained for single-activity compute paths
 	// (e.g. triggered after import or edit).
 	GetBestEffortActivityInfo(ctx context.Context, activityID string) (*ActivityInfo, error)
-	GetStreamPoints(ctx context.Context, activityID string) ([]model.StreamPoint, error)
-	// GetStreamPointsLightweight fetches only the 5 columns accessed by the
-	// Compute* functions (time, distance_m, altitude_m, power_w, gps_accuracy_m).
-	// Used by RecalcAll (via generics BestEffortPoint interface) for ~16× less
-	// data transfer compared to full StreamPoint.
-	GetStreamPointsLightweight(ctx context.Context, activityID string) ([]model.StreamPointLight, error)
+	// GetEffectiveStreamPointsLightweight fetches only the columns accessed by
+	// the Compute* functions (time, distance_m, altitude_m, power_w,
+	// gps_accuracy_m) with the effective cumulative distance of src. Used by
+	// RecalcAll (via generics BestEffortPoint interface) for ~16× less data
+	// transfer compared to full StreamPoint.
+	GetEffectiveStreamPointsLightweight(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPointLight, error)
 }
 
 // Service coordinates best-effort computation and persistence for a single
@@ -315,7 +315,7 @@ func recalcAllLoadedActivities(ctx context.Context, store Store, userID string, 
 
 	for _, info := range activities[startIndex:] {
 		// Use lightweight stream (5 columns) — ~16× less data than full StreamPoint.
-		stream, err := store.GetStreamPointsLightweight(ctx, info.ID)
+		stream, err := store.GetEffectiveStreamPointsLightweight(ctx, info.Effective)
 		if err != nil {
 			return fmt.Errorf("get stream points for %s: %w", info.ID, err)
 		}

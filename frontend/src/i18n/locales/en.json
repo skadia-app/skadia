@@ -277,7 +277,7 @@
       "loadFailed": "Error loading queue."
     },
     "page": {
-      "title": "To review",
+      "title": "Unresolved imports",
       "description": "Review, assign, or discard imported files that need manual follow-up."
     }
   },
@@ -363,10 +363,12 @@
   "activities": {
     "export": {
       "label": "Export",
+      "originalFilesZip": "Original files (ZIP)",
+      "skippedWarning_one": "{{count}} activity was not exported (no original file or not exportable). Details are in missing.txt inside the ZIP.",
+      "skippedWarning_other": "{{count}} activities were not exported (no original file or not exportable). Details are in missing.txt inside the ZIP.",
       "originalFiles": "original files",
       "loading": "Loading...",
-      "download": "Download",
-      "downloadZip": "Download as ZIP"
+      "download": "Download"
     },
     "openTabsDialog": {
       "title_one": "Open 1 activity",
@@ -1271,13 +1273,18 @@
       "geodataRefresh": "Update geodata",
       "geodataRebuildDerived": "Rebuild derived data",
       "geodataChangeArea": "Planned area change",
-      "activityDerivedRefresh": "Update gear and lift data"
+      "activityDerivedRefresh": "Update gear and lift data",
+      "valueCheck": "Value check",
+      "streamRecompute": "Recompute stream data",
+      "valueTransition": "Change value",
+      "valueBulk": "Bulk value changes"
     },
     "status": {
       "running": "Running",
       "completed": "Completed",
       "failed": "Failed",
-      "unknownCode": "Unknown status"
+      "unknownCode": "Unknown status",
+      "cancelled": "Cancelled"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1334,7 +1341,8 @@
       "dataImportHealth": "Importing health data",
       "dataImportPhase": "Importing phase {{phase}}",
       "generic": "Processing",
-      "unknownCode": "Unknown phase"
+      "unknownCode": "Unknown phase",
+      "valueCheckPreview": "Preview"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -2760,7 +2768,6 @@
     "movingTime": "Moving time",
     "ascent": "Ascent",
     "descent": "Descent",
-    "demCorrectedElevation": "Elevation corrected via DEM",
     "avgPace": "Avg pace",
     "bestPace": "Best pace",
     "avgSpeed": "Avg speed",
@@ -3646,7 +3653,8 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (original files)",
       "downloadOriginal": "Download original",
-      "exportAs": "Export as {{format}}"
+      "downloadOriginalFormat": "Original file ({{format}})",
+      "exportAsCorrected": "Export as {{format}} (with corrections)"
     },
     "reprocessTitle": "Recompute activity",
     "recomputing": "Recomputing...",
@@ -3670,7 +3678,8 @@
       "smoothingFailed": "Smoothing failed",
       "restoreSuccess": "Track data restored from original file",
       "restoreFailed": "Reset failed"
-    }
+    },
+    "valueSources": "Correct values…"
   },
   "importsPage": {
     "title": "Data import",
@@ -3685,7 +3694,7 @@
       "tablistAria": "Import views",
       "views": {
         "import": "Import",
-        "review": "Review",
+        "review": "Unresolved",
         "queue": "Queue",
         "history": "History"
       },
@@ -3762,7 +3771,7 @@
       "pagination": "{{start}}–{{end}} of {{total}} entries",
       "hideError": "Hide error message",
       "showError": "Show error message",
-      "reviewTitle": "Review",
+      "reviewTitle": "Unresolved imports",
       "reviewDescription": "Review imported files that need manual work, assign them, or discard them.",
       "fileImportTitle": "Import files",
       "fileImportDescription": "Upload FIT, GPX, TCX, images, and PDFs directly.",
@@ -4022,6 +4031,11 @@
       "running_form": {
         "label": "Running form analysis",
         "description": "Recompute Duty Factor, Vertical Ratio, and Fatigue Index."
+      },
+      "value_check": {
+        "label": "Check device values",
+        "description": "Checks distance, elevation and moving time for implausible device values without re-reading files. You see a preview first; your own decisions stay unchanged.",
+        "heading": "Value check"
       }
     }
   },
@@ -4088,36 +4102,6 @@
         "routeAdded": "Commute route added",
         "routeAlreadyExists": "Route already exists in commute rule",
         "createFailed": "Error creating rule"
-      }
-    },
-    "dataCorrections": {
-      "title": "Data corrections",
-      "elevation": "Elevation",
-      "distance": "Distance",
-      "source": "Source",
-      "device": "Device",
-      "applyDemTitle": "Correct elevation via DEM raster (EEA-10)",
-      "applyDem": "Apply DEM correction",
-      "resetElevationTitle": "Restore GPS elevation values from original file",
-      "resetToGps": "Reset to GPS",
-      "computeDistanceTitle": "Recalculate distance from GPS track via Haversine",
-      "computeFromGps": "Compute from GPS",
-      "resetDistanceTitle": "Restore original distance from the activity file",
-      "reset": "Reset",
-      "toasts": {
-        "elevationCorrectionStarted": "DEM elevation correction started",
-        "elevationCorrectionMessage": "Elevation is being corrected in the background.",
-        "elevationCorrectionFailed": "DEM correction failed",
-        "elevationResetStarted": "Elevation is being reset",
-        "elevationResetMessage": "GPS elevation values are being restored from the original file.",
-        "elevationResetFailed": "Elevation reset failed",
-        "distanceCorrectionStarted": "Distance correction started",
-        "distanceCorrectionMessage": "Distance is being recalculated from the GPS track.",
-        "distanceCorrectionFailed": "Distance correction failed",
-        "distanceResetStarted": "Distance is being reset",
-        "distanceResetMessage": "Original distance from the file is being restored.",
-        "distanceResetFailed": "Distance reset failed",
-        "retry": "Please try again."
       }
     },
     "radarSummary": {
@@ -6932,6 +6916,57 @@
         "saved": "Chat model saved",
         "saveFailed": "Could not save chat model"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Changes without asking",
+      "description": "Choose when the assistant may make changes directly, without you confirming each one. The setting applies per chat model.",
+      "loadError": "The setting could not be loaded.",
+      "noModel": "No chat model is set up. Once one is available, you can choose here how much you trust it.",
+      "levelLegend": "Level for the model {{model}}",
+      "levelNotAllowed": "Not allowed on this instance",
+      "maxLevel": "Highest level this instance allows: {{level}}",
+      "effectiveLevel": "Currently in effect: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Always ask",
+          "description": "Before every change you see a preview and confirm it yourself."
+        },
+        "auto_single": {
+          "label": "Single changes automatically",
+          "description": "Changes to exactly one item run without asking. Deleting, changes to several items and rules for future data still ask."
+        },
+        "auto_all": {
+          "label": "All changes automatically",
+          "description": "Enabled changes run without asking, including deletions. Actions whose scope is not known in advance (for example merging tags or applying a rule retroactively) and changes to more than 25 items still ask. You confirm this once when you turn it on."
+        }
+      },
+      "reasons": {
+        "instance_limit": "This instance allows at most \"{{level}}\". More is only possible once an administrator raises the limit.",
+        "foreign_content": "In this session the assistant read text written by third parties. So it asks about every change again until the end of the session."
+      },
+      "models": {
+        "title": "Saved models",
+        "empty": "No level is saved for any model. New models always start with \"Always ask\".",
+        "active": "active",
+        "remove": "Remove",
+        "removeAria": "Remove {{model}} from the list"
+      },
+      "dialog": {
+        "title": "Run all changes automatically?",
+        "intro": "The assistant using the model {{model}} may then run enabled changes without your confirmation.",
+        "pointDelete": "This includes changes that delete data, as long as their scope is known in advance.",
+        "pointLimits": "There are limits: at most 5 automatic changes per message. Changes to more than 25 items and actions whose scope is not known in advance (for example merging tags or applying a rule retroactively) always ask.",
+        "pointForeign": "If the assistant has read text from third parties (for example from documents or photos), it asks again until the end of the session.",
+        "pointUndo": "You can only undo changes by hand. You can reset the level here at any time.",
+        "confirm": "Allow everything automatically"
+      },
+      "toasts": {
+        "saveFailed": "The level could not be saved",
+        "removeFailed": "The model could not be removed",
+        "instanceLimit": "This instance does not allow this level",
+        "modelChanged": "The chat model has changed. The settings were reloaded. Please choose the level again.",
+        "modelUnavailable": "No chat model is set up"
+      }
     }
   },
   "adminUsers": {
@@ -7255,6 +7290,29 @@
       "evalPassed": "Alternative model \"{{model}}\" passed and is now approved for users.",
       "evalFailed": "Evaluation for \"{{model}}\" failed.",
       "evalFailedWithCases": "Evaluation for \"{{model}}\" failed ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Automatic changes in chat",
+      "description": "Sets the highest level up to which users may let the assistant make changes without asking. Users cannot go higher than the level set here.",
+      "loadError": "The limit could not be loaded.",
+      "saveFailed": "The limit could not be saved.",
+      "saved": "Saved.",
+      "defaultBadge": "(default)",
+      "defaultHint": "Without a setting of its own, the default applies: {{level}}. If you lower the limit, it applies at once, also to users who already chose a higher level. If you raise it again later, a higher level chosen earlier applies again.",
+      "levels": {
+        "ask": {
+          "label": "No automatic changes",
+          "description": "The assistant always asks. Users cannot turn on any automation."
+        },
+        "auto_single": {
+          "label": "Single changes automatically",
+          "description": "Users may let changes to exactly one item run without asking."
+        },
+        "auto_all": {
+          "label": "All changes automatically",
+          "description": "Users may also let enabled changes run without asking, including deletions. Actions whose scope is not known in advance and changes to more than 25 items still ask."
+        }
+      }
     }
   },
   "chatPage": {
@@ -7269,7 +7327,8 @@
       "sendFailed": "Send failed",
       "streamingUnavailable": "Streaming is not available",
       "assistantError": "Assistant error",
-      "connectionError": "Connection error"
+      "connectionError": "Connection error",
+      "sessionTrustFailed": "The setting for this session could not be changed"
     },
     "inline": {
       "abortedBracket": "(Aborted)",
@@ -7292,7 +7351,12 @@
       "none": "No session",
       "empty": "No sessions",
       "delete": "Delete session",
-      "new": "New"
+      "new": "New",
+      "trust": {
+        "active": "Single changes in this session without asking",
+        "paused": "Single changes without asking paused: text from third parties was read",
+        "disable": "Turn off"
+      }
     },
     "input": {
       "placeholder": "Ask me something…",
@@ -7498,6 +7562,33 @@
         "description": {
           "empty": "Service event"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmed automatically",
+        "showPreview": "Show preview",
+        "hidePreview": "Hide preview",
+        "sources": {
+          "auto_single": "Based on: level \"Single changes automatically\" for this model",
+          "auto_all": "Based on: level \"All changes automatically\" for this model",
+          "auto_session": "Based on: setting for this session (\"single changes without asking\")"
+        }
+      },
+      "sessionGrant": {
+        "label": "Run single changes in this session without asking",
+        "hint": "Applies to the current model and only to changes to a single item. You still confirm this change yourself.",
+        "instanceLimit": "This instance does not allow automatic changes.",
+        "modelChanged": "The chat model has changed. The setting was not applied.",
+        "failed": "The setting could not be saved."
+      },
+      "autoReasons": {
+        "model_not_trusted": "Automatic confirmation is not turned on for this model.",
+        "instance_limit": "You are asked because this instance does not allow automatic changes.",
+        "foreign_content": "You are asked because the assistant read text from third parties in this session (for example from documents, photos or maps). So it asks about every change until the end of the session.",
+        "choice_step": "You are asked because the assistant suggested this change in its first step, before it had chosen its tools. It always asks in this step.",
+        "not_single_object": "You are asked because only changes to exactly one item run without asking. Deleting and broad changes always ask.",
+        "object_limit": "You are asked because this change affects more than 25 items or its scope is not known in advance.",
+        "message_limit": "You are asked because 5 changes already ran automatically for this message.",
+        "unavailable": "You are asked because the setting for automatic changes could not be read right now."
       }
     },
     "toolCard": {
@@ -7691,7 +7782,8 @@
       "to": "To",
       "countries": "Countries",
       "reset": "Reset filters",
-      "removeFilter": "Remove filter: {{label}}"
+      "removeFilter": "Remove filter: {{label}}",
+      "valueReviewOpen": "Value check open"
     },
     "lifts": {
       "title": "Lift rides",
@@ -8528,6 +8620,7 @@
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
       "trimOutsideSplit": "The trim reaches past the split. Choose a start and end within this part of the activity.",
+      "trimStateChanged": "The activity just changed. Please apply the edits again.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
@@ -8672,8 +8765,13 @@
         "documentReviewDescription": "Review and confirm gear detected from invoices",
         "fusionTitle": "Fusion candidates",
         "fusionDescription": "Detect and merge activities from multiple devices",
-        "reviewTitle": "Needs review",
+        "reviewTitle": "Unresolved imports",
         "reviewDescription": "Review, assign, or discard imported files that need manual work",
+        "valuesTitle": "Device values",
+        "valuesDescription": "Check and correct distance, elevation and moving time",
+        "valuesOpen_one": "{{count}} open hint",
+        "valuesOpen_other": "{{count}} open hints",
+        "valuesNone": "No open hints",
         "tasksTitle": "Scheduled tasks",
         "tasksDescription": "View, change and run your planned and regular reprocessing right away"
       }
@@ -8834,8 +8932,6 @@
       "configuredFields_other": "{{count}} fields configured",
       "merging": "Fusion running...",
       "merge": "Fuse",
-      "setPrimaryQuestion": "Set fused result as the primary activity for the group?",
-      "setPrimaryYes": "Yes, set as primary",
       "fieldTable": {
         "headers": {
           "field": "Field",
@@ -8875,9 +8971,7 @@
         "completedTitle": "Fusion complete",
         "completedMessage": "The activity was fused successfully.",
         "failedTitle": "Fusion failed",
-        "primarySetTitle": "Primary activity set",
-        "primarySetMessage": "The fused activity is now primary for the group.",
-        "primarySetFailedTitle": "Could not set as primary"
+        "primarySetMessage": "The fused activity is now primary for the group."
       }
     },
     "recordingGroup": {
@@ -10116,6 +10210,384 @@
         "label": "Commute",
         "description": "Automatically set for detected commute activities."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distance",
+      "elevation": "Elevation",
+      "movingTime": "Moving time"
+    },
+    "source": {
+      "file": "Imported value",
+      "fileDevice": "Imported value (from the device)",
+      "fileUnknown": "Imported value unknown (corrected before the value check)",
+      "gps": "GPS recording",
+      "recordingElevation": "Recorded altitude",
+      "recordingMovingTime": "Computed from the recording",
+      "group": "Value of the matching recording",
+      "dem": "Elevation model (DEM)",
+      "unknownCode": "Unknown source"
+    },
+    "fileOrigin": {
+      "device_session": "Reported by the recording device",
+      "parser_derived": "Computed from the recorded points",
+      "stream_min": "Lowered based on the movement data",
+      "platform": "Taken from the source platform",
+      "edited": "Changed manually",
+      "unknown": "Origin unknown"
+    },
+    "movingMethod": {
+      "displacement": "from the change of position",
+      "device_speed": "from the device speed"
+    },
+    "quality": {
+      "good": "Good",
+      "fair": "Fair",
+      "poor": "Poor"
+    },
+    "qualityReason": {
+      "no_gps": "No usable GPS points",
+      "gps_coverage_low": "GPS covers less than 90 % of the time",
+      "large_gaps": "Gap without GPS points of more than 10 minutes",
+      "gps_rejected_high": "Many GPS points rejected as outliers",
+      "gps_bridged": "Long stretches bridged by straight lines across GPS gaps",
+      "gps_misses_movement": "The device counted movement the GPS did not record",
+      "stationary_heavy": "At least half of the time spent standing still",
+      "altitude_gps_only": "Altitude probably comes from GPS",
+      "altitude_source_unknown": "Origin of the altitude cannot be determined",
+      "altitude_steps": "Altitude jumps without matching movement",
+      "altitude_start_drift": "Altitude drifts during the first minutes",
+      "altitude_ambiguous": "Two altitude series under the same timestamps",
+      "altitude_coverage_low": "Altitude covers less than 90 % of the time or has a gap of more than 10 minutes",
+      "altitude_group_conflict": "Altitude contradicts the other recordings of the same activity",
+      "window_mismatch": "Recording does not match the activity's time span",
+      "moving_time_device_speed": "Derived from the device speed",
+      "unknownCode": "Unknown note"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}} corrected automatically: {{from}} → {{to}}",
+        "deviceRule": "{{metric}} corrected by a device rule: {{from}} → {{to}}",
+        "hint": "{{metric}} looks implausible: {{from}}, suggested {{to}}",
+        "hintNoSuggestion": "{{metric}} looks implausible: {{from}}",
+        "fallback": "{{metric}}: chosen source not available, imported value applies",
+        "pending": "{{metric}} is being changed …",
+        "failed": "{{metric}} could not be changed",
+        "split": "Activity is being split …",
+        "splitFailedBefore": "Split failed, the activity is unchanged",
+        "splitFailedAfter": "Split done, but the elevation model could not be applied to part 1 again",
+        "preliminary": "{{metric}}: not checked yet, {{from}} looks implausible, suggested {{to}}",
+        "preliminaryNoSuggestion": "{{metric}}: not checked yet, {{from}} looks implausible"
+      },
+      "actions": {
+        "confirm": "Confirm",
+        "undo": "Undo",
+        "apply": "Apply",
+        "ignore": "Ignore",
+        "retry": "Try again",
+        "reapplyDem": "Apply elevation model again",
+        "openEditor": "Open in editor",
+        "refreshStatus": "Refresh status",
+        "openPart2": "Open part 2",
+        "dismiss": "Dismiss",
+        "applySuggestion": "Apply suggestion"
+      },
+      "liftIncluded": "Values include the lift section; the figures above subtract {{lift}}.",
+      "liftIncludedElevation": "Values include the lift ascent and descent; the figures above subtract {{ascent}} ascent and {{descent}} descent.",
+      "liftIncludedAscent": "Values include the lift ascent; the figures above subtract {{ascent}} ascent.",
+      "liftIncludedDescent": "Values include the lift descent; the figures above subtract {{descent}} descent.",
+      "started": "{{metric}} is being changed in the background.",
+      "revertOpenNote_one": "The hint stays open; you can apply or ignore the suggestion later.",
+      "revertOpenNote_other": "The hints stay open; you can apply or ignore the suggestions later.",
+      "lossLine": "Descent: {{from}} → {{to}}",
+      "preliminaryNote": "Preliminary assessment: this activity has not been checked yet, so this hint is not counted as open anywhere. You can have it checked under Workshop → Reprocess → Value check."
+    },
+    "reason": {
+      "dist_lower_bound": "The imported distance ({{file_value}}) is shorter than the straight line along the recording ({{lower_bound_m}}).",
+      "dist_frozen": "The distance counter stood still over {{frozen_points}} recorded points while the position changed by {{frozen_distance_m}}.",
+      "elev_gain": "The imported ascent ({{file_value}}) is below the minimum the recording shows ({{elev_bound_m}}); largest rise between two points: {{max_rise_m}}.",
+      "elev_loss": "The imported descent ({{file_value}}) is below the minimum the recording shows ({{elev_bound_m}}); largest drop between two points: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "The imported moving time ({{file_value}}) is longer than the whole recording ({{elapsed_s}}).",
+      "moving_below_recording": "The imported moving time ({{file_value}}) is much shorter than the one computed from the recording ({{candidate_value}}).",
+      "dist_differs": "The imported distance ({{file_value}}) differs from the GPS distance ({{candidate_value}}).",
+      "dist_group_evidence": "The imported distance ({{file_value}}) differs from the distance of the simultaneous recording ({{sibling_value}}).",
+      "elev_gain_differs": "The imported ascent ({{file_value}}) differs from the recorded value ({{candidate_value}}).",
+      "elev_gain_differsBand": "The imported ascent ({{file_value}}) differs from the recorded value, which lies between {{candidate_value}} and {{band_upper_value}}.",
+      "elev_loss_differs": "The imported descent ({{file_value}}) differs from the recorded value ({{candidate_value}}).",
+      "elev_group_evidence": "The imported ascent ({{file_value}}) differs from the ascent of the simultaneous recording ({{sibling_value}}).",
+      "elev_loss_differsBand": "The imported descent ({{file_value}}) differs from the recorded value, which lies between {{candidate_value}} and {{band_upper_value}}.",
+      "moving_differs": "The imported moving time ({{file_value}}) differs from the one computed from the recording ({{candidate_value}}).",
+      "source_unavailable": "The chosen source is not available for this activity; the imported value applies.",
+      "dem_unavailable": "The elevation model is not available for this activity; the imported value applies.",
+      "migrated": "Carried over from an earlier correction.",
+      "unknownCode": "The value looks implausible."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "The elevation model is not available on this server.",
+      "no_gps": "The activity has no GPS data.",
+      "coverage_partial": "The elevation model does not cover the whole route.",
+      "source_unavailable": "The chosen source is no longer available.",
+      "not_applicable": "Not applicable to this activity.",
+      "no_original_file": "The original file is missing.",
+      "parse_failed": "The original file could not be read.",
+      "unsupported": "This change is not supported.",
+      "split_invalid": "The activity no longer allows splitting at this point.",
+      "unknownCode": "The change failed."
+    },
+    "demReason": {
+      "capability_unavailable": "The elevation model is not set up on this server.",
+      "not_checked": "Not checked yet.",
+      "no_gps": "No GPS data.",
+      "no_original_file": "The original file is missing.",
+      "coverage_partial": "Elevation model not fully loaded for this region ({{pct}} %)",
+      "coverage_none": "No elevation model is loaded for this region.",
+      "unknownCode": "The elevation model is not available."
+    },
+    "selector": {
+      "recordingRequiresSwitchBack": "The recorded altitude is restored; the elevation model is removed in the process.",
+      "demValueAfterApply": "The value is known once the model has been applied.",
+      "groupMember": "Matching recording",
+      "splitPending": "The elevation changes once the split has finished.",
+      "applyDem": "Apply elevation model",
+      "applyRecording": "Restore recorded altitude",
+      "ownChoice": "You chose this source yourself.",
+      "useAutomatic": "Choose automatically",
+      "confirmed": {
+        "auto": "Corrected automatically · confirmed",
+        "deviceRule": "Corrected by device rule · confirmed"
+      },
+      "nothingToChoose": "All values come from the import. There is no other source to choose from and nothing to review."
+    },
+    "derived": {
+      "charts_one": "Charts: {{fields}} follows the chosen source.",
+      "charts_other": "Charts: {{fields}} follow the chosen source.",
+      "laps_one": "Laps: {{fields}} follows the chosen source.",
+      "laps_other": "Laps: {{fields}} follow the chosen source.",
+      "field": {
+        "distance_m": "Distance",
+        "speed_ms": "Speed",
+        "grade_pct": "Grade",
+        "gap_speed_ms": "Grade-adjusted pace",
+        "vertical_speed_ms": "Vertical speed",
+        "ascent_rate_ms": "Ascent rate"
+      }
+    },
+    "marker": {
+      "hint": "Value looks implausible",
+      "fallback": "Chosen source not available",
+      "auto": "Corrected automatically",
+      "deviceRule": "Corrected by a device rule",
+      "preliminary": "Not checked yet: value looks implausible"
+    },
+    "summary": {
+      "hints_one": "{{count}} value looks implausible",
+      "hints_other": "{{count}} values look implausible",
+      "fallback_one": "{{count}} chosen source not available",
+      "fallback_other": "{{count}} chosen sources not available",
+      "auto_one": "{{count}} corrected automatically",
+      "auto_other": "{{count}} corrected automatically",
+      "deviceRule_one": "{{count}} corrected by a device rule",
+      "deviceRule_other": "{{count}} corrected by a device rule",
+      "recompute": "Values are being updated …",
+      "review": "Review",
+      "preliminary_one": "{{count}} value looks implausible (not checked yet)",
+      "preliminary_other": "{{count}} values look implausible (not checked yet)"
+    },
+    "parts": {
+      "title_one": "{{count}} part of this activity has an open value check",
+      "title_other": "{{count}} parts of this activity have open value checks",
+      "kind": {
+        "multisportChild": "Multisport discipline",
+        "groupSecondary": "Other device",
+        "groupSecondaryChild": "Discipline from another device",
+        "fusionSource": "Fusion source"
+      }
+    },
+    "recomputePending": "The activity's values are being updated …",
+    "pollingStopped": "The status is no longer updated automatically",
+    "deviceRule": {
+      "offerStrict": "Apply this correction to all future activities from this device?",
+      "offerStrictElevation": "Apply this correction to all future activities from this device when a second source backs it (a distance counter that stood still or another device that recorded the same activity)?",
+      "offerStrictMovingTime": "Apply this correction to all future activities from this device when a distance counter that stood still backs it or the moving time is longer than the whole recording?",
+      "offerTrust": "Trust the imported values of this device from now on?",
+      "replacesRule": "This replaces the device's current rule for this value ({{current}}).",
+      "accept": "Create rule",
+      "dismiss": "No, thanks",
+      "created": "Device rule saved",
+      "deleted": "Device rule removed",
+      "applyTitle": "Apply rule to existing activities",
+      "applyConfirm": "Apply",
+      "applyRunning": "Checking activities …",
+      "applyDone": "The rule has been applied.",
+      "applyBusy": "A check is already running. Please wait until it has finished.",
+      "noActivities": "There are no activities for this device.",
+      "noChanges": "Nothing changes for the existing activities.",
+      "applyFailed": "The rule could not be applied to the existing activities.",
+      "saveFailed": "The device rule could not be saved.",
+      "close": "Close",
+      "applyApplying": "Applying the rule …"
+    },
+    "deviceRules": {
+      "title": "Value check for this device",
+      "description": "Choose how distance, elevation and moving time from this device are handled.",
+      "policy": {
+        "none": "No rule",
+        "strict": "Strict",
+        "trust": "Trust"
+      },
+      "policyHelp": {
+        "none": "Follows the general setting for automatic correction.",
+        "strict": "Corrects impossible and implausible values automatically to the computed source when its quality is good, even if automatic correction is switched off in general. Elevation and moving time only with a second source: a distance counter that stood still or, for elevation, another device that recorded the same activity. A moving time longer than the whole recording is corrected without one.",
+        "trust": "Corrects nothing automatically and only shows a hint for impossible values."
+      },
+      "firmware": "Firmware: <version>{{version}}</version>",
+      "loadFailed": "The device rules could not be loaded.",
+      "applyOffer": "Saved. The device's existing activities change only when you apply the rules to them.",
+      "removedNote": "Rule removed. Activities whose values this rule had corrected are being checked again: the corrections stay only if the automatic correction would make them as well.",
+      "applyOpen": "Apply to existing activities …"
+    },
+    "settings": {
+      "title": "Value check",
+      "description": "Checks distance, elevation and moving time of imported activities for impossible values.",
+      "autoCorrection": "Correct impossible values automatically",
+      "autoCorrectionHelp": "If this is off, only hints appear. Elevation and moving time are corrected only with a second source, such as a distance counter that stood still; a moving time longer than the whole recording also without one. Every correction can be undone in the activity.",
+      "revertAll": "Undo automatic corrections",
+      "revertAllConfirm": "Reset all automatically corrected values to the imported value? Your own decisions and device rules are kept.",
+      "revertAllRunning": "Undoing corrections …",
+      "revertAllNone": "There are no automatic corrections.",
+      "revertAllDone_one": "{{count}} value reset",
+      "revertAllDone_other": "{{count}} values reset",
+      "revertAllFailed": "The automatic corrections could not be undone.",
+      "revertAllErrors_one": "{{count}} value could not be reset.",
+      "revertAllErrors_other": "{{count}} values could not be reset."
+    },
+    "list": {
+      "bulkConfirm": "Confirm automatic corrections",
+      "bulkConfirmHelp": "Confirms all open automatic corrections; hints stay unchanged.",
+      "bulkApply": "Apply suggestions",
+      "bulkApplyHelp": "Applies the suggestion of every open hint; automatic corrections stay unchanged.",
+      "bulkIgnore": "Ignore hints",
+      "bulkIgnoreHelp": "Keeps the imported value for every open hint; automatic corrections stay unchanged.",
+      "bulkRunning": "Processing values …",
+      "bulkNone": "There is nothing to process.",
+      "allOpen": "All open items (all activities)",
+      "bulkDone_one": "{{count}} value processed",
+      "bulkDone_other": "{{count}} values processed",
+      "bulkSkipped_one": "{{count}} value was skipped.",
+      "bulkSkipped_other": "{{count}} values were skipped.",
+      "bulkErrors_one": "{{count}} value could not be processed.",
+      "bulkErrors_other": "{{count}} values could not be processed.",
+      "applyConfirmTitle": "Apply suggestions?",
+      "applyConfirmSelected_one": "The suggestion is applied to the open hints of the selected activity. The value changes; you can undo this in the activity.",
+      "applyConfirmSelected_other": "The suggestion is applied to the open hints of the {{count}} selected activities. The values change; you can undo this in each activity.",
+      "applyConfirmAll_one": "The suggestion is applied to the open hints of all activities in your account ({{count}} activity with open entries). The values change; you can undo this in each activity.",
+      "applyConfirmAll_other": "The suggestion is applied to the open hints of all activities in your account ({{count}} activities with open entries). The values change; you can undo this in each activity.",
+      "applyConfirmAllUnknown": "The suggestion is applied to the open hints of all activities in your account. The values change; you can undo this in each activity.",
+      "ignoreConfirmTitle": "Ignore hints?",
+      "ignoreConfirmAll_one": "The imported value is kept for the open hints of all activities in your account ({{count}} activity with open entries). The hints are closed; you can choose another value in each activity.",
+      "ignoreConfirmAll_other": "The imported value is kept for the open hints of all activities in your account ({{count}} activities with open entries). The hints are closed; you can choose another value in each activity.",
+      "ignoreConfirmAllUnknown": "The imported value is kept for the open hints of all activities in your account. The hints are closed; you can choose another value in each activity.",
+      "acknowledgeConfirmTitle": "Confirm automatic corrections?",
+      "acknowledgeConfirmAll_one": "The open automatic corrections of all activities in your account are confirmed ({{count}} activity with an open correction). You can still change the values in each activity.",
+      "acknowledgeConfirmAll_other": "The open automatic corrections of all activities in your account are confirmed ({{count}} activities with an open correction). You can still change the values in each activity.",
+      "acknowledgeConfirmAllUnknown": "The open automatic corrections of all activities in your account are confirmed. You can still change the values in each activity.",
+      "allOpenScope": "Covers every activity in your account; the other list filters are not applied.",
+      "selectionLabel": "Value check for the selected activities",
+      "bulkConfirmHelpSelected": "Confirms the open automatic corrections of the selected activities; hints stay unchanged.",
+      "bulkApplyHelpSelected": "Applies the suggestion of the open hints of the selected activities; automatic corrections stay unchanged.",
+      "bulkIgnoreHelpSelected": "Keeps the imported value for the open hints of the selected activities; automatic corrections stay unchanged."
+    },
+    "split": {
+      "requiresRecorded": "The elevation of this activity comes from the elevation model. To split it, the recorded altitude is restored and the elevation model is then applied to part 1 again.",
+      "requiresRecordedPending": "The elevation model is currently being applied to this activity. To split it, the recorded altitude is restored and the elevation model is then applied to part 1 again.",
+      "oneStep": "Split and apply elevation model again",
+      "oneStepNoDem": "Split (elevation model not available afterwards)",
+      "oneStepUnavailable": "Splitting is not possible: the original file is missing.",
+      "running": "Activity is being split …",
+      "notFound": "The second part was not found; please check the activity.",
+      "alreadySplit": "The activity is already split at this point.",
+      "inProgress": "The activity is currently being split.",
+      "waitsForElevationChange": "The activity's elevation is being changed; split it once the change is done."
+    },
+    "errors": {
+      "versionConflict": "The value was changed in the meantime. The display has been refreshed.",
+      "demUnavailable": "The elevation model is not available for this activity.",
+      "noOriginalFile": "The original file is missing.",
+      "sourceUnavailable": "The chosen source is not available.",
+      "notApplicable": "No value check is performed for this activity.",
+      "generic": "The value could not be changed.",
+      "rateLimited": "Too many requests in a short time. Please wait a moment and try again.",
+      "alreadyRunning": "A job of this kind is already running.",
+      "splitInProgress": "The activity is currently being split; the elevation can be changed again afterwards.",
+      "transitionPending": "The change is still running. The display has been refreshed."
+    },
+    "workshop": {
+      "exclusiveNote": "Runs on its own; the other areas are disabled while it is selected.",
+      "previewButton": "Calculate preview",
+      "dialogTitle": "Check device values",
+      "previewRunning": "Calculating preview …",
+      "previewSummary_one": "{{count}} activity checked.",
+      "previewSummary_other": "{{count}} activities checked.",
+      "filterPart": "{{label}}: {{value}}",
+      "startButton": "Start check",
+      "applying": "Checking device values …",
+      "progressCount": "{{current}} of {{total}} activities",
+      "applyingBackground": "You can leave this page; progress is shown in the task indicator.",
+      "done": "Check finished.",
+      "cancel": "Cancel",
+      "cancelling": "Stops after the current activity …",
+      "cancelled": "Check cancelled. Activities already checked keep their result.",
+      "previewCancelled": "Preview cancelled.",
+      "busyWorkshop": "A check from the Workshop is already running.",
+      "busyDeviceRule": "A device rule is currently being applied to existing activities.",
+      "busyOther": "Another check is already running.",
+      "cancelOtherTitle": "Cancel the other check?",
+      "cancelOtherMessage": "Activities already checked keep their result; the rest will no longer be checked.",
+      "failed": "The check failed.",
+      "none": "No activity matches the selection.",
+      "noChanges": "Nothing changes for the selected activities.",
+      "autoOff": "New automatic corrections are switched off; device rules and existing corrections still apply.",
+      "tooMany": "At most {{max}} activities at once — select fewer or use the filters.",
+      "attachedRunning": "Checking device values: {{current}} of {{total}}",
+      "attachedPreview": "Preview running: {{current}} of {{total}}",
+      "attachedOpen": "Show",
+      "errors_one": "{{count}} activity could not be checked.",
+      "errors_other": "{{count}} activities could not be checked.",
+      "invalidSelection": "The selection is invalid. Reload the page and try again.",
+      "notRunning": "The check has already finished.",
+      "showOpen": "Show open hints",
+      "showOpenCount": "Show open hints ({{count}})"
+    },
+    "run": {
+      "count": {
+        "changed_one": "Distance, elevation or moving time changes for {{count}} activity in total",
+        "changed_other": "Distance, elevation or moving time changes for {{count}} activities in total",
+        "deviceRule_one": "{{count}} of them by device rule",
+        "deviceRule_other": "{{count}} of them by device rule",
+        "auto_one": "{{count}} of them corrected automatically",
+        "auto_other": "{{count}} of them corrected automatically",
+        "removals_one": "{{count}} activity is reset to the imported value",
+        "removals_other": "{{count}} activities are reset to the imported value",
+        "newHints_one": "{{count}} activity gets a new hint",
+        "newHints_other": "{{count}} activities get a new hint",
+        "hints_one": "Afterwards {{count}} activity shows a hint",
+        "hints_other": "Afterwards {{count}} activities show a hint"
+      }
+    },
+    "dialog": {
+      "title": "Correct values",
+      "description": "Distance, elevation and moving time: choose a source"
+    },
+    "tile": {
+      "source": {
+        "gps": "Computed from the GPS recording",
+        "recording": "Computed from the recording",
+        "dem": "Computed with the elevation model (DEM)",
+        "group": "Taken from the matching recording"
+      },
+      "corrected": "{{state}}: {{source}}",
+      "openLabel": "Correct values: {{metric}}"
     }
   },
   "placeSearch": {

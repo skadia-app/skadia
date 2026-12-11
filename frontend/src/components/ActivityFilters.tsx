@@ -26,6 +26,7 @@ export interface ActivityFilterState {
   isVirtual: boolean | null
   isCommute: boolean | null
   liftReviewPending: boolean
+  valueReviewOpen: boolean
   gearId: string
   tagFilters: TagFilter[]
   gearFilters: GearFilter[]
@@ -44,6 +45,7 @@ export const EMPTY_FILTERS: ActivityFilterState = {
   isVirtual: null,
   isCommute: null,
   liftReviewPending: false,
+  valueReviewOpen: false,
   gearId: '',
   tagFilters: [],
   gearFilters: [],
@@ -77,6 +79,7 @@ export function filtersToParams(f: ActivityFilterState): URLSearchParams {
   if (f.isVirtual !== null) p.set('virtual', String(f.isVirtual))
   if (f.isCommute !== null) p.set('commute', String(f.isCommute))
   if (f.liftReviewPending) p.set('lift_review', 'pending')
+  if (f.valueReviewOpen) p.set('value_review', 'open')
   if (f.gearId) p.set('gear', f.gearId)
   if (f.search) p.set('q', f.search)
   const includeTags = f.tagFilters.filter(tf => tf.state === 'include').map(tf => tf.id)
@@ -113,6 +116,7 @@ export function paramsToFilters(p: URLSearchParams): ActivityFilterState {
   const commute = p.get('commute')
   if (commute !== null) f.isCommute = commute === 'true'
   f.liftReviewPending = p.get('lift_review') === 'pending'
+  f.valueReviewOpen = p.get('value_review') === 'open'
   f.gearId = p.get('gear') ?? ''
   f.search = p.get('q') ?? ''
   f.countryCodes = parseCountryCodes(p.get('countries') ?? '')
@@ -140,6 +144,7 @@ export function filtersToApiParams(f: ActivityFilterState) {
     isVirtual: f.isVirtual,
     isCommute: f.isCommute,
     liftReview: f.liftReviewPending ? ('pending' as const) : undefined,
+    valueReview: f.valueReviewOpen ? ('open' as const) : undefined,
     gearId: f.gearId,
     search: f.search,
     includeTags: includeTags.length ? includeTags : undefined,
@@ -194,6 +199,7 @@ export default function ActivityFilters({ filters, onChange }: Props) {
     if (f.isVirtual !== null) n++
     if (f.isCommute !== null) n++
     if (f.liftReviewPending) n++
+    if (f.valueReviewOpen) n++
     if (f.gearId) n++
     if (f.tagFilters.length) n++
     if (f.gearFilters.length) n++
@@ -272,6 +278,12 @@ export default function ActivityFilters({ filters, onChange }: Props) {
     chips.push({
       label: t('activityOperations.filters.liftReviewPending'),
       onRemove: () => onChange({ ...filters, liftReviewPending: false }),
+    })
+  }
+  if (filters.valueReviewOpen) {
+    chips.push({
+      label: t('activityOperations.filters.valueReviewOpen'),
+      onRemove: () => onChange({ ...filters, valueReviewOpen: false }),
     })
   }
   if (filters.gearId) {
@@ -430,9 +442,22 @@ export default function ActivityFilters({ filters, onChange }: Props) {
                   type="checkbox"
                   checked={filters.liftReviewPending}
                   onChange={e => onChange({ ...filters, liftReviewPending: e.target.checked })}
-                  className="rounded border-neutral-300 text-accent-DEFAULT focus:ring-accent-400"
+                  className="rounded border-neutral-300 accent-accent-DEFAULT focus:ring-accent-DEFAULT"
                 />
                 {t('activityOperations.filters.liftReviewPending')}
+              </label>
+            </div>
+
+            {/* Value review */}
+            <div>
+              <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={filters.valueReviewOpen}
+                  onChange={e => onChange({ ...filters, valueReviewOpen: e.target.checked })}
+                  className="rounded border-neutral-300 accent-accent-DEFAULT focus:ring-accent-DEFAULT"
+                />
+                {t('activityOperations.filters.valueReviewOpen')}
               </label>
             </div>
 

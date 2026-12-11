@@ -30,6 +30,10 @@ var segmentRecalculationWorkerRunning atomic.Bool
 
 // maxResumableJobAge is the maximum age of a job that can be resumed.
 // Jobs older than this are considered truly stuck and will be marked as failed.
+// Lease jobs (run_params set) are exempt: the stamp trigger leaves them
+// without a worker, so the scheduler's reaper never takes them over or ends
+// them. They may run for longer, possibly in another live process, and the
+// lease runner (lease_jobs.go) claims them once their lease expires.
 const maxResumableJobAge = 4 * time.Hour
 
 // ResumeInterruptedJobs restarts the worker of segment recalculation runs

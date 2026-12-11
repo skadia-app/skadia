@@ -31,11 +31,13 @@ import LLMSettingsPage from './LLMSettingsPage'
 import ChatProfileSettings from '@/components/ChatProfileSettings'
 import UserLLMModelSettings from '@/components/UserLLMModelSettings'
 import ChatWriteToolSettings from '@/components/ChatWriteToolSettings'
+import ChatWriteTrustSettings from '@/components/ChatWriteTrustSettings'
 import { WeatherSettings } from '@/components/WeatherSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
+import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
 import AvailableRegions, { GeodataAdminHint } from '@/components/geodata/AvailableRegions'
 import { AutoTitleDisplayPolicySelect } from '@/components/AutoTitleDisplayPolicySelect'
@@ -1196,6 +1198,7 @@ export default function SettingsPage() {
           <UserLLMModelSettings />
           <ChatProfileSettings />
           <ChatWriteToolSettings />
+          <ChatWriteTrustSettings />
         </div>
       )}
 
@@ -1321,6 +1324,9 @@ export default function SettingsPage() {
 
           {/* Import settings */}
           <ImportSettingsSection />
+
+          {/* Value check */}
+          <ValuePlausibilitySettingsSection />
         </div>
       )}
 
