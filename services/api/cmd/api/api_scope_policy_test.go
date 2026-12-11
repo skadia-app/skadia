@@ -196,7 +196,31 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		}
 	}
 
-	// 6. Geodata: the areas list and the area requests of users are
+	// 6. The offline map admin actions are registered and need admin:ops;
+	// no user scope reaches them.
+	for _, rk := range []middleware.RouteKey{
+		route(http.MethodPost, "/api/v1/admin/geodata/offline/update"),
+		route(http.MethodPost, "/api/v1/admin/geodata/offline/retry"),
+	} {
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("offline map route %s %s is not registered", rk.Method, rk.Pattern)
+		}
+		rule, ok := policy[rk]
+		if !ok {
+			t.Errorf("offline map route %s %s is missing from DefaultAPIScopePolicy", rk.Method, rk.Pattern)
+			continue
+		}
+		if !rule.IsAdminRoute || !middleware.ScopesSatisfy([]string{middleware.ScopeAdminOps}, rule.AnyOf) {
+			t.Errorf("offline map route %s %s must be an admin:ops route", rk.Method, rk.Pattern)
+		}
+		for _, userScope := range middleware.AllUserScopes {
+			if middleware.ScopesSatisfy([]string{userScope}, rule.AnyOf) {
+				t.Errorf("offline map route %s %s satisfied by user scope %s", rk.Method, rk.Pattern, userScope)
+			}
+		}
+	}
+
+	// 7. Geodata: the areas list and the area requests of users are
 	// session only; a request's rectangle and note never reach an API key.
 	for _, rk := range []middleware.RouteKey{
 		route(http.MethodGet, "/api/v1/geodata/areas"),

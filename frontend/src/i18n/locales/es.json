@@ -606,18 +606,6 @@
       "glo30Description": "Fuente estándar para tiles DEM, útil como fallback fuera de regiones de alta resolución.",
       "benefit": "Una resolución mayor mejora perfiles de altitud, cálculo de pendientes y costes de routing."
     },
-    "offline": {
-      "checkingAvailability": "Comprobando disponibilidad...",
-      "available": "Mapa sin conexión disponible",
-      "missing": "Mapa sin conexión no disponible",
-      "downloadInstruction": "Descargar un extracto PMTiles (indica el rectángulo y el zoom máximo; el servidor de tiles lo detecta automáticamente):",
-      "targetFileHint": "Nombre de archivo esperado:",
-      "requires": "Requiere",
-      "protomapsProject": "Abrir proyecto Protomaps",
-      "styleAvailablePrefix": "El estilo de mapa",
-      "styleAvailableSuffix": "está disponible.",
-      "styleName": "Sin conexión (Protomaps)"
-    },
     "filters": {
       "title": "Filtros",
       "dateRange": "Periodo",
@@ -1274,6 +1262,7 @@
       "geodataRebuildDerived": "Reconstruir datos derivados",
       "geodataChangeArea": "Cambio de zona programado",
       "activityDerivedRefresh": "Actualizar datos de equipo y remontes",
+      "geodataOfflineMap": "Mapa sin conexión",
       "valueCheck": "Comprobación de valores",
       "streamRecompute": "Recálculo de los datos del recorrido",
       "valueTransition": "Cambio de valor",
@@ -1749,16 +1738,6 @@
         "description": "Modelo digital de elevación para corrección de altitud y routing.",
         "active": "DEM activo",
         "missingArtifacts": "Los datos de altitud están configurados, pero aún no instalados. Elige la función «Datos de altitud» para una zona para cargarlos."
-      },
-      "offline": {
-        "title": "Servidor de teselas y mapa sin conexión",
-        "description": "Fuentes para tiles vectoriales y basemap sin conexión.",
-        "tileServer": "Servidor de tiles vectoriales",
-        "tileServerDescription": "Servidor local de tiles vectoriales, servido a través del proxy API autenticado en",
-        "tileSources": "Fuentes de tiles ({{count}})",
-        "basemap": "Basemap sin conexión (PMTiles)",
-        "basemapDescription": "Archivo PMTiles como basemap sin conexión para la vista de mapa.",
-        "missingArtifacts": "Los mapas sin conexión están configurados, pero los artefactos PMTiles no están disponibles actualmente."
       }
     },
     "adminStorageLimits": {
@@ -10724,7 +10703,7 @@
       "timezone": "Zona horaria",
       "timezoneHint": "Predeterminada para nuevas programaciones y zona horaria de la ventana de mantenimiento.",
       "window": "Ventana de mantenimiento",
-      "windowHint": "El trabajo cartográfico automático solo empieza dentro de la ventana. Las ejecuciones que inicias tú quedan exentas.",
+      "windowHint": "El trabajo cartográfico automático, incluida la creación del mapa sin conexión, solo empieza dentro de la ventana. Las ejecuciones que inicias tú quedan exentas.",
       "windowStart": "Inicio",
       "windowEnd": "Fin",
       "windowInvalid": "El inicio y el fin deben ser distintos.",
@@ -10912,6 +10891,10 @@
       "activities_recompute": {
         "label": "Reprocesar actividades",
         "description": "Reprocesa las actividades con el alcance elegido: ahora mismo, una vez a la hora programada, con regularidad o tras las actualizaciones de los datos cartográficos."
+      },
+      "geodata_offline_map": {
+        "label": "Crear el mapa sin conexión",
+        "description": "Descarga las teselas de las zonas con mapa sin conexión, las pasa a una versión más reciente cuando hace falta y elimina lo desactualizado. Se ejecuta a diario y empieza enseguida cuando se cambia el mapa sin conexión de una zona en la pestaña Datos."
       }
     },
     "errors": {
@@ -11038,6 +11021,11 @@
         "label": "Datos del entorno",
         "short": "Entorno",
         "help": "Capas de paisaje del mapa (bosque, agua, zonas protegidas, ruido, tráfico …) y preferencias de paisaje de las sugerencias de rutas."
+      },
+      "offline_map": {
+        "label": "Mapa sin conexión",
+        "short": "Sin conexión",
+        "help": "Teselas del mapa de la zona para la vista del mapa sin conexión a Internet; el nivel de detalle determina hasta dónde se puede acercar."
       }
     },
     "featureState": {
@@ -11157,7 +11145,8 @@
       "brouter": "BRouter",
       "routing": "enrutamiento",
       "coverage": "datos del entorno",
-      "database": "base de datos"
+      "database": "base de datos",
+      "offline_map": "Mapa sin conexión"
     },
     "space": {
       "missingOn": "{{amount}} en la unidad para {{volumes}}"
@@ -11226,7 +11215,9 @@
       "planned_change_refused": "El cambio programado de la zona «{{label}}» no era posible. {{reason}}",
       "plannedChangeRefusedUnknown": "El servidor lo rechazó sin indicar un motivo conocido.",
       "areas_failedLandmarksToo_one": "{{count}} de {{total}} zonas ha fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos.",
-      "areas_failedLandmarksToo_other": "{{count}} de {{total}} zonas han fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos."
+      "areas_failedLandmarksToo_other": "{{count}} de {{total}} zonas han fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos.",
+      "offline_cells_failed_one": "{{count}} de {{total}} celdas del mapa sin conexión ha fallado; el mapa sin conexión en Datos muestra el motivo.",
+      "offline_cells_failed_other": "{{count}} de {{total}} celdas del mapa sin conexión han fallado; el mapa sin conexión en Datos muestra los motivos."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -11252,7 +11243,15 @@
       "sourceSizeUnknown": "tamaño desconocido",
       "sourcePresent": "presente",
       "sourceItem": "{{name}} ({{detail}})",
-      "sources": "Fuentes: {{sources}}"
+      "sources": "Fuentes: {{sources}}",
+      "offlineLine": "Mapa sin conexión: {{parts}}",
+      "offlineCells_one": "{{count}} celda",
+      "offlineCells_other": "{{count}} celdas",
+      "offlineLocal_one": "{{count}} de ellas local",
+      "offlineLocal_other": "{{count}} de ellas locales",
+      "offlineBuild": "a partir del estado del {{date}}",
+      "offlineRemoved_one": "Se elimina el mapa sin conexión: {{count}} celda afectada",
+      "offlineRemoved_other": "Se elimina el mapa sin conexión: {{count}} celdas afectadas"
     },
     "planWarnings": {
       "long_run": "{{area}}: tarda unos {{duration}}. Mientras tanto no se ejecuta ningún otro trabajo de geodatos; un reinicio del servidor durante la importación o el enriquecimiento hace que ese paso empiece de nuevo.",
@@ -11269,12 +11268,18 @@
       "source_missingNoSource": "{{area}}: una región de esta zona ya no se ofrece, por lo que se omite como fuente. Esta parte puede quedar sin datos cartográficos.",
       "source_missing": "{{area}}: la región {{source}} ya no se ofrece, por lo que se omite como fuente. Esta parte puede quedar sin datos cartográficos.",
       "outside_coverage": "Partes del recorte quedan fuera de los datos cartográficos disponibles (el mar abierto es el caso habitual).",
-      "source_gone": "{{area}}: la región {{source}} ya no se ofrece. Los datos presentes se conservan, pero ya no se actualizan. Sustituye la zona por un rectángulo u otra región."
+      "source_gone": "{{area}}: la región {{source}} ya no se ofrece. Los datos presentes se conservan, pero ya no se actualizan. Sustituye la zona por un rectángulo u otra región.",
+      "offline_upstream_unavailable": "{{area}}: no hay cifras para el mapa sin conexión: {{reason}}. La zona se puede guardar igualmente; cada celda comprueba por sí misma su necesidad de espacio al construirse.",
+      "offline_schema_mismatch": "{{area}}: el estado más reciente tiene el esquema de teselas {{schema}}, que esta versión no representa (compatible: versión principal {{supported}}). Las celdas fallan hasta que se ofrezca un estado compatible.",
+      "offline_legacy_archive": "{{area}}: en este servidor hay un mapa sin conexión colocado a mano ({{path}}, {{size}}, del {{date}}). Con el mapa sin conexión gestionado ya no se muestra; el archivo permanece y se puede borrar a mano. Fuera de las zonas con mapa sin conexión solo quedan después teselas de vista general poco detalladas.",
+      "offline_unavailable": "{{area}}: no se puede añadir el mapa sin conexión. {{reason}}",
+      "offline_seams": "{{area}}: las celdas vecinas se quedan en el estado del {{old}} hasta su próxima actualización; en los límites de las celdas las carreteras pueden estar desplazadas."
     },
     "presets": {
       "all": "Todo (estándar del servidor)",
       "analysis": "Solo análisis",
-      "routing": "Solo enrutamiento"
+      "routing": "Solo enrutamiento",
+      "offlineOnly": "Solo mapa sin conexión"
     },
     "dialog": {
       "addTitle": "Añadir región",
@@ -11468,7 +11473,8 @@
       "tooOldMessageNoSize": "El archivo cartográfico de {{label}} es demasiado antiguo para una actualización y debe descargarse de nuevo entero.",
       "allCategoriesMessage": "Después, la zona importa todas las categorías; para ello se vuelven a importar sus datos cartográficos.",
       "start": "Iniciar",
-      "startAnyway": "Iniciar de todos modos"
+      "startAnyway": "Iniciar de todos modos",
+      "offlineRestKeepsBuild": "El resto del mapa sin conexión se queda en su estado."
     },
     "delete": {
       "title": "¿Eliminar {{label}}?",
@@ -11525,7 +11531,16 @@
       "requirement_missingNamed": "«{{feature}}» necesita «{{requires}}». Añade «{{requires}}» o quita «{{feature}}».",
       "feature_not_offeredNamed": "Este servidor no ofrece «{{feature}}».",
       "planned_change_not_found": "El cambio programado ya no existe. Ya se ha ejecutado o descartado.",
-      "planned_change_running": "El cambio programado se está ejecutando y ya no se puede descartar."
+      "planned_change_running": "El cambio programado se está ejecutando y ya no se puede descartar.",
+      "offline_detail_invalid": "El nivel de detalle debe estar entre {{min}} y {{max}}.",
+      "offline_detail_without_feature": "Un nivel de detalle solo existe con la función «Mapa sin conexión».",
+      "offline_unavailable": "Ahora mismo no se puede añadir el mapa sin conexión: {{reason}}",
+      "offline_no_cells": "La zona se encuentra por completo más allá de ±85,05° de latitud, el límite del mapa. No hay mapa sin conexión para ella.",
+      "offline_legacy_confirm_required": "Confirma primero que el mapa sin conexión gestionado sustituye al archivo colocado a mano.",
+      "offline_nothing_desired": "Ninguna zona tiene el mapa sin conexión.",
+      "offline_nothing_failed": "Ninguna celda del mapa sin conexión ha fallado.",
+      "offline_upstream_unavailable": "No se puede calcular el tamaño: {{reason}}.",
+      "offline_schema_mismatch": "El estado más reciente tiene el esquema de teselas {{schema}}, que esta versión no representa (compatible: versión principal {{supported}})."
     },
     "storage": {
       "label": "Almacenamiento:",
@@ -11586,7 +11601,7 @@
     },
     "available": {
       "title": "Zonas disponibles en este servidor",
-      "description": "El servidor ofrece geodatos para estas zonas: los análisis de tus actividades y la planificación de rutas los usan.",
+      "description": "El servidor ofrece geodatos para estas zonas: los análisis de tus actividades y la planificación de rutas los usan. La columna Mapa sin conexión indica dónde las teselas del mapa están disponibles sin conexión a Internet.",
       "area": "Zona",
       "analysis": "Análisis",
       "routing": "Planificación de rutas",
@@ -11776,7 +11791,8 @@
         "add": "añadir {{features}}",
         "remove": "quitar {{features}}",
         "autoUpdateOn": "activar las actualizaciones automáticas",
-        "autoUpdateOff": "desactivar las actualizaciones automáticas"
+        "autoUpdateOff": "desactivar las actualizaciones automáticas",
+        "offlineDetail": "ajustar el nivel de detalle del mapa sin conexión al nivel {{zoom}}"
       },
       "dialogTitle": "Programar un cambio – {{label}}",
       "intro": "El cambio se realiza un día posterior, por ejemplo al final de un viaje. Hasta entonces puedes descartarlo en la fila de la zona.",
@@ -11934,6 +11950,130 @@
         "rectangleInvalid": "El recorte solicitado no es válido para una zona. Rechaza la solicitud, o crea una zona adecuada con «Añadir región» y vincula la solicitud a ella.",
         "needsSetup": "Ahora mismo no se pueden crear zonas."
       }
+    },
+    "offline": {
+      "detail": "Nivel de detalle",
+      "detailOption": "Nivel {{zoom}} · {{size}}",
+      "detailOptionNoSize": "Nivel {{zoom}}",
+      "detailHelp": "Los niveles altos muestran más detalle al acercar, pero necesitan mucho más espacio. El nivel 13 basta para la mayoría de las salidas.",
+      "legacyConfirm": "El mapa sin conexión gestionado sustituye al archivo colocado a mano. Fuera de las zonas con mapa sin conexión solo quedan después teselas de vista general poco detalladas.",
+      "legacyConfirmBlocked": "Solo es posible cuando el mapa sin conexión puede construirse. {{reason}}",
+      "overviewName": "Vista general",
+      "progress": "Mapa sin conexión: {{cell}} ({{done}} de {{total}} terminados)",
+      "unavailableReasons": {
+        "no_worker": "Ninguna instancia en ejecución tiene montado el directorio del mapa sin conexión.",
+        "store_unwritable": "El almacenamiento del mapa sin conexión no admite escritura.",
+        "unknown": "Se desconoce el motivo."
+      },
+      "upstreamReasons": {
+        "not_configured": "no hay ninguna fuente configurada para las teselas del mapa",
+        "unreachable": "la fuente de las teselas del mapa no es accesible",
+        "no_build": "la fuente no ofrece un estado actual",
+        "timeout": "la fuente tardó demasiado en responder",
+        "unknown": "se desconoce el motivo"
+      },
+      "cellErrors": {
+        "upstream_unavailable": "La fuente de las teselas del mapa no era accesible. Nuevo intento automático al cabo de un día o con «Reintentar».",
+        "upstream_build_gone": "El estado ya no está disponible en la fuente. La siguiente ejecución elige uno nuevo.",
+        "schema_mismatch": "El estado tiene el esquema de teselas {{version}}, que esta versión no representa (compatible: versión principal {{supported}}). La siguiente ejecución comprueba un estado más reciente.",
+        "schema_mismatchNoDetail": "El esquema de teselas del estado no corresponde a esta versión. La siguiente ejecución comprueba un estado más reciente.",
+        "insufficient_disk": "No hay espacio suficiente para la celda: faltan {{size}}. Cada intento automático vuelve a comprobarlo.",
+        "insufficient_diskNoAmount": "No hay espacio suficiente para la celda. Cada intento automático vuelve a comprobarlo.",
+        "verify_failed": "No se pudo verificar la celda construida. Nuevo intento automático al cabo de un día o con «Reintentar».",
+        "store_failed": "No se pudo guardar la celda. Nuevo intento automático al cabo de un día o con «Reintentar».",
+        "timeout": "Se superó el límite de tiempo ({{duration}}) de la celda; depende de la velocidad medida (al menos 1 hora). Vuelve a intentarlo con «Reintentar». Si vuelve a tardar demasiado, desactiva en Tareas el límite de tiempo del trabajo cartográfico (0).",
+        "timeoutNoLimit": "Se superó el límite de tiempo de la celda; depende de la velocidad medida (al menos 1 hora). Vuelve a intentarlo con «Reintentar». Si vuelve a tardar demasiado, desactiva en Tareas el límite de tiempo del trabajo cartográfico (0).",
+        "disk_low": "Detenido porque el espacio se agotaba (quedan {{free}} libres). Después, «Reintentar».",
+        "disk_lowNoAmount": "Detenido porque el espacio se agotaba. Después, «Reintentar».",
+        "interrupted": "Interrumpido porque la instancia se detuvo. Después, «Reintentar».",
+        "cancelled": "Cancelado. Nuevo intento automático al cabo de un día."
+      },
+      "featureWithDetail": "{{label}} (nivel {{zoom}})",
+      "areaError": "Mapa sin conexión: {{reason}}",
+      "section": {
+        "title": "Mapa sin conexión",
+        "description": "El mapa sin conexión guarda teselas para las áreas que lo usan. Este servidor lo mantiene al día.",
+        "unavailable": "Ahora mismo no se puede crear el mapa sin conexión: {{reason}}",
+        "notShared": "Varias instancias pueden construir el mapa sin conexión, pero su almacenamiento es local: las demás instancias no ven los archivos. Configura un almacenamiento de objetos compartido (OFFLINE_MAP_STORE=s3).",
+        "mode": "Se muestra",
+        "modes": {
+          "managed": "el mapa sin conexión gestionado",
+          "legacy": "el archivo colocado a mano",
+          "none": "ningún mapa sin conexión"
+        },
+        "store": "Almacenamiento",
+        "stores": {
+          "local": "local en este servidor",
+          "s3": "almacenamiento de objetos"
+        },
+        "target": "Versión de destino",
+        "targetValue": "Versión {{date}} (esquema de teselas {{schema}})",
+        "targetNone": "todavía no se ha elegido ninguna",
+        "schemaIncompatible": "– esta versión no puede mostrar el esquema",
+        "latest": "Versión más reciente de la fuente",
+        "latestNone": "desconocida",
+        "overview": "Vista general",
+        "overviewValue": "{{size}}, versión {{date}}",
+        "overviewMissing": "todavía no creada",
+        "cells": "Celdas",
+        "cellsValue": "{{present}} de {{desired}} · {{size}}",
+        "cellsWorking_one": "{{count}} en curso",
+        "cellsWorking_other": "{{count}} en curso",
+        "cellsFailed_one": "{{count}} fallida",
+        "cellsFailed_other": "{{count}} fallidas",
+        "cellsPerBuild_one": "Versión {{date}}: {{count}} celda",
+        "cellsPerBuild_other": "Versión {{date}}: {{count}} celdas",
+        "areaLine_one": "{{label}}: nivel {{zoom}} · {{count}} celda · {{size}}",
+        "areaLine_other": "{{label}}: nivel {{zoom}} · {{count}} celdas · {{size}}",
+        "move": "El mapa sin conexión pasa a la versión {{date}}: {{done}} de {{total}} celdas",
+        "moveNoTarget": "El mapa sin conexión pasa a una versión más reciente: {{done}} de {{total}} celdas",
+        "moveFailed_one": "{{count}} celda ha fallado.",
+        "moveFailed_other": "{{count}} celdas han fallado.",
+        "moveProgress": "Progreso de la actualización del mapa sin conexión",
+        "moveSince": "Desde {{time}}",
+        "schemas": "Celdas por esquema de teselas (versión principal)",
+        "schemaLine_one": "Esquema {{major}}: {{count}} celda",
+        "schemaLine_other": "Esquema {{major}}: {{count}} celdas",
+        "errors": "Celdas fallidas",
+        "errorLine": "{{cell}}: {{reason}}",
+        "retry": "Reintentar",
+        "retryRequested": "Se reintentan las celdas fallidas.",
+        "update": "Poner al día",
+        "updating": "Calculando el tamaño …",
+        "updateHint": "Vuelve a descargar las celdas de todas las áreas con mapa sin conexión desde la versión más reciente de la fuente.",
+        "updateRequested": "Se está actualizando el mapa sin conexión.",
+        "alreadyCurrent": "El mapa sin conexión ya está en la versión {{date}}.",
+        "estimateFailed": "No se pudo calcular el tamaño de la actualización",
+        "none": "Ninguna área usa el mapa sin conexión. Elige la función «Mapa sin conexión» en un área.",
+        "updateConfirm": {
+          "title": "¿Actualizar el mapa sin conexión?",
+          "message_one": "Se descargará {{count}} celda ({{size}}) de la versión {{date}}.",
+          "message_other": "Se descargarán {{count}} celdas ({{size}}) de la versión {{date}}.",
+          "note": "Puede tardar y se ejecuta en segundo plano. Hasta entonces se mantiene el mapa actual."
+        },
+        "legacy": {
+          "title": "Archivo colocado a mano",
+          "file": "{{path}} · {{size}} · {{date}}",
+          "unused": "Ya no se muestra y se puede borrar a mano.",
+          "inUse": "Se muestra hasta que el mapa sin conexión gestionado esté listo."
+        },
+        "settings": {
+          "title": "Ajustes",
+          "saved": "Guardado",
+          "saveFailed": "No se pudo guardar el ajuste",
+          "invalid": "Introduce un número entero de {{min}} a {{max}}.",
+          "refreshDays": "Actualizar tras",
+          "refreshDaysHint": "En cuanto la celda más antigua de una zona con actualización automática alcanza esta antigüedad, el servidor vuelve a descargar todas las celdas de esas zonas, desde la versión semanal preferida.",
+          "daysUnit": "días",
+          "moveBudget": "Cantidad de datos por ejecución al pasar a una versión nueva",
+          "moveBudgetHint": "Limita cuánto se descarga por ejecución al pasar a una versión nueva y al actualizar tras las actualizaciones de la aplicación. Los cambios de zonas y la vista general siempre se construyen y no cuentan. 0 quita el límite."
+        }
+      }
+    },
+    "tileServer": {
+      "title": "Servidor de tiles vectoriales",
+      "description": "Servidor local de tiles vectoriales, servido a través del proxy API autenticado en",
+      "sources": "Fuentes de tiles ({{count}})"
     }
   },
   "workshopTasks": {

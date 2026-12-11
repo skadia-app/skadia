@@ -29,10 +29,17 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>
 }
 
-function renderDialog(area: GeoArea = makeArea(), areas: GeoArea[] = [area]) {
+function renderDialog(area: GeoArea = makeArea(), areas: GeoArea[] = [area], offered: GeoFeature[] = ALL) {
   const onClose = vi.fn()
   render(
-    <PlanChangeDialog area={area} areas={areas} offered={ALL} timeZone="Europe/Berlin" now={NOW} onClose={onClose} />,
+    <PlanChangeDialog
+      area={area}
+      areas={areas}
+      offered={offered}
+      timeZone="Europe/Berlin"
+      now={NOW}
+      onClose={onClose}
+    />,
     { wrapper },
   )
   return { onClose }
@@ -63,6 +70,25 @@ describe('plannedChangeRequest', () => {
       auto_update: false,
     })
     expect(plannedChangeRequest(area, '2027-07-15', 'features', area.features, true)).toBeNull()
+  })
+
+  it('sends the detail level of the offline map when it is added or changes', () => {
+    const offline = makeArea({ features: ['osm_data', 'offline_map'], offline_detail: 13 })
+    expect(plannedChangeRequest(offline, '2027-07-15', 'features', offline.features, true, 13)).toBeNull()
+    expect(plannedChangeRequest(offline, '2027-07-15', 'features', offline.features, true, 12)).toEqual({
+      date: '2027-07-15',
+      offline_detail: 12,
+    })
+    expect(plannedChangeRequest(area, '2027-07-15', 'features', [...area.features, 'offline_map'], true, 11)).toEqual({
+      date: '2027-07-15',
+      add_features: ['offline_map'],
+      offline_detail: 11,
+    })
+    // Without the feature there is no level to send.
+    expect(plannedChangeRequest(offline, '2027-07-15', 'features', ['osm_data'], true, 12)).toEqual({
+      date: '2027-07-15',
+      remove_features: ['offline_map'],
+    })
   })
 
   it('leaves automatic updates out when the map data goes, and sends only the removal of the area', () => {
@@ -116,6 +142,25 @@ describe('PlanChangeDialog', () => {
       expect.objectContaining({ type: 'success', title: 'Änderung für den 15.07.2027 geplant.' }),
     )
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('offers the detail level of the offline map and plans a change of it', async () => {
+    renderDialog(makeArea({ features: ['osm_data', 'offline_map'], offline_detail: 13 }), undefined, [
+      ...ALL,
+      'offline_map',
+    ])
+    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: '2027-07-15' } })
+    const detail = screen.getByLabelText('Detailstufe')
+    expect(detail).toHaveValue('13')
+    await userEvent.selectOptions(detail, '12')
+    expect(screen.getByText('Am 15.07.2027: Detailstufe der Offline-Karte auf Stufe 12 setzen')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Änderung planen' }))
+    await waitFor(() => expect(mocks.plan).toHaveBeenCalledWith('region-a', { date: '2027-07-15', offline_detail: 12 }))
+  })
+
+  it('shows no detail level without the offline map', () => {
+    renderDialog()
+    expect(screen.queryByLabelText('Detailstufe')).not.toBeInTheDocument()
   })
 
   it('refuses a day that has begun already', () => {

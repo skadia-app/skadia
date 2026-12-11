@@ -421,6 +421,8 @@ ENV
     assert_env "$tmp/.env" "DEM_DATA_DIR" "/data/disabled/dem"
     assert_env "$tmp/.env" "ROUTING_GRAPH_PATH" "/data/disabled/routing/graph.bin"
     assert_env "$tmp/.env" "TILES_DIR" "/data/disabled/tiles"
+    assert_env "$tmp/.env" "OFFLINE_MAP_DIR" "/data/disabled/offline-map"
+    assert_env "$tmp/.env" "OFFLINE_MAP_HOST_PATH" "./data/disabled/offline-map"
     assert_env "$tmp/.env" "BADROUTER_PROFILE_DIR" "/data/disabled/badrouter"
     assert_contains "Core includes: uploads/imports, media, GDPR, BRouter/RD5, heuristic lifts, AI agent" "$tmp/out"
     assert_contains "Core excludes: local OSM import, BadRouter, DEM, Coverage, offline maps, ML pipelines" "$tmp/out"
@@ -457,6 +459,8 @@ ENV
     [ -d "$tmp/data/library" ] || fail "core did not create library dir"
     [ -d "$tmp/data/brouter/segments" ] || fail "core did not create brouter segments dir"
     [ -d "$tmp/data/disabled/osm" ] || fail "core did not create disabled osm placeholder"
+    [ -d "$tmp/data/disabled/offline-map" ] || fail "core did not create disabled offline-map placeholder"
+    [ ! -d "$tmp/data/offline-map" ] || fail "core created full offline-map dir"
     [ ! -d "$tmp/data/garage/meta" ] || fail "core created local Garage meta dir"
     [ ! -d "$tmp/data/garage/data" ] || fail "core created local Garage data dir"
     [ ! -d "$tmp/data/osm" ] || fail "core created full OSM dir"
@@ -483,6 +487,10 @@ ENV
     [ -d "$tmp/data/garage/data" ] || fail "full local Garage did not create garage data dir"
     [ -d "$tmp/data/osm" ] || fail "full did not create OSM dir"
     [ -d "$tmp/data/dem" ] || fail "full did not create DEM dir"
+    [ -d "$tmp/data/offline-map" ] || fail "full did not create offline-map dir"
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "755" ] || fail "data/offline-map mode is not 755"
+    assert_env "$tmp/.env" "OFFLINE_MAP_DIR" ""
+    assert_env "$tmp/.env" "OFFLINE_MAP_HOST_PATH" ""
 }
 
 test_custom_data_root_does_not_create_project_data_root() {
@@ -1468,6 +1476,7 @@ test_api_writable_runtime_paths_keep_host_owner_for_keep_id() {
         && fail "setup must not podman-unshare chown fresh API/ML writable paths; keep-id maps the host owner to the container UID"
     [ "$(stat -c '%a' "$tmp/data/library")" = "755" ] || fail "data/library mode is not 755"
     [ "$(stat -c '%a' "$tmp/data/ml")" = "755" ] || fail "data/ml mode is not 755"
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "755" ] || fail "data/offline-map mode is not 755"
     [ "$(stat -c '%a' "$tmp/data/exports")" = "700" ] || fail "data/exports mode is not 700"
     [ "$(stat -c '%a' "$tmp/data/imports")" = "700" ] || fail "data/imports mode is not 700"
     [ ! -e "$tmp/data/litellm" ] || fail "setup must not create legacy data/litellm directory"
@@ -2404,6 +2413,43 @@ test_compose_wrapper_refreshes_build_metadata_with_private_env() {
     assert_file_mode "$tmp/.env" "600"
 }
 
+test_compose_wrapper_creates_missing_offline_map_dir() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\nSKADIA_DATA_ROOT=./data\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+    mkdir -p "$tmp/data"
+
+    # Commands that start no container leave the data root alone.
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" ps
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" build api
+    [ ! -e "$tmp/data/offline-map" ] || fail "compose.sh created the offline map directory without starting containers"
+
+    # An upgraded installation without the directory starts.
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" up -d > "$tmp/out" 2>&1
+    [ -d "$tmp/data/offline-map" ] || fail "compose.sh up did not create data/offline-map"
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "755" ] || fail "data/offline-map mode is not 755"
+    assert_contains "Created the missing offline map directory" "$tmp/out"
+    assert_command_log_contains "compose up -d" "$tmp/commands.log"
+
+    # An existing directory is left as it is.
+    chmod 0700 "$tmp/data/offline-map"
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" up -d > "$tmp/out" 2>&1
+    [ "$(stat -c '%a' "$tmp/data/offline-map")" = "700" ] || fail "compose.sh changed an existing directory"
+    assert_not_contains "Created the missing" "$tmp/out"
+
+    # OFFLINE_MAP_HOST_PATH wins over the data root, from .env and from the environment.
+    printf 'OFFLINE_MAP_HOST_PATH=./maps/offline\n' >> "$tmp/.env"
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" run --rm api true > "$tmp/out" 2>&1
+    [ -d "$tmp/maps/offline" ] || fail "compose.sh did not create OFFLINE_MAP_HOST_PATH from .env"
+    OFFLINE_MAP_HOST_PATH="$tmp/env-maps" SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" restart api > "$tmp/out" 2>&1
+    [ -d "$tmp/env-maps" ] || fail "compose.sh did not create OFFLINE_MAP_HOST_PATH from the environment"
+
+    # Nothing else of the data root is created: the database directory needs setup.sh.
+    [ ! -e "$tmp/data/postgres" ] || fail "compose.sh created the database directory"
+}
+
 install_fake_init_garage() {
     local tmp="$1"
     cat > "$tmp/scripts/init-garage.sh" <<'SH'
@@ -2461,20 +2507,37 @@ test_external_s3_interactive_prompts_for_settings() {
     printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
 
     # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 3 (external),
-    # endpoint, region, bucket, exports, imports, path style, access key, secret,
-    # SMTP skip, registration, admin skip.
-    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\naccess-id\nsecret-value\n2\n\n2\n' --reconfigure
+    # endpoint, region, bucket, exports, imports, offline map, path style,
+    # access key, secret, SMTP skip, registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\n\naccess-id\nsecret-value\n2\n\n2\n' --reconfigure
 
     assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-external"
     assert_env "$tmp/.env" "S3_ENDPOINT" "https://s3.example.invalid"
     assert_env "$tmp/.env" "S3_REGION" "eu-test-1"
     assert_env "$tmp/.env" "S3_BUCKET" "skadia-originals"
     assert_env "$tmp/.env" "S3_BUCKET_EXPORTS" "skadia-exports"
+    assert_env "$tmp/.env" "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"
     assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "true"
     assert_env "$tmp/.env" "S3_ACCESS_KEY" "access-id"
     assert_env "$tmp/.env" "S3_SECRET_KEY" "secret-value"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
     assert_not_contains "External S3 requires" "$tmp/out"
+}
+
+test_garage_selection_defaults_offline_map_bucket() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+    printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 2 (local
+    # Garage), SMTP skip, registration, admin skip, Garage init n.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n2\n\n2\nn\n' --reconfigure
+
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
+    assert_env "$tmp/.env" "S3_BUCKET_EXPORTS" "skadia-exports"
+    assert_env "$tmp/.env" "S3_BUCKET_OFFLINE_MAP" "skadia-offline-map"
 }
 
 test_ml_prompt_no_longer_claims_s3_requirement() {
@@ -2602,9 +2665,11 @@ test_compose_wrapper_parses_subcommand
 test_compose_wrapper_reports_missing_runtime
 test_compose_wrapper_refuses_to_start_without_env
 test_compose_wrapper_refreshes_build_metadata_with_private_env
+test_compose_wrapper_creates_missing_offline_map_dir
 test_quiet_local_garage_runs_init_only_with_flag
 test_interactive_local_garage_offers_init
 test_external_s3_interactive_prompts_for_settings
+test_garage_selection_defaults_offline_map_bucket
 test_ml_prompt_no_longer_claims_s3_requirement
 test_setup_warns_when_legacy_litellm_config_exists
 

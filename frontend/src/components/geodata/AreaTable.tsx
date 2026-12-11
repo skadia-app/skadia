@@ -30,6 +30,7 @@ import {
   formatDate,
   formatDateTime,
   formatPlannedChangeDay,
+  offlineCellErrorText,
   plannedChangeText,
   sortPlannedChanges,
   redownloadBytes,
@@ -119,6 +120,10 @@ function primaryAction(area: GeoArea): PrimaryAction | null {
   if (area.features.includes('osm_data') && area.osm.generation > 0) {
     return { action: 'refresh', label: t('geodata.actions.refresh') }
   }
+  // A map-only area has no map data to update: the action refreshes its offline map alone.
+  if (area.features.includes('offline_map') && !area.features.includes('osm_data')) {
+    return { action: 'refresh', label: t('geodata.actions.refresh') }
+  }
   return null
 }
 
@@ -156,9 +161,21 @@ function StateIcon({ state }: { state: GeoArea['state'] }) {
   }
 }
 
-function FeatureStatusText({ feature, status }: { feature: GeoFeature; status: GeoFeatureStatus | undefined }) {
+function FeatureStatusText({
+  feature,
+  status,
+  detail,
+}: {
+  feature: GeoFeature
+  status: GeoFeatureStatus | undefined
+  /** Detail level of the offline map. */
+  detail?: number | null
+}) {
   const { t } = useTranslation()
-  const label = featureLabel(feature)
+  const label =
+    feature === 'offline_map' && detail != null
+      ? t('geodata.offline.featureWithDetail', { label: featureLabel(feature), zoom: detail })
+      : featureLabel(feature)
   if (!status) return <span>{label}</span>
   const parts: string[] = []
   if (status.cells_total > 0) {
@@ -319,6 +336,9 @@ function AreaRow({
   const old = age != null && age > SOURCE_AGE_HINT_DAYS
   const derived = outdatedBuiltFrom(area)
   const err = area.last_error
+  // The newest failed cell of the offline map; it is not an error of the area's own runs.
+  const offlineStatus = area.features_status.offline_map
+  const offlineError = offlineStatus?.state === 'failed' ? offlineStatus.error : null
 
   // ── State line ──
   let stateText: string
@@ -467,10 +487,15 @@ function AreaRow({
           {features.map((f, i) => (
             <span key={f}>
               {i > 0 && ' · '}
-              <FeatureStatusText feature={f} status={area.features_status[f]} />
+              <FeatureStatusText feature={f} status={area.features_status[f]} detail={area.offline_detail} />
             </span>
           ))}
         </div>
+        {offlineError && (
+          <div className="mt-1 text-xs text-red-700 dark:text-red-400">
+            {t('geodata.offline.areaError', { reason: offlineCellErrorText(offlineError) })}
+          </div>
+        )}
         {area.hires_dem_cells > 0 && (
           <div className="text-xs text-neutral-500 dark:text-neutral-400">
             {t('geodata.hiresDem', { count: area.hires_dem_cells })}

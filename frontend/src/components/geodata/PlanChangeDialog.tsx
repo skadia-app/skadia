@@ -1,5 +1,6 @@
 // "Änderung planen …": a change of an area on a later day, for example the
-// end of a trip. Either a change of its features and automatic updates
+// end of a trip. Either a change of its features, automatic updates and the
+// detail level of its offline map
 // (stored as a delta against the area as it is on that day) or its removal.
 // Removing the area or its map data asks first, with the same texts as the
 // immediate action; the server runs the change at 00:00 of the day in the
@@ -13,6 +14,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { useToast } from '@/lib/toast'
 import {
   GEODATA_AREAS_KEY,
+  GEO_OFFLINE_DETAIL_DEFAULT,
   type GeoArea,
   type GeoBRouterMode,
   type GeoFeature,
@@ -22,7 +24,7 @@ import {
   withRequirements,
 } from '@/api/geodata'
 import { TASK_SCHEDULES_KEY } from '@/api/tasks'
-import { FeatureList } from './AreaDialog'
+import { FeatureList, OfflineDetailSelect, offlineDetailChange } from './AreaDialog'
 import {
   areaDeleteMessage,
   areaName,
@@ -60,18 +62,21 @@ export function plannedChangeRequest(
   kind: ChangeKind,
   features: readonly GeoFeature[],
   autoUpdate: boolean,
+  offlineDetail: number = GEO_OFFLINE_DETAIL_DEFAULT,
 ): PlanGeoAreaChangeRequest | null {
   if (kind === 'delete') return { date, delete: true }
   const add = sortFeatures(features.filter(f => !area.features.includes(f)))
   const remove = sortFeatures(area.features.filter(f => !features.includes(f)))
   // Automatic updates only refresh map data.
   const auto = features.includes('osm_data') && autoUpdate !== area.auto_update ? autoUpdate : undefined
-  if (add.length === 0 && remove.length === 0 && auto === undefined) return null
+  const detail = offlineDetailChange(area, features, offlineDetail)
+  if (add.length === 0 && remove.length === 0 && auto === undefined && detail === undefined) return null
   return {
     date,
     ...(add.length > 0 ? { add_features: add } : {}),
     ...(remove.length > 0 ? { remove_features: remove } : {}),
     ...(auto !== undefined ? { auto_update: auto } : {}),
+    ...(detail !== undefined ? { offline_detail: detail } : {}),
   }
 }
 
@@ -97,11 +102,12 @@ export default function PlanChangeDialog({
   const [kind, setKind] = useState<ChangeKind>('features')
   const [features, setFeatures] = useState<GeoFeature[]>(() => sortFeatures(area.features))
   const [autoUpdate, setAutoUpdate] = useState(area.auto_update)
+  const [offlineDetail, setOfflineDetail] = useState<number>(area.offline_detail ?? GEO_OFFLINE_DETAIL_DEFAULT)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= earliest
-  const request = dateValid ? plannedChangeRequest(area, date, kind, features, autoUpdate) : null
+  const request = dateValid ? plannedChangeRequest(area, date, kind, features, autoUpdate, offlineDetail) : null
   const removesOSM = kind === 'features' && area.features.includes('osm_data') && !features.includes('osm_data')
   const needsConfirm = kind === 'delete' || removesOSM
   const day = dateValid ? formatDay(date) : ''
@@ -200,6 +206,9 @@ export default function PlanChangeDialog({
                   )
                 }
               />
+              {features.includes('offline_map') && (
+                <OfflineDetailSelect value={offlineDetail} onChange={setOfflineDetail} />
+              )}
               {removesOSM && (
                 <p role="alert" className="text-xs text-red-700 dark:text-red-400">
                   {t('geodata.dialog.removesMapData')}

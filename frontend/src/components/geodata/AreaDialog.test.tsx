@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GeoArea, GeoFeature, GeoPlan } from '@/api/geodata'
+import type { GeoArea, GeoFeature, GeoPlan, GeoPlanOffline } from '@/api/geodata'
 import AreaDialog, { type AreaDialogRequest } from './AreaDialog'
 import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
 
@@ -1010,6 +1010,251 @@ describe('AreaDialog', () => {
           title:
             'Das Gebiet ist gespeichert. Die Anfrage wurde inzwischen entschieden oder zurückgezogen und ist nicht verknüpft.',
         }),
+      )
+    })
+  })
+
+  describe('offline map', () => {
+    const WITH_OFFLINE: GeoFeature[] = [...ALL, 'offline_map']
+
+    function offlinePlan(offline: Partial<GeoPlanOffline>, warnings: GeoPlan['warnings'] = []): GeoPlan {
+      return makePlan({
+        areas: [
+          {
+            id: 'region-b',
+            steps: [],
+            seconds: 0,
+            basis: 'measured',
+            offline: {
+              max_zoom: 13,
+              bytes: 1_800_000_000,
+              by_zoom: {
+                '10': 20_000_000,
+                '11': 60_000_000,
+                '12': 400_000_000,
+                '13': 1_800_000_000,
+                '14': 5_000_000_000,
+                '15': 14_000_000_000,
+              },
+              cells: 4,
+              local_cells: 1,
+              download_bytes: 1_200_000_000,
+              seconds: 240,
+              build: '20261207',
+              basis: 'measured',
+              ...offline,
+            },
+          },
+        ],
+        warnings,
+      })
+    }
+
+    async function selectOnlyOffline() {
+      await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+      await userEvent.click(screen.getByRole('button', { name: 'Nur Offline-Karte' }))
+    }
+
+    it('offers the preset Nur Offline-Karte only where the server offers the feature', async () => {
+      renderDialog()
+      expect(screen.getByRole('button', { name: 'Nur Offline-Karte' })).toBeDisabled()
+    })
+
+    it('selects only the offline map with the preset and shows the detail level with its default', async () => {
+      mocks.plan.mockImplementation(async () => offlinePlan({}))
+      renderDialog({ offered: WITH_OFFLINE })
+      await selectOnlyOffline()
+      expect(checkbox(/^Offline-Karte/)).toBeChecked()
+      expect(checkbox(/^Kartendaten/)).not.toBeChecked()
+      const detail = screen.getByLabelText('Detailstufe')
+      expect(detail).toHaveValue('13')
+      expect(
+        within(detail)
+          .getAllByRole('option')
+          .map(o => o.getAttribute('value')),
+      ).toEqual(['10', '11', '12', '13', '14', '15'])
+    })
+
+    it('shows the size of each detail level from the preview and the offline line', async () => {
+      mocks.plan.mockImplementation(async () => offlinePlan({}))
+      renderDialog({ offered: WITH_OFFLINE })
+      await selectOnlyOffline()
+      const option = await screen.findByRole('option', { name: /^Stufe 13 · 1,7 GB$/ }, PLAN_WAIT)
+      expect(option).toBeInTheDocument()
+      expect(screen.getByRole('option', { name: /^Stufe 15 · 13 GB$/ })).toBeInTheDocument()
+      expect(
+        screen.getByText('Offline-Karte: 4 Zellen · davon 1 lokal · Download 1,1 GB · aus Stand 07.12.2026'),
+      ).toBeInTheDocument()
+      // A map-only add has no steps and is still work.
+      expect(screen.queryByText('Keine Arbeit nötig.')).not.toBeInTheDocument()
+    })
+
+    it('sends the chosen detail level with the add, together with the request id and the note', async () => {
+      mocks.plan.mockImplementation(async () => offlinePlan({}))
+      renderDialog({
+        offered: WITH_OFFLINE,
+        request: { id: 'req-9', features: ['offline_map'], requester: 'Alex Example', note: '' },
+        initialTab: 'catalog',
+        initialRegionIds: ['region-b'],
+      })
+      expect(checkbox(/^Offline-Karte/)).toBeChecked()
+      await userEvent.selectOptions(screen.getByLabelText('Detailstufe'), '14')
+      await userEvent.type(screen.getByLabelText('Hinweis für Alex Example (optional)'), 'Done')
+      const add = screen.getByRole('button', { name: 'Gebiet anlegen und Anfrage annehmen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          kind: 'catalog',
+          region_id: 'region-b',
+          offline_detail: 14,
+          request_id: 'req-9',
+          request_note: 'Done',
+        }),
+      )
+      expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('confirm_legacy_replace')
+    })
+
+    it('sends no detail level without the offline map', async () => {
+      renderDialog({ offered: WITH_OFFLINE })
+      await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+      expect(screen.queryByLabelText('Detailstufe')).not.toBeInTheDocument()
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('offline_detail')
+    })
+
+    it('asks to confirm the replacement of the manually placed archive and sends the confirmation', async () => {
+      const legacy = {
+        code: 'offline_legacy_archive',
+        params: {
+          area: 'region-b',
+          path: 'data/tiles/basemap.pmtiles',
+          bytes: 106_430_464,
+          modified_at: '2026-11-02T10:00:00Z',
+        },
+      }
+      mocks.plan.mockImplementation(async () => offlinePlan({}, [legacy]))
+      renderDialog({ offered: WITH_OFFLINE })
+      await selectOnlyOffline()
+      expect(
+        await screen.findByText(
+          /von Hand abgelegte Offline-Karte \(data\/tiles\/basemap.pmtiles, 101,5 MB, vom 02.11.2026\)/,
+          undefined,
+          PLAN_WAIT,
+        ),
+      ).toBeInTheDocument()
+      const confirm = screen.getByRole('checkbox', {
+        name: 'Die verwaltete Offline-Karte ersetzt die von Hand abgelegte Datei. Außerhalb der Gebiete mit Offline-Karte bleiben danach nur grobe Übersichtskacheln.',
+      })
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      expect(confirm).not.toBeChecked()
+      expect(add).toBeDisabled()
+      await userEvent.click(confirm)
+      await waitFor(() => expect(add).toBeEnabled())
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ offline_detail: 13, confirm_legacy_replace: true }),
+      )
+    })
+
+    it('shows the confirmation after the server asks for it', async () => {
+      const { ApiError } = await import('@/api/client')
+      mocks.plan.mockImplementation(async () => offlinePlan({}))
+      mocks.create.mockRejectedValueOnce(new ApiError(422, '', { error: 'offline_legacy_confirm_required' }))
+      renderDialog({ offered: WITH_OFFLINE })
+      await selectOnlyOffline()
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      expect(await screen.findByRole('alert')).toHaveTextContent('Bestätige zuerst')
+      expect(screen.getByRole('checkbox', { name: /ersetzt die von Hand abgelegte Datei/ })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
+    })
+
+    it('blocks saving and disables the confirmation while no worker can build the offline map', async () => {
+      const legacy = {
+        code: 'offline_legacy_archive',
+        params: { area: 'region-b', path: 'basemap.pmtiles', bytes: 1024, modified_at: '2026-11-02T10:00:00Z' },
+      }
+      const unavailable = { code: 'offline_unavailable', params: { area: 'region-b', reason: 'no_worker' } }
+      mocks.plan.mockImplementation(async () => offlinePlan({}, [unavailable, legacy]))
+      renderDialog({ offered: WITH_OFFLINE })
+      await selectOnlyOffline()
+      // Once in the warning list, once next to the disabled confirmation.
+      expect(
+        await screen.findAllByText(
+          /Keine laufende Instanz hat das Verzeichnis der Offline-Karte eingebunden/,
+          undefined,
+          PLAN_WAIT,
+        ),
+      ).toHaveLength(2)
+      expect(screen.getByRole('checkbox', { name: /ersetzt die von Hand abgelegte Datei/ })).toBeDisabled()
+      expect(
+        screen.getByText(
+          'Erst möglich, wenn die Offline-Karte gebaut werden kann. Keine laufende Instanz hat das Verzeichnis der Offline-Karte eingebunden.',
+        ),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
+    })
+
+    it('shows the seams of neighbouring cells as a hint that does not block saving', async () => {
+      const seams = {
+        code: 'offline_seams',
+        params: { area: 'region-b', build_date: '20261207', neighbour_dates: ['20261130', '20261101'] },
+      }
+      mocks.plan.mockImplementation(async () => offlinePlan({}, [seams]))
+      renderDialog({ offered: WITH_OFFLINE })
+      await selectOnlyOffline()
+      expect(
+        await screen.findByText(
+          'Region B: Nachbarzellen bleiben bis zur nächsten Aktualisierung auf Stand 30.11.2026 und 01.11.2026; an Zellgrenzen können Straßen versetzt sein.',
+          undefined,
+          PLAN_WAIT,
+        ),
+      ).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeEnabled())
+    })
+
+    it('changes only the detail level of an area that has the offline map', async () => {
+      const area = makeArea({
+        features: ['offline_map'],
+        offline_detail: 13,
+        features_status: {},
+        osm: { has_data: false, source_timestamp: null, generation: 0, last_import_failed: false },
+      })
+      mocks.plan.mockImplementation(async () => offlinePlan({ cells: 4 }))
+      renderDialog({ mode: 'edit', area, offered: WITH_OFFLINE })
+      const detail = screen.getByLabelText('Detailstufe')
+      expect(detail).toHaveValue('13')
+      // The sizes are known before anything changes.
+      expect(await screen.findByRole('option', { name: /^Stufe 14 · 4,7 GB$/ }, PLAN_WAIT)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+      await userEvent.selectOptions(detail, '14')
+      const save = screen.getByRole('button', { name: 'Speichern' })
+      await waitFor(() => expect(save).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(save)
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('region-a', { offline_detail: 14 }, false))
+    })
+
+    it('adds the detail level when an area gains the offline map', async () => {
+      mocks.plan.mockImplementation(async () => offlinePlan({}))
+      renderDialog({ mode: 'edit', area: makeArea(), offered: WITH_OFFLINE })
+      await userEvent.click(checkbox(/^Offline-Karte/))
+      await userEvent.selectOptions(screen.getByLabelText('Detailstufe'), '12')
+      const save = screen.getByRole('button', { name: 'Speichern' })
+      await waitFor(() => expect(save).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(save)
+      await waitFor(() =>
+        expect(mocks.update).toHaveBeenCalledWith(
+          'region-a',
+          { features: ['osm_data', 'elevation', 'routing_brouter', 'offline_map'], offline_detail: 12 },
+          false,
+        ),
       )
     })
   })

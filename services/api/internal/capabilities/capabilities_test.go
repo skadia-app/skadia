@@ -1,11 +1,15 @@
 package capabilities
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap/pmtiles"
 )
 
 func TestFeatureStateLegacyBooleansRequireConfiguredAndAvailable(t *testing.T) {
@@ -260,89 +264,122 @@ func TestDetectRuntimeBRouterProbeRequiresUsableStatus(t *testing.T) {
 	}
 }
 
-func TestDetectRuntimeOfflineMapRequiresBasemapFileAndMartinCatalog(t *testing.T) {
-	newMartinServer := func(t *testing.T, status int, body string) *httptest.Server {
-		t.Helper()
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/catalog" {
-				t.Errorf("probe path = %q, want /catalog", r.URL.Path)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(status)
-			_, _ = w.Write([]byte(body))
-		}))
+// testBasemapArchive returns a minimal valid archive with one vector tile.
+func testBasemapArchive(t *testing.T) []byte {
+	t.Helper()
+	tile := []byte("tile")
+	root, err := pmtiles.SerializeEntries([]pmtiles.EntryV3{{TileID: 0, Length: uint32(len(tile)), RunLength: 1}}, pmtiles.Gzip)
+	if err != nil {
+		t.Fatal(err)
 	}
+	meta, err := pmtiles.SerializeMetadata(map[string]any{"name": "basemap"}, pmtiles.Gzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := pmtiles.HeaderV3{
+		SpecVersion:         3,
+		InternalCompression: pmtiles.Gzip,
+		TileCompression:     pmtiles.Gzip,
+		TileType:            pmtiles.Mvt,
+		AddressedTilesCount: 1,
+		TileEntriesCount:    1,
+		TileContentsCount:   1,
+	}
+	off := uint64(pmtiles.HeaderV3LenBytes)
+	h.RootOffset, h.RootLength = off, uint64(len(root))
+	off += h.RootLength
+	h.MetadataOffset, h.MetadataLength = off, uint64(len(meta))
+	off += h.MetadataLength
+	h.LeafDirectoryOffset = off
+	h.TileDataOffset, h.TileDataLength = off, uint64(len(tile))
+	out := append(pmtiles.SerializeHeader(h), root...)
+	out = append(out, meta...)
+	return append(out, tile...)
+}
 
-	t.Run("false when only another pmtiles file exists", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "other.pmtiles"), []byte("data"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{"content_type":"application/x-protobuf"}}}`)
-		defer srv.Close()
+func TestDetectRuntimeOfflineMapLegacyArchive(t *testing.T) {
+	// No tile server is configured or reachable in any case: the offline
+	// map no longer depends on it.
+	valid := testBasemapArchive(t)
+	cases := []struct {
+		name string
+		data []byte // nil: no basemap.pmtiles
+		want bool
+	}{
+		{"missing", nil, false},
+		{"empty", []byte{}, false},
+		{"not an archive", []byte("pmtiles"), false},
+		{"truncated", valid[:len(valid)-2], false},
+		{"valid", valid, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "other.pmtiles"), valid, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.data != nil {
+				if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), tc.data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir})
+			if runtime.OfflineMap != tc.want {
+				t.Fatalf("runtime.OfflineMap = %v, want %v", runtime.OfflineMap, tc.want)
+			}
+		})
+	}
+}
 
-		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
-		if runtime.OfflineMap {
-			t.Fatal("runtime.OfflineMap = true without basemap.pmtiles")
-		}
-	})
+func TestDetectOfflineMapCoreProfileNotConfigured(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), testBasemapArchive(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	input := DetectInput{DeploymentProfile: "core", PMTilesDir: dir}
+	if runtime := probeRuntime(t.Context(), nil, input); runtime.OfflineMap {
+		t.Fatal("core profile probed the offline map")
+	}
+	caps := Detect(t.Context(), nil, input)
+	assertFeature(t, caps, KeyOfflineMap, false, false, ReasonCoreProfile)
 
-	t.Run("false when basemap.pmtiles is empty", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{"content_type":"application/x-protobuf"}}}`)
-		defer srv.Close()
+	full := Detect(t.Context(), nil, DetectInput{DeploymentProfile: "full", PMTilesDir: dir})
+	assertFeature(t, full, KeyOfflineMap, true, true, "")
+}
 
-		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
-		if runtime.OfflineMap {
-			t.Fatal("runtime.OfflineMap = true for empty basemap.pmtiles")
+func TestDetectRuntimeOfflineMapManagedOverview_DB(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	clearOverview := func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM geo_offline_cells WHERE cell = 'overview'`); err != nil {
+			t.Fatalf("clear overview: %v", err)
 		}
-	})
+	}
+	clearOverview()
+	t.Cleanup(clearOverview)
 
-	t.Run("false when Martin is unreachable", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("pmtiles"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{}}}`)
-		closedURL := srv.URL
-		srv.Close()
-
-		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: closedURL})
-		if runtime.OfflineMap {
-			t.Fatal("runtime.OfflineMap = true when Martin is stopped")
-		}
-	})
-
-	t.Run("false when Martin catalog does not list basemap", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("truncated"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"heatmap_lines":{}}}`)
-		defer srv.Close()
-
-		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
-		if runtime.OfflineMap {
-			t.Fatal("runtime.OfflineMap = true when catalog omits basemap")
-		}
-	})
-
-	t.Run("true when basemap.pmtiles exists and Martin catalog lists basemap", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("pmtiles"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{"content_type":"application/x-protobuf"}}}`)
-		defer srv.Close()
-
-		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
-		if !runtime.OfflineMap {
-			t.Fatal("runtime.OfflineMap = false despite basemap.pmtiles and Martin catalog listing basemap")
-		}
-	})
+	// No overview and no legacy archive.
+	if runtime := probeRuntime(ctx, pool, DetectInput{PMTilesDir: t.TempDir()}); runtime.OfflineMap {
+		t.Fatal("runtime.OfflineMap = true without overview or legacy archive")
+	}
+	// An overview row without a key is not published.
+	if _, err := pool.Exec(ctx, `INSERT INTO geo_offline_cells (cell) VALUES ('overview')`); err != nil {
+		t.Fatalf("insert overview: %v", err)
+	}
+	if runtime := probeRuntime(ctx, pool, DetectInput{PMTilesDir: t.TempDir()}); runtime.OfflineMap {
+		t.Fatal("runtime.OfflineMap = true for an unpublished overview")
+	}
+	// A published overview makes the map available without a tile server
+	// or a legacy archive.
+	if _, err := pool.Exec(ctx, `
+		UPDATE geo_offline_cells
+		   SET key = 'overview/20261207-1.pmtiles', build = '20261207', min_zoom = 0, max_zoom = 6
+		 WHERE cell = 'overview'`); err != nil {
+		t.Fatalf("publish overview: %v", err)
+	}
+	if runtime := probeRuntime(ctx, pool, DetectInput{PMTilesDir: t.TempDir()}); !runtime.OfflineMap {
+		t.Fatal("runtime.OfflineMap = false for a published overview")
+	}
 }
 
 func assertFeature(t *testing.T, caps Capabilities, key string, configured, available bool, reason string) {

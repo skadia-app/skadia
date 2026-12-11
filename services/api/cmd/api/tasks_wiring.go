@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -25,8 +28,8 @@ import (
 func newTaskWorkerID() string { return uuid.NewString() }
 
 // taskEngineConfig builds the engine configuration of the server process
-// from the environment (SKADIA_TASK_WORKER, SKADIA_TASK_VOLUMES) and the
-// configured data directories.
+// from the environment (SKADIA_TASK_WORKER, SKADIA_TASK_VOLUMES), the
+// configured data directories and the write probe of the offline map volume.
 func taskEngineConfig(cfg *config.Config, workerID string, st tasks.SettingsSource) (tasks.Config, error) {
 	runsTasks, err := tasks.ParseWorkerMode(cfg.TaskWorker)
 	if err != nil {
@@ -44,6 +47,7 @@ func taskEngineConfig(cfg *config.Config, workerID string, st tasks.SettingsSour
 		DatabaseURL:          cfg.DatabaseURL,
 		Settings:             st,
 		CapabilityConfigured: capabilityConfiguredFunc(cfg),
+		VolumeProbes:         taskVolumeProbes(cfg),
 	}, nil
 }
 
@@ -65,7 +69,138 @@ func taskVolumeDirs(cfg *config.Config) map[string]string {
 		set(tasks.VolumeCoverage, filepath.Join(base, "coverage"))
 	}
 	set(tasks.VolumeLibrary, cfg.LibraryBasePath)
+	set(tasks.VolumeOfflineMap, cfg.OfflineMapDir)
 	return dirs
+}
+
+// Codes of a failed write probe of the offline map volume, recorded in
+// geo_offline_state.store_probe_errors.
+const (
+	offlineProbeScratchUnwritable = "scratch_unwritable"
+	offlineProbeStoreUnwritable   = "store_unwritable"
+	// offlineProbeUpstreamUnusable: this process has no usable upstream URL,
+	// so it registers no builder (newOfflineBuilder). Not recorded: the
+	// store is not at fault, and without a listing worker the API reports
+	// that no worker can build the offline map.
+	offlineProbeUpstreamUnusable = "upstream_unusable"
+)
+
+// offlineProbeError is a failed write probe of the offline map volume.
+type offlineProbeError struct {
+	code string
+	err  error
+}
+
+func (e *offlineProbeError) Error() string { return e.code + ": " + e.err.Error() }
+func (e *offlineProbeError) Unwrap() error { return e.err }
+
+// taskVolumeProbes returns the write probes the engine runs before a task
+// worker lists a volume (tasks.Config.VolumeProbes). The offline map volume
+// needs one: its builds write into the scratch directory and publish into
+// the configured store, a directory or a bucket that may be missing or
+// read-only although the volume is listed. A worker whose probe fails does
+// not list the volume, so it never claims the offline map build, and its
+// failure lets the API tell an unwritable store from a missing worker. The
+// probe also fails when the process has no usable upstream URL: it then
+// registers no builder (newOfflineBuilder, same rule), and a worker that
+// listed the volume anyway would make the API offer the feature and keep
+// requested areas waiting for a run that never comes.
+func taskVolumeProbes(cfg *config.Config) map[string]tasks.VolumeProbe {
+	storeCfg := offlineMapStoreConfig(cfg)
+	store := sync.OnceValues(func() (offlinemap.Store, error) { return offlinemap.NewStore(storeCfg) })
+	dir, upstreamURL := cfg.OfflineMapDir, cfg.OfflineMapUpstreamURL
+	return map[string]tasks.VolumeProbe{
+		tasks.VolumeOfflineMap: {
+			Probe: func(ctx context.Context) error {
+				if _, err := offlinemap.NewUpstream(offlinemap.UpstreamConfig{BaseURL: upstreamURL}); err != nil {
+					return &offlineProbeError{code: offlineProbeUpstreamUnusable, err: err}
+				}
+				st, err := store()
+				if err != nil {
+					return &offlineProbeError{code: offlineProbeStoreUnwritable, err: err}
+				}
+				return probeOfflineMap(ctx, dir, st)
+			},
+			Record: recordOfflineMapProbe,
+		},
+	}
+}
+
+// probeOfflineMap checks that this worker can build the offline map: it
+// creates, syncs and removes a file in the scratch directory below dir, then
+// lets the store write and remove a probe object.
+func probeOfflineMap(ctx context.Context, dir string, store offlinemap.Store) error {
+	if err := probeScratch(offlinemap.ScratchDir(dir)); err != nil {
+		return &offlineProbeError{code: offlineProbeScratchUnwritable, err: err}
+	}
+	if err := store.Probe(ctx); err != nil {
+		return &offlineProbeError{code: offlineProbeStoreUnwritable, err: err}
+	}
+	return nil
+}
+
+// probeScratch creates, syncs and removes a file in scratch, creating the
+// directory when it is missing.
+func probeScratch(scratch string) error {
+	if !filepath.IsAbs(scratch) {
+		return fmt.Errorf("offline map scratch directory %q is not absolute", scratch)
+	}
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(scratch, ".probe-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_, werr := f.Write([]byte("probe\n"))
+	if werr == nil {
+		werr = f.Sync()
+	}
+	cerr := f.Close()
+	rerr := os.Remove(name)
+	if errors.Is(rerr, os.ErrNotExist) {
+		rerr = nil
+	}
+	return errors.Join(werr, cerr, rerr)
+}
+
+// recordOfflineMapProbe records the outcome of this worker's write probe in
+// geo_offline_state.store_probe_errors, {worker_id: {code, at}}: a failure
+// sets the worker's entry, a success or an unusable upstream URL
+// (offlineProbeUpstreamUnusable) removes it. Entries of workers without a
+// task_workers row are dropped on the way; readers ignore them anyway.
+func recordOfflineMapProbe(ctx context.Context, tx pgx.Tx, workerID string, probeErr error) error {
+	var code *string
+	if probeErr != nil {
+		c := offlineProbeStoreUnwritable
+		if pe, ok := errors.AsType[*offlineProbeError](probeErr); ok {
+			c = pe.code
+		}
+		if c != offlineProbeUpstreamUnusable {
+			code = &c
+		}
+	}
+	// Lock the row first: the update then runs with a snapshot taken after
+	// the lock, so it sees the worker rows of every registration that
+	// recorded before it and keeps their entries.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM geo_offline_state FOR UPDATE`); err != nil {
+		return fmt.Errorf("lock offline map state: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE geo_offline_state
+		   SET store_probe_errors = COALESCE((
+		           SELECT jsonb_object_agg(e.key, e.value)
+		             FROM jsonb_each(store_probe_errors) AS e
+		            WHERE e.key <> $1
+		              AND EXISTS (SELECT 1 FROM task_workers w WHERE w.worker_id = e.key)), '{}'::jsonb)
+		       || CASE WHEN $2::text IS NULL THEN '{}'::jsonb
+		               ELSE jsonb_build_object($1::text, jsonb_build_object('code', $2::text, 'at', now()))
+		          END,
+		       updated_at = now()`, workerID, code); err != nil {
+		return fmt.Errorf("record offline map probe: %w", err)
+	}
+	return nil
 }
 
 // capabilityConfiguredFunc reports whether a build capability is configured

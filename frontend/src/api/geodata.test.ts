@@ -16,6 +16,7 @@ import {
   deleteGeoArea,
   dependentsOf,
   discardGeoPlannedChange,
+  estimateOfflineUpdate,
   fetchAdminGeoAreaRequests,
   fetchGeoAreaRequests,
   fetchRequestableRegions,
@@ -25,12 +26,16 @@ import {
   fetchGeodataSuggestions,
   geodataApiErrorCode,
   geodataApiErrorDetails,
+  GEO_FEATURES,
+  GEO_FEATURE_CAPABILITY,
   planGeoAreaChange,
   planGeodataChanges,
   putGeodataDefaults,
   requestGeodataCleanup,
   requestGeodataIntermediateCleanup,
   requestGeoAreaAction,
+  requestOfflineUpdate,
+  retryOfflineCells,
   updateGeoArea,
   withRequirements,
   withdrawGeoAreaRequest,
@@ -50,6 +55,13 @@ describe('geodata feature rules', () => {
     expect(withRequirements(['routing_brouter'], 'build')).toEqual(['osm_data', 'routing_brouter'])
     expect(dependentsOf('osm_data', ['osm_data', 'routing_brouter'], 'build')).toEqual(['routing_brouter'])
     expect(dependentsOf('osm_data', ['osm_data', 'routing_brouter'], 'download')).toEqual([])
+  })
+
+  it('lists the offline map last and needs nothing for it', () => {
+    expect(withRequirements(['offline_map', 'osm_data'])).toEqual(['osm_data', 'offline_map'])
+    expect(dependentsOf('osm_data', ['osm_data', 'offline_map'])).toEqual([])
+    expect(GEO_FEATURES.at(-1)).toBe('offline_map')
+    expect(GEO_FEATURE_CAPABILITY.offline_map).toBe('offline_map')
   })
 
   it('names the selected features that require one', () => {
@@ -104,6 +116,39 @@ describe('geodata requests', () => {
     expect(geodataApiErrorCode(fromParams)).toBe('invalid_cell')
     expect(geodataApiErrorDetails(fromParams)).toEqual({ cell: '../x' })
     expect(geodataApiErrorDetails(new ApiError(422, '{}', { error: 'x' }))).toBeNull()
+  })
+})
+
+describe('offline map requests', () => {
+  beforeEach(() => {
+    apiClient.mockReset()
+  })
+
+  it('sizes the move with a dry run before starting it', async () => {
+    apiClient.mockResolvedValue({ to_build: '20261207', cells: 11, bytes: 3_221_225_472 })
+    expect(await estimateOfflineUpdate()).toEqual({ to_build: '20261207', cells: 11, bytes: 3_221_225_472 })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/offline/update', {
+      method: 'POST',
+      body: { dry_run: true },
+    })
+    apiClient.mockResolvedValue({ status: 'requested' })
+    expect(await requestOfflineUpdate()).toEqual({ status: 'requested' })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/offline/update', { method: 'POST', body: {} })
+  })
+
+  it('retries the failed cells', async () => {
+    apiClient.mockResolvedValue({ status: 'queued_after_current' })
+    expect(await retryOfflineCells()).toEqual({ status: 'queued_after_current' })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/offline/retry', { method: 'POST', body: {} })
+  })
+
+  it('sends the detail level and the legacy confirmation with an area write', async () => {
+    apiClient.mockResolvedValue(null)
+    await updateGeoArea('region-a', { offline_detail: 14, confirm_legacy_replace: true })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/areas/region-a', {
+      method: 'PATCH',
+      body: { offline_detail: 14, confirm_legacy_replace: true },
+    })
   })
 })
 

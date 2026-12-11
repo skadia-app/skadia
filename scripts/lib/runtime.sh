@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shared container-runtime detection for setup.sh, compose.sh, and init-garage.sh.
+# Shared container-runtime detection for setup.sh, compose.sh, and init-garage.sh,
+# and the permission setup of data directories the API containers write.
 #
 # Resolution order (identical in every script):
 #   1. explicit request (CLI flag or SKADIA_CONTAINER_RUNTIME in the environment)
@@ -60,4 +61,24 @@ skadia_runtime_unavailable_message() {
             fi
             ;;
     esac
+}
+
+# skadia_make_api_writable PATH MODE RUNTIME
+# Gives PATH the MODE that lets the host user and the API/ML containers (keep-id
+# under rootless Podman) write it. A directory owned by a rootless-Podman sub-UID
+# is handed back to the host user through `podman unshare`. Returns 1 when
+# neither works.
+skadia_make_api_writable() {
+    local path="$1"
+    local mode="$2"
+    local runtime="${3:-}"
+    if chmod "$mode" "$path" 2>/dev/null; then
+        return 0
+    fi
+    if [ "$runtime" = "podman" ] && podman unshare true &>/dev/null; then
+        if podman unshare chown 0:0 "$path" 2>/dev/null && podman unshare chmod "$mode" "$path" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
 }

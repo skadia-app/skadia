@@ -18,6 +18,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 )
 
 // hopByHopHeaders lists headers that must not be forwarded to clients per HTTP/1.1 spec.
@@ -286,6 +287,7 @@ func (h *Handler) fetchMartinTileSources(ctx context.Context) (map[string]struct
 }
 
 // ProxyMartinTile reverse-proxies tile and catalog requests to the internal Martin tile server.
+// The basemap source is answered by the API's tile router (Handler.OfflineMap) when it is set.
 // Only `catalog`, `<source>` (TileJSON), and `<source>/{z}/{x}/{y}` for sources listed in
 // Martin's `/catalog` are allowed; all other paths return 404.
 // It enforces per-user isolation by always overriding the user_id query parameter
@@ -303,6 +305,13 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	parsed, valid := parseTileProxyPath(tilePath)
 	if !valid {
 		http.Error(w, "Not Found", http.StatusNotFound)
+		return
+	}
+
+	// The basemap is served by the API's own tile router, never by the tile
+	// server, even while the tile server still lists a basemap source.
+	if h.OfflineMap != nil && !parsed.isCatalog && parsed.source == offlinemap.BasemapSource {
+		h.serveBasemap(w, r, parsed)
 		return
 	}
 

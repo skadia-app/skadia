@@ -172,8 +172,9 @@ func TestAdopt_Fixture(t *testing.T) {
 		t.Fatalf("skipped = %v", skipped)
 	}
 
+	// Adoption never creates an offline map: every feature but offline_map.
 	wantFeatures := map[string][]Feature{
-		"liechtenstein": AllFeatures,
+		"liechtenstein": {FeatureOSMData, FeatureElevation, FeatureRoutingBRouter, FeatureRoutingBadRouter, FeatureCoverage},
 		"luxembourg":    {FeatureOSMData, FeatureElevation, FeatureRoutingBRouter, FeatureCoverage},
 		"austria":       {FeatureOSMData},
 		"andorra":       {FeatureOSMData},

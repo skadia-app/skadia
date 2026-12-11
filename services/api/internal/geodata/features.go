@@ -19,16 +19,19 @@ const (
 	FeatureRoutingBRouter   Feature = "routing_brouter"   // 5° routing segments, downloaded
 	FeatureRoutingBadRouter Feature = "routing_badrouter" // 1° routing tiles: route suggestions, isochrones
 	FeatureCoverage         Feature = "coverage"          // coverage grids: landscape layers and preferences
+	FeatureOfflineMap       Feature = "offline_map"       // the area's tiles in the offline basemap (cells of geodata.offline_map)
 )
 
 // AllFeatures lists every feature in the canonical order (the order of the
 // dialog and of stored feature lists).
-var AllFeatures = []Feature{FeatureOSMData, FeatureElevation, FeatureRoutingBRouter, FeatureRoutingBadRouter, FeatureCoverage}
+var AllFeatures = []Feature{
+	FeatureOSMData, FeatureElevation, FeatureRoutingBRouter, FeatureRoutingBadRouter, FeatureCoverage, FeatureOfflineMap,
+}
 
 type featureInfo struct {
 	requires   []Feature
 	capability string     // offered when this capability is Configured
-	volume     string     // tasks volume the feature writes to
+	volume     string     // tasks volume geodata.reconcile writes the feature to; "" when no step of it has work
 	cellKind   CellKind   // grid whose cells the feature installs; "" for osm_data
 	extraKinds []CellKind // further kinds the feature maintains
 }
@@ -48,6 +51,9 @@ var featureTable = map[Feature]featureInfo{
 		requires:   []Feature{FeatureOSMData},
 		capability: capabilities.KeyCoverage, volume: tasks.VolumeCoverage, cellKind: KindCoverageTile,
 	},
+	// Built by its own task (geodata.offline_map), not by geodata.reconcile:
+	// no volume of the reconcile run, no grid of geo_artifacts.
+	FeatureOfflineMap: {capability: capabilities.KeyOfflineMap},
 }
 
 // Valid reports whether f is a known feature.
@@ -63,11 +69,13 @@ func (f Feature) Requires() []Feature { return slices.Clone(featureTable[f].requ
 // feature to be offered.
 func (f Feature) Capability() string { return featureTable[f].capability }
 
-// Volume returns the tasks volume (tasks.VolumeOSM, …) the feature writes to.
+// Volume returns the tasks volume (tasks.VolumeOSM, …) geodata.reconcile
+// writes the feature to; "" for a feature no step of it builds
+// (offline_map, built by geodata.offline_map).
 func (f Feature) Volume() string { return featureTable[f].volume }
 
 // CellKind returns the grid whose cells the feature installs; false for
-// osm_data.
+// osm_data and offline_map.
 func (f Feature) CellKind() (CellKind, bool) {
 	k := featureTable[f].cellKind
 	return k, k != ""
@@ -211,12 +219,19 @@ func ValidateFeatures(keys []string, configured func(capability string) bool) ([
 	return fs, nil
 }
 
-// VolumesFor returns the tasks volumes the features write to, in the
-// order of AllFeatures, without repeats.
+// VolumesFor returns the tasks volumes geodata.reconcile writes the
+// features to, in the order of AllFeatures, without repeats. Features
+// without a volume (offline_map) add none: no worker lists "", so such an
+// entry would keep geodata.reconcile from being claimed and every worker
+// from adopting the installation.
 func VolumesFor(fs []Feature) []string {
 	var out []string
 	for _, f := range SortFeatures(fs) {
-		if v := f.Volume(); !slices.Contains(out, v) {
+		v := f.Volume()
+		if v == "" {
+			continue
+		}
+		if !slices.Contains(out, v) {
 			out = append(out, v)
 		}
 	}

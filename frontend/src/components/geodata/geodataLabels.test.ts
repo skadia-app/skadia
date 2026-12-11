@@ -15,13 +15,19 @@ import {
   planStepLabel,
   planWarningText,
   messageAreaName,
+  offlineCellErrorText,
   plannedChangeNotification,
   plannedChangeText,
   regionName,
   stepLabel,
 } from './geodataLabels'
 import { ApiError } from '@/api/client'
-import { BACKEND_API_ERROR_CODES, BACKEND_AREA_ERROR_CODES, BACKEND_PLAN_WARNINGS } from './geodataTestData'
+import {
+  BACKEND_API_ERROR_CODES,
+  BACKEND_AREA_ERROR_CODES,
+  BACKEND_OFFLINE_CELL_ERROR_CODES,
+  BACKEND_PLAN_WARNINGS,
+} from './geodataTestData'
 
 const LANGUAGES = ['de', 'en', 'fr', 'it', 'es']
 const label = (id: string) => ({ 'region-b': 'Region B', 'region-c': 'Region C' })[id] ?? id
@@ -127,6 +133,43 @@ describe('areaErrorText', () => {
   })
 })
 
+describe('offlineCellErrorText', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('de')
+  })
+
+  it('has a text for every cell error code of the offline map in every language', async () => {
+    for (const lng of LANGUAGES) {
+      await i18n.changeLanguage(lng)
+      for (const code of BACKEND_OFFLINE_CELL_ERROR_CODES) {
+        for (const params of [
+          null,
+          { bytes: 1024 ** 3, free_bytes: 1024 ** 3, limit_seconds: 7200, version: '5.0.0', supported: 4 },
+        ]) {
+          const text = offlineCellErrorText({ code, params, message: 'diagnostic' })
+          expect(text, `${lng}: ${code}`).not.toMatch(/diagnostic|\{\{|undefined/)
+          expect(text, `${lng}: ${code}`).not.toContain(code)
+        }
+      }
+    }
+  })
+
+  it('names the figures a cell recorded', () => {
+    expect(offlineCellErrorText({ code: 'insufficient_disk', params: { bytes: 2 * 1024 ** 3 } })).toBe(
+      'Nicht genug Speicherplatz für die Zelle: es fehlen 2 GB. Jeder automatische Versuch prüft erneut.',
+    )
+    expect(offlineCellErrorText({ code: 'schema_mismatch', params: { version: '5.0.0', supported: 4 } })).toMatch(
+      /Kachelschema 5\.0\.0.*Hauptversion 4/,
+    )
+    expect(offlineCellErrorText({ code: 'timeout', params: { limit_seconds: 3600 } })).toMatch(/Zeitlimit \(60 min\)/)
+  })
+
+  it('falls back to the diagnostic message, then the code, for unknown codes', () => {
+    expect(offlineCellErrorText({ code: 'future_code', message: 'boom' })).toBe('Fehler: boom')
+    expect(offlineCellErrorText({ code: 'future_code' })).toBe('Unbekannter Fehler future_code')
+  })
+})
+
 describe('planWarningText', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('de')
@@ -167,6 +210,32 @@ describe('geodataApiErrorText', () => {
       }
     }
     await i18n.changeLanguage('de')
+  })
+})
+
+describe('offline map API errors', () => {
+  it('names the range of the detail level and the reason an offline map cannot be added', () => {
+    expect(
+      geodataApiErrorText(new ApiError(422, '', { error: 'offline_detail_invalid', details: { min: 7, max: 15 } })),
+    ).toBe('Die Detailstufe muss zwischen 7 und 15 liegen.')
+    expect(
+      geodataApiErrorText(
+        new ApiError(422, '', { error: 'offline_unavailable', details: { reason: 'store_unwritable' } }),
+      ),
+    ).toBe(
+      'Die Offline-Karte lässt sich derzeit nicht hinzufügen: Der Speicher der Offline-Karte ist nicht beschreibbar.',
+    )
+    expect(
+      geodataApiErrorText(
+        new ApiError(503, '', { error: 'offline_upstream_unavailable', details: { reason: 'timeout' } }),
+      ),
+    ).toBe('Die Größe lässt sich nicht berechnen: die Quelle hat zu lange nicht geantwortet.')
+  })
+
+  it('explains that an area beyond the map projection has no offline map', () => {
+    expect(geodataApiErrorText(new ApiError(422, '', { error: 'offline_no_cells' }))).toBe(
+      'Das Gebiet liegt vollständig jenseits von ±85,05° Breite, dem Bereich der Karte. Dafür gibt es keine Offline-Karte.',
+    )
   })
 })
 
@@ -305,6 +374,10 @@ describe('planned changes', () => {
     )
     expect(plannedChangeText({ auto_update: false })).toBe('automatische Updates ausschalten')
     expect(plannedChangeText({ delete: true, add_features: ['elevation'] })).toBe('Gebiet entfernen')
+    expect(plannedChangeText({ offline_detail: 12 })).toBe('Detailstufe der Offline-Karte auf Stufe 12 setzen')
+    expect(plannedChangeText({ add_features: ['offline_map'], offline_detail: 11 })).toBe(
+      'Offline-Karte hinzufügen und Detailstufe der Offline-Karte auf Stufe 11 setzen',
+    )
     expect(plannedChangeText({ add_features: null, remove_features: null, auto_update: null })).toBe('')
   })
 
@@ -338,6 +411,19 @@ describe('planned changes', () => {
     ).toEqual({
       title: 'Geplante Änderung ausgeführt: Region B',
       body: 'Änderung: Höhendaten hinzufügen. Sie wird im Hintergrund angewendet.',
+    })
+    // A change of the detail level alone is a change.
+    expect(
+      plannedChangeNotification('notifications.geodata.plannedChangeApplied', {
+        label: 'Region B',
+        add_features: [],
+        remove_features: [],
+        auto_update: null,
+        offline_detail: 12,
+      }),
+    ).toEqual({
+      title: 'Geplante Änderung ausgeführt: Region B',
+      body: 'Änderung: Detailstufe der Offline-Karte auf Stufe 12 setzen.',
     })
     // The effective change was empty: the area already had that state.
     expect(

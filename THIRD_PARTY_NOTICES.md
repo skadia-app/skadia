@@ -106,6 +106,11 @@ still carry attribution and usage obligations:
   GmbH. See `services/api/internal/osm/catalog/CATALOG_LICENSE.md`.
 - Protomaps PMTiles are used for offline basemap workflows. Preserve the
   Protomaps and OpenStreetMap attribution required by the downloaded data.
+- The PMTiles archive format code in `services/api/internal/offlinemap/pmtiles/`
+  is copied, in trimmed and adapted form, from `github.com/protomaps/go-pmtiles`
+  v1.31.2 (BSD-3-Clause, Copyright 2021 Protomaps LLC). The license text is
+  kept in `services/api/internal/offlinemap/pmtiles/LICENSE`. Because it is
+  a copy, the Go inventory lists it by hand (`go-api-modules.tsv`).
 - Protomaps basemap assets (fetched and checksum-verified at build time from
   `protomaps/basemaps-assets`, served under `/basemap-assets/`):
   - Pre-rendered Noto Sans glyph PBFs are licensed under the SIL Open Font

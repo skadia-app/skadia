@@ -324,6 +324,7 @@ BUCKETS=()
 append_bucket "$(env_default S3_BUCKET skadia-originals)"
 append_bucket "$(env_default S3_BUCKET_EXPORTS skadia-exports)"
 append_bucket "$(env_default S3_BUCKET_IMPORTS skadia-imports)"
+append_bucket "$(env_default S3_BUCKET_OFFLINE_MAP skadia-offline-map)"
 append_bucket "$(env_get S3_BUCKET_ACTIVITY)"
 append_bucket "$(env_get S3_BUCKET_MEDIA)"
 

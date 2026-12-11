@@ -31,6 +31,8 @@ type GeodataPlannedChange struct {
 	RemoveFeatures []string `json:"remove_features"`
 	// AutoUpdate is the new value of automatic updates; null leaves them.
 	AutoUpdate *bool `json:"auto_update"`
+	// OfflineDetail is the new detail level of offline_map; null leaves it.
+	OfflineDetail *int `json:"offline_detail"`
 	// Delete reports a planned removal of the area.
 	Delete bool `json:"delete"`
 }
@@ -41,6 +43,7 @@ func plannedChangeView(c geodata.PlannedChange) GeodataPlannedChange {
 		AddFeatures:    geodata.FeatureStrings(c.Params.AddFeatures),
 		RemoveFeatures: geodata.FeatureStrings(c.Params.RemoveFeatures),
 		AutoUpdate:     c.Params.AutoUpdate,
+		OfflineDetail:  c.Params.OfflineDetail,
 		Delete:         c.Params.Delete,
 	}
 }
@@ -52,11 +55,15 @@ type plannedChangeRequest struct {
 	AddFeatures    []string `json:"add_features"`
 	RemoveFeatures []string `json:"remove_features"`
 	AutoUpdate     *bool    `json:"auto_update"`
-	Delete         bool     `json:"delete"`
+	// OfflineDetail plans a new detail level of offline_map (7-15), for an
+	// area that has or gains the feature.
+	OfflineDetail *int `json:"offline_detail"`
+	Delete        bool `json:"delete"`
 }
 
-// PlanAreaChange plans a change of an area for a day: a feature change
-// and/or automatic updates, or the removal of the area. The change runs at
+// PlanAreaChange plans a change of an area for a day: a feature change,
+// automatic updates and/or the detail level of offline_map, or the removal
+// of the area. The change runs at
 // 00:00 of the day in the zone of the tasks (tasks.timezone) as a once
 // schedule of geodata.change_area, as an automatic action; the answer names
 // the day and the zone it was planned in. It is checked now
@@ -66,7 +73,9 @@ type plannedChangeRequest struct {
 // POST /api/v1/admin/geodata/areas/{id}/planned-changes → 201 planned
 // change; 400 malformed body or date; 404 unknown area; 409 area_deleting,
 // planned_change_exists (same area and day), adoption_pending; 422
-// confirm_required, run_at_in_past, nothing_planned and the feature codes.
+// confirm_required, run_at_in_past, nothing_planned, offline_detail_invalid,
+// offline_detail_without_feature, offline_no_cells and the feature codes. Whether a worker can
+// build the offline map and the legacy archive are checked when it runs.
 func (g *GeodataHandler) PlanAreaChange(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -87,6 +96,7 @@ func (g *GeodataHandler) PlanAreaChange(w http.ResponseWriter, r *http.Request) 
 		AddFeatures:    req.AddFeatures,
 		RemoveFeatures: req.RemoveFeatures,
 		AutoUpdate:     req.AutoUpdate,
+		OfflineDetail:  req.OfflineDetail,
 		Delete:         req.Delete,
 		Confirmed:      r.URL.Query().Get("confirm") == "true",
 	}, g.now(), g.Configured)

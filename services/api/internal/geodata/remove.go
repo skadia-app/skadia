@@ -73,9 +73,10 @@ func (s *steps) regionHadRows(ctx context.Context, id string) bool {
 	return true
 }
 
-// sourceRemove deletes the source files of the area that no other area
-// lists (checked now, in the run): the file, its filtered copy and what an
-// interrupted fetch left beside it. The source row goes back to known and
+// sourceRemove deletes the source files of the area that no other area with
+// osm_data lists (checked now, in the run): the file, its filtered copy and
+// what an interrupted fetch left beside it. Areas without osm_data (a
+// map-only area, for example) list sources but never use their files. The source row goes back to known and
 // keeps its size for later plans. A file that cannot be deleted is reported
 // in the run; its row stays as it is and the step succeeds.
 func (s *steps) sourceRemove(ctx context.Context, in StepInput) (StepResult, error) {
@@ -93,7 +94,8 @@ func (s *steps) sourceRemove(ctx context.Context, in StepInput) (StepResult, err
 	for _, id := range a.SourceIDs {
 		var shared bool
 		if err := s.cfg.DB.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM geo_areas WHERE id <> $1 AND $2 = ANY(source_ids))`, a.ID, id).Scan(&shared); err != nil {
+			SELECT EXISTS (SELECT 1 FROM geo_areas WHERE id <> $1 AND $2 = ANY(source_ids) AND $3 = ANY(features))`,
+			a.ID, id, string(FeatureOSMData)).Scan(&shared); err != nil {
 			return res, fmt.Errorf("users of source %s: %w", id, err)
 		}
 		if shared {

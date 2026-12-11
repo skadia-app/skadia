@@ -64,6 +64,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   'geodata.refresh': 'geodataRefresh',
   'geodata.rebuild_derived': 'geodataRebuildDerived',
   'geodata.change_area': 'geodataChangeArea',
+  'geodata.offline_map': 'geodataOfflineMap',
   'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
   value_check: 'valueCheck',
   stream_recompute: 'streamRecompute',

@@ -25,6 +25,8 @@ type changeHarness struct {
 	admin      string
 	user       string
 	requests   []tasks.RequestMode
+	offline    []tasks.RequestMode // requests of geodata.offline_map
+	gate       *OfflineGate        // ChangeAreaConfig.OfflineGate answers this
 	notOffered map[string]bool
 	changer    *AreaChanger
 	reporter   *messageReporter
@@ -69,6 +71,11 @@ func newChangeHarness(t *testing.T) *changeHarness {
 			h.requests = append(h.requests, mode)
 			return nil
 		},
+		RequestOfflineRun: func(_ context.Context, mode tasks.RequestMode) error {
+			h.offline = append(h.offline, mode)
+			return nil
+		},
+		OfflineGate: func(context.Context) (*OfflineGate, error) { return h.gate, nil },
 	})
 	return h
 }
@@ -570,4 +577,90 @@ func TestChangeArea_WorkingRetryBacksOff(t *testing.T) {
 	if n := h.notes(h.admin); len(n) != 0 {
 		t.Fatalf("waiting removal notified: %v", n)
 	}
+}
+
+func TestChangeArea_OfflineMap(t *testing.T) {
+	h := newChangeHarness(t)
+	ctx := context.Background()
+	resetOfflineState(t, h.tx)
+	a := h.area("ca-off", FeatureOSMData)
+
+	// Adding offline_map: no reconcile run, an offline run, the default
+	// detail; the notification names it.
+	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AddFeatures: []Feature{FeatureOfflineMap}}); err != nil {
+		t.Fatalf("add offline_map: %v", err)
+	}
+	got := mustArea(t, h.tx, a.ID)
+	if !got.HasFeature(FeatureOfflineMap) || *got.OfflineMaxZoom != DefaultOfflineDetail || got.DesiredRev != a.DesiredRev ||
+		got.Pending() || got.ManualRequestedAt != nil {
+		t.Fatalf("after adding: %+v", got)
+	}
+	if len(h.requests) != 0 || !slices.Equal(h.offline, []tasks.RequestMode{tasks.Automatic}) {
+		t.Fatalf("requests reconcile %v offline %v", h.requests, h.offline)
+	}
+	n := h.expectNote(NotifyPlannedChangeApplied, a.Label, "")
+	if fs, _ := n.Params["add_features"].([]any); len(fs) != 1 || fs[0] != "offline_map" ||
+		n.Params["offline_detail"] != float64(DefaultOfflineDetail) || n.Params["run_requested"] != true {
+		t.Fatalf("params = %v", n.Params)
+	}
+
+	// The detail alone.
+	h.offline = nil
+	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, OfflineDetail: new(15)}); err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if got := mustArea(t, h.tx, a.ID); *got.OfflineMaxZoom != 15 || len(h.offline) != 1 || len(h.requests) != 0 {
+		t.Fatalf("detail 15: %v, offline %v reconcile %v", got.OfflineMaxZoom, h.offline, h.requests)
+	}
+	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["offline_detail"] != float64(15) {
+		t.Fatalf("detail params = %v", n.Params)
+	}
+	// The same detail again: nothing to do.
+	h.offline = nil
+	if err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, OfflineDetail: new(15)}); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.expectNote(NotifyPlannedChangeApplied, a.Label, ""); n.Params["offline_detail"] != nil ||
+		n.Params["run_requested"] != false || len(h.offline) != 0 {
+		t.Fatalf("same detail: %v, offline %v", n.Params, h.offline)
+	}
+
+	// A detail for an area that lost the feature meanwhile is refused.
+	if _, err := EditArea(ctx, h.tx, a.ID, EditRequest{RemoveFeatures: []string{"offline_map"}}, nil, ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	err := h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, OfflineDetail: new(12)})
+	if err == nil || h.reporter.code != MessagePlannedChangeRefused || h.reporter.params["reason"] != CodeOfflineDetailWithoutFeature {
+		t.Fatalf("detail without feature: %v, message %s %v", err, h.reporter.code, h.reporter.params)
+	}
+	h.expectNote(NotifyPlannedChangeFailed, a.Label, CodeOfflineDetailWithoutFeature)
+
+	// A planned change never confirms the legacy replacement, and an
+	// unavailable offline map refuses it.
+	h.gate = &OfflineGate{LegacyArchive: true}
+	err = h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AddFeatures: []Feature{FeatureOfflineMap}})
+	if err == nil || h.reporter.params["reason"] != CodeOfflineLegacyConfirmRequired {
+		t.Fatalf("over the legacy archive: %v, %v", err, h.reporter.params)
+	}
+	h.expectNote(NotifyPlannedChangeFailed, a.Label, CodeOfflineLegacyConfirmRequired)
+	h.gate = &OfflineGate{Unavailable: OfflineNoWorker}
+	err = h.run(ChangeAreaParams{AreaID: a.ID, AreaCreatedAt: a.CreatedAt, AddFeatures: []Feature{FeatureOfflineMap}})
+	if err == nil || h.reporter.params["reason"] != CodeOfflineUnavailable {
+		t.Fatalf("unavailable: %v, %v", err, h.reporter.params)
+	}
+	h.expectNote(NotifyPlannedChangeFailed, a.Label, CodeOfflineUnavailable)
+	if got := mustArea(t, h.tx, a.ID); got.HasFeature(FeatureOfflineMap) || legacyConfirmed(t, h.tx) {
+		t.Fatalf("refused changes were stored: %+v", got)
+	}
+
+	// A planned removal of an area with offline_map requests both runs.
+	h.gate, h.offline, h.requests = nil, nil, nil
+	m := h.area("ca-off-map", FeatureOfflineMap)
+	if err := h.run(ChangeAreaParams{AreaID: m.ID, AreaCreatedAt: m.CreatedAt, Delete: true, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.requests) != 1 || len(h.offline) != 1 {
+		t.Fatalf("removal requests reconcile %v offline %v", h.requests, h.offline)
+	}
+	h.expectNote(NotifyPlannedChangeApplied, m.Label, "")
 }

@@ -8,6 +8,7 @@ import {
   type GeoBRouterMode,
   type GeoErrorInfo,
   type GeoFeature,
+  type GeoPlanOffline,
   type GeoPlanWarning,
   geodataApiErrorCode,
   geodataApiErrorDetails,
@@ -109,6 +110,12 @@ export function formatDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number)
   if (![y, m, d].every(Number.isFinite)) return i18n.t('geodata.none')
   return formatCalendarDay(y, m, d, true)
+}
+
+/** Build of the offline map (`YYYYMMDD`) as a date; "–" when it is missing or malformed. */
+export function formatBuild(build: string | null | undefined): string {
+  if (!build || !/^\d{8}$/.test(build)) return i18n.t('geodata.none')
+  return formatDay(`${build.slice(0, 4)}-${build.slice(4, 6)}-${build.slice(6, 8)}`)
 }
 
 /**
@@ -326,6 +333,7 @@ export interface PlannedChangeContent {
   add_features?: readonly string[] | null
   remove_features?: readonly string[] | null
   auto_update?: boolean | null
+  offline_detail?: number | null
   delete?: boolean | null
 }
 
@@ -348,6 +356,9 @@ export function plannedChangeText(change: PlannedChangeContent): string {
   if (remove.length > 0) parts.push(i18n.t('geodata.planned.change.remove', { features: featureList(remove) }))
   if (change.auto_update === true) parts.push(i18n.t('geodata.planned.change.autoUpdateOn'))
   if (change.auto_update === false) parts.push(i18n.t('geodata.planned.change.autoUpdateOff'))
+  if (typeof change.offline_detail === 'number') {
+    parts.push(i18n.t('geodata.planned.change.offlineDetail', { zoom: change.offline_detail }))
+  }
   return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(parts)
 }
 
@@ -399,6 +410,26 @@ export function geodataErrorCodeText(
   if (code === 'feature_not_offered' && feature) {
     return i18n.t('geodata.apiErrors.feature_not_offeredNamed', { feature: featureLabel(feature) })
   }
+  switch (code) {
+    case 'offline_detail_invalid':
+      return i18n.t('geodata.apiErrors.offline_detail_invalid', {
+        min: num(details?.min) ?? 7,
+        max: num(details?.max) ?? 15,
+      })
+    case 'offline_unavailable':
+      return i18n.t('geodata.apiErrors.offline_unavailable', { reason: offlineUnavailableText(details?.reason) })
+    case 'offline_upstream_unavailable':
+      return i18n.t('geodata.apiErrors.offline_upstream_unavailable', {
+        reason: offlineUpstreamReasonText(details?.reason),
+      })
+    case 'offline_schema_mismatch':
+      return i18n.t('geodata.apiErrors.offline_schema_mismatch', {
+        schema: typeof details?.schema === 'string' ? details.schema : '?',
+        supported: num(details?.supported_major) ?? '?',
+      })
+    default:
+      break
+  }
   if (code && i18n.exists(`geodata.apiErrors.${code}`)) return i18n.t(`geodata.apiErrors.${code}`)
   return i18n.t('geodata.apiErrors.unexpected')
 }
@@ -418,7 +449,7 @@ export function plannedChangeRefusalText(params: Record<string, unknown>): strin
 /**
  * Title and body of a planned-change notification from its params
  * `{label, area_id, kind, region_id, add_features, remove_features,
- * auto_update, delete}` plus `run_requested` (applied), `reason` (skipped:
+ * auto_update, offline_detail, delete}` plus `run_requested` (applied), `reason` (skipped:
  * a skip reason; failed: an API error code with `feature`, `requires`);
  * null for other keys. An applied change carries the effective change.
  */
@@ -432,6 +463,7 @@ export function plannedChangeNotification(
     add_features: strings(params.add_features),
     remove_features: strings(params.remove_features),
     auto_update: typeof params.auto_update === 'boolean' ? params.auto_update : null,
+    offline_detail: typeof params.offline_detail === 'number' ? params.offline_detail : null,
     delete: params.delete === true,
   })
   const title = i18n.t(`${key}.title`, { label: messageAreaName(params) })
@@ -481,6 +513,16 @@ export function planStepLabel(step: string, cells?: number | null): string {
   const options = { count: cells ?? 0 }
   if (!i18n.exists(key, options)) return stepLabel(step)
   return i18n.t(key, options)
+}
+
+/** The offline line of an area: cells, local cells, download and the build they come from. */
+export function offlinePlanText(o: GeoPlanOffline): string {
+  if (o.max_zoom === 0) return i18n.t('geodata.plan.offlineRemoved', { count: o.cells })
+  const parts = [i18n.t('geodata.plan.offlineCells', { count: o.cells })]
+  if (o.local_cells > 0) parts.push(i18n.t('geodata.plan.offlineLocal', { count: o.local_cells }))
+  if (o.download_bytes > 0) parts.push(i18n.t('geodata.plan.download', { size: formatBytes(o.download_bytes) }))
+  if (o.build) parts.push(i18n.t('geodata.plan.offlineBuild', { date: formatBuild(o.build) }))
+  return i18n.t('geodata.plan.offlineLine', { parts: parts.join(' · ') })
 }
 
 export function volumeLabel(volume: string): string {
@@ -605,6 +647,56 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
+function offlineReasonText(group: 'unavailableReasons' | 'upstreamReasons', reason: unknown): string {
+  const base = `geodata.offline.${group}`
+  return textOr(`${base}.${typeof reason === 'string' ? reason : ''}`, i18n.t(`${base}.unknown`))
+}
+
+/** Why no worker builds the offline map (`no_worker`, `store_unwritable`). */
+export function offlineUnavailableText(reason: unknown): string {
+  return offlineReasonText('unavailableReasons', reason)
+}
+
+/** Why the source of the offline map tiles gave no figures. */
+export function offlineUpstreamReasonText(reason: unknown): string {
+  return offlineReasonText('upstreamReasons', reason)
+}
+
+/**
+ * Readable text of the error of an offline map cell (`overview` or `6/x/y`);
+ * the code decides, its params add figures where the cell recorded them.
+ */
+export function offlineCellErrorText(err: Pick<GeoErrorInfo, 'code' | 'params' | 'message'>): string {
+  const params = err.params ?? {}
+  const base = `geodata.offline.cellErrors.${err.code}`
+  switch (err.code) {
+    case 'insufficient_disk': {
+      const bytes = num(params.bytes)
+      return bytes != null && bytes > 0 ? i18n.t(base, { size: formatBytes(bytes) }) : i18n.t(`${base}NoAmount`)
+    }
+    case 'disk_low': {
+      const free = num(params.free_bytes)
+      return free != null ? i18n.t(base, { free: formatBytes(free) }) : i18n.t(`${base}NoAmount`)
+    }
+    case 'timeout': {
+      const seconds = num(params.limit_seconds)
+      return seconds != null && seconds > 0
+        ? i18n.t(base, { duration: formatApproxDuration(seconds) })
+        : i18n.t(`${base}NoLimit`)
+    }
+    case 'schema_mismatch': {
+      const version = typeof params.version === 'string' ? params.version : null
+      const supported = num(params.supported)
+      return version && supported != null ? i18n.t(base, { version, supported }) : i18n.t(`${base}NoDetail`)
+    }
+    default:
+      break
+  }
+  if (i18n.exists(base)) return i18n.t(base)
+  if (err.message) return i18n.t('geodata.errors.withMessage', { message: err.message })
+  return i18n.t('geodata.errors.unknown', { code: err.code })
+}
+
 /** Missing space per file system from `insufficient_disk` params, as text. */
 export function missingSpaceText(params: Record<string, unknown> | null | undefined): string | null {
   const missing = params?.missing
@@ -727,6 +819,35 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
       return i18n.t(`geodata.planWarnings.${w.code}`, { area, areas: areaList(params.areas, areaLabel) })
     case 'size_unknown':
       return i18n.t('geodata.planWarnings.size_unknown', { source })
+    case 'offline_upstream_unavailable':
+      return i18n.t('geodata.planWarnings.offline_upstream_unavailable', {
+        area,
+        reason: offlineUpstreamReasonText(params.reason),
+      })
+    case 'offline_schema_mismatch':
+      return i18n.t('geodata.planWarnings.offline_schema_mismatch', {
+        area,
+        schema: typeof params.schema === 'string' ? params.schema : '?',
+        supported: num(params.supported_major) ?? '?',
+      })
+    case 'offline_legacy_archive':
+      return i18n.t('geodata.planWarnings.offline_legacy_archive', {
+        area,
+        path: typeof params.path === 'string' ? params.path : '',
+        size: formatBytes(num(params.bytes)),
+        date: formatDate(typeof params.modified_at === 'string' ? params.modified_at : null),
+      })
+    case 'offline_unavailable':
+      return i18n.t('geodata.planWarnings.offline_unavailable', { area, reason: offlineUnavailableText(params.reason) })
+    case 'offline_seams': {
+      const dates = Array.isArray(params.neighbour_dates)
+        ? params.neighbour_dates.filter((d): d is string => typeof d === 'string').map(formatBuild)
+        : []
+      return i18n.t('geodata.planWarnings.offline_seams', {
+        area,
+        old: new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(dates),
+      })
+    }
     // `area` is the new rectangle (`new-<n>`), `inside` the area it lies in.
     case 'inside_area':
       return i18n.t('geodata.planWarnings.inside_area', {

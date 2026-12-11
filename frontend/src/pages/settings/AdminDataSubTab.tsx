@@ -22,7 +22,7 @@ import AreaRequestsAdmin, { requestRegionArea, requesterName } from '@/component
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import Collapsible from '@/components/geodata/Collapsible'
 import PlanChangeDialog from '@/components/geodata/PlanChangeDialog'
-import PlanPreview from '@/components/geodata/PlanPreview'
+import PlanPreview, { planHasOffline } from '@/components/geodata/PlanPreview'
 import LandmarksStatus from '@/components/geodata/LandmarksStatus'
 import StorageSummary from '@/components/geodata/StorageSummary'
 import SuggestionsPanel from '@/components/geodata/SuggestionsPanel'
@@ -31,7 +31,9 @@ import DerivedSettingsEditor from '@/components/geodata/DerivedSettingsEditor'
 import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
 import { ExpertActionsPanel } from '@/components/geodata/ExpertActionsPanel'
 import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
+import OfflineMapSection from '@/components/geodata/OfflineMapSection'
 import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
+import { TileServerPanel } from '@/components/geodata/TileServerPanel'
 import {
   DECISION_PLAN_WARNINGS,
   FALLBACK_CATEGORY_IDS,
@@ -541,10 +543,13 @@ export default function AdminDataSubTab() {
     }
     // Informational warnings (database_unchecked, size_unknown, …) alone do
     // not ask: updating an area stays one click.
+    // An update that downloads offline map cells says which (and from which
+    // build) first.
     const needsDecision =
       planFailed ||
       plan === undefined ||
       planNeedsDecision(plan) ||
+      (action === 'refresh' && planHasOffline(plan, area.id)) ||
       action === 'reimport' ||
       action === 'redownload' ||
       action === 'all_categories'
@@ -585,6 +590,11 @@ export default function AdminDataSubTab() {
           {p.action === 'all_categories' && (
             <p className="text-sm text-neutral-700 dark:text-neutral-300">
               {t('geodata.confirm.allCategoriesMessage')}
+            </p>
+          )}
+          {p.action === 'refresh' && planHasOffline(p.plan, p.area.id) && (
+            <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              {t('geodata.confirm.offlineRestKeepsBuild')}
             </p>
           )}
           {p.planFailed ? (
@@ -864,7 +874,13 @@ export default function AdminDataSubTab() {
             {t('settings.adminMapTiles.routing.description')}
           </p>
           <RoutingServicesPanel />
+          <TileServerPanel />
         </Collapsible>
+        {storage?.offline && (
+          <Collapsible title={t('geodata.offline.section.title')}>
+            <OfflineMapSection offline={storage.offline} areas={areas} actionsDisabled={adoptionPending} />
+          </Collapsible>
+        )}
         {offered.length > 0 && (
           <Collapsible title={t('geodata.sections.defaults')}>
             <DefaultsEditor offered={offered} defaults={defaults} />
