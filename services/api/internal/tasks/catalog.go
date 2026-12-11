@@ -9,13 +9,20 @@
 //     when its task has a Retry list, and notifies nobody: the cancellation
 //     must not come back by itself. The schedule continues with its regular
 //     next time.
-//   - Running rows without a worker id (written by command-line subcommands
-//     or other processes that run without a worker identity) are never
-//     reaped, but they still hold their resource class and their per-user
-//     unique index. A crashed command-line run therefore blocks its job type
-//     (a geodata job blocks every geodata job) until its row is ended by
-//     hand; the admin cancel refuses such rows because no worker could
-//     deliver the cancellation.
+//   - Running rows without a worker id (written by command-line subcommands,
+//     a server of an earlier version or other processes that run without a
+//     worker identity) hold their resource class and their per-user unique
+//     index while they run. The stamp trigger records the writing session's
+//     login role and client address on them. When that role is the
+//     engine's own, the reaper fails such a row as interrupted once no
+//     unstamped session of that role from that address is connected
+//     (unstampedWriterGoneSQL); rows of other roles are never reaped. Behind a shared address
+//     (Unix socket, NAT, connection pooler) another connected unstamped
+//     session keeps the row running, even when its own writer crashed; the
+//     admin cancel (CancelRun) is the way out: it ends such a row at once as
+//     cancelled, without stopping a process that may still run the job. The
+//     owner's cancel leaves such rows alone. Lease jobs (run_params set) and
+//     the ML service's rows are neither reaped nor ended this way.
 //
 // A known limit of self-fencing: a worker without a heartbeat for longer
 // than FenceAfter stops only its local job set (engine runs and jobs started
@@ -27,6 +34,11 @@
 // as an admin cancellation. The heartbeat falls back to the worker pool when
 // its own connection fails, so the limit applies only to a worker that
 // cannot reach the database at all while it keeps running.
+//
+// Transaction-mode connection pooling between the API and the database is
+// not supported: the worker identity is a session setting (skadia.worker_id,
+// set when a pool connection opens) and the reaper lock is a session
+// advisory lock, and both need one server session per client connection.
 package tasks
 
 import (
