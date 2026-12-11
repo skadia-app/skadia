@@ -50,6 +50,7 @@ func (fv FileValues) Finite() FileValues {
 type ActivityFlags struct {
 	IsManual, IsVirtual, IsIndoor bool
 	WaterSport, OpenWater         bool
+	Swim, SwimUntyped, PoolSwim   bool
 	MultisportParent              bool
 	DistanceFromSensor            bool
 }
@@ -263,6 +264,9 @@ func Check(ci CheckInput) Result {
 		HasDeviceSpeed:     hasSpeed,
 		WaterSport:         ci.Flags.WaterSport,
 		OpenWater:          ci.Flags.OpenWater,
+		Swim:               ci.Flags.Swim,
+		SwimUntyped:        ci.Flags.SwimUntyped,
+		PoolSwim:           ci.Flags.PoolSwim,
 		MultisportParent:   ci.Flags.MultisportParent,
 		DistanceFromSensor: ci.Flags.DistanceFromSensor,
 	})

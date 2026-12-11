@@ -21,6 +21,7 @@ const (
 	EligReasonMultisportParent = "multisport_parent"
 	EligReasonWaterNoGPS       = "water_no_gps"
 	EligReasonOpenWater        = "open_water"
+	EligReasonSwim             = "swim"
 	EligReasonVirtualOrIndoor  = "virtual_or_indoor"
 	EligReasonNoGPS            = "no_gps"
 	EligReasonNoAltitude       = "no_altitude"
@@ -43,6 +44,10 @@ type EligibilityInput struct {
 	// WaterSport and OpenWater are sport-category flags: WaterSport for
 	// swimming (and other water sports), OpenWater for open-water swimming.
 	WaterSport, OpenWater bool
+	// Swim marks swimming of any sub type; SwimUntyped swimming without a
+	// sub type (neither pool nor open water); PoolSwim pool swimming (sub
+	// type lap_swimming).
+	Swim, SwimUntyped, PoolSwim bool
 	// MultisportParent: the activity aggregates child activities.
 	MultisportParent bool
 	// DistanceFromSensor: the file distance comes from a foot pod, wheel
@@ -70,14 +75,22 @@ type Eligibility struct {
 //  2. multisport parent: all unknown (aggregated from the children);
 //  3. water sport without GPS (water_no_gps; a pool swim, or open water
 //     with the receiver under water): all unknown;
-//  4. open-water swim: distance and moving time hint-only, elevation
+//  4. pool swim with GPS (swim): all unknown. Fixes in a pool scatter
+//     around the pool; they measure neither the lengths swum nor the time
+//     in motion, so no rule may compare with them;
+//  5. open-water swim, and a swim with GPS but without a sub type (most
+//     likely open water): distance and moving time hint-only, elevation
 //     unknown;
-//  5. virtual or indoor: distance and elevation unknown, moving time
+//  6. virtual or indoor: distance and elevation unknown, moving time
 //     checked only with device speed;
-//  6. no GPS (coverage below minGPSCoverage): distance and moving time
+//  7. no GPS (coverage below minGPSCoverage): distance and moving time
 //     unknown, elevation checked when altitude is present;
-//  7. otherwise all checked, with distance hint-only when it comes from a
+//  8. otherwise all checked, with distance hint-only when it comes from a
 //     sensor and elevation unknown without altitude.
+//
+// The elevation of a swim is never checked (swim): the receiver is at the
+// water surface, and a swim has no terrain whose climbing a device could
+// count wrongly.
 func Eligible(e EligibilityInput) Eligibility {
 	all := func(s EligibilityStatus, reason string) Eligibility {
 		m := MetricEligibility{Status: s, Reason: reason}
@@ -102,9 +115,15 @@ func Eligible(e EligibilityInput) Eligibility {
 		return all(EligibilityUnknown, EligReasonMultisportParent)
 	case e.WaterSport && noGPS:
 		return all(EligibilityUnknown, EligReasonWaterNoGPS)
-	case e.OpenWater:
+	case e.PoolSwim:
+		return all(EligibilityUnknown, EligReasonSwim)
+	case e.OpenWater || e.SwimUntyped:
 		hint := MetricEligibility{Status: EligibilityHintOnly, Reason: EligReasonOpenWater}
-		return Eligibility{Distance: hint, Elevation: unknown(EligReasonOpenWater), MovingTime: hint}
+		elev := unknown(EligReasonOpenWater)
+		if e.Swim {
+			elev = unknown(EligReasonSwim)
+		}
+		return Eligibility{Distance: hint, Elevation: elev, MovingTime: hint}
 	case e.IsVirtual || e.IsIndoor:
 		moving := checked
 		if !e.HasDeviceSpeed {
@@ -121,6 +140,9 @@ func Eligible(e EligibilityInput) Eligibility {
 	distance := checked
 	if e.DistanceFromSensor {
 		distance = MetricEligibility{Status: EligibilityHintOnly, Reason: EligReasonDistanceSensor}
+	}
+	if e.Swim {
+		elevation = unknown(EligReasonSwim)
 	}
 	return Eligibility{Distance: distance, Elevation: elevation, MovingTime: checked}
 }
