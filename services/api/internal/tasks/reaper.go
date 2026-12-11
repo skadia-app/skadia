@@ -43,14 +43,70 @@ const unstampedWriterGoneSQL = `
 	       AND a.client_addr IS NOT DISTINCT FROM j.writer_addr
 	       AND NOT starts_with(COALESCE(a.application_name, ''), $1))`
 
+// reapDueSlack is added to the time until the next lease end, so that the
+// pass sees the lease as ended on the database clock; reapMinWait keeps the
+// loop from spinning on a lease that ends in an instant.
+const (
+	reapDueSlack = 500 * time.Millisecond
+	reapMinWait  = time.Second
+)
+
+// reaperLoop runs a pass every Reaper interval, and earlier when the lease
+// of another worker that owns running rows ends before that: after a crash
+// and a quick restart, the dead worker's rows are reaped right when its
+// lease (or TakeoverAfter for a takeover) ends, not up to one interval
+// later. Which rows are reaped is decided by the pass alone.
 func (e *Engine) reaperLoop() {
 	ctx := e.loopsCtx
 	for {
 		e.ReapOnce(ctx)
-		if !sleepCtx(ctx, e.t.Reaper) {
+		wait := e.t.Reaper
+		if d, ok := e.nextLeaseEnd(ctx); ok && d+reapDueSlack < wait {
+			wait = max(d+reapDueSlack, reapMinWait)
+		}
+		if !sleepCtx(ctx, wait) {
 			return
 		}
 	}
+}
+
+// nextLeaseEnd returns the time until the next point at which the reaper
+// may act on rows of another worker: the end of the lease of a worker that
+// owns running rows, or the end of TakeoverAfter of a worker past its lease
+// that owns running legacy rows (resumable ones wait for it). ok is false
+// when no such point lies ahead.
+func (e *Engine) nextLeaseEnd(ctx context.Context) (time.Duration, bool) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	var secs *float64
+	err := e.pool.QueryRow(sctx, `
+		SELECT EXTRACT(EPOCH FROM min(d.due) - now())::float8 FROM (
+		    SELECT w.heartbeat_at + make_interval(secs => $2) AS due
+		      FROM task_workers w
+		     WHERE w.worker_id <> $1
+		       AND w.heartbeat_at > now() - make_interval(secs => $2)
+		       AND (EXISTS (SELECT 1 FROM background_jobs j WHERE j.worker_id = w.worker_id AND j.status = 'running')
+		            OR EXISTS (SELECT 1 FROM garmin_import_jobs j WHERE j.worker_id = w.worker_id AND j.status = 'running')
+		            OR EXISTS (SELECT 1 FROM strava_import_jobs j WHERE j.worker_id = w.worker_id AND j.status = 'running'))
+		    UNION ALL
+		    SELECT w.heartbeat_at + make_interval(secs => $3)
+		      FROM task_workers w
+		     WHERE w.worker_id <> $1
+		       AND w.heartbeat_at <= now() - make_interval(secs => $2)
+		       AND w.heartbeat_at > now() - make_interval(secs => $3)
+		       AND EXISTS (SELECT 1 FROM background_jobs j
+		                    WHERE j.worker_id = w.worker_id AND j.status = 'running' AND j.task_key IS NULL)
+		) d`, e.cfg.WorkerID, e.leaseSeconds(), e.t.TakeoverAfter.Seconds()).Scan(&secs)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Debug("tasks: reaper: next lease end unknown", "error", err)
+		}
+		return 0, false
+	}
+	if secs == nil || *secs < 0 {
+		return 0, false
+	}
+	return time.Duration(*secs * float64(time.Second)), true
 }
 
 // orphanRow is a running background_jobs row of a worker that is not alive.
