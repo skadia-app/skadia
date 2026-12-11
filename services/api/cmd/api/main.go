@@ -705,12 +705,16 @@ func main() {
 	// These are leftovers from the previous server process (crash or restart).
 	// This must happen before InsertBackgroundJob calls so the partial unique
 	// background-job indexes do not block new jobs from being inserted.
+	// Lease jobs (run_params set) are left alone: another API process may
+	// hold a live lease on them, and an abandoned one is taken over once its
+	// lease expires (handler.StartLeaseJobRunner).
 	if _, cleanErr := db.Pool.Exec(context.Background(), `
 		UPDATE background_jobs
 		SET status = 'failed',
 		    finished_at = NOW(),
 		    error = 'Durch Server-Neustart unterbrochen'
-		WHERE status = 'running'`); cleanErr != nil {
+		WHERE status = 'running'
+		  AND run_params IS NULL`); cleanErr != nil {
 		slog.Warn("startup: failed to clean up stale running jobs", "error", cleanErr)
 	} else {
 		slog.Info("startup: stale running jobs marked as failed")
@@ -1010,6 +1014,7 @@ func main() {
 			RoutingGraphPath:            cfg.RoutingGraphPath,
 			RoutingTimeout:              parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
 			MaxUploadSize:               cfg.MaxUploadSize,
+			LeaseJobConcurrency:         cfg.LeaseJobConcurrency,
 			ImportAllowedDirs:           cfg.ImportAllowedDirs,
 			OSMDataDir:                  cfg.OSMDataDir,
 			GeosearchOnlineURL:          cfg.GeosearchOnlineURL,
@@ -1181,17 +1186,8 @@ func main() {
 	importSvc.SegmentMatcher = func(activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) {
 		bgCtx := context.Background()
 		handler.MatchActivitySegments(bgCtx, db, activityID, userID, sportType, subType, gearID, activityDate)
-		if db.IsLapDetectionEnabled(bgCtx, userID) {
-			gpsStream, err := db.GetActivityGPSStream(bgCtx, activityID)
-			if err == nil && len(gpsStream) >= 20 {
-				if laps := handler.DetectLaps(activityID, gpsStream); len(laps) > 0 {
-					if err := db.InsertDetectedLaps(bgCtx, activityID, laps); err != nil {
-						slog.Error("import: insert detected laps failed", "id", activityID, "error", err)
-					} else {
-						slog.Info("import: detected laps", "id", activityID, "count", len(laps))
-					}
-				}
-			}
+		if err := handler.DetectAndStoreLaps(bgCtx, db, activityID, userID); err != nil {
+			slog.Error("import: detect laps failed", "id", activityID, "error", err)
 		}
 	}
 	// Wire PostImportHook: triggers fusion queue recompute after successful imports.
@@ -1468,6 +1464,10 @@ func main() {
 
 	// Resume interrupted background jobs from previous server process.
 	go h.ResumeInterruptedJobs(context.Background())
+
+	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
+	// is absent or expired, including ones a dead process left behind.
+	h.StartLeaseJobRunner()
 
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)

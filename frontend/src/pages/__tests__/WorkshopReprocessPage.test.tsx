@@ -17,6 +17,9 @@ vi.mock('@/api/activities', () => ({
   isReprocessAccepted: (value: unknown) => Boolean(value && typeof value === 'object' && 'job_id' in value),
 }))
 
+// The open-hints count would take a call of the mocked activity list.
+vi.mock('@/hooks/useOpenValueReviewCount', () => ({ useOpenValueReviewCount: () => ({ count: null }) }))
+
 import WorkshopReprocessPage from '../WorkshopReprocessPage'
 
 function makeActivity(id: string, title: string): Activity {

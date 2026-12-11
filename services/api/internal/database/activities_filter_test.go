@@ -70,6 +70,25 @@ func TestBuildFilterSQLIncludesPendingLiftReview(t *testing.T) {
 	}
 }
 
+func TestBuildFilterSQLIncludesOpenValueReview(t *testing.T) {
+	clause, args := buildFilterSQL(model.ActivityFilters{ValueReview: "open"}, 1)
+
+	if !strings.Contains(clause, "activities.id IN (") ||
+		!strings.Contains(clause, "FROM activity_value_decisions d") ||
+		!strings.Contains(clause, "d.user_id = $1") ||
+		!strings.Contains(clause, "d.review_state = 'open'") {
+		t.Fatalf("missing open value review EXISTS in %q", clause)
+	}
+	if len(args) != 0 {
+		t.Fatalf("args = %#v, want none", args)
+	}
+
+	clause, _ = buildFilterSQL(model.ActivityFilters{}, 1)
+	if strings.Contains(clause, "activity_value_decisions") {
+		t.Fatalf("unfiltered clause must not touch decisions: %q", clause)
+	}
+}
+
 func TestBuildFilterSQLCountryCodesUsesVisitedCountries(t *testing.T) {
 	clause, args := buildFilterSQL(model.ActivityFilters{CountryCodes: []string{"CH", "IT"}}, 1)
 	if !strings.Contains(clause, "visited_country_codes && $2::text[]") {

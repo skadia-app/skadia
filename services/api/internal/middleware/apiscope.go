@@ -135,8 +135,25 @@ type RouteKey struct {
 
 // ScopeRule defines the access control requirement for an allowlisted API-key route.
 type ScopeRule struct {
-	AnyOf        []string
+	AnyOf []string
+	// AllOf lists scopes a key needs in addition to one of AnyOf (each
+	// with the implications of ScopesSatisfy).
+	AllOf        []string
 	IsAdminRoute bool
+}
+
+// SatisfiedBy reports whether grantedScopes meet the rule: one of AnyOf
+// and every scope of AllOf.
+func (r ScopeRule) SatisfiedBy(grantedScopes []string) bool {
+	if !ScopesSatisfy(grantedScopes, r.AnyOf) {
+		return false
+	}
+	for _, s := range r.AllOf {
+		if !ScopesSatisfy(grantedScopes, []string{s}) {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeChiPattern normalizes chi route patterns consistently across the
@@ -207,6 +224,9 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/activities/{id}/geo-tags",
 		"/api/v1/activities/{id}/track-summary",
 		"/api/v1/activities/{id}/enrichment-status",
+		"/api/v1/activities/{id}/value-check",
+		"/api/v1/activities/{id}/value-check/status",
+		"/api/v1/activities/{id}/value-check/open-parts",
 		"/api/v1/activities/{id}/photos",
 		"/api/v1/photos",
 		"/api/v1/photos/search",
@@ -271,6 +291,11 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/activities/{id}/reset-elevation", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/correct-distance", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/reset-distance", userScope(ScopeActivitiesWrite))
+	add(http.MethodPut, "/api/v1/activities/{id}/value-decisions/{metric}", userScope(ScopeActivitiesWrite))
+	add(http.MethodDelete, "/api/v1/activities/{id}/value-decisions/{metric}", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/activities/{id}/value-decisions/{metric}/acknowledge", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/activities/{id}/value-decisions/{metric}/revert", userScope(ScopeActivitiesWrite))
+	add(http.MethodDelete, "/api/v1/activities/{id}/value-decisions/{metric}/transition", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/activities/{id}/splits/{splitId}", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/gear-assignments", userScope(ScopeActivitiesWrite))
 	add(http.MethodDelete, "/api/v1/activities/{id}/gear-assignments/{assignmentID}", userScope(ScopeActivitiesWrite))
@@ -349,6 +374,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/hardware",
 		"/api/v1/hardware/{id}",
 		"/api/v1/hardware/{id}/activities",
+		"/api/v1/hardware/{id}/value-rules",
 	} {
 		add(http.MethodGet, path, userScope(ScopeGearRead))
 	}
@@ -386,6 +412,12 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/hardware/merge", userScope(ScopeGearWrite))
 	add(http.MethodPatch, "/api/v1/hardware/{id}", userScope(ScopeGearWrite))
 	add(http.MethodDelete, "/api/v1/hardware/{id}", userScope(ScopeGearWrite))
+	// Device value rules change the effective totals of the device's
+	// activities (decisions are activity data), so writing them also
+	// needs activities:write.
+	deviceValueRuleWrite := ScopeRule{AnyOf: []string{ScopeGearWrite}, AllOf: []string{ScopeActivitiesWrite}}
+	add(http.MethodPut, "/api/v1/hardware/{id}/value-rules/{metric}", deviceValueRuleWrite)
+	add(http.MethodDelete, "/api/v1/hardware/{id}/value-rules/{metric}", deviceValueRuleWrite)
 
 	// ── routes:read ──────────────────────────────────────────────────────────
 	for _, path := range []string{
@@ -669,13 +701,17 @@ func (e *APIScopeEnforcer) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		if !ScopesSatisfy(GetAPIKeyScopes(r.Context()), rule.AnyOf) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+		if !rule.SatisfiedBy(GetAPIKeyScopes(r.Context())) {
+			body := map[string]any{
 				"error":           "insufficient_scope",
 				"required_scopes": rule.AnyOf,
-			})
+			}
+			if len(rule.AllOf) > 0 {
+				body["required_all_scopes"] = rule.AllOf
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(body)
 			return
 		}
 

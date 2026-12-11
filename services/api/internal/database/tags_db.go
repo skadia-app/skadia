@@ -720,17 +720,29 @@ func (db *DB) MergeTag(ctx context.Context, targetTagID, sourceTagID, userID str
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	tag, err := db.MergeTagTx(ctx, tx, targetTagID, sourceTagID, userID)
+	tag, recheckUsers, err := mergeTagTx(ctx, tx, targetTagID, sourceTagID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit merge: %w", err)
 	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return tag, nil
 }
 
+// MergeTagTx is MergeTag in the caller's tx. A merge into a system modifier
+// tag (Indoor) sets that flag on the source tag's activities through the
+// tags trigger; their re-check is queued in tx and runs once the caller has
+// committed (picked up by the lease sweep).
 func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, userID string) (*model.Tag, error) {
+	tag, _, err := mergeTagTx(ctx, tx, targetTagID, sourceTagID, userID)
+	return tag, err
+}
+
+// mergeTagTx merges in tx and also returns the users to pass to
+// StartQueuedRecompute after the commit.
+func mergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, userID string) (*model.Tag, []string, error) {
 	// 1. Resolve names of both tags and verify ownership.
 	var targetName, sourceName string
 	if err := tx.QueryRow(ctx,
@@ -738,21 +750,21 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		targetTagID, userID,
 	).Scan(&targetName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("target tag not found")
+			return nil, nil, fmt.Errorf("target tag not found")
 		}
-		return nil, fmt.Errorf("get target tag: %w", err)
+		return nil, nil, fmt.Errorf("get target tag: %w", err)
 	}
 	if err := tx.QueryRow(ctx,
 		`SELECT name FROM tags WHERE id = $1 AND user_id = $2`,
 		sourceTagID, userID,
 	).Scan(&sourceName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("source tag not found")
+			return nil, nil, fmt.Errorf("source tag not found")
 		}
-		return nil, fmt.Errorf("get source tag: %w", err)
+		return nil, nil, fmt.Errorf("get source tag: %w", err)
 	}
 	if targetTagID == sourceTagID {
-		return nil, fmt.Errorf("target and source tag must differ")
+		return nil, nil, fmt.Errorf("target and source tag must differ")
 	}
 
 	// Block merge if source is a system tag
@@ -761,15 +773,15 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		`SELECT is_system FROM tags WHERE id = $1 AND user_id = $2`,
 		sourceTagID, userID,
 	).Scan(&sourceIsSystem); err != nil {
-		return nil, fmt.Errorf("check source system: %w", err)
+		return nil, nil, fmt.Errorf("check source system: %w", err)
 	}
 	if sourceIsSystem {
-		return nil, fmt.Errorf("source_is_system")
+		return nil, nil, fmt.Errorf("source_is_system")
 	}
 
 	// Block merge if source tag is referenced by an automation rule
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return nil, fmt.Errorf("set automation rule RLS context: %w", err)
+		return nil, nil, fmt.Errorf("set automation rule RLS context: %w", err)
 	}
 	var hasRule bool
 	tx.QueryRow(ctx,
@@ -780,9 +792,71 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		userID, sourceTagID,
 	).Scan(&hasRule) //nolint:errcheck
 	if hasRule {
-		return nil, fmt.Errorf("source_has_rule")
+		return nil, nil, fmt.Errorf("source_has_rule")
 	}
 
+	// The activities that carry the source tag get the target tag name. A
+	// target that is a system modifier tag (Indoor) sets its flag through
+	// the tags trigger, so their check inputs are watched (batch re-check).
+	rows, err := tx.Query(ctx, `
+		SELECT id::text FROM activities
+		 WHERE user_id = $1
+		   AND ($2 = ANY(COALESCE(tags, '{}'))
+		        OR id IN (SELECT activity_id FROM activity_tags WHERE tag_id = $3))`,
+		userID, sourceName, sourceTagID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("merge tags: affected activities: %w", err)
+	}
+	affected, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, nil, fmt.Errorf("merge tags: affected activities: %w", err)
+	}
+	recheckUsers, err := watchValueCheckInputsOfTx(ctx, tx, userID, affected, true, func() error {
+		return mergeTagActivitiesTx(ctx, tx, targetTagID, sourceTagID, targetName, sourceName, userID)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// 4a. Migrate activity_tag_removals from source to target.
+	_, err = tx.Exec(ctx, `
+		UPDATE activity_tag_removals SET tag_id = $1
+		WHERE tag_id = $2
+		  AND activity_id NOT IN (SELECT activity_id FROM activity_tag_removals WHERE tag_id = $1)`,
+		targetTagID, sourceTagID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("migrate removals: %w", err)
+	}
+	_, err = tx.Exec(ctx,
+		`DELETE FROM activity_tag_removals WHERE tag_id = $1`, sourceTagID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("delete stale removals: %w", err)
+	}
+
+	// 4b. Delete the source tag.
+	_, err = tx.Exec(ctx,
+		`DELETE FROM tags WHERE id = $1 AND user_id = $2`,
+		sourceTagID, userID,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("delete source tag: %w", err)
+	}
+
+	// 5. Return the surviving target tag (with refreshed activity_count).
+	t, err := scanTag(tx.QueryRow(ctx,
+		`SELECT `+tagSelectCols+` FROM tags WHERE id = $1`,
+		targetTagID,
+	))
+	if err != nil {
+		return nil, nil, fmt.Errorf("get merged tag: %w", err)
+	}
+
+	return &t, recheckUsers, nil
+}
+
+// mergeTagActivitiesTx moves the source tag's activity links and tag-cache
+// entries to the target tag (steps 2 and 3 of MergeTag).
+func mergeTagActivitiesTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, targetName, sourceName, userID string) error {
 	// 2. Move activity_tags rows: for activities that have source but not target,
 	//    update the tag_id. For activities that already have both, just delete the
 	//    source row (to avoid a unique constraint violation).
@@ -796,7 +870,7 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		targetTagID, sourceTagID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("migrate activity_tags: %w", err)
+		return fmt.Errorf("migrate activity_tags: %w", err)
 	}
 	// Delete any remaining rows that still reference sourceTagID (those activities
 	// already had targetTagID so the UPDATE above skipped them).
@@ -805,7 +879,7 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		sourceTagID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("delete orphan activity_tags: %w", err)
+		return fmt.Errorf("delete orphan activity_tags: %w", err)
 	}
 
 	// Update activity_count for targetTagID (it now includes activities from sourceTagID)
@@ -815,7 +889,7 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		 WHERE id = $1`,
 		targetTagID)
 	if err != nil {
-		return nil, fmt.Errorf("merge tags: update target count: %w", err)
+		return fmt.Errorf("merge tags: update target count: %w", err)
 	}
 
 	// 3. Sync the denormalised activities.tags TEXT[] cache.
@@ -832,7 +906,7 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		sourceName, targetName, userID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("update activities.tags (add target): %w", err)
+		return fmt.Errorf("update activities.tags (add target): %w", err)
 	}
 	// For activities that already had both names: just remove sourceName.
 	_, err = tx.Exec(ctx, `
@@ -843,58 +917,50 @@ func (db *DB) MergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagI
 		sourceName, userID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("update activities.tags (remove source): %w", err)
+		return fmt.Errorf("update activities.tags (remove source): %w", err)
 	}
-
-	// 4a. Migrate activity_tag_removals from source to target.
-	_, err = tx.Exec(ctx, `
-		UPDATE activity_tag_removals SET tag_id = $1
-		WHERE tag_id = $2
-		  AND activity_id NOT IN (SELECT activity_id FROM activity_tag_removals WHERE tag_id = $1)`,
-		targetTagID, sourceTagID)
-	if err != nil {
-		return nil, fmt.Errorf("migrate removals: %w", err)
-	}
-	_, err = tx.Exec(ctx,
-		`DELETE FROM activity_tag_removals WHERE tag_id = $1`, sourceTagID)
-	if err != nil {
-		return nil, fmt.Errorf("delete stale removals: %w", err)
-	}
-
-	// 4b. Delete the source tag.
-	_, err = tx.Exec(ctx,
-		`DELETE FROM tags WHERE id = $1 AND user_id = $2`,
-		sourceTagID, userID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("delete source tag: %w", err)
-	}
-
-	// 5. Return the surviving target tag (with refreshed activity_count).
-	t, err := scanTag(tx.QueryRow(ctx,
-		`SELECT `+tagSelectCols+` FROM tags WHERE id = $1`,
-		targetTagID,
-	))
-	if err != nil {
-		return nil, fmt.Errorf("get merged tag: %w", err)
-	}
-
-	return &t, nil
+	return nil
 }
 
 // DeleteOrphanTag removes a tag name from all activities.tags TEXT[] for a user.
 // Used to clean up orphan tag names that have no corresponding tags table entry.
+// Removing a system modifier name (Indoor) clears its flag through the tags
+// trigger, so the check inputs of the affected activities are watched and a
+// batch re-check is queued in the same transaction.
 func (db *DB) DeleteOrphanTag(ctx context.Context, userID, tagName string) (int64, error) {
-	result, err := db.Pool.Exec(ctx, `
-		UPDATE activities
-		SET tags = array_remove(tags, $2)
-		WHERE user_id = $1 AND $2 = ANY(tags)`,
-		userID, tagName,
-	)
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan tag: begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	rows, err := tx.Query(ctx,
+		`SELECT id::text FROM activities WHERE user_id = $1 AND $2 = ANY(tags)`, userID, tagName)
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan tag: affected activities: %w", err)
+	}
+	affected, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("delete orphan tag: affected activities: %w", err)
+	}
+	var removed int64
+	recheckUsers, err := watchValueCheckInputsOfTx(ctx, tx, userID, affected, true, func() error {
+		result, err := tx.Exec(ctx, `
+			UPDATE activities
+			SET tags = array_remove(tags, $2)
+			WHERE user_id = $1 AND $2 = ANY(tags)`,
+			userID, tagName,
+		)
+		removed = result.RowsAffected()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("delete orphan tag: %w", err)
 	}
-	return result.RowsAffected(), nil
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("delete orphan tag: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return removed, nil
 }
 
 // GetTagIDsByNamesAndCategory returns a map of tag names to tag IDs
@@ -966,24 +1032,58 @@ func (db *DB) AssignActivitiesToTag(ctx context.Context, tagID, userID string, a
 		if len(accepted) == 0 {
 			return nil, nil
 		}
-		if err := db.applyModifierFlagToActivities(ctx, accepted, ModifierKey(sync.ModifierKey), true); err != nil {
+		if err := db.applyModifierFlagToActivities(ctx, userID, accepted, ModifierKey(sync.ModifierKey), true); err != nil {
 			return nil, fmt.Errorf("assign activities to tag: system modifier path: %w", err)
 		}
 		return accepted, nil
 	}
 
-	for _, actID := range owned {
-		if err := db.LinkActivityTag(ctx, actID, tagID, "manual"); err != nil {
-			return nil, fmt.Errorf("assign activities to tag: link %s: %w", actID, err)
-		}
-		// Keep denormalized TEXT[] cache in sync.
-		// COALESCE guards against NULL tags array: NOT ($2 = ANY(NULL)) → NULL → FALSE, skips update.
-		_, _ = db.Pool.Exec(ctx,
-			`UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
-			 WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`,
-			actID, tagName, userID)
+	// A plain tag can still carry a reserved modifier name (a user tag
+	// created before the system tag was seeded); the tag trigger then
+	// derives the modifier flag from the name, so the writes run under the
+	// check-input watch.
+	err = db.inPlainTagTx(ctx, func(tx pgx.Tx) ([]string, error) {
+		return watchValueCheckInputsOfTx(ctx, tx, userID, owned, true, func() error {
+			for _, actID := range owned {
+				if err := linkActivityTagExec(ctx, tx, actID, tagID, "manual"); err != nil {
+					return fmt.Errorf("assign activities to tag: link %s: %w", actID, err)
+				}
+				// Keep denormalized TEXT[] cache in sync.
+				// COALESCE guards against NULL tags array: NOT ($2 = ANY(NULL)) → NULL → FALSE, skips update.
+				if _, err := tx.Exec(ctx,
+					`UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
+					 WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`,
+					actID, tagName, userID); err != nil {
+					return fmt.Errorf("assign activities to tag: update cache %s: %w", actID, err)
+				}
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
 	return owned, nil
+}
+
+// inPlainTagTx runs write in one transaction and, after the commit, starts
+// the recompute job for the users write returns (the users whose queued
+// value re-checks the transaction left).
+func (db *DB) inPlainTagTx(ctx context.Context, write func(tx pgx.Tx) ([]string, error)) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("plain tag change: begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	recheckUsers, err := write(tx)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("plain tag change: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
 }
 
 // UnassignActivitiesFromTag removes multiple activities from a tag.
@@ -1023,38 +1123,53 @@ func (db *DB) UnassignActivitiesFromTag(ctx context.Context, tagID, userID strin
 		if len(accepted) == 0 {
 			return nil, nil
 		}
-		if err := db.applyModifierFlagToActivities(ctx, accepted, ModifierKey(sync.ModifierKey), false); err != nil {
+		if err := db.applyModifierFlagToActivities(ctx, userID, accepted, ModifierKey(sync.ModifierKey), false); err != nil {
 			return nil, fmt.Errorf("unassign activities from tag: system modifier path: %w", err)
 		}
 		return accepted, nil
 	}
 
-	for _, actID := range owned {
-		_, err := db.Pool.Exec(ctx,
-			`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`,
-			actID, tagID)
-		if err != nil {
-			return nil, fmt.Errorf("unassign activities from tag: delete %s: %w", actID, err)
-		}
-		// Keep denormalized TEXT[] cache in sync.
-		_, _ = db.Pool.Exec(ctx,
-			`UPDATE activities SET tags = array_remove(tags, $2)
-			 WHERE id = $1 AND user_id = $3`,
-			actID, tagName, userID)
-	}
+	// Plain tags with a reserved modifier name: see AssignActivitiesToTag.
+	err = db.inPlainTagTx(ctx, func(tx pgx.Tx) ([]string, error) {
+		return watchValueCheckInputsOfTx(ctx, tx, userID, owned, true, func() error {
+			for _, actID := range owned {
+				if _, err := tx.Exec(ctx,
+					`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`,
+					actID, tagID); err != nil {
+					return fmt.Errorf("unassign activities from tag: delete %s: %w", actID, err)
+				}
+				// Keep denormalized TEXT[] cache in sync.
+				if _, err := tx.Exec(ctx,
+					`UPDATE activities SET tags = array_remove(tags, $2)
+					 WHERE id = $1 AND user_id = $3`,
+					actID, tagName, userID); err != nil {
+					return fmt.Errorf("unassign activities from tag: update cache %s: %w", actID, err)
+				}
+			}
 
-	// Update activity_count from junction table.
-	if _, err := db.Pool.Exec(ctx,
-		`UPDATE tags
-		 SET activity_count = (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = $1)
-		 WHERE id = $1`,
-		tagID); err != nil {
-		return nil, fmt.Errorf("unassign activities from tag: update count: %w", err)
+			// Update activity_count from junction table.
+			if _, err := tx.Exec(ctx,
+				`UPDATE tags
+				 SET activity_count = (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = $1)
+				 WHERE id = $1`,
+				tagID); err != nil {
+				return fmt.Errorf("unassign activities from tag: update count: %w", err)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
 	return owned, nil
 }
 
-func (db *DB) AssignActivityToTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, activityID, mode string) error {
+// AssignActivityToTagTx adds a plain (non-system) tag to the user's
+// activity or removes it, in tx. A plain tag can carry a reserved modifier
+// name (see AssignActivitiesToTag): the writes run under the check-input
+// watch, and the users to pass to StartQueuedRecompute after the commit are
+// returned.
+func (db *DB) AssignActivityToTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, activityID, mode string) ([]string, error) {
 	var tagName string
 	var isSystem bool
 	if err := tx.QueryRow(ctx,
@@ -1062,33 +1177,39 @@ func (db *DB) AssignActivityToTagTx(ctx context.Context, tx pgx.Tx, tagID, userI
 		tagID, userID,
 	).Scan(&tagName, &isSystem); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return nil, ErrNotFound
 		}
-		return fmt.Errorf("agent tag activity: resolve tag: %w", err)
+		return nil, fmt.Errorf("agent tag activity: resolve tag: %w", err)
 	}
 	if isSystem {
-		return fmt.Errorf("SYSTEM_TAG_NOT_SUPPORTED")
+		return nil, fmt.Errorf("SYSTEM_TAG_NOT_SUPPORTED")
 	}
 	var owned bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2)`,
 		activityID, userID,
 	).Scan(&owned); err != nil {
-		return fmt.Errorf("agent tag activity: verify activity: %w", err)
+		return nil, fmt.Errorf("agent tag activity: verify activity: %w", err)
 	}
 	if !owned {
-		return ErrActivityNotFound
+		return nil, ErrActivityNotFound
 	}
-	switch mode {
-	case "add":
-		if err := linkActivityTagExec(ctx, tx, activityID, tagID, "agent_tool"); err != nil {
-			return err
+	if mode != "add" && mode != "remove" {
+		return nil, fmt.Errorf("INVALID_MODE")
+	}
+	return watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
+		if mode == "add" {
+			if err := linkActivityTagExec(ctx, tx, activityID, tagID, "agent_tool"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx,
+				`UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
+				 WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`,
+				activityID, tagName, userID); err != nil {
+				return fmt.Errorf("agent tag activity: update cache: %w", err)
+			}
+			return nil
 		}
-		_, _ = tx.Exec(ctx,
-			`UPDATE activities SET tags = array_append(COALESCE(tags, '{}'), $2)
-			 WHERE id = $1 AND user_id = $3 AND NOT ($2 = ANY(COALESCE(tags, '{}')))`,
-			activityID, tagName, userID)
-	case "remove":
 		if _, err := tx.Exec(ctx,
 			`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`,
 			activityID, tagID); err != nil {
@@ -1107,10 +1228,8 @@ func (db *DB) AssignActivityToTagTx(ctx context.Context, tx pgx.Tx, tagID, userI
 			tagID); err != nil {
 			return fmt.Errorf("agent tag activity: update count: %w", err)
 		}
-	default:
-		return fmt.Errorf("INVALID_MODE")
-	}
-	return nil
+		return nil
+	})
 }
 
 // resolveOwnedTagForSync looks up the tag by id+user. The user-scope WHERE
@@ -1237,21 +1356,35 @@ func (k ModifierKey) Column() (string, bool) {
 // The column name is derived from the registry, not hardcoded, so a future
 // fifth modifier with tag_sync gets covered automatically once the
 // systemModifierTagSyncDatabaseCoverage table is updated.
-func (db *DB) applyModifierFlagToActivities(ctx context.Context, activityIDs []string, key ModifierKey, value bool) error {
+//
+// The indoor and virtual flags are check inputs of the governed totals: the
+// activities whose flag changed get a batch re-check queued in the same
+// transaction (watchValueCheckInputsOfTx).
+func (db *DB) applyModifierFlagToActivities(ctx context.Context, userID string, activityIDs []string, key ModifierKey, value bool) error {
 	column, ok := key.Column()
 	if !ok {
 		return fmt.Errorf("apply modifier flag: unknown modifier key %q", key)
 	}
-	return db.WithSystemModifierTagSyncSuspended(ctx, "bulk_modifier_assign", activityIDs, func(ctx context.Context, tx pgx.Tx) error {
-		// SQL identifier comes from the registry, not user input — fmt.Sprintf
-		// is safe here. validEnrichmentCols already covers these column names
-		// for the enrichment path; the registry is the parallel allowlist.
-		query := fmt.Sprintf(`UPDATE activities SET %s = $1 WHERE id = ANY($2::uuid[])`, column)
-		if _, err := tx.Exec(ctx, query, value, activityIDs); err != nil {
-			return fmt.Errorf("update modifier column %s: %w", column, err)
-		}
-		return nil
+	var recheckUsers []string
+	err := db.WithSystemModifierTagSyncSuspended(ctx, "bulk_modifier_assign", activityIDs, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		recheckUsers, err = watchValueCheckInputsOfTx(ctx, tx, userID, activityIDs, true, func() error {
+			// SQL identifier comes from the registry, not user input — fmt.Sprintf
+			// is safe here. validEnrichmentCols already covers these column names
+			// for the enrichment path; the registry is the parallel allowlist.
+			query := fmt.Sprintf(`UPDATE activities SET %s = $1 WHERE id = ANY($2::uuid[])`, column)
+			if _, err := tx.Exec(ctx, query, value, activityIDs); err != nil {
+				return fmt.Errorf("update modifier column %s: %w", column, err)
+			}
+			return nil
+		})
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
 }
 
 // LinkActivityTag links a tag to an activity with the given assignment type.

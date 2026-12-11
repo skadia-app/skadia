@@ -29,6 +29,9 @@ var segmentRecalculationWorkerRunning atomic.Bool
 
 // maxResumableJobAge is the maximum age of a job that can be resumed.
 // Jobs older than this are considered truly stuck and will be marked as failed.
+// Lease jobs are exempt (ListStaleRunningJobs does not return them): they may
+// run for longer, possibly in another live process, and the lease runner
+// (lease_jobs.go) takes them over once their lease expires.
 const maxResumableJobAge = 4 * time.Hour
 
 // ResumeInterruptedJobs inspects all background_jobs with status='running'

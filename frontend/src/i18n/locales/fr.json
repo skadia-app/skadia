@@ -277,7 +277,7 @@
       "loadFailed": "Erreur lors du chargement de la file."
     },
     "page": {
-      "title": "À vérifier",
+      "title": "Imports non résolus",
       "description": "Vérifier, associer ou rejeter les fichiers importés nécessitant une intervention manuelle."
     }
   },
@@ -363,10 +363,12 @@
   "activities": {
     "export": {
       "label": "Exporter",
+      "originalFilesZip": "Fichiers d'origine (ZIP)",
+      "skippedWarning_one": "{{count}} activité n'a pas été exportée (pas de fichier d'origine ou export impossible). Détails dans missing.txt à l'intérieur du ZIP.",
+      "skippedWarning_other": "{{count}} activités n'ont pas été exportées (pas de fichier d'origine ou export impossible). Détails dans missing.txt à l'intérieur du ZIP.",
       "originalFiles": "fichiers originaux",
       "loading": "Chargement...",
-      "download": "Télécharger",
-      "downloadZip": "Télécharger en ZIP"
+      "download": "Télécharger"
     },
     "openTabsDialog": {
       "title_one": "Ouvrir 1 activité",
@@ -1269,13 +1271,18 @@
       "shadowfsReconcile": "Contrôle de cohérence du stockage de fichiers",
       "shadowfsRename": "Renommage du stockage de fichiers",
       "compressionToggle": "Basculer la compression des données",
-      "deviceOrphanCleanup": "Nettoyer les appareils orphelins"
+      "deviceOrphanCleanup": "Nettoyer les appareils orphelins",
+      "valueCheck": "Vérification des valeurs",
+      "streamRecompute": "Recalcul des données de parcours",
+      "valueTransition": "Changement de valeur",
+      "valueBulk": "Modification groupée des valeurs"
     },
     "status": {
       "running": "En cours",
       "completed": "Terminé",
       "failed": "Erreur",
-      "unknownCode": "Statut inconnu"
+      "unknownCode": "Statut inconnu",
+      "cancelled": "Annulé"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1332,7 +1339,8 @@
       "dataImportHealth": "Import des données de santé",
       "dataImportPhase": "Import de la phase {{phase}}",
       "generic": "Traitement",
-      "unknownCode": "Phase inconnue"
+      "unknownCode": "Phase inconnue",
+      "valueCheckPreview": "Aperçu"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -2780,7 +2788,6 @@
     "movingTime": "Temps en mouvement",
     "ascent": "Montée",
     "descent": "Descente",
-    "demCorrectedElevation": "Altitude corrigée via DEM",
     "avgPace": "Pace moyen",
     "bestPace": "Meilleur pace",
     "avgSpeed": "Vitesse moyenne",
@@ -3641,7 +3648,8 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (fichiers originaux)",
       "downloadOriginal": "Télécharger l'original",
-      "exportAs": "Exporter en {{format}}"
+      "downloadOriginalFormat": "Fichier d'origine ({{format}})",
+      "exportAsCorrected": "Exporter en {{format}} (avec corrections)"
     },
     "reprocessTitle": "Recalculer l'activité",
     "recomputing": "Recalcul...",
@@ -3665,7 +3673,8 @@
       "smoothingFailed": "Échec du lissage",
       "restoreSuccess": "Données de trace restaurées depuis le fichier original",
       "restoreFailed": "Réinitialisation échouée"
-    }
+    },
+    "valueSources": "Corriger les valeurs…"
   },
   "importsPage": {
     "title": "Import de données",
@@ -3680,7 +3689,7 @@
       "tablistAria": "Vues d'import",
       "views": {
         "import": "Importer",
-        "review": "À vérifier",
+        "review": "Non résolus",
         "queue": "File d'attente",
         "history": "Historique"
       },
@@ -3757,7 +3766,7 @@
       "pagination": "{{start}}–{{end}} sur {{total}} entrées",
       "hideError": "Masquer le message d'erreur",
       "showError": "Afficher le message d'erreur",
-      "reviewTitle": "À vérifier",
+      "reviewTitle": "Imports non résolus",
       "reviewDescription": "Vérifier les fichiers importés qui nécessitent une intervention, les associer ou les rejeter.",
       "fileImportTitle": "Importer des fichiers",
       "fileImportDescription": "Importer directement FIT, GPX, TCX, images et PDF.",
@@ -4017,6 +4026,11 @@
       "running_form": {
         "label": "Analyse de foulée",
         "description": "Recalculer Duty Factor, Vertical Ratio et Fatigue Index."
+      },
+      "value_check": {
+        "label": "Vérifier les valeurs de l'appareil",
+        "description": "Vérifie la distance, le dénivelé et le temps en mouvement pour détecter des valeurs d'appareil peu plausibles, sans relire les fichiers. Tu vois d'abord un aperçu ; tes propres décisions restent inchangées.",
+        "heading": "Vérification des valeurs"
       }
     }
   },
@@ -4083,36 +4097,6 @@
         "routeAdded": "Trajet ajouté",
         "routeAlreadyExists": "Le trajet existe déjà dans la règle de trajet",
         "createFailed": "Erreur lors de la création de la règle"
-      }
-    },
-    "dataCorrections": {
-      "title": "Corrections des données",
-      "elevation": "Altitude",
-      "distance": "Distance",
-      "source": "Source",
-      "device": "Appareil",
-      "applyDemTitle": "Corriger l'altitude via le raster DEM (EEA-10)",
-      "applyDem": "Appliquer la correction DEM",
-      "resetElevationTitle": "Restaurer les valeurs d'altitude GPS depuis le fichier original",
-      "resetToGps": "Réinitialiser vers GPS",
-      "computeDistanceTitle": "Recalculer la distance à partir du track GPS via Haversine",
-      "computeFromGps": "Calculer depuis GPS",
-      "resetDistanceTitle": "Restaurer la distance originale depuis le fichier d'activité",
-      "reset": "Réinitialiser",
-      "toasts": {
-        "elevationCorrectionStarted": "Correction d'altitude DEM lancée",
-        "elevationCorrectionMessage": "L'altitude est corrigée en arrière-plan.",
-        "elevationCorrectionFailed": "Échec de la correction DEM",
-        "elevationResetStarted": "Réinitialisation de l'altitude",
-        "elevationResetMessage": "Les valeurs d'altitude GPS sont restaurées depuis le fichier original.",
-        "elevationResetFailed": "Échec de la réinitialisation de l'altitude",
-        "distanceCorrectionStarted": "Correction de distance lancée",
-        "distanceCorrectionMessage": "La distance est recalculée à partir du track GPS.",
-        "distanceCorrectionFailed": "Échec de la correction de distance",
-        "distanceResetStarted": "Réinitialisation de la distance",
-        "distanceResetMessage": "La distance originale du fichier est restaurée.",
-        "distanceResetFailed": "Échec de la réinitialisation de la distance",
-        "retry": "Réessaie."
       }
     },
     "radarSummary": {
@@ -7867,7 +7851,8 @@
       "to": "À",
       "countries": "Pays",
       "reset": "Réinitialiser les filtres",
-      "removeFilter": "Supprimer le filtre : {{label}}"
+      "removeFilter": "Supprimer le filtre : {{label}}",
+      "valueReviewOpen": "Vérification des valeurs en attente"
     },
     "lifts": {
       "title": "Trajets en remontée",
@@ -8704,6 +8689,7 @@
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
       "trimOutsideSplit": "Le rognage dépasse la division. Choisis le début et la fin dans cette partie de l’activité.",
+      "trimStateChanged": "L’activité vient de changer. Applique à nouveau les modifications.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
@@ -8848,8 +8834,13 @@
         "documentReviewDescription": "Vérifier et confirmer l'équipement détecté dans les factures",
         "fusionTitle": "Candidats Fusion",
         "fusionDescription": "Détecter et fusionner des activités de plusieurs appareils",
-        "reviewTitle": "À vérifier",
-        "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle"
+        "reviewTitle": "Imports non résolus",
+        "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle",
+        "valuesTitle": "Valeurs de l'appareil",
+        "valuesDescription": "Vérifier et corriger la distance, le dénivelé et le temps en mouvement",
+        "valuesOpen_one": "{{count}} remarque ouverte",
+        "valuesOpen_other": "{{count}} remarques ouvertes",
+        "valuesNone": "Aucune remarque ouverte"
       }
     },
     "reprocess": {
@@ -10247,6 +10238,384 @@
         "label": "Trajet domicile-travail",
         "description": "Définie automatiquement pour les trajets domicile-travail détectés."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distance",
+      "elevation": "Dénivelé",
+      "movingTime": "Temps en mouvement"
+    },
+    "source": {
+      "file": "Valeur importée",
+      "fileDevice": "Valeur importée (de l'appareil)",
+      "fileUnknown": "Valeur importée inconnue (corrigée avant la vérification des valeurs)",
+      "gps": "Enregistrement GPS",
+      "recordingElevation": "Altitude enregistrée",
+      "recordingMovingTime": "Calculé à partir de l'enregistrement",
+      "group": "Valeur de l'enregistrement associé",
+      "dem": "Modèle d'élévation (DEM)",
+      "unknownCode": "Source inconnue"
+    },
+    "fileOrigin": {
+      "device_session": "Indiquée par l'appareil d'enregistrement",
+      "parser_derived": "Calculée à partir des points enregistrés",
+      "stream_min": "Abaissée d'après les données de mouvement",
+      "platform": "Reprise de la plateforme d'origine",
+      "edited": "Modifiée manuellement",
+      "unknown": "Origine inconnue"
+    },
+    "movingMethod": {
+      "displacement": "d'après le changement de position",
+      "device_speed": "d'après la vitesse de l'appareil"
+    },
+    "quality": {
+      "good": "Bonne",
+      "fair": "Moyenne",
+      "poor": "Faible"
+    },
+    "qualityReason": {
+      "no_gps": "Aucun point GPS exploitable",
+      "gps_coverage_low": "Le GPS couvre moins de 90 % du temps",
+      "large_gaps": "Trou sans point GPS de plus de 10 minutes",
+      "gps_rejected_high": "Beaucoup de points GPS rejetés comme aberrants",
+      "gps_bridged": "Longs tronçons reliés en ligne droite par-dessus des trous GPS",
+      "gps_misses_movement": "L'appareil a compté un déplacement que le GPS n'a pas enregistré",
+      "stationary_heavy": "Au moins la moitié du temps à l'arrêt",
+      "altitude_gps_only": "L'altitude provient probablement du GPS",
+      "altitude_source_unknown": "L'origine de l'altitude est indéterminable",
+      "altitude_steps": "Sauts d'altitude sans mouvement correspondant",
+      "altitude_start_drift": "L'altitude dérive pendant les premières minutes",
+      "altitude_ambiguous": "Deux séries d'altitude sous les mêmes horodatages",
+      "altitude_coverage_low": "L'altitude couvre moins de 90 % du temps ou présente une lacune de plus de 10 minutes",
+      "altitude_group_conflict": "L'altitude contredit les autres enregistrements de la même activité",
+      "window_mismatch": "L'enregistrement ne correspond pas à la période de l'activité",
+      "moving_time_device_speed": "Déduit de la vitesse de l'appareil",
+      "unknownCode": "Remarque inconnue"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}} : correction automatique, {{from}} → {{to}}",
+        "deviceRule": "{{metric}} : correction par règle d'appareil, {{from}} → {{to}}",
+        "hint": "{{metric}} semble peu plausible : {{from}}, suggestion {{to}}",
+        "hintNoSuggestion": "{{metric}} semble peu plausible : {{from}}",
+        "fallback": "{{metric}} : la source choisie n'est pas disponible, la valeur importée s'applique",
+        "pending": "{{metric}} : changement en cours …",
+        "failed": "{{metric}} : le changement a échoué",
+        "split": "Division de l'activité en cours …",
+        "splitFailedBefore": "La division a échoué, l'activité est inchangée",
+        "splitFailedAfter": "Activité divisée, mais le modèle d'élévation n'a pas pu être réappliqué à la partie 1",
+        "preliminary": "{{metric}} : pas encore vérifié, {{from}} semble peu plausible, suggestion {{to}}",
+        "preliminaryNoSuggestion": "{{metric}} : pas encore vérifié, {{from}} semble peu plausible"
+      },
+      "actions": {
+        "confirm": "Confirmer",
+        "undo": "Annuler",
+        "apply": "Appliquer",
+        "ignore": "Ignorer",
+        "retry": "Réessayer",
+        "reapplyDem": "Réappliquer le modèle d'élévation",
+        "openEditor": "Ouvrir dans l'éditeur",
+        "refreshStatus": "Actualiser l'état",
+        "openPart2": "Ouvrir la partie 2",
+        "dismiss": "Masquer",
+        "applySuggestion": "Appliquer la suggestion"
+      },
+      "liftIncluded": "Les valeurs incluent le tronçon de remontée ; les indicateurs ci-dessus en déduisent {{lift}}.",
+      "liftIncludedElevation": "Les valeurs incluent la montée et la descente en remontée mécanique ; les indicateurs ci-dessus en déduisent {{ascent}} de montée et {{descent}} de descente.",
+      "liftIncludedAscent": "Les valeurs incluent la montée en remontée mécanique ; les indicateurs ci-dessus en déduisent {{ascent}} de montée.",
+      "liftIncludedDescent": "Les valeurs incluent la descente en remontée mécanique ; les indicateurs ci-dessus en déduisent {{descent}} de descente.",
+      "started": "{{metric}} : changement en cours en arrière-plan.",
+      "revertOpenNote_one": "La remarque reste ouverte ; tu peux appliquer ou ignorer la suggestion plus tard.",
+      "revertOpenNote_other": "Les remarques restent ouvertes ; tu peux appliquer ou ignorer les suggestions plus tard.",
+      "lossLine": "Descente : {{from}} → {{to}}",
+      "preliminaryNote": "Évaluation provisoire : l'activité n'a pas encore été vérifiée, cette remarque n'est donc comptée comme ouverte nulle part. Tu peux la faire vérifier sous Atelier → Reprocesser → Vérification des valeurs."
+    },
+    "reason": {
+      "dist_lower_bound": "La distance importée ({{file_value}}) est plus courte que la ligne droite le long de l'enregistrement ({{lower_bound_m}}).",
+      "dist_frozen": "Le compteur de distance est resté figé sur {{frozen_points}} points enregistrés alors que la position changeait de {{frozen_distance_m}}.",
+      "elev_gain": "Le dénivelé positif importé ({{file_value}}) est inférieur au minimum indiqué par l'enregistrement ({{elev_bound_m}}) ; plus forte montée entre deux points : {{max_rise_m}}.",
+      "elev_loss": "Le dénivelé négatif importé ({{file_value}}) est inférieur au minimum indiqué par l'enregistrement ({{elev_bound_m}}) ; plus forte descente entre deux points : {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "Le temps en mouvement importé ({{file_value}}) dépasse la durée totale de l'enregistrement ({{elapsed_s}}).",
+      "moving_below_recording": "Le temps en mouvement importé ({{file_value}}) est nettement plus court que celui calculé à partir de l'enregistrement ({{candidate_value}}).",
+      "dist_differs": "La distance importée ({{file_value}}) diffère de la distance GPS ({{candidate_value}}).",
+      "dist_group_evidence": "La distance importée ({{file_value}}) diffère de celle de l'enregistrement simultané ({{sibling_value}}).",
+      "elev_gain_differs": "Le dénivelé positif importé ({{file_value}}) diffère de la valeur enregistrée ({{candidate_value}}).",
+      "elev_gain_differsBand": "Le dénivelé positif importé ({{file_value}}) diffère de la valeur enregistrée, comprise entre {{candidate_value}} et {{band_upper_value}}.",
+      "elev_loss_differs": "Le dénivelé négatif importé ({{file_value}}) diffère de la valeur enregistrée ({{candidate_value}}).",
+      "elev_group_evidence": "Le dénivelé positif importé ({{file_value}}) diffère de celui de l'enregistrement simultané ({{sibling_value}}).",
+      "elev_loss_differsBand": "Le dénivelé négatif importé ({{file_value}}) diffère de la valeur enregistrée, comprise entre {{candidate_value}} et {{band_upper_value}}.",
+      "moving_differs": "Le temps en mouvement importé ({{file_value}}) diffère de celui calculé à partir de l'enregistrement ({{candidate_value}}).",
+      "source_unavailable": "La source choisie n'est pas disponible pour cette activité ; la valeur importée s'applique.",
+      "dem_unavailable": "Le modèle d'élévation n'est pas disponible pour cette activité ; la valeur importée s'applique.",
+      "migrated": "Reprise d'une correction antérieure.",
+      "unknownCode": "La valeur semble peu plausible."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "Le modèle d'élévation n'est pas disponible sur ce serveur.",
+      "no_gps": "L'activité n'a pas de données GPS.",
+      "coverage_partial": "Le modèle d'élévation ne couvre pas tout le parcours.",
+      "source_unavailable": "La source choisie n'est plus disponible.",
+      "not_applicable": "Non applicable à cette activité.",
+      "no_original_file": "Le fichier d'origine est manquant.",
+      "parse_failed": "Le fichier d'origine n'a pas pu être lu.",
+      "unsupported": "Ce changement n'est pas pris en charge.",
+      "split_invalid": "L'activité ne permet plus la division à cet endroit.",
+      "unknownCode": "Le changement a échoué."
+    },
+    "demReason": {
+      "capability_unavailable": "Le modèle d'élévation n'est pas configuré sur ce serveur.",
+      "not_checked": "Pas encore vérifié.",
+      "no_gps": "Aucune donnée GPS.",
+      "no_original_file": "Le fichier d'origine est manquant.",
+      "coverage_partial": "Modèle d'élévation incomplet pour cette région ({{pct}} %)",
+      "coverage_none": "Aucun modèle d'élévation n'est chargé pour cette région.",
+      "unknownCode": "Le modèle d'élévation n'est pas disponible."
+    },
+    "selector": {
+      "recordingRequiresSwitchBack": "L'altitude enregistrée est rétablie ; le modèle d'élévation est retiré.",
+      "demValueAfterApply": "La valeur est connue une fois le modèle appliqué.",
+      "groupMember": "Enregistrement associé",
+      "splitPending": "Le dénivelé change une fois la division terminée.",
+      "applyDem": "Appliquer le modèle d'élévation",
+      "applyRecording": "Restaurer l'altitude enregistrée",
+      "ownChoice": "Tu as choisi cette source toi-même.",
+      "useAutomatic": "Choisir automatiquement",
+      "confirmed": {
+        "auto": "Corrigé automatiquement · confirmé",
+        "deviceRule": "Corrigé par une règle d'appareil · confirmé"
+      },
+      "nothingToChoose": "Toutes les valeurs proviennent de l'import. Il n'y a pas d'autre source au choix et aucune remarque."
+    },
+    "derived": {
+      "charts_one": "Graphiques : {{fields}} suit la source choisie.",
+      "charts_other": "Graphiques : {{fields}} suivent la source choisie.",
+      "laps_one": "Tours : {{fields}} suit la source choisie.",
+      "laps_other": "Tours : {{fields}} suivent la source choisie.",
+      "field": {
+        "distance_m": "Distance",
+        "speed_ms": "Vitesse",
+        "grade_pct": "Pente",
+        "gap_speed_ms": "Allure ajustée à la pente",
+        "vertical_speed_ms": "Vitesse verticale",
+        "ascent_rate_ms": "Vitesse d'ascension"
+      }
+    },
+    "marker": {
+      "hint": "La valeur semble peu plausible",
+      "fallback": "Source choisie non disponible",
+      "auto": "Correction automatique",
+      "deviceRule": "Correction par règle d'appareil",
+      "preliminary": "Pas encore vérifié : la valeur semble peu plausible"
+    },
+    "summary": {
+      "hints_one": "{{count}} valeur semble peu plausible",
+      "hints_other": "{{count}} valeurs semblent peu plausibles",
+      "fallback_one": "{{count}} source choisie non disponible",
+      "fallback_other": "{{count}} sources choisies non disponibles",
+      "auto_one": "{{count}} valeur corrigée automatiquement",
+      "auto_other": "{{count}} valeurs corrigées automatiquement",
+      "deviceRule_one": "{{count}} valeur corrigée par règle d'appareil",
+      "deviceRule_other": "{{count}} valeurs corrigées par règle d'appareil",
+      "recompute": "Mise à jour des valeurs en cours …",
+      "review": "Vérifier",
+      "preliminary_one": "{{count}} valeur semble peu plausible (pas encore vérifiée)",
+      "preliminary_other": "{{count}} valeurs semblent peu plausibles (pas encore vérifiées)"
+    },
+    "parts": {
+      "title_one": "{{count}} partie de cette activité a une vérification des valeurs en attente",
+      "title_other": "{{count}} parties de cette activité ont des vérifications des valeurs en attente",
+      "kind": {
+        "multisportChild": "Discipline multisport",
+        "groupSecondary": "Autre appareil",
+        "groupSecondaryChild": "Discipline d'un autre appareil",
+        "fusionSource": "Source de fusion"
+      }
+    },
+    "recomputePending": "Les valeurs de l'activité sont en cours de mise à jour …",
+    "pollingStopped": "L'état n'est plus actualisé automatiquement",
+    "deviceRule": {
+      "offerStrict": "Appliquer cette correction à toutes les activités à venir de cet appareil ?",
+      "offerStrictElevation": "Appliquer cette correction à toutes les activités à venir de cet appareil lorsqu'une seconde source la confirme (un compteur de distance resté figé ou un autre appareil ayant enregistré la même activité) ?",
+      "offerStrictMovingTime": "Appliquer cette correction à toutes les activités à venir de cet appareil lorsqu'un compteur de distance resté figé la confirme ou que le temps en mouvement dépasse la durée totale de l'enregistrement ?",
+      "offerTrust": "Faire désormais confiance aux valeurs importées de cet appareil ?",
+      "replacesRule": "Cela remplace la règle actuelle de l'appareil pour cette valeur ({{current}}).",
+      "accept": "Créer la règle",
+      "dismiss": "Non, merci",
+      "created": "Règle d'appareil enregistrée",
+      "deleted": "Règle d'appareil supprimée",
+      "applyTitle": "Appliquer la règle aux activités existantes",
+      "applyConfirm": "Appliquer",
+      "applyRunning": "Vérification des activités …",
+      "applyDone": "La règle a été appliquée.",
+      "applyBusy": "Une vérification est déjà en cours. Attends qu'elle soit terminée.",
+      "noActivities": "Cet appareil n'a aucune activité.",
+      "noChanges": "Rien ne change pour les activités existantes.",
+      "applyFailed": "La règle n'a pas pu être appliquée aux activités existantes.",
+      "saveFailed": "La règle d'appareil n'a pas pu être enregistrée.",
+      "close": "Fermer",
+      "applyApplying": "Application de la règle …"
+    },
+    "deviceRules": {
+      "title": "Vérification des valeurs pour cet appareil",
+      "description": "Choisis comment la distance, le dénivelé et le temps en mouvement de cet appareil sont traités.",
+      "policy": {
+        "none": "Aucune règle",
+        "strict": "Stricte",
+        "trust": "Confiance"
+      },
+      "policyHelp": {
+        "none": "Suit le réglage général de la correction automatique.",
+        "strict": "Corrige automatiquement les valeurs impossibles et peu plausibles vers la source calculée si sa qualité est bonne, même si la correction automatique est désactivée en général. Le dénivelé et le temps en mouvement seulement avec une seconde source : un compteur de distance resté figé ou, pour le dénivelé, un autre appareil ayant enregistré la même activité. Un temps en mouvement qui dépasse la durée totale de l'enregistrement est corrigé même sans seconde source.",
+        "trust": "Ne corrige rien automatiquement et n'affiche une remarque que pour les valeurs impossibles."
+      },
+      "firmware": "Firmware : <version>{{version}}</version>",
+      "loadFailed": "Les règles de l'appareil n'ont pas pu être chargées.",
+      "applyOffer": "Enregistré. Les activités existantes de cet appareil ne changent que lorsque tu leur appliques les règles.",
+      "removedNote": "Règle supprimée. Les activités dont cette règle avait corrigé les valeurs sont revérifiées : les corrections ne sont conservées que si la correction automatique les aurait faites aussi.",
+      "applyOpen": "Appliquer aux activités existantes …"
+    },
+    "settings": {
+      "title": "Vérification des valeurs",
+      "description": "Vérifie la distance, le dénivelé et le temps en mouvement des activités importées pour détecter des valeurs impossibles.",
+      "autoCorrection": "Corriger automatiquement les valeurs impossibles",
+      "autoCorrectionHelp": "Si l'option est désactivée, seules des remarques apparaissent. Le dénivelé et le temps en mouvement ne sont corrigés qu'avec une seconde source, par exemple un compteur de distance resté figé ; un temps en mouvement qui dépasse la durée totale de l'enregistrement l'est même sans. Chaque correction peut être annulée dans l'activité.",
+      "revertAll": "Annuler les corrections automatiques",
+      "revertAllConfirm": "Rétablir toutes les valeurs corrigées automatiquement à la valeur importée ? Tes propres décisions et les règles d'appareil sont conservées.",
+      "revertAllRunning": "Annulation des corrections …",
+      "revertAllNone": "Il n'y a aucune correction automatique.",
+      "revertAllDone_one": "{{count}} valeur rétablie",
+      "revertAllDone_other": "{{count}} valeurs rétablies",
+      "revertAllFailed": "Les corrections automatiques n'ont pas pu être annulées.",
+      "revertAllErrors_one": "{{count}} valeur n'a pas pu être rétablie.",
+      "revertAllErrors_other": "{{count}} valeurs n'ont pas pu être rétablies."
+    },
+    "list": {
+      "bulkConfirm": "Confirmer les corrections automatiques",
+      "bulkConfirmHelp": "Confirme toutes les corrections automatiques en attente ; les remarques restent inchangées.",
+      "bulkApply": "Appliquer les suggestions",
+      "bulkApplyHelp": "Applique la suggestion de chaque remarque en attente ; les corrections automatiques restent inchangées.",
+      "bulkIgnore": "Ignorer les remarques",
+      "bulkIgnoreHelp": "Conserve la valeur importée pour chaque remarque en attente ; les corrections automatiques restent inchangées.",
+      "bulkRunning": "Traitement des valeurs …",
+      "bulkNone": "Il n'y a rien à traiter.",
+      "allOpen": "Tous les éléments en attente (toutes les activités)",
+      "bulkDone_one": "{{count}} valeur traitée",
+      "bulkDone_other": "{{count}} valeurs traitées",
+      "bulkSkipped_one": "{{count}} valeur a été laissée de côté.",
+      "bulkSkipped_other": "{{count}} valeurs ont été laissées de côté.",
+      "bulkErrors_one": "{{count}} valeur n'a pas pu être traitée.",
+      "bulkErrors_other": "{{count}} valeurs n'ont pas pu être traitées.",
+      "applyConfirmTitle": "Appliquer les suggestions ?",
+      "applyConfirmSelected_one": "La suggestion est appliquée aux remarques en attente de l'activité sélectionnée. La valeur change ; tu peux l'annuler dans l'activité.",
+      "applyConfirmSelected_other": "La suggestion est appliquée aux remarques en attente des {{count}} activités sélectionnées. Les valeurs changent ; tu peux l'annuler dans chaque activité.",
+      "applyConfirmAll_one": "La suggestion est appliquée aux remarques en attente de toutes les activités de ton compte ({{count}} activité avec des entrées en attente). Les valeurs changent ; tu peux l'annuler dans chaque activité.",
+      "applyConfirmAll_other": "La suggestion est appliquée aux remarques en attente de toutes les activités de ton compte ({{count}} activités avec des entrées en attente). Les valeurs changent ; tu peux l'annuler dans chaque activité.",
+      "applyConfirmAllUnknown": "La suggestion est appliquée aux remarques en attente de toutes les activités de ton compte. Les valeurs changent ; tu peux l'annuler dans chaque activité.",
+      "ignoreConfirmTitle": "Ignorer les remarques ?",
+      "ignoreConfirmAll_one": "La valeur importée est conservée pour les remarques en attente de toutes les activités de ton compte ({{count}} activité avec des entrées en attente). Les remarques sont fermées ; tu peux choisir une autre valeur dans chaque activité.",
+      "ignoreConfirmAll_other": "La valeur importée est conservée pour les remarques en attente de toutes les activités de ton compte ({{count}} activités avec des entrées en attente). Les remarques sont fermées ; tu peux choisir une autre valeur dans chaque activité.",
+      "ignoreConfirmAllUnknown": "La valeur importée est conservée pour les remarques en attente de toutes les activités de ton compte. Les remarques sont fermées ; tu peux choisir une autre valeur dans chaque activité.",
+      "acknowledgeConfirmTitle": "Confirmer les corrections automatiques ?",
+      "acknowledgeConfirmAll_one": "Les corrections automatiques en attente de toutes les activités de ton compte sont confirmées ({{count}} activité avec une correction en attente). Tu peux toujours modifier les valeurs dans chaque activité.",
+      "acknowledgeConfirmAll_other": "Les corrections automatiques en attente de toutes les activités de ton compte sont confirmées ({{count}} activités avec une correction en attente). Tu peux toujours modifier les valeurs dans chaque activité.",
+      "acknowledgeConfirmAllUnknown": "Les corrections automatiques en attente de toutes les activités de ton compte sont confirmées. Tu peux toujours modifier les valeurs dans chaque activité.",
+      "allOpenScope": "Concerne toutes les activités de ton compte ; les autres filtres de la liste ne sont pas pris en compte.",
+      "selectionLabel": "Vérification des valeurs des activités sélectionnées",
+      "bulkConfirmHelpSelected": "Confirme les corrections automatiques en attente des activités sélectionnées ; les remarques restent inchangées.",
+      "bulkApplyHelpSelected": "Applique la suggestion des remarques en attente des activités sélectionnées ; les corrections automatiques restent inchangées.",
+      "bulkIgnoreHelpSelected": "Conserve la valeur importée pour les remarques en attente des activités sélectionnées ; les corrections automatiques restent inchangées."
+    },
+    "split": {
+      "requiresRecorded": "Le dénivelé de cette activité provient du modèle d'élévation. Pour la diviser, l'altitude enregistrée est rétablie, puis le modèle d'élévation est réappliqué à la partie 1.",
+      "requiresRecordedPending": "Le modèle d'élévation est en cours d'application à cette activité. Pour la diviser, l'altitude enregistrée est rétablie, puis le modèle d'élévation est réappliqué à la partie 1.",
+      "oneStep": "Diviser et réappliquer le modèle d'élévation",
+      "oneStepNoDem": "Diviser (modèle d'élévation indisponible ensuite)",
+      "oneStepUnavailable": "La division est impossible : le fichier d'origine est manquant.",
+      "running": "Division de l'activité en cours …",
+      "notFound": "La seconde partie est introuvable ; vérifie l'activité.",
+      "alreadySplit": "L'activité est déjà divisée à cet endroit.",
+      "inProgress": "L'activité est en cours de division.",
+      "waitsForElevationChange": "Le dénivelé de l'activité est en cours de modification ; divise-la une fois la modification terminée."
+    },
+    "errors": {
+      "versionConflict": "La valeur a été modifiée entre-temps. L'affichage a été actualisé.",
+      "demUnavailable": "Le modèle d'élévation n'est pas disponible pour cette activité.",
+      "noOriginalFile": "Le fichier d'origine est manquant.",
+      "sourceUnavailable": "La source choisie n'est pas disponible.",
+      "notApplicable": "Aucune vérification des valeurs n'est effectuée pour cette activité.",
+      "generic": "La valeur n'a pas pu être modifiée.",
+      "rateLimited": "Trop de requêtes en peu de temps. Attends un instant, puis réessaie.",
+      "alreadyRunning": "Une tâche de ce type est déjà en cours.",
+      "splitInProgress": "L'activité est en cours de division ; le dénivelé pourra être modifié ensuite.",
+      "transitionPending": "La modification est encore en cours. L'affichage a été actualisé."
+    },
+    "workshop": {
+      "exclusiveNote": "S'exécute seule ; les autres zones sont désactivées pendant ce temps.",
+      "previewButton": "Calculer l'aperçu",
+      "dialogTitle": "Vérifier les valeurs de l'appareil",
+      "previewRunning": "Calcul de l'aperçu …",
+      "previewSummary_one": "{{count}} activité vérifiée.",
+      "previewSummary_other": "{{count}} activités vérifiées.",
+      "filterPart": "{{label}} : {{value}}",
+      "startButton": "Lancer la vérification",
+      "applying": "Vérification des valeurs …",
+      "progressCount": "{{current}} sur {{total}} activités",
+      "applyingBackground": "Tu peux quitter la page ; la progression s'affiche dans l'indicateur de tâches.",
+      "done": "Vérification terminée.",
+      "cancel": "Annuler",
+      "cancelling": "Arrêt après l'activité en cours …",
+      "cancelled": "Vérification annulée. Les activités déjà vérifiées conservent leur résultat.",
+      "previewCancelled": "Aperçu annulé.",
+      "busyWorkshop": "Une vérification de l'atelier est déjà en cours.",
+      "busyDeviceRule": "Une règle d'appareil est en cours d'application aux activités existantes.",
+      "busyOther": "Une autre vérification est déjà en cours.",
+      "cancelOtherTitle": "Annuler l'autre vérification ?",
+      "cancelOtherMessage": "Les activités déjà vérifiées conservent leur résultat, le reste ne sera plus vérifié.",
+      "failed": "La vérification a échoué.",
+      "none": "Aucune activité ne correspond à la sélection.",
+      "noChanges": "Rien ne change pour les activités sélectionnées.",
+      "autoOff": "Les nouvelles corrections automatiques sont désactivées ; les règles d'appareil et les corrections existantes restent appliquées.",
+      "tooMany": "{{max}} activités au maximum à la fois — sélectionne-en moins ou utilise les filtres.",
+      "attachedRunning": "Vérification des valeurs : {{current}} sur {{total}}",
+      "attachedPreview": "Aperçu en cours : {{current}} sur {{total}}",
+      "attachedOpen": "Afficher",
+      "errors_one": "{{count}} activité n'a pas pu être vérifiée.",
+      "errors_other": "{{count}} activités n'ont pas pu être vérifiées.",
+      "invalidSelection": "La sélection n'est pas valide. Recharge la page et réessaie.",
+      "notRunning": "La vérification est déjà terminée.",
+      "showOpen": "Afficher les remarques ouvertes",
+      "showOpenCount": "Afficher les remarques ouvertes ({{count}})"
+    },
+    "run": {
+      "count": {
+        "changed_one": "Au total, la distance, le dénivelé ou le temps en mouvement change pour {{count}} activité",
+        "changed_other": "Au total, la distance, le dénivelé ou le temps en mouvement change pour {{count}} activités",
+        "deviceRule_one": "dont {{count}} par règle d'appareil",
+        "deviceRule_other": "dont {{count}} par règle d'appareil",
+        "auto_one": "dont {{count}} corrigée automatiquement",
+        "auto_other": "dont {{count}} corrigées automatiquement",
+        "removals_one": "{{count}} activité est rétablie à la valeur importée",
+        "removals_other": "{{count}} activités sont rétablies à la valeur importée",
+        "newHints_one": "{{count}} activité reçoit une nouvelle remarque",
+        "newHints_other": "{{count}} activités reçoivent une nouvelle remarque",
+        "hints_one": "Ensuite, {{count}} activité affiche une remarque",
+        "hints_other": "Ensuite, {{count}} activités affichent une remarque"
+      }
+    },
+    "dialog": {
+      "title": "Corriger les valeurs",
+      "description": "Distance, dénivelé et temps en mouvement : choisir la source"
+    },
+    "tile": {
+      "source": {
+        "gps": "Calculé à partir de l'enregistrement GPS",
+        "recording": "Calculé à partir de l'enregistrement",
+        "dem": "Calculé avec le modèle d'élévation (DEM)",
+        "group": "Repris de l'enregistrement associé"
+      },
+      "corrected": "{{state}} : {{source}}",
+      "openLabel": "Corriger les valeurs : {{metric}}"
     }
   },
   "placeSearch": {

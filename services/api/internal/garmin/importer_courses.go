@@ -67,6 +67,7 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 		settings = &model.EnrichmentSettings{
 			RouteDuplicateHausdorffM:   100.0,
 			RouteDuplicateLengthDiffKm: 2.0,
+			EnableValueAutoCorrection:  true,
 		}
 	}
 

@@ -7,13 +7,17 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/sidecar"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
-// CorrectActivityDistance recalculates the activity's distance from its GPS track
-// using the Haversine formula over all stored stream points. Updates distance_m in
-// the activities table. Runs as a background job.
+// CorrectActivityDistance makes the cleaned GPS distance of the activity's
+// track the effective distance: it stores the user's distance decision
+// (source gps) through the totals write path, which also derives the speeds
+// and the distance_source mirror. The decision survives every reprocess.
+// Runs as a background job.
 //
 // POST /api/v1/activities/{id}/correct-distance
 //
@@ -37,114 +41,89 @@ func (h *Handler) CorrectActivityDistance(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	activityName := activity.Title
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "distance_correction", &activityID, activityName, 1)
-	if err != nil {
-		slog.Error("correct-distance: failed to insert background job", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create background job", r.URL.Path)
-		return
-	}
-
-	go h.runDistanceCorrectionJob(jobID, activityID)
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{
-		"job_id": jobID,
-		"status": "started",
-	})
+	h.requestDistanceDecision(w, r, userID, activityID,
+		database.UserDecision{Metric: valuecheck.MetricDistance, Source: valuecheck.SourceGPS})
 }
 
-func (h *Handler) runDistanceCorrectionJob(jobID, activityID string) {
-	ctx := context.Background()
-
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("distance correction job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		}
-	}()
-
-	slog.Info("distance correction: starting", "job_id", jobID, "activity_id", activityID)
-
-	// Load GPS stream points.
-	gpsPoints, err := h.DB.GetActivityGPSStream(ctx, activityID)
-	if err != nil {
-		slog.Error("distance correction: failed to load GPS stream", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		return
-	}
-	if len(gpsPoints) < 2 {
-		slog.Warn("distance correction: insufficient GPS points", "activity_id", activityID, "points", len(gpsPoints))
-		h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
-		return
-	}
-
-	// Calculate total distance via Haversine.
-	var totalM float64
-	for i := 1; i < len(gpsPoints); i++ {
-		totalM += geo.DistanceHaversine(
-			gpsPoints[i-1].Lat, gpsPoints[i-1].Lng,
-			gpsPoints[i].Lat, gpsPoints[i].Lng,
-		)
-	}
-
-	// Update distance_m and distance_source on the activity.
-	if err := h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"distance_m": totalM, "distance_source": "computed"}); err != nil {
-		slog.Error("distance correction: failed to update distance_m", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		return
-	}
-
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-	slog.Info("distance correction: complete", "job_id", jobID, "activity_id", activityID,
-		"distance_m", totalM)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
-}
-
-// ResetActivityDistance restores the original parsed distance by re-parsing the
-// source file (streams + metrics scope). This undoes any distance correction and
-// reverts to the device-recorded or parser-calculated distance.
+// ResetActivityDistance makes the imported file distance effective again: it
+// stores the user's distance decision for the file value. The file is
+// re-parsed (streams + metrics scope) first only when the stored file value
+// is unknown (a correction carried over from before value decisions): that
+// runs as a value transition job and answers 202 { "job_id", "status" }; an
+// activity without a readable original file is then refused with 422 and
+// nothing changes. A known file value is stored at once and answers 200
+// with the value check.
 //
 // POST /api/v1/activities/{id}/reset-distance
-//
-// Response: 202 Accepted  { "job_id": "<uuid>", "status": "started" }
 func (h *Handler) ResetActivityDistance(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	activity, activityID, ok := h.requireActivity(w, r, userID)
+	_, activityID, ok := h.requireActivity(w, r, userID)
 	if !ok {
 		return
 	}
-	h.startResetJob(w, r, userID, activityID, activity.Title, "distance_reset", 1, h.runDistanceResetJob)
+	h.requestDistanceDecision(w, r, userID, activityID,
+		database.UserDecision{Metric: valuecheck.MetricDistance, Source: valuecheck.SourceFile})
 }
 
-func (h *Handler) runDistanceResetJob(jobID, activityID, userID string) {
-	ctx := context.Background()
-
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("distance reset job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		}
-	}()
-
-	slog.Info("distance reset: starting", "job_id", jobID, "activity_id", activityID)
-
-	// Re-parse original file (streams + metrics scope) to restore device-recorded distance.
-	scope := map[string]bool{"streams": true, "metrics": true}
-	if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
-		slog.Error("distance reset: reprocess failed", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
+// refreshActivityMetaCompanion rewrites the activity's .meta companion so it
+// lists the current user value decisions. Best effort: activities without a
+// stored file have no companion.
+func (h *Handler) refreshActivityMetaCompanion(ctx context.Context, userID, activityID string) {
+	if h.ShadowFS == nil {
 		return
 	}
-
-	// Reset distance_source to device after restoring original distance.
-	if err := h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"distance_source": "device"}); err != nil {
-		slog.Warn("distance reset: failed to update distance_source", "error", err, "activity_id", activityID)
+	act, err := h.DB.GetActivity(ctx, activityID)
+	if err != nil {
+		slog.Warn("value decision: load activity for meta failed", "activity_id", activityID, "error", err)
+		return
 	}
+	if act == nil || act.FileID == nil || *act.FileID == "" {
+		return
+	}
+	sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *act.FileID, nil, act)
+}
 
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-	slog.Info("distance reset: complete", "job_id", jobID, "activity_id", activityID)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+// originalFileReadable reports whether the activity's original file is
+// stored, in a format the reprocess parses, and can be opened. A storage
+// error counts as unreadable; only a database error is returned.
+func (h *Handler) originalFileReadable(ctx context.Context, activityID string) (bool, error) {
+	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	if err != nil {
+		return false, err
+	}
+	if info == nil || info.FileID == "" || h.ShadowFS == nil {
+		return false, nil
+	}
+	switch info.FileFormat {
+	case "fit", "gpx", "tcx", "manual", "strava_csv":
+	default:
+		return false, nil
+	}
+	rc, err := h.ShadowFS.Get(ctx, info.UserID, info.FileID)
+	if err != nil {
+		slog.Warn("original file not readable", "activity_id", activityID, "file_id", info.FileID, "error", err)
+		return false, nil
+	}
+	_ = rc.Close()
+	return true, nil
+}
+
+// requireReadableOriginalFile writes 422 with msg when the activity's
+// original file cannot be read (500 on a database error) and reports
+// whether the caller may go on.
+func (h *Handler) requireReadableOriginalFile(w http.ResponseWriter, r *http.Request, activityID, msg string) bool {
+	ok, err := h.originalFileReadable(r.Context(), activityID)
+	if err != nil {
+		slog.Error("check original file failed", "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return false
+	}
+	if !ok {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "No Original File", msg, r.URL.Path)
+		return false
+	}
+	return true
 }

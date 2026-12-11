@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Capabilities } from '@/api/routes'
 import { REPROCESS_SCOPE_KEYS, GEO_SCOPE_KEYS, scopeAvailable, type AnyReprocessKey } from '@/lib/reprocessScopes'
 import { ANALYSIS_MODULES, scopeRequiresML, type EnrichmentModuleName } from '@/lib/enrichmentModuleCatalog'
+import { cn } from '@/lib/utils'
 
 interface CheckboxItemProps {
   label: string
@@ -11,9 +12,22 @@ interface CheckboxItemProps {
   onChange: () => void
   isInline: boolean
   badge?: ReactNode
+  /** Shown with its state but not toggleable. */
+  disabled?: boolean
+  /** Id of a visible explanation of the checkbox. */
+  describedBy?: string
 }
 
-function CheckboxItem({ label, description, checked, onChange, isInline, badge }: CheckboxItemProps) {
+function CheckboxItem({
+  label,
+  description,
+  checked,
+  onChange,
+  isInline,
+  badge,
+  disabled = false,
+  describedBy,
+}: CheckboxItemProps) {
   const [visible, setVisible] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -32,19 +46,23 @@ function CheckboxItem({ label, description, checked, onChange, isInline, badge }
 
   return (
     <label
-      className={
-        isInline
-          ? 'relative flex items-center gap-1.5 cursor-pointer'
-          : 'relative flex items-center gap-3 cursor-pointer group select-none'
-      }
+      className={cn(
+        isInline ? 'relative flex items-center gap-1.5' : 'relative flex items-center gap-3 group select-none',
+        disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+      )}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
     >
       <input
         type="checkbox"
         checked={checked}
-        onChange={onChange}
-        className={isInline ? 'rounded' : 'accent-accent-DEFAULT'}
+        onChange={() => {
+          if (!disabled) onChange()
+        }}
+        disabled={disabled}
+        aria-disabled={disabled || undefined}
+        aria-describedby={describedBy}
+        className={cn('accent-accent-DEFAULT', isInline && 'rounded', 'disabled:cursor-not-allowed')}
       />
       <span
         className={
@@ -74,7 +92,15 @@ interface Props {
   onToggle: (key: AnyReprocessKey) => void
   layout?: 'vertical' | 'inline'
   capabilities?: Capabilities | null
+  /** Workshop-only scopes (`lib/reprocessScopes` `WORKSHOP_SCOPE_KEYS`), listed after the geo group. */
+  workshopScopes?: readonly string[]
+  /** Scopes shown with their state but not toggleable. */
+  disabledKeys?: ReadonlySet<string>
+  /** Extra content under a workshop scope's explanation (a link to its results, for example). */
+  workshopScopeFooter?: (key: string) => ReactNode
 }
+
+const NO_DISABLED_KEYS: ReadonlySet<string> = new Set()
 
 const ANALYSIS_MODULE_BY_SCOPE = new Map<string, EnrichmentModuleName>(
   ANALYSIS_MODULES.flatMap(module =>
@@ -96,7 +122,15 @@ export function analysisModuleDescriptionKeyForScope(key: string): string {
   return `settingsPage.analysis.modules.${analysisModuleNameForScope(key)}.description`
 }
 
-export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', capabilities }: Props) {
+export function ScopeCheckboxList({
+  selected,
+  onToggle,
+  layout = 'vertical',
+  capabilities,
+  workshopScopes = [],
+  disabledKeys = NO_DISABLED_KEYS,
+  workshopScopeFooter,
+}: Props) {
   const { t, i18n } = useTranslation()
   const isInline = layout === 'inline'
   const visibleReprocessScopes = REPROCESS_SCOPE_KEYS.filter(key => scopeAvailable(capabilities, key))
@@ -121,6 +155,7 @@ export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', cap
           checked={selected.has(key)}
           onChange={() => onToggle(key)}
           isInline={isInline}
+          disabled={disabledKeys.has(key)}
         />
       ))}
       <p
@@ -140,6 +175,7 @@ export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', cap
           checked={selected.has(key)}
           onChange={() => onToggle(key)}
           isInline={isInline}
+          disabled={disabledKeys.has(key)}
           badge={
             scopeRequiresML(key) ? (
               <span className="ml-1 text-xs font-medium text-purple-600 dark:text-purple-400">ML</span>
@@ -147,6 +183,45 @@ export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', cap
           }
         />
       ))}
+      {workshopScopes.length > 0 && (
+        // Its own groups: these scopes run through their own route, not the reprocess.
+        // Each has a small heading and a visible explanation instead of a hover tooltip.
+        <div
+          className={
+            isInline
+              ? 'flex w-full flex-wrap gap-x-5 gap-y-1.5 border-t border-neutral-200 pt-2 dark:border-neutral-800'
+              : 'space-y-2 border-t border-neutral-200 pt-2 dark:border-neutral-800'
+          }
+        >
+          {workshopScopes.map(key => (
+            <div
+              key={key}
+              role="group"
+              aria-labelledby={`workshop-scope-${key}-heading`}
+              className="w-full space-y-1.5"
+            >
+              <p id={`workshop-scope-${key}-heading`} className="text-xs text-neutral-400 dark:text-neutral-500">
+                {t(`reprocessScopes.items.${key}.heading`)}
+              </p>
+              <CheckboxItem
+                label={scopeLabel(key)}
+                checked={selected.has(key)}
+                onChange={() => onToggle(key)}
+                isInline={isInline}
+                disabled={disabledKeys.has(key)}
+                describedBy={`workshop-scope-${key}-description`}
+              />
+              <p
+                id={`workshop-scope-${key}-description`}
+                className="text-xs leading-snug text-neutral-500 dark:text-neutral-400"
+              >
+                {scopeDescription(key)}
+              </p>
+              {workshopScopeFooter?.(key)}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

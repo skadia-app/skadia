@@ -47,6 +47,16 @@ describe('activities API filters', () => {
     expect(apiClientMock).toHaveBeenCalledWith('/activities?limit=20&lift_review=pending')
   })
 
+  it('serializes open value review filters to the activities endpoint', async () => {
+    apiClientMock.mockResolvedValueOnce({ activities: [], total: 0 })
+
+    await fetchActivities(undefined, 20, undefined, undefined, {
+      valueReview: 'open',
+    })
+
+    expect(apiClientMock).toHaveBeenCalledWith('/activities?limit=20&value_review=open')
+  })
+
   it('serializes country codes to the activities endpoint', async () => {
     apiClientMock.mockResolvedValueOnce({ activities: [], total: 0 })
 

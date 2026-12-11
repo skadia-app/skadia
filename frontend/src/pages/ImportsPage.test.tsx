@@ -132,15 +132,16 @@ describe('ImportsPage', () => {
     })
   })
 
-  it('opens Zu prüfen by default when manual review items are pending', async () => {
+  it('opens the unresolved tab by default when manual review items are pending', async () => {
     mocks.fetchImportQueueCount.mockResolvedValue(1)
     mocks.fetchImportQueue.mockResolvedValue([reviewItem])
 
     renderImportsPage('/imports')
 
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /Zu prüfen/i })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('tab', { name: /Ungeklärt/i })).toHaveAttribute('aria-selected', 'true')
     })
+    expect(screen.getByRole('heading', { name: 'Ungeklärte Importe' })).toBeInTheDocument()
     expect(await screen.findByText('photo-without-date.jpg')).toBeInTheDocument()
   })
 

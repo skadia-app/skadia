@@ -8,8 +8,10 @@ import {
   MoreHorizontal,
   RotateCcw,
   SlidersHorizontal,
+  Waypoints,
 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
 import { apiDownload } from '@/api/client'
@@ -30,9 +32,15 @@ import SportConflictModal from '@/components/SportConflictModal'
 
 interface ActivityActionBarProps {
   activity: Activity
+  /**
+   * Opens the value corrections dialog; the menu entry is only there with
+   * it. Passed only with a value check, so the server decides (a multisport
+   * parent has none, whatever its sport type).
+   */
+  onOpenValueSources?: () => void
 }
 
-export default function ActivityActionBar({ activity }: ActivityActionBarProps) {
+export default function ActivityActionBar({ activity, onOpenValueSources }: ActivityActionBarProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -189,6 +197,16 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
     },
   })
 
+  function exportLabel(format: ExportFormat): string {
+    if (format === 'zip') return t('activityActions.export.zipOriginalFiles')
+    if (format === 'original') {
+      return activity.original_file_format
+        ? t('activityActions.export.downloadOriginalFormat', { format: activity.original_file_format.toUpperCase() })
+        : t('activityActions.export.downloadOriginal')
+    }
+    return t('activityActions.export.exportAsCorrected', { format: format.toUpperCase() })
+  }
+
   async function handleExport(format: ExportFormat) {
     setExportOpen(false)
     const { blob, filename } = await apiDownload(`/activities/${activity.id}/export?format=${format}`)
@@ -250,14 +268,14 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
           Export
         </button>
         {exportOpen && (
-          <div className="absolute right-0 z-20 mt-1 w-36 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
+          <div className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
             {(['original', 'fit', 'gpx', 'tcx', 'zip'] as ExportFormat[]).map(format => (
               <button
                 key={format}
                 onClick={() => void handleExport(format)}
                 className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
               >
-                {format.toUpperCase()}
+                {exportLabel(format)}
               </button>
             ))}
           </div>
@@ -288,6 +306,19 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
               >
                 {t('activityActions.editTrack')}
               </Link>
+            )}
+            {onOpenValueSources && (
+              <button
+                onClick={() => {
+                  setMenuOpen(false)
+                  onOpenValueSources()
+                }}
+                aria-haspopup="dialog"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <Waypoints className="h-4 w-4" />
+                {t('activityActions.valueSources')}
+              </button>
             )}
             {(activity.fusion_memberships?.length ?? 0) > 0 && (
               <button
@@ -442,7 +473,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
         open={quickEditOpen}
         onClose={() => setQuickEditOpen(false)}
         onSaved={updated => {
-          queryClient.setQueryData(['activity', activity.id], updated)
+          setActivityDetail(queryClient, activity.id, updated)
           setQuickEditOpen(false)
         }}
       />

@@ -80,7 +80,8 @@ func deleteExistingTrackAnalysisTx(ctx context.Context, tx pgx.Tx, activityID st
 // longer exposes independently.
 func defaultSurfaceTrackAnalysisSettings() *model.EnrichmentSettings {
 	return &model.EnrichmentSettings{
-		EnableSurfaceDetection: true,
-		EnableDifficultyScales: true,
+		EnableSurfaceDetection:    true,
+		EnableDifficultyScales:    true,
+		EnableValueAutoCorrection: true,
 	}
 }

@@ -152,33 +152,33 @@ export default function FusionPage() {
   const s5Id = selectedSources[5]
 
   const q0 = useQuery({
-    queryKey: ['activity-streams', s0Id],
-    queryFn: () => fetchActivityStreams(s0Id!),
+    queryKey: ['activity-streams', s0Id, 'stored'],
+    queryFn: () => fetchActivityStreams(s0Id!, { values: 'stored' }),
     enabled: !!s0Id,
   })
   const q1 = useQuery({
-    queryKey: ['activity-streams', s1Id],
-    queryFn: () => fetchActivityStreams(s1Id!),
+    queryKey: ['activity-streams', s1Id, 'stored'],
+    queryFn: () => fetchActivityStreams(s1Id!, { values: 'stored' }),
     enabled: !!s1Id,
   })
   const q2 = useQuery({
-    queryKey: ['activity-streams', s2Id],
-    queryFn: () => fetchActivityStreams(s2Id!),
+    queryKey: ['activity-streams', s2Id, 'stored'],
+    queryFn: () => fetchActivityStreams(s2Id!, { values: 'stored' }),
     enabled: !!s2Id,
   })
   const q3 = useQuery({
-    queryKey: ['activity-streams', s3Id],
-    queryFn: () => fetchActivityStreams(s3Id!),
+    queryKey: ['activity-streams', s3Id, 'stored'],
+    queryFn: () => fetchActivityStreams(s3Id!, { values: 'stored' }),
     enabled: !!s3Id,
   })
   const q4 = useQuery({
-    queryKey: ['activity-streams', s4Id],
-    queryFn: () => fetchActivityStreams(s4Id!),
+    queryKey: ['activity-streams', s4Id, 'stored'],
+    queryFn: () => fetchActivityStreams(s4Id!, { values: 'stored' }),
     enabled: !!s4Id,
   })
   const q5 = useQuery({
-    queryKey: ['activity-streams', s5Id],
-    queryFn: () => fetchActivityStreams(s5Id!),
+    queryKey: ['activity-streams', s5Id, 'stored'],
+    queryFn: () => fetchActivityStreams(s5Id!, { values: 'stored' }),
     enabled: !!s5Id,
   })
 

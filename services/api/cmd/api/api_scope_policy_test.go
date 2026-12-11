@@ -104,6 +104,35 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		}
 	}
 
+	// 3b. Value decisions are activity data: writing a device value rule
+	// needs activities:write next to gear:write, and the per-activity value
+	// routes need activities:write.
+	for _, rk := range []middleware.RouteKey{
+		{Method: http.MethodPut, Pattern: "/api/v1/hardware/{id}/value-rules/{metric}"},
+		{Method: http.MethodDelete, Pattern: "/api/v1/hardware/{id}/value-rules/{metric}"},
+		{Method: http.MethodPut, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}"},
+		{Method: http.MethodDelete, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}"},
+		{Method: http.MethodPost, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}/acknowledge"},
+		{Method: http.MethodPost, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}/revert"},
+		{Method: http.MethodDelete, Pattern: "/api/v1/activities/{id}/value-decisions/{metric}/transition"},
+	} {
+		rule, ok := policy[rk]
+		if !ok {
+			t.Errorf("value route %s %s missing from the policy", rk.Method, rk.Pattern)
+			continue
+		}
+		if rule.SatisfiedBy([]string{middleware.ScopeGearWrite}) {
+			t.Errorf("value route %s %s satisfied by gear:write alone", rk.Method, rk.Pattern)
+		}
+		want := []string{middleware.ScopeActivitiesWrite}
+		if strings.HasPrefix(rk.Pattern, "/api/v1/hardware/") {
+			want = append(want, middleware.ScopeGearWrite)
+		}
+		if !rule.SatisfiedBy(want) {
+			t.Errorf("value route %s %s not satisfied by %v", rk.Method, rk.Pattern, want)
+		}
+	}
+
 	// 4. Every registered route under /api/v1/admin/* MUST be explicitly mapped to admin:ops or admin:full.
 	for rk := range validRoutes {
 		if !strings.HasPrefix(rk.Pattern, "/api/v1/admin") {

@@ -767,6 +767,13 @@ func (h *Handler) applyStreamDedupActivity(
 			}
 		}
 
+		// The rewritten stream is a check input; the decisions must match it
+		// before the derived results read the effective stream.
+		if _, err := h.DB.ApplyActivityTotals(recomputeCtx, cand.ActivityID, database.TotalsOptions{ExistingOnly: true, Bulk: true}); err != nil {
+			slog.Warn("stream dedup: apply totals failed",
+				"job_id", jobID, "activity_id", cand.ActivityID, "error", err)
+			recomputeErrs = append(recomputeErrs, fmt.Errorf("apply totals: %w", err))
+		}
 		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, effectiveHasGPS); err != nil {
 			recomputeErrs = append(recomputeErrs, err)
 		}

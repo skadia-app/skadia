@@ -1,7 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/react-query'
-import type { ActiveJob } from '@/api/jobs'
-import { invalidateQueriesForCompletedJob } from './useActiveJobs'
+import { act, renderHook } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ActiveJob, ActiveJobsResponse } from '@/api/jobs'
+import { invalidateQueriesForCompletedJob, useActiveJobs } from './useActiveJobs'
+import { resetAccountWideInvalidationThrottle } from './valueCheckInvalidation'
+
+const jobsMocks = vi.hoisted(() => ({ fetchActiveJobs: vi.fn() }))
+
+vi.mock('@/api/jobs', () => ({ fetchActiveJobs: jobsMocks.fetchActiveJobs }))
 
 function makeJob(overrides: Partial<ActiveJob>): ActiveJob {
   return {
@@ -31,6 +38,19 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary', 'activity-1'] })
   })
+
+  it.each(['activity_recompute', 'activity_recompute_all'])(
+    'refreshes the value check of the activity after a single-activity %s',
+    jobType => {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+      invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType, entity_id: 'activity-1' }))
+
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check', 'activity-1'] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check-status', 'activity-1'] })
+    },
+  )
 
   it('invalidates activity and lift candidate lookups after lift recomputes', async () => {
     const queryClient = new QueryClient()
@@ -79,6 +99,17 @@ describe('invalidateQueriesForCompletedJob', () => {
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-children', 'parent-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
+  })
+
+  it('refreshes the value check of the parent and of the re-checked children after a multisport recompute', () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'recompute_multisport', entity_id: 'parent-1' }))
+
+    // The child ids are not known here, so the whole value-check roots go stale.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check-status'] })
   })
 
   it('invalidates all track summaries after enrichment backfill and imports', async () => {
@@ -146,5 +177,88 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups-badge'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['notifications'] })
+  })
+})
+
+describe('useActiveJobs transitions of value jobs', () => {
+  const notification = vi.fn()
+
+  beforeEach(() => {
+    resetAccountWideInvalidationThrottle()
+    notification.mockReset()
+    vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }))
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+  })
+
+  async function setupHook(first: ActiveJob[]) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData<ActiveJobsResponse>(['active-jobs'], { jobs: first, pending_enrichments: 0 })
+    jobsMocks.fetchActiveJobs.mockResolvedValue({ jobs: first, pending_enrichments: 0 })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    renderHook(() => useActiveJobs(), { wrapper })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    // Query notifications reach the observer on the next tick.
+    const push = (jobs: ActiveJob[]) =>
+      act(async () => {
+        queryClient.setQueryData<ActiveJobsResponse>(['active-jobs'], { jobs, pending_enrichments: 0 })
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+    return { invalidateSpy, push }
+  }
+
+  it('running → cancelled refreshes account-wide without a desktop notification', async () => {
+    const { invalidateSpy, push } = await setupHook([makeJob({ job_type: 'value_check', status: 'running' })])
+    invalidateSpy.mockClear()
+    await push([makeJob({ job_type: 'value_check', status: 'cancelled' })])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
+    expect(notification).not.toHaveBeenCalled()
+  })
+
+  it('a completed real run notifies and refreshes; a completed dry run only notifies', async () => {
+    const { invalidateSpy, push } = await setupHook([
+      makeJob({ id: 'real', job_type: 'value_check', status: 'running' }),
+      makeJob({ id: 'dry', job_type: 'value_check', status: 'running', phase: 'value_check_preview' }),
+    ])
+    invalidateSpy.mockClear()
+    await push([
+      makeJob({ id: 'real', job_type: 'value_check', status: 'running' }),
+      makeJob({ id: 'dry', job_type: 'value_check', status: 'completed', phase: 'value_check_preview' }),
+    ])
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    expect(notification).toHaveBeenCalledTimes(1)
+
+    await push([makeJob({ id: 'real', job_type: 'value_check', status: 'completed' })])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(notification).toHaveBeenCalledTimes(2)
+  })
+
+  it('a derived recompute first seen completed refreshes account-wide without a notification', async () => {
+    // A short re-check after a tag, group or sport change can start and end
+    // between two job snapshots: it is never seen running.
+    const { invalidateSpy, push } = await setupHook([])
+    invalidateSpy.mockClear()
+    await push([makeJob({ id: 'recompute', job_type: 'stream_recompute', status: 'completed' })])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(notification).not.toHaveBeenCalled()
+  })
+
+  it('jobs already completed at the first snapshot refresh nothing', async () => {
+    const { invalidateSpy, push } = await setupHook([
+      makeJob({ id: 'recompute', job_type: 'stream_recompute', status: 'completed' }),
+    ])
+    invalidateSpy.mockClear()
+    await push([makeJob({ id: 'recompute', job_type: 'stream_recompute', status: 'completed' })])
+    expect(invalidateSpy).not.toHaveBeenCalled()
   })
 })

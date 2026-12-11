@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 const COMMUTE_RADIUS_M = 200
 import { haversineM } from '@/lib/geoUtils'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { fetchTags, createTag, unassignActivitiesFromTag, assignActivitiesToTag } from '@/api/tags'
 import { updateActivity } from '@/api/activities'
@@ -68,7 +69,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
       }
     },
     onSuccess: updated => {
-      queryClient.setQueryData(['activity', activityId], updated)
+      setActivityDetail(queryClient, activityId, updated)
       queryClient.invalidateQueries({ queryKey: ['tags'] })
     },
   })
@@ -87,7 +88,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
       return updateActivity(activityId, { tags: [...tags, tagToAdd] })
     },
     onSuccess: (updated, tagName) => {
-      queryClient.setQueryData(['activity', activityId], updated)
+      setActivityDetail(queryClient, activityId, updated)
       setSearch('')
       setAddOpen(false)
 
@@ -118,7 +119,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
       return updateActivity(activityId, {})
     },
     onSuccess: updated => {
-      queryClient.setQueryData(['activity', activityId], updated)
+      setActivityDetail(queryClient, activityId, updated)
       queryClient.invalidateQueries({ queryKey: ['tags'] })
       setSearch('')
       setAddOpen(false)

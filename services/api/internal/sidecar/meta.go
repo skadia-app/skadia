@@ -16,6 +16,17 @@ type FusionMemberSnapshot struct {
 	FieldKey    string `json:"field_key"`
 }
 
+// MetaValueDecision is a decision the user made about the source of a
+// governed value (distance, elevation, moving_time). Automatic and
+// device-rule decisions are not kept: they are derived again.
+// SourceActivityID is the id the source activity had when the file was
+// written; it is set for the group source only.
+type MetaValueDecision struct {
+	Metric           string `json:"metric"`
+	Source           string `json:"source"`
+	SourceActivityID string `json:"source_activity_id,omitempty"`
+}
+
 type MetaFile struct {
 	// SchemaVersion is a hint for human reading of .meta files. The reader
 	// does not key on this field — it performs feature-detection on the
@@ -59,6 +70,10 @@ type MetaFile struct {
 	LocationLat            *float64 `json:"location_lat,omitempty"`
 	LocationLng            *float64 `json:"location_lng,omitempty"`
 	TitleIsManual          bool     `json:"title_is_manual,omitempty"`
+
+	// ValueDecisions holds the user's value source decisions. Files written
+	// before this field existed parse with it empty.
+	ValueDecisions []MetaValueDecision `json:"value_decisions,omitempty"`
 
 	// v2 fields — present only for fusion activities (omitempty keeps regular
 	// metadata files free of fusion noise).

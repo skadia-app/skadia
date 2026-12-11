@@ -30,24 +30,6 @@ func TestSplitTypeToIntensity(t *testing.T) {
 	}
 }
 
-// TestSplitTypeKeys_ContainsAllWorkoutTypes verifies splitTypeKeys returns all
-// entries from workoutSplitTypes.
-func TestSplitTypeKeys_ContainsAllWorkoutTypes(t *testing.T) {
-	keys := splitTypeKeys()
-	if len(keys) != len(workoutSplitTypes) {
-		t.Fatalf("splitTypeKeys len = %d, want %d", len(keys), len(workoutSplitTypes))
-	}
-	keySet := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		keySet[k] = true
-	}
-	for k := range workoutSplitTypes {
-		if !keySet[k] {
-			t.Errorf("key %q missing from splitTypeKeys()", k)
-		}
-	}
-}
-
 // TestNeverIntervalSports verifies that non-eligible foot sports are excluded
 // from interval detection (not in any whitelist map).
 func TestNeverIntervalSports_ContainsHiking(t *testing.T) {

@@ -108,6 +108,15 @@ func TestTableWhitelistExcludesKnownUnscopedTables(t *testing.T) {
 		"object_access_scopes",
 		"object_access_grants",
 		"activity_tracks",
+		// Value plausibility internals: a cache keyed by a hash of the
+		// check inputs and two work queues (re-checks, source transitions).
+		// None holds an answer; the decisions table (whitelisted) does.
+		"activity_value_check_cache",
+		"activity_derived_recompute_queue",
+		"activity_value_transitions",
+		// The user's configuration of the check (device value rules), not
+		// data an answer evaluates.
+		"device_value_rules",
 	} {
 		if TableWhitelist[table] {
 			t.Fatalf("TableWhitelist[%q] = true, want false", table)
@@ -127,6 +136,7 @@ func TestValidateSQLAllowsReadOnlyRLSTables(t *testing.T) {
 	tests := []string{
 		"SELECT id FROM activities",
 		"SELECT activity_id, start_time FROM activity_laps",
+		"SELECT activity_id, metric, source FROM activity_value_decisions",
 		"SELECT id, name FROM gear",
 		"SELECT id, name FROM tags",
 		"SELECT at.activity_id, t.name FROM activity_tags at JOIN tags t ON t.id = at.tag_id",
@@ -185,6 +195,44 @@ func TestSQLAgentExecuteUsesReadonlyPoolAndSlicesRows(t *testing.T) {
 	}
 	if rows[0]["n"] == nil {
 		t.Fatalf("first row missing n: %#v", rows[0])
+	}
+}
+
+func TestSQLAgentValueDecisionsAreScopedToUser(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLAgentTestDB(t)
+	agent := NewSQLAgent(db)
+
+	var userIDs, activityIDs [2]string
+	for i := range 2 {
+		name := "sqlagent-vd-" + uuid.NewString()
+		if err := db.Pool.QueryRow(ctx, `
+			INSERT INTO users (username, email, registration_source)
+			VALUES ($1, $2, 'test') RETURNING id`, name, name+"@example.test").Scan(&userIDs[i]); err != nil {
+			t.Fatalf("insert user: %v", err)
+		}
+		userID := userIDs[i]
+		t.Cleanup(func() {
+			_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		})
+		if err := db.Pool.QueryRow(ctx, `
+			INSERT INTO activities (user_id, sport_type, title, started_at)
+			VALUES ($1, 'hiking', 'Synthetic', now()) RETURNING id`, userIDs[i]).Scan(&activityIDs[i]); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_value_decisions (activity_id, user_id, metric, source, origin)
+			VALUES ($1, $2, 'distance', 'file', 'auto')`, activityIDs[i], userIDs[i]); err != nil {
+			t.Fatalf("insert value decision: %v", err)
+		}
+	}
+
+	rows, err := agent.ExecuteSQL(ctx, `SELECT activity_id::text AS activity_id FROM activity_value_decisions`, userIDs[0], 100)
+	if err != nil {
+		t.Fatalf("ExecuteSQL: %v", err)
+	}
+	if len(rows) != 1 || rows[0]["activity_id"] != activityIDs[0] {
+		t.Fatalf("rows = %#v, want only activity %s", rows, activityIDs[0])
 	}
 }
 
@@ -282,8 +330,8 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("skadia_sql_agent lacks SELECT on TableWhitelist tables: %v", missing)
 	}
-	if len(TableWhitelist) != 40 {
-		t.Fatalf("len(TableWhitelist) = %d, want 40", len(TableWhitelist))
+	if len(TableWhitelist) != 41 {
+		t.Fatalf("len(TableWhitelist) = %d, want 41", len(TableWhitelist))
 	}
 
 	// 2. Every non-OSM table in TableWhitelist must have RLS enabled AND an
