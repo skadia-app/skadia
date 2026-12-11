@@ -58,9 +58,9 @@ func unionJSONArrays(older, newer json.RawMessage) (json.RawMessage, bool) {
 	if json.Unmarshal(older, &x) != nil || json.Unmarshal(newer, &y) != nil {
 		return nil, false
 	}
-	out := make([]json.RawMessage, 0, len(x)+len(y))
-	seen := make(map[string]bool, len(x)+len(y))
-	for _, el := range append(x, y...) {
+	out := make([]json.RawMessage, 0, len(x))
+	seen := make(map[string]bool, len(x))
+	for _, el := range slices.Concat(x, y) {
 		k := canonicalJSON(el)
 		if seen[k] {
 			continue
