@@ -19,9 +19,11 @@ import (
 // cursor (cursor_activity_id, the last processed activity in id order) and
 // a lease (locked_by, lease_until). A process claims a job whose lease is
 // absent or expired, renews the lease with every step and loses the job
-// when another process claims it after the lease expired. Lease jobs are
-// exempt from the startup fail path and the resume age limit: a running
-// lease job may belong to another live process.
+// when another process claims it after the lease expired. A running lease
+// job may belong to another live process, so the scheduled-jobs engine
+// leaves it alone: the stamp trigger keeps its worker_id NULL, and the
+// reaper, takeover, self-fencing, shutdown marking, admin cancel, the resume
+// age limit and the one-time cleanup in migration 000426 skip it.
 
 // ErrLeaseLost: the job's lease belongs to another worker now, or the job
 // is no longer running. The worker must stop without writing further.
