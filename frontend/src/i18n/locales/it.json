@@ -10436,6 +10436,8 @@
     "pollingStopped": "Lo stato non viene più aggiornato automaticamente",
     "deviceRule": {
       "offerStrict": "Applicare questa correzione a tutte le future attività di questo dispositivo?",
+      "offerStrictElevation": "Applicare questa correzione a tutte le future attività di questo dispositivo quando una seconda fonte la conferma (un contatore della distanza rimasto fermo o un altro dispositivo che ha registrato la stessa attività)?",
+      "offerStrictMovingTime": "Applicare questa correzione a tutte le future attività di questo dispositivo quando la conferma un contatore della distanza rimasto fermo o il tempo in movimento supera la durata totale della registrazione?",
       "offerTrust": "Fidarsi d'ora in poi dei valori importati da questo dispositivo?",
       "replacesRule": "Questo sostituisce la regola attuale del dispositivo per questo valore ({{current}}).",
       "accept": "Crea regola",
@@ -10464,7 +10466,7 @@
       },
       "policyHelp": {
         "none": "Segue l'impostazione generale della correzione automatica.",
-        "strict": "Corregge automaticamente i valori impossibili e poco plausibili con la fonte calcolata se la sua qualità è buona, anche se la correzione automatica è disattivata in generale.",
+        "strict": "Corregge automaticamente i valori impossibili e poco plausibili con la fonte calcolata se la sua qualità è buona, anche se la correzione automatica è disattivata in generale. Dislivello e tempo in movimento solo con una seconda fonte: un contatore della distanza rimasto fermo o, per il dislivello, un altro dispositivo che ha registrato la stessa attività. Un tempo in movimento che supera la durata totale della registrazione viene corretto anche senza seconda fonte.",
         "trust": "Non corregge nulla automaticamente e mostra una segnalazione solo per i valori impossibili."
       },
       "firmware": "Firmware: <version>{{version}}</version>",
@@ -10477,7 +10479,7 @@
       "title": "Controllo dei valori",
       "description": "Controlla distanza, dislivello e tempo in movimento delle attività importate alla ricerca di valori impossibili.",
       "autoCorrection": "Correggi automaticamente i valori impossibili",
-      "autoCorrectionHelp": "Se l'opzione è disattivata compaiono solo segnalazioni. Ogni correzione può essere annullata nell'attività.",
+      "autoCorrectionHelp": "Se l'opzione è disattivata compaiono solo segnalazioni. Dislivello e tempo in movimento vengono corretti solo con una seconda fonte, ad esempio un contatore della distanza rimasto fermo; un tempo in movimento che supera la durata totale della registrazione anche senza. Ogni correzione può essere annullata nell'attività.",
       "revertAll": "Annulla le correzioni automatiche",
       "revertAllConfirm": "Riportare tutti i valori corretti automaticamente al valore importato? Le tue decisioni e le regole dei dispositivi restano invariate.",
       "revertAllRunning": "Annullamento delle correzioni in corso …",

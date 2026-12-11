@@ -26,6 +26,17 @@ interface DeviceRuleOfferProps {
 }
 
 /**
+ * The strict offer per metric. A strict rule corrects the elevation and the
+ * moving time only when a second source backs the recording, so their offer
+ * names that condition.
+ */
+const STRICT_OFFER = {
+  distance: 'valueCheck.deviceRule.offerStrict',
+  elevation: 'valueCheck.deviceRule.offerStrictElevation',
+  moving_time: 'valueCheck.deviceRule.offerStrictMovingTime',
+} as const satisfies Record<ValueMetricName, string>
+
+/**
  * Offers a device value rule after a user decision: create the rule, then
  * apply it to the device's existing activities in a dialog (dry-run counts
  * first, then confirm). Renders nothing while the rules load or when
@@ -95,7 +106,7 @@ export function DeviceRuleOffer({ deviceId, metric, policy, onDismiss }: DeviceR
     )
   }
 
-  const offer = t(policy === 'strict' ? 'valueCheck.deviceRule.offerStrict' : 'valueCheck.deviceRule.offerTrust')
+  const offer = t(policy === 'strict' ? STRICT_OFFER[metric] : 'valueCheck.deviceRule.offerTrust')
   return (
     // A quiet line inside the metric group, no frame: the group already is the card.
     <div className="flex items-start gap-2 px-2 pt-1 text-sm">

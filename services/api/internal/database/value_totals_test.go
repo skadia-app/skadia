@@ -95,6 +95,29 @@ func (e *vtEnv) activity(a vtAct) string {
 	return id
 }
 
+// backedActivity inserts an activity like activity, on its own recording
+// device (a new one unless a.deviceID names one), together with a
+// recording-group sibling that recorded the same hike on another device.
+// The sibling's altitude is the second source that backs the recorded
+// elevation (valuecheck.MetricResult.Uncorroborated), so an impossible
+// elevation is corrected automatically. It reports no totals, so it is no
+// group candidate and no elevation evidence.
+func (e *vtEnv) backedActivity(a vtAct) (id, sibling string) {
+	e.t.Helper()
+	if a.deviceID == "" {
+		a.deviceID = vcDevice(e.t, e.ctx, e.pool, e.user)
+	}
+	id = e.activity(a)
+	sibling = e.activity(vtAct{hike: a.hike, deviceID: vcDevice(e.t, e.ctx, e.pool, e.user)})
+	var groupID string
+	if err := e.pool.QueryRow(e.ctx, `INSERT INTO recording_groups (user_id) VALUES ($1) RETURNING id`, e.user).Scan(&groupID); err != nil {
+		e.t.Fatalf("group: %v", err)
+	}
+	e.exec(`INSERT INTO recording_group_members (group_id, activity_id, is_fused)
+	        SELECT $1, m.id, false FROM unnest($2::uuid[]) AS m(id)`, groupID, []string{id, sibling})
+	return id, sibling
+}
+
 func (e *vtEnv) apply(id string, opt TotalsOptions) TotalsChange {
 	e.t.Helper()
 	ch, err := e.db.ApplyActivityTotals(e.ctx, id, opt)
@@ -431,8 +454,10 @@ func TestApplyActivityTotals_Selection(t *testing.T) {
 	})
 
 	t.Run("elevation and moving time auto decisions", func(t *testing.T) {
-		id := e.activity(vtAct{})
-		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain/3, ref.Loss/3, ref.Moving/3)})
+		// A sibling backs the recorded elevation; a moving time above the
+		// elapsed time is impossible in itself.
+		id, _ := e.backedActivity(vtAct{})
+		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain/3, ref.Loss/3, float64(vtDefaultHike().DurationS)+600)})
 		rows, c := e.rows(id), e.cols(id)
 		if vtDecision(rows[valuecheck.MetricElevation]) != "auto/recording" || vtDecision(rows[valuecheck.MetricMovingTime]) != "auto/recording" {
 			t.Fatalf("decisions: %s %s", vtDecision(rows[valuecheck.MetricElevation]), vtDecision(rows[valuecheck.MetricMovingTime]))
@@ -448,6 +473,41 @@ func TestApplyActivityTotals_Selection(t *testing.T) {
 			t.Fatalf("elevation loss values %v %v", e2.FileLossValue, e2.AppliedLossValue)
 		}
 	})
+
+	t.Run("a backed elevation decision goes with its second source", func(t *testing.T) {
+		// The partner backs the recorded elevation. Once the group is
+		// dissolved, nothing does: the next check removes the automatic or
+		// device-rule decision and leaves the hint open.
+		for _, tc := range []struct {
+			name   string
+			strict bool
+			want   string
+		}{
+			{"auto", false, "auto/recording"},
+			{"device rule", true, "device_rule/recording"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dev := vcDevice(t, e.ctx, e.pool, e.user)
+				if tc.strict {
+					e.setRule(dev, valuecheck.MetricElevation, valuecheck.PolicyStrict)
+				}
+				id, _ := e.backedActivity(vtAct{deviceID: dev})
+				e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain/3, ref.Loss/3, ref.Moving)})
+				if el := e.rows(id)[valuecheck.MetricElevation]; vtDecision(el) != tc.want || el.Verdict != valuecheck.VerdictImpossible {
+					t.Fatalf("setup: %s %s", vtDecision(el), el.Verdict)
+				}
+				e.exec(`DELETE FROM recording_groups WHERE id = (SELECT group_id FROM recording_group_members WHERE activity_id = $1)`, id)
+				e.apply(id, TotalsOptions{})
+				el, c := e.rows(id)[valuecheck.MetricElevation], e.cols(id)
+				if el.Decision != nil || el.Verdict != valuecheck.VerdictImpossibleUnverified || el.ReviewState != valueReviewOpen {
+					t.Fatalf("after dissolving: %s %s %q", vtDecision(el), el.Verdict, el.ReviewState)
+				}
+				if !vtNear(c.ElevationGainM, ref.Gain/3) || !vtNear(c.ElevationLossM, ref.Loss/3) || c.ElevationSource == "recording" {
+					t.Fatalf("elevation columns %v %v %q", c.ElevationGainM, c.ElevationLossM, c.ElevationSource)
+				}
+			})
+		}
+	})
 }
 
 // --- re-import, fill-missing, skip check -----------------------------------
@@ -459,7 +519,7 @@ func TestApplyActivityTotals_FileMerge(t *testing.T) {
 	t.Run("replaced file drops auto and device_rule, keeps user", func(t *testing.T) {
 		dev := vcDevice(t, e.ctx, e.pool, e.user)
 		e.setRule(dev, valuecheck.MetricElevation, valuecheck.PolicyStrict)
-		id := e.activity(vtAct{deviceID: dev})
+		id, _ := e.backedActivity(vtAct{deviceID: dev})
 		e.apply(id, TotalsOptions{File: vtFile(ref.GPS*0.5, ref.Gain/3, ref.Loss/3, ref.Moving/3)})
 		e.apply(id, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricMovingTime, Source: valuecheck.SourceFile}})
 		rows := e.rows(id)
@@ -556,9 +616,10 @@ func TestApplyActivityTotals_FileMerge(t *testing.T) {
 		if m2 := e.rows(id)[valuecheck.MetricMovingTime]; m2.Verdict != valuecheck.VerdictUnknown || m2.Version != m.Version {
 			t.Fatalf("re-evaluation: %s v%d", m2.Verdict, m2.Version)
 		}
-		// A real moving time from a new file clears the flag.
+		// A real moving time from a new file clears the flag (checked: a
+		// hint, without a second source).
 		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain, ref.Loss, ref.Moving/3)})
-		if m3 := e.rows(id)[valuecheck.MetricMovingTime]; m3.Verdict != valuecheck.VerdictImpossible || m3.ReasonParams[valueParamFileElapsedFallback] != 0 {
+		if m3 := e.rows(id)[valuecheck.MetricMovingTime]; m3.Verdict != valuecheck.VerdictImpossibleUnverified || m3.ReasonParams[valueParamFileElapsedFallback] != 0 {
 			t.Fatalf("after new file: %s %v", m3.Verdict, m3.ReasonParams)
 		}
 	})
@@ -810,6 +871,7 @@ func TestApplyActivityTotals_SpeedsAndMirrors(t *testing.T) {
 	t.Run("file distance, recording moving time", func(t *testing.T) {
 		id := e.activity(vtAct{})
 		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain, ref.Loss, ref.Moving/3)})
+		e.apply(id, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricMovingTime, Source: valuecheck.SourceRecording}})
 		c := e.cols(id)
 		if !vtNear(c.AvgSpeedMS, ref.GPS/math.Round(ref.Moving)) || !vtNear(c.MaxSpeedMS, 2.22) || c.DistanceSource != "device" {
 			t.Fatalf("avg %v max %v %q", *c.AvgSpeedMS, *c.MaxSpeedMS, c.DistanceSource)

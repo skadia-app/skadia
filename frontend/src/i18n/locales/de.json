@@ -10436,6 +10436,8 @@
     "pollingStopped": "Status wird nicht mehr automatisch aktualisiert",
     "deviceRule": {
       "offerStrict": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden?",
+      "offerStrictElevation": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden, wenn ein zweiter Beleg sie stützt (ein stillstehender Distanzzähler oder ein weiteres Gerät, das dieselbe Aktivität aufgezeichnet hat)?",
+      "offerStrictMovingTime": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden, wenn ein stillstehender Distanzzähler sie stützt oder die Bewegungszeit länger als die gesamte Aufzeichnung ist?",
       "offerTrust": "Den importierten Werten dieses Geräts künftig vertrauen?",
       "replacesRule": "Damit wird die bestehende Regel des Geräts für diesen Wert ersetzt ({{current}}).",
       "accept": "Regel anlegen",
@@ -10464,7 +10466,7 @@
       },
       "policyHelp": {
         "none": "Folgt der allgemeinen Einstellung für die automatische Korrektur.",
-        "strict": "Korrigiert unmögliche und unplausible Werte automatisch auf die berechnete Quelle, wenn deren Qualität gut ist, auch wenn die automatische Korrektur allgemein ausgeschaltet ist.",
+        "strict": "Korrigiert unmögliche und unplausible Werte automatisch auf die berechnete Quelle, wenn deren Qualität gut ist, auch wenn die automatische Korrektur allgemein ausgeschaltet ist. Höhenmeter und Bewegungszeit nur mit einem zweiten Beleg: einem stillstehenden Distanzzähler oder, bei den Höhenmetern, einem weiteren Gerät, das dieselbe Aktivität aufgezeichnet hat. Eine Bewegungszeit, die länger als die gesamte Aufzeichnung ist, wird auch ohne Beleg korrigiert.",
         "trust": "Korrigiert nichts automatisch und zeigt nur bei unmöglichen Werten einen Hinweis."
       },
       "firmware": "Firmware: <version>{{version}}</version>",
@@ -10477,7 +10479,7 @@
       "title": "Wertprüfung",
       "description": "Prüft Distanz, Höhenmeter und Bewegungszeit importierter Aktivitäten auf unmögliche Werte.",
       "autoCorrection": "Unmögliche Werte automatisch korrigieren",
-      "autoCorrectionHelp": "Ist die Option aus, erscheinen nur Hinweise. Jede Korrektur lässt sich in der Aktivität rückgängig machen.",
+      "autoCorrectionHelp": "Ist die Option aus, erscheinen nur Hinweise. Höhenmeter und Bewegungszeit werden nur mit einem zweiten Beleg korrigiert, etwa einem stillstehenden Distanzzähler; eine Bewegungszeit, die länger als die gesamte Aufzeichnung ist, auch ohne. Jede Korrektur lässt sich in der Aktivität rückgängig machen.",
       "revertAll": "Automatische Korrekturen zurücknehmen",
       "revertAllConfirm": "Alle automatisch korrigierten Werte auf den importierten Wert zurücksetzen? Eigene Entscheidungen und Geräteregeln bleiben erhalten.",
       "revertAllRunning": "Korrekturen werden zurückgenommen …",

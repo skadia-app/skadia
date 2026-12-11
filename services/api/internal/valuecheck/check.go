@@ -177,6 +177,14 @@ type MetricResult struct {
 	ReasonParams map[string]float64 `json:"reason_params,omitempty"`
 	// Rules lists every rule that fired.
 	Rules []RuleHit `json:"rules,omitempty"`
+	// Uncorroborated marks a replacement that rests on this recording
+	// alone where the metric needs a second source (counterBacks): the
+	// elevation, and the moving time unless the file exceeds the elapsed
+	// time. It stays the replacement and the suggestion, but it is never
+	// applied without the user: a hard rule gives impossible_unverified
+	// (finish), and a strict device rule does not apply it (Select).
+	// Always false for the distance and without a replacement.
+	Uncorroborated bool `json:"uncorroborated,omitempty"`
 }
 
 // GPSSummary carries the GPS figures behind the distance result.
@@ -312,12 +320,18 @@ func Check(ci CheckInput) Result {
 			GainBoundM: er.GainBoundM, LossBoundM: er.LossBoundM,
 		}
 	}
-	res.Elevation = checkElevation(ci, elig.Elevation, er, own, span)
+	// A standing distance counter is the second source for the elevation
+	// and the moving time of the same recording (counterBacks). A sensor
+	// distance (hint_only) that stood still points at the sensor, not at
+	// the counting of the device: it backs the moving time only.
+	frozen := hasHit(res.Distance.Rules, RuleDistFrozen)
+	elevFrozen := frozen && elig.Distance.Status == EligibilityChecked
+	res.Elevation = checkElevation(ci, elig.Elevation, er, own, span, elevFrozen)
 
 	mt := RecordingMovingTime(in, d, MovingTimeOptions{
 		PreferDeviceSpeed: ci.Flags.IsIndoor || ci.Flags.IsVirtual,
 	})
-	res.MovingTime = checkMovingTime(ci, elig.MovingTime, mt, gq.Quality)
+	res.MovingTime = checkMovingTime(ci, elig.MovingTime, mt, gq.Quality, frozen)
 	return res
 }
 
@@ -391,7 +405,8 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 	if repl != nil && ci.File.DistanceM != nil {
 		contradicted = distanceContradicted(ci, own, span, *ci.File.DistanceM, repl.Value, d.LiftM)
 	}
-	finish(&m, repl, ci.File.DistanceM != nil, contradicted)
+	// Every distance rule carries its own evidence: no second source.
+	finish(&m, repl, ci.File.DistanceM != nil, contradicted, false)
 	return m
 }
 
@@ -658,7 +673,7 @@ func Fingerprint(in Input, deviceID string) RecordingFingerprint {
 	return fp
 }
 
-func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult, own RecordingFingerprint, span TimeRange) MetricResult {
+func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult, own RecordingFingerprint, span TimeRange, frozen bool) MetricResult {
 	m := MetricResult{
 		Metric: MetricElevation, Eligibility: e, Candidates: []Candidate{},
 		FileValue: ci.File.ElevationGainM, FileLossValue: ci.File.ElevationLossM,
@@ -724,12 +739,91 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult, own 
 		}
 		m.Rules = append(hard, soft...)
 	}
-	contradicted := false
+	contradicted, uncorroborated := false, false
 	if repl != nil {
 		contradicted = elevationContradicted(ci, repl, own, span)
+		uncorroborated = !counterBacks(frozen, fileBelowElevation(ci, repl)) && !elevationCorroborated(ci, er, repl, own, span)
 	}
-	finish(&m, repl, hasFile, contradicted)
+	finish(&m, repl, hasFile, contradicted, uncorroborated)
 	return m
+}
+
+// counterBacks reports whether a standing distance counter (frozen:
+// dist_frozen fired in the same activity) backs a replacement above the
+// file value (below). A counter that stood still while the activity went
+// on missed counts in every total of the recording, so it explains a file
+// value too low, never one too high.
+//
+// The replacement of the elevation and of the moving time is the own
+// recording: a clean-looking but wrong altitude or speed record makes a
+// wrong replacement, and nothing in the recording shows it. Such a
+// replacement is applied without the user (automatically or by a strict
+// device rule) only with a second, independent source: this counter, or
+// for the elevation a counting sibling nearer the replacement
+// (elevationCorroborated). A moving time above the elapsed time
+// (moving_exceeds_elapsed) is impossible in itself and needs none.
+func counterBacks(frozen, below bool) bool {
+	return frozen && below
+}
+
+// fileBelowElevation reports whether every file value present lies below
+// the replacement: the gain, and the loss when the replacement has one
+// (the replacement takes over both, and a standing counter explains no
+// value too high).
+func fileBelowElevation(ci CheckInput, repl *Candidate) bool {
+	g, l := ci.File.ElevationGainM, ci.File.ElevationLossM
+	if repl.LossValue == nil {
+		l = nil
+	}
+	if g == nil && l == nil {
+		return false
+	}
+	return (g == nil || *g < repl.Value) && (l == nil || *l < *repl.LossValue)
+}
+
+// elevationCorroborated reports whether a counting sibling
+// (countingAltitudeSibling) that spans the terrain of the own altitude
+// (sameTerrain) backs the replacement: for every file value present
+// (gain, and loss when the replacement has one) the replacement lies no
+// farther from the sibling's band [recording, loose count] than the file
+// (bandDistance), and on at least one nearer. It is the mirror of
+// elevationContradicted. A sibling inside whose band both values lie, or
+// one whose altitude barely moves while the own one climbs, backs
+// nothing; a group evidence hit (elev_group_evidence) backs the
+// replacement only when its sibling does.
+func elevationCorroborated(ci CheckInput, er ElevationResult, repl *Candidate, own RecordingFingerprint, span TimeRange) bool {
+	g, l := ci.File.ElevationGainM, ci.File.ElevationLossM
+	if repl.LossValue == nil {
+		l = nil
+	}
+	if g == nil && l == nil {
+		return false
+	}
+	for _, s := range ci.Siblings {
+		if !countingAltitudeSibling(own, span, s) || !sameTerrain(er, s.Altitude) {
+			continue
+		}
+		a := s.Altitude
+		nearer, farther := false, false
+		compare := func(file, r, lo, hi float64) {
+			switch df, dr := bandDistance(file, lo, hi), bandDistance(r, lo, hi); {
+			case dr < df:
+				nearer = true
+			case dr > df:
+				farther = true
+			}
+		}
+		if g != nil {
+			compare(*g, repl.Value, a.GainM, a.LooseGainM)
+		}
+		if l != nil {
+			compare(*l, *repl.LossValue, a.LossM, a.LooseLossM)
+		}
+		if nearer && !farther {
+			return true
+		}
+	}
+	return false
 }
 
 // confirmedGainBand returns the gain band [recording, file] of a sibling
@@ -958,7 +1052,7 @@ func elevBandParams(file, strict, loose float64) map[string]float64 {
 	return p
 }
 
-func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq Quality) MetricResult {
+func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq Quality, frozen bool) MetricResult {
 	m := MetricResult{Metric: MetricMovingTime, Eligibility: e, FileValue: ci.File.MovingTimeS, Candidates: []Candidate{}}
 	var repl *Candidate
 	// A moving time of zero (a device speed that never exceeds
@@ -1000,8 +1094,18 @@ func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq
 		}
 		m.Rules = append(hard, soft...)
 	}
-	finish(&m, repl, ci.File.MovingTimeS != nil, false)
+	// The recording moving time has no sibling to back it: only a standing
+	// counter (counterBacks) or a file above the elapsed time.
+	uncorroborated := false
+	if repl != nil && ci.File.MovingTimeS != nil {
+		uncorroborated = !hasHit(m.Rules, RuleMovingExceedsElapsed) && !counterBacks(frozen, *ci.File.MovingTimeS < repl.Value)
+	}
+	finish(&m, repl, ci.File.MovingTimeS != nil, false, uncorroborated)
 	return m
+}
+
+func hasHit(hits []RuleHit, r RuleCode) bool {
+	return slices.ContainsFunc(hits, func(h RuleHit) bool { return h.Rule == r })
 }
 
 // movingTimeIsElapsed reports whether the file moving time only repeats the
@@ -1027,13 +1131,16 @@ func elapsedOf(ci CheckInput) (float64, bool) {
 // finish sets the replacement, the verdict and the leading reason. A
 // replacement the recording group contradicts (a counting sibling lies
 // nearer the file value) is no replacement: it is not taken automatically,
-// and a hard rule then gives impossible_unverified.
-func finish(m *MetricResult, repl *Candidate, hasFile, contradicted bool) {
+// and a hard rule then gives impossible_unverified. An uncorroborated
+// replacement (MetricResult.Uncorroborated) stays the replacement, but a
+// hard rule gives impossible_unverified as well.
+func finish(m *MetricResult, repl *Candidate, hasFile, contradicted, uncorroborated bool) {
 	good := repl != nil && repl.Quality.Tier == TierGood && !contradicted
 	if good {
 		m.Replacement = repl.Source
+		m.Uncorroborated = uncorroborated
 	}
-	m.Verdict = verdictFor(m.Eligibility, hasFile, m.Rules, good)
+	m.Verdict = verdictFor(m.Eligibility, hasFile, m.Rules, good && !m.Uncorroborated)
 	if m.Verdict == VerdictUnknown || m.Verdict == VerdictPlausible || len(m.Rules) == 0 {
 		return
 	}

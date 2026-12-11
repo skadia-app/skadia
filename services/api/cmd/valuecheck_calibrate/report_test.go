@@ -118,6 +118,24 @@ func TestFormatResult(t *testing.T) {
 	if out != formatResult("id-1", r) {
 		t.Error("formatting must be deterministic")
 	}
+
+	// The missing second source is shown only with a finding.
+	checked := valuecheck.MetricEligibility{Status: valuecheck.EligibilityChecked}
+	r.Elevation = valuecheck.MetricResult{
+		Metric: valuecheck.MetricElevation, Verdict: valuecheck.VerdictPlausible, Eligibility: checked,
+		Replacement: valuecheck.SourceRecording, Uncorroborated: true,
+	}
+	r.MovingTime = valuecheck.MetricResult{
+		Metric: valuecheck.MetricMovingTime, Verdict: valuecheck.VerdictImpossibleUnverified, Eligibility: checked,
+		Replacement: valuecheck.SourceRecording, Uncorroborated: true,
+	}
+	out = formatResult("id-1", r)
+	if want := "elevation: verdict=plausible eligibility=checked replacement=recording\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+	if want := "moving_time: verdict=impossible_unverified eligibility=checked replacement=recording uncorroborated\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
 }
 
 func TestDeviceLabel(t *testing.T) {

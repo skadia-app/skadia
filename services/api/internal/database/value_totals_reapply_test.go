@@ -83,7 +83,8 @@ func TestValueRecheck_LiftRejectAndRestore(t *testing.T) {
 	e := newRecheckEnv(t)
 	e.setSwitch(true)
 	ref := vtReference(t, vtDefaultHike())
-	id := e.activity(vtAct{})
+	// A sibling backs the recorded elevation once the lift is gone.
+	id, _ := e.backedActivity(vtAct{})
 
 	// A lift over the whole climb removes the recorded ascent from the check.
 	var liftID string

@@ -10436,6 +10436,8 @@
     "pollingStopped": "The status is no longer updated automatically",
     "deviceRule": {
       "offerStrict": "Apply this correction to all future activities from this device?",
+      "offerStrictElevation": "Apply this correction to all future activities from this device when a second source backs it (a distance counter that stood still or another device that recorded the same activity)?",
+      "offerStrictMovingTime": "Apply this correction to all future activities from this device when a distance counter that stood still backs it or the moving time is longer than the whole recording?",
       "offerTrust": "Trust the imported values of this device from now on?",
       "replacesRule": "This replaces the device's current rule for this value ({{current}}).",
       "accept": "Create rule",
@@ -10464,7 +10466,7 @@
       },
       "policyHelp": {
         "none": "Follows the general setting for automatic correction.",
-        "strict": "Corrects impossible and implausible values automatically to the computed source when its quality is good, even if automatic correction is switched off in general.",
+        "strict": "Corrects impossible and implausible values automatically to the computed source when its quality is good, even if automatic correction is switched off in general. Elevation and moving time only with a second source: a distance counter that stood still or, for elevation, another device that recorded the same activity. A moving time longer than the whole recording is corrected without one.",
         "trust": "Corrects nothing automatically and only shows a hint for impossible values."
       },
       "firmware": "Firmware: <version>{{version}}</version>",
@@ -10477,7 +10479,7 @@
       "title": "Value check",
       "description": "Checks distance, elevation and moving time of imported activities for impossible values.",
       "autoCorrection": "Correct impossible values automatically",
-      "autoCorrectionHelp": "If this is off, only hints appear. Every correction can be undone in the activity.",
+      "autoCorrectionHelp": "If this is off, only hints appear. Elevation and moving time are corrected only with a second source, such as a distance counter that stood still; a moving time longer than the whole recording also without one. Every correction can be undone in the activity.",
       "revertAll": "Undo automatic corrections",
       "revertAllConfirm": "Reset all automatically corrected values to the imported value? Your own decisions and device rules are kept.",
       "revertAllRunning": "Undoing corrections …",
