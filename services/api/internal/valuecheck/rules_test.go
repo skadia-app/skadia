@@ -200,3 +200,58 @@ func TestSameSpan(t *testing.T) {
 		})
 	}
 }
+
+// TestSoftDiffersAllSameSide: with unknown lift inclusion the file is
+// compared with the GPS distance with and without lifts. A file between
+// them is the open lift question (§6.3), no hint; only a file beyond the
+// margin on the same side of both references is.
+func TestSoftDiffersAllSameSide(t *testing.T) {
+	const gross, lift = 30000.0, 8000.0 // net 22 000 m
+	refs := distanceRefs(gross, lift, LiftsUnknown)
+	tests := []struct {
+		name string
+		file float64
+		want bool
+	}{
+		{"between net and gross", 26000, false},
+		{"near the net distance", 22500, false},
+		{"below both", 19500, true},
+		{"above both", 33000, true},
+		{"above both, within the margin of gross", 31000, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := softDiffersAll(tc.file, refs, softDistRel, softDistAbsM); got != tc.want {
+				t.Fatalf("softDiffersAll(%v, %v) = %t, want %t", tc.file, refs, got, tc.want)
+			}
+		})
+	}
+	// The own band reads the same: a file between the readings agrees.
+	ci := CheckInput{LiftInclusion: LiftsUnknown}
+	d := DistanceResult{TotalM: gross, LooseM: gross, LiftM: lift}
+	if !distanceInBand(ci, 26000, d) || distanceInBand(ci, 19500, d) {
+		t.Fatalf("distanceInBand: between %t, below %t; want true, false", distanceInBand(ci, 26000, d), distanceInBand(ci, 19500, d))
+	}
+	if softDiffersAll(19500, nil, softDistRel, softDistAbsM) {
+		t.Fatal("no reference must never fire")
+	}
+
+	// The recording-group evidence reads a partner the same way: a file
+	// between the partner's distance without and with the own lift
+	// distance is no evidence, a file below both is.
+	t0 := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
+	span := TimeRange{Start: t0, End: t0.Add(4 * time.Hour)}
+	partner := Sibling{
+		ActivityID: "b", GPSDistanceM: gross, GPSLooseM: gross, GPSQuality: TierGood,
+		Recording: RecordingFingerprint{DeviceID: "dev-b"}, Span: span,
+	}
+	ci.Siblings = []Sibling{partner}
+	own := RecordingFingerprint{DeviceID: "dev-a"}
+	if hits := siblingEvidence(ci, own, span, 26000, TierFair, lift); len(hits) != 0 {
+		t.Fatalf("file between the partner's readings: %+v, want no evidence", hits)
+	}
+	hits := siblingEvidence(ci, own, span, 19500, TierFair, lift)
+	if len(hits) != 1 || hits[0].Rule != RuleDistGroupEvidence || hits[0].SourceActivityID != "b" {
+		t.Fatalf("file below the partner's readings: %+v, want dist_group_evidence from b", hits)
+	}
+}
