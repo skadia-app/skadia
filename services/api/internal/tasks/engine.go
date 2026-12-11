@@ -275,7 +275,8 @@ type Engine struct {
 
 	hbMu   sync.Mutex
 	hbConn *pgx.Conn
-	// hbFault makes every heartbeat-connection statement fail (tests).
+	// hbFault makes every heartbeat statement fail, on the heartbeat
+	// connection and through the pool (tests).
 	hbFault atomic.Bool
 
 	instMu        sync.Mutex
