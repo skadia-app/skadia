@@ -262,7 +262,7 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 		// row running on purpose, for a peer or the next start to take over.
 		if r.cancellable && !local[r.id] && !e.closing.Load() {
 			if e.prevMissingHas(r.id) {
-				if e.resumeOwn(r) {
+				if e.resumeOwn(ctx, r) {
 					continue
 				}
 				slog.Warn("tasks: own running job has no code behind it, ending it", "job_id", r.id, "job_type", r.jobType)
@@ -295,13 +295,34 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 // when the heartbeat recovers before the lease ends no peer takes it over.
 // The row is already this worker's, so it is resumed here. A job an admin
 // asked to cancel is not resumed.
-func (e *Engine) resumeOwn(r ownRow) bool {
+//
+// It reports whether the row needs nothing more from the caller. Before
+// resuming, the row is claimed with a conditional update that bumps
+// updated_at: a peer's reaper that listed the row as an orphan at the same
+// time then no longer matches it in takeOver, and when the peer committed
+// first, this claim matches no row and nothing is resumed here (the row is
+// the peer's now, or ended, or has a cancel request the next heartbeat
+// acts on).
+func (e *Engine) resumeOwn(ctx context.Context, r ownRow) bool {
 	if r.taskKey != nil || r.cancelReq || e.hooks.Resumable == nil || e.hooks.Resume == nil {
 		return false
 	}
 	job := LegacyJob{ID: r.id, UserID: r.userID, JobType: r.jobType, StartedAt: r.startedAt, Metadata: r.metadata}
 	if !e.hooks.Resumable(job) {
 		return false
+	}
+	cctx, cancel := e.stmtCtx(ctx)
+	tag, err := e.pool.Exec(cctx, `
+		UPDATE background_jobs SET updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running' AND cancel_requested_at IS NULL`,
+		r.id, e.cfg.WorkerID)
+	cancel()
+	if err != nil {
+		slog.Warn("tasks: claiming own job for resume failed", "job_id", r.id, "error", err)
+		return true // the next heartbeats try again
+	}
+	if tag.RowsAffected() == 0 {
+		return true
 	}
 	slog.Info("tasks: resuming own job that lost its code", "job_id", r.id, "job_type", r.jobType)
 	e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()

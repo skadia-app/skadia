@@ -146,6 +146,9 @@ type orphanRow struct {
 	// cancelReq marks a row an admin asked to cancel: it is ended as
 	// cancelled, never taken over or resumed.
 	cancelReq bool
+	// updatedAt is the row's updated_at as listed: a takeover applies only
+	// to the row version it judged.
+	updatedAt *time.Time
 }
 
 // ReapOnce runs one reaper pass (§4.7) if this instance's heartbeat has
@@ -193,32 +196,9 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 // because their lease decides which process runs them and any process
 // claims one whose lease is absent or expired, are never touched.
 func (e *Engine) reapJobs(ctx context.Context) {
-	sctx, cancel := e.stmtCtx(ctx)
-	rows, err := e.pool.Query(sctx, `
-		SELECT j.id::text, j.user_id, j.job_type, j.task_key, COALESCE(j.metadata ? 'shutdown_at', false),
-		       j.started_at, j.metadata, j.worker_id, w.worker_id IS NULL,
-		       COALESCE(w.heartbeat_at <= now() - make_interval(secs => $3), true),
-		       j.cancel_requested_at IS NOT NULL
-		  FROM background_jobs j
-		  LEFT JOIN task_workers w ON w.worker_id = j.worker_id
-		 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
-		   AND (w.worker_id IS NULL OR w.heartbeat_at <= now() - make_interval(secs => $2))
-		 ORDER BY j.started_at`,
-		e.cfg.WorkerID, e.leaseSeconds(), e.t.TakeoverAfter.Seconds())
+	orphans, err := e.listOrphans(ctx)
 	if err != nil {
-		cancel()
 		slog.Warn("tasks: reaper: listing orphans failed", "error", err)
-		return
-	}
-	orphans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (orphanRow, error) {
-		var o orphanRow
-		err := r.Scan(&o.id, &o.userID, &o.jobType, &o.taskKey, &o.shutdownMark, &o.startedAt, &o.metadata,
-			&o.worker, &o.noWorkerRow, &o.deadLong, &o.cancelReq)
-		return o, err
-	})
-	cancel()
-	if err != nil {
-		slog.Warn("tasks: reaper: reading orphans failed", "error", err)
 		return
 	}
 	for _, o := range orphans {
@@ -227,6 +207,33 @@ func (e *Engine) reapJobs(ctx context.Context) {
 		}
 		e.endOrphan(ctx, o, true)
 	}
+}
+
+// listOrphans lists the running background_jobs rows of other workers that
+// are not alive.
+func (e *Engine) listOrphans(ctx context.Context) ([]orphanRow, error) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	rows, err := e.pool.Query(sctx, `
+		SELECT j.id::text, j.user_id, j.job_type, j.task_key, COALESCE(j.metadata ? 'shutdown_at', false),
+		       j.started_at, j.metadata, j.worker_id, w.worker_id IS NULL,
+		       COALESCE(w.heartbeat_at <= now() - make_interval(secs => $3), true),
+		       j.cancel_requested_at IS NOT NULL, j.updated_at
+		  FROM background_jobs j
+		  LEFT JOIN task_workers w ON w.worker_id = j.worker_id
+		 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
+		   AND (w.worker_id IS NULL OR w.heartbeat_at <= now() - make_interval(secs => $2))
+		 ORDER BY j.started_at`,
+		e.cfg.WorkerID, e.leaseSeconds(), e.t.TakeoverAfter.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (orphanRow, error) {
+		var o orphanRow
+		err := r.Scan(&o.id, &o.userID, &o.jobType, &o.taskKey, &o.shutdownMark, &o.startedAt, &o.metadata,
+			&o.worker, &o.noWorkerRow, &o.deadLong, &o.cancelReq, &o.updatedAt)
+		return o, err
+	})
 }
 
 // endOrphan ends a running row whose code is gone: an engine run through
@@ -308,13 +315,21 @@ func (e *Engine) taskWorkerAlive(ctx context.Context) (bool, error) {
 // takeOver moves a resumable orphan to this worker and starts its resume
 // function after the commit. A cancel request that arrived after the
 // orphan was listed leaves the row to the next pass, which ends it.
+//
+// The update applies only to the row version the reaper listed
+// (updated_at): the owner, whose heartbeat may recover at the same
+// moment, claims the row in resumeOwn by bumping updated_at first. Under
+// READ COMMITTED an update that waited for the other one's row lock
+// re-checks its conditions on the new row version, so whichever commits
+// first wins and the other matches no row.
 func (e *Engine) takeOver(ctx context.Context, o orphanRow, job LegacyJob) {
 	cctx, cancel := e.stmtCtx(ctx)
 	var id string
 	err := e.pool.QueryRow(cctx, `
 		UPDATE background_jobs SET worker_id = $3, updated_at = now()
 		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running' AND cancel_requested_at IS NULL
-		RETURNING id::text`, o.id, o.worker, e.cfg.WorkerID).Scan(&id)
+		   AND updated_at IS NOT DISTINCT FROM $4
+		RETURNING id::text`, o.id, o.worker, e.cfg.WorkerID, o.updatedAt).Scan(&id)
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
