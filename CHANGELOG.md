@@ -31,6 +31,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The chat wait notice no longer calls the model local when a cloud provider is configured. A rate-limited or overloaded model provider, a rejected API key, and a rejected request now each get their own message instead of one generic error (#251).
 - A chat answer no longer runs a tool call that the model returns in its last step, in which no tools are offered.
+- Long activities recorded by two devices at the same time now appear in the fusion queue; before, many such recordings longer than about 30 km were missed. Only recordings that cover each other are grouped automatically; a recording of just part of the route appears only as a suggestion in the fusion queue, where you decide.
 
 ## 2026-12-07
 

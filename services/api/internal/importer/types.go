@@ -22,8 +22,12 @@ type DuplicateMatch struct {
 
 // FusionCandidate ist ein unsicheres Duplikat (Tier-2, zwei verschiedene Geräte).
 type FusionCandidate struct {
-	ActivityIDA    string
-	ActivityIDB    string
+	ActivityIDA string
+	ActivityIDB string
+	// OverlapPercent is the mutual route coverage min(A→B, B→A) in percent.
+	// It can lie below the candidate threshold: a pair qualifies when either
+	// track covers the other, but only mutually covering pairs are grouped
+	// automatically.
 	OverlapPercent float64
 	FieldRichnessA int
 	FieldRichnessB int

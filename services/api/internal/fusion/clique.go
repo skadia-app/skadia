@@ -29,6 +29,10 @@ func pairKey(a, b string) string {
 //     - Eines in Clique → prüfen ob das andere passt (Overlap mit ALLEN Mitgliedern ≥ threshold) → hinzufügen oder überspringen
 //     - Keines in Clique → neue Clique {A, B} erstellen
 //  4. Liste der Cliquen zurückgeben
+//
+// OverlapPercent is the mutual route coverage of a pair, so a partial
+// recording (a short track inside a long one) stays below the threshold and
+// neither starts a clique nor joins one.
 func BuildCliques(pairs []model.PairData, threshold float64) []Clique {
 	// 1. Overlap-Lookup aufbauen
 	overlapMap := make(map[string]float64, len(pairs))
