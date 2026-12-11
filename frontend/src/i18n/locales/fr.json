@@ -10436,6 +10436,8 @@
     "pollingStopped": "L'état n'est plus actualisé automatiquement",
     "deviceRule": {
       "offerStrict": "Appliquer cette correction à toutes les activités à venir de cet appareil ?",
+      "offerStrictElevation": "Appliquer cette correction à toutes les activités à venir de cet appareil lorsqu'une seconde source la confirme (un compteur de distance resté figé ou un autre appareil ayant enregistré la même activité) ?",
+      "offerStrictMovingTime": "Appliquer cette correction à toutes les activités à venir de cet appareil lorsqu'un compteur de distance resté figé la confirme ou que le temps en mouvement dépasse la durée totale de l'enregistrement ?",
       "offerTrust": "Faire désormais confiance aux valeurs importées de cet appareil ?",
       "replacesRule": "Cela remplace la règle actuelle de l'appareil pour cette valeur ({{current}}).",
       "accept": "Créer la règle",
@@ -10464,7 +10466,7 @@
       },
       "policyHelp": {
         "none": "Suit le réglage général de la correction automatique.",
-        "strict": "Corrige automatiquement les valeurs impossibles et peu plausibles vers la source calculée si sa qualité est bonne, même si la correction automatique est désactivée en général.",
+        "strict": "Corrige automatiquement les valeurs impossibles et peu plausibles vers la source calculée si sa qualité est bonne, même si la correction automatique est désactivée en général. Le dénivelé et le temps en mouvement seulement avec une seconde source : un compteur de distance resté figé ou, pour le dénivelé, un autre appareil ayant enregistré la même activité. Un temps en mouvement qui dépasse la durée totale de l'enregistrement est corrigé même sans seconde source.",
         "trust": "Ne corrige rien automatiquement et n'affiche une remarque que pour les valeurs impossibles."
       },
       "firmware": "Firmware : <version>{{version}}</version>",
@@ -10477,7 +10479,7 @@
       "title": "Vérification des valeurs",
       "description": "Vérifie la distance, le dénivelé et le temps en mouvement des activités importées pour détecter des valeurs impossibles.",
       "autoCorrection": "Corriger automatiquement les valeurs impossibles",
-      "autoCorrectionHelp": "Si l'option est désactivée, seules des remarques apparaissent. Chaque correction peut être annulée dans l'activité.",
+      "autoCorrectionHelp": "Si l'option est désactivée, seules des remarques apparaissent. Le dénivelé et le temps en mouvement ne sont corrigés qu'avec une seconde source, par exemple un compteur de distance resté figé ; un temps en mouvement qui dépasse la durée totale de l'enregistrement l'est même sans. Chaque correction peut être annulée dans l'activité.",
       "revertAll": "Annuler les corrections automatiques",
       "revertAllConfirm": "Rétablir toutes les valeurs corrigées automatiquement à la valeur importée ? Tes propres décisions et les règles d'appareil sont conservées.",
       "revertAllRunning": "Annulation des corrections …",

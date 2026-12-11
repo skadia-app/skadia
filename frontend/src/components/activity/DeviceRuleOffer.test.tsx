@@ -1,10 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
-import type { DeviceValueRule, ValueJob } from '@/api/valueCheck'
+import type { DeviceValueRule, ValueJob, ValueMetricName, ValuePolicy } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 
 const mocks = vi.hoisted(() => ({
@@ -92,11 +92,11 @@ async function advance(ms: number) {
   }
 }
 
-function renderOffer(onDismiss = vi.fn()) {
+function renderOffer(onDismiss = vi.fn(), metric: ValueMetricName = 'distance', policy: ValuePolicy = 'strict') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
-      <DeviceRuleOffer deviceId={DEVICE_ID} metric="distance" policy="strict" onDismiss={onDismiss} />
+      <DeviceRuleOffer deviceId={DEVICE_ID} metric={metric} policy={policy} onDismiss={onDismiss} />
     </QueryClientProvider>,
   )
   return onDismiss
@@ -121,6 +121,26 @@ afterEach(() => {
 })
 
 describe('DeviceRuleOffer', () => {
+  it('the strict offer names the second source for elevation and moving time', async () => {
+    const cases: [ValueMetricName, string][] = [
+      ['distance', 'Apply this correction to all future activities from this device?'],
+      [
+        'elevation',
+        'Apply this correction to all future activities from this device when a second source backs it (a distance counter that stood still or another device that recorded the same activity)?',
+      ],
+      [
+        'moving_time',
+        'Apply this correction to all future activities from this device when a distance counter that stood still backs it or the moving time is longer than the whole recording?',
+      ],
+    ]
+    for (const [metric, text] of cases) {
+      renderOffer(vi.fn(), metric)
+      await advance(0)
+      expect(screen.getByText(text)).toBeInTheDocument()
+      cleanup()
+    }
+  })
+
   it('a busy slot reports next to the offer; the dialog stays closed when the other job ends', async () => {
     server.dryRun = new ApiError(409, '', { code: 'already_running', job_id: 'other-1' })
     server.jobs['other-1'] = [job('other-1'), job('other-1', { status: 'completed' })]

@@ -135,17 +135,20 @@ func TestCheckReplacementContradictedByGroup(t *testing.T) {
 			name    string
 			sibs    []Sibling
 			verdict Verdict
+			repl    bool
 		}{
-			{"no sibling", nil, VerdictImpossible},
-			{"sibling confirms the recording", []Sibling{agree}, VerdictImpossible},
+			// Without a sibling (and without a standing counter) nothing
+			// backs the recording: a hint with the recording as suggestion.
+			{"no sibling", nil, VerdictImpossibleUnverified, true},
+			{"sibling confirms the recording", []Sibling{agree}, VerdictImpossible, true},
 			// One sibling agrees with the recording, so the altitude is not
 			// in conflict with the group; another one agrees with the file,
 			// so the replacement is not confirmed.
-			{"a sibling is nearer the file", []Sibling{agree, withFile}, VerdictImpossibleUnverified},
-			{"a fair sibling near the file does not count", []Sibling{agree, altSibling("c", span, file, file, TierFair, false)}, VerdictImpossible},
-			// Nearer the file loss only: the gain, which the hard rule
-			// judged, still confirms the replacement.
-			{"a sibling nearer the file loss only", []Sibling{lossOnly}, VerdictImpossible},
+			{"a sibling is nearer the file", []Sibling{agree, withFile}, VerdictImpossibleUnverified, false},
+			{"a fair sibling near the file does not count", []Sibling{agree, altSibling("c", span, file, file, TierFair, false)}, VerdictImpossible, true},
+			// Nearer the file loss only and nearer the replacement on the
+			// gain: it neither contradicts nor backs the replacement.
+			{"a sibling nearer the file loss only", []Sibling{lossOnly}, VerdictImpossibleUnverified, true},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
@@ -158,8 +161,11 @@ func TestCheckReplacementContradictedByGroup(t *testing.T) {
 				if e.Verdict != tc.verdict || e.ReasonCode != RuleElevGain {
 					t.Fatalf("elevation %s/%s, want %s/%s; rules %+v", e.Verdict, e.ReasonCode, tc.verdict, RuleElevGain, e.Rules)
 				}
-				if wantRepl := tc.verdict == VerdictImpossible; (e.Replacement != "") != wantRepl {
-					t.Fatalf("replacement %q, want set %t", e.Replacement, wantRepl)
+				if (e.Replacement != "") != tc.repl {
+					t.Fatalf("replacement %q, want set %t", e.Replacement, tc.repl)
+				}
+				if wantUncorr := tc.repl && tc.verdict != VerdictImpossible; e.Uncorroborated != wantUncorr {
+					t.Fatalf("uncorroborated %t, want %t", e.Uncorroborated, wantUncorr)
 				}
 			})
 		}
@@ -254,8 +260,10 @@ func TestAltitudeCoverage(t *testing.T) {
 				if res.Elevation.Verdict == VerdictImpossible || res.Elevation.Verdict == VerdictImpossibleUnverified {
 					t.Fatalf("hard rule on partly covered altitude: %s %+v", res.Elevation.Verdict, res.Elevation.Rules)
 				}
-			} else if res.Elevation.Verdict != VerdictImpossible {
-				t.Fatalf("elevation %s, want impossible on fully covered altitude", res.Elevation.Verdict)
+			} else if e := res.Elevation; !hasRule(e, RuleElevGain) || e.Replacement != SourceRecording {
+				// Without a second source the hard rule gives a hint
+				// (TestCheckSecondSource); here only that it fires.
+				t.Fatalf("elevation %s replacement %q rules %+v, want the hard rule with the recording on fully covered altitude", e.Verdict, e.Replacement, e.Rules)
 			}
 		})
 	}

@@ -103,8 +103,9 @@ func TestCheckElevationWithinDrift(t *testing.T) {
 			if got := hasRule(e, RuleElevGain); got != tc.hard {
 				t.Fatalf("elev_gain = %v, want %v (bound %.1f, rules %+v)", got, tc.hard, res.Altitude.GainBoundM, e.Rules)
 			}
-			if tc.hard && (e.Verdict != VerdictImpossible || e.ReasonParams[ParamElevBound] != res.Altitude.GainBoundM) {
-				t.Fatalf("elevation = %s params %v, want impossible with the bound", e.Verdict, e.ReasonParams)
+			// Without a second source the hard rule gives a hint.
+			if tc.hard && (e.Verdict != VerdictImpossibleUnverified || e.ReasonParams[ParamElevBound] != res.Altitude.GainBoundM) {
+				t.Fatalf("elevation = %s params %v, want impossible_unverified with the bound", e.Verdict, e.ReasonParams)
 			}
 		})
 	}

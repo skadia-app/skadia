@@ -299,6 +299,10 @@ func formatResult(id string, r valuecheck.Result) string {
 		if m.Replacement != "" {
 			fmt.Fprintf(&b, " replacement=%s", m.Replacement)
 		}
+		// Without a finding the missing second source changes nothing.
+		if m.Uncorroborated && m.Verdict != valuecheck.VerdictPlausible {
+			b.WriteString(" uncorroborated")
+		}
 		if m.ReasonCode != "" {
 			fmt.Fprintf(&b, " reason=%s%s", m.ReasonCode, formatParams(m.ReasonParams))
 		}

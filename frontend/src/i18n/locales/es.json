@@ -10436,6 +10436,8 @@
     "pollingStopped": "El estado ya no se actualiza automáticamente",
     "deviceRule": {
       "offerStrict": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo?",
+      "offerStrictElevation": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo cuando una segunda fuente la respalde (un contador de distancia que se quedó parado u otro dispositivo que grabó la misma actividad)?",
+      "offerStrictMovingTime": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo cuando la respalde un contador de distancia que se quedó parado o el tiempo en movimiento supere la duración total de la grabación?",
       "offerTrust": "¿Confiar a partir de ahora en los valores importados de este dispositivo?",
       "replacesRule": "Esto sustituye la regla actual del dispositivo para este valor ({{current}}).",
       "accept": "Crear regla",
@@ -10464,7 +10466,7 @@
       },
       "policyHelp": {
         "none": "Sigue el ajuste general de la corrección automática.",
-        "strict": "Corrige automáticamente los valores imposibles y poco plausibles con la fuente calculada si su calidad es buena, aunque la corrección automática esté desactivada en general.",
+        "strict": "Corrige automáticamente los valores imposibles y poco plausibles con la fuente calculada si su calidad es buena, aunque la corrección automática esté desactivada en general. El desnivel y el tiempo en movimiento solo con una segunda fuente: un contador de distancia que se quedó parado o, para el desnivel, otro dispositivo que grabó la misma actividad. Un tiempo en movimiento que supera la duración total de la grabación se corrige incluso sin segunda fuente.",
         "trust": "No corrige nada automáticamente y solo muestra un aviso para valores imposibles."
       },
       "firmware": "Firmware: <version>{{version}}</version>",
@@ -10477,7 +10479,7 @@
       "title": "Comprobación de valores",
       "description": "Comprueba la distancia, el desnivel y el tiempo en movimiento de las actividades importadas en busca de valores imposibles.",
       "autoCorrection": "Corregir automáticamente los valores imposibles",
-      "autoCorrectionHelp": "Si la opción está desactivada, solo aparecen avisos. Cada corrección se puede deshacer en la actividad.",
+      "autoCorrectionHelp": "Si la opción está desactivada, solo aparecen avisos. El desnivel y el tiempo en movimiento solo se corrigen con una segunda fuente, por ejemplo un contador de distancia que se quedó parado; un tiempo en movimiento que supera la duración total de la grabación, también sin ella. Cada corrección se puede deshacer en la actividad.",
       "revertAll": "Deshacer las correcciones automáticas",
       "revertAllConfirm": "¿Restablecer todos los valores corregidos automáticamente al valor importado? Tus propias decisiones y las reglas de dispositivo se conservan.",
       "revertAllRunning": "Deshaciendo correcciones …",

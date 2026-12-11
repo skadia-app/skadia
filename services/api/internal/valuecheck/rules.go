@@ -11,10 +11,11 @@ type Verdict string
 // Verdicts.
 const (
 	// VerdictImpossible: a hard rule fires and the replacement candidate is
-	// good. Eligible for automatic correction.
+	// good and, where the metric needs one, backed by a second source
+	// (MetricResult.Uncorroborated). Eligible for automatic correction.
 	VerdictImpossible Verdict = "impossible"
 	// VerdictImpossibleUnverified: a hard rule fires but the replacement
-	// is not good (or the metric is hint-only). Hint.
+	// is not good, has no second source, or the metric is hint-only. Hint.
 	VerdictImpossibleUnverified Verdict = "impossible_unverified"
 	// VerdictNotable: a soft rule fires. Hint.
 	VerdictNotable Verdict = "notable"
@@ -382,6 +383,8 @@ func abs(n int) int {
 }
 
 // verdictFor derives the verdict from the rules that fired.
+// replacementGood: the replacement is good, not contradicted and, where
+// the metric needs one, backed by a second source (finish).
 func verdictFor(e MetricEligibility, hasFile bool, hits []RuleHit, replacementGood bool) Verdict {
 	if e.Status == EligibilityUnknown || !hasFile {
 		return VerdictUnknown

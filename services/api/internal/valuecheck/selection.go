@@ -51,6 +51,10 @@ type SelectionInput struct {
 	// whether it is good.
 	Candidate     Source
 	CandidateGood bool
+	// Uncorroborated: the candidate has no second source where the metric
+	// needs one (MetricResult.Uncorroborated); it is never applied without
+	// the user.
+	Uncorroborated bool
 	// GlobalSwitch is the user's switch for automatic corrections.
 	GlobalSwitch bool
 	// HintOnly marks a metric that is never corrected automatically
@@ -106,9 +110,9 @@ type Selection struct {
 //     global switch is on; every other verdict keeps the file value with a
 //     hint.
 //
-// Hint-only metrics never get an automatic or device-rule decision. When
-// the file value applies, an existing automatic or device-rule decision is
-// removed.
+// Hint-only metrics and uncorroborated candidates never get an automatic
+// or device-rule decision. When the file value applies, an existing
+// automatic or device-rule decision is removed.
 func Select(in SelectionInput) Selection {
 	if in.Existing != nil && in.Existing.Origin == OriginUser {
 		return Selection{Action: ActionKeep, Hint: HintNone}
@@ -132,7 +136,7 @@ func Select(in SelectionInput) Selection {
 			return file(HintShown)
 		}
 		return file(HintHidden)
-	case in.HintOnly || !in.CandidateGood || in.Candidate == "":
+	case in.HintOnly || !in.CandidateGood || in.Candidate == "" || in.Uncorroborated:
 		return file(HintShown)
 	case in.Policy == PolicyStrict:
 		if in.Verdict == VerdictImpossible || in.Verdict == VerdictNotable {

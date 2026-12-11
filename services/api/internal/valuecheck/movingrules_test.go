@@ -92,7 +92,9 @@ func TestCheckMovingTimeHintOnlyWhenDeviceCountsLess(t *testing.T) {
 	}{
 		{"device counts more than the recording", 1.6 * rec, VerdictPlausible},
 		{"device counts less than the recording", 0.7 * rec, VerdictNotable},
-		{"device counts less than half", 0.4 * rec, VerdictImpossible},
+		// Without a standing counter the recording is no second source of
+		// its own: a hint (TestCheckSecondSource).
+		{"device counts less than half", 0.4 * rec, VerdictImpossibleUnverified},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

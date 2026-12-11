@@ -103,8 +103,13 @@ func TestCheckHikeBShape(t *testing.T) {
 	if rec == nil || rec.Quality.Tier != TierGood || math.Abs(rec.Value-790) > 20 {
 		t.Fatalf("recording candidate = %+v, want good ≈ 790", rec)
 	}
-	if e.Verdict != VerdictImpossible || e.ReasonCode != RuleElevGain || !hasRule(e, RuleElevLoss) {
-		t.Fatalf("elevation = %s/%s rules %+v, want impossible/%s plus %s", e.Verdict, e.ReasonCode, e.Rules, RuleElevGain, RuleElevLoss)
+	// No standing counter and no sibling back the recording: a hint that
+	// suggests it (TestCheckSecondSource).
+	if e.Verdict != VerdictImpossibleUnverified || e.ReasonCode != RuleElevGain || !hasRule(e, RuleElevLoss) {
+		t.Fatalf("elevation = %s/%s rules %+v, want impossible_unverified/%s plus %s", e.Verdict, e.ReasonCode, e.Rules, RuleElevGain, RuleElevLoss)
+	}
+	if e.Replacement != SourceRecording || !e.Uncorroborated {
+		t.Fatalf("replacement %q uncorroborated %t, want the recording, uncorroborated", e.Replacement, e.Uncorroborated)
 	}
 	if e.ReasonParams[ParamMaxRise] < 780 {
 		t.Fatalf("reason params = %v", e.ReasonParams)

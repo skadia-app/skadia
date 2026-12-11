@@ -1007,11 +1007,12 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 			ex = &valuecheck.Decision{Origin: existing.Origin, Source: existing.Source}
 		}
 		sel := valuecheck.Select(valuecheck.SelectionInput{
-			Existing:      ex,
-			Policy:        policy,
-			Verdict:       mr.Verdict,
-			Candidate:     mr.Replacement,
-			CandidateGood: mr.Replacement != "",
+			Existing:       ex,
+			Policy:         policy,
+			Verdict:        mr.Verdict,
+			Candidate:      mr.Replacement,
+			CandidateGood:  mr.Replacement != "",
+			Uncorroborated: mr.Uncorroborated,
 			// With the switch off no new auto decision is made, but an
 			// existing one stays. A device_rule decision whose rule is
 			// gone counts as auto. A reverted metric gets no new one.

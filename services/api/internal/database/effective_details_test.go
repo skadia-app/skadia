@@ -232,7 +232,8 @@ func TestEffectiveLaps_RecordingElevationAndMovingTime(t *testing.T) {
 	ref := vtReference(t, vtDefaultHike())
 
 	t.Run("elevation", func(t *testing.T) {
-		id := e.activity(vtAct{})
+		// A sibling backs the recorded elevation.
+		id, _ := e.backedActivity(vtAct{})
 		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain/3, ref.Loss/3, ref.Moving)})
 		rows, c := e.rows(id), e.cols(id)
 		if vtDecision(rows[valuecheck.MetricElevation]) != "auto/recording" || rows[valuecheck.MetricDistance].Decision != nil && rows[valuecheck.MetricDistance].Decision.Source != valuecheck.SourceFile {
@@ -286,8 +287,9 @@ func TestEffectiveLaps_RecordingElevationAndMovingTime(t *testing.T) {
 	})
 
 	t.Run("moving time", func(t *testing.T) {
+		// Above the elapsed time the moving time is impossible in itself.
 		id := e.activity(vtAct{})
-		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain, ref.Loss, ref.Moving/3)})
+		e.apply(id, TotalsOptions{File: vtFile(ref.GPS, ref.Gain, ref.Loss, float64(vtDefaultHike().DurationS)+600)})
 		rows, c := e.rows(id), e.cols(id)
 		if vtDecision(rows[valuecheck.MetricMovingTime]) != "auto/recording" || vtDecision(rows[valuecheck.MetricElevation]) == "auto/recording" {
 			t.Fatalf("decisions: moving %s elevation %s", vtDecision(rows[valuecheck.MetricMovingTime]), vtDecision(rows[valuecheck.MetricElevation]))
