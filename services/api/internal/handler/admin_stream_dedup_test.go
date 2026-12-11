@@ -437,8 +437,10 @@ func TestAdminStreamDedup_GenericPlanTrimmedEditedAndDerivedRecompute(t *testing
 	insertRawStreamRow(t, ctx, pool, runActID, trimmedTime, &lat, &lng, &hr, nil)
 	insertRawStreamRow(t, ctx, pool, runActID, trimmedTime, &lat, &lng, &hr, nil)
 
-	// Insert 60s of running dynamics stream rows so BestEfforts + RunningForm execute.
-	for sec := range 60 {
+	// Insert 60 running dynamics stream rows every 20 s (19:40 min inside the
+	// window) so BestEfforts + RunningForm execute on the window rows.
+	for i := range 60 {
+		sec := i * 20
 		ts := base.Add(time.Duration(sec) * time.Second)
 		dist := float64(sec) * 4.0
 		spd := 4.0
@@ -446,7 +448,7 @@ func TestAdminStreamDedup_GenericPlanTrimmedEditedAndDerivedRecompute(t *testing
 			INSERT INTO activity_streams (time, activity_id, lat, lng, distance_m, speed_ms, heart_rate, cadence, ground_contact_time_ms, vertical_oscillation_mm, stance_time_percent, stance_time_balance_pct, step_length_mm)
 			VALUES ($1, $2, $3, $4, $5, $6, 155, 176, 240, 82, 34.5, 50.2, 1100.0)
 		`, ts, runActID, lat+float64(sec)*0.00003, lng, dist, spd); err != nil {
-			t.Fatalf("insert running stream row %d: %v", sec, err)
+			t.Fatalf("insert running stream row %d: %v", i, err)
 		}
 	}
 

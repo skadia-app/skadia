@@ -74,6 +74,11 @@ func (e *Engine) ReapOnce(ctx context.Context) {
 	e.reapWorkerRows(ctx)
 }
 
+// reapJobs ends or takes over the running background_jobs rows of workers
+// that are not alive. Rows without a worker are never touched: rows of
+// unstamped sessions, and lease jobs (run_params set), which the stamp
+// trigger leaves unstamped because their lease decides which process runs
+// them and any process claims one whose lease is absent or expired.
 func (e *Engine) reapJobs(ctx context.Context) {
 	sctx, cancel := e.stmtCtx(ctx)
 	rows, err := e.pool.Query(sctx, `

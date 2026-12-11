@@ -3,6 +3,7 @@ package sidecar
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,5 +110,44 @@ func setGeneratedModifierFields(t *testing.T, value any, selected bool) {
 			t.Fatalf("%T missing settable bool field %s", value, modifier.GoField)
 		}
 		field.SetBool(selected)
+	}
+}
+
+func TestMetaValueDecisionsRoundTrip(t *testing.T) {
+	m := &MetaFile{SchemaVersion: 2, SkadiaID: "act-1", ValueDecisions: []MetaValueDecision{
+		{Metric: "distance", Source: "gps"},
+		{Metric: "moving_time", Source: "group", SourceActivityID: "act-2"},
+	}}
+	b, err := m.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadMeta(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.ValueDecisions, m.ValueDecisions) {
+		t.Fatalf("decisions = %+v, want %+v", got.ValueDecisions, m.ValueDecisions)
+	}
+}
+
+func TestMetaWithoutValueDecisions(t *testing.T) {
+	b, err := (&MetaFile{SchemaVersion: 2, SkadiaID: "act-1"}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "value_decisions") {
+		t.Fatalf("empty decisions must be omitted: %s", b)
+	}
+	old := []byte(`{"schema_version":2,"skadia_id":"act-1","sport_type":"hiking","user_id":"u","title":"x"}`)
+	got, err := ReadMeta(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SkadiaID != "act-1" || len(got.ValueDecisions) != 0 {
+		t.Fatalf("old file parsed wrong: %+v", got)
+	}
+	if MetaValueDecisionsFrom(nil) != nil {
+		t.Fatal("no rows must give nil")
 	}
 }

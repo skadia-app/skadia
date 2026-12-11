@@ -23,6 +23,7 @@ const activityDetailMocks = vi.hoisted(() => ({
 vi.mock('react-router-dom', () => ({
   useParams: () => ({ id: 'act-1' }),
   useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/activities/act-1', search: '', hash: '', state: null }),
   Link: ({ children }: { children: ReactNode }) => children,
 }))
 
@@ -122,7 +123,7 @@ vi.mock('@/components/activity/StatsGrid', () => ({ StatsGrid: () => null }))
 vi.mock('@/components/activity/RunningDynamicsStats', () => ({ RunningDynamicsStats: () => null }))
 vi.mock('@/components/activity/DiveStats', () => ({ DiveStats: () => null }))
 vi.mock('@/components/activity/DiveGasTable', () => ({ DiveGasTable: () => null }))
-vi.mock('@/components/activity/DataCorrections', () => ({ DataCorrectionsSection: () => null }))
+vi.mock('@/components/activity/DataCorrectionsDialog', () => ({ DataCorrectionsDialog: () => null }))
 vi.mock('@/components/activity/VisibilitySettings', () => ({ VisibilitySettings: () => null }))
 vi.mock('@/components/activity/SunInfo', () => ({ SunInfo: () => null }))
 vi.mock('@/components/activity/LocationLine', () => ({ LocationLine: () => null }))

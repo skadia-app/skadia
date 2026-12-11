@@ -31,12 +31,20 @@ import (
 //
 // It is a re-evaluation of an existing, possibly old activity, not a fresh
 // enrichment: webhooks fire as before, a run_task action starts no run
-// (automation.ReapplyRulesToActivity).
+// (automation.ReapplyRulesToActivity). The activity's governed totals are
+// re-checked before the rules fire.
 //
 // Errors are logged-and-swallowed because the user-facing 204 response is
 // already correct (the DB write succeeded); the rules re-fire is a
 // best-effort secondary effect.
 func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userID string) {
+	// Lifts are check inputs of the governed totals. The lift change queued a
+	// durable re-check in its transaction; re-check here as well so the
+	// rules below read the re-checked distance.
+	if _, err := h.DB.ApplyActivityTotals(r.Context(), activityID, database.TotalsOptions{}); err != nil {
+		slog.Warn("lift candidate change: re-check totals failed",
+			"activity_id", activityID, "error", err)
+	}
 	allRules, listErr := h.DB.ListRules(r.Context(), userID)
 	if listErr != nil {
 		slog.Warn("lift confirm/reject: list rules failed",

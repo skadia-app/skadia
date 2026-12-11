@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/sync/errgroup"
 
@@ -197,6 +198,123 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 	s.postImportMu.Unlock()
 }
 
+// replaceParsedStreams stores the parsed stream points of an activity in
+// one transaction under the activity's stream lock (inner to
+// activity_postprocess:<id>): the replacement deletes and inserts
+// atomically, so concurrent writers cannot interleave clear and insert.
+//
+// While the elevation decision is dem, the elevation model is re-applied to
+// the parsed altitude first (stored only when it covers every GPS point),
+// and the decision is evaluated against the outcome in the same
+// transaction: the model altitude clears a dem_unavailable fallback, the
+// recorded altitude sets it. Stored altitude and decision therefore never
+// disagree after a commit, even when the post-processing stops before its
+// totals call or another stream rewrite runs before it. The parallel groups
+// may still be writing check inputs (sensors, track); the totals call after
+// them re-evaluates with the complete inputs. Every derived result is
+// recomputed by the post-processing itself (DerivedFollows).
+//
+// A failing totals call after the model altitude was applied does not fail
+// the import: the transaction is rolled back and the parsed stream is
+// stored again with its recorded altitude, which records the
+// dem_unavailable fallback (DEMStreamUncorrected); a later rewrite applies
+// the elevation model again. Only when that totals call fails as well is
+// the error returned, because recorded altitude under a dem decision
+// without the fallback would contradict the decision.
+//
+// Lock order: stream lock → decision rows (ReapplyDEMToParsedStreamsTx) →
+// activity row (streams_rev, then ApplyActivityTotalsTx), the order of every
+// other writer of decision rows.
+func (s *Service) replaceParsedStreams(ctx context.Context, activityID string, streams []model.StreamPoint) error {
+	// The elevation model rewrite replaces the altitude pointers in place;
+	// the parsed ones are kept for the fallback.
+	parsed := make([]*float64, len(streams))
+	for i := range streams {
+		parsed[i] = streams[i].AltitudeM
+	}
+	var demTotals database.TotalsChange
+	keepRecorded := false
+	for {
+		var st database.DEMStreamState
+		var totalsErr error
+		err := s.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+			var err error
+			if keepRecorded {
+				st, err = s.DB.KeepRecordedAltitudeForParsedStreamsTx(ctx, tx, activityID)
+			} else {
+				st, _, err = s.DB.ReapplyDEMToParsedStreamsTx(ctx, tx, activityID, streams)
+			}
+			if err != nil {
+				return err
+			}
+			if err := s.DB.ReplaceStreamsTx(ctx, tx, activityID, streams); err != nil {
+				return err
+			}
+			if st == database.DEMStreamUnchanged {
+				return nil
+			}
+			ch, err := s.applyTotalsAfterElevationModelTx(ctx, tx, activityID, st)
+			if err != nil {
+				totalsErr = fmt.Errorf("apply totals after elevation model: %w", err)
+				return totalsErr
+			}
+			demTotals = ch
+			return nil
+		})
+		if err != nil && totalsErr != nil && st == database.DEMStreamApplied && ctx.Err() == nil {
+			slog.Warn("postprocess: totals after the elevation model failed; storing the recorded altitude with the elevation model fallback",
+				"activity_id", activityID, "error", totalsErr)
+			for i := range streams {
+				streams[i].AltitudeM = parsed[i]
+			}
+			keepRecorded = true
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		break
+	}
+	if err := s.DB.AfterTotalsChange(ctx, demTotals); err != nil {
+		slog.Warn("postprocess: after totals change failed (non-fatal)", "activity_id", activityID, "error", err)
+	}
+	return nil
+}
+
+// replaceStreamsTotalsFault, when set (tests only), is called before the
+// totals call of replaceParsedStreams with the elevation model state; an
+// error it returns stands in for a failing totals call.
+var replaceStreamsTotalsFault func(st database.DEMStreamState) error
+
+// applyTotalsAfterElevationModelTx is the totals call of replaceParsedStreams
+// for the elevation model state st of its stream write.
+func (s *Service) applyTotalsAfterElevationModelTx(ctx context.Context, tx pgx.Tx, activityID string, st database.DEMStreamState) (database.TotalsChange, error) {
+	if replaceStreamsTotalsFault != nil {
+		if err := replaceStreamsTotalsFault(st); err != nil {
+			return database.TotalsChange{}, err
+		}
+	}
+	return s.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{
+		DEMStream:         st,
+		AltitudeRewritten: true,
+		DerivedFollows:    true,
+	})
+}
+
+// applyImportedTotals stores the parsed totals as file values and
+// re-evaluates the activity once the parallel post-processing groups have
+// written every check input. The elevation model state of the stream write
+// was decided together with that write (replaceParsedStreams), so the call
+// trusts the stored decision (DEMStreamUnchanged) and cannot carry a stale
+// state over a stream rewrite that ran in between.
+func (s *Service) applyImportedTotals(ctx context.Context, activityID string, data *model.ActivityData) error {
+	_, err := s.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{
+		File:           FileTotals(data),
+		DerivedFollows: true,
+	})
+	return err
+}
+
 // PostProcess runs all post-insert steps for a newly stored activity:
 //  1. Phase 0 (sequential): Stage 1 Enrichment + ApplyRulesToActivity
 //  2. Phase 1 (parallel):
@@ -272,10 +390,8 @@ func (s *Service) PostProcess(
 
 	// Group A (sequential): Streams → Track → Heatmap
 	g.Go(func() error {
-		// Streams (fatal on error — downstream depends on it). ReplaceStreams
-		// atomically deletes + inserts under activity_streams:<id> (inner to
-		// activity_postprocess:<id>), preventing unlocked clear/insert races.
-		if err := s.DB.ReplaceStreams(gCtx, activityID, data.Streams); err != nil {
+		// Streams (fatal on error — downstream depends on it).
+		if err := s.replaceParsedStreams(gCtx, activityID, data.Streams); err != nil {
 			slog.Error("replace streams failed", "error", err)
 			return fmt.Errorf("replace streams: %w", err)
 		}
@@ -544,6 +660,18 @@ func (s *Service) PostProcess(
 		}
 	}
 
+	// Value plausibility: store the parsed totals as file values, check them
+	// against the stored stream and write the effective totals before the
+	// steps below read them. The stream enrichment re-evaluates them after
+	// its lift detection (lift segments are a check input) and before stops,
+	// ascents and intervals read the effective stream. Runs without GPS too;
+	// the check's eligibility decides. The steps below compute every
+	// derived result on the effective stream, so neither call enqueues the
+	// stream-only recompute (DerivedFollows).
+	if err := s.applyImportedTotals(ctx, activityID, data); err != nil {
+		slog.Warn("postprocess: apply activity totals failed (non-fatal)", "activity_id", activityID, "error", err)
+	}
+
 	// Stream-Enrichment runs AFTER InsertStreams (Phase 1) to avoid race condition
 	// where activity_streams is still empty.
 	if data.HasGPS {
@@ -554,6 +682,7 @@ func (s *Service) PostProcess(
 		} else {
 			streamSettings = enrichment.StreamSettingsFromModel(s)
 		}
+		streamSettings.DerivedFollows = true
 		if err := enrichment.RunStreamEnrichment(ctx, s.DB, userID, activityID, streamSettings); err != nil {
 			slog.Warn("postprocess: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
 		}
@@ -603,12 +732,18 @@ func (s *Service) PostProcess(
 			v := data.AvgHeartRate
 			avgHR = &v
 		}
-		if data.DistanceM > 0 {
-			v := data.DistanceM
+		// Distance and moving time are the effective totals of the
+		// refreshed snapshot (ApplyActivityTotals above).
+		movingS := 0
+		if activity.MovingTimeS != nil {
+			movingS = *activity.MovingTimeS
+		}
+		if activity.DistanceM != nil && *activity.DistanceM > 0 {
+			v := *activity.DistanceM
 			distM = &v
 		}
 		if err := s.PMC.ComputeActivityTSS(ctx, userID, activityID,
-			sport, sub, data.MovingTimeS, avgPower, avgHR, distM, data.StartedAt); err != nil {
+			sport, sub, movingS, avgPower, avgHR, distM, data.StartedAt); err != nil {
 			slog.Warn("postprocess: ComputeActivityTSS failed (non-fatal)", "activity_id", activityID, "error", err)
 		}
 	}
@@ -618,7 +753,9 @@ func (s *Service) PostProcess(
 	// indoor, track, and virtual runs when the imported stream carries running dynamics.
 	isRunning := data.SportType == "running"
 	if s.BestEfforts != nil || isRunning {
-		stream, streamErr := s.DB.GetStreamPoints(ctx, activityID)
+		// Effective per-point distance (best efforts); running form reads no
+		// governed column and shares the load.
+		stream, _, streamErr := s.DB.GetEffectiveStreamPoints(ctx, activityID)
 
 		if s.BestEfforts != nil {
 			if streamErr != nil {

@@ -160,8 +160,8 @@ export default function RecordingGroupPage() {
 
   const streamQueries = useQueries({
     queries: (group?.members ?? []).map(m => ({
-      queryKey: ['activity-streams', m.activity_id],
-      queryFn: () => fetchActivityStreams(m.activity_id),
+      queryKey: ['activity-streams', m.activity_id, 'stored'],
+      queryFn: () => fetchActivityStreams(m.activity_id, { values: 'stored' }),
       enabled: !!group,
     })),
   })

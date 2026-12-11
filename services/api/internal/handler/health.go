@@ -51,6 +51,8 @@ type Handler struct {
 	Confirm     *agent.ConfirmationManager
 	Agent       *agent.Agent
 	LLMResolver LLMRoleResolver
+	// WriteTrust holds chat write-trust levels; nil uses the database.
+	WriteTrust agent.TrustStore
 
 	// Segregated publisher interfaces. Production wires all six fields to the
 	// same *event.Publisher; tests can substitute a FakeInvalidator (or other
@@ -151,6 +153,9 @@ type HandlerConfig struct {
 	BadRouterProfilesAvailable  bool
 	BadRouterProfilesReason     string
 	MaxUploadSize               int64 // maximum upload size in bytes
+	// LeaseJobConcurrency is the number of lease jobs this process runs at
+	// once (LEASE_JOB_CONCURRENCY); 0 means the default.
+	LeaseJobConcurrency int
 	// Data directories
 	// GeosearchOnlineURL is the online place search endpoint, "" when the
 	// instance turned online search off (config.Config.GeosearchOnlineURL).

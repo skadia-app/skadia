@@ -100,3 +100,11 @@ export const TRIM_OUTSIDE_SPLIT_CODE = 'trim_outside_split'
 export function isTrimOutsideSplitError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 400 && err.json?.code === TRIM_OUTSIDE_SPLIT_CODE
 }
+
+/** Code of the apply error for an activity that kept changing while the trim ran. */
+export const TRIM_STATE_CHANGED_CODE = 'trim_state_changed'
+
+/** Whether applying the edits failed because the activity changed meanwhile; sending it again can succeed. */
+export function isTrimStateChangedError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.json?.code === TRIM_STATE_CHANGED_CODE
+}

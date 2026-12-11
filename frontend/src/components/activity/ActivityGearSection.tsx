@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/client'
 import type { ActivityGearAssignment } from '@/api/types'
@@ -46,7 +47,7 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
 
   const refreshActivity = async () => {
     const updated = await fetchActivity(activityId)
-    queryClient.setQueryData(['activity', activityId], updated)
+    setActivityDetail(queryClient, activityId, updated)
     queryClient.invalidateQueries({ queryKey: ['gear-list'] })
   }
 

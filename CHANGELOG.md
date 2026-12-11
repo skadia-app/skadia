@@ -64,7 +64,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Remove `RECONCILE_INITIAL_DELAY_SECONDS` from your configuration; a leftover value is ignored.
 - The route for the post-import DEM maintenance moved from `POST /api/v1/dem/import` to `POST /api/v1/admin/dem/import` and requires an administrator. Update scripts that call it.
-- The upgrade ends all jobs that were still marked as running before the new version started once; start them again if you still need them.
+- The upgrade ends all jobs that were still marked as running before the new version started once; start them again if you still need them. Value checks and the recomputations that follow value changes keep running.
 - With several server instances, stop all instances of the previous version before the first instance of the new version starts. An instance of the previous version that starts later ends the jobs the new instances are running, and the jobs it starts itself are not ended when it stops.
 - Check the time of the automatic map data update under `Aufgaben` after the upgrade and set your time zone under `Einstellungen`.
 - The first start after the upgrade takes over the existing map data into areas. The takeover needs one instance that runs scheduled jobs (`SKADIA_TASK_WORKER=all`) and mounts every geodata volume: `osm`, `dem`, `routing`, `coverage` and `brouter` (`SKADIA_TASK_VOLUMES` empty or listing all five). An instance that does not qualify logs a warning; until some instance takes over, areas cannot be added or changed (the API answers `409` with `adoption_pending`) and the area schedules stay disabled. `api geodata-adopt --dry-run` shows the result beforehand.
@@ -101,6 +101,37 @@ Changed:
 
 ---
 
+## 2026-12-10
+
+### Added
+
+- Distance, elevation gain and moving time of an activity are checked against its recording. A value that the recording clearly contradicts, such as a distance counter that stood still while the position moved, is corrected automatically and shown with the reason, and you can confirm or undo it; undoing restores the imported value and keeps the hint open, so you can still apply the suggestion or ignore it. Smaller or uncertain differences show a hint with a suggested value that you can apply or ignore. The dialog "Correct values…" in the activity menu lets you choose the source of each value: the imported value, the GPS recording, the recorded altitude, a value calculated from the recording, the matching recording of another device, or the elevation model, with the quality of each source. It also opens from a short line under the metrics that says what the check found, and from markers on the distance, elevation and moving time tiles. Your choice is kept when the activity is processed again, and "Choose automatically" hands it back to the check. Confirmed corrections are labelled as such. Values in charts and laps that follow a chosen source are labelled as calculated.
+- Activities imported before the value check existed show a preliminary assessment ("not checked yet") with the suggested value, which you can apply in one step.
+- An imported elevation gain higher than the recording shows is only pointed out when another device's recording of the same activity confirms it, and that recording's value is offered as the replacement. A moving time is only pointed out when the device counts less than the recording, and the elevation of swims is not checked.
+- Elevation gain and moving time that fall short of the recording are corrected automatically only when a second source confirms the recording: the distance counter stood still in the same activity or, for the elevation gain, another device's recording of the same activity agrees with it. Otherwise they show a hint with the recorded value as the suggestion. A distance that lies between the GPS distance with and without lift rides is not pointed out while it is unknown whether the device counted the lifts.
+- The activity list can show the activities with an open value check ("Value check open") and confirm automatic corrections, apply suggestions or ignore hints for the selection or for all open entries at once. Applying suggestions, and any action on all open entries, asks first and names how many activities it covers. An activity whose hidden part, such as a multisport discipline, another device's recording or a merged source, has an open check names that part with a link.
+- Device rules decide per recording device how its values are handled: "Strict" corrects clearly wrong and noticeable values with a good replacement, elevation gain and moving time only with the same second source, "Trust" keeps the imported value. After you choose a source the page offers to create the rule, and the device page applies a rule to the existing activities after a preview of what would change.
+- The Workshop checks the values of many activities in one run ("Check device values"), with a preview of how many values would change and how many hints would appear, and the run can be cancelled. Its "Device values" card shows how many activities have open hints and leads to them. The setting "Correct impossible values automatically" switches automatic corrections off, and "Undo automatic corrections" reverts them all.
+- An activity whose altitude comes from the elevation model can be split with "Split and apply elevation model again", so the second part keeps the model altitude.
+- The ZIP of original files lists the activities it had to leave out, with the reason, in `missing.txt` and warns about them in the list. The export menu names the original file and the corrected export.
+- Administrators can set `LEASE_JOB_CONCURRENCY` (2 to 64, default 2) for how many resumable background jobs, such as value checks and recomputations, one API process runs at once.
+- API: value checks with a preliminary assessment, decisions, undoing an automatic correction (`/api/v1/activities/{id}/value-decisions/{metric}/revert`), open parts, value jobs and device rules (`/api/v1/activities/{id}/value-check`, `/api/v1/activities/{id}/value-decisions/{metric}`, `/api/v1/activities/value-check`, `/api/v1/activities/value-decisions/bulk`, `/api/v1/value-jobs/{id}`, `/api/v1/hardware/{id}/value-rules`), the activity list filter `value_review=open`, and `values=effective|stored` on the streams. Requests that start background work answer `429` with `Retry-After` when sent too often.
+
+### Changed
+
+- Laps, splits, climbs, intervals, best efforts, segment efforts, running form, training load and exported GPX, TCX and FIT files use the distance, speed and elevation of the chosen sources, so they agree with the totals of the activity. The track editor and the comparison of recordings keep showing the stored values.
+- The earlier buttons for correcting or resetting distance and elevation are replaced by the source selection. Corrections you made before are converted into your choices and kept, and the old correction routes keep working.
+- Trimming and splitting measure the distance of the remaining part between its first and last point that carry a distance, so a recording that starts or ends without a position fix keeps the distance covered inside the window.
+- Value checks and recomputations run as resumable jobs that another API process takes over after a restart, and a job that keeps failing on one activity skips that activity. A value check run checks several activities at once.
+- The import follow-up for files that need manual work is now called "Unresolved imports".
+
+### Fixed
+
+- The second part of a split activity keeps the recording device, the flags and the sensors of the original.
+- GPX and TCX files that contain NaN or infinite numbers no longer produce activities with invalid totals.
+- Changing the sport, the indoor or virtual flag, a tag that sets them, a recording group, a lift review, a device or a device rule now re-checks the affected values instead of leaving the old ones until the next unrelated change. So does a change of the imported elevation or the altitude source of another device's recording of the same activity.
+- The activity page no longer shows outdated values after applying or discarding edits in the track editor.
+
 ## 2026-12-09
 
 ### Added
@@ -128,6 +159,8 @@ Changed:
 
 - The chat wait notice no longer calls the model local when a cloud provider is configured. A rate-limited or overloaded model provider, a rejected API key, and a rejected request now each get their own message instead of one generic error (#251).
 - A chat answer no longer runs a tool call that the model returns in its last step, in which no tools are offered.
+- Long activities recorded by two devices at the same time now appear in the fusion queue; before, many such recordings longer than about 30 km were missed. Only recordings that cover each other are grouped automatically; a recording of just part of the route appears only as a suggestion in the fusion queue, where you decide.
+- When recordings are grouped automatically, the recording that covers the whole activity, or nearly all of it, now counts in statistics, personal records, training load and gear, instead of a recording with more data fields that stopped early or covers only part of the activity. Among recordings of about the same length, the one with more data fields counts. The distance does not decide, because some recordings count a pause in another place as a straight line. A main recording you choose yourself on the group page is kept when more recordings join the group. A fusion into a group always makes its result the main recording, so the fusion no longer asks about it. Existing groups keep their main recording.
 
 ## 2026-12-07
 

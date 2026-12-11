@@ -204,6 +204,37 @@ func TestMigration_TaskEngine_StampTrigger(t *testing.T) {
 	if w := workerOf(stamped); w == nil || *w != "worker-a" {
 		t.Fatalf("running -> failed worker_id = %v, want worker-a", w)
 	}
+
+	// Lease jobs (run_params set) belong to their lease, not to the inserting
+	// worker: they stay unstamped in a stamped session.
+	leaseID := uuid.NewString()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO background_jobs (id, user_id, job_type, status, run_params)
+		VALUES ($1, $2, $3, 'running', '{}'::jsonb)`, leaseID, owner, "mig_task_engine_lease_"+leaseID[:8]); err != nil {
+		t.Fatalf("insert lease job: %v", err)
+	}
+	if w := workerOf(leaseID); w != nil {
+		t.Fatalf("lease job worker_id = %q, want NULL", *w)
+	}
+	// The import tables have no run_params and are still stamped.
+	userID := uuid.NewString()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		userID, "mig_taskst_"+userID[:8], "mig_taskst_"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	for _, table := range []string{"garmin_import_jobs", "strava_import_jobs"} {
+		var w *string
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO `+pgx.Identifier{table}.Sanitize()+` (user_id, source_path, status, started_at)
+			VALUES ($1, '/tmp/x', 'running', now()) RETURNING worker_id`, userID).Scan(&w); err != nil {
+			t.Fatalf("insert %s: %v", table, err)
+		}
+		if w == nil || *w != "worker-b" {
+			t.Fatalf("%s worker_id = %v, want worker-b", table, w)
+		}
+	}
 }
 
 func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
@@ -296,7 +327,7 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 			}
 
 			owner := "mig-taskdn-" + uuid.NewString()[:8]
-			var clipID, otherID, garminID, stravaID string
+			var clipID, otherID, leaseID, garminID, stravaID string
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO background_jobs (user_id, job_type, status) VALUES ($1, 'photo_clip_embed', 'running') RETURNING id`,
 				owner).Scan(&clipID); err != nil {
@@ -306,6 +337,11 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 				INSERT INTO background_jobs (user_id, job_type, status) VALUES ($1, 'osm_import', 'running') RETURNING id`,
 				owner).Scan(&otherID); err != nil {
 				t.Fatalf("insert job: %v", err)
+			}
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO background_jobs (user_id, job_type, status, run_params) VALUES ($1, 'value_check', 'running', '{}'::jsonb) RETURNING id`,
+				owner).Scan(&leaseID); err != nil {
+				t.Fatalf("insert lease job: %v", err)
 			}
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO garmin_import_jobs (user_id, source_path, status, started_at) VALUES ($1, '/tmp/x', 'running', now()) RETURNING id`,
@@ -335,6 +371,13 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 			}
 			if status != "failed" || errText == nil || *errText != "interrupted" {
 				t.Fatalf("job = (%q, %v), want (failed, interrupted)", status, errText)
+			}
+			// Lease jobs survive the upgrade: a process claims them once their lease is absent or expired.
+			if err := tx.QueryRow(ctx, `SELECT status FROM background_jobs WHERE id = $1`, leaseID).Scan(&status); err != nil {
+				t.Fatalf("read lease job: %v", err)
+			}
+			if status != "running" {
+				t.Fatalf("lease job status = %q, want running", status)
 			}
 			for table, id := range map[string]string{"garmin_import_jobs": garminID, "strava_import_jobs": stravaID} {
 				var errs []byte

@@ -45,27 +45,21 @@ func liftAdvisoryLockKey(activityID string) int64 {
 // set is skipped with a warning log so that a future caller passing user-
 // controlled input cannot inject arbitrary SQL identifiers.
 var validEnrichmentCols = map[string]bool{
-	// Scalar metrics (from importer/enrich.go buildEnrichFields / buildReplaceFields)
+	// Scalar metrics (from importer/enrich.go buildEnrichFields / buildReplaceFields).
+	// The governed totals (distance_m, elevation_gain_m, elevation_loss_m,
+	// moving_time_s, avg_speed_ms, max_speed_ms) and their source mirrors
+	// (distance_source, elevation_source) are deliberately absent: they are
+	// written only by the totals write path (ApplyActivityTotalsTx);
+	// TestValidEnrichmentColsExcludeGovernedTotals keeps them out.
 	"avg_heart_rate":    true,
 	"max_heart_rate":    true,
 	"avg_power_w":       true,
 	"max_power_w":       true,
 	"avg_cadence":       true,
 	"avg_temperature_c": true,
-	"elevation_gain_m":  true,
-	"elevation_loss_m":  true,
 	"max_elevation_m":   true,
 	"min_elevation_m":   true,
-	"moving_time_s":     true,
 	"tss":               true,
-	"distance_m":        true,
-	// Speed metrics (from editor.go recalcActivityMetricsFromStreams)
-	"avg_speed_ms": true,
-	"max_speed_ms": true,
-	// Distance / source flags (from corrections.go)
-	"distance_source": true,
-	// Elevation source (from elevation.go, stage1.go)
-	"elevation_source": true,
 	// Stage-1 enrichment fields (from enrichment/stage1.go)
 	"time_of_day":          true,
 	"sunrise_at":           true,
@@ -244,7 +238,7 @@ func (db *DB) GetEnrichmentSettings(ctx context.Context, userID string) (*model.
 			geocode_fallback_provider, geocode_fallback_url, geocode_fallback_timeout_s,
 			summit_detection_radius_m, enable_difficulty_scales,
 			enable_lift_detection_osm, enable_lift_detection_heuristic,
-			geosearch_online_enabled`,
+			enable_value_auto_correction, geosearch_online_enabled`,
 		userID,
 	).Scan(
 		&s.UserID, &s.EnableSummitDetection, &s.EnableWeatherEnrichment,
@@ -260,7 +254,7 @@ func (db *DB) GetEnrichmentSettings(ctx context.Context, userID string) (*model.
 		&s.GeocodeFallbackProvider, &s.GeocodeFallbackURL, &s.GeocodeFallbackTimeoutS,
 		&s.SummitDetectionRadiusM, &s.EnableDifficultyScales,
 		&s.EnableLiftDetectionOSM, &s.EnableLiftDetectionHeuristic,
-		&s.GeosearchOnlineEnabled,
+		&s.EnableValueAutoCorrection, &s.GeosearchOnlineEnabled,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get enrichment settings: %w", err)
@@ -286,13 +280,13 @@ func (db *DB) UpdateEnrichmentSettings(ctx context.Context, userID string, s *mo
 			geocode_fallback_provider, geocode_fallback_url, geocode_fallback_timeout_s,
 			summit_detection_radius_m, enable_difficulty_scales,
 			enable_lift_detection_osm, enable_lift_detection_heuristic,
-			geosearch_online_enabled
+			enable_value_auto_correction, geosearch_online_enabled
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
 			$13, $14, $15, $16, $17, $18, $19, $20,
 			$21, $22, $23, $24, $25, $26,
 			$27, $28, $29, $30, $31,
-			$32, $33, $34, $35
+			$32, $33, $34, $35, $36
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			enable_summit_detection = $2,
@@ -328,7 +322,8 @@ func (db *DB) UpdateEnrichmentSettings(ctx context.Context, userID string, s *mo
 			enable_difficulty_scales = $32,
 			enable_lift_detection_osm = $33,
 			enable_lift_detection_heuristic = $34,
-			geosearch_online_enabled = $35`,
+			enable_value_auto_correction = $35,
+			geosearch_online_enabled = $36`,
 		userID, s.EnableSummitDetection, s.EnableWeatherEnrichment,
 		s.EnableStopDetection, s.EnableAscentDetection,
 		s.EnableAutoNaming, s.AutoTitleDisplayPolicy, s.EnableLapDetection, s.ClimbMinGradientPct, s.ClimbMinElevationM,
@@ -342,7 +337,7 @@ func (db *DB) UpdateEnrichmentSettings(ctx context.Context, userID string, s *mo
 		s.GeocodeFallbackProvider, s.GeocodeFallbackURL, s.GeocodeFallbackTimeoutS,
 		s.SummitDetectionRadiusM, s.EnableDifficultyScales,
 		s.EnableLiftDetectionOSM, s.EnableLiftDetectionHeuristic,
-		s.GeosearchOnlineEnabled,
+		s.EnableValueAutoCorrection, s.GeosearchOnlineEnabled,
 	)
 	if err != nil {
 		return fmt.Errorf("update enrichment settings: %w", err)
@@ -505,21 +500,31 @@ func (db *DB) ListActivitiesForBackfill(ctx context.Context, userID string) ([]B
 // GetStreamPointNearTime returns the stream point with GPS data closest to the
 // given time for the specified activity. Returns nil if no GPS points exist.
 func (db *DB) GetStreamPointNearTime(ctx context.Context, activityID string, t time.Time) (*model.StreamPoint, error) {
-	var sp model.StreamPoint
-	err := db.Pool.QueryRow(ctx, `
+	return getStreamPointNearTime(ctx, db.Pool, activityID, t)
+}
+
+// getStreamPointNearTime is GetStreamPointNearTime on q, bounded by the
+// stored stream time range when that is valid (loadActivityStreamRows).
+func getStreamPointNearTime(ctx context.Context, q Querier, activityID string, t time.Time) (*model.StreamPoint, error) {
+	var sp *model.StreamPoint
+	err := loadActivityStreamRows(ctx, q, activityID, `
 		SELECT time, lat, lng FROM activity_streams
-		WHERE activity_id = $1 AND lat IS NOT NULL
+		WHERE activity_id = $1 AND lat IS NOT NULL`, `
 		ORDER BY ABS(EXTRACT(EPOCH FROM (time - $2::timestamptz)))
 		LIMIT 1`,
-		activityID, t,
-	).Scan(&sp.Time, &sp.Lat, &sp.Lng)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+		[]any{t}, nil, func() { sp = nil },
+		func(rows pgx.Rows) error {
+			var p model.StreamPoint
+			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng); err != nil {
+				return err
+			}
+			sp = &p
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("get stream point near time: %w", err)
 	}
-	return &sp, nil
+	return sp, nil
 }
 
 // GetActivityClimbs returns all detected climbs for an activity.
@@ -846,10 +851,15 @@ func (db *DB) ConfirmLiftCandidate(ctx context.Context, userID, candidateID, act
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirm lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -885,10 +895,15 @@ func (db *DB) RejectLiftCandidate(ctx context.Context, userID, candidateID, acti
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("reject lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -927,10 +942,15 @@ func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, a
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("unconfirm lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -1547,12 +1567,20 @@ func (db *DB) ResetSoftRejectedLiftCandidates(ctx context.Context, userID string
 		}
 		gearByActivity[activityID] = gearIDs
 	}
+	// Lifts are check inputs of the governed totals; a reset can touch
+	// many activities (bulk).
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, affectedActivityIDs, true); err != nil {
+		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: %w", err)
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, 0, fmt.Errorf("reset soft-rejected lift candidates: commit: %w", err)
 	}
 	for _, activityID := range affectedActivityIDs {
 		db.afterLiftStatsCommit(ctx, userID, activityID, gearByActivity[activityID])
+	}
+	if len(affectedActivityIDs) > 0 {
+		db.StartQueuedRecompute(ctx, userID)
 	}
 	return cleared, activities, nil
 }
@@ -1600,10 +1628,15 @@ func (db *DB) ConfirmAllLiftCandidates(ctx context.Context, userID, activityID s
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("confirm-all lift candidates: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -1645,10 +1678,15 @@ func (db *DB) RejectAllLiftCandidates(ctx context.Context, userID, activityID st
 	if err != nil {
 		return err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("reject-all lift candidates: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -1787,9 +1825,14 @@ func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID stri
 	if err != nil {
 		return "", err
 	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return "", err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return "", fmt.Errorf("restore lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
 	return activityID, nil
 }

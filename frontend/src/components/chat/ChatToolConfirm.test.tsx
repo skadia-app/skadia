@@ -4,13 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import { confirmChatToolCall } from '@/api/chat'
 
-vi.mock('@/api/chat', () => ({
+vi.mock('@/api/chat', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/chat')>()),
   confirmChatToolCall: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'de', units: 'metric' }),
 }))
+
+const HASH = 'c'.repeat(64)
 
 function request(overrides: Partial<ToolConfirmRequest> = {}): ToolConfirmRequest {
   return {
@@ -184,5 +187,216 @@ describe('ChatToolConfirm', () => {
     expect(screen.queryByRole('button', { name: /abbrechen/i })).not.toBeInTheDocument()
     expect(screen.getByText('Bestätigt')).toBeInTheDocument()
     expect(screen.queryByText(/Bestätigung abgelaufen/)).not.toBeInTheDocument()
+  })
+
+  describe('session grant', () => {
+    const checkboxName = 'Einzelne Änderungen in dieser Sitzung ohne Nachfrage ausführen'
+
+    it('offers the checkbox only when the backend offers it and a handler exists', () => {
+      const { rerender } = render(
+        <ChatToolConfirm request={request()} onConfirmed={vi.fn()} onDeclined={vi.fn()} onSetSessionGrant={vi.fn()} />,
+      )
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+      rerender(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, modelIdentityHash: HASH })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+      rerender(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, modelIdentityHash: HASH })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+          onSetSessionGrant={vi.fn()}
+        />,
+      )
+      expect(screen.getByRole('checkbox', { name: new RegExp(checkboxName) })).not.toBeChecked()
+    })
+
+    it('offers no checkbox when the request names no model', () => {
+      render(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+          onSetSessionGrant={vi.fn()}
+        />,
+      )
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    })
+
+    it('grants and clears the session setting without confirming the pending write', async () => {
+      const onSetSessionGrant = vi.fn().mockResolvedValue(undefined)
+      render(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, modelIdentityHash: HASH })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+          onSetSessionGrant={onSetSessionGrant}
+        />,
+      )
+
+      const checkbox = screen.getByRole('checkbox', { name: new RegExp(checkboxName) })
+      fireEvent.click(checkbox)
+
+      await waitFor(() => expect(checkbox).toBeChecked())
+      expect(onSetSessionGrant).toHaveBeenLastCalledWith({ enabled: true, identityHash: HASH })
+      expect(confirmChatToolCall).not.toHaveBeenCalled()
+
+      fireEvent.click(checkbox)
+      await waitFor(() => expect(checkbox).not.toBeChecked())
+      expect(onSetSessionGrant).toHaveBeenLastCalledWith({ enabled: false })
+    })
+
+    it('keeps the box unchecked and explains an instance limit', async () => {
+      const onSetSessionGrant = vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('limit'), { json: { error: 'chat_write_trust.instance_limit' } }))
+      render(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, modelIdentityHash: HASH })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+          onSetSessionGrant={onSetSessionGrant}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(checkboxName) }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Diese Instanz erlaubt keine automatischen Änderungen.',
+      )
+      expect(screen.getByRole('checkbox', { name: new RegExp(checkboxName) })).not.toBeChecked()
+    })
+
+    it('reports a model change and keeps the box unchecked', async () => {
+      const onSetSessionGrant = vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('changed'), { json: { error: 'chat_write_trust.model_changed' } }))
+      render(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, modelIdentityHash: HASH })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+          onSetSessionGrant={onSetSessionGrant}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(checkboxName) }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Das Chat-Modell hat sich geändert.')
+      expect(screen.getByRole('checkbox', { name: new RegExp(checkboxName) })).not.toBeChecked()
+    })
+
+    it('shows the generic failure for other errors, including a missing model', async () => {
+      const onSetSessionGrant = vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('none'), { json: { error: 'chat_write_trust.model_unavailable' } }))
+      render(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, modelIdentityHash: HASH })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+          onSetSessionGrant={onSetSessionGrant}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(checkboxName) }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Die Einstellung konnte nicht gespeichert werden.')
+      expect(screen.getByRole('checkbox', { name: new RegExp(checkboxName) })).not.toBeChecked()
+    })
+
+    it('does not offer the checkbox on historical confirmations', () => {
+      render(
+        <ChatToolConfirm
+          request={request({ sessionAutoConfirmOffer: true, readOnly: true, status: 'confirmed' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('auto confirm reason', () => {
+    it('explains why third-party text and the choice step ask', () => {
+      const { rerender } = render(
+        <ChatToolConfirm
+          request={request({ autoConfirmReason: 'foreign_content' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.getByText(/Texte von Dritten gelesen/)).toBeInTheDocument()
+
+      rerender(
+        <ChatToolConfirm
+          request={request({ autoConfirmReason: 'choice_step' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.getByText(/schon im ersten Schritt vorgeschlagen/)).toBeInTheDocument()
+    })
+
+    it.each([
+      ['model_not_trusted', /Automatische Bestätigung ist für dieses Modell nicht eingeschaltet/],
+      ['instance_limit', /diese Instanz keine automatischen Änderungen erlaubt/],
+      ['not_single_object', /nur Änderungen an genau einem Eintrag ohne Nachfrage laufen/],
+      ['object_limit', /mehr als 25 Einträge betrifft oder ihr Umfang vorab nicht feststeht/],
+      ['message_limit', /schon 5 Änderungen automatisch ausgeführt/],
+      ['unavailable', /gerade nicht gelesen werden konnte/],
+    ])('explains the reason %s', (reason, text) => {
+      render(
+        <ChatToolConfirm request={request({ autoConfirmReason: reason })} onConfirmed={vi.fn()} onDeclined={vi.fn()} />,
+      )
+      expect(screen.getByText(text)).toBeInTheDocument()
+    })
+
+    it('shows model_not_trusted more quietly than the reasons that interrupt a level', () => {
+      const { rerender } = render(
+        <ChatToolConfirm
+          request={request({ autoConfirmReason: 'model_not_trusted' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.getByText(/nicht eingeschaltet/)).toHaveClass('text-[11px]')
+
+      rerender(
+        <ChatToolConfirm
+          request={request({ autoConfirmReason: 'object_limit' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.getByText(/mehr als 25 Einträge/)).toHaveClass('text-xs')
+    })
+
+    it('adds no text for an unknown reason or on historical confirmations', () => {
+      const { rerender } = render(
+        <ChatToolConfirm
+          request={request({ autoConfirmReason: 'something_new' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.queryByText(/Du wirst gefragt/)).not.toBeInTheDocument()
+
+      rerender(
+        <ChatToolConfirm
+          request={request({ autoConfirmReason: 'object_limit', readOnly: true, status: 'confirmed' })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.queryByText(/mehr als 25 Einträge/)).not.toBeInTheDocument()
+    })
   })
 })

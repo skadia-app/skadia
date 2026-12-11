@@ -277,7 +277,7 @@
       "loadFailed": "Fehler beim Laden der Warteschlange."
     },
     "page": {
-      "title": "Zu prüfen",
+      "title": "Ungeklärte Importe",
       "description": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen."
     }
   },
@@ -363,10 +363,12 @@
   "activities": {
     "export": {
       "label": "Exportieren",
+      "originalFilesZip": "Originaldateien (ZIP)",
+      "skippedWarning_one": "{{count}} Aktivität wurde nicht exportiert (keine Originaldatei oder nicht exportierbar). Details stehen in missing.txt in der ZIP-Datei.",
+      "skippedWarning_other": "{{count}} Aktivitäten wurden nicht exportiert (keine Originaldatei oder nicht exportierbar). Details stehen in missing.txt in der ZIP-Datei.",
       "originalFiles": "Originaldateien",
       "loading": "Lädt...",
-      "download": "Herunterladen",
-      "downloadZip": "Als ZIP herunterladen"
+      "download": "Herunterladen"
     },
     "openTabsDialog": {
       "title_one": "1 Aktivität öffnen",
@@ -1271,13 +1273,18 @@
       "geodataRefresh": "Geodaten aktualisieren",
       "geodataRebuildDerived": "Abgeleitete Daten neu bauen",
       "geodataChangeArea": "Geplante Gebietsänderung",
-      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren"
+      "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
+      "valueCheck": "Wertprüfung",
+      "streamRecompute": "Verlaufsdaten neu berechnen",
+      "valueTransition": "Wert umstellen",
+      "valueBulk": "Werte gesammelt bearbeiten"
     },
     "status": {
       "running": "Läuft",
       "completed": "Abgeschlossen",
       "failed": "Fehler",
-      "unknownCode": "Unbekannter Status"
+      "unknownCode": "Unbekannter Status",
+      "cancelled": "Abgebrochen"
     },
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -1334,7 +1341,8 @@
       "dataImportHealth": "Importiere Gesundheitsdaten",
       "dataImportPhase": "Importiere Phase {{phase}}",
       "generic": "Wird verarbeitet",
-      "unknownCode": "Unbekannte Phase"
+      "unknownCode": "Unbekannte Phase",
+      "valueCheckPreview": "Vorschau"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -2760,7 +2768,6 @@
     "movingTime": "Bewegungszeit",
     "ascent": "Anstieg",
     "descent": "Abstieg",
-    "demCorrectedElevation": "Höhe via DEM korrigiert",
     "avgPace": "Ø Pace",
     "bestPace": "Beste Pace",
     "avgSpeed": "Ø Geschwindigkeit",
@@ -3646,7 +3653,8 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (Originaldateien)",
       "downloadOriginal": "Original herunterladen",
-      "exportAs": "Als {{format}} exportieren"
+      "downloadOriginalFormat": "Originaldatei ({{format}})",
+      "exportAsCorrected": "Als {{format}} exportieren (mit Korrekturen)"
     },
     "reprocessTitle": "Aktivität neu verarbeiten",
     "recomputing": "Berechne neu...",
@@ -3670,7 +3678,8 @@
       "smoothingFailed": "Glätten fehlgeschlagen",
       "restoreSuccess": "Trackdaten aus Originaldatei wiederhergestellt",
       "restoreFailed": "Zurücksetzen fehlgeschlagen"
-    }
+    },
+    "valueSources": "Werte korrigieren…"
   },
   "importsPage": {
     "title": "Datenimport",
@@ -3685,7 +3694,7 @@
       "tablistAria": "Import-Ansichten",
       "views": {
         "import": "Importieren",
-        "review": "Zu prüfen",
+        "review": "Ungeklärt",
         "queue": "Warteschlange",
         "history": "Verlauf"
       },
@@ -3762,7 +3771,7 @@
       "pagination": "{{start}}–{{end}} von {{total}} Einträgen",
       "hideError": "Fehlermeldung ausblenden",
       "showError": "Fehlermeldung anzeigen",
-      "reviewTitle": "Zu prüfen",
+      "reviewTitle": "Ungeklärte Importe",
       "reviewDescription": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen.",
       "fileImportTitle": "Dateien importieren",
       "fileImportDescription": "FIT, GPX, TCX, Bilder und PDFs direkt hochladen.",
@@ -4022,6 +4031,11 @@
       "running_form": {
         "label": "Laufform-Analyse",
         "description": "Duty Factor, Vertical Ratio und Fatigue Index neu berechnen."
+      },
+      "value_check": {
+        "label": "Gerätewerte prüfen",
+        "description": "Prüft Distanz, Höhenmeter und Bewegungszeit auf unplausible Gerätewerte, ohne Dateien neu einzulesen. Zuerst siehst du eine Vorschau; deine eigenen Entscheidungen bleiben unverändert.",
+        "heading": "Wertprüfung"
       }
     }
   },
@@ -4088,36 +4102,6 @@
         "routeAdded": "Pendel-Route hinzugefügt",
         "routeAlreadyExists": "Strecke bereits in Pendel-Regel vorhanden",
         "createFailed": "Fehler beim Erstellen der Regel"
-      }
-    },
-    "dataCorrections": {
-      "title": "Datenkorrekturen",
-      "elevation": "Höhe",
-      "distance": "Distanz",
-      "source": "Quelle",
-      "device": "Gerät",
-      "applyDemTitle": "Höhe via DEM-Raster (EEA-10) korrigieren",
-      "applyDem": "DEM-Korrektur anwenden",
-      "resetElevationTitle": "GPS-Höhenwerte aus Originaldatei wiederherstellen",
-      "resetToGps": "Auf GPS zurücksetzen",
-      "computeDistanceTitle": "Distanz aus GPS-Track via Haversine neu berechnen",
-      "computeFromGps": "Aus GPS berechnen",
-      "resetDistanceTitle": "Originaldistanz aus der Aktivitätsdatei wiederherstellen",
-      "reset": "Zurücksetzen",
-      "toasts": {
-        "elevationCorrectionStarted": "DEM-Höhenkorrektur gestartet",
-        "elevationCorrectionMessage": "Im Hintergrund wird die Höhe korrigiert.",
-        "elevationCorrectionFailed": "DEM-Korrektur fehlgeschlagen",
-        "elevationResetStarted": "Höhe wird zurückgesetzt",
-        "elevationResetMessage": "GPS-Höhenwerte werden aus der Originaldatei wiederhergestellt.",
-        "elevationResetFailed": "Höhen-Reset fehlgeschlagen",
-        "distanceCorrectionStarted": "Distanzkorrektur gestartet",
-        "distanceCorrectionMessage": "Distanz wird aus GPS-Track neu berechnet.",
-        "distanceCorrectionFailed": "Distanzkorrektur fehlgeschlagen",
-        "distanceResetStarted": "Distanz wird zurückgesetzt",
-        "distanceResetMessage": "Originaldistanz aus der Datei wird wiederhergestellt.",
-        "distanceResetFailed": "Distanz-Reset fehlgeschlagen",
-        "retry": "Bitte erneut versuchen."
       }
     },
     "radarSummary": {
@@ -6932,6 +6916,57 @@
         "saved": "Chat-Modell gespeichert",
         "saveFailed": "Chat-Modell konnte nicht gespeichert werden"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Änderungen ohne Nachfrage",
+      "description": "Lege fest, wann der Assistent Änderungen direkt ausführen darf, ohne dass du jedes Mal bestätigst. Die Einstellung gilt je Chat-Modell.",
+      "loadError": "Die Einstellung konnte nicht geladen werden.",
+      "noModel": "Es ist kein Chat-Modell eingerichtet. Sobald eines verfügbar ist, kannst du hier festlegen, wie viel Vertrauen du ihm gibst.",
+      "levelLegend": "Stufe für das Modell {{model}}",
+      "levelNotAllowed": "Auf dieser Instanz nicht erlaubt",
+      "maxLevel": "Höchste Stufe, die diese Instanz erlaubt: {{level}}",
+      "effectiveLevel": "Gerade wirksam: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Immer fragen",
+          "description": "Vor jeder Änderung siehst du eine Vorschau und bestätigst sie selbst."
+        },
+        "auto_single": {
+          "label": "Einzelne Änderungen automatisch",
+          "description": "Änderungen an genau einem Eintrag laufen ohne Nachfrage. Löschen, Änderungen an mehreren Einträgen und Regeln für künftige Daten fragen weiter."
+        },
+        "auto_all": {
+          "label": "Alle Änderungen automatisch",
+          "description": "Freigegebene Änderungen laufen ohne Nachfrage, auch Löschen. Aktionen mit vorab unbekanntem Umfang (zum Beispiel Tags zusammenführen oder eine Regel rückwirkend anwenden) und Änderungen an mehr als 25 Einträgen fragen weiter. Du bestätigst das einmal beim Einschalten."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Diese Instanz erlaubt höchstens „{{level}}“. Mehr ist erst möglich, wenn ein Administrator die Grenze anhebt.",
+        "foreign_content": "In dieser Sitzung hat der Assistent Texte von Dritten gelesen. Deshalb fragt er bis zum Ende der Sitzung wieder bei jeder Änderung nach."
+      },
+      "models": {
+        "title": "Gespeicherte Modelle",
+        "empty": "Für kein Modell ist eine Stufe gespeichert. Neue Modelle starten immer mit „Immer fragen“.",
+        "active": "aktiv",
+        "remove": "Entfernen",
+        "removeAria": "{{model}} aus der Liste entfernen"
+      },
+      "dialog": {
+        "title": "Alle Änderungen automatisch ausführen?",
+        "intro": "Der Assistent mit dem Modell {{model}} darf dann freigegebene Änderungen ohne deine Bestätigung ausführen.",
+        "pointDelete": "Das gilt auch für Änderungen, die Daten löschen, sofern ihr Umfang vorab feststeht.",
+        "pointLimits": "Es gibt Grenzen: höchstens 5 automatische Änderungen pro Nachricht. Änderungen an mehr als 25 Einträgen und Aktionen mit vorab unbekanntem Umfang (zum Beispiel Tags zusammenführen oder eine Regel rückwirkend anwenden) fragen immer nach.",
+        "pointForeign": "Hat der Assistent Texte von Dritten gelesen (zum Beispiel aus Dokumenten oder Fotos), fragt er bis zum Ende der Sitzung wieder nach.",
+        "pointUndo": "Rückgängig machen kannst du Änderungen nur von Hand. Die Stufe kannst du hier jederzeit zurücksetzen.",
+        "confirm": "Alles automatisch erlauben"
+      },
+      "toasts": {
+        "saveFailed": "Die Stufe konnte nicht gespeichert werden",
+        "removeFailed": "Das Modell konnte nicht entfernt werden",
+        "instanceLimit": "Diese Stufe erlaubt die Instanz nicht",
+        "modelChanged": "Das Chat-Modell hat sich geändert. Die Einstellungen wurden neu geladen. Wähle die Stufe bitte erneut.",
+        "modelUnavailable": "Es ist kein Chat-Modell eingerichtet"
+      }
     }
   },
   "adminUsers": {
@@ -7255,6 +7290,29 @@
       "evalPassed": "Alternativmodell \"{{model}}\" bestanden und für Nutzer freigegeben.",
       "evalFailed": "Evaluation für \"{{model}}\" fehlgeschlagen.",
       "evalFailedWithCases": "Evaluation für \"{{model}}\" fehlgeschlagen ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Automatische Änderungen im Chat",
+      "description": "Legt fest, bis zu welcher Stufe Nutzer dem Assistenten erlauben dürfen, Änderungen ohne Nachfrage auszuführen. Höher als hier eingestellt können Nutzer nicht gehen.",
+      "loadError": "Die Obergrenze konnte nicht geladen werden.",
+      "saveFailed": "Die Obergrenze konnte nicht gespeichert werden.",
+      "saved": "Gespeichert.",
+      "defaultBadge": "(Standard)",
+      "defaultHint": "Ohne eigene Einstellung gilt der Standard: {{level}}. Senkst du die Obergrenze, gilt sie sofort auch für Nutzer, die schon eine höhere Stufe gewählt haben. Hebst du sie später wieder an, gilt eine vorher gewählte höhere Stufe wieder.",
+      "levels": {
+        "ask": {
+          "label": "Keine automatischen Änderungen",
+          "description": "Der Assistent fragt immer nach. Nutzer können keine Automatik einschalten."
+        },
+        "auto_single": {
+          "label": "Einzelne Änderungen automatisch",
+          "description": "Nutzer dürfen Änderungen an genau einem Eintrag ohne Nachfrage ausführen lassen."
+        },
+        "auto_all": {
+          "label": "Alle Änderungen automatisch",
+          "description": "Nutzer dürfen zusätzlich freigegebene Änderungen ohne Nachfrage ausführen lassen, auch Löschen. Aktionen mit vorab unbekanntem Umfang und Änderungen an mehr als 25 Einträgen fragen weiter."
+        }
+      }
     }
   },
   "chatPage": {
@@ -7269,7 +7327,8 @@
       "sendFailed": "Fehler beim Senden",
       "streamingUnavailable": "Streaming nicht verfügbar",
       "assistantError": "Assistant-Fehler",
-      "connectionError": "Verbindungsfehler"
+      "connectionError": "Verbindungsfehler",
+      "sessionTrustFailed": "Die Einstellung für diese Sitzung konnte nicht geändert werden"
     },
     "inline": {
       "abortedBracket": "(Abgebrochen)",
@@ -7292,7 +7351,12 @@
       "none": "Keine Sitzung",
       "empty": "Keine Sitzungen",
       "delete": "Sitzung löschen",
-      "new": "Neu"
+      "new": "Neu",
+      "trust": {
+        "active": "Einzelne Änderungen in dieser Sitzung ohne Nachfrage",
+        "paused": "Einzelne Änderungen ohne Nachfrage pausiert: Texte von Dritten gelesen",
+        "disable": "Ausschalten"
+      }
     },
     "input": {
       "placeholder": "Frag mich etwas…",
@@ -7498,6 +7562,33 @@
         "description": {
           "empty": "Service-Eintrag"
         }
+      },
+      "autoConfirmed": {
+        "label": "Automatisch bestätigt",
+        "showPreview": "Vorschau anzeigen",
+        "hidePreview": "Vorschau ausblenden",
+        "sources": {
+          "auto_single": "Grundlage: Stufe „Einzelne Änderungen automatisch“ für dieses Modell",
+          "auto_all": "Grundlage: Stufe „Alle Änderungen automatisch“ für dieses Modell",
+          "auto_session": "Grundlage: Einstellung für diese Sitzung („Einzelne Änderungen ohne Nachfrage“)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Einzelne Änderungen in dieser Sitzung ohne Nachfrage ausführen",
+        "hint": "Gilt für das aktuelle Modell und nur für Änderungen an einem einzelnen Eintrag. Diese Änderung bestätigst du trotzdem noch selbst.",
+        "instanceLimit": "Diese Instanz erlaubt keine automatischen Änderungen.",
+        "modelChanged": "Das Chat-Modell hat sich geändert. Die Einstellung wurde nicht übernommen.",
+        "failed": "Die Einstellung konnte nicht gespeichert werden."
+      },
+      "autoReasons": {
+        "model_not_trusted": "Automatische Bestätigung ist für dieses Modell nicht eingeschaltet.",
+        "instance_limit": "Du wirst gefragt, weil diese Instanz keine automatischen Änderungen erlaubt.",
+        "foreign_content": "Du wirst gefragt, weil der Assistent in dieser Sitzung Texte von Dritten gelesen hat (zum Beispiel aus Dokumenten, Fotos oder Karten). Bis zum Ende der Sitzung fragt er deshalb bei jeder Änderung nach.",
+        "choice_step": "Du wirst gefragt, weil der Assistent diese Änderung schon im ersten Schritt vorgeschlagen hat, noch bevor er seine Werkzeuge ausgewählt hatte. In diesem Schritt fragt er immer nach.",
+        "not_single_object": "Du wirst gefragt, weil nur Änderungen an genau einem Eintrag ohne Nachfrage laufen. Löschen und breit wirkende Änderungen fragen immer nach.",
+        "object_limit": "Du wirst gefragt, weil diese Änderung mehr als 25 Einträge betrifft oder ihr Umfang vorab nicht feststeht.",
+        "message_limit": "Du wirst gefragt, weil für diese Nachricht schon 5 Änderungen automatisch ausgeführt wurden.",
+        "unavailable": "Du wirst gefragt, weil die Einstellung für automatische Änderungen gerade nicht gelesen werden konnte."
       }
     },
     "toolCard": {
@@ -7691,7 +7782,8 @@
       "to": "Bis",
       "countries": "Länder",
       "reset": "Filter zurücksetzen",
-      "removeFilter": "Filter entfernen: {{label}}"
+      "removeFilter": "Filter entfernen: {{label}}",
+      "valueReviewOpen": "Wertprüfung offen"
     },
     "lifts": {
       "title": "Liftfahrten",
@@ -8528,6 +8620,7 @@
       "applied": "Edits angewendet und Metriken neu berechnet.",
       "applyFailed": "Anwenden fehlgeschlagen.",
       "trimOutsideSplit": "Der Zuschnitt reicht über die Aufteilung hinaus. Wähle Anfang und Ende innerhalb dieses Teils der Aktivität.",
+      "trimStateChanged": "Die Aktivität hat sich gerade geändert. Bitte erneut anwenden.",
       "resetDone": "Edits zurückgesetzt.",
       "resetFailed": "Zurücksetzen fehlgeschlagen.",
       "gpsOutliersDetected": "{{count}} GPS-Ausreißer erkannt (Max. {{maxSpeed}} m/s für {{sport}})",
@@ -8672,8 +8765,13 @@
         "documentReviewDescription": "Aus Rechnungen erkannte Ausrüstung überprüfen und bestätigen",
         "fusionTitle": "Fusionskandidaten",
         "fusionDescription": "Aktivitäten aus mehreren Geräten erkennen und zusammenführen",
-        "reviewTitle": "Zu prüfen",
+        "reviewTitle": "Ungeklärte Importe",
         "reviewDescription": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen",
+        "valuesTitle": "Gerätewerte",
+        "valuesDescription": "Distanz, Höhenmeter und Bewegungszeit prüfen und korrigieren",
+        "valuesOpen_one": "{{count}} offener Hinweis",
+        "valuesOpen_other": "{{count}} offene Hinweise",
+        "valuesNone": "Keine offenen Hinweise",
         "tasksTitle": "Geplante Aufgaben",
         "tasksDescription": "Geplante und regelmäßige Neuverarbeitungen ansehen, ändern und sofort ausführen"
       }
@@ -8834,8 +8932,6 @@
       "configuredFields_other": "{{count}} Felder konfiguriert",
       "merging": "Fusion läuft...",
       "merge": "Fusionieren",
-      "setPrimaryQuestion": "Fusioniertes Ergebnis als primäre Aktivität der Gruppe setzen?",
-      "setPrimaryYes": "Ja, als primär setzen",
       "fieldTable": {
         "headers": {
           "field": "Feld",
@@ -8875,9 +8971,7 @@
         "completedTitle": "Fusion abgeschlossen",
         "completedMessage": "Die Aktivität wurde erfolgreich fusioniert.",
         "failedTitle": "Fusion fehlgeschlagen",
-        "primarySetTitle": "Primäre Aktivität gesetzt",
-        "primarySetMessage": "Die fusionierte Aktivität ist nun primär für die Gruppe.",
-        "primarySetFailedTitle": "Konnte nicht als primär setzen"
+        "primarySetMessage": "Die fusionierte Aktivität ist nun primär für die Gruppe."
       }
     },
     "recordingGroup": {
@@ -10116,6 +10210,384 @@
         "label": "Pendeln",
         "description": "Automatisch für erkannte Pendelaktivitäten gesetzt."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distanz",
+      "elevation": "Höhenmeter",
+      "movingTime": "Bewegungszeit"
+    },
+    "source": {
+      "file": "Importierter Wert",
+      "fileDevice": "Importierter Wert (vom Gerät)",
+      "fileUnknown": "Importierter Wert unbekannt (vor der Wertprüfung korrigiert)",
+      "gps": "GPS-Aufzeichnung",
+      "recordingElevation": "Aufgezeichnete Höhe",
+      "recordingMovingTime": "Aus der Aufzeichnung berechnet",
+      "group": "Wert der zugehörigen Aufzeichnung",
+      "dem": "Höhenmodell (DEM)",
+      "unknownCode": "Unbekannte Quelle"
+    },
+    "fileOrigin": {
+      "device_session": "Vom Aufzeichnungsgerät gemeldet",
+      "parser_derived": "Aus den Aufzeichnungspunkten berechnet",
+      "stream_min": "Aus dem Bewegungsverlauf nach unten korrigiert",
+      "platform": "Von der Quellplattform übernommen",
+      "edited": "Manuell geändert",
+      "unknown": "Herkunft unbekannt"
+    },
+    "movingMethod": {
+      "displacement": "aus der Ortsveränderung",
+      "device_speed": "aus der Gerätegeschwindigkeit"
+    },
+    "quality": {
+      "good": "Gut",
+      "fair": "Mittel",
+      "poor": "Schwach"
+    },
+    "qualityReason": {
+      "no_gps": "Keine brauchbaren GPS-Punkte",
+      "gps_coverage_low": "GPS deckt weniger als 90 % der Zeit ab",
+      "large_gaps": "Lücke ohne GPS-Punkte von mehr als 10 Minuten",
+      "gps_rejected_high": "Viele GPS-Punkte als Ausreißer verworfen",
+      "gps_bridged": "Große Strecken über GPS-Lücken geradlinig überbrückt",
+      "gps_misses_movement": "Gerät hat Bewegung gezählt, die das GPS nicht erfasst",
+      "stationary_heavy": "Mindestens die Hälfte der Zeit im Stillstand",
+      "altitude_gps_only": "Höhe stammt vermutlich aus dem GPS",
+      "altitude_source_unknown": "Herkunft der Höhe nicht bestimmbar",
+      "altitude_steps": "Höhensprünge ohne passende Bewegung",
+      "altitude_start_drift": "Höhe driftet in den ersten Minuten",
+      "altitude_ambiguous": "Zwei Höhenverläufe unter denselben Zeitstempeln",
+      "altitude_coverage_low": "Höhe deckt weniger als 90 % der Zeit ab oder hat eine Lücke von mehr als 10 Minuten",
+      "altitude_group_conflict": "Höhe widerspricht den anderen Aufzeichnungen derselben Aktivität",
+      "window_mismatch": "Aufzeichnung passt nicht zum Zeitraum der Aktivität",
+      "moving_time_device_speed": "Aus der Gerätegeschwindigkeit abgeleitet",
+      "unknownCode": "Unbekannter Hinweis"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}} automatisch korrigiert: {{from}} → {{to}}",
+        "deviceRule": "{{metric}} per Geräteregel korrigiert: {{from}} → {{to}}",
+        "hint": "{{metric}}: {{from}} wirkt unplausibel, Vorschlag {{to}}",
+        "hintNoSuggestion": "{{metric}}: {{from}} wirkt unplausibel",
+        "fallback": "{{metric}}: gewählte Quelle nicht verfügbar, importierter Wert gilt",
+        "pending": "{{metric}}: Umstellung läuft …",
+        "failed": "{{metric}}: Umstellung fehlgeschlagen",
+        "split": "Aktivität wird geteilt …",
+        "splitFailedBefore": "Teilen fehlgeschlagen, die Aktivität ist unverändert",
+        "splitFailedAfter": "Geteilt, das Höhenmodell konnte auf Teil 1 nicht erneut angewendet werden",
+        "preliminary": "{{metric}}: noch nicht geprüft, {{from}} wirkt unplausibel, Vorschlag {{to}}",
+        "preliminaryNoSuggestion": "{{metric}}: noch nicht geprüft, {{from}} wirkt unplausibel"
+      },
+      "actions": {
+        "confirm": "Bestätigen",
+        "undo": "Rückgängig",
+        "apply": "Übernehmen",
+        "ignore": "Ignorieren",
+        "retry": "Erneut versuchen",
+        "reapplyDem": "Höhenmodell erneut anwenden",
+        "openEditor": "Im Editor öffnen",
+        "refreshStatus": "Status aktualisieren",
+        "openPart2": "Teil 2 öffnen",
+        "dismiss": "Ausblenden",
+        "applySuggestion": "Vorschlag übernehmen"
+      },
+      "liftIncluded": "Werte inklusive Liftstrecke; die Kennzahlen oben ziehen {{lift}} ab.",
+      "liftIncludedElevation": "Werte inklusive Liftaufstieg und -abstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg und {{descent}} Abstieg ab.",
+      "liftIncludedAscent": "Werte inklusive Liftaufstieg; die Kennzahlen oben ziehen {{ascent}} Aufstieg ab.",
+      "liftIncludedDescent": "Werte inklusive Liftabstieg; die Kennzahlen oben ziehen {{descent}} Abstieg ab.",
+      "started": "{{metric}}: Umstellung läuft im Hintergrund.",
+      "revertOpenNote_one": "Der Hinweis bleibt offen; du kannst den Vorschlag später übernehmen oder ignorieren.",
+      "revertOpenNote_other": "Die Hinweise bleiben offen; du kannst die Vorschläge später übernehmen oder ignorieren.",
+      "lossLine": "Abstieg: {{from}} → {{to}}",
+      "preliminaryNote": "Vorläufige Einschätzung: Die Aktivität wurde noch nicht geprüft, deshalb zählt dieser Hinweis nirgends als offen. Prüfen lassen kannst du sie unter Werkstatt → Neu verarbeiten → Wertprüfung."
+    },
+    "reason": {
+      "dist_lower_bound": "Die importierte Distanz ({{file_value}}) ist kürzer als die Luftlinie entlang der Aufzeichnung ({{lower_bound_m}}).",
+      "dist_frozen": "Der Distanzzähler stand über {{frozen_points}} Aufzeichnungspunkte still, während sich die Position um {{frozen_distance_m}} änderte.",
+      "elev_gain": "Der importierte Aufstieg ({{file_value}}) liegt unter dem Mindestwert der Aufzeichnung ({{elev_bound_m}}); größter Anstieg zwischen zwei Punkten: {{max_rise_m}}.",
+      "elev_loss": "Der importierte Abstieg ({{file_value}}) liegt unter dem Mindestwert der Aufzeichnung ({{elev_bound_m}}); größter Abfall zwischen zwei Punkten: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "Die importierte Bewegungszeit ({{file_value}}) ist länger als die gesamte Aufzeichnungsdauer ({{elapsed_s}}).",
+      "moving_below_recording": "Die importierte Bewegungszeit ({{file_value}}) ist deutlich kürzer als die aus der Aufzeichnung berechnete ({{candidate_value}}).",
+      "dist_differs": "Die importierte Distanz ({{file_value}}) weicht von der GPS-Distanz ({{candidate_value}}) ab.",
+      "dist_group_evidence": "Die importierte Distanz ({{file_value}}) weicht von der Distanz der gleichzeitigen Aufzeichnung ({{sibling_value}}) ab.",
+      "elev_gain_differs": "Der importierte Aufstieg ({{file_value}}) weicht vom aufgezeichneten Wert ({{candidate_value}}) ab.",
+      "elev_gain_differsBand": "Der importierte Aufstieg ({{file_value}}) weicht vom aufgezeichneten Wert ab, der zwischen {{candidate_value}} und {{band_upper_value}} liegt.",
+      "elev_loss_differs": "Der importierte Abstieg ({{file_value}}) weicht vom aufgezeichneten Wert ({{candidate_value}}) ab.",
+      "elev_group_evidence": "Der importierte Aufstieg ({{file_value}}) weicht vom Aufstieg der gleichzeitigen Aufzeichnung ({{sibling_value}}) ab.",
+      "elev_loss_differsBand": "Der importierte Abstieg ({{file_value}}) weicht vom aufgezeichneten Wert ab, der zwischen {{candidate_value}} und {{band_upper_value}} liegt.",
+      "moving_differs": "Die importierte Bewegungszeit ({{file_value}}) weicht von der aus der Aufzeichnung berechneten ({{candidate_value}}) ab.",
+      "source_unavailable": "Die gewählte Quelle ist für diese Aktivität nicht verfügbar; der importierte Wert gilt.",
+      "dem_unavailable": "Das Höhenmodell ist für diese Aktivität nicht verfügbar; der importierte Wert gilt.",
+      "migrated": "Aus einer früheren Korrektur übernommen.",
+      "unknownCode": "Der Wert wirkt unplausibel."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "Das Höhenmodell ist auf diesem Server nicht verfügbar.",
+      "no_gps": "Die Aktivität hat keine GPS-Daten.",
+      "coverage_partial": "Das Höhenmodell deckt die Strecke nicht vollständig ab.",
+      "source_unavailable": "Die gewählte Quelle ist nicht mehr verfügbar.",
+      "not_applicable": "Für diese Aktivität nicht anwendbar.",
+      "no_original_file": "Die Originaldatei fehlt.",
+      "parse_failed": "Die Originaldatei konnte nicht gelesen werden.",
+      "unsupported": "Diese Umstellung wird nicht unterstützt.",
+      "split_invalid": "Die Aktivität erlaubt das Teilen an dieser Stelle nicht mehr.",
+      "unknownCode": "Die Umstellung ist fehlgeschlagen."
+    },
+    "demReason": {
+      "capability_unavailable": "Das Höhenmodell ist auf diesem Server nicht eingerichtet.",
+      "not_checked": "Noch nicht geprüft.",
+      "no_gps": "Keine GPS-Daten.",
+      "no_original_file": "Die Originaldatei fehlt.",
+      "coverage_partial": "Höhenmodell für diese Region nicht vollständig geladen ({{pct}} %)",
+      "coverage_none": "Für diese Region ist kein Höhenmodell geladen.",
+      "unknownCode": "Das Höhenmodell ist nicht verfügbar."
+    },
+    "selector": {
+      "recordingRequiresSwitchBack": "Die aufgezeichnete Höhe wird wiederhergestellt; das Höhenmodell wird dabei entfernt.",
+      "demValueAfterApply": "Der Wert steht nach dem Anwenden fest.",
+      "groupMember": "Zugehörige Aufzeichnung",
+      "splitPending": "Die Höhe ändert sich, sobald das Teilen abgeschlossen ist.",
+      "applyDem": "Höhenmodell anwenden",
+      "applyRecording": "Aufgezeichnete Höhe wiederherstellen",
+      "ownChoice": "Du hast diese Quelle selbst gewählt.",
+      "useAutomatic": "Automatisch wählen lassen",
+      "confirmed": {
+        "auto": "Automatisch korrigiert · bestätigt",
+        "deviceRule": "Per Geräteregel korrigiert · bestätigt"
+      },
+      "nothingToChoose": "Alle Werte stammen aus dem Import. Es gibt keine weitere Quelle zur Auswahl und keine Hinweise."
+    },
+    "derived": {
+      "charts_one": "Diagramme: {{fields}} folgt der gewählten Quelle.",
+      "charts_other": "Diagramme: {{fields}} folgen der gewählten Quelle.",
+      "laps_one": "Runden: {{fields}} folgt der gewählten Quelle.",
+      "laps_other": "Runden: {{fields}} folgen der gewählten Quelle.",
+      "field": {
+        "distance_m": "Distanz",
+        "speed_ms": "Geschwindigkeit",
+        "grade_pct": "Steigung",
+        "gap_speed_ms": "Steigungsbereinigtes Tempo",
+        "vertical_speed_ms": "Vertikalgeschwindigkeit",
+        "ascent_rate_ms": "Steigrate"
+      }
+    },
+    "marker": {
+      "hint": "Wert wirkt unplausibel",
+      "fallback": "Gewählte Quelle nicht verfügbar",
+      "auto": "Automatisch korrigiert",
+      "deviceRule": "Per Geräteregel korrigiert",
+      "preliminary": "Noch nicht geprüft: Wert wirkt unplausibel"
+    },
+    "summary": {
+      "hints_one": "{{count}} Wert wirkt unplausibel",
+      "hints_other": "{{count}} Werte wirken unplausibel",
+      "fallback_one": "{{count}} gewählte Quelle nicht verfügbar",
+      "fallback_other": "{{count}} gewählte Quellen nicht verfügbar",
+      "auto_one": "{{count}} automatisch korrigiert",
+      "auto_other": "{{count}} automatisch korrigiert",
+      "deviceRule_one": "{{count}} per Geräteregel korrigiert",
+      "deviceRule_other": "{{count}} per Geräteregel korrigiert",
+      "recompute": "Werte werden aktualisiert …",
+      "review": "Prüfen",
+      "preliminary_one": "{{count}} Wert wirkt unplausibel (noch nicht geprüft)",
+      "preliminary_other": "{{count}} Werte wirken unplausibel (noch nicht geprüft)"
+    },
+    "parts": {
+      "title_one": "{{count}} Teil dieser Aktivität hat eine offene Wertprüfung",
+      "title_other": "{{count}} Teile dieser Aktivität haben offene Wertprüfungen",
+      "kind": {
+        "multisportChild": "Multisport-Disziplin",
+        "groupSecondary": "Weiteres Gerät",
+        "groupSecondaryChild": "Disziplin eines weiteren Geräts",
+        "fusionSource": "Fusionsquelle"
+      }
+    },
+    "recomputePending": "Die Werte der Aktivität werden aktualisiert …",
+    "pollingStopped": "Status wird nicht mehr automatisch aktualisiert",
+    "deviceRule": {
+      "offerStrict": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden?",
+      "offerStrictElevation": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden, wenn ein zweiter Beleg sie stützt (ein stillstehender Distanzzähler oder ein weiteres Gerät, das dieselbe Aktivität aufgezeichnet hat)?",
+      "offerStrictMovingTime": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden, wenn ein stillstehender Distanzzähler sie stützt oder die Bewegungszeit länger als die gesamte Aufzeichnung ist?",
+      "offerTrust": "Den importierten Werten dieses Geräts künftig vertrauen?",
+      "replacesRule": "Damit wird die bestehende Regel des Geräts für diesen Wert ersetzt ({{current}}).",
+      "accept": "Regel anlegen",
+      "dismiss": "Nein, danke",
+      "created": "Geräteregel gespeichert",
+      "deleted": "Geräteregel entfernt",
+      "applyTitle": "Regel auf vorhandene Aktivitäten anwenden",
+      "applyConfirm": "Anwenden",
+      "applyRunning": "Aktivitäten werden geprüft …",
+      "applyDone": "Die Regel wurde angewendet.",
+      "applyBusy": "Es läuft bereits eine Prüfung. Bitte warte, bis sie fertig ist.",
+      "noActivities": "Für dieses Gerät gibt es keine Aktivitäten.",
+      "noChanges": "An den vorhandenen Aktivitäten ändert sich nichts.",
+      "applyFailed": "Die Regel konnte nicht auf die vorhandenen Aktivitäten angewendet werden.",
+      "saveFailed": "Die Geräteregel konnte nicht gespeichert werden.",
+      "close": "Schließen",
+      "applyApplying": "Die Regel wird angewendet …"
+    },
+    "deviceRules": {
+      "title": "Wertprüfung für dieses Gerät",
+      "description": "Lege fest, wie Distanz, Höhenmeter und Bewegungszeit dieses Geräts behandelt werden.",
+      "policy": {
+        "none": "Keine Regel",
+        "strict": "Streng",
+        "trust": "Vertrauen"
+      },
+      "policyHelp": {
+        "none": "Folgt der allgemeinen Einstellung für die automatische Korrektur.",
+        "strict": "Korrigiert unmögliche und unplausible Werte automatisch auf die berechnete Quelle, wenn deren Qualität gut ist, auch wenn die automatische Korrektur allgemein ausgeschaltet ist. Höhenmeter und Bewegungszeit nur mit einem zweiten Beleg: einem stillstehenden Distanzzähler oder, bei den Höhenmetern, einem weiteren Gerät, das dieselbe Aktivität aufgezeichnet hat. Eine Bewegungszeit, die länger als die gesamte Aufzeichnung ist, wird auch ohne Beleg korrigiert.",
+        "trust": "Korrigiert nichts automatisch und zeigt nur bei unmöglichen Werten einen Hinweis."
+      },
+      "firmware": "Firmware: <version>{{version}}</version>",
+      "loadFailed": "Die Geräteregeln konnten nicht geladen werden.",
+      "applyOffer": "Gespeichert. Vorhandene Aktivitäten dieses Geräts ändern sich erst, wenn du die Regeln auf sie anwendest.",
+      "removedNote": "Regel entfernt. Aktivitäten, deren Werte diese Regel korrigiert hatte, werden jetzt neu geprüft: Die Korrekturen bleiben nur, wenn die automatische Korrektur sie ebenfalls vornimmt.",
+      "applyOpen": "Auf vorhandene Aktivitäten anwenden …"
+    },
+    "settings": {
+      "title": "Wertprüfung",
+      "description": "Prüft Distanz, Höhenmeter und Bewegungszeit importierter Aktivitäten auf unmögliche Werte.",
+      "autoCorrection": "Unmögliche Werte automatisch korrigieren",
+      "autoCorrectionHelp": "Ist die Option aus, erscheinen nur Hinweise. Höhenmeter und Bewegungszeit werden nur mit einem zweiten Beleg korrigiert, etwa einem stillstehenden Distanzzähler; eine Bewegungszeit, die länger als die gesamte Aufzeichnung ist, auch ohne. Jede Korrektur lässt sich in der Aktivität rückgängig machen.",
+      "revertAll": "Automatische Korrekturen zurücknehmen",
+      "revertAllConfirm": "Alle automatisch korrigierten Werte auf den importierten Wert zurücksetzen? Eigene Entscheidungen und Geräteregeln bleiben erhalten.",
+      "revertAllRunning": "Korrekturen werden zurückgenommen …",
+      "revertAllNone": "Es gibt keine automatischen Korrekturen.",
+      "revertAllDone_one": "{{count}} Wert zurückgesetzt",
+      "revertAllDone_other": "{{count}} Werte zurückgesetzt",
+      "revertAllFailed": "Die automatischen Korrekturen konnten nicht zurückgenommen werden.",
+      "revertAllErrors_one": "{{count}} Wert konnte nicht zurückgesetzt werden.",
+      "revertAllErrors_other": "{{count}} Werte konnten nicht zurückgesetzt werden."
+    },
+    "list": {
+      "bulkConfirm": "Automatische Korrekturen bestätigen",
+      "bulkConfirmHelp": "Bestätigt alle offenen automatischen Korrekturen; Hinweise bleiben unverändert.",
+      "bulkApply": "Vorschläge übernehmen",
+      "bulkApplyHelp": "Übernimmt den Vorschlag aller offenen Hinweise; automatische Korrekturen bleiben unverändert.",
+      "bulkIgnore": "Hinweise ignorieren",
+      "bulkIgnoreHelp": "Behält bei allen offenen Hinweisen den importierten Wert; automatische Korrekturen bleiben unverändert.",
+      "bulkRunning": "Werte werden verarbeitet …",
+      "bulkNone": "Es gibt nichts zu verarbeiten.",
+      "allOpen": "Alle offenen Einträge (alle Aktivitäten)",
+      "bulkDone_one": "{{count}} Wert verarbeitet",
+      "bulkDone_other": "{{count}} Werte verarbeitet",
+      "bulkSkipped_one": "{{count}} Wert wurde übersprungen.",
+      "bulkSkipped_other": "{{count}} Werte wurden übersprungen.",
+      "bulkErrors_one": "{{count}} Wert konnte nicht verarbeitet werden.",
+      "bulkErrors_other": "{{count}} Werte konnten nicht verarbeitet werden.",
+      "applyConfirmTitle": "Vorschläge übernehmen?",
+      "applyConfirmSelected_one": "Für die offenen Hinweise der ausgewählten Aktivität wird der Vorschlag übernommen. Der Wert ändert sich; du kannst das in der Aktivität zurücknehmen.",
+      "applyConfirmSelected_other": "Für die offenen Hinweise der {{count}} ausgewählten Aktivitäten wird der Vorschlag übernommen. Die Werte ändern sich; du kannst das in der jeweiligen Aktivität zurücknehmen.",
+      "applyConfirmAll_one": "Für die offenen Hinweise aller Aktivitäten deines Kontos ({{count}} Aktivität mit offenen Einträgen) wird der Vorschlag übernommen. Die Werte ändern sich; du kannst das in der jeweiligen Aktivität zurücknehmen.",
+      "applyConfirmAll_other": "Für die offenen Hinweise aller Aktivitäten deines Kontos ({{count}} Aktivitäten mit offenen Einträgen) wird der Vorschlag übernommen. Die Werte ändern sich; du kannst das in der jeweiligen Aktivität zurücknehmen.",
+      "applyConfirmAllUnknown": "Für die offenen Hinweise aller Aktivitäten deines Kontos wird der Vorschlag übernommen. Die Werte ändern sich; du kannst das in der jeweiligen Aktivität zurücknehmen.",
+      "ignoreConfirmTitle": "Hinweise ignorieren?",
+      "ignoreConfirmAll_one": "Für die offenen Hinweise aller Aktivitäten deines Kontos ({{count}} Aktivität mit offenen Einträgen) bleibt der importierte Wert. Die Hinweise werden geschlossen; du kannst in der jeweiligen Aktivität einen anderen Wert wählen.",
+      "ignoreConfirmAll_other": "Für die offenen Hinweise aller Aktivitäten deines Kontos ({{count}} Aktivitäten mit offenen Einträgen) bleibt der importierte Wert. Die Hinweise werden geschlossen; du kannst in der jeweiligen Aktivität einen anderen Wert wählen.",
+      "ignoreConfirmAllUnknown": "Für die offenen Hinweise aller Aktivitäten deines Kontos bleibt der importierte Wert. Die Hinweise werden geschlossen; du kannst in der jeweiligen Aktivität einen anderen Wert wählen.",
+      "acknowledgeConfirmTitle": "Automatische Korrekturen bestätigen?",
+      "acknowledgeConfirmAll_one": "Die offenen automatischen Korrekturen aller Aktivitäten deines Kontos ({{count}} Aktivität mit offener Korrektur) werden bestätigt. Du kannst die Werte in der jeweiligen Aktivität weiterhin ändern.",
+      "acknowledgeConfirmAll_other": "Die offenen automatischen Korrekturen aller Aktivitäten deines Kontos ({{count}} Aktivitäten mit offener Korrektur) werden bestätigt. Du kannst die Werte in der jeweiligen Aktivität weiterhin ändern.",
+      "acknowledgeConfirmAllUnknown": "Die offenen automatischen Korrekturen aller Aktivitäten deines Kontos werden bestätigt. Du kannst die Werte in der jeweiligen Aktivität weiterhin ändern.",
+      "allOpenScope": "Gilt für alle Aktivitäten deines Kontos; die übrigen Listenfilter werden nicht berücksichtigt.",
+      "selectionLabel": "Wertprüfung der ausgewählten Aktivitäten",
+      "bulkConfirmHelpSelected": "Bestätigt die offenen automatischen Korrekturen der ausgewählten Aktivitäten; Hinweise bleiben unverändert.",
+      "bulkApplyHelpSelected": "Übernimmt den Vorschlag der offenen Hinweise der ausgewählten Aktivitäten; automatische Korrekturen bleiben unverändert.",
+      "bulkIgnoreHelpSelected": "Behält bei den offenen Hinweisen der ausgewählten Aktivitäten den importierten Wert; automatische Korrekturen bleiben unverändert."
+    },
+    "split": {
+      "requiresRecorded": "Die Höhe dieser Aktivität stammt aus dem Höhenmodell. Zum Teilen wird die aufgezeichnete Höhe wiederhergestellt und das Höhenmodell danach auf Teil 1 erneut angewendet.",
+      "requiresRecordedPending": "Für diese Aktivität wird gerade das Höhenmodell angewendet. Zum Teilen wird die aufgezeichnete Höhe wiederhergestellt und das Höhenmodell danach auf Teil 1 erneut angewendet.",
+      "oneStep": "Teilen und Höhenmodell erneut anwenden",
+      "oneStepNoDem": "Teilen (Höhenmodell danach nicht verfügbar)",
+      "oneStepUnavailable": "Teilen ist nicht möglich: Die Originaldatei fehlt.",
+      "running": "Aktivität wird geteilt …",
+      "notFound": "Der zweite Teil wurde nicht gefunden; bitte die Aktivität prüfen.",
+      "alreadySplit": "Die Aktivität ist an dieser Stelle schon geteilt.",
+      "inProgress": "Die Aktivität wird gerade geteilt.",
+      "waitsForElevationChange": "Die Höhe der Aktivität wird gerade geändert; teile sie, wenn die Änderung abgeschlossen ist."
+    },
+    "errors": {
+      "versionConflict": "Der Wert wurde zwischenzeitlich geändert. Die Anzeige wurde aktualisiert.",
+      "demUnavailable": "Das Höhenmodell ist für diese Aktivität nicht verfügbar.",
+      "noOriginalFile": "Die Originaldatei fehlt.",
+      "sourceUnavailable": "Die gewählte Quelle ist nicht verfügbar.",
+      "notApplicable": "Für diese Aktivität wird keine Wertprüfung durchgeführt.",
+      "generic": "Der Wert konnte nicht geändert werden.",
+      "rateLimited": "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment und versuche es dann erneut.",
+      "alreadyRunning": "Es läuft bereits ein Auftrag dieser Art.",
+      "splitInProgress": "Die Aktivität wird gerade geteilt; die Höhe kann danach wieder geändert werden.",
+      "transitionPending": "Die Änderung läuft noch. Die Anzeige wurde aktualisiert."
+    },
+    "workshop": {
+      "exclusiveNote": "Läuft für sich allein; die anderen Bereiche sind dafür deaktiviert.",
+      "previewButton": "Vorschau berechnen",
+      "dialogTitle": "Gerätewerte prüfen",
+      "previewRunning": "Vorschau wird berechnet …",
+      "previewSummary_one": "{{count}} Aktivität geprüft.",
+      "previewSummary_other": "{{count}} Aktivitäten geprüft.",
+      "filterPart": "{{label}}: {{value}}",
+      "startButton": "Prüfung starten",
+      "applying": "Gerätewerte werden geprüft …",
+      "progressCount": "{{current}} von {{total}} Aktivitäten",
+      "applyingBackground": "Du kannst die Seite verlassen; der Fortschritt steht in der Aufgabenanzeige.",
+      "done": "Prüfung abgeschlossen.",
+      "cancel": "Abbrechen",
+      "cancelling": "Wird nach der aktuellen Aktivität beendet …",
+      "cancelled": "Prüfung abgebrochen. Bereits geprüfte Aktivitäten behalten ihr Ergebnis.",
+      "previewCancelled": "Vorschau abgebrochen.",
+      "busyWorkshop": "Es läuft bereits eine Prüfung aus der Werkstatt.",
+      "busyDeviceRule": "Gerade wird eine Geräteregel auf vorhandene Aktivitäten angewendet.",
+      "busyOther": "Es läuft bereits eine andere Prüfung.",
+      "cancelOtherTitle": "Andere Prüfung abbrechen?",
+      "cancelOtherMessage": "Bereits geprüfte Aktivitäten behalten ihr Ergebnis, der Rest wird nicht mehr geprüft.",
+      "failed": "Die Prüfung ist fehlgeschlagen.",
+      "none": "Keine Aktivität passt zur Auswahl.",
+      "noChanges": "An den ausgewählten Aktivitäten ändert sich nichts.",
+      "autoOff": "Neue automatische Korrekturen sind ausgeschaltet; Geräteregeln und bestehende Korrekturen gelten weiter.",
+      "tooMany": "Höchstens {{max}} Aktivitäten auf einmal — wähle weniger aus oder nutze die Filter.",
+      "attachedRunning": "Gerätewerte werden geprüft: {{current}} von {{total}}",
+      "attachedPreview": "Vorschau läuft: {{current}} von {{total}}",
+      "attachedOpen": "Anzeigen",
+      "errors_one": "{{count}} Aktivität konnte nicht geprüft werden.",
+      "errors_other": "{{count}} Aktivitäten konnten nicht geprüft werden.",
+      "invalidSelection": "Die Auswahl ist ungültig. Lade die Seite neu und versuche es erneut.",
+      "notRunning": "Die Prüfung ist bereits beendet.",
+      "showOpen": "Offene Hinweise anzeigen",
+      "showOpenCount": "Offene Hinweise anzeigen ({{count}})"
+    },
+    "run": {
+      "count": {
+        "changed_one": "Insgesamt ändern sich bei {{count}} Aktivität Distanz, Höhenmeter oder Bewegungszeit",
+        "changed_other": "Insgesamt ändern sich bei {{count}} Aktivitäten Distanz, Höhenmeter oder Bewegungszeit",
+        "deviceRule_one": "davon {{count}} per Geräteregel",
+        "deviceRule_other": "davon {{count}} per Geräteregel",
+        "auto_one": "davon {{count}} automatisch korrigiert",
+        "auto_other": "davon {{count}} automatisch korrigiert",
+        "removals_one": "{{count}} Aktivität wird auf den importierten Wert zurückgesetzt",
+        "removals_other": "{{count}} Aktivitäten werden auf den importierten Wert zurückgesetzt",
+        "newHints_one": "{{count}} Aktivität erhält einen neuen Hinweis",
+        "newHints_other": "{{count}} Aktivitäten erhalten einen neuen Hinweis",
+        "hints_one": "Danach zeigt {{count}} Aktivität einen Hinweis",
+        "hints_other": "Danach zeigen {{count}} Aktivitäten einen Hinweis"
+      }
+    },
+    "dialog": {
+      "title": "Werte korrigieren",
+      "description": "Distanz, Höhenmeter und Bewegungszeit: Quelle wählen"
+    },
+    "tile": {
+      "source": {
+        "gps": "Aus der GPS-Aufzeichnung berechnet",
+        "recording": "Aus der Aufzeichnung berechnet",
+        "dem": "Mit dem Höhenmodell (DEM) berechnet",
+        "group": "Von der zugehörigen Aufzeichnung übernommen"
+      },
+      "corrected": "{{state}}: {{source}}",
+      "openLabel": "Werte korrigieren: {{metric}}"
     }
   },
   "placeSearch": {

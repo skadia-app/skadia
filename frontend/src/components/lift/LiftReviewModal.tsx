@@ -218,8 +218,8 @@ export default function LiftReviewModal({
   })
 
   const { data: streams = [] } = useQuery<StreamPoint[]>({
-    queryKey: ['activity-streams', activityId],
-    queryFn: () => fetchActivityStreams(activityId),
+    queryKey: ['activity-streams', activityId, 'stored'],
+    queryFn: () => fetchActivityStreams(activityId, { values: 'stored' }),
     enabled: mode === 'expanded',
     staleTime: Infinity,
   })

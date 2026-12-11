@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // SidecarMetricsOptions selects the optional parts of UpdateSidecarActivityMetrics.
@@ -52,14 +53,11 @@ func sidecarMetricColumns(data *model.ActivityData, opts SidecarMetricsOptions) 
 		sidecarColumn{name: "source", val: nilIfEmpty(data.Source), keep: true},
 		sidecarColumn{name: "ended_at", val: nilIfZeroTime(data.EndedAt), keep: true},
 		sidecarColumn{name: "elapsed_time_s", val: nilIfZeroInt(data.ElapsedTimeS), keep: true},
-		sidecarColumn{name: "moving_time_s", val: nilIfZeroInt(data.MovingTimeS), keep: true},
-		sidecarColumn{name: "distance_m", val: nilIfZeroF64(data.DistanceM), keep: true},
-		sidecarColumn{name: "elevation_gain_m", val: nilIfZeroF64(data.ElevationGainM), keep: true},
-		sidecarColumn{name: "elevation_loss_m", val: nilIfZeroF64(data.ElevationLossM), keep: true},
+		// Distance, elevation gain/loss, moving time and the average/maximum
+		// speed are governed totals: ApplyActivityTotalsTx writes them
+		// (sidecarFileTotals).
 		sidecarColumn{name: "max_elevation_m", val: nilIfZeroF64(data.MaxElevationM), keep: true},
 		sidecarColumn{name: "min_elevation_m", val: nilIfZeroF64(data.MinElevationM), keep: true},
-		sidecarColumn{name: "avg_speed_ms", val: nilIfZeroF64(data.AvgSpeedMS), keep: true},
-		sidecarColumn{name: "max_speed_ms", val: nilIfZeroF64(data.MaxSpeedMS), keep: true},
 		sidecarColumn{name: "avg_heart_rate", val: nilIfZeroF64(data.AvgHeartRate), keep: true},
 		sidecarColumn{name: "max_heart_rate", val: nilIfZeroInt(data.MaxHeartRate), keep: true},
 		sidecarColumn{name: "avg_cadence", val: nilIfZeroF64(data.AvgCadence), keep: true},
@@ -87,27 +85,96 @@ func buildSidecarMetricsUpdateSQL(activityID string, data *model.ActivityData, o
 	return fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", strings.Join(sets, ", ")), args
 }
 
+// sidecarFileTotals returns the file values of a sidecar rewrite for
+// ApplyActivityTotalsTx. A total the sidecar carries replaces the stored file
+// value; a total it does not carry (zero means absent: sidecar numbers are
+// written with omitempty) keeps the stored file value and its origin, as the
+// column rewrite keeps the other columns. Metrics the sidecar carries
+// nothing for are left out (FileTotals.Only); nil when it carries no total.
+func sidecarFileTotals(data *model.ActivityData, stored totalsFile) *FileTotals {
+	f := FileTotalsFromData(data)
+	var only []valuecheck.Metric
+	keep := func(dst **float64, v *float64) bool {
+		if *dst != nil {
+			return true
+		}
+		*dst = v
+		return false
+	}
+	origin := func(carried bool, parsed, kept model.TotalsOrigin) model.TotalsOrigin {
+		if carried {
+			return parsed
+		}
+		return kept
+	}
+	o := data.TotalsOrigins
+	dist := keep(&f.DistanceM, stored.Distance.Value)
+	avg := keep(&f.AvgSpeedMS, stored.AvgSpeedMS)
+	mx := keep(&f.MaxSpeedMS, stored.MaxSpeedMS)
+	if dist || avg || mx {
+		only = append(only, valuecheck.MetricDistance)
+	}
+	f.Origins.Distance = origin(dist, o.Distance, stored.Distance.Origin)
+	gain := keep(&f.ElevationGainM, stored.Elevation.Value)
+	loss := keep(&f.ElevationLossM, stored.Elevation.Loss)
+	if gain || loss {
+		only = append(only, valuecheck.MetricElevation)
+	}
+	f.Origins.Elevation = origin(gain, o.Elevation, stored.Elevation.Origin)
+	if keep(&f.MovingTimeS, stored.MovingTime.Value) {
+		only = append(only, valuecheck.MetricMovingTime)
+	}
+	if len(only) == 0 {
+		return nil
+	}
+	f.Only = only
+	return f
+}
+
 // UpdateSidecarActivityMetrics is the metrics rewrite for activities rebuilt
 // from a manual or CSV-import sidecar. It writes only the columns a sidecar
 // can carry; every other column keeps its stored value, and the columns marked
 // keep above keep theirs when the sidecar has no value for them (zero means
-// absent).
+// absent). The governed totals go through ApplyActivityTotalsTx in the same
+// transaction (sidecarFileTotals), as in UpdateActivityParserMetrics.
 func (db *DB) UpdateSidecarActivityMetrics(ctx context.Context, activityID string, data *model.ActivityData, opts SidecarMetricsOptions) error {
-	query, args := buildSidecarMetricsUpdateSQL(activityID, data, opts)
+	var ch TotalsChange
+	apply := func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		ch, err = db.applySidecarMetricsTx(ctx, tx, activityID, data, opts)
+		return err
+	}
 	if !opts.IncludeSportAndModifiers {
-		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+		if err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error { return apply(ctx, tx) }); err != nil {
 			return fmt.Errorf("update sidecar activity metrics: %w", err)
 		}
-		return db.refreshGearUsageForActivity(ctx, activityID)
+		return db.afterParserMetrics(ctx, activityID, ch)
 	}
-	err := db.WithSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", []string{activityID}, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, query, args...); err != nil {
-			return fmt.Errorf("update sidecar activity metrics (with modifiers): %w", err)
-		}
-		return nil
-	})
-	if err != nil {
+	if err := db.WithSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", []string{activityID}, apply); err != nil {
 		return fmt.Errorf("update sidecar activity metrics with sport and modifiers: %w", err)
 	}
-	return db.refreshGearUsageForActivity(ctx, activityID)
+	return db.afterParserMetrics(ctx, activityID, ch)
+}
+
+// applySidecarMetricsTx writes the sidecar columns and routes the sidecar's
+// totals through ApplyActivityTotalsTx in tx, with the lock order of
+// applyParserMetricsTx (stream lock, decision rows, activity row).
+func (db *DB) applySidecarMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, opts SidecarMetricsOptions) (TotalsChange, error) {
+	if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
+		return TotalsChange{ActivityID: activityID}, err
+	}
+	rows, err := loadValueRowsForUpdate(ctx, tx, activityID)
+	if err != nil {
+		return TotalsChange{ActivityID: activityID}, err
+	}
+	act, err := loadTotalsActivityForUpdate(ctx, tx, activityID)
+	if err != nil {
+		return TotalsChange{ActivityID: activityID}, err
+	}
+	file := sidecarFileTotals(data, newTotalsState(rows, act).File)
+	query, args := buildSidecarMetricsUpdateSQL(activityID, data, opts)
+	if _, err := tx.Exec(ctx, query, args...); err != nil {
+		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update sidecar activity metrics: %w", err)
+	}
+	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
 }

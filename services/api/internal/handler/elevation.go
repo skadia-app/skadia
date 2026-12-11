@@ -1,72 +1,48 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
-// ResetActivityElevation restores the GPS-recorded altitude values for an activity
-// by re-parsing the original file (streams + metrics scope) and then explicitly
-// setting elevation_source = 'gps'. Runs as a background job.
+// ResetActivityElevation makes the imported file elevation effective again
+// (the user's elevation decision file) through the value decision API's
+// request path (requestValueDecision). While the stored altitude is
+// elevation model altitude the recorded altitude must come back first: the
+// request is recorded as the elevation transition to file and the user's
+// value_transition job restores the altitude from the original file and
+// stores the decision (202). That needs an original with stream points
+// (fit, gpx, tcx); without one the request is refused with 422
+// no_original_file and nothing changes. Otherwise the stored altitude is
+// already the recorded one and the decision is stored at once (200 with the
+// activity's value_check).
 //
 // POST /api/v1/activities/{id}/reset-elevation
 //
 // Response: 202 Accepted  { "job_id": "<uuid>", "status": "started" }
+// or 200 OK with the value check; 409 split_in_progress while a split in one
+// step of the activity is pending or running.
 func (h *Handler) ResetActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	activity, activityID, ok := h.requireActivity(w, r, userID)
+	_, activityID, ok := h.requireActivity(w, r, userID)
 	if !ok {
 		return
 	}
-	h.startResetJob(w, r, userID, activityID, activity.Title, "elevation_reset", 2, h.runElevationResetJob)
-}
-
-func (h *Handler) runElevationResetJob(jobID, activityID, userID string) {
-	ctx := context.Background()
-
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("elevation reset job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		}
-	}()
-
-	slog.Info("elevation reset: starting", "job_id", jobID, "activity_id", activityID)
-
-	// Phase 1: Re-parse original file (streams + metrics scope) to restore GPS altitude.
-	scope := map[string]bool{"streams": true, "metrics": true}
-	if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
-		slog.Error("elevation reset: reprocess failed", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		return
-	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-
-	// Phase 2: Explicitly mark elevation_source = 'gps'.
-	if err := h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"elevation_source": "gps"}); err != nil {
-		slog.Error("elevation reset: failed to update elevation_source", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		return
-	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 2)
-
-	slog.Info("elevation reset: complete", "job_id", jobID, "activity_id", activityID)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	h.requestValueDecision(w, r, userID, activityID,
+		database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile}, database.ValueRequestOptions{})
 }
 
 // QueryElevation returns DEM elevations for a list of [lng, lat] coordinate pairs.
@@ -311,17 +287,24 @@ func extractLineStringCoords(geometryJSON json.RawMessage) ([][]float64, error) 
 	return coords, nil
 }
 
-// CorrectActivityElevation applies DEM-based elevation correction to an existing
-// activity in the background.
+// CorrectActivityElevation makes the elevation model the effective
+// elevation source of an activity through the value decision API's request
+// path (requestValueDecision, elevation dem): the request is a value
+// transition carried out by the user's value_transition job, which rewrites
+// the altitude of every GPS row from the elevation model and stores the
+// user's elevation decision dem with the elevation from the rewritten
+// altitude, or records why it could not (failed transition state of the
+// value check, e.g. incomplete coverage).
 //
 // POST /api/v1/activities/{id}/correct-elevation
 //
-// Response: 202 Accepted  { "job_id": "<uuid>", "status": "started" }
-//
-// The job queries dem.get_elevation() from the PostGIS DEM raster for every
-// GPS-bearing stream point, updates altitude_m in activity_streams where the
-// DEM value deviates by less than 50 m from the recorded value, and sets
-// activities.elevation_source = 'dem'.
+// Response: 202 Accepted { "job_id": "<uuid>", "status": "started" }; 200
+// with the activity's value_check when the stored altitude already is
+// elevation model altitude (a pending or failed elevation transition is
+// cancelled); 422 dem_unavailable with the reason of
+// value_check.elevation.dem_availability, or for a multisport parent; 409
+// split_in_progress while a split in one step of the activity is pending or
+// running.
 func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -330,67 +313,10 @@ func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Reques
 	if !h.requireFeatureAvailable(w, r, capabilities.KeyDEMCorrection) {
 		return
 	}
-
-	activityID := chi.URLParam(r, "id")
-
-	// Ownership check.
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
-	if err != nil || activity == nil || activity.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	_, activityID, ok := h.requireActivity(w, r, userID)
+	if !ok {
 		return
 	}
-
-	activityName := activity.Title
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "elevation_correction", &activityID, activityName, 1)
-	if err != nil {
-		slog.Error("correct-elevation: failed to insert background job", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create background job", r.URL.Path)
-		return
-	}
-
-	go h.runElevationCorrectionJob(jobID, activityID)
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{
-		"job_id": jobID,
-		"status": "started",
-	})
-}
-
-func (h *Handler) runElevationCorrectionJob(jobID, activityID string) {
-	ctx := context.Background()
-
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("elevation correction job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		}
-	}()
-
-	slog.Info("elevation correction: starting", "job_id", jobID, "activity_id", activityID)
-
-	corrected, source, err := h.DB.CorrectActivityElevationFromDEM(ctx, activityID)
-	if err != nil {
-		slog.Error("elevation correction: DEM query failed", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		return
-	}
-
-	if corrected == 0 {
-		slog.Info("elevation correction: no points corrected (no DEM data or no GPS)", "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
-		return
-	}
-
-	// Update elevation_source on the activity.
-	fields := map[string]any{"elevation_source": "dem"}
-	if err := h.DB.UpdateEnrichmentFields(ctx, activityID, fields); err != nil {
-		slog.Error("elevation correction: failed to update elevation_source", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		return
-	}
-
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-	slog.Info("elevation correction: complete", "job_id", jobID, "activity_id", activityID,
-		"corrected", corrected, "source", source)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	h.requestValueDecision(w, r, userID, activityID,
+		database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}, database.ValueRequestOptions{})
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // pmcLockBase is the domain prefix for PMC advisory lock keys. "PMCC" = 0x504D4343.
@@ -37,24 +38,42 @@ func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-
+	type tssActivity struct {
+		id        string
+		sportID   *int16
+		subSport  *int16
+		movTimeS  *int
+		avgPower  *float64
+		avgHR     *float64
+		distM     *float64
+		startedAt time.Time
+	}
+	var acts []tssActivity
+	ids := []string{}
 	for rows.Next() {
-		var (
-			id        string
-			sportID   *int16
-			subSport  *int16
-			movTimeS  *int
-			avgPower  *float64
-			avgHR     *float64
-			distM     *float64
-			startedAt time.Time
-		)
-		if err := rows.Scan(&id, &sportID, &subSport, &movTimeS,
-			&avgPower, &avgHR, &distM, &startedAt); err != nil {
+		var a tssActivity
+		if err := rows.Scan(&a.id, &a.sportID, &a.subSport, &a.movTimeS,
+			&a.avgPower, &a.avgHR, &a.distM, &a.startedAt); err != nil {
 			slog.Warn("RecomputeAllTSS: scan failed", "err", err)
 			continue
 		}
+		acts = append(acts, a)
+		ids = append(ids, a.id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	// One context query for the whole run; the stream loads below use it.
+	sources, err := database.LoadEffectiveStreamSources(ctx, s.DB.Pool, ids)
+	if err != nil {
+		return err
+	}
+
+	for _, a := range acts {
+		id, sportID, subSport, movTimeS := a.id, a.sportID, a.subSport, a.movTimeS
+		avgPower, avgHR, distM, startedAt := a.avgPower, a.avgHR, a.distM, a.startedAt
 		sport := int16(0)
 		if sportID != nil {
 			sport = *sportID
@@ -74,8 +93,7 @@ func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
 			continue
 		}
 
-		streams, _ := s.DB.GetStreamPoints(ctx, id)
-		streams = DeduplicateStreamsByTimestamp(streams)
+		streams := s.loadTSSStreams(ctx, sources[id], id)
 		result := ComputeTSS(sport, sub, movTime,
 			avgPower, avgHR, distM,
 			ExtractPowerStream(streams, sport), ExtractHRStream(streams),
@@ -88,9 +106,6 @@ func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
 		); err != nil {
 			slog.Warn("RecomputeAllTSS: update failed", "activity", id, "err", err)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 
 	return s.RecalculatePMC(ctx, userID, time.Time{})
@@ -219,8 +234,13 @@ func (s *Service) ComputeActivityTSS(ctx context.Context, userID, activityID str
 		return err
 	}
 
-	streams, _ := s.DB.GetStreamPoints(ctx, activityID)
-	streams = DeduplicateStreamsByTimestamp(streams)
+	var src model.EffectiveStreamSources
+	if m, err := database.LoadEffectiveStreamSources(ctx, s.DB.Pool, []string{activityID}); err != nil {
+		slog.Warn("ComputeActivityTSS: stream sources failed", "activity", activityID, "err", err)
+	} else {
+		src = m[activityID]
+	}
+	streams := s.loadTSSStreams(ctx, src, activityID)
 	result := ComputeTSS(sport, subSport, movingTimeS,
 		avgPowerW, avgHR, distanceM,
 		ExtractPowerStream(streams, sport), ExtractHRStream(streams),
@@ -230,4 +250,17 @@ func (s *Service) ComputeActivityTSS(ctx context.Context, userID, activityID str
 	return s.DB.UpdateActivityTSS(ctx, activityID,
 		result.ComputedTSS, result.ComputedNPW, result.ComputedNGPMps,
 		result.ComputedIF, result.TRIMP, result.TSSMethod)
+}
+
+// loadTSSStreams loads the deduplicated stream points the training load
+// reads, with the effective speed and grade of the activity. src is the
+// zero value for an activity without sources (stored values). A failed load
+// yields no points, as the raw load did.
+func (s *Service) loadTSSStreams(ctx context.Context, src model.EffectiveStreamSources, activityID string) []model.StreamPoint {
+	src.ActivityID = activityID
+	pts, _, err := s.DB.GetEffectiveStreamPointsPMC(ctx, src)
+	if err != nil {
+		slog.Warn("training load: stream load failed", "activity", activityID, "err", err)
+	}
+	return DeduplicateStreamsByTimestamp(pts)
 }

@@ -53,6 +53,9 @@ vi.mock('@/lib/toast', async importOriginal => ({
   useToast: () => ({ addToast: addToastMock, removeToast: vi.fn(), clearGroup: vi.fn(), toasts: [] }),
 }))
 
+// The open-hints count would take a call of the mocked activity list.
+vi.mock('@/hooks/useOpenValueReviewCount', () => ({ useOpenValueReviewCount: () => ({ count: null }) }))
+
 import WorkshopReprocessPage, {
   RECOMPUTE_STATUS_ERROR_POLL_MS,
   RECOMPUTE_STATUS_POLL_MS,

@@ -37,6 +37,12 @@ export type AnyReprocessKey = ReprocessScopeKey | GeoScopeKey
 
 export const ALL_REPROCESS_SCOPE_KEYS: readonly AnyReprocessKey[] = [...REPROCESS_SCOPE_KEYS, ...GEO_SCOPE_KEYS]
 
+// Workshop-only scope: runs alone through the value re-check route. It is not a
+// reprocess scope, so it stays out of the lists above and toBackendScope never
+// sends it to the reprocess route.
+export const VALUE_CHECK_SCOPE = 'value_check'
+export const WORKSHOP_SCOPE_KEYS: readonly string[] = [VALUE_CHECK_SCOPE]
+
 export const DEFAULT_SCOPES: AnyReprocessKey[] = ['streams', 'sensors', 'metrics', 'details', 'segments', 'auto_title']
 
 export function scopeRequiredCapability(key: string): CapabilityKey | undefined {

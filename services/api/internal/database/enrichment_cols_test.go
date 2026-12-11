@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 // enrichmentWriterMethods are the DB methods that route a column→value map
@@ -32,6 +33,29 @@ func TestValidEnrichmentColsIncludeCountryColumns(t *testing.T) {
 	} {
 		if !validEnrichmentCols[col] {
 			t.Errorf("validEnrichmentCols is missing %q", col)
+		}
+	}
+}
+
+// TestValidEnrichmentColsExcludeGovernedTotals keeps the governed totals and
+// their source mirrors out of the generic enrichment writer: only the totals
+// write path (ApplyActivityTotalsTx) may write them. Together with
+// TestValidEnrichmentColsCoverEnrichmentWriters a caller that still passes
+// one of them fails the build's tests instead of being dropped at runtime.
+func TestValidEnrichmentColsExcludeGovernedTotals(t *testing.T) {
+	for _, col := range governedTotalsColumns {
+		if validEnrichmentCols[col] {
+			t.Errorf("validEnrichmentCols allows governed column %q; write it through ApplyActivityTotals", col)
+		}
+	}
+}
+
+// TestRuleBoolColumnsExcludeGovernedTotals keeps the governed totals out of
+// the columns a rule's set_field action writes by name (ApplyRuleChange).
+func TestRuleBoolColumnsExcludeGovernedTotals(t *testing.T) {
+	for _, col := range governedTotalsColumns {
+		if _, ok := rules.AllowedSetFieldBoolColumns[col]; ok {
+			t.Errorf("rules.AllowedSetFieldBoolColumns allows governed column %q; write it through ApplyActivityTotals", col)
 		}
 	}
 }
