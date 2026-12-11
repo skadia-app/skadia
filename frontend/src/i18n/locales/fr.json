@@ -8969,8 +8969,6 @@
       "configuredFields_other": "{{count}} champs configurés",
       "merging": "Fusion en cours...",
       "merge": "Fusionner",
-      "setPrimaryQuestion": "Définir le résultat fusionné comme activité primaire du groupe ?",
-      "setPrimaryYes": "Oui, définir comme primaire",
       "fieldTable": {
         "headers": {
           "field": "Champ",
@@ -9010,9 +9008,7 @@
         "completedTitle": "Fusion terminée",
         "completedMessage": "L'activité a été fusionnée.",
         "failedTitle": "Fusion échouée",
-        "primarySetTitle": "Activité primaire définie",
-        "primarySetMessage": "L'activité fusionnée est maintenant primaire pour le groupe.",
-        "primarySetFailedTitle": "Impossible de définir comme primaire"
+        "primarySetMessage": "L'activité fusionnée est maintenant primaire pour le groupe."
       }
     },
     "recordingGroup": {

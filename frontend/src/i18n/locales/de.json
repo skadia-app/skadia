@@ -8969,8 +8969,6 @@
       "configuredFields_other": "{{count}} Felder konfiguriert",
       "merging": "Fusion läuft...",
       "merge": "Fusionieren",
-      "setPrimaryQuestion": "Fusioniertes Ergebnis als primäre Aktivität der Gruppe setzen?",
-      "setPrimaryYes": "Ja, als primär setzen",
       "fieldTable": {
         "headers": {
           "field": "Feld",
@@ -9010,9 +9008,7 @@
         "completedTitle": "Fusion abgeschlossen",
         "completedMessage": "Die Aktivität wurde erfolgreich fusioniert.",
         "failedTitle": "Fusion fehlgeschlagen",
-        "primarySetTitle": "Primäre Aktivität gesetzt",
-        "primarySetMessage": "Die fusionierte Aktivität ist nun primär für die Gruppe.",
-        "primarySetFailedTitle": "Konnte nicht als primär setzen"
+        "primarySetMessage": "Die fusionierte Aktivität ist nun primär für die Gruppe."
       }
     },
     "recordingGroup": {

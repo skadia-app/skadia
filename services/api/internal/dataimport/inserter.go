@@ -217,6 +217,9 @@ func (e *Engine) importTable(
 			rowIndex++
 			continue
 		}
+		if spec.Name == "recording_groups" {
+			normalizeRecordingGroupImportRow(rawRow, targetCols)
+		}
 		insertCols, geometryCols = augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
 		rowIDMap := idMap.Clone()

@@ -1288,10 +1288,14 @@ export interface DeveloperFieldInfo {
 }
 
 // ── Recording Groups ──
+/** Who chose a group's primary recording: the automatic rule, the user, or unknown (groups that predate the origin). */
+export type RecordingGroupPrimaryChoice = 'auto' | 'user' | 'legacy'
+
 export interface RecordingGroup {
   id: string
   user_id: string
   primary_activity_id: string | null
+  primary_choice: RecordingGroupPrimaryChoice
   sport_type: string | null
   sub_type?: string | null
   is_electric: boolean

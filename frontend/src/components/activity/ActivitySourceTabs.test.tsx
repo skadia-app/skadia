@@ -36,6 +36,7 @@ function group(count: number): RecordingGroup {
     id: 'group-1',
     user_id: 'user-1',
     primary_activity_id: 'activity-1',
+    primary_choice: 'auto',
     sport_type: 'cycling',
     sub_type: null,
     is_electric: false,

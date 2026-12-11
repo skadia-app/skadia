@@ -8969,8 +8969,6 @@
       "configuredFields_other": "{{count}} campi configurati",
       "merging": "Fusion in corso...",
       "merge": "Fondi",
-      "setPrimaryQuestion": "Impostare il risultato fuso come attività primaria del gruppo?",
-      "setPrimaryYes": "Sì, imposta primaria",
       "fieldTable": {
         "headers": {
           "field": "Campo",
@@ -9010,9 +9008,7 @@
         "completedTitle": "Fusion completata",
         "completedMessage": "Attività fusa correttamente.",
         "failedTitle": "Fusion non riuscita",
-        "primarySetTitle": "Attività primaria impostata",
-        "primarySetMessage": "L'attività fusa è ora primaria per il gruppo.",
-        "primarySetFailedTitle": "Impossibile impostare come primaria"
+        "primarySetMessage": "L'attività fusa è ora primaria per il gruppo."
       }
     },
     "recordingGroup": {
