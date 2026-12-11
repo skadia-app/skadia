@@ -774,7 +774,11 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 		}
 
 		if existingGroup != nil {
-			// Gruppe erweitern: neue Mitglieder hinzufügen die noch nicht drin sind.
+			// Extend the group with the clique members it lacks. For an
+			// automatically chosen primary the membership trigger applies the
+			// rule again; a user or legacy choice stays. The flag snapshot
+			// above holds every current member, so a changed primary is
+			// refreshed too.
 			for _, memberID := range clique {
 				if membershipMap[memberID] == nil {
 					if err := h.DB.AddRecordingGroupMember(ctx, existingGroup.ID, memberID); err != nil {
@@ -783,10 +787,10 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 				}
 			}
 		} else {
-			// Neue Gruppe erstellen.
-			primaryID := fusion.BestPrimary(filtered, clique)
+			// Create a new group. The membership trigger chooses the primary
+			// with the automatic rule (fn_recording_group_pick_primary).
 			members := []string(clique)
-			if _, err := h.DB.CreateRecordingGroup(ctx, userID, members, primaryID, ""); err != nil {
+			if _, err := h.DB.CreateRecordingGroup(ctx, userID, members, "", ""); err != nil {
 				slog.Warn("clique integration: create recording group failed", "error", err)
 			}
 		}

@@ -3,7 +3,7 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
-import { fetchRecordingGroup, fetchRecordingGroupMembers, setGroupPrimary } from '@/api/recordingGroups'
+import { fetchRecordingGroup, fetchRecordingGroupMembers } from '@/api/recordingGroups'
 import { executeFusionMerge } from '@/api/fusion'
 import { fmtDateCompact } from '@/lib/format'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -94,8 +94,6 @@ export default function FusionPage() {
   const [gpsPrimarySource, setGpsPrimarySource] = useState('')
   const [gpsExtendTrack, setGpsExtendTrack] = useState(false)
   const [isMerging, setIsMerging] = useState(false)
-  const [showGroupPrimaryDialog, setShowGroupPrimaryDialog] = useState(false)
-  const [fusedActivityId, setFusedActivityId] = useState<string | null>(null)
   const initialisedRef = useRef(false)
 
   // ── Data loading ─────────────────────────────────────────────────────────────
@@ -416,17 +414,16 @@ export default function FusionPage() {
         })
       }
 
-      if (groupId) {
-        setFusedActivityId(result.id)
-        setShowGroupPrimaryDialog(true)
-      } else {
-        addToast({
-          type: 'success',
-          title: t('workshopOperations.fusion.toasts.completedTitle'),
-          message: t('workshopOperations.fusion.toasts.completedMessage'),
-        })
-        navigate(`/activities/${result.id}`)
-      }
+      // A fusion into a group always makes the result the group's primary
+      // recording (the server stores it as the user's choice).
+      addToast({
+        type: 'success',
+        title: t('workshopOperations.fusion.toasts.completedTitle'),
+        message: groupId
+          ? t('workshopOperations.fusion.toasts.primarySetMessage')
+          : t('workshopOperations.fusion.toasts.completedMessage'),
+      })
+      navigate(`/activities/${result.id}`)
     } catch (err) {
       console.error('Fusion failed:', err)
       addToast({
@@ -438,34 +435,6 @@ export default function FusionPage() {
     } finally {
       setIsMerging(false)
     }
-  }
-
-  const handleSetGroupPrimary = async (setAsPrimary: boolean) => {
-    setShowGroupPrimaryDialog(false)
-    if (setAsPrimary && groupId && fusedActivityId) {
-      try {
-        await setGroupPrimary(groupId, fusedActivityId)
-        addToast({
-          type: 'success',
-          title: t('workshopOperations.fusion.toasts.primarySetTitle'),
-          message: t('workshopOperations.fusion.toasts.primarySetMessage'),
-        })
-      } catch (err) {
-        addToast({
-          type: 'error',
-          title: t('workshopOperations.fusion.toasts.primarySetFailedTitle'),
-          message: err instanceof Error ? err.message : t('common.unknownError'),
-          duration: 0,
-        })
-      }
-    } else {
-      addToast({
-        type: 'success',
-        title: t('workshopOperations.fusion.toasts.completedTitle'),
-        message: t('workshopOperations.fusion.toasts.completedMessage'),
-      })
-    }
-    if (fusedActivityId) navigate(`/activities/${fusedActivityId}`)
   }
 
   const canExecute = selectedSources.length >= 2 && Object.keys(fieldMap).length > 0 && !isMerging
@@ -677,34 +646,6 @@ export default function FusionPage() {
             >
               {isMerging ? t('workshopOperations.fusion.merging') : t('workshopOperations.fusion.merge')}
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Post-fusion dialog: set as group primary? */}
-      {showGroupPrimaryDialog && groupId && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 shadow-xl p-6 max-w-md w-full space-y-4">
-            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('workshopOperations.fusion.toasts.completedTitle')}
-            </h2>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">
-              {t('workshopOperations.fusion.setPrimaryQuestion')}
-            </p>
-            <div className="flex items-center gap-3 justify-end">
-              <button
-                onClick={() => handleSetGroupPrimary(false)}
-                className="cursor-pointer px-4 py-2 border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 rounded-lg text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
-              >
-                {t('common.no')}
-              </button>
-              <button
-                onClick={() => handleSetGroupPrimary(true)}
-                className="cursor-pointer px-4 py-2 bg-accent-DEFAULT text-white rounded-lg text-sm hover:bg-accent-600 transition-colors"
-              >
-                {t('workshopOperations.fusion.setPrimaryYes')}
-              </button>
-            </div>
           </div>
         </div>
       )}
