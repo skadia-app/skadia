@@ -1,0 +1,333 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+// replicationProber answers plans with the current sequence of a source's
+// replication feed (one small state request).
+type replicationProber struct{ client *httpfetch.Client }
+
+func (p replicationProber) CurrentSequence(ctx context.Context, replicationURL string) (int64, error) {
+	st, err := osm.FetchReplicationState(ctx, p.client, replicationURL)
+	if err != nil {
+		return 0, err
+	}
+	return int64(st.Sequence), nil
+}
+
+// geodataDeps are the parts of the server the geodata wiring connects.
+type geodataDeps struct {
+	cfg      *config.Config
+	db       *database.DB
+	settings *settings.SettingsStore
+	demSvc   *dem.Service
+	// graphMgr builds and serves routing tiles; nil when the deployment
+	// profile has no tiled routing.
+	graphMgr       *routing.GraphManager
+	tileDir        string
+	tileCacheBytes int64
+	// coverage is the coverage grid handle; nil when the deployment profile
+	// has no coverage. pngCache caches rendered coverage tiles.
+	coverage *coverage.Reloadable
+	pngCache *coverage.PNGCache
+}
+
+// geodataRuntime is the wired geodata subsystem of the server process.
+type geodataRuntime struct {
+	reloader   *geodata.Reloader
+	reconciler *geodata.Reconciler
+	refresher  *geodata.Refresher
+	rebuilder  *geodata.DerivedRebuilder
+	changer    *geodata.AreaChanger
+	gate       *geodata.AdoptionGate
+	// inventory records grid files geo_artifacts does not know yet; one
+	// instance for the reconcile run start and, on the process that adopts
+	// the installation, the storage listing.
+	inventory *geodata.InventoryPass
+	handler   *handler.GeodataHandler
+	adoptEnv  geodata.AdoptEnv
+}
+
+// newGeodataRuntime wires the reload hooks, the steps of applying areas,
+// the geodata tasks and the API handler.
+func newGeodataRuntime(d geodataDeps) geodataRuntime {
+	pool := d.db.Pool
+	dirs := geodata.DirsFromVolumes(taskVolumeDirs(d.cfg))
+	volumes := geodata.Volumes{Dirs: dirs, Settings: d.settings}
+	configured := capabilityConfiguredFunc(d.cfg)
+	download := osm.NewDownloadClient()
+
+	reloader := geodata.NewReloader(geodata.ReloaderConfig{DB: pool})
+	reloader.Register(geodata.ReloadElevation, "elevation cells", func(context.Context) error {
+		if n := d.demSvc.ForgetMissing(); n > 0 {
+			slog.Info("geodata: elevation cells looked up again", "cells", n)
+		}
+		return nil
+	})
+	if d.coverage != nil {
+		reloader.Register(geodata.ReloadCoverage, "coverage grids", func(context.Context) error {
+			_, err := d.coverage.Reload()
+			if d.pngCache != nil {
+				d.pngCache.Reset()
+			}
+			return err
+		})
+	}
+	if d.graphMgr != nil {
+		reloader.Register(geodata.ReloadRouting, "routing tiles", func(context.Context) error {
+			_, err := d.graphMgr.Reload(d.tileDir, d.tileCacheBytes)
+			return err
+		})
+	}
+	reloader.Register(geodata.ReloadOSM, "place search cache", func(context.Context) error {
+		handler.ClearGeoSearchCache()
+		return nil
+	})
+
+	stepsCfg := geodata.StepsConfig{
+		DB:   pool,
+		Dirs: dirs,
+		Pool: pool,
+		Pipeline: &osm.Pipeline{
+			Pool:    pool,
+			DataDir: d.cfg.OSMDataDir,
+			DBURL:   d.cfg.DatabaseURL,
+		},
+		Sources:        geodata.HTTPSourceFetcher{Client: download},
+		Reload:         reloader.Reload,
+		OSMRemoved:     d.db.RefreshCountryBoundaryIndexInBackground,
+		DatabaseSize:   geodata.DatabaseSizeFunc(pool),
+		TileCacheBytes: d.tileCacheBytes,
+		// The segment mode is the run's policy (geodata.brouter_mode); the
+		// builder's jar is osm.BRouterJarPath.
+		Segments: geodata.SegmentStepConfig{ProfilesDir: d.cfg.BRouterProfilesDir},
+	}
+	// Interface fields stay nil (not a typed nil) when the part is missing:
+	// the steps refuse their work then.
+	if d.coverage != nil {
+		stepsCfg.Coverage = d.coverage
+	}
+	if d.graphMgr != nil {
+		stepsCfg.Tiles = d.graphMgr
+	}
+	steps := geodata.NewSteps(stepsCfg)
+	// One version environment for the steps, the run, the work preview and
+	// the monthly rebuild: they compare stored cells with the same inputs.
+	versions := steps.VersionEnv()
+	policy := geodata.PolicyReader(d.settings, configured)
+	// One inventory pass for the run start and the storage view (its
+	// throttle is per process). The storage view runs it only on the
+	// process that adopts the installation (storageInventory).
+	inventory := geodata.NewInventoryPass(pool, dirs)
+	env := geodata.PlanEnv{
+		DB:          pool,
+		Volumes:     volumes,
+		Sizes:       geodata.HeadSizeProber{Client: download},
+		Replication: replicationProber{client: download},
+		Versions:    versions,
+		Policy:      policy,
+	}
+	rc := geodata.NewReconcileConfig(pool, steps, env, d.settings)
+	rc.VersionChanged = reloader.VersionBumped
+	rc.InventoryPass = inventory
+	// The areas whose map data changed go to the users' "after map updates"
+	// schedules (geodata.changed).
+	rc.EmitEvent = emitTaskEvent
+	// After the areas: the deletions admins asked for, then the landmark
+	// data once over all tiles. The landmark phase is a LastPhase, so it
+	// runs after the cleanup wherever it stands in the list and sees the
+	// routing tiles the cleanup deleted.
+	var landmarks geodata.LandmarkBuilder
+	if d.graphMgr != nil {
+		landmarks = d.graphMgr
+	}
+	cleanup := &geodata.Cleanup{DB: pool, Dirs: dirs, Reload: reloader.Reload}
+	rc.Phases = []geodata.RunPhase{cleanup.Phase, steps.LandmarksPhase(landmarks)}
+	gate := geodata.NewAdoptionGate(pool)
+
+	return geodataRuntime{
+		reloader:   reloader,
+		reconciler: geodata.NewReconciler(rc),
+		refresher:  geodata.NewRefresher(geodata.RefreshConfig{DB: pool}),
+		rebuilder: geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{
+			DB: pool, Policy: policy, Versions: versions,
+		}),
+		changer:   geodata.NewAreaChanger(geodata.ChangeAreaConfig{DB: pool, Configured: configured}),
+		gate:      gate,
+		inventory: inventory,
+		handler: &handler.GeodataHandler{
+			DB:            pool,
+			Volumes:       volumes,
+			Configured:    configured,
+			Settings:      d.settings,
+			Sizes:         env.Sizes,
+			Replication:   env.Replication,
+			Adopted:       geodataAdopted(gate, pool),
+			Versions:      versions,
+			Policy:        policy,
+			InventoryPass: storageInventory(d.cfg, inventory),
+		},
+		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
+	}
+}
+
+// emitTaskEvent records an event for the event schedules of the installed
+// task engine (tasks.EmitEvent); the number of schedules it reached does
+// not matter to the reconcile run.
+func emitTaskEvent(ctx context.Context, key string, payload json.RawMessage) error {
+	_, err := tasks.EmitEvent(ctx, key, payload)
+	return err
+}
+
+// geodataAdopted reports whether the existing installation was adopted
+// into areas, for the geodata API. The gate answers from memory once it saw
+// the marker; before that the marker is read on every call (the gate itself
+// reads it at most every 30 seconds), and a marker found opens the gate.
+func geodataAdopted(gate *geodata.AdoptionGate, q geodata.Querier) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		if ok, _ := gate.Enabled(); ok {
+			return true, nil
+		}
+		_, ok, err := geodata.ReadAdopted(ctx, q)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			gate.SetAdopted()
+		}
+		return ok, nil
+	}
+}
+
+// registerGeodataTasks registers geodata.reconcile, geodata.refresh,
+// geodata.rebuild_derived and geodata.change_area; all stay disabled until
+// the existing installation was adopted.
+func registerGeodataTasks(register func(tasks.Definition), rec *geodata.Reconciler, ref *geodata.Refresher,
+	reb *geodata.DerivedRebuilder, chg *geodata.AreaChanger, gate *geodata.AdoptionGate) {
+	register(geodata.ReconcileDefinition(rec, gate))
+	register(geodata.RefreshDefinition(ref, gate))
+	register(geodata.RebuildDerivedDefinition(reb, gate))
+	register(geodata.ChangeAreaDefinition(chg, gate))
+}
+
+// adoptsGeodata reports whether this process adopts the existing
+// installation: a task worker that mounts every geodata volume (the
+// adoption scans all data directories).
+func adoptsGeodata(runsTasks bool, volumes []string) bool {
+	if !runsTasks {
+		return false
+	}
+	for _, v := range geodata.VolumesFor(geodata.AllFeatures) {
+		if !slices.Contains(volumes, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// adoptsGeodataConfig is adoptsGeodata for the task worker mode and volumes
+// of cfg, read as the task engine reads them (taskEngineConfig). A value
+// the engine refuses counts as false.
+func adoptsGeodataConfig(cfg *config.Config) bool {
+	runsTasks, err := tasks.ParseWorkerMode(cfg.TaskWorker)
+	if err != nil {
+		return false
+	}
+	volumes, err := tasks.ParseVolumes(cfg.TaskVolumes)
+	if err != nil {
+		return false
+	}
+	return adoptsGeodata(runsTasks, volumes)
+}
+
+// storageInventory returns the inventory pass GET /storage runs: p on the
+// process that adopts the installation (a task worker with every geodata
+// volume), nil elsewhere. Another process may see other directories (a
+// volume not mounted, an empty directory of the image), and a pass there
+// would record what it sees; it reads the storage view from the database
+// only.
+func storageInventory(cfg *config.Config, p *geodata.InventoryPass) *geodata.InventoryPass {
+	if !adoptsGeodataConfig(cfg) {
+		slog.Info("geodata: the storage view reads recorded cells only; the inventory pass runs on the task worker with every geodata volume")
+		return nil
+	}
+	return p
+}
+
+// geodataAdoptionCheckTimeout bounds the read of the adoption marker at
+// startup.
+const geodataAdoptionCheckTimeout = 5 * time.Second
+
+// warnGeodataAdoption logs a warning on a task worker that does not adopt
+// the existing installation while it has not been adopted yet: unless some
+// task worker mounts every geodata volume, the geodata tasks stay disabled
+// and areas cannot be changed. It reports whether it warned.
+func warnGeodataAdoption(ctx context.Context, q geodata.Querier, runsTasks bool, volumes []string) bool {
+	if !runsTasks || adoptsGeodata(runsTasks, volumes) {
+		return false
+	}
+	rctx, cancel := context.WithTimeout(ctx, geodataAdoptionCheckTimeout)
+	_, adopted, err := geodata.ReadAdopted(rctx, q)
+	cancel()
+	if err == nil && adopted {
+		return false
+	}
+	need := geodata.VolumesFor(geodata.AllFeatures)
+	args := []any{"needs", strings.Join(need, ", "), "this_worker", strings.Join(volumes, ", ")}
+	if err != nil {
+		args = append(args, "marker_error", err)
+	}
+	slog.Warn("geodata adoption needs a task worker that mounts the volumes "+strings.Join(need, ", ")+
+		"; this worker does not adopt, geodata tasks stay disabled and areas cannot be changed until one does", args...)
+	return true
+}
+
+// geodataAdoptionRetry is the wait after a failed adoption.
+const geodataAdoptionRetry = time.Minute
+
+// runGeodataAdoption adopts the existing installation into areas once
+// (idempotent; other instances wait on the advisory lock and find the
+// marker) and opens the gate of the geodata tasks. A failure is retried
+// until it succeeds or ctx ends.
+func runGeodataAdoption(ctx context.Context, db geodata.DB, env geodata.AdoptEnv, gate *geodata.AdoptionGate,
+	retry time.Duration) {
+	for {
+		env.Now = time.Now()
+		res, err := geodata.Adopt(ctx, db, env)
+		if err == nil {
+			gate.SetAdopted()
+			if res.Already {
+				slog.Debug("geodata: existing installation already adopted")
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Error("geodata: adopting the existing installation failed; geodata tasks stay disabled",
+			"error", err, "retry_in", retry)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
+	}
+}

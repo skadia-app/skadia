@@ -88,6 +88,13 @@ describe('WorkshopPage deployment capabilities', () => {
     expect(screen.queryByText('Gipfelsammlung')).not.toBeInTheDocument()
   })
 
+  it('shows the reprocess and scheduled tasks entries to every user', () => {
+    renderWorkshop()
+
+    expect(screen.getByRole('link', { name: /Neu verarbeiten/ })).toHaveAttribute('href', '/workshop/reprocess')
+    expect(screen.getByRole('link', { name: /Geplante Aufgaben/ })).toHaveAttribute('href', '/workshop/tasks')
+  })
+
   it('links the device values card to the reprocess page with the value check selected', async () => {
     openValueReviews(0)
     renderWorkshop()

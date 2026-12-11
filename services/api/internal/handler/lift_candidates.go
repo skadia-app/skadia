@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -28,7 +29,10 @@ import (
 // re-fire Frost/Nacht/Rundtour with retraction semantics and could strip
 // those tags as a side-effect of confirming a single lift candidate.
 //
-// The activity's governed totals are re-checked before the rules fire.
+// It is a re-evaluation of an existing, possibly old activity, not a fresh
+// enrichment: webhooks fire as before, a run_task action starts no run
+// (automation.ReapplyRulesToActivity). The activity's governed totals are
+// re-checked before the rules fire.
 //
 // Errors are logged-and-swallowed because the user-facing 204 response is
 // already correct (the DB write succeeded); the rules re-fire is a
@@ -47,7 +51,7 @@ func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userI
 			"activity_id", activityID, "error", listErr)
 		return
 	}
-	if rulesErr := automation.ApplyRulesToActivity(
+	if rulesErr := automation.ReapplyRulesToActivity(
 		r.Context(), h.DB, activityID, userID, allRules,
 		"on_enrichment_complete",
 	); rulesErr != nil {
@@ -439,7 +443,9 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 	// Create the tracked job before the destructive reset. If the INSERT cannot
 	// be guaranteed, the existing candidates and lift aggregates must remain
 	// untouched so the user can retry without data loss.
-	jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "lift_recompute", &activityID, nil, 1)
+	insertCtx, cancelInsert := liftJobInsertContext(r.Context())
+	jobID, jobErr := h.DB.InsertBackgroundJob(insertCtx, userID, "lift_recompute", &activityID, nil, 1)
+	cancelInsert()
 	if jobErr != nil {
 		if isLiftRecomputeUniqueViolation(jobErr) {
 			// Race-loser path: the lift-recompute unique index rejected the
@@ -585,4 +591,17 @@ func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.reapplyRulesAfterLiftChange(r, activityID, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// liftJobInsertTimeout bounds the INSERT of a lift recompute job.
+const liftJobInsertTimeout = 10 * time.Second
+
+// liftJobInsertContext returns the context of the INSERT of a lift
+// recompute job: the client cannot cancel it, since a disconnect right
+// after the commit would otherwise report an error for a row that exists
+// and leave the job without anyone to finish it, and it ends after
+// liftJobInsertTimeout, so a stalled database does not hold the request
+// without bound.
+func liftJobInsertContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), liftJobInsertTimeout)
 }

@@ -694,6 +694,7 @@ func ImportSkippedTableRationalesForGDPRGuard() map[string]string {
 	return map[string]string{
 		"best_efforts":                           "Derived activity achievement rows are recomputed from imported activities.",
 		"chat_write_trust":                       "Write-trust levels are consent to run writes without a click; an imported account starts at ask and confirms each model again.",
+		"geo_area_requests":                      "Requests refer to the source server's administration.",
 		"governance_actor_roles":                 "Governance roles require live actors and explicit local trust; import intentionally does not recreate edit/admin permissions.",
 		"governance_actor_target_projection":     "Governance actor-target rows are derived authorization projections and are rebuilt from local governance state.",
 		"governance_scope_target_bindings":       "Governance bindings require live scopes and targets; import intentionally does not recreate edit/admin permissions.",
@@ -714,6 +715,7 @@ func ImportSkippedTableRationalesForGDPRGuard() map[string]string {
 		"target_collection_summary_projection":   "Collection summary rows are derived from target_collections and target_collection_members and rebuilt locally.",
 		"target_object_search_projection":        "Target object search rows are derived from target_places and target_regions and rebuilt locally.",
 		"target_revision_snapshots":              "Target object revision snapshots can contain private historical state; import intentionally does not replay historical snapshots.",
+		"task_schedules":                         "Schedules reference task keys of the source server and would start work unasked on the target.",
 	}
 }
 

@@ -2,12 +2,15 @@ import { apiClient } from './client'
 
 export interface ActiveJob {
   id: string
+  /** Id of the user the job belongs to; `system` for jobs of the installation (shown to admins). */
+  user_id?: string
   job_type: // Activity recompute
     | 'segment_recompute'
     | 'segment_recalculation'
     | 'lift_recompute'
     | 'activity_recompute_all'
     | 'activity_recompute'
+    | 'activity_derived_refresh'
     | 'recompute_multisport'
     // OSM pipeline
     | 'osm_import'
@@ -54,6 +57,9 @@ export interface ActiveJob {
     | 'recompute_all_tss'
     | 'fusion_queue_compute'
     // Admin
+    | 'osm_delete'
+    | 'geodata.osm_update'
+    | 'maintenance.purge_deleted_users'
     | 'device_orphan_cleanup'
     | 'compression_toggle'
     | 'segment_publish'
@@ -125,6 +131,15 @@ export interface ActiveJob {
   status_code?: string
   entity_key?: string
   params?: Record<string, unknown>
+  /**
+   * Set when the job honours a cancel request (engine runs and converted
+   * legacy jobs): its owner cancels it through the user API, an admin any.
+   */
+  cancellable?: boolean
+  /** An admin asked to cancel; the job stops at its owner's next heartbeat. */
+  cancel_requested?: boolean
+  /** Task key of an engine run; absent for legacy jobs. */
+  task_key?: string
 }
 
 export interface ActiveJobsResponse {

@@ -13,6 +13,8 @@ interface ToggleProps {
   size?: 'sm' | 'md'
   className?: string
   'aria-label'?: string
+  /** Id(s) of the element(s) that describe the switch (a hint, the reason it is locked). */
+  'aria-describedby'?: string
 }
 
 export default function Toggle({
@@ -23,6 +25,7 @@ export default function Toggle({
   size = 'md',
   className,
   'aria-label': ariaLabel,
+  'aria-describedby': ariaDescribedBy,
 }: ToggleProps) {
   const activeColor = color ?? 'var(--color-accent-DEFAULT)'
   const s = sizes[size]
@@ -32,6 +35,7 @@ export default function Toggle({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex ${s.track} items-center rounded-full transition-colors flex-shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed${checked ? '' : ' bg-neutral-300 dark:bg-neutral-600'}${className ? ` ${className}` : ''}`}

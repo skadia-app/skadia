@@ -134,17 +134,6 @@ func TestLeaseJob_ClaimAdvanceComplete(t *testing.T) {
 	if _, ok, err := e.db.InsertLeaseJob(e.ctx, e.user, JobTypeValueCheck, nil); err != nil || ok {
 		t.Fatalf("second insert: ok=%v err=%v", ok, err)
 	}
-	// Lease jobs are not stale-job candidates.
-	stale, err := e.db.ListStaleRunningJobs(e.ctx)
-	if err != nil {
-		t.Fatalf("ListStaleRunningJobs: %v", err)
-	}
-	for _, j := range stale {
-		if j.ID == id {
-			t.Fatalf("lease job listed as stale")
-		}
-	}
-
 	if j, err := e.db.claimLeaseJob(e.ctx, "w-a", []string{"other_type"}, time.Minute, []string{e.user}); err != nil || j != nil {
 		t.Fatalf("claim other type: %v %v", j, err)
 	}

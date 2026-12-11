@@ -58,7 +58,7 @@ func (h *Handler) QueryCoverage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.CoverageReader == nil {
+	if !h.coverageLoaded() {
 		writeFeatureUnavailable(w, r, capabilities.KeyCoverage, capabilities.ReasonMissingArtifacts)
 		return
 	}
@@ -126,15 +126,17 @@ func (h *Handler) CoverageBuildInfo(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeature(w, r, capabilities.KeyCoverageTiles) {
 		return
 	}
-	if h.CoverageReader == nil {
+	if !h.coverageLoaded() {
 		writeFeatureUnavailable(w, r, capabilities.KeyCoverageTiles, capabilities.ReasonMissingArtifacts)
 		return
 	}
-	ts := ""
-	if h.CoverageReader != nil {
-		ts = h.CoverageReader.BuildTimestamp()
-	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
-		"buildTimestamp": ts,
+		"buildTimestamp": h.CoverageReader.BuildTimestamp(),
 	})
+}
+
+// coverageLoaded reports whether the coverage grids are loaded in this
+// process (the handle exists and found its directory at the last load).
+func (h *Handler) coverageLoaded() bool {
+	return h.CoverageReader != nil && h.CoverageReader.Loaded()
 }

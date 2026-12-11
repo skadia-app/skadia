@@ -175,7 +175,8 @@ func NormalizeChiPattern(pattern string) string {
 // Any route NOT present in this table returns 403 {"error":"scope_not_allowed"}
 // for API-key callers (including /api/v1/auth/*, /metrics, GDPR downloads,
 // /api/v1/files/{fileID}, chat, LLM user config, third-party importers,
-// route publication/from-activity routes, shadow-fs, automation-rules, etc.).
+// route publication/from-activity routes, shadow-fs, automation-rules, the
+// user's schedules and runs of background jobs, etc.).
 func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	p := make(map[RouteKey]ScopeRule, 260)
 
@@ -277,6 +278,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	}
 	add(http.MethodPost, "/api/v1/activities/track-previews", userScope(ScopeActivitiesRead))
 	add(http.MethodPost, "/api/v1/activities/export-zip", userScope(ScopeActivitiesRead))
+	add(http.MethodGet, "/api/v1/activities/recompute-status", userScope(ScopeActivitiesRead))
 
 	// ── activities:write ─────────────────────────────────────────────────────
 	add(http.MethodPatch, "/api/v1/activities/{id}", userScope(ScopeActivitiesWrite))
@@ -286,6 +288,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodDelete, "/api/v1/activities/{id}/group", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/re-enrich", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/recompute", userScope(ScopeActivitiesWrite))
+	add(http.MethodPost, "/api/v1/activities/recompute-all", userScope(ScopeActivitiesWrite))
 	add(http.MethodPatch, "/api/v1/activities/{id}/resolve-sport-conflict", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/correct-elevation", userScope(ScopeActivitiesWrite))
 	add(http.MethodPost, "/api/v1/activities/{id}/reset-elevation", userScope(ScopeActivitiesWrite))
@@ -522,29 +525,53 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodGet, "/api/v1/admin/osm-status", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/osm-regions/status", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/osm-disk-usage", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/osm-regions/update-all", adminScope(ScopeAdminOps))
-	add(http.MethodDelete, "/api/v1/admin/osm-regions/{regionID}", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/osm-regions/{regionID}/update", adminScope(ScopeAdminOps))
-	add(http.MethodGet, "/api/v1/admin/osm-regions", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/osm-import/start", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/osm-import/cancel/{jobID}", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment", adminScope(ScopeAdminOps))
-	add(http.MethodGet, "/api/v1/admin/osm-schedule", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/osm-schedule", adminScope(ScopeAdminOps))
+	// Geodata areas. The list every user sees (GET /api/v1/geodata/areas)
+	// and the user's area requests (/api/v1/geodata/requests) are
+	// deliberately not registered: session only.
+	add(http.MethodGet, "/api/v1/admin/geodata/catalog", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/geodata/areas", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/plan", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/areas", adminScope(ScopeAdminOps))
+	add(http.MethodPatch, "/api/v1/admin/geodata/areas/{id}", adminScope(ScopeAdminOps))
+	add(http.MethodDelete, "/api/v1/admin/geodata/areas/{id}", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/areas/{id}/{action}", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/areas/{id}/planned-changes", adminScope(ScopeAdminOps))
+	add(http.MethodDelete, "/api/v1/admin/geodata/planned-changes/{id}", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/geodata/suggestions", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/geodata/storage", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
+	add(http.MethodDelete, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/cleanup-intermediate", adminScope(ScopeAdminOps))
+	add(http.MethodDelete, "/api/v1/admin/geodata/cleanup-intermediate", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/geodata/defaults", adminScope(ScopeAdminOps))
+	add(http.MethodPut, "/api/v1/admin/geodata/defaults", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/geodata/requests", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/requests/{id}/approve", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/requests/{id}/decline", adminScope(ScopeAdminOps))
 	// DEM
 	add(http.MethodGet, "/api/v1/admin/dem-status", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/dem/download", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/dem/status", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/dem/import", adminScope(ScopeAdminOps))
+	// Background jobs
+	add(http.MethodGet, "/api/v1/admin/tasks", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/task-schedules", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/task-schedules", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/task-schedules/preview", adminScope(ScopeAdminOps))
+	add(http.MethodPatch, "/api/v1/admin/task-schedules/{id}", adminScope(ScopeAdminOps))
+	add(http.MethodDelete, "/api/v1/admin/task-schedules/{id}", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/task-schedules/{id}/run-now", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/task-runs", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/task-runs/{id}/cancel", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/task-workers", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/task-settings", adminScope(ScopeAdminOps))
+	add(http.MethodPut, "/api/v1/admin/task-settings", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/task-db-jobs", adminScope(ScopeAdminOps))
 	// Routing infrastructure
-	add(http.MethodPost, "/api/v1/admin/routing/rebuild-tiles", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/routing/vf-encoding-coverage", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/routing/rebuild-landmarks", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/routing/build-brouter-segments", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/routing/download-brouter-segments", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/routing/cache-budget", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/routing/brouter-profiles", adminScope(ScopeAdminOps))
 	add(http.MethodDelete, "/api/v1/admin/routing/brouter-profiles/{name}", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/build-coverage", adminScope(ScopeAdminOps))
 	// System diagnostics & Storage
 	add(http.MethodGet, "/api/v1/admin/system-status", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/system-status/export", adminScope(ScopeAdminOps))

@@ -63,7 +63,8 @@ function useResolveBaseMapStyle(
   layersResult: UseMapLayersResult,
   options?: UseBaseMapStyleOptions,
 ): UseBaseMapStyleResult {
-  const { data: caps, isLoading: capsLoading } = useCapabilities()
+  // Every map resolves its style here: keep the geodata version fresh while it is open.
+  const { data: caps, isLoading: capsLoading } = useCapabilities({ whileMapOpen: true })
   const { theme } = useTheme()
   const { i18n, t } = useTranslation()
   const toast = useOptionalToast()

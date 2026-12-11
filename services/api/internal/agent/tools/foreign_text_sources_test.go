@@ -35,9 +35,6 @@ var noneToolSourceReviews = map[string]map[string]string{
 		"osm_ways":              "routing graph costs only, no names",
 		"osm_ways_vertices_pgr": "vertex ids and coordinates only, no names",
 	},
-	"get_agent_service_status": {
-		"osm_import_regions": "labels of the instance's import catalog (admin/system-authored, trusted); resolver refs in points make the call external via ForeignTextFor",
-	},
 	"resolve_entity": {
 		"segments":        "read only for entity_type segment, which ForeignTextFor classifies external",
 		"segment_efforts": "read only for entity_type segment, which ForeignTextFor classifies external",

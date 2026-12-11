@@ -3,11 +3,13 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -20,6 +22,10 @@ type mergeTagsArgs struct {
 type applyAutomationRuleRetroArgs struct {
 	RuleID string `json:"rule_id"`
 }
+
+// derivedRefreshJobType is distinct from the bulk recompute type so the per-user running-job
+// index of one does not drop the other.
+const derivedRefreshJobType = "activity_derived_refresh"
 
 type startRecomputeActivitiesArgs struct {
 	ActivityIDs []string `json:"activity_ids"`
@@ -282,15 +288,28 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 			return nil, err
 		}
 	}
+	if running, err := deps.DB.HasRunningJob(ctx, userID, derivedRefreshJobType); err != nil {
+		return nil, err
+	} else if running {
+		return nil, errors.New("an activity refresh is already running; try again after it has finished")
+	}
 	jobName := "Assistant activity recompute"
 	jobID := uuid.NewString()
 	db := deps.DB
 	scope := recomputeScopeSet(args.Scope)
 	ids := append([]string(nil), args.ActivityIDs...)
 	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, "activity_recompute_all", nil, &jobName, int64(len(ids))); err != nil {
-			slog.Warn("agent activity recompute: insert job failed", "job_id", jobID, "error", err)
-			return
+		hasJobRow := true
+		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, derivedRefreshJobType, nil, &jobName, int64(len(ids))); err != nil {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+				// A concurrent refresh took the per-user slot after the pre-check. The refresh is
+				// idempotent, so the work runs without a job row.
+				slog.Info("agent activity refresh: concurrent refresh already running, running without job row", "job_id", jobID)
+				hasJobRow = false
+			} else {
+				slog.Warn("agent activity recompute: insert job failed", "job_id", jobID, "error", err)
+				return
+			}
 		}
 		failed := false
 		errText := ""
@@ -311,11 +330,13 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 					}
 				}
 			}
-			if i%20 == 0 || i == len(ids)-1 {
+			if hasJobRow && (i%20 == 0 || i == len(ids)-1) {
 				_ = db.UpdateBackgroundJobProgress(jobCtx, jobID, int64(i+1))
 			}
 		}
-		_ = db.CompleteBackgroundJob(jobCtx, jobID, failed, errText)
+		if hasJobRow {
+			_ = db.CompleteBackgroundJob(jobCtx, jobID, failed, errText)
+		}
 	}); err != nil {
 		return nil, err
 	}

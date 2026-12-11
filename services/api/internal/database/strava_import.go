@@ -120,7 +120,9 @@ func (db *DB) UpdateStravaImportModuleProgress(ctx context.Context, jobID string
 	return err
 }
 
-// CompleteStravaImportJob marks a job as completed, optionally recording non-fatal errors.
+// CompleteStravaImportJob marks a running job as completed, optionally recording
+// non-fatal errors. A job that already ended (e.g. reaped as interrupted) is
+// left unchanged.
 func (db *DB) CompleteStravaImportJob(ctx context.Context, jobID string, errs []string) error {
 	var errJSON []byte
 	if len(errs) > 0 {
@@ -129,7 +131,7 @@ func (db *DB) CompleteStravaImportJob(ctx context.Context, jobID string, errs []
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE strava_import_jobs
 		 SET status = 'completed', completed_at = now(), errors = $2
-		 WHERE id = $1`,
+		 WHERE id = $1 AND status = 'running'`,
 		jobID, errJSON,
 	)
 	if err != nil {
@@ -163,13 +165,14 @@ func (db *DB) FindActivityIDAtTime(ctx context.Context, userID string, ts time.T
 	return id, err
 }
 
-// FailStravaImportJob marks a job as failed.
+// FailStravaImportJob marks a running job as failed. A job that already ended is
+// left unchanged.
 func (db *DB) FailStravaImportJob(ctx context.Context, jobID, errMsg string) error {
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE strava_import_jobs
 		 SET status = 'failed', completed_at = now(),
 		     errors = jsonb_build_array($2::text)
-		 WHERE id = $1`,
+		 WHERE id = $1 AND status = 'running'`,
 		jobID, errMsg,
 	)
 	if err != nil {

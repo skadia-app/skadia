@@ -104,6 +104,11 @@ var multiCountryImportRegions = map[string]bool{
 func TestRegionToISOCoversSingleCountryImportRegions(t *testing.T) {
 	for _, r := range osm.Regions {
 		code, mapped := regionToISO[r.ID]
+		if _, single := osm.RegionISO(r.ID); !single && !mapped {
+			// No single country in the catalogue and no hand-written code:
+			// collections, continents and multi-country entries.
+			continue
+		}
 		if multiCountryImportRegions[r.ID] {
 			if mapped {
 				t.Errorf("multi-country region %q must not map to %q", r.ID, code)
@@ -406,5 +411,55 @@ func TestOSMBoundaryColumnsCacheAndDriftRetry(t *testing.T) {
 	})
 	if err == nil || calls != 1 {
 		t.Fatalf("non-drift error: calls=%d err=%v; want 1 call and the error", calls, err)
+	}
+}
+
+func TestCountryShapeOSMID(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want int64
+		ok   bool
+	}{
+		{"AA", CountryShapeOSMIDBase + 1, true},
+		{"at", CountryShapeOSMIDBase + 0*26 + 19 + 1, true},
+		{"ZZ", CountryShapeOSMIDBase + 26*26, true},
+		{"A", 0, false},
+		{"A1", 0, false},
+	} {
+		got, ok := CountryShapeOSMID(tc.code)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("CountryShapeOSMID(%q) = %d, %v; want %d, %v", tc.code, got, ok, tc.want, tc.ok)
+		}
+		if ok && !isCountryShape(&got) {
+			t.Errorf("isCountryShape(%d) = false", got)
+		}
+	}
+	for _, id := range []int64{1, CountryShapeOSMIDBase, CountryShapeOSMIDBase + 26*26 + 1} {
+		if isCountryShape(&id) {
+			t.Errorf("isCountryShape(%d) = true", id)
+		}
+	}
+	if isCountryShape(nil) {
+		t.Error("isCountryShape(nil) = true")
+	}
+}
+
+// A real boundary wins over a catalogue shape, also without a code.
+func TestPickCountryRealBoundaryBeatsShape(t *testing.T) {
+	shapeID, _ := CountryShapeOSMID("XB")
+	realID := int64(990000102)
+	match := func(id int64, name string, code *string) countryBoundaryMatch {
+		return countryBoundaryMatch{osmID: &id, name: &name, row: countryBoundaryRow{storedCode: code}}
+	}
+	got := pickCountry([]countryBoundaryMatch{
+		match(shapeID, "Shape XB", strPtr("XB")),
+		match(realID, "Untagged Real", nil),
+	})
+	if got == nil || got.Name != "Untagged Real" || got.Code != "" {
+		t.Fatalf("pickCountry = %+v, want the untagged real boundary", got)
+	}
+	got = pickCountry([]countryBoundaryMatch{match(shapeID, "Shape XB", strPtr("XB"))})
+	if got == nil || got.Code != "XB" {
+		t.Fatalf("pickCountry(shape only) = %+v, want XB", got)
 	}
 }

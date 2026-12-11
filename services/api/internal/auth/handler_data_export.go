@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -40,8 +39,6 @@ func isValidExportPath(path string) bool {
 	return strings.HasPrefix(cleaned, os.TempDir()) && strings.Contains(filepath.Base(cleaned), "skadia-export-")
 }
 
-var staleCleanupOnce sync.Once
-
 const dataExportDownloadTTL = 24 * time.Hour
 const dataExportMaxStartsPer24h = 3
 const dataExportDownloadSessionCookie = "skadia_gdpr_download"
@@ -59,97 +56,6 @@ func clearDataExportFilePath(ctx context.Context, pool *pgxpool.Pool, jobID stri
 	if _, err := pool.Exec(ctx,
 		`UPDATE background_jobs SET metadata = metadata - 'file_path' WHERE id = $1`, jobID); err != nil {
 		slog.Warn("gdpr export cleanup: clear file_path failed", "job_id", jobID, "error", err)
-	}
-}
-
-// startStaleExportCleanup runs the stale export job cleanup every 5 minutes.
-// Safe to call multiple times — only starts once.
-func startStaleExportCleanup(ctx context.Context, pool *pgxpool.Pool) {
-	staleCleanupOnce.Do(func() {
-		go func() {
-			ticker := time.NewTicker(5 * time.Minute)
-			defer ticker.Stop()
-			// Run once immediately at startup.
-			cleanupStaleExportJobs(ctx, pool)
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					cleanupStaleExportJobs(ctx, pool)
-				}
-			}
-		}()
-	})
-}
-
-// cleanupStaleExportJobs removes files and marks stale export jobs as failed.
-// Called periodically by the background timer started via startStaleExportCleanup.
-//
-// Two cleanup classes:
-//
-//  1. STALE: queued/running jobs that have not made progress in >30 min are
-//     marked as 'failed' (their pod must have crashed). Their tmp file (if
-//     any) is deleted.
-//
-//  2. EXPIRED: completed/failed jobs whose tmp file is older than 25 hours
-//     are deleted. The 24h-cleanup goroutine started by executeExportJobOnce
-//     would normally do this, but is lost on pod-restart — without this
-//     fallback the file leaks indefinitely.
-func cleanupStaleExportJobs(ctx context.Context, pool *pgxpool.Pool) {
-	// Class 1: stale running/queued
-	staleRows, err := pool.Query(ctx,
-		`SELECT metadata->>'file_path' FROM background_jobs
-		 WHERE job_type = 'gdpr_export' AND status IN ('queued','running')
-		 AND updated_at < NOW() - INTERVAL '30 minutes'
-		 AND metadata->>'file_path' IS NOT NULL`)
-	if err != nil {
-		slog.Error("gdpr export cleanup: query stale jobs failed", "error", err)
-	} else {
-		for staleRows.Next() {
-			var path string
-			if staleRows.Scan(&path) == nil && path != "" && isValidExportPath(path) {
-				os.Remove(path)
-			}
-		}
-		staleRows.Close()
-	}
-
-	if _, err := pool.Exec(ctx,
-		`UPDATE background_jobs SET status = 'failed', error = 'stale: pod crash', updated_at = NOW()
-		 WHERE job_type = 'gdpr_export' AND status IN ('queued','running')
-		 AND updated_at < NOW() - INTERVAL '30 minutes'`); err != nil {
-		slog.Error("gdpr export cleanup: update stale jobs failed", "error", err)
-	}
-
-	// Class 2: expired completed/failed jobs (file leaked because the
-	// in-process 24h goroutine was lost on pod-restart). Delete the file and
-	// clear the file_path from metadata so the next sweep doesn't re-attempt.
-	expiredRows, err := pool.Query(ctx,
-		`SELECT id, metadata->>'file_path' FROM background_jobs
-		 WHERE job_type = 'gdpr_export' AND status IN ('completed','failed')
-		 AND updated_at < NOW() - INTERVAL '25 hours'
-		 AND metadata->>'file_path' IS NOT NULL`)
-	if err != nil {
-		slog.Error("gdpr export cleanup: query expired jobs failed", "error", err)
-		return
-	}
-	type expired struct{ id, path string }
-	var expiredJobs []expired
-	for expiredRows.Next() {
-		var e expired
-		if err := expiredRows.Scan(&e.id, &e.path); err == nil && e.path != "" {
-			expiredJobs = append(expiredJobs, e)
-		}
-	}
-	expiredRows.Close()
-
-	for _, e := range expiredJobs {
-		if isValidExportPath(e.path) {
-			os.Remove(e.path)
-		}
-		// Strip file_path from metadata so we don't keep retrying.
-		clearDataExportFilePath(ctx, pool, e.id)
 	}
 }
 
@@ -175,9 +81,6 @@ func (h *Handler) DataExport(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": errCode})
 		return
 	}
-
-	// Ensure the background stale-job cleanup timer is running (starts once per process).
-	startStaleExportCleanup(h.shutdownCtx, h.DB.Pool)
 
 	var recentStarts int
 	if err := h.DB.Pool.QueryRow(ctx,
@@ -721,6 +624,9 @@ func gdprExportTables() []gdprExportTableSpec {
 		// Phase 4d: rejected_by_user is user-authored; join through activities
 		// to scope by user_id (activity_lift_candidates has no direct user_id column).
 		{"data/activity_lift_candidates.json", "activity_lift_candidates", "activity_id IN (SELECT id FROM activities WHERE user_id = $1) ORDER BY activity_id, started_at"},
+		// Only the user's own schedules; system schedules carry no user_id.
+		{"data/task_schedules.json", "task_schedules", "scope = 'user' AND user_id = $1 ORDER BY created_at, id"},
+		{"data/geo_area_requests.json", "geo_area_requests", "user_id = $1 ORDER BY created_at, id"},
 		{"data/activity_value_decisions.json", "activity_value_decisions", "user_id = $1 ORDER BY activity_id, metric"},
 	}
 }

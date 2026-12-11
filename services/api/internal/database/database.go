@@ -24,6 +24,9 @@ type DB struct {
 	// syncMetrics holds Prometheus instruments for WithSystemModifierTagSyncSuspended.
 	// Nil means "use the package default". Tests inject an isolated registry.
 	syncMetrics *systemModifierTagSyncMetrics
+	// workerID is the worker identity stamped on every session of Pool;
+	// empty for pools opened with New.
+	workerID string
 	// derivedRecomputeWake wakes this process's lease job runner after a
 	// stream_recompute job was enqueued (SetDerivedRecomputeWake); nil
 	// until the runner starts.
@@ -37,7 +40,53 @@ type DB struct {
 	valueCheckExtra atomic.Pointer[chan struct{}]
 }
 
+// WorkerID returns the worker identity of the pool, or "" for an unstamped pool.
+func (db *DB) WorkerID() string {
+	return db.workerID
+}
+
+// New opens the connection pool for command-line subcommands, tests and
+// other short-lived callers. Its sessions carry no worker identity, so job
+// rows they set running have worker_id NULL and are never reaped.
 func New(ctx context.Context, databaseURL string) (*DB, error) {
+	return newDB(ctx, databaseURL, "")
+}
+
+// workerAppNamePrefix prefixes application_name of every session opened by a
+// worker pool; together with the worker id it identifies the sessions of one
+// server process in pg_stat_activity.
+const workerAppNamePrefix = "skadia-api:"
+
+// maxWorkerIDLen keeps "skadia-api:<worker_id>" within PostgreSQL's 63-byte
+// identifier limit, so application_name is never truncated.
+const maxWorkerIDLen = 63 - len(workerAppNamePrefix)
+
+// WorkerAliveLease is how long a task_workers row counts as alive after its
+// last heartbeat. The scheduler and every other judge of worker liveness use
+// this value.
+const WorkerAliveLease = 90 * time.Second
+
+// WorkerApplicationName returns the application_name used by the sessions of
+// the worker with the given id.
+func WorkerApplicationName(workerID string) string {
+	return workerAppNamePrefix + workerID
+}
+
+// NewForWorker opens the connection pool of the long-running server process.
+// Every session sets skadia.worker_id (read by the stamp_job_worker trigger,
+// which records the owning worker when a job row becomes running) and
+// application_name "skadia-api:<worker_id>".
+func NewForWorker(ctx context.Context, databaseURL, workerID string) (*DB, error) {
+	if strings.TrimSpace(workerID) == "" {
+		return nil, fmt.Errorf("worker id is required")
+	}
+	if len(workerID) > maxWorkerIDLen {
+		return nil, fmt.Errorf("worker id longer than %d bytes", maxWorkerIDLen)
+	}
+	return newDB(ctx, databaseURL, workerID)
+}
+
+func newDB(ctx context.Context, databaseURL, workerID string) (*DB, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
@@ -47,6 +96,15 @@ func New(ctx context.Context, databaseURL string) (*DB, error) {
 	if config.MaxConns < 40 {
 		config.MaxConns = 40
 	}
+	if workerID != "" {
+		config.ConnConfig.RuntimeParams["application_name"] = WorkerApplicationName(workerID)
+		config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			if _, err := conn.Exec(ctx, `SELECT set_config('skadia.worker_id', $1, false)`, workerID); err != nil {
+				return fmt.Errorf("set worker id: %w", err)
+			}
+			return nil
+		}
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
@@ -55,8 +113,12 @@ func New(ctx context.Context, databaseURL string) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	slog.Info("database connected")
-	return &DB{Pool: pool}, nil
+	if workerID != "" {
+		slog.Info("database connected", "worker_id", workerID)
+	} else {
+		slog.Info("database connected")
+	}
+	return &DB{Pool: pool, workerID: workerID}, nil
 }
 
 func (db *DB) Close() {

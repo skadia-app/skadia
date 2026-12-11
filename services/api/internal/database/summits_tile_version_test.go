@@ -111,17 +111,21 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 // them again.
 func TestSummitTileVersionTokenIsV3(t *testing.T) {
 	for _, tc := range []struct {
-		count  int64
-		newest time.Time
+		count   int64
+		newest  time.Time
+		geodata int64
 	}{
-		{0, time.Unix(0, 0).UTC()},
-		{42, time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)},
+		{0, time.Unix(0, 0).UTC(), 0},
+		{42, time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC), 7},
 	} {
-		token := summitTileVersionToken(tc.count, tc.newest)
+		token := summitTileVersionToken(tc.count, tc.newest, tc.geodata)
 		if !strings.HasPrefix(token, "v3-") {
 			t.Fatalf("token %q does not start with v3-", token)
 		}
-		want := "v3-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10)
+		// The geodata version is the last part: a change of the map data
+		// changes the token.
+		want := "v3-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10) +
+			"-" + strconv.FormatInt(tc.geodata, 10)
 		if token != want {
 			t.Fatalf("token = %q, want %q", token, want)
 		}

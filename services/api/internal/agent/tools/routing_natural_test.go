@@ -7,8 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 )
 
 func TestNaturalRoutingToolsMetadata(t *testing.T) {
@@ -150,7 +155,9 @@ func TestGetRoutingCoverageUsesResolverRefsAndComputesTilesAndDEMCells(t *testin
 		t.Fatalf("executeGetRoutingCoverage: %v", err)
 	}
 	got := result.(map[string]any)
-	if got["can_resolve_place"] != true || got["can_plan_direct"] != true {
+	// Without a database no area with map data can be verified, so place
+	// search is reported unavailable; direct planning only needs segments.
+	if got["can_resolve_place"] != false || got["can_plan_direct"] != true {
 		t.Fatalf("unexpected coverage status: %#v", got)
 	}
 	brouter := got["brouter"].(map[string]any)
@@ -490,4 +497,78 @@ func containsAnyString(raw any, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestAreasForBBoxListsImportedIntersectingAreas(t *testing.T) {
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	area := func(id, label string, minLat, minLon, maxLat, maxLon float64, edit func(*geodata.Area)) geodata.Area {
+		a := geodata.Area{
+			ID: id, Kind: geodata.AreaKindCatalog, Label: label,
+			BBox:          geodata.BBox{MinLat: minLat, MinLon: minLon, MaxLat: maxLat, MaxLon: maxLon},
+			Features:      []geodata.Feature{geodata.FeatureOSMData},
+			OSMGeneration: 1,
+		}
+		if edit != nil {
+			edit(&a)
+		}
+		return a
+	}
+	areas := []geodata.Area{
+		area("area-b", "Beta", 47, 10, 49, 12, func(a *geodata.Area) {
+			a.OSMSourceTimestamp = &ts
+			a.Features = append(a.Features, geodata.FeatureElevation)
+		}),
+		area("area-a", "Alpha", 48.1, 11.1, 48.5, 11.5, func(a *geodata.Area) {
+			// A reimport in progress keeps the data that is served.
+			a.RequestedOps = []geodata.Op{geodata.OpReimport}
+		}),
+		area("area-far", "Far", 10, 10, 11, 11, nil),
+		area("area-new", "New", 47, 10, 49, 12, func(a *geodata.Area) { a.OSMGeneration = 0 }),
+		area("area-deleting", "Deleting", 47, 10, 49, 12, func(a *geodata.Area) { a.RequestedOps = []geodata.Op{geodata.OpDelete} }),
+		area("area-removing", "Removing", 47, 10, 49, 12, func(a *geodata.Area) { a.RequestedOps = []geodata.Op{geodata.OpRemoveOSM} }),
+		area("area-elevation", "Elevation", 47, 10, 49, 12, func(a *geodata.Area) { a.Features = []geodata.Feature{geodata.FeatureElevation} }),
+		area("area-rect", "Rectangle", 47.9, 10.9, 48.3, 11.3, func(a *geodata.Area) { a.Kind = geodata.AreaKindBBox }),
+	}
+	// Every elevation cell of area-b is in place.
+	dem := map[string]geodata.Artifact{}
+	for _, c := range geodata.CellIDsFor(geodata.KindDEMCell, areas[0].BBox) {
+		dem[c] = geodata.Artifact{Kind: geodata.KindDEMCell, Cell: c, State: geodata.ArtifactPresent}
+	}
+	arts := map[geodata.CellKind]map[string]geodata.Artifact{geodata.KindDEMCell: dem}
+
+	rows := areasForBBox(areas, arts, routeBBox{MinLat: 48, MinLng: 11, MaxLat: 48.2, MaxLng: 11.2})
+	if len(rows) != 3 || rows[0]["label"] != "Alpha" || rows[1]["label"] != "Beta" || rows[2]["label"] != "Rectangle" {
+		t.Fatalf("rows = %#v, want Alpha, Beta, Rectangle", rows)
+	}
+	if rows[0]["region_id"] != "area-a" || rows[1]["region_id"] != "area-b" {
+		t.Fatalf("catalogue rows without their id: %#v", rows)
+	}
+	if rows[1]["data_date"] != "2026-01-02T03:04:05Z" || rows[1]["verified"] != true || rows[1]["kind"] != geodata.AreaKindCatalog {
+		t.Fatalf("row = %#v", rows[1])
+	}
+	if got := rows[1]["features"]; !slices.Equal(got.([]string), []string{"osm_data", "elevation"}) {
+		t.Fatalf("features = %#v", got)
+	}
+	if _, ok := rows[0]["data_date"]; ok {
+		t.Fatalf("row without source timestamp has a data_date: %#v", rows[0])
+	}
+	// A rectangle shows no id; no row shows the exact bbox or categories.
+	rect := rows[2]
+	if _, ok := rect["region_id"]; ok {
+		t.Fatalf("rectangle row has an id: %#v", rect)
+	}
+	want := map[string]any{"min_lat": 47.0, "min_lng": 10.0, "max_lat": 49.0, "max_lng": 12.0}
+	if !reflect.DeepEqual(rect["cells"], want) {
+		t.Fatalf("rectangle cells = %#v, want %#v", rect["cells"], want)
+	}
+	for _, r := range rows {
+		for _, key := range []string{"bbox", "categories"} {
+			if _, ok := r[key]; ok {
+				t.Fatalf("row has %q: %#v", key, r)
+			}
+		}
+	}
+	if got := areasForBBox(areas, arts, routeBBox{MinLat: -10, MinLng: -10, MaxLat: -9, MaxLng: -9}); len(got) != 0 {
+		t.Fatalf("rows outside every area = %#v", got)
+	}
 }

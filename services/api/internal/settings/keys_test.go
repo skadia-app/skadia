@@ -39,3 +39,137 @@ func TestLibraryBoolValidation(t *testing.T) {
 		t.Error("expected validate 'yes' to fail")
 	}
 }
+
+func TestTasksKeysValidation(t *testing.T) {
+	for _, k := range []string{"tasks.timezone", "tasks.maintenance_window", "tasks.min_free_disk_gb", "tasks.database_on_data_volume", "tasks.geodata_max_runtime_hours"} {
+		kd, ok := KeysByKey[k]
+		if !ok {
+			t.Fatalf("missing key %q", k)
+		}
+		if err := kd.Validate(kd.Default); err != nil {
+			t.Errorf("default of %q invalid: %v", k, err)
+		}
+	}
+	bad := map[string][]string{
+		"tasks.timezone":                  {"", "Mars/Base", "Local"},
+		"tasks.maintenance_window":        {`{"enabled":true,"start":"02:00","end":"02:00"}`, `{"enabled":true,"start":"2am","end":"06:00"}`, `nope`, `{"enabled":true,"start":"00:00","end":"06:00","x":1}`},
+		"tasks.min_free_disk_gb":          {"-1", "x"},
+		"tasks.database_on_data_volume":   {"yes"},
+		"tasks.geodata_max_runtime_hours": {"-1", "721", "x"},
+	}
+	for k, vals := range bad {
+		for _, v := range vals {
+			if err := KeysByKey[k].Validate(v); err == nil {
+				t.Errorf("%s accepted %q", k, v)
+			}
+		}
+	}
+	w, err := ParseMaintenanceWindow(`{"enabled":true,"start":"22:00","end":"04:00"}`)
+	if err != nil || !w.Enabled || w.Start != "22:00" || w.End != "04:00" {
+		t.Fatalf("parse window = %+v, %v", w, err)
+	}
+}
+
+func TestGeodataMaxBBoxValidation(t *testing.T) {
+	kd, ok := KeysByKey["geodata.max_bbox_sq_deg"]
+	if !ok || kd.Group != "geodata" {
+		t.Fatalf("geodata.max_bbox_sq_deg missing or in the wrong group: %+v", kd)
+	}
+	if n, err := ParseGeodataMaxBBoxSqDeg(kd.Default); err != nil || n != 25 {
+		t.Fatalf("default = %v, %v", n, err)
+	}
+	for _, v := range []string{"0.0025", "1", "12.5", "100", "400"} {
+		if err := kd.Validate(v); err != nil {
+			t.Errorf("rejected %q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "x", "0", "-1", "0.001", "400.5", "61200", "NaN", "Inf", "1e9"} {
+		if err := kd.Validate(v); err == nil {
+			t.Errorf("accepted %q", v)
+		}
+	}
+}
+
+func TestGeodataDefaultsValidation(t *testing.T) {
+	kd, ok := KeysByKey["geodata.defaults"]
+	if !ok || kd.Group != "geodata" {
+		t.Fatalf("geodata.defaults missing or in the wrong group: %+v", kd)
+	}
+	if err := kd.Validate(kd.Default); err != nil {
+		t.Fatalf("default invalid: %v", err)
+	}
+	d, err := ParseGeodataDefaults(kd.Default)
+	if err != nil || !d.AutoUpdate || len(d.Features) != len(GeodataFeatureKeys) {
+		t.Fatalf("parse default = %+v, %v", d, err)
+	}
+	if err := kd.Validate(`{"features":["routing_brouter"],"auto_update":false}`); err != nil {
+		t.Fatalf("subset rejected: %v", err)
+	}
+	for _, v := range []string{
+		``,
+		`nope`,
+		`{"features":["osm_data"]}`,
+		`{"features":[],"auto_update":true}`,
+		`{"auto_update":true}`,
+		`{"features":["maps"],"auto_update":true}`,
+		`{"features":["osm_data","osm_data"],"auto_update":true}`,
+		`{"features":["osm_data"],"auto_update":true,"x":1}`,
+	} {
+		if err := kd.Validate(v); err == nil {
+			t.Errorf("accepted %q", v)
+		}
+	}
+}
+
+func TestGeodataDerivedSettingsValidation(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		def     string
+		offered *[]string
+		bad     []string
+	}{
+		{GeodataDerivedRebuildKey, DerivedRebuildManual, &OfferedDerivedRebuild, []string{"", "weekly", "Manual", " manual"}},
+		{GeodataBRouterModeKey, BRouterModeDownload, &OfferedBRouterModes, []string{"", "local", "Build", "download "}},
+	} {
+		kd, ok := KeysByKey[tc.key]
+		if !ok || kd.Group != "geodata" || kd.Default != tc.def {
+			t.Fatalf("%s missing, in the wrong group or with the wrong default: %+v", tc.key, kd)
+		}
+		for _, v := range *tc.offered {
+			if err := kd.Validate(v); err != nil {
+				t.Errorf("%s: offered %q refused: %v", tc.key, v, err)
+			}
+		}
+		for _, v := range tc.bad {
+			if err := kd.Validate(v); err == nil {
+				t.Errorf("%s: accepted %q", tc.key, v)
+			}
+		}
+		// A value this version no longer offers is refused.
+		saved := *tc.offered
+		*tc.offered = []string{tc.def}
+		for _, v := range saved {
+			if err := kd.Validate(v); (err == nil) != (v == tc.def) {
+				t.Errorf("%s: restricted offer, %q: err = %v", tc.key, v, err)
+			}
+		}
+		*tc.offered = saved
+	}
+}
+
+func TestGeodataRequestsEnabledValidation(t *testing.T) {
+	kd, ok := KeysByKey[GeodataRequestsEnabledKey]
+	if !ok || kd.Group != "geodata" || kd.Default != "false" {
+		t.Fatalf("%s missing, in the wrong group or not off by default: %+v", GeodataRequestsEnabledKey, kd)
+	}
+	for _, v := range []string{"true", "false"} {
+		if err := kd.Validate(v); err != nil {
+			t.Errorf("%q rejected: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "1", "yes", "TRUE"} {
+		if err := kd.Validate(v); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+}

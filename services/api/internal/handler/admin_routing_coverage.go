@@ -97,8 +97,7 @@ func (h *Handler) GetVfEncodingCoverage(w http.ResponseWriter, r *http.Request) 
 		vfUnscaled int
 	}
 
-	// tileDir derives the tile directory from RoutingGraphPath (same logic as
-	// RebuildRoutingTiles / RebuildLandmarks).
+	// tileDir derives the tile directory from RoutingGraphPath.
 	tileDir := ""
 	if h.Config != nil {
 		tileDir = filepath.Join(filepath.Dir(h.Config.RoutingGraphPath), "tiles")

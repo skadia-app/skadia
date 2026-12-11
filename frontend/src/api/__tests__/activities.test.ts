@@ -14,7 +14,7 @@ vi.mock('@/lib/utils', () => ({
   triggerBlobDownload: vi.fn(),
 }))
 
-import { fetchActivities } from '@/api/activities'
+import { fetchActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
 
 describe('activities API filters', () => {
   it('preserves composite sport selection keys in sport_type', async () => {
@@ -65,5 +65,29 @@ describe('activities API filters', () => {
     })
 
     expect(apiClientMock).toHaveBeenCalledWith('/activities?limit=20&country_codes=CH%2CIT')
+  })
+})
+
+describe('activities recompute API', () => {
+  it('starts a recompute through the user route with the filter and its boxes', async () => {
+    apiClientMock.mockResolvedValueOnce({ status: 'requested', schedule_id: 's1' })
+
+    const result = await startRecomputeAll({ sport_types: ['cycling'], scope: ['summits'], bbox: [[7, 46, 8, 47]] })
+
+    expect(result).toEqual({ status: 'requested', schedule_id: 's1' })
+    expect(apiClientMock).toHaveBeenLastCalledWith('/activities/recompute-all', {
+      method: 'POST',
+      body: { sport_types: ['cycling'], scope: ['summits'], bbox: [[7, 46, 8, 47]] },
+    })
+  })
+
+  it('reads the recompute status, optionally of one start', async () => {
+    apiClientMock.mockResolvedValueOnce({ status: 'idle' })
+    await fetchRecomputeStatus()
+    expect(apiClientMock).toHaveBeenLastCalledWith('/activities/recompute-status')
+
+    apiClientMock.mockResolvedValueOnce({ status: 'waiting', schedule_id: 's1' })
+    expect(await fetchRecomputeStatus('s1')).toEqual({ status: 'waiting', schedule_id: 's1' })
+    expect(apiClientMock).toHaveBeenLastCalledWith('/activities/recompute-status?schedule_id=s1')
   })
 })

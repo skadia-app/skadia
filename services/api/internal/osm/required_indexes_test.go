@@ -383,26 +383,6 @@ func TestRequiredIndexes_MigrationIndexesAreListed(t *testing.T) {
 	}
 }
 
-func TestNextMaintenanceWait(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		res  IndexEnsureResult
-		err  error
-		want time.Duration
-	}{
-		{"finished", IndexEnsureResult{Actions: map[IndexAction]int{IndexPresent: 3}}, nil, RequiredIndexMaintenanceInterval},
-		{"finished with index problems", IndexEnsureResult{Actions: map[IndexAction]int{IndexUniqueViolation: 1, IndexFailed: 1}}, nil, RequiredIndexMaintenanceInterval},
-		{"locked", IndexEnsureResult{Skipped: "locked"}, nil, RequiredIndexMaintenanceRetry},
-		{"import running", IndexEnsureResult{Skipped: "import_running"}, nil, RequiredIndexMaintenanceRetry},
-		{"schema outdated", IndexEnsureResult{Skipped: "schema_outdated"}, nil, RequiredIndexMaintenanceRetry},
-		{"stopped", IndexEnsureResult{}, errors.New("conn closed"), RequiredIndexMaintenanceRetry},
-	} {
-		if got := nextMaintenanceWait(tc.res, tc.err); got != tc.want {
-			t.Errorf("%s: wait %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestAbortIndexRun(t *testing.T) {
 	ctx := context.Background()
 	cancelled, cancel := context.WithCancel(ctx)

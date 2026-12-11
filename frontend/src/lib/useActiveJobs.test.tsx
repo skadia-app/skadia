@@ -1,14 +1,17 @@
-import { act, renderHook } from '@testing-library/react'
-import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import type { ActiveJob, ActiveJobsResponse } from '@/api/jobs'
-import { invalidateQueriesForCompletedJob, useActiveJobs } from './useActiveJobs'
+import { invalidateQueriesForCompletedJob, isGeodataAreaJob, isUserRecomputeJob, useActiveJobs } from './useActiveJobs'
 import { resetAccountWideInvalidationThrottle } from './valueCheckInvalidation'
 
-const jobsMocks = vi.hoisted(() => ({ fetchActiveJobs: vi.fn() }))
+const jobsApi = vi.hoisted(() => ({ fetchActiveJobs: vi.fn() }))
 
-vi.mock('@/api/jobs', () => ({ fetchActiveJobs: jobsMocks.fetchActiveJobs }))
+vi.mock('@/api/jobs', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/jobs')>()),
+  fetchActiveJobs: jobsApi.fetchActiveJobs,
+}))
 
 function makeJob(overrides: Partial<ActiveJob>): ActiveJob {
   return {
@@ -37,6 +40,16 @@ describe('invalidateQueriesForCompletedJob', () => {
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary', 'activity-1'] })
+  })
+
+  it('refreshes the lift candidates and their inspector after a single-activity recompute', () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'activity_recompute', entity_id: 'activity-1' }))
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates-inspector', 'activity-1'] })
   })
 
   it.each(['activity_recompute', 'activity_recompute_all'])(
@@ -83,6 +96,19 @@ describe('invalidateQueriesForCompletedJob', () => {
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
+  })
+
+  it('invalidates activity, lift and gear lookups after a derived data refresh', async () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'activity_derived_refresh' }))
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['summit-tile-version'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['gear'] })
   })
 
   it('invalidates multisport child lookups and all track summaries after multisport recompute', async () => {
@@ -180,6 +206,100 @@ describe('invalidateQueriesForCompletedJob', () => {
   })
 })
 
+describe('geodata area runs', () => {
+  it('refreshes the area overview when a run applying areas ends', () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({ job_type: 'geodata.reconcile', task_key: 'geodata.reconcile' }),
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-areas'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-catalog'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-available-areas'] })
+    // The capabilities carry the geodata version that keys tile requests.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['capabilities'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['dem-region-status'] })
+  })
+
+  it('refreshes the area overview when an expert geodata job ends', () => {
+    for (const jobType of ['brouter_segment_build', 'tile_build', 'osm_enrichment', 'dem_import']) {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+      invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType }))
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['geodata-areas'] })
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['osm-status'] })
+    }
+  })
+
+  it('recognises geodata runs by task key or job type', () => {
+    expect(isGeodataAreaJob({ job_type: 'other', task_key: 'geodata.refresh' })).toBe(true)
+    expect(isGeodataAreaJob({ job_type: 'geodata.reconcile' })).toBe(true)
+    expect(isGeodataAreaJob({ job_type: 'osm_import' })).toBe(false)
+  })
+})
+
+describe('user recompute runs', () => {
+  it('recognises the bulk recompute by job type or task key', () => {
+    expect(isUserRecomputeJob({ job_type: 'activity_recompute_all' })).toBe(true)
+    expect(isUserRecomputeJob({ job_type: 'other', task_key: 'activities.recompute' })).toBe(true)
+    expect(isUserRecomputeJob({ job_type: 'activity_recompute' })).toBe(false)
+  })
+
+  it('refreshes status, schedules and history when a run starts and when it ends', async () => {
+    jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: [] })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useActiveJobs(), { wrapper })
+    await waitFor(() => expect(jobsApi.fetchActiveJobs).toHaveBeenCalled())
+    await waitFor(() => expect(queryClient.getQueryData(['active-jobs'])).toBeDefined())
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    act(() => {
+      queryClient.setQueryData(['active-jobs'], {
+        jobs: [makeJob({ id: 'bulk-1', job_type: 'activity_recompute_all', status: 'running' })],
+      })
+    })
+    await waitFor(() => expect(result.current.isAnyActive).toBe(true))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recompute-status'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['user-task-schedules'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['user-task-runs'] })
+
+    invalidateSpy.mockClear()
+    act(() => {
+      queryClient.setQueryData(['active-jobs'], {
+        jobs: [makeJob({ id: 'bulk-1', job_type: 'activity_recompute_all', status: 'completed' })],
+      })
+    })
+    await waitFor(() => expect(result.current.isAnyActive).toBe(false))
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recompute-status'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['user-task-runs'] })
+  })
+
+  it('leaves the run views alone for other jobs', async () => {
+    jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: [] })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useActiveJobs(), { wrapper })
+    await waitFor(() => expect(queryClient.getQueryData(['active-jobs'])).toBeDefined())
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    act(() => {
+      queryClient.setQueryData(['active-jobs'], {
+        jobs: [makeJob({ id: 'osm-1', job_type: 'osm_import', status: 'running' })],
+      })
+    })
+    await waitFor(() => expect(result.current.isAnyActive).toBe(true))
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['recompute-status'] })
+  })
+})
+
 describe('useActiveJobs transitions of value jobs', () => {
   const notification = vi.fn()
 
@@ -197,7 +317,7 @@ describe('useActiveJobs transitions of value jobs', () => {
   async function setupHook(first: ActiveJob[]) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData<ActiveJobsResponse>(['active-jobs'], { jobs: first, pending_enrichments: 0 })
-    jobsMocks.fetchActiveJobs.mockResolvedValue({ jobs: first, pending_enrichments: 0 })
+    jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: first, pending_enrichments: 0 })
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

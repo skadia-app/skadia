@@ -12,6 +12,7 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // sseConnections tracks active SSE connections per user to prevent resource
@@ -48,8 +49,10 @@ func sseRelease(userID string) {
 
 const maxSSEErrorLen = 200
 
-func (h *Handler) collectJobsPayload(ctx context.Context, userID string, includeCounts bool) ([]byte, error) {
-	jobs, err := h.DB.ListActiveBackgroundJobs(ctx, userID)
+// collectJobsPayload builds one jobs event; includeSystem adds the
+// installation's system jobs (admins only).
+func (h *Handler) collectJobsPayload(ctx context.Context, userID string, includeSystem, includeCounts bool) ([]byte, error) {
+	jobs, err := h.DB.ListActiveBackgroundJobs(ctx, userID, includeSystem, hiddenTaskKeys())
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +112,8 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	isAdmin := middleware.GetIsAdmin(r.Context())
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		httputil.WriteError(w, http.StatusInternalServerError, "Error", "streaming not supported", r.URL.Path)
@@ -129,7 +134,7 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	// Initial send — always include counts so the client has full data immediately.
-	if data, err := h.collectJobsPayload(r.Context(), userID, true); err == nil {
+	if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, true); err == nil {
 		fmt.Fprintf(w, "event: init\ndata: %s\n\n", data)
 		flusher.Flush()
 	}
@@ -160,7 +165,7 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 			case <-jobTicker.C:
 				tickCount++
 				includeCounts := tickCount%6 == 0
-				if data, err := h.collectJobsPayload(r.Context(), userID, includeCounts); err == nil {
+				if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, includeCounts); err == nil {
 					if _, err := fmt.Fprintf(w, "event: init\ndata: %s\n\n", data); err != nil {
 						return
 					}
@@ -241,7 +246,7 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 		case <-jobTicker.C:
 			tickCount++
 			includeCounts := tickCount%6 == 0
-			if data, err := h.collectJobsPayload(r.Context(), userID, includeCounts); err == nil {
+			if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, includeCounts); err == nil {
 				if _, err := fmt.Fprintf(w, "event: init\ndata: %s\n\n", data); err != nil {
 					return
 				}

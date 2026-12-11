@@ -3479,10 +3479,7 @@ export default function MapPage() {
                   onRecalculateAll={() => {
                     if (planner.profile.status === 'ready') void planner.profile.recalculate()
                   }}
-                  onToggleSegmentMode={waypointId => {
-                    const seg = planner.segments.find(s => s.from_waypoint === waypointId)
-                    if (seg) planner.toggleOffroad({ from: seg.from_waypoint, to: seg.to_waypoint })
-                  }}
+                  onMakeSegmentOffroad={planner.makeSegmentOffroad}
                   onToggleHeatmap={enabled => {
                     const map = mapRef.current
                     if (!map) return

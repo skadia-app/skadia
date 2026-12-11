@@ -20,12 +20,11 @@ type ReconcileConfig struct {
 	// Default: 1000. Override: RECONCILE_MAX_PER_RUN (>0).
 	MaxPerRun int
 
-	// InitialDelay is how long the scheduler waits before the first run.
-	// Default: 5 min. Override: RECONCILE_INITIAL_DELAY_SECONDS (≥0).
-	InitialDelay time.Duration
-
 	// TickInterval is the time between successive runs.
 	// Default: 24 h. Override: RECONCILE_TICK_INTERVAL_HOURS (>0).
+	// The first run follows shortly after the server starts (a scheduled job
+	// that runs at start); the former start delay setting
+	// RECONCILE_INITIAL_DELAY_SECONDS is no longer read.
 	TickInterval time.Duration
 }
 
@@ -36,7 +35,6 @@ func LoadReconcileConfig() ReconcileConfig {
 	cfg := ReconcileConfig{
 		PublishDelay: 10 * time.Millisecond,
 		MaxPerRun:    1000,
-		InitialDelay: 5 * time.Minute,
 		TickInterval: 24 * time.Hour,
 	}
 
@@ -49,12 +47,6 @@ func LoadReconcileConfig() ReconcileConfig {
 	if raw := os.Getenv("RECONCILE_MAX_PER_RUN"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			cfg.MaxPerRun = n
-		}
-	}
-
-	if raw := os.Getenv("RECONCILE_INITIAL_DELAY_SECONDS"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
-			cfg.InitialDelay = time.Duration(n) * time.Second
 		}
 	}
 

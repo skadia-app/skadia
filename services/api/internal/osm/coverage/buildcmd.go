@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 
@@ -19,10 +22,72 @@ type BuildCoverageOptions struct {
 	Layer      string
 	Region     string     // region name (e.g. austria, germany, switzerland) — informational only
 	RegionBBox [4]float64 // [minLat, minLon, maxLat, maxLon]; used only when Region != ""
+	// BBox [minLat, minLon, maxLat, maxLon] restricts the build to tiles with
+	// data inside it, without a Region name. Takes precedence over RegionBBox.
+	BBox       *[4]float64
 	TileLat    int
 	TileLon    int
 	SingleTile bool
-	Workers    int
+	// Cells, when non-nil, limits the build to exactly these tiles (tile
+	// ids) among those discovered; a listed tile without data is not built.
+	// Ignored with SingleTile.
+	Cells []uint32
+	// Skipped, when set, is called once before the build with the tiles of
+	// Cells that have no data and are therefore not built. A file of such a
+	// tile from an earlier build is not touched here; the caller decides.
+	Skipped func(tileIDs []uint32)
+	Workers int
+	// KeepNewerThan skips a tile whose files of every layer this build writes
+	// exist and were written at or after this time (a build that was stopped
+	// and is continued). Zero = build every tile.
+	KeepNewerThan time.Time
+}
+
+// buildLayers returns the layer directories a build with filterLayer writes.
+func buildLayers(filterLayer string) []string {
+	var out []string
+	for _, l := range allVisLayers {
+		if shouldWriteLayer(l, filterLayer) {
+			out = append(out, l)
+		}
+	}
+	for _, l := range internalTrafficLayers {
+		if shouldWriteLayer(l, filterLayer) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// tileCompleteSince reports whether every layer file of tileID exists and was
+// modified at or after since.
+func tileCompleteSince(baseDir string, layers []string, tileID uint32, since time.Time) bool {
+	fname := tileFilename(tileBBoxToBound(graphpkg.TileBBox(tileID)))
+	for _, l := range layers {
+		info, err := os.Stat(filepath.Join(baseDir, l, fname))
+		if err != nil || info.ModTime().Before(since) {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyCells returns the ids listed in cells; all ids when cells is nil.
+func onlyCells(ids, cells []uint32) []uint32 {
+	if cells == nil {
+		return ids
+	}
+	want := make(map[uint32]bool, len(cells))
+	for _, id := range cells {
+		want[id] = true
+	}
+	out := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		if want[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // RunBuildCoverage builds coverage binary files for all (or filtered) tiles.
@@ -39,19 +104,15 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 	if opts.SingleTile {
 		tileIDs = []uint32{graphpkg.TileIDFromCoord(float64(opts.TileLat)+0.5, float64(opts.TileLon)+0.5)}
 	} else {
-		bboxClause := ""
-		if opts.Region != "" {
-			bbox := opts.RegionBBox
-			bboxClause = fmt.Sprintf(
-				" AND ST_Intersects(geom, ST_MakeEnvelope(%f, %f, %f, %f, 4326))",
-				bbox[1], bbox[0], bbox[3], bbox[2])
-		}
-
 		var err error
-		tileIDs, err = discoverCoverageTiles(ctx, pool, bboxClause)
+		tileIDs, err = discoverCoverageTiles(ctx, pool, coverageBBoxClause(opts))
 		if err != nil {
 			return fmt.Errorf("discover tiles: %w", err)
 		}
+		if opts.Skipped != nil && opts.Cells != nil {
+			opts.Skipped(graphpkg.AbsentCells(tileIDs, opts.Cells))
+		}
+		tileIDs = onlyCells(tileIDs, opts.Cells)
 	}
 
 	total := int64(len(tileIDs))
@@ -61,7 +122,8 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 	slog.Info("build-coverage: discovered tiles", "count", total)
 
 	noiseCfg := DefaultNoiseSettings()
-	var done atomic.Int64
+	layers := buildLayers(opts.Layer)
+	var done, kept atomic.Int64
 	var firstErr atomic.Value // stores first error for logging
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -69,6 +131,14 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 
 	for _, tid := range tileIDs {
 		g.Go(func() error {
+			if !opts.KeepNewerThan.IsZero() && tileCompleteSince(opts.BaseDir, layers, tid, opts.KeepNewerThan) {
+				kept.Add(1)
+				n := done.Add(1)
+				if progressFn != nil {
+					progressFn(n, total)
+				}
+				return nil
+			}
 			tg, ti, err := buildGridsForTile(gctx, pool, tid, noiseCfg)
 			if err != nil {
 				if firstErr.CompareAndSwap(nil, err) {
@@ -77,6 +147,14 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 				return err
 			}
 			defer tg.Release()
+			// Never write a tile whose build may have been cut short by a
+			// stop: a continued build keeps tiles written after it began.
+			if err := gctx.Err(); err != nil {
+				if ti != nil {
+					ti.release()
+				}
+				return err
+			}
 
 			bbox := graphpkg.TileBBox(tid)
 			core := tileBBoxToBound(bbox)
@@ -100,13 +178,31 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if err := WriteBuildTimestamp(opts.BaseDir); err != nil {
 		return fmt.Errorf("write timestamp: %w", err)
 	}
 
-	slog.Info("build-coverage: complete", "tiles", total)
+	slog.Info("build-coverage: complete", "tiles", total, "kept", kept.Load())
 	return nil
+}
+
+// coverageBBoxClause returns the SQL filter of opts: BBox, else RegionBBox
+// when a Region is named, else none.
+func coverageBBoxClause(opts BuildCoverageOptions) string {
+	if opts.BBox == nil && opts.Region == "" {
+		return ""
+	}
+	bbox := opts.RegionBBox
+	if opts.BBox != nil {
+		bbox = *opts.BBox
+	}
+	return fmt.Sprintf(
+		" AND ST_Intersects(geom, ST_MakeEnvelope(%f, %f, %f, %f, 4326))",
+		bbox[1], bbox[0], bbox[3], bbox[2])
 }
 
 // discoverCoverageTiles finds all 1°×1° tiles that have ANY OSM data relevant

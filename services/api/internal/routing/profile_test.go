@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -1157,5 +1158,25 @@ func TestLandmarkClosure_PermissiveVfSettings(t *testing.T) {
 	gotK6 := closure(tags1, tags2K6)
 	if gotK6.Flat >= costBlocked {
 		t.Fatalf("landmark closure MUST traverse K6 VF (MaxViaFerrata=6); got Flat=%v", gotK6.Flat)
+	}
+}
+
+func TestProfilesLoaded(t *testing.T) {
+	saveAndRestoreBuiltins(t)
+	loadedBuiltins.Store(nil)
+	if ProfilesLoaded() {
+		t.Fatal("nil set counts as loaded")
+	}
+	if _, err := BuiltinProfile("hiking"); !errors.Is(err, ErrProfilesNotLoaded) {
+		t.Fatalf("not loaded: %v", err)
+	}
+	if DefaultCostConfig() != nil {
+		t.Fatal("default config without profiles")
+	}
+	if _, err := LoadBuiltinProfiles(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if ProfilesLoaded() {
+		t.Fatal("empty set counts as loaded")
 	}
 }

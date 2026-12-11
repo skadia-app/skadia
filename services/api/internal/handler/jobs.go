@@ -9,6 +9,8 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // sortActiveJobs pins running jobs ahead of completed/failed jobs regardless of
@@ -49,7 +51,25 @@ func sortActiveJobs(jobs []database.BackgroundJob) {
 	})
 }
 
-// ListActiveJobs gibt laufende Background-Jobs + Anzahl pending Enrichments zurück.
+// hiddenTaskKeys returns the keys of the scheduler's hidden tasks, whose
+// runs the jobs list shows only when they failed. nil without a scheduler.
+func hiddenTaskKeys() []string {
+	e := tasks.Default()
+	if e == nil {
+		return nil
+	}
+	var keys []string
+	for _, def := range e.Catalog().All() {
+		if def.Hidden {
+			keys = append(keys, def.Key)
+		}
+	}
+	return keys
+}
+
+// ListActiveJobs returns running and recently finished background jobs plus
+// the number of pending enrichments. Admins also see the installation's
+// system jobs.
 //
 // GET /api/v1/jobs/active
 func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +78,7 @@ func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobs, err := h.DB.ListActiveBackgroundJobs(r.Context(), userID)
+	jobs, err := h.DB.ListActiveBackgroundJobs(r.Context(), userID, middleware.GetIsAdmin(r.Context()), hiddenTaskKeys())
 	if err != nil {
 		slog.Error("list active jobs failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list jobs", r.URL.Path)

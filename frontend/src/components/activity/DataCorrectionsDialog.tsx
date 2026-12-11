@@ -50,7 +50,7 @@ export function DataCorrectionsDialog({
       onClose={onClose}
       maxWidth="max-w-6xl"
       className="max-h-[92vh] w-[calc(100vw-2rem)] overflow-y-auto"
-      labelledBy={titleId}
+      ariaLabelledBy={titleId}
     >
       <div className="space-y-5">
         <div className="flex items-start justify-between gap-4">

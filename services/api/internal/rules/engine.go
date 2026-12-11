@@ -672,6 +672,7 @@ type actionParams struct {
 	Field      string `json:"field"`
 	Value      any    `json:"value"`
 	URL        string `json:"url,omitempty"`
+	ScheduleID string `json:"schedule_id,omitempty"`
 }
 
 func Apply(actions []Action) []ActivityChange {
@@ -734,6 +735,11 @@ func Apply(actions []Action) []ActivityChange {
 		case "webhook":
 			if p.URL != "" {
 				changes = append(changes, ActivityChange{Field: "webhook", Value: p.URL})
+			}
+		case "run_task":
+			// Value is the id of the owner's schedule to start.
+			if p.ScheduleID != "" {
+				changes = append(changes, ActivityChange{Field: "run_task", Value: p.ScheduleID})
 			}
 		}
 	}

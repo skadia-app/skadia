@@ -530,6 +530,20 @@ func TestApply_WebhookEmitsURLString(t *testing.T) {
 	}
 }
 
+func TestApply_RunTaskEmitsScheduleID(t *testing.T) {
+	id := "0a1b2c3d-0000-4000-8000-000000000009"
+	changes := rules.Apply([]rules.Action{
+		{Action: "run_task", Params: json.RawMessage(`{"schedule_id":"` + id + `"}`)},
+		{Action: "run_task", Params: json.RawMessage(`{}`)},
+	})
+	if len(changes) != 1 || changes[0].Field != "run_task" {
+		t.Fatalf("changes = %v", changes)
+	}
+	if got, ok := changes[0].Value.(string); !ok || got != id {
+		t.Fatalf("value = %#v", changes[0].Value)
+	}
+}
+
 func TestGeofenceTrackSpecMatchesEngineKeys(t *testing.T) {
 	// String coordinates must parse to the same key the engine reads, so a
 	// precomputed result injected under spec.Key is found during evaluation.

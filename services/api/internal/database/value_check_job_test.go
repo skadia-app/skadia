@@ -238,7 +238,7 @@ func (e *vtEnv) notificationCount() int {
 
 func (e *vtEnv) activeJob(id string) (BackgroundJob, bool) {
 	e.t.Helper()
-	jobs, err := e.db.ListActiveBackgroundJobs(e.ctx, e.user)
+	jobs, err := e.db.ListActiveBackgroundJobs(e.ctx, e.user, false, nil)
 	if err != nil {
 		e.t.Fatalf("ListActiveBackgroundJobs: %v", err)
 	}

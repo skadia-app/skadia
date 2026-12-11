@@ -90,7 +90,7 @@ function renderPanel(overrides: Partial<RoutePlannerPanelProps> = {}) {
     onRemoveWaypoint: vi.fn(),
     onReorderWaypoints: vi.fn(),
     onRecalculateAll: vi.fn(),
-    onToggleSegmentMode: vi.fn(),
+    onMakeSegmentOffroad: vi.fn(),
     onToggleHeatmap: vi.fn(),
     onClearRoute: vi.fn(),
     onSave: vi.fn(),
@@ -169,6 +169,61 @@ describe('RoutePlannerPanel capability gates', () => {
     expect(screen.queryByLabelText('Fork-Name')).not.toBeInTheDocument()
   })
 
+  it('shows why a segment could not be routed and offers to draw it offroad', () => {
+    const onMakeSegmentOffroad = vi.fn()
+    const onClearError = vi.fn()
+    renderPanel({
+      waypoints: [
+        { id: 'a', latlng: [0, 0], type: 'start' },
+        { id: 'b', latlng: [1, 1], type: 'end' },
+      ],
+      calculationError: {
+        kind: 'routing',
+        status: 'no_route',
+        engine: 'badrouter',
+        source: 'segment',
+        fromWaypointId: 'a',
+        toWaypointId: 'b',
+        noDataWaypointIds: [],
+        noDataPoints: [],
+        segments: [{ fromWaypointId: 'a', toWaypointId: 'b', noDataWaypointIds: [], noDataPoints: [] }],
+      },
+      onMakeSegmentOffroad,
+      onClearError,
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Keine Route gefunden')
+    fireEvent.click(screen.getByRole('button', { name: 'Offroad-Segment anlegen' }))
+    expect(onMakeSegmentOffroad).toHaveBeenCalledWith({ from: 'a', to: 'b' })
+    fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(onClearError).toHaveBeenCalled()
+  })
+
+  it('marks the waypoints without routing data', () => {
+    renderPanel({
+      waypoints: [
+        { id: 'a', latlng: [0, 0], type: 'start' },
+        { id: 'b', latlng: [1, 1], type: 'end' },
+      ],
+      calculationError: {
+        kind: 'routing',
+        status: 'no_data',
+        engine: 'badrouter',
+        source: 'segment',
+        fromWaypointId: 'a',
+        toWaypointId: 'b',
+        noDataWaypointIds: ['b'],
+        noDataPoints: [[1, 1]],
+        segments: [{ fromWaypointId: 'a', toWaypointId: 'b', noDataWaypointIds: ['b'], noDataPoints: [[1, 1]] }],
+      },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BadRouter')
+    const marks = screen.getAllByText('Keine Routing-Daten')
+    expect(marks).toHaveLength(1)
+    expect(screen.getByText('1.0000, 1.0000').parentElement?.parentElement).toContainElement(marks[0])
+  })
+
   it('formats route distances and elevation with the selected unit system', () => {
     mockUserPrefs.locale = 'en'
     mockUserPrefs.units = 'imperial'
@@ -230,7 +285,7 @@ describe('RoutePlannerPanel capability gates', () => {
       onRemoveWaypoint: vi.fn(),
       onReorderWaypoints: vi.fn(),
       onRecalculateAll: vi.fn(),
-      onToggleSegmentMode: vi.fn(),
+      onMakeSegmentOffroad: vi.fn(),
       onToggleHeatmap: vi.fn(),
       onClearRoute: vi.fn(),
       onSave: vi.fn(),
