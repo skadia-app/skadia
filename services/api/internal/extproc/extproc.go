@@ -159,11 +159,11 @@ func raiseOOMScore(pid int) error {
 		return err
 	}
 	if _, err := f.WriteString(strconv.Itoa(OOMScoreAdj)); err != nil {
-		f.Close()
+		closeErr := f.Close()
 		if errors.Is(err, syscall.ESRCH) {
 			return nil
 		}
-		return fmt.Errorf("write %s: %w", path, err)
+		return errors.Join(fmt.Errorf("write %s: %w", path, err), closeErr)
 	}
 	return f.Close()
 }
