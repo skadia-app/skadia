@@ -3,6 +3,7 @@ import { i18n } from '@/i18n/i18n'
 import {
   getJobMessageLabel,
   getJobPhaseLabel,
+  getJobRowPhaseLabel,
   getJobStatusLabel,
   getJobTypeLabel,
   getJobNotificationTitle,
@@ -52,6 +53,17 @@ describe('jobLabels', () => {
     await i18n.changeLanguage('en')
 
     expect(getJobTypeLabel('activity_derived_refresh')).toBe('Update gear and lift data')
+  })
+
+  it('labels the value plausibility job types', async () => {
+    expect(getJobTypeLabel('value_check')).toBe('Wertprüfung')
+    expect(getJobTypeLabel('stream_recompute')).toBe('Verlaufsdaten neu berechnen')
+    expect(getJobTypeLabel('value_transition')).toBe('Wert umstellen')
+    expect(getJobTypeLabel('value_bulk')).toBe('Werte gesammelt bearbeiten')
+
+    await i18n.changeLanguage('en')
+
+    expect(getJobTypeLabel('value_bulk')).toBe('Bulk value changes')
   })
 
   it('labels unknown job types without exposing backend codes', async () => {
@@ -148,5 +160,27 @@ describe('jobLabels', () => {
         params: { region_id: 'europe_alps' },
       }),
     ).toBe('OSM update region europe_alps is not in the catalog')
+  })
+
+  it('labels the cancelled status and the value check preview phase in all locales', async () => {
+    const expected: Record<string, [string, string]> = {
+      de: ['Abgebrochen', 'Vorschau'],
+      en: ['Cancelled', 'Preview'],
+      fr: ['Annulé', 'Aperçu'],
+      it: ['Annullato', 'Anteprima'],
+      es: ['Cancelado', 'Vista previa'],
+    }
+    for (const [locale, [status, phase]] of Object.entries(expected)) {
+      await i18n.changeLanguage(locale)
+      expect(getJobStatusLabel('cancelled'), locale).toBe(status)
+      expect(getJobPhaseLabel('value_check_preview'), locale).toBe(phase)
+    }
+  })
+
+  it('names the value check preview phase in job rows and no other phase', async () => {
+    await i18n.changeLanguage('de')
+    expect(getJobRowPhaseLabel({ phase: 'value_check_preview' })).toBe('Vorschau')
+    expect(getJobRowPhaseLabel({ phase: 'download' })).toBeNull()
+    expect(getJobRowPhaseLabel({ phase: undefined })).toBeNull()
   })
 })

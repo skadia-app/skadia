@@ -20,12 +20,15 @@ func insertActivityWithTrack(t *testing.T, pool *database.DB, userID, sportType,
 	t.Helper()
 	ctx := context.Background()
 
+	// The window starts at the first stream row (the effective GPS load
+	// reads the rows inside the activity window).
+	base := time.Now().UTC().Truncate(time.Second)
 	var activityID string
 	err := pool.Pool.QueryRow(ctx,
 		`INSERT INTO activities (id, user_id, sport_type, started_at)
-		 VALUES (gen_random_uuid(), $1, $2, NOW())
+		 VALUES (gen_random_uuid(), $1, $2, $3)
 		 RETURNING id`,
-		userID, sportType).Scan(&activityID)
+		userID, sportType, base).Scan(&activityID)
 	if err != nil {
 		t.Fatalf("insertActivityWithTrack: insert activity: %v", err)
 	}
@@ -44,7 +47,6 @@ func insertActivityWithTrack(t *testing.T, pool *database.DB, userID, sportType,
 	}
 
 	// Insert GPS stream rows (needed by GetActivityGPSStream → ≥5 points required).
-	base := time.Now().UTC().Truncate(time.Second)
 	for i, p := range pts {
 		ts := base.Add(time.Duration(i*10) * time.Second)
 		_, err = pool.Pool.Exec(ctx,

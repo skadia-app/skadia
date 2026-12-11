@@ -402,6 +402,11 @@ type ActivityList struct {
 	Activities []Activity `json:"activities"`
 	NextCursor string     `json:"next_cursor,omitempty"`
 	Total      int        `json:"total"`
+	// ValueReviewOpenAuto is set with the value_review=open filter on the
+	// first page (no cursor) only: the number of the user's activities (hidden parts counted on their
+	// own) with an open automatic or device-rule correction, the items the
+	// bulk action acknowledge confirms. Account-wide, like that action.
+	ValueReviewOpenAuto *int64 `json:"value_review_open_auto,omitempty"`
 }
 
 // ActivityFilters holds filter parameters for the ListActivities query.
@@ -420,6 +425,7 @@ type ActivityFilters struct {
 	GearID          string
 	Search          string
 	LiftReview      string
+	ValueReview     string // "open": activities, or hidden parts of them, with an open value review
 	IncludeTags     []string
 	ExcludeTags     []string
 	IncludeGear     []string
@@ -615,6 +621,12 @@ type EnrichmentSettings struct {
 	EnableDifficultyScales       bool `json:"enable_difficulty_scales"`
 	EnableIntervalDetection      bool `json:"enable_interval_detection"`
 	EnableEmbeddings             bool `json:"enable_embeddings"`
+
+	// Automatic correction of physically impossible device totals (default
+	// true). Affects new imports and re-checks; existing automatic decisions
+	// stay. The value check reads the column directly
+	// (database/value_totals.go).
+	EnableValueAutoCorrection bool `json:"enable_value_auto_correction"`
 
 	// Photo preview size: "2048" (default), "4k", or "original" (Migration 000120).
 	PhotoPreviewSize string `json:"photo_preview_size"`

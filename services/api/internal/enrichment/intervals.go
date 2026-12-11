@@ -77,56 +77,40 @@ func splitTypeToIntensity(splitType string) string {
 	}
 }
 
-// splitTypeKeys returns the workout split types as a string slice for SQL ANY().
-func splitTypeKeys() []string {
-	keys := make([]string, 0, len(workoutSplitTypes))
-	for k := range workoutSplitTypes {
-		keys = append(keys, k)
-	}
-	return keys
-}
-
 // extractIntervalsFromSplits reads activity_splits for structured workout data.
 // Returns the number of intervals inserted, or 0 if no workout splits found.
 // This is Tier-1 detection: zero false positives, only works for FIT files
 // with explicit structured workout data from the device.
 func extractIntervalsFromSplits(ctx context.Context, db *database.DB, activityID, userID string) (int, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT split_type, start_time, end_time, total_elapsed_time_s,
-		       total_distance_m, avg_speed_ms, total_ascent_m, total_descent_m
-		FROM activity_splits
-		WHERE activity_id = $1
-		  AND split_type = ANY($2)
-		ORDER BY message_index
-	`, activityID, splitTypeKeys())
+	effective, _, _, err := db.GetEffectiveSplits(ctx, activityID)
 	if err != nil {
-		return 0, fmt.Errorf("intervals: query splits: %w", err)
+		return 0, fmt.Errorf("intervals: load effective splits: %w", err)
 	}
-	defer rows.Close()
 
 	type splitRow struct {
 		SplitType    string
 		StartTime    time.Time
 		EndTime      time.Time
 		ElapsedTimeS *float64
-		DistanceM    *float64
 		AvgSpeedMS   *float64
-		AscentM      *int
-		DescentM     *int
 	}
 
 	var splits []splitRow
-	for rows.Next() {
-		var s splitRow
-		if err := rows.Scan(&s.SplitType, &s.StartTime, &s.EndTime,
-			&s.ElapsedTimeS, &s.DistanceM, &s.AvgSpeedMS,
-			&s.AscentM, &s.DescentM); err != nil {
-			return 0, fmt.Errorf("intervals: scan split: %w", err)
+	for i := range effective {
+		e := &effective[i]
+		if !workoutSplitTypes[e.SplitType] {
+			continue
 		}
-		splits = append(splits, s)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("intervals: rows: %w", err)
+		if e.StartTime == nil || e.EndTime == nil {
+			continue
+		}
+		splits = append(splits, splitRow{
+			SplitType:    e.SplitType,
+			StartTime:    *e.StartTime,
+			EndTime:      *e.EndTime,
+			ElapsedTimeS: e.TotalElapsedTimeS,
+			AvgSpeedMS:   e.AvgSpeedMS,
+		})
 	}
 
 	// Need at least 2 splits with at least 1 interval_active

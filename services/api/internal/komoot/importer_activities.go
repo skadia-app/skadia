@@ -315,16 +315,22 @@ func tourToActivityDataFromMapping(tour Tour, mapping SportMapping, mapped bool)
 	}
 	if tour.Distance > 0 {
 		data.DistanceM = tour.Distance
+		data.TotalsOrigins.Distance = model.OriginPlatform
 	}
 	if tour.ElevationUp > 0 {
 		data.ElevationGainM = tour.ElevationUp
+		data.TotalsOrigins.Elevation = model.OriginPlatform
 	}
 	if tour.Duration > 0 {
 		data.ElapsedTimeS = int(tour.Duration)
 		data.MovingTimeS = int(tour.Duration)
+		data.TotalsOrigins.MovingTime = model.OriginPlatform
+		data.TotalsOrigins.MovingTimeIsElapsedFallback = true
 	}
 	if tour.TimeInMotion > 0 {
 		data.MovingTimeS = int(tour.TimeInMotion)
+		data.TotalsOrigins.MovingTime = model.OriginPlatform
+		data.TotalsOrigins.MovingTimeIsElapsedFallback = false
 	}
 	return data
 }

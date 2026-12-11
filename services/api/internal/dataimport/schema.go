@@ -122,7 +122,9 @@ type transformerKey struct {
 // transformers holds all registered row transformers, keyed by
 // (MaxMigration, Table). Transformers are applied in an undefined order;
 // register at most one transformer per key.
-var transformers = map[transformerKey]func(row map[string]any) map[string]any{}
+var transformers = map[transformerKey]func(row map[string]any) map[string]any{
+	{MaxMigration: legacyValueSourcesMaxMigration, Table: "activities"}: normalizeLegacyElevationSource,
+}
 
 // applyTransformers applies all registered transformers whose Table matches
 // table and whose MaxMigration >= exportMigration.

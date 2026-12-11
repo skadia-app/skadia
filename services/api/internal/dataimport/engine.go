@@ -263,6 +263,11 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if err := e.backfillLegacyGearAssignments(ctx, input.TargetUserID, legacyGearAssignments); err != nil {
 		return result, fmt.Errorf("RunImport phase 6c (legacy gear backfill): %w", err)
 	}
+	// Phase 6d: legacy correction flags of an archive from before value
+	// decisions become decisions (no-op for newer archives).
+	if err := convertLegacyValueSources(ctx, e.DB, input.TargetUserID, manifest.SchemaMigration); err != nil {
+		return result, fmt.Errorf("RunImport phase 6d (legacy value sources): %w", err)
+	}
 	result.PhasesCompleted++
 
 	// Phase 6b: v_old_fusion backwards-compat — derive fusion memberships from
@@ -627,6 +632,11 @@ func (e *Engine) runSingleTXPhase(
 		if err := e.importTable(ctx, tx, spec, input.Source, idMap, input.TargetUserID, targetCols, exportMigration, result, input.OnProgress, deferredFKs); err != nil {
 			return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
 		}
+		if spec.Name == "activity_value_decisions" {
+			if err := markImportedDEMDecisionsFallbackTx(ctx, tx, input.TargetUserID); err != nil {
+				return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
+			}
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -892,10 +902,18 @@ func (e *Engine) runPhase5b(ctx context.Context, idMap *IDMap, deferredFKs []def
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	var groupIDs, unresolvedGroupIDs []string
 	for _, dfk := range deferredFKs {
+		isGroupPrimary := dfk.table == "recording_groups" && dfk.column == "primary_activity_id"
+		if isGroupPrimary {
+			groupIDs = append(groupIDs, dfk.rowID)
+		}
 		newValue, ok := idMap.GetIfExists(dfk.oldValue)
 		if !ok {
 			// Target was never imported — leave NULL.
+			if isGroupPrimary {
+				unresolvedGroupIDs = append(unresolvedGroupIDs, dfk.rowID)
+			}
 			continue
 		}
 		query := fmt.Sprintf(
@@ -906,6 +924,10 @@ func (e *Engine) runPhase5b(ctx context.Context, idMap *IDMap, deferredFKs []def
 		if _, err := tx.Exec(ctx, query, newValue, dfk.rowID); err != nil {
 			return fmt.Errorf("phase5b deferred FK %s.%s row %s: %w", dfk.table, dfk.column, dfk.rowID, err)
 		}
+	}
+
+	if err := settleImportedRecordingGroupPrimariesTx(ctx, tx, groupIDs, unresolvedGroupIDs); err != nil {
+		return fmt.Errorf("phase5b: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

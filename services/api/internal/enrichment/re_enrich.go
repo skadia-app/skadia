@@ -140,41 +140,50 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 	}
 
 	if hasStream && len(stream) > 0 && !isWaterSport {
+		// Lift detection reads the stored stream and runs before the other
+		// modules (as in RunStreamEnrichment): its result is a check input,
+		// so the totals are re-evaluated first, and stops, ascents and
+		// intervals then read the effective stream.
+		if slices.Contains(modules, "lifts") && streamSettings.EnableLiftDetection {
+			// Use pre-loaded settings (avoids one SELECT per activity).
+			// Activity override pointers are resolved inside enrichStreamLiftsCore
+			// after GetActivity (which the core runs for sport-type gating).
+			liftSettings := settings
+			if liftSettings == nil {
+				// Fallback: load settings inline when the bulk caller did not supply them.
+				if s, err := db.GetEnrichmentSettings(ctx, userID); err == nil {
+					liftSettings = s
+				}
+			}
+			if liftSettings != nil {
+				if err := enrichStreamLiftsCore(ctx, db, userID, activityID, stream, false, false, liftSettings); err != nil {
+					slog.Warn("re-enrich: lifts failed", "activity_id", activityID, "error", err)
+				}
+				reevaluateTotalsAfterLifts(ctx, db, activityID, true, false)
+			}
+		}
+
+		effective, err := effectiveEnrichmentStream(ctx, db, activityID, stream)
+		if err != nil {
+			return fmt.Errorf("load effective stream: %w", err)
+		}
 		for _, m := range modules {
 			switch m {
-			case "lifts":
-				if streamSettings.EnableLiftDetection {
-					// Use pre-loaded settings (avoids one SELECT per activity).
-					// Activity override pointers are resolved inside enrichStreamLiftsCore
-					// after GetActivity (which the core runs for sport-type gating).
-					liftSettings := settings
-					if liftSettings == nil {
-						// Fallback: load settings inline when the bulk caller did not supply them.
-						if s, err := db.GetEnrichmentSettings(ctx, userID); err == nil {
-							liftSettings = s
-						}
-					}
-					if liftSettings != nil {
-						if err := enrichStreamLiftsCore(ctx, db, userID, activityID, stream, false, false, liftSettings); err != nil {
-							slog.Warn("re-enrich: lifts failed", "activity_id", activityID, "error", err)
-						}
-					}
-				}
 			case "stops":
 				if streamSettings.EnableStopDetection {
-					if err := enrichStreamStops(ctx, db, userID, activityID, stream); err != nil {
+					if err := enrichStreamStops(ctx, db, userID, activityID, effective); err != nil {
 						slog.Warn("re-enrich: stops failed", "activity_id", activityID, "error", err)
 					}
 				}
 			case "ascents":
 				if streamSettings.EnableAscentDetection {
-					if err := enrichStreamAscents(ctx, db, userID, activityID, stream); err != nil {
+					if err := enrichStreamAscents(ctx, db, userID, activityID, effective); err != nil {
 						slog.Warn("re-enrich: ascents failed", "activity_id", activityID, "error", err)
 					}
 				}
 			case "intervals":
 				if streamSettings.EnableIntervalDetection {
-					if err := enrichStreamIntervals(ctx, db, userID, activityID, stream); err != nil {
+					if err := enrichStreamIntervals(ctx, db, userID, activityID, effective); err != nil {
 						slog.Warn("re-enrich: intervals failed", "activity_id", activityID, "error", err)
 					}
 				}

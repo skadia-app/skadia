@@ -6,6 +6,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func (h *Handler) GetActivityDeveloperFields(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +41,23 @@ func (h *Handler) GetStreams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	streams, err := h.DB.GetStreams(r.Context(), activityID)
+	// values=effective (default) returns effective distance, speed and
+	// grade; values=stored returns the stored rows.
+	var (
+		streams []model.StreamResponse
+		err     error
+	)
+	switch r.URL.Query().Get("values") {
+	case "", "effective":
+		// The fields replaced or dropped are reported with the value
+		// check (value_check.derived_fields).
+		streams, _, err = h.DB.GetEffectiveStreams(r.Context(), activityID)
+	case "stored":
+		streams, err = h.DB.GetStreams(r.Context(), activityID)
+	default:
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "values must be effective or stored", "invalid_values", r.URL.Path)
+		return
+	}
 	if err != nil {
 		slog.Error("get streams failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get streams", r.URL.Path)

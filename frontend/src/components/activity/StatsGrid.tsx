@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
+import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
+import { hasValueTileMarker, ValueTileMarker } from '@/components/activity/ValueTileMarker'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
@@ -18,6 +20,10 @@ import {
 interface StatsGridProps {
   activity: Activity
   variant?: 'default' | 'overview'
+  /** From useActivityValueCheck: marks values from another source than the imported one, and open findings. */
+  valueCheck?: ValueCheck | null
+  /** Opens the value corrections dialog at a metric; the markers are plain images without it. */
+  onOpenValueReview?: (metric: ValueMetricName) => void
 }
 
 interface StatItem {
@@ -25,7 +31,10 @@ interface StatItem {
   value: string | null
   /** Smaller secondary value shown below the primary (e.g. speed below pace) */
   secondary?: string
-  badge?: ReactNode
+  /** Value check marker next to the label. */
+  marker?: ReactNode
+  /** Value check metric the label opens in the corrections dialog. */
+  metric?: ValueMetricName
   title?: string
 }
 
@@ -50,7 +59,7 @@ function formatSignedElevation(
   return `${sign}${formatElevation(meters, options)}`
 }
 
-export function StatsGrid({ activity, variant = 'default' }: StatsGridProps) {
+export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenValueReview }: StatsGridProps) {
   const { t } = useTranslation()
   const { locale, units } = useUser()
   const unitOptions = { locale: localeForLanguage(locale), units }
@@ -58,28 +67,49 @@ export function StatsGrid({ activity, variant = 'default' }: StatsGridProps) {
   const net = getNetActivityTotals(activity)
   const gain = formatSignedElevation(net.elevationGainM, '+', unitOptions)
   const loss = formatSignedElevation(net.elevationLossM, '−', unitOptions)
-  const isDEM = activity.elevation_source === 'dem'
+
+  // Value check marker of a metric: an open finding or running change, or the
+  // source of a value that does not come from the imported file. The reasons
+  // and actions are in the value corrections dialog.
+  const valueMarker = (metric: ValueMetricName): ReactNode => {
+    const state = valueCheck?.[metric]
+    return state && hasValueTileMarker(metric, state) ? (
+      <ValueTileMarker metric={metric} state={state} onOpen={onOpenValueReview} />
+    ) : undefined
+  }
+
+  const elevationMarker = valueMarker('elevation')
+  const ascent = gain ?? (loss == null && elevationMarker ? `+${formatElevation(0, unitOptions)}` : null)
 
   const stats: (StatItem | null)[] = [
-    { label: t('activityStats.distance'), value: formatDistance(net.distanceM, unitOptions) },
+    {
+      label: t('activityStats.distance'),
+      value: formatDistance(net.distanceM, unitOptions),
+      marker: valueMarker('distance'),
+      metric: 'distance',
+    },
     { label: t('activityStats.duration'), value: formatDuration(activity.elapsed_time_s ?? 0) },
     {
       label: t('activityStats.movingTime'),
       value: activity.moving_time_s ? formatDuration(activity.moving_time_s) : null,
+      marker: valueMarker('moving_time'),
+      metric: 'moving_time',
     },
+    // One elevation marker: at the ascent, or at the descent when the ascent
+    // tile is hidden (no net ascent), so it is shown and announced once. With
+    // neither tile to show, a zero ascent stays visible as long as the marker
+    // has something to say.
     {
       label: t('activityStats.ascent'),
-      value: gain,
-      badge: isDEM ? (
-        <span
-          className="text-xs text-emerald-600 dark:text-emerald-400 ml-1 font-normal"
-          title={t('activityStats.demCorrectedElevation')}
-        >
-          DEM
-        </span>
-      ) : undefined,
+      value: ascent,
+      marker: ascent ? elevationMarker : undefined,
+      metric: 'elevation',
     },
-    { label: t('activityStats.descent'), value: loss },
+    {
+      label: t('activityStats.descent'),
+      value: loss,
+      marker: ascent ? undefined : elevationMarker,
+    },
 
     // Pace-native sports show pace primary plus speed secondary.
     activity.avg_speed_ms != null
@@ -329,15 +359,25 @@ export function StatsGrid({ activity, variant = 'default' }: StatsGridProps) {
           : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4'
       }
     >
-      {visible.map(({ label, value, secondary, badge, title }) => (
+      {visible.map(({ label, value, secondary, marker, metric, title }) => (
         <div key={label} className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-          <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1" title={title}>
-            {label}
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1 flex items-center gap-1.5">
+            {metric && onOpenValueReview && valueCheck?.[metric] ? (
+              <button
+                type="button"
+                aria-label={t('valueCheck.tile.openLabel', { metric: label })}
+                aria-haspopup="dialog"
+                className="-mx-1 cursor-pointer rounded px-1 text-left underline-offset-2 transition-colors hover:text-neutral-800 hover:underline hover:decoration-dotted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:hover:text-neutral-200"
+                onClick={() => onOpenValueReview(metric)}
+              >
+                {label}
+              </button>
+            ) : (
+              <span title={title}>{label}</span>
+            )}
+            {marker}
           </div>
-          <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-            {value}
-            {badge}
-          </div>
+          <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">{value}</div>
           {secondary && (
             <div className="text-xs text-neutral-400 dark:text-neutral-500 tabular-nums mt-0.5">{secondary}</div>
           )}

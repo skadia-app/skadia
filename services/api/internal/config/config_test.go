@@ -53,6 +53,7 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("OFFLINE_MAP_STORE", "")
 	t.Setenv("S3_BUCKET_OFFLINE_MAP", "")
 	t.Setenv("OFFLINE_MAP_UPSTREAM_URL", "")
+	t.Setenv("LEASE_JOB_CONCURRENCY", "")
 }
 
 func TestLoadTaskWorkerEnv(t *testing.T) {
@@ -72,6 +73,27 @@ func TestLoadTaskWorkerEnv(t *testing.T) {
 	}
 	if cfg.TaskWorker != "none" || cfg.TaskVolumes != "osm, dem" {
 		t.Fatalf("values = %q/%q, want trimmed raw values", cfg.TaskWorker, cfg.TaskVolumes)
+	}
+}
+
+func TestLoadLeaseJobConcurrency(t *testing.T) {
+	withBaseEnv(t)
+	for raw, want := range map[string]int{"": DefaultLeaseJobConcurrency, "2": 2, " 6 ": 6, "64": MaxLeaseJobConcurrency} {
+		t.Setenv("LEASE_JOB_CONCURRENCY", raw)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load with %q: %v", raw, err)
+		}
+		if cfg.LeaseJobConcurrency != want {
+			t.Fatalf("LEASE_JOB_CONCURRENCY=%q -> %d, want %d", raw, cfg.LeaseJobConcurrency, want)
+		}
+	}
+	// One slot always stays free for short jobs: fewer than two is refused.
+	for _, raw := range []string{"0", "1", "-2", "65", "two", "2.5"} {
+		t.Setenv("LEASE_JOB_CONCURRENCY", raw)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "LEASE_JOB_CONCURRENCY") {
+			t.Fatalf("Load with %q: err = %v, want a LEASE_JOB_CONCURRENCY error", raw, err)
+		}
 	}
 }
 

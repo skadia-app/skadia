@@ -169,6 +169,13 @@ func (h *Handler) ListActivities(w http.ResponseWriter, r *http.Request) {
 		}
 		filters.LiftReview = v
 	}
+	if v := r.URL.Query().Get("value_review"); v != "" {
+		if v != "open" {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid value_review filter", r.URL.Path)
+			return
+		}
+		filters.ValueReview = v
+	}
 	if v := r.URL.Query().Get("include_tags"); v != "" {
 		filters.IncludeTags = strings.Split(v, ",")
 	}
@@ -265,7 +272,36 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("get activity: get gear assignments failed", "id", id, "error", gearErr)
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, activity)
+	// Value check: read only, the totals and decisions stay
+	// as stored; stale says a re-check would change them.
+	resp := activityDetailResponse{Activity: activity}
+	// A multisport parent has none (nil).
+	if vc, vcErr := h.activityValueCheck(r.Context(), id); vcErr != nil {
+		slog.Warn("get activity: value check failed", "id", id, "error", vcErr)
+	} else if vc != nil {
+		resp.ValueCheck = vc
+		if slices.Contains(vc.DerivedFields, "grade_pct") {
+			h.overlayEffectiveGradeStats(r.Context(), activity)
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// overlayEffectiveGradeStats replaces the session grade statistics of the
+// read copy with those of the effective grade; the stored columns stay.
+func (h *Handler) overlayEffectiveGradeStats(ctx context.Context, activity *model.Activity) {
+	srcs, err := database.LoadEffectiveStreamSources(ctx, h.DB.Pool, []string{activity.ID})
+	if err != nil {
+		slog.Warn("get activity: load stream sources for grade statistics failed", "id", activity.ID, "error", err)
+		return
+	}
+	stats, err := h.DB.EffectiveSessionGradeStats(ctx, srcs[activity.ID])
+	if err != nil {
+		slog.Warn("get activity: effective grade statistics failed", "id", activity.ID, "error", err)
+		return
+	}
+	stats.ApplyTo(activity)
 }
 
 // GetChildActivities returns all child activities for a multisport parent.
@@ -371,6 +407,18 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
+	if valueCheckInputChanged(update, *existing) {
+		// The update queued a durable re-check in its transaction; this
+		// one only lets the response carry the re-checked totals.
+		ch, reErr := h.DB.ApplyActivityTotals(r.Context(), id, database.TotalsOptions{})
+		if reErr != nil {
+			slog.Warn("update activity: re-check totals failed", "id", id, "error", reErr)
+		} else if ch.EffectiveChanged {
+			if refreshed, getErr := h.DB.GetActivity(r.Context(), id); getErr == nil && refreshed != nil {
+				activity = refreshed
+			}
+		}
+	}
 	locationChanged := update.LocationLat != nil || update.LocationLng != nil
 	if locationChanged {
 		if err := h.DB.UpdateActivityLocationCountryFields(r.Context(), id, "", ""); err != nil {
@@ -440,7 +488,7 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
-			stream, err := h.DB.GetStreamPoints(ctx, actID)
+			stream, _, err := h.DB.GetEffectiveStreamPoints(ctx, actID)
 			if err != nil {
 				slog.Warn("update activity: get stream points for best efforts failed", "id", actID, "error", err)
 				return
@@ -483,6 +531,27 @@ func (h *Handler) reverseManualLocationCountry(ctx context.Context, userID strin
 		return h.Stage1Deps.Geocoder.Reverse(ctx, h.DB, userID, lat, lng)
 	}
 	return enrichment.ReverseGeocode(ctx, h.DB, userID, lat, lng)
+}
+
+// valueCheckInputChanged reports whether the update changes an input of the
+// value plausibility check (sport and indoor/virtual context).
+func valueCheckInputChanged(update model.ActivityUpdate, existing model.Activity) bool {
+	if update.SportType != nil && *update.SportType != existing.SportType {
+		return true
+	}
+	if update.SubType != nil {
+		existingSubType := ""
+		if existing.SubType != nil {
+			existingSubType = *existing.SubType
+		}
+		if *update.SubType != existingSubType {
+			return true
+		}
+	}
+	if update.IsIndoor != nil && *update.IsIndoor != existing.IsIndoor {
+		return true
+	}
+	return update.IsVirtual != nil && *update.IsVirtual != existing.IsVirtual
 }
 
 func bestEffortGroupingInputChanged(update model.ActivityUpdate, existing model.Activity) bool {
@@ -619,6 +688,8 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	unlockLocks()
 
+	// DeleteActivity queued the re-check of activities whose value
+	// decisions used a deleted one as group source.
 	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cacheCancel()
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
@@ -725,6 +796,8 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// DeleteActivities queued the re-check of activities whose value
+	// decisions used a deleted one as group source.
 	h.DB.InvalidateTerraIncognitaCache(r.Context(), userID)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
@@ -851,14 +924,14 @@ func (h *Handler) ExportActivity(w http.ResponseWriter, r *http.Request) {
 	case "original":
 		exportOriginal(h, w, r, activity)
 	case "gpx":
-		streams, err := h.DB.GetActivityStreams(r.Context(), id)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(r.Context(), id)
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
 			return
 		}
 		exportGPX(w, activity, streams)
 	case "tcx":
-		streams, err := h.DB.GetActivityStreams(r.Context(), id)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(r.Context(), id)
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
 			return
@@ -872,7 +945,7 @@ func (h *Handler) ExportActivity(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		streams, err := h.DB.GetActivityStreams(r.Context(), id)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(r.Context(), id)
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
 			return
@@ -978,6 +1051,8 @@ type gpxPowerExt struct {
 	Power *int16 `xml:"power,omitempty"`
 }
 
+// GPX carries no per-point distance or speed; the effective layer changes it
+// only through the window for derived activities.
 func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.StreamPoint) {
 	name := "Activity"
 	if activity.Title != nil && *activity.Title != "" {
@@ -1401,7 +1476,7 @@ func exportMultiSessionFIT(
 
 	actualSessions := 0
 	for _, child := range children {
-		streams, err := db.GetActivityStreams(ctx, child.ID)
+		streams, _, err := db.GetEffectiveStreamPoints(ctx, child.ID)
 		if err != nil {
 			slog.Warn("multi-session FIT: child streams not found", "child_id", child.ID, "error", err)
 			continue

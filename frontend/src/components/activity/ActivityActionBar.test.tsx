@@ -143,4 +143,42 @@ describe('ActivityActionBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Gruppe auflösen' }))
     expect(screen.getByText('Gruppe wirklich auflösen?')).toBeInTheDocument()
   })
+
+  it('opens the value corrections dialog from the overflow menu and closes the menu', () => {
+    const onOpen = vi.fn()
+    render(<ActivityActionBar activity={activity()} onOpenValueSources={onOpen} />, { wrapper })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    const entry = screen.getByRole('button', { name: 'Werte korrigieren…' })
+    expect(entry).toHaveAttribute('aria-haspopup', 'dialog')
+    fireEvent.click(entry)
+
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: 'Werte korrigieren…' })).not.toBeInTheDocument()
+  })
+
+  it('lists the value corrections entry with the other corrections, after the track editor', () => {
+    render(<ActivityActionBar activity={activity()} onOpenValueSources={vi.fn()} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    const labels = screen.getAllByRole('button').map(b => b.textContent)
+    expect(labels.indexOf('Werte korrigieren…')).toBeGreaterThan(-1)
+    expect(labels.indexOf('Werte korrigieren…')).toBeLessThan(labels.indexOf('Geschwindigkeit glätten'))
+    expect(screen.getByRole('link', { name: 'Track bearbeiten' })).toBeInTheDocument()
+  })
+
+  it('offers the value corrections entry only with a value check, not by sport type', () => {
+    const { rerender } = render(<ActivityActionBar activity={activity()} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    // No value check (a multisport parent of any sport type): no entry.
+    expect(screen.queryByRole('button', { name: 'Werte korrigieren…' })).not.toBeInTheDocument()
+
+    // The value check decides, not the sport type.
+    rerender(
+      <ActivityActionBar
+        activity={{ ...activity(), sport_type: 'multisport', has_gps: false } as Activity}
+        onOpenValueSources={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Werte korrigieren…' })).toBeInTheDocument()
+  })
 })

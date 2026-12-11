@@ -20,6 +20,7 @@ type fakeBestEffortStore struct {
 	recalcActivities        []ActivityInfo
 	streams                 map[string][]model.StreamPointLight
 	streamErrForActivity    string
+	effectiveSrcs           []model.EffectiveStreamSources
 }
 
 type replaceBestEffortsCall struct {
@@ -84,11 +85,9 @@ func (s *fakeBestEffortStore) GetBestEffortActivityInfo(context.Context, string)
 	return nil, nil
 }
 
-func (s *fakeBestEffortStore) GetStreamPoints(context.Context, string) ([]model.StreamPoint, error) {
-	return nil, nil
-}
-
-func (s *fakeBestEffortStore) GetStreamPointsLightweight(_ context.Context, activityID string) ([]model.StreamPointLight, error) {
+func (s *fakeBestEffortStore) GetEffectiveStreamPointsLightweight(_ context.Context, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
+	activityID := src.ActivityID
+	s.effectiveSrcs = append(s.effectiveSrcs, src)
 	if s.streamErrForActivity == activityID {
 		return nil, errors.New("stream failed")
 	}
@@ -300,6 +299,7 @@ func testBestEffortActivity(id, sportType string, distanceM float64, elapsedTime
 	}
 	return ActivityInfo{
 		ID:             id,
+		Effective:      model.EffectiveStreamSources{ActivityID: id},
 		UserID:         "user-1",
 		SportType:      sportType,
 		StartedAt:      time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC),
@@ -307,5 +307,20 @@ func testBestEffortActivity(id, sportType string, distanceM float64, elapsedTime
 		ElevationGainM: elevationGainM,
 		ElapsedTimeS:   elapsedTimeS,
 		BiggestClimbM:  biggestClimbM,
+	}
+}
+
+func TestRecalcAllLoadedActivitiesPassesEffectiveSourcesToStore(t *testing.T) {
+	a := testBestEffortActivity("activity-running-1", "running", 10_000, 3_600)
+	a.Effective = model.EffectiveStreamSources{ActivityID: a.ID, DistanceSource: "gps"}
+	b := testBestEffortActivity("activity-running-2", "running", 20_000, 7_200)
+	b.Effective = model.EffectiveStreamSources{ActivityID: b.ID, DistanceSource: "file"}
+	store := &fakeBestEffortStore{}
+
+	if err := recalcAllLoadedActivities(context.Background(), store, "user-1", []ActivityInfo{a, b}, 10, "", nil); err != nil {
+		t.Fatalf("recalcAllLoadedActivities: %v", err)
+	}
+	if len(store.effectiveSrcs) != 2 || store.effectiveSrcs[0] != a.Effective || store.effectiveSrcs[1] != b.Effective {
+		t.Fatalf("effective sources passed to store = %#v", store.effectiveSrcs)
 	}
 }

@@ -2791,27 +2791,30 @@ type GPSStreamPoint struct {
 
 // GetActivityGPSStream returns all GPS stream points (time, lat, lng) for an activity,
 // ordered chronologically. Only points with valid GPS coordinates are returned.
+// The load is bounded by the stored stream time range when that is valid
+// (loadActivityStreamRows).
 func (db *DB) GetActivityGPSStream(ctx context.Context, activityID string) ([]GPSStreamPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getActivityGPSStream(ctx, db.Pool, activityID)
+}
+
+func getActivityGPSStream(ctx context.Context, q Querier, activityID string) ([]GPSStreamPoint, error) {
+	var points []GPSStreamPoint
+	err := loadActivityStreamRows(ctx, q, activityID, `
 		SELECT "time", lat, lng, speed_ms, heart_rate, power_w, altitude_m
 		FROM activity_streams
-		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
-		ORDER BY "time" ASC`, activityID)
+		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL`, `
+		ORDER BY "time" ASC`,
+		nil, nil, func() { points = nil },
+		func(rows pgx.Rows) error {
+			var p GPSStreamPoint
+			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMs, &p.HeartRate, &p.PowerW, &p.AltitudeM); err != nil {
+				return fmt.Errorf("scan GPS stream point: %w", err)
+			}
+			points = append(points, p)
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("get activity GPS stream: %w", err)
-	}
-	defer rows.Close()
-
-	var points []GPSStreamPoint
-	for rows.Next() {
-		var p GPSStreamPoint
-		if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMs, &p.HeartRate, &p.PowerW, &p.AltitudeM); err != nil {
-			return nil, fmt.Errorf("scan GPS stream point: %w", err)
-		}
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get GPS stream points: %w", err)
 	}
 	return points, nil
 }

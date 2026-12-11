@@ -58,7 +58,6 @@ import { ChartTabs } from '@/components/activity/ChartTabs'
 import { RunningDynamicsStats } from '@/components/activity/RunningDynamicsStats'
 import { DiveStats } from '@/components/activity/DiveStats'
 import { DiveGasTable } from '@/components/activity/DiveGasTable'
-import { DataCorrectionsSection } from '@/components/activity/DataCorrections'
 import { StrengthSetsTable } from '@/components/activity/StrengthSetsTable'
 import { WorkoutOverview } from '@/components/activity/WorkoutOverview'
 import { BallSportStats } from '@/components/activity/BallSportStats'
@@ -67,6 +66,8 @@ import { RadarSummary } from '@/components/activity/RadarSummary'
 import { RadarDensityChart } from '@/components/activity/RadarDensityChart'
 import { SensorList } from '@/components/activity/SensorList'
 import ActivityOverview from '@/components/activity/ActivityOverview'
+import { DerivedValuesNote } from '@/components/activity/DerivedValuesNote'
+import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import TrackMap, {
   type HighlightedPoi,
   type HighlightedPoiHoverKind,
@@ -598,6 +599,15 @@ export default function ActivityDetailPage() {
     staleTime: 5 * 60 * 1000,
   })
 
+  // The value check lives in its own query (never read from the detail) and
+  // is passed down; settle edges refresh everything computed from it.
+  const valueCheck = useActivityValueCheck(activeActivityId)
+  useValueCheckSettle(activeActivityId, valueCheck, {
+    groupId: recordingGroup?.id,
+    memberIds: recordingGroup?.members.map(m => m.activity_id),
+    parentId: activity?.parent_id,
+  })
+
   const { data: bestEffortsData } = useQuery({
     queryKey: ['activity-best-efforts', activeActivityId],
     queryFn: () => fetchActivityBestEfforts(activeActivityId!),
@@ -684,6 +694,7 @@ export default function ActivityDetailPage() {
       <ActivityOverview
         activity={activity}
         recordingGroup={recordingGroup}
+        valueCheck={valueCheck}
         activeActivityId={activeActivityId}
         onActiveActivityChange={nextId => {
           setActiveActivityId(nextId)
@@ -1040,25 +1051,28 @@ export default function ActivityDetailPage() {
 
       {/* Charts */}
       {streams && streams.length > 0 && (
-        <ChartTabs streams={streams}>
-          {activeTab => (
-            <ActivityCharts
-              streams={streams}
-              onHover={setHoverIndex}
-              onZoomChange={setZoomRange}
-              sunriseAt={activity.sunrise_at}
-              sunsetAt={activity.sunset_at}
-              defaultXMode={!activity.has_gps ? 'time' : 'distance'}
-              highlightRange={hoveredClimbRange}
-              speedMode={speedMode}
-              onSpeedModeChange={handleSpeedModeChange}
-              sportType={activity.sport_type}
-              activeTab={activeTab}
-              gearEvents={events}
-              activityId={activity.id}
-            />
-          )}
-        </ChartTabs>
+        <>
+          <DerivedValuesNote variant="charts" valueCheck={valueCheck} />
+          <ChartTabs streams={streams}>
+            {activeTab => (
+              <ActivityCharts
+                streams={streams}
+                onHover={setHoverIndex}
+                onZoomChange={setZoomRange}
+                sunriseAt={activity.sunrise_at}
+                sunsetAt={activity.sunset_at}
+                defaultXMode={!activity.has_gps ? 'time' : 'distance'}
+                highlightRange={hoveredClimbRange}
+                speedMode={speedMode}
+                onSpeedModeChange={handleSpeedModeChange}
+                sportType={activity.sport_type}
+                activeTab={activeTab}
+                gearEvents={events}
+                activityId={activity.id}
+              />
+            )}
+          </ChartTabs>
+        </>
       )}
 
       {/* Strength training sets */}
@@ -1068,17 +1082,25 @@ export default function ActivityDetailPage() {
       {(activity.jump_count ?? 0) > 0 && <JumpSection jumpCount={activity.jump_count!} jumps={jumps} />}
 
       {/* Laps */}
-      {laps && laps.length > 0 && <LapTable laps={laps} sportType={activity.sport_type} speedMode={speedMode} />}
+      {laps && laps.length > 0 && (
+        <>
+          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+          <LapTable laps={laps} sportType={activity.sport_type} speedMode={speedMode} />
+        </>
+      )}
 
       {/* Splits (climbing first) */}
       {splitsData && splitsData.splits.length > 0 && activity.sport_type === 'rock_climbing' && (
-        <SplitTable
-          splits={splitsData.splits}
-          summaries={splitsData.summaries ?? []}
-          sportType="rock_climbing"
-          subType={activity.sub_type ?? undefined}
-          activityId={activity.id}
-        />
+        <>
+          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+          <SplitTable
+            splits={splitsData.splits}
+            summaries={splitsData.summaries ?? []}
+            sportType="rock_climbing"
+            subType={activity.sub_type ?? undefined}
+            activityId={activity.id}
+          />
+        </>
       )}
 
       {/* Lengths */}
@@ -1086,12 +1108,15 @@ export default function ActivityDetailPage() {
 
       {/* Splits (all others) */}
       {splitsData && splitsData.splits.length > 0 && activity.sport_type !== 'rock_climbing' && (
-        <SplitTable
-          splits={splitsData.splits}
-          summaries={splitsData.summaries ?? []}
-          sportType={activity.sport_type}
-          activityId={activity.id}
-        />
+        <>
+          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+          <SplitTable
+            splits={splitsData.splits}
+            summaries={splitsData.summaries ?? []}
+            sportType={activity.sport_type}
+            activityId={activity.id}
+          />
+        </>
       )}
 
       {/* ClimbPro */}
@@ -1144,9 +1169,6 @@ export default function ActivityDetailPage() {
         hiddenModules={effectiveHiddenModules}
         onToggleModule={toggleModule}
       />
-
-      {/* Data corrections (elevation + distance) */}
-      <DataCorrectionsSection activity={activity} />
 
       {/* Detected laps */}
       <DetectedLapsTable activityId={activity.id} sportType={activity.sport_type} />

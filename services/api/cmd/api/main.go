@@ -921,6 +921,7 @@ func main() {
 		Preferences:        agentPrefs,
 	}
 	toolEnvelope := agenttools.NewExecutionEnvelope(toolRegistry, toolDeps)
+	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{
 		DB:             db,
 		LLMResolver:    llmResolver,
@@ -929,6 +930,7 @@ func main() {
 		Skills:         agentSkills,
 		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
 		DefaultProfile: "auto",
+		TrustStore:     chatTrustStore,
 	})
 
 	// Offline map: the API serves the basemap itself from the managed store
@@ -951,6 +953,7 @@ func main() {
 		OfflineMap:              offlineMap,
 		Confirm:                 confirmMgr,
 		Agent:                   chatAgent,
+		WriteTrust:              chatTrustStore,
 		LLMResolver:             llmResolver,
 		PMC:                     pmcService,
 		BestEfforts:             bestEffortsService,
@@ -982,6 +985,7 @@ func main() {
 			RoutingGraphPath:            cfg.RoutingGraphPath,
 			RoutingTimeout:              parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
 			MaxUploadSize:               cfg.MaxUploadSize,
+			LeaseJobConcurrency:         cfg.LeaseJobConcurrency,
 			ImportAllowedDirs:           cfg.ImportAllowedDirs,
 			OSMDataDir:                  cfg.OSMDataDir,
 			GeosearchOnlineURL:          cfg.GeosearchOnlineURL,
@@ -1172,17 +1176,8 @@ func main() {
 	importSvc.SegmentMatcher = func(activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) {
 		bgCtx := context.Background()
 		handler.MatchActivitySegments(bgCtx, db, activityID, userID, sportType, subType, gearID, activityDate)
-		if db.IsLapDetectionEnabled(bgCtx, userID) {
-			gpsStream, err := db.GetActivityGPSStream(bgCtx, activityID)
-			if err == nil && len(gpsStream) >= 20 {
-				if laps := handler.DetectLaps(activityID, gpsStream); len(laps) > 0 {
-					if err := db.InsertDetectedLaps(bgCtx, activityID, laps); err != nil {
-						slog.Error("import: insert detected laps failed", "id", activityID, "error", err)
-					} else {
-						slog.Info("import: detected laps", "id", activityID, "count", len(laps))
-					}
-				}
-			}
+		if err := handler.DetectAndStoreLaps(bgCtx, db, activityID, userID); err != nil {
+			slog.Error("import: detect laps failed", "id", activityID, "error", err)
 		}
 	}
 	// Wire PostImportHook: triggers fusion queue recompute after successful imports.
@@ -1345,6 +1340,10 @@ func main() {
 	// previous process; the runs keep their own lease, so this is safe on
 	// every instance.
 	go h.ResumeInterruptedJobs(ctx)
+
+	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
+	// is absent or expired, including ones a dead process left behind.
+	h.StartLeaseJobRunner()
 
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)

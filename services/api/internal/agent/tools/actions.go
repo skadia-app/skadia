@@ -54,6 +54,10 @@ type PreparedAction struct {
 	Status          ActionStatus
 	Caller          CallerContext
 	Response        <-chan agent.ConfirmResponse
+	// Impact is the resolved impact of the prepared write
+	// (Tool.WriteImpactFor over the prepared arguments). It is set only for
+	// a pending action.
+	Impact agent.WriteImpact
 }
 
 type ActionStatusResult struct {
@@ -129,6 +133,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 				Status:        ActionStatusPending,
 				Caller:        callerFromDetail(pending.Metadata),
 				Response:      response,
+				Impact:        tool.WriteImpactFor(preparedPayload.Args),
 			}, nil
 		}
 		return &PreparedAction{
@@ -171,6 +176,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		Status:        ActionStatusPending,
 		Caller:        req.Caller,
 		Response:      response,
+		Impact:        tool.WriteImpactFor(preparedPayload.Args),
 	}, nil
 }
 
@@ -214,7 +220,28 @@ func (e *ExecutionEnvelope) ExecuteConfirmedAction(ctx context.Context, actionID
 		Args:       args,
 		AuditMode:  AuditWrite,
 	}
-	return e.executeConfirmedAuditRow(ctx, actionID, req, row, callerFromConfirmOrDetail(confirm, row.ResultDetail))
+	return e.executeConfirmedAuditRow(ctx, actionID, req, row, callerFromConfirmOrDetail(confirm, row.ResultDetail), confirmedAuditSource(confirm))
+}
+
+// confirmedAuditSource is the audit confirmation source of a confirmed
+// action: the automatic source it was confirmed with, else user.
+func confirmedAuditSource(resp agent.ConfirmResponse) string {
+	if agent.IsAutoConfirmSource(resp.Source) {
+		return resp.Source
+	}
+	return agent.ConfirmSourceUser
+}
+
+// declinedAuditSource is the audit confirmation source of an action that
+// did not run: timeout, cancelled, or declined for everything else.
+func declinedAuditSource(reason string) string {
+	switch reason {
+	case agent.ConfirmSourceTimeout:
+		return agent.ConfirmSourceTimeout
+	case agent.ConfirmSourceCancelled:
+		return agent.ConfirmSourceCancelled
+	}
+	return agent.ConfirmSourceDeclined
 }
 
 func (e *ExecutionEnvelope) GetActionStatus(ctx context.Context, actionID, userID string) (*ActionStatusResult, error) {
@@ -274,7 +301,7 @@ func (e *ExecutionEnvelope) RecordDeclinedAction(ctx context.Context, actionID, 
 	if reason == string(ActionStatusTimeout) || reason == "timeout" {
 		status = ActionStatusTimeout
 	}
-	err = e.audit().CompletePending(ctx, userID, row.ID, string(status), actionDetailJSON(caller, reason, "", nil))
+	err = e.audit().CompletePendingWithSource(ctx, userID, row.ID, string(status), declinedAuditSource(reason), actionDetailJSON(caller, reason, "", nil))
 	if err == nil && e != nil && e.Deps != nil && e.Deps.Confirm != nil {
 		e.Deps.Confirm.CancelAction(actionID)
 	}
@@ -324,22 +351,22 @@ func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
 	return &r, nil
 }
 
-func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext) (any, error) {
+func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string) (any, error) {
 	tool, err := e.writeTool(row.ToolName)
 	if err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, err)
+		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
 		return nil, err
 	}
 	if err := requireAdminAccess(ctx, e.Deps, row.UserID, caller.IsAdmin, tool); err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, err)
+		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
 		return nil, err
 	}
 	if err := e.writeAllowed(ctx, row.UserID, tool.Name); err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, err)
+		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
 		return nil, err
 	}
 	if err := validateArgs(tool.Name, tool.InputSchema, req.Args); err != nil {
-		_ = e.completePendingActionError(ctx, row, actionID, caller, err)
+		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
 		return nil, err
 	}
 	tx, auditRow, err := e.beginPendingAuditTx(ctx, req)
@@ -353,17 +380,20 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {
 		return nil, fmt.Errorf("confirmation manager is not configured")
 	}
-	if _, _, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID); !ok {
+	consumed, _, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID)
+	if !ok {
 		return nil, fmt.Errorf("Skadia confirmation is required")
 	}
+	// The consumed confirmation is authoritative for its source.
+	source = confirmedAuditSource(consumed)
 	var afterCommit []func(context.Context)
 	result, execErr := tool.ExecuteWrite(ctx, &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &afterCommit}, row.UserID, req.Args)
 	if execErr != nil {
 		_ = tx.Rollback(ctx)
-		_ = e.audit().CompletePending(ctx, row.UserID, row.ID, string(ActionStatusError), actionDetailJSON(caller, "", execErr.Error(), nil))
+		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", execErr.Error(), nil))
 		return nil, execErr
 	}
-	if err := e.Deps.DB.CompletePendingAudit(ctx, tx, row.ID, string(ActionStatusExecuted), actionDetailJSON(caller, "", "", result)); err != nil {
+	if err := e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", result)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -377,11 +407,11 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	return result, nil
 }
 
-func (e *ExecutionEnvelope) completePendingActionError(ctx context.Context, row *database.AgentAuditRow, actionID string, caller CallerContext, err error) error {
+func (e *ExecutionEnvelope) completePendingActionError(ctx context.Context, row *database.AgentAuditRow, actionID string, caller CallerContext, source string, err error) error {
 	if row == nil {
 		return nil
 	}
-	completeErr := e.audit().CompletePending(ctx, row.UserID, row.ID, string(ActionStatusError), actionDetailJSON(caller, "", err.Error(), nil))
+	completeErr := e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", err.Error(), nil))
 	if e != nil && e.Deps != nil && e.Deps.Confirm != nil {
 		e.Deps.Confirm.CancelAction(actionID)
 	}
