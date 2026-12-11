@@ -130,6 +130,19 @@ CREATE INDEX background_jobs_worker ON background_jobs (worker_id) WHERE status 
 ALTER TABLE garmin_import_jobs ADD COLUMN worker_id text;
 ALTER TABLE strava_import_jobs ADD COLUMN worker_id text;
 
+-- The session that set an unstamped row running: its login role and client
+-- address (NULL address = Unix socket). Set only when worker_id stays NULL
+-- and the row is not a lease job; see section 4.
+ALTER TABLE background_jobs
+    ADD COLUMN writer_role text,
+    ADD COLUMN writer_addr inet;
+ALTER TABLE garmin_import_jobs
+    ADD COLUMN writer_role text,
+    ADD COLUMN writer_addr inet;
+ALTER TABLE strava_import_jobs
+    ADD COLUMN writer_role text,
+    ADD COLUMN writer_addr inet;
+
 -- Seconds the last successful update of a region took (patch, import, enrichment).
 ALTER TABLE osm_import_regions ADD COLUMN update_duration_s integer;
 
@@ -137,8 +150,12 @@ ALTER TABLE osm_import_regions ADD COLUMN update_duration_s integer;
 -- 4. Worker stamping. A row becomes 'running' at many call sites, so the
 -- owner is set by the database from the session variable skadia.worker_id,
 -- which only the server's worker pool sets. Unstamped sessions (other
--- services, command-line subcommands, tests) leave worker_id NULL; such rows
--- are never reaped by the engine.
+-- services, command-line subcommands, tests, a server of an earlier version)
+-- leave worker_id NULL. For such a row the trigger records the writing
+-- session's login role and client address instead (writer_role,
+-- writer_addr): the engine ends it as interrupted only once no unstamped
+-- session of that role from that address is connected to the database any
+-- more, so a process that may still run the job keeps it.
 --
 -- Lease jobs (background_jobs rows with run_params) stay unstamped as well:
 -- the process that inserts one is not the one that runs it. Their owner is
@@ -153,10 +170,17 @@ BEGIN
     IF NEW.status = 'running'
        AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'running') THEN
         NEW.worker_id := NULLIF(current_setting('skadia.worker_id', true), '');
+        NEW.writer_role := NULL;
+        NEW.writer_addr := NULL;
         IF TG_TABLE_NAME = 'background_jobs' THEN
             IF NEW.run_params IS NOT NULL THEN
                 NEW.worker_id := NULL;
+                RETURN NEW;
             END IF;
+        END IF;
+        IF NEW.worker_id IS NULL THEN
+            NEW.writer_role := session_user;
+            NEW.writer_addr := inet_client_addr();
         END IF;
     END IF;
     RETURN NEW;
