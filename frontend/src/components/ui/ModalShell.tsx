@@ -17,9 +17,11 @@ interface ModalShellProps {
   maxWidth?: string
   children: React.ReactNode
   className?: string
+  /** Id of the dialog's title element; names the dialog instead of the generic "Dialog". */
+  labelledBy?: string
 }
 
-export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className }: ModalShellProps) {
+export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className, labelledBy }: ModalShellProps) {
   const { t } = useTranslation()
   const panelRef = useRef<HTMLDivElement>(null)
   // Save the element that had focus before the modal opened
@@ -49,6 +51,43 @@ export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className
     }
   }, [])
 
+  // An action that becomes unavailable while it has the focus (disabled, or
+  // removed on a content change) drops the focus to the page. The panel's key
+  // handling (Esc, Tab trap) would then no longer apply, and Tab would move
+  // through the page behind the modal: take the focus back into the panel.
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    // Whether the focus was last inside this panel; a modal opened on top
+    // takes it away, and this panel then leaves it alone.
+    let focusInside = panel.contains(document.activeElement)
+    const onFocusIn = () => {
+      focusInside = true
+    }
+    const onFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget
+      if (next instanceof Node && !panel.contains(next)) focusInside = false
+    }
+    const reclaim = () => {
+      if (!focusInside) return
+      const active = document.activeElement
+      const lost =
+        active === null ||
+        active === document.body ||
+        (active instanceof HTMLElement && panel.contains(active) && active.matches(':disabled'))
+      if (lost) panel.focus()
+    }
+    panel.addEventListener('focusin', onFocusIn)
+    panel.addEventListener('focusout', onFocusOut)
+    const observer = new MutationObserver(reclaim)
+    observer.observe(panel, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] })
+    return () => {
+      observer.disconnect()
+      panel.removeEventListener('focusin', onFocusIn)
+      panel.removeEventListener('focusout', onFocusOut)
+    }
+  }, [])
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape') {
       e.stopPropagation()
@@ -62,10 +101,21 @@ export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className
     if (!panel) return
 
     const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE))
-    if (focusable.length === 0) return
+    if (focusable.length === 0) {
+      // Nothing to move to: keep the focus on the panel.
+      e.preventDefault()
+      return
+    }
 
     const first = focusable[0]
     const last = focusable[focusable.length - 1]
+
+    if (document.activeElement === panel) {
+      // The panel itself (after an action went away): continue inside.
+      e.preventDefault()
+      ;(e.shiftKey ? last : first).focus()
+      return
+    }
 
     if (e.shiftKey) {
       // Shift+Tab at first element → wrap to last
@@ -87,7 +137,8 @@ export function ModalShell({ onClose, maxWidth = 'max-w-lg', children, className
       className="fixed inset-0 z-50 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
-      aria-label={t('common.dialog')}
+      aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : t('common.dialog')}
     >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
       <div

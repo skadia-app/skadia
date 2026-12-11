@@ -384,10 +384,17 @@ func mountAPIRoutes(
 			r.Post("/activities/re-enrich", h.ReEnrichActivities)
 			r.Get("/jobs/active", h.ListActiveJobs)
 			r.Get("/jobs/stream", h.StreamJobProgress)
+			r.Get("/value-jobs/{id}", h.GetValueJob)
+			r.With(middleware.RateLimitPerUserProblem(authRL, "value-job-cancel:", 20.0/60, 5)).
+				Post("/value-jobs/{id}/cancel", h.CancelValueJob)
 			r.Get("/activities/sport-type-stats", h.GetSportTypeStats)
 			r.Get("/activities", h.ListActivities)
 			r.Post("/activities/track-previews", h.GetTrackPreviews)
 			r.Post("/activities/export-zip", h.ExportActivitiesZip)
+			r.With(middleware.RateLimitPerUserProblem(authRL, "value-bulk:", 10.0/60, 3)).
+				Post("/activities/value-decisions/bulk", h.BulkValueDecisions)
+			r.With(middleware.RateLimitPerUserProblem(authRL, "value-check-start:", 10.0/60, 3)).
+				Post("/activities/value-check", h.StartValueCheckRun)
 			r.Get("/activities/{id}", h.GetActivity)
 			r.Patch("/activities/{id}", h.UpdateActivity)
 			r.Delete("/activities/{id}", h.DeleteActivity)
@@ -400,6 +407,14 @@ func mountAPIRoutes(
 			r.Post("/activities/{id}/reset-elevation", h.ResetActivityElevation)
 			r.Post("/activities/{id}/correct-distance", h.CorrectActivityDistance)
 			r.Post("/activities/{id}/reset-distance", h.ResetActivityDistance)
+			r.Put("/activities/{id}/value-decisions/{metric}", h.PutActivityValueDecision)
+			r.Delete("/activities/{id}/value-decisions/{metric}", h.DeleteActivityValueDecision)
+			r.Post("/activities/{id}/value-decisions/{metric}/acknowledge", h.AcknowledgeActivityValueDecision)
+			r.Post("/activities/{id}/value-decisions/{metric}/revert", h.RevertActivityValueDecision)
+			r.Delete("/activities/{id}/value-decisions/{metric}/transition", h.DismissActivityValueTransition)
+			r.Get("/activities/{id}/value-check", h.GetActivityValueCheck)
+			r.Get("/activities/{id}/value-check/status", h.GetActivityValueCheckStatus)
+			r.Get("/activities/{id}/value-check/open-parts", h.GetActivityValueCheckOpenParts)
 			r.Get("/activities/{id}/streams", h.GetStreams)
 			r.Get("/activities/{id}/track", h.GetActivityTrack)
 			r.Get("/activities/{id}/developer-fields", h.GetActivityDeveloperFields)
@@ -842,6 +857,11 @@ func mountAPIRoutes(
 			r.Patch("/hardware/{id}", h.PatchHardware)
 			r.Delete("/hardware/{id}", h.DeleteHardware)
 			r.Get("/hardware/{id}/activities", h.ListHardwareActivities)
+			r.Get("/hardware/{id}/value-rules", h.ListDeviceValueRules)
+			r.With(middleware.RateLimitPerUserProblem(authRL, "value-rules-apply:", 10.0/60, 5)).
+				Post("/hardware/{id}/value-rules/apply", h.ApplyDeviceValueRules)
+			r.Put("/hardware/{id}/value-rules/{metric}", h.PutDeviceValueRule)
+			r.Delete("/hardware/{id}/value-rules/{metric}", h.DeleteDeviceValueRule)
 
 			// Mobile: Health Data Ingest
 			r.Post("/import/health-data", h.IngestHealthData)

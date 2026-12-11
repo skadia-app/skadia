@@ -122,8 +122,8 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 		candidateSegmentIDs[cand.SegmentID] = struct{}{}
 	}
 
-	// 2. Load GPS stream once (shared with lap detection later)
-	gpsStream, err := db.GetActivityGPSStream(ctx, activityID)
+	// 2. Load the effective GPS stream once: geometry and elapsed times are the file values, speed is the effective speed.
+	gpsStream, _, err := db.GetEffectiveGPSStream(ctx, activityID)
 	if err != nil {
 		return nil, nil, nil, nil, 0, fmt.Errorf("get GPS stream: %w", err)
 	}

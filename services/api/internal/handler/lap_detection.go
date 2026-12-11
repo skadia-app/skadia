@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"sort"
 
@@ -27,6 +29,33 @@ type gridCell struct {
 type lapBoundary struct {
 	firstIdx int // first stream index in this passage
 	lastIdx  int // last stream index in this passage
+}
+
+// DetectAndStoreLaps replaces the activity's detected laps with the result of
+// DetectLaps on the effective GPS stream (windowed for derived activities).
+// It is a no-op when the user disabled lap detection: existing rows are kept.
+func DetectAndStoreLaps(ctx context.Context, db *database.DB, activityID, userID string) error {
+	if !db.IsLapDetectionEnabled(ctx, userID) {
+		return nil
+	}
+	if err := db.DeleteDetectedLaps(ctx, activityID); err != nil {
+		return fmt.Errorf("delete detected laps: %w", err)
+	}
+	gpsStream, _, err := db.GetEffectiveGPSStream(ctx, activityID)
+	if err != nil {
+		return fmt.Errorf("load effective gps stream: %w", err)
+	}
+	if len(gpsStream) < 20 {
+		return nil
+	}
+	laps := DetectLaps(activityID, gpsStream)
+	if len(laps) == 0 {
+		return nil
+	}
+	if err := db.InsertDetectedLaps(ctx, activityID, laps); err != nil {
+		return fmt.Errorf("insert detected laps: %w", err)
+	}
+	return nil
 }
 
 // DetectLaps automatically detects laps/rounds within an activity's GPS stream.

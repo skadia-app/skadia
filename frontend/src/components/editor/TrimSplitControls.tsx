@@ -1,20 +1,19 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/api/client'
 import type { Activity, StreamPoint } from '@/api/types'
+import type { ValueCheck } from '@/api/valueCheck'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
 import { useAccentColor } from '@/lib/accentColor'
-import { useNavigate } from 'react-router-dom'
+import { Spinner } from '@/components/ui/Spinner'
+import { transitionFailureKey } from '@/lib/valueCheckLabels'
 import { useTranslation } from 'react-i18next'
+import { useActivitySplit } from './useActivitySplit'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type Mode = 'trim' | 'split'
-
-interface SplitResponse {
-  activity_id: string
-  new_activity_id: string
-}
 
 interface TrimSplitControlsProps {
   activity: Activity
@@ -38,6 +37,8 @@ interface TrimSplitControlsProps {
   sectionRef?: React.RefObject<HTMLDivElement | null>
   /** initial mode from URL param */
   initialMode?: Mode
+  /** Value check of the activity (follows a split in one step). */
+  valueCheck?: ValueCheck | null
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -98,6 +99,7 @@ interface TimestampInputProps {
   gpsStreams: StreamPoint[]
   startTime: number
   ariaLabel: string
+  disabled?: boolean
 }
 
 function TimestampInput({
@@ -109,6 +111,7 @@ function TimestampInput({
   gpsStreams,
   startTime,
   ariaLabel,
+  disabled,
 }: TimestampInputProps) {
   const showHours = totalDuration >= 3600
   const [text, setText] = useState(formatMMSS(seconds, showHours))
@@ -145,7 +148,8 @@ function TimestampInput({
         if (e.key === 'Enter') commit((e.target as HTMLInputElement).value)
       }}
       aria-label={ariaLabel}
-      className={`font-mono text-xs w-20 px-1.5 py-0.5 rounded border bg-white dark:bg-neutral-800 ${
+      disabled={disabled}
+      className={`font-mono text-xs w-20 disabled:opacity-50 px-1.5 py-0.5 rounded border bg-white dark:bg-neutral-800 ${
         invalid
           ? 'border-red-500 text-red-600 dark:text-red-400'
           : 'border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300'
@@ -173,13 +177,12 @@ export function TrimSplitControls({
   onModeChange,
   sectionRef,
   initialMode,
+  valueCheck,
 }: TrimSplitControlsProps) {
   const [mode, setMode] = useState<Mode>(initialMode ?? 'trim')
   const { t } = useTranslation()
   const { accent } = useAccentColor()
-  const { addToast } = useToast()
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
+  const { data: capabilities } = useCapabilities()
 
   // GPS-only streams (same filter as trackGeoJSON construction)
   const gpsStreams = useMemo(() => streams.filter(s => s.lat != null && s.lng != null), [streams])
@@ -201,10 +204,28 @@ export function TrimSplitControls({
   )
   const trimEndSeconds = useMemo(() => indexToSeconds(trimEnd, gpsStreams, startTime), [trimEnd, gpsStreams, startTime])
 
+  // ── Split mutation ──────────────────────────────────────────────────────────
+  const [confirmSplit, setConfirmSplit] = useState(false)
+  const split = useActivitySplit(activity, valueCheck)
+  // A split in progress shows its own split point, also when it was started
+  // elsewhere (the editor's default midpoint would be misleading).
+  const runningSplitAt = split.runningSplitAt
+  const runningIndex = useMemo(() => {
+    if (!runningSplitAt || gpsStreams.length === 0) return null
+    const ms = new Date(runningSplitAt).getTime()
+    if (Number.isNaN(ms)) return null
+    return secondsToIndex((ms - startTime) / 1000, gpsStreams, startTime)
+  }, [runningSplitAt, gpsStreams, startTime])
+  const shownSplitIndex = runningIndex ?? splitIndex
+  // Move the map marker to it as well.
+  useEffect(() => {
+    if (runningIndex !== null && runningIndex !== splitIndex) onSplitIndexChange(runningIndex)
+  }, [runningIndex, splitIndex, onSplitIndexChange])
+
   // ── Split time values ───────────────────────────────────────────────────────
   const splitSeconds = useMemo(
-    () => indexToSeconds(splitIndex, gpsStreams, startTime),
-    [splitIndex, gpsStreams, startTime],
+    () => indexToSeconds(shownSplitIndex, gpsStreams, startTime),
+    [shownSplitIndex, gpsStreams, startTime],
   )
 
   const part1Seconds = Math.round(splitSeconds)
@@ -241,30 +262,38 @@ export function TrimSplitControls({
     [gpsStreams, totalPoints],
   )
 
-  // ── Split mutation ──────────────────────────────────────────────────────────
-  const [confirmSplit, setConfirmSplit] = useState(false)
-  const splitMutation = useMutation({
-    mutationFn: async () => {
-      const splitAt = new Date(startTime + splitSeconds * 1000)
-      return apiClient<SplitResponse>(`/activities/${activity.id}/split`, {
-        method: 'POST',
-        body: { split_at: splitAt.toISOString() },
-      })
-    },
-    onSuccess: result => {
-      queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
-      addToast({
-        type: 'success',
-        title: t('mapEditor.trimSplit.toast.splitSuccessTitle'),
-        message: t('mapEditor.trimSplit.toast.splitSuccessMessage'),
-      })
-      navigate(`/activities/${result.new_activity_id}`)
-    },
-    onError: err => {
-      addToast({ type: 'error', title: t('mapEditor.trimSplit.toast.splitFailed'), message: String(err), duration: 0 })
-      setConfirmSplit(false)
-    },
-  })
+  const splitLocked = split.running || split.isPending
+  // A split in progress (also one adopted from elsewhere) owns the editor:
+  // it is shown, and trimming meanwhile would make the backend refuse the
+  // split (`split_invalid`). The mode switch stays locked until it ends.
+  const shownMode: Mode = split.running ? 'split' : mode
+  const switchMode = (next: Mode) => {
+    if (splitLocked) return
+    setMode(next)
+    onModeChange?.(next)
+  }
+  useEffect(() => {
+    if (!split.running || mode === 'split') return
+    setMode('split')
+    onModeChange?.('split')
+    // A pending pick of the trim start or end on the map would still trim.
+    if (activeMapSelect === 'start' || activeMapSelect === 'end') onSetFromMap(activeMapSelect)
+  }, [split.running, mode, onModeChange, activeMapSelect, onSetFromMap])
+  const demAvailable = featureAvailable(capabilities, 'dem_correction')
+  const closeConfirm = () => {
+    setConfirmSplit(false)
+    split.reset()
+  }
+  const startSplit = () => split.start(new Date(startTime + splitSeconds * 1000).toISOString())
+  // A refusal and its split point belong to the point that was confirmed.
+  const resetSplit = split.reset
+  const lastSplitIndex = useRef(splitIndex)
+  useEffect(() => {
+    if (lastSplitIndex.current === splitIndex) return
+    lastSplitIndex.current = splitIndex
+    setConfirmSplit(false)
+    resetSplit()
+  }, [splitIndex, resetSplit])
 
   // ── Trim state ──────────────────────────────────────────────────────────────
   const maxIdx = totalPoints - 1
@@ -278,12 +307,11 @@ export function TrimSplitControls({
       {/* Mode toggle */}
       <div className="flex items-center gap-1 p-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 w-fit">
         <button
-          onClick={() => {
-            setMode('trim')
-            onModeChange?.('trim')
-          }}
-          className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
-            mode === 'trim'
+          type="button"
+          onClick={() => switchMode('trim')}
+          disabled={splitLocked && shownMode !== 'trim'}
+          className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            shownMode === 'trim'
               ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
               : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300'
           }`}
@@ -294,12 +322,11 @@ export function TrimSplitControls({
           </span>
         </button>
         <button
-          onClick={() => {
-            setMode('split')
-            onModeChange?.('split')
-          }}
-          className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
-            mode === 'split'
+          type="button"
+          onClick={() => switchMode('split')}
+          disabled={splitLocked && shownMode !== 'split'}
+          className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            shownMode === 'split'
               ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
               : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300'
           }`}
@@ -312,7 +339,7 @@ export function TrimSplitControls({
       </div>
 
       {/* ── TRIM MODE ────────────────────────────────────────────────────── */}
-      {mode === 'trim' && (
+      {shownMode === 'trim' && (
         <div className="space-y-3 p-4 border border-neutral-200 dark:border-neutral-700 rounded-lg bg-neutral-50 dark:bg-neutral-900">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
@@ -468,7 +495,7 @@ export function TrimSplitControls({
       )}
 
       {/* ── SPLIT MODE ───────────────────────────────────────────────────── */}
-      {mode === 'split' && (
+      {shownMode === 'split' && (
         <div className="space-y-3 p-4 border border-neutral-200 dark:border-neutral-700 rounded-lg bg-neutral-50 dark:bg-neutral-900">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
@@ -494,11 +521,13 @@ export function TrimSplitControls({
                   gpsStreams={gpsStreams}
                   startTime={startTime}
                   ariaLabel={t('mapEditor.trimSplit.splitTime')}
+                  disabled={splitLocked}
                 />
               </label>
               <button
                 onClick={() => onSetFromMap('split')}
-                className={`text-xs px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                disabled={splitLocked}
+                className={`text-xs disabled:opacity-50 disabled:cursor-not-allowed px-2 py-0.5 rounded border transition-colors cursor-pointer ${
                   activeMapSelect === 'split'
                     ? 'bg-blue-100 border-blue-400 text-blue-700 dark:bg-blue-900/40 dark:border-blue-500 dark:text-blue-300'
                     : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
@@ -511,24 +540,24 @@ export function TrimSplitControls({
               <NudgeButton
                 direction="left"
                 onClick={() => nudge(splitIndex, -1, onSplitIndexChange, 1, totalPoints - 2)}
-                disabled={splitIndex <= 1}
+                disabled={splitLocked || splitIndex <= 1}
               />
               <input
                 type="range"
                 min={1}
                 max={totalPoints - 2}
-                value={splitIndex}
+                value={shownSplitIndex}
                 onChange={e => {
                   onSplitIndexChange(Number(e.target.value))
-                  setConfirmSplit(false)
                 }}
-                className="flex-1"
+                disabled={splitLocked}
+                className="flex-1 disabled:opacity-50"
                 style={{ accentColor: accent.shade500 }}
               />
               <NudgeButton
                 direction="right"
                 onClick={() => nudge(splitIndex, 1, onSplitIndexChange, 1, totalPoints - 2)}
-                disabled={splitIndex >= totalPoints - 2}
+                disabled={splitLocked || splitIndex >= totalPoints - 2}
               />
             </div>
           </div>
@@ -576,7 +605,62 @@ export function TrimSplitControls({
 
           {/* Confirm + Action */}
           <div className="flex items-center gap-3 pt-1">
-            {!confirmSplit ? (
+            {split.running ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-2 text-xs text-neutral-700 dark:text-neutral-300"
+              >
+                <Spinner className="h-3.5 w-3.5 flex-shrink-0 text-accent-DEFAULT" />
+                {t('valueCheck.split.running')}
+              </div>
+            ) : confirmSplit && split.refusal ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-3 py-2">
+                  <WarningIcon />
+                  <div className="space-y-1 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                    <p>
+                      {t(
+                        split.pendingDem
+                          ? 'valueCheck.split.requiresRecordedPending'
+                          : 'valueCheck.split.requiresRecorded',
+                      )}
+                    </p>
+                    {!split.refusal.available && (
+                      <p className="font-medium">
+                        {t(
+                          split.refusal.reason === 'no_original_file'
+                            ? 'valueCheck.split.oneStepUnavailable'
+                            : transitionFailureKey(split.refusal.reason),
+                        )}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  {split.refusal.available && (
+                    <button
+                      type="button"
+                      onClick={split.startOneStep}
+                      disabled={split.isPending}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      {split.isPending && <Spinner className="h-4 w-4" />}
+                      {split.isPending
+                        ? t('mapEditor.trimSplit.splitting')
+                        : t(demAvailable ? 'valueCheck.split.oneStep' : 'valueCheck.split.oneStepNoDem')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={closeConfirm}
+                    disabled={split.isPending}
+                    className="px-3 py-2 rounded-lg text-sm border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    {t('mapEditor.trimSplit.cancel')}
+                  </button>
+                </div>
+              </div>
+            ) : !confirmSplit ? (
               <button
                 onClick={() => setConfirmSplit(true)}
                 disabled={!splitValid}
@@ -593,36 +677,24 @@ export function TrimSplitControls({
             ) : (
               <div className="flex items-center gap-3">
                 <div className="flex items-start gap-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg p-2.5">
-                  <svg
-                    className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
-                    />
-                  </svg>
+                  <WarningIcon />
                   <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                     {t('mapEditor.trimSplit.splitWarning')}
                   </p>
                 </div>
                 <button
-                  onClick={() => splitMutation.mutate()}
-                  disabled={splitMutation.isPending}
+                  onClick={startSplit}
+                  disabled={split.isPending}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white
                              disabled:opacity-50 disabled:cursor-not-allowed
                              hover:opacity-90 transition-colors cursor-pointer whitespace-nowrap"
                   style={{ backgroundColor: accent.shade500 }}
                 >
-                  {splitMutation.isPending ? t('mapEditor.trimSplit.splitting') : t('mapEditor.trimSplit.splitNow')}
+                  {split.isPending ? t('mapEditor.trimSplit.splitting') : t('mapEditor.trimSplit.splitNow')}
                 </button>
                 <button
-                  onClick={() => setConfirmSplit(false)}
-                  disabled={splitMutation.isPending}
+                  onClick={closeConfirm}
+                  disabled={split.isPending}
                   className="px-3 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700
                              text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800
                              disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -635,6 +707,25 @@ export function TrimSplitControls({
         </div>
       )}
     </div>
+  )
+}
+
+function WarningIcon() {
+  return (
+    <svg
+      className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5"
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth={2}
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
+      />
+    </svg>
   )
 }
 

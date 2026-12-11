@@ -1,0 +1,191 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
+)
+
+// FileTotalsFromData returns the parsed totals of an activity file as file
+// values for ApplyActivityTotals: distance, gain, loss, moving time and the
+// speeds. A zero total is absent (nil), as for a new import, except for a
+// metric whose origin is edited: a reprocess that replays a trimmed or split
+// window derives the window's moving time, gain and loss from its points,
+// where zero is a value, as in the trim and split themselves. Empty origins
+// are filled by the write path from the stored file format.
+func FileTotalsFromData(data *model.ActivityData) *FileTotals {
+	pos := func(v float64) *float64 {
+		if v == 0 {
+			return nil
+		}
+		return &v
+	}
+	value := func(v float64, origin model.TotalsOrigin) *float64 {
+		if origin == model.OriginEdited {
+			return &v
+		}
+		return pos(v)
+	}
+	return &FileTotals{
+		DistanceM:      pos(data.DistanceM),
+		ElevationGainM: value(data.ElevationGainM, data.TotalsOrigins.Elevation),
+		ElevationLossM: value(data.ElevationLossM, data.TotalsOrigins.Elevation),
+		MovingTimeS:    value(float64(data.MovingTimeS), data.TotalsOrigins.MovingTime),
+		AvgSpeedMS:     pos(data.AvgSpeedMS),
+		MaxSpeedMS:     pos(data.MaxSpeedMS),
+		Origins:        data.TotalsOrigins,
+	}
+}
+
+// ElevationDecisionSourceTx returns the source of the stored elevation
+// decision of an activity, "" without one.
+func ElevationDecisionSourceTx(ctx context.Context, q Querier, activityID string) (valuecheck.Source, error) {
+	var src string
+	err := q.QueryRow(ctx, `
+		SELECT source FROM activity_value_decisions
+		WHERE activity_id = $1 AND metric = $2 AND source IS NOT NULL`,
+		activityID, string(valuecheck.MetricElevation)).Scan(&src)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read elevation decision: %w", err)
+	}
+	return valuecheck.Source(src), nil
+}
+
+// ValueFileUnknown reports whether the metric's decision row of an activity
+// does not know the imported file value (file_origin NULL: a correction
+// carried over from before value decisions, filled by the next metrics
+// reprocess). Without a row the activity columns are the file values, so the
+// value is known.
+func (db *DB) ValueFileUnknown(ctx context.Context, activityID string, m valuecheck.Metric) (bool, error) {
+	var unknown bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT file_origin IS NULL FROM activity_value_decisions
+		WHERE activity_id = $1 AND metric = $2`,
+		activityID, string(m)).Scan(&unknown)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read file value state: %w", err)
+	}
+	return unknown, nil
+}
+
+// ReapplyDEMToParsedStreamsTx prepares freshly parsed stream points of an
+// existing activity for storage while its elevation decision may be dem:
+// every writer that stores parsed (recorded) altitude over the stored
+// stream calls it in tx, under the activity's stream lock, before it
+// writes streams.
+//
+// Without a dem decision streams stay as they are (DEMStreamUnchanged).
+// With one (also one carrying the dem_unavailable fallback) the elevation
+// model is applied with selectedDEMPolicy. Only a complete rewrite is kept
+// (DEMStreamApplied): when a GPS row has no model value or no point was
+// corrected, every row gets its parsed altitude back, including the rows
+// without a position, and the result is DEMStreamUncorrected, so a
+// partially covered rewrite that mixes model and recorded altitude is
+// never stored. The caller passes the state as TotalsOptions.DEMStream
+// (with AltitudeRewritten when it is not DEMStreamUnchanged) to the totals
+// call that follows the write in the same transaction, so the stored
+// altitude and the decision commit together. streams is changed in place.
+//
+// With a dem decision the activity's decision rows are locked before the
+// function returns, so the lock order of ApplyActivityTotalsTx (stream lock
+// → decision rows → activity row) holds although the stream write that
+// follows updates the activity row (streams_rev) before the totals call.
+func (db *DB) ReapplyDEMToParsedStreamsTx(ctx context.Context, tx pgx.Tx, activityID string, streams []model.StreamPoint) (DEMStreamState, DEMRewriteStats, error) {
+	stats := DEMRewriteStats{Source: "none"}
+	src, err := ElevationDecisionSourceTx(ctx, tx, activityID)
+	if err != nil {
+		return DEMStreamUnchanged, stats, err
+	}
+	if src != valuecheck.SourceDEM {
+		return DEMStreamUnchanged, stats, nil
+	}
+	// Every writer that changes the decision source holds the stream lock
+	// the caller holds, so the source read above stays valid.
+	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+		return DEMStreamUnchanged, stats, err
+	}
+	// applyDEMCorrection replaces AltitudeM pointers and never writes
+	// through them, so the saved pointers keep the parsed values.
+	parsed := make([]*float64, len(streams))
+	for i := range streams {
+		parsed[i] = streams[i].AltitudeM
+	}
+	stats, err = applyDEMCorrection(ctx, tx, streams, selectedDEMPolicy)
+	if err != nil {
+		return DEMStreamUnchanged, stats, fmt.Errorf("re-apply elevation model: %w", err)
+	}
+	if stats.Uncovered > 0 || stats.Corrected == 0 {
+		for i := range streams {
+			streams[i].AltitudeM = parsed[i]
+		}
+		return DEMStreamUncorrected, stats, nil
+	}
+	return DEMStreamApplied, stats, nil
+}
+
+// KeepRecordedAltitudeForParsedStreamsTx is ReapplyDEMToParsedStreamsTx
+// for a writer that stores the parsed (recorded) altitude without trying
+// the elevation model: the fallback of a writer whose totals call after
+// the elevation model rewrite failed. Without a dem decision it returns
+// DEMStreamUnchanged; with one it locks the decision rows (the lock order of
+// ReapplyDEMToParsedStreamsTx) and returns DEMStreamUncorrected, which the
+// caller passes to the totals call after its write, so the decision gets
+// the dem_unavailable fallback together with the recorded altitude.
+func (db *DB) KeepRecordedAltitudeForParsedStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) (DEMStreamState, error) {
+	src, err := ElevationDecisionSourceTx(ctx, tx, activityID)
+	if err != nil {
+		return DEMStreamUnchanged, err
+	}
+	if src != valuecheck.SourceDEM {
+		return DEMStreamUnchanged, nil
+	}
+	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+		return DEMStreamUnchanged, err
+	}
+	return DEMStreamUncorrected, nil
+}
+
+// applyParserMetricsTx writes the parser metrics of a reprocessed file and
+// routes its totals through ApplyActivityTotalsTx in one transaction. The
+// caller has opened tx; the stream lock and the decision rows are taken
+// before the activity row (lock order of ApplyActivityTotalsTx), so the
+// UPDATE cannot invert it.
+func (db *DB) applyParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, includeSportAndModifiers bool) (TotalsChange, error) {
+	if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
+		return TotalsChange{ActivityID: activityID}, err
+	}
+	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+		return TotalsChange{ActivityID: activityID}, err
+	}
+	query, args := buildActivityMetricsUpdateSQL(activityID, data, includeSportAndModifiers)
+	if _, err := tx.Exec(ctx, query, args...); err != nil {
+		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update activity metrics: %w", err)
+	}
+	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: FileTotalsFromData(data)})
+}
+
+// afterParserMetrics refreshes what depends on the rewritten metrics once
+// their transaction committed: AfterTotalsChange for the governed totals,
+// else the gear usage (it also counts non-governed metrics such as the
+// elapsed time) and the re-check of the recording group peers
+// (AfterTotalsChange without an effective change).
+func (db *DB) afterParserMetrics(ctx context.Context, activityID string, ch TotalsChange) error {
+	if ch.EffectiveChanged {
+		return db.AfterTotalsChange(ctx, ch)
+	}
+	if err := db.refreshGearUsageForActivity(ctx, activityID); err != nil {
+		return err
+	}
+	return db.AfterTotalsChange(ctx, ch)
+}

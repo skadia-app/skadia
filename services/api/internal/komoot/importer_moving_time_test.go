@@ -13,6 +13,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/importmetrics"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // buildKomootMovingTimeTestGPX returns a synthetic untyped GPX track in the
@@ -133,5 +134,24 @@ func TestPlatformSportMappingRecomputesFITMovingTime(t *testing.T) {
 	}
 	if data.MovingTimeS != 600 {
 		t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
+	}
+}
+
+func TestTourToActivityDataTotalsOrigins(t *testing.T) {
+	mapping := SportMapping{SportType: "cycling"}
+
+	fallback := tourToActivityDataFromMapping(Tour{Distance: 5000, ElevationUp: 80, Duration: 1800}, mapping, true)
+	o := fallback.TotalsOrigins
+	if o.Distance != model.OriginPlatform || o.Elevation != model.OriginPlatform || o.MovingTime != model.OriginPlatform || !o.MovingTimeIsElapsedFallback {
+		t.Fatalf("fallback origins = %+v, want platform with elapsed fallback", o)
+	}
+
+	measured := tourToActivityDataFromMapping(Tour{Distance: 5000, Duration: 1800, TimeInMotion: 1500}, mapping, true)
+	o = measured.TotalsOrigins
+	if o.MovingTime != model.OriginPlatform || o.MovingTimeIsElapsedFallback {
+		t.Fatalf("measured origins = %+v, want platform without fallback", o)
+	}
+	if o.Elevation != "" {
+		t.Fatalf("elevation origin = %q, want empty without a platform value", o.Elevation)
 	}
 }

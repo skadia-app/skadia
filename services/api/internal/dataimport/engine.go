@@ -263,6 +263,11 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if err := e.backfillLegacyGearAssignments(ctx, input.TargetUserID, legacyGearAssignments); err != nil {
 		return result, fmt.Errorf("RunImport phase 6c (legacy gear backfill): %w", err)
 	}
+	// Phase 6d: legacy correction flags of an archive from before value
+	// decisions become decisions (no-op for newer archives).
+	if err := convertLegacyValueSources(ctx, e.DB, input.TargetUserID, manifest.SchemaMigration); err != nil {
+		return result, fmt.Errorf("RunImport phase 6d (legacy value sources): %w", err)
+	}
 	result.PhasesCompleted++
 
 	// Phase 6b: v_old_fusion backwards-compat — derive fusion memberships from
@@ -626,6 +631,11 @@ func (e *Engine) runSingleTXPhase(
 		targetCols := schemaMap[spec.Name]
 		if err := e.importTable(ctx, tx, spec, input.Source, idMap, input.TargetUserID, targetCols, exportMigration, result, input.OnProgress, deferredFKs); err != nil {
 			return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
+		}
+		if spec.Name == "activity_value_decisions" {
+			if err := markImportedDEMDecisionsFallbackTx(ctx, tx, input.TargetUserID); err != nil {
+				return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
+			}
 		}
 	}
 

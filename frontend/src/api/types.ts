@@ -181,8 +181,6 @@ export interface Activity {
   lift_detection_heuristic_override?: boolean | null
   // ISO timestamp; null = user has not yet reviewed lift candidates.
   lifts_acknowledged_at?: string | null
-  elevation_source?: string | null
-  distance_source?: string | null
   // Multisport parent/child
   parent_id?: string | null
   child_count?: number
@@ -354,6 +352,12 @@ export interface ActivitiesResponse {
   activities: Activity[]
   next_cursor: string | null
   total: number
+  /**
+   * With the `value_review=open` filter on the first page (no cursor)
+   * only: activities with an open automatic or device-rule correction
+   * (account-wide).
+   */
+  value_review_open_auto?: number
 }
 
 export interface StreamPoint {
@@ -576,6 +580,7 @@ export interface EnrichmentSettings {
   enable_difficulty_scales: boolean
   enable_interval_detection: boolean
   enable_embeddings: boolean
+  enable_value_auto_correction: boolean
   // Non-detection features
   enable_weather_enrichment: boolean
   enable_auto_naming: boolean

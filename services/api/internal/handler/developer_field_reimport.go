@@ -16,6 +16,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -84,6 +85,12 @@ type developerFieldReimportResult struct {
 	Rewritten    int  // stream rows whose developer fields were read again
 	Unmatched    int  // unmarked rows with developer fields but no file point at the same time
 	PowerChanged bool // the "Power" developer field changed (TSS input)
+	// Consolidated: the stored stream holds rows sharing a timestamp (or a
+	// backward step), so the write-back's lossless consolidation can merge
+	// rows and change the per-point check input; the totals are
+	// re-evaluated. The rewrite itself changes no position, altitude,
+	// speed or distance.
+	Consolidated bool
 }
 
 // developerFieldReimportStats counts the outcome of a pass.
@@ -208,6 +215,12 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 			if len(users) == 0 || users[len(users)-1] != c.UserID {
 				users = append(users, c.UserID) // candidates are ordered by user
 			}
+			if res.Consolidated {
+				if _, err := h.DB.ApplyActivityTotals(ctx, c.ActivityID, database.TotalsOptions{ExistingOnly: true, Bulk: true}); err != nil {
+					slog.Warn("developer field reimport: apply totals failed",
+						"activity_id", c.ActivityID, "user_id", c.UserID, "error", err)
+				}
+			}
 			if res.PowerChanged {
 				h.recomputeReimportedTSS(ctx, c)
 				powerUsers[c.UserID] = true
@@ -271,8 +284,18 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 // recomputeReimportedTSS recomputes the stored TSS of an activity whose
 // "Power" developer field changed, with the inputs the importer uses.
 func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.DeveloperFieldReimportCandidate) {
+	if _, err := h.recomputeActivityTSS(ctx, c.UserID, c.ActivityID); err != nil {
+		slog.Warn("developer field reimport: TSS recompute failed", "activity_id", c.ActivityID, "error", err)
+	}
+}
+
+// recomputeActivityTSS recomputes the stored TSS of the user's activity from
+// its stored session values (the inputs the importer uses) and its
+// effective streams, and returns the activity's start. It does nothing
+// without a PMC service.
+func (h *Handler) recomputeActivityTSS(ctx context.Context, userID, activityID string) (time.Time, error) {
 	if h.PMC == nil {
-		return
+		return time.Time{}, nil
 	}
 	var (
 		sportID, subSportID        *int16
@@ -282,10 +305,9 @@ func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.Develop
 	)
 	if err := h.DB.Pool.QueryRow(ctx, `
 		SELECT fit_sport_id, fit_sub_sport_id, moving_time_s, avg_power_w, avg_heart_rate, distance_m, started_at
-		FROM activities WHERE id = $1 AND user_id = $2`, c.ActivityID, c.UserID).Scan(
+		FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID).Scan(
 		&sportID, &subSportID, &movingTimeS, &avgPower, &avgHR, &distanceM, &startedAt); err != nil {
-		slog.Warn("developer field reimport: load TSS inputs failed", "activity_id", c.ActivityID, "error", err)
-		return
+		return time.Time{}, fmt.Errorf("load TSS inputs: %w", err)
 	}
 	var sport, sub int16
 	if sportID != nil {
@@ -298,10 +320,11 @@ func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.Develop
 	if movingTimeS != nil {
 		moving = *movingTimeS
 	}
-	if err := h.PMC.ComputeActivityTSS(ctx, c.UserID, c.ActivityID, sport, sub, moving,
+	if err := h.PMC.ComputeActivityTSS(ctx, userID, activityID, sport, sub, moving,
 		avgPower, avgHR, distanceM, startedAt); err != nil {
-		slog.Warn("developer field reimport: TSS recompute failed", "activity_id", c.ActivityID, "error", err)
+		return startedAt, fmt.Errorf("compute TSS: %w", err)
 	}
+	return startedAt, nil
 }
 
 // classifyOriginalFileError maps an error from loadOriginalActivityFile.
@@ -414,6 +437,7 @@ func (h *Handler) reimportActivityDeveloperFields(ctx context.Context, c databas
 		if res.Rewritten == 0 {
 			return false, nil
 		}
+		res.Consolidated = !activityutil.IsStrictlyMonotonicUnique(streams)
 		if _, err := tx.Exec(ctx, `
 			UPDATE activities SET
 				suunto_vo2max          = COALESCE($3, suunto_vo2max),

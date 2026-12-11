@@ -64,8 +64,16 @@ type DeveloperFieldInfo struct {
 // Streams may use either named keys ("Power") written by the current parser
 // or legacy numeric keys ("0") from pre-Phase-3c imports. Both formats are
 // resolved to a human-readable field_name via the definition lookup.
+//
+// The stream rows are bounded by the stored stream time range when that is
+// valid (loadActivityStreamRows).
 func (db *DB) GetDeveloperFieldsForActivity(ctx context.Context, activityID string) ([]DeveloperFieldInfo, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getDeveloperFieldsForActivity(ctx, db.Pool, activityID)
+}
+
+func getDeveloperFieldsForActivity(ctx context.Context, q Querier, activityID string) ([]DeveloperFieldInfo, error) {
+	var result []DeveloperFieldInfo
+	err := loadActivityStreamRows(ctx, q, activityID, `
 		WITH stream_keys AS (
 			SELECT DISTINCT jsonb_object_keys(developer_fields) AS field_key
 			FROM (
@@ -73,7 +81,9 @@ func (db *DB) GetDeveloperFieldsForActivity(ctx context.Context, activityID stri
 				SELECT developer_fields - $2::text AS developer_fields
 				FROM activity_streams
 				WHERE activity_id = $1
-				  AND developer_fields IS NOT NULL
+				  AND developer_fields IS NOT NULL`, `
+				-- The first rows in time: the same key set on every call.
+				ORDER BY time
 				LIMIT 5000
 			) sub
 		),
@@ -116,21 +126,19 @@ func (db *DB) GetDeveloperFieldsForActivity(ctx context.Context, activityID stri
 			)
 		)
 		ORDER BY sk.field_key, dfd.units DESC NULLS LAST
-	`, activityID, model.DeveloperFieldsFormatKey)
+	`, []any{model.DeveloperFieldsFormatKey}, nil, func() { result = nil },
+		func(rows pgx.Rows) error {
+			var info DeveloperFieldInfo
+			if err := rows.Scan(&info.FieldKey, &info.FieldName, &info.Units, &info.AppID); err != nil {
+				return err
+			}
+			result = append(result, info)
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("get developer fields for activity: %w", err)
 	}
-	defer rows.Close()
-
-	var result []DeveloperFieldInfo
-	for rows.Next() {
-		var info DeveloperFieldInfo
-		if err := rows.Scan(&info.FieldKey, &info.FieldName, &info.Units, &info.AppID); err != nil {
-			return nil, err
-		}
-		result = append(result, info)
-	}
-	return result, rows.Err()
+	return result, nil
 }
 
 func (db *DB) UpsertDeveloperFieldDefs(ctx context.Context, defs []model.DeveloperFieldDef) error {

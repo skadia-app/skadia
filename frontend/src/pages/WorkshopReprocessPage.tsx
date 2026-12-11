@@ -1,12 +1,20 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { fmtDateCompact } from '@/lib/format'
 import { fetchActivities, reprocessAllActivities, isReprocessAccepted } from '@/api/activities'
 import type { ReprocessFilter, ReprocessCompleted } from '@/api/activities'
 import type { Activity } from '@/api/types'
+import {
+  findRunningValueCheckJob,
+  MAX_VALUE_RUN_ACTIVITY_IDS,
+  startValueCheckRun,
+  type ValueCheckRunFilter,
+  type ValueCheckRunRequest,
+  valueCheckRunErrorKey,
+} from '@/api/valueCheck'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import {
@@ -14,14 +22,25 @@ import {
   DEFAULT_SCOPES,
   toBackendScope,
   toggleScopeKey,
+  VALUE_CHECK_SCOPE,
+  WORKSHOP_SCOPE_KEYS,
   type AnyReprocessKey,
 } from '@/lib/reprocessScopes'
 import { analysisModuleLabelKeyForScope, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
+import { Spinner } from '@/components/ui/Spinner'
+import { ValueCheckRunDialog } from '@/components/workshop/ValueCheckRunDialog'
+import { linkButtonXs } from '@/components/activity/valueCheckStyles'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useOpenValueReviewCount } from '@/hooks/useOpenValueReviewCount'
+import { type ValueCheckRunStart, useValueCheckRun } from '@/hooks/useActivityValueCheck'
+import { useActiveJobs } from '@/lib/useActiveJobs'
+import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
+import { valueCheckCountLines } from '@/lib/valueCheckCounts'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 type ReprocessMode = 'all' | 'selection'
 const SELECTION_PAGE_SIZE = 100
+const NO_DISABLED_SCOPES: ReadonlySet<string> = new Set()
 
 export default function WorkshopReprocessPage() {
   const { t, i18n } = useTranslation()
@@ -35,11 +54,38 @@ export default function WorkshopReprocessPage() {
   const [search, setSearch] = useState('')
   const [showConfirm, setShowConfirm] = useState(false)
   const [result, setResult] = useState<ReprocessCompleted | null>(null)
-  const [scope, setScope] = useState<Set<AnyReprocessKey>>(new Set(DEFAULT_SCOPES))
+  // A `scope` parameter naming the value check (the Workshop card) starts with it selected.
+  const [searchParams] = useSearchParams()
+  const [scope, setScope] = useState<Set<AnyReprocessKey>>(
+    () => new Set(searchParams.get('scope') === VALUE_CHECK_SCOPE ? [VALUE_CHECK_SCOPE] : DEFAULT_SCOPES),
+  )
+  const { count: openValueReviews } = useOpenValueReviewCount()
   const searchQuery = search.trim()
   const { data: capabilities } = useCapabilities()
   const availableScopeKeys = availableReprocessScopeKeys(capabilities)
   const selectedScopeKeys = toBackendScope(scope, availableScopeKeys)
+  // The value re-check runs alone: the other scopes are disabled (their
+  // selection kept for when it is deselected) and the start opens its preview.
+  const valueCheckMode = scope.has(VALUE_CHECK_SCOPE)
+  const disabledScopeKeys = valueCheckMode ? new Set<string>(availableScopeKeys) : NO_DISABLED_SCOPES
+  const [runDialogOpen, setRunDialogOpen] = useState(false)
+  const previewButtonRef = useRef<HTMLButtonElement>(null)
+  const reopenButtonRef = useRef<HTMLButtonElement>(null)
+  const runDialogWasOpenRef = useRef(false)
+  // The preview button is disabled while the request is pending, so it has
+  // lost focus by the time the dialog opens and the dialog cannot hand focus
+  // back to it. On close, focus goes to the status row's open button (a run
+  // still going) or to the preview button.
+  useEffect(() => {
+    if (runDialogOpen) {
+      runDialogWasOpenRef.current = true
+      return
+    }
+    if (!runDialogWasOpenRef.current) return
+    runDialogWasOpenRef.current = false
+    ;(reopenButtonRef.current ?? previewButtonRef.current)?.focus()
+  }, [runDialogOpen])
+  const { settings: enrichmentSettings } = useEnrichmentSettings()
 
   const {
     data: activitiesData,
@@ -91,7 +137,92 @@ export default function WorkshopReprocessPage() {
   })
 
   function toggleScope(key: AnyReprocessKey) {
+    if (valueCheckMode && key !== VALUE_CHECK_SCOPE) return
     setScope(prev => toggleScopeKey(prev, key))
+  }
+
+  // The re-check selects by the page's activity selection or filters; the
+  // confirm after a preview takes the preview's selection (`fromJob`), since
+  // the filters may have changed since.
+  function valueCheckSelection(): Pick<ValueCheckRunRequest, 'activity_ids' | 'filter'> {
+    if (mode === 'selection') return { activity_ids: Array.from(selectedIds) }
+    const filter: ValueCheckRunFilter = {}
+    if (sportFilter) filter.sport_types = [sportFilter]
+    if (formatFilter) filter.format = formatFilter
+    if (afterFilter) filter.after = new Date(afterFilter).toISOString()
+    if (beforeFilter) filter.before = new Date(beforeFilter).toISOString()
+    return Object.keys(filter).length > 0 ? { filter } : {}
+  }
+
+  const run = useValueCheckRun(
+    ({ dryRun, fromJob }: ValueCheckRunStart) =>
+      startValueCheckRun(
+        fromJob ? { dry_run: false, from_job: fromJob } : { dry_run: dryRun, ...valueCheckSelection() },
+      ),
+    { confirmFromPreview: true },
+  )
+  const runPending = run.requesting || run.phase === 'checking' || run.phase === 'applying'
+  const tooManySelected = mode === 'selection' && selectedIds.size > MAX_VALUE_RUN_ACTIVITY_IDS
+  const valueCheckStartDisabled =
+    mutation.isPending || runPending || (mode === 'selection' && (selectedIds.size === 0 || tooManySelected))
+
+  // Re-attach once on mount to a Workshop re-check that is still running
+  // (e.g. after navigating away). A device-rule run is not taken over; it
+  // shows as busy only when the user starts one here.
+  const { jobs: activeJobs, loaded: activeJobsLoaded } = useActiveJobs()
+  const attachCheckedRef = useRef(false)
+  const runPhaseRef = useRef(run.phase)
+  runPhaseRef.current = run.phase
+  const { attach: attachRun } = run
+  useEffect(() => {
+    if (attachCheckedRef.current || !activeJobsLoaded) return
+    attachCheckedRef.current = true
+    void findRunningValueCheckJob(activeJobs).then(job => {
+      if (job?.origin !== 'workshop' || runPhaseRef.current !== 'idle') return
+      attachRun(job)
+    })
+  }, [activeJobs, activeJobsLoaded, attachRun])
+
+  // Outcomes of a run are toasts, also when the dialog was closed meanwhile.
+  const { phase: runPhase, counts: runCounts, dryRun: runDryRun, errorCode: runErrorCode, reset: resetRun } = run
+  useEffect(() => {
+    if (runPhase === 'done') {
+      const first = runCounts ? valueCheckCountLines(runCounts)[0] : undefined
+      addToast({
+        type: 'success',
+        title: t('valueCheck.workshop.done'),
+        message: first ? t(`valueCheck.run.count.${first.key}`, { count: first.count }) : undefined,
+      })
+      if (runCounts && runCounts.errors > 0) {
+        addToast({ type: 'warning', title: t('valueCheck.workshop.errors', { count: runCounts.errors }), duration: 0 })
+      }
+    } else if (runPhase === 'cancelled') {
+      addToast({
+        type: 'info',
+        title: t(runDryRun ? 'valueCheck.workshop.previewCancelled' : 'valueCheck.workshop.cancelled'),
+      })
+    } else if (runPhase === 'failed') {
+      addToast({
+        type: 'error',
+        title: t(valueCheckRunErrorKey(runErrorCode) ?? 'valueCheck.workshop.failed'),
+        duration: 0,
+      })
+    } else {
+      return
+    }
+    setRunDialogOpen(false)
+    resetRun()
+  }, [runPhase, runCounts, runDryRun, runErrorCode, resetRun, addToast, t])
+
+  function startValueCheckPreview() {
+    setRunDialogOpen(true)
+    void run.start()
+  }
+
+  function closeRunDialog() {
+    setRunDialogOpen(false)
+    // A running dry run or real run goes on in the background; anything else is discarded.
+    if (run.phase !== 'checking' && run.phase !== 'applying') run.reset()
   }
 
   function buildFilter(): ReprocessFilter | undefined {
@@ -317,7 +448,7 @@ export default function WorkshopReprocessPage() {
                             filteredActivities.length > 0 && filteredActivities.every(a => selectedIds.has(a.id))
                           }
                           onChange={() => toggleAll(filteredActivities)}
-                          className="rounded"
+                          className="rounded accent-accent-DEFAULT"
                         />
                       </th>
                       <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">
@@ -345,7 +476,7 @@ export default function WorkshopReprocessPage() {
                             type="checkbox"
                             checked={selectedIds.has(a.id)}
                             onChange={() => toggleId(a.id)}
-                            className="rounded"
+                            className="rounded accent-accent-DEFAULT"
                           />
                         </td>
                         <td className="px-3 py-1.5 text-neutral-600 dark:text-neutral-300 whitespace-nowrap">
@@ -394,24 +525,59 @@ export default function WorkshopReprocessPage() {
           <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-2">
             {t('workshopOperations.reprocess.scopeLabel')}
           </label>
-          <ScopeCheckboxList selected={scope} onToggle={toggleScope} layout="inline" capabilities={capabilities} />
+          <ScopeCheckboxList
+            selected={scope}
+            onToggle={toggleScope}
+            layout="inline"
+            capabilities={capabilities}
+            workshopScopes={WORKSHOP_SCOPE_KEYS}
+            disabledKeys={disabledScopeKeys}
+            workshopScopeFooter={key =>
+              key === VALUE_CHECK_SCOPE ? (
+                <Link to="/activities?value_review=open" className={linkButtonXs}>
+                  {openValueReviews
+                    ? t('valueCheck.workshop.showOpenCount', { count: openValueReviews })
+                    : t('valueCheck.workshop.showOpen')}
+                </Link>
+              ) : null
+            }
+          />
+          {valueCheckMode && (
+            <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+              {t('valueCheck.workshop.exclusiveNote')}
+            </p>
+          )}
         </div>
 
         {/* Action */}
         <div className="flex items-center gap-4">
-          <button
-            onClick={handleStart}
-            disabled={
-              mutation.isPending || selectedScopeKeys.length === 0 || (mode === 'selection' && selectedIds.size === 0)
-            }
-            className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
-                       hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed
-                       transition-colors cursor-pointer"
-          >
-            {mutation.isPending
-              ? t('workshopOperations.reprocess.processing')
-              : t('workshopOperations.reprocess.startButton')}
-          </button>
+          {valueCheckMode ? (
+            <button
+              ref={previewButtonRef}
+              type="button"
+              onClick={startValueCheckPreview}
+              disabled={valueCheckStartDisabled}
+              className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
+                         hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed
+                         transition-colors cursor-pointer"
+            >
+              {t('valueCheck.workshop.previewButton')}
+            </button>
+          ) : (
+            <button
+              onClick={handleStart}
+              disabled={
+                mutation.isPending || selectedScopeKeys.length === 0 || (mode === 'selection' && selectedIds.size === 0)
+              }
+              className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
+                         hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed
+                         transition-colors cursor-pointer"
+            >
+              {mutation.isPending
+                ? t('workshopOperations.reprocess.processing')
+                : t('workshopOperations.reprocess.startButton')}
+            </button>
+          )}
 
           {result && (
             <span className="text-sm text-neutral-600 dark:text-neutral-300">
@@ -424,6 +590,48 @@ export default function WorkshopReprocessPage() {
             </span>
           )}
         </div>
+        {valueCheckMode && tooManySelected && (
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            {t('valueCheck.workshop.tooMany', { max: MAX_VALUE_RUN_ACTIVITY_IDS })}
+          </p>
+        )}
+
+        {/* A re-check running or previewed while its dialog is closed. */}
+        {!runDialogOpen && (run.phase === 'checking' || run.phase === 'applying' || run.phase === 'preview') && (
+          <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
+              {run.phase !== 'preview' && <Spinner className="h-4 w-4 text-accent-DEFAULT" />}
+              {run.phase === 'preview'
+                ? t('valueCheck.workshop.previewSummary', { count: run.counts?.processed ?? 0 })
+                : t(
+                    run.phase === 'checking'
+                      ? 'valueCheck.workshop.attachedPreview'
+                      : 'valueCheck.workshop.attachedRunning',
+                    {
+                      current: run.progress?.current ?? 0,
+                      total: run.progress?.total ?? 0,
+                    },
+                  )}
+            </span>
+            <button
+              ref={reopenButtonRef}
+              type="button"
+              onClick={() => setRunDialogOpen(true)}
+              className="cursor-pointer text-accent-DEFAULT hover:underline"
+            >
+              {t('valueCheck.workshop.attachedOpen')}
+            </button>
+          </div>
+        )}
+
+        {runDialogOpen && (
+          <ValueCheckRunDialog
+            run={run}
+            autoCorrectionOff={enrichmentSettings?.enable_value_auto_correction === false}
+            onStartPreview={() => void run.start()}
+            onClose={closeRunDialog}
+          />
+        )}
 
         {/* Confirmation dialog */}
         {showConfirm && (

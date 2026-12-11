@@ -18,11 +18,11 @@ var sqlWriteKeywords = regexp.MustCompile(`(?i)^\s*(insert|update|delete|drop|al
 var sqlRoundCall = regexp.MustCompile(`(?i)ROUND\(([^()]+(?:\([^()]*\))?[^()]*),\s*(\d+)\)`)
 var sqlGeoElevation = regexp.MustCompile(`\b(agt?|gt)\.elevation\b`)
 
-// TableWhitelist defines the exact 40 tables accessible to the SQL Agent.
+// TableWhitelist defines the exact 41 tables accessible to the SQL Agent.
 // Must remain 1:1 synchronized with the SELECT grants of the dedicated
-// skadia_sql_agent NOLOGIN role (33 RLS-protected tables + 7 public osm_* tables).
+// skadia_sql_agent NOLOGIN role (34 RLS-protected tables + 7 public osm_* tables).
 var TableWhitelist = map[string]bool{
-	// Activity tables (14 — all RLS-protected)
+	// Activity tables (15 — all RLS-protected)
 	"activities":                true,
 	"activity_laps":             true,
 	"activity_splits":           true,
@@ -37,6 +37,7 @@ var TableWhitelist = map[string]bool{
 	"activity_weather":          true,
 	"activity_enrichments":      true,
 	"activity_sensors":          true,
+	"activity_value_decisions":  true,
 
 	// Health tables (4 — all RLS-protected)
 	"health_snapshots":      true,

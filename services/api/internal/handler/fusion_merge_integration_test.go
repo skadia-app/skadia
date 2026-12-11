@@ -720,7 +720,7 @@ func TestFusionMerge_RevertFusion_DeletesStreams(t *testing.T) {
 		t.Fatalf("fusionMergeStreamColumn power_w: %v", err)
 	}
 
-	if err := finalizeStreamsMerge(ctx, tx, tempName); err != nil {
+	if err := finalizeStreamsMerge(ctx, tx, tempName, mergedAct.ID); err != nil {
 		tx.Rollback(ctx) //nolint:errcheck
 		t.Fatalf("finalizeStreamsMerge: %v", err)
 	}
@@ -857,7 +857,7 @@ func TestFusionMerge_FinalizeStreams_ColumnCount(t *testing.T) {
 		t.Fatalf("copyTargetStreamsInto: %v", err)
 	}
 
-	if err := finalizeStreamsMerge(ctx, tx, tempName); err != nil {
+	if err := finalizeStreamsMerge(ctx, tx, tempName, mergedID); err != nil {
 		t.Fatalf("finalizeStreamsMerge: %v", err)
 	}
 
@@ -870,6 +870,16 @@ func TestFusionMerge_FinalizeStreams_ColumnCount(t *testing.T) {
 	}
 	if streamCount != 2 {
 		t.Errorf("stream count: want 2, got %d", streamCount)
+	}
+
+	var streamsRev int64
+	if err := tx.QueryRow(ctx,
+		`SELECT streams_rev FROM activities WHERE id = $1`, mergedID,
+	).Scan(&streamsRev); err != nil {
+		t.Fatalf("read streams_rev: %v", err)
+	}
+	if streamsRev != 1 {
+		t.Errorf("streams_rev after finalizeStreamsMerge: want 1, got %d", streamsRev)
 	}
 
 	// Check: special columns transferred correctly for the first row.
@@ -970,7 +980,7 @@ func TestFusionMerge_ProductionDataSmoke(t *testing.T) {
 		t.Fatalf("fusionMergeStreamColumn power_w: %v", err)
 	}
 
-	if err := finalizeStreamsMerge(ctx, tx, tempName); err != nil {
+	if err := finalizeStreamsMerge(ctx, tx, tempName, merged.ID); err != nil {
 		t.Fatalf("finalizeStreamsMerge: %v", err)
 	}
 
@@ -1059,7 +1069,7 @@ func TestRevertFusionClearsMemberships(t *testing.T) {
 		tx.Rollback(ctx) //nolint:errcheck
 		t.Fatalf("fusionMergeStreamColumn: %v", err)
 	}
-	if err := finalizeStreamsMerge(ctx, tx, tempName); err != nil {
+	if err := finalizeStreamsMerge(ctx, tx, tempName, mergedAct.ID); err != nil {
 		tx.Rollback(ctx) //nolint:errcheck
 		t.Fatalf("finalizeStreamsMerge: %v", err)
 	}
@@ -4027,7 +4037,7 @@ func TestFusionMerge_TitleSourceFailureRollsBackTX(t *testing.T) {
 			titleSource:      &missingID,
 			auditData:        []byte(`{}`),
 		}
-		_, applyErr := h.applyFusionTxExtras(ctx, tx, p)
+		_, _, applyErr := h.applyFusionTxExtras(ctx, tx, p)
 		if applyErr == nil {
 			t.Error("missing TitleSource in activities map: expected fatal error, got nil")
 		}
@@ -4416,7 +4426,7 @@ func TestFusionMerge_GearCopyFailureReturnsWarning(t *testing.T) {
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, mt, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, mt, p)
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error: %v", applyErr)
 	}
@@ -4509,7 +4519,7 @@ func TestFusionMerge_SoftRejectedLiftCandidatesCopied(t *testing.T) {
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, tx, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, tx, p)
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error: %v", applyErr)
 	}
@@ -4638,7 +4648,7 @@ func TestFusionMerge_SoftRejectedLiftCandidatesSameStartLogsWarning(t *testing.T
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, tx, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, tx, p)
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error: %v", applyErr)
 	}
@@ -4743,7 +4753,7 @@ func TestFusionMerge_SoftRejectedLiftCandidateCopyFailureIsNonFatal(t *testing.T
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, mt, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, mt, p)
 	// Must be non-fatal — the merge must complete despite the copy failure.
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error after injected lift copy failure: %v", applyErr)

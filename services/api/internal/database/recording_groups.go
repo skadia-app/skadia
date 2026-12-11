@@ -165,10 +165,17 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	if err := br.Close(); err != nil {
 		return nil, fmt.Errorf("close member batch: %w", err)
 	}
+	// Group membership is a check input of the members' totals.
+	recheckUsers, err := enqueueValueRecheckIDsTx(ctx, tx, memberActivityIDs, false)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit recording group: %w", err)
 	}
+
+	db.StartQueuedRecompute(ctx, recheckUsers...)
 
 	// The membership trigger settles the primary and its origin at commit;
 	// return the stored state.
@@ -377,7 +384,15 @@ func (db *DB) addMember(ctx context.Context, groupID, activityID string, isFused
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("add recording group member: no rows affected")
 	}
-	return tx.Commit(ctx)
+	recheckUsers, err := enqueueGroupValueRecheckTx(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
 }
 
 // AddRecordingGroupMember adds an activity to an existing recording group.
@@ -402,16 +417,28 @@ func (db *DB) AddRecordingGroupMemberFused(ctx context.Context, groupID, activit
 	if err := db.addMemberTx(ctx, tx, groupID, activityID, true); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id = $1`, activityID).Scan(&owner); err != nil {
+		return fmt.Errorf("add recording group member: load owner: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, owner)
+	return nil
 }
 
-// AddRecordingGroupMemberTx inserts a non-fused member inside an existing TX.
-// The caller owns the TX and is responsible for Commit/Rollback.
+// AddRecordingGroupMemberTx inserts a non-fused member inside an existing TX
+// and queues a re-check of the group's members in it. The caller owns the TX
+// and is responsible for Commit/Rollback, and calls StartQueuedRecompute
+// for the user after the commit.
 func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
 	return db.addMemberTx(ctx, tx, groupID, activityID, false)
 }
 
-// addMemberTx is the transaction-accepting variant of addMember.
+// addMemberTx is the transaction-accepting variant of addMember. Group
+// membership is a check input of the members' totals, so it queues a
+// re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.
 func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
 	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, $3)`
@@ -422,11 +449,16 @@ func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID st
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("add recording group member (tx): no rows affected")
 	}
+	if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
+		return err
+	}
 	return nil
 }
 
-// AddRecordingGroupMemberFusedTx inserts a fused member inside an existing TX.
-// The caller owns the TX and is responsible for Commit/Rollback.
+// AddRecordingGroupMemberFusedTx inserts a fused member inside an existing TX
+// and queues a re-check of the group's members in it. The caller owns the TX
+// and is responsible for Commit/Rollback, and calls StartQueuedRecompute
+// for the user after the commit.
 func (db *DB) AddRecordingGroupMemberFusedTx(ctx context.Context, tx pgx.Tx, groupID, activityID string) error {
 	return db.addMemberTx(ctx, tx, groupID, activityID, true)
 }
@@ -470,6 +502,13 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Read the members first: removing the second-to-last one dissolves the
+	// group, and every former member must be re-checked.
+	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+
 	// Clear is_group_secondary before removal so the trigger sees the correct state.
 	if _, err := tx.Exec(ctx,
 		`UPDATE activities SET is_group_secondary = FALSE WHERE id = $1`,
@@ -488,8 +527,16 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("remove recording group member: activity %s not found in group %s", activityID, groupID)
 	}
+	recheckUsers, err := enqueueValueRecheckIDsTx(ctx, tx, formerMembers, false)
+	if err != nil {
+		return err
+	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return nil
 }
 
 // SetRecordingGroupPrimary sets the primary activity of a recording group owned
@@ -650,6 +697,11 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return err
 	}
 
+	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+
 	// Step 1: Clear is_group_secondary for all current members and remember
 	// which of them were secondaries; only those change derived state. The
 	// member rows are already locked in id order.
@@ -717,11 +769,18 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return err
 	}
 
+	// Step 5: Re-check the former members' totals; group membership is a
+	// check input.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, formerMembers, false); err != nil {
+		return err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit dissolve recording group: %w", err)
 	}
 
 	db.scheduleRecordingGroupRefreshTail(targets)
+	db.StartQueuedRecompute(ctx, userID)
 	return nil
 }
 
@@ -780,11 +839,22 @@ func (db *DB) SetRecordingGroupSportType(ctx context.Context, groupID string, tu
 	if err := db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, tuple); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT user_id::text FROM recording_groups WHERE id = $1`, groupID).Scan(&owner); err != nil {
+		return fmt.Errorf("set recording group sport type: load owner: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, owner)
+	return nil
 }
 
 // SetRecordingGroupSportTypeTx updates a group's sport tuple and propagates the
 // explicit user decision to its member activities in the same transaction.
+// The sport tuple and the indoor/virtual flags are check inputs of the
+// members' totals, so a tuple that sets any of them queues a re-check of the
+// members in tx; the caller calls StartQueuedRecompute after the commit.
 func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, groupID string, tuple RecordingGroupSportTuple) error {
 	var sportTypeArg any
 	if tuple.SportType != "" {
@@ -836,6 +906,11 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 	)
 	if err != nil {
 		return fmt.Errorf("set recording group member sport type: %w", err)
+	}
+	if tuple.SportType != "" || tuple.IsIndoor != nil || tuple.IsVirtual != nil {
+		if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -425,6 +425,8 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.DB.ScheduleRecordingGroupFlagRefresh(flagsBefore, "source", "add group member", "group_id", groupID, "activity_id", body.ActivityID)
+	// AddRecordingGroupMemberTx queued a re-check of the members.
+	h.DB.StartQueuedRecompute(r.Context(), userID)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

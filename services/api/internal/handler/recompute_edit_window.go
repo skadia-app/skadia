@@ -32,10 +32,19 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 // applyEditWindow rewrites the window-dependent values of data with
 // editor.WindowMetrics over the stream points inside window, the values the
 // trim and split operations write: start and end time, elapsed and moving
-// time, distance, speed, heart rate, power, cadence, temperature and the start
-// and end position (none when no window point has a position). A value the
-// window points cannot provide (distance, speed, heart rate, power, cadence,
-// temperature) keeps the parsed value, as in the edit.
+// time, distance, speed, elevation gain and loss, heart rate, power,
+// cadence, temperature and the start and end position (none when no window
+// point has a position). A value the window points cannot provide
+// (distance and speed, elevation, heart rate, power, cadence, temperature)
+// keeps the parsed value, as in the edit.
+//
+// The governed totals the window provides (windowFileTotals: moving time,
+// distance and speeds for a positive window distance, elevation for a window
+// with altitude) get origin edited in data.TotalsOrigins, so the metrics
+// write stores them through the value decision write path
+// (database.FileTotalsFromData) with the file values and origins the edit
+// stored, and the value decisions are re-evaluated, not replaced. Elevation
+// comes from the parsed (recorded) altitude of the window points.
 //
 // A window that holds every parsed point is the whole recording: data keeps
 // the parse, with the session totals and the device-bounded moving time of an
@@ -44,8 +53,8 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 //
 // Streams, track points and laps stay whole: edits are non-destructive and
 // the stored streams keep the full recording. Session totals the edits do not
-// window (elevation, calories, training load and other device totals) keep
-// the parsed whole-file values.
+// window (calories, training load and other device totals) keep the parsed
+// whole-file values.
 func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, subType string) error {
 	points := window.Filter(data.Streams)
 	if len(points) == len(data.Streams) && len(points) >= 2 {
@@ -60,14 +69,15 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	data.EndedAt = w.EndedAt
 	data.ElapsedTimeS = w.ElapsedS
 	data.MovingTimeS = w.MovingS
+	data.TotalsOrigins.MovingTime = model.OriginEdited
+	data.TotalsOrigins.MovingTimeIsElapsedFallback = false
 	if w.DistanceM > 0 {
-		data.DistanceM = w.DistanceM
+		data.DistanceM, data.AvgSpeedMS, data.MaxSpeedMS = w.DistanceM, w.AvgSpeedMS, w.MaxSpeedMS
+		data.TotalsOrigins.Distance = model.OriginEdited
 	}
-	if w.AvgSpeedMS > 0 {
-		data.AvgSpeedMS = w.AvgSpeedMS
-	}
-	if w.MaxSpeedMS > 0 {
-		data.MaxSpeedMS = w.MaxSpeedMS
+	if gain, loss, ok := windowElevationTotals(points); ok {
+		data.ElevationGainM, data.ElevationLossM = *gain, *loss
+		data.TotalsOrigins.Elevation = model.OriginEdited
 	}
 	if w.AvgHR != nil {
 		data.AvgHeartRate = *w.AvgHR

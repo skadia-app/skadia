@@ -216,7 +216,7 @@ func TestRunDryRunFailsWhenDeclaredSidecarMissing(t *testing.T) {
 		HasSidecar:     true,
 	})
 
-	err := runDryRun(ctx, pool, source, target, "local", "s3", func(string) string { return "" }, nil, nil)
+	err := runDryRun(ctx, pool, source, target, "local", "s3", func(string) string { return "" }, nil, nil, migrateScope{userID: userID})
 	if err == nil {
 		t.Fatal("runDryRun succeeded despite missing declared sidecar")
 	}
@@ -254,7 +254,7 @@ func TestRunDryRunFailsOnExistingTargetHashMismatch(t *testing.T) {
 		FileHash:       hash,
 	})
 
-	err := runDryRun(ctx, pool, source, target, "local", "s3", func(string) string { return "" }, nil, nil)
+	err := runDryRun(ctx, pool, source, target, "local", "s3", func(string) string { return "" }, nil, nil, migrateScope{userID: userID})
 	if err == nil {
 		t.Fatal("runDryRun succeeded despite mismatched existing target")
 	}
@@ -448,7 +448,7 @@ func TestFillNullHashesFailsOnUnreadableSource(t *testing.T) {
 		t.Fatalf("clear file_hash: %v", err)
 	}
 
-	err := fillNullHashes(ctx, pool, source, "local", func(string) string { return "" }, 10)
+	err := fillNullHashes(ctx, pool, source, "local", func(string) string { return "" }, 10, migrateScope{userID: userID})
 	if err == nil {
 		t.Fatal("fillNullHashes succeeded on unreadable source file")
 	}
@@ -508,10 +508,14 @@ func TestRunMigrateStorageFailureLeavesDurableMaintenanceMode(t *testing.T) {
 		FileHash:       migrateTestSHA256Hex([]byte("not on disk")),
 	})
 
-	err := RunMigrateStorage(ctx, pool, source, target, "s3", func(string) string { return "" },
-		t.TempDir(), nil, nil, false, 10, 1, false)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM system_flags WHERE key = 'maintenance_mode'`)
+	})
+
+	err := runMigrateStorage(ctx, pool, source, target, "s3", func(string) string { return "" },
+		t.TempDir(), nil, nil, false, 10, 1, false, migrateScope{userID: userID})
 	if err == nil {
-		t.Fatal("RunMigrateStorage succeeded despite missing source file")
+		t.Fatal("runMigrateStorage succeeded despite missing source file")
 	}
 	if !strings.Contains(err.Error(), "process batch") {
 		t.Fatalf("RunMigrateStorage err = %v, want process batch failure", err)
@@ -551,7 +555,7 @@ func TestMigratePathOnlySidecarsCopiesFusionMeta(t *testing.T) {
 		t.Fatalf("write source path-only sidecar: %v", err)
 	}
 
-	migrated, err := migratePathOnlySidecars(ctx, pool, source, target, func(string) string { return "" })
+	migrated, err := migratePathOnlySidecars(ctx, pool, source, target, func(string) string { return "" }, migrateScope{userID: userID})
 	if err != nil {
 		t.Fatalf("migratePathOnlySidecars: %v", err)
 	}
@@ -887,4 +891,59 @@ func mustReadBackend(t *testing.T, backend StorageBackend, path string) io.ReadC
 		t.Fatalf("read backend %s: %v", path, err)
 	}
 	return rc
+}
+
+func TestRunMigrateStorageScopeIgnoresForeignUnreadableRow(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	ownUser := createShadowFSTestUser(t, pool)
+	foreignUser := createShadowFSTestUser(t, pool)
+	source := NewLocalBackend(t.TempDir())
+	target := NewLocalBackend(t.TempDir())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM system_flags WHERE key = 'maintenance_mode'`)
+	})
+
+	foreignID := insertMigrateUserFile(t, pool, foreignUser, migrateRecord{
+		FileType:       "activity",
+		FileName:       "foreign.fit",
+		ContentType:    "application/octet-stream",
+		StorageBackend: "local",
+		StoragePath:    "foreign/unreadable.fit",
+		SizeBytes:      1,
+		FileHash:       "",
+	})
+	if _, err := pool.Exec(ctx, `UPDATE user_files SET file_hash = NULL WHERE id = $1`, foreignID); err != nil {
+		t.Fatalf("clear file_hash: %v", err)
+	}
+	insertMigrateUserFile(t, pool, ownUser, migrateRecord{
+		FileType:       "activity",
+		FileName:       "missing.fit",
+		ContentType:    "application/octet-stream",
+		StorageBackend: "local",
+		StoragePath:    "own/missing.fit",
+		SizeBytes:      42,
+		FileHash:       migrateTestSHA256Hex([]byte("not on disk")),
+	})
+
+	err := runMigrateStorage(ctx, pool, source, target, "s3", func(string) string { return "" },
+		t.TempDir(), nil, nil, false, 10, 1, false, migrateScope{userID: ownUser})
+	if err == nil || !strings.Contains(err.Error(), "process batch") {
+		t.Fatalf("scoped run err = %v, want process batch failure", err)
+	}
+	if strings.Contains(err.Error(), "pre-pass") {
+		t.Fatalf("scoped run touched a foreign row: %v", err)
+	}
+
+	rows, err := fetchMigrateBatch(ctx, pool, "local", 1_000_000, migrateScope{})
+	if err != nil {
+		t.Fatalf("unscoped fetchMigrateBatch: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.UserID] = true
+	}
+	if !seen[ownUser] || !seen[foreignUser] {
+		t.Fatalf("unscoped batch users = own:%v foreign:%v, want both", seen[ownUser], seen[foreignUser])
+	}
 }

@@ -2,14 +2,19 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // 500K: Ausgelegt für 100K User mit multiplen IPs + User-IDs als Keys.
@@ -187,6 +192,45 @@ func RateLimitPerUser(rl *RateLimiter, prefix string, rps float64, burst int) fu
 			}
 			if !rl.Allow(prefix+userID, rps, burst) {
 				http.Error(w, `{"error":"too_many_requests"}`, http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// Problem code of a request refused by RateLimitPerUserProblem.
+const rateLimitedCode = "rate_limited"
+
+// RateLimitPerUserProblem is RateLimitPerUser for routes that answer with
+// RFC 9457 problems: a refused request gets 429 application/problem+json
+// with code rate_limited and a Retry-After header (the seconds until the
+// bucket holds a request again).
+//
+// The limiter is process memory: with several API processes each process
+// keeps its own bucket, so a user's effective limit grows with the number
+// of processes.
+func RateLimitPerUserProblem(rl *RateLimiter, prefix string, rps float64, burst int) func(http.Handler) http.Handler {
+	retryAfter := strconv.Itoa(max(1, int(math.Ceil(1/rps))))
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			userID := GetUserID(r.Context())
+			if userID == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !rl.Allow(prefix+userID, rps, burst) {
+				w.Header().Set("Retry-After", retryAfter)
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(model.ProblemDetail{
+					Type:     "https://skadia.io/errors/" + rateLimitedCode,
+					Title:    "Too Many Requests",
+					Status:   http.StatusTooManyRequests,
+					Detail:   "too many requests; retry after " + retryAfter + " s",
+					Code:     rateLimitedCode,
+					Instance: r.URL.Path,
+				})
 				return
 			}
 			next.ServeHTTP(w, r)

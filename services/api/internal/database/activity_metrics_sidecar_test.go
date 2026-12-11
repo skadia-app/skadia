@@ -2,21 +2,28 @@ package database
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // The sidecar UPDATE must contain every column listed here; a column that
 // silently drops out of the builder fails this test.
 var wantSidecarColumns = []string{
 	"parsed_sport_type", "parsed_sub_type", "started_at", "source", "ended_at", "elapsed_time_s",
-	"moving_time_s", "distance_m", "elevation_gain_m", "elevation_loss_m", "max_elevation_m",
-	"min_elevation_m", "avg_speed_ms", "max_speed_ms", "avg_heart_rate", "max_heart_rate",
+	"max_elevation_m", "min_elevation_m", "avg_heart_rate", "max_heart_rate",
 	"avg_cadence", "total_calories", "avg_temperature_c",
+}
+
+// The governed totals go through the totals write path, never through the
+// sidecar UPDATE.
+var governedSidecarColumns = []string{
+	"moving_time_s", "distance_m", "elevation_gain_m", "elevation_loss_m", "avg_speed_ms", "max_speed_ms",
 }
 
 var wantSidecarSportColumns = []string{
@@ -32,7 +39,7 @@ func TestSidecarMetricsUpdateContainsEveryAllowedColumn(t *testing.T) {
 			t.Errorf("sidecar update misses column %s: %s", col, query)
 		}
 	}
-	for _, col := range []string{"tss", "has_gps", "start_location", "source_device", "workout_feel", "total_cycles"} {
+	for _, col := range append([]string{"tss", "has_gps", "start_location", "source_device", "workout_feel", "total_cycles"}, governedSidecarColumns...) {
 		if strings.Contains(query, col+" =") {
 			t.Errorf("sidecar update writes %s", col)
 		}
@@ -92,5 +99,69 @@ func TestUpdateSidecarActivityMetricsKeepsColumnsWithoutSidecarData(t *testing.T
 	}
 	if fitSport != nil {
 		t.Fatalf("fit_sport_id = %v, want NULL after sport rewrite", *fitSport)
+	}
+}
+
+// A sidecar's totals go through the totals write path: the totals it
+// carries become the file values (and the columns), the ones it omits keep
+// their stored file values, and the decision rows record them.
+func TestUpdateSidecarActivityMetricsRoutesTotalsThroughWritePath(t *testing.T) {
+	db, _, activityID := activityMetricsTestSetup(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET original_file_format = 'manual',
+		distance_m = 4000, moving_time_s = 900, elevation_gain_m = 50, elevation_loss_m = 40,
+		avg_speed_ms = 4.4, max_speed_ms = 7.5, elapsed_time_s = 1000 WHERE id = $1`, activityID); err != nil {
+		t.Fatal(err)
+	}
+	data := &model.ActivityData{SportType: "running", StartedAt: time.Now().UTC().Truncate(time.Second),
+		DistanceM: 5000, ElevationGainM: 60}
+	if err := db.UpdateSidecarActivityMetrics(ctx, activityID, data, SidecarMetricsOptions{ManualEntry: true}); err != nil {
+		t.Fatalf("UpdateSidecarActivityMetrics: %v", err)
+	}
+	var dist, gain, loss, avg, mx float64
+	var moving int
+	if err := db.Pool.QueryRow(ctx, `SELECT distance_m, elevation_gain_m, elevation_loss_m, avg_speed_ms, max_speed_ms, moving_time_s
+		FROM activities WHERE id = $1`, activityID).Scan(&dist, &gain, &loss, &avg, &mx, &moving); err != nil {
+		t.Fatal(err)
+	}
+	if dist != 5000 || gain != 60 || loss != 40 || moving != 900 || mx != 7.5 {
+		t.Fatalf("columns dist=%v gain=%v loss=%v moving=%v max=%v, want 5000/60/40/900/7.5", dist, gain, loss, moving, mx)
+	}
+	if avg != 4.4 {
+		t.Fatalf("avg speed %v, want the kept file value 4.4", avg)
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // read only
+	rows, err := loadValueRowsForUpdate(ctx, tx, activityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, e, m := rows[valuecheck.MetricDistance], rows[valuecheck.MetricElevation], rows[valuecheck.MetricMovingTime]
+	if !d.Exists || !vtNear(d.FileValue, 5000) || !vtNear(d.FileMaxSpeedMS, 7.5) {
+		t.Fatalf("distance row %+v, want file value 5000 and file max speed 7.5", d)
+	}
+	if !e.Exists || !vtNear(e.FileValue, 60) || !vtNear(e.FileLossValue, 40) {
+		t.Fatalf("elevation row %+v, want file gain 60 and the kept loss 40", e)
+	}
+	if !m.Exists || !vtNear(m.FileValue, 900) {
+		t.Fatalf("moving time row %+v, want the kept file value 900", m)
+	}
+}
+
+// The sidecar column list never names a governed total, whatever options it
+// is built with: those go through ApplyActivityTotalsTx.
+func TestSidecarMetricColumnsExcludeGovernedTotals(t *testing.T) {
+	data := &model.ActivityData{SportType: "running", DistanceM: 1, ElevationGainM: 1, ElevationLossM: 1,
+		MovingTimeS: 1, AvgSpeedMS: 1, MaxSpeedMS: 1}
+	for _, opts := range []SidecarMetricsOptions{{}, {IncludeSportAndModifiers: true, ManualEntry: true}} {
+		for _, c := range sidecarMetricColumns(data, opts) {
+			if slices.Contains(governedTotalsColumns, c.name) {
+				t.Errorf("sidecarMetricColumns writes governed column %q; write it through ApplyActivityTotals", c.name)
+			}
+		}
 	}
 }

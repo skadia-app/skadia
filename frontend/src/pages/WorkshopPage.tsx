@@ -1,7 +1,10 @@
+import { Gauge } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useOpenValueReviewCount } from '@/hooks/useOpenValueReviewCount'
+import { VALUE_CHECK_SCOPE } from '@/lib/reprocessScopes'
 import { featureAvailable, featureConfigured, type CapabilityKey } from '@/lib/deploymentCapabilities'
 
 const sections = [
@@ -36,6 +39,15 @@ const sections = [
     icon: ReprocessIcon,
   },
   {
+    // The value check runs from the reprocess page (preview first); the open
+    // findings themselves are in the activity list, linked from there.
+    to: `/workshop/reprocess?scope=${VALUE_CHECK_SCOPE}`,
+    titleKey: 'valuesTitle',
+    descriptionKey: 'valuesDescription',
+    icon: ValuesIcon,
+    showsOpenValueReviews: true,
+  },
+  {
     to: '/workshop/document-review',
     titleKey: 'documentReviewTitle',
     descriptionKey: 'documentReviewDescription',
@@ -64,11 +76,14 @@ const sections = [
   requiredCapability?: CapabilityKey
   disabledWhenUnavailable?: boolean
   showWhenUnconfigured?: boolean
+  /** Adds the number of activities with an open value review entry. */
+  showsOpenValueReviews?: boolean
 }>
 
 export default function WorkshopPage() {
   const { t } = useTranslation()
   const { data: capabilities } = useCapabilities()
+  const { count: openValueReviews } = useOpenValueReviewCount()
   const visibleSections = sections
     .map(section => {
       if (!section.requiredCapability) {
@@ -98,7 +113,7 @@ export default function WorkshopPage() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {visibleSections.map(({ to, titleKey, descriptionKey, icon: Icon, disabled }) => {
+        {visibleSections.map(({ to, titleKey, descriptionKey, icon: Icon, disabled, showsOpenValueReviews }) => {
           const title = t(`workshopOperations.workshop.sections.${titleKey}`)
           const description = t(`workshopOperations.workshop.sections.${descriptionKey}`)
           const content = (
@@ -112,6 +127,13 @@ export default function WorkshopPage() {
                 </h2>
               </div>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">{description}</p>
+              {showsOpenValueReviews && openValueReviews != null && (
+                <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  {openValueReviews > 0
+                    ? t('workshopOperations.workshop.sections.valuesOpen', { count: openValueReviews })
+                    : t('workshopOperations.workshop.sections.valuesNone')}
+                </p>
+              )}
             </>
           )
           if (disabled) {
@@ -139,6 +161,10 @@ export default function WorkshopPage() {
       </div>
     </div>
   )
+}
+
+function ValuesIcon() {
+  return <Gauge className="w-5 h-5" aria-hidden="true" />
 }
 
 function ProfileIcon() {

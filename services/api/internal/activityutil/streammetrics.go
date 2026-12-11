@@ -159,15 +159,17 @@ func SmoothSpeed(points []model.StreamPoint, window int) []model.StreamPoint {
 		}
 
 		// Compute median via partial sort (selection).
-		med := median(vals)
+		med := Median(vals)
 		points[i].SpeedMS = &med
 	}
 
 	return points
 }
 
-// median returns the median of a float64 slice. Modifies the slice in place.
-func median(vals []float64) float64 {
+// Median returns the median of a float64 slice (the mean of the two middle
+// values for an even length, 0 for an empty slice). Modifies the slice in
+// place; meant for the short windows of SmoothSpeed.
+func Median(vals []float64) float64 {
 	n := len(vals)
 	if n == 0 {
 		return 0

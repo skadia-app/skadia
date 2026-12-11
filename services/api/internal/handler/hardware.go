@@ -113,11 +113,16 @@ func (h *Handler) DeleteHardware(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// FK on activities.recording_device_id and activity_sensors.device_id are ON DELETE SET NULL.
-	_, err = h.DB.Pool.Exec(r.Context(), `DELETE FROM devices WHERE id = $1`, id)
+	// FK on activities.recording_device_id and activity_sensors.device_id are ON DELETE SET NULL;
+	// activities whose value totals depend on the device are queued for a re-check.
+	deleted, err := h.DB.DeleteHWDevice(r.Context(), userID, id)
 	if err != nil {
 		slog.Error("delete hardware device failed", "error", err, "id", id)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete hardware device", r.URL.Path)
+		return
+	}
+	if !deleted {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "hardware device not found", r.URL.Path)
 		return
 	}
 

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
+import { useToast } from '@/lib/toast'
 import { Pill } from '@/components/ui/Pill'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useQuery, useInfiniteQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
@@ -23,6 +25,7 @@ import { SportIcon } from '@/components/SportIcon'
 import ActivityFilters, { paramsToFilters, filtersToParams, filtersToApiParams } from '@/components/ActivityFilters'
 import type { ActivityFilterState } from '@/components/ActivityFilters'
 import RecomputeModal from '@/components/RecomputeModal'
+import ValueReviewBulkBar from '@/components/ValueReviewBulkBar'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
 import SportConflictBadge from '@/components/SportConflictBadge'
 import SportConflictModal from '@/components/SportConflictModal'
@@ -100,20 +103,29 @@ function buildCursorForDate(dateStr: string, direction: SortDir): string {
 }
 
 // Export submenu for a single activity.
-const EXPORT_FORMATS: [ExportFormat, string][] = [
-  ['original', 'Original'],
-  ['gpx', 'GPX'],
-  ['tcx', 'TCX'],
-  ['fit', 'FIT'],
-]
+function exportFormats(t: TFunction, originalFormat?: string | null): [ExportFormat, string][] {
+  return [
+    [
+      'original',
+      originalFormat
+        ? t('activityActions.export.downloadOriginalFormat', { format: originalFormat.toUpperCase() })
+        : t('activityActions.export.downloadOriginal'),
+    ],
+    ['gpx', t('activityActions.export.exportAsCorrected', { format: 'GPX' })],
+    ['tcx', t('activityActions.export.exportAsCorrected', { format: 'TCX' })],
+    ['fit', t('activityActions.export.exportAsCorrected', { format: 'FIT' })],
+  ]
+}
 
 function ExportSubMenu({
   activityId,
   sportType,
+  originalFormat,
   onClose,
 }: {
   activityId: string
   sportType: string
+  originalFormat?: string | null
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -132,7 +144,7 @@ function ExportSubMenu({
 
   const formats: [ExportFormat, string][] = isMultisport
     ? [['zip', `ZIP (${t('activities.export.originalFiles')})`]]
-    : EXPORT_FORMATS
+    : exportFormats(t, originalFormat)
 
   return (
     <div className="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
@@ -209,7 +221,7 @@ function ZipSubMenu({
           d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
         />
       </svg>
-      {zipLoading ? t('activities.export.loading') : t('activities.export.downloadZip')}
+      {zipLoading ? t('activities.export.loading') : t('activities.export.originalFilesZip')}
     </button>
   )
 }
@@ -220,11 +232,13 @@ function ZipDropdown({
   loading,
   onDownload,
   showFormats,
+  originalFormat,
 }: {
   ids: string[]
   loading: boolean
   onDownload: (ids: string[], format: ExportFormat) => void
   showFormats: boolean
+  originalFormat?: string | null
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -258,7 +272,7 @@ function ZipDropdown({
       </button>
       {open && (
         <div className="absolute bottom-full mb-1 left-0 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg shadow-lg min-w-[120px] z-30 py-1">
-          {EXPORT_FORMATS.map(([fmt, label]) => (
+          {exportFormats(t, originalFormat).map(([fmt, label]) => (
             <button
               key={fmt}
               onClick={() => {
@@ -381,6 +395,7 @@ interface ContextMenuProps {
   onQuickEdit: (activityId: string) => void
   onGroup: (ids: string[]) => void
   onUngroup: (id: string) => void
+  originalFormat?: string | null
 }
 
 function ActivityContextMenu({
@@ -395,6 +410,7 @@ function ActivityContextMenu({
   onQuickEdit,
   onGroup,
   onUngroup,
+  originalFormat,
 }: ContextMenuProps) {
   const { t } = useTranslation()
   const menuRef = useRef<HTMLDivElement>(null)
@@ -553,7 +569,12 @@ function ActivityContextMenu({
         <Pencil className="w-3.5 h-3.5 text-neutral-400" />
         {t('activities.contextMenu.quickEdit')}
       </button>
-      <ExportSubMenu activityId={state.activityId} sportType={state.sportType ?? ''} onClose={onClose} />
+      <ExportSubMenu
+        activityId={state.activityId}
+        sportType={state.sportType ?? ''}
+        originalFormat={originalFormat}
+        onClose={onClose}
+      />
       <button
         onClick={() => {
           onRecompute([state.activityId])
@@ -619,6 +640,7 @@ function ActivityContextMenu({
 
 export default function ActivitiesPage() {
   const { t, i18n } = useTranslation()
+  const { addToast } = useToast()
   const { formatDistance, formatElevationGain, formatElevationLoss } = useUnitFormatters()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -775,6 +797,12 @@ export default function ActivitiesPage() {
     setLastSelectedIdx(null)
   }
 
+  function notifySkipped(count: number) {
+    if (count > 0) {
+      addToast({ type: 'warning', title: t('activities.export.skippedWarning', { count }), duration: 0 })
+    }
+  }
+
   async function handleZipDownload(ids: string[], fmt: ExportFormat = 'original') {
     setZipLoading(true)
     try {
@@ -787,11 +815,11 @@ export default function ActivitiesPage() {
           triggerBlobDownload(blob, filename ?? `activity${extMap[fmt] ?? ''}`)
         } else {
           // Single multisport: ZIP of all child originals
-          await downloadActivitiesZip(ids, 'original')
+          notifySkipped(await downloadActivitiesZip(ids, 'original'))
         }
       } else {
         // Multi-select: ZIP with chosen format
-        await downloadActivitiesZip(ids, fmt)
+        notifySkipped(await downloadActivitiesZip(ids, fmt))
       }
     } catch (err) {
       console.error('Download failed', err)
@@ -1112,6 +1140,9 @@ export default function ActivitiesPage() {
 
   // Data.
   const activities = isInfinite ? (infiniteData?.pages.flatMap(p => p.activities) ?? []) : (pageData?.activities ?? [])
+  // The selection bar offers formats (with the original's own) only for one
+  // selected activity; several download as one ZIP of their originals.
+  const singleSelected = selectedIds.size === 1 ? activities.find(a => selectedIds.has(a.id)) : undefined
 
   const isLoading = isInfinite ? infiniteLoading : pageLoading
   const isFetching = isInfinite ? infiniteFetching : pageFetching
@@ -1143,6 +1174,7 @@ export default function ActivitiesPage() {
       {contextMenu && (
         <ActivityContextMenu
           state={contextMenu}
+          originalFormat={activities.find(a => a.id === contextMenu.activityId)?.original_file_format}
           selectedIds={selectedIds}
           zipLoading={zipLoading}
           onClose={() => setContextMenu(null)}
@@ -1676,9 +1708,15 @@ export default function ActivitiesPage() {
         </div>
       )}
 
+      {/* Value check decisions for every open entry; only with the open-review
+          filter and without a selection (with one they join the selection bar). */}
+      {filters.valueReviewOpen && selectedIds.size === 0 && <ValueReviewBulkBar selectedIds={[]} />}
+
       {/* Bulk action bar. */}
       {selectedIds.size > 0 && (
-        <div className="sticky bottom-0 z-20 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
+        <div
+          className={`sticky bottom-0 z-20 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]${filters.valueReviewOpen ? ' flex-wrap' : ''}`}
+        >
           <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mr-auto">
             {t('activities.selectionBar.selected', { count: selectedIds.size })}
           </span>
@@ -1707,11 +1745,10 @@ export default function ActivitiesPage() {
           )}
           <ZipDropdown
             ids={[...selectedIds]}
+            originalFormat={singleSelected?.original_file_format}
             loading={zipLoading}
             onDownload={handleZipDownload}
-            showFormats={
-              selectedIds.size === 1 && activities.find(a => selectedIds.has(a.id))?.sport_type !== 'multisport'
-            }
+            showFormats={!!singleSelected && singleSelected.sport_type !== 'multisport'}
           />
           <button
             onClick={() => setGroupModalIds([...selectedIds])}
@@ -1738,6 +1775,9 @@ export default function ActivitiesPage() {
             </svg>
             {t('activities.selectionBar.delete')}
           </button>
+          {filters.valueReviewOpen && (
+            <ValueReviewBulkBar embedded selectedIds={[...selectedIds]} onDone={clearSelection} />
+          )}
         </div>
       )}
 

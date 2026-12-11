@@ -1,6 +1,9 @@
 package database
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 type SportConflictResolution struct {
 	SportType  string
@@ -54,9 +57,26 @@ func (db *DB) ResolveSportConflict(ctx context.Context, activityID, userID strin
 		args = []any{activityID, userID}
 	}
 
-	tag, err := db.Pool.Exec(ctx, query, args...)
+	// The sport tuple and the indoor and virtual flags are check inputs of
+	// the governed totals: a resolution that changes them queues a re-check
+	// in the same transaction.
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("resolve sport conflict: begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var affected bool
+	recheckUsers, err := watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
+		tag, err := tx.Exec(ctx, query, args...)
+		affected = tag.RowsAffected() > 0
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() > 0, nil
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("resolve sport conflict: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	return affected, nil
 }

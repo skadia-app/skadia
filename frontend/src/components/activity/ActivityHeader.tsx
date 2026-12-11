@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useTranslation } from 'react-i18next'
 import { Pencil } from 'lucide-react'
 import { useClickOutside } from '@/hooks/useClickOutside'
@@ -9,6 +10,7 @@ import { useToast } from '@/lib/toast'
 import { updateActivity, reprocessActivity, ungroupActivity, type ExportFormat } from '@/api/activities'
 import { revertFusion } from '@/api/fusion'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
+import { invalidateValueCheck } from '@/lib/valueCheckInvalidation'
 import { getRouteDraftFromActivity } from '@/api/routes'
 import { apiDownload } from '@/api/client'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -92,7 +94,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
   const mutation = useMutation({
     mutationFn: (title: string) => updateActivity(activity.id, { title }),
     onSuccess: updated => {
-      queryClient.setQueryData(['activity', activity.id], updated)
+      setActivityDetail(queryClient, activity.id, updated)
       setEditing(false)
     },
   })
@@ -140,7 +142,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
         return
       }
       // Synchronous 200 response (legacy/fallback)
-      queryClient.setQueryData(['activity', activity.id], result)
+      setActivityDetail(queryClient, activity.id, result)
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
@@ -176,6 +178,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['lift-candidates', activity.id] })
+      invalidateValueCheck(queryClient, activity.id)
       setReprocessState('success')
       setTimeout(() => setReprocessState('idle'), 2000)
     },
@@ -765,25 +768,29 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                   onClick={() => handleExport('original')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-t-lg"
                 >
-                  {t('activityActions.export.downloadOriginal')}
+                  {activity.original_file_format
+                    ? t('activityActions.export.downloadOriginalFormat', {
+                        format: activity.original_file_format.toUpperCase(),
+                      })
+                    : t('activityActions.export.downloadOriginal')}
                 </button>
                 <button
                   onClick={() => handleExport('gpx')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 >
-                  {t('activityActions.export.exportAs', { format: 'GPX' })}
+                  {t('activityActions.export.exportAsCorrected', { format: 'GPX' })}
                 </button>
                 <button
                   onClick={() => handleExport('tcx')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 >
-                  {t('activityActions.export.exportAs', { format: 'TCX' })}
+                  {t('activityActions.export.exportAsCorrected', { format: 'TCX' })}
                 </button>
                 <button
                   onClick={() => handleExport('fit')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-b-lg"
                 >
-                  {t('activityActions.export.exportAs', { format: 'FIT' })}
+                  {t('activityActions.export.exportAsCorrected', { format: 'FIT' })}
                 </button>
               </>
             )}
@@ -921,7 +928,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
           open={quickEditOpen}
           onClose={() => setQuickEditOpen(false)}
           onSaved={updated => {
-            queryClient.setQueryData(['activity', activity.id], updated)
+            setActivityDetail(queryClient, activity.id, updated)
             queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
           }}
         />

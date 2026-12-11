@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type bestEffortExec interface {
@@ -628,10 +629,31 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 		}
 		activities = append(activities, info)
 	}
-	if activities == nil {
-		activities = []bestefforts.ActivityInfo{}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return activities, rows.Err()
+	if activities == nil {
+		return []bestefforts.ActivityInfo{}, nil
+	}
+	// One context query for the whole run; the sources are read after the
+	// list rows are closed.
+	rows.Close()
+	ids := make([]string, len(activities))
+	for i := range activities {
+		ids[i] = activities[i].ID
+	}
+	sources, err := LoadEffectiveStreamSources(ctx, db.Pool, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get best effort recalc activities: %w", err)
+	}
+	for i := range activities {
+		if src, ok := sources[activities[i].ID]; ok {
+			activities[i].Effective = src
+		} else {
+			activities[i].Effective = model.EffectiveStreamSources{ActivityID: activities[i].ID}
+		}
+	}
+	return activities, nil
 }
 
 // GetBestEffortActivityInfo loads the activity metadata required to compute
