@@ -892,10 +892,18 @@ func (e *Engine) runPhase5b(ctx context.Context, idMap *IDMap, deferredFKs []def
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	var groupIDs, unresolvedGroupIDs []string
 	for _, dfk := range deferredFKs {
+		isGroupPrimary := dfk.table == "recording_groups" && dfk.column == "primary_activity_id"
+		if isGroupPrimary {
+			groupIDs = append(groupIDs, dfk.rowID)
+		}
 		newValue, ok := idMap.GetIfExists(dfk.oldValue)
 		if !ok {
 			// Target was never imported — leave NULL.
+			if isGroupPrimary {
+				unresolvedGroupIDs = append(unresolvedGroupIDs, dfk.rowID)
+			}
 			continue
 		}
 		query := fmt.Sprintf(
@@ -906,6 +914,10 @@ func (e *Engine) runPhase5b(ctx context.Context, idMap *IDMap, deferredFKs []def
 		if _, err := tx.Exec(ctx, query, newValue, dfk.rowID); err != nil {
 			return fmt.Errorf("phase5b deferred FK %s.%s row %s: %w", dfk.table, dfk.column, dfk.rowID, err)
 		}
+	}
+
+	if err := settleImportedRecordingGroupPrimariesTx(ctx, tx, groupIDs, unresolvedGroupIDs); err != nil {
+		return fmt.Errorf("phase5b: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

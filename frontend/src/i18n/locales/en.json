@@ -8969,8 +8969,6 @@
       "configuredFields_other": "{{count}} fields configured",
       "merging": "Fusion running...",
       "merge": "Fuse",
-      "setPrimaryQuestion": "Set fused result as the primary activity for the group?",
-      "setPrimaryYes": "Yes, set as primary",
       "fieldTable": {
         "headers": {
           "field": "Field",
@@ -9010,9 +9008,7 @@
         "completedTitle": "Fusion complete",
         "completedMessage": "The activity was fused successfully.",
         "failedTitle": "Fusion failed",
-        "primarySetTitle": "Primary activity set",
-        "primarySetMessage": "The fused activity is now primary for the group.",
-        "primarySetFailedTitle": "Could not set as primary"
+        "primarySetMessage": "The fused activity is now primary for the group."
       }
     },
     "recordingGroup": {

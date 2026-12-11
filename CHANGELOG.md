@@ -32,6 +32,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The chat wait notice no longer calls the model local when a cloud provider is configured. A rate-limited or overloaded model provider, a rejected API key, and a rejected request now each get their own message instead of one generic error (#251).
 - A chat answer no longer runs a tool call that the model returns in its last step, in which no tools are offered.
 - Long activities recorded by two devices at the same time now appear in the fusion queue; before, many such recordings longer than about 30 km were missed. Only recordings that cover each other are grouped automatically; a recording of just part of the route appears only as a suggestion in the fusion queue, where you decide.
+- When recordings are grouped automatically, the recording that covers the whole activity, or nearly all of it, now counts in statistics, personal records, training load and gear, instead of a recording with more data fields that stopped early or covers only part of the activity. Among recordings of about the same length, the one with more data fields counts. The distance does not decide, because some recordings count a pause in another place as a straight line. A main recording you choose yourself on the group page is kept when more recordings join the group. A fusion into a group always makes its result the main recording, so the fusion no longer asks about it. Existing groups keep their main recording.
 
 ## 2026-12-07
 
