@@ -345,12 +345,12 @@ func legacySource(info LegacyInfo) archiveSource {
 // ancestor in the legacy archive. Nothing found is an empty tile. One answer
 // is always cut from one archive.
 func (s *Server) Tile(ctx context.Context, z, x, y uint32, acceptGzip bool) (Tile, error) {
-	if err := CheckTile(z, x, y); err != nil {
+	target, err := tileAt(z, x, y)
+	if err != nil {
 		return Tile{}, err
 	}
-	target := pmtiles.Zxy{Z: uint8(z), X: x, Y: y}
 	var out Tile
-	err := s.serve(ctx, func(st serveState) (string, error) {
+	err = s.serve(ctx, func(st serveState) (string, error) {
 		var (
 			t      Tile
 			failed string
