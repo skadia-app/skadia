@@ -1203,3 +1203,41 @@ func TestEngine_VolumesFnNotThisWorkerLeavesScheduleDue(t *testing.T) {
 	a.claimPass(ctx)
 	waitFor(t, "the run", func() bool { r := env.runs(id); return len(r) == 1 && r[0].status == "completed" })
 }
+
+// TestEngine_ReaperWakesAtLeaseEnd: the rows of a crashed worker are reaped
+// right when its lease ends, not only at the next regular pass (an hour in
+// tests). A worker still inside its lease keeps its rows.
+func TestEngine_ReaperWakesAtLeaseEnd(t *testing.T) {
+	env := newEngineTestEnv(t)
+	dead := env.engine("dead")
+	alive := env.engine("alive")
+	r := env.engine("r", func(c *Config) { c.RunsTasks = false })
+	ctx := context.Background()
+
+	jobID := env.insertStampedJob(dead.WorkerID(), env.key("orphan"), false)
+	aliveJob := env.insertStampedJob(alive.WorkerID(), env.key("alive"), false)
+	// The dead worker's lease ends in about two seconds.
+	env.killWorker(dead.WorkerID(), r.t.Lease-2*time.Second)
+
+	if d, ok := r.nextLeaseEnd(ctx); !ok || d <= 0 || d > 3*time.Second {
+		t.Fatalf("next lease end = %v %v, want about 2 s", d, ok)
+	}
+	if err := r.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The first pass runs at once and leaves the row: the lease has not ended.
+	time.Sleep(500 * time.Millisecond)
+	if st, _, _ := env.jobStatus(jobID); st != "running" {
+		t.Fatalf("row reaped before the lease ended: %s", st)
+	}
+	waitFor(t, "row reaped at the lease end", func() bool {
+		st, _, _ := env.jobStatus(jobID)
+		return st == "failed"
+	})
+	if st, e, _ := env.jobStatus(jobID); st != "failed" || e == nil || *e != CodeInterrupted {
+		t.Fatalf("orphan = %s %v", st, e)
+	}
+	if st, _, _ := env.jobStatus(aliveJob); st != "running" {
+		t.Fatalf("row of a live worker = %s, want running", st)
+	}
+}
