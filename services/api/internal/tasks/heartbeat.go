@@ -57,6 +57,30 @@ func (e *Engine) withHB(ctx context.Context, fn func(conn *pgx.Conn) error) erro
 	return nil
 }
 
+// hbDo runs a heartbeat statement on the heartbeat connection and, when
+// that fails (the connection broke or cannot be opened again, for example
+// because max_connections is exhausted), once more on a connection of the
+// worker pool. A worker whose pool still works must not look dead: peers
+// would end its jobs, and fencing stops only the jobs in its local set.
+// The statements are idempotent, so running one twice is harmless. The
+// reaper lock is a session lock and stays on the heartbeat connection.
+func (e *Engine) hbDo(ctx context.Context, fn func(conn *pgx.Conn) error) error {
+	err := e.withHB(ctx, fn)
+	if err == nil || ctx.Err() != nil || errors.Is(err, errHeartbeatFault) {
+		return err
+	}
+	pc, aerr := e.pool.Acquire(ctx)
+	if aerr != nil {
+		return errors.Join(err, aerr)
+	}
+	defer pc.Release()
+	if perr := fn(pc.Conn()); perr != nil {
+		return errors.Join(err, perr)
+	}
+	slog.Debug("tasks: heartbeat statement ran on a pool connection", "worker_id", e.cfg.WorkerID, "error", err)
+	return nil
+}
+
 func (e *Engine) dropHBLocked() {
 	if e.hbConn != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -106,11 +130,15 @@ func (e *Engine) heartbeatOnce(ctx context.Context) {
 	dbNow, err := e.heartbeat(ctx)
 	if err == nil {
 		e.noteHeartbeat(sent, e.now(), dbNow)
+		e.hbSince.CompareAndSwap(0, sent.UnixNano())
 		if e.fenced.CompareAndSwap(true, false) {
 			slog.Info("tasks: heartbeat recovered, claiming resumes", "worker_id", e.cfg.WorkerID)
 		}
 		return
 	}
+	// Peers may have missed their heartbeats for the same reason: the
+	// reaper waits until this worker's heartbeat has settled again.
+	e.hbSince.Store(0)
 	if ctx.Err() != nil {
 		return
 	}
@@ -148,7 +176,7 @@ func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
 	var peers bool
 	var alive int
 	var dbNow time.Time
-	err := e.withHB(sctx, func(conn *pgx.Conn) error {
+	err := e.hbDo(sctx, func(conn *pgx.Conn) error {
 		err := conn.QueryRow(sctx, `UPDATE task_workers SET heartbeat_at = now() WHERE worker_id = $1 RETURNING now()`, me).Scan(&dbNow)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Our row is gone (deleted as long dead): register again.
@@ -178,7 +206,7 @@ func (e *Engine) heartbeat(ctx context.Context) (time.Time, error) {
 	// cannot be judged by a result that might miss its row.
 	local := e.localIDs()
 	var rows []ownRow
-	err = e.withHB(sctx, func(conn *pgx.Conn) error {
+	err = e.hbDo(sctx, func(conn *pgx.Conn) error {
 		r, err := conn.Query(sctx, `
 			SELECT id::text, 'background_jobs', cancellable, cancel_requested_at IS NOT NULL, task_key,
 			       COALESCE(metadata ? 'shutdown_at', false), user_id, job_type, started_at, metadata
@@ -234,14 +262,14 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 		// row running on purpose, for a peer or the next start to take over.
 		if r.cancellable && !local[r.id] && !e.closing.Load() {
 			if e.prevMissingHas(r.id) {
-				if e.resumeOwn(r) {
+				if e.resumeOwn(ctx, r) {
 					continue
 				}
 				slog.Warn("tasks: own running job has no code behind it, ending it", "job_id", r.id, "job_type", r.jobType)
 				e.endOrphan(ctx, orphanRow{
 					id: r.id, userID: r.userID, jobType: r.jobType, taskKey: r.taskKey,
 					shutdownMark: r.shutdownMark, startedAt: r.startedAt, metadata: r.metadata,
-					worker: e.cfg.WorkerID,
+					worker: e.cfg.WorkerID, cancelReq: r.cancelReq,
 				}, false)
 			} else {
 				missing[r.id] = true
@@ -267,13 +295,34 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 // when the heartbeat recovers before the lease ends no peer takes it over.
 // The row is already this worker's, so it is resumed here. A job an admin
 // asked to cancel is not resumed.
-func (e *Engine) resumeOwn(r ownRow) bool {
+//
+// It reports whether the row needs nothing more from the caller. Before
+// resuming, the row is claimed with a conditional update that bumps
+// updated_at: a peer's reaper that listed the row as an orphan at the same
+// time then no longer matches it in takeOver, and when the peer committed
+// first, this claim matches no row and nothing is resumed here (the row is
+// the peer's now, or ended, or has a cancel request the next heartbeat
+// acts on).
+func (e *Engine) resumeOwn(ctx context.Context, r ownRow) bool {
 	if r.taskKey != nil || r.cancelReq || e.hooks.Resumable == nil || e.hooks.Resume == nil {
 		return false
 	}
 	job := LegacyJob{ID: r.id, UserID: r.userID, JobType: r.jobType, StartedAt: r.startedAt, Metadata: r.metadata}
 	if !e.hooks.Resumable(job) {
 		return false
+	}
+	cctx, cancel := e.stmtCtx(ctx)
+	tag, err := e.pool.Exec(cctx, `
+		UPDATE background_jobs SET updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running' AND cancel_requested_at IS NULL`,
+		r.id, e.cfg.WorkerID)
+	cancel()
+	if err != nil {
+		slog.Warn("tasks: claiming own job for resume failed", "job_id", r.id, "error", err)
+		return true // the next heartbeats try again
+	}
+	if tag.RowsAffected() == 0 {
+		return true
 	}
 	slog.Info("tasks: resuming own job that lost its code", "job_id", r.id, "job_type", r.jobType)
 	e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()

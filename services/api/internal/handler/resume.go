@@ -66,15 +66,30 @@ func (h *Handler) IsResumableJob(j tasks.LegacyJob) bool {
 	return true
 }
 
+// resumeLoadTimeout bounds loading a taken-over job (a variable for tests).
+var resumeLoadTimeout = 10 * time.Second
+
 // ResumeJob starts the resume function of a job the scheduler has taken
 // over. The function runs through tasks.GoJob; the row is already owned by
 // this process.
+//
+// When loading the row fails (for example a timeout under load), the row
+// stays running: it is this worker's and nothing runs it, so the
+// scheduler's heartbeat resumes it again after two heartbeats. That retry
+// ends once IsResumableJob refuses the job for its age
+// (maxResumableJobAge); the heartbeat then fails the row as interrupted.
+// Only a row that is gone or of a type without resume function is failed
+// here.
 func (h *Handler) ResumeJob(j tasks.LegacyJob) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), resumeLoadTimeout)
 	job, err := h.DB.GetBackgroundJobByType(ctx, j.UserID, j.JobType, j.ID)
 	cancel()
-	if err != nil || job == nil {
-		slog.Warn("resume: loading taken-over job failed", "job_id", j.ID, "job_type", j.JobType, "error", err)
+	if err != nil {
+		slog.Warn("resume: loading taken-over job failed, retrying later", "job_id", j.ID, "job_type", j.JobType, "error", err)
+		return
+	}
+	if job == nil {
+		slog.Warn("resume: taken-over job is gone", "job_id", j.ID, "job_type", j.JobType)
 		h.failUnresumableJob(j.ID)
 		return
 	}
