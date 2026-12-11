@@ -277,7 +277,7 @@
       "loadFailed": "Error al cargar la cola."
     },
     "page": {
-      "title": "Por revisar",
+      "title": "Importaciones sin resolver",
       "description": "Revisa, asigna o descarta archivos importados que requieren intervención manual."
     }
   },
@@ -3689,7 +3689,7 @@
       "tablistAria": "Vistas de importación",
       "views": {
         "import": "Importar",
-        "review": "Por revisar",
+        "review": "Sin resolver",
         "queue": "Cola",
         "history": "Historial"
       },
@@ -3766,7 +3766,7 @@
       "pagination": "{{start}}–{{end}} de {{total}} entradas",
       "hideError": "Ocultar mensaje de error",
       "showError": "Mostrar mensaje de error",
-      "reviewTitle": "Por revisar",
+      "reviewTitle": "Importaciones sin resolver",
       "reviewDescription": "Revisa los archivos importados que requieren trabajo manual, asígnalos o descártalos.",
       "fileImportTitle": "Importar archivos",
       "fileImportDescription": "Sube FIT, GPX, TCX, imágenes y PDF directamente.",
@@ -8834,7 +8834,7 @@
         "documentReviewDescription": "Revisar y confirmar equipo detectado en facturas",
         "fusionTitle": "Candidatos Fusion",
         "fusionDescription": "Detectar y fusionar actividades de varios dispositivos",
-        "reviewTitle": "Por revisar",
+        "reviewTitle": "Importaciones sin resolver",
         "reviewDescription": "Revisar, asignar o descartar archivos importados que necesitan trabajo manual"
       }
     },

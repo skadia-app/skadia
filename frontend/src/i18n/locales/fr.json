@@ -277,7 +277,7 @@
       "loadFailed": "Erreur lors du chargement de la file."
     },
     "page": {
-      "title": "À vérifier",
+      "title": "Imports non résolus",
       "description": "Vérifier, associer ou rejeter les fichiers importés nécessitant une intervention manuelle."
     }
   },
@@ -3689,7 +3689,7 @@
       "tablistAria": "Vues d'import",
       "views": {
         "import": "Importer",
-        "review": "À vérifier",
+        "review": "Non résolus",
         "queue": "File d'attente",
         "history": "Historique"
       },
@@ -3766,7 +3766,7 @@
       "pagination": "{{start}}–{{end}} sur {{total}} entrées",
       "hideError": "Masquer le message d'erreur",
       "showError": "Afficher le message d'erreur",
-      "reviewTitle": "À vérifier",
+      "reviewTitle": "Imports non résolus",
       "reviewDescription": "Vérifier les fichiers importés qui nécessitent une intervention, les associer ou les rejeter.",
       "fileImportTitle": "Importer des fichiers",
       "fileImportDescription": "Importer directement FIT, GPX, TCX, images et PDF.",
@@ -8834,7 +8834,7 @@
         "documentReviewDescription": "Vérifier et confirmer l'équipement détecté dans les factures",
         "fusionTitle": "Candidats Fusion",
         "fusionDescription": "Détecter et fusionner des activités de plusieurs appareils",
-        "reviewTitle": "À vérifier",
+        "reviewTitle": "Imports non résolus",
         "reviewDescription": "Vérifier, associer ou rejeter les fichiers importés nécessitant une reprise manuelle"
       }
     },

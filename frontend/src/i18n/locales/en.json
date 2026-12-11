@@ -277,7 +277,7 @@
       "loadFailed": "Error loading queue."
     },
     "page": {
-      "title": "To review",
+      "title": "Unresolved imports",
       "description": "Review, assign, or discard imported files that need manual follow-up."
     }
   },
@@ -3689,7 +3689,7 @@
       "tablistAria": "Import views",
       "views": {
         "import": "Import",
-        "review": "Review",
+        "review": "Unresolved",
         "queue": "Queue",
         "history": "History"
       },
@@ -3766,7 +3766,7 @@
       "pagination": "{{start}}–{{end}} of {{total}} entries",
       "hideError": "Hide error message",
       "showError": "Show error message",
-      "reviewTitle": "Review",
+      "reviewTitle": "Unresolved imports",
       "reviewDescription": "Review imported files that need manual work, assign them, or discard them.",
       "fileImportTitle": "Import files",
       "fileImportDescription": "Upload FIT, GPX, TCX, images, and PDFs directly.",
@@ -8834,7 +8834,7 @@
         "documentReviewDescription": "Review and confirm gear detected from invoices",
         "fusionTitle": "Fusion candidates",
         "fusionDescription": "Detect and merge activities from multiple devices",
-        "reviewTitle": "Needs review",
+        "reviewTitle": "Unresolved imports",
         "reviewDescription": "Review, assign, or discard imported files that need manual work"
       }
     },
