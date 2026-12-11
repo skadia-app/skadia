@@ -121,6 +121,9 @@ type orphanRow struct {
 	worker       string
 	noWorkerRow  bool
 	deadLong     bool
+	// cancelReq marks a row an admin asked to cancel: it is ended as
+	// cancelled, never taken over or resumed.
+	cancelReq bool
 }
 
 // ReapOnce runs one reaper pass (§4.7) if this instance gets the reaper lock.
@@ -167,7 +170,8 @@ func (e *Engine) reapJobs(ctx context.Context) {
 	rows, err := e.pool.Query(sctx, `
 		SELECT j.id::text, j.user_id, j.job_type, j.task_key, COALESCE(j.metadata ? 'shutdown_at', false),
 		       j.started_at, j.metadata, j.worker_id, w.worker_id IS NULL,
-		       COALESCE(w.heartbeat_at <= now() - make_interval(secs => $3), true)
+		       COALESCE(w.heartbeat_at <= now() - make_interval(secs => $3), true),
+		       j.cancel_requested_at IS NOT NULL
 		  FROM background_jobs j
 		  LEFT JOIN task_workers w ON w.worker_id = j.worker_id
 		 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
@@ -182,7 +186,7 @@ func (e *Engine) reapJobs(ctx context.Context) {
 	orphans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (orphanRow, error) {
 		var o orphanRow
 		err := r.Scan(&o.id, &o.userID, &o.jobType, &o.taskKey, &o.shutdownMark, &o.startedAt, &o.metadata,
-			&o.worker, &o.noWorkerRow, &o.deadLong)
+			&o.worker, &o.noWorkerRow, &o.deadLong, &o.cancelReq)
 		return o, err
 	})
 	cancel()
@@ -201,11 +205,16 @@ func (e *Engine) reapJobs(ctx context.Context) {
 // endOrphan ends a running row whose code is gone: an engine run through
 // §4.9 (shutdown branch when it carries the shutdown mark, else interrupted
 // with RetryInterrupted), a resumable legacy job by takeover (reaper only),
-// anything else as interrupted.
+// anything else as interrupted. A row an admin asked to cancel ends as
+// cancelled, like a cancel its owner carried out: an engine run is not
+// retried and notifies nobody, and no job is taken over or resumed.
 func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 	if o.taskKey != nil {
 		out := outcome{kind: outcomeFailed, code: CodeInterrupted}
-		if o.shutdownMark {
+		switch {
+		case o.cancelReq:
+			out = outcome{kind: outcomeFailed, code: CodeCancelled}
+		case o.shutdownMark:
 			out = outcome{kind: outcomeShutdown}
 		}
 		cctx, cancel := e.stmtCtx(ctx)
@@ -217,12 +226,13 @@ func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 		}
 		if ok {
 			e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
-			slog.Info("tasks: orphaned run ended", "job_id", o.id, "task", *o.taskKey, "shutdown", o.shutdownMark)
+			slog.Info("tasks: orphaned run ended", "job_id", o.id, "task", *o.taskKey,
+				"shutdown", o.shutdownMark, "cancelled", o.cancelReq)
 		}
 		return
 	}
 	legacy := LegacyJob{ID: o.id, UserID: o.userID, JobType: o.jobType, StartedAt: o.startedAt, Metadata: o.metadata}
-	if fromReaper && e.hooks.Resumable != nil && e.hooks.Resumable(legacy) {
+	if fromReaper && !o.cancelReq && e.hooks.Resumable != nil && e.hooks.Resumable(legacy) {
 		if e.closing.Load() || (!o.noWorkerRow && !o.deadLong) {
 			return // the owner may still be fencing itself; wait until TakeoverAfter
 		}
@@ -237,18 +247,22 @@ func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 			return
 		}
 	}
+	code := CodeInterrupted
+	if o.cancelReq {
+		code = CodeCancelled
+	}
 	cctx, cancel := e.stmtCtx(ctx)
 	defer cancel()
 	tag, err := e.pool.Exec(cctx, `
 		UPDATE background_jobs SET status = 'failed', finished_at = now(), error = $3, updated_at = now()
-		 WHERE id = $1::uuid AND status = 'running' AND worker_id = $2`, o.id, o.worker, CodeInterrupted)
+		 WHERE id = $1::uuid AND status = 'running' AND worker_id = $2`, o.id, o.worker, code)
 	if err != nil {
 		slog.Warn("tasks: failing interrupted job failed", "job_id", o.id, "error", err)
 		return
 	}
 	if tag.RowsAffected() > 0 {
 		e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
-		slog.Info("tasks: interrupted job failed", "job_id", o.id, "job_type", o.jobType)
+		slog.Info("tasks: orphaned job ended", "job_id", o.id, "job_type", o.jobType, "error", code)
 	}
 }
 
@@ -265,13 +279,14 @@ func (e *Engine) taskWorkerAlive(ctx context.Context) (bool, error) {
 }
 
 // takeOver moves a resumable orphan to this worker and starts its resume
-// function after the commit.
+// function after the commit. A cancel request that arrived after the
+// orphan was listed leaves the row to the next pass, which ends it.
 func (e *Engine) takeOver(ctx context.Context, o orphanRow, job LegacyJob) {
 	cctx, cancel := e.stmtCtx(ctx)
 	var id string
 	err := e.pool.QueryRow(cctx, `
 		UPDATE background_jobs SET worker_id = $3, updated_at = now()
-		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running'
+		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running' AND cancel_requested_at IS NULL
 		RETURNING id::text`, o.id, o.worker, e.cfg.WorkerID).Scan(&id)
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {

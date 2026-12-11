@@ -241,7 +241,7 @@ func (e *Engine) applyOwnership(ctx context.Context, local map[string]bool, rows
 				e.endOrphan(ctx, orphanRow{
 					id: r.id, userID: r.userID, jobType: r.jobType, taskKey: r.taskKey,
 					shutdownMark: r.shutdownMark, startedAt: r.startedAt, metadata: r.metadata,
-					worker: e.cfg.WorkerID,
+					worker: e.cfg.WorkerID, cancelReq: r.cancelReq,
 				}, false)
 			} else {
 				missing[r.id] = true
