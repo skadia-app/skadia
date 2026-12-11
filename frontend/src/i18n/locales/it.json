@@ -7092,6 +7092,57 @@
         "saved": "Modello di chat salvato",
         "saveFailed": "Impossibile salvare il modello di chat"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Modifiche senza richiesta",
+      "description": "Scegli quando l’assistente può eseguire modifiche direttamente, senza che tu le confermi una per una. L’impostazione vale per ogni modello di chat.",
+      "loadError": "Impossibile caricare l’impostazione.",
+      "noModel": "Non è configurato nessun modello di chat. Quando ce ne sarà uno, potrai scegliere qui quanta fiducia dargli.",
+      "levelLegend": "Livello per il modello {{model}}",
+      "levelNotAllowed": "Non consentito su questa istanza",
+      "maxLevel": "Livello massimo consentito da questa istanza: {{level}}",
+      "effectiveLevel": "Attualmente in vigore: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Chiedi sempre",
+          "description": "Prima di ogni modifica vedi un’anteprima e confermi tu stesso."
+        },
+        "auto_single": {
+          "label": "Modifiche singole automatiche",
+          "description": "Le modifiche a un solo elemento vengono eseguite senza richiesta. Eliminazioni, modifiche a più elementi e regole per dati futuri chiedono comunque conferma."
+        },
+        "auto_all": {
+          "label": "Tutte le modifiche automatiche",
+          "description": "Le modifiche abilitate vengono eseguite senza richiesta, comprese le eliminazioni. Le azioni con portata non nota in anticipo (per esempio unire tag o applicare una regola retroattivamente) e le modifiche a più di 25 elementi chiedono comunque conferma. Lo confermi una volta quando lo attivi."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Questa istanza consente al massimo «{{level}}». Un livello più alto è possibile solo se un amministratore alza il limite.",
+        "foreign_content": "In questa sessione l’assistente ha letto testi scritti da terzi. Per questo chiede di nuovo per ogni modifica fino alla fine della sessione."
+      },
+      "models": {
+        "title": "Modelli salvati",
+        "empty": "Per nessun modello è salvato un livello. I nuovi modelli iniziano sempre con «Chiedi sempre».",
+        "active": "attivo",
+        "remove": "Rimuovi",
+        "removeAria": "Rimuovi {{model}} dall’elenco"
+      },
+      "dialog": {
+        "title": "Eseguire tutte le modifiche automaticamente?",
+        "intro": "L’assistente con il modello {{model}} potrà allora eseguire le modifiche abilitate senza la tua conferma.",
+        "pointDelete": "Questo vale anche per le modifiche che eliminano dati, finché la loro portata è nota in anticipo.",
+        "pointLimits": "Ci sono dei limiti: al massimo 5 modifiche automatiche per messaggio. Le modifiche a più di 25 elementi e le azioni con portata non nota in anticipo (per esempio unire tag o applicare una regola retroattivamente) chiedono sempre conferma.",
+        "pointForeign": "Se l’assistente ha letto testi di terzi (per esempio da documenti o foto), chiede di nuovo fino alla fine della sessione.",
+        "pointUndo": "Puoi annullare le modifiche solo a mano. Qui puoi reimpostare il livello in qualsiasi momento.",
+        "confirm": "Consenti tutto automaticamente"
+      },
+      "toasts": {
+        "saveFailed": "Impossibile salvare il livello",
+        "removeFailed": "Impossibile rimuovere il modello",
+        "instanceLimit": "Questa istanza non consente questo livello",
+        "modelChanged": "Il modello di chat è cambiato. Le impostazioni sono state ricaricate. Scegli di nuovo il livello.",
+        "modelUnavailable": "Non è configurato nessun modello di chat"
+      }
     }
   },
   "adminUsers": {
@@ -7415,6 +7466,29 @@
       "evalPassed": "Il modello alternativo \"{{model}}\" ha superato la valutazione ed è approvato per gli utenti.",
       "evalFailed": "Valutazione per \"{{model}}\" non riuscita.",
       "evalFailedWithCases": "Valutazione per \"{{model}}\" non riuscita ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Modifiche automatiche nella chat",
+      "description": "Imposta il livello massimo fino al quale gli utenti possono consentire all’assistente di eseguire modifiche senza chiedere. Gli utenti non possono superare il livello impostato qui.",
+      "loadError": "Impossibile caricare il limite.",
+      "saveFailed": "Impossibile salvare il limite.",
+      "saved": "Salvato.",
+      "defaultBadge": "(predefinito)",
+      "defaultHint": "Senza un’impostazione propria vale il valore predefinito: {{level}}. Se abbassi il limite, vale subito, anche per gli utenti che hanno già scelto un livello più alto. Se in seguito lo rialzi, torna a valere un livello più alto scelto in precedenza.",
+      "levels": {
+        "ask": {
+          "label": "Nessuna modifica automatica",
+          "description": "L’assistente chiede sempre. Gli utenti non possono attivare nessuna automazione."
+        },
+        "auto_single": {
+          "label": "Modifiche singole automatiche",
+          "description": "Gli utenti possono far eseguire senza richiesta le modifiche a un solo elemento."
+        },
+        "auto_all": {
+          "label": "Tutte le modifiche automatiche",
+          "description": "Gli utenti possono far eseguire senza richiesta anche le modifiche abilitate, comprese le eliminazioni. Le azioni con portata non nota in anticipo e le modifiche a più di 25 elementi chiedono comunque conferma."
+        }
+      }
     }
   },
   "chatPage": {
@@ -7429,7 +7503,8 @@
       "sendFailed": "Invio non riuscito",
       "streamingUnavailable": "Streaming non disponibile",
       "assistantError": "Errore dell’Assistant",
-      "connectionError": "Errore di connessione"
+      "connectionError": "Errore di connessione",
+      "sessionTrustFailed": "Impossibile modificare l’impostazione di questa sessione"
     },
     "inline": {
       "abortedBracket": "(Interrotto)",
@@ -7452,7 +7527,12 @@
       "none": "Nessuna sessione",
       "empty": "Nessuna sessione",
       "delete": "Elimina sessione",
-      "new": "Nuova"
+      "new": "Nuova",
+      "trust": {
+        "active": "Modifiche singole di questa sessione senza richiesta",
+        "paused": "Modifiche singole senza richiesta in pausa: sono stati letti testi di terzi",
+        "disable": "Disattiva"
+      }
     },
     "input": {
       "placeholder": "Chiedimi qualcosa…",
@@ -7658,6 +7738,33 @@
         "description": {
           "empty": "Intervento di manutenzione"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confermato automaticamente",
+        "showPreview": "Mostra anteprima",
+        "hidePreview": "Nascondi anteprima",
+        "sources": {
+          "auto_single": "Base: livello «Modifiche singole automatiche» per questo modello",
+          "auto_all": "Base: livello «Tutte le modifiche automatiche» per questo modello",
+          "auto_session": "Base: impostazione di questa sessione («modifiche singole senza richiesta»)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Esegui le modifiche singole di questa sessione senza chiedere",
+        "hint": "Vale per il modello attuale e solo per le modifiche a un singolo elemento. Questa modifica la confermi comunque tu.",
+        "instanceLimit": "Questa istanza non consente modifiche automatiche.",
+        "modelChanged": "Il modello di chat è cambiato. L’impostazione non è stata applicata.",
+        "failed": "Impossibile salvare l’impostazione."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La conferma automatica non è attivata per questo modello.",
+        "instance_limit": "Ti viene chiesto perché questa istanza non consente modifiche automatiche.",
+        "foreign_content": "Ti viene chiesto perché in questa sessione l’assistente ha letto testi di terzi (per esempio da documenti, foto o mappe). Per questo chiede per ogni modifica fino alla fine della sessione.",
+        "choice_step": "Ti viene chiesto perché l’assistente ha proposto questa modifica già nel primo passo, prima di aver scelto i suoi strumenti. In questo passo chiede sempre.",
+        "not_single_object": "Ti viene chiesto perché senza richiesta vengono eseguite solo le modifiche a un solo elemento. Eliminazioni e modifiche ad ampia portata chiedono sempre.",
+        "object_limit": "Ti viene chiesto perché questa modifica riguarda più di 25 elementi o la sua portata non è nota in anticipo.",
+        "message_limit": "Ti viene chiesto perché per questo messaggio sono già state eseguite 5 modifiche automaticamente.",
+        "unavailable": "Ti viene chiesto perché in questo momento non è stato possibile leggere l’impostazione per le modifiche automatiche."
       }
     },
     "toolCard": {

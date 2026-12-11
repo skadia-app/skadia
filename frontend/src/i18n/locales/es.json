@@ -7092,6 +7092,57 @@
         "saved": "Modelo de chat guardado",
         "saveFailed": "No se pudo guardar el modelo de chat"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Cambios sin preguntar",
+      "description": "Elige cuándo puede el asistente hacer cambios directamente, sin que confirmes cada uno. El ajuste se aplica por modelo de chat.",
+      "loadError": "No se pudo cargar el ajuste.",
+      "noModel": "No hay ningún modelo de chat configurado. Cuando haya uno disponible, podrás elegir aquí cuánta confianza darle.",
+      "levelLegend": "Nivel para el modelo {{model}}",
+      "levelNotAllowed": "No permitido en esta instancia",
+      "maxLevel": "Nivel máximo que permite esta instancia: {{level}}",
+      "effectiveLevel": "Vigente ahora: {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Preguntar siempre",
+          "description": "Antes de cada cambio ves una vista previa y lo confirmas tú."
+        },
+        "auto_single": {
+          "label": "Cambios individuales automáticos",
+          "description": "Los cambios en un solo elemento se ejecutan sin preguntar. Eliminar, cambiar varios elementos y las reglas para datos futuros siguen preguntando."
+        },
+        "auto_all": {
+          "label": "Todos los cambios automáticos",
+          "description": "Los cambios habilitados se ejecutan sin preguntar, también las eliminaciones. Las acciones cuyo alcance no se conoce de antemano (por ejemplo, fusionar etiquetas o aplicar una regla con efecto retroactivo) y los cambios en más de 25 elementos siguen preguntando. Lo confirmas una vez al activarlo."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Esta instancia permite como máximo «{{level}}». Un nivel superior solo es posible si un administrador sube el límite.",
+        "foreign_content": "En esta sesión el asistente ha leído textos escritos por terceros. Por eso vuelve a preguntar por cada cambio hasta el final de la sesión."
+      },
+      "models": {
+        "title": "Modelos guardados",
+        "empty": "No hay ningún nivel guardado para ningún modelo. Los modelos nuevos empiezan siempre con «Preguntar siempre».",
+        "active": "activo",
+        "remove": "Quitar",
+        "removeAria": "Quitar {{model}} de la lista"
+      },
+      "dialog": {
+        "title": "¿Ejecutar todos los cambios automáticamente?",
+        "intro": "El asistente con el modelo {{model}} podrá entonces ejecutar los cambios habilitados sin tu confirmación.",
+        "pointDelete": "Esto incluye los cambios que eliminan datos, siempre que su alcance se conozca de antemano.",
+        "pointLimits": "Hay límites: como máximo 5 cambios automáticos por mensaje. Los cambios en más de 25 elementos y las acciones cuyo alcance no se conoce de antemano (por ejemplo, fusionar etiquetas o aplicar una regla con efecto retroactivo) siempre preguntan.",
+        "pointForeign": "Si el asistente ha leído textos de terceros (por ejemplo de documentos o fotos), vuelve a preguntar hasta el final de la sesión.",
+        "pointUndo": "Solo puedes deshacer los cambios a mano. Aquí puedes restablecer el nivel en cualquier momento.",
+        "confirm": "Permitir todo automáticamente"
+      },
+      "toasts": {
+        "saveFailed": "No se pudo guardar el nivel",
+        "removeFailed": "No se pudo quitar el modelo",
+        "instanceLimit": "Esta instancia no permite este nivel",
+        "modelChanged": "El modelo de chat ha cambiado. Los ajustes se han vuelto a cargar. Elige de nuevo el nivel.",
+        "modelUnavailable": "No hay ningún modelo de chat configurado"
+      }
     }
   },
   "adminUsers": {
@@ -7415,6 +7466,29 @@
       "evalPassed": "El modelo alternativo \"{{model}}\" superó la evaluación y está aprobado para usuarios.",
       "evalFailed": "La evaluación de \"{{model}}\" falló.",
       "evalFailedWithCases": "La evaluación de \"{{model}}\" falló ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Cambios automáticos en el chat",
+      "description": "Define el nivel máximo hasta el que los usuarios pueden permitir al asistente hacer cambios sin preguntar. Los usuarios no pueden superar el nivel definido aquí.",
+      "loadError": "No se pudo cargar el límite.",
+      "saveFailed": "No se pudo guardar el límite.",
+      "saved": "Guardado.",
+      "defaultBadge": "(predeterminado)",
+      "defaultHint": "Sin un ajuste propio se aplica el valor predeterminado: {{level}}. Si bajas el límite, se aplica de inmediato, también a los usuarios que ya eligieron un nivel superior. Si más tarde lo vuelves a subir, vuelve a aplicarse un nivel superior elegido antes.",
+      "levels": {
+        "ask": {
+          "label": "Sin cambios automáticos",
+          "description": "El asistente siempre pregunta. Los usuarios no pueden activar ninguna automatización."
+        },
+        "auto_single": {
+          "label": "Cambios individuales automáticos",
+          "description": "Los usuarios pueden dejar que los cambios en un solo elemento se ejecuten sin preguntar."
+        },
+        "auto_all": {
+          "label": "Todos los cambios automáticos",
+          "description": "Los usuarios también pueden dejar que se ejecuten sin preguntar los cambios habilitados, incluidas las eliminaciones. Las acciones cuyo alcance no se conoce de antemano y los cambios en más de 25 elementos siguen preguntando."
+        }
+      }
     }
   },
   "chatPage": {
@@ -7429,7 +7503,8 @@
       "sendFailed": "No se pudo enviar",
       "streamingUnavailable": "Streaming no disponible",
       "assistantError": "Error del Assistant",
-      "connectionError": "Error de conexión"
+      "connectionError": "Error de conexión",
+      "sessionTrustFailed": "No se pudo cambiar el ajuste de esta sesión"
     },
     "inline": {
       "abortedBracket": "(Interrumpido)",
@@ -7452,7 +7527,12 @@
       "none": "Sin sesión",
       "empty": "Sin sesiones",
       "delete": "Eliminar sesión",
-      "new": "Nueva"
+      "new": "Nueva",
+      "trust": {
+        "active": "Cambios individuales de esta sesión sin preguntar",
+        "paused": "Cambios individuales sin preguntar en pausa: se leyeron textos de terceros",
+        "disable": "Desactivar"
+      }
     },
     "input": {
       "placeholder": "Pregúntame algo…",
@@ -7658,6 +7738,33 @@
         "description": {
           "empty": "Evento de mantenimiento"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmado automáticamente",
+        "showPreview": "Mostrar vista previa",
+        "hidePreview": "Ocultar vista previa",
+        "sources": {
+          "auto_single": "Base: nivel «Cambios individuales automáticos» para este modelo",
+          "auto_all": "Base: nivel «Todos los cambios automáticos» para este modelo",
+          "auto_session": "Base: ajuste de esta sesión («cambios individuales sin preguntar»)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Ejecutar los cambios individuales de esta sesión sin preguntar",
+        "hint": "Vale para el modelo actual y solo para cambios en un único elemento. Este cambio lo confirmas igualmente tú.",
+        "instanceLimit": "Esta instancia no permite cambios automáticos.",
+        "modelChanged": "El modelo de chat ha cambiado. El ajuste no se ha aplicado.",
+        "failed": "No se pudo guardar el ajuste."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La confirmación automática no está activada para este modelo.",
+        "instance_limit": "Se te pregunta porque esta instancia no permite cambios automáticos.",
+        "foreign_content": "Se te pregunta porque en esta sesión el asistente ha leído textos de terceros (por ejemplo de documentos, fotos o mapas). Por eso pregunta por cada cambio hasta el final de la sesión.",
+        "choice_step": "Se te pregunta porque el asistente propuso este cambio ya en el primer paso, antes de haber elegido sus herramientas. En este paso siempre pregunta.",
+        "not_single_object": "Se te pregunta porque solo los cambios en un único elemento se ejecutan sin preguntar. Eliminar y los cambios de gran alcance siempre preguntan.",
+        "object_limit": "Se te pregunta porque este cambio afecta a más de 25 elementos o su alcance no se conoce de antemano.",
+        "message_limit": "Se te pregunta porque ya se han ejecutado 5 cambios automáticamente para este mensaje.",
+        "unavailable": "Se te pregunta porque ahora mismo no se pudo leer el ajuste de cambios automáticos."
       }
     },
     "toolCard": {

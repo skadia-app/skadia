@@ -693,6 +693,7 @@ func ImportCoverageTableNamesForGDPRGuard() map[string]bool {
 func ImportSkippedTableRationalesForGDPRGuard() map[string]string {
 	return map[string]string{
 		"best_efforts":                           "Derived activity achievement rows are recomputed from imported activities.",
+		"chat_write_trust":                       "Write-trust levels are consent to run writes without a click; an imported account starts at ask and confirms each model again.",
 		"governance_actor_roles":                 "Governance roles require live actors and explicit local trust; import intentionally does not recreate edit/admin permissions.",
 		"governance_actor_target_projection":     "Governance actor-target rows are derived authorization projections and are rebuilt from local governance state.",
 		"governance_scope_target_bindings":       "Governance bindings require live scopes and targets; import intentionally does not recreate edit/admin permissions.",

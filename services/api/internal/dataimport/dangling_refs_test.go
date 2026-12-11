@@ -521,3 +521,26 @@ func TestImportMergesWorkoutsBySourceHash(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareRowDropsChatSessionWriteTrust(t *testing.T) {
+	srcUser := uuid.New().String()
+	dstUser := uuid.New().String()
+	idMap := NewIDMap(srcUser, dstUser)
+	seen := "2026-01-02T03:04:05Z"
+	row := map[string]any{
+		"id":                      uuid.New().String(),
+		"user_id":                 srcUser,
+		"auto_confirm_identity":   strings.Repeat("a", 64),
+		"foreign_content_seen_at": seen,
+	}
+	out := (&Engine{}).prepareRow(findSpecByName("chat_sessions"), row, idMap, dstUser, nil, &[]deferredFK{}, nil)
+	if out["auto_confirm_identity"] != nil {
+		t.Fatalf("auto_confirm_identity = %v, want nil after import", out["auto_confirm_identity"])
+	}
+	if out["foreign_content_seen_at"] != seen {
+		t.Fatalf("foreign_content_seen_at = %v, want it kept", out["foreign_content_seen_at"])
+	}
+	if out["user_id"] != dstUser {
+		t.Fatalf("user_id = %v, want importing user", out["user_id"])
+	}
+}

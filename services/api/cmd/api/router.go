@@ -299,6 +299,8 @@ func mountAPIRoutes(
 				r.Post("/llm-config/{role}/eval", h.PostLLMConfigEval)
 				r.Delete("/llm-config/{role}/model-evals", h.DeleteLLMModelEval)
 				r.Get("/llm-config/models", h.GetLLMModels)
+				r.Get("/llm-config/max-auto-confirm-level", h.GetAdminChatWriteTrustLimit)
+				r.Put("/llm-config/max-auto-confirm-level", h.PutAdminChatWriteTrustLimit)
 				r.Post("/llm-config/models", h.PostLLMModels)
 				r.Post("/llm-config/test", h.TestLLMConnection)
 

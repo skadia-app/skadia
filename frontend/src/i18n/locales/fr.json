@@ -7092,6 +7092,57 @@
         "saved": "Modèle de chat enregistré",
         "saveFailed": "Impossible d'enregistrer le modèle de chat"
       }
+    },
+    "chatWriteTrustSettings": {
+      "title": "Modifications sans demande",
+      "description": "Choisis quand l’assistant peut effectuer des modifications directement, sans que tu confirmes chacune. Le réglage s’applique par modèle de chat.",
+      "loadError": "Le réglage n’a pas pu être chargé.",
+      "noModel": "Aucun modèle de chat n’est configuré. Dès qu’un modèle est disponible, tu pourras choisir ici le niveau de confiance à lui accorder.",
+      "levelLegend": "Niveau pour le modèle {{model}}",
+      "levelNotAllowed": "Non autorisé sur cette instance",
+      "maxLevel": "Niveau maximal autorisé par cette instance : {{level}}",
+      "effectiveLevel": "Actuellement appliqué : {{level}}",
+      "levels": {
+        "ask": {
+          "label": "Toujours demander",
+          "description": "Avant chaque modification, tu vois un aperçu et tu confirmes toi-même."
+        },
+        "auto_single": {
+          "label": "Modifications simples automatiques",
+          "description": "Les modifications d’un seul élément s’exécutent sans demande. Les suppressions, les modifications de plusieurs éléments et les règles pour des données futures demandent toujours."
+        },
+        "auto_all": {
+          "label": "Toutes les modifications automatiques",
+          "description": "Les modifications autorisées s’exécutent sans demande, y compris les suppressions. Les actions dont la portée n’est pas connue d’avance (par exemple fusionner des tags ou appliquer une règle rétroactivement) et les modifications de plus de 25 éléments demandent toujours. Tu le confirmes une fois à l’activation."
+        }
+      },
+      "reasons": {
+        "instance_limit": "Cette instance autorise au maximum « {{level}} ». Un niveau plus élevé n’est possible que si un administrateur relève la limite.",
+        "foreign_content": "Dans cette session, l’assistant a lu des textes écrits par des tiers. Il demande donc à nouveau avant chaque modification jusqu’à la fin de la session."
+      },
+      "models": {
+        "title": "Modèles enregistrés",
+        "empty": "Aucun niveau n’est enregistré pour un modèle. Les nouveaux modèles commencent toujours par « Toujours demander ».",
+        "active": "actif",
+        "remove": "Retirer",
+        "removeAria": "Retirer {{model}} de la liste"
+      },
+      "dialog": {
+        "title": "Exécuter toutes les modifications automatiquement ?",
+        "intro": "L’assistant utilisant le modèle {{model}} pourra alors exécuter les modifications autorisées sans ta confirmation.",
+        "pointDelete": "Cela vaut aussi pour les modifications qui suppriment des données, tant que leur portée est connue d’avance.",
+        "pointLimits": "Il y a des limites : au maximum 5 modifications automatiques par message. Les modifications de plus de 25 éléments et les actions dont la portée n’est pas connue d’avance (par exemple fusionner des tags ou appliquer une règle rétroactivement) demandent toujours.",
+        "pointForeign": "Si l’assistant a lu des textes de tiers (par exemple dans des documents ou des photos), il redemande jusqu’à la fin de la session.",
+        "pointUndo": "Tu ne peux annuler les modifications qu’à la main. Tu peux réinitialiser le niveau ici à tout moment.",
+        "confirm": "Tout autoriser automatiquement"
+      },
+      "toasts": {
+        "saveFailed": "Le niveau n’a pas pu être enregistré",
+        "removeFailed": "Le modèle n’a pas pu être retiré",
+        "instanceLimit": "Cette instance n’autorise pas ce niveau",
+        "modelChanged": "Le modèle de chat a changé. Les réglages ont été rechargés. Choisis à nouveau le niveau.",
+        "modelUnavailable": "Aucun modèle de chat n’est configuré"
+      }
     }
   },
   "adminUsers": {
@@ -7415,6 +7466,29 @@
       "evalPassed": "Le modèle alternatif « {{model}} » a réussi l'évaluation et est approuvé pour les utilisateurs.",
       "evalFailed": "L'évaluation pour « {{model}} » a échoué.",
       "evalFailedWithCases": "L'évaluation pour « {{model}} » a échoué ({{cases}})."
+    },
+    "writeTrustLimit": {
+      "title": "Modifications automatiques dans le chat",
+      "description": "Définit le niveau maximal jusqu’auquel les utilisateurs peuvent autoriser l’assistant à effectuer des modifications sans demander. Les utilisateurs ne peuvent pas dépasser le niveau défini ici.",
+      "loadError": "La limite n’a pas pu être chargée.",
+      "saveFailed": "La limite n’a pas pu être enregistrée.",
+      "saved": "Enregistré.",
+      "defaultBadge": "(par défaut)",
+      "defaultHint": "Sans réglage propre, la valeur par défaut s’applique : {{level}}. Si tu abaisses la limite, elle s’applique immédiatement, y compris aux utilisateurs qui ont déjà choisi un niveau plus élevé. Si tu la relèves plus tard, un niveau plus élevé choisi auparavant s’applique de nouveau.",
+      "levels": {
+        "ask": {
+          "label": "Aucune modification automatique",
+          "description": "L’assistant demande toujours. Les utilisateurs ne peuvent activer aucune automatisation."
+        },
+        "auto_single": {
+          "label": "Modifications simples automatiques",
+          "description": "Les utilisateurs peuvent laisser s’exécuter sans demande les modifications d’un seul élément."
+        },
+        "auto_all": {
+          "label": "Toutes les modifications automatiques",
+          "description": "Les utilisateurs peuvent aussi laisser s’exécuter sans demande les modifications autorisées, y compris les suppressions. Les actions dont la portée n’est pas connue d’avance et les modifications de plus de 25 éléments demandent toujours."
+        }
+      }
     }
   },
   "chatPage": {
@@ -7429,7 +7503,8 @@
       "sendFailed": "Échec de l’envoi",
       "streamingUnavailable": "Streaming indisponible",
       "assistantError": "Erreur de l’Assistant",
-      "connectionError": "Erreur de connexion"
+      "connectionError": "Erreur de connexion",
+      "sessionTrustFailed": "Le réglage de cette session n’a pas pu être modifié"
     },
     "inline": {
       "abortedBracket": "(Interrompu)",
@@ -7452,7 +7527,12 @@
       "none": "Aucune session",
       "empty": "Aucune session",
       "delete": "Supprimer la session",
-      "new": "Nouveau"
+      "new": "Nouveau",
+      "trust": {
+        "active": "Modifications simples de cette session sans demande",
+        "paused": "Modifications simples sans demande en pause : des textes de tiers ont été lus",
+        "disable": "Désactiver"
+      }
     },
     "input": {
       "placeholder": "Pose-moi une question…",
@@ -7658,6 +7738,33 @@
         "description": {
           "empty": "Événement d'entretien"
         }
+      },
+      "autoConfirmed": {
+        "label": "Confirmé automatiquement",
+        "showPreview": "Afficher l’aperçu",
+        "hidePreview": "Masquer l’aperçu",
+        "sources": {
+          "auto_single": "Base : niveau « Modifications simples automatiques » pour ce modèle",
+          "auto_all": "Base : niveau « Toutes les modifications automatiques » pour ce modèle",
+          "auto_session": "Base : réglage de cette session (« modifications simples sans demande »)"
+        }
+      },
+      "sessionGrant": {
+        "label": "Exécuter les modifications simples de cette session sans demander",
+        "hint": "Vaut pour le modèle actuel et seulement pour les modifications d’un seul élément. Tu confirmes quand même cette modification toi-même.",
+        "instanceLimit": "Cette instance n’autorise pas les modifications automatiques.",
+        "modelChanged": "Le modèle de chat a changé. Le réglage n’a pas été appliqué.",
+        "failed": "Le réglage n’a pas pu être enregistré."
+      },
+      "autoReasons": {
+        "model_not_trusted": "La confirmation automatique n’est pas activée pour ce modèle.",
+        "instance_limit": "On te demande confirmation parce que cette instance n’autorise pas les modifications automatiques.",
+        "foreign_content": "On te demande confirmation parce que l’assistant a lu, dans cette session, des textes de tiers (par exemple issus de documents, de photos ou de cartes). Il demande donc avant chaque modification jusqu’à la fin de la session.",
+        "choice_step": "On te demande confirmation parce que l’assistant a proposé cette modification dès la première étape, avant d’avoir choisi ses outils. À cette étape, il demande toujours.",
+        "not_single_object": "On te demande confirmation parce que seules les modifications d’un seul élément s’exécutent sans demande. Les suppressions et les modifications à large portée demandent toujours.",
+        "object_limit": "On te demande confirmation parce que cette modification concerne plus de 25 éléments ou que sa portée n’est pas connue d’avance.",
+        "message_limit": "On te demande confirmation parce que 5 modifications ont déjà été exécutées automatiquement pour ce message.",
+        "unavailable": "On te demande confirmation parce que le réglage des modifications automatiques n’a pas pu être lu pour le moment."
       }
     },
     "toolCard": {

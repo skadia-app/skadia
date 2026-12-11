@@ -38,6 +38,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"chat_messages":                Export,
 	"chat_sessions":                Export,
 	"chat_user_preferences":        Export,
+	"chat_write_trust":             Export, // per-model write-trust levels; identity is a hash, the API host is not stored
 	"component_assignments":        Export,
 	"custom_map_markers":           Export,
 	"custom_maps":                  Export,
@@ -262,6 +263,7 @@ var ExportedTables = []string{
 	"chat_sessions",
 	"chat_messages",
 	"chat_user_preferences",
+	"chat_write_trust",
 	"route_photos",
 	"gear_documents",
 	"activity_tags",

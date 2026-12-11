@@ -5,6 +5,8 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/utils'
 import ToolCallCard from './ToolCallCard'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
+import ChatToolAutoConfirmed from './ChatToolAutoConfirmed'
+import type { SessionGrantChange } from './useSessionWriteTrust'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 import { renderAgentCode, type AgentCodeParams } from './agentCodes'
@@ -65,9 +67,11 @@ export function messageText(
 interface ChatMessageListProps {
   messages: StreamMessage[]
   thinking?: string | null
+  // Grants or revokes the session grant for the confirmations that offer it.
+  onSetSessionGrant?: (change: SessionGrantChange) => Promise<void>
 }
 
-export default function ChatMessageList({ messages, thinking }: ChatMessageListProps) {
+export default function ChatMessageList({ messages, thinking, onSetSessionGrant }: ChatMessageListProps) {
   const { t, i18n } = useTranslation()
   const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -80,6 +84,19 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
   }, [messages, thinking])
 
   const textOf = (msg: StreamMessage) => messageText(msg, t, i18n)
+
+  const renderConfirmation = (request: ToolConfirmRequest, key: string | number) =>
+    request.source ? (
+      <ChatToolAutoConfirmed key={key} request={request} />
+    ) : (
+      <ChatToolConfirm
+        key={key}
+        request={request}
+        onConfirmed={() => undefined}
+        onDeclined={() => undefined}
+        onSetSessionGrant={onSetSessionGrant}
+      />
+    )
 
   if (messages.length === 0 && !thinking) {
     return (
@@ -194,21 +211,8 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
             {msg.toolCalls?.map((tc, i) => (
               <ToolCallCard key={tc.id ?? i} toolName={tc.tool} args={tc.args} result={tc.result} />
             ))}
-            {msg.confirmations?.map((confirm, idx) => (
-              <ChatToolConfirm
-                key={confirm.toolCallID || idx}
-                request={confirm}
-                onConfirmed={() => undefined}
-                onDeclined={() => undefined}
-              />
-            ))}
-            {msg.confirmRequest && (
-              <ChatToolConfirm
-                request={msg.confirmRequest}
-                onConfirmed={() => undefined}
-                onDeclined={() => undefined}
-              />
-            )}
+            {msg.confirmations?.map((confirm, idx) => renderConfirmation(confirm, confirm.toolCallID || idx))}
+            {msg.confirmRequest && renderConfirmation(msg.confirmRequest, msg.confirmRequest.toolCallID)}
             {msg.role === 'assistant' ? (
               <>
                 {msg.isError &&

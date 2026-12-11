@@ -19,6 +19,7 @@ import {
   type LLMSaveResult,
 } from '@/api/llmSettings'
 import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
+import LLMWriteTrustLimit from '@/components/LLMWriteTrustLimit'
 import type { EnrichmentSettings } from '@/api/types'
 
 const ROLE_ORDER = ['tool_agent', 'document_extract', 'markdown_extract', 'vision']
@@ -456,6 +457,7 @@ export default function LLMSettingsPage() {
           })
         )}
       </div>
+      <LLMWriteTrustLimit />
       <OcrPromptsSection />
     </div>
   )
