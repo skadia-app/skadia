@@ -70,7 +70,9 @@ func (e *Engine) claimPass(ctx context.Context) {
 	}
 	var skipped []string
 	for range 10000 {
-		if e.closing.Load() || ctx.Err() != nil {
+		// A claim transaction can take up to 2×StatementTO, so the pause is
+		// checked before every claim, not once per pass.
+		if e.closing.Load() || ctx.Err() != nil || e.claimPaused() {
 			return
 		}
 		// The claim transaction does not end with the loops' context: a
@@ -279,6 +281,13 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 	if s.NextRunAt != nil {
 		e.metrics.DueLag.WithLabelValues(def.Key).Observe(max(0, now.Sub(*s.NextRunAt).Seconds()))
 	}
+	if e.claimPaused() {
+		// The heartbeat failed for FenceAfter while the claim ran: peers may
+		// judge this worker dead before fencing would stop the run, so it is
+		// not started (see endUnstartedRun).
+		e.endUnstartedRun(ctx, jobID, def.Key)
+		return claimStarted, s.ID, nil
+	}
 	params := s.Params
 	if len(params) == 0 {
 		params = []byte("{}")
@@ -295,6 +304,25 @@ func (e *Engine) claimOne(ctx context.Context, keys, skipped []string) (claimRes
 		continuesSince: continuesSince,
 	})
 	return claimStarted, s.ID, nil
+}
+
+// endUnstartedRun ends a run committed by a claim whose worker paused
+// claiming meanwhile, before it started, through the shutdown branch of
+// §4.9: the schedule is due again at once (any worker can claim it), keeps
+// its trigger and event, counts no failure and notifies nobody, and the
+// next run continues the period of this one. A failure here leaves the
+// row running on this worker for the heartbeat or the reaper to end.
+func (e *Engine) endUnstartedRun(ctx context.Context, jobID, key string) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.t.StatementTO)
+	defer cancel()
+	ok, err := e.completeRun(cctx, completion{jobID: jobID, expectedWorker: e.cfg.WorkerID, out: outcome{kind: outcomeShutdown}})
+	if err != nil {
+		slog.Warn("tasks: ending a run claimed while claiming paused failed", "job_id", jobID, "task", key, "error", err)
+		return
+	}
+	if ok {
+		slog.Warn("tasks: heartbeat lost during the claim, run not started", "job_id", jobID, "task", key)
+	}
 }
 
 // rawJSON embeds already-encoded JSON in a map marshalled by mustJSON.
