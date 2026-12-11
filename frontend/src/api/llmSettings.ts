@@ -1,3 +1,4 @@
+import type { WriteTrustLevel } from '@/api/chat'
 import { apiClient } from '@/api/client'
 
 export type LLMBackendType = 'ollama' | 'llama_server' | 'openai' | 'anthropic' | 'disabled'
@@ -56,6 +57,23 @@ export type LLMAPIKeyState = 'unchanged' | 'set' | 'clear'
 export interface LLMSaveResult {
   status: 'saved'
   warning?: string
+}
+
+export interface WriteTrustLimit {
+  // Highest write-trust level users of this instance may choose.
+  max_auto_confirm_level: WriteTrustLevel
+  default_level: WriteTrustLevel
+}
+
+export async function fetchWriteTrustLimit(): Promise<WriteTrustLimit> {
+  return apiClient<WriteTrustLimit>('/admin/llm-config/max-auto-confirm-level')
+}
+
+export async function saveWriteTrustLimit(level: WriteTrustLevel): Promise<WriteTrustLimit> {
+  return apiClient<WriteTrustLimit>('/admin/llm-config/max-auto-confirm-level', {
+    method: 'PUT',
+    body: { max_auto_confirm_level: level },
+  })
 }
 
 export async function fetchLLMConfig(): Promise<LLMSystemConfig[]> {

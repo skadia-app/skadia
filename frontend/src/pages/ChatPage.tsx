@@ -4,11 +4,21 @@ import { useClickOutside } from '@/hooks/useClickOutside'
 import { Plus, Trash2, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/lib/toast'
-import { listSessions, createSession, getMessages, deleteSession, type ChatSession, type ChatMessage } from '@/api/chat'
+import {
+  listSessions,
+  createSession,
+  getMessages,
+  deleteSession,
+  isConfirmationSource,
+  type ChatSession,
+  type ChatMessage,
+} from '@/api/chat'
 import { getToken, refreshToken, clearToken, redirectToLogin } from '@/lib/auth'
 import { API_BASE } from '@/api/client'
 import ChatMessageList, { type StreamMessage } from '@/components/chat/ChatMessageList'
 import ChatInput from '@/components/chat/ChatInput'
+import ChatSessionTrustNotice from '@/components/chat/ChatSessionTrustNotice'
+import { useSessionWriteTrust } from '@/components/chat/useSessionWriteTrust'
 import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
@@ -66,6 +76,7 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
           status: c.status,
           reason: c.reason,
           readOnly: true,
+          ...(isConfirmationSource(c.source) ? { source: c.source } : {}),
         }))
       : undefined
 
@@ -100,6 +111,10 @@ export default function ChatPage() {
   const activeSessionIdRef = useRef<string | null>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
   const skipNextSessionLoadRef = useRef<string | null>(null)
+  // A session created by the first message reads its write-trust state when the
+  // stream ends, so the read on switching to it is skipped.
+  const sessionTrust = useSessionWriteTrust(activeSessionId, skipNextSessionLoadRef)
+  const refreshSessionTrust = sessionTrust.refresh
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId
@@ -387,6 +402,10 @@ export default function ChatPage() {
               params?: Record<string, string | number>
               question?: string
               reason?: string
+              confirmation_source?: string
+              auto_confirm_reason?: string
+              session_auto_confirm_offer?: boolean
+              model_identity_hash?: string
               mode?: string
               preselected_from?: Record<string, string>
               evicted?: string[]
@@ -512,10 +531,40 @@ export default function ChatPage() {
                         expiresAtISO: evt.expires_at_iso ?? new Date(Date.now() + 5 * 60_000).toISOString(),
                         sessionID: streamSessionId,
                         status: 'pending',
+                        autoConfirmReason: evt.auto_confirm_reason,
+                        sessionAutoConfirmOffer: evt.session_auto_confirm_offer === true,
+                        modelIdentityHash: evt.model_identity_hash || undefined,
                       },
                     },
                   ]
                 })
+                break
+              }
+
+              case 'chat.tool_auto_confirmed': {
+                if (!isConfirmationSource(evt.confirmation_source)) break
+                const source = evt.confirmation_source
+                const toolCallID = evt.tool_call_id ?? generateId()
+                updateStreamMessages(prev => [
+                  ...prev,
+                  {
+                    id: generateId(),
+                    role: 'assistant',
+                    content: '',
+                    confirmRequest: {
+                      toolCallID,
+                      tool: evt.tool ?? 'unknown',
+                      preview: evt.preview,
+                      summary: evt.summary ?? t('chatPage.inline.confirmAction'),
+                      summaryParams: evt.summary_params,
+                      expiresAtISO: '',
+                      sessionID: streamSessionId,
+                      status: 'confirmed',
+                      readOnly: true,
+                      source,
+                    },
+                  },
+                ])
                 break
               }
 
@@ -655,9 +704,10 @@ export default function ChatPage() {
         if (streamAbortRef.current === controller) {
           streamAbortRef.current = null
         }
+        void refreshSessionTrust()
       }
     },
-    [activeSessionId, isStreaming, addToast, t, i18n],
+    [activeSessionId, isStreaming, addToast, t, i18n, refreshSessionTrust],
   )
 
   const activeSession = sessions.find(s => s.id === activeSessionId)
@@ -723,6 +773,12 @@ export default function ChatPage() {
           )}
         </div>
 
+        <ChatSessionTrustNotice
+          state={sessionTrust.state}
+          onDisable={() => sessionTrust.setGrant({ enabled: false })}
+          onError={() => addToast({ type: 'error', title: t('chatPage.toasts.sessionTrustFailed'), duration: 0 })}
+        />
+
         <button
           onClick={handleNewSession}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors text-neutral-700 dark:text-neutral-300 flex-shrink-0"
@@ -733,7 +789,7 @@ export default function ChatPage() {
       </div>
 
       {/* Message list */}
-      <ChatMessageList messages={messages} thinking={thinking} />
+      <ChatMessageList messages={messages} thinking={thinking} onSetSessionGrant={sessionTrust.setGrant} />
 
       {/* Input */}
       <ChatInput

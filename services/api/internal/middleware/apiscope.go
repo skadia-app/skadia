@@ -563,6 +563,8 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/admin/llm-config/{role}/eval", adminScope(ScopeAdminFull))
 	add(http.MethodDelete, "/api/v1/admin/llm-config/{role}/model-evals", adminScope(ScopeAdminFull))
 	add(http.MethodGet, "/api/v1/admin/llm-config/models", adminScope(ScopeAdminFull))
+	add(http.MethodGet, "/api/v1/admin/llm-config/max-auto-confirm-level", adminScope(ScopeAdminFull))
+	add(http.MethodPut, "/api/v1/admin/llm-config/max-auto-confirm-level", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/llm-config/models", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/llm-config/test", adminScope(ScopeAdminFull))
 	// ML system settings

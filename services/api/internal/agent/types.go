@@ -30,6 +30,14 @@ type ChatHistoryMessage struct {
 	// per step in step order. The agent replays complete steps of the last
 	// ModelProfile.ReplayTurns assistant turns.
 	ToolSteps [][]HistoryToolCall `json:"tool_steps,omitempty"`
+	// ToolCalls are all persisted tool calls of an assistant message,
+	// including calls without a step, with their public arguments; ToolSteps
+	// is a subset of them (the calls with a step). They are not sent to the
+	// model; the write-trust check reads them to find earlier third-party
+	// text. It scans ToolSteps too, so that third-party text still counts
+	// when a history source fills only ToolSteps, or fills them with other
+	// arguments than ToolCalls (model arguments versus public ones).
+	ToolCalls []HistoryToolCall `json:"-"`
 }
 
 // HistoryToolCall is a stored tool call with the arguments and the condensed
@@ -39,6 +47,9 @@ type HistoryToolCall struct {
 	Args json.RawMessage `json:"args,omitempty"`
 	// Result is empty when the call has no result (user question, abort).
 	Result string `json:"result,omitempty"`
+	// NotExecuted is set when the stored call never reached the tool
+	// runtime; its result holds no tool output.
+	NotExecuted bool `json:"not_executed,omitempty"`
 }
 
 const (
@@ -51,9 +62,13 @@ const (
 	EventToolConfirmRequest = "chat.tool_confirm_request"
 	EventToolConfirmed      = "chat.tool_confirmed"
 	EventToolDeclined       = "chat.tool_declined"
-	EventUserQuestion       = "chat.user_question"
-	EventDone               = "chat.done"
-	EventError              = "chat.error"
+	// EventToolAutoConfirmed reports a write that ran without a click under
+	// a write-trust level; it carries the summary and preview of the
+	// confirmation it replaced.
+	EventToolAutoConfirmed = "chat.tool_auto_confirmed"
+	EventUserQuestion      = "chat.user_question"
+	EventDone              = "chat.done"
+	EventError             = "chat.error"
 )
 
 // Stop reasons of chat.done. A turn that ends with chat.error, a user
@@ -89,6 +104,21 @@ type SSEEvent struct {
 	Question      string         `json:"question,omitempty"`
 	ExpiresAt     *time.Time     `json:"expires_at_iso,omitempty"`
 	Reason        string         `json:"reason,omitempty"`
+	// ConfirmationSource is the source of chat.tool_auto_confirmed
+	// (auto_single, auto_all or auto_session).
+	ConfirmationSource string `json:"confirmation_source,omitempty"`
+	// AutoConfirmReason says in chat.tool_confirm_request why the write was
+	// not confirmed automatically (AutoConfirm* reasons).
+	AutoConfirmReason string `json:"auto_confirm_reason,omitempty"`
+	// SessionAutoConfirmOffer is true in chat.tool_confirm_request when a
+	// session grant (auto_single for this chat and model) would let writes
+	// like this one run without a click.
+	SessionAutoConfirmOffer bool `json:"session_auto_confirm_offer,omitempty"`
+	// ModelIdentityHash is, in chat.tool_confirm_request, the identity hash
+	// of the tool model that asked. A session grant sends it back as
+	// expected_identity_hash, so a model switch in between is rejected.
+	// Empty when the identity is unknown; the client then offers no grant.
+	ModelIdentityHash string `json:"model_identity_hash,omitempty"`
 	// Mode, PreselectedFrom and Evicted describe the tool offer in
 	// chat.tools_loaded.
 	Mode            string            `json:"mode,omitempty"`
@@ -106,6 +136,11 @@ type SSEEvent struct {
 	ToolStep    int             `json:"-"`
 	ModelArgs   json.RawMessage `json:"-"`
 	ModelResult string          `json:"-"`
+	// NotExecuted marks a chat.tool_result of a registry call that never
+	// reached the tool runtime (tool not offered in this turn, unknown name,
+	// per-step limit). It is stored with the call, so the write-trust check
+	// of later turns does not count the call as a tool result.
+	NotExecuted bool `json:"-"`
 	// StopReason tells in chat.done why the tool loop ended
 	// (StopReasonCompleted or StopReasonHopLimit).
 	StopReason    string      `json:"stop_reason,omitempty"`
@@ -145,6 +180,11 @@ type ToolRuntimeRequest struct {
 	AllowedTools []string
 	EnforceTools bool
 	IsAdmin      bool
+	// ChoiceStep is true for calls made in the tool-choice step (first-step
+	// policy route); writes there always ask.
+	ChoiceStep bool
+	// WriteTrust is the write-trust state of the turn; nil always asks.
+	WriteTrust *WriteTrustTurn
 }
 
 type ToolRuntimeResult struct {

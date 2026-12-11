@@ -285,6 +285,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'auth-image',
     'capabilities',
     'chat-preferences',
+    'chat-write-trust',
     'llm-config',
     'user-llm-options',
     'weatherSettings',
@@ -315,6 +316,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'admin-user-library-dir',
     'admin-user-sessions',
     'admin-users',
+    'admin-write-trust-limit',
   ],
 }
 
