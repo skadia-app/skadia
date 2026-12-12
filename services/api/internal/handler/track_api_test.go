@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -160,14 +161,14 @@ func TestEditorGPSEdit_RebuildsTrackPrivacyZoneNoOpAndRemoveAll(t *testing.T) {
 	}
 
 	// Stage a 5-point high-rate track (including the spike) AND an active privacy zone covering t0.
-	if err := db.InsertTrack(ctx, activityID, []model.TrackPoint{
+	if err := db.InsertTrackWithRate(ctx, activityID, []model.TrackPoint{
 		{Lat: lat0, Lng: lng0},
 		{Lat: 47.0005, Lng: 11.0005},
 		{Lat: latSpike, Lng: lngSpike},
 		{Lat: 47.0015, Lng: 11.0015},
 		{Lat: lat2, Lng: lng2},
-	}); err != nil {
-		t.Fatalf("InsertTrack: %v", err)
+	}, true); err != nil {
+		t.Fatalf("InsertTrackWithRate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
@@ -237,14 +238,17 @@ func TestEditorGPSEdit_RebuildsTrackPrivacyZoneNoOpAndRemoveAll(t *testing.T) {
 
 	// Verify track_public was recomputed (non-NULL and does NOT contain the 47.5 spike or start point inside privacy zone).
 	var maxPublicLat float64
-	var startInsidePublic bool
+	var startInsidePublic, highRate bool
 	if err := pool.QueryRow(ctx, `
-		SELECT ST_YMax(track_public),
+		SELECT is_high_rate, ST_YMax(track_public),
 		       ST_DWithin(track_public::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, 50)
 		FROM activity_tracks
 		WHERE activity_id = $1 AND track_public IS NOT NULL
-	`, activityID, lng0, lat0).Scan(&maxPublicLat, &startInsidePublic); err != nil {
+	`, activityID, lng0, lat0).Scan(&highRate, &maxPublicLat, &startInsidePublic); err != nil {
 		t.Fatalf("query track_public after GPS edit: %v", err)
+	}
+	if highRate {
+		t.Fatal("track still marked high-rate after editing both bursts")
 	}
 	if maxPublicLat > 47.01 {
 		t.Fatalf("stale spike leaked into track_public: ST_YMax=%.4f", maxPublicLat)
@@ -378,5 +382,87 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_points WHERE activity_id = $1`, actHighRate).Scan(&hmPoints)
 	if !isEmpty || hmLines != 0 || hmPoints != 0 {
 		t.Fatalf("fully masked track: isEmpty=%v hmLines=%d hmPoints=%d, want true, 0, 0", isEmpty, hmLines, hmPoints)
+	}
+}
+
+func TestEditorGPSEdit_PreservesHighRateOutsideEditedIntervals(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+	user := insertDedupTestUser(t, ctx, pool)
+	base := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)
+	// The first and last bursts carry more precision than the map response.
+	track := []model.TrackPoint{
+		{Lat: 40, Lng: 10}, {Lat: 40.0000912345, Lng: 10.0000034567},
+		{Lat: 40.0002, Lng: 10}, {Lat: 40.0003, Lng: 10.0001},
+		{Lat: 40.0004, Lng: 10.0002}, {Lat: 40.0005, Lng: 10.0001},
+		{Lat: 40.0006, Lng: 10}, {Lat: 40.0007111111, Lng: 10.0000001234},
+		{Lat: 40.0008, Lng: 10},
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+		VALUES ($1, 'Synthetic zone', 'circle', ST_SetSRID(ST_MakePoint(10, 40), 4326), 25, true)`, user); err != nil {
+		t.Fatal(err)
+	}
+	for i, method := range []string{"remove", "interpolate"} {
+		t.Run(method, func(t *testing.T) {
+			start := base.Add(time.Duration(i) * time.Hour)
+			var id string
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO activities (user_id, sport_type, has_gps, started_at, ended_at, elapsed_time_s)
+				VALUES ($1, 'cycling', true, $2, $3, 4) RETURNING id`,
+				user, start, start.Add(4*time.Second)).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			var streams []model.StreamPoint
+			for i := 0; i < len(track); i += 2 {
+				streams = append(streams, model.StreamPoint{Time: start.Add(time.Duration(i/2) * time.Second), Lat: &track[i].Lat, Lng: &track[i].Lng})
+			}
+			if err := db.InsertStreams(ctx, id, streams); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.InsertTrackWithRate(ctx, id, track, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.ComputeTrackPublic(ctx, id, user); err != nil {
+				t.Fatal(err)
+			}
+			edit := editor.Edit{Type: editor.EditTypeGPSOutlierSmooth, Method: method, Timestamps: []string{streams[2].Time.Format(time.RFC3339)}}
+			draft := &editor.EditSidecar{Edits: []editor.Edit{edit}}
+			// Failure to resolve the track owner for masking must also roll
+			// back the stream edit, leaving it available for a valid retry.
+			if err := h.applySidecarEdits(ctx, id, uuid.NewString(), draft); err == nil {
+				t.Fatal("GPS edit accepted a foreign owner")
+			}
+			if err := h.applySidecarEdits(ctx, id, user, draft); err != nil {
+				t.Fatal(err)
+			}
+			want := append([]model.TrackPoint{}, track[:3]...)
+			if method == "interpolate" {
+				want = append(want, model.TrackPoint{Lat: (track[2].Lat + track[6].Lat) / 2, Lng: 10})
+			}
+			want = append(want, track[6:]...)
+			wkb, err := geo.MarshalEWKB(geo.LineStringFromLatLng(want, func(p model.TrackPoint) (float64, float64) {
+				return p.Lat, p.Lng
+			}), 4326)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var highRate, exact, masked, heatmapOK bool
+			var count int
+			if err := pool.QueryRow(ctx, `
+				SELECT is_high_rate, point_count, ST_AsEWKB(track_full) = $2,
+					track_public IS NOT NULL AND NOT ST_IsEmpty(track_public)
+					AND ST_YMin(track_public) > 40.0001 AND ST_XMax(track_public) < 10.00001,
+					(SELECT count(*) > 0 AND bool_and(ST_YMin(geom) > 40.0001 AND ST_XMax(geom) < 10.00001)
+					 FROM heatmap_lines WHERE activity_id = $1)
+				FROM activity_tracks WHERE activity_id = $1`, id, wkb).Scan(&highRate, &count, &exact, &masked, &heatmapOK); err != nil {
+				t.Fatal(err)
+			}
+			if !highRate || count != len(want) || !exact || !masked || !heatmapOK {
+				t.Fatalf("highRate=%t count=%d (want %d) exact=%t masked=%t heatmapOK=%t", highRate, count, len(want), exact, masked, heatmapOK)
+			}
+		})
 	}
 }
