@@ -2,13 +2,50 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 )
+
+func TestRecomputeMultisportLegUsesSessionHash(t *testing.T) {
+	ctx := t.Context()
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	fs := reimportTestShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}}
+	h.ShadowFS = fs
+	userID := insertTestUser(t, pool)
+	raw := encodeReprocessProfiles(t, []typedef.SubSport{typedef.SubSportMountain, typedef.SubSportEBikeFitness}, typedef.SportCycling, typedef.SportCycling)
+	hash := fmt.Sprintf("%x", sha256.Sum256(raw))
+	parentID := insertOriginalFileTestActivity(t, ctx, h, fs, userID, "multisport", "fit", raw)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET file_hash=$2 WHERE id=$1`, parentID, hash); err != nil {
+		t.Fatal(err)
+	}
+	var childID string
+	if err := pool.QueryRow(ctx, `INSERT INTO activities(user_id,parent_id,sport_type,file_hash,started_at)
+		VALUES($1,$2,'cycling',$3,$4) RETURNING id`, userID, parentID, importer.MultisportSessionHash(hash, 1), reprocessFITStart).Scan(&childID); err != nil {
+		t.Fatal(err)
+	}
+	info, leg, err := h.loadMultisportLeg(ctx, userID, childID)
+	if err != nil || !leg.IsElectric || leg.ElapsedTimeS != 1200 || leg.DistanceM != 6000 || info.FileID != "" {
+		t.Fatalf("expected the second session alone: %v", err)
+	}
+	if _, _, err := h.loadMultisportLeg(ctx, uuid.NewString(), childID); !errors.Is(err, errNoOriginalFile) {
+		t.Fatalf("wrong owner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET file_hash='missing-session' WHERE id=$1`, childID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.loadMultisportLeg(ctx, userID, childID); !errors.Is(err, errReprocessParse) {
+		t.Fatalf("missing leg should fail: %v", err)
+	}
+}
 
 // syntheticFITHead is a 14-byte FIT header followed by a few payload bytes.
 var syntheticFITHead = []byte{14, 0x10, 0x00, 0x08, 0x10, 0x00, 0x00, 0x00, '.', 'F', 'I', 'T', 0x12, 0x34, 0x40, 0x00}

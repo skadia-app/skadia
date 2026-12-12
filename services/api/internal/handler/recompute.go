@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -118,9 +120,20 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 
 		go func() {
 			ctx := context.Background()
+			failures := 0
+			defer func() {
+				message := ""
+				if failures > 0 {
+					message = fmt.Sprintf("Multisport recompute failed in %d step(s).", failures)
+				}
+				if err := h.DB.CompleteBackgroundJob(ctx, jobID, failures > 0, message); err != nil {
+					slog.Error("complete multisport recompute", "error", err)
+				}
+			}()
 			if scopeFlags.autoTitleOnly() {
 				_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Multisport")
 				if err := enrichment.RunAutoTitle(ctx, h.DB, userID, parentID); err != nil {
+					failures++
 					slog.Error("reprocess multisport: parent auto title failed", "parent_id", parentID, "error", err)
 				} else {
 					h.refreshActivityFilePathBestEffort(ctx, userID, parentID, "")
@@ -129,13 +142,13 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 				for i, child := range children {
 					_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
 					if err := enrichment.RunAutoTitle(ctx, h.DB, child.UserID, child.ID); err != nil {
+						failures++
 						slog.Error("reprocess multisport: child auto title failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 					} else {
 						h.refreshActivityFilePathBestEffort(ctx, child.UserID, child.ID, "")
 					}
 					_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+2))
 				}
-				_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 				slog.Info("reprocess multisport: auto title done", "id", parentID, "children", len(children))
 				return
 			}
@@ -143,6 +156,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 				_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
 				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i))
 				if err := h.reprocessActivity(ctx, child.ID, child.UserID, scope, 0, false, nil); err != nil {
+					failures++
 					slog.Error("reprocess multisport: child failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 					// Continue with remaining children — one failure must not abort the whole job.
 				}
@@ -150,16 +164,17 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 			_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
 			if aggrErr := h.DB.AggregateParentMetrics(ctx, parentID); aggrErr != nil {
+				failures++
 				slog.Warn("reprocess multisport: aggregate failed", "id", parentID, "error", aggrErr)
 			}
 			if scopeFlags.doAutoTitle {
 				if err := enrichment.RunAutoTitle(ctx, h.DB, userID, parentID); err != nil {
+					failures++
 					slog.Error("reprocess multisport: parent auto title failed", "parent_id", parentID, "error", err)
 				} else {
 					h.refreshActivityFilePathBestEffort(ctx, userID, parentID, "")
 				}
 			}
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 			slog.Info("reprocess multisport: done", "id", parentID, "children", len(children))
 		}()
 
@@ -725,6 +740,55 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 	return info, fileBytes, nil
 }
 
+// loadMultisportLeg reads the parent original without ever exposing it as
+// the child's file. A missing or changed session identity is a hard failure
+// before any stored streams, metrics or laps are replaced.
+func (h *Handler) loadMultisportLeg(ctx context.Context, userID, childID string) (*database.ReprocessInfo, *model.ActivityData, error) {
+	fileID, filename, parentHash, childHash, err := h.DB.MultisportLegOriginal(ctx, userID, childID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, childID)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve multisport original: %w", err)
+	}
+	if h.ShadowFS == nil {
+		return nil, nil, fmt.Errorf("no storage available for multisport original")
+	}
+	info, err := h.DB.GetActivityReprocessInfo(ctx, childID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info == nil || info.UserID != userID || info.FileID != "" {
+		return nil, nil, fmt.Errorf("multisport leg changed during recompute")
+	}
+	rc, err := h.ShadowFS.Get(ctx, userID, fileID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open multisport original: %w", err)
+	}
+	defer rc.Close()
+	raw, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read multisport original: %w", err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != parentHash {
+		return nil, nil, fmt.Errorf("%w: multisport original hash mismatch", errReprocessParse)
+	}
+	legs, err := fitimport.ParseMultiSessionFIT(raw, filename)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: parse multisport original: %w", errReprocessParse, err)
+	}
+	if len(legs) >= 2 {
+		for i, leg := range legs {
+			if importer.MultisportSessionHash(parentHash, i) == childHash {
+				info.FileFormat = "fit"
+				leg.FileHash = childHash
+				return info, leg, nil
+			}
+		}
+	}
+	return nil, nil, fmt.Errorf("%w: no matching multisport session", errReprocessParse)
+}
+
 // reprocessActivity is the shared core logic: download -> parse -> selectively replace data.
 // scope controls which categories to reprocess (nil = all):
 //
@@ -803,17 +867,23 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 
 	// 1.+2. Load reprocess info (format, manual sport flag, file_id) and the
 	// original file via ShadowFS.
+	var data *model.ActivityData
 	info, fileBytes, err := h.loadOriginalActivityFile(ctx, activityID)
+	if errors.Is(err, errNoOriginalFile) {
+		info, data, err = h.loadMultisportLeg(ctx, userID, activityID)
+	}
 	if err != nil {
 		return err
 	}
 
-	// 3. Re-parse the file.
-	var data *model.ActivityData
+	// 3. Re-parse a standalone original. The shared FIT has already
+	// been resolved to one leg.
 	var fromSidecar bool
 	switch info.FileFormat {
 	case "fit", "gpx", "tcx":
-		data, err = parseOriginalStreams(info, fileBytes)
+		if data == nil {
+			data, err = parseOriginalStreams(info, fileBytes)
+		}
 	case "manual", "strava_csv":
 		fromSidecar = true
 		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
@@ -1435,13 +1505,11 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	return nil
 }
 
-// parseFITForReprocess parses an original FIT file the way the import does: a
-// multi-session file whose sessions share one sport is imported as one merged
-// activity (ParseMultiSessionFIT), so its re-parse must merge the sessions too
-// instead of keeping only the first session's totals. Files the import splits
-// into several activities (multisport) keep the single-session parse.
+// parseFITForReprocess keeps the totals of previously merged activities,
+// including legacy same-sport files with several profiles. For a file
+// spanning multiple sports, retain the existing single-session fallback.
 func parseFITForReprocess(raw []byte, filename string) (*model.ActivityData, error) {
-	if activities, err := fitimport.ParseMultiSessionFIT(raw, filename); err == nil && len(activities) == 1 {
+	if activities, err := fitimport.ParseMultiSessionFITForReprocess(raw, filename); err == nil && len(activities) == 1 {
 		return activities[0], nil
 	}
 	return fitimport.ParseFIT(bytes.NewReader(raw), filename)

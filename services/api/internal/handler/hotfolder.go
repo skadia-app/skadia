@@ -118,8 +118,12 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 
 	// 9. For FIT files: try multi-session parsing
+	var data *model.ActivityData
 	if format == "fit" {
 		sessions, multiErr := fitimport.ParseMultiSessionFIT(decompressed, filename)
+		if multiErr == nil && len(sessions) == 1 {
+			data = sessions[0]
+		}
 		if multiErr == nil && len(sessions) >= 2 {
 			rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
 				UserID:      userID,
@@ -149,6 +153,10 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 				tracker.Error(ctx, importErr)
 				return importErr
 			}
+			if msResult.Status == "skipped" {
+				tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
+				return nil
+			}
 			slog.Info("hotfolder: multisport activity processed",
 				"parent_id", msResult.ParentID,
 				"children", len(msResult.Children),
@@ -166,10 +174,12 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 
 	// 10. Single-session parsing
-	var data *model.ActivityData
+
 	switch format {
 	case "fit":
-		data, err = fitimport.ParseFIT(bytes.NewReader(decompressed), filename)
+		if data == nil {
+			data, err = fitimport.ParseFIT(bytes.NewReader(decompressed), filename)
+		}
 	case "gpx":
 		data, err = gpximport.ParseGPX(bytes.NewReader(decompressed), filename)
 	case "tcx":
@@ -233,7 +243,8 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			return importErr
 		}
 		if err := h.ImportService.PostProcess(ctx, userID, result.ActivityID, data, rec.ID, format, filename); err != nil {
-			slog.Warn("hotfolder: PostProcess failed", "id", result.ActivityID, "file", filename, "error", err)
+			tracker.Error(ctx, err)
+			return fmt.Errorf("post-process activity: %w", err)
 		}
 		// Delete source file after successful import
 		if removeErr := os.Remove(filePath); removeErr != nil {

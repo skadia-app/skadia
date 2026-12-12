@@ -10,48 +10,31 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// TestAllSameSport_True — alle gleiche Sportart
-func TestAllSameSport_True(t *testing.T) {
-	sports := []typedef.Sport{typedef.SportCycling, typedef.SportCycling}
-	if !allSameSport(sports) {
-		t.Error("expected true for two cycling sessions")
+func TestCanMergeSessions(t *testing.T) {
+	session := func(sport typedef.Sport) proto.Message {
+		s := mesgdef.NewSession(nil)
+		s.Sport = sport
+		return s.ToMesg(nil)
 	}
-}
-
-// TestAllSameSport_False — unterschiedliche Sportarten
-func TestAllSameSport_False(t *testing.T) {
-	sports := []typedef.Sport{typedef.SportCycling, typedef.SportRunning}
-	if allSameSport(sports) {
-		t.Error("expected false for cycling + running")
-	}
-}
-
-// TestAllSameSport_Empty — leere Liste → false
-func TestAllSameSport_Empty(t *testing.T) {
-	if allSameSport(nil) {
-		t.Error("expected false for empty slice")
-	}
-}
-
-// TestAllSameSport_Single — Einzelelement → true
-func TestAllSameSport_Single(t *testing.T) {
-	sports := []typedef.Sport{typedef.SportRunning}
-	if !allSameSport(sports) {
-		t.Error("expected true for single element")
-	}
-}
-
-// TestAllSameSport_TriathlonSports — Triathlon-Mix → false
-func TestAllSameSport_TriathlonSports(t *testing.T) {
-	sports := []typedef.Sport{
-		typedef.SportSwimming,
-		typedef.SportTransition,
-		typedef.SportCycling,
-		typedef.SportTransition,
-		typedef.SportRunning,
-	}
-	if allSameSport(sports) {
-		t.Error("expected false for triathlon mix")
+	summary := session(typedef.SportMultisport)
+	cycle := session(typedef.SportCycling)
+	run := session(typedef.SportRunning)
+	for _, tc := range []struct {
+		name     string
+		messages []proto.Message
+		merge    bool
+	}{
+		{"empty", nil, false},
+		{"single", []proto.Message{cycle}, false},
+		{"summary and single", []proto.Message{summary, cycle}, false},
+		{"identical", []proto.Message{cycle, cycle}, true},
+		{"identical with summary", []proto.Message{cycle, cycle, summary}, true},
+		{"different", []proto.Message{cycle, run}, false},
+		{"triathlon", []proto.Message{session(typedef.SportSwimming), session(typedef.SportTransition), cycle, session(typedef.SportTransition), run}, false},
+	} {
+		if got := canMergeSessions(tc.messages, false); got != tc.merge {
+			t.Errorf("%s: canMergeSessions = %v, want %v", tc.name, got, tc.merge)
+		}
 	}
 }
 

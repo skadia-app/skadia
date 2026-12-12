@@ -18,6 +18,11 @@ var reprocessFITStart = time.Date(2021, 3, 7, 9, 0, 0, 0, time.UTC)
 // every 10 s over 40 minutes and one 20-minute session per sport, back to back.
 func encodeReprocessFIT(t *testing.T, sports ...typedef.Sport) []byte {
 	t.Helper()
+	return encodeReprocessProfiles(t, nil, sports...)
+}
+
+func encodeReprocessProfiles(t *testing.T, profiles []typedef.SubSport, sports ...typedef.Sport) []byte {
+	t.Helper()
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
 	fileID.Manufacturer = typedef.ManufacturerDevelopment
@@ -35,6 +40,9 @@ func encodeReprocessFIT(t *testing.T, sports ...typedef.Sport) []byte {
 		s.StartTime = reprocessFITStart.Add(time.Duration(i) * 20 * time.Minute)
 		s.Timestamp = s.StartTime.Add(20 * time.Minute)
 		s.Sport = sp
+		if i < len(profiles) {
+			s.SubSport = profiles[i]
+		}
 		s.TotalElapsedTime = uint32((20 * time.Minute).Milliseconds())
 		s.TotalTimerTime = uint32((20 * time.Minute).Milliseconds())
 		s.TotalDistance = 600000 // 6 km
@@ -63,6 +71,19 @@ func TestParseFITForReprocessMergesSameSportSessions(t *testing.T) {
 	}
 	if want := reprocessFITStart.Add(40 * time.Minute); !data.EndedAt.Equal(want) {
 		t.Errorf("EndedAt = %v, want %v", data.EndedAt, want)
+	}
+}
+
+func TestParseFITForReprocessPreservesLegacyMergedProfiles(t *testing.T) {
+	raw := encodeReprocessProfiles(t, []typedef.SubSport{typedef.SubSportMountain, typedef.SubSportEBikeFitness},
+		typedef.SportCycling, typedef.SportCycling)
+	got, err := parseFITForReprocess(raw, "profiles.fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ElapsedTimeS != 2400 || got.DistanceM != 12000 || got.SubType != "mountain" || got.IsElectric {
+		t.Errorf("legacy activity changed: elapsed=%d distance=%v subtype=%q electric=%v",
+			got.ElapsedTimeS, got.DistanceM, got.SubType, got.IsElectric)
 	}
 }
 

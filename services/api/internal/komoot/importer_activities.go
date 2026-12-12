@@ -136,7 +136,61 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		hashStr := hex.EncodeToString(sum[:])
 		tracker.SetFileHash(ctx, hashStr)
 
-		data, platformMapping, platformMapped := activityDataFromKomootTour(tour, fileBytes, format, p.UserID)
+		var sessions []*model.ActivityData
+		if format == "fit" {
+			filename := fmt.Sprintf("%d.%s", tour.ID, format)
+			sessions, err = fitimport.ParseMultiSessionFIT(fileBytes, filename)
+			if err != nil {
+				sessions = nil
+			}
+			if len(sessions) > 1 {
+				var fileID string
+				if p.ShadowFS != nil {
+					rec, putErr := p.ShadowFS.Put(ctx, shadowfs.FileEntry{
+						UserID: p.UserID, FileType: "activity", ContentType: "application/octet-stream", FileName: filename,
+						SizeBytes: int64(len(fileBytes)), FileHash: hashStr,
+						Tags: shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "komoot", sessions)),
+					}, bytes.NewReader(fileBytes))
+					if putErr != nil {
+						tracker.Error(ctx, putErr)
+						result.Errors = append(result.Errors, putErr.Error())
+						continue
+					}
+					fileID = rec.ID
+				}
+				ms, msErr := p.ImportService.ProcessMultisport(ctx, p.UserID, sessions, fileBytes, hashStr, fileID, format, filename,
+					importer.ImportMetadata{KomootTourID: tour.ID, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy})
+				if msErr != nil {
+					tracker.Error(ctx, msErr)
+					result.Errors = append(result.Errors, msErr.Error())
+					continue
+				}
+				result.TourActivityMap[tour.ID] = ms.ParentID
+				if ms.Status == "skipped" {
+					tracker.Skipped(ctx, "duplicate", &ms.ParentID)
+					result.Skipped++
+				} else {
+					tracker.Completed(ctx, ms.ParentID)
+					for _, child := range ms.Children {
+						if child.Status == "created" {
+							result.Imported++
+						} else {
+							result.Skipped++
+						}
+					}
+				}
+				continue
+			}
+		}
+		var data *model.ActivityData
+		var platformMapping SportMapping
+		var platformMapped bool
+		if len(sessions) == 1 {
+			data = sessions[0]
+			platformMapping, platformMapped = normalizedKomootSportMappingWithRecorder(tour.Sport, importmetrics.RecordUnmappedSport, "user_id", p.UserID, "tour_id", tour.ID)
+		} else {
+			data, platformMapping, platformMapped = activityDataFromKomootTourWithRecorder(tour, fileBytes, format, p.UserID, importmetrics.RecordUnmappedSport)
+		}
 
 		var conflictPlatformSnapshot komootSportConflictSnapshot
 		var conflictFileSnapshot komootSportConflictSnapshot
@@ -207,7 +261,9 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 
 		if actResult.Status != "created" && actResult.ShouldPostProcess() {
 			if postErr := p.ImportService.PostProcess(ctx, p.UserID, actResult.ActivityID, data, "", format, fmt.Sprintf("%d.%s", tour.ID, format)); postErr != nil {
-				slog.Warn("komoot activities: PostProcess failed (enriched/replaced)", "tour_id", tour.ID, "error", postErr)
+				tracker.Error(ctx, postErr)
+				result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
+				continue
 			}
 			result.Skipped++ // stats: not newly created
 			tracker.Completed(ctx, actResult.ActivityID)
@@ -256,7 +312,9 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 
 		// PostProcess handles file info, streams, track, heatmap, laps, segment matching, Stage 1 etc.
 		if err := p.ImportService.PostProcess(ctx, p.UserID, activityID, data, fileID, format, fmt.Sprintf("%d.%s", tour.ID, format)); err != nil {
-			slog.Warn("komoot activities: PostProcess failed", "tour_id", tour.ID, "activity_id", activityID, "error", err)
+			tracker.Error(ctx, err)
+			result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, err))
+			continue
 		}
 
 		tracker.Completed(ctx, activityID)
@@ -269,10 +327,6 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		"errors", len(result.Errors),
 	)
 	return result, nil
-}
-
-func activityDataFromKomootTour(tour Tour, fileBytes []byte, format, userID string) (*model.ActivityData, SportMapping, bool) {
-	return activityDataFromKomootTourWithRecorder(tour, fileBytes, format, userID, importmetrics.RecordUnmappedSport)
 }
 
 func activityDataFromKomootTourWithRecorder(tour Tour, fileBytes []byte, format, userID string, recordUnmappedSport func(importmetrics.Source)) (*model.ActivityData, SportMapping, bool) {

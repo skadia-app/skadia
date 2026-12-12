@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -17,26 +19,123 @@ func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) e
 		INSERT INTO activities (
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
-			visibility, enrichment_status
+			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, 'private', 'complete')`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, 'private', 'complete', $12, $13, $14)`,
 		act.ID, act.UserID, act.SportType, act.SubType, act.Title, act.StartedAt, act.FileHash,
-		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS)
+		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID)
 	return err
 }
 
-// FindMultisportParentByHash checks if a multisport parent with the given file_hash exists.
-// Returns the parent's activity ID if found, empty string otherwise.
-func (db *DB) FindMultisportParentByHash(ctx context.Context, userID, fileHash string) (string, error) {
-	var id string
-	err := db.Pool.QueryRow(ctx, `
-		SELECT id FROM activities
-			WHERE user_id = $1 AND file_hash = $2 AND sport_type = 'multisport'
-		LIMIT 1`, userID, fileHash).Scan(&id)
-	if err != nil {
-		return "", nil // not found is not an error
+// AcquireMultisportImportLock serializes a recording's hash and platform
+// identities across replicas. Small pools cannot spare another connection
+// while a child holds its own postprocess lock and performs queries.
+func (db *DB) AcquireMultisportImportLock(ctx context.Context, userID string) (func(), error) {
+	key := "!multisport:" + userID
+	cfg := db.Pool.Config()
+	if cfg.MaxConns >= 40 {
+		return db.AcquireActivityPostProcessLock(ctx, key)
 	}
-	return id, nil
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
+	if err != nil {
+		return nil, err
+	}
+	closeConn := func() { _ = conn.Close(context.Background()) }
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('activity_postprocess:' || $1, 0))`, key); err != nil {
+		closeConn()
+		return nil, err
+	}
+	return closeConn, nil
+}
+
+// FindMultisportRecording resolves an original even if an older importer
+// merged it into one activity, or attached its platform ID to a leg.
+func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity) (*model.Activity, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT DISTINCT COALESCE(p.id, a.id)
+		FROM activities a
+		LEFT JOIN activities p ON p.id = a.parent_id AND p.user_id = a.user_id AND p.sport_type = 'multisport'
+		WHERE a.user_id = $1 AND (a.file_hash = $2 OR a.garmin_activity_id = $3
+		    OR a.strava_activity_id = $4 OR a.komoot_tour_id = $5)`,
+		key.UserID, key.FileHash, key.GarminActivityID, key.StravaActivityID, key.KomootTourID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	if len(ids) != 1 {
+		return nil, fmt.Errorf("file and platform identifiers match different recordings")
+	}
+	return db.GetActivity(ctx, ids[0])
+}
+
+// BackfillRecordingIDs keeps identifiers already attached to a legacy leg
+// and lets uniqueness violations from unrelated activities reach the caller.
+func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Activity) error {
+	if key.GarminActivityID == nil && key.StravaActivityID == nil && key.KomootTourID == nil {
+		return nil
+	}
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE activities a SET
+		    garmin_activity_id = COALESCE(a.garmin_activity_id, CASE WHEN NOT EXISTS (
+		        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.garmin_activity_id = $3) THEN $3 END),
+		    strava_activity_id = COALESCE(a.strava_activity_id, CASE WHEN NOT EXISTS (
+		        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.strava_activity_id = $4) THEN $4 END),
+		    komoot_tour_id = COALESCE(a.komoot_tour_id, CASE WHEN NOT EXISTS (
+		        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.komoot_tour_id = $5) THEN $5 END)
+		WHERE a.user_id = $1 AND a.id = $2`, key.UserID, id, key.GarminActivityID, key.StravaActivityID, key.KomootTourID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// ReplaceMultisportOriginal changes the parent original and its derived
+// session identities together. A concurrent change to any leg aborts the swap.
+func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activity, fileHash, fileID, format, filename string, oldHashes, newHashes []string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE activities SET file_hash = $4, file_id = NULLIF($5, '')::uuid,
+			    original_file_format = $6, original_filename = $7
+			WHERE user_id = $1 AND id = $2 AND file_hash = $3 AND sport_type = 'multisport'`,
+			parent.UserID, parent.ID, parent.FileHash, fileHash, fileID, format, filename)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("multisport recording changed during replacement")
+		}
+		tag, err = tx.Exec(ctx, `
+			UPDATE activities a SET file_hash = h.new_hash
+			FROM unnest($3::text[], $4::text[]) h(old_hash, new_hash)
+			WHERE a.user_id = $1 AND a.parent_id = $2 AND a.file_hash = h.old_hash`,
+			parent.UserID, parent.ID, oldHashes, newHashes)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(len(oldHashes)) {
+			return fmt.Errorf("multisport legs changed during replacement")
+		}
+		return nil
+	})
+}
+
+// MultisportLegOriginal finds the stored FIT shared by an imported leg.
+// Manually grouped activities keep their individual originals.
+func (db *DB) MultisportLegOriginal(ctx context.Context, userID, childID string) (fileID, filename, parentHash, childHash string, err error) {
+	err = db.Pool.QueryRow(ctx, `
+		SELECT p.file_id, COALESCE(p.original_filename, ''), p.file_hash, c.file_hash
+		FROM activities c JOIN activities p ON p.id = c.parent_id AND p.user_id = c.user_id
+		WHERE c.user_id = $1 AND c.id = $2 AND c.file_id IS NULL AND p.sport_type = 'multisport'
+		    AND p.file_id IS NOT NULL AND p.file_hash IS NOT NULL AND c.file_hash IS NOT NULL
+		    AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = c.id)`,
+		userID, childID).Scan(&fileID, &filename, &parentHash, &childHash)
+	return
 }
 
 // InsertActivityWithParent inserts an activity and links it to a multisport parent.
@@ -297,7 +396,7 @@ func (db *DB) GetChildActivities(ctx context.Context, parentID string) ([]model.
 		       COALESCE(a.tags, '{}'),
 		       a.file_hash, a.file_id, a.original_filename, a.original_file_format
 		FROM activities a
-		WHERE a.parent_id = $1
+		WHERE a.parent_id = $1 AND a.user_id = (SELECT user_id FROM activities WHERE id = $1)
 		ORDER BY a.started_at`, parentID)
 	if err != nil {
 		return nil, fmt.Errorf("get child activities: %w", err)
@@ -362,19 +461,22 @@ func (db *DB) SetActivitiesParent(ctx context.Context, userID string, activityID
 
 // AggregateParentMetrics updates a parent activity's metrics by summing its children's values.
 func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) error {
-	_, err := db.Pool.Exec(ctx, `
-		UPDATE activities SET
-				elapsed_time_s  = (SELECT SUM(elapsed_time_s)   FROM activities WHERE parent_id = $1),
-				moving_time_s   = (SELECT SUM(moving_time_s)    FROM activities WHERE parent_id = $1),
-				distance_m      = (SELECT SUM(distance_m)       FROM activities WHERE parent_id = $1),
-				elevation_gain_m = (SELECT SUM(elevation_gain_m) FROM activities WHERE parent_id = $1),
-				elevation_loss_m = (SELECT SUM(elevation_loss_m) FROM activities WHERE parent_id = $1),
-				total_calories  = (SELECT SUM(total_calories)   FROM activities WHERE parent_id = $1),
-				is_indoor = COALESCE((SELECT BOOL_AND(is_indoor) FROM activities WHERE parent_id = $1), false),
-				is_electric = COALESCE((SELECT BOOL_OR(is_electric) FROM activities WHERE parent_id = $1), false),
-				is_virtual = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1), false),
-				exclude_from_heatmap = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1), false),
-				has_gps = COALESCE((SELECT BOOL_OR(has_gps) FROM activities WHERE parent_id = $1), false)
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE activities parent SET
+				elapsed_time_s  = (SELECT SUM(elapsed_time_s)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
+				moving_time_s   = (SELECT SUM(moving_time_s)    FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
+				distance_m      = (SELECT SUM(distance_m)       FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
+				elevation_gain_m = (SELECT SUM(elevation_gain_m) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
+				elevation_loss_m = (SELECT SUM(elevation_loss_m) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
+				total_calories  = (SELECT SUM(total_calories)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
+				is_indoor = COALESCE((SELECT BOOL_AND(is_indoor) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
+				is_electric = COALESCE((SELECT BOOL_OR(is_electric) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
+				is_virtual = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
+				exclude_from_heatmap = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
+				has_gps = COALESCE((SELECT BOOL_OR(has_gps) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false)
 		WHERE id = $1`, parentID)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
 	return err
 }

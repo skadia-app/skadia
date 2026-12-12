@@ -3,26 +3,39 @@ package importer
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
-// MultisportResult is returned by ProcessMultisport.
+// MultisportResult describes the recording as a whole. ParentID may identify
+// an unsplit activity imported before profile changes produced separate legs.
 type MultisportResult struct {
 	ParentID      string
 	ParentCreated bool
+	Status        string
 	Children      []*ActivityResult
 }
 
-// ProcessMultisport handles multi-session FIT files (e.g. triathlons).
-// It creates a multisport parent (if not already present via file hash dedup),
-// then routes each child session through ProcessActivity + PostProcess.
-// Each child gets an individual file hash: SHA256(originalHash + ":" + sessionIndex).
+// MultisportSessionHash identifies a leg by its position in the parsed FIT,
+// independent of its mutable sport, title and start time.
+func MultisportSessionHash(fileHash string, index int) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d", fileHash, index)))
+}
+
+// Bound the extra connections held for recording locks. The child processing
+// pool has its own independent limit and must not wait on this semaphore.
+var multisportSlots = make(chan struct{}, maxConcurrentPostProcess)
+
+// ProcessMultisport resolves file and platform identity before processing any
+// leg. A platform ID describes the complete recording, never a single leg.
 func (s *Service) ProcessMultisport(
 	ctx context.Context,
 	userID string,
@@ -34,91 +47,236 @@ func (s *Service) ProcessMultisport(
 	filename string,
 	meta ImportMetadata,
 ) (*MultisportResult, error) {
-	if len(sessions) < 2 {
-		return nil, fmt.Errorf("ProcessMultisport requires >= 2 sessions, got %d", len(sessions))
+	if len(sessions) < 2 || fileHash == "" {
+		return nil, fmt.Errorf("multisport import requires a file hash and at least two sessions")
+	}
+	for i, leg := range sessions {
+		if leg == nil || leg.SportType == "multisport" {
+			return nil, fmt.Errorf("invalid multisport session %d", i+1)
+		}
+		if err := normalizeImportedActivitySport(leg); err != nil {
+			return nil, fmt.Errorf("multisport session %d: %w", i+1, err)
+		}
 	}
 
-	result := &MultisportResult{}
-
-	// 1. Parent dedup: check if multisport parent with this file hash already exists
-	parentID, err := s.DB.FindMultisportParentByHash(ctx, userID, fileHash)
+	// A hash and a platform ID can arrive independently. Serialize per
+	// owner across replicas, taking this key before any child UUID lock.
+	select {
+	case multisportSlots <- struct{}{}:
+		defer func() { <-multisportSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	unlock, err := s.DB.AcquireMultisportImportLock(ctx, userID)
 	if err != nil {
-		slog.Warn("multisport parent lookup failed", "err", err)
+		return nil, err
 	}
+	defer unlock()
 
-	if parentID != "" {
-		// Parent already exists (re-import of same file)
-		result.ParentID = parentID
-		result.ParentCreated = false
-		// Link the stored original (with its format and filename) on the parent when ShadowFS is in use
-		if s.ShadowFS != nil && fileID != "" {
-			if execErr := s.DB.LinkActivityOriginalFile(ctx, result.ParentID, fileID, format, filename); execErr != nil {
-				slog.Warn("multisport: set parent file_id failed", "parent", result.ParentID, "err", execErr)
+	key := &model.Activity{
+		ID: uuid.NewString(), UserID: userID, SportType: "multisport",
+		Title: new("Multisport"), StartedAt: sessions[0].StartedAt, FileHash: &fileHash,
+	}
+	if meta.GarminActivityID > 0 {
+		key.GarminActivityID = &meta.GarminActivityID
+	}
+	if meta.StravaActivityID > 0 {
+		key.StravaActivityID = &meta.StravaActivityID
+	}
+	if meta.KomootTourID > 0 {
+		key.KomootTourID = &meta.KomootTourID
+	}
+	parent, err := s.DB.FindMultisportRecording(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("find multisport recording: %w", err)
+	}
+	result := &MultisportResult{Status: "skipped"}
+	if parent == nil {
+		if err := s.DB.InsertMultisportParent(ctx, key); err == nil {
+			parent = key
+			result.ParentCreated = true
+			result.Status = "created"
+		} else {
+			// A standalone importer may have won the unique index race.
+			pgErr, ok := errors.AsType[*pgconn.PgError](err)
+			if !ok || pgErr.Code != "23505" {
+				return nil, fmt.Errorf("insert multisport parent: %w", err)
+			}
+			var lookupErr error
+			parent, lookupErr = s.DB.FindMultisportRecording(ctx, key)
+			if lookupErr != nil || parent == nil {
+				return nil, fmt.Errorf("resolve concurrent multisport import: %w", errors.Join(err, lookupErr))
 			}
 		}
-	} else {
-		// Create new parent
-		parent := &model.Activity{
-			ID:        newUUID(),
-			UserID:    userID,
-			SportType: "multisport",
-			Title:     new("Multisport"),
-			StartedAt: sessions[0].StartedAt,
-			FileHash:  &fileHash,
-		}
-		if err := s.DB.InsertMultisportParent(ctx, parent); err != nil {
-			return nil, fmt.Errorf("insert multisport parent: %w", err)
-		}
-		result.ParentID = parent.ID
-		result.ParentCreated = true
-		// Link the stored original (with its format and filename) on the parent when ShadowFS is in use
-		if s.ShadowFS != nil && fileID != "" {
-			if execErr := s.DB.LinkActivityOriginalFile(ctx, result.ParentID, fileID, format, filename); execErr != nil {
-				slog.Warn("multisport: set parent file_id failed", "parent", result.ParentID, "err", execErr)
-			}
+	}
+	result.ParentID = parent.ID
+	if !result.ParentCreated {
+		if err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key); err != nil {
+			return nil, fmt.Errorf("link recording identifiers: %w", err)
 		}
 	}
-
-	// 2. Process each child session
-	for i, childData := range sessions {
-		// Skip multisport summary sessions
-		if childData.SportType == "multisport" {
-			continue
+	if parent.SportType != "multisport" {
+		// Re-uploading a legacy merged recording must not change its shape
+		// or apply an individual leg over the stored activity.
+		if meta.ConflictStrategy == StrategySkip || (meta.ConflictStrategy != StrategyReplaceAll && parent.FileHash != nil && *parent.FileHash == fileHash) {
+			return result, nil
 		}
-
-		// Individual hash per child to avoid FileHash collisions
-		childHash := fmt.Sprintf("%x", sha256.Sum256([]byte(fileHash+":"+fmt.Sprintf("%d", i))))
-		childData.FileHash = childHash
-
-		childMeta := meta
-		childMeta.ParentID = result.ParentID
-
-		actResult, err := s.ProcessActivity(ctx, userID, childData, fileBytes, childMeta)
+		merged, err := fitimport.ParseMultiSessionFITForReprocess(fileBytes, filename)
 		if err != nil {
-			slog.Warn("multisport child import failed", "session", i, "sport", childData.SportType, "err", err)
+			return nil, fmt.Errorf("parse merged original: %w", err)
+		}
+		if len(merged) != 1 {
+			return nil, fmt.Errorf("cannot replace a single recording with multiple sports")
+		}
+		merged[0].FileHash = fileHash
+		if meta.ConflictStrategy != StrategyReplaceAll {
+			count, err := EnrichActivity(ctx, s.DB, parent.ID, parent, merged[0])
+			if err != nil {
+				return nil, fmt.Errorf("enrich merged recording: %w", err)
+			}
+			if count > 0 {
+				result.Status = "enriched"
+			}
+			return result, nil
+		}
+		if parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
+			return nil, fmt.Errorf("cannot replace merged recording without storing its original")
+		}
+		act, err := s.ProcessActivity(ctx, userID, merged[0], fileBytes, meta)
+		if err != nil {
+			return nil, err
+		}
+		if act.ActivityID != parent.ID {
+			return nil, fmt.Errorf("recording identity changed during import")
+		}
+		if act.ShouldPostProcess() {
+			if err := s.PostProcess(ctx, userID, parent.ID, merged[0], fileID, format, filename); err != nil {
+				return nil, err
+			}
+		}
+		result.Status = act.Status
+		return result, nil
+	}
+	if parent.FileHash == nil || *parent.FileHash == "" {
+		return nil, fmt.Errorf("multisport recording lacks a session identity")
+	}
+	originalHash := *parent.FileHash
+	different := originalHash != fileHash
+	if different && meta.ConflictStrategy == StrategySkip {
+		return result, nil
+	}
+
+	existing := map[string]*model.Activity{}
+	if !result.ParentCreated {
+		children, err := s.DB.GetChildActivities(ctx, parent.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load multisport legs: %w", err)
+		}
+		for i := range children {
+			if children[i].FileHash != nil {
+				existing[*children[i].FileHash] = &children[i]
+			}
+		}
+		if different && len(children) != len(sessions) {
+			return nil, fmt.Errorf("changed multisport recording has a different number of legs")
+		}
+	}
+	oldHashes, newHashes := make([]string, len(sessions)), make([]string, len(sessions))
+	for i, data := range sessions {
+		oldHashes[i] = MultisportSessionHash(originalHash, i)
+		newHashes[i] = MultisportSessionHash(fileHash, i)
+		stored := existing[oldHashes[i]]
+		if stored != nil && meta.ConflictStrategy == StrategyReplaceAll && len(data.Streams) == 0 {
+			hasStreams, err := s.DB.HasStreamPoints(ctx, stored.ID)
+			if err != nil {
+				return nil, fmt.Errorf("check multisport leg %d streams: %w", i+1, err)
+			}
+			if hasStreams {
+				return nil, fmt.Errorf("replace multisport leg %d: %w", i+1, database.ErrEmptyStreamReplacement)
+			}
+		}
+		if !different {
 			continue
 		}
-		result.Children = append(result.Children, actResult)
-
-		if actResult.Status == "created" || actResult.ShouldPostProcess() {
-			if err := s.PostProcess(ctx, userID, actResult.ActivityID, childData, fileID, format, filename); err != nil {
-				slog.Warn("multisport child postprocess failed", "activity", actResult.ActivityID, "err", err)
+		if stored == nil || !stored.StartedAt.Equal(data.StartedAt) {
+			return nil, fmt.Errorf("changed multisport recording does not match leg %d", i+1)
+		}
+	}
+	replace := different && meta.ConflictStrategy == StrategyReplaceAll
+	if replace && parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
+		return nil, fmt.Errorf("cannot replace multisport recording without storing its original")
+	}
+	if !different && s.ShadowFS != nil && fileID != "" && (parent.FileID == nil || meta.ConflictStrategy == StrategyReplaceAll) {
+		if err := s.DB.LinkActivityOriginalFile(ctx, parent.ID, fileID, format, filename); err != nil {
+			return nil, fmt.Errorf("link multisport original: %w", err)
+		}
+	}
+	childMeta := ImportMetadata{ParentID: parent.ID, SourcePlatform: meta.SourcePlatform, ConflictStrategy: meta.ConflictStrategy}
+	for i, data := range sessions {
+		data.FileHash = oldHashes[i]
+		var child *ActivityResult
+		if different && !replace {
+			// A richer export may fill missing fields, but trading only some
+			// legs for another file would break the one-original invariant.
+			stored, err := s.DB.GetActivity(ctx, existing[oldHashes[i]].ID)
+			if err != nil {
+				return nil, fmt.Errorf("read multisport leg %d: %w", i+1, err)
+			}
+			if stored == nil || stored.UserID != userID || stored.ParentID == nil || *stored.ParentID != parent.ID {
+				return nil, fmt.Errorf("multisport leg %d changed during import", i+1)
+			}
+			count, err := EnrichActivity(ctx, s.DB, stored.ID, stored, data)
+			if err != nil {
+				return nil, fmt.Errorf("enrich multisport leg %d: %w", i+1, err)
+			}
+			child = &ActivityResult{ActivityID: stored.ID, Status: "skipped"}
+			if count > 0 {
+				child.Status = "enriched"
+			}
+		} else {
+			child, err = s.ProcessActivity(ctx, userID, data, fileBytes, childMeta)
+			if err != nil {
+				return nil, fmt.Errorf("import multisport leg %d: %w", i+1, err)
+			}
+			if child.ShouldPostProcess() {
+				if err := s.PostProcess(ctx, userID, child.ActivityID, data, fileID, format, filename); err != nil {
+					return nil, fmt.Errorf("postprocess multisport leg %d: %w", i+1, err)
+				}
+			}
+		}
+		result.Children = append(result.Children, child)
+		if !result.ParentCreated && child.Status != "skipped" {
+			result.Status = "enriched"
+			if child.Status == "replaced" {
+				result.Status = "replaced"
 			}
 		}
 	}
-
-	// 3. Re-aggregate parent metrics (always, to pick up any new/enriched children)
-	if err := s.DB.AggregateParentMetrics(ctx, result.ParentID); err != nil {
-		slog.Warn("aggregate parent metrics failed", "parent", result.ParentID, "err", err)
+	if replace {
+		if err := s.DB.ReplaceMultisportOriginal(ctx, parent, fileHash, fileID, format, filename, oldHashes, newHashes); err != nil {
+			return nil, fmt.Errorf("replace multisport original: %w", err)
+		}
 	}
-
-	// Write .meta companion for multisport parent.
-	parentAct, _ := s.DB.GetActivity(ctx, result.ParentID)
-	if parentAct != nil && fileID != "" {
-		sidecar.WriteMetaCompanion(ctx, s.ShadowFS, s.DB, userID, result.ParentID, fileID, nil, parentAct)
+	if err := s.DB.AggregateParentMetrics(ctx, parent.ID); err != nil {
+		return nil, fmt.Errorf("aggregate multisport metrics: %w", err)
 	}
-
+	if result.Status != "skipped" {
+		if err := s.DB.InvalidateFusionCache(ctx, userID); err != nil {
+			return nil, fmt.Errorf("invalidate multisport matches: %w", err)
+		}
+		s.schedulePostImportHook(ctx, userID)
+	}
+	if s.ShadowFS != nil && result.Status != "skipped" {
+		current, err := s.DB.GetActivity(ctx, parent.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load multisport parent: %w", err)
+		}
+		if current == nil {
+			return nil, fmt.Errorf("multisport recording no longer exists")
+		}
+		if current.FileID != nil {
+			sidecar.WriteMetaCompanion(ctx, s.ShadowFS, s.DB, userID, parent.ID, *current.FileID, nil, current)
+		}
+	}
 	return result, nil
 }
-
-func newUUID() string { return uuid.New().String() }

@@ -167,8 +167,12 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// For FIT files: try multi-session parsing first (e.g. triathlons)
+		var data *model.ActivityData
 		if format == "fit" && params.ImportService != nil {
 			sessions, parseErr := fitimport.ParseMultiSessionFIT(fileBytes, ref.fileName)
+			if parseErr == nil && len(sessions) == 1 {
+				data = sessions[0]
+			}
 			if parseErr == nil && len(sessions) > 1 {
 				// Multisport detected — route through ProcessMultisport
 				hashArr := sha256.Sum256(fileBytes)
@@ -205,6 +209,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					slog.Warn("garmin activities: multisport import failed", "file", ref.fileName, "sessions", len(sessions), "error", msErr)
 					result.Errors = append(result.Errors, fmt.Sprintf("multisport %s: %s", ref.fileName, msErr))
 					tracker.Error(ctx, msErr)
+				} else if msResult.Status == "skipped" {
+					result.Skipped++
+					tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 				} else {
 					for _, child := range msResult.Children {
 						if child.Status == "created" {
@@ -214,18 +221,20 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						}
 					}
 					slog.Info("garmin activities: multisport imported", "file", ref.fileName, "sessions", len(sessions), "parent", msResult.ParentID)
-					tracker.Completed(ctx, "")
+					tracker.Completed(ctx, msResult.ParentID)
 				}
 				continue
 			}
-			// Single-session or parse error — fall through to normal parsing below
+
 		}
 
 		// Parse activity file (Garmin-specific: FIT/GPX/TCX)
-		var data *model.ActivityData
+
 		switch format {
 		case "fit":
-			data, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), ref.fileName)
+			if data == nil {
+				data, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), ref.fileName)
+			}
 		case "gpx":
 			data, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), ref.fileName)
 		case "tcx":
@@ -286,7 +295,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		if actResult.Status != "created" {
 			if actResult.ShouldPostProcess() {
 				if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, "", format, ref.fileName); postErr != nil {
-					slog.Warn("garmin activities: PostProcess failed (enriched/replaced)", "file", ref.fileName, "error", postErr)
+					tracker.Error(ctx, postErr)
+					result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
+					continue
 				}
 			}
 			result.Skipped++
@@ -320,8 +331,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// New activity inserted — run PostProcess (streams, track, heatmap, Stage 1, NATS…)
 		if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, ref.fileName); postErr != nil {
-			slog.Warn("garmin activities: PostProcess failed", "file", ref.fileName, "error", postErr)
-			// Non-fatal: activity is already stored
+			tracker.Error(ctx, postErr)
+			result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
+			continue
 		}
 		tracker.Completed(ctx, actResult.ActivityID)
 		result.Imported++

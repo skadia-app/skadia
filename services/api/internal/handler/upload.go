@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -184,6 +183,11 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 				return
 			}
 
+			if msResult.Status == "skipped" {
+				msTracker.Skipped(r.Context(), "duplicate", &msResult.ParentID)
+				httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "duplicate", "activity_id": msResult.ParentID})
+				return
+			}
 			msTracker.Completed(r.Context(), msResult.ParentID)
 
 			// Return parent activity
@@ -287,13 +291,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 				return
 			}
 			fitFileID = rec.ID
-			// Archive the old file now that the new one is stored.
-			// T31 (Reconciliation) will enforce retention limits.
-			if fitOldFileID != "" {
-				if archErr := h.ShadowFS.Archive(r.Context(), userID, fitOldFileID, fitFileID); archErr != nil {
-					slog.Warn("archive old activity file failed", "old_file_id", fitOldFileID, "new_file_id", fitFileID, "err", archErr)
-				}
-			}
 		}
 
 		fitActivity, _ := h.DB.GetActivity(r.Context(), fitResult.ActivityID)
@@ -303,7 +300,16 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			return
 		}
 
-		h.postInsertActivity(r.Context(), userID, fitActivity, data, fitFileID, format, filename)
+		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename); err != nil {
+			tracker.Error(r.Context(), err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
+			return
+		}
+		if fitOldFileID != "" && fitFileID != "" && fitOldFileID != fitFileID {
+			if err := h.ShadowFS.Archive(r.Context(), userID, fitOldFileID, fitFileID); err != nil {
+				slog.Warn("archive old activity file failed", "error", err)
+			}
+		}
 
 		tracker.Completed(r.Context(), fitResult.ActivityID)
 
@@ -442,13 +448,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			return
 		}
 		gpxFileID = rec.ID
-		// Archive the old file now that the new one is stored.
-		// T31 (Reconciliation) will enforce retention limits.
-		if gpxOldFileID != "" {
-			if archErr := h.ShadowFS.Archive(r.Context(), userID, gpxOldFileID, gpxFileID); archErr != nil {
-				slog.Warn("archive old activity file failed", "old_file_id", gpxOldFileID, "new_file_id", gpxFileID, "err", archErr)
-			}
-		}
 	}
 
 	gpxActivity, _ := h.DB.GetActivity(r.Context(), gpxResult.ActivityID)
@@ -458,7 +457,16 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
-	h.postInsertActivity(r.Context(), userID, gpxActivity, data, gpxFileID, format, filename)
+	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename); err != nil {
+		tracker.Error(r.Context(), err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
+		return
+	}
+	if gpxOldFileID != "" && gpxFileID != "" && gpxOldFileID != gpxFileID {
+		if err := h.ShadowFS.Archive(r.Context(), userID, gpxOldFileID, gpxFileID); err != nil {
+			slog.Warn("archive old activity file failed", "error", err)
+		}
+	}
 
 	tracker.Completed(r.Context(), gpxResult.ActivityID)
 
@@ -481,23 +489,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		Warnings: warnings,
 	}
 	httputil.WriteJSON(w, http.StatusCreated, resp)
-}
-
-// postInsertActivity runs all post-insert steps by delegating to the shared
-// ImportService.PostProcess pipeline. This ensures that the upload handler and
-// the cross-platform import pipeline use identical post-processing logic.
-func (h *Handler) postInsertActivity(
-	ctx context.Context,
-	userID string,
-	activity *model.Activity,
-	data *model.ActivityData,
-	fileID string,
-	format string,
-	filename string,
-) {
-	if err := h.ImportService.PostProcess(ctx, userID, activity.ID, data, fileID, format, filename); err != nil {
-		slog.Error("post-process activity failed", "id", activity.ID, "error", err)
-	}
 }
 
 func detectFormat(data []byte, filename string) string {
