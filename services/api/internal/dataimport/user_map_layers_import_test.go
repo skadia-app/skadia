@@ -230,3 +230,58 @@ func TestImportUserMapLayerLookupsWithoutDNS(t *testing.T) {
 		t.Errorf("warnings = %q, want %q", warnings, want)
 	}
 }
+
+// Hosts that browsers read as a private address or as localhost are skipped
+// like their plain form, without a lookup.
+func TestImportUserMapLayerReadsHostsLikeBrowsers(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	sourceUserID := uuid.New().String()
+	eng := newEngine(pool)
+	eng.lookupLayerHost = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		t.Errorf("unexpected lookup of %s", host)
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	hosts := []string{
+		"127.1", "2130706433", "0x7f000001", "0177.0.0.1", "192.168.1",
+		"127.0.0.1.", "localhost.", "tiles.localhost", "1.2.3.4.5",
+	}
+	var rows []map[string]any
+	for i, host := range hosts {
+		rows = append(rows, map[string]any{
+			"id": i + 1, "user_id": sourceUserID, "role": "overlay", "name": "Synthetic Host " + host,
+			"source_kind": "raster_tiles", "url_template": "https://" + host + "/{z}/{x}/{y}.png",
+		})
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns: map[string][]string{
+			"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template"},
+		},
+		extraFiles: map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+	res, err := eng.RunImport(context.Background(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	var imported int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM user_map_layers WHERE user_id = $1`, userID).Scan(&imported); err != nil {
+		t.Fatal(err)
+	}
+	if imported != 0 {
+		t.Errorf("imported %d layers, want none", imported)
+	}
+	skipped := 0
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "table user_map_layers ") {
+			if !strings.Contains(w, "skipped (invalid url_template") {
+				t.Errorf("warning %q: want a skip", w)
+			}
+			skipped++
+		}
+	}
+	if skipped != len(hosts) {
+		t.Errorf("%d skip warnings, want %d: %q", skipped, len(hosts), res.Warnings)
+	}
+}

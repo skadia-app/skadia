@@ -1,7 +1,9 @@
 package model_test
 
 import (
+	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 
@@ -373,5 +375,74 @@ func TestSanitizeAttribution(t *testing.T) {
 				t.Errorf("legitimate content lost: expected %q in output %q", tc.goodTerm, got)
 			}
 		})
+	}
+}
+
+// Every entry point checks the host the way browsers read it: other IPv4
+// notations, a trailing dot and names below localhost are blocked before
+// any lookup, as are hosts browsers reject.
+func TestLayerURLHostsReadLikeBrowsers(t *testing.T) {
+	noLookup := func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		t.Errorf("unexpected lookup of %s", host)
+		return nil, errors.New("no lookup expected")
+	}
+	blocked := map[string]error{
+		"127.1":           model.ErrPrivateIPBlocked,
+		"2130706433":      model.ErrPrivateIPBlocked,
+		"0x7f000001":      model.ErrPrivateIPBlocked,
+		"0177.0.0.1":      model.ErrPrivateIPBlocked,
+		"192.168.1":       model.ErrPrivateIPBlocked,
+		"10.1":            model.ErrPrivateIPBlocked,
+		"127.0.0.1.":      model.ErrPrivateIPBlocked,
+		"[::ffff:7f00:1]": model.ErrPrivateIPBlocked,
+		"１２７．０．０．１":       model.ErrPrivateIPBlocked,
+		"localhost.":      model.ErrBlockedHostname,
+		"LOCALHOST":       model.ErrBlockedHostname,
+		"tiles.localhost": model.ErrBlockedHostname,
+		"postgres.":       model.ErrBlockedHostname,
+		"1.2.3.4.5":       model.ErrInvalidHost,
+		"256.1.1.1":       model.ErrInvalidHost,
+	}
+	for host, want := range blocked {
+		tpl := "https://" + host + "/{z}/{x}/{y}.png"
+		style := "https://" + host + "/style.json"
+		checker := model.NewLayerAddressChecker(context.Background(), noLookup)
+		for entry, err := range map[string]error{
+			"ValidateURLTemplate":       model.ValidateURLTemplate(tpl, true),
+			"ValidateStoredURLTemplate": model.ValidateStoredURLTemplate(tpl),
+			"checker.URLTemplate":       checker.URLTemplate(tpl),
+			"ValidateStyleURL":          model.ValidateStyleURL(style, true),
+			"ValidateStoredStyleURL":    model.ValidateStoredStyleURL(style),
+			"checker.StyleURL":          checker.StyleURL(style),
+		} {
+			if !errors.Is(err, want) {
+				t.Errorf("%s(%s): got %v, want %v", entry, host, err, want)
+			}
+		}
+	}
+
+	// A missing host (browsers would take it from the path) and a
+	// percent-encoded host are rejected.
+	for _, tpl := range []string{
+		"https:///127.0.0.1/{z}/{x}/{y}.png",
+		"https:127.0.0.1/{z}/{x}/{y}.png",
+		"https://%31%32%37.1/{z}/{x}/{y}.png",
+	} {
+		if err := model.ValidateStoredURLTemplate(tpl); err == nil {
+			t.Errorf("%s: expected an error", tpl)
+		}
+	}
+	for _, style := range []string{"https:///127.0.0.1/style.json", "https://:443/style.json"} {
+		if err := model.ValidateStoredStyleURL(style); err == nil {
+			t.Errorf("%s: expected an error", style)
+		}
+	}
+
+	// Public addresses in other notations and names with a trailing dot pass
+	// the checks that need no lookup.
+	for _, host := range []string{"0xcb00710a", "203.0.113.10.", "tiles.example.org."} {
+		if err := model.ValidateStoredURLTemplate("https://" + host + "/{z}/{x}/{y}.png"); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
 	}
 }
