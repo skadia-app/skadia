@@ -210,5 +210,11 @@ func TestPatchMapLayers_UnchangedStoredAddressWithoutLookup(t *testing.T) {
 		if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != "host_resolution_failed" {
 			t.Errorf("changed url_template: expected 422 host_resolution_failed, got %d: %s", rr.Code, rr.Body.String())
 		}
+		// The message is fixed text; the resolver's error names its address.
+		var body map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &body)
+		if body["message"] != "hostname resolution failed" {
+			t.Errorf("changed url_template: message = %q, want the fixed text", body["message"])
+		}
 	}
 }

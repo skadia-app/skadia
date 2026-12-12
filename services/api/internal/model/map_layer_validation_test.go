@@ -103,9 +103,13 @@ func TestValidateStoredLayerURLs_NoLookup(t *testing.T) {
 	if err := model.ValidateStoredStyleURL("http://tiles.example.invalid/style.json"); err != nil {
 		t.Errorf("stored style_url with unresolvable host: %v", err)
 	}
-	// The full validators still resolve and fail closed.
-	if err := model.ValidateStyleURL("https://tiles.example.invalid/style.json", true); !errors.Is(err, model.ErrHostResolutionFailed) {
+	// The full validators still resolve and fail closed, with a fixed message
+	// that does not name the resolver.
+	err := model.ValidateStyleURL("https://tiles.example.invalid/style.json", true)
+	if !errors.Is(err, model.ErrHostResolutionFailed) {
 		t.Errorf("ValidateStyleURL with unresolvable host: got %v, want ErrHostResolutionFailed", err)
+	} else if err.Error() != model.ErrHostResolutionFailed.Error() {
+		t.Errorf("resolution error message = %q, want the fixed text", err.Error())
 	}
 }
 
