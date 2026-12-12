@@ -21,30 +21,16 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
-// TilesRoleName is the least-privilege login role the tile server connects
-// with (dbrole.Tiles).
-const TilesRoleName = dbrole.Tiles
+func (db *DB) TilesRoleName() string {
+	return dbrole.ForDatabase(dbrole.Tiles, db.Pool.Config().ConnConfig.Database)
+}
 
-// TilesRolePasswordFromDSN returns the password the tile server connection
-// string carries for TilesRoleName. ok is false when the connection string
-// names another role or has no password: the API then leaves every role
-// password untouched, so a connection string that still points at the owner
-// role can never change the owner's password.
-func TilesRolePasswordFromDSN(databaseURL string) (password string, ok bool, err error) {
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		return "", false, fmt.Errorf("parse tile server database config: %w", err)
-	}
-	if config.ConnConfig.User != TilesRoleName || config.ConnConfig.Password == "" {
-		return "", false, nil
-	}
-	return config.ConnConfig.Password, true, nil
+func TilesRolePasswordFromDSN(databaseURL string) (string, bool, error) {
+	return restrictedPassword(databaseURL, dbrole.Tiles)
 }
 
 // TilesPasswordMatchesOwner reports whether the tile server connection string
-// carries the same password as the owner connection string. That is the case
-// on installations that have not generated TILES_DB_PASSWORD yet, where
-// docker-compose.yml falls back to POSTGRES_PASSWORD. Unparsable or
+// carries the same password as the owner connection string. Unparsable or
 // password-less connection strings never match.
 func TilesPasswordMatchesOwner(ownerURL, tilesURL string) bool {
 	owner, err := pgxpool.ParseConfig(ownerURL)
@@ -55,26 +41,30 @@ func TilesPasswordMatchesOwner(ownerURL, tilesURL string) bool {
 	if err != nil {
 		return false
 	}
-	return tiles.ConnConfig.Password != "" &&
-		hmac.Equal([]byte(tiles.ConnConfig.Password), []byte(owner.ConnConfig.Password))
+	return tiles.ConnConfig.Password != "" && tiles.ConnConfig.Password == explicitPassword(tilesURL) &&
+		sameSCRAMPassword(tiles.ConnConfig.Password, owner.ConnConfig.Password)
 }
 
-// tilesRolePasswordRetryDelay is the pause before the single retry after a
-// concurrent role update. The advisory lock only serializes API replicas of
-// one database; installations that share a cluster can still update the
-// cluster-wide role at the same time.
 const tilesRolePasswordRetryDelay = 200 * time.Millisecond
 
-// EnsureTilesRolePassword sets the password of TilesRoleName to the one in
-// the tile server connection string. It runs on every API start, before the
-// tile server is started (the tile server waits for a healthy API), so the
-// role password follows TILES_DATABASE_URL without a separate rotation step.
-// applied is false when the connection string does not name TilesRoleName or
-// carries no password.
-func (db *DB) EnsureTilesRolePassword(ctx context.Context, databaseURL string) (applied bool, err error) {
-	password, ok, err := TilesRolePasswordFromDSN(databaseURL)
+func (db *DB) EnsureTilesRolePassword(ctx context.Context, databaseURL string) (bool, error) {
+	return db.ensureRestrictedPassword(ctx, databaseURL, dbrole.Tiles)
+}
+
+// Derive the target from the connected owner database, never from a role
+// name supplied by the caller. Verify the migration's direct CONNECT grant
+// before changing credentials, including after a rename or restore.
+func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base string) (bool, error) {
+	password, ok, err := restrictedPassword(databaseURL, base)
 	if err != nil || !ok {
 		return false, err
+	}
+	config, err := restrictedConfig(databaseURL, base)
+	if err != nil {
+		return false, err
+	}
+	if sameSCRAMPassword(password, db.Pool.Config().ConnConfig.Password) {
+		return false, fmt.Errorf("refusing to reuse the database owner password for %s", base)
 	}
 	verifier, err := scramSHA256Verifier(password)
 	if err != nil {
@@ -83,9 +73,22 @@ func (db *DB) EnsureTilesRolePassword(ctx context.Context, databaseURL string) (
 	update := func() error {
 		return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", LockTilesRolePassword); err != nil {
-				return fmt.Errorf("lock tile server role password update: %w", err)
+				return fmt.Errorf("lock restricted role password update: %w", err)
 			}
-			return setRolePasswordVerifier(ctx, tx, TilesRoleName, verifier)
+			var database string
+			var allowed bool
+			if err := tx.QueryRow(ctx, `SELECT current_database(), EXISTS (
+				SELECT FROM pg_database d, aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee
+				WHERE d.datname = current_database() AND a.privilege_type = 'CONNECT'
+				  AND r.rolname = $1 AND r.rolcanlogin
+				  AND NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication)
+			)`, config.ConnConfig.User).Scan(&database, &allowed); err != nil {
+				return fmt.Errorf("check restricted database role: %w", err)
+			}
+			if !allowed || database != config.ConnConfig.Database {
+				return fmt.Errorf("role %q does not belong to this database", config.ConnConfig.User)
+			}
+			return setRolePasswordVerifier(ctx, tx, dbrole.ForDatabase(base, database), verifier)
 		})
 	}
 	err = update()
@@ -148,12 +151,20 @@ func scramSHA256Verifier(password string) (string, error) {
 	return scramSHA256VerifierWithSalt(password, salt, scramIterations)
 }
 
-func scramSHA256VerifierWithSalt(password string, salt []byte, iterations int) (string, error) {
+func prepareSCRAMPassword(password string) string {
 	prepared, err := stringprep.SASLprep.Prepare(password)
 	if err != nil {
-		prepared = password
+		return password
 	}
-	salted, err := pbkdf2.Key(sha256.New, prepared, salt, iterations, sha256.Size)
+	return prepared
+}
+
+func sameSCRAMPassword(a, b string) bool {
+	return hmac.Equal([]byte(prepareSCRAMPassword(a)), []byte(prepareSCRAMPassword(b)))
+}
+
+func scramSHA256VerifierWithSalt(password string, salt []byte, iterations int) (string, error) {
+	salted, err := pbkdf2.Key(sha256.New, prepareSCRAMPassword(password), salt, iterations, sha256.Size)
 	if err != nil {
 		return "", fmt.Errorf("derive SCRAM salted password: %w", err)
 	}

@@ -24,7 +24,7 @@ jobs:
     name: Version watch
     # Forks have no use for the schedule.
     if: github.repository == 'skadia-app/skadia'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read

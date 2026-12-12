@@ -299,6 +299,8 @@
     "downButton": "Move down",
     "systemBadge": "System",
     "disabledBadge": "Disabled",
+    "httpsBadge": "Needs an https address",
+    "httpsBadgeTitle": "The browser does not load this layer over http. Change its address to https:// to show it again.",
     "capWarning": "Capability not met",
     "modalAddTitle": "Add layer",
     "modalEditTitle": "Edit layer",
@@ -332,7 +334,8 @@
       "sortSaved": "Order saved",
       "outdated": "Outdated - reload and try again.",
       "fieldImmutable": "These fields cannot be changed after creation",
-      "privateAddress": "Private addresses are not allowed"
+      "privateAddress": "Private addresses are not allowed",
+      "httpsRequired": "The address must start with https://"
     },
     "systemVisibility": {
       "title": "System layer visibility",
@@ -6310,6 +6313,19 @@
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Preview unavailable",
       "print": "Print",
+      "printFailed": "Printing failed",
+      "printPreparing": "Preparing print ({{done}}/{{total}})",
+      "printPrepared": "Print prepared",
+      "printCancel": "Cancel print preparation",
+      "printCancelled": "Print preparation cancelled",
+      "printFailedHint": "Download the document and print it with a program on your device.",
+      "printLargeConfirm": "Print anyway",
+      "printLargeHint": "For long documents, it is better to download the file and print it with a program on your device.",
+      "printLargeMessage_one": "This document has {{count}} page. Preparing it for printing takes a while, needs a lot of memory and prints the pages at a lower resolution.",
+      "printLargeMessage_other": "This document has {{count}} pages. Preparing it for printing takes a while, needs a lot of memory and prints the pages at a lower resolution.",
+      "printLargeTitle": "Print a long document?",
+      "printNotStarted": "The browser did not open the print dialog.",
+      "printNow": "Print now",
       "resizePreview": "Resize preview width",
       "title": "Documents",
       "titleOptional": "Title (optional)",
@@ -6830,6 +6846,7 @@
         "updated": "Layer saved",
         "deleted": "Layer deleted",
         "privateIp": "Private addresses are not allowed",
+        "httpsRequired": "The address must start with https://",
         "duplicate": "Name already in use",
         "fieldImmutable": "These fields cannot be changed after creation",
         "limitReached": "Limit reached ({{used}} of {{max}})",
@@ -6839,7 +6856,9 @@
         "base": "Map",
         "overlay": "Overlay",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Needs an https address",
+        "httpsRequiredTitle": "The browser does not load this layer over http. Change its address to https:// to show it again."
       }
     },
     "geoTagsList": {

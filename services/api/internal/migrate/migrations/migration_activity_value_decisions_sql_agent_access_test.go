@@ -19,7 +19,7 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 
 	var hasSelect bool
 	if err := pool.QueryRow(ctx,
-		`SELECT has_table_privilege('skadia_sql_agent', 'public.activity_value_decisions', 'SELECT')`,
+		`SELECT has_table_privilege(public.skadia_db_role('skadia_sql_agent'), 'public.activity_value_decisions', 'SELECT')`,
 	).Scan(&hasSelect); err != nil {
 		t.Fatalf("check SELECT privilege: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 		if _, err := q.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, uid); err != nil {
 			t.Fatalf("set app.current_user_id: %v", err)
 		}
-		if _, err := q.Exec(ctx, `SET LOCAL ROLE skadia_sql_agent`); err != nil {
+		if _, err := q.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`); err != nil {
 			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
 		}
 		var n int
@@ -97,7 +97,7 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', '', true)`); err != nil {
 		t.Fatalf("clear app.current_user_id: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `SET LOCAL ROLE skadia_sql_agent`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`); err != nil {
 		t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
 	}
 	var n int
@@ -114,6 +114,10 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 		t.Fatalf("begin round-trip tx: %v", err)
 	}
 	defer rt.Rollback(ctx)
+	// Replay this historical migration against its original role grants.
+	if _, err := rt.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
+		t.Fatalf("restore historical role grants: %v", err)
+	}
 	state := func() (bool, int) {
 		t.Helper()
 		var sel bool

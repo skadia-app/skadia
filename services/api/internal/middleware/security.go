@@ -13,10 +13,17 @@ func SecurityHeaders(isHTTPS bool) func(http.Handler) http.Handler {
 		"default-src 'self'",
 		"script-src 'self'",
 		"style-src 'self' 'unsafe-inline'", // needed for MapLibre + inline styles
-		"img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tiles.openfreemap.org",
-		"connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tiles.openfreemap.org https://nominatim.openstreetmap.org",
+		// Map layers (system, admin and per-user) may use any https tile or
+		// style host; the browser fetches their styles and tiles directly.
+		// Plain http hosts stay blocked.
+		// blob: lets <img> show authenticated downloads (photo thumbnails).
+		"img-src 'self' data: blob: https:",
+		"connect-src 'self' https:",
+		// Videos play from blob: URLs of authenticated downloads.
+		"media-src 'self' blob:",
 		"font-src 'self'",
 		"worker-src 'self' blob:",
+		"object-src 'none'",
 		"frame-ancestors 'none'",
 		"base-uri 'self'",
 		"form-action 'self'",

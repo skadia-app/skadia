@@ -41,6 +41,16 @@ func mountFrontendStatic(r chi.Router, dir string) bool {
 	return true
 }
 
+// staticContentTypes pins the types of frontend files that neither Go's
+// built-in table nor every container's mime tables know, so the response
+// does not depend on the host or on content sniffing. The document viewer
+// fetches its character maps (.bcmap) and standard fonts (.pfb, .ttf).
+var staticContentTypes = map[string]string{
+	".bcmap": "application/octet-stream",
+	".pfb":   "application/x-font-type1",
+	".ttf":   "font/ttf",
+}
+
 func frontendStaticHandler(root *os.Root) http.HandlerFunc {
 	serveFromRoot := func(w http.ResponseWriter, r *http.Request, rel string) bool {
 		f, err := root.Open(rel)
@@ -51,6 +61,9 @@ func frontendStaticHandler(root *os.Root) http.HandlerFunc {
 		info, err := f.Stat()
 		if err != nil || info.IsDir() {
 			return false
+		}
+		if ct, ok := staticContentTypes[strings.ToLower(path.Ext(rel))]; ok {
+			w.Header().Set("Content-Type", ct)
 		}
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 		return true

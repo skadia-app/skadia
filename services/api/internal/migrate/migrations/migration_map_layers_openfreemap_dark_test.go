@@ -2,8 +2,6 @@ package migrations_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 var switchPattern = regexp.MustCompile(`\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}`)
@@ -30,44 +28,6 @@ func expandSwitchURLs(template string) []string {
 	return out
 }
 
-func cspMatchesOrigin(csp, directive, rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme == "" || u.Hostname() == "" {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
-
-	for _, raw := range strings.Split(csp, ";") {
-		fields := strings.Fields(strings.TrimSpace(raw))
-		if len(fields) == 0 || fields[0] != directive {
-			continue
-		}
-		for _, expr := range fields[1:] {
-			parts := strings.SplitN(expr, "://", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			exprScheme := strings.ToLower(parts[0])
-			exprHost := strings.ToLower(strings.SplitN(parts[1], "/", 2)[0])
-			if exprScheme != scheme {
-				continue
-			}
-			if strings.HasPrefix(exprHost, "*.") {
-				suffix := exprHost[1:]
-				if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-					return true
-				}
-				continue
-			}
-			if host == exprHost {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func readDarkMigrationSQL(t *testing.T, direction string) string {
 	t.Helper()
 	matches, err := filepath.Glob("*_map_layers_openfreemap_dark." + direction + ".sql")
@@ -81,7 +41,7 @@ func readDarkMigrationSQL(t *testing.T, direction string) string {
 	return string(b)
 }
 
-func TestMigration_MapLayersOpenFreeMapDark_AndCSPParity(t *testing.T) {
+func TestMigration_MapLayersOpenFreeMapDark_AndHTTPSLayers(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
 
@@ -116,17 +76,13 @@ func TestMigration_MapLayersOpenFreeMapDark_AndCSPParity(t *testing.T) {
 		t.Errorf("dark.min_zoom (%d) > dark.max_zoom (%d)", *minZoom, *maxZoom)
 	}
 
-	// 2. Verify EVERY seeded external system map_layers URL (not empty or relative same-origin)
-	// matches CSP img-src and connect-src.
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/map", nil)
-	middleware.SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})).ServeHTTP(rec, req)
-	csp := rec.Header().Get("Content-Security-Policy")
-
+	// 2. The browser loads system layers directly from their servers, and the
+	// page policy lets it load images and data only from https servers. Every
+	// seeded absolute layer address must therefore use https and pass the
+	// same validation as a layer saved through the API; relative ones stay on
+	// the own /api/v1/ endpoints.
 	rows, err := pool.Query(ctx, `
-		SELECT key, COALESCE(url_template, style_url, '')
+		SELECT key, source_kind, url_template, style_url
 		FROM map_layers
 		WHERE is_system = true
 	`)
@@ -137,20 +93,35 @@ func TestMigration_MapLayersOpenFreeMapDark_AndCSPParity(t *testing.T) {
 
 	checkedExternal := 0
 	for rows.Next() {
-		var key, raw string
-		if err := rows.Scan(&key, &raw); err != nil {
+		var key, kind string
+		var tpl, style *string
+		if err := rows.Scan(&key, &kind, &tpl, &style); err != nil {
 			t.Fatalf("scan map_layers: %v", err)
 		}
-		if raw == "" || strings.HasPrefix(raw, "/") {
-			continue
-		}
-		for _, expanded := range expandSwitchURLs(raw) {
-			checkedExternal++
-			if !cspMatchesOrigin(csp, "img-src", expanded) {
-				t.Errorf("system map layer %q URL %q is blocked by CSP img-src", key, expanded)
+		for field, raw := range map[string]*string{"url_template": tpl, "style_url": style} {
+			if raw == nil || *raw == "" {
+				continue
 			}
-			if !cspMatchesOrigin(csp, "connect-src", expanded) {
-				t.Errorf("system map layer %q URL %q is blocked by CSP connect-src", key, expanded)
+			if strings.HasPrefix(*raw, "/") {
+				if !strings.HasPrefix(*raw, "/api/v1/") {
+					t.Errorf("system map layer %q %s %q is relative but not under /api/v1/", key, field, *raw)
+				}
+				continue
+			}
+			validate := model.ValidateStyleURL
+			if field == "url_template" {
+				validate = model.ValidateURLTemplate
+			}
+			// No DNS lookups in tests: the private-address check is off.
+			if err := validate(*raw, false); err != nil {
+				t.Errorf("system map layer %q %s %q fails validation: %v", key, field, *raw, err)
+			}
+			for _, expanded := range expandSwitchURLs(*raw) {
+				checkedExternal++
+				u, err := url.Parse(expanded)
+				if err != nil || u.Scheme != "https" || u.Host == "" {
+					t.Errorf("system map layer %q %s %q must be an absolute https URL", key, field, expanded)
+				}
 			}
 		}
 	}
@@ -158,7 +129,7 @@ func TestMigration_MapLayersOpenFreeMapDark_AndCSPParity(t *testing.T) {
 		t.Fatalf("iterate map_layers: %v", err)
 	}
 	if checkedExternal < 5 {
-		t.Errorf("expected at least 5 external system map layer URLs checked against CSP, got %d", checkedExternal)
+		t.Errorf("expected at least 5 external system map layer URLs checked, got %d", checkedExternal)
 	}
 
 	// 3. Verify .down.sql + .up.sql round-trip, min_zoom clamping, and customization guards inside a rolled-back tx.

@@ -25,7 +25,7 @@ func TestMigration_TaskEngine_SchemaAndConstraints(t *testing.T) {
 	// task_schedules is readable by skadia_readonly since the
 	// task_schedules_user_access migration; task_workers never is.
 	var roSelect bool
-	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', 'task_workers', 'SELECT')`).Scan(&roSelect); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), 'task_workers', 'SELECT')`).Scan(&roSelect); err != nil {
 		t.Fatalf("query readonly privilege for task_workers: %v", err)
 	}
 	if roSelect {

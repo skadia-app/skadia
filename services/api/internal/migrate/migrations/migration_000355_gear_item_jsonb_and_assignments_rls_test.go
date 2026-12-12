@@ -81,7 +81,7 @@ func TestRLSPolicySelect_ActivityGearAssignments(t *testing.T) {
 	}
 
 	// Switch to skadia_readonly role for the check.
-	if _, err := tx.Exec(ctx, `SET LOCAL ROLE skadia_readonly`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_readonly'), true)`); err != nil {
 		t.Fatalf("set role skadia_readonly: %v", err)
 	}
 
@@ -114,7 +114,7 @@ func TestRLSOnlySelectPoliciesForGearTables(t *testing.T) {
 		tbl := tbl
 		t.Run(tbl, func(t *testing.T) {
 			rows, err := pool.Query(ctx, `
-				SELECT cmd, roles::text
+				SELECT cmd, public.skadia_db_role('skadia_readonly') = ANY(roles)
 				FROM pg_policies
 				WHERE schemaname = 'public' AND tablename = $1
 			`, tbl)
@@ -123,10 +123,16 @@ func TestRLSOnlySelectPoliciesForGearTables(t *testing.T) {
 			}
 			defer rows.Close()
 
-			var policies []struct{ cmd, roles string }
+			var policies []struct {
+				cmd      string
+				readonly bool
+			}
 			for rows.Next() {
-				var p struct{ cmd, roles string }
-				if err := rows.Scan(&p.cmd, &p.roles); err != nil {
+				var p struct {
+					cmd      string
+					readonly bool
+				}
+				if err := rows.Scan(&p.cmd, &p.readonly); err != nil {
 					t.Fatalf("scan: %v", err)
 				}
 				policies = append(policies, p)
@@ -149,7 +155,7 @@ func TestRLSOnlySelectPoliciesForGearTables(t *testing.T) {
 				if p.cmd != "SELECT" {
 					t.Errorf("%s: policy cmd = %q, want SELECT", tbl, p.cmd)
 				}
-				if strings.Contains(p.roles, "skadia_readonly") {
+				if p.readonly {
 					hasReadonly = true
 				}
 			}

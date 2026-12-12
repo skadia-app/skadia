@@ -61,6 +61,24 @@ OFL-1.1.
 The frontend image serves package-required license text for bundled assets
 from `/third-party-notices.txt`.
 
+The PDF preview serves files of `pdfjs-dist` from `/assets/pdfjs/<version>/`:
+the worker (Apache-2.0), the packed character maps (BSD-3-Clause), the standard
+fonts (BSD-3-Clause; the Liberation Sans fonts under the GNU GPL v2 with a font
+exception) and the JavaScript fallback image decoders (BSD-2-Clause,
+BSD-3-Clause and Apache-2.0). The build copies them from the installed package
+together with the license files it ships for them (`LICENSE`,
+`cmaps/LICENSE`, `standard_fonts/LICENSE_*`, `wasm/LICENSE_*`), which are
+served next to the files. The worker and the viewer library come from the
+package's legacy build, which includes polyfills from `core-js` (MIT); its
+license text is part of `/third-party-notices.txt`.
+
+The Liberation Sans fonts (`standard_fonts/LiberationSans-*.ttf`) are shipped
+unmodified, as `pdfjs-dist` contains them. The same files are part of the
+pdf.js source repository named in the package metadata,
+<https://github.com/mozilla/pdf.js>, under `external/standard_fonts/` at the
+tag of the shipped version (`v<version>`), together with their license file
+`LICENSE_LIBERATION`.
+
 ## ML Service Packages
 
 Direct ML service requirements are listed in `python-ml-direct.tsv`.

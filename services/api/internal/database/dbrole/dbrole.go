@@ -1,12 +1,28 @@
-// Package dbrole names the PostgreSQL roles that the migrations create and
-// that Go code refers to. It has no dependencies, so packages that the
-// database package imports can use the names without an import cycle.
+// Package dbrole names the restricted roles provisioned by migrations.
 package dbrole
 
-// Tiles is the least-privilege login role the tile server connects with.
-// The tile-server-role migration creates it without a password.
-const Tiles = "skadia_tiles"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"regexp"
+)
 
-// SQLAgent is the least-privilege NOLOGIN role used via SET LOCAL ROLE by the
-// SQL Agent (run_sql) with SELECT grants restricted to the exact TableWhitelist.
-const SQLAgent = "skadia_sql_agent"
+// Role bases also identify legacy DSNs during upgrades. Never grant privileges
+// or set passwords on the unqualified names.
+const (
+	Readonly = "skadia_readonly"
+	Tiles    = "skadia_tiles"
+	SQLAgent = "skadia_sql_agent"
+)
+
+var simpleDatabase = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,45}$`)
+
+// ForDatabase mirrors public.skadia_db_role. Keep names within PostgreSQL's
+// 63-byte identifier limit and use disjoint suffixes for hashed database names.
+func ForDatabase(base, database string) string {
+	if simpleDatabase.MatchString(database) {
+		return base + "_" + database
+	}
+	sum := sha256.Sum256([]byte(database))
+	return base + "__" + hex.EncodeToString(sum[:20])
+}

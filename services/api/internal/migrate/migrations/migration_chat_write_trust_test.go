@@ -264,7 +264,7 @@ func TestMigration_ChatWriteTrustRLSIsolatesUsers(t *testing.T) {
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, userID); err != nil {
 			t.Fatalf("set app.current_user_id: %v", err)
 		}
-		if _, err := tx.Exec(ctx, `SET LOCAL ROLE skadia_readonly`); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_readonly'), true)`); err != nil {
 			t.Fatalf("set role: %v", err)
 		}
 		var n int
@@ -287,7 +287,7 @@ func TestMigration_ChatWriteTrustRLSIsolatesUsers(t *testing.T) {
 	}
 
 	var canWrite bool
-	if err := tx.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', 'public.chat_write_trust', 'INSERT')`).Scan(&canWrite); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), 'public.chat_write_trust', 'INSERT')`).Scan(&canWrite); err != nil {
 		t.Fatalf("check readonly insert privilege: %v", err)
 	}
 	if canWrite {
@@ -295,8 +295,8 @@ func TestMigration_ChatWriteTrustRLSIsolatesUsers(t *testing.T) {
 	}
 	var sqlAgentCanRead bool
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'skadia_sql_agent')
-		   AND has_table_privilege('skadia_sql_agent', 'public.chat_write_trust', 'SELECT')
+		SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = public.skadia_db_role('skadia_sql_agent'))
+		   AND has_table_privilege(public.skadia_db_role('skadia_sql_agent'), 'public.chat_write_trust', 'SELECT')
 	`).Scan(&sqlAgentCanRead); err != nil {
 		t.Fatalf("check sql agent privilege: %v", err)
 	}

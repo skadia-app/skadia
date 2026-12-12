@@ -299,6 +299,8 @@
     "downButton": "Descendre",
     "systemBadge": "Système",
     "disabledBadge": "Désactivé",
+    "httpsBadge": "Adresse https requise",
+    "httpsBadgeTitle": "Le navigateur ne charge pas cette couche en http. Change son adresse en https:// pour l'afficher à nouveau.",
     "capWarning": "Capacité non remplie",
     "modalAddTitle": "Ajouter un layer",
     "modalEditTitle": "Modifier le layer",
@@ -332,7 +334,8 @@
       "sortSaved": "Ordre enregistré",
       "outdated": "Obsolète - recharge et réessaie.",
       "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
-      "privateAddress": "Les adresses privées ne sont pas autorisées"
+      "privateAddress": "Les adresses privées ne sont pas autorisées",
+      "httpsRequired": "L'adresse doit commencer par https://"
     },
     "systemVisibility": {
       "title": "Visibilité des layers système",
@@ -6310,6 +6313,19 @@
       "fileHint": "PDF, JPG, PNG - max. 10 Mo",
       "previewUnavailable": "Aperçu non disponible",
       "print": "Imprimer",
+      "printFailed": "L'impression a échoué",
+      "printPreparing": "Préparation de l'impression ({{done}}/{{total}})",
+      "printPrepared": "Impression préparée",
+      "printCancel": "Annuler la préparation de l'impression",
+      "printCancelled": "Préparation de l'impression annulée",
+      "printFailedHint": "Télécharge le document et imprime-le avec un programme de ton appareil.",
+      "printLargeConfirm": "Imprimer quand même",
+      "printLargeHint": "Pour les longs documents, mieux vaut télécharger le fichier et l'imprimer avec un programme de ton appareil.",
+      "printLargeMessage_one": "Ce document compte {{count}} page. Sa préparation pour l'impression prend du temps, demande beaucoup de mémoire et imprime les pages en résolution réduite.",
+      "printLargeMessage_other": "Ce document compte {{count}} pages. Sa préparation pour l'impression prend du temps, demande beaucoup de mémoire et imprime les pages en résolution réduite.",
+      "printLargeTitle": "Imprimer un long document ?",
+      "printNotStarted": "Le navigateur n'a pas ouvert la boîte de dialogue d'impression.",
+      "printNow": "Imprimer maintenant",
       "resizePreview": "Redimensionner l’aperçu",
       "title": "Documents",
       "titleOptional": "Titre (facultatif)",
@@ -6830,6 +6846,7 @@
         "updated": "Couche enregistrée",
         "deleted": "Couche supprimée",
         "privateIp": "Les adresses privées ne sont pas autorisées",
+        "httpsRequired": "L'adresse doit commencer par https://",
         "duplicate": "Nom déjà utilisé",
         "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
         "limitReached": "Limite atteinte ({{used}} sur {{max}})",
@@ -6839,7 +6856,9 @@
         "base": "Carte",
         "overlay": "Superposition",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Adresse https requise",
+        "httpsRequiredTitle": "Le navigateur ne charge pas cette couche en http. Change son adresse en https:// pour l'afficher à nouveau."
       }
     },
     "geoTagsList": {
