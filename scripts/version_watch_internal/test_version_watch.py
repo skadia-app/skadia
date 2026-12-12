@@ -6,10 +6,9 @@ import json
 import socket
 import sys
 import tempfile
-import unittest
 import urllib.error
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, addModuleCleanup, main, mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -34,7 +33,7 @@ def setUpModule():
     for target, name in targets:
         patcher = mock.patch.object(target, name, refuse)
         patcher.start()
-        unittest.addModuleCleanup(patcher.stop)
+        addModuleCleanup(patcher.stop)
 
 
 SHA_PINNED = "a" * 40
@@ -171,6 +170,15 @@ def python_answers(latest=PINNED, pinned=PINNED):
             "tags": ["3.12-slim", "3.13-slim", "3.14-slim", "3.15-slim", "3.16.0a1-slim"]
         },
         INDEX + "/torch/": WHEELS,
+        "https://pypi.org/pypi/scikit-learn/json": {
+            "releases": {
+                "1.7.2": [
+                    {"filename": f"scikit_learn-1.7.2-cp{tag}-cp{tag}-manylinux_2_17_x86_64.whl"}
+                    for tag in ("313", "314")
+                ],
+                "1.8.0": [{"filename": "scikit_learn-1.8.0-cp315-cp315-manylinux_2_17_x86_64.whl"}],
+            }
+        },
         api + "releases/latest": {"tag_name": latest[0]},
         api + f"commits/{latest[0]}": {"sha": latest[1]},
         api + f"compare/{latest[1]}...{pinned[1]}": {"status": "behind"},
@@ -180,7 +188,7 @@ def python_answers(latest=PINNED, pinned=PINNED):
     }
 
 
-class RepoCase(unittest.TestCase):
+class RepoCase(TestCase):
     def repo(self, files):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -370,11 +378,11 @@ class ParsingTests(RepoCase):
             ">torch-2.16.0-cp313-cp313t-manylinux_2_28_x86_64.whl<"
             ">torch-2.16.0-cp313-cp313-win_amd64.whl<"
         )
-        wheels = watch.torch_wheels(FakeNet({INDEX + "/torch/": html}), INDEX)
+        wheels = watch.torch_wheels(FakeNet({INDEX + "/torch/": html}), INDEX, "+cpu")
         self.assertNotIn("2.16.0", wheels)
         self.assertEqual(wheels["2.10.0"], {"3.13", "3.14"})
         with self.assertRaises(watch.WatchError):
-            watch.torch_wheels(FakeNet({INDEX + "/torch/": "<html></html>"}), INDEX)
+            watch.torch_wheels(FakeNet({INDEX + "/torch/": "<html></html>"}), INDEX, "+cpu")
 
     def test_markers_on_relevant_dependencies_are_refused(self):
         with self.assertRaises(watch.WatchError):
@@ -470,7 +478,7 @@ require (
 class MLTests(RepoCase):
     def test_python_held_reports_every_blocker(self):
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(python_answers()))
-        self.assertEqual((item.current, item.available), ("3.13", "3.15"))
+        self.assertEqual((item.current, item.available), ("3.13", "3.15 (held)"))
         self.assertIn("3.14 held: pinned granite-tsfm v1.0 requires Python", item.why)
         self.assertIn(
             "requires Python `>=3.11,<3.14` and allows torch `>=2.10,<2.12` "
@@ -480,11 +488,83 @@ class MLTests(RepoCase):
         self.assertIn("ignore rule hides", item.why)
         self.assertEqual(item.signal, "3.15 ready=")
 
+        self.assertIn("pinned torch 2.10.0+cpu has no wheel", item.why)
+        self.assertIn("no scikit-learn wheel", item.why)
+
+    def test_alternative_torch_and_incompatible_sklearn_wheels_do_not_unblock_python(self):
+        pin = ("v1.0", SHA_PINNED, ">=3.11,<3.16", ">=2.10,<3")
+        answers = python_answers(pin, pin)
+        releases = answers["https://pypi.org/pypi/scikit-learn/json"]["releases"]
+        releases["1.7.2"].extend(
+            [
+                {
+                    "filename": "scikit_learn-1.7.2-cp315-cp315-manylinux_2_17_x86_64.whl",
+                    "yanked": True,
+                },
+                {"filename": "scikit_learn-1.7.2-cp315-cp315t-manylinux_2_17_x86_64.whl"},
+            ]
+        )
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertEqual(item.signal, "3.15 ready=3.14")
+        self.assertIn("pinned torch 2.10.0+cpu has no wheel", item.why)
+        self.assertIn("no scikit-learn wheel", item.why)
+        answers[INDEX + "/torch/"] += wheel_index(("2.10.0", "315"))
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertEqual(item.signal, "3.15 ready=3.14")
+        releases["1.7.2"][-2]["yanked"] = False
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertEqual(item.signal, "3.15 ready=3.14,3.15")
+
+    def test_python_needs_the_pinned_torch_build(self):
+        pin = ("v1.0", SHA_PINNED, ">=3.11,<3.15", ">=2.10,<3")
+        for suffix in ("+other", ""):
+            answers = python_answers(pin, pin)
+            answers[INDEX + "/torch/"] = WHEELS.replace("2.10.0+cpu-cp314", f"2.10.0{suffix}-cp314")
+            [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+            self.assertEqual(item.signal, "3.15 ready=")
+        files = self.ml_files()
+        files[watch.ENV_EXAMPLE] = files[watch.ENV_EXAMPLE].replace("+cpu", "+other")
+        with self.assertRaises(watch.WatchError):
+            watch.torch_pins(self.repo(files))
+
+    def test_sklearn_candidate_selection(self):
+        pin = ("v1.0", SHA_PINNED, ">=3.11,<3.15", ">=2.10,<3")
+        answers = python_answers(pin, pin)
+        releases = answers["https://pypi.org/pypi/scikit-learn/json"]["releases"]
+        releases["1.7.2"][1]["requires_python"] = "<3.14"
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertEqual(item.signal, "3.15 ready=")
+        releases["1.7.2"][1]["requires_python"] = ">=3.14"
+        releases["1.7.3"] = [
+            {
+                "filename": "source",
+                "packagetype": "sdist",
+                "requires_python": ">=3.14",
+            }
+        ]
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertEqual(item.signal, "3.15 ready=")
+        self.assertIn("1.7.3", item.why)
+        del releases["1.7.3"]
+        releases["1.8.0"].append({"filename": "source", "packagetype": "sdist"})
+        files = self.ml_files()
+        files[watch.ML_REQUIREMENTS] = REQUIREMENTS.replace("<1.8", "<1.9")
+        [item] = watch.check_ml_python(self.repo(files), FakeNet(answers))
+        self.assertIn("CI: no scikit-learn wheel for 1.8.0", item.why)
+        self.assertNotIn("image: no scikit-learn wheel for 1.8.0", item.why)
+
+    def test_torch_patch_below_ignore_range(self):
+        answers = python_answers()
+        answers[INDEX + "/torch/"] += wheel_index(("2.10.1", "313"))
+        [item] = watch.check_torch_pin(self.ml_repo(), FakeNet(answers))
+        self.assertEqual((item.current, item.available), ("2.10.0+cpu", "2.10.1+cpu"))
+        self.assertEqual(watch.check_torch_pin(self.ml_repo(), FakeNet(python_answers())), [])
+
     def test_python_ready_changes_the_signal(self):
         pinned = ("v1.0", SHA_PINNED, ">=3.11,<3.15", ">=2.10,<2.12")
         net = FakeNet(python_answers(pinned, pinned))
         [item] = watch.check_ml_python(self.ml_repo(), net)
-        self.assertIn("3.14 is possible now:** torch 2.11.0", item.why)
+        self.assertIn("3.14 passes the pin checks with torch 2.10.0", item.why)
         self.assertEqual(item.signal, "3.15 ready=3.14")
 
     def test_newer_granite_release_that_unblocks_is_named(self):
@@ -517,7 +597,7 @@ class MLTests(RepoCase):
         self.assertEqual(sorted(items), ["scikit-learn", "torch"])
         torch = items["torch"]
         self.assertEqual((torch.current, torch.available), ("2.10.0", "2.15.0"))
-        self.assertIn("**2.11.0 is usable now**", torch.why)
+        self.assertIn("2.11.0 fits these upstream limits", torch.why)
         self.assertEqual(
             torch.where[1:], [watch.ML_DOCKERFILE, watch.COMPOSE_FILE, watch.ENV_EXAMPLE]
         )
@@ -1075,7 +1155,7 @@ def issue(state, open_=True, failures=None):
     return {"number": 7, "state": "open" if open_ else "closed", "body": body}
 
 
-class IssueTests(unittest.TestCase):
+class IssueTests(TestCase):
     def sync(self, results, failures=None, existing=None):
         """Run sync against a repository with at most one issue; return the writes."""
         net = FakeNet({ISSUE_LIST: [existing] if existing else []})
@@ -1448,7 +1528,7 @@ class CheckTests(RepoCase):
         )
 
 
-class NetTests(unittest.TestCase):
+class NetTests(TestCase):
     class Response:
         status = 200
         headers = {}
@@ -1631,7 +1711,7 @@ class NetTests(unittest.TestCase):
                 net.registry_get("docker.io", "o/other", "/v2/o/other/tags/list")
 
 
-class MainTests(unittest.TestCase):
+class MainTests(TestCase):
     def run_main(self, failures):
         out, err = io.StringIO(), io.StringIO()
         with (
@@ -1683,7 +1763,7 @@ class MainTests(unittest.TestCase):
         self.assertIn("| thing | 1.0 | 2.0 |", out)
 
 
-class TrackedFilesTests(unittest.TestCase):
+class TrackedFilesTests(TestCase):
     """A changed pin format has to fail here, not in the weekly run."""
 
     def test_pins_are_readable(self):
@@ -1761,4 +1841,4 @@ class TrackedFilesTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    main()

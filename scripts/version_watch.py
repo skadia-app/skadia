@@ -396,7 +396,9 @@ def ml_python(dockerfile):
 
 def torch_pin(dockerfile):
     """Return (torch version, wheel index URL) of the ML image."""
-    version = find(r"^ARG TORCH_PACKAGE=[\"']?torch==([0-9.]+)", dockerfile, "ARG TORCH_PACKAGE")
+    version = find(
+        r"^ARG TORCH_PACKAGE=[\"']?torch==([0-9.]+(?:\+[\w.]+)?)", dockerfile, "ARG TORCH_PACKAGE"
+    )
     index = find(
         r"^ARG TORCH_INDEX_URL=[\"']?(https://[^\s\"']+)", dockerfile, "ARG TORCH_INDEX_URL"
     )
@@ -404,21 +406,22 @@ def torch_pin(dockerfile):
 
 
 def torch_pins(repo):
-    """Return (torch version, wheel index URL, files) after cross-checking every pin."""
+    """Return (base version, build suffix, wheel index URL, files) after cross-checking every pin."""
     version, index = torch_pin(repo.read(ML_DOCKERFILE))
     found = {ML_DOCKERFILE: version}
     patterns = {
-        COMPOSE_FILE: r"^\s+TORCH_PACKAGE:\s*\$\{ML_TORCH_PACKAGE:-torch==([0-9.]+)",
-        ENV_EXAMPLE: r"^ML_TORCH_PACKAGE=torch==([0-9.]+)",
+        COMPOSE_FILE: r"^\s+TORCH_PACKAGE:\s*\$\{ML_TORCH_PACKAGE:-torch==([0-9.]+(?:\+[\w.]+)?)",
+        ENV_EXAMPLE: r"^ML_TORCH_PACKAGE=torch==([0-9.]+(?:\+[\w.]+)?)",
     }
     for path, pattern in patterns.items():
         found[path] = find(pattern, repo.read(path), f"torch version in {path}")[1]
     if set(found.values()) != {version}:
         raise WatchError(f"torch pins disagree: {found}")
     spec = requirement(repo.read(ML_REQUIREMENTS), "torch")[0]
-    if not satisfies(version, spec):
+    base, suffix, build = version.partition("+")
+    if not satisfies(base, spec):
         raise WatchError(f"torch {version} does not satisfy `{spec}` in {ML_REQUIREMENTS}")
-    return version, index, list(found)
+    return base, suffix + build, index, list(found)
 
 
 def go_version(repo, path):
@@ -697,13 +700,15 @@ def python_minors(net):
     return sorted(minors, key=release)
 
 
-def torch_wheels(net, index):
+def torch_wheels(net, index, suffix):
     """Map torch version to the CPython minors with a Linux x86_64 wheel."""
     wheels = {}
-    for version, tag in re.findall(
-        r">torch-(\d+(?:\.\d+)*)(?:\+[\w.]+)?-cp(\d+)-cp\2-manylinux[\w.]*x86_64\.whl<",
+    for version, build, tag in re.findall(
+        r">torch-(\d+(?:\.\d+)*)(\+[\w.]+)?-cp(\d+)-cp\3-manylinux[\w.]*x86_64\.whl<",
         net.text(index.rstrip("/") + "/torch/"),
     ):
+        if suffix and suffix != build:
+            continue
         wheels.setdefault(version, set()).add(f"{tag[0]}.{tag[1:]}")
     if not wheels:
         raise WatchError("torch index lists no Linux x86_64 wheels")
@@ -826,6 +831,57 @@ def compose_ignores(repo):
     return rules
 
 
+def sklearn_blocker(releases, minor, spec):
+    """Prefer the highest applicable release, even if it needs a source build."""
+    tag = minor.replace(".", "")
+    wheel = re.compile(rf"-cp{tag}-cp{tag}-manylinux[\w.]*x86_64\.whl$")
+    candidates = {}
+    for version, files in releases.items():
+        if not release(version) or not satisfies(version, spec):
+            continue
+        for file in files:
+            if file.get("yanked") or not satisfies(minor, file.get("requires_python") or ""):
+                continue
+            if wheel.search(file["filename"]):
+                candidates[version] = True
+                break
+            if file.get("packagetype") == "sdist":
+                candidates[version] = False
+    if not candidates:
+        return f"no scikit-learn wheel or source release for `{spec}`"
+    latest = newest(candidates, "scikit-learn")
+    if not candidates[latest]:
+        return f"no scikit-learn wheel for {latest} (requires a source build)"
+    return None
+
+
+def check_torch_pin(repo, net):
+    """Track updates inside the requirements range even without an ignore rule."""
+    current, suffix, index, files = torch_pins(repo)
+    minor = ml_python(repo.read(ML_DOCKERFILE))
+    spec = requirement(repo.read(ML_REQUIREMENTS), "torch")[0]
+    pinned, _ = granite_releases(repo, net)
+    compatible = [
+        v
+        for v, minors in torch_wheels(net, index, suffix).items()
+        if minor in minors and satisfies(v, spec) and satisfies(v, pinned.dependencies["torch"])
+    ]
+    latest = newest(compatible, "torch")
+    if release(latest) <= release(current):
+        return []
+    return [
+        Item(
+            "torch-pin",
+            "torch image pin",
+            current + suffix,
+            latest + suffix,
+            files,
+            "exact image pin within the allowed requirements range",
+            latest,
+        )
+    ]
+
+
 def check_ml_python(repo, net):
     dockerfile = repo.read(ML_DOCKERFILE)
     current = ml_python(dockerfile)
@@ -835,7 +891,10 @@ def check_ml_python(repo, net):
     newer = [m for m in minors if release(m) > release(current)]
     if not newer:
         return []
-    wheels = torch_wheels(net, torch_pin(dockerfile)[1])
+    torch_version, suffix, index, _ = torch_pins(repo)
+    wheels = torch_wheels(net, index, suffix)
+    sklearn_spec = requirement(repo.read(ML_REQUIREMENTS), "scikit-learn")[0]
+    releases = net.json("https://pypi.org/pypi/scikit-learn/json")["releases"]
     pinned, latest = granite_releases(repo, net)
 
     def usable_torch(minor, granite):
@@ -862,18 +921,36 @@ def check_ml_python(repo, net):
             return None, " and ".join(reasons)
         return newest(allowed, "torch"), None
 
+    # The image installs the exact torch pin first. The lightweight CI job
+    # skips torch and granite-tsfm but still installs scikit-learn.
+    sklearn_limit = pinned.dependencies["scikit-learn"]
     lines, ready = [], []
     for minor in newer:
         torch, reason = usable_torch(minor, pinned)
-        if torch:
+        blockers = []
+        if reason:
+            blockers.append(f"pinned granite-tsfm {pinned.name} {reason}")
+        if minor not in wheels.get(torch_version, ()):
+            blockers.append(f"pinned torch {torch_version}{suffix} has no wheel")
+        elif not satisfies(torch_version, pinned.dependencies["torch"]):
+            blockers.append(f"pinned torch {torch_version} is outside the granite-tsfm limits")
+        ci = sklearn_blocker(releases, minor, sklearn_spec)
+        image = sklearn_blocker(releases, minor, f"{sklearn_spec},{sklearn_limit}")
+        if ci and ci == image:
+            blockers.append(f"CI and image: {ci}")
+        else:
+            if ci:
+                blockers.append(f"CI: {ci}")
+            if image:
+                blockers.append(f"image: {image}")
+        if not blockers:
             ready.append(minor)
-            lines.append(
-                f"**{minor} is possible now:** torch {torch} has wheels for it and the "
-                f"pinned granite-tsfm {pinned.name} allows it"
-            )
+            lines.append(f"{minor} passes the pin checks with torch {torch_version}")
             continue
-        line = f"{minor} held: pinned granite-tsfm {pinned.name} {reason}"
-        if latest is not pinned:
+        line = f"{minor} held: " + "; ".join(blockers)
+        if torch and torch != torch_version and minor not in wheels.get(torch_version, ()):
+            line += f"; granite-tsfm allows torch {torch} after a pin change"
+        if reason and latest is not pinned:
             torch, reason = usable_torch(minor, latest)
             line += (
                 f"; granite-tsfm {latest.name} would allow it with torch {torch}"
@@ -889,8 +966,8 @@ def check_ml_python(repo, net):
             "ml-python",
             "Python (ML image)",
             current,
-            newer[-1],
-            [ML_DOCKERFILE],
+            newer[-1] if newer[-1] in ready else f"{newer[-1]} (held)",
+            [ML_DOCKERFILE, ML_REQUIREMENTS],
             "<br>".join(lines),
             signal=f"{newer[-1]} ready={','.join(ready)}",
         )
@@ -907,9 +984,11 @@ def check_python_ignores(repo, net):
         known = pinned_version(spec)
         where = [f"{ML_REQUIREMENTS} (`{spec}`)"]
         if name == "torch":
-            current, index, files = torch_pins(repo)
+            current, suffix, index, files = torch_pins(repo)
             python = ml_python(dockerfile)
-            versions = [v for v, pythons in torch_wheels(net, index).items() if python in pythons]
+            versions = [
+                v for v, pythons in torch_wheels(net, index, suffix).items() if python in pythons
+            ]
             where += files
         else:
             releases = net.json(f"https://pypi.org/pypi/{name}/json")["releases"]
@@ -944,7 +1023,7 @@ def check_python_ignores(repo, net):
             best = newest([v for v in versions if release(v) and satisfies(v, allowed_spec)], name)
             why += f"<br>pinned granite-tsfm {pinned.name} allows `{allowed_spec}`"
             if best in hidden:
-                why += f": **{best} is usable now** (raise the local cap too)"
+                why += f": {best} fits these upstream limits (requires local changes)"
                 signal = f"usable={best}"
             if upstream is not pinned:
                 spec = upstream.dependencies.get(name, "unrestricted")
@@ -1375,6 +1454,7 @@ def check_basemap_assets(repo, net):
 
 CHECKS = [
     ("ML Python version", check_ml_python),
+    ("torch image pin", check_torch_pin),
     ("ignored Python packages", check_python_ignores),
     ("granite-tsfm", check_granite),
     ("Dependabot ignore rules", check_ignore_rules),
@@ -1431,11 +1511,14 @@ def render(state, failures, limit=BODY_LIMIT):
     The stored state is never cut, so the next run still knows every row.
     """
     dump = json.dumps(state, sort_keys=True).replace("<", "\\u003c").replace(">", "\\u003e")
+    introduction = (
+        "This report tracks manual updates and compatibility checks. It does not open pull requests. Written by "
+        "`scripts/version_watch.py`; manual edits are overwritten."
+    )
     lines = [
         MARKER,
         f"<!-- version-watch-state: {dump} -->",
-        "Pins that Dependabot does not update or holds back. Written by "
-        "`scripts/version_watch.py`; manual edits are overwritten.",
+        introduction,
         "",
     ]
     if failures:
