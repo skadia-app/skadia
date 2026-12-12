@@ -1277,6 +1277,7 @@
       "unknownCode": "Statut inconnu",
       "cancelled": "Annulé"
     },
+    "recorderConfigured": "L’appareil d’enregistrement reste affecté. Vérifie son nom personnalisé et les règles associées avant de modifier l’affectation.",
     "multisportFailed": "Échec du recalcul multisport. Étapes concernées : {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -3984,9 +3985,13 @@
         "label": "Streams & track",
         "description": "Réimporter la trace GPS, les timestamps et toutes les séries temporelles des capteurs."
       },
+      "devices": {
+        "label": "Appareil d'enregistrement",
+        "description": "Identifier l’appareil d’enregistrement à partir du fichier d’origine. Les appareils avec un nom personnalisé ou des règles associées restent affectés."
+      },
       "sensors": {
         "label": "Capteurs",
-        "description": "Résoudre à nouveau les affectations d'appareils et les métadonnées des capteurs."
+        "description": "Relire les affectations et les métadonnées des capteurs dans le fichier."
       },
       "metrics": {
         "label": "Métriques",

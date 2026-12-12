@@ -82,6 +82,10 @@ func scanHWDevice(row pgx.Row) (*model.Device, error) {
 // Lookup priority: serial_number → ant_device_number → product_name fallback.
 // Returns the device ID.
 func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string, error) {
+	return upsertHWDevice(ctx, db.Pool, d)
+}
+
+func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (string, error) {
 	// Use idx_devices_name for installation serials. Normalize before
 	// selecting an index so lookup and ON CONFLICT always use the same key.
 	if model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) {
@@ -101,7 +105,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 		// while one physical device can report several IDs of its family.
 		// skadia_device_manufacturer_family is the single definition of that
 		// grouping; idx_devices_serial uses the same expression.
-		err := db.Pool.QueryRow(ctx,
+		err := q.QueryRow(ctx,
 			`SELECT id FROM devices
 			 WHERE user_id = $1 AND type = $2 AND serial_number = $3
 			   AND skadia_device_manufacturer_family(manufacturer_id) = skadia_device_manufacturer_family($4)`,
@@ -111,7 +115,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 			return "", fmt.Errorf("upsert hw device (serial lookup): %w", err)
 		}
 	} else if d.AntDeviceNumber != nil {
-		err := db.Pool.QueryRow(ctx,
+		err := q.QueryRow(ctx,
 			`SELECT id FROM devices
 			 WHERE user_id = $1 AND type = $2 AND manufacturer_id = $3
 			   AND ant_device_number = $4 AND serial_number IS NULL`,
@@ -121,7 +125,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 			return "", fmt.Errorf("upsert hw device (ant lookup): %w", err)
 		}
 	} else {
-		err := db.Pool.QueryRow(ctx,
+		err := q.QueryRow(ctx,
 			`SELECT id FROM devices
 			 WHERE user_id = $1 AND type = $2
 			   AND COALESCE(manufacturer_id, 0) = COALESCE($3, 0)
@@ -136,7 +140,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 
 	if existingID != "" {
 		// 2. Update last_seen_at and optionally product_name/device_types/source_type.
-		_, err := db.Pool.Exec(ctx,
+		_, err := q.Exec(ctx,
 			`UPDATE devices SET
 				last_seen_at  = GREATEST(last_seen_at, $2),
 				first_seen_at = LEAST(first_seen_at, $2),
@@ -161,7 +165,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 	// PostgreSQL partial unique indexes require ON CONFLICT (cols) WHERE predicate form.
 	var newID string
 	if d.SerialNumber != nil {
-		err := db.Pool.QueryRow(ctx,
+		err := q.QueryRow(ctx,
 			hwDeviceInsertSerialSQL,
 			d.UserID, d.Type, d.Manufacturer, d.ManufacturerID, d.ProductName, d.ProductID,
 			*d.SerialNumber, d.AntDeviceNumber, d.DeviceTypes, d.SourceType, seenAt,
@@ -171,7 +175,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 		}
 	} else if d.AntDeviceNumber != nil {
 		// idx_devices_ant: (user_id, type, manufacturer_id, ant_device_number) WHERE ant_device_number IS NOT NULL AND serial_number IS NULL
-		err := db.Pool.QueryRow(ctx,
+		err := q.QueryRow(ctx,
 			`INSERT INTO devices (
 				user_id, type, manufacturer, manufacturer_id, product_name, product_id,
 				serial_number, ant_device_number, device_types, source_type,
@@ -202,7 +206,7 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 		// For the DO UPDATE case we handle duplicates as DO NOTHING + re-read by product_name.
 		// Simpler: plain INSERT, ignore duplicate, re-read on conflict.
 		var insertErr error
-		insertErr = db.Pool.QueryRow(ctx,
+		insertErr = q.QueryRow(ctx,
 			`INSERT INTO devices (
 				user_id, type, manufacturer, manufacturer_id, product_name, product_id,
 				serial_number, ant_device_number, device_types, source_type,
@@ -640,6 +644,91 @@ func (db *DB) ListDeviceActivities(ctx context.Context, deviceID string, limit i
 		items = []DeviceActivitySummary{}
 	}
 	return items, nil
+}
+
+// RecorderActivityIDs replaces multisport parents with their individual legs.
+// Selecting from the owned activities once also deduplicates legs that were
+// selected alongside their parent.
+func (db *DB) RecorderActivityIDs(ctx context.Context, userID string, selected []string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT a.id::text FROM activities a
+		WHERE a.user_id = $1 AND a.sport_type IS DISTINCT FROM 'multisport'
+		  AND (a.id = ANY($2::uuid[]) OR a.parent_id IN (
+		    SELECT p.id FROM activities p WHERE p.user_id = $1
+		      AND p.id = ANY($2::uuid[]) AND p.sport_type = 'multisport'
+		  ))
+		ORDER BY a.started_at DESC, a.id`, userID, selected)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ErrRecorderConfigured requires the owner to resolve which model their
+// existing settings belong to before splitting a merged recorder.
+var ErrRecorderConfigured = errors.New("review the recording device's custom name and rules before reassigning it")
+
+// ReprocessRecordingDevice resolves a recorder from its original file under
+// the caller's activity postprocess lock. Reassignment must leave personal
+// names, value rules and gear automations on their original device. Gear
+// assignments themselves belong to the activity and stay in place.
+func (db *DB) ReprocessRecordingDevice(ctx context.Context, activityID string, d model.DeviceUpsert, bulk bool) error {
+	if d.Type != "recorder" {
+		return errors.New("expected a recording device")
+	}
+	var users []string
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		var oldID string
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(recording_device_id::text, '') FROM activities
+			WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, d.UserID).Scan(&oldID); err != nil {
+			return fmt.Errorf("read current recorder: %w", err)
+		}
+		id, err := upsertHWDevice(ctx, tx, d)
+		if err != nil || id == oldID {
+			return err
+		}
+		if oldID != "" {
+			// Lock before checking references so concurrent name edits and
+			// rule inserts using the device foreign key are serialized.
+			var named, referenced bool
+			if err := tx.QueryRow(ctx, `
+				SELECT COALESCE(custom_name, '') <> '' FROM devices
+				WHERE id = $1 AND user_id = $2 FOR UPDATE`, oldID, d.UserID).Scan(&named); err != nil {
+				return fmt.Errorf("read recorder name: %w", err)
+			}
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM device_value_rules WHERE user_id = $1 AND device_id = $2)
+				    OR EXISTS (SELECT 1 FROM automation_rules
+				               WHERE user_id = $1
+				                 AND strpos(lower(concat_ws(' ', conditions, condition_groups, branches)), $2::uuid::text) > 0)`,
+				d.UserID, oldID).Scan(&referenced); err != nil {
+				return fmt.Errorf("read recorder rules: %w", err)
+			}
+			if named || referenced {
+				return ErrRecorderConfigured
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE activities SET recording_device_id = $1 WHERE id = $2 AND user_id = $3`,
+			id, activityID, d.UserID); err != nil {
+			return fmt.Errorf("reassign recording device: %w", err)
+		}
+		// The recorder also participates in the evidence used by siblings.
+		users, err = enqueueValueRecheckTx(ctx, tx, bulk, `
+			SELECT $1::uuid
+			UNION
+			SELECT a.id FROM recording_group_members m
+			JOIN recording_group_members peer ON peer.group_id = m.group_id
+			JOIN activities a ON a.id = peer.activity_id
+			WHERE m.activity_id = $1 AND a.user_id = $2`, activityID, d.UserID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	db.StartQueuedRecompute(ctx, users...)
+	return nil
 }
 
 // SetRecordingDeviceID assigns a recording device to an activity.

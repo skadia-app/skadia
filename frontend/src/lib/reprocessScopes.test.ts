@@ -11,6 +11,12 @@ import {
 } from './reprocessScopes'
 
 describe('reprocess scope catalog', () => {
+  it('selects the recorder and sensors by default and lets either run independently', () => {
+    expect(DEFAULT_SCOPES).toEqual(expect.arrayContaining(['devices', 'sensors']))
+    expect(toBackendScope(new Set(['devices']))).toEqual(['devices'])
+    expect(toBackendScope(new Set(['sensors']))).toEqual(['sensors'])
+  })
+
   it('exposes stream-based analysis modules as selectable reprocess scopes', () => {
     expect(REPROCESS_SCOPE_KEYS).toContain('ascents')
     expect(REPROCESS_SCOPE_KEYS).toContain('intervals')

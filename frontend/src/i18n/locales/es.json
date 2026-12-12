@@ -1277,6 +1277,7 @@
       "unknownCode": "Estado desconocido",
       "cancelled": "Cancelado"
     },
+    "recorderConfigured": "Se ha mantenido el dispositivo de grabación. Revisa su nombre personalizado y las reglas vinculadas antes de cambiar la asignación.",
     "multisportFailed": "Error al recalcular la actividad multideporte. Pasos afectados: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -3984,9 +3985,13 @@
         "label": "Streams & track",
         "description": "Reimportar track GPS, timestamps y todas las series temporales de sensores."
       },
+      "devices": {
+        "label": "Dispositivo de grabación",
+        "description": "Identificar el dispositivo de grabación a partir del archivo original. Los dispositivos con un nombre personalizado o reglas vinculadas mantienen su asignación."
+      },
       "sensors": {
         "label": "Sensores",
-        "description": "Resolver de nuevo asignaciones de dispositivo y metadatos de sensores."
+        "description": "Volver a leer las asignaciones y los metadatos de los sensores del archivo."
       },
       "metrics": {
         "label": "Métricas",

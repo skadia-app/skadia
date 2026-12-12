@@ -300,7 +300,7 @@ describe('user recompute runs', () => {
   })
 })
 
-describe('useActiveJobs transitions of value jobs', () => {
+describe('useActiveJobs job transitions', () => {
   const notification = vi.fn()
 
   beforeEach(() => {
@@ -334,6 +334,16 @@ describe('useActiveJobs transitions of value jobs', () => {
       })
     return { invalidateSpy, push }
   }
+
+  it.each(['completed', 'failed'] as const)('refreshes device choices after a %s bulk run', async status => {
+    const job = makeJob({ job_type: 'activity_recompute_all', status: 'running' })
+    const { invalidateSpy, push } = await setupHook([job])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status }])
+    for (const key of ['devices', 'device', 'device-activities', 'devices-recorders', 'devices-all']) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+    }
+  })
 
   it('running → cancelled refreshes account-wide without a desktop notification', async () => {
     const { invalidateSpy, push } = await setupHook([makeJob({ job_type: 'value_check', status: 'running' })])

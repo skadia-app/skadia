@@ -1277,6 +1277,7 @@
       "unknownCode": "Stato sconosciuto",
       "cancelled": "Annullato"
     },
+    "recorderConfigured": "Il dispositivo di registrazione è rimasto assegnato. Controlla il nome personalizzato e le regole collegate prima di modificare l’assegnazione.",
     "multisportFailed": "Ricalcolo multisport non riuscito. Passaggi interessati: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -3984,9 +3985,13 @@
         "label": "Streams & track",
         "description": "Reimporta traccia GPS, timestamp e tutte le serie temporali dei sensori."
       },
+      "devices": {
+        "label": "Dispositivo di registrazione",
+        "description": "Identifica il dispositivo di registrazione dal file originale. I dispositivi con un nome personalizzato o regole collegate mantengono la loro assegnazione."
+      },
       "sensors": {
         "label": "Sensori",
-        "description": "Risolvi di nuovo assegnazioni dispositivo e metadati dei sensori."
+        "description": "Rileggi le assegnazioni e i metadati dei sensori dal file."
       },
       "metrics": {
         "label": "Metriche",

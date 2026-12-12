@@ -40,6 +40,12 @@ export function invalidateGeodataAreaQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['dem-region-status'] })
 }
 
+function invalidateDeviceQueries(queryClient: QueryClient) {
+  for (const key of ['devices', 'device', 'device-activities', 'devices-recorders', 'devices-all']) {
+    queryClient.invalidateQueries({ queryKey: [key] })
+  }
+}
+
 /** Whether the job is a run of the recompute that users start or schedule. */
 export function isUserRecomputeJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
   return job.job_type === 'activity_recompute_all' || job.task_key === 'activities.recompute'
@@ -77,6 +83,10 @@ export function invalidateQueriesForCompletedJob(
     queryClient.invalidateQueries({ queryKey: ['segment-performances', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['segments'] })
     return
+  }
+
+  if (job.job_type === 'activity_recompute' || job.job_type === 'recompute_multisport' || isUserRecomputeJob(job)) {
+    invalidateDeviceQueries(queryClient)
   }
 
   if (job.job_type === 'activity_recompute' && job.entity_id) {
@@ -199,7 +209,13 @@ export function invalidateQueriesForCompletedJob(
  * queries (without a desktop notification). A derived recompute after a tag,
  * group or sport change re-checks the totals of a few activities in seconds.
  */
-const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set(['fusion_queue_compute', 'stream_recompute'])
+const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
+  'fusion_queue_compute',
+  'stream_recompute',
+  'activity_recompute',
+  'activity_recompute_all',
+  'recompute_multisport',
+])
 
 export function useActiveJobs() {
   const queryClient = useQueryClient()
@@ -255,6 +271,8 @@ export function useActiveJobs() {
       if (initializedRef.current && isUserRecomputeJob(job)) {
         const started = job.status === 'running' && !wasRunning
         const ended = job.status !== 'running' && (wasRunning || !prevJob)
+        // Earlier activities may have been reassigned before a bulk run failed.
+        if (ended && job.status === 'failed') invalidateDeviceQueries(queryClient)
         if (started || ended) invalidateRecomputeRunQueries(queryClient)
       }
     }

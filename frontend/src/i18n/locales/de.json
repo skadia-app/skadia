@@ -1277,6 +1277,7 @@
       "unknownCode": "Unbekannter Status",
       "cancelled": "Abgebrochen"
     },
+    "recorderConfigured": "Das Aufzeichnungsgerät blieb zugeordnet. Prüfe vor einer Änderung den eigenen Gerätenamen und die verknüpften Regeln.",
     "multisportFailed": "Multisport-Neuberechnung fehlgeschlagen. Betroffene Schritte: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -3984,9 +3985,13 @@
         "label": "Streams & Track",
         "description": "GPS-Track, Zeitstempel und alle Sensor-Zeitreihen neu importieren."
       },
+      "devices": {
+        "label": "Aufzeichnungsgerät",
+        "description": "Aufzeichnungsgerät aus der Originaldatei ermitteln. Geräte mit eigenem Namen oder verknüpften Regeln bleiben zugeordnet."
+      },
       "sensors": {
         "label": "Sensoren",
-        "description": "Gerätezuordnungen und Sensor-Metadaten neu auflösen."
+        "description": "Sensorzuordnungen und Sensordaten erneut aus der Datei lesen."
       },
       "metrics": {
         "label": "Metriken",
