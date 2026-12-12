@@ -111,7 +111,12 @@ export function OfflineDetailSelect({ value, onChange, sizes }: OfflineDetailSel
       <label htmlFor={id} className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
         {t('geodata.offline.detail')}
       </label>
-      <select id={id} value={value} onChange={e => onChange(Number(e.target.value))} className={inputClass}>
+      <select
+        id={id}
+        value={value}
+        onChange={e => onChange(Number(e.target.value))}
+        className={`${inputClass} max-w-full`}
+      >
         {options.map(zoom => {
           const bytes = sizes?.[zoom]
           return (
@@ -338,7 +343,7 @@ export function FeatureList({ listed, selected, offered, brouterMode, onToggle }
             <label className="flex items-start gap-2 text-sm text-neutral-800 dark:text-neutral-200">
               <input
                 type="checkbox"
-                className="mt-1 accent-accent-DEFAULT"
+                className="mt-1 shrink-0 accent-accent-DEFAULT"
                 checked={selected.includes(f)}
                 disabled={locked || (notOffered && !selected.includes(f))}
                 onChange={e => onToggle(f, e.target.checked)}
@@ -826,7 +831,7 @@ export default function AreaDialog({
               : t('geodata.dialog.editTitle', { label: area ? areaName(area) : '' })}
         </ModalHeader>
 
-        <div className="space-y-5 overflow-y-auto pr-1">
+        <div className="-mx-1 min-w-0 space-y-5 overflow-y-auto p-1 [overflow-wrap:anywhere]">
           {request && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-2 text-sm text-neutral-800 dark:text-neutral-200">
               <p>{t('geodata.dialog.requestFrom', { user: request.requester })}</p>
@@ -871,7 +876,7 @@ export default function AreaDialog({
                   id={regionPanelId(tabsId, 'catalog')}
                   role="tabpanel"
                   aria-labelledby={regionTabId(tabsId, 'catalog')}
-                  className="space-y-2"
+                  className="min-w-0 space-y-2"
                 >
                   <legend className="sr-only">{t('geodata.dialog.region')}</legend>
                   <CatalogRegionList
@@ -940,7 +945,7 @@ export default function AreaDialog({
             </div>
           )}
 
-          <fieldset className="space-y-2">
+          <fieldset className="min-w-0 space-y-2">
             <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-2">
               {t('geodata.dialog.features')}
             </legend>
@@ -978,7 +983,7 @@ export default function AreaDialog({
               <input
                 id={autoId}
                 type="checkbox"
-                className="accent-accent-DEFAULT"
+                className="shrink-0 accent-accent-DEFAULT"
                 checked={autoUpdate}
                 onChange={e => setAutoUpdate(e.target.checked)}
               />
@@ -996,7 +1001,7 @@ export default function AreaDialog({
                 <input
                   id={removeLaterId}
                   type="checkbox"
-                  className="accent-accent-DEFAULT"
+                  className="shrink-0 accent-accent-DEFAULT"
                   checked={removeLater}
                   onChange={e => setRemoveLater(e.target.checked)}
                 />
@@ -1053,7 +1058,7 @@ export default function AreaDialog({
                     <input
                       id={allCatsId}
                       type="checkbox"
-                      className="accent-accent-DEFAULT"
+                      className="shrink-0 accent-accent-DEFAULT"
                       checked={explicitCategories === null}
                       onChange={e => setExplicitCategories(e.target.checked ? null : [...allCategories])}
                     />
@@ -1082,7 +1087,7 @@ export default function AreaDialog({
                                 <label key={c} className="flex items-center gap-1.5 text-sm">
                                   <input
                                     type="checkbox"
-                                    className="accent-accent-DEFAULT"
+                                    className="shrink-0 accent-accent-DEFAULT"
                                     checked={selectedCats.includes(c)}
                                     onChange={e => toggleCategory(c, e.target.checked)}
                                   />
@@ -1168,7 +1173,7 @@ export default function AreaDialog({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3">
           <button
             type="button"
             onClick={onClose}

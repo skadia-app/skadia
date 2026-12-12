@@ -214,7 +214,7 @@ export default function CatalogRegionList({
           value={groupFilter}
           onChange={e => setGroupFilter(e.target.value)}
           disabled={query !== ''}
-          className={inputClass}
+          className={`${inputClass} max-w-full`}
         >
           <option value="">{t('geodata.dialog.allContinents')}</option>
           {regionGroups.map(g => (
@@ -326,7 +326,7 @@ function RegionRow({
         <span className="w-[18px] shrink-0" aria-hidden="true" />
       )}
       <label
-        className={`flex flex-1 items-center justify-between gap-3 py-1.5 ${
+        className={`flex min-w-0 flex-1 items-center justify-between gap-3 py-1.5 ${
           selectable
             ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/60'
             : 'text-neutral-400 dark:text-neutral-500'
@@ -336,7 +336,7 @@ function RegionRow({
           <input
             type={radioName ? 'radio' : 'checkbox'}
             name={radioName}
-            className="accent-accent-DEFAULT"
+            className="shrink-0 accent-accent-DEFAULT"
             value={entry.id}
             checked={checked}
             disabled={!selectable}
