@@ -890,6 +890,29 @@ class ImageTests(RepoCase):
         self.assertEqual((item.current, item.available), ("v1.7.8", "v1.8.0"))
         self.assertIn("docker-compose.yml uses v1.8.0", item.why)
 
+    def test_copy_detects_rebuilt_tag_and_compose_drift(self):
+        tag = "ghcr.io/a/r:v1.7.8"
+        answers = {
+            tags_url("a/r", "ghcr.io"): {"tags": ["v1.7.8"]},
+            "https://ghcr.io/v2/a/r/manifests/v1.7.8": {"config": {"digest": "rebuilt"}},
+        }
+        net = FakeNet(answers)
+
+        def repo(pin):
+            return self.repo(
+                {
+                    watch.COMPOSE_FILE: f"services:\n  r:\n    image: {tag}@{DIGEST}\n",
+                    "Dockerfile": f"COPY --from={tag}@{pin} /r /r\n",
+                }
+            )
+
+        [item] = watch.check_copied_images(repo(DIGEST), net)
+        self.assertIn("digest", item.why)
+        self.assertNotEqual(item.current, item.available)
+        actual = net.manifest("ghcr.io", "a/r", "v1.7.8")[0]
+        [drift] = watch.check_copied_images(repo(actual), net)
+        self.assertIn("docker-compose.yml", drift.why)
+
     def test_one_image_copied_at_two_versions_keeps_both_rows(self):
         repo = self.repo(
             {
@@ -966,6 +989,27 @@ class ImageTests(RepoCase):
         [item] = watch.check_workflow_images(self.ci_repo(f"timescale/db@{DIGEST}"), net)
         self.assertIn("TimescaleDB 2.32.3", item.available)
         self.assertEqual(item.signal, "2.32")
+
+    def test_ci_rebuild_with_unchanged_labels(self):
+        base = "https://registry-1.docker.io/v2/timescale/db"
+        labels = {
+            "com.timescaledb.image.postgresql.version": "18.3",
+            "com.timescaledb.image.timescaledb.version": "2.32.3",
+        }
+        net = FakeNet(
+            {
+                f"{base}/manifests/{DIGEST}": {"config": {"digest": "old"}},
+                f"{base}/manifests/pg18": {"config": {"digest": "new"}},
+                f"{base}/blobs/old": {"config": {"Labels": labels}},
+                f"{base}/blobs/new": {"config": {"Labels": labels}},
+            }
+        )
+        [item] = watch.check_workflow_images(self.ci_repo(f"timescale/db@{DIGEST}"), net)
+        self.assertNotEqual(item.current, item.available)
+        actual = net.manifest("docker.io", "timescale/db", "pg18")[0]
+        self.assertEqual(
+            watch.check_workflow_images(self.ci_repo(f"timescale/db@{actual}"), net), []
+        )
 
     def test_a_check_that_returns_one_key_twice_fails(self):
         twice = lambda repo, net: [item(), item("3.0")]  # noqa: E731
