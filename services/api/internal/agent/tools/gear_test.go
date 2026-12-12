@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -280,6 +282,10 @@ func TestQueryGearMaintenanceReturnsComponentsAndAlerts(t *testing.T) {
 	if len(components) != 1 {
 		t.Fatalf("components len = %d, want 1: %#v", len(components), components)
 	}
+	if components[0]["interval_count"] != 1 || components[0]["interval_value"] != 1000.0 ||
+		components[0]["due_status"] != "due_soon" || components[0]["interval_id"] != components[0]["intervals"].([]map[string]any)[0]["interval_id"] {
+		t.Fatalf("single-interval fields = %v", components[0])
+	}
 	if components[0]["component_name"] != "GX Kette" {
 		t.Fatalf("component_name = %#v", components[0]["component_name"])
 	}
@@ -395,4 +401,310 @@ func (fx gearToolFixture) insertActivity(t *testing.T, distanceM float64, elapse
 		t.Fatalf("insert activity: %v", err)
 	}
 	return activityID
+}
+
+func (fx gearToolFixture) maintenanceQuery(t *testing.T, args string) map[string]any {
+	t.Helper()
+	got, err := executeQueryGearMaintenance(t.Context(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("query_gear_maintenance(%s): %v", args, err)
+	}
+	return got.(map[string]any)
+}
+
+func (fx gearToolFixture) maintenanceExec(t *testing.T, query string, args ...any) {
+	t.Helper()
+	if _, err := fx.pool.Exec(t.Context(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGearMaintenanceCountsBeforePaging(t *testing.T) {
+	fx := newGearToolFixture(t)
+	component := fx.insertComponent(t, "Drive", "chain")
+	fx.maintenanceExec(t, `
+		UPDATE gear_components SET total_distance_m = 920000, total_moving_time_s = 28800
+		WHERE id = $1`, component)
+	fx.maintenanceExec(t, `
+		INSERT INTO gear_components (gear_id, name, type, total_distance_m)
+		SELECT $1, CASE WHEN n = 1 THEN 'Drive' ELSE 'Other ' || n END, 'wheel', 1000000
+		FROM generate_series(1,72) AS n`, fx.gearID)
+	fx.maintenanceExec(t, `
+		INSERT INTO gear_service_intervals (component_id, name, metric_key, interval_type, interval_value)
+		VALUES ($1, 'Check', 'moving_time_s', 'moving_time_s', 21600),
+		       ($1, 'Replace', 'distance_m', 'distance_m', 800000)`, component)
+	dashboard, err := fx.db.GetMaintenanceAlerts(t.Context(), fx.userID)
+	if err != nil || len(dashboard) != 2 {
+		t.Fatalf("dashboard alerts = %v, err = %v", dashboard, err)
+	}
+	for _, limit := range []int{1, 20, 50} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			result := fx.maintenanceQuery(t, fmt.Sprintf(`{"limit":%d}`, limit))
+			alerts := result["alerts"].([]map[string]any)
+			if len(alerts) != 2 {
+				t.Fatalf("got %d alerts, want both overdue intervals", len(alerts))
+			}
+			for i, alert := range dashboard {
+				row := alerts[i]
+				if row["interval_id"] != alert.IntervalID || row["component_id"] != component ||
+					row["current_value"] != alert.CurrentValue || row["threshold_value"] != alert.ThresholdValue ||
+					row["metric_key"] != alert.IntervalType || row["is_overdue"] != true {
+					t.Fatalf("tool = %v, dashboard = %v", row, alert)
+				}
+			}
+			if result["count"] != limit || result["next_offset"] != limit {
+				t.Fatalf("count = %v next = %v", result["count"], result["next_offset"])
+			}
+			summary := result["summary"].(map[string]any)
+			if summary["components_total"] != 73 || summary["intervals_total"] != 2 || summary["overdue"] != 2 {
+				t.Fatalf("summary = %v", summary)
+			}
+			first := result["components"].([]map[string]any)[0]
+			if first["component_id"] != component || first["interval_count"] != 2 || first["interval_id"] != nil {
+				t.Fatalf("first = %v", first)
+			}
+		})
+	}
+	t.Run("single component", func(t *testing.T) {
+		result := fx.maintenanceQuery(t, `{"component_type":"chain"}`)
+		if alerts := result["alerts"].([]map[string]any); len(alerts) != 2 {
+			t.Fatalf("got %d alerts for one matching component, want both overdue intervals", len(alerts))
+		}
+	})
+}
+
+func TestGearMaintenanceIntervalPagesAndService(t *testing.T) {
+	fx := newGearToolFixture(t)
+	component := fx.insertComponent(t, "Drive", "chain")
+	fx.maintenanceExec(t, "UPDATE gear_components SET total_distance_m=100 WHERE id=$1", component)
+	fx.maintenanceExec(t, `
+		INSERT INTO gear_service_intervals (component_id, name, metric_key, interval_type, interval_value)
+		SELECT $1, 'Check', 'distance_m', 'distance_m', 100 FROM generate_series(1,23)`, component)
+	dashboard, err := fx.db.GetMaintenanceAlerts(t.Context(), fx.userID)
+	if err != nil || len(dashboard) != 20 {
+		t.Fatalf("dashboard alerts = %d, err = %v", len(dashboard), err)
+	}
+	for _, tc := range []struct {
+		args          string
+		visible, next int
+	}{
+		{`{}`, 2, 2},
+		{fmt.Sprintf(`{"component_id":%q}`, component), 20, 20},
+		{fmt.Sprintf(`{"component_id":%q,"interval_offset":20}`, component), 3, 0},
+		{fmt.Sprintf(`{"component_id":%q,"interval_offset":23}`, component), 0, 0},
+	} {
+		result := fx.maintenanceQuery(t, tc.args)
+		summary := result["summary"].(map[string]any)
+		if summary["overdue"] != 23 || summary["intervals_total"] != 23 {
+			t.Fatalf("summary = %v", summary)
+		}
+		c := result["components"].([]map[string]any)[0]
+		intervals := c["intervals"].([]map[string]any)
+		if len(intervals) != tc.visible || c["interval_count"] != 23 || len(result["alerts"].([]map[string]any)) != tc.visible {
+			t.Fatalf("page %s = %v", tc.args, c)
+		}
+		next, ok := c["next_interval_offset"].(int)
+		if next != tc.next || ok != (tc.next > 0) {
+			t.Fatalf("next offset = %v, want %d", c["next_interval_offset"], tc.next)
+		}
+		prev := ""
+		if tc.next == 0 {
+			prev = dashboard[19].IntervalID
+		}
+		for i, row := range intervals {
+			id := row["interval_id"].(string)
+			if id <= prev || (tc.next != 0 && id != dashboard[i].IntervalID) {
+				t.Fatalf("page %s, interval %d = %s after %s", tc.args, i, id, prev)
+			}
+			prev = id
+		}
+	}
+
+	// Servicing one interval leaves the other 22 untouched, including the ones
+	// that fell outside the first page. Unrelated events must not multiply rows.
+	fx.maintenanceExec(t, `INSERT INTO gear_service_events (component_id,performed_at)
+		SELECT $1, now() - interval '1 day' FROM generate_series(1,3)`, component)
+	_, err = fx.db.CreateServiceEvent(t.Context(), component, &database.ServiceEventCreate{
+		IntervalID: &dashboard[0].IntervalID, PerformedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := fx.maintenanceQuery(t, fmt.Sprintf(`{"component_id":%q,"interval_offset":22}`, component))
+	summary := result["summary"].(map[string]any)
+	c := result["components"].([]map[string]any)[0]
+	last := c["intervals"].([]map[string]any)[0]
+	if summary["overdue"] != 22 || summary["ok"] != 1 || c["interval_count"] != 23 ||
+		numberValue(c["service_count"]) != 4 || last["interval_id"] != dashboard[0].IntervalID ||
+		last["last_service_at"] == nil || last["current_value"] != 0.0 || last["due_status"] != "ok" {
+		t.Fatalf("after service = %v", result)
+	}
+}
+
+func TestGearMaintenanceFilteredScope(t *testing.T) {
+	fx := newGearToolFixture(t)
+	a := fx.insertComponent(t, "A", "chain")
+	b := fx.insertComponent(t, "B", "chain")
+	nullRetired := fx.insertComponent(t, "C", "chain")
+	fx.maintenanceExec(t, "UPDATE gear_components SET status='retired', is_retired=true WHERE id=$1", b)
+	fx.maintenanceExec(t, "UPDATE gear_components SET is_retired=NULL WHERE id=$1", nullRetired)
+	fx.maintenanceExec(t, "UPDATE gear_components SET type_key='drive' WHERE id=$1", a)
+	storedGear := fx.insertGear(t, `Fixture %_\`, "bike", "bike", false)
+	fx.maintenanceExec(t, "UPDATE gear SET status='stored' WHERE id=$1", storedGear)
+	retiredGear := fx.insertGear(t, "Fixture XX", "bike", "bike", true)
+	fx.maintenanceExec(t, `
+		INSERT INTO gear_components (gear_id, name, type, status, is_retired)
+		VALUES ($1,'D','chain','stored',false), ($2,'E','chain','active',false), ($2,'F','chain','retired',true)`, storedGear, retiredGear)
+	for _, tc := range []struct {
+		args               string
+		gear, total, count int
+	}{
+		{`{}`, 2, 2, 2},
+		{`{"gear_query":"fixture"}`, 2, 2, 2},
+		{`{"gear_query":"%_\\"}`, 1, 1, 1},
+		{`{"component_type":"drive"}`, 2, 1, 1},
+		{`{"component_type":"chain","status":"stored"}`, 2, 1, 1},
+		{`{"status":"retired"}`, 2, 1, 1},
+		{`{"status":"retired","include_retired":true}`, 3, 2, 2},
+		{`{"include_retired":true}`, 3, 6, 6},
+		{`{"offset":2}`, 2, 2, 0},
+		{fmt.Sprintf(`{"gear_id":%q,"gear_query":"XX"}`, fx.gearID), 0, 0, 0},
+		{fmt.Sprintf(`{"gear_id":%q,"component_id":%q}`, storedGear, a), 1, 0, 0},
+		{fmt.Sprintf(`{"component_id":%q,"status":"stored"}`, a), 2, 0, 0},
+	} {
+		result := fx.maintenanceQuery(t, tc.args)
+		var filters map[string]any
+		if err := json.Unmarshal([]byte(tc.args), &filters); err != nil {
+			t.Fatal(err)
+		}
+		delete(filters, "offset")
+		if !maps.Equal(result["filters"].(map[string]any), filters) {
+			t.Fatalf("scope lost for %s: %v", tc.args, result["filters"])
+		}
+		summary := result["summary"].(map[string]any)
+		if summary["gear_matches"] != tc.gear || summary["components_total"] != tc.total || summary["intervals_total"] != 0 ||
+			result["count"] != tc.count || result["next_offset"] != nil {
+			t.Errorf("%s: unexpected result %v", tc.args, result)
+		}
+		for _, c := range result["components"].([]map[string]any) {
+			if intervals := c["intervals"].([]map[string]any); intervals == nil || len(intervals) != 0 {
+				t.Errorf("intervals = %v, want []", intervals)
+			}
+		}
+		if _, err := time.Parse(time.RFC3339Nano, result["as_of"].(string)); err != nil || !strings.HasSuffix(result["as_of"].(string), "Z") {
+			t.Errorf("invalid UTC as_of = %v", result["as_of"])
+		}
+	}
+}
+
+func TestGearMaintenanceRejectsInvalidPages(t *testing.T) {
+	id := uuid.NewString()
+	for _, args := range []string{
+		`{"offset":-1}`, `{"interval_offset":0}`, `{"interval_offset":1}`, `{"component_id":"bad"}`,
+		`{"component_id":""}`, `{"gear_id":" "}`, fmt.Sprintf(`{"component_id":%q,"offset":1}`, id),
+		fmt.Sprintf(`{"component_id":%q,"interval_offset":-1}`, id),
+	} {
+		_, err := executeQueryGearMaintenance(t.Context(), nil, uuid.NewString(), json.RawMessage(args))
+		if err == nil || strings.Contains(err.Error(), "requires DB") {
+			t.Errorf("%s reached database: %v", args, err)
+		}
+	}
+}
+
+func TestGearMaintenanceReadOnlyIsolation(t *testing.T) {
+	ctx := t.Context()
+	fx := newGearToolFixture(t)
+	other := newGearToolFixture(t)
+	a := fx.insertComponent(t, "A", "chain")
+	b := other.insertComponent(t, "B", "chain")
+	fx.maintenanceExec(t, `UPDATE gear_components SET total_distance_m=100 WHERE id IN ($1,$2)`, a, b)
+	fx.maintenanceExec(t, `INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value)
+	    VALUES ($1,'Test','distance_m','distance_m',100), ($2,'Test','distance_m','distance_m',100)`, a, b)
+	// Exercise the explicit owner predicate independently of RLS.
+	if r := fx.maintenanceQuery(t, fmt.Sprintf(`{"component_id":%q}`, b)); r["count"] != 0 {
+		t.Fatalf("foreign component in owner pool: %v", r)
+	}
+	if err := fx.db.OpenReadonly(ctx, testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fx.db.ReadonlyPool.Close)
+	for _, pair := range []struct {
+		user, own, foreign, foreignGear string
+	}{
+		{fx.userID, a, b, other.gearID}, {other.userID, b, a, fx.gearID},
+	} {
+		alerts, err := fx.db.GetMaintenanceAlerts(ctx, pair.user)
+		if err != nil || len(alerts) != 1 || alerts[0].ComponentID != pair.own {
+			t.Fatalf("dashboard: %v, err=%v", alerts, err)
+		}
+		for _, deps := range []*Deps{{DB: fx.db}, {Readonly: fx.db.ReadonlyPool}} {
+			for _, tc := range []struct {
+				args             string
+				gear, components int
+			}{
+				{`{}`, 1, 1},
+				{fmt.Sprintf(`{"component_id":%q}`, pair.foreign), 1, 0},
+				{fmt.Sprintf(`{"component_id":%q}`, uuid.NewString()), 1, 0},
+				{fmt.Sprintf(`{"gear_id":%q}`, pair.foreignGear), 0, 0},
+				{fmt.Sprintf(`{"gear_id":%q}`, uuid.NewString()), 0, 0},
+			} {
+				got, err := executeQueryGearMaintenance(ctx, deps, pair.user, json.RawMessage(tc.args))
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := got.(map[string]any)
+				s := r["summary"].(map[string]any)
+				if s["gear_matches"] != tc.gear || s["components_total"] != tc.components || s["overdue"] != tc.components ||
+					r["count"] != tc.components || (tc.components == 1 && r["components"].([]map[string]any)[0]["component_id"] != pair.own) {
+					t.Fatalf("%s: wrong owner or totals: %v", tc.args, r)
+				}
+			}
+		}
+	}
+	if _, err := executeQueryGearMaintenance(ctx, &Deps{DB: fx.db}, " ", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("empty user was accepted")
+	}
+	fx.db.ReadonlyPool.Close()
+	if _, err := executeQueryGearMaintenance(ctx, &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{}`)); err == nil {
+		t.Fatal("fell back to owner despite configured readonly pool")
+	}
+	if _, err := fx.db.GetMaintenanceAlerts(ctx, fx.userID); err == nil {
+		t.Fatal("dashboard fell back to owner despite configured readonly pool")
+	}
+}
+
+func TestGearMaintenanceOrderingAndFreshPages(t *testing.T) {
+	fx := newGearToolFixture(t)
+	a := fx.insertComponent(t, "Same", "chain")
+	b := fx.insertComponent(t, "Same", "chain")
+	day := fx.insertComponent(t, "Same", "chain")
+	none := fx.insertComponent(t, "Same", "chain")
+	fx.maintenanceExec(t, `UPDATE gear_components SET total_distance_m=100,total_time_s=9007199254740993 WHERE gear_id=$1`, fx.gearID)
+	fx.maintenanceExec(t, `
+		INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value)
+		VALUES ($1,'Test','distance_m','distance_m',100), ($2,'Test','distance_m','distance_m',100),
+		       ($3,'Test','elapsed_days','elapsed_days',1)`, a, b, day)
+
+	for offset, want := range []string{min(a, b), max(a, b), day, none} {
+		result := fx.maintenanceQuery(t, fmt.Sprintf(`{"limit":1,"offset":%d}`, offset))
+		first := result["components"].([]map[string]any)[0]
+		if first["component_id"] != want || result["summary"].(map[string]any)["unknown"] != 1 {
+			t.Fatalf("offset %d: %v", offset, result)
+		}
+		raw, err := json.Marshal(first)
+		if err != nil || !strings.Contains(string(raw), `"total_time_s":9007199254740993`) {
+			t.Fatalf("lost duration precision: %s, %v", raw, err)
+		}
+	}
+	// A new snapshot can move a component across the page boundary.
+	fx.maintenanceExec(t, `UPDATE gear_components SET installed_at=now()-interval '48 hours' WHERE id=$1`, day)
+	result := fx.maintenanceQuery(t, `{"limit":1,"offset":1}`)
+	if result["components"].([]map[string]any)[0]["component_id"] != min(a, b) || result["summary"].(map[string]any)["overdue"] != 3 {
+		t.Fatalf("stale page after installation date change: %v", result)
+	}
+	fx.maintenanceExec(t, `UPDATE gear SET status='retired' WHERE id=$1`, fx.gearID)
+	result = fx.maintenanceQuery(t, `{"limit":1,"offset":1}`)
+	if result["count"] != 0 || result["summary"].(map[string]any)["components_total"] != 0 || result["next_offset"] != nil {
+		t.Fatalf("stale page after retirement: %v", result)
+	}
 }
