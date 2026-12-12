@@ -994,11 +994,8 @@ async def test_worker_crash_mid_tx_no_partial_state(concurrent_pool):
 
 
 async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
-    """Around UTC midnight, a Pacific/Auckland user (UTC+12/+13) sees data
-    inserted for the user's local 'today' even if the server clock is still
-    on the previous UTC date. The C3 fix anchored every date query to
-    (NOW() AT TIME ZONE users.timezone)::date — this regression test fails
-    if any loader regresses to CURRENT_DATE / date.today()."""
+    """Keep the database at least one calendar day behind Auckland at any test time."""
+    await conn.execute("SET LOCAL TIME ZONE 'Etc/GMT+12'")
     uid = await seed_user(conn)
     await conn.execute(
         "UPDATE users SET timezone = 'Pacific/Auckland' WHERE id = $1::uuid",
