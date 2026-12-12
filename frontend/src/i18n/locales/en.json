@@ -1277,6 +1277,7 @@
       "unknownCode": "Unknown status",
       "cancelled": "Cancelled"
     },
+    "recorderConfigured": "The recording device was kept. Review its custom name and linked rules before changing the assignment.",
     "multisportFailed": "Multisport recalculation failed. Steps affected: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
@@ -3984,9 +3985,13 @@
         "label": "Streams & track",
         "description": "Re-import GPS track, timestamps, and all sensor time series."
       },
+      "devices": {
+        "label": "Recording device",
+        "description": "Read the recording device from the original file. Devices with custom names or linked rules keep their assignments."
+      },
       "sensors": {
         "label": "Sensors",
-        "description": "Resolve device assignments and sensor metadata again."
+        "description": "Read sensor assignments and metadata from the file again."
       },
       "metrics": {
         "label": "Metrics",

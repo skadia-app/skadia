@@ -13,6 +13,7 @@ type recomputeScopeFlags struct {
 
 	doStreams     bool
 	doSensors     bool
+	doDevices     bool
 	doMetrics     bool
 	doSportType   bool
 	doTags        bool
@@ -43,6 +44,7 @@ type recomputeScopeFlags struct {
 var validRecomputeScopes = map[string]struct{}{
 	"streams":      {},
 	"sensors":      {},
+	"devices":      {},
 	"metrics":      {},
 	"details":      {},
 	"segments":     {},
@@ -153,6 +155,7 @@ func buildRecomputeScopeFlags(scope map[string]bool) recomputeScopeFlags {
 
 		doStreams:     allScope || scope["streams"],
 		doSensors:     allScope || scope["sensors"],
+		doDevices:     allScope || scope["devices"],
 		doMetrics:     allScope || scope["metrics"],
 		doSportType:   allScope || scope["sport_type"],
 		doTags:        allScope || scope["tags"],
@@ -225,6 +228,7 @@ func (f recomputeScopeFlags) autoTitleOnly() bool {
 		!f.allScope &&
 		!f.doStreams &&
 		!f.doSensors &&
+		!f.doDevices &&
 		!f.doMetrics &&
 		!f.doSportType &&
 		!f.doTags &&

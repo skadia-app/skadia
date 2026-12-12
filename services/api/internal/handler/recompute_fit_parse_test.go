@@ -23,10 +23,20 @@ func encodeReprocessFIT(t *testing.T, sports ...typedef.Sport) []byte {
 
 func encodeReprocessProfiles(t *testing.T, profiles []typedef.SubSport, sports ...typedef.Sport) []byte {
 	t.Helper()
+	return encodeReprocessRecorderFIT(t, "", profiles, sports...)
+}
+
+func encodeReprocessRecorderFIT(t *testing.T, name string, profiles []typedef.SubSport, sports ...typedef.Sport) []byte {
+	t.Helper()
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
 	fileID.Manufacturer = typedef.ManufacturerDevelopment
 	fileID.TimeCreated = reprocessFITStart
+	if name != "" {
+		fileID.ProductName = name
+		fileID.Product = 65535
+		fileID.SerialNumber = 12345
+	}
 
 	msgs := []proto.Message{fileID.ToMesg(nil)}
 	for off := time.Duration(0); off <= 40*time.Minute; off += 10 * time.Second {
@@ -53,6 +63,33 @@ func encodeReprocessProfiles(t *testing.T, profiles []typedef.SubSport, sports .
 		t.Fatalf("encode synthetic FIT: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func TestRecomputeDeviceScopeParsesExportedModels(t *testing.T) {
+	scope, err := parseRecomputeScopeValues([]string{"devices"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := buildRecomputeScopeFlags(scope)
+	if !flags.doDevices || flags.doSensors || flags.doStage1 || flags.doMetrics || flags.doStreams {
+		t.Fatalf("unexpected device scope: %+v", flags)
+	}
+	if sensors := buildRecomputeScopeFlags(map[string]bool{"sensors": true}); !sensors.doSensors || sensors.doDevices {
+		t.Fatalf("unexpected sensor scope: %+v", sensors)
+	}
+	if all := buildRecomputeScopeFlags(nil); !all.doSensors || !all.doDevices {
+		t.Fatalf("unexpected default scope: %+v", all)
+	}
+	for _, name := range []string{"Example A", "Example B"} {
+		data, err := parseFITForReprocess(encodeReprocessRecorderFIT(t, name, nil, typedef.SportCycling), "example.fit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := data.RecordingDevice
+		if d == nil || d.ProductID != 65535 || d.SerialNumber != nil || d.ProductName != name || data.SourceDevice != name {
+			t.Fatalf("recorder for %s: %+v", name, d)
+		}
+	}
 }
 
 // A same-sport multi-session file is imported as one merged activity, so the

@@ -4,6 +4,7 @@ import { featureAvailable, type CapabilityKey } from '@/lib/deploymentCapabiliti
 
 const BASE_SCOPE_KEYS = [
   'streams',
+  'devices',
   'sensors',
   'metrics',
   'details',
@@ -43,7 +44,15 @@ export const ALL_REPROCESS_SCOPE_KEYS: readonly AnyReprocessKey[] = [...REPROCES
 export const VALUE_CHECK_SCOPE = 'value_check'
 export const WORKSHOP_SCOPE_KEYS: readonly string[] = [VALUE_CHECK_SCOPE]
 
-export const DEFAULT_SCOPES: AnyReprocessKey[] = ['streams', 'sensors', 'metrics', 'details', 'segments', 'auto_title']
+export const DEFAULT_SCOPES: AnyReprocessKey[] = [
+  'streams',
+  'devices',
+  'sensors',
+  'metrics',
+  'details',
+  'segments',
+  'auto_title',
+]
 
 export function scopeRequiredCapability(key: string): CapabilityKey | undefined {
   const module = ANALYSIS_MODULES.find(
