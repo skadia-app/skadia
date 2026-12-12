@@ -24,7 +24,7 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 	if backendType == "" {
 		backendType = model.LLMBackendOpenAI
 	}
-	client, err := llmwire.NewProviderClient(backendType, candidate.APIBase, candidate.APIKey, c.HTTPClient)
+	client, err := llmwire.NewProviderClient(backendType, candidate.APIBase, candidate.APIKey, c.HTTPClient, llmwire.Policy{ReasoningEffort: candidate.ReasoningEffort})
 	if err != nil {
 		return Transcript{}, err
 	}

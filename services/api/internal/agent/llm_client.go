@@ -23,6 +23,6 @@ func newLLMClientWithHTTP(cfg LLMConfig, httpClient *http.Client) (llmwire.Provi
 		backendType,
 		cfg.BaseURL,
 		cfg.APIKey,
-		httpClient,
+		httpClient, llmwire.Policy{ReasoningEffort: cfg.ReasoningEffort},
 	)
 }

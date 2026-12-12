@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -677,4 +678,87 @@ func TestApprovedOverrideModelsWithFallbackFiltersDedupsAndSorts(t *testing.T) {
 	if len(got) != 2 || got[0] != "alpha-model" || got[1] != "zeta-model" {
 		t.Fatalf("ApprovedOverrideModelsWithFallback = %#v, want [alpha-model zeta-model]", got)
 	}
+}
+
+func TestLLMSettingsRevisionAndEffortJSON(t *testing.T) {
+	const revision int64 = 9007199254740993
+	b, err := json.Marshal(LLMSystemConfig{Revision: revision})
+	if err != nil || !strings.Contains(string(b), `"revision":"9007199254740993"`) || strings.Contains(string(b), "reasoning_effort") {
+		t.Fatalf("unexpected config JSON %s (%v)", b, err)
+	}
+	var update LLMSystemConfigUpdate
+	if err := json.Unmarshal([]byte(`{"revision":"9007199254740993","reasoning_effort":"low"}`), &update); err != nil || update.Revision == nil || *update.Revision != revision || !update.ReasoningEffortSet || update.ReasoningEffort == nil || *update.ReasoningEffort != "low" {
+		t.Fatalf("explicit update = %+v (%v)", update, err)
+	}
+	if err := json.Unmarshal([]byte(`{"reasoning_effort":null}`), &update); err != nil || !update.ReasoningEffortSet || update.ReasoningEffort != nil || update.Revision != nil {
+		t.Fatalf("reset = %+v (%v)", update, err)
+	}
+	if err := json.Unmarshal([]byte(`{}`), &update); err != nil || update.ReasoningEffortSet {
+		t.Fatalf("omitted = %+v (%v)", update, err)
+	}
+	for _, invalid := range []string{`{"revision":-1}`, `{"revision":0}`, `{"revision":"-1"}`, `{"revision":null}`, `{"revision":"9223372036854775808"}`, `{"reasoning_effort":1}`} {
+		if err := json.Unmarshal([]byte(invalid), &update); err == nil {
+			t.Errorf("accepted invalid update %s", invalid)
+		}
+	}
+	for _, backend := range ValidLLMBackendTypes {
+		for _, effort := range []string{"low", "medium", "high", "", "HIGH", " high", "other"} {
+			want := backend != LLMBackendDisabled && backend != LLMBackendAnthropic && (effort == "low" || effort == "medium" || effort == "high")
+			if IsValidLLMReasoningEffort(backend, effort) != want {
+				t.Errorf("backend %q effort %q: want valid=%v", backend, effort, want)
+			}
+		}
+	}
+}
+
+func TestLLMOverrideUsesLastMatchingResultAndConfiguredEffort(t *testing.T) {
+	base, primary, effort := "https://llm.example/v1", "primary", "high"
+	cfg := LLMSystemConfig{Role: LLMRoleVision, BackendType: LLMBackendOpenAI, APIBase: &base, ModelName: &primary, Enabled: true, EvalStatus: LLMEvalStatusPassed}
+	identity := func(name string) map[string]any {
+		return map[string]any{"role": cfg.Role, "backend_type": cfg.BackendType, "api_base_host": "llm.example", "model_name": name, "suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash}
+	}
+	legacy := identity("alt")
+	legacy["status"] = LLMEvalStatusPassed
+	newer := identity("alt")
+	newer["context_window"] = 8000
+	newer["reasoning_effort"] = nil
+	failed := map[string]any{"status": LLMEvalStatusFailed, "identity": newer}
+	different := identity("alt")
+	different["reasoning_effort"] = effort
+	highPass := map[string]any{"status": LLMEvalStatusPassed, "identity": different}
+	primaryID := identity(primary)
+	cfg.EvalReport = map[string]any{"identity": primaryID, "model_evals": []any{legacy, failed, highPass}}
+	check := func(want bool) {
+		t.Helper()
+		got := cfg.ApprovedOverrideModelsWithFallback(8000)
+		if cfg.AllowsModelOverrideWithFallback("alt", 8000) != want || (len(got) == 1 && got[0] == "alt") != want {
+			t.Fatalf("approved overrides %v, want alt allowed=%v", got, want)
+		}
+	}
+	check(false)
+	if !cfg.SameModelEval(legacy, failed) || cfg.SameModelEval(highPass, failed) || !cfg.EvalGatePassedWithFallback(8000) {
+		t.Fatal("implicit default did not preserve legacy compatibility or ignored effort")
+	}
+	cfg.ReasoningEffort = &effort
+	check(true)
+	if cfg.EvalGatePassedWithFallback(8000) {
+		t.Fatal("primary approval survived effort change")
+	}
+	primaryID["reasoning_effort"] = effort
+	if !cfg.EvalGatePassedWithFallback(8000) {
+		t.Fatal("primary approval rejected matching effort")
+	}
+	window := 8000
+	cfg.ContextWindow = &window
+	check(false)
+	if cfg.SameModelEval(legacy, failed) {
+		t.Fatal("explicit role context treated as implicit")
+	}
+	cfg.ContextWindow = nil
+	newer["context_window"] = 16000
+	if cfg.SameModelEval(legacy, failed) {
+		t.Fatal("non-default context replaced legacy report")
+	}
+	cfg.ReasoningEffort = nil
+	check(true)
 }

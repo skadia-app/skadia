@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
@@ -31,13 +32,8 @@ const (
 )
 
 type Store interface {
-	GetLLMSystemConfig(ctx context.Context) ([]model.LLMSystemConfig, error)
-	GetLLMAPIKeyEnc(ctx context.Context, role string) (string, error)
-	UpdateLLMEvalResult(ctx context.Context, role, status string, report any) error
-}
-
-type ModelEvalStore interface {
-	UpdateLLMModelEvalResult(ctx context.Context, role string, report any) error
+	GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error)
+	SaveLLMEvaluation(ctx context.Context, role, status string, report any, alternate bool, revision int64, guard func(context.Context, pgx.Tx) error) error
 }
 
 type Client interface {
@@ -67,6 +63,7 @@ type Runner struct {
 }
 
 type Candidate struct {
+	Revision int64
 	Identity
 	APIBase      string
 	APIKey       string
@@ -74,14 +71,15 @@ type Candidate struct {
 }
 
 type Identity struct {
-	Role          string `json:"role"`
-	BackendType   string `json:"backend_type"`
-	APIBaseHost   string `json:"api_base_host"`
-	APIBasePath   string `json:"api_base_path,omitempty"`
-	ModelName     string `json:"model_name"`
-	ContextWindow int    `json:"context_window,omitempty"`
-	SuiteID       string `json:"suite_id"`
-	SuiteHash     string `json:"suite_hash"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	Role            string `json:"role"`
+	BackendType     string `json:"backend_type"`
+	APIBaseHost     string `json:"api_base_host"`
+	APIBasePath     string `json:"api_base_path,omitempty"`
+	ModelName       string `json:"model_name"`
+	ContextWindow   int    `json:"context_window,omitempty"`
+	SuiteID         string `json:"suite_id"`
+	SuiteHash       string `json:"suite_hash"`
 }
 
 type Case struct {
@@ -171,7 +169,8 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	if r.modelNameOverride != "" {
+	alternate := r.modelNameOverride != "" && r.modelNameOverride != candidate.ModelName
+	if alternate {
 		candidate.Identity.ModelName = r.modelNameOverride
 	}
 	candidate.Identity.SuiteID = r.suiteID
@@ -209,39 +208,24 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 		report.Status = model.LLMEvalStatusPassed
 	}
 
-	if r.modelNameOverride != "" {
-		store, ok := r.store.(ModelEvalStore)
-		if !ok {
-			return Report{}, errors.New("eval store cannot persist model override results")
-		}
-		if err := store.UpdateLLMModelEvalResult(ctx, role, report); err != nil {
-			return Report{}, fmt.Errorf("store model eval result: %w", err)
-		}
-	} else if err := r.store.UpdateLLMEvalResult(ctx, role, report.Status, report); err != nil {
+	if err := r.store.SaveLLMEvaluation(ctx, role, report.Status, report, alternate, candidate.Revision, nil); err != nil {
 		return Report{}, fmt.Errorf("store eval result: %w", err)
 	}
 	return report, nil
 }
 
 func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, error) {
-	configs, err := r.store.GetLLMSystemConfig(ctx)
-	if err != nil {
+	cfg, key, err := r.store.GetLLMRole(ctx, role)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Candidate{}, fmt.Errorf("get system LLM config: %w", err)
 	}
-	var cfg *model.LLMSystemConfig
-	for i := range configs {
-		if configs[i].Role == role {
-			cfg = &configs[i]
-			break
-		}
-	}
-	if cfg == nil || !cfg.Enabled {
+	if err != nil || !cfg.Enabled {
 		return Candidate{}, fmt.Errorf("LLM role %q is not configured", role)
 	}
 	if cfg.APIBase == nil || strings.TrimSpace(*cfg.APIBase) == "" || cfg.ModelName == nil || strings.TrimSpace(*cfg.ModelName) == "" {
 		return Candidate{}, fmt.Errorf("LLM role %q configuration is incomplete", role)
 	}
-	identity, err := IdentityForConfigWithFallback(*cfg, r.contextWindowFallback)
+	identity, err := IdentityForConfigWithFallback(cfg, r.contextWindowFallback)
 	if err != nil {
 		return Candidate{}, err
 	}
@@ -251,14 +235,11 @@ func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, err
 	}
 	candidate := Candidate{
 		Identity:     identity,
+		Revision:     cfg.Revision,
 		APIBase:      apiBase,
 		Capabilities: append([]string(nil), cfg.CapabilityFlags...),
 	}
 	if cfg.HasAPIKey {
-		key, err := r.store.GetLLMAPIKeyEnc(ctx, role)
-		if err != nil {
-			return Candidate{}, fmt.Errorf("get eval LLM api key: %w", err)
-		}
 		if strings.TrimSpace(key) == "" {
 			return Candidate{}, fmt.Errorf("LLM role %q is marked with an API key but no key is available", role)
 		}
@@ -337,14 +318,15 @@ func IdentityForConfigWithFallback(cfg model.LLMSystemConfig, contextWindowFallb
 		apiBasePath = "/v1"
 	}
 	return Identity{
-		Role:          strings.TrimSpace(cfg.Role),
-		BackendType:   strings.TrimSpace(cfg.BackendType),
-		APIBaseHost:   canonicalHost,
-		APIBasePath:   apiBasePath,
-		ModelName:     strings.TrimSpace(*cfg.ModelName),
-		ContextWindow: cfg.EffectiveContextWindow(contextWindowFallback),
-		SuiteID:       model.LLMEvalSuiteID,
-		SuiteHash:     model.LLMEvalSuiteHash,
+		Role:            strings.TrimSpace(cfg.Role),
+		BackendType:     strings.TrimSpace(cfg.BackendType),
+		APIBaseHost:     canonicalHost,
+		APIBasePath:     apiBasePath,
+		ModelName:       strings.TrimSpace(*cfg.ModelName),
+		ReasoningEffort: cfg.EffectiveReasoningEffort(),
+		ContextWindow:   cfg.EffectiveContextWindow(contextWindowFallback),
+		SuiteID:         model.LLMEvalSuiteID,
+		SuiteHash:       model.LLMEvalSuiteHash,
 	}, nil
 }
 

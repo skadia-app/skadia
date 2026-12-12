@@ -502,23 +502,62 @@ type fakeLLMStore struct {
 	err    error
 }
 
-func (s fakeLLMStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
-	if s.err != nil {
-		return nil, s.err
+func (s fakeLLMStore) GetLLMRole(_ context.Context, role string) (model.LLMSystemConfig, string, error) {
+	for _, cfg := range s.system {
+		if cfg.Role == role {
+			return cfg, s.keys[role], s.err
+		}
 	}
-	return s.system, nil
+	return model.LLMSystemConfig{}, "", s.err
 }
 
-func (s fakeLLMStore) GetLLMAPIKeyEnc(_ context.Context, role string) (string, error) {
-	if s.keys == nil || s.keys[role] == "" {
-		return "", errors.New("not found")
+func (s fakeLLMStore) GetLLMUserConfig(_ context.Context, userID string) ([]model.LLMUserConfig, error) {
+	var configs []model.LLMUserConfig
+	for _, cfg := range s.user {
+		if cfg.UserID == userID {
+			configs = append(configs, cfg)
+		}
 	}
-	return s.keys[role], nil
+	return configs, s.err
 }
 
-func (s fakeLLMStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
-	if s.err != nil {
-		return nil, s.err
+func TestLLMResolverKeepsEffortAndSeparatesUserOverrides(t *testing.T) {
+	base, primary, effort := "https://llm.example/v1", "primary", "medium"
+	first, second := "first", "second"
+	approved := func(name string) map[string]any {
+		report := evalIdentityReport(model.LLMRoleToolAgent, model.LLMBackendOpenAI, "llm.example", name)
+		report["identity"].(map[string]any)["reasoning_effort"] = effort
+		report["status"] = model.LLMEvalStatusPassed
+		return report
 	}
-	return s.user, nil
+	cfg := model.LLMSystemConfig{
+		Role: model.LLMRoleToolAgent, BackendType: model.LLMBackendOpenAI,
+		APIBase: &base, ModelName: &primary, Enabled: true, ReasoningEffort: &effort,
+		EvalReport: map[string]any{"model_evals": []any{approved(first), approved(second)}},
+	}
+	store := fakeLLMStore{
+		system: []model.LLMSystemConfig{cfg},
+		user: []model.LLMUserConfig{
+			{UserID: "one", Role: cfg.Role, ModelName: &first},
+			{UserID: "two", Role: cfg.Role, ModelName: &second},
+		},
+	}
+	resolver := NewLLMResolver(store, LLMResolverConfig{ContextWindow: 8000})
+	check := func(userID, want string) {
+		t.Helper()
+		got, err := resolver.Resolve(t.Context(), userID, cfg.Role)
+		if err != nil || got.Model != want || got.ReasoningEffort != effort {
+			t.Fatalf("user %q: model=%q effort=%q err=%v, want %q and %q", userID, got.Model, got.ReasoningEffort, err, want, effort)
+		}
+	}
+	check("one", first)
+	check("two", second)
+	check("unconfigured", primary)
+	check("one", first)
+	failed := approved(first)
+	failed["status"] = model.LLMEvalStatusFailed
+	failed["identity"].(map[string]any)["context_window"] = 8000
+	cfg.EvalReport["model_evals"] = append(cfg.EvalReport["model_evals"].([]any), failed)
+	check("one", primary)
+	check("two", second)
 }

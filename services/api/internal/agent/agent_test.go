@@ -979,10 +979,10 @@ func eventSummaryContains(events []SSEEvent, eventType, needle string) bool {
 
 type fakeLLMConfigStore struct{}
 
-func (fakeLLMConfigStore) GetLLMSystemConfig(ctx context.Context) ([]model.LLMSystemConfig, error) {
+func (fakeLLMConfigStore) GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error) {
 	baseURL := "http://llm.test/v1"
 	modelName := "model"
-	return []model.LLMSystemConfig{{
+	return model.LLMSystemConfig{
 		Role:        model.LLMRoleToolAgent,
 		BackendType: "llama_server",
 		APIBase:     &baseURL,
@@ -997,11 +997,7 @@ func (fakeLLMConfigStore) GetLLMSystemConfig(ctx context.Context) ([]model.LLMSy
 			"suite_id":      model.LLMEvalSuiteID,
 			"suite_hash":    model.LLMEvalSuiteHash,
 		}},
-	}}, nil
-}
-
-func (fakeLLMConfigStore) GetLLMAPIKeyEnc(ctx context.Context, role string) (string, error) {
-	return "", nil
+	}, "", nil
 }
 
 func (fakeLLMConfigStore) GetLLMUserConfig(ctx context.Context, userID string) ([]model.LLMUserConfig, error) {
@@ -1075,20 +1071,19 @@ type backendLLMConfigStore struct {
 	baseURL string
 }
 
-func (s backendLLMConfigStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
+func (s backendLLMConfigStore) GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error) {
 	base := s.baseURL
 	modelName := "model"
-	return []model.LLMSystemConfig{{
+	return model.LLMSystemConfig{
 		Role:        model.LLMRoleToolAgent,
 		BackendType: s.backend,
 		APIBase:     &base,
 		ModelName:   &modelName,
 		Enabled:     true,
 		EvalStatus:  model.LLMEvalStatusUntested,
-	}}, nil
+	}, "", nil
 }
 
-func (backendLLMConfigStore) GetLLMAPIKeyEnc(context.Context, string) (string, error) { return "", nil }
 func (backendLLMConfigStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
 	return nil, nil
 }
