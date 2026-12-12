@@ -474,8 +474,24 @@ services:
     depends_on:
       api:
         condition: service_started
+    # The whole static configuration is passed as flags. Traefik reads it from
+    # one source only, so a mounted /etc/traefik/traefik.yml would replace all of
+    # them, and only the flags take values from .env. Routes and middlewares
+    # still come from traefik/dynamic and the service labels.
     command:
-      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-noreply@localhost}
+      - --api.dashboard=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.traefik.address=:8082
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=skadia_default
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-}
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --ping.entrypoint=traefik
+      - --log.level=WARN
     ports:
       - "80:80"
       - "443:443"
@@ -486,7 +502,6 @@ services:
       timeout: 5s
       retries: 3
     volumes:
-      - ./traefik/traefik.yml:/etc/traefik/traefik.yml${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       - ./traefik/dynamic:/etc/traefik/dynamic${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       - traefik-acme:/acme
       # NOTE: Mounting the container runtime socket gives Traefik read access to all
