@@ -348,7 +348,30 @@ func IdentityForConfigWithFallback(cfg model.LLMSystemConfig, contextWindowFallb
 	}, nil
 }
 
+// jsonPayload removes only a complete Markdown envelope. Any additional
+// delimiter, prose or invalid syntax remains visible to json.Unmarshal.
+func jsonPayload(raw string) string {
+	const fence = "```"
+	raw = strings.TrimSpace(raw)
+	first, rest, ok := strings.Cut(raw, "\n")
+	if !ok || !strings.HasPrefix(first, fence) {
+		return raw
+	}
+	lang := strings.Trim(strings.TrimSuffix(first[len(fence):], "\r"), " \t")
+	if lang != "" && !strings.EqualFold(lang, "json") {
+		return raw
+	}
+	last := strings.LastIndexByte(rest, '\n')
+	if last < 0 || strings.TrimLeft(rest[last+1:], " \t") != fence {
+		return raw
+	}
+	return strings.TrimSpace(rest[:last])
+}
+
 func validateCase(tc Case, transcript Transcript) CaseResult {
+	if tc.Expectations.RequireJSONOutput {
+		transcript.Content = jsonPayload(transcript.Content)
+	}
 	result := CaseResult{
 		ID:       tc.ID,
 		Name:     tc.Name,
