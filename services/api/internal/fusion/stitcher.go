@@ -33,6 +33,8 @@ type StreamPoint struct {
 type StitchConfig struct {
 	PrimarySource string
 	ExtendTrack   bool
+	// Tracks maps a recording to its physical streams in leg order.
+	Tracks map[string][]string
 }
 
 // StitchGPSTracks führt GPS-Streams aus mehreren Quellen zu einem Track zusammen
@@ -62,11 +64,23 @@ func StitchGPSTracks(
 	// 1. Alle Streams laden
 	streams := make(map[string][]StreamPoint, len(allIDs))
 	for _, id := range allIDs {
-		points, err := loadGPSStream(ctx, q, id)
-		if err != nil {
-			return fmt.Errorf("load stream %s: %w", id, err)
+		tracks := []string{id}
+		if config != nil && len(config.Tracks[id]) > 0 {
+			tracks = config.Tracks[id]
 		}
-		streams[id] = points
+		var counter legDistance
+		for _, track := range tracks {
+			points, err := loadGPSStream(ctx, q, track)
+			if err != nil {
+				return fmt.Errorf("load stream %s: %w", track, err)
+			}
+			if len(tracks) == 1 {
+				streams[id] = points
+				break
+			}
+			counter.appendLeg(points)
+			streams[id] = append(streams[id], points...)
+		}
 	}
 
 	// 2. Unified Timeline: alle einzigartigen Zeitpunkte mit GPS-Daten
@@ -90,7 +104,9 @@ func StitchGPSTracks(
 	for id, points := range streams {
 		idx := make(map[time.Time]int, len(points))
 		for i, p := range points {
-			idx[p.Time] = i
+			if p.Lat != nil && p.Lng != nil {
+				idx[p.Time] = i
+			}
 		}
 		indices[id] = idx
 	}
@@ -145,6 +161,31 @@ func StitchGPSTracks(
 
 	// 5. Ergebnis in TEMP TABLE schreiben
 	return writeStitchedStream(ctx, q, tempName, mergedID, result)
+}
+
+// legDistance follows the device counter within a recording. A lower first
+// reading on the next leg indicates a reset. Continuous counters already
+// include the preceding leg and keep the previous offset.
+type legDistance struct {
+	lastRaw, offset float64
+}
+
+func (d *legDistance) appendLeg(points []StreamPoint) {
+	first := true
+	for i := range points {
+		if points[i].DistanceM == nil {
+			continue
+		}
+		raw := *points[i].DistanceM
+		if first && raw < d.lastRaw {
+			d.offset += d.lastRaw
+		}
+		first = false
+		d.lastRaw = raw
+		if d.offset != 0 {
+			points[i].DistanceM = new(raw + d.offset)
+		}
+	}
 }
 
 func loadGPSStream(ctx context.Context, q dbQuerier, activityID string) ([]StreamPoint, error) {

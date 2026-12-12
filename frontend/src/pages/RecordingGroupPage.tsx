@@ -264,6 +264,7 @@ export default function RecordingGroupPage() {
     if (!group) return []
     const choices = new Map<string, SportConflictChoice>()
     for (const m of group.members) {
+      if (m.sport_type === 'multisport') continue
       const suffix = [m.is_electric ? 'e' : '', m.is_indoor ? 'i' : '', m.is_virtual ? 'v' : '']
         .filter(Boolean)
         .join('')

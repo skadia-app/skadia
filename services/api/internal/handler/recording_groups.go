@@ -238,6 +238,10 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
 		}
+		if normalized.SportType == "multisport" {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "choose a sport for the recording group", r.URL.Path)
+			return
+		}
 		tuple.SportType = normalized.SportType
 		if normalized.SubType != "" {
 			tuple.SubType = &normalized.SubType
