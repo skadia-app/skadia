@@ -1,3 +1,4 @@
+import { escapeHtml } from '@/lib/html'
 import type * as maplibregl from '@/lib/maplibre'
 import { normaliseSummitProperties, TRACK_SUMMIT_ICON_IMAGE_EXPRESSION } from '@/lib/summitMarkers'
 import { type SummitLabelColors, summitLabelLayout } from '@/lib/summitLabels'
@@ -82,15 +83,6 @@ export function trackSummitFeature<P extends HighlightedPoi>(poi: P, flags: Trac
   }
 }
 
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
-
 export interface PoiPopupFormatters {
   formatElevation: (meters: number) => string
   formatDistanceCompact: (meters: number) => string
@@ -98,9 +90,9 @@ export interface PoiPopupFormatters {
 
 /** Popup HTML for a clicked track POI: name, kind, elevation and distance from the track. */
 export function trackPoiPopupHtml(props: Record<string, unknown>, fmt: PoiPopupFormatters): string {
-  const name = escapeHtml(String(props.name || props.label || 'POI'))
-  const label = escapeHtml(String(props.label || 'POI'))
-  const ele = props.eleM != null ? ` · ${escapeHtml(fmt.formatElevation(Number(props.eleM)))}` : ''
-  const dist = props.distM != null ? ` · ${escapeHtml(fmt.formatDistanceCompact(Number(props.distM)))}` : ''
-  return `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}${dist}</span>`
+  const name = String(props.name || props.label || 'POI')
+  const kind = String(props.label || 'POI')
+  const ele = props.eleM != null ? ` · ${fmt.formatElevation(Number(props.eleM))}` : ''
+  const dist = props.distM != null ? ` · ${fmt.formatDistanceCompact(Number(props.distM))}` : ''
+  return `<span style="font-size:12px;font-weight:600">${escapeHtml(name)}</span><br><span style="font-size:11px;color:#6b7280">${escapeHtml(kind + ele + dist)}</span>`
 }

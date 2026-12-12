@@ -8,6 +8,7 @@ import { useECharts } from '@/hooks/useECharts'
 import type { HealthWeightEntry } from '@/api/health'
 import { formatWeight } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -36,7 +37,7 @@ export default function WeightChart({ data }: Props) {
             if (!Array.isArray(items) || items.length === 0) return ''
             const p = items[0]
             const entry = sorted[p.dataIndex]
-            let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${p.axisValueLabel}</strong></div>`
+            let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${escapeHtml(p.axisValueLabel)}</strong></div>`
             html += `<div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color};margin-right:6px"></span>${t('healthCharts.weight')}: <strong>${formatWeight(p.value, unitOptions)}</strong></div>`
             if (entry?.bmi != null) html += `<div style="margin-left:14px">BMI: ${entry.bmi.toFixed(1)}</div>`
             if (entry?.body_fat_pct != null)

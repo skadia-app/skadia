@@ -65,6 +65,7 @@ import {
   summitLabelOffset,
   summitTextField,
 } from '@/lib/summitLabels'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -529,7 +530,6 @@ export default function MapFullscreen({
       const m = map
       const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: true, offset: 10 })
       summitPopup = popup
-      const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       m.on('click', FULLSCREEN_SUMMITS_LAYER, e => {
         const props = e.features?.[0]?.properties
         if (!props) return
@@ -538,13 +538,11 @@ export default function MapFullscreen({
           props.category === 'pass'
             ? tr('components.mapFullscreen.poi.pass')
             : tr('components.mapFullscreen.poi.summit')
-        const name = escapeHtml(String(props.name || fallbackLabel))
-        const label = escapeHtml(fallbackLabel)
         const ele = props.ele_m != null ? ` · ${escapeHtml(formatElevationRef.current(Number(props.ele_m)))}` : ''
         popup
           .setLngLat(e.lngLat)
           .setHTML(
-            `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}</span>`,
+            `<span style="font-size:12px;font-weight:600">${escapeHtml(String(props.name || fallbackLabel))}</span><br><span style="font-size:11px;color:#6b7280">${escapeHtml(fallbackLabel)}${ele}</span>`,
           )
           .addTo(m)
       })
@@ -971,7 +969,7 @@ export default function MapFullscreen({
               const decimals = ['altitude', 'temperature', 'heartRate', 'power', 'cadence'].includes(stream.key) ? 0 : 1
               html += `<div style="font-size:12px">`
               html += `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${stream.color};margin-right:4px;vertical-align:middle"></span>`
-              html += `<strong>${item.value[1].toFixed(decimals)}</strong>\u2009${stream.unit}`
+              html += `<strong>${item.value[1].toFixed(decimals)}</strong>\u2009${escapeHtml(stream.unit)}`
               html += `</div>`
             }
 

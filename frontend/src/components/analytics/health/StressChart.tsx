@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchHealthStress } from '@/api/analytics'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import { useECharts } from '@/hooks/useECharts'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
 
@@ -65,7 +66,7 @@ export default function StressChart() {
           if (val >= 75) level = veryHighLabel
           else if (val >= 50) level = highLabel
           else if (val >= 25) level = mediumLabel
-          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>
+          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>
               <div><strong style="color:#f9fafb">${val}</strong> <span style="color:#9ca3af">(${level})</span></div>`
         },
       },

@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import StreamChart from './StreamChart'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const state = vi.hoisted(() => ({
   option: undefined as any,
@@ -73,5 +74,15 @@ describe('StreamChart unit formatting', () => {
 
     expect(tooltipFor(68)).toContain('<b>68 °F</b>')
     expect(tooltipFor(68)).not.toContain('68.0 °F')
+  })
+})
+
+describe('StreamChart tooltip text', () => {
+  it('shows a source label with markup as text', () => {
+    render(<StreamChart unit="bpm" series={[{ label: MARKUP_NAME, color: '#3b82f6', data: [[0, 120]] }]} />)
+    const series = state.option.series[0]
+    expectMarkupNameAsText(
+      state.option.tooltip.formatter([{ seriesName: series.name, value: [0, 120], color: '#3b82f6', axisValue: 0 }]),
+    )
   })
 })

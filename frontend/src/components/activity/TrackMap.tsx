@@ -25,6 +25,7 @@ import { registerSummitMarkerImages } from '@/lib/summitMarkers'
 import { applySummitLabelStyle, summitLabelColors, summitLabelMode, summitTextField } from '@/lib/summitLabels'
 import type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
 import { mapToolbarButtonClass } from './mapToolbarButton'
+import { escapeHtml } from '@/lib/html'
 import { addTrackSummitLayer, mapStyleReady, trackPoiPopupHtml, trackSummitFeature } from './trackSummitLayer'
 
 export type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
@@ -471,17 +472,19 @@ export default function TrackMap({
           if (!props) return
           new maplibregl.Popup()
             .setLngLat(e.lngLat)
-            .setHTML(`<strong>${props.name}</strong><br>${props.duration_min} min`)
+            .setHTML(`<strong>${escapeHtml(props.name)}</strong><br>${escapeHtml(props.duration_min)} min`)
             .addTo(map)
         })
         map.on('click', 'activity-gastronomy-layer', e => {
           const props = e.features?.[0]?.properties
           if (!props) return
-          const durationStr = props.duration_min != null ? `<br>${props.duration_min} min` : ''
-          const typeStr = props.poi_type ? `<br><span style="color:#6b7280">${props.poi_type}</span>` : ''
           new maplibregl.Popup()
             .setLngLat(e.lngLat)
-            .setHTML(`<strong>${props.name}</strong>${typeStr}${durationStr}`)
+            .setHTML(
+              `<strong>${escapeHtml(props.name)}</strong>` +
+                (props.poi_type ? `<br><span style="color:#6b7280">${escapeHtml(props.poi_type)}</span>` : '') +
+                (props.duration_min != null ? `<br>${escapeHtml(props.duration_min)} min` : ''),
+            )
             .addTo(map)
         })
       }
@@ -861,7 +864,7 @@ export default function TrackMap({
     el.style.cssText = `width:18px;height:18px;border-radius:50%;background:${locationPin.color};border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.4);`
     new maplibregl.Marker({ element: el })
       .setLngLat([locationPin.lng, locationPin.lat])
-      .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<strong>${locationPin.name}</strong>`))
+      .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<strong>${escapeHtml(locationPin.name)}</strong>`))
       .addTo(map)
 
     locationPinMapRef.current = map

@@ -3,9 +3,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PrivacySettingsPage from './PrivacySettingsPage'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const mocks = vi.hoisted(() => ({
   listPrivacyZones: vi.fn(),
+  popupHtml: [] as string[],
 }))
 
 vi.mock('@/api/privacy', () => ({
@@ -79,7 +81,10 @@ vi.mock('maplibre-gl', () => {
     getElement = vi.fn(() => document.createElement('div'))
   }
   class Popup {
-    setHTML = vi.fn(() => this)
+    setHTML = vi.fn((html: string) => {
+      mocks.popupHtml.push(html)
+      return this
+    })
   }
   const api = {
     Map: MockMap,
@@ -136,5 +141,26 @@ describe('PrivacySettingsPage', () => {
     expect(screen.queryByText(/250 m/)).not.toBeInTheDocument()
     await waitFor(() => expect(mocks.listPrivacyZones).toHaveBeenCalled())
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('shows a zone name with markup as text in the map popup', async () => {
+    mocks.popupHtml.length = 0
+    mocks.listPrivacyZones.mockResolvedValue([
+      {
+        id: 'zone-1',
+        name: MARKUP_NAME,
+        lat: 47.12345,
+        lng: 11.12345,
+        radius_m: 250,
+        color: '#f97316',
+        is_active: true,
+        zone_type: 'circle',
+        polygon: null,
+      },
+    ])
+    renderPrivacySettings()
+
+    await waitFor(() => expect(mocks.popupHtml.length).toBeGreaterThan(0))
+    expectMarkupNameAsText(mocks.popupHtml.at(-1) ?? '')
   })
 })

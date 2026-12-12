@@ -18,6 +18,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { fmtDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   BarChart,
@@ -106,7 +107,7 @@ export default function ZoneDistributionChart() {
             formatter: (params: unknown) => {
               const p = params as { name: string; value: number; percent: number }
               return `<div style="font-size:12px">
-                <div style="font-weight:600;margin-bottom:2px">${p.name}</div>
+                <div style="font-weight:600;margin-bottom:2px">${escapeHtml(p.name)}</div>
                 <div>${fmtDuration(p.value, 'abbr')} (${p.percent?.toFixed(1)}%)</div>
               </div>`
             },
@@ -184,13 +185,13 @@ export default function ZoneDistributionChart() {
           formatter: (params: unknown) => {
             const items = params as Array<{ seriesName: string; value: number; axisValueLabel: string; color: string }>
             if (!Array.isArray(items) || items.length === 0) return ''
-            let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+            let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
             let total = 0
             for (const p of items) {
               if (p.value <= 0) continue
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
                 <strong style="color:#f9fafb">${fmtDuration(p.value, 'abbr')}</strong>
               </div>`
               total += p.value

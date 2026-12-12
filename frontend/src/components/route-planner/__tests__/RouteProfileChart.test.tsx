@@ -66,6 +66,8 @@ vi.mock('@/lib/scaleAggregation', () => ({
 // ── Component under test ──────────────────────────────────────────────────────
 import RouteProfileChart, { buildProfile, normalizeRouteProfileInput } from '../RouteProfileChart'
 import { makeFakeRouteStats } from '@/test-utils/routeFixtures'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
+import type { RouteSegment } from '@/api/routes'
 
 // Minimal RouteElevationPoint array — enough for buildProfile to produce ≥2 valid pts.
 // dist_m is cumulative (0 → totalDistanceM). elevation uses ele_m field.
@@ -375,5 +377,30 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
     )
     // No renderable points → placeholder
     expect(screen.getByText(/nicht verfügbar/i)).toBeInTheDocument()
+  })
+})
+
+describe('RouteProfileChart — tooltip text', () => {
+  it('shows a way type from map data with markup as text', () => {
+    const segments = [
+      {
+        mode: 'routed',
+        distance_m: 11700,
+        sub_segments: [{ from_dist_m: 0, to_dist_m: 11700, highway: MARKUP_NAME, surface: 'asphalt' }],
+      },
+    ] as unknown as RouteSegment[]
+    render(
+      <RouteProfileChart
+        profile={FAKE_PROFILE}
+        segments={segments}
+        totalDistanceM={11700}
+        routeStats={null}
+        scalePin={null}
+        onTogglePin={() => {}}
+      />,
+    )
+
+    const option = chartMockState.optionFactory?.() as { tooltip: { formatter: (params: unknown) => string } }
+    expectMarkupNameAsText(option.tooltip.formatter([{ dataIndex: 1, axisValue: 5.85 }]))
   })
 })

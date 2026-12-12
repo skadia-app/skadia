@@ -8,6 +8,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { distanceInputUnit, distanceToDisplayValue } from '@/lib/units'
 import type { StreamPoint } from '@/api/types'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, VisualMapComponent, CanvasRenderer])
 
@@ -169,14 +170,14 @@ export function RadarDensityChart({ streams }: Props) {
             }>
             if (!Array.isArray(items) || items.length === 0) return ''
             const xLabel = xFormatter(items[0].value[0])
-            let html = `<div style="font-size:11px;color:${theme.textColor};margin-bottom:4px">${xLabel}</div>`
+            let html = `<div style="font-size:11px;color:${theme.textColor};margin-bottom:4px">${escapeHtml(xLabel)}</div>`
             for (const p of items) {
               if (p.value[1] == null) continue
               const value =
                 p.seriesName === nearestVehicleSeriesName ? formatDistanceCompact(p.value[1]) : String(p.value[1])
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-                <span>${p.seriesName}:</span>
+                <span>${escapeHtml(p.seriesName)}:</span>
                 <strong>${value}</strong>
               </div>`
             }

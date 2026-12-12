@@ -9,6 +9,7 @@ import { fetchSleepAnalysis } from '@/api/analytics'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import { useECharts } from '@/hooks/useECharts'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
@@ -107,7 +108,7 @@ export default function SleepAnalysisChart() {
             color: string
           }>
           if (!Array.isArray(items) || items.length === 0) return ''
-          let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+          let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
           for (const p of items) {
             if (p.value == null) continue
             const displayVal =
@@ -116,7 +117,7 @@ export default function SleepAnalysisChart() {
                 : t('analyticsHealthInsights.sleep.minutesValue', { value: formatInteger.format(p.value) })
             html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
                 <strong style="color:#f9fafb">${displayVal}</strong>
               </div>`
           }

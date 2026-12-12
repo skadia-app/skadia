@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchHealthBloodPressure } from '@/api/analytics'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import { useECharts } from '@/hooks/useECharts'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
@@ -97,14 +98,14 @@ export default function BloodPressureChart() {
             color: string
           }>
           if (!Array.isArray(items) || items.length === 0) return ''
-          let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+          let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
           for (const p of items) {
             if (p.value == null) continue
             const unit = p.seriesName === pulseLabel ? ' bpm' : ' mmHg'
             html += `<div style="display:flex;align-items:center;gap:6px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
-                <strong style="color:#f9fafb">${p.value}${unit}</strong>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
+                <strong style="color:#f9fafb">${p.value}${escapeHtml(unit)}</strong>
               </div>`
           }
           return html

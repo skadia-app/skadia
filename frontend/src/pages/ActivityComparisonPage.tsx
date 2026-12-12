@@ -31,6 +31,7 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import { fieldUnit, formatSpeedValue, defaultSpeedMode } from '@/lib/sportFieldLabels'
 
 import { SportIcon } from '@/components/SportIcon'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
@@ -602,9 +603,9 @@ function ComparisonChart({
                       : `${items[0].value[0].toFixed(1)} min`
                   const lines = items.map(item => {
                     const formatted = formatChartSpeedValue(item.value[1], speedMode, speedUnit, unitFormatters)
-                    return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${item.seriesName}: <b>${formatted}</b>`
+                    return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${escapeHtml(item.seriesName)}: <b>${formatted}</b>`
                   })
-                  return `${xLabel}<br/>${lines.join('<br/>')}`
+                  return `${escapeHtml(xLabel)}<br/>${lines.join('<br/>')}`
                 }
               : undefined,
         },

@@ -45,6 +45,7 @@ import { GlucoseChartPanel } from '@/components/activity/GlucoseChartPanel'
 import { findClosestIdx } from '@/lib/utils'
 import { re3GradeAdjustedSpeed } from '@/lib/re3'
 import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -2033,7 +2034,7 @@ function DeveloperFieldChart({
               if (v == null || isNaN(v)) continue
               const unit = getDevFieldUnit(field.field_key, field.units)
               const color = fieldColors.get(field.field_key) ?? DEV_FIELD_COLOR
-              html += `<div style="font-size:13px;color:${color}"><strong>${v.toFixed(1)}\u202f${unit}</strong> ${displayName}</div>`
+              html += `<div style="font-size:13px;color:${color}"><strong>${v.toFixed(1)}\u202f${escapeHtml(unit)}</strong> ${escapeHtml(displayName)}</div>`
             }
             return html + '</div>'
           },
@@ -2275,7 +2276,7 @@ function DecoChartPanel({
             for (const r of rows) {
               const u = units[r.name] ?? ''
               const marker = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${r.color};margin-right:4px"></span>`
-              html += `<div style="font-size:12px">${marker}${r.name} <strong style="float:right;margin-left:12px">${Math.round(r.value)}${u}</strong></div>`
+              html += `<div style="font-size:12px">${marker}${escapeHtml(r.name)} <strong style="float:right;margin-left:12px">${Math.round(r.value)}${u}</strong></div>`
             }
             return html + '</div>'
           },
@@ -2773,13 +2774,13 @@ function PedalDualChartPanel({
             const posLine = buildTooltipPosLine(xData[idx], xMode, data, unitOptions)
             let html = `<div style="line-height:1.75;min-width:160px">`
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
-            html += `<div style="font-size:11px;color:#888;margin-bottom:2px">${tooltipTitle}</div>`
+            html += `<div style="font-size:11px;color:#888;margin-bottom:2px">${escapeHtml(tooltipTitle)}</div>`
             const lv = leftValues[idx]
             if (!isNaN(lv))
-              html += `<div style="font-size:13px;color:${leftColor}"><strong>${lv.toFixed(1)}\u202f${headerUnit}</strong> ${leftTooltipSuffix}</div>`
+              html += `<div style="font-size:13px;color:${leftColor}"><strong>${lv.toFixed(1)}\u202f${escapeHtml(headerUnit)}</strong> ${leftTooltipSuffix}</div>`
             const rv = rightValues[idx]
             if (!isNaN(rv))
-              html += `<div style="font-size:13px;color:${rightColor}"><strong>${rv.toFixed(1)}\u202f${headerUnit}</strong> ${rightTooltipSuffix}</div>`
+              html += `<div style="font-size:13px;color:${rightColor}"><strong>${rv.toFixed(1)}\u202f${escapeHtml(headerUnit)}</strong> ${rightTooltipSuffix}</div>`
             return html + '</div>'
           },
         },
@@ -3109,7 +3110,7 @@ function SpeedPaceChartPanel({
               let html = `<div style="line-height:1.75;min-width:130px">`
               html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
               if (!isNaN(v))
-                html += `<div style="font-size:13px;color:#3b82f6"><strong>${v.toFixed(1)}\u202f${displaySpeedUnit}</strong></div>`
+                html += `<div style="font-size:13px;color:#3b82f6"><strong>${v.toFixed(1)}\u202f${escapeHtml(displaySpeedUnit)}</strong></div>`
               return html + '</div>'
             },
           },
@@ -3344,27 +3345,27 @@ function SpeedPaceChartPanel({
                 min += 1
                 sec = 0
               }
-              html += `<div style="font-size:13px;color:${COLOR_PACE}"><strong>${min}:${sec.toString().padStart(2, '0')}\u202f${paceUnit}</strong> ${paceLabel}</div>`
+              html += `<div style="font-size:13px;color:${COLOR_PACE}"><strong>${min}:${sec.toString().padStart(2, '0')}\u202f${escapeHtml(paceUnit)}</strong> ${escapeHtml(paceLabel)}</div>`
             }
             if (gs) {
               const gv = gs[idx]
               if (!isNaN(gv))
-                html += `<div style="font-size:13px;color:${COLOR_GARMIN_GAP}"><strong>${formatMinutePace(displayPaceMinutes(gv), paceUnit)}</strong> Garmin GAP</div>`
+                html += `<div style="font-size:13px;color:${COLOR_GARMIN_GAP}"><strong>${escapeHtml(formatMinutePace(displayPaceMinutes(gv), paceUnit))}</strong> Garmin GAP</div>`
             }
             if (rs) {
               const rv = rs[idx]
               if (!isNaN(rv))
-                html += `<div style="font-size:13px;color:${COLOR_RE3_GAP}"><strong>${formatMinutePace(displayPaceMinutes(rv), paceUnit)}</strong> RE3 GAP</div>`
+                html += `<div style="font-size:13px;color:${COLOR_RE3_GAP}"><strong>${escapeHtml(formatMinutePace(displayPaceMinutes(rv), paceUnit))}</strong> RE3 GAP</div>`
             }
             if (ns) {
               const nv = ns[idx]
               if (!isNaN(nv))
-                html += `<div style="font-size:13px;color:#a855f7"><strong>${formatMinutePace(displayPaceMinutes(nv), paceUnit)}</strong> Stryd NGP</div>`
+                html += `<div style="font-size:13px;color:#a855f7"><strong>${escapeHtml(formatMinutePace(displayPaceMinutes(nv), paceUnit))}</strong> Stryd NGP</div>`
             }
             if (cs) {
               const cv = cs[idx]
               if (!isNaN(cv))
-                html += `<div style="font-size:13px;color:${COLOR_COROS_EFFORT}"><strong>${formatMinutePace(displayPaceMinutes(cv), paceUnit)}</strong> Coros Effort Pace</div>`
+                html += `<div style="font-size:13px;color:${COLOR_COROS_EFFORT}"><strong>${escapeHtml(formatMinutePace(displayPaceMinutes(cv), paceUnit))}</strong> Coros Effort Pace</div>`
             }
             return html + '</div>'
           },
@@ -3648,10 +3649,10 @@ function RunningDynamicsChartPanel({
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
             const gct = gctValues[idx]
             if (!isNaN(gct))
-              html += `<div style="font-size:13px;color:#10B981"><strong>${Math.round(gct)}\u202fms</strong> ${gctLabel}</div>`
+              html += `<div style="font-size:13px;color:#10B981"><strong>${Math.round(gct)}\u202fms</strong> ${escapeHtml(gctLabel)}</div>`
             const vo = voValues[idx]
             if (!isNaN(vo))
-              html += `<div style="font-size:13px;color:#06B6D4"><strong>${vo.toFixed(1)}\u202fcm</strong> ${verticalOscillationLabel}</div>`
+              html += `<div style="font-size:13px;color:#06B6D4"><strong>${vo.toFixed(1)}\u202fcm</strong> ${escapeHtml(verticalOscillationLabel)}</div>`
             return html + '</div>'
           },
         },
@@ -4094,7 +4095,7 @@ function ScatterChartPanel({
             const xVal = p.data[0] as number
             const val = p.data[1] as number
             const posLine = buildTooltipPosLine(xVal, xMode, data, unitOptions)
-            return `<div style="line-height:1.75;min-width:120px"><div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div><div style="font-size:13px;color:${color}"><strong>${!isNaN(val) ? val.toFixed(2) : '—'}\u202f${unit}</strong></div></div>`
+            return `<div style="line-height:1.75;min-width:120px"><div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div><div style="font-size:13px;color:${color}"><strong>${!isNaN(val) ? val.toFixed(2) : '—'}\u202f${escapeHtml(unit)}</strong></div></div>`
           },
         },
 
@@ -4340,7 +4341,7 @@ function ChartPanel({
           for (const es of extraSeries) {
             const ev = es.values[idx]
             if (!isNaN(ev)) {
-              html += `<div style="font-size:13px;color:${es.color}"><strong>${ev.toFixed(decimals)}\u2009${unit}</strong> ${es.name}</div>`
+              html += `<div style="font-size:13px;color:${es.color}"><strong>${ev.toFixed(decimals)}\u2009${escapeHtml(unit)}</strong> ${escapeHtml(es.name)}</div>`
             }
           }
         }
