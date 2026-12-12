@@ -63,16 +63,17 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Security
 
 - A pending request stops when the signed-in account changes during session renewal.
-- Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices.
+- Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices. Before upgrading, review enabled accounts and move any files you want to keep out of their hot folders. The startup scan also runs in admin-only mode and removes successfully imported files.
 
 ### Fixed
 
-- Reloading pages in several tabs no longer signs you out when session renewal is temporarily rate limited. Administrator settings changes are recorded even if the request ends early.
+- Reloading pages in several tabs no longer signs you out when session renewal is temporarily rate limited. A temporary service outage allows another attempt, and an incorrect device clock no longer causes repeated session renewals. Administrator settings changes are recorded even if the request ends early.
 - Activity details keep both training effects together and show complete equipment names. The navigation menu adapts to the available width, and collection member search shows a translated prompt.
 - New FIT imports keep distinct sport profiles separate and distinguish recording devices when an exporter reuses a serial number. Recomputing a previously combined activity preserves its totals.
-- Failed activity processing is reported in import history. The hot folder keeps the source file when processing fails. Reprocessing an individual multisport leg reads its session from the shared original.
+- If a new import stops before processing finishes, importing the same file again resumes the unfinished work. Import history reports failures. The hot folder keeps the source file when processing fails. Reprocessing an individual multisport leg reads its session from the shared original.
+- Multisport recordings contribute the tracks of their individual legs to a fusion. Undoing the fusion keeps those legs together.
 - Targeted GPS corrections preserve high-frequency samples outside the edited intervals when the recorded points can be matched unambiguously.
-- Analytics status works when messaging is unavailable. Activity clustering uses current account data, and system status no longer expects a retired processing queue.
+- Analytics status works when messaging is unavailable. Activity clustering now uses the configured or detected maximum heart rate, with an age-based estimate when available, and system status no longer expects a retired processing queue.
 - Map enrichment skips disabled coverage writes and updates route memberships only when they change. Track matching batches nearby-way queries.
 
 - Jobs left over from a stopped server no longer stay marked as running forever and no longer block new map jobs; they are ended automatically once their server instance is gone.

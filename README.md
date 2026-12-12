@@ -258,6 +258,16 @@ Back up your data before upgrades:
 - **Files & config:** Back up `${SKADIA_DATA_ROOT}/library`, `${SKADIA_DATA_ROOT}/exports` and `${SKADIA_DATA_ROOT}/imports` (unless backed by S3), and `.env` / secret files.
 - **Migrations:** Schema up-migrations run automatically when the API container starts. Down-migration SQL files are manual recovery documentation only.
 
+**Before restarting with hot folders enabled**, review the saved settings for each account and move files you want to keep out of watched directories. The first scan includes existing files. This also applies in admin-only mode, where administrators control the saved choices. A successful import removes the input file. To pause imports during the upgrade, disable hot folders on every instance first.
+
+On installations with several API instances, use shared storage for watched directories and a common database with session-level advisory locks. Give each incoming file a distinct name within its account. The active indicator reflects the responding instance. Other instances normally pick up settings changes within a minute.
+
+Migration 436 records unfinished imports. Complete interrupted imports before rolling back. A rollback removes the markers needed to resume them.
+
+Allow time for database locks during map index changes, particularly if rebuilding indexes during a rollback. Existing map data remains in place. If repeated updates have left significant unused space, check available disk space and rewrite large tables during a separate maintenance window. A new map import replaces old land-use rows.
+
+The retired processing queue no longer receives new messages. Its old messages expire automatically on standard streams without consumers. Review retained consumers or custom stream settings separately before removing old messages.
+
 To update an existing installation (after backing up):
 
 ```bash
