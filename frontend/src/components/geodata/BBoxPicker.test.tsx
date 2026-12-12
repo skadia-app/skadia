@@ -514,6 +514,60 @@ describe('BBoxPicker', () => {
     expect(screen.getByRole('button', { name: 'Rechteck zeichnen' })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('moves a full-size selection by its grabbed point and releases it outside the map', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(<Controlled initial={{ min_lon: 1.0123, min_lat: 2, max_lon: 6.0123, max_lat: 7 }} onChange={onChange} />)
+    const map = lastMap()
+    act(() => map.emit('load'))
+    const preventDefault = vi.fn()
+    act(() => {
+      map.emit('mousedown:bbox-picker-selection-fill', { lngLat: { lng: 2, lat: 6 }, preventDefault })
+      map.emit('mousemove', { lngLat: { lng: 4, lat: 7 } })
+    })
+    expect(preventDefault).toHaveBeenCalled()
+    expect(west()).toHaveValue('3,0123')
+    expect(onChange).not.toHaveBeenCalled()
+    act(() => {
+      window.dispatchEvent(new MouseEvent('mouseup'))
+    })
+    expect(onChange).toHaveBeenCalledWith({ min_lon: 3.0123, min_lat: 3, max_lon: 8.0123, max_lat: 8 })
+    expect(map.dragPan.enable).toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Karte im Vollbild anzeigen' }))
+    act(() => {
+      map.emit('touchstart:bbox-picker-selection-fill', { lngLat: { lng: 4, lat: 7 }, preventDefault })
+      map.emit('touchmove', { lngLat: { lng: 180, lat: 85 } })
+      map.emit('touchend')
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ min_lon: 175, min_lat: 80, max_lon: 180, max_lat: 85 })
+    await user.keyboard('{Escape}')
+    expect(west()).toHaveValue('175')
+    expect(north()).toHaveValue('85')
+  })
+
+  it('ignores a secondary button and restores the original fields and panning on cancellation', () => {
+    const onChange = vi.fn()
+    render(<Controlled initial={DOLO} onChange={onChange} />)
+    const map = lastMap()
+    const preventDefault = vi.fn()
+    const start = { lngLat: { lng: 12, lat: 46.5 }, preventDefault }
+    act(() => {
+      map.emit('load')
+      map.emit('mousedown:bbox-picker-selection-fill', { ...start, originalEvent: { button: 2 } })
+    })
+    expect(preventDefault).not.toHaveBeenCalled()
+    map.dragPan.enable.mockClear()
+    act(() => {
+      map.emit('touchstart:bbox-picker-selection-fill', start)
+      map.emit('touchmove', { lngLat: { lng: 13, lat: 47 } })
+      map.emit('touchcancel')
+      map.emit('touchend')
+    })
+    expect(west()).toHaveValue('11,3')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(map.dragPan.enable).toHaveBeenCalled()
+  })
+
   it('resizes from a corner handle while the opposite corner stays', () => {
     const onChange = vi.fn()
     render(<Controlled initial={DOLO} onChange={onChange} />)
@@ -529,6 +583,7 @@ describe('BBoxPicker', () => {
     })
     expect(map.dragPan.disable).toHaveBeenCalled()
     act(() => {
+      map.emit('mousedown:bbox-picker-selection-fill', { lngLat: { lng: 12.4, lat: 46.9 }, preventDefault: vi.fn() })
       map.emit('mousemove', { lngLat: { lng: 12.6, lat: 47.1 } })
       map.emit('mouseup')
     })
