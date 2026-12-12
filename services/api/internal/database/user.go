@@ -773,16 +773,22 @@ func (db *DB) GetUserHotfolderEnabled(ctx context.Context, userID string) (bool,
 		`SELECT hotfolder_enabled FROM users WHERE id = $1`,
 		userID,
 	).Scan(&enabled)
-	if err != nil {
-		return false, nil
-	}
-	return enabled, nil
+	return enabled, err
 }
 
-// GetUsersWithHotfolderEnabled returns IDs of all users that have hotfolder_enabled = true.
+const hotfolderEligible = "hotfolder_enabled = true AND is_active = true AND deleted_at IS NULL"
+
+// HotfolderEligible checks current eligibility without changing the saved preference.
+func (db *DB) HotfolderEligible(ctx context.Context, userID string) (bool, error) {
+	var eligible bool
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND `+hotfolderEligible+`)`, userID).Scan(&eligible)
+	return eligible, err
+}
+
+// GetUsersWithHotfolderEnabled lists only accounts eligible for a watcher.
 func (db *DB) GetUsersWithHotfolderEnabled(ctx context.Context) ([]string, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id FROM users WHERE hotfolder_enabled = true`)
+		`SELECT id FROM users WHERE `+hotfolderEligible)
 	if err != nil {
 		return nil, fmt.Errorf("get users with hotfolder enabled: %w", err)
 	}

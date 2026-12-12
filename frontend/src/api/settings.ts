@@ -1,8 +1,9 @@
 import { apiClient } from './client'
 import type { UserProfile, WeatherPrefs } from './types'
 
-export interface ShadowFSSettings {
-  schema: string
+export interface HotfolderSettings {
+  can_edit: boolean
+  hotfolder_active: boolean
   hotfolder_path: string
   hotfolder_enabled: boolean
 }
@@ -24,12 +25,12 @@ export interface RenameResult {
   failed: number
 }
 
-export async function getShadowFSSettings(): Promise<ShadowFSSettings> {
-  return apiClient<ShadowFSSettings>('/settings/shadow-fs')
+export async function getHotfolderSettings(): Promise<HotfolderSettings> {
+  return apiClient<HotfolderSettings>('/settings/hotfolder')
 }
 
-export async function updateShadowFSSettings(settings: Partial<ShadowFSSettings>): Promise<ShadowFSSettings> {
-  return apiClient<ShadowFSSettings>('/settings/shadow-fs', { method: 'PUT', body: settings })
+export async function updateHotfolderSettings(enabled: boolean): Promise<HotfolderSettings> {
+  return apiClient<HotfolderSettings>('/settings/hotfolder', { method: 'PUT', body: { hotfolder_enabled: enabled } })
 }
 
 export async function previewRename(schema: string): Promise<RenamePreviewItem[]> {

@@ -138,6 +138,7 @@ func (h *Handler) AdminActivateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	adminID := middleware.GetUserID(r.Context())
+	h.WatcherManager.SyncUser(h.DB, userID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_activate_user", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
 	slog.Info("admin activated user", "user_id", userID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "activated"})
@@ -168,6 +169,7 @@ func (h *Handler) AdminDeactivateUser(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("admin deactivate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
+	h.WatcherManager.SyncUser(h.DB, userID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_deactivate_user", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
 	slog.Info("admin deactivated user", "user_id", userID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "deactivated"})
@@ -593,6 +595,7 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 
 	// Token revocation and audit log run after a successful commit.
 	h.DB.RevokeAllUserTokens(r.Context(), targetID)
+	h.WatcherManager.SyncUser(h.DB, targetID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_delete_user", middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"target_user_id": targetID, "target_username": target.Username})
 	slog.Info("admin deleted user", "target_user_id", targetID, "target_username", target.Username, "admin_id", adminID)

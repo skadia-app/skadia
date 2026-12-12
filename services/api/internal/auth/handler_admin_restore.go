@@ -49,6 +49,7 @@ func (h *Handler) AdminRestoreUser(w http.ResponseWriter, r *http.Request) {
 		uuid.MustParse(targetID))
 
 	adminID := middleware.GetUserID(r.Context())
+	h.WatcherManager.SyncUser(h.DB, targetID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_restore_user",
 		middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"target_user_id": targetID})
