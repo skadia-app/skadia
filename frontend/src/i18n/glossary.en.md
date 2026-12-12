@@ -13,3 +13,4 @@
 - Map view: fullscreen = fullscreen (show the map in fullscreen / exit fullscreen).
 - Rule action “Start task” (Rules, Workshop): start task = start task (the rule starts one of the user's own scheduled tasks), manual schedule = schedule “only by rules or manually” (no fixed time), rule notice = notice on the rule (not “error”).
 - Value check: hint = hint, suggested value = suggestion, implausible = implausible, elevation (metric) = elevation (“elevation gain” only for the ascent alone), moving time = moving time.
+- Model evaluation (LLM) — reasoning effort = reasoning effort, test case = test case, requests per minute = requests per minute, interrupted = interrupted.

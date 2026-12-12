@@ -13,3 +13,4 @@
 - Vista mappa: fullscreen = schermo intero (mostra la mappa a schermo intero / esci dalla modalità a schermo intero).
 - Azione di regola «Avvia operazione» (Regole, Workshop): start task = avvia operazione (la regola avvia un'operazione pianificata dell'utente), manual schedule = pianificazione «solo tramite regole o manualmente» (senza orario fisso), rule notice = avviso sulla regola (non «errore»).
 - Controllo dei valori: hint = segnalazione, suggested value = suggerimento, implausible = poco plausibile, elevation (indicatore) = dislivello, moving time = tempo in movimento.
+- Valutazione dei modelli (LLM) — reasoning effort = sforzo di ragionamento, test case = caso di test, requests per minute = richieste al minuto, interrupted = interrotta.

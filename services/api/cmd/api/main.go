@@ -877,6 +877,7 @@ func main() {
 	confirmMgr := agent.NewConfirmationManagerWithPool(db.Pool, 5*time.Minute)
 	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
+		Pool:           db.Pool,
 		EncryptionKey:  cfg.LLMEncryptionKey,
 		ContextWindow:  cfg.LLMContextWindow,
 		EndpointPolicy: cfg.LLMEndpointPolicy,

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	agenteval "github.com/skadia-app/skadia/services/api/internal/agent/eval"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -33,6 +35,9 @@ func (h *Handler) GetLLMConfig(w http.ResponseWriter, r *http.Request) {
 	fallback := h.llmContextWindowFallback()
 	for i := range configs {
 		configs[i].ApprovedOverrideModels = configs[i].ApprovedOverrideModelsWithFallback(fallback)
+		configs[i].EvalCaseCount = agenteval.CaseCount(configs[i])
+		configs[i].EvalReport = agenteval.PublicReport(configs[i].EvalReport)
+		configs[i].MarkCurrentModelEvals(fallback)
 	}
 	httputil.WriteJSON(w, http.StatusOK, configs)
 }
@@ -53,7 +58,7 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var encKey *string
-	if err := h.prepareLLMSystemConfigUpdate(r.Context(), role, &update); err != nil {
+	if err := h.prepareLLMSystemConfigUpdate(r.Context(), &update); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
@@ -69,6 +74,14 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.UpsertLLMSystemConfig(r.Context(), role, update, encKey); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			configConflict(w)
+			return
+		}
+		if errors.Is(err, database.ErrLLMKeyOriginChanged) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save LLM config", r.URL.Path)
 		return
 	}
@@ -78,10 +91,13 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, role string, update *model.LLMSystemConfigUpdate) error {
+func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, update *model.LLMSystemConfigUpdate) error {
 	update.BackendType = strings.TrimSpace(update.BackendType)
 	if !model.IsValidLLMBackendType(update.BackendType) {
 		return fmt.Errorf("invalid backend_type")
+	}
+	if update.ReasoningEffort != nil && !model.IsValidLLMReasoningEffort(update.BackendType, *update.ReasoningEffort) {
+		return fmt.Errorf("invalid reasoning_effort for backend")
 	}
 	if update.APIKeyState == "" {
 		return fmt.Errorf("api_key_state is required")
@@ -138,33 +154,11 @@ func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, role string,
 		}
 	}
 
-	if update.APIKeyState == model.LLMAPIKeyStateUnchanged {
-		carries, err := updateCarriesOldKeyAcrossProviderBase(ctx, h, role, *update)
-		if err != nil {
-			return err
-		}
-		if carries {
-			return fmt.Errorf("api_key_state must be set or clear when backend_type or api_base changes from a role with a stored key")
-		}
-	}
-
 	return nil
 }
 
-func updateCarriesOldKeyAcrossProviderBase(ctx context.Context, h *Handler, role string, update model.LLMSystemConfigUpdate) (bool, error) {
-	configs, err := h.DB.GetLLMSystemConfig(ctx)
-	if err != nil {
-		return false, fmt.Errorf("get current LLM config before key-state validation: %w", err)
-	}
-	policy := h.llmEndpointPolicy()
-	for _, current := range configs {
-		if current.Role != role || !current.HasAPIKey {
-			continue
-		}
-		return current.BackendType != update.BackendType ||
-			normalizedAPIBaseString(current.BackendType, current.APIBase, policy) != normalizedAPIBaseString(update.BackendType, update.APIBase, policy), nil
-	}
-	return false, nil
+func configConflict(w http.ResponseWriter) {
+	httputil.WriteJSON(w, http.StatusConflict, map[string]string{"code": "config_changed", "error": "role configuration changed"})
 }
 
 func normalizedAPIBaseString(backendType string, apiBase *string, policy *model.LLMEndpointPolicy) string {
@@ -210,35 +204,17 @@ func (h *Handler) resolveAdminLLMKey(ctx context.Context, role, backendType, nor
 	if role == "" || !model.IsValidLLMRole(role) || h.DB == nil {
 		return "", nil
 	}
-	configs, err := h.DB.GetLLMSystemConfig(ctx)
+	cfg, enc, err := h.DB.GetLLMRole(ctx, role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("get stored LLM config: %w", err)
 	}
-	policy := h.llmEndpointPolicy()
-	for _, cfg := range configs {
-		if cfg.Role != role || !cfg.HasAPIKey {
-			continue
-		}
-		if cfg.BackendType != backendType {
-			return "", nil
-		}
-		if normalizedAPIBaseString(cfg.BackendType, cfg.APIBase, policy) != normalizedAPIBase {
-			return "", nil
-		}
-		enc, err := h.DB.GetLLMAPIKeyEnc(ctx, role)
-		if err != nil {
-			return "", fmt.Errorf("get stored LLM api key: %w", err)
-		}
-		if strings.TrimSpace(enc) == "" {
-			return "", nil
-		}
-		dec, err := crypto.Decrypt(enc, h.llmEncryptionKey())
-		if err != nil {
-			return "", fmt.Errorf("decrypt stored LLM api key: %w", err)
-		}
-		return dec, nil
+	if !cfg.HasAPIKey || cfg.BackendType != backendType || normalizedAPIBaseString(cfg.BackendType, cfg.APIBase, h.llmEndpointPolicy()) != normalizedAPIBase || strings.TrimSpace(enc) == "" {
+		return "", nil
 	}
-	return "", nil
+	return crypto.Decrypt(enc, h.llmEncryptionKey())
 }
 
 // PatchLLMConfigEvalWaiver records an explicit admin acknowledgment for a role
@@ -251,6 +227,7 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 	}
 	var req struct {
 		AdminReason string `json:"admin_reason"`
+		Revision    *int64 `json:"revision,string"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
@@ -273,6 +250,10 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 			break
 		}
 	}
+	if req.Revision != nil && (current == nil || *req.Revision != current.Revision) {
+		configConflict(w)
+		return
+	}
 	if current == nil || !current.Enabled {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "role is not configured", r.URL.Path)
 		return
@@ -281,23 +262,23 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "eval waiver is only applicable after a failed eval", r.URL.Path)
 		return
 	}
-	identity, ok := current.CurrentEvalIdentityWithFallback(h.llmContextWindowFallback())
-	if !ok {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "role configuration is incomplete", r.URL.Path)
+	// A fallback or suite change need not update the role revision. Waive
+	// only the actual failure, retaining the original identity verbatim.
+	if !current.EvalIdentityMatchesCurrentConfigWithFallback(h.llmContextWindowFallback()) {
+		configConflict(w)
 		return
 	}
 	report := make(map[string]any, len(current.EvalReport)+4)
 	maps.Copy(report, current.EvalReport)
-	// Strip model_evals so UpdateLLMEvalResult preserves any concurrent alternate-model evals under FOR UPDATE.
+	// Merge alternate reports from the locked row when storing the waiver.
 	delete(report, "model_evals")
 	report["status"] = model.LLMEvalStatusWaived
-	report["identity"] = identity
 	report["admin_reason"] = reason
 	report["waived_at"] = time.Now().UTC().Format(time.RFC3339)
 
-	if err := h.DB.UpdateLLMEvalWaiver(r.Context(), role, report); err != nil {
+	if err := h.DB.UpdateLLMEvalWaiver(r.Context(), role, report, current.Revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", "role configuration or eval status changed before waiver could be saved", r.URL.Path)
+			configConflict(w)
 			return
 		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save eval waiver", r.URL.Path)
@@ -306,103 +287,6 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "waived",
 	})
-}
-
-func (h *Handler) PostLLMConfigEval(w http.ResponseWriter, r *http.Request) {
-	role := chi.URLParam(r, "role")
-	if !model.IsValidLLMRole(role) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid role", r.URL.Path)
-		return
-	}
-	var req struct {
-		ModelName string `json:"model_name"`
-	}
-	if r.Body != nil && r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
-			return
-		}
-	}
-	modelNameOverride := strings.TrimSpace(r.URL.Query().Get("model_name"))
-	if strings.TrimSpace(req.ModelName) != "" {
-		modelNameOverride = strings.TrimSpace(req.ModelName)
-	}
-	if len(modelNameOverride) > 200 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model_name must be at most 200 characters", r.URL.Path)
-		return
-	}
-	modelNameOverride, err := h.normalizeEvalModelOverride(r.Context(), role, modelNameOverride)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get LLM config", r.URL.Path)
-		return
-	}
-	headersFlushed := flushLongEvalHeaders(w, r)
-	policy := h.llmEndpointPolicy()
-	httpClient := llmwire.NewSSRFProtectedHTTPClientWithPolicy(60*time.Second, policy)
-	defer httpClient.CloseIdleConnections()
-	runner := agenteval.NewRunner(h.DB, agenteval.WireClient{HTTPClient: httpClient}, agenteval.RunnerOptions{
-		EncryptionKey:         h.llmEncryptionKey(),
-		ModelNameOverride:     modelNameOverride,
-		ContextWindowFallback: h.llmContextWindowFallback(),
-		EndpointPolicy:        policy,
-	})
-	report, err := runner.Run(r.Context(), role)
-	if err != nil {
-		if headersFlushed {
-			writeLongEvalJSON(w, map[string]any{
-				"status":    model.LLMEvalStatusFailed,
-				"completed": true,
-				"error":     err.Error(),
-			})
-			return
-		}
-		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", err.Error(), r.URL.Path)
-		return
-	}
-	if headersFlushed {
-		writeLongEvalJSON(w, report)
-	} else {
-		httputil.WriteJSON(w, http.StatusOK, report)
-	}
-}
-
-func (h *Handler) normalizeEvalModelOverride(ctx context.Context, role, modelNameOverride string) (string, error) {
-	modelNameOverride = strings.TrimSpace(modelNameOverride)
-	if modelNameOverride == "" {
-		return "", nil
-	}
-	configs, err := h.DB.GetLLMSystemConfig(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, cfg := range configs {
-		if cfg.Role == role && cfg.ModelName != nil && strings.TrimSpace(*cfg.ModelName) == modelNameOverride {
-			// Evaluating the active primary model should run as the primary role eval.
-			return "", nil
-		}
-	}
-	return modelNameOverride, nil
-}
-
-func flushLongEvalHeaders(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Query().Get("flush") != "1" {
-		return false
-	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return false
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("\n"))
-	flusher.Flush()
-	return true
-}
-
-func writeLongEvalJSON(w http.ResponseWriter, data any) {
-	if err := json.NewEncoder(w).Encode(data); err != nil {
-		slog.Error("failed to encode long eval JSON response", "error", err)
-	}
 }
 
 // GetLLMModels returns available models for a backend without stored-key reuse
@@ -572,7 +456,20 @@ func (h *Handler) DeleteLLMModelEval(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model_name query parameter is required (max 200 chars)", r.URL.Path)
 		return
 	}
-	if err := h.DB.DeleteLLMModelEvalResult(r.Context(), role, modelName); err != nil {
+	var expected []int64
+	if r.URL.Query().Has("revision") {
+		rev, err := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+		if err != nil || rev < 0 {
+			httputil.WriteError(w, 400, "Bad Request", "invalid revision", r.URL.Path)
+			return
+		}
+		expected = append(expected, rev)
+	}
+	if err := h.DB.DeleteLLMModelEvalResult(r.Context(), role, modelName, expected...); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) && len(expected) > 0 {
+			configConflict(w)
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "LLM role config not found", r.URL.Path)
 			return
