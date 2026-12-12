@@ -359,12 +359,8 @@ type fixtureLLMStore struct {
 	keyEnc string
 }
 
-func (s fixtureLLMStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
-	return []model.LLMSystemConfig{s.system}, nil
-}
-
-func (s fixtureLLMStore) GetLLMAPIKeyEnc(context.Context, string) (string, error) {
-	return s.keyEnc, nil
+func (s fixtureLLMStore) GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error) {
+	return s.system, s.keyEnc, nil
 }
 
 func (s fixtureLLMStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {

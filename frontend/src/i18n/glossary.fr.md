@@ -13,3 +13,4 @@
 - Vue cartographique : fullscreen = plein écran (afficher la carte en plein écran / quitter le plein écran).
 - Action de règle « Démarrer la tâche » (Règles, Atelier) : start task = démarrer la tâche (la règle démarre une tâche planifiée de l'utilisateur), manual schedule = planning « uniquement par des règles ou manuellement » (sans heure fixe), rule notice = remarque sur la règle (pas « erreur »).
 - Vérification des valeurs : hint = remarque, suggested value = suggestion, implausible = peu plausible, elevation (indicateur) = dénivelé, moving time = temps en mouvement.
+- Évaluation des modèles (LLM) — reasoning effort = effort de raisonnement, test case = test, requests per minute = requêtes par minute, interrupted = interrompue.

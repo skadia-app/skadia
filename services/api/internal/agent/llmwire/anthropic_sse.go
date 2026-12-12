@@ -8,11 +8,13 @@ import (
 	"strings"
 )
 
+var errMissingMessageStop = fmt.Errorf("anthropic stream ended unexpectedly before message_stop: %w", io.ErrUnexpectedEOF)
+
 // AnthropicSSEStream parses Server-Sent Events from Anthropic's Messages API
 // (POST /v1/messages with stream:true) into Skadia's canonical ChatStreamEvent
 // sequence.
 type AnthropicSSEStream struct {
-	reader         *bufio.Reader
+	frames         frameReader
 	current        ChatStreamEvent
 	err            error
 	done           bool
@@ -29,7 +31,7 @@ type AnthropicSSEStream struct {
 
 func NewAnthropicSSEStream(r io.Reader) *AnthropicSSEStream {
 	return &AnthropicSSEStream{
-		reader:           bufio.NewReader(r),
+		frames:           frameReader{reader: bufio.NewReader(r)},
 		blockToToolIndex: make(map[int]int64),
 		blockHasArgs:     make(map[int]bool),
 	}
@@ -41,10 +43,11 @@ func (s *AnthropicSSEStream) Next() bool {
 	}
 
 	for {
-		eventName, data, ok := s.readFrame()
-		if !ok {
-			if s.err == nil && !s.sawMessageStop {
-				s.err = fmt.Errorf("anthropic stream ended unexpectedly before message_stop")
+		eventName, data, err := s.frames.next()
+		if err != nil {
+			s.err = err
+			if err == io.EOF && !s.sawMessageStop {
+				s.err = errMissingMessageStop
 			}
 			return false
 		}
@@ -76,65 +79,29 @@ func (s *AnthropicSSEStream) Err() error {
 	return s.err
 }
 
-func (s *AnthropicSSEStream) readFrame() (string, string, bool) {
-	var eventName string
-	var data []string
-	for {
-		line, readErr := s.reader.ReadString('\n')
-		if readErr != nil && len(line) == 0 {
-			if readErr != io.EOF {
-				s.err = readErr
-			}
-			if len(data) > 0 {
-				return eventName, strings.Join(data, "\n"), true
-			}
-			return "", "", false
-		}
-
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			if len(data) == 0 {
-				eventName = ""
-				if readErr == io.EOF {
-					return "", "", false
-				}
-				continue
-			}
-			return eventName, strings.Join(data, "\n"), true
-		}
-		if strings.HasPrefix(line, ":") {
-			if readErr == io.EOF && len(data) == 0 {
-				return "", "", false
-			}
-			continue
-		}
-		if value, ok := strings.CutPrefix(line, "event:"); ok {
-			eventName = strings.TrimSpace(value)
-		} else if value, ok := strings.CutPrefix(line, "data:"); ok {
-			value = strings.TrimPrefix(value, " ")
-			data = append(data, value)
-		}
-
-		if readErr == io.EOF {
-			if len(data) == 0 {
-				return "", "", false
-			}
-			return eventName, strings.Join(data, "\n"), true
-		}
+func (s *AnthropicSSEStream) handleFrame(eventName string, rawData []byte) (ChatStreamEvent, bool, bool) {
+	detail, err := providerError(rawData)
+	if err != nil {
+		s.err = fmt.Errorf("parse messages stream event: %w", err)
+		return ChatStreamEvent{}, false, true
 	}
-}
-
-func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamEvent, bool, bool) {
+	if detail != nil {
+		return ChatStreamEvent{Error: detail}, true, true
+	}
 	var envelope struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal([]byte(rawData), &envelope); err != nil {
+	if err := json.Unmarshal(rawData, &envelope); err != nil {
 		s.err = fmt.Errorf("parse anthropic stream event: %w", err)
 		return ChatStreamEvent{}, false, true
 	}
 	eventType := envelope.Type
 	if eventType == "" {
 		eventType = eventName
+	}
+	if eventType == "" || eventName != "" && eventName != eventType && eventName != "message" {
+		s.err = fmt.Errorf("invalid messages stream event type")
+		return ChatStreamEvent{}, false, true
 	}
 
 	switch eventType {
@@ -151,7 +118,7 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 				} `json:"usage"`
 			} `json:"message"`
 		}
-		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
+		if err := json.Unmarshal(rawData, &payload); err != nil {
 			s.err = fmt.Errorf("parse anthropic message_start: %w", err)
 			return ChatStreamEvent{}, false, true
 		}
@@ -172,22 +139,31 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 				Input    json.RawMessage `json:"input"`
 			} `json:"content_block"`
 		}
-		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
+		if err := json.Unmarshal(rawData, &payload); err != nil {
 			s.err = fmt.Errorf("parse anthropic content_block_start: %w", err)
 			return ChatStreamEvent{}, false, true
 		}
 		switch payload.ContentBlock.Type {
+		case "":
+			s.err = fmt.Errorf("missing content block type")
+			return ChatStreamEvent{}, false, true
 		case "text":
 			if payload.ContentBlock.Text != "" {
 				return ChatStreamEvent{Delta: payload.ContentBlock.Text}, true, false
 			}
 			return ChatStreamEvent{}, false, false
+		case "redacted_thinking":
+			return ChatStreamEvent{redactedThinking: true}, true, false
 		case "thinking":
 			if payload.ContentBlock.Thinking != "" {
 				return ChatStreamEvent{ReasoningDelta: payload.ContentBlock.Thinking}, true, false
 			}
 			return ChatStreamEvent{}, false, false
 		case "tool_use":
+			if _, exists := s.blockToToolIndex[payload.Index]; exists {
+				s.err = fmt.Errorf("duplicate open tool block")
+				return ChatStreamEvent{}, false, true
+			}
 			toolIdx := s.nextToolIndex
 			s.nextToolIndex++
 			s.blockToToolIndex[payload.Index] = toolIdx
@@ -208,7 +184,7 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 				}},
 			}, true, false
 		default:
-			// Ignore unknown block types (e.g. redacted_thinking, server_tool_use).
+			// Ignore unknown block types.
 			return ChatStreamEvent{}, false, false
 		}
 
@@ -222,11 +198,14 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 				PartialJSON string `json:"partial_json"`
 			} `json:"delta"`
 		}
-		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
+		if err := json.Unmarshal(rawData, &payload); err != nil {
 			s.err = fmt.Errorf("parse anthropic content_block_delta: %w", err)
 			return ChatStreamEvent{}, false, true
 		}
 		switch payload.Delta.Type {
+		case "":
+			s.err = fmt.Errorf("missing content block delta type")
+			return ChatStreamEvent{}, false, true
 		case "text_delta":
 			if payload.Delta.Text == "" {
 				return ChatStreamEvent{}, false, false
@@ -239,7 +218,11 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 			return ChatStreamEvent{ReasoningDelta: payload.Delta.Thinking}, true, false
 		case "input_json_delta":
 			toolIdx, ok := s.blockToToolIndex[payload.Index]
-			if !ok || payload.Delta.PartialJSON == "" {
+			if !ok {
+				s.err = fmt.Errorf("tool delta outside a tool block")
+				return ChatStreamEvent{}, false, true
+			}
+			if payload.Delta.PartialJSON == "" {
 				return ChatStreamEvent{}, false, false
 			}
 			s.blockHasArgs[payload.Index] = true
@@ -258,7 +241,7 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 		var payload struct {
 			Index int `json:"index"`
 		}
-		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
+		if err := json.Unmarshal(rawData, &payload); err != nil {
 			s.err = fmt.Errorf("parse anthropic content_block_stop: %w", err)
 			return ChatStreamEvent{}, false, true
 		}
@@ -293,7 +276,7 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 				CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		}
-		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
+		if err := json.Unmarshal(rawData, &payload); err != nil {
 			s.err = fmt.Errorf("parse anthropic message_delta: %w", err)
 			return ChatStreamEvent{}, false, true
 		}
@@ -329,18 +312,12 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 		return ChatStreamEvent{}, false, true
 
 	case "error":
-		var payload struct {
-			Error *ChatError `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
-			s.err = fmt.Errorf("parse anthropic error event: %w", err)
+		var detail ChatError
+		if err := json.Unmarshal(rawData, &detail); err != nil {
+			s.err = err
 			return ChatStreamEvent{}, false, true
 		}
-		if payload.Error == nil {
-			payload.Error = &ChatError{Message: "anthropic stream error"}
-		}
-		s.sawMessageStop = true
-		return ChatStreamEvent{Error: payload.Error}, true, true
+		return ChatStreamEvent{Error: &detail}, true, true
 
 	default:
 		return ChatStreamEvent{}, false, false

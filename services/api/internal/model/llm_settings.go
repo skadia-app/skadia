@@ -57,6 +57,9 @@ var ValidLLMBackendTypes = []string{
 }
 
 type LLMSystemConfig struct {
+	Revision               int64          `json:"revision,string"`
+	ReasoningEffort        *string        `json:"reasoning_effort,omitempty"`
+	EvalCaseCount          int            `json:"eval_case_count"`
 	Role                   string         `json:"role"`
 	BackendType            string         `json:"backend_type"`
 	APIBase                *string        `json:"api_base,omitempty"`
@@ -73,14 +76,17 @@ type LLMSystemConfig struct {
 }
 
 type LLMSystemConfigUpdate struct {
-	BackendType      string  `json:"backend_type"`
-	APIBase          *string `json:"api_base,omitempty"`
-	ModelName        *string `json:"model_name,omitempty"`
-	ContextWindow    *int    `json:"context_window,omitempty"`
-	ContextWindowSet bool    `json:"-"`
-	APIKey           *string `json:"api_key,omitempty"` // plaintext input, encrypted before storage
-	APIKeyState      string  `json:"api_key_state,omitempty"`
-	Enabled          bool    `json:"enabled"`
+	Revision           *int64  `json:"revision,omitempty,string"`
+	ReasoningEffort    *string `json:"reasoning_effort,omitempty"`
+	ReasoningEffortSet bool    `json:"-"`
+	BackendType        string  `json:"backend_type"`
+	APIBase            *string `json:"api_base,omitempty"`
+	ModelName          *string `json:"model_name,omitempty"`
+	ContextWindow      *int    `json:"context_window,omitempty"`
+	ContextWindowSet   bool    `json:"-"`
+	APIKey             *string `json:"api_key,omitempty"` // plaintext input, encrypted before storage
+	APIKeyState        string  `json:"api_key_state,omitempty"`
+	Enabled            bool    `json:"enabled"`
 }
 
 func (u *LLMSystemConfigUpdate) UnmarshalJSON(data []byte) error {
@@ -94,24 +100,24 @@ func (u *LLMSystemConfigUpdate) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = LLMSystemConfigUpdate(decoded)
-	if value, ok := raw["context_window"]; ok {
-		u.ContextWindowSet = true
-		if string(value) == "null" {
-			u.ContextWindow = nil
-		}
+	_, u.ContextWindowSet = raw["context_window"]
+	_, u.ReasoningEffortSet = raw["reasoning_effort"]
+	if _, ok := raw["revision"]; ok && (u.Revision == nil || *u.Revision < 0) {
+		return fmt.Errorf("revision must be a nonnegative decimal string")
 	}
 	return nil
 }
 
 type LLMEvalIdentity struct {
-	Role          string `json:"role"`
-	BackendType   string `json:"backend_type"`
-	APIBaseHost   string `json:"api_base_host"`
-	APIBasePath   string `json:"api_base_path,omitempty"`
-	ModelName     string `json:"model_name"`
-	ContextWindow int    `json:"context_window,omitempty"`
-	SuiteID       string `json:"suite_id"`
-	SuiteHash     string `json:"suite_hash"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	Role            string `json:"role"`
+	BackendType     string `json:"backend_type"`
+	APIBaseHost     string `json:"api_base_host"`
+	APIBasePath     string `json:"api_base_path,omitempty"`
+	ModelName       string `json:"model_name"`
+	ContextWindow   int    `json:"context_window,omitempty"`
+	SuiteID         string `json:"suite_id"`
+	SuiteHash       string `json:"suite_hash"`
 }
 
 type LLMUserConfig struct {
@@ -184,6 +190,22 @@ func IsValidLLMAPIKeyState(state string) bool {
 	}
 }
 
+// IsValidLLMReasoningEffort validates an explicitly requested effort level.
+func IsValidLLMReasoningEffort(backendType, effort string) bool {
+	switch backendType {
+	case LLMBackendLlamaServer, LLMBackendOllama, LLMBackendOpenAI:
+		return effort == "low" || effort == "medium" || effort == "high"
+	}
+	return false
+}
+
+func (c LLMSystemConfig) EffectiveReasoningEffort() string {
+	if c.ReasoningEffort != nil {
+		return *c.ReasoningEffort
+	}
+	return ""
+}
+
 func (c LLMSystemConfig) EvalGatePassed() bool {
 	return c.EvalGatePassedWithFallback(0)
 }
@@ -226,13 +248,14 @@ func (c LLMSystemConfig) CurrentEvalIdentityWithFallback(contextWindowFallback i
 	}
 	host, basePath := apiBaseHostAndPath(c.APIBase)
 	identity := LLMEvalIdentity{
-		Role:        strings.TrimSpace(c.Role),
-		BackendType: strings.TrimSpace(c.BackendType),
-		APIBaseHost: host,
-		APIBasePath: basePath,
-		ModelName:   modelName,
-		SuiteID:     LLMEvalSuiteID,
-		SuiteHash:   LLMEvalSuiteHash,
+		Role:            strings.TrimSpace(c.Role),
+		BackendType:     strings.TrimSpace(c.BackendType),
+		APIBaseHost:     host,
+		APIBasePath:     basePath,
+		ModelName:       modelName,
+		ReasoningEffort: c.EffectiveReasoningEffort(),
+		SuiteID:         LLMEvalSuiteID,
+		SuiteHash:       LLMEvalSuiteHash,
 	}
 	if contextWindow := c.EffectiveContextWindow(contextWindowFallback); contextWindow > 0 {
 		identity.ContextWindow = contextWindow
@@ -249,28 +272,25 @@ func (c LLMSystemConfig) EvalIdentityMatchesCurrentConfigWithFallback(contextWin
 	if !ok {
 		return false
 	}
-	reportIdentity, ok := evalIdentityFromReport(c.EvalReport["identity"])
-	if !ok {
-		return false
-	}
-	if evalIdentitiesEqual(reportIdentity, current) {
-		return true
-	}
-	if c.ContextWindow == nil && legacyEvalAllowsMissingContextWindow(contextWindowFallback) && reportIdentity.ContextWindow == 0 {
-		legacyCurrent, legacyOK := c.CurrentEvalIdentityWithFallback(0)
-		return legacyOK && evalIdentitiesEqual(reportIdentity, legacyCurrent)
-	}
-	return false
+	report, ok := c.EvalReport["identity"].(map[string]any)
+	return ok && c.matchesEvalIdentity(report, current)
 }
 
-func evalIdentitiesEqual(report, current LLMEvalIdentity) bool {
-	if report.APIBasePath == "" {
-		report.APIBasePath = "/v1"
+// matchesEvalIdentity is shared by the primary gate, override gates and
+// replacement of historical reports. Only an implicit default window is
+// equivalent to the missing field in legacy records.
+func (c LLMSystemConfig) matchesEvalIdentity(report llmEvalRecord, current LLMEvalIdentity) bool {
+	record := report.identity()
+	if c.ContextWindow == nil && current.ContextWindow == legacyEvalContextWindowFallback && !report.hasContextWindow() {
+		record.ContextWindow = legacyEvalContextWindowFallback
 	}
-	if current.APIBasePath == "" {
-		current.APIBasePath = "/v1"
-	}
-	return report == current
+	return record == current
+}
+
+// SameModelEval compares an existing alternative with a completed evaluation
+// independently of their outcomes. A new failure supersedes all matching passes.
+func (c LLMSystemConfig) SameModelEval(existing, incoming map[string]any) bool {
+	return c.matchesEvalIdentity(existing, llmEvalRecord(incoming).identity())
 }
 
 func (c LLMSystemConfig) HasAdminWaiverReason() bool {
@@ -297,81 +317,79 @@ func (c LLMSystemConfig) AllowsModelOverrideWithFallback(modelName string, conte
 	if c.ModelName != nil && strings.TrimSpace(*c.ModelName) == modelName {
 		return true
 	}
-	apiBaseHost, apiBasePath := apiBaseHostAndPath(c.APIBase)
-	if apiBaseHost == "" {
+	current, ok := c.CurrentEvalIdentityWithFallback(contextWindowFallback)
+	if !ok {
 		return false
 	}
-	contextWindow := c.EffectiveContextWindow(contextWindowFallback)
-	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
-		if c.modelOverrideRecordApproved(record, apiBaseHost, apiBasePath, modelName, contextWindow, contextWindowFallback) {
-			return true
+	current.ModelName = modelName
+	for _, record := range slices.Backward(llmEvalRecords(c.EvalReport["model_evals"])) {
+		if c.matchesEvalIdentity(record, current) {
+			return record.gatePassed()
 		}
 	}
 	return false
 }
 
 func (c LLMSystemConfig) ApprovedOverrideModelsWithFallback(contextWindowFallback int) []string {
-	if !c.Enabled {
-		return nil
-	}
-	apiBaseHost, apiBasePath := apiBaseHostAndPath(c.APIBase)
-	if apiBaseHost == "" {
-		return nil
-	}
-	defaultModel := ""
-	if c.ModelName != nil {
-		defaultModel = strings.TrimSpace(*c.ModelName)
-	}
-	contextWindow := c.EffectiveContextWindow(contextWindowFallback)
-	seen := map[string]bool{}
 	var models []string
-	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
-		candidate := llmEvalRecordString(record, "model_name")
-		if candidate == "" || candidate == defaultModel || seen[candidate] {
-			continue
-		}
-		if c.modelOverrideRecordApproved(record, apiBaseHost, apiBasePath, candidate, contextWindow, contextWindowFallback) {
-			seen[candidate] = true
-			models = append(models, candidate)
+	for name, record := range c.currentModelEvals(contextWindowFallback) {
+		if record.gatePassed() {
+			models = append(models, name)
 		}
 	}
 	slices.Sort(models)
 	return models
 }
 
-func (c LLMSystemConfig) modelOverrideRecordApproved(record llmEvalRecord, apiBaseHost, apiBasePath, modelName string, contextWindow, contextWindowFallback int) bool {
-	if record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, contextWindow) && record.gatePassed() {
-		return true
+// MarkCurrentModelEvals annotates the admin projection only. A matching
+// failure remains current even though it does not grant an override.
+func (c LLMSystemConfig) MarkCurrentModelEvals(contextWindowFallback int) {
+	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
+		record["is_current"] = false
 	}
-	if c.ContextWindow == nil && legacyEvalAllowsMissingContextWindow(contextWindowFallback) && !record.hasContextWindow() &&
-		record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, 0) && record.gatePassed() {
-		return true
+	for _, record := range c.currentModelEvals(contextWindowFallback) {
+		record["is_current"] = true
 	}
-	return false
 }
 
-func legacyEvalAllowsMissingContextWindow(contextWindowFallback int) bool {
-	return contextWindowFallback <= 0 || contextWindowFallback == legacyEvalContextWindowFallback
+func (c LLMSystemConfig) currentModelEvals(contextWindowFallback int) map[string]llmEvalRecord {
+	current, ok := c.CurrentEvalIdentityWithFallback(contextWindowFallback)
+	if !c.Enabled || !ok {
+		return nil
+	}
+	primary := current.ModelName
+	latest := make(map[string]llmEvalRecord)
+	for _, record := range slices.Backward(llmEvalRecords(c.EvalReport["model_evals"])) {
+		candidate := llmEvalRecordString(record, "model_name")
+		if candidate == "" || candidate == primary || latest[candidate] != nil {
+			continue
+		}
+		current.ModelName = candidate
+		if c.matchesEvalIdentity(record, current) {
+			latest[candidate] = record
+		}
+	}
+	return latest
 }
 
 type llmEvalRecord map[string]any
 
-func evalIdentityFromReport(raw any) (LLMEvalIdentity, bool) {
-	record, ok := raw.(map[string]any)
-	if !ok {
-		return LLMEvalIdentity{}, false
+func (r llmEvalRecord) identity() LLMEvalIdentity {
+	path := llmEvalRecordString(r, "api_base_path")
+	if path == "" {
+		path = "/v1"
 	}
-	identity := LLMEvalIdentity{
-		Role:          stringValue(record["role"]),
-		BackendType:   stringValue(record["backend_type"]),
-		APIBaseHost:   stringValue(record["api_base_host"]),
-		APIBasePath:   stringValue(record["api_base_path"]),
-		ModelName:     stringValue(record["model_name"]),
-		ContextWindow: intValue(record["context_window"]),
-		SuiteID:       stringValue(record["suite_id"]),
-		SuiteHash:     stringValue(record["suite_hash"]),
+	return LLMEvalIdentity{
+		Role:            llmEvalRecordString(r, "role"),
+		BackendType:     llmEvalRecordString(r, "backend_type"),
+		APIBaseHost:     llmEvalRecordString(r, "api_base_host"),
+		APIBasePath:     path,
+		ModelName:       llmEvalRecordString(r, "model_name"),
+		ReasoningEffort: llmEvalRecordString(r, "reasoning_effort"),
+		ContextWindow:   llmEvalRecordInt(r, "context_window"),
+		SuiteID:         llmEvalRecordString(r, "suite_id"),
+		SuiteHash:       llmEvalRecordString(r, "suite_hash"),
 	}
-	return identity, identity.Role != "" && identity.BackendType != "" && identity.APIBaseHost != "" && identity.ModelName != "" && identity.SuiteID != "" && identity.SuiteHash != ""
 }
 
 func llmEvalRecords(raw any) []llmEvalRecord {
@@ -386,24 +404,6 @@ func llmEvalRecords(raw any) []llmEvalRecord {
 		}
 	}
 	return records
-}
-
-func (r llmEvalRecord) matches(role, backendType, apiBaseHost, apiBasePath, modelName string, contextWindow int) bool {
-	recordPath := llmEvalRecordString(r, "api_base_path")
-	if recordPath == "" {
-		recordPath = "/v1"
-	}
-	if apiBasePath == "" {
-		apiBasePath = "/v1"
-	}
-	return llmEvalRecordString(r, "role") == role &&
-		llmEvalRecordString(r, "backend_type") == backendType &&
-		llmEvalRecordString(r, "api_base_host") == apiBaseHost &&
-		recordPath == apiBasePath &&
-		llmEvalRecordString(r, "model_name") == modelName &&
-		llmEvalRecordInt(r, "context_window") == contextWindow &&
-		llmEvalRecordString(r, "suite_id") == LLMEvalSuiteID &&
-		llmEvalRecordString(r, "suite_hash") == LLMEvalSuiteHash
 }
 
 func (r llmEvalRecord) hasContextWindow() bool {
@@ -535,28 +535,10 @@ func NormalizeLLMAPIBaseWithPolicy(backendType, raw string, policy *LLMEndpointP
 	if raw == "" {
 		return "", fmt.Errorf("api_base is required for backend_type %q", backendType)
 	}
-	parsed, err := url.Parse(raw)
+	parsed, explicitPort, err := parseLLMAPIBase(raw)
 	if err != nil {
-		return "", fmt.Errorf("parse api_base: %w", err)
+		return "", err
 	}
-	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "", fmt.Errorf("api_base scheme must be http or https")
-	}
-	if parsed.User != nil {
-		return "", fmt.Errorf("api_base must not contain userinfo")
-	}
-	if parsed.Hostname() == "" {
-		return "", fmt.Errorf("api_base host is required")
-	}
-	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-		return "", fmt.Errorf("api_base must not contain query or fragment")
-	}
-
-	explicitPort := parsed.Port()
-	rewriteLocalLLMHost(parsed)
-	parsed.Host = canonicalURLHost(parsed)
-
 	effectivePort := explicitPort
 	if effectivePort == "" {
 		if parsed.Scheme == "https" {
@@ -569,10 +551,50 @@ func NormalizeLLMAPIBaseWithPolicy(backendType, raw string, policy *LLMEndpointP
 	if err := policy.CheckStatic(parsed.Hostname(), effectivePort, explicitPort != ""); err != nil {
 		return "", err
 	}
-	if err := normalizeLLMAPIPath(parsed); err != nil {
-		return "", err
+	return parsed.String(), nil
+}
+
+// SameLLMAPIBase compares endpoint identities without depending on the local
+// allowlist. It must never be used to authorize an outgoing connection.
+func SameLLMAPIBase(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
 	}
-	return strings.TrimRight(parsed.String(), "/"), nil
+	left, _, err := parseLLMAPIBase(strings.TrimSpace(*a))
+	if err != nil {
+		return false
+	}
+	right, _, err := parseLLMAPIBase(strings.TrimSpace(*b))
+	return err == nil && left.String() == right.String()
+}
+
+func parseLLMAPIBase(raw string) (*url.URL, string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, "", fmt.Errorf("parse api_base: %w", err)
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, "", fmt.Errorf("api_base scheme must be http or https")
+	}
+	if parsed.User != nil {
+		return nil, "", fmt.Errorf("api_base must not contain userinfo")
+	}
+	if parsed.Hostname() == "" {
+		return nil, "", fmt.Errorf("api_base host is required")
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return nil, "", fmt.Errorf("api_base must not contain query or fragment")
+	}
+
+	explicitPort := parsed.Port()
+	rewriteLocalLLMHost(parsed)
+	parsed.Host = canonicalURLHost(parsed)
+
+	if err := normalizeLLMAPIPath(parsed); err != nil {
+		return nil, "", err
+	}
+	return parsed, explicitPort, nil
 }
 
 // ValidateLLMAPIBaseWithPolicy performs syntax normalization plus a bounded-

@@ -15,6 +15,7 @@ const maxUpstreamErrorBodyRunes = 512
 
 // UpstreamHTTPError is a non-success HTTP response of the model endpoint.
 type UpstreamHTTPError struct {
+	limitCode string
 	// Status is the HTTP status code of the response.
 	Status int
 	// RetryAfter is the delay the Retry-After header asked for (seconds or
@@ -30,9 +31,10 @@ func (e *UpstreamHTTPError) Error() string {
 	return fmt.Sprintf("%s returned HTTP %d: %s", e.Endpoint, e.Status, e.Body)
 }
 
-func newUpstreamHTTPError(endpoint string, status int, retryAfterHeader string, body []byte) *UpstreamHTTPError {
-	retryAfter, _ := parseRetryAfterHeader(retryAfterHeader)
+func newUpstreamHTTPError(endpoint string, status int, retryAfter time.Duration, body []byte) *UpstreamHTTPError {
+	providerErr, _ := providerError(body)
 	return &UpstreamHTTPError{
+		limitCode:  limitCode(status, providerErr),
 		Status:     status,
 		RetryAfter: retryAfter,
 		Endpoint:   endpoint,
@@ -43,6 +45,8 @@ func newUpstreamHTTPError(endpoint string, status int, retryAfterHeader string, 
 // UpstreamStreamError is an error object the provider sent inside a stream
 // after the HTTP response had already started successfully.
 type UpstreamStreamError struct {
+	limitCode  string
+	RetryAfter time.Duration
 	// Status is the HTTP status the error's code or type stands for; 0 when
 	// it names none.
 	Status int
@@ -79,12 +83,17 @@ func NewUpstreamStreamError(endpoint string, chatErr *ChatError) error {
 	}
 	code := strings.TrimSpace(string(chatErr.Code))
 	typ := strings.TrimSpace(chatErr.Type)
+	status := streamErrorStatus(code, typ)
+	if status == 0 {
+		status = streamErrorStatus(string(chatErr.Status), "")
+	}
 	return &UpstreamStreamError{
-		Status:   streamErrorStatus(code, typ),
-		Code:     code,
-		Type:     typ,
-		Message:  truncateUpstreamText(strings.TrimSpace(chatErr.Message)),
-		Endpoint: endpoint,
+		limitCode: limitCode(0, chatErr),
+		Status:    status,
+		Code:      code,
+		Type:      typ,
+		Message:   truncateUpstreamText(strings.TrimSpace(chatErr.Message)),
+		Endpoint:  endpoint,
 	}
 }
 

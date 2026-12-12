@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -507,7 +508,7 @@ func TestRunnerFailsClosedWhenMarkedAPIKeyCannotBeLoaded(t *testing.T) {
 		Category:     CategoryGermanFactual,
 		Expectations: Expectations{MustContain: []string{"Antwort"}},
 	}}}).Run(context.Background(), model.LLMRoleToolAgent)
-	if err == nil || !strings.Contains(err.Error(), "get eval LLM api key") {
+	if err == nil || !strings.Contains(err.Error(), "no key is available") {
 		t.Fatalf("Run error = %v, want fail-closed key error", err)
 	}
 	if len(client.called) != 0 {
@@ -740,7 +741,11 @@ func TestWireClientNormalizesStopFinishReasonWithToolCallsWithoutPromotingLength
 					RequireToolCall: "query_activities",
 				},
 			})
-			if err != nil {
+			if tc.wantFinishReason == "length" || tc.wantFinishReason == "content_filter" {
+				if err == nil {
+					t.Fatal("truncated output accepted")
+				}
+			} else if err != nil {
 				t.Fatalf("RunCase: %v", err)
 			}
 			if transcript.FinishReason != tc.wantFinishReason {
@@ -763,18 +768,21 @@ type fakeStore struct {
 	lastModelEvalReport Report
 }
 
-func (s *fakeStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
-	return s.system, nil
-}
-
-func (s *fakeStore) GetLLMAPIKeyEnc(_ context.Context, role string) (string, error) {
-	if s.keys != nil {
-		return s.keys[role], nil
+func (s *fakeStore) GetLLMRole(_ context.Context, role string) (model.LLMSystemConfig, string, error) {
+	for _, c := range s.system {
+		if c.Role == role {
+			return c, s.keys[role], nil
+		}
 	}
-	return "", errors.New("not found")
+	return model.LLMSystemConfig{}, "", pgx.ErrNoRows
 }
 
-func (s *fakeStore) UpdateLLMEvalResult(_ context.Context, role, status string, report any) error {
+func (s *fakeStore) SaveLLMEvaluation(_ context.Context, role, status string, report any, alternate bool, revision int64, _ func(context.Context, pgx.Tx) error) error {
+	if alternate {
+		s.lastModelEvalRole = role
+		s.lastModelEvalReport = report.(Report)
+		return nil
+	}
 	s.lastRole = role
 	s.lastStatus = status
 	s.lastReportAny = report
@@ -787,12 +795,6 @@ func (s *fakeStore) UpdateLLMEvalResult(_ context.Context, role, status string, 
 	default:
 		panic(fmt.Sprintf("unexpected report type %T", report))
 	}
-	return nil
-}
-
-func (s *fakeStore) UpdateLLMModelEvalResult(_ context.Context, role string, report any) error {
-	s.lastModelEvalRole = role
-	s.lastModelEvalReport = report.(Report)
 	return nil
 }
 
@@ -815,12 +817,8 @@ type fakeResolverStore struct {
 	system []model.LLMSystemConfig
 }
 
-func (s fakeResolverStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
-	return s.system, nil
-}
-
-func (fakeResolverStore) GetLLMAPIKeyEnc(context.Context, string) (string, error) {
-	return "", errors.New("not found")
+func (s fakeResolverStore) GetLLMRole(ctx context.Context, role string) (model.LLMSystemConfig, string, error) {
+	return (&fakeStore{system: s.system}).GetLLMRole(ctx, role)
 }
 
 func (fakeResolverStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
@@ -835,4 +833,14 @@ func failedCaseIDs(report Report) []string {
 		}
 	}
 	return ids
+}
+
+func TestRunnerComparesOverrideWithResolvedRole(t *testing.T) {
+	base, name, effort := "https://llm.example/v1", "primary", "high"
+	store := &fakeStore{system: []model.LLMSystemConfig{{Role: model.LLMRoleVision, BackendType: model.LLMBackendOpenAI, Enabled: true, APIBase: &base, ModelName: &name, ReasoningEffort: &effort}}}
+	client := &fakeClient{responses: map[string]Transcript{"probe": {Content: "ok"}}}
+	report, err := NewRunner(store, client, RunnerOptions{Cases: []Case{{ID: "probe"}}, ModelNameOverride: " primary "}).Run(t.Context(), model.LLMRoleVision)
+	if err != nil || store.lastRole != model.LLMRoleVision || store.lastModelEvalRole != "" || report.Identity.ReasoningEffort != effort || client.called[0].ReasoningEffort != effort {
+		t.Fatalf("primary run = %+v, %v", report, err)
+	}
 }

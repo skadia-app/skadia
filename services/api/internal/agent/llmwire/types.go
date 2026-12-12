@@ -95,6 +95,7 @@ type ToolCallDelta struct {
 }
 
 type ChatStreamEvent struct {
+	redactedThinking bool
 	Delta            string          `json:"delta,omitempty"`
 	ReasoningDelta   string          `json:"reasoning_delta,omitempty"`
 	ReasoningField   string          `json:"reasoning_field,omitempty"`
@@ -140,9 +141,12 @@ func (u *ChatUsage) UnmarshalJSON(raw []byte) error {
 }
 
 type ChatError struct {
-	Message string    `json:"message"`
-	Type    string    `json:"type,omitempty"`
-	Code    ErrorCode `json:"code,omitempty"`
+	outerLimit string
+	Status     ErrorCode `json:"status,omitempty"`
+	Param      string    `json:"param,omitempty"`
+	Message    string    `json:"message"`
+	Type       string    `json:"type,omitempty"`
+	Code       ErrorCode `json:"code,omitempty"`
 }
 
 type ChatStream interface {

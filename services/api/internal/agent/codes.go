@@ -36,6 +36,7 @@ const (
 	CodeCancelled             = "cancelled"
 	CodeLLMRoleDisabled       = "llm_role_disabled"
 	CodeLLMRoleIncomplete     = "llm_role_incomplete"
+	CodeQuotaExhausted        = "quota_exhausted"
 	CodeRateLimited           = "rate_limited" // params: retry_after_s (optional)
 	CodeProviderOverloaded    = "provider_overloaded"
 	CodeUpstreamAuth          = "upstream_auth"
@@ -93,6 +94,7 @@ func AgentCodes() []AgentCodeSpec {
 		{Code: CodeCancelled, Event: EventError},
 		{Code: CodeLLMRoleDisabled, Event: EventError},
 		{Code: CodeLLMRoleIncomplete, Event: EventError},
+		{Code: CodeQuotaExhausted, Event: EventError},
 		{Code: CodeRateLimited, Event: EventError, OptionalParams: []string{ParamRetryAfterS}},
 		{Code: CodeProviderOverloaded, Event: EventError},
 		{Code: CodeUpstreamAuth, Event: EventError},
@@ -172,6 +174,12 @@ func ChatErrorFor(err error) ChatErrorInfo {
 	}
 	if errors.Is(err, ErrContentFiltered) {
 		return ChatErrorInfo{Code: CodeContentFilter, Text: "The answer was blocked by the model provider's content filter."}
+	}
+	switch code, wait := llmwire.Limit(err); code {
+	case CodeRateLimited:
+		return upstreamStatusError(http.StatusTooManyRequests, wait)
+	case CodeQuotaExhausted:
+		return ChatErrorInfo{Code: code, Text: "The model provider quota is exhausted. Check the available quota before trying again."}
 	}
 	if httpErr, ok := errors.AsType[*llmwire.UpstreamHTTPError](err); ok {
 		return upstreamStatusError(httpErr.Status, httpErr.RetryAfter)

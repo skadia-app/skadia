@@ -58,6 +58,7 @@ func TestChatErrorForMapsEveryCode(t *testing.T) {
 			wantCode:   CodeRateLimited,
 			wantParams: map[string]any{ParamRetryAfterS: 3},
 		},
+		{name: "quota exhausted", err: &llmwire.UpstreamStreamError{Code: "insufficient_quota", Message: "secret"}, wantCode: CodeQuotaExhausted},
 		{name: "429 without retry after", err: &llmwire.UpstreamHTTPError{Status: 429}, wantCode: CodeRateLimited},
 		{name: "503", err: &llmwire.UpstreamHTTPError{Status: 503}, wantCode: CodeProviderOverloaded},
 		{name: "529", err: &llmwire.UpstreamHTTPError{Status: 529}, wantCode: CodeProviderOverloaded},
