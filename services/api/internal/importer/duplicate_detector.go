@@ -18,6 +18,12 @@ import (
 // data: geparste Aktivitätsdaten (kann nil sein)
 // garminID, stravaID: Plattform-IDs (0 = nicht vorhanden)
 func CheckTier1(ctx context.Context, db *database.DB, userID string, fileBytes []byte, data *model.ActivityData, garminID, stravaID, komootTourID int64) (*DuplicateMatch, error) {
+	return checkTier1(ctx, db, userID, fileBytes, data, ImportMetadata{
+		GarminActivityID: garminID, StravaActivityID: stravaID, KomootTourID: komootTourID,
+	})
+}
+
+func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes []byte, data *model.ActivityData, meta ImportMetadata) (*DuplicateMatch, error) {
 	// 1. File-Hash (SHA256)
 	// If data already carries a pre-computed hash (e.g. multisport child hashes),
 	// use it directly so each child is deduplicated by its own hash, not the parent file hash.
@@ -40,22 +46,29 @@ func CheckTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 		}, nil
 	}
 
+	// A leg is identified by its session hash. The platform ID identifies
+	// the entire file, and one-way GPS coverage would also match a full
+	// recording that contains this leg.
+	if meta.ParentID != "" {
+		return nil, nil
+	}
+
 	// 2. Garmin Activity ID (single query: returns ID or empty string)
-	if garminID > 0 {
+	if garminID := meta.GarminActivityID; garminID > 0 {
 		if id, err := db.GetActivityIDByGarminID(ctx, userID, garminID); err == nil && id != "" {
 			return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}, nil
 		}
 	}
 
 	// 3. Strava Activity ID (single query: returns ID or empty string)
-	if stravaID > 0 {
+	if stravaID := meta.StravaActivityID; stravaID > 0 {
 		if id, err := db.GetActivityIDByStravaID(ctx, userID, stravaID); err == nil && id != "" {
 			return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}, nil
 		}
 	}
 
 	// 4. Komoot-ID Check — analog to Garmin/Strava: no MissingFields at platform_id confidence
-	if komootTourID > 0 {
+	if komootTourID := meta.KomootTourID; komootTourID > 0 {
 		existingID, err := db.GetActivityIDByKomootTourID(ctx, userID, komootTourID)
 		if err == nil && existingID != "" {
 			return &DuplicateMatch{
@@ -129,24 +142,21 @@ func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID stri
 		return nil, err
 	}
 
-	// GPS-Streams der Referenz-Aktivität laden
-	streamsA, err := db.GetStreams(ctx, activityID)
+	trackA, err := loadFusionRoute(ctx, db, userID, activityID)
 	if err != nil {
-		return nil, fmt.Errorf("load streams A: %w", err)
+		return nil, fmt.Errorf("load reference GPS: %w", err)
 	}
-	trackA := extractLatLng(streamsA)
-	if len(trackA) < 10 {
-		return nil, nil // kein GPS → kein Tier-2
+	if len(trackA.points) < 10 {
+		return nil, nil
 	}
 
 	var results []FusionCandidate
 	for _, candidateID := range candidateIDs {
-		streamsB, err := db.GetStreams(ctx, candidateID)
-		if err != nil || len(streamsB) < 10 {
-			continue
+		trackB, err := loadFusionRoute(ctx, db, userID, candidateID)
+		if err != nil {
+			return nil, fmt.Errorf("load candidate GPS: %w", err)
 		}
-		trackB := extractLatLng(streamsB)
-		if len(trackB) < 10 {
+		if len(trackB.points) < 10 {
 			continue
 		}
 
@@ -156,7 +166,7 @@ func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID stri
 		// mutual coverage (min), so only recordings of the same route reach
 		// the threshold for automatic grouping, while a partial recording
 		// stays in the queue for the user to decide.
-		aInB, bInA := GPSRouteCoverage(trackA, trackB, 50)
+		aInB, bInA := routeCoverage(trackA, trackB, 50)
 		if math.Max(aInB, bInA) < threshold {
 			continue
 		}
@@ -180,6 +190,38 @@ func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID stri
 		})
 	}
 	return results, nil
+}
+
+// loadFusionRoute reads each underlying stream at full resolution. Keep the
+// leg boundaries for segment indexing but sample the entire route together
+// so a short leg has the same weight as in an uninterrupted recording.
+func loadFusionRoute(ctx context.Context, db *database.DB, userID, activityID string) (gpsRoute, error) {
+	ids, err := db.GetFusionTrackIDs(ctx, userID, activityID)
+	if err != nil {
+		return gpsRoute{}, err
+	}
+	var route gpsRoute
+	for _, id := range ids {
+		stream, err := db.GetActivityGPSStream(ctx, id)
+		if err != nil {
+			return gpsRoute{}, err
+		}
+		leg := make([]LatLng, len(stream))
+		for i, p := range stream {
+			leg[i] = LatLng{Lat: p.Lat, Lng: p.Lng}
+		}
+		leg = validLatLngs(leg)
+		if len(leg) == 0 {
+			continue
+		}
+		if len(route.points) == 0 {
+			route.points = leg
+		} else {
+			route.breaks = append(route.breaks, len(route.points))
+			route.points = append(route.points, leg...)
+		}
+	}
+	return route, nil
 }
 
 // extractLatLng extrahiert lat/lng aus Streams (filtert nil).

@@ -3178,6 +3178,8 @@ func (db *DB) ListActivityIDsFiltered(ctx context.Context, userID string, filter
 // Wird für Tier-1 GPS-Identity-Matching im DuplicateDetector verwendet.
 // Sport-Filter wird nur angewendet wenn sportType bekannt ist (nicht "unknown"/"generic"/leer),
 // damit plattformübergreifende Duplikate erkannt werden (z.B. Garmin "cycling" vs Komoot "unknown").
+// Only independent recordings can be identified by GPS. A complete track
+// would otherwise be deduplicated against any leg it fully covers.
 func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.Activity, error) {
 	knownSport := sportType != "" && sportType != "unknown" && sportType != "generic"
 
@@ -3188,7 +3190,7 @@ func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from
 		                avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
 		                avg_cadence, avg_temperature_c, elevation_gain_m
 		         FROM activities
-		         WHERE user_id = $1 AND started_at BETWEEN $2 AND $3 AND sport_type = $4
+		         WHERE user_id = $1 AND parent_id IS NULL AND started_at BETWEEN $2 AND $3 AND sport_type = $4
 		         LIMIT 6`
 		args = []any{userID, from, to, sportType}
 	} else {
@@ -3196,7 +3198,7 @@ func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from
 		                avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
 		                avg_cadence, avg_temperature_c, elevation_gain_m
 		         FROM activities
-		         WHERE user_id = $1 AND started_at BETWEEN $2 AND $3
+		         WHERE user_id = $1 AND parent_id IS NULL AND started_at BETWEEN $2 AND $3
 		         LIMIT 6`
 		args = []any{userID, from, to}
 	}

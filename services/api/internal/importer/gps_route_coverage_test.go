@@ -476,3 +476,18 @@ func BenchmarkGPSRouteCoveragePercentLongRadius10(b *testing.B) {
 		GPSRouteCoveragePercent(ta, tb, 10)
 	}
 }
+
+func TestRouteCoverageDoesNotBridgeLegs(t *testing.T) {
+	// The missing stretch is shorter than the ordinary dropout threshold.
+	route := gpsRoute{
+		points: []LatLng{metresToLatLng(-200, 0), metresToLatLng(-100, 0), metresToLatLng(100, 0), metresToLatLng(200, 0)},
+		breaks: []int{2},
+	}
+	crossing := gpsRoute{points: []LatLng{metresToLatLng(0, -10), metresToLatLng(0, 10)}}
+	if a, b := routeCoverage(route, crossing, 50); a != 0 || b != 0 {
+		t.Errorf("coverage through the gap = %v/%v, want 0/0", a, b)
+	}
+	if a, b := routeCoverage(crossing, route, 50); a != 0 || b != 0 {
+		t.Errorf("reverse coverage through the gap = %v/%v, want 0/0", a, b)
+	}
+}

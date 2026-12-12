@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func postProcessFileInfoData(start time.Time) *model.ActivityData {
@@ -92,5 +93,56 @@ func TestPostProcess_WithoutStoredFileRecordsFileInfo(t *testing.T) {
 	format, filename := readActivityFileInfo(t, ctx, db, activityID)
 	if format != "gpx" || filename != "900002.gpx" {
 		t.Fatalf("file info = (%q, %q), want (gpx, 900002.gpx)", format, filename)
+	}
+}
+
+// A track may enrich an existing activity without replacing its stored JSON.
+// Reprocessing still needs the format of the file that the activity owns.
+func TestPostProcessTrackKeepsStoredSidecar(t *testing.T) {
+	for _, original := range []string{"manual", "strava_csv"} {
+		t.Run(original, func(t *testing.T) {
+			ctx := t.Context()
+			db := &database.DB{Pool: testdb.Open(t)}
+			start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+			userID, id := insertImporterTestUserAndActivity(t, ctx, db, start, "Sample", uuid.NewString())
+			var fileID string
+			if err := db.Pool.QueryRow(ctx, `INSERT INTO user_files(user_id,file_type,storage_backend,storage_path,content_type,file_name,size_bytes)
+    VALUES ($1,'activity','s3',$2,'application/json','sample.json',64) RETURNING id`, userID, userID+"/"+uuid.NewString()+".json").Scan(&fileID); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.LinkActivityOriginalFile(ctx, id, fileID, original, "sample.json"); err != nil {
+				t.Fatal(err)
+			}
+			svc := &Service{DB: db}
+			if err := svc.PostProcess(ctx, userID, id, postProcessFileInfoData(start), "", "fit", "track.fit"); err != nil {
+				t.Fatal(err)
+			}
+			var stored string
+			if err := db.Pool.QueryRow(ctx, "SELECT file_id FROM activities WHERE user_id=$1 AND id=$2", userID, id).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if format, name := readActivityFileInfo(t, ctx, db, id); stored != fileID || format != original || name != "sample.json" {
+				t.Fatalf("file changed: %q, %q, %q", stored, format, name)
+			}
+		})
+	}
+}
+
+func TestPostProcessInvalidOriginalPreservesTrack(t *testing.T) {
+	ctx := t.Context()
+	db := &database.DB{Pool: testdb.Open(t)}
+	start := time.Date(2026, 5, 8, 8, 0, 0, 0, time.UTC)
+	uid, id := insertImporterTestUserAndActivity(t, ctx, db, start, "Existing ride", uuid.NewString())
+	if err := db.InsertTrack(ctx, id, []model.TrackPoint{{Lat: 1, Lng: 1}, {Lat: 1.1, Lng: 1.1}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DB: db, ShadowFS: struct{ shadowfs.ShadowFS }{}}
+	err := svc.PostProcess(ctx, uid, id, postProcessFileInfoData(start), "invalid-uuid", "fit", "replacement.fit")
+	if err == nil {
+		t.Fatal("invalid original should fail")
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, "SELECT point_count FROM activity_tracks WHERE activity_id=$1", id).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("existing track not preserved: %d %v", count, err)
 	}
 }

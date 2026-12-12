@@ -160,8 +160,8 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/streams.go:GetStreams:GetEffectiveStreams":                                    {consumerEffective, "API streams are effective by default"},
 	"internal/handler/streams.go:GetStreams:GetStreams":                                             {consumerRaw, "values=stored returns the stored rows"},
 	"internal/handler/value_transitions.go:restoreRecordedAltitude:GetStreamPointsTx":               {consumerRaw, "switch-back reads the stored rows to restore their recorded altitude"},
-	"internal/importer/duplicate_detector.go:CheckTier1:GetStreams":                                 {consumerRaw, "compares recordings"},
-	"internal/importer/duplicate_detector.go:CheckTier2WithMaxDuration:GetStreams":                  {consumerRaw, "compares recordings"},
+	"internal/importer/duplicate_detector.go:checkTier1:GetStreams":                                 {consumerRaw, "compares recordings"},
+	"internal/importer/duplicate_detector.go:loadFusionRoute:GetActivityGPSStream":                  {consumerRaw, "compares recordings"},
 	"internal/importer/service.go:PostProcess:GetEffectiveStreamPoints":                             {consumerEffective, "best efforts on import"},
 	"internal/pmc/service.go:loadTSSStreams:GetEffectiveStreamPointsPMC":                            {consumerEffective, "training load uses effective speed and grade"},
 

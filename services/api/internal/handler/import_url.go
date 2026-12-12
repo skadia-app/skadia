@@ -267,8 +267,12 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	}
 
 	// For FIT files: try multi-session parsing first to detect multisport activities
+	var actData *model.ActivityData
 	if format == "fit" {
 		sessions, multiErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
+		if multiErr == nil && len(sessions) == 1 {
+			actData = sessions[0]
+		}
 		if multiErr == nil && len(sessions) >= 2 {
 			msSz := int64(len(fileBytes))
 			msTracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &msSz, nil, model.ImportTypeActivity)
@@ -305,6 +309,10 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 				msTracker.Error(ctx, fmt.Errorf("process multisport: %w", msErr))
 				return nil, &importError{importErrGeneral, fmt.Sprintf("process multisport: %s", msErr)}
 			}
+			if msResult.Status == "skipped" {
+				msTracker.Skipped(ctx, "duplicate", &msResult.ParentID)
+				return &importBytesResult{Duplicate: true}, nil
+			}
 			msTracker.Completed(ctx, msResult.ParentID)
 
 			parentAct, _ := h.DB.GetActivity(ctx, msResult.ParentID)
@@ -312,13 +320,12 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		}
 	}
 
-	var (
-		actData *model.ActivityData
-		err     error
-	)
+	var err error
 	switch format {
 	case "fit":
-		actData, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), filename)
+		if actData == nil {
+			actData, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), filename)
+		}
 	case "gpx":
 		actData, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), filename)
 	case "tcx":
@@ -365,7 +372,8 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		slog.Info("import_url: activity enriched/replaced", "status", result.Status, "id", result.ActivityID)
 		if result.ShouldPostProcess() {
 			if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, "", format, filename); postErr != nil {
-				slog.Error("import_url: post-process enriched/replaced failed", "id", result.ActivityID, "error", postErr)
+				tracker.Error(ctx, postErr)
+				return nil, &importError{importErrGeneral, "failed to process activity"}
 			}
 		}
 		tracker.Completed(ctx, result.ActivityID)
@@ -430,7 +438,8 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	}
 
 	if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, fileID, format, filename); postErr != nil {
-		slog.Error("import_url: post-process failed", "id", result.ActivityID, "error", postErr)
+		tracker.Error(ctx, postErr)
+		return nil, &importError{importErrGeneral, "failed to process activity"}
 	}
 
 	tracker.Completed(ctx, result.ActivityID)

@@ -34,6 +34,14 @@ const routeCoverageMinCellM = 50.0
 // projection's reference point.
 const routeCoverageRefSamples = 1001
 
+// gpsRoute contains valid coordinates in recording order. breaks lists the
+// indices of the first points of subsequent legs, which must not be joined
+// to the preceding leg even when the gap is shorter than 500 m.
+type gpsRoute struct {
+	points []LatLng
+	breaks []int
+}
+
 // GPSRouteCoverage measures how much of each track runs along the other.
 // Up to 300 points of A, subsampled by index, are tested against the full track
 // B as a polyline (point-to-segment distance) and vice versa; a point counts as
@@ -58,19 +66,22 @@ const routeCoverageRefSamples = 1001
 //
 // Points with non-finite or out-of-range coordinates are dropped first.
 func GPSRouteCoverage(a, b []LatLng, radiusM float64) (aInB, bInA float64) {
-	a, b = validLatLngs(a), validLatLngs(b)
-	if len(a) < 2 || len(b) < 2 {
+	return routeCoverage(gpsRoute{points: validLatLngs(a)}, gpsRoute{points: validLatLngs(b)}, radiusM)
+}
+
+func routeCoverage(a, b gpsRoute, radiusM float64) (aInB, bInA float64) {
+	if len(a.points) < 2 || len(b.points) < 2 {
 		return 0, 0
 	}
 	if radiusM <= 0 {
 		radiusM = 50
 	}
 
-	proj := newLocalProjection(a, b)
-	pa := proj.projectAll(a)
-	pb := proj.projectAll(b)
+	proj := newLocalProjection(a.points, b.points)
+	pa := proj.projectAll(a.points)
+	pb := proj.projectAll(b.points)
 
-	return routeCoverageDirection(pa, pb, radiusM), routeCoverageDirection(pb, pa, radiusM)
+	return routeCoverageDirection(pa, pb, b.breaks, radiusM), routeCoverageDirection(pb, pa, a.breaks, radiusM)
 }
 
 // GPSRouteCoveragePercent returns max(A→B, B→A) of GPSRouteCoverage, the same
@@ -170,7 +181,7 @@ func cellKey(ix, iy int64) uint64 {
 	return uint64(uint32(int32(ix)))<<32 | uint64(uint32(int32(iy)))
 }
 
-func newSegmentGrid(track []orb.Point, cell float64) *segmentGrid {
+func newSegmentGrid(track []orb.Point, cell float64, breaks ...int) *segmentGrid {
 	g := &segmentGrid{
 		cell:  cell,
 		segs:  make([][2]orb.Point, 0, len(track)),
@@ -180,7 +191,9 @@ func newSegmentGrid(track []orb.Point, cell float64) *segmentGrid {
 	n := len(track)
 	for i := 0; i < n; i++ {
 		p := track[i]
-		if i+1 < n {
+		if len(breaks) > 0 && breaks[0] == i+1 {
+			breaks = breaks[1:]
+		} else if i+1 < n {
 			q := track[i+1]
 			dx, dy := q[0]-p[0], q[1]-p[1]
 			if dx*dx+dy*dy <= maxSegSq {
@@ -253,8 +266,8 @@ func pointSegmentDistSq(p, a, b orb.Point) float64 {
 
 // routeCoverageDirection returns the share (0–100) of up to 300 points of from,
 // subsampled by index, that lie within radius of the polyline to.
-func routeCoverageDirection(from, to []orb.Point, radius float64) float64 {
-	g := newSegmentGrid(to, max(radius, routeCoverageMinCellM))
+func routeCoverageDirection(from, to []orb.Point, breaks []int, radius float64) float64 {
+	g := newSegmentGrid(to, max(radius, routeCoverageMinCellM), breaks...)
 	query := from
 	if len(query) > routeCoverageMaxQueryPoints {
 		step := float64(len(from)) / routeCoverageMaxQueryPoints

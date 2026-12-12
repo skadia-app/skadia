@@ -25,6 +25,18 @@ import (
 // ParseMultiSessionFIT parses a FIT file and returns one ActivityData per session.
 // For single-session files (the common case) it returns a slice with exactly one element.
 func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, error) {
+	return parseMultiSessionFIT(data, filename, false)
+}
+
+// ParseMultiSessionFITForReprocess preserves the original session boundaries
+// of existing activities. Older imports combined same-sport sessions even
+// across profile changes. Reprocessing an existing row cannot split it into
+// a parent and children and must not drop the subsequent sessions' totals.
+func ParseMultiSessionFITForReprocess(data []byte, filename string) ([]*model.ActivityData, error) {
+	return parseMultiSessionFIT(data, filename, true)
+}
+
+func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles bool) ([]*model.ActivityData, error) {
 	fit, err := decodeFIT(data)
 	if err != nil && strings.Contains(err.Error(), "invalid basetype") {
 		patched := patchDeprecatedBaseTypes(data)
@@ -51,20 +63,7 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 		return []*model.ActivityData{ad}, nil
 	}
 
-	// Multi-session: check if all non-multisport sessions share the same sport.
-	// GOTOES-merged FIT files produce 2 sessions with identical sport type — these
-	// must NOT be split into parent/child multisport activities.
-	var nonMultisportSports []typedef.Sport
-	for i := range sessionMsgs {
-		s := mesgdef.NewSession(&sessionMsgs[i])
-		if s.Sport != typedef.SportMultisport {
-			nonMultisportSports = append(nonMultisportSports, s.Sport)
-		}
-	}
-	if len(nonMultisportSports) >= 2 && allSameSport(nonMultisportSports) {
-		// All sessions are the same sport — treat as single activity.
-		// Requires at least 2 non-multisport sessions to avoid misclassifying
-		// partial multisport recordings (1 multisport summary + 1 discipline).
+	if canMergeSessions(sessionMsgs, preserveMergedProfiles) {
 		// buildActivityData uses sessions[0] for aggregate metrics — we merge
 		// the remaining sessions' totals afterwards so distance/time/elevation
 		// reflect the complete merged activity.
@@ -89,6 +88,7 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 		}
 	}
 
+	details := partitionSessionDetails(fit.Messages, sessionMsgs)
 	var results []*model.ActivityData
 	for i, sessionMsg := range sessionMsgs {
 		session := mesgdef.NewSession(&sessionMsg)
@@ -114,9 +114,10 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 		}
 
 		sessionFIT := buildSessionFIT(fit, sessionMsg, sessionRecords)
+		sessionFIT.Messages = append(sessionFIT.Messages, details[i]...)
 		for i := range allHighRateGPS {
 			if ts, ok := highRateGPSTimestamp(&allHighRateGPS[i]); ok {
-				if !ts.Before(sessionStart) && !ts.After(sessionEnd) {
+				if !ts.Before(sessionStart) && (sessionEnd.IsZero() || !ts.After(sessionEnd)) {
 					sessionFIT.Messages = append(sessionFIT.Messages, allHighRateGPS[i])
 				}
 			}
@@ -125,8 +126,7 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 
 		ad, err := buildActivityData(sessionFIT, sessionFilename)
 		if err != nil {
-			slog.Warn("multi-session parse failed for session", "index", i, "err", err)
-			continue
+			return nil, fmt.Errorf("parse FIT session %d: %w", i+1, err)
 		}
 
 		// Bug 1: Transition sessions (sport=3, e.g. T1/T2 in triathlon) must be
@@ -143,6 +143,68 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 		return nil, fmt.Errorf("no sessions could be parsed from multi-session FIT")
 	}
 	return results, nil
+}
+
+// partitionSessionDetails assigns a message to at most one discipline.
+// At a shared boundary a timer stop closes the earlier leg while a start
+// opens the later one. Prefer the explicit lap range when present.
+func partitionSessionDetails(all, messages []proto.Message) [][]proto.Message {
+	parts := make([][]proto.Message, len(messages))
+	sessions := make([]*mesgdef.Session, len(messages))
+	ends := make([]time.Time, len(messages))
+	for i := range messages {
+		s := mesgdef.NewSession(&messages[i])
+		if s.Sport != typedef.SportMultisport {
+			sessions[i] = s
+			ends[i] = partitionSessionEnd(s, messages)
+		}
+	}
+	for i := range all {
+		m := &all[i]
+		var at time.Time
+		var closing bool
+		var lap *mesgdef.Lap
+		switch m.Num {
+		case typedef.MesgNumLap:
+			lap = mesgdef.NewLap(m)
+			at = lap.StartTime
+			if at.IsZero() {
+				at, closing = lap.Timestamp, true
+			}
+		case typedef.MesgNumEvent:
+			event := mesgdef.NewEvent(m)
+			at = event.Timestamp
+			closing = event.Event == typedef.EventTimer && event.EventType != typedef.EventTypeStart
+		default:
+			continue
+		}
+		owner := -1
+		for j, session := range sessions {
+			if session == nil {
+				continue
+			}
+			if lap != nil && lap.MessageIndex != typedef.MessageIndexInvalid &&
+				session.FirstLapIndex != basetype.Uint16Invalid && session.NumLaps != basetype.Uint16Invalid && session.NumLaps > 0 {
+				idx := int(lap.MessageIndex&typedef.MessageIndexMask) - int(session.FirstLapIndex)
+				if idx >= 0 && idx < int(session.NumLaps) {
+					owner = j
+					break
+				}
+				continue
+			}
+			if at.IsZero() || at.Before(session.StartTime) || (!ends[j].IsZero() && at.After(ends[j])) {
+				continue
+			}
+			owner = j
+			if (closing && !at.Equal(session.StartTime)) || (!closing && !at.Equal(ends[j])) {
+				break
+			}
+		}
+		if owner >= 0 {
+			parts[owner] = append(parts[owner], *m)
+		}
+	}
+	return parts
 }
 
 // buildSessionFIT builds a minimal proto.FIT containing only the messages for a single session.
@@ -2010,10 +2072,13 @@ func extractFITSource(fileId *mesgdef.FileId, deviceInfos []*mesgdef.DeviceInfo)
 		mfrStr := typedef.Manufacturer(mfrID).String()
 		mfrDisplay := FormatManufacturer(mfrStr)
 
-		// Override manufacturer display for resolved development devices
-		if mfrID == uint16(typedef.ManufacturerDevelopment) && source != "" && source != "development" {
-			mfrDisplay = source
-			if productName == "" || productName == "Development" {
+		// A model can be known even when its brand cannot be resolved.
+		// Keep it as the identity key for exports without a hardware serial.
+		if mfrID == uint16(typedef.ManufacturerDevelopment) {
+			if source != "" && source != "development" {
+				mfrDisplay = source
+			}
+			if device != "" && (productName == "" || productName == "Development") {
 				productName = device
 			}
 		}
@@ -2035,19 +2100,25 @@ func extractFITSource(fileId *mesgdef.FileId, deviceInfos []*mesgdef.DeviceInfo)
 	return source, device, du
 }
 
-// allSameSport returns true when all elements in sports are identical.
-// Used to detect GOTOES-merged files where multiple sessions share one sport.
-func allSameSport(sports []typedef.Sport) bool {
-	if len(sports) == 0 {
-		return false
-	}
-	first := sports[0]
-	for _, s := range sports[1:] {
-		if s != first {
+// canMergeSessions recognises joined recordings with at least two matching
+// disciplines. Compare the raw FIT pair before normalisation, which can map
+// different profiles to the same subtype with different electric flags.
+func canMergeSessions(messages []proto.Message, preserveMergedProfiles bool) bool {
+	var first *mesgdef.Session
+	count := 0
+	for i := range messages {
+		s := mesgdef.NewSession(&messages[i])
+		if s.Sport == typedef.SportMultisport {
+			continue
+		}
+		if first == nil {
+			first = s
+		} else if s.Sport != first.Sport || (!preserveMergedProfiles && s.SubSport != first.SubSport) {
 			return false
 		}
+		count++
 	}
-	return true
+	return count >= 2
 }
 
 // mergeSessionTotals aggregates metrics from sessions[1:] into ad.

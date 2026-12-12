@@ -315,12 +315,11 @@ func (s *Service) applyImportedTotals(ctx context.Context, activityID string, da
 }
 
 // PostProcess runs all post-insert steps for a newly stored activity:
-//  1. Phase 0 (sequential): Stage 1 Enrichment + ApplyRulesToActivity
+//  1. Phase 0 (sequential): original file linkage + Stage 1 Enrichment + ApplyRulesToActivity
 //  2. Phase 1 (parallel):
 //     Group A (sequential): InsertStreams → InsertTrack → InsertHeatmapData
 //     Group C (parallel): RR-Intervals, Sensors+Devices, Laps, Splits, SplitSummaries,
 //     Lengths, ClimbPro, TimeInZones, Events, Sets, Jumps, HrData, SegmentLaps
-//     Group D (parallel): original file info + S3 Meta Upload
 //  3. DeveloperFieldDefs, Workout + Link, Stream-Enrichment, NATS Events, Shadow FS, Segment-Matching
 func (s *Service) PostProcess(
 	ctx context.Context,
@@ -356,6 +355,21 @@ func (s *Service) PostProcess(
 			slog.Warn("postprocess: refusing empty stream replacement for activity with stored streams",
 				"activity_id", activityID)
 			return fmt.Errorf("postprocess activity %s: %w", activityID, database.ErrEmptyStreamReplacement)
+		}
+	}
+
+	// Link the original before parallel writers update the same activity
+	// and insert referencing rows. Concurrent lock upgrades can deadlock
+	// and leave the stored file without its matching format.
+	if s.ShadowFS != nil && fileID != "" && activity.ParentID == nil {
+		if err := s.DB.LinkActivityOriginalFile(ctx, activityID, fileID, format, filename); err != nil {
+			return fmt.Errorf("link activity original: %w", err)
+		}
+	} else if fileID == "" {
+		// An enrichment without a new file must preserve the identity of
+		// any existing original, including manual and CSV sidecars.
+		if err := s.DB.UpdateActivityFileInfoWithoutStoredFile(ctx, activityID, format, filename); err != nil {
+			return fmt.Errorf("record activity file info: %w", err)
 		}
 	}
 
@@ -602,32 +616,6 @@ func (s *Service) PostProcess(
 			}
 			if err := s.DB.InsertDiveGases(gCtx, data.DiveGases); err != nil {
 				slog.Error("insert dive gases failed", "error", err)
-			}
-		}
-		return nil
-	})
-
-	// Group D: file info + file_id linkage (parallel to everything else)
-	g.Go(func() error {
-		// Link file_id from ShadowFS.Put (set by caller) if not already set.
-		// Multisport children must NOT get file_id — only the parent owns the file.
-		isChild := activity != nil && activity.ParentID != nil
-		if s.ShadowFS != nil && fileID != "" && !isChild {
-			// Link the stored original together with its format and filename,
-			// so these columns describe the file the caller just stored.
-			if err := s.DB.LinkActivityOriginalFile(gCtx, activityID, fileID, format, filename); err != nil {
-				slog.Error("set file_id failed", "error", err)
-			}
-		}
-
-		// No new original was stored for this data (duplicate enrich/replace,
-		// or no ShadowFS). Record format/filename only for activities without a
-		// stored original: an existing file_id keeps describing the previously
-		// stored file, and relabeling it with the incoming format would make a
-		// later reprocess parse that file with the wrong parser.
-		if fileID == "" {
-			if err := s.DB.UpdateActivityFileInfoWithoutStoredFile(gCtx, activityID, format, filename); err != nil {
-				slog.Error("update file info failed", "error", err)
 			}
 		}
 		return nil
@@ -1000,7 +988,7 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 		return nil, err
 	}
 	// 1. Duplicate check (Tier 1)
-	match, err := CheckTier1(ctx, s.DB, userID, fileBytes, data, meta.GarminActivityID, meta.StravaActivityID, meta.KomootTourID)
+	match, err := checkTier1(ctx, s.DB, userID, fileBytes, data, meta)
 	if err != nil {
 		return nil, fmt.Errorf("duplicate check: %w", err)
 	}
