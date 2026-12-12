@@ -28,7 +28,7 @@ interface StatsGridProps {
 
 interface StatItem {
   label: string
-  value: string | null
+  value: ReactNode
   /** Smaller secondary value shown below the primary (e.g. speed below pace) */
   secondary?: string
   /** Value check marker next to the label. */
@@ -274,11 +274,29 @@ export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenVal
         }
       : null,
 
-    activity.anaerobic_training_effect != null
+    activity.aerobic_training_effect != null || activity.anaerobic_training_effect != null
       ? {
-          label: t('activityStats.anaerobicTrainingEffect'),
-          value: activity.anaerobic_training_effect.toFixed(1),
-          title: t('activityStats.anaerobicTrainingEffectTitle'),
+          label: t('activityStats.trainingEffect'),
+          value: (
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              {activity.aerobic_training_effect != null && (
+                <div title={t('activityDetail.titles.trainingEffect')}>
+                  {activity.aerobic_training_effect.toFixed(1)}
+                  <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">
+                    {t('activityStats.aerobicTrainingEffect')}
+                  </div>
+                </div>
+              )}
+              {activity.anaerobic_training_effect != null && (
+                <div title={t('activityStats.anaerobicTrainingEffectTitle')}>
+                  {activity.anaerobic_training_effect.toFixed(1)}
+                  <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">
+                    {t('activityStats.anaerobicTrainingEffect')}
+                  </div>
+                </div>
+              )}
+            </div>
+          ),
         }
       : null,
 

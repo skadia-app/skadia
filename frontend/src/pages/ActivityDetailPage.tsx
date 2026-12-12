@@ -835,8 +835,7 @@ export default function ActivityDetailPage() {
         activity.efficiency_factor != null ||
         activity.aerobic_decoupling != null ||
         activity.workout_rpe != null ||
-        activity.workout_feel != null ||
-        activity.aerobic_training_effect != null) && (
+        activity.workout_feel != null) && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
           {activity.variability_index != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
@@ -853,7 +852,9 @@ export default function ActivityDetailPage() {
           )}
           {activity.efficiency_factor != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">EF</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('activityDetail.efficiencyFactor')}
+              </div>
               <div
                 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
                 title={t('activityDetail.titles.efficiencyFactor')}
@@ -864,7 +865,9 @@ export default function ActivityDetailPage() {
           )}
           {activity.aerobic_decoupling != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">Pw:Hr Drift</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('activityDetail.aerobicDecoupling')}
+              </div>
               <div
                 className={`text-lg font-semibold ${
                   Math.abs(activity.aerobic_decoupling) < 5
@@ -892,7 +895,7 @@ export default function ActivityDetailPage() {
           )}
           {activity.workout_rpe != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">RPE</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.rpe')}</div>
               <div
                 className={`text-lg font-semibold ${
                   activity.workout_rpe <= 3
@@ -906,17 +909,6 @@ export default function ActivityDetailPage() {
                 title={t('activityDetail.titles.rpe')}
               >
                 {activity.workout_rpe}/10
-              </div>
-            </div>
-          )}
-          {activity.aerobic_training_effect != null && (
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">Training Effect</div>
-              <div
-                className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
-                title={t('activityDetail.titles.trainingEffect')}
-              >
-                {activity.aerobic_training_effect.toFixed(1)}
               </div>
             </div>
           )}

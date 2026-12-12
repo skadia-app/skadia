@@ -106,27 +106,30 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
           {assignments.map(assignment => (
             <div
               key={assignment.id}
-              className="group flex min-h-7 items-center justify-between gap-2 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
+              className="min-w-0 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
             >
               <Link
                 to={`/gear/${assignment.gear_id}`}
-                className="min-w-0 flex-1 truncate font-medium text-neutral-800 hover:text-orange-600 dark:text-neutral-100"
+                title={assignment.gear_name}
+                className="block wrap-anywhere font-medium text-neutral-800 hover:text-accent-DEFAULT dark:text-neutral-100 dark:hover:text-accent-DEFAULT"
               >
                 {assignment.gear_name}
               </Link>
-              <span className="shrink-0 text-xs text-neutral-400">
-                {assignment.role_label || gearTypeLabel(assignment.gear_type, language)}
-              </span>
-              <button
-                type="button"
-                onClick={() => removeMut.mutate(assignment.id)}
-                disabled={busy}
-                className="shrink-0 rounded px-1 text-sm text-neutral-400 opacity-0 transition-opacity hover:text-red-600 focus:opacity-100 group-hover:opacity-100 disabled:opacity-40"
-                title={t('activityGear.remove', { name: assignment.gear_name })}
-                aria-label={t('activityGear.remove', { name: assignment.gear_name })}
-              >
-                &times;
-              </button>
+              <div className="flex items-center justify-between gap-1">
+                <span className="wrap-anywhere text-xs text-neutral-500 dark:text-neutral-400">
+                  {assignment.role_label || gearTypeLabel(assignment.gear_type, language)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => removeMut.mutate(assignment.id)}
+                  disabled={busy}
+                  className="size-6 shrink-0 cursor-pointer rounded text-neutral-500 hover:text-red-600 disabled:opacity-40 dark:text-neutral-400 dark:hover:text-red-400"
+                  title={t('activityGear.remove', { name: assignment.gear_name })}
+                  aria-label={t('activityGear.remove', { name: assignment.gear_name })}
+                >
+                  &times;
+                </button>
+              </div>
             </div>
           ))}
 

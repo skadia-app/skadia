@@ -132,7 +132,7 @@ describe('ActivityContextCard', () => {
     expect(screen.getByRole('link', { name: /Propain Tyee 2020/ })).toHaveAttribute('href', '/gear/gear-bike')
     expect(screen.getByRole('link', { name: /Trailhelm/ })).toHaveAttribute('href', '/gear/gear-helmet')
     expect(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Propain Tyee 2020 entfernen' })).toHaveClass('opacity-0')
+    expect(screen.getByRole('button', { name: 'Propain Tyee 2020 entfernen' })).toBeVisible()
     expect(screen.queryByText('Sichtbarkeit')).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Heatmap aktiv' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Statistik aktiv' })).not.toBeInTheDocument()

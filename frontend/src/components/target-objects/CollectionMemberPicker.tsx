@@ -140,7 +140,7 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
         <input
           value={memberRef}
           onChange={event => setMemberRef(event.target.value)}
-          placeholder={t('targetCollectionDetail.memberRefPlaceholder')}
+          placeholder={t('targetObjects.memberRefPlaceholder')}
           className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
         />
       ) : (
