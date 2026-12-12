@@ -26,8 +26,8 @@ var (
 	// ErrStyleURLEmpty is returned when style_url is required but empty.
 	ErrStyleURLEmpty = errors.New("style_url must not be empty")
 	// ErrStyleURLInvalid is returned when style_url is neither a same-origin
-	// /api/v1/ relative path nor a parseable http(s) URL.
-	ErrStyleURLInvalid = errors.New("style_url must be an http(s) URL or a /api/v1/ relative path")
+	// /api/v1/ relative path nor a parseable https URL.
+	ErrStyleURLInvalid = errors.New("style_url must be an https URL or a /api/v1/ relative path")
 	// ErrBlockedHostname is returned when blockPrivateIPs=true and the hostname
 	// is in the blocked-hostname list (e.g. localhost, postgres, internal service names).
 	ErrBlockedHostname = errors.New("tile-URL hostname is blocked")
@@ -38,6 +38,12 @@ var (
 	// conflating it with a syntactically invalid URL. The validator still
 	// fails closed (rejects the URL) for security.
 	ErrHostResolutionFailed = errors.New("hostname resolution failed")
+	// ErrHTTPSRequired is returned for an absolute url_template or style_url
+	// with the plain http scheme. The browser loads map layers directly from
+	// their server, and the web interface's Content-Security-Policy only lets
+	// it load images and data from https servers, so such a layer would stay
+	// empty.
+	ErrHTTPSRequired = errors.New("map layer URL must use https")
 )
 
 // blockedHostnames is an exact-match list of hostnames that must never be the
@@ -88,7 +94,8 @@ var (
 	}()
 )
 
-// ValidateURLTemplate checks placeholder presence, scheme, length, and optionally
+// ValidateURLTemplate checks placeholder presence, scheme (https only; plain
+// http returns ErrHTTPSRequired), length, and optionally
 // blocks private/loopback IP literals (SSRF defense). Set blockPrivateIPs=true
 // for any URL persisted to the database — both user_map_layers AND admin-managed
 // map_layers — because system layers are served back to every user. Internal
@@ -96,6 +103,48 @@ var (
 // not on absolute internal-IP/hostname URLs. blockPrivateIPs=false remains
 // available for tests / dry-run paths only.
 func ValidateURLTemplate(tpl string, blockPrivateIPs bool) error {
+	check := hostCheckNone
+	if blockPrivateIPs {
+		check = hostCheckResolve
+	}
+	return validateURLTemplate(tpl, check, true)
+}
+
+// ValidateStoredURLTemplate is only for a url_template that a layer already
+// stores and that is sent back unchanged: layers saved before https was
+// required keep their plain http address until it is changed. It applies the
+// syntax and scheme checks of ValidateURLTemplate without the https
+// requirement and checks the host without a DNS lookup (private IP literals
+// and blocked hostnames only), so an edit of other fields does not depend on
+// the stored host still resolving.
+func ValidateStoredURLTemplate(tpl string) error {
+	return validateURLTemplate(tpl, hostCheckLiteral, false)
+}
+
+// hostCheck selects how far the validators check the host of an absolute URL.
+type hostCheck int
+
+const (
+	// hostCheckNone skips the host check (tests and dry runs only).
+	hostCheckNone hostCheck = iota
+	// hostCheckLiteral rejects private IP literals and blocked hostnames
+	// without resolving the host.
+	hostCheckLiteral
+	// hostCheckResolve additionally resolves the host (blockPrivateHost).
+	hostCheckResolve
+)
+
+func (c hostCheck) check(host string) error {
+	switch c {
+	case hostCheckLiteral:
+		return blockPrivateHostLiteral(host)
+	case hostCheckResolve:
+		return blockPrivateHost(host)
+	}
+	return nil
+}
+
+func validateURLTemplate(tpl string, hosts hostCheck, requireHTTPS bool) error {
 	if len(tpl) > 2048 {
 		return errors.New("url_template too long (max 2048)")
 	}
@@ -129,15 +178,13 @@ func ValidateURLTemplate(tpl string, blockPrivateIPs bool) error {
 	if err != nil {
 		return fmt.Errorf("url_template parse error: %w", err)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("url_template scheme must be http or https, got %q", u.Scheme)
+	if u.Scheme == "http" && requireHTTPS {
+		return fmt.Errorf("url_template: %w", ErrHTTPSRequired)
 	}
-	if blockPrivateIPs {
-		if err := blockPrivateHost(u.Hostname()); err != nil {
-			return err
-		}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return fmt.Errorf("url_template scheme must be https, got %q", u.Scheme)
 	}
-	return nil
+	return hosts.check(u.Hostname())
 }
 
 // blockPrivateIPLiteral rejects RFC1918, loopback, link-local, and ULA addresses
@@ -170,6 +217,21 @@ func checkIPBlocked(ip net.IP) error {
 	return nil
 }
 
+// blockPrivateHostLiteral applies the checks of blockPrivateHost that need no
+// DNS lookup: private IP literals and the blockedHostnames list.
+func blockPrivateHostLiteral(host string) error {
+	if host == "" {
+		return nil
+	}
+	if err := blockPrivateIPLiteral(host); err != nil {
+		return err
+	}
+	if _, blocked := blockedHostnames[strings.ToLower(host)]; blocked {
+		return ErrBlockedHostname
+	}
+	return nil
+}
+
 // blockPrivateHost is the SSRF gatekeeper used by both validators when
 // blockPrivateIPs=true. It rejects:
 //  1. IP literals in private/loopback/link-local/ULA/0.0.0.0/8 ranges.
@@ -180,19 +242,12 @@ func checkIPBlocked(ip net.IP) error {
 // This function reduces but does not eliminate that risk. Reproduce the warning
 // in user-facing privacy text where these URLs are configured.
 func blockPrivateHost(host string) error {
-	if host == "" {
-		return nil
-	}
-	if err := blockPrivateIPLiteral(host); err != nil {
+	if err := blockPrivateHostLiteral(host); err != nil {
 		return err
 	}
-	if net.ParseIP(strings.Trim(host, "[]")) != nil {
-		// Pure IP literal — already checked above.
+	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		// Empty or pure IP literal — already checked above.
 		return nil
-	}
-	lower := strings.ToLower(host)
-	if _, blocked := blockedHostnames[lower]; blocked {
-		return ErrBlockedHostname
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hostnameLookupTimeout)
 	defer cancel()
@@ -215,11 +270,25 @@ func blockPrivateHost(host string) error {
 // ValidateStyleURL checks a vector_style / protomaps_offline style document URL.
 // Accepted shapes:
 //   - same-origin relative path beginning with "/api/v1/" (e.g. "/api/v1/tiles/style.json")
-//   - absolute http(s) URL; for blockPrivateIPs=true, IP-literal hosts in the
+//   - absolute https URL (plain http: ErrHTTPSRequired); for blockPrivateIPs=true, IP-literal hosts in the
 //     RFC1918 / loopback / link-local / ULA ranges are rejected (SSRF defense).
 //
 // The 2048-char limit mirrors the DB CHECK constraint.
 func ValidateStyleURL(s string, blockPrivateIPs bool) error {
+	check := hostCheckNone
+	if blockPrivateIPs {
+		check = hostCheckResolve
+	}
+	return validateStyleURL(s, check, true)
+}
+
+// ValidateStoredStyleURL is the style_url counterpart of
+// ValidateStoredURLTemplate: no https requirement and no DNS lookup.
+func ValidateStoredStyleURL(s string) error {
+	return validateStyleURL(s, hostCheckLiteral, false)
+}
+
+func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
 	// Strip accidental leading/trailing whitespace before any check so a URL
 	// pasted with surrounding spaces is accepted rather than producing a cryptic
 	// parse error.
@@ -242,18 +311,16 @@ func ValidateStyleURL(s string, blockPrivateIPs bool) error {
 	if err != nil {
 		return fmt.Errorf("style_url parse error: %w", err)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if u.Scheme == "http" && requireHTTPS {
+		return fmt.Errorf("style_url: %w", ErrHTTPSRequired)
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
 		return ErrStyleURLInvalid
 	}
 	if u.Host == "" {
 		return ErrStyleURLInvalid
 	}
-	if blockPrivateIPs {
-		if err := blockPrivateHost(u.Hostname()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return hosts.check(u.Hostname())
 }
 
 // SanitizeAttribution strips all HTML except <a href="https?://..."> and plain text.

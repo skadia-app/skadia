@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 var switchPattern = regexp.MustCompile(`\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}`)
@@ -77,8 +78,9 @@ func TestMigration_MapLayersOpenFreeMapDark_AndHTTPSLayers(t *testing.T) {
 
 	// 2. The browser loads system layers directly from their servers, and the
 	// page policy lets it load images and data only from https servers. Every
-	// seeded absolute layer address must therefore use https; relative ones
-	// stay on the own /api/v1/ endpoints.
+	// seeded absolute layer address must therefore use https and pass the
+	// same validation as a layer saved through the API; relative ones stay on
+	// the own /api/v1/ endpoints.
 	rows, err := pool.Query(ctx, `
 		SELECT key, source_kind, url_template, style_url
 		FROM map_layers
@@ -105,6 +107,14 @@ func TestMigration_MapLayersOpenFreeMapDark_AndHTTPSLayers(t *testing.T) {
 					t.Errorf("system map layer %q %s %q is relative but not under /api/v1/", key, field, *raw)
 				}
 				continue
+			}
+			validate := model.ValidateStyleURL
+			if field == "url_template" {
+				validate = model.ValidateURLTemplate
+			}
+			// No DNS lookups in tests: the private-address check is off.
+			if err := validate(*raw, false); err != nil {
+				t.Errorf("system map layer %q %s %q fails validation: %v", key, field, *raw, err)
 			}
 			for _, expanded := range expandSwitchURLs(*raw) {
 				checkedExternal++

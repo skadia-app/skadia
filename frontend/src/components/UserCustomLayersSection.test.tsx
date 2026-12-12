@@ -8,6 +8,7 @@ import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from '@/components/Toast'
 import { UserCustomLayersSection } from './UserCustomLayersSection'
 import type { UserMapLayer } from '@/api/mapLayers'
+import { ApiError } from '@/api/client'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -192,5 +193,45 @@ describe('UserCustomLayersSection', () => {
     await waitFor(() => {
       expect(screen.getByText(/Private Adressen sind nicht erlaubt/)).toBeInTheDocument()
     })
+  })
+  it('422 https_required explains that the address needs https', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([])
+    mockCreateUserMapLayer.mockRejectedValue(
+      new ApiError(422, '', { error: 'https_required', message: 'url_template: map layer URL must use https' }),
+    )
+
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    await waitFor(() => screen.getByRole('button', { name: /Layer hinzufügen/ }))
+
+    fireEvent.click(screen.getByRole('button', { name: /Layer hinzufügen/ }))
+    await waitFor(() => screen.getByText('Layer hinzufügen', { selector: 'h2' }))
+
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Plain' } })
+    fireEvent.change(screen.getByLabelText(/URL/), {
+      target: { value: 'http://tiles.example.org/{z}/{x}/{y}.png' },
+    })
+    const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(screen.getByText('Die Adresse muss mit https:// beginnen')).toBeInTheDocument()
+    })
+  })
+
+  it('marks a stored layer with a plain http address', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([
+      { ...makeLayer(1, 'Older layer'), url_template: 'http://tiles.example.org/{z}/{x}/{y}.png' },
+      makeLayer(2, 'Current layer'),
+    ])
+
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    await waitFor(() => screen.getByText('Older layer'))
+
+    const badges = screen.getAllByText('Braucht https-Adresse')
+    expect(badges).toHaveLength(1)
+    expect(badges[0].closest('li')?.textContent).toContain('Older layer')
+    expect(badges[0]).toHaveAttribute('title', expect.stringContaining('https://'))
+    // Screen readers get the explanation with the badge, not only as a tooltip.
+    expect(badges[0].querySelector('.sr-only')).toHaveTextContent('Ändere die Adresse auf https://')
   })
 })

@@ -299,6 +299,8 @@
     "downButton": "Descendre",
     "systemBadge": "Système",
     "disabledBadge": "Désactivé",
+    "httpsBadge": "Adresse https requise",
+    "httpsBadgeTitle": "Le navigateur ne charge pas cette couche en http. Change son adresse en https:// pour l'afficher à nouveau.",
     "capWarning": "Capacité non remplie",
     "modalAddTitle": "Ajouter un layer",
     "modalEditTitle": "Modifier le layer",
@@ -332,7 +334,8 @@
       "sortSaved": "Ordre enregistré",
       "outdated": "Obsolète - recharge et réessaie.",
       "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
-      "privateAddress": "Les adresses privées ne sont pas autorisées"
+      "privateAddress": "Les adresses privées ne sont pas autorisées",
+      "httpsRequired": "L'adresse doit commencer par https://"
     },
     "systemVisibility": {
       "title": "Visibilité des layers système",
@@ -6830,6 +6833,7 @@
         "updated": "Couche enregistrée",
         "deleted": "Couche supprimée",
         "privateIp": "Les adresses privées ne sont pas autorisées",
+        "httpsRequired": "L'adresse doit commencer par https://",
         "duplicate": "Nom déjà utilisé",
         "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
         "limitReached": "Limite atteinte ({{used}} sur {{max}})",
@@ -6839,7 +6843,9 @@
         "base": "Carte",
         "overlay": "Superposition",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Adresse https requise",
+        "httpsRequiredTitle": "Le navigateur ne charge pas cette couche en http. Change son adresse en https:// pour l'afficher à nouveau."
       }
     },
     "geoTagsList": {
