@@ -15,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 const (
@@ -87,11 +89,9 @@ func Open(t testing.TB) *pgxpool.Pool {
 	return pool
 }
 
-// ReadonlyDSN provisions an ephemeral login role in the test cluster that is a
-// member of skadia_readonly, switches to role skadia_readonly on connect, and
-// mirrors skadia_readonly's role-level configuration parameters. This avoids
-// touching the cluster-global skadia_readonly password, which may be owned by a
-// running Skadia instance sharing the same PostgreSQL cluster.
+// ReadonlyDSN provisions an ephemeral login role in the test cluster. It
+// inherits CONNECT and switches to the database's readonly role on login.
+// Tests can run concurrently without changing the configured password.
 //
 // Cleanup ordering: t.Cleanup runs LIFO. Callers opening a pool or database.DB
 // against the returned DSN must register their Close cleanup AFTER calling
@@ -126,10 +126,11 @@ func ReadonlyDSN(t testing.TB) string {
 	}
 	defer conn.Close(ctx)
 
+	readonly := dbrole.ForDatabase(dbrole.Readonly, conn.Config().Database)
 	var canLogin bool
 	var roleConfig []string
 	if err := conn.QueryRow(ctx,
-		`SELECT rolcanlogin, COALESCE(rolconfig, ARRAY[]::text[]) FROM pg_roles WHERE rolname = 'skadia_readonly'`,
+		`SELECT rolcanlogin, COALESCE(rolconfig, ARRAY[]::text[]) FROM pg_roles WHERE rolname = $1`, readonly,
 	).Scan(&canLogin, &roleConfig); err != nil {
 		t.Fatalf("testdb.ReadonlyDSN: inspect skadia_readonly: %v", err)
 	}
@@ -140,10 +141,11 @@ func ReadonlyDSN(t testing.TB) string {
 	roleIdent := pgx.Identifier{role}.Sanitize()
 	validUntil := time.Now().UTC().Add(readonlyRoleTTL).Format(time.RFC3339)
 	createStmt := fmt.Sprintf(
-		`CREATE ROLE %s LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 16 VALID UNTIL %s IN ROLE skadia_readonly`,
+		`CREATE ROLE %s LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT CONNECTION LIMIT 16 VALID UNTIL %s IN ROLE %s`,
 		roleIdent,
 		pgQuoteLiteral(password),
 		pgQuoteLiteral(validUntil),
+		pgx.Identifier{readonly}.Sanitize(),
 	)
 	if _, err := conn.Exec(ctx, createStmt); err != nil {
 		t.Fatalf("testdb.ReadonlyDSN: create role %s: %v", role, err)
@@ -172,7 +174,7 @@ func ReadonlyDSN(t testing.TB) string {
 	})
 
 	alterStmts := make([]string, 0, 1+len(roleConfig))
-	alterStmts = append(alterStmts, fmt.Sprintf(`ALTER ROLE %s SET role = 'skadia_readonly'`, roleIdent))
+	alterStmts = append(alterStmts, fmt.Sprintf(`ALTER ROLE %s SET role = %s`, roleIdent, pgQuoteLiteral(readonly)))
 	for _, entry := range roleConfig {
 		param, value, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(param) == "" {

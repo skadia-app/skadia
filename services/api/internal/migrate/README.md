@@ -8,10 +8,31 @@ Migrations live in `migrations/` and are applied in numerical order by
 ## Rollback Order
 
 Postgres migrations are usually rolled back in reverse numerical order
-(000N → 000N-1). For the fusion consistency refactor the order is
-strict — violating it breaks the schema:
+(000N → 000N-1).
+
+### Database-specific logins (000437)
+
+Stop the API replicas, workers and tile servers before downgrading. Keep a
+backup of the database and the cluster roles. The down migration restores
+the previous local grants and policy targets and removes the database-specific
+roles. It never changes credentials or memberships shared with other databases.
+
+On a new installation the original role names are non-login grant targets.
+An older release expects cluster-wide credentials. Only downgrade on a
+dedicated cluster. If other installations share the cluster, restore a
+pre-upgrade backup into an isolated cluster instead.
+
+Before restarting an older release, verify that `skadia_readonly` and
+`skadia_tiles` have LOGIN and explicit CONNECT on the target database.
+Provision separate passwords matching the older deployment. Restore the
+five-second statement timeout for the read-only login and grant it membership
+in the non-login `skadia_sql_agent` role. Both logins must remain unprivileged,
+and the tile login must have no memberships. Update the external service
+connection strings and test both logins before resuming traffic.
 
 ### Fusion refactor (000302–000308)
+
+The fusion consistency refactor requires the following rollback order to preserve the schema.
 
 | # | Up | Down prerequisite |
 |---|---|---|

@@ -58,15 +58,17 @@ func TestOSMTableGrantStmtsRestoreTileServerGrant(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, "REVOKE SELECT ON osm_pois FROM skadia_readonly, "+dbrole.Tiles+", "+dbrole.SQLAgent); err != nil {
+	database := pool.Config().ConnConfig.Database
+	roles := []string{dbrole.ForDatabase(dbrole.Readonly, database), dbrole.ForDatabase(dbrole.Tiles, database), dbrole.ForDatabase(dbrole.SQLAgent, database)}
+	if _, err := tx.Exec(ctx, "REVOKE SELECT ON osm_pois FROM "+strings.Join(roles, ", ")); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	for _, stmt := range osmTableGrantStmts("osm_pois") {
+	for _, stmt := range osmTableGrantStmts("osm_pois", database) {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			t.Fatalf("exec %q: %v", stmt, err)
 		}
 	}
-	for _, role := range []string{"skadia_readonly", dbrole.Tiles, dbrole.SQLAgent} {
+	for _, role := range roles {
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT has_table_privilege($1::name, 'osm_pois', 'SELECT')`, role).Scan(&ok); err != nil {
 			t.Fatalf("check %s: %v", role, err)
@@ -89,10 +91,13 @@ func TestTableGrantStmtsSurviveDropAndRecreate(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	const table = "osm_grant_probe"
+	database := pool.Config().ConnConfig.Database
+	readonly := dbrole.ForDatabase(dbrole.Readonly, database)
+	tiles := dbrole.ForDatabase(dbrole.Tiles, database)
 	for _, stmt := range []string{
 		"CREATE TABLE " + table + " (id bigint)",
-		"GRANT SELECT ON " + table + " TO skadia_readonly",
-		"GRANT SELECT ON " + table + " TO " + dbrole.Tiles,
+		"GRANT SELECT ON " + table + " TO " + readonly,
+		"GRANT SELECT ON " + table + " TO " + tiles,
 		"CREATE TABLE " + table + "_repair AS SELECT * FROM " + table,
 	} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
@@ -114,7 +119,7 @@ func TestTableGrantStmtsSurviveDropAndRecreate(t *testing.T) {
 	}
 	applyGrantStmts(ctx, tx, table, grants)
 
-	for _, role := range []string{"skadia_readonly", dbrole.Tiles} {
+	for _, role := range []string{readonly, tiles} {
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT has_table_privilege($1::name, $2::text, 'SELECT')`, role, table).Scan(&ok); err != nil {
 			t.Fatalf("check %s: %v", role, err)

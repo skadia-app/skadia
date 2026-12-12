@@ -28,6 +28,8 @@ func TestTilesRolePasswordFromDSN(t *testing.T) {
 		wantPass string
 	}{
 		{"tiles role", "postgres://skadia_tiles:tile-secret@postgres:5432/skadia?sslmode=disable", true, "tile-secret"},
+		{"scoped role", "postgres://skadia_tiles_skadia:tile-secret@postgres:5432/skadia", true, "tile-secret"},
+		{"another database's scoped role", "postgres://skadia_tiles_other:ignored@postgres:5432/skadia", false, ""},
 		{"owner role is never touched", "postgres://skadia:owner-secret@postgres:5432/skadia?sslmode=disable", false, ""},
 		{"readonly role is never touched", "postgres://skadia_readonly:ro-secret@postgres:5432/skadia?sslmode=disable", false, ""},
 		{"no password", "postgres://skadia_tiles@postgres:5432/skadia?sslmode=disable", false, ""},
@@ -190,12 +192,19 @@ func TestSetRolePasswordVerifierLogin(t *testing.T) {
 	if _, err := pool.Exec(ctx, "CREATE ROLE "+role+" LOGIN"); err != nil {
 		t.Fatalf("create role: %v", err)
 	}
+	database := pgx.Identifier{pool.Config().ConnConfig.Database}.Sanitize()
 	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "REVOKE CONNECT ON DATABASE "+database+" FROM "+role); err != nil {
+			t.Errorf("revoke CONNECT: %v", err)
+		}
 		if _, err := pool.Exec(context.Background(), "DROP ROLE IF EXISTS "+role); err != nil {
 			t.Errorf("drop role %s: %v", role, err)
 		}
 	})
 
+	if _, err := pool.Exec(ctx, "GRANT CONNECT ON DATABASE "+database+" TO "+role); err != nil {
+		t.Fatalf("grant CONNECT: %v", err)
+	}
 	connect := func(password string) error {
 		cfg, err := pgx.ParseConfig(pool.Config().ConnConfig.ConnString())
 		if err != nil {

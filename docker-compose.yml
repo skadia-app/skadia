@@ -160,10 +160,10 @@ services:
     environment:
       GOMEMLIMIT: 8GiB
       DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
-      READONLY_DATABASE_URL: postgres://skadia_readonly:${READONLY_PASSWORD:-skadia_readonly_password}@postgres:5432/skadia?sslmode=disable
+      READONLY_DATABASE_URL: postgres://skadia_readonly_skadia:${READONLY_PASSWORD:-skadia_readonly_password}@postgres:5432/skadia?sslmode=disable
       # Same value as the tile server's DATABASE_URL: the API applies this
-      # password to the tile role at startup.
-      TILES_DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
+      # password to this database's tile role at startup.
+      TILES_DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
       NATS_URL: nats://nats:4222
       SKADIA_DEPLOYMENT_PROFILE: ${SKADIA_DEPLOYMENT_PROFILE:-}
       SKADIA_REPLICA_COUNT: ${SKADIA_REPLICA_COUNT:-1}
@@ -358,7 +358,7 @@ services:
       # Least-privilege role (EXECUTE on the tile functions, SELECT on
       # osm_pois only); see the tile-server-role migration. The API sets its
       # password from TILES_DATABASE_URL before this container starts.
-      DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
+      DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
