@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -100,13 +103,36 @@ func TestHotfolderSettingsIsolatePreferencesAndSchema(t *testing.T) {
 	if err := h.DB.SetUserActive(ctx, userID, true); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOTFOLDER_MODE", "admin-only")
-	if err := h.Settings.Reload(ctx); err != nil {
+	// Simulate an upgrade with a saved self-service preference and a file
+	// left while offline. Admin-only controls writes to the same preference.
+	h.WatcherManager.StopAll()
+	source := filepath.Join(wantPath, "pending.fit")
+	if err := os.WriteFile(source, []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("HOTFOLDER_MODE", "admin-only")
+	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	imported := make(chan string, 1)
+	h.WatcherManager = shadowfs.NewWatcherManager(filepath.Dir(wantPath), func(id, path string) error {
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		imported <- id
+		return nil
+	}, h.Settings)
+	defer h.WatcherManager.StopAll()
+	h.WatcherManager.SyncUsers(ctx, h.DB)
+	select {
+	case id := <-imported:
+		if id != userID || h.WatcherManager.IsWatching(otherID) {
+			t.Fatalf("unexpected watcher after upgrade: %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not process pending file")
 	}
 	run("PUT", `{"hotfolder_enabled":false}`, http.StatusForbidden)
 	run("PUT", `{"hotfolder_enabled":true}`, http.StatusForbidden)
-	if got := run("GET", "", http.StatusOK); got.CanEdit || !got.HotfolderEnabled {
+	if got := run("GET", "", http.StatusOK); got.CanEdit || !got.HotfolderEnabled || !got.HotfolderActive {
 		t.Fatalf("admin-managed preference changed: %+v", got)
 	}
 }

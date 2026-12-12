@@ -3,6 +3,8 @@ package shadowfs
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,38 +23,42 @@ func (wm *WatcherManager) SyncUser(db *database.DB, userID string) {
 	if err != nil {
 		return
 	}
-	userID = id.String()
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
-
 	// The change is already committed. A disconnected client must not cancel it.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	wm.syncUser(context.Background(), db, id.String())
+}
+
+func (wm *WatcherManager) syncUser(ctx context.Context, db *database.DB, userID string) {
+	wm.lockAfterStop(userID)
+	if ctx.Err() != nil {
+		wm.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if !wm.hotfolderEnabled(ctx) {
-		wm.disableUserLocked(userID)
-		return
+	if wm.hotfolderEnabled(ctx) {
+		enabled, err := db.HotfolderEligible(ctx, userID)
+		if err != nil {
+			slog.Warn("hotfolder: account lookup failed", "error", err)
+		} else if enabled {
+			wm.startConfiguredUserLocked(userID)
+			wm.mu.Unlock()
+			return
+		}
 	}
-	enabled, err := db.HotfolderEligible(ctx, userID)
-	if err != nil {
-		slog.Warn("hotfolder: account lookup failed", "error", err)
-	}
-	if !enabled || err != nil {
-		wm.disableUserLocked(userID)
-		return
-	}
-	wm.startConfiguredUserLocked(userID)
+	wm.stopLocked(userID)
+	wm.mu.Unlock()
 }
 
 // SyncUsers reconciles startup, mode changes and changes made on other API
 // instances. Persisted preferences survive deactivation and soft deletion.
 func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 	wm.mu.Lock()
-	defer wm.mu.Unlock()
 	var ids []string
 	if wm.hotfolderEnabled(ctx) {
 		var err error
 		ids, err = db.GetUsersWithHotfolderEnabled(ctx)
 		if err != nil {
+			wm.mu.Unlock()
 			slog.Warn("hotfolder: failed to load enabled users", "error", err)
 			return
 		}
@@ -63,14 +69,29 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 	}
 	for userID := range wm.watchers {
 		if !enabled[userID] {
-			wm.disableUserLocked(userID)
+			wm.stopLocked(userID)
 		}
 	}
+	var retry []string
 	for _, id := range ids {
 		if ctx.Err() != nil {
-			return
+			break
+		}
+		if wm.stopping[id] != nil {
+			retry = append(retry, id)
+			continue
 		}
 		wm.startConfiguredUserLocked(id)
+	}
+	wm.mu.Unlock()
+
+	// Recheck the committed state after a concurrent stop. The original
+	// snapshot may be stale by the time the previous import finishes.
+	for _, id := range retry {
+		if ctx.Err() != nil {
+			break
+		}
+		wm.syncUser(ctx, db, id)
 	}
 }
 
@@ -100,4 +121,70 @@ func (wm *WatcherManager) IsWatching(userID string) bool {
 	wm.mu.RLock()
 	defer wm.mu.RUnlock()
 	return wm.watchers[userID] != nil
+}
+
+// lockAfterStop returns with mu held. A new watcher must never scan the
+// directory while the old one is still importing a file from it.
+func (wm *WatcherManager) lockAfterStop(userID string) {
+	wm.mu.Lock()
+	for wm.stopping[userID] != nil {
+		done := wm.stopping[userID]
+		wm.mu.Unlock()
+		<-done
+		wm.mu.Lock()
+	}
+}
+
+func (w *Watcher) drain() {
+	if w.watcher != nil {
+		w.watcher.Close()
+	}
+	w.wg.Wait()
+	w.processWg.Wait() // wait for in-flight imports to complete
+	slog.Info("hotfolder watcher stopped", "dir", w.dir)
+}
+
+// stopLocked detaches a watcher immediately. Wait for the returned channel
+// only after releasing mu, so unrelated accounts can still be managed.
+func (wm *WatcherManager) stopLocked(userID string) <-chan struct{} {
+	w := wm.watchers[userID]
+	if w == nil {
+		return wm.stopping[userID]
+	}
+	delete(wm.watchers, userID)
+	done := make(chan struct{})
+	wm.stopping[userID] = done
+	close(w.stopCh)
+	go func() {
+		w.drain()
+		wm.mu.Lock()
+		delete(wm.stopping, userID)
+		close(done)
+		wm.mu.Unlock()
+	}()
+	return done
+}
+
+// DisableUser stops the watcher and waits for in-flight imports.
+func (wm *WatcherManager) DisableUser(userID string) {
+	wm.mu.Lock()
+	done := wm.stopLocked(userID)
+	wm.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+// StopAll waits for both newly detached watchers and any concurrent stops.
+func (wm *WatcherManager) StopAll() {
+	wm.mu.Lock()
+	for id := range wm.watchers {
+		wm.stopLocked(id)
+	}
+	stopped := slices.Collect(maps.Values(wm.stopping))
+	wm.mu.Unlock()
+	for _, done := range stopped {
+		<-done
+	}
+	slog.Info("hotfolder: all watchers stopped")
 }

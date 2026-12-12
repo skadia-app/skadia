@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,5 +87,57 @@ func TestCompressionOnlySettingsAudit(t *testing.T) {
 	if len(keys) != 1 || keys[0] != "timescale.compression" || meta["changed_keys"] != "timescale.compression" ||
 		meta["before_timescale.compression"] != "false" || meta["after_timescale.compression"] != "true" {
 		t.Fatalf("compression-only audit: %v %v", keys, meta)
+	}
+}
+
+func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
+	pool := fusionTestPool(t)
+	adminID := insertTestUser(t, pool, WithIsAdmin(true))
+	h := newTestHandler(t, pool)
+	t.Setenv("HOTFOLDER_MODE", "disabled")
+	t.Setenv("MAX_UPLOAD_SIZE", "")
+	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
+	previous := h.Settings.Get("limits.max_upload_bytes")
+	t.Cleanup(func() {
+		var value *string
+		if previous.Source == "db" {
+			value = &previous.Value
+		}
+		if _, err := h.Settings.Put(context.Background(), map[string]*string{"limits.max_upload_bytes": value}, ""); err != nil {
+			t.Error(err)
+		}
+	})
+	want := strconv.FormatBool(h.Settings.Get("timescale.compression").Value != "true")
+	ctx := context.WithValue(t.Context(), middleware.UserIDKey, adminID)
+	put := func(ctx context.Context, extra string, wantCode int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body := `{"timescale.compression":"` + want + `"` + extra + `}`
+		h.AdminPutSettings(w, httptest.NewRequestWithContext(ctx, "PUT", "/api/v1/admin/settings", strings.NewReader(body)))
+		if w.Code != wantCode || strings.Contains(w.Body.String(), "timescale.compression") {
+			t.Fatalf("status %d body %s", w.Code, w.Body.String())
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	put(cancelled, "", http.StatusInternalServerError)
+
+	otherAdmin := insertTestUser(t, pool, WithIsAdmin(true))
+	jobID, created, err := h.DB.InsertCompressionJob(ctx, otherAdmin)
+	if err != nil || !created {
+		t.Fatalf("start compression for second administrator: created=%v err=%v", created, err)
+	}
+	defer pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", jobID)
+	put(ctx, "", http.StatusConflict)
+	put(ctx, `,"limits.max_upload_bytes":"25600000"`, http.StatusConflict)
+	if h.Settings.Get("limits.max_upload_bytes").Value != "25600000" {
+		t.Fatal("other setting not committed")
+	}
+	var total, matched int
+	err = pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE details->>'changed_keys'='limits.max_upload_bytes'
+	    AND details->>'after_limits.max_upload_bytes'='25600000' AND NOT details ? 'after_timescale.compression')
+	    FROM auth_audit_log WHERE user_id=$1 AND event_type='admin_settings_update'`, adminID).Scan(&total, &matched)
+	if err != nil || total != 1 || matched != 1 {
+		t.Fatalf("audit total=%d matched=%d error=%v", total, matched, err)
 	}
 }
