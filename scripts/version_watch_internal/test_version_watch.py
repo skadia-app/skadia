@@ -1458,11 +1458,42 @@ class CheckTests(RepoCase):
         answers = {tags_url("o/s"): {"tags": ["v1.3", "v1.3-legacycpu", "v1.2-legacycpu"]}}
         self.assertEqual(watch.check_tag_variants(repo, FakeNet(answers)), [])
 
+    def test_copied_go_source_tracks_same_path_and_new_majors(self):
+        module = "example.org/m"
+        directory = "internal/m"
+        repo = self.repo(
+            {
+                watch.GO_INVENTORY: f"{module}\tv1.1.0\tcopied ({directory})\tLICENSE\n",
+                "internal/m/a.go": f"// Copied from {module} v1.1.0 (file)\n",
+            }
+        )
+        base = "https://proxy.golang.org/example.org/m"
+        answers = {base + "/@v/list": "v1.1.0\nv1.2.0\n", base + "/v2/@v/list": (404, "")}
+        [item] = watch.check_copied_go(repo, FakeNet(answers))
+        self.assertEqual(item.available, "v1.2.0")
+        answers[base + "/v2/@v/list"] = "v2.0.0\n"
+        answers[base + "/v3/@v/list"] = (404, "")
+        [item] = watch.check_copied_go(repo, FakeNet(answers))
+        self.assertEqual(item.available, "v2.0.0")
+
+    def test_visualizer_requires_matching_script_and_stylesheet(self):
+        text = " ".join(
+            f"https://unpkg.com/leaflet@1.2.3/dist/leaflet.{ext}" for ext in ("css", "js")
+        )
+        net = FakeNet({"https://registry.npmjs.org/leaflet/latest": {"version": "1.3.0"}})
+        [item] = watch.check_visualizer(self.repo({watch.VISUALIZER: text}), net)
+        self.assertEqual((item.current, item.available), ("1.2.3", "1.3.0"))
+        with self.assertRaises(watch.WatchError):
+            watch.check_visualizer(
+                self.repo({watch.VISUALIZER: text.replace("1.2.3", "1.2.4", 1)}), net
+            )
+
     def test_basemap_assets(self):
         manifest = {"upstreamRepo": "o/assets", "commit": SHA_PINNED, "spriteVersion": "v9"}
         repo = self.repo({watch.BASEMAP_MANIFEST: json.dumps(manifest)})
         api = "https://api.github.com/repos/o/assets/"
         answers = {
+            api + "contents/sprites": [{"type": "dir", "name": "v9"}],
             api + "commits?path=fonts&per_page=1": [{"sha": SHA_PINNED}],
             api + "commits?path=sprites/v9&per_page=1": [{"sha": SHA_NEXT}],
             api + f"compare/{SHA_PINNED}...{SHA_PINNED}": {"status": "identical"},
@@ -1472,6 +1503,17 @@ class CheckTests(RepoCase):
         self.assertEqual(item.available, f"{SHA_NEXT[:7]} (sprites/v9)")
         answers[api + f"compare/{SHA_NEXT}...{SHA_PINNED}"] = {"status": "ahead"}
         self.assertEqual(watch.check_basemap_assets(repo, FakeNet(answers)), [])
+        answers[api + "contents/sprites"].extend(
+            [{"type": "dir", "name": "v10"}, {"type": "dir", "name": "v11-beta"}]
+        )
+        [item] = watch.check_basemap_assets(repo, FakeNet(answers))
+        self.assertEqual((item.current, item.available), ("v9", "v10"))
+        answers[api + "contents/sprites"].pop(0)
+        answers[api + "commits?path=sprites/v9&per_page=1"] = []
+        answers[api + f"compare/{SHA_PINNED}...{SHA_PINNED}"] = {"status": "behind"}
+        changes, successor = watch.check_basemap_assets(repo, FakeNet(answers))
+        self.assertIn("fonts", changes.available)
+        self.assertIn("removed", successor.why)
         answers[api + "commits?path=fonts&per_page=1"] = []
         with self.assertRaises(watch.WatchError):
             watch.check_basemap_assets(repo, FakeNet(answers))
@@ -1834,6 +1876,8 @@ class TrackedFilesTests(TestCase):
         watch.require_release(repo.read(watch.NVMRC).strip(), watch.NVMRC)
         # Reads both Go pins; needs no lookup.
         watch.check_go_builder(repo, None)
+        watch.visualizer_version(repo)
+        self.assertTrue(watch.copied_go_pins(repo))
         go_mods = repo.matching(watch.GO_MODS)
         self.assertTrue(any(watch.go_direct_requirements(repo.read(f)) for f in go_mods))
 
