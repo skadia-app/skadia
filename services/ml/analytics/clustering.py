@@ -86,6 +86,7 @@ async def cluster_activities(conn: asyncpg.Connection, user_id: str) -> list[dic
     # A nested transaction releases a savepoint. Restore the caller's
     # context on success too, including the insufficient-samples path.
     nested = conn.is_in_transaction()
+    previous: str | None = None
     async with conn.transaction():
         if nested:
             previous = await conn.fetchval("SELECT current_setting('app.current_user_id', true)")
