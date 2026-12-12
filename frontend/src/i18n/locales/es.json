@@ -10,6 +10,7 @@
     "confirm": "Confirmar",
     "cancel": "Cancelar",
     "retry": "Intentar de nuevo",
+    "sessionUnavailable": "No se pudo comprobar la sesión. Inténtalo de nuevo.",
     "sessionChecking": "Comprobando sesión...",
     "viewLoadError": "Error al cargar esta vista",
     "delete": "Eliminar",
@@ -1276,6 +1277,7 @@
       "unknownCode": "Estado desconocido",
       "cancelled": "Cancelado"
     },
+    "multisportFailed": "Error al recalcular la actividad multideporte. Pasos afectados: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} completado",
@@ -5259,6 +5261,9 @@
       "phashBackfillStarted": "Backfill de pHash iniciado",
       "phashBackfillQueued": "{{count}} fotos se procesarán — progreso visible en el indicador del header",
       "phashBackfillFailed": "No se pudo iniciar el backfill",
+      "hotfolderManaged": "Solo un administrador puede cambiar este ajuste.",
+      "hotfolderLoadFailed": "No se pudieron cargar los ajustes de la carpeta supervisada.",
+      "hotfolderSaveFailed": "No se pudieron guardar los ajustes de la carpeta supervisada.",
       "hotfolderTitle": "Carpeta vigilada"
     },
     "photo": {

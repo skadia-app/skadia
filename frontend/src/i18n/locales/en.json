@@ -10,6 +10,7 @@
     "confirm": "Confirm",
     "cancel": "Cancel",
     "retry": "Try again",
+    "sessionUnavailable": "Could not check your session. Please try again.",
     "sessionChecking": "Checking session...",
     "viewLoadError": "Error loading this view",
     "delete": "Delete",
@@ -1276,6 +1277,7 @@
       "unknownCode": "Unknown status",
       "cancelled": "Cancelled"
     },
+    "multisportFailed": "Multisport recalculation failed. Steps affected: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} completed",
@@ -5259,6 +5261,9 @@
       "phashBackfillStarted": "pHash backfill started",
       "phashBackfillQueued": "{{count}} photos will be processed — progress is visible in the header indicator",
       "phashBackfillFailed": "Backfill could not be started",
+      "hotfolderManaged": "Only an administrator can change this setting.",
+      "hotfolderLoadFailed": "Could not load hot folder settings.",
+      "hotfolderSaveFailed": "Could not save hot folder settings.",
       "hotfolderTitle": "Hotfolder"
     },
     "photo": {

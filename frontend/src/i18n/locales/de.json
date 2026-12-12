@@ -10,6 +10,7 @@
     "confirm": "Bestätigen",
     "cancel": "Abbrechen",
     "retry": "Erneut versuchen",
+    "sessionUnavailable": "Die Sitzung konnte nicht geprüft werden. Bitte versuche es erneut.",
     "sessionChecking": "Sitzung wird geprüft...",
     "viewLoadError": "Fehler beim Laden dieser Ansicht",
     "delete": "Löschen",
@@ -1276,6 +1277,7 @@
       "unknownCode": "Unbekannter Status",
       "cancelled": "Abgebrochen"
     },
+    "multisportFailed": "Multisport-Neuberechnung fehlgeschlagen. Betroffene Schritte: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} abgeschlossen",
@@ -5259,6 +5261,9 @@
       "phashBackfillStarted": "pHash-Backfill gestartet",
       "phashBackfillQueued": "{{count}} Fotos werden verarbeitet — Fortschritt im Header-Indikator sichtbar",
       "phashBackfillFailed": "Backfill konnte nicht gestartet werden",
+      "hotfolderManaged": "Nur die Administration kann diese Einstellung ändern.",
+      "hotfolderLoadFailed": "Die Hotfolder-Einstellungen konnten nicht geladen werden.",
+      "hotfolderSaveFailed": "Die Hotfolder-Einstellungen konnten nicht gespeichert werden.",
       "hotfolderTitle": "Hotfolder"
     },
     "photo": {

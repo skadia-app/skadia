@@ -1106,7 +1106,7 @@ export default function SettingsPage() {
     mutationFn: updateHotfolderSettings,
     onSuccess: data => queryClient.setQueryData(['hotfolder-settings'], data),
     onError: () => {
-      addToast({ type: 'error', title: t('settingsPage.analysis.saveFailed'), duration: 0 })
+      addToast({ type: 'error', title: t('settingsPage.import.hotfolderSaveFailed'), duration: 0 })
       queryClient.invalidateQueries({ queryKey: ['hotfolder-settings'] })
     },
   })
@@ -1287,6 +1287,11 @@ export default function SettingsPage() {
                 <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
                   {t('settingsPage.import.hotfolderDescription')}
                 </p>
+                {settings && !settings.can_edit && (
+                  <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                    {t('settingsPage.import.hotfolderManaged')}
+                  </p>
+                )}
               </div>
 
               <Toggle
@@ -1300,7 +1305,7 @@ export default function SettingsPage() {
             {isLoading ? (
               <p className="text-sm text-neutral-400">{t('settingsPage.loading')}</p>
             ) : !settings ? (
-              <p className="text-sm text-red-600 dark:text-red-400">{t('settingsPage.analysis.loadFailed')}</p>
+              <p className="text-sm text-red-600 dark:text-red-400">{t('settingsPage.import.hotfolderLoadFailed')}</p>
             ) : (
               <>
                 <div className="flex items-center gap-2 text-sm">
