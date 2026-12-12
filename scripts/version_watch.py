@@ -13,6 +13,7 @@ of the scheduled workflow.
 
 import argparse
 import functools
+import hashlib
 import itertools
 import json
 import operator
@@ -613,8 +614,7 @@ class Net:
             self.tokens[registry, name] = json.loads(self.get(url)[1]).get("token")
         return self.tokens[registry, name]
 
-    def registry_get(self, registry, name, path, accept=None):
-        """Return (headers, decoded JSON, base URL) of a registry API call."""
+    def registry_response(self, registry, name, path, accept=None):
         host = "registry-1.docker.io" if registry == "docker.io" else registry
         url = urllib.parse.urljoin(f"https://{host}", path)
         for refresh in (False, True):
@@ -628,7 +628,18 @@ class Net:
                 break
         if status != 200:
             raise WatchError(f"GET {url} failed: HTTP {status}")
-        return headers, json.loads(body), f"https://{host}"
+        return headers, body, f"https://{host}"
+
+    def registry_get(self, registry, name, path):
+        headers, body, base = self.registry_response(registry, name, path)
+        return headers, json.loads(body), base
+
+    @functools.cache
+    def manifest(self, registry, name, reference):
+        # Hash the original manifest bytes, including the index for multi-platform images.
+        path = f"/v2/{name}/manifests/{reference}"
+        _, body, _ = self.registry_response(registry, name, path, self.MANIFEST_TYPES)
+        return "sha256:" + hashlib.sha256(body).hexdigest(), json.loads(body)
 
     @functools.cache
     def tags(self, registry, name):
@@ -643,20 +654,17 @@ class Net:
         return tags
 
     def image_labels(self, registry, name, reference):
-        def manifest_of(ref):
-            path = f"/v2/{name}/manifests/{ref}"
-            return self.registry_get(registry, name, path, self.MANIFEST_TYPES)[1]
-
-        manifest = manifest_of(reference)
+        _, manifest = self.manifest(registry, name, reference)
         if "manifests" in manifest:
             amd64 = [
                 m
                 for m in manifest["manifests"]
                 if m.get("platform", {}).get("architecture") == "amd64"
+                and m["platform"].get("os", "linux") == "linux"
             ]
             if not amd64:
                 raise WatchError(f"{name}:{reference} has no amd64 image")
-            manifest = manifest_of(amd64[0]["digest"])
+            _, manifest = self.manifest(registry, name, amd64[0]["digest"])
         blob = f"/v2/{name}/blobs/{manifest['config']['digest']}"
         config = self.registry_get(registry, name, blob)[1]
         return config.get("config", {}).get("Labels") or {}
@@ -1118,7 +1126,7 @@ def check_compose_majors(repo, net):
 
 def check_copied_images(repo, net):
     """COPY --from images, which Dependabot does not read."""
-    compose = {name: tag for _, name, tag, _ in compose_images(repo).values()}
+    compose = set(compose_images(repo).values())
     found = repo.occurrences(DOCKERFILES, COPY_FROM_RE)
     for ref, where in sorted(found.items()):
         if "$" in ref:
@@ -1128,17 +1136,32 @@ def check_copied_images(repo, net):
             )
     items = []
     for ref, where in sorted(found.items()):
-        registry, name, tag, _ = split_image(ref)
+        registry, name, tag, digest = split_image(ref)
         current, latest, latest_tag = newest_tag(net, registry, name, tag)
         notes = []
         if latest > current:
-            notes.append("Dependabot reads only FROM lines, not COPY --from")
-        if compose.get(name) and compose[name] != tag:
-            notes.append(f"{COMPOSE_FILE} uses {compose[name]}")
+            notes.append("newer COPY --from tag")
+        current_text, available = tag, latest_tag
+        if digest:
+            upstream, _ = net.manifest(registry, name, tag)
+            if upstream != digest:
+                notes.append(f"the registry digest for {tag} changed to `{upstream}`")
+                current_text = f"{tag}@{digest[:19]}"
+                if latest == current:
+                    available = f"{tag}@{upstream[:19]}"
+        for host, image, other_tag, other_digest in sorted(compose, key=str):
+            if (host, image) != (registry, name):
+                continue
+            if other_tag != tag:
+                notes.append(f"{COMPOSE_FILE} uses {other_tag}")
+            elif digest and other_digest and digest != other_digest:
+                notes.append(f"{COMPOSE_FILE} pins a different digest `{other_digest}`")
+                if current_text == available:
+                    current_text, available = f"{tag}@{digest[:19]}", "check compose pin"
         if notes:
             line = ".".join(map(str, latest[:2]))
-            key = f"copy-{registry}/{name}:{tag}"
-            items.append(Item(key, name, tag, latest_tag, where, "; ".join(notes), line))
+            key = f"copy-{registry}/{name}:{tag}@{digest or ''}"
+            items.append(Item(key, name, current_text, available, where, "; ".join(notes), line))
     return items
 
 
@@ -1163,18 +1186,21 @@ def check_workflow_images(repo, net):
                 raise WatchError(f"{name} carries no version labels")
             return {title: safe(found[label]) for title, label in labels.items()}
 
-        pinned, current = versions(digest), versions(reference_tag)
-        if pinned == current:
+        upstream, _ = net.manifest(registry, name, reference_tag)
+        if digest == upstream:
             continue
+        pinned, current = versions(digest), versions(reference_tag)
         items.append(
             Item(
                 f"ci-{name}-{digest.removeprefix('sha256:')[:12]}",
                 f"CI image {name}",
-                ", ".join(f"{title} {value}" for title, value in pinned.items()),
-                ", ".join(f"{title} {value}" for title, value in current.items()),
+                ", ".join(f"{title} {value}" for title, value in pinned.items())
+                + f"<br>`{digest[:19]}`",
+                ", ".join(f"{title} {value}" for title, value in current.items())
+                + f"<br>`{upstream[:19]}`",
                 where,
                 f"pinned by digest without a tag, compared with `{reference_tag}` "
-                "from the compose file",
+                f"from the compose file (digest `{upstream}`)",
                 # A new version line only, to keep comments rare.
                 signal=".".join(current["TimescaleDB"].split(".")[:2]),
             )
