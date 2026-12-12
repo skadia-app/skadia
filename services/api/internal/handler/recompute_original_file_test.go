@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 )
 
@@ -80,6 +81,117 @@ func TestLoadOriginalActivityFile_ParsesByContent(t *testing.T) {
 	}
 	if info.FileFormat != "fit" || len(data) != len(syntheticFITHead) {
 		t.Fatalf("format = %q (len %d), want fit", info.FileFormat, len(data))
+	}
+}
+
+func TestRecomputeDevicesBulkExpandsMultisportParent(t *testing.T) {
+	ctx := t.Context()
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	fs := reimportTestShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}}
+	h.ShadowFS = fs
+	userID := insertTestUser(t, pool)
+	raw := encodeReprocessRecorderFIT(t, "Example", []typedef.SubSport{typedef.SubSportMountain, typedef.SubSportEBikeFitness}, typedef.SportCycling, typedef.SportCycling)
+	hash := fmt.Sprintf("%x", sha256.Sum256(raw))
+	parent := insertOriginalFileTestActivity(t, ctx, h, fs, userID, "multisport", "fit", raw)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET file_hash=$2 WHERE id=$1`, parent, hash); err != nil {
+		t.Fatal(err)
+	}
+	var children [2]string
+	for i := range children {
+		if err := pool.QueryRow(ctx, `INSERT INTO activities(user_id,parent_id,sport_type,file_hash,started_at)
+			VALUES($1,$2,'cycling',$3,$4) RETURNING id`, userID, parent, importer.MultisportSessionHash(hash, i),
+			reprocessFITStart.Add(time.Duration(i)*20*time.Minute)).Scan(&children[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter := database.ReprocessFilter{IDs: []string{parent, children[0], parent}, Scope: []string{"devices"}}
+	processed, failed, err := h.runBulkRecompute(ctx, userID, filter, map[string]bool{"devices": true}, &recordingReporter{})
+	if err != nil || processed != 2 || failed != 0 {
+		t.Fatalf("processed %d, failed %d, want both legs once: %v", processed, failed, err)
+	}
+	var linked, parents int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE a.parent_id = $2 AND d.product_name = 'Example'),
+		       count(*) FILTER (WHERE a.id = $2 AND a.recording_device_id IS NOT NULL)
+		FROM activities a LEFT JOIN devices d ON d.id = a.recording_device_id
+		WHERE a.user_id = $1`, userID, parent).Scan(&linked, &parents); err != nil || linked != 2 || parents != 0 {
+		t.Fatalf("recorder links on legs = %d, on parent = %d: %v", linked, parents, err)
+	}
+}
+
+func TestRecomputeDevicesSplitExportedRecorders(t *testing.T) {
+	ctx := t.Context()
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	fs := reimportTestShadowFS{mu: &sync.Mutex{}, blobs: map[string][]byte{}}
+	h.ShadowFS = fs
+	userID := insertTestUser(t, pool)
+	gearID := insertTestGear(t, pool, userID, "Example bike", "bike", "bike")
+	var merged string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO devices (user_id, type, manufacturer_id, product_id, serial_number, product_name)
+		VALUES ($1, 'recorder', 255, 65535, 12345, 'Example B') RETURNING id`, userID).Scan(&merged); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"Example A", "Example B"}
+	var ids []string
+	for _, name := range names {
+		raw := encodeReprocessRecorderFIT(t, name, nil, typedef.SportCycling)
+		id := insertOriginalFileTestActivity(t, ctx, h, fs, userID, "cycling", "fit", raw)
+		ids = append(ids, id)
+		exec(`UPDATE activities SET recording_device_id = $1, title = 'Keep' WHERE id = $2`, merged, id)
+		exec(`INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, source)
+			  VALUES ($1, $2, $3, 'user')`, userID, id, gearID)
+	}
+	run := func(id string) error {
+		return h.reprocessActivity(ctx, id, userID, map[string]bool{"devices": true}, 0, true, nil)
+	}
+	// Each type of user customization independently blocks an ambiguous split.
+	checkProtected := func() {
+		t.Helper()
+		if err := run(ids[0]); !errors.Is(err, database.ErrRecorderConfigured) {
+			t.Fatalf("expected protected recorder, got %v", err)
+		}
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE user_id = $1`, userID).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("protected split left devices = %d, want 1: %v", count, err)
+		}
+	}
+	exec(`UPDATE devices SET custom_name = 'My recorder' WHERE id = $1`, merged)
+	checkProtected()
+	exec(`UPDATE devices SET custom_name = NULL WHERE id = $1`, merged)
+	exec(`INSERT INTO device_value_rules (user_id, device_id, metric, policy)
+		  VALUES ($1, $2, 'distance', 'trust')`, userID, merged)
+	checkProtected()
+	exec(`DELETE FROM device_value_rules WHERE device_id = $1`, merged)
+	exec(`INSERT INTO automation_rules (user_id, name, conditions, actions)
+		  VALUES ($1, 'Example gear', jsonb_build_array(jsonb_build_object('field', 'recording_device_id', 'value', $2::text)), '[]')`, userID, merged)
+	checkProtected()
+	exec(`DELETE FROM automation_rules WHERE user_id = $1 AND name = 'Example gear'`, userID)
+
+	for i, id := range ids {
+		for range 2 {
+			if err := run(id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var name string
+		if err := pool.QueryRow(ctx, `
+			SELECT d.product_name FROM activities a JOIN devices d ON d.id = a.recording_device_id
+			JOIN activity_gear_assignments g ON g.activity_id = a.id
+			JOIN activity_derived_recompute_queue q ON q.activity_id = a.id
+			WHERE a.id = $1 AND d.user_id = $2 AND d.serial_number IS NULL
+			  AND a.title = 'Keep' AND g.gear_id = $3 AND g.source = 'user' AND q.recheck_totals`,
+			id, userID, gearID).Scan(&name); err != nil || name != names[i] {
+			t.Fatalf("reprocessed recorder = %q, want %q with gear and recheck: %v", name, names[i], err)
+		}
 	}
 }
 

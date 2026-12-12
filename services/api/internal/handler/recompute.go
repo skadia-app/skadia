@@ -170,6 +170,10 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 					// Continue with remaining children — one failure must not abort the whole job.
 				}
 			}
+			if len(scope) == 1 && scope["devices"] {
+				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)+1))
+				return
+			}
 			_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
 			if aggrErr := h.DB.AggregateParentMetrics(ctx, parentID); aggrErr != nil {
@@ -220,6 +224,11 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		if err := h.reprocessActivity(ctx, id, userID, scope, smoothWindow, false, nil); err != nil {
 			slog.Error("reprocess: failed", "id", id, "error", err)
 			if jobErr == nil {
+				if errors.Is(err, database.ErrRecorderConfigured) {
+					h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+						MessageCode: "jobs.recorderConfigured", StatusCode: "failed",
+					})
+				}
 				_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, "recompute failed")
 			}
 			return
@@ -587,6 +596,12 @@ func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter da
 	if err != nil {
 		return 0, 0, fmt.Errorf("list activities: %w", err)
 	}
+	if len(scope) == 1 && scope["devices"] && len(ids) != 0 {
+		ids, err = h.DB.RecorderActivityIDs(ctx, userID, ids)
+		if err != nil {
+			return 0, 0, fmt.Errorf("list recording activities: %w", err)
+		}
+	}
 	total := len(ids)
 	r.SetTotal(int64(total))
 	if total == 0 {
@@ -808,7 +823,8 @@ func (h *Handler) loadMultisportLeg(ctx context.Context, userID, childID string)
 //
 //   - "streams":      streams + track. Needs file re-parse. Triggers RunStage1
 //     (track geometry feeds start_city / is_commute).
-//   - "sensors":      sensor records (HR, power, cadence zones). Needs file re-parse.
+//   - "devices":      recording device from the original, without rewriting sensors or tags.
+//   - "sensors":      sensor records and developer apps. Needs file re-parse.
 //     Triggers RunStage1 because re-parse rewrites activity metadata.
 //   - "details":      laps, splits, split summaries, lengths, climb pro events. Needs
 //     file re-parse. Triggers RunStage1 for the same reason.
@@ -893,6 +909,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// original file via ShadowFS.
 	var data *model.ActivityData
 	info, fileBytes, err := h.loadOriginalActivityFile(ctx, activityID)
+	devicesOnly := len(scope) == 1 && scope["devices"]
 	if errors.Is(err, errNoOriginalFile) {
 		info, data, err = h.loadMultisportLeg(ctx, userID, activityID)
 	}
@@ -940,6 +957,25 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 	if current.ImportPending {
 		return errReprocessPending
+	}
+
+	// Do this before rewriting any other category. An explicit device-only
+	// run reports a protected association for review. A broader run keeps it
+	// in place and can still refresh the other data.
+	if d := data.RecordingDevice; scopeFlags.doDevices && d != nil && mf == nil {
+		// An unidentified exporter provides no evidence for a new assignment.
+		if !model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) || data.SourceDevice != "" {
+			d.UserID, d.SeenAt = userID, data.StartedAt
+			if err := h.DB.ReprocessRecordingDevice(ctx, activityID, *d, skipAnalyticsEvent); err != nil {
+				if devicesOnly || !errors.Is(err, database.ErrRecorderConfigured) {
+					return fmt.Errorf("reprocess recording device: %w", err)
+				}
+				slog.Warn("reprocess: kept configured recording device", "activity_id", activityID)
+			}
+		}
+	}
+	if devicesOnly {
+		return nil
 	}
 
 	// A sidecar carries no streams, sensors or laps, so replacing the stored
@@ -1033,20 +1069,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 		if err := h.DB.InsertSensors(ctx, activityID, data.Sensors); err != nil {
 			return fmt.Errorf("insert sensors: %w", err)
-		}
-
-		// Register Recording Device FK.
-		if data.RecordingDevice != nil {
-			data.RecordingDevice.UserID = userID
-			data.RecordingDevice.SeenAt = data.StartedAt
-			deviceID, err := h.DB.UpsertHWDevice(ctx, *data.RecordingDevice)
-			if err != nil {
-				slog.Error("recompute: upsert recording device failed", "error", err)
-			} else if deviceID != "" {
-				if err := h.DB.SetRecordingDeviceID(ctx, activityID, deviceID); err != nil {
-					slog.Error("recompute: set recording device id failed", "error", err)
-				}
-			}
 		}
 
 		// Register Sensor Device FKs.
