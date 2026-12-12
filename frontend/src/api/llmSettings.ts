@@ -1,10 +1,16 @@
 import type { WriteTrustLevel } from '@/api/chat'
-import { apiClient } from '@/api/client'
+import { apiClient, apiResponse } from '@/api/client'
+import { authSession } from '@/lib/authSession'
+
+export type ReasoningEffort = 'low' | 'medium' | 'high' | null
 
 export type LLMBackendType = 'ollama' | 'llama_server' | 'openai' | 'anthropic' | 'disabled'
 
 export interface LLMSystemConfig {
   role: string
+  revision: string
+  eval_case_count: number
+  reasoning_effort?: ReasoningEffort
   backend_type: LLMBackendType
   api_base?: string
   model_name?: string
@@ -45,12 +51,23 @@ export interface LLMTestResult {
   latency_ms?: number
 }
 
-export interface LLMEvalResult {
-  status: 'untested' | 'passed' | 'failed' | 'waived'
-  completed?: boolean
-  error?: string
-  failed_cases?: string[]
+export interface LLMEvalProgress {
+  type: 'progress'
+  role: string
+  case_id: string
+  finished: number
+  total: number
+  attempts: number
+  phase: 'waiting' | 'running' | 'checked'
 }
+
+export type LLMEvalResult = {
+  reasoning_effort_omitted?: boolean
+  failed_cases?: string[]
+} & (
+  | { status: 'passed' | 'failed'; completed: true }
+  | { status: 'interrupted'; completed: false; code: string; retry_after_s?: number }
+)
 
 export type LLMAPIKeyState = 'unchanged' | 'set' | 'clear'
 
@@ -83,6 +100,8 @@ export async function fetchLLMConfig(): Promise<LLMSystemConfig[]> {
 export async function saveLLMRole(
   role: string,
   update: {
+    revision: string
+    reasoning_effort: ReasoningEffort
     backend_type: string
     api_base?: string
     model_name?: string
@@ -94,6 +113,7 @@ export async function saveLLMRole(
 ): Promise<LLMSaveResult> {
   return apiClient<LLMSaveResult>(`/admin/llm-config/${role}`, {
     method: 'PUT',
+    retryAfterRefresh: false,
     body: update,
   })
 }
@@ -131,18 +151,155 @@ export async function testLLMConnection(params: {
   })
 }
 
-export async function runLLMEval(role: string, modelName?: string): Promise<LLMEvalResult> {
-  const trimmed = modelName?.trim()
-  return apiClient<LLMEvalResult>(`/admin/llm-config/${role}/eval?flush=1`, {
-    method: 'POST',
-    ...(trimmed ? { body: { model_name: trimmed } } : {}),
-  })
+const MAX_EVAL_LINE_BYTES = 256 * 1024
+
+function validCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-export async function deleteLLMModelEval(role: string, modelName: string): Promise<void> {
-  const qs = new URLSearchParams({ model_name: modelName }).toString()
+function invalidResponse(): never {
+  throw new Error('Invalid evaluation response')
+}
+
+// Keep only the fields needed for display. Older APIs may include free-form
+// provider errors, even in a nominally complete HTTP 200 response.
+function evaluationResult(report: Record<string, unknown>): LLMEvalResult {
+  if (!report || report.error) invalidResponse()
+  const { status, completed, code, retry_after_s, reasoning_effort_omitted } = report
+  const omitted = reasoning_effort_omitted === true
+  if (status === 'interrupted' && completed === false && typeof code === 'string') {
+    return {
+      status,
+      completed,
+      code,
+      retry_after_s: validCount(retry_after_s) ? retry_after_s : undefined,
+      reasoning_effort_omitted: omitted,
+    }
+  }
+  if ((status !== 'passed' && status !== 'failed') || completed !== true || code) invalidResponse()
+  const { cases, suite_case_count } = report
+  if (
+    !validCount(suite_case_count) ||
+    suite_case_count === 0 ||
+    !Array.isArray(cases) ||
+    cases.length !== suite_case_count ||
+    cases.some(
+      item =>
+        typeof item?.passed !== 'boolean' ||
+        typeof item.id !== 'string' ||
+        !item.id ||
+        (item.failures?.length && item.passed),
+    ) ||
+    cases.every(item => item.passed) !== (status === 'passed') ||
+    new Set(cases.map(item => item.id)).size !== cases.length
+  ) {
+    invalidResponse()
+  }
+  return {
+    status,
+    completed,
+    reasoning_effort_omitted: omitted,
+    failed_cases: cases.filter(item => !item.passed).map(item => item.id),
+  }
+}
+
+interface EvalRequest {
+  revision: string
+  rpm: number
+  model_name?: string
+  signal: AbortSignal
+  onProgress: (progress: LLMEvalProgress) => void
+}
+
+export async function runLLMEval(
+  role: string,
+  { signal: caller, onProgress, ...body }: EvalRequest,
+): Promise<LLMEvalResult> {
+  const signal = AbortSignal.any([caller, authSession.streams.signal])
+  signal.throwIfAborted()
+  const response = await apiResponse(`/admin/llm-config/${role}/eval`, {
+    method: 'POST',
+    headers: { Accept: 'application/x-ndjson' },
+    signal,
+    body,
+  })
+  const reader = response.body?.getReader()
+  if (!reader) invalidResponse()
+  const abort = () => {
+    void reader.cancel().catch(() => {})
+  }
+  signal.addEventListener('abort', abort, { once: true })
+  const legacy = response.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
+  const line = new Uint8Array(MAX_EVAL_LINE_BYTES)
+  const decode = new TextDecoder('utf-8', { fatal: true })
+  let length = 0
+  let result: LLMEvalResult | undefined
+  let previous: LLMEvalProgress | undefined
+  const consumeLine = () => {
+    const text = decode.decode(line.subarray(0, length)).trim()
+    length = 0
+    if (!text) return
+    if (result) invalidResponse()
+    const event = JSON.parse(text)
+    if (legacy || event?.type === 'result') {
+      const report = legacy ? event : event.report
+      result = evaluationResult(report)
+      if (result.completed && previous && report.suite_case_count !== previous.total) invalidResponse()
+      return
+    }
+    if (
+      event?.type !== 'progress' ||
+      event.role !== role ||
+      !['waiting', 'running', 'checked'].includes(event.phase) ||
+      typeof event.case_id !== 'string' ||
+      !event.case_id ||
+      !validCount(event.finished) ||
+      !validCount(event.total) ||
+      !event.total ||
+      event.finished > event.total ||
+      !validCount(event.attempts) ||
+      event.attempts > 3 * event.total ||
+      (previous &&
+        (event.total !== previous.total || event.attempts < previous.attempts || event.finished < previous.finished))
+    ) {
+      invalidResponse()
+    }
+    previous = event
+    onProgress(event)
+  }
+  try {
+    while (true) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      if (done) break
+      let start = 0
+      while (start < value.length) {
+        const newline = value.indexOf(10, start)
+        const end = newline === -1 ? value.length : newline
+        if (length + end - start > MAX_EVAL_LINE_BYTES) invalidResponse()
+        line.set(value.subarray(start, end), length)
+        length += end - start
+        if (newline !== -1) consumeLine()
+        start = end + 1
+      }
+    }
+    if (length && !legacy) invalidResponse()
+    if (length) consumeLine()
+    if (!result) invalidResponse()
+    return result
+  } finally {
+    signal.removeEventListener('abort', abort)
+    abort()
+    reader.releaseLock()
+  }
+}
+
+export async function deleteLLMModelEval(role: string, modelName: string, revision: string): Promise<void> {
+  const qs = new URLSearchParams({ model_name: modelName, revision }).toString()
   return apiClient<void>(`/admin/llm-config/${role}/model-evals?${qs}`, {
     method: 'DELETE',
+    retryAfterRefresh: false,
   })
 }
 
@@ -157,9 +314,9 @@ export async function saveUserLLMConfig(role: string, modelName: string | null):
   })
 }
 
-export async function waiveLLMEval(role: string, adminReason: string): Promise<void> {
+export async function waiveLLMEval(role: string, adminReason: string, revision: string): Promise<void> {
   return apiClient<void>(`/admin/llm-config/${role}/eval-waiver`, {
     method: 'PATCH',
-    body: { admin_reason: adminReason },
+    body: { admin_reason: adminReason, revision },
   })
 }

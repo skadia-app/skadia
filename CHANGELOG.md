@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Administrators can evaluate one or more saved model roles in sequence, follow each check and cancel the remaining work. Each role supports an optional reasoning effort. Evaluation settings limit the number of provider requests and their rate.
 - Place search now offers online results on request. Each user can opt in and choose when to send a search. On upgrade, operators who want local search only should set `SKADIA_GEOSEARCH_ONLINE_URL=off` before recreating the API service. An empty value selects the built-in public endpoint.
 
 - Administrators manage map data, elevation data and routing data per area in the new admin settings tab `Daten` (Data). `Region hinzufügen` offers the region catalogue with several regions at once; per area the administrator chooses which functions the server provides (map data, elevation data, route planning with BRouter, route planning with suggestions, surroundings data for the landscape layers) and, as an expert option, which map categories are imported. Before anything starts, a preview shows the steps, the download size, the space on every drive, the database growth and the expected duration, with a note when the figures are only a rough estimate. The server applies the change in the background, shows the state of every area and function, continues after a restart, and offers `Aktualisieren`, `Neu laden`, `Neu importieren`, `Abgeleitete Daten neu bauen`, `Erneut versuchen`, `Abbrechen` and `Entfernen` per area. Space problems and other warnings that need a decision are shown before the start and can be overridden once with `Trotzdem starten`.
@@ -72,12 +73,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Each database now has its own restricted logins for map tiles and read-only queries. Update external tile servers to use the new login and grant database access explicitly to any additional services that relied on public connection privileges.
 - Map tiles and read-only queries require passwords separate from the database owner password. Run `scripts/setup.sh` before upgrading. Rotate the owner password in the database and update authorized clients if a service previously received it.
+- Model selection and saved credentials now follow the current role configuration. Concurrent edits are checked before saving changes or evaluation results.
 - A pending request stops when the signed-in account changes during session renewal.
 - Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices. Before upgrading, review enabled accounts and move any files you want to keep out of their hot folders. The startup scan also runs in admin-only mode and removes successfully imported files.
 - Names in map popups and chart tooltips, for example of segments, places, stops and activities and the field names of a recording, are shown as plain text. Before, markup in such a name was interpreted as formatting.
 
 ### Fixed
 
+- Chat and model evaluations reuse confirmed parameter adjustments across server instances. Rate limits pause further requests to the same backend. Interrupted checks preserve the previous result. A single Markdown code block around JSON is accepted when the contents pass the same validation as bare JSON.
 - The region picker shows translated subdivision names and finds regions by their local or alternate names.
 - Region checkboxes stay visible in narrow dialogs.
 - The region preview distinguishes local map files from downloads, shows temporary space and savings separately, and explains when offline tiles include an overview download.
@@ -108,6 +111,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Upgrade notes
 
+- Upgrade all API instances before starting model evaluations. The database upgrade adds role revisions and shared backend state. Existing roles use the provider’s default reasoning effort unless configured otherwise.
 - **Every installation: the `api` container does not start until the offline map directory exists.** Before the first `compose up` after this upgrade, do one of these: start with `./scripts/compose.sh up -d`, which creates the missing directory; run `scripts/setup.sh` again; or create `data/offline-map` (or the path set in `OFFLINE_MAP_HOST_PATH`) yourself, writable for the user the API runs as. Podman refuses to start a container whose mount directory is missing; Docker creates it owned by `root`, where the API may not be able to write. With SELinux and several API containers on one host, set `SKADIA_VOLUME_OPTS_RW_PRIVATE` to `:z` for this mount.
 - The usual update (`git pull`, then `./scripts/compose.sh up -d --build --remove-orphans`) downloads the NATS 2.15 image and, with the `proxy` profile, the new Traefik image, and recreates those containers. The message data in `data/nats` (under `SKADIA_DATA_ROOT`) is kept; no conversion step is needed. Going back to an older release works too: NATS logs a one-time warning for each stream while it rebuilds its index, and the data stays complete. A later NATS 2.15 patch release is downloaded with `./scripts/compose.sh pull nats`, followed by `./scripts/compose.sh up -d`.
 - Traefik 3.8.2 logs two new warnings about TLS key exchange settings that also allow key exchanges without post-quantum protection, one for incoming connections (TLS options `default`) and one for connections to the services (servers transport `default@internal`). They are informational and appear with the bundled configuration; how connections are set up does not change.
