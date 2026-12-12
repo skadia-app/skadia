@@ -218,8 +218,9 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 
 - **Enabled by default:**
   - **Historical weather enrichment** queries Open-Meteo with activity start coordinates and timestamps on import (disable per user in Settings).
-  - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles; interactive place search on the map queries OpenStreetMap Nominatim when used.
+  - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles.
   - **Password breach check** sends a k-anonymity SHA-1 prefix to Have I Been Pwned during account registration and admin user creation.
+- **Place search** uses local data by default. Once a user enables online search, they can request online results for individual searches. The server sends the search text, result limit, supported language (if available) and optional reference coordinates rounded to one decimal place to `https://photon.komoot.io/api`. Operators can set `SKADIA_GEOSEARCH_ONLINE_URL` to a custom search endpoint or `off` to disable online place search for everyone. An invalid URL disables online search. This setting is independent of reverse geocoding on import.
 - **Opt-in only (disabled until configured):** External reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
 
 ---
