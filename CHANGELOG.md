@@ -51,6 +51,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When many activities are imported at once, a rule with the action `Start task` starts the schedule with the first matching activity; the activities imported after it do not start it again until the minimum gap has passed.
 - Regions that had been renamed or moved upstream (for example North Macedonia, Southeast Asia and several US regions) can be downloaded and updated again. An area whose map file no longer exists upstream stops updating with a clear message instead of failing every day; its data stays.
 - The maintenance window applies to map work only; users' reprocessing runs outside it.
+- The bundled Compose setup moves NATS to the 2.15 line (image `nats:2.15-alpine` instead of `nats:2-alpine`, which kept whatever 2.x build was pulled first).
+- The reverse proxy of the `proxy` profile is updated from Traefik 3.8.0 to 3.8.2.
 
 ### Removed
 
@@ -68,6 +70,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Upgrade notes
 
 - **Every installation: the `api` container does not start until the offline map directory exists.** Before the first `compose up` after this upgrade, do one of these: start with `./scripts/compose.sh up -d`, which creates the missing directory; run `scripts/setup.sh` again; or create `data/offline-map` (or the path set in `OFFLINE_MAP_HOST_PATH`) yourself, writable for the user the API runs as. Podman refuses to start a container whose mount directory is missing; Docker creates it owned by `root`, where the API may not be able to write. With SELinux and several API containers on one host, set `SKADIA_VOLUME_OPTS_RW_PRIVATE` to `:z` for this mount.
+- The usual update (`git pull`, then `./scripts/compose.sh up -d --build --remove-orphans`) downloads the NATS 2.15 image and, with the `proxy` profile, the new Traefik image, and recreates those containers. The message data in `data/nats` (under `SKADIA_DATA_ROOT`) is kept; no conversion step is needed. Going back to an older release works too: NATS logs a one-time warning for each stream while it rebuilds its index, and the data stays complete. A later NATS 2.15 patch release is downloaded with `./scripts/compose.sh pull nats`, followed by `./scripts/compose.sh up -d`.
+- Traefik 3.8.2 logs two new warnings about TLS key exchange settings that also allow key exchanges without post-quantum protection, one for incoming connections (TLS options `default`) and one for connections to the services (servers transport `default@internal`). They are informational and appear with the bundled configuration; how connections are set up does not change.
 - Remove `RECONCILE_INITIAL_DELAY_SECONDS` from your configuration; a leftover value is ignored.
 - The route for the post-import DEM maintenance moved from `POST /api/v1/dem/import` to `POST /api/v1/admin/dem/import` and requires an administrator. Update scripts that call it.
 - The upgrade ends all jobs that were still marked as running before the new version started once; start them again if you still need them. Value checks, value changes (also in bulk) and the recomputations that follow them keep running.
@@ -180,6 +184,15 @@ Changed:
 
 - A rule preview tells you when it only checked your newest 500 activities, so a large account no longer gets a match count that silently leaves out older activities (#244).
 - The map of a multisport activity shows the summits and passes of all its disciplines, with the same markers, names and details on click as the map of a single activity. A button on the map hides them, and hovering a discipline in the list fades the summits of the other disciplines (#234).
+- The AI settings offer provider presets and a provider type for a native Messages API, in addition to chat-completions endpoints (#237).
+- `Load models` in the AI settings lists the models of every provider type, including providers that need an API key; before, it only listed the models of Ollama (#237).
+- A model server in your local network, or on another port of the host, can be used for the AI roles once it is listed in the new setting `LLM_ALLOWED_ENDPOINTS`, a comma-separated list of `host:port` or `network:port` entries such as `192.168.1.50:11434`. The bundled Ollama and ports 11434, 8000 and 8080 on `host.containers.internal` need no entry. **Upgrade note:** nothing to do for existing connections. When you add an entry, give the port explicitly; the API does not start while an entry cannot be read (#237).
+
+### Security
+
+- The chat assistant's database query tool only returns your own data. Before, a signed-in user could make it return other users' data, including recorded activity streams (positions, heart rate) and private segments, because some queries were not limited to the allowed tables and the user context could be changed inside a query. Queries now run under a dedicated database role that can only read the allowed tables, each limited to your own rows, and functions that run nested queries or change session settings are blocked (#237).
+- The chat assistant's read and preview tools run in read-only database transactions that are additionally limited to your own data by the database itself (#237).
+- LLM endpoint addresses set by administrators are checked against more internal and IPv6 transition address ranges; other local endpoints must be allowed explicitly with `LLM_ALLOWED_ENDPOINTS` (#237).
 
 ### Fixed
 
@@ -222,6 +235,10 @@ Changed:
 - Summit names and elevations appear only where the base map does not show them itself, such as on satellite images, so names no longer appear twice; visited summits keep their name below zoom 12 on every base map. A new option in the map layer settings marks base maps that show summit names themselves (#230).
 - The countries an activity visits and the country of its start, end and manual location are determined much faster, so imports and the country backfill no longer keep the database busy for up to seconds per activity; the results stay the same. A lookup index for country boundaries fills automatically after the update and after each OSM import (#206).
 - **Upgrade note:** A database migration re-applies all active privacy zones to the stored tracks and rebuilds the heatmap of affected activities, so tracks inside privacy zones disappear from the heatmap after the update. It runs once before the API starts and takes about one to two minutes per ten million track points of accounts with an active privacy zone; restart all API instances together (#204).
+
+### Removed
+
+- The bundled LiteLLM service is removed; the `llm` profile now runs only Ollama. Skadia already connected every AI role directly to its provider, so the role settings need no change. The environment variables `LITELLM_CONFIG_PATH`, `LITELLM_INTERNAL_URL`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_API_KEY_FILE` and `LLM_MODEL` are ignored (the API logs a warning for each one still set in its environment). **Upgrade note:** if `data/litellm` (under `SKADIA_DATA_ROOT`) exists, it can hold provider API keys in plain text: delete it (with `podman unshare rm -rf` if it belongs to another user ID under rootless Podman), replace those keys at the provider, and run `./scripts/compose.sh up -d --remove-orphans` to remove the old container (#237).
 
 ## 2026-12-06
 
