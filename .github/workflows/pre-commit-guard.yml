@@ -35,7 +35,7 @@ env:
 
 jobs:
   guard:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
@@ -248,7 +248,7 @@ jobs:
   gitleaks:
     # Independent secret scan with a much larger pattern library than the
     # in-house hook. Run in parallel — both must pass.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       # Read-only is sufficient as a gate. `pull-requests: write` would
       # let gitleaks-action post inline annotations, but combining write

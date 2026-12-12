@@ -15,7 +15,7 @@ concurrency:
 jobs:
   go-tests:
     name: Tests / Go
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     services:
       postgres:
@@ -77,6 +77,19 @@ jobs:
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client
           fi
 
+      - name: Raise the inotify instance limit
+        # The ubuntu-26.04 runner image leaves fs.inotify.max_user_instances
+        # at the kernel default 128 instead of 1280
+        # (actions/runner-images#15108); the hot folder tests need more
+        # instances until #330 is fixed. Remove this step with #331.
+        run: |
+          current="$(cat /proc/sys/fs/inotify/max_user_instances)"
+          if [ "$current" -ge 1280 ]; then
+            echo "::warning::The runner image sets fs.inotify.max_user_instances=$current itself; remove this step (#331)."
+          else
+            sudo sysctl -w fs.inotify.max_user_instances=1280
+          fi
+
       - name: Run Go tests
         run: |
           ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
@@ -90,7 +103,7 @@ jobs:
 
   sport-taxonomy-generator:
     name: Tests / Sport taxonomy generator
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Check out repository
@@ -120,7 +133,7 @@ jobs:
 
   migration-tests:
     name: Tests / Migrations
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     services:
       postgres:
@@ -221,7 +234,7 @@ jobs:
 
   frontend-tests:
     name: Tests / Frontend
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -284,7 +297,7 @@ jobs:
 
   ml-tests:
     name: Tests / ML
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Check out repository
