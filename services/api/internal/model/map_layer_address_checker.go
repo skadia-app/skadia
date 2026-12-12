@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"strings"
 )
 
 // errDNSUnavailable stands for the lookups a LayerAddressChecker skips
@@ -45,21 +44,21 @@ func (c *LayerAddressChecker) checkHost(host string) error {
 	if err := blockPrivateHostLiteral(host); err != nil {
 		return err
 	}
-	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+	name := lookupName(host)
+	if name == "" {
 		return nil
 	}
-	key := strings.ToLower(host)
-	if err, ok := c.results[key]; ok {
+	if err, ok := c.results[name]; ok {
 		return err
 	}
 	var err error
 	if c.dnsUnavailable {
 		err = &hostResolutionError{err: errDNSUnavailable}
 	} else {
-		err = blockResolvedHost(c.ctx, host, c.lookup)
+		err = blockResolvedHost(c.ctx, name, c.lookup)
 		c.dnsUnavailable = dnsUnavailable(err)
 	}
-	c.results[key] = err
+	c.results[name] = err
 	return err
 }
 

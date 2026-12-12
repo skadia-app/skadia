@@ -173,18 +173,12 @@ func validateURLTemplate(tpl string, hosts hostCheck, requireHTTPS bool) error {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return fmt.Errorf("url_template scheme must be https, got %q", u.Scheme)
 	}
-	return hosts(u.Hostname())
-}
-
-// blockPrivateIPLiteral rejects RFC1918, loopback, link-local, and ULA addresses
-// when the hostname is an IP literal. Returns nil for hostnames — DNS resolution
-// is handled by blockPrivateHost.
-func blockPrivateIPLiteral(host string) error {
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	if ip == nil {
-		return nil // hostname, not an IP literal
+	// Without a host here, browsers take one from what follows
+	// (https:///10.0.0.1/... loads from 10.0.0.1), so it must be explicit.
+	if u.Hostname() == "" {
+		return fmt.Errorf("url_template: %w", ErrInvalidHost)
 	}
-	return checkIPBlocked(ip)
+	return hosts(u.Hostname())
 }
 
 // checkIPBlocked returns the appropriate sentinel error for a private/loopback/
@@ -207,18 +201,34 @@ func checkIPBlocked(ip net.IP) error {
 }
 
 // blockPrivateHostLiteral applies the checks of blockPrivateHost that need no
-// DNS lookup: private IP literals and the blockedHostnames list.
+// DNS lookup, on the host as browsers read it (browserHost): blocked IP
+// addresses in any notation, localhost and names below it, and the
+// blockedHostnames list.
 func blockPrivateHostLiteral(host string) error {
-	if host == "" {
-		return nil
-	}
-	if err := blockPrivateIPLiteral(host); err != nil {
+	name, ip, err := browserHost(host)
+	switch {
+	case err != nil:
 		return err
+	case ip != nil:
+		return checkIPBlocked(ip)
+	case isLocalhostName(name):
+		return ErrBlockedHostname
 	}
-	if _, blocked := blockedHostnames[strings.ToLower(host)]; blocked {
+	if _, blocked := blockedHostnames[name]; blocked {
 		return ErrBlockedHostname
 	}
 	return nil
+}
+
+// lookupName returns the name to resolve for a host that passed
+// blockPrivateHostLiteral, or "" when there is nothing to resolve (no host,
+// or an IP address).
+func lookupName(host string) string {
+	name, ip, err := browserHost(host)
+	if err != nil || ip != nil {
+		return ""
+	}
+	return name
 }
 
 // blockPrivateHost is the SSRF gatekeeper used by both validators when
@@ -234,11 +244,12 @@ func blockPrivateHost(ctx context.Context, host string, lookup HostLookup) error
 	if err := blockPrivateHostLiteral(host); err != nil {
 		return err
 	}
-	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
-		// Empty or pure IP literal — already checked above.
+	name := lookupName(host)
+	if name == "" {
+		// No host, or an IP address — already checked above.
 		return nil
 	}
-	return blockResolvedHost(ctx, host, lookup)
+	return blockResolvedHost(ctx, name, lookup)
 }
 
 // HostLookup resolves a host name to its addresses; nil means the system
@@ -328,7 +339,7 @@ func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return ErrStyleURLInvalid
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" {
 		return ErrStyleURLInvalid
 	}
 	return hosts(u.Hostname())
