@@ -140,6 +140,27 @@ func baseEntries() []testEntry {
 	}
 }
 
+func TestBilingualName(t *testing.T) {
+	data := strings.Replace(string(testIndex(t, baseEntries()...)), "ALPLAND/NORTH", "Nørd<br /> (North &amp; West)", 1)
+	entries, err := parseIndex([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, _, err := build(entries, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cat {
+		if c.ID == "alpland-north" {
+			if c.Name != "Nørd (North & West)" || c.Label != c.Name || c.Parent != "alpland" || c.PBFURL != "https://example.test/alpland/north-latest.osm.pbf" {
+				t.Fatalf("bilingual entry = %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("missing subdivision")
+}
+
 func TestBuildClassifies(t *testing.T) {
 	entries, err := parseIndex(testIndex(t, baseEntries()...))
 	if err != nil {

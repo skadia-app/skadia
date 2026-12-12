@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"regexp"
 	"slices"
 	"sort"
@@ -151,6 +152,14 @@ type report struct {
 	UnusedOverrides []string
 }
 
+// Upstream sometimes separates a local name and a translation with a
+// line break. Keep both as searchable text, including in retained entries.
+var nameTag = regexp.MustCompile(`</?[A-Za-z][^>]*>`)
+
+func plainName(name string) string {
+	return strings.Join(strings.Fields(nameTag.ReplaceAllString(html.UnescapeString(name), " ")), " ")
+}
+
 // parseIndex reads the index entries and derives the ids. It fails on an
 // invalid id, an id starting with "area-", an id collision and an entry
 // without pbf URL or geometry.
@@ -191,7 +200,7 @@ func parseIndex(data []byte) ([]*upstream, error) {
 			return nil, fmt.Errorf("entry %q has an empty geometry", p.ID)
 		}
 		out = append(out, &upstream{
-			ID: id, UpstreamID: p.ID, Name: p.Name,
+			ID: id, UpstreamID: p.ID, Name: plainName(p.Name),
 			Parent: strings.ReplaceAll(p.Parent, "/", "-"),
 			ISO:    p.ISO, PBFURL: p.URLs.PBF, UpdatesURL: p.URLs.Updates, Geometry: g,
 		})
@@ -518,7 +527,7 @@ func keepVanished(out, previous []catalogEntry, notOffered map[string]bool) ([]c
 			return nil, nil, fmt.Errorf("entry %q of the previous catalogue is now offered under a legacy id: keep it as a legacy entry instead", p.ID)
 		}
 		out = append(out, catalogEntry{
-			ID: p.ID, Name: p.Name, Label: p.Label, Parent: p.Parent, Continent: p.Continent,
+			ID: p.ID, Name: plainName(p.Name), Label: plainName(p.Label), Parent: p.Parent, Continent: p.Continent,
 			Class: p.Class, ISO: slices.Clone(p.ISO), PBFURL: p.PBFURL, BBox: p.BBox,
 			SizeMB: p.SizeMB, SourceMissing: true,
 		})
