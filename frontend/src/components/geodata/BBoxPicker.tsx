@@ -23,7 +23,7 @@ export interface BBoxPickerProps {
   /** Current rectangle; null while none is drawn or the fields are incomplete. */
   value: BBox | null
   /**
-   * Called with every rectangle the user finishes (drawing, resizing, or four
+   * Called with every rectangle the user finishes (drawing, moving, resizing, or four
    * parseable fields), also when it breaks a constraint: check it with
    * `validateBBox` before submitting. Null when the fields are incomplete or
    * not numbers.
@@ -189,6 +189,19 @@ function spanned(a: [number, number], b: [number, number]): BBox {
     min_lat: Math.min(lat1, lat2),
     max_lon: Math.max(lon1, lon2),
     max_lat: Math.max(lat1, lat2),
+  }
+}
+
+// Translate the original edges by one common offset per axis. Rounding
+// each edge separately could change the size of a hand-entered rectangle.
+function translateBBox(b: BBox, dx: number, dy: number): BBox {
+  const x = Math.max(-BBOX_MAX_LON - b.min_lon, Math.min(BBOX_MAX_LON - b.max_lon, dx))
+  const y = Math.max(-BBOX_MAX_LAT - b.min_lat, Math.min(BBOX_MAX_LAT - b.max_lat, dy))
+  return {
+    min_lon: clamp(roundTo(b.min_lon + x, 12), BBOX_MAX_LON),
+    max_lon: clamp(roundTo(b.max_lon + x, 12), BBOX_MAX_LON),
+    min_lat: clamp(roundTo(b.min_lat + y, 12), BBOX_MAX_LAT),
+    max_lat: clamp(roundTo(b.max_lat + y, 12), BBOX_MAX_LAT),
   }
 }
 
@@ -363,6 +376,8 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   const valueRef = useRef(value)
   const areasRef = useRef(areas)
   const disabledRef = useRef(disabled)
+  const maxSqDegRef = useRef(maxSqDeg)
+  const cancelDragRef = useRef<(() => void) | null>(null)
   const drawModeRef = useRef(drawMode)
   const emitRef = useRef(emit)
   // Rectangle the map was last fitted to or drawn as: typing the same one again does not move the map.
@@ -371,6 +386,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   valueRef.current = value
   areasRef.current = areas
   disabledRef.current = disabled
+  maxSqDegRef.current = maxSqDeg
   drawModeRef.current = drawMode
   emitRef.current = emit
   setDraftsFromMapRef.current = (b: BBox | null) => setDrafts(toDrafts(b, locale))
@@ -459,55 +475,76 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
     map.on('style.load', addOverlays)
     map.on('load', addOverlays)
 
-    // ── Drag: drawing a new rectangle or moving one corner ──────────────────
-    // `anchor` is the fixed corner; the pointer gives the opposite one.
-    let drag: { anchor: [number, number]; current: BBox | null } | null = null
+    // Draw and resize use the fixed corner as their anchor. Moving uses the
+    // grabbed point and original edges, never an accumulated screen delta.
+    let drag: { anchor: [number, number]; moving?: BBox; current: BBox | null } | null = null
     const setCursor = (c: string) => {
       const canvas = map.getCanvas?.()
       if (canvas) canvas.style.cursor = c
     }
-
-    const startDrag = (anchor: [number, number]) => {
-      drag = { anchor, current: null }
-      map.dragPan.disable()
-      window.addEventListener('mouseup', onWindowUp)
-    }
-    const moveDrag = (lngLat: { lng: number; lat: number }) => {
-      if (!drag) return
-      const b = spanned(drag.anchor, [lngLat.lng, lngLat.lat])
-      drag.current = b
+    const show = (b: BBox | null) => {
       setData(map, SRC_SELECTION, selectionData(b))
-      setData(map, SRC_HANDLES, handleData(b, true))
+      setData(map, SRC_HANDLES, handleData(b, !disabledRef.current))
       setDraftsFromMapRef.current(b)
     }
-    const endDrag = () => {
-      if (!drag) return
-      const b = drag.current
+    const startDrag = (anchor: [number, number], moving?: BBox) => {
+      drag = { anchor, moving, current: null }
+      map.dragPan.disable()
+      if (moving) setCursor('move')
+      window.addEventListener('mouseup', endDrag)
+      window.addEventListener('blur', cancelDrag)
+      window.addEventListener('keydown', escapeDrag, true)
+    }
+    function detachDrag() {
       drag = null
-      window.removeEventListener('mouseup', onWindowUp)
-      const spans = b !== null && b.min_lon < b.max_lon && b.min_lat < b.max_lat
-      if (spans) {
+      window.removeEventListener('mouseup', endDrag)
+      window.removeEventListener('blur', cancelDrag)
+      window.removeEventListener('keydown', escapeDrag, true)
+    }
+    function escapeDrag(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      e.preventDefault()
+      cancelDrag()
+    }
+    function cancelDrag() {
+      if (!drag) return
+      detachDrag()
+      show(valueRef.current)
+      setDrawMode(false)
+      map.dragPan.enable()
+      setCursor('')
+    }
+    cancelDragRef.current = cancelDrag
+    function endDrag() {
+      if (!drag) return
+      const { moving, current: b } = drag
+      if (disabledRef.current || (moving && b && validateBBox(b, maxSqDegRef.current))) {
+        cancelDrag()
+        return
+      }
+      detachDrag()
+      if (b && b.min_lon < b.max_lon && b.min_lat < b.max_lat) {
         lastFittedRef.current = b
         emitRef.current(b)
-        // A finished rectangle ends draw mode and gives panning back.
         setDrawMode(false)
         map.dragPan.enable()
         setCursor('')
         return
       }
       // A click without dragging leaves the previous rectangle in place.
-      const prev = valueRef.current
-      setData(map, SRC_SELECTION, selectionData(prev))
-      setData(map, SRC_HANDLES, handleData(prev, true))
-      setDraftsFromMapRef.current(prev)
-      // Draw mode keeps panning off until the toggle is switched off.
+      show(valueRef.current)
       if (!drawModeRef.current) map.dragPan.enable()
     }
-    function onWindowUp() {
-      endDrag()
-    }
-
-    const onDown = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+    type DragEvent = maplibregl.MapMouseEvent | maplibregl.MapTouchEvent
+    const primary = (e: DragEvent) =>
+      !e.originalEvent ||
+      ('touches' in e.originalEvent ? e.originalEvent.touches.length === 1 : e.originalEvent.button === 0)
+    const onDown = (e: DragEvent) => {
+      if (!primary(e)) {
+        if (drag && 'touches' in e.originalEvent) cancelDrag()
+        return
+      }
       if (disabledRef.current || !drawModeRef.current || drag) return
       e.preventDefault()
       startDrag([e.lngLat.lng, e.lngLat.lat])
@@ -515,26 +552,56 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
     const onHandleDown = (e: maplibregl.MapLayerMouseEvent | maplibregl.MapLayerTouchEvent) => {
       const corner = e.features?.[0]?.properties?.corner
       const b = valueRef.current
-      if (disabledRef.current || drawModeRef.current || drag || !b || !isCorner(corner)) return
+      if (disabledRef.current || drawModeRef.current || drag || !b || !isCorner(corner) || !primary(e)) return
       e.preventDefault()
       startDrag(cornerPoint(b, OPPOSITE[corner]))
     }
-    const onMove = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => moveDrag(e.lngLat)
+    const onInteriorDown = (e: DragEvent) => {
+      const b = valueRef.current
+      if (
+        disabledRef.current ||
+        drawModeRef.current ||
+        drag ||
+        !b ||
+        !primary(e) ||
+        validateBBox(b, maxSqDegRef.current)
+      )
+        return
+      e.preventDefault()
+      startDrag([e.lngLat.lng, e.lngLat.lat], b)
+    }
+    const onMove = (e: DragEvent) => {
+      if (!drag) return
+      if (e.originalEvent && 'touches' in e.originalEvent && e.originalEvent.touches.length !== 1) {
+        cancelDrag()
+        return
+      }
+      const { lng, lat } = e.lngLat
+      const { anchor, moving } = drag
+      drag.current = moving ? translateBBox(moving, lng - anchor[0], lat - anchor[1]) : spanned(anchor, [lng, lat])
+      show(drag.current)
+    }
 
     map.on('mousedown', onDown)
     map.on('touchstart', onDown)
+    // The handle listener claims the drag first where the layers overlap.
     map.on('mousedown', LAYER_HANDLES, onHandleDown)
     map.on('touchstart', LAYER_HANDLES, onHandleDown)
+    map.on('mousedown', LAYER_SELECTION_FILL, onInteriorDown)
+    map.on('touchstart', LAYER_SELECTION_FILL, onInteriorDown)
     map.on('mousemove', onMove)
     map.on('touchmove', onMove)
     map.on('mouseup', endDrag)
     map.on('touchend', endDrag)
-    map.on('mouseenter', LAYER_HANDLES, () => {
-      if (!disabledRef.current && !drawModeRef.current) setCursor('move')
-    })
-    map.on('mouseleave', LAYER_HANDLES, () => {
-      if (!drag) setCursor(drawModeRef.current ? 'crosshair' : '')
-    })
+    map.on('touchcancel', cancelDrag)
+    for (const layer of [LAYER_HANDLES, LAYER_SELECTION_FILL]) {
+      map.on('mouseenter', layer, () => {
+        if (!disabledRef.current && !drawModeRef.current) setCursor('move')
+      })
+      map.on('mouseleave', layer, () => {
+        if (!drag) setCursor(drawModeRef.current ? 'crosshair' : '')
+      })
+    }
     map.on('mousemove', LAYER_AREAS, (e: maplibregl.MapLayerMouseEvent) => {
       const label = e.features?.[0]?.properties?.label
       setHoveredArea(typeof label === 'string' ? label : null)
@@ -542,7 +609,8 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
     map.on('mouseleave', LAYER_AREAS, () => setHoveredArea(null))
 
     return () => {
-      window.removeEventListener('mouseup', onWindowUp)
+      detachDrag()
+      cancelDragRef.current = null
       map.remove()
       mapRef.current = null
     }
@@ -553,6 +621,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
     const map = mapRef.current
     if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
     appliedStyleKeyRef.current = resolvedStyleKey
+    cancelDragRef.current?.()
     map.setStyle(resolvedStyle)
   }, [resolvedStyle, resolvedStyleKey])
 
@@ -579,12 +648,16 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   }, [drawMode])
 
   useEffect(() => {
-    if (disabled) setDrawMode(false)
+    if (disabled) {
+      cancelDragRef.current?.()
+      setDrawMode(false)
+    }
   }, [disabled])
 
   // The map box changes size with fullscreen: the map takes the new size.
   const wasFullscreenRef = useRef(false)
   useEffect(() => {
+    cancelDragRef.current?.()
     mapRef.current?.resize()
     // The toggle takes the focus back when fullscreen ends (also after Escape).
     if (wasFullscreenRef.current && !fullscreen) fullscreenToggleRef.current?.focus()
@@ -695,12 +768,15 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
           <div className="absolute left-2 top-2 flex flex-col items-start gap-1">
             <button
               type="button"
-              onClick={() => setDrawMode(d => !d)}
+              onClick={() => {
+                cancelDragRef.current?.()
+                setDrawMode(!drawMode)
+              }}
               disabled={disabled}
               aria-pressed={drawMode}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 drawMode
-                  ? 'border-orange-500 bg-orange-500 text-white'
+                  ? 'border-accent-DEFAULT bg-accent-DEFAULT text-white'
                   : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
               }`}
             >
