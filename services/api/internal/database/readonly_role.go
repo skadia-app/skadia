@@ -4,28 +4,56 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 const readonlyPasswordPlaceholder = "skadia_readonly_password"
 
-func ReadonlyRolePasswordFromDSN(databaseURL string) (string, bool, error) {
+func restrictedConfig(databaseURL, base string) (*pgxpool.Config, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
-		return "", false, fmt.Errorf("parse readonly database config: %w", err)
+		return nil, fmt.Errorf("parse %s database config: %w", base, err)
 	}
-	if config.ConnConfig.User != "skadia_readonly" {
+	cfg := config.ConnConfig
+	if base == dbrole.Readonly && cfg.Password == readonlyPasswordPlaceholder {
+		return nil, fmt.Errorf("refusing to use placeholder password for the readonly role")
+	}
+	return config, nil
+}
+
+// Only provision a login from an explicit password. The driver also reads
+// ambient credentials (PGPASSWORD and password files) for connections.
+func explicitPassword(databaseURL string) string {
+	u, err := url.Parse(databaseURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return ""
+	}
+	if q := u.Query(); q.Has("password") {
+		return q.Get("password")
+	}
+	password, _ := u.User.Password()
+	return password
+}
+
+func restrictedPassword(databaseURL, base string) (string, bool, error) {
+	config, err := restrictedConfig(databaseURL, base)
+	if err != nil {
+		return "", false, err
+	}
+	cfg := config.ConnConfig
+	if cfg.Database == "" || cfg.User != base || cfg.Password == "" || cfg.Password != explicitPassword(databaseURL) {
 		return "", false, nil
 	}
-	if config.ConnConfig.Password == "" {
-		return "", false, nil
-	}
-	if config.ConnConfig.Password == readonlyPasswordPlaceholder {
-		return "", false, fmt.Errorf("refusing to use placeholder password for skadia_readonly")
-	}
-	return config.ConnConfig.Password, true, nil
+	return cfg.Password, true, nil
+}
+
+func ReadonlyRolePasswordFromDSN(databaseURL string) (string, bool, error) {
+	return restrictedPassword(databaseURL, dbrole.Readonly)
 }
 
 func IsReadonlyAuthError(err error) bool {
@@ -37,23 +65,6 @@ func IsReadonlyAuthError(err error) bool {
 }
 
 func (db *DB) EnsureReadonlyRolePassword(ctx context.Context, databaseURL string) error {
-	password, ok, err := ReadonlyRolePasswordFromDSN(databaseURL)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
-	}
-
-	var stmt string
-	if err := db.Pool.QueryRow(ctx,
-		`SELECT format('ALTER ROLE skadia_readonly WITH PASSWORD %L', $1::text)`,
-		password,
-	).Scan(&stmt); err != nil {
-		return fmt.Errorf("render readonly role password update: %w", err)
-	}
-	if _, err := db.Pool.Exec(ctx, stmt); err != nil {
-		return fmt.Errorf("alter readonly role password: %w", err)
-	}
-	return nil
+	_, err := db.ensureRestrictedPassword(ctx, databaseURL, dbrole.Readonly)
+	return err
 }

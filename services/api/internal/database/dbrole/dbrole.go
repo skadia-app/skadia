@@ -10,3 +10,6 @@ const Tiles = "skadia_tiles"
 // SQLAgent is the least-privilege NOLOGIN role used via SET LOCAL ROLE by the
 // SQL Agent (run_sql) with SELECT grants restricted to the exact TableWhitelist.
 const SQLAgent = "skadia_sql_agent"
+
+// Readonly is the read-only login used for agent queries.
+const Readonly = "skadia_readonly"
