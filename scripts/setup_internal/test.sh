@@ -2176,6 +2176,13 @@ ENV
     assert_contains "REGISTRATION_MODE=open without SMTP" "$tmp/out"
 }
 
+test_proxy_static_config_takes_acme_email_from_env() {
+    # Traefik reads its static configuration from one source only: a mounted
+    # traefik.yml would silently replace the flags, including the .env address.
+    assert_contains '- --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-}' "$ROOT/docker-compose.yml"
+    assert_not_contains ':/etc/traefik/traefik.yml' "$ROOT/docker-compose.yml"
+}
+
 test_compose_server_lan_http_mode_uses_plain_http_proxy() {
     local tmp
     tmp="$(new_fixture)"
@@ -2672,5 +2679,6 @@ test_external_s3_interactive_prompts_for_settings
 test_garage_selection_defaults_offline_map_bucket
 test_ml_prompt_no_longer_claims_s3_requirement
 test_setup_warns_when_legacy_litellm_config_exists
+test_proxy_static_config_takes_acme_email_from_env
 
 echo "setup internal tests passed"
