@@ -76,6 +76,13 @@ type DeviceUpsert struct {
 	SeenAt          time.Time
 }
 
+// IsExportedRecorder identifies the generic FIT recorder with an unknown
+// product. Its serial identifies the exporting app, so a recorder should
+// be matched by its resolved model name, including on backup restore.
+func IsExportedRecorder(deviceType string, manufacturerID, productID int) bool {
+	return deviceType == "recorder" && manufacturerID == 255 && productID == 65535
+}
+
 // DeviceUpdate is the PATCH request body for updating a device (e.g. custom name).
 type DeviceUpdate struct {
 	CustomName *string `json:"custom_name"`
