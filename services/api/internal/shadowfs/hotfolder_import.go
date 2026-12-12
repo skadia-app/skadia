@@ -9,7 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-// GuardHotfolderImports coordinates startup scans and file events across API
+// GuardHotfolderImports coordinates folder scans and file events across API
 // instances. The importer owns both source removal and the decision to retain
 // a file for a later retry. Hold the claim until it has finished both.
 func GuardHotfolderImports(ctx context.Context, db *database.DB, importFile func(context.Context, string, string) error) func(string, string) error {
