@@ -43,10 +43,10 @@ func TestMigration_OfflineMapStore_TablesAndPrivileges(t *testing.T) {
 		}
 		var roAny bool
 		if err := pool.QueryRow(ctx, `
-			SELECT has_table_privilege('skadia_readonly', $1, 'SELECT')
-			    OR has_table_privilege('skadia_readonly', $1, 'INSERT')
-			    OR has_table_privilege('skadia_readonly', $1, 'UPDATE')
-			    OR has_table_privilege('skadia_readonly', $1, 'DELETE')`, table).Scan(&roAny); err != nil {
+			SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'SELECT')
+			    OR has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'INSERT')
+			    OR has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'UPDATE')
+			    OR has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'DELETE')`, table).Scan(&roAny); err != nil {
 			t.Fatalf("query readonly privilege for %s: %v", table, err)
 		}
 		if roAny {

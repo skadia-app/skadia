@@ -172,7 +172,7 @@ func TestMigration_ActivityDerivedRecomputeQueue_ReadonlyIsolation(t *testing.T)
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, f.userA); err != nil {
 		t.Fatalf("set current_user_id: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `SET LOCAL ROLE skadia_readonly`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_readonly'), true)`); err != nil {
 		t.Fatalf("set role skadia_readonly: %v", err)
 	}
 	rows, err := tx.Query(ctx, `

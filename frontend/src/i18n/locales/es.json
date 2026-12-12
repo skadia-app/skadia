@@ -299,6 +299,8 @@
     "downButton": "Bajar",
     "systemBadge": "Sistema",
     "disabledBadge": "Desactivado",
+    "httpsBadge": "Necesita una dirección https",
+    "httpsBadgeTitle": "El navegador no carga esta capa por http. Cambia su dirección a https:// para que vuelva a mostrarse.",
     "capWarning": "Capacidad no cumplida",
     "modalAddTitle": "Añadir layer",
     "modalEditTitle": "Editar layer",
@@ -332,7 +334,8 @@
       "sortSaved": "Orden guardado",
       "outdated": "Obsoleto - recarga e inténtalo de nuevo.",
       "fieldImmutable": "Estos campos no se pueden cambiar después de crear el layer",
-      "privateAddress": "Las direcciones privadas no están permitidas"
+      "privateAddress": "Las direcciones privadas no están permitidas",
+      "httpsRequired": "La dirección debe empezar por https://"
     },
     "systemVisibility": {
       "title": "Visibilidad de layers del sistema",
@@ -6310,6 +6313,19 @@
       "fileHint": "PDF, JPG, PNG - máx. 10 MB",
       "previewUnavailable": "Vista previa no disponible",
       "print": "Imprimir",
+      "printFailed": "No se pudo imprimir",
+      "printPreparing": "Preparando la impresión ({{done}}/{{total}})",
+      "printPrepared": "Impresión preparada",
+      "printCancel": "Cancelar la preparación de la impresión",
+      "printCancelled": "Preparación de la impresión cancelada",
+      "printFailedHint": "Descarga el documento e imprímelo con un programa de tu dispositivo.",
+      "printLargeConfirm": "Imprimir de todos modos",
+      "printLargeHint": "Para documentos largos es mejor descargar el archivo e imprimirlo con un programa de tu dispositivo.",
+      "printLargeMessage_one": "Este documento tiene {{count}} página. Prepararlo para imprimir tarda un rato, necesita mucha memoria e imprime las páginas con menor resolución.",
+      "printLargeMessage_other": "Este documento tiene {{count}} páginas. Prepararlo para imprimir tarda un rato, necesita mucha memoria e imprime las páginas con menor resolución.",
+      "printLargeTitle": "¿Imprimir un documento largo?",
+      "printNotStarted": "El navegador no ha abierto el cuadro de diálogo de impresión.",
+      "printNow": "Imprimir ahora",
       "resizePreview": "Cambiar ancho de vista previa",
       "title": "Documentos",
       "titleOptional": "Título (opcional)",
@@ -6830,6 +6846,7 @@
         "updated": "Capa guardada",
         "deleted": "Capa eliminada",
         "privateIp": "Las direcciones privadas no están permitidas",
+        "httpsRequired": "La dirección debe empezar por https://",
         "duplicate": "El nombre ya está en uso",
         "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
         "limitReached": "Límite alcanzado ({{used}} de {{max}})",
@@ -6839,7 +6856,9 @@
         "base": "Mapa",
         "overlay": "Superposición",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Necesita una dirección https",
+        "httpsRequiredTitle": "El navegador no carga esta capa por http. Cambia su dirección a https:// para que vuelva a mostrarse."
       }
     },
     "geoTagsList": {

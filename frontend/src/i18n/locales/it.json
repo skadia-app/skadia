@@ -299,6 +299,8 @@
     "downButton": "Sposta giù",
     "systemBadge": "Sistema",
     "disabledBadge": "Disattivato",
+    "httpsBadge": "Serve un indirizzo https",
+    "httpsBadgeTitle": "Il browser non carica questo layer via http. Cambia il suo indirizzo in https:// per mostrarlo di nuovo.",
     "capWarning": "Capacità non soddisfatta",
     "modalAddTitle": "Aggiungi layer",
     "modalEditTitle": "Modifica layer",
@@ -332,7 +334,8 @@
       "sortSaved": "Ordine salvato",
       "outdated": "Obsoleto - ricarica e riprova.",
       "fieldImmutable": "Questi campi non possono essere modificati dopo la creazione",
-      "privateAddress": "Gli indirizzi privati non sono consentiti"
+      "privateAddress": "Gli indirizzi privati non sono consentiti",
+      "httpsRequired": "L'indirizzo deve iniziare con https://"
     },
     "systemVisibility": {
       "title": "Visibilità layer di sistema",
@@ -6310,6 +6313,19 @@
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Anteprima non disponibile",
       "print": "Stampa",
+      "printFailed": "Stampa non riuscita",
+      "printPreparing": "Preparazione della stampa ({{done}}/{{total}})",
+      "printPrepared": "Stampa preparata",
+      "printCancel": "Annulla la preparazione della stampa",
+      "printCancelled": "Preparazione della stampa annullata",
+      "printFailedHint": "Scarica il documento e stampalo con un programma del tuo dispositivo.",
+      "printLargeConfirm": "Stampa comunque",
+      "printLargeHint": "Per i documenti lunghi è meglio scaricare il file e stamparlo con un programma del tuo dispositivo.",
+      "printLargeMessage_one": "Questo documento ha {{count}} pagina. La preparazione per la stampa richiede tempo e molta memoria, e le pagine vengono stampate a risoluzione ridotta.",
+      "printLargeMessage_other": "Questo documento ha {{count}} pagine. La preparazione per la stampa richiede tempo e molta memoria, e le pagine vengono stampate a risoluzione ridotta.",
+      "printLargeTitle": "Stampare un documento lungo?",
+      "printNotStarted": "Il browser non ha aperto la finestra di stampa.",
+      "printNow": "Stampa ora",
       "resizePreview": "Ridimensiona anteprima",
       "title": "Documenti",
       "titleOptional": "Titolo (opzionale)",
@@ -6830,6 +6846,7 @@
         "updated": "Layer salvato",
         "deleted": "Layer eliminato",
         "privateIp": "Gli indirizzi privati non sono consentiti",
+        "httpsRequired": "L'indirizzo deve iniziare con https://",
         "duplicate": "Nome già in uso",
         "fieldImmutable": "Questi campi non possono più essere modificati dopo la creazione",
         "limitReached": "Limite raggiunto ({{used}} di {{max}})",
@@ -6839,7 +6856,9 @@
         "base": "Mappa",
         "overlay": "Overlay",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Serve un indirizzo https",
+        "httpsRequiredTitle": "Il browser non carica questo layer via http. Cambia il suo indirizzo in https:// per mostrarlo di nuovo."
       }
     },
     "geoTagsList": {

@@ -90,7 +90,7 @@ migrations_fingerprint_for_root() {
 		cd "$repo_root" || exit
 		find services/api/internal/migrate \
       \( -name '*.up.sql' -o -name '*.down.sql' \
-      -o -name 'migrate.go' -o -name 'migrations.go' \
+      -o -name 'migrate.go' -o -name 'migrations.go' -o -name 'role_bootstrap.go' -o -name 'role_bootstrap_test.go' \
       -o -name 'migration_*_test.go' \) -print0 \
       | LC_ALL=C sort -z \
       | while IFS= read -r -d '' f; do
@@ -140,6 +140,33 @@ SELECT format('COMMENT ON DATABASE %I IS %L', :'db',
 SQL
 }
 
+# DROP DATABASE leaves its login roles in the cluster. Capture the exact
+# scoped role OIDs before dropping, requiring a local object dependency and
+# the migration marker. No role is removed when DROP DATABASE fails.
+drop_test_database() {
+  local db="$1"
+  psql_admin --set=db="$db" --set=VERBOSITY="${2:-default}" <<'SQL'
+WITH target AS (
+  SELECT oid, CASE WHEN datname::text COLLATE "C" ~ '^[a-z0-9][a-z0-9_]{0,45}$'
+      THEN '_' || datname
+      ELSE '__' || left(encode(sha256(convert_to(datname::text, 'UTF8')), 'hex'), 40)
+    END AS suffix
+  FROM pg_database WHERE datname = :'db'
+)
+SELECT coalesce(array_agg(r.oid), '{}'::oid[]) AS scoped_roles
+FROM target d JOIN pg_roles r
+  ON r.rolname IN ('skadia_readonly' || d.suffix, 'skadia_sql_agent' || d.suffix, 'skadia_tiles' || d.suffix)
+WHERE shobj_description(r.oid, 'pg_authid') = 'Skadia database role for ' || :'db'
+  AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+  AND EXISTS (SELECT FROM pg_shdepend s WHERE s.dbid = d.oid
+              AND s.refclassid = 'pg_authid'::regclass AND s.refobjid = r.oid) \gset
+DROP DATABASE IF EXISTS :"db";
+SELECT format('DROP ROLE %I', rolname) FROM pg_roles
+WHERE oid = ANY(:'scoped_roles'::oid[])
+  AND NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') \gexec
+SQL
+}
+
 cmd_ensure_locked() {
   local db fingerprint repo_root branch
   db="$(worktree_db_name)"
@@ -177,9 +204,7 @@ SELECT pg_terminate_backend(pid)
 FROM pg_stat_activity
 WHERE datname = :'db' AND pid <> pg_backend_pid();
 SQL
-  psql_admin --set=db="$db" <<'SQL'
-DROP DATABASE IF EXISTS :"db";
-SQL
+  drop_test_database "$db"
   psql_admin --set=db="$db" --set=owner="$SKADIA_TEST_PG_USER" <<'SQL'
 CREATE DATABASE :"db" OWNER :"owner";
 SQL
@@ -242,9 +267,7 @@ SELECT pg_terminate_backend(pid)
 FROM pg_stat_activity
 WHERE datname = :'db' AND pid <> pg_backend_pid();
 SQL
-  psql_admin --set=db="$db" <<'SQL' >/dev/null
-DROP DATABASE IF EXISTS :"db";
-SQL
+  drop_test_database "$db" >/dev/null
   echo "test_db.sh: dropped $db" >&2
 }
 # Minimum seconds between two automatic gc runs started by ensure/run.
@@ -399,10 +422,7 @@ WHERE datname = :'db' AND backend_type = 'client backend';
 SQL
 )" || return 1
   [ "$clients" = "0" ] || return 2
-  if ! err="$(psql_admin --set=VERBOSITY=sqlstate --set=db="$db" 2>&1 >/dev/null <<'SQL'
-DROP DATABASE IF EXISTS :"db";
-SQL
-)"; then
+  if ! err="$(drop_test_database "$db" sqlstate 2>&1 >/dev/null)"; then
     case "$err" in
       *55006*) return 2 ;;
     esac

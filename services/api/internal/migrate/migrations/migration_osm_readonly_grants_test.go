@@ -11,7 +11,7 @@ func TestMigration_OSMReadonlyGrants(t *testing.T) {
 
 	for _, table := range []string{"osm_pois", "osm_ways"} {
 		var allowed bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', $1, 'SELECT')`, table).Scan(&allowed); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'SELECT')`, table).Scan(&allowed); err != nil {
 			t.Fatalf("query readonly privilege for %s: %v", table, err)
 		}
 		if !allowed {

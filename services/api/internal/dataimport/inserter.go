@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ---------------------------------------------------------------------------
@@ -181,6 +183,12 @@ func (e *Engine) importTable(
 	rowIndex := 0
 	totalRows := 0
 	var recorderRefs map[string]bool
+	// Map layer addresses are checked with one checker per import, so each
+	// host is looked up once and a missing DNS does not delay every row.
+	var layerAddresses *model.LayerAddressChecker
+	if spec.Name == "user_map_layers" {
+		layerAddresses = model.NewLayerAddressChecker(ctx, e.lookupLayerHost)
+	}
 	for dec.More() {
 		var rawRow map[string]any
 		if err := dec.Decode(&rawRow); err != nil {
@@ -247,6 +255,19 @@ func (e *Engine) importTable(
 				return fmt.Errorf("remap recording device conditions: %w", err)
 			}
 		}
+		// rowWarnings are reported only when the row is actually inserted.
+		var rowWarnings []string
+		if spec.Name == "user_map_layers" {
+			var reason string
+			reason, rowWarnings = checkUserMapLayerImportRow(rawRow, layerAddresses)
+			if reason != "" {
+				result.EntitiesSkipped++
+				result.Warnings = append(result.Warnings,
+					fmt.Sprintf("table %s row %d: skipped (%s)", spec.Name, rowIndex, reason))
+				rowIndex++
+				continue
+			}
+		}
 		insertCols, geometryCols = augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
 		rowIDMap := idMap.Clone()
@@ -293,6 +314,10 @@ func (e *Engine) importTable(
 		case inserted:
 			result.EntitiesImported++
 			result.recordClearedRefs(spec.Name, localCleared)
+			for _, w := range rowWarnings {
+				result.Warnings = append(result.Warnings,
+					fmt.Sprintf("table %s row %d: %s", spec.Name, rowIndex, w))
+			}
 		case skipped:
 			result.EntitiesSkipped++
 		case skippedWithWarning:

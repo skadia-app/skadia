@@ -237,6 +237,20 @@ func (h *Handler) PatchUserMapLayer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// An address sent back unchanged is left out of the update instead of
+	// validated again (see dropUnchangedStoredURLs).
+	if patchHasLayerURL(patch) {
+		storedTemplate, storedStyle, err := h.DB.UserMapLayerURLs(r.Context(), uid, id)
+		switch {
+		case errors.Is(err, database.ErrNotFound):
+			httputil.WriteJSON(w, http.StatusNotFound, mapLayerErrBody("not_found", "map layer not found"))
+			return
+		case err != nil:
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
+			return
+		}
+		dropUnchangedStoredURLs(patch, storedTemplate, storedStyle)
+	}
 	// Validate url_template if present (private-IP block applies to user layers).
 	if v, ok := patch["url_template"].(string); ok {
 		if err := model.ValidateURLTemplate(v, true); err != nil {

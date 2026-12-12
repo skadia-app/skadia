@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/utils'
+import MarkdownContent from '@/components/MarkdownContent'
 import ToolCallCard from './ToolCallCard'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import ChatToolAutoConfirmed from './ChatToolAutoConfirmed'
@@ -223,7 +222,7 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
                     </div>
                   )}
                 <div className="prose prose-sm dark:prose-invert max-w-none">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{textOf(msg)}</ReactMarkdown>
+                  <MarkdownContent>{textOf(msg)}</MarkdownContent>
                   {msg.isStreaming && (
                     <span className="inline-block w-1 h-4 bg-current ml-0.5 animate-pulse align-bottom" />
                   )}

@@ -20,6 +20,7 @@ LABEL org.opencontainers.image.source="https://github.com/skadia-app/skadia"
 
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
 EXPOSE 80
 
 # Liveness probe via busybox wget (alpine ships it; no extra layer needed).

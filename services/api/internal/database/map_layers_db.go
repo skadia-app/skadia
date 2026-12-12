@@ -52,6 +52,18 @@ func (db *DB) ListMapLayers(ctx context.Context, includeDisabled bool) ([]model.
 	return scanMapLayers(rows)
 }
 
+// MapLayerURLs returns the url_template and style_url a map layer stores now
+// (nil when unset). Returns ErrNotFound when the id does not exist.
+func (db *DB) MapLayerURLs(ctx context.Context, id int64) (urlTemplate, styleURL *string, err error) {
+	err = db.Pool.QueryRow(ctx,
+		`SELECT url_template, style_url FROM map_layers WHERE id = $1`, id,
+	).Scan(&urlTemplate, &styleURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	return urlTemplate, styleURL, err
+}
+
 // InsertMapLayer inserts an admin-created layer. The caller controls is_system:
 // admin-created layers set it to true (they manage the system catalog).
 // On success, m.ID / m.CreatedAt / m.UpdatedAt are populated from RETURNING.
@@ -298,6 +310,19 @@ func (db *DB) ListUserMapLayers(ctx context.Context, userID string) ([]model.Use
 	}
 	defer rows.Close()
 	return scanUserMapLayers(rows)
+}
+
+// UserMapLayerURLs returns the url_template and style_url of a layer owned by
+// userID (nil when unset). Returns ErrNotFound when no row matches
+// (non-existent or belongs to a different user).
+func (db *DB) UserMapLayerURLs(ctx context.Context, userID string, id int64) (urlTemplate, styleURL *string, err error) {
+	err = db.Pool.QueryRow(ctx,
+		`SELECT url_template, style_url FROM user_map_layers WHERE user_id = $1 AND id = $2`, userID, id,
+	).Scan(&urlTemplate, &styleURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	return urlTemplate, styleURL, err
 }
 
 // InsertUserMapLayer enforces the per-user limit (checked inside the transaction)
