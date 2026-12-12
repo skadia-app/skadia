@@ -217,6 +217,11 @@ local import_pistes        = os.getenv("SKADIA_IMPORT_PISTES")        ~= nil
 local import_ferries       = os.getenv("SKADIA_IMPORT_FERRIES")       ~= nil
 local import_climbing      = os.getenv("SKADIA_IMPORT_CLIMBING")      ~= nil
 local import_routes        = os.getenv("SKADIA_IMPORT_ROUTES")        ~= nil
+-- Classes read by coverage and traffic estimation for ways and relations.
+local landuse_types = {
+    farmland=true, industrial=true, retail=true, commercial=true,
+    quarry=true, residential=true, military=true, landfill=true
+}
 local import_landuse      = os.getenv("SKADIA_IMPORT_LANDUSE")      ~= nil
 local import_railways     = os.getenv("SKADIA_IMPORT_RAILWAYS")     ~= nil
 local import_wind_turbines = os.getenv("SKADIA_IMPORT_WIND_TURBINES") ~= nil
@@ -912,11 +917,6 @@ function osm2pgsql.process_way(object)
 
     -- Landuse (geschlossene Wege → Polygone)
     if (import_all or import_landuse) then
-        local landuse_types = {
-            farmland=true, meadow=true, orchard=true, vineyard=true,
-            industrial=true, retail=true, commercial=true, quarry=true,
-            residential=true, military=true, landfill=true
-        }
         if tags.landuse and landuse_types[tags.landuse] and object.is_closed then
             tables.landuse:insert({
                 osm_id  = object.id,
@@ -1083,11 +1083,6 @@ function osm2pgsql.process_relation(object)
 
     -- Landuse als Multipolygon
     if (import_all or import_landuse) then
-        local landuse_types = {
-            farmland=true, meadow=true, orchard=true, vineyard=true,
-            industrial=true, retail=true, commercial=true, quarry=true,
-            residential=true, military=true, landfill=true
-        }
         if tags.type == 'multipolygon' and tags.landuse and landuse_types[tags.landuse] then
             local mp = object:as_multipolygon()
             if mp then

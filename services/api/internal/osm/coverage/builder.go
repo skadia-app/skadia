@@ -518,7 +518,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 	bbox := graphpkg.TileBBox(tileID)
 	env := tileBBoxToEnvelope(bbox)
 
-	q := fmt.Sprintf(`SELECT way_id, ST_AsBinary(geom), highway FROM osm_ways
+	q := fmt.Sprintf(`SELECT osm_id, ST_AsBinary(geom), highway FROM osm_ways
 		WHERE highway IS NOT NULL AND forest_pct IS NULL
 		AND ST_Intersects(ST_PointOnSurface(geom), %s)%s`, env, bboxClause)
 
@@ -529,7 +529,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 	defer rows.Close()
 
 	type wayResult struct {
-		wayID          int64
+		osmID          int64
 		forestPct      int
 		protectedArea  int
 		landuseClass   int
@@ -545,7 +545,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 		if len(batch) == 0 {
 			return nil
 		}
-		wayIDs := make([]int64, len(batch))
+		osmIDs := make([]int64, len(batch))
 		forests := make([]int16, len(batch))
 		protecteds := make([]int16, len(batch))
 		landuses := make([]int16, len(batch))
@@ -554,7 +554,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 		rivers := make([]int16, len(batch))
 		traffics := make([]int16, len(batch))
 		for i, r := range batch {
-			wayIDs[i] = r.wayID
+			osmIDs[i] = r.osmID
 			forests[i] = int16(r.forestPct)
 			protecteds[i] = int16(r.protectedArea)
 			landuses[i] = int16(r.landuseClass)
@@ -571,7 +571,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 			urbanization = v.urbanization,
 			river_proximity = v.river_proximity,
 			traffic_class = v.traffic_class
-			FROM (SELECT unnest($1::bigint[]) AS way_id,
+			FROM (SELECT unnest($1::bigint[]) AS osm_id,
 				unnest($2::smallint[]) AS forest_pct,
 				unnest($3::smallint[]) AS protected_area,
 				unnest($4::smallint[]) AS landuse_class,
@@ -579,8 +579,8 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 				unnest($6::smallint[]) AS urbanization,
 				unnest($7::smallint[]) AS river_proximity,
 				unnest($8::smallint[]) AS traffic_class
-			) v WHERE w.way_id = v.way_id`,
-			wayIDs, forests, protecteds, landuses, noises, urbans, rivers, traffics)
+			) v WHERE w.osm_id = v.osm_id`,
+			osmIDs, forests, protecteds, landuses, noises, urbans, rivers, traffics)
 		if err != nil {
 			return fmt.Errorf("batch update: %w", err)
 		}
@@ -589,10 +589,10 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 	}
 
 	for rows.Next() {
-		var wayID int64
+		var osmID int64
 		var wkbBytes []byte
 		var highway string
-		if err := rows.Scan(&wayID, &wkbBytes, &highway); err != nil {
+		if err := rows.Scan(&osmID, &wkbBytes, &highway); err != nil {
 			return err
 		}
 		geom, err := wkb.Unmarshal(wkbBytes)
@@ -638,7 +638,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 		forestPct := PctNonZero(forestSamples)
 		landuseClass := Mode(landuseSamples)
 
-		// landuse_class derivation (moved from EnrichLanduseClass)
+		// landuse_class derivation
 		if forestPct >= 60 && landuseClass == 0 {
 			landuseClass = 1
 		}
@@ -647,7 +647,7 @@ func enrichWaysFromGrids(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 		}
 
 		batch = append(batch, wayResult{
-			wayID:          wayID,
+			osmID:          osmID,
 			forestPct:      forestPct,
 			protectedArea:  WeightedAvg(protectedSamples),
 			landuseClass:   landuseClass,

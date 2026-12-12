@@ -54,12 +54,11 @@ type RequiredIndex struct {
 // purpose: no query filters by these columns.
 var requiredIndexes = []RequiredIndex{
 	// osm_ways: geometry (routing graph tiles, enrichment), unique osm_id
-	// (ON CONFLICT (osm_id) of the region merge), way_id (enrichment
-	// updates), name trigram (street search, similar names), lower-case
+	// (ON CONFLICT (osm_id) of the region merge and coverage writes),
+	// name trigram (street search, similar names), lower-case
 	// name (street search, exact and prefix matches).
 	{Name: "osm_ways_geom_idx", Table: "osm_ways", Body: "USING gist (geom)"},
 	{Name: "idx_osm_ways_osm_id", Table: "osm_ways", Unique: true, Body: "USING btree (osm_id)"},
-	{Name: "idx_osm_ways_way_id", Table: "osm_ways", Body: "USING btree (way_id)"},
 	{Name: "idx_osm_ways_name_trgm", Table: "osm_ways", Body: "USING gin (name gin_trgm_ops) WHERE (name IS NOT NULL)"},
 	{Name: "idx_osm_ways_name_lower", Table: "osm_ways", Body: `USING btree (lower(name) COLLATE "C", name, osm_id) WHERE (name IS NOT NULL)`},
 
@@ -105,7 +104,6 @@ var requiredIndexes = []RequiredIndex{
 	{Name: "idx_osm_glaciers_region", Table: "osm_glaciers", Body: "USING btree (source_region)"},
 
 	{Name: "idx_osm_landuse_geom", Table: "osm_landuse", Body: "USING gist (geom)"},
-	{Name: "idx_osm_landuse_coverage_geom", Table: "osm_landuse", Body: "USING gist (geom) WHERE (landuse = ANY (ARRAY['farmland'::text, 'residential'::text, 'industrial'::text, 'commercial'::text, 'quarry'::text, 'military'::text, 'landfill'::text]))"},
 	{Name: "idx_osm_landuse_type", Table: "osm_landuse", Body: "USING btree (landuse)"},
 	{Name: "idx_osm_landuse_region", Table: "osm_landuse", Body: "USING btree (source_region)"},
 
