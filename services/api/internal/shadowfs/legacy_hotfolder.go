@@ -21,57 +21,30 @@ import (
 // or an error if the file could not be imported.
 type FileCallback func(filePath string) error
 
-// Watcher monitors a hotfolder directory for new files.
+// Watcher handles the file events of one hotfolder directory. The events come
+// from the WatcherManager's shared file watch (see sharedWatch).
 type Watcher struct {
 	dir       string
 	callback  FileCallback
-	watcher   *fsnotify.Watcher
 	debounce  time.Duration
-	stopCh    chan struct{}
+	stopCh    chan struct{} // closed when the account's watch ends
 	wg        sync.WaitGroup
 	processWg sync.WaitGroup // tracks in-flight processFile goroutines
+
+	mu        sync.Mutex
+	pending   map[string]*pendingEntry
+	scanning  bool // a scan goroutine is running
+	scanAgain bool // scan once more when the running scan ends
 }
 
-// NewWatcher creates a new hotfolder watcher.
-func NewWatcher(dir string, callback FileCallback) *Watcher {
+func newWatcher(dir string, callback FileCallback) *Watcher {
 	return &Watcher{
 		dir:      dir,
 		callback: callback,
 		debounce: 500 * time.Millisecond,
 		stopCh:   make(chan struct{}),
+		pending:  make(map[string]*pendingEntry),
 	}
-}
-
-// Start begins watching the hotfolder directory.
-func (w *Watcher) Start() error {
-	if err := EnsureDir(w.dir); err != nil {
-		return err
-	}
-
-	fsw, err := fsnotify.NewWatcher()
-	if err != nil {
-		return err
-	}
-	w.watcher = fsw
-
-	if err := fsw.Add(w.dir); err != nil {
-		fsw.Close()
-		return err
-	}
-
-	w.wg.Go(func() { w.loop() })
-
-	// Scan for files already present (dropped while server was down).
-	w.wg.Go(func() { w.scanExisting() })
-
-	slog.Info("hotfolder watcher started", "dir", w.dir)
-	return nil
-}
-
-// Stop gracefully stops the watcher.
-func (w *Watcher) Stop() {
-	close(w.stopCh)
-	w.drain()
 }
 
 // pendingEntry tracks an in-flight debounce timer with pointer identity so we
@@ -80,81 +53,58 @@ type pendingEntry struct {
 	timer *time.Timer
 }
 
-func (w *Watcher) loop() {
-	pending := make(map[string]*pendingEntry)
-	var mu sync.Mutex
-
-	// Either channel can close during Stop. Invalidate timer entries on every
-	// exit so callbacks already queued cannot start work after Stop returns.
-	defer func() {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, e := range pending {
-			e.timer.Stop()
-		}
-		clear(pending)
-	}()
-	for {
-		select {
-		case <-w.stopCh:
-			return
-
-		case evt, ok := <-w.watcher.Events:
-			if !ok {
-				return
-			}
-
-			// Only watch for Create and Write events
-			if evt.Op&(fsnotify.Create|fsnotify.Write) == 0 {
-				continue
-			}
-
-			// Skip directories, dotfiles, and .meta files
-			name := filepath.Base(evt.Name)
-			if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".meta") {
-				continue
-			}
-
-			// Check it's a supported activity file type (including .gz variants)
-			if !isValidActivityExt(name) {
-				continue
-			}
-
-			// Stop any previous timer for this path and create a fresh entry.
-			// Using pointer identity (entry vs. pending[filePath]) prevents the
-			// race where a just-fired AfterFunc goroutine processes a file that
-			// was superseded by a newer write event.
-			mu.Lock()
-			if old, exists := pending[evt.Name]; exists {
-				old.timer.Stop()
-				delete(pending, evt.Name)
-			}
-			filePath := evt.Name
-			entry := &pendingEntry{}
-			pending[filePath] = entry
-			entry.timer = time.AfterFunc(w.debounce, func() {
-				mu.Lock()
-				if pending[filePath] != entry {
-					// Superseded by a newer event — skip.
-					mu.Unlock()
-					return
-				}
-				delete(pending, filePath)
-				// Add to processWg inside the lock to prevent race with Stop().
-				w.processWg.Add(1)
-				mu.Unlock()
-				defer w.processWg.Done()
-				w.processFile(filePath)
-			})
-			mu.Unlock()
-
-		case err, ok := <-w.watcher.Errors:
-			if !ok {
-				return
-			}
-			slog.Error("hotfolder watcher error", "error", err)
-		}
+// handleEvent debounces a file event. It never blocks on an import, so the
+// shared dispatcher can serve the next account at once.
+func (w *Watcher) handleEvent(evt fsnotify.Event) {
+	// Only watch for Create and Write events
+	if evt.Op&(fsnotify.Create|fsnotify.Write) == 0 {
+		return
 	}
+
+	// Skip directories, dotfiles, and .meta files
+	name := filepath.Base(evt.Name)
+	if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".meta") {
+		return
+	}
+
+	// Check it's a supported activity file type (including .gz variants)
+	if !isValidActivityExt(name) {
+		return
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// stopCh closes before drain clears the timers under mu, so a stopped
+	// watcher never arms a new one.
+	if isClosed(w.stopCh) {
+		return
+	}
+
+	// Stop any previous timer for this path and create a fresh entry.
+	// Using pointer identity (entry vs. pending[filePath]) prevents the
+	// race where a just-fired AfterFunc goroutine processes a file that
+	// was superseded by a newer write event.
+	if old, exists := w.pending[evt.Name]; exists {
+		old.timer.Stop()
+		delete(w.pending, evt.Name)
+	}
+	filePath := evt.Name
+	entry := &pendingEntry{}
+	w.pending[filePath] = entry
+	entry.timer = time.AfterFunc(w.debounce, func() {
+		w.mu.Lock()
+		if w.pending[filePath] != entry {
+			// Superseded by a newer event or stopped — skip.
+			w.mu.Unlock()
+			return
+		}
+		delete(w.pending, filePath)
+		// Add to processWg inside the lock to prevent race with drain.
+		w.processWg.Add(1)
+		w.mu.Unlock()
+		defer w.processWg.Done()
+		w.processFile(filePath)
+	})
 }
 
 func (w *Watcher) processFile(filePath string) {
@@ -174,48 +124,62 @@ func (w *Watcher) processFile(filePath string) {
 	slog.Info("hotfolder: import succeeded", "path", filePath)
 }
 
-// scanExisting processes any files already present in the hotfolder directory
-// when the watcher starts. This handles files dropped while the server was down
-// and error files left from previous runs.
-// Files are processed sequentially to avoid overwhelming DB/S3 on startup.
-func (w *Watcher) scanExisting() {
-	root, err := os.OpenRoot(w.dir)
+// readActivityEntries lists the hotfolder directory without following a
+// directory symlink out of it.
+func readActivityEntries(dir string) ([]os.DirEntry, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		slog.Warn("hotfolder: startup scan failed", "dir", w.dir, "error", err)
-		return
+		return nil, err
 	}
 	defer root.Close()
 	dirFile, err := root.Open(".")
 	if err != nil {
-		slog.Warn("hotfolder: startup scan open failed", "dir", w.dir, "error", err)
-		return
+		return nil, err
 	}
 	entries, err := dirFile.ReadDir(-1)
 	_ = dirFile.Close()
+	return entries, err
+}
+
+// scanExisting processes any files already present in the hotfolder directory
+// when the watcher starts or events were lost. This handles files dropped while
+// the server was down and error files left from previous runs.
+// Files are processed sequentially to avoid overwhelming DB/S3. A file with a
+// pending debounce timer is left to that timer, which fires once the file has
+// not changed for the debounce time.
+func (w *Watcher) scanExisting() {
+	entries, err := readActivityEntries(w.dir)
 	if err != nil {
-		slog.Warn("hotfolder: startup scan failed", "dir", w.dir, "error", err)
+		slog.Warn("hotfolder: scan failed", "dir", w.dir, "error", err)
 		return
 	}
 	count := 0
 	for _, e := range entries {
-		select {
-		case <-w.stopCh:
-			return
-		default:
-		}
 		if e.IsDir() || !isValidActivityExt(e.Name()) {
 			continue
 		}
 		filePath := filepath.Join(w.dir, e.Name())
-		count++
+		w.mu.Lock()
+		// drain closes stopCh before it takes mu, so no import is added to
+		// processWg once drain waits for it.
+		if isClosed(w.stopCh) {
+			w.mu.Unlock()
+			return
+		}
+		if _, pending := w.pending[filePath]; pending {
+			w.mu.Unlock()
+			continue
+		}
 		w.processWg.Add(1)
+		w.mu.Unlock()
+		count++
 		func() {
 			defer w.processWg.Done()
 			w.processFile(filePath)
 		}()
 	}
 	if count > 0 {
-		slog.Info("hotfolder: startup scan complete", "dir", w.dir, "files", count)
+		slog.Info("hotfolder: scan complete", "dir", w.dir, "files", count)
 	}
 }
 
@@ -236,6 +200,8 @@ func isValidActivityExt(name string) bool {
 // WatcherManager manages one hotfolder Watcher per user.
 // Each user gets an isolated subdirectory: {BasePath}/{userID}/.
 // Files dropped into a user's directory are only imported for that user.
+// All directories share one kernel watch instance, which exists while at
+// least one account is watched.
 type WatcherManager struct {
 	basePath string
 	callback func(userID, filePath string) error
@@ -243,6 +209,7 @@ type WatcherManager struct {
 	mu       sync.RWMutex
 	watchers map[string]*Watcher      // userID → Watcher
 	stopping map[string]chan struct{} // closed once the previous import has drained
+	events   *sharedWatch             // nil while no account is watched
 }
 
 // NewWatcherManager creates a manager rooted at basePath.
@@ -316,12 +283,23 @@ func (wm *WatcherManager) enableUserLocked(userID string) error {
 		return fmt.Errorf("hotfolder: create user dir: %w", err)
 	}
 	_ = root.Close()
-	w := NewWatcher(userPath, func(filePath string) error {
+	w := newWatcher(userPath, func(filePath string) error {
 		return wm.callback(userID, filePath)
 	})
-	if err := w.Start(); err != nil {
-		return err
+	if wm.events == nil {
+		events, err := newSharedWatch()
+		if err != nil {
+			return fmt.Errorf("hotfolder: create file watch: %w", err)
+		}
+		wm.events = events
+	}
+	if err := wm.events.add(userPath, w); err != nil {
+		wm.releaseEventsIfIdleLocked()
+		return fmt.Errorf("hotfolder: watch user dir: %w", err)
 	}
 	wm.watchers[userID] = w
+	// Import files dropped while the server was down.
+	w.requestScan()
+	slog.Info("hotfolder watcher started", "dir", userPath)
 	return nil
 }

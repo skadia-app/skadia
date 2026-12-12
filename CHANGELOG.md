@@ -105,6 +105,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Videos in the photo gallery and in the photos of an activity play again; the security policy of the page blocked them.
 - Map layers that administrators or users add from any https server load; before, only the bundled map servers were allowed and other layers stayed empty. New or changed layer addresses on plain http servers cannot be saved any more (see Changed).
 - The web interface loads the PDF viewer only when a PDF preview opens; before, every page loaded it with its first download.
+- Hot folders keep working beyond about 128 accounts. Before, once that many accounts (a common system limit) had their hot folder switched on, the hot folders of further accounts did not start and showed as inactive. A hot folder that cannot start is logged as an error that names the account.
 
 ### Upgrade notes
 

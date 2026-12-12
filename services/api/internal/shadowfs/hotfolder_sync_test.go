@@ -17,34 +17,42 @@ func TestHotfolderDisabledSkipsStartupQuery(t *testing.T) {
 }
 
 func TestHotfolderStopInterruptsStartupScan(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"a.fit", "b.fit"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	const userID = "00000000-0000-0000-0000-000000000001"
 	var calls atomic.Int32
 	started := make(chan struct{})
 	release := make(chan struct{})
-	w := NewWatcher(dir, func(string) error {
+	wm := NewWatcherManager(t.TempDir(), func(string, string) error {
 		if calls.Add(1) == 1 {
 			close(started)
 			<-release
 		}
 		return nil
-	})
-	if err := w.Start(); err != nil {
+	}, nil)
+	defer wm.StopAll()
+	dir, err := wm.UserPath(userID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.fit", "b.fit"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wm.EnableUser(userID, true); err != nil {
+		t.Fatal(err)
+	}
+	w := wm.watchers[userID]
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
 		close(release)
-		w.Stop()
 		t.Fatal("startup scan did not start")
 	}
 	stopped := make(chan struct{})
-	go func() { w.Stop(); close(stopped) }()
+	go func() { wm.DisableUser(userID); close(stopped) }()
 	<-w.stopCh
 	close(release)
 	<-stopped
