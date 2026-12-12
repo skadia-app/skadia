@@ -1046,7 +1046,7 @@ fi
 # authentication it resets the skadia_readonly role password from .env and
 # retries, so rotating it here cannot leave the DB permanently out of sync.
 _readonly_val=$(env_get "READONLY_PASSWORD")
-if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" ]]; then
+if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" || "$_readonly_val" == "$(env_get "POSTGRES_PASSWORD")" ]]; then
     _readonly_new="$(gen_hex_bytes 16)"
     require_secret "$_readonly_new" "READONLY_PASSWORD"
     env_set "READONLY_PASSWORD" "$_readonly_new"
@@ -1055,20 +1055,25 @@ if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" ]]; 
         env_set "READONLY_DATABASE_URL" "${_readonly_url//skadia_readonly_password/$_readonly_new}"
     fi
     GENERATED_SECRETS["READONLY_PASSWORD"]="$_readonly_new"
+    if [[ -n "$_readonly_url" && "$_readonly_url" != *"skadia_readonly_password"* ]]; then
+        warn "Update READONLY_DATABASE_URL for direct runs with the new READONLY_PASSWORD before starting the API."
+    fi
     ok "READONLY_PASSWORD generated."
 else
     ok "READONLY_PASSWORD already set."
 fi
 
-# TILES_DB_PASSWORD (tile server role skadia_tiles) has no
-# postgres_cluster_initialized() guard either: the API applies the password
-# from TILES_DATABASE_URL to the role on every start, before the tile server
-# starts. Without it, docker-compose.yml falls back to POSTGRES_PASSWORD.
-if [ -z "$(env_get "TILES_DB_PASSWORD")" ]; then
+# Upgrades from shared credentials need a dedicated secret before Compose
+# starts the tile server. The API applies it to this database's role.
+_tiles_val=$(env_get "TILES_DB_PASSWORD")
+if [[ -z "$_tiles_val" || "$_tiles_val" == "$(env_get "POSTGRES_PASSWORD")" ]]; then
     _tiles_new="$(gen_hex_bytes 16)"
     require_secret "$_tiles_new" "TILES_DB_PASSWORD"
     env_set "TILES_DB_PASSWORD" "$_tiles_new"
     GENERATED_SECRETS["TILES_DB_PASSWORD"]="$_tiles_new"
+    if [[ -n "$(env_get "TILES_DATABASE_URL")" ]]; then
+        warn "Update TILES_DATABASE_URL and the external tile service with the new TILES_DB_PASSWORD before starting the API."
+    fi
     ok "TILES_DB_PASSWORD generated."
 else
     ok "TILES_DB_PASSWORD already set."

@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 type DB struct {
@@ -139,9 +141,13 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 	if strings.TrimSpace(databaseURL) == "" {
 		return fmt.Errorf("readonly database url is required")
 	}
-	config, err := pgxpool.ParseConfig(databaseURL)
+	config, err := restrictedConfig(databaseURL, dbrole.Readonly)
 	if err != nil {
-		return fmt.Errorf("parse readonly database config: %w", err)
+		return err
+	}
+	owner := db.Pool.Config().ConnConfig
+	if config.ConnConfig.Password != "" && sameSCRAMPassword(config.ConnConfig.Password, owner.Password) {
+		return fmt.Errorf("refusing to reuse the database owner password for the readonly role")
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
