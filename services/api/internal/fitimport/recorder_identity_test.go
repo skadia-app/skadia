@@ -43,3 +43,28 @@ func TestExportedRecorderIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestExportedRecorderModelFromCreator(t *testing.T) {
+	input := &mesgdef.FileId{Manufacturer: typedef.ManufacturerDevelopment, Product: 65535, SerialNumber: 12345}
+	creator := &mesgdef.DeviceInfo{DeviceIndex: typedef.DeviceIndexCreator, ProductName: "Example Recorder A"}
+	_, name, d := extractFITSource(input, []*mesgdef.DeviceInfo{creator})
+	if d == nil || d.SerialNumber != nil || name != creator.ProductName || d.ProductName != name {
+		t.Fatalf("creator model = %q, device = %+v", name, d)
+	}
+	input.ProductName = "Example B"
+	_, _, d = extractFITSource(input, []*mesgdef.DeviceInfo{creator})
+	if d == nil || d.ProductName != input.ProductName {
+		t.Fatalf("creator overrode an explicit file model: %+v", d)
+	}
+}
+
+func TestRecorderKeepsStableHardwareSerial(t *testing.T) {
+	input := &mesgdef.FileId{Manufacturer: typedef.ManufacturerGarmin, Product: 65535, SerialNumber: 12345}
+	for _, name := range []string{"Example Recorder", "Example Recorder Revised"} {
+		input.ProductName = name
+		_, _, d := extractFITSource(input, nil)
+		if d == nil || d.SerialNumber == nil || *d.SerialNumber != int64(input.SerialNumber) {
+			t.Fatalf("recorder for %q = %+v", name, d)
+		}
+	}
+}
