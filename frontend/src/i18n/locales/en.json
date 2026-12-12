@@ -121,6 +121,7 @@
     "imports": "Imports",
     "workshop": "Workshop",
     "settings": "Settings",
+    "more": "More",
     "toggleColorScheme": "Toggle color scheme"
   },
   "importHub": {
@@ -2763,7 +2764,9 @@
     "trimpTitle": "Edwards TRIMP - zone-weighted load minutes (standard: 1,2,3,4,5)",
     "intensityFactor": "Intensity Factor",
     "trainingLoad": "Training load",
-    "anaerobicTrainingEffect": "Anaerobic TE",
+    "trainingEffect": "Training Effect",
+    "aerobicTrainingEffect": "Aerobic",
+    "anaerobicTrainingEffect": "Anaerobic",
     "anaerobicTrainingEffectTitle": "Anaerobic Training Effect",
     "avgSpo2Title": "Average oxygen saturation",
     "avgMotorPower": "Avg motor power",
@@ -4030,6 +4033,9 @@
     "totalDuration": "Total duration",
     "totalDistance": "Total distance",
     "elevationGain": "Elevation gain",
+    "efficiencyFactor": "EF",
+    "aerobicDecoupling": "Pw:Hr Drift",
+    "rpe": "RPE",
     "variability": "Variability",
     "feel": "Feel",
     "titles": {

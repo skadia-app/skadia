@@ -1,4 +1,7 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, Menu } from 'lucide-react'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { NavLink, Outlet, useLocation, matchPath } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/lib/theme'
@@ -23,6 +26,97 @@ const navItems = [
   { to: '/settings', key: 'settings' },
 ]
 
+function MainNavigation() {
+  const { t } = useTranslation()
+  const { pathname } = useLocation()
+  const nav = useRef<HTMLElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [visibleCount, setVisibleCount] = useState(0)
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const bar = nav.current
+    const button = trigger.current
+    if (!bar || !button) return
+
+    // Keep every label measurable as fonts, locale and the jobs indicator change.
+    const links = Array.from(bar.querySelectorAll('a'))
+    const measure = () => {
+      const gap = Number.parseFloat(getComputedStyle(bar).columnGap)
+      const width = bar.getBoundingClientRect().width
+      let used = 0
+      const ends = links.map(link => {
+        used += link.getBoundingClientRect().width + gap
+        return used - gap
+      })
+      const available = width - button.getBoundingClientRect().width - gap
+      const allFit = used - gap <= width
+      if (allFit) setMenuOpen(false)
+      setVisibleCount(allFit ? links.length : ends.filter(end => end <= available).length)
+    }
+
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    for (const element of [bar, button, ...links]) observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const overflow = navItems.slice(visibleCount)
+  const activeInMenu = overflow.some(({ to }) => matchPath({ path: to, end: false }, pathname))
+
+  return (
+    <nav ref={nav} className="relative flex min-w-8 flex-1 items-center gap-1 whitespace-nowrap">
+      {navItems.map(({ to, key }, index) => (
+        <NavLink
+          key={to}
+          to={to}
+          className={({ isActive }) =>
+            cn(
+              'shrink-0 rounded-md px-2 py-1.5 text-sm font-medium transition-colors',
+              index >= visibleCount && 'invisible absolute left-0',
+              isActive
+                ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100'
+                : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800',
+            )
+          }
+        >
+          {t(`navigation.${key}`)}
+        </NavLink>
+      ))}
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+        <DropdownMenuTrigger
+          ref={trigger}
+          aria-label={t('navigation.more')}
+          className={cn(
+            'flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800',
+            overflow.length === 0 && 'invisible absolute left-0',
+            activeInMenu ? 'bg-neutral-100 dark:bg-neutral-700' : 'text-neutral-500 dark:text-neutral-400',
+          )}
+        >
+          <Menu className="size-4 sm:hidden" aria-hidden="true" />
+          <span className="hidden sm:inline">{t('navigation.more')}</span>
+          <ChevronDown className="hidden size-4 sm:block" aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+        >
+          {overflow.map(({ to, key }) => (
+            <DropdownMenuItem
+              key={to}
+              asChild
+              className="py-2 text-sm aria-[current=page]:font-semibold aria-[current=page]:text-accent-DEFAULT"
+            >
+              <NavLink to={to}>{t(`navigation.${key}`)}</NavLink>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </nav>
+  )
+}
+
 export default function Layout() {
   const { t } = useTranslation()
   const { theme, toggle } = useTheme()
@@ -30,26 +124,9 @@ export default function Layout() {
   return (
     <div className="min-h-screen bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 flex flex-col">
       <header className="border-b border-neutral-200 dark:border-neutral-800 bg-white/90 dark:bg-neutral-900/80 backdrop-blur-sm sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center gap-6">
-          <span className="font-bold text-lg text-accent-DEFAULT tracking-tight">skadia</span>
-          <nav className="flex gap-1 flex-1">
-            {navItems.map(({ to, key }) => (
-              <NavLink
-                key={to}
-                to={to}
-                className={({ isActive }) =>
-                  cn(
-                    'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
-                    isActive
-                      ? 'bg-neutral-100 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100'
-                      : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800',
-                  )
-                }
-              >
-                {t(`navigation.${key}`)}
-              </NavLink>
-            ))}
-          </nav>
+        <div className="max-w-[96rem] mx-auto px-1 sm:px-4 h-14 flex items-center gap-1 sm:gap-2 xl:gap-3">
+          <span className="font-bold text-lg text-accent-DEFAULT tracking-tight max-[360px]:hidden">skadia</span>
+          <MainNavigation />
 
           <ImportHub />
 

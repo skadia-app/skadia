@@ -121,6 +121,7 @@
     "imports": "Imports",
     "workshop": "Taller",
     "settings": "Ajustes",
+    "more": "Más",
     "toggleColorScheme": "Cambiar tema"
   },
   "importHub": {
@@ -2763,8 +2764,10 @@
     "trimpTitle": "Edwards TRIMP - minutos de carga ponderados por zona (estándar: 1,2,3,4,5)",
     "intensityFactor": "Intensity Factor",
     "trainingLoad": "Carga de entrenamiento",
-    "anaerobicTrainingEffect": "TE anaeróbico",
-    "anaerobicTrainingEffectTitle": "Efecto de entrenamiento anaeróbico",
+    "trainingEffect": "Training Effect",
+    "aerobicTrainingEffect": "Aeróbico",
+    "anaerobicTrainingEffect": "Anaeróbico",
+    "anaerobicTrainingEffectTitle": "Training Effect anaeróbico",
     "avgSpo2Title": "Saturación media de oxígeno",
     "avgMotorPower": "Potencia media del motor",
     "maxMotorPower": "Potencia máx. del motor",
@@ -4030,6 +4033,9 @@
     "totalDuration": "Duración total",
     "totalDistance": "Distancia total",
     "elevationGain": "Desnivel positivo",
+    "efficiencyFactor": "EF",
+    "aerobicDecoupling": "Deriva Pw:Hr",
+    "rpe": "RPE",
     "variability": "Variabilidad",
     "feel": "Sensación",
     "titles": {
@@ -4038,7 +4044,7 @@
       "aerobicDecoupling": "Aerobic Decoupling Pw:Hr. <5% = buena resistencia",
       "feel": "Bienestar subjetivo durante el Training",
       "rpe": "Esfuerzo subjetivo (RPE 1-10, desde dispositivo Garmin)",
-      "trainingEffect": "Aerobic Training Effect (Garmin Firstbeat, 1-5)"
+      "trainingEffect": "Training Effect aeróbico (Garmin Firstbeat, 1-5)"
     },
     "overview": {
       "metrics": "Métricas",
