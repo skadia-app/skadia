@@ -41,17 +41,17 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 	}
 
 	var rolCanLogin bool
-	if err := pool.QueryRow(ctx, `SELECT rolcanlogin FROM pg_roles WHERE rolname = 'skadia_sql_agent'`).Scan(&rolCanLogin); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT rolcanlogin FROM pg_roles WHERE rolname = public.skadia_db_role('skadia_sql_agent')`).Scan(&rolCanLogin); err != nil {
 		t.Fatalf("query skadia_sql_agent role: %v", err)
 	}
 	if rolCanLogin {
 		t.Fatal("skadia_sql_agent must be NOLOGIN")
 	}
 	var isMember, reverseMember bool
-	if err := pool.QueryRow(ctx, `SELECT pg_has_role('skadia_readonly', 'skadia_sql_agent', 'MEMBER')`).Scan(&isMember); err != nil || !isMember {
+	if err := pool.QueryRow(ctx, `SELECT pg_has_role(public.skadia_db_role('skadia_readonly'), public.skadia_db_role('skadia_sql_agent'), 'MEMBER')`).Scan(&isMember); err != nil || !isMember {
 		t.Fatalf("skadia_readonly must be a member of skadia_sql_agent (isMember=%v err=%v)", isMember, err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT pg_has_role('skadia_sql_agent', 'skadia_readonly', 'MEMBER')`).Scan(&reverseMember); err != nil || reverseMember {
+	if err := pool.QueryRow(ctx, `SELECT pg_has_role(public.skadia_db_role('skadia_sql_agent'), public.skadia_db_role('skadia_readonly'), 'MEMBER')`).Scan(&reverseMember); err != nil || reverseMember {
 		t.Fatalf("skadia_sql_agent must NOT inherit from skadia_readonly (reverseMember=%v err=%v)", reverseMember, err)
 	}
 
@@ -82,7 +82,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 			t.Fatalf("scan table row: %v", err)
 		}
 		var hasSelect bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_sql_agent', $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_sql_agent'), $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
 			t.Fatalf("check SELECT privilege on %s: %v", name, err)
 		}
 		if hasSelect {
@@ -123,7 +123,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 			WHERE schemaname = 'public'
 			  AND tablename = $1
 			  AND cmd = 'SELECT'
-			  AND 'skadia_sql_agent' = ANY(roles)
+			  AND public.skadia_db_role('skadia_sql_agent') = ANY(roles)
 			  AND qual LIKE '%app.current_user_id%'
 		`, tbl).Scan(&polCount); err != nil {
 			t.Fatalf("query pg_policies for %s: %v", tbl, err)
@@ -141,7 +141,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		"pg_catalog.query_to_xml(text, boolean, boolean, text)",
 	} {
 		var canExec bool
-		if err := pool.QueryRow(ctx, `SELECT has_function_privilege('skadia_sql_agent', $1, 'EXECUTE')`, fn).Scan(&canExec); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT has_function_privilege(public.skadia_db_role('skadia_sql_agent'), $1, 'EXECUTE')`, fn).Scan(&canExec); err != nil {
 			t.Fatalf("check has_function_privilege on %s: %v", fn, err)
 		}
 		if canExec {
@@ -149,7 +149,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		}
 	}
 	var roCanSetConfig bool
-	if err := pool.QueryRow(ctx, `SELECT has_function_privilege('skadia_readonly', 'pg_catalog.set_config(text, text, boolean)', 'EXECUTE')`).Scan(&roCanSetConfig); err != nil || !roCanSetConfig {
+	if err := pool.QueryRow(ctx, `SELECT has_function_privilege(public.skadia_db_role('skadia_readonly'), 'pg_catalog.set_config(text, text, boolean)', 'EXECUTE')`).Scan(&roCanSetConfig); err != nil || !roCanSetConfig {
 		t.Fatalf("skadia_readonly must retain EXECUTE on set_config (can=%v err=%v)", roCanSetConfig, err)
 	}
 
@@ -244,7 +244,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, uid); err != nil {
 			t.Fatalf("set app.current_user_id: %v", err)
 		}
-		if _, err := tx.Exec(ctx, `SET LOCAL ROLE skadia_sql_agent`); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_sql_agent'), true)`); err != nil {
 			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
 		}
 		fn()
@@ -304,6 +304,10 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		t.Fatalf("begin roundtrip tx: %v", err)
 	}
 	defer rtTx.Rollback(ctx)
+	// Replay this historical migration against its original role grants.
+	if _, err := rtTx.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
+		t.Fatalf("restore historical role grants: %v", err)
+	}
 
 	if _, err := rtTx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("exec down migration: %v", err)

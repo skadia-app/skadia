@@ -1445,11 +1445,11 @@ test_compose_tile_server_uses_tiles_role() {
     local api_block
     martin_block="$(awk '/^  martin:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
     api_block="$(awk '/^  api:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
-    grep -Fq 'READONLY_DATABASE_URL: postgres://skadia_readonly:' <<<"$api_block" \
-        || fail "api does not use the readonly role"
-    grep -Fq 'DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@' <<<"$martin_block" \
+    grep -Fq 'READONLY_DATABASE_URL: postgres://skadia_readonly_skadia:' <<<"$api_block" \
+        || fail "api does not use this database's readonly role"
+    grep -Fq 'DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@' <<<"$martin_block" \
         || fail "martin does not connect as skadia_tiles"
-    grep -Fq 'TILES_DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@' <<<"$api_block" \
+    grep -Fq 'TILES_DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@' <<<"$api_block" \
         || fail "api does not receive TILES_DATABASE_URL with the same password as martin"
 }
 

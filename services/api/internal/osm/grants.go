@@ -31,22 +31,18 @@ var sqlAgentOSMTables = map[string]bool{
 	"osm_import_regions": true,
 }
 
-// osmTableGrantStmts returns the statements that restore the read grants of
-// an OSM table after it was recreated (osm2pgsql in create mode, or the
-// DROP + RENAME repair fallback), which drops all of its grants. The tile
-// server grant is skipped when its role does not exist, for example after the
-// tile-server-role migration was rolled back.
-func osmTableGrantStmts(table string) []string {
-	stmts := []string{"GRANT SELECT ON " + table + " TO skadia_readonly"}
+// Recreating a table drops all of its grants. Restore only the scoped roles
+// provisioned for the current database.
+func osmTableGrantStmts(table, database string) []string {
+	grant := func(base string) string {
+		return "GRANT SELECT ON " + table + " TO " + pgx.Identifier{dbrole.ForDatabase(base, database)}.Sanitize()
+	}
+	stmts := []string{grant(dbrole.Readonly)}
 	if tileServerOSMTables[table] {
-		stmts = append(stmts, "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '"+
-			dbrole.Tiles+"') THEN GRANT SELECT ON "+table+" TO "+dbrole.Tiles+
-			"; END IF; END $$")
+		stmts = append(stmts, grant(dbrole.Tiles))
 	}
 	if sqlAgentOSMTables[table] {
-		stmts = append(stmts, "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '"+
-			dbrole.SQLAgent+"') THEN GRANT SELECT ON "+table+" TO "+dbrole.SQLAgent+
-			"; END IF; END $$")
+		stmts = append(stmts, grant(dbrole.SQLAgent))
 	}
 	return stmts
 }

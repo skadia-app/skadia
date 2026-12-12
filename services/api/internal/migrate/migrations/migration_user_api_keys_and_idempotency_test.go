@@ -68,7 +68,7 @@ func TestMigration_UserAPIKeysAndIdempotency_SchemaAndConstraints(t *testing.T) 
 		}
 
 		var roSelect bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', $1, 'SELECT')`, table).Scan(&roSelect); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), $1, 'SELECT')`, table).Scan(&roSelect); err != nil {
 			t.Fatalf("query readonly privilege for %s: %v", table, err)
 		}
 		if roSelect {

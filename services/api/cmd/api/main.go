@@ -650,7 +650,7 @@ func main() {
 	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
 		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
 	}
-	// The tile server uses the skadia_tiles login, which the migrations create
+	// The tile server uses a database-specific login, which the migrations create
 	// without a password. It starts only after the API is healthy, so the
 	// password from TILES_DATABASE_URL is in place before its first login.
 	// Tiles are optional: a failure is logged and the API keeps starting.
@@ -660,9 +660,9 @@ func main() {
 		slog.Error("the tile server requires its own password. Run scripts/setup.sh or set TILES_DB_PASSWORD")
 		exitStartup(1)
 	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.TilesDatabaseURL); err != nil {
-		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", database.TilesRoleName, "error", err)
+		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", db.TilesRoleName(), "error", err)
 	} else if !applied {
-		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", database.TilesRoleName)
+		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
 	}
 	courseEligibilityProjectionReady := &atomic.Bool{}
 	if cfg.ReadonlyDatabaseURL != "" {

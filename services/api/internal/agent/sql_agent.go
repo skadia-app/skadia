@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|pg_read_file|lo_import|information_schema|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)
@@ -168,7 +169,8 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err := verifyReadonlyRole(ctx, tx); err != nil {
+	agentRole, err := verifyReadonlyRole(ctx, tx)
+	if err != nil {
 		return nil, err
 	}
 	// Set RLS user context BEFORE switching to skadia_sql_agent so
@@ -176,7 +178,7 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
 		return nil, fmt.Errorf("set local rls context: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "SET LOCAL ROLE skadia_sql_agent"); err != nil {
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
 		return nil, fmt.Errorf("switch to sql agent role: %w", err)
 	}
 	// Fail-closed defense-in-depth: on managed PostgreSQL without superuser
@@ -209,15 +211,15 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 	return result, nil
 }
 
-func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) error {
-	var currentUser string
-	if err := tx.QueryRow(ctx, "SELECT current_user").Scan(&currentUser); err != nil {
-		return fmt.Errorf("verify readonly role: %w", err)
+func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {
+	var currentUser, database string
+	if err := tx.QueryRow(ctx, "SELECT current_user, current_database()").Scan(&currentUser, &database); err != nil {
+		return "", fmt.Errorf("verify readonly role: %w", err)
 	}
-	if currentUser != "skadia_readonly" {
-		return fmt.Errorf("readonly database pool uses role %q, want skadia_readonly", currentUser)
+	if expected := dbrole.ForDatabase(dbrole.Readonly, database); currentUser != expected {
+		return "", fmt.Errorf("readonly database pool uses role %q, want %q", currentUser, expected)
 	}
-	return nil
+	return dbrole.ForDatabase(dbrole.SQLAgent, database), nil
 }
 
 func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {

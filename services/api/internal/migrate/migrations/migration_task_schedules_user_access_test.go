@@ -54,7 +54,7 @@ func TestMigration_TaskSchedulesUserAccess_ReadonlySeesOwnUserSchedulesOnly(t *t
 	ctx := context.Background()
 
 	var roSelect, rls bool
-	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', 'task_schedules', 'SELECT')`).Scan(&roSelect); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), 'task_schedules', 'SELECT')`).Scan(&roSelect); err != nil {
 		t.Fatalf("privilege: %v", err)
 	}
 	if !roSelect {
@@ -68,7 +68,7 @@ func TestMigration_TaskSchedulesUserAccess_ReadonlySeesOwnUserSchedulesOnly(t *t
 	}
 	for _, priv := range []string{"INSERT", "UPDATE", "DELETE"} {
 		var has bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_readonly', 'task_schedules', $1)`, priv).Scan(&has); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), 'task_schedules', $1)`, priv).Scan(&has); err != nil {
 			t.Fatalf("privilege %s: %v", priv, err)
 		}
 		if has {
@@ -87,7 +87,7 @@ func TestMigration_TaskSchedulesUserAccess_ReadonlySeesOwnUserSchedulesOnly(t *t
 	if got := visibleLabels(t, ctx, tx); len(got) != 3 {
 		t.Fatalf("owner sees %v, want all three", got)
 	}
-	if _, err := tx.Exec(ctx, `SET LOCAL ROLE skadia_readonly`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config('role', public.skadia_db_role('skadia_readonly'), true)`); err != nil {
 		t.Fatalf("set role: %v", err)
 	}
 	if got := visibleLabels(t, ctx, tx); len(got) != 0 {

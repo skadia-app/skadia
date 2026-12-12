@@ -1,0 +1,84 @@
+package migrate
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+)
+
+func TestBootstrapRoleSQL(t *testing.T) {
+	for file, role := range map[string]string{
+		"000111_skadia_readonly.up.sql":  "skadia_readonly",
+		"000395_tile_server_role.up.sql": "skadia_tiles",
+		"000411_sql_agent_role.up.sql":   "skadia_sql_agent",
+	} {
+		t.Run(file, func(t *testing.T) {
+			raw, err := migrationFS.ReadFile("migrations/" + file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := bootstrapRoleSQL(file, string(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, unsafe := range []string{"GRANT CONNECT ON DATABASE", "ALTER ROLE ", " LOGIN PASSWORD", "GRANT skadia_sql_agent TO skadia_readonly;"} {
+				if strings.Contains(got, unsafe) {
+					t.Errorf("legacy provisioning still present: %s", unsafe)
+				}
+			}
+			for _, want := range []string{"CREATE ROLE " + role + " NOLOGIN;", "GRANT USAGE ON SCHEMA public TO " + role + ";", "GRANT SELECT ON"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %s", want)
+				}
+			}
+			if _, err := bootstrapRoleSQL(file, "SELECT 1;"); err == nil {
+				t.Fatal("unexpected legacy SQL accepted")
+			}
+		})
+	}
+}
+
+func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	up, err := migrationFS.ReadFile("migrations/000437_installation_roles.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	down, err := os.ReadFile("migrations/000437_installation_roles.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replay just the preamble of the last legacy role migration on an
+	// existing schema. Earlier migrations may have performed the same step.
+	bootstrap, err := bootstrapRoleSQL("000411_sql_agent_role.up.sql", "GRANT skadia_sql_agent TO skadia_readonly;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		set := "REVOKE CONNECT ON DATABASE %I FROM PUBLIC"
+		if want {
+			set = "GRANT CONNECT ON DATABASE %I TO PUBLIC"
+		}
+		for _, sql := range []string{string(down), "DO $$ BEGIN EXECUTE format('" + set + "', current_database()); END $$;", bootstrap, bootstrap, string(up), string(down)} {
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_database d, aclexplode(d.datacl) a
+                WHERE d.datname=current_database() AND a.grantee=0 AND a.privilege_type='CONNECT')`).Scan(&got); err != nil || got != want {
+			t.Fatalf("PUBLIC CONNECT after rollback = %v, want %v: %v", got, want, err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
