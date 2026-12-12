@@ -12,7 +12,7 @@ func TestValidateURLTemplate_Valid(t *testing.T) {
 	cases := []string{
 		"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
 		"https://{switch:a,b,c}.tile.example.org/{z}/{x}/{y}.png",
-		"http://localhost.example.org/{z}/{x}/{y}", // hostname, not IP literal
+		"https://localhost.example.org/{z}/{x}/{y}", // hostname, not IP literal
 		"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
 	}
 	for _, tpl := range cases {
@@ -37,6 +37,75 @@ func TestValidateURLTemplate_Invalid(t *testing.T) {
 		if err := model.ValidateURLTemplate(tpl, false); err == nil {
 			t.Errorf("expected error for %s, got nil", name)
 		}
+	}
+}
+
+// The browser loads layers directly and the page policy allows only https
+// servers, so a plain http layer would stay empty: it is rejected at save.
+func TestValidateLayerURLs_RejectPlainHTTP(t *testing.T) {
+	for _, block := range []bool{false, true} {
+		err := model.ValidateURLTemplate("http://tiles.example.org/{z}/{x}/{y}.png", block)
+		if !errors.Is(err, model.ErrHTTPSRequired) {
+			t.Errorf("url_template http (block=%v): got %v, want ErrHTTPSRequired", block, err)
+		}
+		err = model.ValidateURLTemplate("HTTP://{switch:a,b}.tiles.example.org/{z}/{x}/{y}.png", block)
+		if !errors.Is(err, model.ErrHTTPSRequired) {
+			t.Errorf("url_template upper-case HTTP (block=%v): got %v, want ErrHTTPSRequired", block, err)
+		}
+		err = model.ValidateStyleURL("http://tiles.example.org/styles/basic.json", block)
+		if !errors.Is(err, model.ErrHTTPSRequired) {
+			t.Errorf("style_url http (block=%v): got %v, want ErrHTTPSRequired", block, err)
+		}
+	}
+	if err := model.ValidateStyleURL("/api/v1/tiles/style.json", true); err != nil {
+		t.Errorf("same-origin style path must stay valid: %v", err)
+	}
+}
+
+// A layer stored before https was required may send its plain http address
+// back unchanged; the syntax, scheme and host-literal checks still apply.
+func TestValidateStoredLayerURLs_KeepOtherChecks(t *testing.T) {
+	if err := model.ValidateStoredURLTemplate("http://203.0.113.10/{z}/{x}/{y}.png"); err != nil {
+		t.Errorf("stored http url_template: %v", err)
+	}
+	if err := model.ValidateStoredStyleURL("http://203.0.113.10/styles/basic.json"); err != nil {
+		t.Errorf("stored http style_url: %v", err)
+	}
+	for _, tpl := range []string{
+		"http://127.0.0.1/{z}/{x}/{y}.png",
+		"http://localhost/{z}/{x}/{y}.png",
+		"http://[fd00::1]/{z}/{x}/{y}.png",
+		"http://203.0.113.10/{z}/{x}.png",
+		"ftp://203.0.113.10/{z}/{x}/{y}.png",
+	} {
+		if err := model.ValidateStoredURLTemplate(tpl); err == nil {
+			t.Errorf("stored url_template %s: expected error", tpl)
+		}
+	}
+	for _, style := range []string{
+		"http://127.0.0.1/style.json",
+		"http://postgres/style.json",
+		"ftp://203.0.113.10/style.json",
+		"http:///style.json",
+	} {
+		if err := model.ValidateStoredStyleURL(style); err == nil {
+			t.Errorf("stored style_url %s: expected error", style)
+		}
+	}
+}
+
+// The stored-address check does not resolve the host, so a host that no
+// longer resolves (".invalid" never does, RFC 2606) still passes.
+func TestValidateStoredLayerURLs_NoLookup(t *testing.T) {
+	if err := model.ValidateStoredURLTemplate("http://tiles.example.invalid/{z}/{x}/{y}.png"); err != nil {
+		t.Errorf("stored url_template with unresolvable host: %v", err)
+	}
+	if err := model.ValidateStoredStyleURL("http://tiles.example.invalid/style.json"); err != nil {
+		t.Errorf("stored style_url with unresolvable host: %v", err)
+	}
+	// The full validators still resolve and fail closed.
+	if err := model.ValidateStyleURL("https://tiles.example.invalid/style.json", true); !errors.Is(err, model.ErrHostResolutionFailed) {
+		t.Errorf("ValidateStyleURL with unresolvable host: got %v, want ErrHostResolutionFailed", err)
 	}
 }
 
@@ -92,7 +161,7 @@ func TestValidateStyleURL(t *testing.T) {
 		cases := []string{
 			"/api/v1/tiles/style.json",
 			"https://demotiles.example.org/style.json",
-			"http://tiles.example.com/styles/v1/style.json?key=abc",
+			"https://tiles.example.com/styles/v1/style.json?key=abc",
 		}
 		for _, s := range cases {
 			if err := model.ValidateStyleURL(s, false); err != nil {

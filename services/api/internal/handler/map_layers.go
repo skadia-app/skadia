@@ -198,6 +198,20 @@ func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 	if v, ok := patch["attribution"].(string); ok {
 		patch["attribution"] = model.SanitizeAttribution(v)
 	}
+	// An address sent back unchanged is left out of the update instead of
+	// validated again.
+	if patchHasLayerURL(patch) {
+		storedTemplate, storedStyle, err := h.DB.MapLayerURLs(r.Context(), id)
+		switch {
+		case errors.Is(err, database.ErrNotFound):
+			httputil.WriteJSON(w, http.StatusNotFound, mapLayerErrBody("not_found", "map layer not found"))
+			return
+		case err != nil:
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
+			return
+		}
+		dropUnchangedStoredURLs(patch, storedTemplate, storedStyle)
+	}
 	// Validate URL template if present.
 	if v, ok := patch["url_template"].(string); ok {
 		// Admin tier: SSRF-block enabled. Admins should not save system layers
@@ -389,6 +403,8 @@ func mapLayerAddressValidationErrorCode(err error, fallback string) string {
 		return "private_address_blocked"
 	case errors.Is(err, model.ErrHostResolutionFailed):
 		return "host_resolution_failed"
+	case errors.Is(err, model.ErrHTTPSRequired):
+		return "https_required"
 	default:
 		return fallback
 	}
@@ -548,6 +564,36 @@ func mapLayerPatchFieldAllowed(field string) bool {
 	return false
 }
 
+// patchHasLayerURL reports whether the patch carries a url_template or
+// style_url, which is left out of the update when it repeats the stored
+// value (see dropUnchangedStoredURLs).
+func patchHasLayerURL(patch map[string]any) bool {
+	_, tpl := patch["url_template"].(string)
+	_, style := patch["style_url"].(string)
+	return tpl || style
+}
+
+// dropUnchangedStoredURLs removes url_template and style_url from a PATCH
+// when they repeat exactly the address the layer already stores. The layer
+// dialogs send the address back with every edit; leaving an unchanged one
+// out of the update lets other fields change without validating it again:
+// a layer saved before https was required keeps its plain http address, and
+// an edit must not fail because the stored host no longer resolves or DNS is
+// down. Nothing is written for a dropped address. It must still pass the
+// syntax, scheme and host-literal checks (ValidateStored*), which do not
+// resolve the host. A new or changed address goes through the normal
+// validation and needs https.
+func dropUnchangedStoredURLs(patch map[string]any, storedTemplate, storedStyle *string) {
+	if v, ok := patch["url_template"].(string); ok &&
+		storedTemplate != nil && *storedTemplate == v && model.ValidateStoredURLTemplate(v) == nil {
+		delete(patch, "url_template")
+	}
+	if v, ok := patch["style_url"].(string); ok &&
+		storedStyle != nil && *storedStyle == v && model.ValidateStoredStyleURL(v) == nil {
+		delete(patch, "style_url")
+	}
+}
+
 // validateMapLayerInput enforces required fields per source_kind and basic role validation.
 func validateMapLayerInput(m *model.MapLayer) error {
 	trimmed, code, msg := validateName(m.Name)
@@ -580,8 +626,8 @@ func validateMapLayerInput(m *model.MapLayer) error {
 			return errors.New("url_template required for raster_tiles")
 		}
 		// Admin tier: SSRF-block enabled — system layers must not reference
-		// internal addresses; relative /api/v1/ paths are still accepted by
-		// the validators for legitimate internal endpoints.
+		// internal addresses. url_template must be an absolute https URL;
+		// only style_url also accepts a same-origin /api/v1/ path.
 		if err := model.ValidateURLTemplate(*m.URLTemplate, true); err != nil {
 			return err
 		}

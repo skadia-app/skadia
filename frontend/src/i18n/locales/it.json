@@ -299,6 +299,8 @@
     "downButton": "Sposta giù",
     "systemBadge": "Sistema",
     "disabledBadge": "Disattivato",
+    "httpsBadge": "Serve un indirizzo https",
+    "httpsBadgeTitle": "Il browser non carica questo layer via http. Cambia il suo indirizzo in https:// per mostrarlo di nuovo.",
     "capWarning": "Capacità non soddisfatta",
     "modalAddTitle": "Aggiungi layer",
     "modalEditTitle": "Modifica layer",
@@ -332,7 +334,8 @@
       "sortSaved": "Ordine salvato",
       "outdated": "Obsoleto - ricarica e riprova.",
       "fieldImmutable": "Questi campi non possono essere modificati dopo la creazione",
-      "privateAddress": "Gli indirizzi privati non sono consentiti"
+      "privateAddress": "Gli indirizzi privati non sono consentiti",
+      "httpsRequired": "L'indirizzo deve iniziare con https://"
     },
     "systemVisibility": {
       "title": "Visibilità layer di sistema",
@@ -6830,6 +6833,7 @@
         "updated": "Layer salvato",
         "deleted": "Layer eliminato",
         "privateIp": "Gli indirizzi privati non sono consentiti",
+        "httpsRequired": "L'indirizzo deve iniziare con https://",
         "duplicate": "Nome già in uso",
         "fieldImmutable": "Questi campi non possono più essere modificati dopo la creazione",
         "limitReached": "Limite raggiunto ({{used}} di {{max}})",
@@ -6839,7 +6843,9 @@
         "base": "Mappa",
         "overlay": "Overlay",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Serve un indirizzo https",
+        "httpsRequiredTitle": "Il browser non carica questo layer via http. Cambia il suo indirizzo in https:// per mostrarlo di nuovo."
       }
     },
     "geoTagsList": {

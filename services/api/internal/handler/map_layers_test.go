@@ -338,6 +338,60 @@ func TestPatchMapLayer_StyleURLBadScheme(t *testing.T) {
 	}
 }
 
+// A plain http style or tile URL would stay empty in the browser, so the admin
+// endpoints reject it with a dedicated code.
+func TestMapLayerAdmin_PlainHTTPRejected(t *testing.T) {
+	h := newMapLayerHandler(t)
+	id := insertTestMapLayer(t, h, "plain-http-"+strconv.FormatInt(time.Now().UnixNano(), 36), "Plain HTTP")
+
+	for _, body := range []map[string]any{
+		{"style_url": "http://tiles.example.org/styles/basic.json"},
+		{"url_template": "http://tiles.example.org/{z}/{x}/{y}.png"},
+	} {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPatch, "/admin/map-layers/"+strconv.FormatInt(id, 10), bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-If-Match-Updated-At", time.Now().Format(time.RFC3339Nano))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", strconv.FormatInt(id, 10))
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		rr := httptest.NewRecorder()
+		h.PatchMapLayer(rr, req)
+
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("patch %v: expected 422, got %d: %s", body, rr.Code, rr.Body.String())
+			continue
+		}
+		var resp map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+		if resp["error"] != "https_required" {
+			t.Errorf("patch %v: expected error=https_required, got %q", body, resp["error"])
+		}
+	}
+
+	create := map[string]any{
+		"key":          "plain-http-new-" + strconv.FormatInt(time.Now().UnixNano(), 36),
+		"role":         "base",
+		"name":         "Plain HTTP New",
+		"source_kind":  "raster_tiles",
+		"url_template": "http://tiles.example.org/{z}/{x}/{y}.png",
+	}
+	b, _ := json.Marshal(create)
+	req := httptest.NewRequest(http.MethodPost, "/admin/map-layers", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(withUserAndAdmin(req.Context(), "admin", true))
+	rr := httptest.NewRecorder()
+	h.CreateMapLayer(rr, req)
+	if rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("create: expected 422, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var resp map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+	if resp["error"] != "https_required" {
+		t.Errorf("create: expected error=https_required, got %q", resp["error"])
+	}
+}
+
 // TestPatchMapLayer_StyleURLRelativeAllowed: same-origin /api/v1/ paths must pass.
 func TestPatchMapLayer_StyleURLRelativeAllowed(t *testing.T) {
 	h := newMapLayerHandler(t)
