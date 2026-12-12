@@ -102,10 +102,12 @@ services:
       - "127.0.0.1:3903:3903"
 
   nats:
-    # Major-version tag without a digest, like the database: JetStream data
-    # lives on the host, so a different build is pulled deliberately instead of
-    # being forced by a pin that may be older than the local image.
-    image: nats:2-alpine
+    # Minor-version tag without a digest, like the database: JetStream data
+    # lives on the host, so a newer build of this line is pulled deliberately
+    # instead of being forced by a pin that may be older than the local image.
+    # Raising the minor version here makes existing installs pull it on their
+    # next `up`; a patch release needs `compose pull nats`.
+    image: nats:2.15-alpine
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8222/healthz"]
