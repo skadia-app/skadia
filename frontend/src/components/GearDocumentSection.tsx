@@ -1,15 +1,16 @@
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import 'react-pdf/dist/Page/TextLayer.css'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchGearDocuments, uploadGearDocument, deleteGearDocument, downloadGearDocumentBlob } from '@/api/gear'
+import { fetchGearDocuments, uploadGearDocument, deleteGearDocument, downloadGearDocument } from '@/api/gear'
 import { useToast } from '@/lib/toast'
 import type { GearDocument } from '@/api/types'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { triggerUrlDownload } from '@/lib/utils'
+import { pdfjsDocumentOptions, pdfjsWorkerSrc } from '@/lib/pdfjsAssets'
 const COMPACT_INPUT_CLASS =
   'w-full px-4 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 text-sm focus:outline-none focus:ring-1 focus:ring-accent-400'
 
@@ -589,7 +590,10 @@ function PreviewPanel({
   onDelete: (id: string) => void
 }) {
   const { t } = useTranslation()
-  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  // The downloaded document: the Blob feeds the PDF viewer directly (no fetch
+  // of an object URL), the object URL serves images and the download button.
+  const [content, setContent] = useState<{ blob: Blob; url: string } | null>(null)
+  const blobUrl = content?.url ?? null
   const [numPages, setNumPages] = useState<number | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const [pdfModule, setPdfModule] = useState<typeof import('react-pdf') | null>(null)
@@ -601,26 +605,35 @@ function PreviewPanel({
 
   useEffect(() => {
     let url: string | null = null
-    downloadGearDocumentBlob(doc.id)
-      .then(u => {
-        url = u
-        setBlobUrl(u)
+    let cancelled = false
+    downloadGearDocument(doc.id)
+      .then(blob => {
+        if (cancelled) return
+        url = URL.createObjectURL(blob)
+        setContent({ blob, url })
       })
       .catch(() => {})
     return () => {
+      cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
   }, [doc.id])
 
-  // Lazy-load react-pdf only for PDFs
+  // react-pdf and pdf.js (with the polyfills of its legacy build) load only
+  // here, for PDFs; every build checks that no page loads them earlier
+  // (vite-plugins/pdfjsAssets.ts). Worker and data files come from the own
+  // origin (see lib/pdfjsAssets.ts); the policy blocks every other one.
   useEffect(() => {
     if (doc.content_type === 'application/pdf') {
       import('react-pdf').then(mod => {
-        mod.pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${mod.pdfjs.version}/build/pdf.worker.min.mjs`
+        mod.pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorkerSrc(mod.pdfjs.version)
         setPdfModule(mod)
       })
     }
   }, [doc.content_type])
+
+  // Stable per module: a new options object makes react-pdf reload the document.
+  const pdfOptions = useMemo(() => (pdfModule ? pdfjsDocumentOptions(pdfModule.pdfjs.version) : undefined), [pdfModule])
 
   const handleDownload = useCallback(async () => {
     if (!blobUrl) return
@@ -755,7 +768,8 @@ function PreviewPanel({
           ) : isPdf && pdfModule ? (
             <div className="flex flex-col items-center gap-3">
               <pdfModule.Document
-                file={blobUrl}
+                file={content?.blob}
+                options={pdfOptions}
                 onLoadSuccess={({ numPages: n }) => setNumPages(n)}
                 loading={
                   <div className="flex items-center justify-center h-64">

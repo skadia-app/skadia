@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GearDocumentSection from './GearDocumentSection'
-import { downloadGearDocumentBlob, fetchGearDocuments } from '@/api/gear'
+import { downloadGearDocument, fetchGearDocuments } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
@@ -15,22 +15,32 @@ vi.mock('@/api/gear', () => ({
   fetchGearDocuments: vi.fn(() => Promise.resolve([])),
   uploadGearDocument: vi.fn(),
   deleteGearDocument: vi.fn(),
-  downloadGearDocumentBlob: vi.fn(() => Promise.resolve('blob:pdf')),
+  downloadGearDocument: vi.fn(() => Promise.resolve(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))),
 }))
 
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: vi.fn() }),
 }))
 
+const pdfMock = vi.hoisted(() => ({
+  pdfjs: { version: '0.0.1-test', GlobalWorkerOptions: { workerSrc: '' } },
+  documentProps: [] as Array<{ file: unknown; options: unknown }>,
+}))
+
 vi.mock('react-pdf', () => ({
-  pdfjs: { version: 'test', GlobalWorkerOptions: {} },
+  pdfjs: pdfMock.pdfjs,
   Document: ({
     children,
+    file,
+    options,
     onLoadSuccess,
   }: {
     children: React.ReactNode
+    file: unknown
+    options: unknown
     onLoadSuccess?: (data: { numPages: number }) => void
   }) => {
+    pdfMock.documentProps.push({ file, options })
     onLoadSuccess?.({ numPages: 2 })
     return <div data-testid="pdf-document">{children}</div>
   },
@@ -51,6 +61,15 @@ vi.mock('react-pdf', () => ({
     />
   ),
 }))
+
+function pdfBlob(name: string): Blob {
+  return new Blob([`%PDF-1.4 ${name}`], { type: 'application/pdf' })
+}
+
+// jsdom has no object URLs.
+let objectUrlCounter = 0
+URL.createObjectURL = vi.fn(() => `blob:${window.location.origin}/test-${++objectUrlCounter}`)
+URL.revokeObjectURL = vi.fn()
 
 function renderSection() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -91,7 +110,7 @@ describe('GearDocumentSection', () => {
         original_filename: 'manual.pdf',
       }),
     ])
-    vi.mocked(downloadGearDocumentBlob).mockResolvedValue('blob:pdf-1')
+    vi.mocked(downloadGearDocument).mockResolvedValue(pdfBlob('pdf-1'))
 
     renderSection()
 
@@ -107,6 +126,38 @@ describe('GearDocumentSection', () => {
       expect(screen.getByTestId('pdf-page')).toHaveAttribute('data-text-layer', 'true')
       expect(screen.getByTestId('pdf-page')).toHaveAttribute('data-annotation-layer', 'true')
     })
+  })
+
+  it('loads the document viewer worker and data files from the own origin', async () => {
+    const user = userEvent.setup()
+    pdfMock.documentProps.length = 0
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      gearDocumentFixture({ id: 'pdf-2', content_type: 'application/pdf', original_filename: 'sheet.pdf' }),
+    ])
+    const blob = pdfBlob('pdf-2')
+    vi.mocked(downloadGearDocument).mockResolvedValue(blob)
+
+    renderSection()
+    await user.click(await screen.findByText('sheet.pdf'))
+    await screen.findByTestId('pdf-document')
+
+    const origin = window.location.origin
+    const workerSrc = new URL(pdfMock.pdfjs.GlobalWorkerOptions.workerSrc, window.location.href)
+    expect(workerSrc.origin).toBe(origin)
+    expect(workerSrc.pathname).toBe('/assets/pdfjs/0.0.1-test/pdf.worker.min.js')
+
+    const { file, options } = pdfMock.documentProps.at(-1) ?? {}
+    // The viewer gets the downloaded bytes, not an object URL it would fetch.
+    expect(file).toBe(blob)
+    const opts = options as Record<string, unknown>
+    for (const key of ['cMapUrl', 'standardFontDataUrl', 'wasmUrl']) {
+      const url = new URL(String(opts[key]), window.location.href)
+      expect(url.origin).toBe(origin)
+      expect(url.pathname.startsWith('/assets/pdfjs/0.0.1-test/')).toBe(true)
+    }
+    expect(opts.useWasm).toBe(false)
+    // Re-renders must not hand react-pdf a new options object (it reloads the document).
+    expect(new Set(pdfMock.documentProps.map(p => p.options)).size).toBe(1)
   })
 
   it('uses generic labels for unknown document type and processing status values', async () => {
