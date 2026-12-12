@@ -280,20 +280,18 @@ export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenVal
           value: (
             <div className="flex flex-wrap gap-x-3 gap-y-1">
               {activity.aerobic_training_effect != null && (
-                <div title={t('activityDetail.titles.trainingEffect')}>
-                  {activity.aerobic_training_effect.toFixed(1)}
-                  <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">
-                    {t('activityStats.aerobicTrainingEffect')}
-                  </div>
-                </div>
+                <TrainingEffect
+                  value={activity.aerobic_training_effect}
+                  label={t('activityStats.aerobicTrainingEffect')}
+                  description={t('activityDetail.titles.trainingEffect')}
+                />
               )}
               {activity.anaerobic_training_effect != null && (
-                <div title={t('activityStats.anaerobicTrainingEffectTitle')}>
-                  {activity.anaerobic_training_effect.toFixed(1)}
-                  <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">
-                    {t('activityStats.anaerobicTrainingEffect')}
-                  </div>
-                </div>
+                <TrainingEffect
+                  value={activity.anaerobic_training_effect}
+                  label={t('activityStats.anaerobicTrainingEffect')}
+                  description={t('activityStats.anaerobicTrainingEffectTitle')}
+                />
               )}
             </div>
           ),
@@ -402,5 +400,22 @@ export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenVal
         </div>
       ))}
     </div>
+  )
+}
+
+function TrainingEffect({ value, label, description }: { value: number; label: string; description: string }) {
+  return (
+    <details className="min-w-0">
+      <summary
+        title={description}
+        className="cursor-help list-none rounded focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
+      >
+        {value.toFixed(1)}
+        <span className="block text-xs font-normal text-neutral-500 underline decoration-dotted underline-offset-2 dark:text-neutral-400">
+          {label}
+        </span>
+      </summary>
+      <p className="mt-1 text-xs font-normal">{description}</p>
+    </details>
   )
 }

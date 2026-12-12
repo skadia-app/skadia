@@ -3,9 +3,18 @@
 // Cross-tab sync via BroadcastChannel ensures all tabs share the same token
 // without persisting it to storage.
 
+import { withRefreshLock } from './refreshLock'
 import { authSession, resetAuthSession } from './authSession'
 
 let accessToken: string | null = null
+let refreshAt: number | null = null
+let unavailable = false
+let retryNotBefore = 0
+
+export function sessionTemporarilyUnavailable(): boolean {
+  return unavailable
+}
+
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 let refreshInFlight: Promise<boolean> | null = null
 let refreshController: AbortController | null = null
@@ -33,21 +42,30 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string): void {
+  acceptToken(token)
+}
+
+function acceptToken(token: string, sharedDeadline?: number | null, source?: AbortController): void {
   const previous = accessToken
   const subject = parseJwtPayload(token)?.sub
-  refreshController?.abort()
+  if (source !== refreshController) refreshController?.abort()
+  unavailable = false
+  retryNotBefore = 0
   accessToken = token
   if (previous !== token && (!previous || !subject || parseJwtPayload(previous)?.sub !== subject)) {
     resetAuthSession()
   }
-  scheduleRefresh(token)
+  scheduleRefresh(token, sharedDeadline)
   if (!suppressBroadcast) {
-    authChannel?.postMessage({ type: 'token-update', token })
+    authChannel?.postMessage({ type: 'token-update', token, refreshAt })
   }
 }
 
 export function clearToken(): void {
   refreshController?.abort()
+  refreshAt = null
+  unavailable = false
+  retryNotBefore = 0
   accessToken = null
   if (refreshTimer) {
     clearTimeout(refreshTimer)
@@ -68,46 +86,48 @@ export function isDevAuth(): boolean {
 }
 
 /** Parse JWT payload without verification (for expiry check) */
-function parseJwtPayload(token: string): { exp?: number; sub?: string } | null {
+function parseJwtPayload(token: string): { exp?: number; iat?: number; sub?: string } | null {
   try {
     const parts = token.split('.')
     if (parts.length !== 3) return null
     const payload = atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))
-    return JSON.parse(payload) as { exp?: number; sub?: string }
+    return JSON.parse(payload) as { exp?: number; iat?: number; sub?: string }
   } catch {
     return null
   }
 }
 
-/** Schedule a silent token refresh 60s before expiry */
-function scheduleRefresh(token: string): void {
+function renewSession(): void {
+  void refreshToken().then(ok => {
+    if (!ok && !accessToken && !unavailable) redirectToLogin()
+  })
+}
+
+function scheduleRefresh(token: string, sharedDeadline?: number | null): void {
   if (refreshTimer) clearTimeout(refreshTimer)
+  refreshAt = null
   if (DEV_AUTH) return
 
   const payload = parseJwtPayload(token)
   if (!payload?.exp) return
 
-  const nowSec = Math.floor(Date.now() / 1000)
-  const refreshInMs = (payload.exp - nowSec - 60) * 1000
-
-  if (refreshInMs <= 0) {
-    void refreshToken().then(ok => {
-      if (!ok && !accessToken) redirectToLogin()
-    })
-    return
-  }
-
-  refreshTimer = setTimeout(() => {
-    void refreshToken().then(ok => {
-      if (!ok && !accessToken) redirectToLogin()
-    })
-  }, refreshInMs)
+  // Freshly issued tokens carry server timestamps. Use their lifetime so a
+  // fast client clock cannot immediately trigger another rotation. Other
+  // tabs inherit the deadline instead of starting the lifetime over.
+  const now = Date.now()
+  const lifetime = payload.exp - (payload.iat ?? now / 1000)
+  const deadline = now + Math.max(1000, (lifetime - 60) * 1000)
+  refreshAt = typeof sharedDeadline === 'number' ? Math.min(sharedDeadline, deadline) : deadline
+  refreshTimer = setTimeout(renewSession, Math.max(1000, refreshAt - now))
 }
 
-function waitForRetry(header: string | null, signal: AbortSignal): Promise<void> {
+function retryDelay(header: string | null): number {
   const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? '') - Date.now()
   // Keep the delay in the range supported by setTimeout, even for malformed headers.
-  const ms = Number.isFinite(delay) ? Math.min(2147483647, Math.max(1000, delay)) : 5000
+  return Number.isFinite(delay) ? Math.min(2147483647, Math.max(1000, delay)) : 5000
+}
+
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     const finish = () => {
       clearTimeout(timer)
@@ -124,6 +144,7 @@ export async function refreshToken(options?: { quiet?: boolean }): Promise<boole
   if (DEV_AUTH) return true
   if (refreshInFlight && !refreshController?.signal.aborted) return refreshInFlight
 
+  if (Date.now() < retryNotBefore) return false
   const session = authSession
   const restoring = accessToken === null
   const accepted = () => accessToken !== null && (restoring || session === authSession)
@@ -141,10 +162,12 @@ export async function refreshToken(options?: { quiet?: boolean }): Promise<boole
         credentials: 'include',
         signal: ctrl.signal,
       })
-      if (res.status === 429) return { retryAfter: res.headers.get('Retry-After') }
+      if (res.status === 429 || res.status >= 500) return { retryAfter: res.headers.get('Retry-After') }
       if (!res.ok) return null
       const { token } = (await res.json()) as { token?: string }
       return typeof token === 'string' && token ? { token } : null
+    } catch {
+      return { retryAfter: null }
     } finally {
       clearTimeout(timeoutId)
     }
@@ -152,22 +175,38 @@ export async function refreshToken(options?: { quiet?: boolean }): Promise<boole
 
   refreshInFlight = (async () => {
     try {
-      while (!signal.aborted) {
+      for (let attempt = 0; !signal.aborted; attempt++) {
         // Tabs share a single-use cookie. Release the lock before waiting on a 429.
-        const result = navigator.locks ? await navigator.locks.request('skadia-auth-refresh', rotate) : await rotate()
+        const result = await withRefreshLock(signal, rotate)
         if (signal.aborted) return accepted()
-        if (!result) break
+        if (!result) {
+          unavailable = false
+          if (!options?.quiet) clearToken()
+          return false
+        }
         if (result.token) {
-          setToken(result.token)
+          acceptToken(result.token, undefined, controller)
           return accepted()
         }
-        await waitForRetry(result.retryAfter ?? null, signal)
+        const delay = retryDelay(result.retryAfter ?? null)
+        // Do not block a protected page for an entire maintenance window.
+        if (attempt >= 2 || delay > 15_000) {
+          if (result.retryAfter) retryNotBefore = Date.now() + delay
+          break
+        }
+        await waitForRetry(delay, signal)
       }
     } catch {
-      // Preserve the usual failed-refresh behavior for network errors.
+      // A browser coordination failure does not invalidate the session.
     }
     if (signal.aborted) return accepted()
-    if (!options?.quiet) clearToken()
+    unavailable = true
+    if (accessToken) {
+      if (refreshTimer) clearTimeout(refreshTimer)
+      const delay = Math.max(60_000, retryNotBefore - Date.now())
+      refreshAt = Date.now() + delay
+      refreshTimer = setTimeout(renewSession, delay)
+    }
     return false
   })().finally(() => {
     if (refreshController === controller) {
@@ -278,22 +317,13 @@ export function initVisibilityRefresh(): void {
       const isPublicPath = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
       if (!isPublicPath) {
         void tryRestoreSession().then(ok => {
-          if (!ok && !accessToken) redirectToLogin()
+          if (!ok && !accessToken && !unavailable) redirectToLogin()
         })
       }
       return
     }
 
-    const payload = parseJwtPayload(token)
-    if (!payload?.exp) return
-
-    const nowSec = Math.floor(Date.now() / 1000)
-    // Refresh if the token has expired or will expire within the next 60 seconds
-    if (payload.exp - nowSec <= 60) {
-      void refreshToken().then(ok => {
-        if (!ok && !accessToken) redirectToLogin()
-      })
-    }
+    if (refreshAt !== null && Date.now() >= refreshAt) renewSession()
   })
 }
 
@@ -320,9 +350,16 @@ export function initAuthSync(): void {
     if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
 
     if (msg.type === 'token-update' && typeof msg.token === 'string') {
-      // Another tab got a fresh token (login or refresh) — accept it
+      // A reply to another tab's startup probe is also broadcast to us.
+      // Replaying the same or an older token must not cancel an active
+      // rotation, shorten Retry-After or restart an expired lifetime.
+      if (msg.token === accessToken || (typeof msg.refreshAt === 'number' && msg.refreshAt <= Date.now())) return
+      const next = parseJwtPayload(msg.token)
+      const current = accessToken ? parseJwtPayload(accessToken) : null
+      if (current?.iat && next?.iat && next.iat < current.iat) return
+      if (msg.reply && (accessToken || unavailable || Date.now() < retryNotBefore)) return
       suppressBroadcast = true
-      setToken(msg.token)
+      acceptToken(msg.token, msg.refreshAt)
       suppressBroadcast = false
     } else if (msg.type === 'logout') {
       // Another tab logged out — clear local state and redirect
@@ -334,8 +371,8 @@ export function initAuthSync(): void {
     } else if (msg.type === 'token-request') {
       // Another tab (e.g., after F5 reload) is asking for the current token
       const token = getToken()
-      if (token) {
-        authChannel?.postMessage({ type: 'token-update', token })
+      if (token && !unavailable && !refreshInFlight && refreshAt !== null && refreshAt > Date.now()) {
+        authChannel?.postMessage({ type: 'token-update', token, refreshAt, reply: true })
       }
     }
   }

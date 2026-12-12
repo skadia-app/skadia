@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse } from '@babel/parser'
 import type { TSTypeAliasDeclaration } from '@babel/types'
@@ -122,6 +122,23 @@ function readinessSourceCodes(): string[] {
 }
 
 describe('auditCatalogResources', () => {
+  it('resolves literal translation calls even when a key is missing in every catalog', () => {
+    const src = resolve(process.cwd(), 'src')
+    const missing = new Set<string>()
+    for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
+      if (!/\.tsx?$/.test(file) || /\.(test|spec)\.tsx?$/.test(file)) continue
+      const code = readFileSync(resolve(src, file), 'utf8')
+      // Only complete literal arguments. Interpolation and computed keys
+      // need domain-specific audits. Locale parity is checked separately.
+      for (const [, key] of code.matchAll(/\bt\(\s*['"]([\w.-]+)['"]\s*[,)]/g)) {
+        if (catalogNode('en', key) == null && catalogNode('en', `${key}_other`) == null) {
+          missing.add(`${file}: ${key}`)
+        }
+      }
+    }
+    expect([...missing]).toEqual([])
+  })
+
   it('accepts the shipped locale catalogs', () => {
     expect(auditCatalogResources(resources)).toEqual([])
   })

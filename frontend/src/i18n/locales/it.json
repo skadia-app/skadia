@@ -10,6 +10,7 @@
     "confirm": "Conferma",
     "cancel": "Annulla",
     "retry": "Riprova",
+    "sessionUnavailable": "Impossibile verificare la sessione. Riprova.",
     "sessionChecking": "Controllo sessione...",
     "viewLoadError": "Errore durante il caricamento della vista",
     "delete": "Elimina",
@@ -1276,6 +1277,7 @@
       "unknownCode": "Stato sconosciuto",
       "cancelled": "Annullato"
     },
+    "multisportFailed": "Ricalcolo multisport non riuscito. Passaggi interessati: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} completato",
@@ -5259,6 +5261,9 @@
       "phashBackfillStarted": "Backfill pHash avviato",
       "phashBackfillQueued": "{{count}} foto verranno elaborate — avanzamento visibile nell'indicatore header",
       "phashBackfillFailed": "Impossibile avviare il backfill",
+      "hotfolderManaged": "Solo un amministratore può modificare questa impostazione.",
+      "hotfolderLoadFailed": "Impossibile caricare le impostazioni della cartella monitorata.",
+      "hotfolderSaveFailed": "Impossibile salvare le impostazioni della cartella monitorata.",
       "hotfolderTitle": "Cartella sorvegliata"
     },
     "photo": {
