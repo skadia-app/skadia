@@ -1033,3 +1033,42 @@ func TestOfflineChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanFeatureEditSources(t *testing.T) {
+	before := adoptedArea(FeatureOSMData)
+	in := planTestInputs(true)
+	in.tooOld["tl"] = true
+	before.RefreshRequestedAt = ptr(time.Now())
+	offline := before
+	offline.Features = []Feature{FeatureOSMData, FeatureOfflineMap}
+	offline.OfflineMaxZoom = ptr(13)
+	changes := []PlanChange{{Op: ChangeUpdate, ID: before.ID}}
+	check := func(a Area, kind string, decision bool) {
+		t.Helper()
+		plan, warnings := planSteps(a, in, rates{}, nil)
+		fetch := plan.HasStep(StepSourceFetch)
+		src := planSources(a, in, fetch)[0]
+		if src.Fetch != kind || fetch != (kind != "") || (src.DownloadBytes > 0) != (kind == FetchDownload) ||
+			(src.SourceTimestamp != nil) != (src.State == SourcePresent) ||
+			slices.ContainsFunc(warnings, func(w PlanWarning) bool { return w.Code == WarnRedownloadNeeded }) != decision {
+			t.Fatalf("sources = %+v, steps = %v, warnings = %v", src, stepNames(plan), warnings)
+		}
+	}
+	// The offline-only edit leaves the earlier request alone. An explicit
+	// refresh or a change triggering the area run must account for it.
+	check(previewRunArea(before, offline, changes), "", false)
+	check(previewRunArea(before, offline, append(changes, PlanChange{Op: ChangeRefresh, ID: before.ID})), FetchDownload, true)
+	a := before
+	a.DesiredRev++
+	a.Categories = []string{"summits"}
+	check(previewRunArea(before, a, changes), FetchDownload, true)
+	in.tooOld["tl"] = false
+	check(a, FetchPatch, false)
+	a.RefreshRequestedAt = nil
+	check(a, "", false)
+	if p, _ := planSteps(a, in, rates{}, nil); !p.HasStep(StepOSMImport) {
+		t.Fatal("expected import from installed data")
+	}
+	in = planTestInputs(false)
+	check(a, FetchDownload, false)
+}

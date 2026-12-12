@@ -37,6 +37,11 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${formatted} ${BYTE_UNITS[i]}`
 }
 
+/** An explicit zero for measured sizes. Other callers use zero for an unknown estimate. */
+export function formatKnownBytes(bytes: number): string {
+  return bytes === 0 ? `0 ${BYTE_UNITS[0]}` : formatBytes(bytes)
+}
+
 /** Rounded duration for estimates: minutes, hours or days. */
 export function formatApproxDuration(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return i18n.t('geodata.none')
@@ -592,7 +597,14 @@ export function offlinePlanText(o: GeoPlanOffline): string {
   if (o.max_zoom === 0) return i18n.t('geodata.plan.offlineRemoved', { count: o.cells })
   const parts = [i18n.t('geodata.plan.offlineCells', { count: o.cells })]
   if (o.local_cells > 0) parts.push(i18n.t('geodata.plan.offlineLocal', { count: o.local_cells }))
-  if (o.download_bytes > 0) parts.push(i18n.t('geodata.plan.download', { size: formatBytes(o.download_bytes) }))
+  if (o.download_bytes > 0) {
+    parts.push(i18n.t('geodata.plan.download', { size: formatBytes(o.download_bytes) }))
+    if (o.overview_download_bytes && o.overview_download_bytes > 0) {
+      parts.push(i18n.t('geodata.plan.offlineOverview', { size: formatBytes(o.overview_download_bytes) }))
+    }
+  } else if (o.by_zoom != null) {
+    parts.push(i18n.t('geodata.plan.offlineNoDownload'))
+  }
   if (o.build) parts.push(i18n.t('geodata.plan.offlineBuild', { date: formatBuild(o.build) }))
   return i18n.t('geodata.plan.offlineLine', { parts: parts.join(' · ') })
 }
@@ -884,13 +896,19 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
     case 'redownload_needed':
       return i18n.t('geodata.planWarnings.redownload_needed', {
         area,
-        size: formatBytes(num(params.download_bytes)),
+        size:
+          (num(params.download_bytes) ?? 0) > 0
+            ? formatBytes(num(params.download_bytes))
+            : i18n.t('geodata.plan.sourceSizeUnknown'),
       })
     case 'source_shared':
     case 'shared_cells':
       return i18n.t(`geodata.planWarnings.${w.code}`, { area, areas: areaList(params.areas, areaLabel) })
     case 'size_unknown':
-      return i18n.t('geodata.planWarnings.size_unknown', { source })
+      return i18n.t(
+        params.replacement ? 'geodata.planWarnings.replacementUnknown' : 'geodata.planWarnings.size_unknown',
+        { source },
+      )
     case 'offline_upstream_unavailable':
       return i18n.t('geodata.planWarnings.offline_upstream_unavailable', {
         area,

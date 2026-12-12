@@ -54,6 +54,10 @@ type PlanVolume struct {
 	Name       string `json:"name"`
 	Persistent int64  `json:"persistent"`
 	Transient  int64  `json:"transient"`
+	// The net change cannot be inferred when a replacement lacks either size.
+	PersistentUnknown bool `json:"persistent_unknown,omitempty"`
+	// Never rely on a future saving to fund an earlier download in this step.
+	savings int64
 }
 
 // PlanStep is one step the apply run would execute for an area.
@@ -89,7 +93,7 @@ func (s PlanStep) DiskNeed() tasks.DiskNeed {
 	}
 	for _, v := range s.Volumes {
 		n.Volumes = append(n.Volumes, tasks.VolumeNeed{
-			Volume: v.Name, Persistent: max(v.Persistent, 0), Transient: v.Transient, Measured: s.sizeMeasured,
+			Volume: v.Name, Persistent: max(v.Persistent+v.savings, 0), Transient: v.Transient, Measured: s.sizeMeasured,
 		})
 	}
 	return n
@@ -106,8 +110,7 @@ type AreaPlan struct {
 	// StartSecondsPerSourceMBMapOnly for map data alone).
 	Seconds float64 `json:"seconds"`
 	Basis   string  `json:"basis"`
-	// Sources lists the source files of a rectangle area (omitted for a
-	// catalogue area, whose one source is itself).
+	// Sources lists the files chosen for a rectangle or used by map data.
 	Sources []PlanSource `json:"sources,omitempty"`
 	// Offline is the work of the change on the offline map, built by
 	// geodata.offline_map; omitted when the change gives it none. It is
@@ -115,14 +118,17 @@ type AreaPlan struct {
 	Offline *OfflinePlan `json:"offline,omitempty"`
 }
 
-// PlanSource is a source file of a rectangle area in the plan.
+// PlanSource is a map source in the plan.
 type PlanSource struct {
 	ID    string `json:"id"`
 	Label string `json:"label"` // catalogue label
 	// State is the geo_sources state; "known" for a source without row.
 	State string `json:"state"`
-	// DownloadBytes is the size a download would have when the source is
-	// not on disk (0 for a present source, or when the size is unknown).
+	// SourceTimestamp dates the installed file, before any planned fetch.
+	SourceTimestamp *time.Time `json:"source_timestamp,omitempty"`
+	// Fetch is FetchDownload or FetchPatch only if the step acts on this file.
+	Fetch string `json:"fetch,omitempty"`
+	// DownloadBytes is the estimated full download (0 if unknown or not needed).
 	DownloadBytes int64 `json:"download_bytes"`
 }
 
@@ -713,6 +719,16 @@ type filteredCopy struct {
 type planSize struct {
 	bytes    int64
 	measured bool // exact (file or server), not the catalogue's estimate
+	// If a remote replacement size is unavailable, bytes is only a fallback
+	// for the scratch space, import and time budgets, never a download quote.
+	replacementUnknown bool
+}
+
+func (s planSize) downloadBytes() int64 {
+	if s.replacementUnknown {
+		return 0
+	}
+	return s.bytes
 }
 
 // loadInputs reads the inputs of area a; areas is the full list of areas
@@ -729,26 +745,35 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area, areas []Area) (areaInpu
 	for _, s := range srcs {
 		in.sources[s.ID] = s
 	}
+	// An independent offline edit can show installed file dates without
+	// probing the files, their patchability, or any of the area-run inputs.
+	if !a.Pending() {
+		return in, nil, nil
+	}
 	// Only osm_data has a source step (fetch, import, enrichment read the
 	// file); without it the area's sources are neither sized nor probed.
 	var sized []string
 	if a.HasFeature(FeatureOSMData) {
 		sized = a.SourceIDs
 	}
+	fetch := !a.HasOp(OpDelete) && HasWork(StepSourceFetch, planWorkState(a, in))
 	for _, id := range sized {
 		s, ok := in.sources[id]
-		size, err := e.sourceSize(ctx, id, s, ok)
+		if fetch && s.State == SourcePresent && a.RefreshRequestedAt != nil && !a.HasOp(OpRedownload) {
+			in.tooOld[id] = e.tooOldToPatch(ctx, s)
+		}
+		replace := fetch && s.State == SourcePresent && sourceFetchKind(a, in, id) == FetchDownload
+		size, err := e.sourceSize(ctx, id, s, ok, replace)
 		if err != nil {
 			return areaInputs{}, nil, err
 		}
-		if size.bytes <= 0 {
+		if size.replacementUnknown {
+			warns = append(warns, PlanWarning{Code: WarnSizeUnknown, Params: map[string]any{"source": id, "replacement": true}})
+		} else if size.bytes <= 0 {
 			warns = append(warns, PlanWarning{Code: WarnSizeUnknown, Params: map[string]any{"source": id}})
 		}
 		in.sizes[id] = size
 		in.filtered[id] = e.filteredCopy(id)
-		if ok && s.State == SourcePresent && a.RefreshRequestedAt != nil {
-			in.tooOld[id] = e.tooOldToPatch(ctx, s)
-		}
 	}
 	if a.Kind == AreaKindBBox {
 		// The extract on disk counts for a removal too, which may come
@@ -827,16 +852,15 @@ func (e PlanEnv) filteredCopy(id string) filteredCopy {
 	return filteredCopy{exists: ok, fresh: ok && srcOK && mod.After(srcMod)}
 }
 
-// sourceSize returns the size a download of the source would have: the file
-// size of a present source, else the remembered remote size while it is
-// younger than a week, else one HEAD request (remembered on the source's row
-// when it has one), else the catalogue's estimate.
-func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists bool) (planSize, error) {
-	if exists && s.State == SourcePresent && s.SizeBytes != nil {
+// sourceSize returns the expected input size. A present row records the
+// installed file, even when SizeCheckedAt is recent. A full replacement
+// must probe the remote file separately and leave that row untouched.
+func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists, replace bool) (planSize, error) {
+	if !replace && exists && s.State == SourcePresent && s.SizeBytes != nil {
 		return planSize{bytes: *s.SizeBytes, measured: true}, nil
 	}
 	now := e.now()
-	if exists && s.SizeBytes != nil && s.SizeCheckedAt != nil && now.Sub(*s.SizeCheckedAt) < sourceRefreshAfter {
+	if !replace && exists && s.SizeBytes != nil && s.SizeCheckedAt != nil && now.Sub(*s.SizeCheckedAt) < sourceRefreshAfter {
 		return planSize{bytes: *s.SizeBytes, measured: true}, nil
 	}
 	url := s.PBFURL
@@ -846,13 +870,20 @@ func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists boo
 	}
 	if e.Sizes != nil && url != "" {
 		if n, ok := e.contentLength(ctx, url); ok {
-			if exists {
+			if exists && s.State != SourcePresent {
 				if err := storeKnownSize(ctx, e.DB, id, n, now); err != nil {
 					return planSize{}, err
 				}
 			}
 			return planSize{bytes: n, measured: true}, nil
 		}
+	}
+	if replace {
+		fallback := int64(cat.SizeMB) * mb
+		if s.SizeBytes != nil {
+			fallback = max(fallback, *s.SizeBytes)
+		}
+		return planSize{bytes: fallback, replacementUnknown: true}, nil
 	}
 	if exists && s.SizeBytes != nil {
 		return planSize{bytes: *s.SizeBytes, measured: s.SizeCheckedAt != nil}, nil
@@ -1479,6 +1510,21 @@ func (b *stepBuilder) landmarkNeed(tn tileNodes, added int) {
 		Transient: int64(nodes * landmarkBytesPerNode * landmarkCheckpoints)})
 }
 
+// sourceFetchKind is shared by the step estimate and the per-file preview.
+// It is called only when source_fetch is actually in the plan.
+func sourceFetchKind(a Area, in areaInputs, id string) string {
+	switch {
+	case in.sources[id].State != SourcePresent || a.HasOp(OpRedownload):
+		return FetchDownload
+	case a.RefreshRequestedAt == nil:
+		return ""
+	case in.tooOld[id]:
+		return FetchDownload
+	default:
+		return FetchPatch
+	}
+}
+
 // fetchStep estimates source_fetch: per source a download (not on disk, a
 // redownload op, or too old to patch on a refresh) or a patch (a refresh).
 func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
@@ -1491,44 +1537,35 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 		src, ok := in.sources[id]
 		size := in.sizes[id]
 		present := ok && src.State == SourcePresent
-		var download, patch bool
-		switch {
-		case !present:
-			download = true
-		case s.Work.HasOp(OpRedownload):
-			download = true
-		case s.Work.RefreshAt == nil:
-		case in.tooOld[id]:
-			download = true
-			if !s.Work.HasOp(OpRedownloadIfTooOld) {
-				warns = append(warns, PlanWarning{Code: WarnRedownloadNeeded,
-					Params: map[string]any{"area": a.ID, "source": id, "download_bytes": size.bytes}})
-			}
-		default:
-			patch = true
-		}
-		if !download && !patch {
+		kind := sourceFetchKind(a, in, id)
+		if kind == "" {
 			continue
+		}
+		if present && kind == FetchDownload && !s.Work.HasOp(OpRedownload) && !s.Work.HasOp(OpRedownloadIfTooOld) {
+			warns = append(warns, PlanWarning{Code: WarnRedownloadNeeded,
+				Params: map[string]any{"area": a.ID, "source": id, "download_bytes": size.downloadBytes()}})
 		}
 		if !size.measured {
 			st.sizeMeasured = false
 		}
-		if download {
-			st.DownloadBytes += size.bytes
-			if present && src.SizeBytes != nil {
-				// The new file replaces the present one: the growth stays,
-				// the new file exists beside the old one until the rename.
-				vol.Persistent += size.bytes - *src.SizeBytes
+		if kind == FetchDownload {
+			st.DownloadBytes += size.downloadBytes()
+			if present {
+				// The full new file exists beside the old one until the rename.
 				vol.Transient = max(vol.Transient, size.bytes)
+				if src.SizeBytes == nil || *src.SizeBytes <= 0 || size.replacementUnknown {
+					vol.PersistentUnknown = true
+					st.sizeMeasured = false
+				} else {
+					delta := size.bytes - *src.SizeBytes
+					vol.Persistent += delta
+					vol.savings += max(-delta, 0)
+				}
 			} else {
 				vol.Persistent += size.bytes
 			}
 		} else {
 			vol.Transient = max(vol.Transient, size.bytes) // patch output
-		}
-		kind := FetchPatch
-		if download {
-			kind = FetchDownload
 		}
 		if rate, ok := b.r.secPerMBFetch[kind]; ok {
 			st.Seconds += rate * float64(size.bytes) / mb
@@ -1858,6 +1895,26 @@ func sharedCellWarnings(a Area, ap AreaPlan, others []Area) []PlanWarning {
 	return warns
 }
 
+// previewRunArea mirrors EditArea's ActionEffect. An offline-only patch
+// starts no reconcile run, even if an earlier refresh is still pending.
+// Keep the original hypothetical area intact for the independent tile plan.
+func previewRunArea(before, after Area, changes []PlanChange) Area {
+	if before.ID == "" || before.DesiredRev != after.DesiredRev {
+		return after
+	}
+	if changed, _ := offlineChanged(&before, after); !changed {
+		return after
+	}
+	for _, c := range changes {
+		if c.ID == after.ID && c.Op != ChangeUpdate {
+			return after
+		}
+	}
+	after.AppliedRev = after.DesiredRev
+	after.RefreshRequestedAt = nil
+	return after
+}
+
 // BuildPlan returns, for hypothetical changes, the steps per changed area
 // that the apply run would execute, with estimates, totals per file system,
 // the disk check result and warnings. Outbound probes are bounded to
@@ -1921,15 +1978,16 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	var need tasks.DiskNeed
 	for _, id := range order {
 		a := hypo[id]
-		in, warns, err := env.loadInputs(ctx, a, others)
+		run := previewRunArea(stored[id], a, changes)
+		in, warns, err := env.loadInputs(ctx, run, others)
 		if err != nil {
 			return Plan{}, err
 		}
 		plan.Warnings = append(plan.Warnings, warns...)
-		ap, warns := planStepsIn(a, in, r, others, freed, claimed)
+		ap, warns := planStepsIn(run, in, r, others, freed, claimed)
 		plan.Warnings = append(plan.Warnings, warns...)
-		if a.Kind == AreaKindBBox {
-			ap.Sources = planSources(a, in)
+		if a.Kind == AreaKindBBox || a.HasFeature(FeatureOSMData) {
+			ap.Sources = planSources(run, in, ap.HasStep(StepSourceFetch))
 		}
 		plan.Warnings = append(plan.Warnings, sharedCellWarnings(a, ap, others)...)
 		if ap.HasStep(StepOSMImport) && CategoriesUnknown(a.Categories) {
@@ -2108,8 +2166,8 @@ func (e PlanEnv) maxBBoxSqDeg() float64 {
 	return DefaultMaxBBoxSqDeg
 }
 
-// planSources lists the sources of a rectangle area for the plan.
-func planSources(a Area, in areaInputs) []PlanSource {
+// planSources includes the currently installed date even for a planned update.
+func planSources(a Area, in areaInputs, fetch bool) []PlanSource {
 	out := make([]PlanSource, 0, len(a.SourceIDs))
 	for _, id := range a.SourceIDs {
 		ps := PlanSource{ID: id, Label: id, State: SourceKnown}
@@ -2118,9 +2176,15 @@ func planSources(a Area, in areaInputs) []PlanSource {
 		}
 		if s, ok := in.sources[id]; ok {
 			ps.State = s.State
+			if s.State == SourcePresent {
+				ps.SourceTimestamp = s.SourceTimestamp
+			}
 		}
-		if ps.State != SourcePresent {
-			ps.DownloadBytes = in.sizes[id].bytes
+		if fetch {
+			ps.Fetch = sourceFetchKind(a, in, id)
+			if ps.Fetch == FetchDownload {
+				ps.DownloadBytes = in.sizes[id].downloadBytes()
+			}
 		}
 		out = append(out, ps)
 	}

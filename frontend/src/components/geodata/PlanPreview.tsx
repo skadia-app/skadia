@@ -9,6 +9,8 @@ import { geodataApiErrorCode } from '@/api/geodata'
 import {
   formatApproxDuration,
   formatBytes,
+  formatDate,
+  formatKnownBytes,
   geodataApiErrorText,
   offlinePlanText,
   planStepLabel,
@@ -19,7 +21,7 @@ import {
 
 export interface PlanSummary {
   downloadBytes: number
-  persistentBytes: number
+  persistentBytes: number | null
   transientBytes: number
   databaseBytes: number
   freeBytes: number
@@ -35,7 +37,7 @@ export interface PlanSummary {
 
 /** Totals shown in the summary line of a plan. */
 export function summarizePlan(plan: GeoPlan): PlanSummary {
-  let persistent = 0
+  let persistent: number | null = 0
   let transient = 0
   let freed = 0
   let seconds = 0
@@ -56,7 +58,8 @@ export function summarizePlan(plan: GeoPlan): PlanSummary {
       stepCount++
       let stepTransient = 0
       for (const v of step.volumes ?? []) {
-        persistent += v.persistent
+        if (v.persistent_unknown) persistent = null
+        else if (persistent !== null) persistent += v.persistent
         stepTransient += v.transient
       }
       transient = Math.max(transient, stepTransient)
@@ -133,17 +136,13 @@ export default function PlanPreview({
   const missing = plan.totals.filesystems.filter(fs => !fs.ok)
   const parts: string[] = []
   if (s.downloadBytes > 0) parts.push(t('geodata.plan.download', { size: formatBytes(s.downloadBytes) }))
-  if (s.persistentBytes > 0 || s.transientBytes > 0) {
-    parts.push(
-      t('geodata.plan.disk', {
-        persistent: formatBytes(s.persistentBytes),
-        transient: formatBytes(s.transientBytes),
-      }),
-    )
-  }
+  if (s.persistentBytes === null) parts.push(t('geodata.plan.diskUnknown'))
+  else if (s.persistentBytes > 0) parts.push(t('geodata.plan.diskGrowth', { size: formatBytes(s.persistentBytes) }))
+  else if (s.persistentBytes < 0) parts.push(t('geodata.plan.diskSavings', { size: formatBytes(-s.persistentBytes) }))
+  if (s.transientBytes > 0) parts.push(t('geodata.plan.diskTemporary', { size: formatBytes(s.transientBytes) }))
   if (s.databaseBytes > 0) parts.push(t('geodata.plan.database', { size: formatBytes(s.databaseBytes) }))
   if (s.freedBytes > 0) parts.push(t('geodata.plan.freed', { size: formatBytes(s.freedBytes) }))
-  if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: formatBytes(s.freeBytes) }))
+  if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: formatKnownBytes(s.freeBytes) }))
   if (s.seconds != null) parts.push(t('geodata.plan.duration', { duration: formatApproxDuration(s.seconds) }))
 
   // An area with only offline map work has no steps; it still has a line.
@@ -151,16 +150,30 @@ export default function PlanPreview({
   const hasOffline = plan.areas.some(a => a.offline != null)
   const multipleAreas = shownAreas.length > 1
   const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
-  const sourceText = (src: GeoPlanSource) =>
-    t('geodata.plan.sourceItem', {
-      name: sourceName(src),
-      detail:
-        src.state === 'present'
-          ? t('geodata.plan.sourcePresent')
-          : (src.download_bytes ?? 0) > 0
-            ? formatBytes(src.download_bytes)
-            : t('geodata.plan.sourceSizeUnknown'),
-    })
+  const sourceText = (src: GeoPlanSource, fetch: boolean) => {
+    const details: string[] = []
+    if (src.state === 'present') {
+      details.push(
+        src.source_timestamp
+          ? t('geodata.plan.sourceDate', { date: formatDate(src.source_timestamp) })
+          : t('geodata.plan.sourcePresent'),
+      )
+    }
+    if (src.fetch === 'download' || (!src.fetch && fetch && src.state !== 'present')) {
+      details.push(
+        (src.download_bytes ?? 0) > 0
+          ? t('geodata.plan.sourceDownload', { size: formatBytes(src.download_bytes) })
+          : t('geodata.plan.sourceDownloadUnknown'),
+      )
+    } else if (src.fetch === 'patch') {
+      details.push(t('geodata.plan.sourcePatch'))
+    } else if (src.state !== 'present') {
+      details.push(t('geodata.plan.sourceUnused'))
+    } else if (!fetch || src.download_bytes === 0) {
+      details.push(t('geodata.plan.sourceKept'))
+    }
+    return t('geodata.plan.sourceItem', { name: sourceName(src), detail: details.join(' · ') })
+  }
 
   return (
     <div className="space-y-2 text-sm" aria-busy={loading || undefined}>
@@ -193,13 +206,25 @@ export default function PlanPreview({
                   ))}
                 </ol>
               )}
-              {(area.sources ?? []).length > 0 && (
+              {!!area.sources?.length && !area.steps.some(step => step.step === 'source_remove') && (
                 <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
-                  {t('geodata.plan.sources', { sources: listFormat.format((area.sources ?? []).map(sourceText)) })}
+                  {t('geodata.plan.sources', {
+                    sources: listFormat.format(
+                      area.sources.map(src =>
+                        sourceText(
+                          src,
+                          area.steps.some(step => step.step === 'source_fetch'),
+                        ),
+                      ),
+                    ),
+                  })}
                 </p>
               )}
               {area.offline && (
-                <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">{offlinePlanText(area.offline)}</p>
+                <div className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                  <p>{offlinePlanText(area.offline)}</p>
+                  {area.offline.max_zoom > 0 && <p>{t('geodata.plan.offlineSeparate')}</p>}
+                </div>
               )}
             </div>
           ))}
@@ -217,11 +242,11 @@ export default function PlanPreview({
             ? t('geodata.plan.notEnoughSpace', {
                 volumes: volumeList(fs.volumes),
                 missing: formatBytes(fs.missing_bytes),
-                free: formatBytes(fs.free_bytes),
+                free: formatKnownBytes(fs.free_bytes),
               })
             : t('geodata.plan.notEnoughSpaceNoAmount', {
                 volumes: volumeList(fs.volumes),
-                free: formatBytes(fs.free_bytes),
+                free: formatKnownBytes(fs.free_bytes),
               })}
         </p>
       ))}

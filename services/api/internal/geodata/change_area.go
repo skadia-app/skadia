@@ -236,7 +236,7 @@ func (s changeSubject) params() map[string]any {
 	}
 	if r, ok := subjectRegion(s.areaID, s.kind); ok {
 		params["region_id"] = r.ID
-		params["label_default"] = s.label == r.Label
+		params["label_default"] = r.IsDefaultLabel(s.label)
 		if r.ISO != nil {
 			params["iso"] = slices.Clone(r.ISO)
 		}
