@@ -51,6 +51,120 @@ func TestPrepareRowClearsOptionalRefsMissingFromExport(t *testing.T) {
 	}
 }
 
+func TestImportExportedRecordersUseModelNames(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	var existing string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO devices (user_id, type, manufacturer_id, product_id, product_name, custom_name)
+		VALUES ($1, 'recorder', 255, 65535, 'Example A', 'My device') RETURNING id`, userID).Scan(&existing); err != nil {
+		t.Fatal(err)
+	}
+	source := uuid.NewString()
+	var devices, activities []map[string]any
+	for i, name := range []string{"Example A", "Example B"} {
+		deviceID := uuid.NewString()
+		devices = append(devices, map[string]any{
+			"id": deviceID, "user_id": source, "type": "recorder", "manufacturer_id": 255,
+			"product_id": 65535, "serial_number": 12345, "product_name": name,
+		})
+		activities = append(activities, map[string]any{
+			"id": uuid.NewString(), "user_id": source, "sport_type": "cycling", "title": name,
+			"started_at": time.Date(2024, 1, i+1, 0, 0, 0, 0, time.UTC), "recording_device_id": deviceID,
+		})
+	}
+	path := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool),
+		activities: activities, extraFiles: map[string][]byte{"data/devices.json": mustMarshalJSON(t, devices)},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, path), TargetUserID: userID})
+	if err != nil || result.EntitiesFailed != 0 {
+		t.Fatalf("import failed: %v, %+v", err, result)
+	}
+	var matched int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM activities a JOIN devices d ON d.id = a.recording_device_id
+		WHERE a.user_id = $1 AND d.user_id = $1 AND d.product_name = a.title AND d.serial_number IS NULL
+		  AND (a.title = 'Example B' OR (d.id = $2 AND d.custom_name = 'My device'))`, userID, existing).Scan(&matched); err != nil || matched != 2 {
+		t.Fatalf("correct recorder links = %d, want 2: %v", matched, err)
+	}
+}
+
+func TestImportKeepsConfiguredLegacyRecordersSeparate(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	user := createTestUser(t, pool)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO devices (user_id, type, manufacturer_id, product_id, product_name)
+		VALUES ($1, 'recorder', 255, 65535, 'Example')`, user); err != nil {
+		t.Fatal(err)
+	}
+	source := uuid.NewString()
+	ids := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	var devices, activities []map[string]any
+	for i, id := range ids {
+		devices = append(devices, map[string]any{
+			"id": id, "user_id": source, "type": "recorder", "manufacturer_id": 255,
+			"product_id": 65535, "serial_number": 100 + i, "product_name": "Example", "custom_name": nil,
+		})
+		activities = append(activities, map[string]any{
+			"id": uuid.NewString(), "user_id": source, "sport_type": "cycling", "recording_device_id": id,
+			"started_at": time.Date(2024, 1, i+1, 0, 0, 0, 0, time.UTC),
+		})
+	}
+	devices[0]["custom_name"] = "My recorder"
+	path := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool), activities: activities,
+		extraFiles: map[string][]byte{
+			"data/devices.json": mustMarshalJSON(t, devices),
+			"data/device_value_rules.json": mustMarshalJSON(t, []map[string]any{{
+				"user_id": source, "device_id": ids[1], "metric": "distance", "policy": "trust",
+			}}),
+			"data/automation_rules.json": mustMarshalJSON(t, []map[string]any{{
+				"id": uuid.NewString(), "user_id": source, "name": "Example gear", "conditions": []any{}, "actions": []any{},
+				"condition_groups": []any{map[string]any{"logic": "and", "conditions": []map[string]any{{
+					"field": "recording_device_id", "op": "in", "value": []string{ids[2]},
+				}}}},
+			}}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, path), TargetUserID: user})
+	if err != nil || result.EntitiesFailed != 0 {
+		t.Fatalf("import failed: %v, %+v", err, result)
+	}
+	var matched int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM devices d
+		LEFT JOIN activities a ON a.recording_device_id = d.id AND a.user_id = d.user_id
+		LEFT JOIN device_value_rules v ON v.device_id = d.id AND v.user_id = d.user_id
+		JOIN automation_rules r ON r.user_id = d.user_id AND r.name = 'Example gear'
+		WHERE d.user_id = $1 AND d.product_name = 'Example' AND (
+		    (d.serial_number IS NULL AND d.custom_name IS NULL AND a.id IS NULL AND v.metric IS NULL)
+		    OR (a.id IS NOT NULL AND (
+		        (d.serial_number = 100 AND d.custom_name = 'My recorder')
+		     OR (d.serial_number = 101 AND v.metric = 'distance' AND v.policy = 'trust')
+		     OR (d.serial_number = 102 AND r.condition_groups #>> '{0,conditions,0,value,0}' = d.id::text)
+		    ))
+		)`, user).Scan(&matched); err != nil || matched != 4 {
+		t.Fatalf("matched %d devices, want untouched target and three separate configured recorders: %v", matched, err)
+	}
+	// A serial already occupied in the target cannot identify the model either.
+	other := createTestUser(t, pool)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO devices (user_id, type, manufacturer_id, product_id, serial_number, product_name)
+		VALUES ($1, 'recorder', 255, 65535, 101, 'Another model')`, other); err != nil {
+		t.Fatal(err)
+	}
+	_, err = newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, path), TargetUserID: other})
+	if err == nil || !strings.Contains(err.Error(), "cannot keep configured legacy recorder separate") {
+		t.Fatalf("expected a visible conflict on occupied legacy serial, got %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE user_id = $1`, other).Scan(&matched); err != nil || matched != 1 {
+		t.Fatalf("device import should have rolled back after a serial conflict: %d devices, %v", matched, err)
+	}
+}
+
 func TestImportResultFlushClearedRefWarnings(t *testing.T) {
 	var r ImportResult
 	r.recordClearedRefs("activities", []string{"workout_id", "recording_device_id"})

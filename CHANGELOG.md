@@ -73,6 +73,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Activity details keep both training effects together and show complete equipment names. The navigation menu adapts to the available width, and collection member search shows a translated prompt.
 - New FIT imports keep distinct sport profiles separate and distinguish recording devices when an exporter reuses a serial number. Recomputing a previously combined activity preserves its totals.
 - FIT imports use the model name from the recording device when the export leaves the file’s model name empty.
+- Restoring a backup keeps ambiguous recording devices with custom names or linked rules separate for review.
 - If a new import stops before processing finishes, importing the same file again resumes the unfinished work. Import history reports failures. The hot folder keeps the source file when processing fails. Reprocessing an individual multisport leg reads its session from the shared original.
 - Multisport recordings contribute the tracks of their individual legs to a fusion. Undoing the fusion keeps those legs together.
 - Targeted GPS corrections preserve high-frequency samples outside the edited intervals when the recorded points can be matched unambiguously.
