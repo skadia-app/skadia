@@ -102,10 +102,12 @@ services:
       - "127.0.0.1:3903:3903"
 
   nats:
-    # Major-version tag without a digest, like the database: JetStream data
-    # lives on the host, so a different build is pulled deliberately instead of
-    # being forced by a pin that may be older than the local image.
-    image: nats:2-alpine
+    # Minor-version tag without a digest, like the database: JetStream data
+    # lives on the host, so a newer build of this line is pulled deliberately
+    # instead of being forced by a pin that may be older than the local image.
+    # Raising the minor version here makes existing installs pull it on their
+    # next `up`; a patch release needs `compose pull nats`.
+    image: nats:2.15-alpine
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8222/healthz"]
@@ -468,13 +470,29 @@ services:
 
   # ── Traefik Reverse Proxy ────────────────────────────────────────────────
   proxy:
-    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    image: traefik:v3.8.2@sha256:72627d0bb6cf903d5bf83bc5c7ed623172b1d1abc3dd750cc00fb8f6890fe531
     profiles: ["proxy"]
     depends_on:
       api:
         condition: service_started
+    # The whole static configuration is passed as flags. Traefik reads it from
+    # one source only, so a mounted /etc/traefik/traefik.yml would replace all of
+    # them, and only the flags take values from .env. Routes and middlewares
+    # still come from traefik/dynamic and the service labels.
     command:
-      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-noreply@localhost}
+      - --api.dashboard=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.traefik.address=:8082
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=skadia_default
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-}
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --ping.entrypoint=traefik
+      - --log.level=WARN
     ports:
       - "80:80"
       - "443:443"
@@ -485,7 +503,6 @@ services:
       timeout: 5s
       retries: 3
     volumes:
-      - ./traefik/traefik.yml:/etc/traefik/traefik.yml${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       - ./traefik/dynamic:/etc/traefik/dynamic${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       - traefik-acme:/acme
       # NOTE: Mounting the container runtime socket gives Traefik read access to all
