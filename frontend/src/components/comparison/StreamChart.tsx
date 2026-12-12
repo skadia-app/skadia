@@ -21,6 +21,7 @@ import { useHoverSync, type SourceGpsData } from '@/hooks/useHoverSync'
 import { fmtDuration } from '@/lib/format'
 import { getSourceLineStyle, getSourceChartLineWidth } from '@/lib/comparisonColors'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -120,10 +121,10 @@ function buildOption(
             const formatted = formatTooltipValue
               ? formatTooltipValue(it.value[1])
               : formatValueWithUnit(it.value[1], unit, locale)
-            return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${it.color};margin-right:4px;"></span>${it.seriesName}: <b>${formatted}</b>`
+            return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${it.color};margin-right:4px;"></span>${escapeHtml(it.seriesName)}: <b>${formatted}</b>`
           })
         if (lines.length === 0) return ''
-        return `${xLabel}<br/>${lines.join('<br/>')}`
+        return `${escapeHtml(xLabel)}<br/>${lines.join('<br/>')}`
       },
     },
     legend: {

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchSegments, type FetchSegmentsOpts, type Segment, type SegmentsResponse } from '@/api/segments'
+import { escapeHtml } from '@/lib/html'
 import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
 
 export interface SegmentColorConfig {
@@ -83,6 +84,19 @@ export function buildSegmentsOverlayFetchParams({
     ...(fetchCourseKinds ? { course_kinds: [...fetchCourseKinds] } : {}),
     ...(fetchCourseKind ? { course_kind: fetchCourseKind } : {}),
   }
+}
+
+const POPUP_NAME_STYLE = 'font-size:12px;font-weight:500'
+const POPUP_DETAIL_STYLE = 'font-size:11px;color:#9ca3af;margin-left:6px'
+
+/** Hover popup body that shows only a segment name. */
+export function segmentNamePopupHtml(name: string): string {
+  return `<span style="${POPUP_NAME_STYLE}">${escapeHtml(name)}</span>`
+}
+
+/** Hover popup body: segment name plus a detail line (type, effort count). */
+export function segmentDetailPopupHtml(name: string, detail: string): string {
+  return `<span style="${POPUP_NAME_STYLE}">${escapeHtml(name)}</span><span style="${POPUP_DETAIL_STYLE}">${escapeHtml(detail)}</span>`
 }
 
 interface SegmentsOverlayProps {
@@ -552,10 +566,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       const coords = e.lngLat
       popup
         .setLngLat([coords.lng, coords.lat])
-        .setHTML(
-          `<span style="font-size:12px;font-weight:500">${name}${favLabel}</span>` +
-            `<span style="font-size:11px;color:#9ca3af;margin-left:6px">${typeLabel}${effortLabel}</span>`,
-        )
+        .setHTML(segmentDetailPopupHtml(`${name}${favLabel}`, `${typeLabel}${effortLabel}`))
         .addTo(map)
     }
 
@@ -568,10 +579,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       const effortLabel = effortCount > 0 ? t('mapEditor.segmentsOverlay.effortsRidden', { count: effortCount }) : ''
       popup
         .setLngLat(e.lngLat)
-        .setHTML(
-          `<span style="font-size:12px;font-weight:500">${name}</span>` +
-            `<span style="font-size:11px;color:#9ca3af;margin-left:6px">${t('mapEditor.segmentsOverlay.checkpointCourse')}${effortLabel}</span>`,
-        )
+        .setHTML(segmentDetailPopupHtml(name, `${t('mapEditor.segmentsOverlay.checkpointCourse')}${effortLabel}`))
         .addTo(map)
     }
 
@@ -581,7 +589,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       if (!feature) return
       const name = feature.properties?.name ?? ''
       const coords = (feature.geometry as GeoJSON.Point).coordinates.slice() as [number, number]
-      popup.setLngLat(coords).setHTML(`<span style="font-size:12px;font-weight:500">${name}</span>`).addTo(map)
+      popup.setLngLat(coords).setHTML(segmentNamePopupHtml(name)).addTo(map)
     }
 
     const onMouseLeave = () => {

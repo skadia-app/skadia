@@ -2,6 +2,7 @@ import { useRef, useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -237,7 +238,7 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
           .setLngLat([zone.lng, zone.lat])
           .setPopup(
             new maplibregl.Popup({ offset: 18, closeButton: false }).setHTML(
-              `<span style="font-size:12px;font-weight:500">${zone.name}</span><br/><span style="font-size:11px;color:#9ca3af">${zoneInfo}</span>`,
+              `<span style="font-size:12px;font-weight:500">${escapeHtml(zone.name)}</span><br/><span style="font-size:11px;color:#9ca3af">${escapeHtml(zoneInfo)}</span>`,
             ),
           )
           .addTo(map)

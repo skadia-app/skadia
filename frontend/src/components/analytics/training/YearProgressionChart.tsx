@@ -19,6 +19,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { distanceInputUnit, distanceToDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
 import YearProgressionFullscreenModal from './YearProgressionFullscreenModal'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -194,13 +195,13 @@ export default function YearProgressionChart() {
     const tooltipFormatter = (params: unknown) => {
       const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
       if (!Array.isArray(items) || items.length === 0) return ''
-      let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+      let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
       for (const p of items) {
         if (p.value == null) continue
         html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
           <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-          <span style="color:#d1d5db">${p.seriesName}:</span>
-          <strong style="color:#f9fafb">${metricDisplay.formatLabel(p.value)}</strong>
+          <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
+          <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(p.value))}</strong>
         </div>`
       }
       return html

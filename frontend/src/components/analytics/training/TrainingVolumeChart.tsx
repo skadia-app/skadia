@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { distanceInputUnit, distanceToDisplayValue } from '@/lib/units'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
+import { escapeHtml } from '@/lib/html'
 
 // BrushComponent backs the line-brush toolbox action used for chart zoom.
 echarts.use([
@@ -182,19 +183,19 @@ export default function TrainingVolumeChart() {
               color: string
             }>
             if (!Array.isArray(items) || items.length === 0) return ''
-            let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+            let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
             let total = 0
             for (const p of items) {
               if (p.value == null || p.value <= 0) continue
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
-                <strong style="color:#f9fafb">${metricDisplay.formatLabel(p.value)}</strong>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
+                <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(p.value))}</strong>
               </div>`
               total += p.value
             }
             html += `<div style="margin-top:4px;padding-top:4px;border-top:1px solid #374151;color:#9ca3af;font-size:11px">
-              ${t('analyticsTrainingStats.tooltip.total')}: <strong style="color:#f9fafb">${metricDisplay.formatLabel(total)}</strong>
+              ${t('analyticsTrainingStats.tooltip.total')}: <strong style="color:#f9fafb">${escapeHtml(metricDisplay.formatLabel(total))}</strong>
             </div>`
             return html
           },

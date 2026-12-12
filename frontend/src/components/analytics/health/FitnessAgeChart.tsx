@@ -9,6 +9,7 @@ import { fetchHealthFitnessAge } from '@/api/analytics'
 import { useECharts } from '@/hooks/useECharts'
 import PureAggregateRangePicker from '@/components/analytics/filters/PureAggregateRangePicker'
 import { type DateRange } from '@/components/analytics/filters/RangePresetBar'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
 
@@ -51,8 +52,8 @@ export default function FitnessAgeChart() {
         formatter: (params: unknown) => {
           const items = params as Array<{ value: number; axisValueLabel: string }>
           if (!Array.isArray(items) || items.length === 0) return ''
-          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>
-              <div><strong style="color:#f9fafb">${items[0].value}</strong> <span style="color:#9ca3af">${yearsLabel}</span></div>`
+          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>
+              <div><strong style="color:#f9fafb">${items[0].value}</strong> <span style="color:#9ca3af">${escapeHtml(yearsLabel)}</span></div>`
         },
       },
       xAxis: {

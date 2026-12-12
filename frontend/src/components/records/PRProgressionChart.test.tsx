@@ -2,6 +2,7 @@ import { render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRProgressionChart } from './PRProgressionChart'
 import type { PRHistoryEntry } from '@/api/bestEfforts'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const state = vi.hoisted(() => ({
   option: undefined as any,
@@ -63,5 +64,23 @@ describe('PRProgressionChart formatting', () => {
     expect(tooltip).toContain(expectedTooltipDate)
     expect(tooltip).toContain(`<b>${expectedWatts} W</b>`)
     expect(tick).toBe(expectedTickDate)
+  })
+})
+
+describe('PRProgressionChart tooltip text', () => {
+  it('shows an activity name with markup as text', () => {
+    state.queryData = [
+      {
+        activity_id: 'activity-1',
+        achieved_at: '2026-05-01T12:00:00Z',
+        value_numeric: 1234.6,
+        rank: 1,
+        activity_name: MARKUP_NAME,
+      },
+    ]
+    render(<PRProgressionChart category="power_5min" sportGroup="cycling" isExpanded language="en" />)
+
+    const timestamp = new Date('2026-05-01T12:00:00Z').getTime()
+    expectMarkupNameAsText(state.option.tooltip.formatter({ data: [timestamp, 1234.6, state.queryData[0]] }))
   })
 })

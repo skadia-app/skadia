@@ -18,6 +18,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
 import { SummitBadge } from './SummitBadge'
+import { escapeHtml } from '@/lib/html'
 import { highwayLabel, surfaceGroupKey, surfaceGroupLabel } from '@/lib/surfaceConstants'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -398,8 +399,8 @@ function RouteProfileChart({
                 <div style="margin-bottom:2px"><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.distance')}:</span> <strong style="color:#f9fafb">${formatDistanceCompact(pt.distanceKm * 1000)}</strong></div>
                 <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.elevation')}:</span> <strong style="color:#f9fafb">${pt.elevation !== null ? formatElevation(pt.elevation) : '—'}</strong></div>
                 <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.grade')}:</span> <strong style="color:${gradeColor(pt.grade)}">${formatGrade(pt.grade)}</strong></div>
-                ${wayLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.wayType')}:</span> <strong style="color:#f9fafb">${wayLabel}</strong></div>` : ''}
-                ${surfaceLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.surface')}:</span> <strong style="color:#f9fafb">${surfaceLabel}</strong></div>` : ''}
+                ${wayLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.wayType')}:</span> <strong style="color:#f9fafb">${escapeHtml(wayLabel)}</strong></div>` : ''}
+                ${surfaceLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.surface')}:</span> <strong style="color:#f9fafb">${escapeHtml(surfaceLabel)}</strong></div>` : ''}
                 ${!ws && pt.isOffroad ? `<div><span style="color:#a78bfa">${t('routePlanner.profileChart.offroad')}</span></div>` : ''}
               </div>
             `

@@ -10,6 +10,7 @@ import { useHealthRange } from '@/components/analytics/filters/HealthRangeContex
 import { useECharts } from '@/hooks/useECharts'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatWeight } from '@/lib/units'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -124,13 +125,13 @@ export default function WeightChart() {
             color: string
           }>
           if (!Array.isArray(items) || items.length === 0) return ''
-          let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+          let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
           for (const p of items) {
             if (p.value == null) continue
             const value = p.seriesName === bodyFatLabel ? `${p.value.toFixed(1)}%` : formatWeight(p.value, unitOptions)
             html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
                 <strong style="color:#f9fafb">${value}</strong>
               </div>`
           }

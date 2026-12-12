@@ -3,6 +3,7 @@ import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { HelpCircle, Flame } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
@@ -164,13 +165,6 @@ function createEndpointMarkerEl(color: string): HTMLDivElement {
     el.style.transform = ''
   })
   return el
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    c => (({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }) as Record<string, string>)[c],
-  )
 }
 
 function formatTimeHMS(iso: string, locale: string): string {
@@ -756,7 +750,10 @@ export default function LiftInspectorMap({
       const bearingDeg = (Math.atan2(lng2 - lng1, lat2 - lat1) * 180) / Math.PI
       const el = document.createElement('div')
       el.style.pointerEvents = 'none'
-      el.innerHTML = `<svg width="14" height="14" viewBox="0 0 20 20" style="transform: rotate(${bearingDeg}deg);"><path d="M10 2 L16 16 L10 13 L4 16 Z" fill="#525252" stroke="#fff" stroke-width="1.2"/></svg>`
+      el.innerHTML =
+        '<svg width="14" height="14" viewBox="0 0 20 20"><path d="M10 2 L16 16 L10 13 L4 16 Z" fill="#525252" stroke="#fff" stroke-width="1.2"/></svg>'
+      const arrow = el.firstElementChild as SVGElement
+      arrow.style.transform = `rotate(${bearingDeg}deg)`
       markers.push(new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat([lng1, lat1]).addTo(m))
     }
     return () => markers.forEach(mk => mk.remove())
