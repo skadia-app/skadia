@@ -42,7 +42,7 @@ jobs:
         # raven-actions/actionlint v2.2.0 — pinned by SHA.
         # `version` parameter is the actionlint binary version this action
         # downloads, separate from the action's own SHA pin.
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816
         with:
           version: v1.7.10
 
