@@ -32,6 +32,7 @@ require (
 	github.com/xdg-go/stringprep v1.0.5
 	github.com/zeebo/xxh3 v1.1.0
 	golang.org/x/image v0.48.0
+	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
@@ -83,7 +84,6 @@ require (
 	go.mongodb.org/mongo-driver/v2 v2.5.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
 )
 
 // Run `go mod tidy` after initial setup to resolve indirect dependencies
