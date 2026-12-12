@@ -1,0 +1,54 @@
+package analytics
+
+import (
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+)
+
+// The ML unit job has no migrated database. Exercise the worker's actual SQL
+// here alongside the rest of the schema-backed tests.
+func TestClusteringQuery(t *testing.T) {
+	query, err := os.ReadFile("../../../ml/analytics/clustering.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+
+	for _, tc := range []struct {
+		name                  string
+		manual, detected, age *int
+		want                  int
+	}{
+		{"manual", new(195), new(190), new(41), 195},
+		{"detected", nil, new(190), new(41), 190},
+		{"formula", nil, nil, new(41), 179},
+		{"fallback", nil, nil, nil, 220},
+	} {
+		uid := uuid.NewString()
+		if _, err := tx.Exec(ctx, `INSERT INTO users (id, username, locale, max_hr_bpm, max_hr_detected_bpm, birth_date)
+ VALUES ($1, $2, 'fr', $3, $4, CURRENT_DATE - make_interval(years => $5))`, uid, "cluster-"+uid, tc.manual, tc.detected, tc.age); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, avg_heart_rate)
+ VALUES ($1, 'running', 'Sample', now(), 3600, 130), ($1, 'running', 'Empty', now(), 0, 0)`, uid); err != nil {
+			t.Fatal(err)
+		}
+
+		var count, maxHR int
+		var locale string
+		if err := tx.QueryRow(ctx, `SELECT count(*), max(max_hr), max(locale) FROM (`+string(query)+`) AS samples`, uid).Scan(&count, &maxHR, &locale); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 || maxHR != tc.want || locale != "fr" {
+			t.Fatalf("%s: got %d samples, max HR %d, locale %q", tc.name, count, maxHR, locale)
+		}
+	}
+}

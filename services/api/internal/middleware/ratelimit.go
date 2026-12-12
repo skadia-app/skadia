@@ -157,6 +157,13 @@ func RateLimitForgotPW(rl *RateLimiter) func(http.Handler) http.Handler {
 	return rateLimitByIP(rl, "forgotpw", 3.0/3600, 3) // 3 per 3600s
 }
 
+// RateLimitWebSession keeps a separate, generous IP ceiling for each browser
+// endpoint. It protects the database even for missing or unrecognised cookies.
+// Refresh also has a tighter per-session limit before token rotation.
+func RateLimitWebSession(rl *RateLimiter, endpoint string) func(http.Handler) http.Handler {
+	return rateLimitByIP(rl, "session:"+endpoint, 20, 200)
+}
+
 // RateLimitGeneric rate-limits generic auth endpoints: 10 per 15 minutes per IP.
 func RateLimitGeneric(rl *RateLimiter) func(http.Handler) http.Handler {
 	return rateLimitByIP(rl, "generic", 10.0/900, 10) // 10 per 900s
@@ -244,6 +251,7 @@ func rateLimitByIP(rl *RateLimiter, prefix string, rps float64, burst int) func(
 			ip := normalizeIPForRateLimit(ClientIP(r))
 			key := prefix + ":" + ip
 			if !rl.Allow(key, rps, burst) {
+				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(1/rps)))))
 				writeJSONError(w, http.StatusTooManyRequests, "too many requests")
 				return
 			}

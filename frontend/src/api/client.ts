@@ -1,4 +1,5 @@
 import { getToken, refreshToken, clearToken, redirectToLogin } from '@/lib/auth'
+import { authSession } from '@/lib/authSession'
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
@@ -18,8 +19,6 @@ interface RequestOptions extends Omit<RequestInit, 'body'> {
 // reload, and re-fetching the resource on mount yields a fresh token anyway.
 // ────────────────────────────────────────────────────────────────────────────
 
-const etagCache = new Map<string, string>()
-
 /** Cache key collapses the query string so `?sort=foo` GETs do not pollute the
  *  resource's PATCH precondition. Resource identity lives in the path. */
 function etagCacheKey(path: string): string {
@@ -29,12 +28,12 @@ function etagCacheKey(path: string): string {
 
 /** Visible for tests / logout flows: drop all cached ETags. */
 export function clearETagCache(): void {
-  etagCache.clear()
+  authSession.etags.clear()
 }
 
 /** Visible for tests: read the cached ETag for a path, if any. */
 export function getCachedETag(path: string): string | undefined {
-  return etagCache.get(etagCacheKey(path))
+  return authSession.etags.get(etagCacheKey(path))
 }
 
 /**
@@ -44,27 +43,29 @@ export function getCachedETag(path: string): string | undefined {
  * next write.
  */
 export function storeETagForPath(path: string, etag: string): void {
-  etagCache.set(etagCacheKey(path), etag)
+  authSession.etags.set(etagCacheKey(path), etag)
 }
 
 /** Authenticated API client with automatic token refresh on 401 */
 export async function apiClient<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const session = authSession
   const response = await doFetch(path, options)
+  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
 
   if (response.status === 401) {
     const refreshed = await refreshToken()
-    if (refreshed && (isIdempotentMethod(options.method) || options.retryAfterRefresh)) {
+    if (!refreshed || session !== authSession) {
+      if (!getToken()) redirectToLogin()
+      throw new ApiError(401, 'Unauthorized')
+    }
+    if (isIdempotentMethod(options.method) || options.retryAfterRefresh) {
       const retry = await doFetch(path, options)
+      if (session !== authSession) throw new ApiError(401, 'Unauthorized')
       if (!retry.ok) throw await apiErrorFromResponse(retry)
       maybeStoreETag(path, retry, options)
       return parseApiSuccess<T>(retry)
     }
-    if (refreshed) {
-      throw await apiErrorFromResponse(response)
-    }
-    clearToken()
-    redirectToLogin()
-    throw new ApiError(401, 'Unauthorized')
+    throw await apiErrorFromResponse(response)
   }
 
   if (!response.ok) {
@@ -113,7 +114,7 @@ function maybeStoreETag(path: string, response: Response, options: RequestOption
   if (!etag) return
   const method = (options.method ?? 'GET').toUpperCase()
   if (method !== 'GET' && method !== 'PATCH' && method !== 'PUT' && method !== 'POST') return
-  etagCache.set(etagCacheKey(path), etag)
+  authSession.etags.set(etagCacheKey(path), etag)
 }
 
 function isIdempotentMethod(method: string | undefined): boolean {
@@ -163,7 +164,7 @@ function doFetch(path: string, options: RequestOptions): Promise<Response> {
   // removing the entry — useful for forced overwrites.
   const method = (options.method ?? 'GET').toUpperCase()
   if ((method === 'PATCH' || method === 'PUT') && headers['If-Match'] === undefined) {
-    const cached = etagCache.get(etagCacheKey(path))
+    const cached = authSession.etags.get(etagCacheKey(path))
     if (cached) headers['If-Match'] = cached
   }
 
@@ -191,6 +192,7 @@ export function apiUploadWithProgress<T>(path: string, formData: FormData, onUpl
       reject(err)
       return
     }
+    const session = authSession
     const token = getToken()
     const xhr = new XMLHttpRequest()
     xhr.open('POST', url)
@@ -202,9 +204,11 @@ export function apiUploadWithProgress<T>(path: string, formData: FormData, onUpl
     }
 
     xhr.addEventListener('load', () => {
-      if (xhr.status === 401) {
-        clearToken()
-        redirectToLogin()
+      if (session !== authSession || xhr.status === 401) {
+        if (session === authSession && token === getToken()) {
+          clearToken()
+          redirectToLogin()
+        }
         reject(new ApiError(401, 'Unauthorized'))
         return
       }
@@ -236,6 +240,7 @@ export interface ApiUploadOptions {
 /** Upload FormData with automatic token refresh on 401 */
 export async function apiUpload<T>(path: string, formData: FormData, options: ApiUploadOptions = {}): Promise<T> {
   const url = resolveApiRequestUrl(path)
+  const session = authSession
   const send = () => {
     const token = getToken()
     const headers: Record<string, string> = {}
@@ -251,17 +256,18 @@ export async function apiUpload<T>(path: string, formData: FormData, options: Ap
   }
 
   let res = await send()
-
+  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
   if (res.status === 401) {
     const refreshed = await refreshToken()
-    if (!refreshed) {
-      clearToken()
-      redirectToLogin()
+    if (!refreshed || session !== authSession) {
+      if (!getToken()) redirectToLogin()
       throw new ApiError(401, 'Unauthorized')
     }
     if (!options.idempotencyKey) throw await apiErrorFromResponse(res)
+    const retryToken = getToken()
     res = await send()
-    if (res.status === 401) {
+    if (session !== authSession) throw new ApiError(401, 'Unauthorized')
+    if (res.status === 401 && retryToken === getToken()) {
       clearToken()
       redirectToLogin()
       throw new ApiError(401, 'Unauthorized')
@@ -398,6 +404,7 @@ export async function apiDownload(
   path: string,
   options?: { method?: string; body?: unknown },
 ): Promise<{ blob: Blob; filename?: string; headers: Headers }> {
+  const session = authSession
   const token = getToken()
   const url = resolveDownloadUrl(path)
   const method = options?.method ?? 'GET'
@@ -413,7 +420,8 @@ export async function apiDownload(
     cache: 'no-cache',
     body: method === 'POST' && options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   })
-  if (res.status === 401) {
+  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
+  if (res.status === 401 && token === getToken()) {
     clearToken()
     redirectToLogin()
     throw new ApiError(401, 'Unauthorized')

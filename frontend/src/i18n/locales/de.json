@@ -10,6 +10,7 @@
     "confirm": "Bestätigen",
     "cancel": "Abbrechen",
     "retry": "Erneut versuchen",
+    "sessionUnavailable": "Die Sitzung konnte nicht geprüft werden. Bitte versuche es erneut.",
     "sessionChecking": "Sitzung wird geprüft...",
     "viewLoadError": "Fehler beim Laden dieser Ansicht",
     "delete": "Löschen",
@@ -121,6 +122,7 @@
     "imports": "Imports",
     "workshop": "Werkstatt",
     "settings": "Einstellungen",
+    "more": "Mehr",
     "toggleColorScheme": "Farbschema umschalten"
   },
   "importHub": {
@@ -1275,6 +1277,7 @@
       "unknownCode": "Unbekannter Status",
       "cancelled": "Abgebrochen"
     },
+    "multisportFailed": "Multisport-Neuberechnung fehlgeschlagen. Betroffene Schritte: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} abgeschlossen",
@@ -2763,8 +2766,10 @@
     "trimpTitle": "Edwards TRIMP - zonengewichtete Belastungsminuten (Standard: 1,2,3,4,5)",
     "intensityFactor": "Intensity Factor",
     "trainingLoad": "Belastungswert",
-    "anaerobicTrainingEffect": "Anaerob TE",
-    "anaerobicTrainingEffectTitle": "Anaerober Trainingseffekt",
+    "trainingEffect": "Training Effect",
+    "aerobicTrainingEffect": "Aerob",
+    "anaerobicTrainingEffect": "Anaerob",
+    "anaerobicTrainingEffectTitle": "Anaerober Training Effect",
     "avgSpo2Title": "Durchschnittliche Sauerstoffsättigung",
     "avgMotorPower": "Ø Motorleistung",
     "maxMotorPower": "Max. Motorleistung",
@@ -4030,6 +4035,9 @@
     "totalDuration": "Gesamtdauer",
     "totalDistance": "Gesamtdistanz",
     "elevationGain": "Höhenmeter",
+    "efficiencyFactor": "EF",
+    "aerobicDecoupling": "Pw:Hr-Drift",
+    "rpe": "RPE",
     "variability": "Variabilität",
     "feel": "Gefühl",
     "titles": {
@@ -4038,7 +4046,7 @@
       "aerobicDecoupling": "Aerob. Decoupling Pw:Hr. <5% = gute Ausdauer",
       "feel": "Subjektives Wohlbefinden beim Training",
       "rpe": "Subjektive Belastung (RPE 1-10, aus Garmin-Gerät)",
-      "trainingEffect": "Aerober Trainingseffekt (Garmin Firstbeat, 1-5)"
+      "trainingEffect": "Aerober Training Effect (Garmin Firstbeat, 1-5)"
     },
     "overview": {
       "metrics": "Messwerte",
@@ -5253,6 +5261,9 @@
       "phashBackfillStarted": "pHash-Backfill gestartet",
       "phashBackfillQueued": "{{count}} Fotos werden verarbeitet — Fortschritt im Header-Indikator sichtbar",
       "phashBackfillFailed": "Backfill konnte nicht gestartet werden",
+      "hotfolderManaged": "Nur die Administration kann diese Einstellung ändern.",
+      "hotfolderLoadFailed": "Die Hotfolder-Einstellungen konnten nicht geladen werden.",
+      "hotfolderSaveFailed": "Die Hotfolder-Einstellungen konnten nicht gespeichert werden.",
       "hotfolderTitle": "Hotfolder"
     },
     "photo": {

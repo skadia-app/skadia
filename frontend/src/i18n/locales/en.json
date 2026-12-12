@@ -10,6 +10,7 @@
     "confirm": "Confirm",
     "cancel": "Cancel",
     "retry": "Try again",
+    "sessionUnavailable": "Could not check your session. Please try again.",
     "sessionChecking": "Checking session...",
     "viewLoadError": "Error loading this view",
     "delete": "Delete",
@@ -121,6 +122,7 @@
     "imports": "Imports",
     "workshop": "Workshop",
     "settings": "Settings",
+    "more": "More",
     "toggleColorScheme": "Toggle color scheme"
   },
   "importHub": {
@@ -1275,6 +1277,7 @@
       "unknownCode": "Unknown status",
       "cancelled": "Cancelled"
     },
+    "multisportFailed": "Multisport recalculation failed. Steps affected: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} completed",
@@ -2763,7 +2766,9 @@
     "trimpTitle": "Edwards TRIMP - zone-weighted load minutes (standard: 1,2,3,4,5)",
     "intensityFactor": "Intensity Factor",
     "trainingLoad": "Training load",
-    "anaerobicTrainingEffect": "Anaerobic TE",
+    "trainingEffect": "Training Effect",
+    "aerobicTrainingEffect": "Aerobic",
+    "anaerobicTrainingEffect": "Anaerobic",
     "anaerobicTrainingEffectTitle": "Anaerobic Training Effect",
     "avgSpo2Title": "Average oxygen saturation",
     "avgMotorPower": "Avg motor power",
@@ -4030,6 +4035,9 @@
     "totalDuration": "Total duration",
     "totalDistance": "Total distance",
     "elevationGain": "Elevation gain",
+    "efficiencyFactor": "EF",
+    "aerobicDecoupling": "Pw:Hr Drift",
+    "rpe": "RPE",
     "variability": "Variability",
     "feel": "Feel",
     "titles": {
@@ -5253,6 +5261,9 @@
       "phashBackfillStarted": "pHash backfill started",
       "phashBackfillQueued": "{{count}} photos will be processed — progress is visible in the header indicator",
       "phashBackfillFailed": "Backfill could not be started",
+      "hotfolderManaged": "Only an administrator can change this setting.",
+      "hotfolderLoadFailed": "Could not load hot folder settings.",
+      "hotfolderSaveFailed": "Could not save hot folder settings.",
       "hotfolderTitle": "Hotfolder"
     },
     "photo": {

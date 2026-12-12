@@ -15,7 +15,6 @@ package enrichment
 // database is required.
 //
 // Call graph shortcuts used in every test:
-//   - pub = nil          → no NATS; skips Stage-2 event publish
 //   - graphReader = nil  → skips surface/stream enrichment graph look-ups
 //   - skipGeo = true     → skips RunGeoEnrichment (no osm_boundaries needed)
 //   - skipStreamEnrichment = true → skips RunStreamEnrichment
@@ -229,7 +228,6 @@ func TestRunStage1_HappyPath_GPS(t *testing.T) {
 	data := minimalData(startedAt)
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil,   // pub — no NATS
 		false, // asyncWeather — synchronous for testability
 		true,  // skipStreamEnrichment
 		nil,   // graphReader
@@ -271,7 +269,7 @@ func TestRunStage1StoresEndCountry(t *testing.T) {
 	data.EndLng = 9.0
 	deps := &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoderByLng{}}
 
-	RunStage1(context.Background(), db, userID, activityID, data, nil, false, true, nil, true, deps)
+	RunStage1(context.Background(), db, userID, activityID, data, false, true, nil, true, deps)
 
 	act, err := db.GetActivity(context.Background(), activityID)
 	if err != nil {
@@ -300,7 +298,7 @@ func TestRunStage1_WeatherAPIFailure(t *testing.T) {
 
 	// Must not panic.
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, deps)
+		false, true, nil, true, deps)
 
 	// Weather fetcher was called (it errored, but was attempted).
 	if fw.called != 1 {
@@ -347,7 +345,7 @@ func TestRunStage1_ReverseGeocodeMiss(t *testing.T) {
 	data := minimalData(startedAt)
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, deps)
+		false, true, nil, true, deps)
 
 	// Geocoder was still called (just returned nothing useful).
 	if fg.calls == 0 {
@@ -390,7 +388,7 @@ func TestRunStage1_PreservesManualTitle(t *testing.T) {
 	data.Title = "Source"
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
+		false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
 
 	if title := readActivityTitle(t, pool, activityID); title != "Manual" {
 		t.Fatalf("title = %q, want Manual", title)
@@ -414,7 +412,7 @@ func TestRunStage1_UpdatesNonManualSourceTitle(t *testing.T) {
 	data.Title = "New Source"
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
+		false, true, nil, true, &Stage1Deps{Weather: &fakeWeather{}, Geocoder: &fakeGeocoder{}})
 
 	if title := readActivityTitle(t, pool, activityID); title != "New Source" {
 		t.Fatalf("title = %q, want New Source", title)
@@ -445,7 +443,7 @@ func TestRunStage1_NoGPS_WeatherAndGeoSkipped(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, deps)
+		false, true, nil, true, deps)
 
 	if fw.called != 0 {
 		t.Errorf("weatherFetcher called %d times for no-GPS activity, want 0", fw.called)
@@ -482,7 +480,7 @@ func TestRunStage1_VirtualActivity_WeatherAndGeoSkipped(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, deps)
+		false, true, nil, true, deps)
 
 	if fw.called != 0 {
 		t.Errorf("weatherFetcher called %d times for virtual activity, want 0", fw.called)

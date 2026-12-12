@@ -3,6 +3,7 @@
 package shadowfs
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -70,12 +71,7 @@ func (w *Watcher) Start() error {
 // Stop gracefully stops the watcher.
 func (w *Watcher) Stop() {
 	close(w.stopCh)
-	if w.watcher != nil {
-		w.watcher.Close()
-	}
-	w.wg.Wait()
-	w.processWg.Wait() // wait for in-flight imports to complete
-	slog.Info("hotfolder watcher stopped", "dir", w.dir)
+	w.drain()
 }
 
 // pendingEntry tracks an in-flight debounce timer with pointer identity so we
@@ -88,14 +84,19 @@ func (w *Watcher) loop() {
 	pending := make(map[string]*pendingEntry)
 	var mu sync.Mutex
 
+	// Either channel can close during Stop. Invalidate timer entries on every
+	// exit so callbacks already queued cannot start work after Stop returns.
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range pending {
+			e.timer.Stop()
+		}
+		clear(pending)
+	}()
 	for {
 		select {
 		case <-w.stopCh:
-			mu.Lock()
-			for _, e := range pending {
-				e.timer.Stop()
-			}
-			mu.Unlock()
 			return
 
 		case evt, ok := <-w.watcher.Events:
@@ -157,6 +158,11 @@ func (w *Watcher) loop() {
 }
 
 func (w *Watcher) processFile(filePath string) {
+	select {
+	case <-w.stopCh:
+		return
+	default:
+	}
 	slog.Info("hotfolder: processing file", "path", filePath)
 	if err := w.callback(filePath); err != nil {
 		slog.Error("hotfolder: import failed, file left in place",
@@ -192,6 +198,11 @@ func (w *Watcher) scanExisting() {
 	}
 	count := 0
 	for _, e := range entries {
+		select {
+		case <-w.stopCh:
+			return
+		default:
+		}
 		if e.IsDir() || !isValidActivityExt(e.Name()) {
 			continue
 		}
@@ -230,7 +241,8 @@ type WatcherManager struct {
 	callback func(userID, filePath string) error
 	settings *settings.SettingsStore
 	mu       sync.RWMutex
-	watchers map[string]*Watcher // userID → Watcher
+	watchers map[string]*Watcher      // userID → Watcher
+	stopping map[string]chan struct{} // closed once the previous import has drained
 }
 
 // NewWatcherManager creates a manager rooted at basePath.
@@ -242,6 +254,7 @@ func NewWatcherManager(basePath string, callback func(userID, filePath string) e
 		callback: callback,
 		settings: settings,
 		watchers: make(map[string]*Watcher),
+		stopping: make(map[string]chan struct{}),
 	}
 }
 
@@ -259,8 +272,16 @@ func (wm *WatcherManager) UserPath(userID string) (string, error) {
 // Returns an error if the hotfolder.mode setting prohibits enabling for this user.
 // If a watcher is already running for this user, this is a no-op.
 func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
+	wm.lockAfterStop(userID)
+	defer wm.mu.Unlock()
+
 	if wm.settings != nil {
-		mode := wm.settings.Get("hotfolder.mode").Value
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mode, err := wm.settings.HotfolderMode(ctx)
+		if err != nil {
+			return err
+		}
 		switch mode {
 		case "disabled":
 			return fmt.Errorf("hotfolder is globally disabled")
@@ -271,18 +292,17 @@ func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
 		}
 	}
 
+	return wm.enableUserLocked(userID)
+}
+
+func (wm *WatcherManager) enableUserLocked(userID string) error {
 	userPath, err := wm.UserPath(userID)
 	if err != nil {
 		return err
 	}
 
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
 	if _, exists := wm.watchers[userID]; exists {
-		// TOCTOU note: read-then-write is harmless here because EnableUser is
-		// idempotent — a concurrent call would also find the watcher present and
-		// return nil without creating a duplicate.
-		return nil // already watching
+		return nil
 	}
 	if err := os.MkdirAll(wm.basePath, 0o755); err != nil {
 		return fmt.Errorf("hotfolder: create base dir: %w", err)
@@ -304,26 +324,4 @@ func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
 	}
 	wm.watchers[userID] = w
 	return nil
-}
-
-// DisableUser stops and removes the watcher for the given user.
-func (wm *WatcherManager) DisableUser(userID string) {
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
-	if w, exists := wm.watchers[userID]; exists {
-		w.Stop()
-		delete(wm.watchers, userID)
-	}
-}
-
-// StopAll stops all running watchers. Call on server shutdown or when the
-// hotfolder mode is changed to "disabled".
-func (wm *WatcherManager) StopAll() {
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
-	for uid, w := range wm.watchers {
-		w.Stop()
-		delete(wm.watchers, uid)
-	}
-	slog.Info("hotfolder: all watchers stopped (mode changed to disabled)")
 }

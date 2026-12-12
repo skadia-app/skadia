@@ -45,18 +45,7 @@ func (h *Handler) replaceStreamsAndTrackTx(ctx context.Context, tx pgx.Tx, activ
 	if err := h.DB.ReplaceStreamsTx(ctx, tx, activityID, data.Streams); err != nil {
 		return fmt.Errorf("replace streams: %w", err)
 	}
-	if err := h.DB.DeleteTrackTx(ctx, tx, activityID); err != nil {
-		return err
-	}
-	if err := h.DB.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
-		return err
-	}
-	if len(data.TrackPoints) >= 2 {
-		if err := h.DB.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return h.DB.ReplaceTrackTx(ctx, tx, activityID, userID, data)
 }
 
 // rebuildActivityHeatmap replaces the heatmap rows of an activity from its

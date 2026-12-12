@@ -14,7 +14,6 @@ import (
 	suncalc "github.com/sixdouglas/suncalc"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -48,16 +47,16 @@ func DetermineTimezone(lat, lng float64) string {
 	return finder.GetTimezoneName(lng, lat)
 }
 
-// RunGeoAndPublishStage2 runs geo-enrichment (summits, settlements, forests, water,
-// borders, surfaces) and emits the Stage-2 NATS event.
+// RunImportGeo runs geo-enrichment (summits, settlements, forests, water,
+// borders, surfaces).
 // It must be called AFTER activity_tracks has been written (Phase 1 InsertTrack),
 // because every geo query reads from activity_tracks.track_full.
 // This is a separate function from RunStage1 so that the import path (service.go)
 // can defer geo work to Phase 2 while still running scalar enrichment in Phase 0.
-func RunGeoAndPublishStage2(ctx context.Context, db *database.DB, userID, activityID string, hasGPS bool, sportType string, isVirtual bool, pub event.Stage2ReadyPublisher, graphReader routing.GraphReader) {
+func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID string, sportType string, isVirtual bool, graphReader routing.GraphReader) {
 	enrichSettings, settingsErr := db.GetEnrichmentSettings(ctx, userID)
 	if settingsErr != nil {
-		slog.Warn("RunGeoAndPublishStage2: could not load enrichment settings, running all geo modules",
+		slog.Warn("RunImportGeo: could not load enrichment settings, running all geo modules",
 			"user_id", userID, "error", settingsErr)
 	}
 
@@ -66,59 +65,30 @@ func RunGeoAndPublishStage2(ctx context.Context, db *database.DB, userID, activi
 		geoSettings = geoSettingsFromModel(enrichSettings)
 	}
 
-	if hasGPS {
-		if err := RunGeoEnrichment(ctx, db, activityID, geoSettings); err != nil {
-			slog.Warn("RunGeoAndPublishStage2: geo enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
-		}
-
-		// Skip surface detection for virtual/indoor activities and water sports —
-		// OSM road surface matching produces nonsensical results for these.
-		skipSurfaces := isVirtual
-		if !skipSurfaces {
-			if def, ok := sport.GetSportDef(sportType); ok {
-				skipSurfaces = def.CategoryKey == "water"
-			}
-		}
-		if !skipSurfaces {
-			trackSettings := enrichSettings
-			if trackSettings == nil {
-				trackSettings = defaultSurfaceTrackAnalysisSettings()
-			}
-			var surfStream []EnrichmentStreamPoint
-			if graphReader != nil {
-				surfStream, _ = getEnrichmentStream(ctx, db, activityID)
-			}
-			if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
-				slog.Warn("RunGeoAndPublishStage2: surfaces enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
-			}
-		}
+	if err := RunGeoEnrichment(ctx, db, activityID, geoSettings); err != nil {
+		slog.Warn("RunImportGeo: geo enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
 	}
 
-	if pub == nil {
-		return
-	}
-	var enabledModules []string
-	if enrichSettings != nil {
-		enabledModules = enrichSettings.EnabledModules()
-	}
-	migratedToGo := GoNativeModules
-	if enabledModules == nil {
-		enabledModules = []string{"embeddings"}
-	} else {
-		filtered := enabledModules[:0]
-		for _, m := range enabledModules {
-			if !migratedToGo[m] {
-				filtered = append(filtered, m)
-			}
+	// Skip surface detection for virtual/indoor activities and water sports —
+	// OSM road surface matching produces nonsensical results for these.
+	skipSurfaces := isVirtual
+	if !skipSurfaces {
+		if def, ok := sport.GetSportDef(sportType); ok {
+			skipSurfaces = def.CategoryKey == "water"
 		}
-		enabledModules = filtered
 	}
-	if err := pub.PublishStage2Ready(event.Stage2ReadyEvent{
-		ActivityID:     activityID,
-		UserID:         userID,
-		EnabledModules: enabledModules,
-	}); err != nil {
-		slog.Warn("RunGeoAndPublishStage2: failed to publish stage2 event", "activity_id", activityID, "error", err)
+	if !skipSurfaces {
+		trackSettings := enrichSettings
+		if trackSettings == nil {
+			trackSettings = defaultSurfaceTrackAnalysisSettings()
+		}
+		var surfStream []EnrichmentStreamPoint
+		if graphReader != nil {
+			surfStream, _ = getEnrichmentStream(ctx, db, activityID)
+		}
+		if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
+			slog.Warn("RunImportGeo: surfaces enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+		}
 	}
 }
 
@@ -138,13 +108,12 @@ const enableDEMEnrichment = false
 
 // RunStage1 executes synchronous enrichment for an activity after upload.
 // This includes time-of-day, intensity, round-trip detection, and autotags.
-// If a NATS publisher is provided, a stage-2 event is emitted after successful completion.
 // When asyncWeather is true, the weather fetch runs in a background goroutine so it
-// does not block the import path (tags are applied later by Stage 2 / automation rules).
+// does not block the import path (tags are applied later by automation rules).
 // When skipStreamEnrichment is true, RunStreamEnrichment is NOT called — the caller is
 // responsible for calling it separately after streams have been written to the DB
 // (import path: activity_streams is empty until InsertStreams completes in Phase 1).
-func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, pub event.Stage2ReadyPublisher, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps) {
+func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps) {
 	weatherFetcher, geocoder := resolveStage1Deps(deps)
 	fields := make(map[string]any)
 
@@ -485,7 +454,6 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		addAutoTag("Wettkampf")
 		// Ensure the "Wettkampf" tag exists in the tags table and is linked in activity_tags
 		// so that analytics filters (which join activity_tags) can find this activity.
-		// Stage2 has no race module, so we do the full upsert here.
 		systemTagPlan = append(systemTagPlan, stage1SystemTagIntent{
 			name: "Wettkampf",
 			upsertSQL: `INSERT INTO tags (user_id, name, color, text_color, is_auto, category)
@@ -562,8 +530,6 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		return
 	}
 
-	// Load enrichment settings once — used both for geo-enrichment gating and
-	// for the Stage-2 NATS event (avoids a second DB round-trip).
 	var enrichSettings *model.EnrichmentSettings
 	if s, err := db.GetEnrichmentSettings(ctx, userID); err != nil {
 		slog.Warn("stage1: could not load enrichment settings, running all geo modules",
@@ -578,7 +544,6 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	}
 
 	// Geo enrichment (peaks, settlements, forests, water, borders) — Go SQL, no NATS.
-	// Best-effort: failures are logged but do not block the Stage-2 event.
 	// Skipped when caller sets skipGeo (e.g. scoped recompute without geo checkbox).
 	if !skipGeo {
 		if data.HasGPS {
@@ -621,42 +586,6 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	// Emit stage-2 event (graceful degradation: log on failure, never panic)
-	if pub != nil && !skipGeo {
-		var enabledModules []string
-		if enrichSettings != nil {
-			enabledModules = enrichSettings.EnabledModules()
-		}
-
-		// These modules have been migrated to Go SQL (geo_enrich.go / surfaces.go) and no
-		// longer need to run in the Python ML service.
-		migratedToGo := GoNativeModules
-		if enabledModules == nil {
-			// nil means "all enabled" — expand to full list minus migrated ones.
-			// "lifts" runs in-process (RunStreamEnrichment), so it is NOT in this
-			// Stage-2 fallback list anymore (Phase 4: NATS-Lift-Dispatch removed).
-			allModules := []string{
-				"embeddings",
-			}
-			enabledModules = allModules
-		} else {
-			filtered := enabledModules[:0]
-			for _, m := range enabledModules {
-				if !migratedToGo[m] {
-					filtered = append(filtered, m)
-				}
-			}
-			enabledModules = filtered
-		}
-
-		if err := pub.PublishStage2Ready(event.Stage2ReadyEvent{
-			ActivityID:     activityID,
-			UserID:         userID,
-			EnabledModules: enabledModules,
-		}); err != nil {
-			slog.Warn("stage1: failed to publish stage2 event", "activity_id", activityID, "error", err)
-		}
-	}
 }
 
 func shouldSyncEBikeSystemTag(data *model.ActivityData) bool {

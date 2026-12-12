@@ -873,7 +873,6 @@ func main() {
 	if pub != nil {
 		importSvc.ActivityUploadedPublisher = pub
 		importSvc.AnalyticsInvalidator = pub
-		importSvc.Stage2ReadyPublisher = pub
 		importSvc.PhotoEmbedPublisher = pub
 	}
 
@@ -1087,7 +1086,6 @@ func main() {
 	if pub != nil {
 		h.AnalyticsInvalidator = pub
 		h.ActivityUploadedPublisher = pub
-		h.Stage2ReadyPublisher = pub
 		h.DocumentUploadedPublisher = pub
 		h.PhotoEmbedPublisher = pub
 		h.EventConn = pub
@@ -1186,7 +1184,7 @@ func main() {
 	}
 
 	mlClient := mlpkg.NewClient(cfg.MLServiceURL)
-	analyticsHandler := analyticshandler.NewHandlerWithML(db, pub, mlClient)
+	analyticsHandler := analyticshandler.NewHandlerWithML(db, h.AnalyticsInvalidator, mlClient)
 
 	// Auth handler (Go-native auth)
 	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.SettingsEncryptionKey)
@@ -1404,26 +1402,24 @@ func main() {
 		}
 		serverCtx, serverCancel := context.WithCancel(context.Background())
 		defer serverCancel()
-		wm := shadowfs.NewWatcherManager(shadowFSCfg.HotfolderPath, func(userID, filePath string) error {
-			return h.UploadFromFile(serverCtx, userID, filePath)
-		}, settingsStore)
+		upload := shadowfs.GuardHotfolderImports(serverCtx, db, h.UploadFromFile)
+		wm := shadowfs.NewWatcherManager(shadowFSCfg.HotfolderPath, upload, settingsStore)
 		h.WatcherManager = wm
+		authHandler.WatcherManager = wm
 		defer wm.StopAll()
-
-		// Start watchers for all users that have hotfolder enabled in DB.
-		enabledUsers, err := db.GetUsersWithHotfolderEnabled(ctx)
-		if err != nil {
-			slog.Warn("hotfolder: failed to load enabled users", "error", err)
-		} else {
-			for _, userID := range enabledUsers {
-				if err := wm.EnableUser(userID, false); err != nil {
-					slog.Warn("hotfolder: failed to start watcher for user",
-						"user_id", userID, "error", err)
+		wm.SyncUsers(ctx, db)
+		shutdown.Go("hotfolder-watchers", func(ctx context.Context) {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					wm.SyncUsers(ctx, db)
 				}
 			}
-			slog.Info("hotfolder watchers started", "users", len(enabledUsers),
-				"base_path", shadowFSCfg.HotfolderPath)
-		}
+		})
 	}
 
 	// One-off: re-read developer field values of earlier imports from their

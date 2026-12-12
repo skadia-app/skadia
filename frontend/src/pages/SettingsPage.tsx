@@ -12,7 +12,12 @@ import ColorPicker from '@/components/ColorPicker'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
 import { Link } from 'react-router-dom'
-import { getShadowFSSettings, updateShadowFSSettings, getHeatmapSettings, updateHeatmapSettings } from '@/api/settings'
+import {
+  getHotfolderSettings,
+  updateHotfolderSettings,
+  getHeatmapSettings,
+  updateHeatmapSettings,
+} from '@/api/settings'
 import { getImportSettings, updateImportSettings, type ImportSettings, type ConflictStrategy } from '@/api/importWizard'
 import { fetchSportTypeStats } from '@/api/stats'
 import { backfillEnrichment, fetchGeocodingGap, startGeocodingBackfill } from '@/api/enrichment'
@@ -1066,6 +1071,7 @@ type SettingsTab = 'general' | 'import' | 'karte' | 'analysen' | 'ai' | 'konto' 
 const VALID_TABS = new Set<SettingsTab>(['general', 'import', 'karte', 'analysen', 'ai', 'konto', 'admin'])
 
 export default function SettingsPage() {
+  const { addToast } = useToast()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { accent, setAccent } = useAccentColor()
@@ -1091,14 +1097,17 @@ export default function SettingsPage() {
   )
 
   const { data: settings, isLoading } = useQuery({
-    queryKey: ['shadow-fs-settings'],
-    queryFn: getShadowFSSettings,
+    queryKey: ['hotfolder-settings'],
+    queryFn: getHotfolderSettings,
+    enabled: activeTab === 'import',
   })
 
   const toggleMutation = useMutation({
-    mutationFn: (enabled: boolean) => updateShadowFSSettings({ hotfolder_enabled: enabled }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['shadow-fs-settings'] })
+    mutationFn: updateHotfolderSettings,
+    onSuccess: data => queryClient.setQueryData(['hotfolder-settings'], data),
+    onError: () => {
+      addToast({ type: 'error', title: t('settingsPage.import.hotfolderSaveFailed'), duration: 0 })
+      queryClient.invalidateQueries({ queryKey: ['hotfolder-settings'] })
     },
   })
 
@@ -1278,18 +1287,25 @@ export default function SettingsPage() {
                 <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
                   {t('settingsPage.import.hotfolderDescription')}
                 </p>
+                {settings && !settings.can_edit && (
+                  <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                    {t('settingsPage.import.hotfolderManaged')}
+                  </p>
+                )}
               </div>
 
               <Toggle
                 checked={!!settings?.hotfolder_enabled}
-                onChange={() => toggleMutation.mutate(!settings?.hotfolder_enabled)}
-                disabled={isLoading || toggleMutation.isPending}
+                onChange={enabled => toggleMutation.mutate(enabled)}
+                disabled={!settings?.can_edit || toggleMutation.isPending}
                 aria-label={t('settingsPage.import.hotfolderToggle')}
               />
             </div>
 
             {isLoading ? (
               <p className="text-sm text-neutral-400">{t('settingsPage.loading')}</p>
+            ) : !settings ? (
+              <p className="text-sm text-red-600 dark:text-red-400">{t('settingsPage.import.hotfolderLoadFailed')}</p>
             ) : (
               <>
                 <div className="flex items-center gap-2 text-sm">
@@ -1301,7 +1317,7 @@ export default function SettingsPage() {
 
                 <div className="flex items-center gap-2 text-sm">
                   <span className="text-neutral-500 dark:text-neutral-400">{t('settingsPage.import.statusLabel')}</span>
-                  {settings?.hotfolder_enabled ? (
+                  {settings?.hotfolder_active ? (
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-500" />
                       <span className="text-emerald-600 dark:text-emerald-400">{t('settingsPage.import.active')}</span>

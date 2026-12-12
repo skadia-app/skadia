@@ -6,7 +6,7 @@ import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import { fetchRecordingGroup, fetchRecordingGroupMembers } from '@/api/recordingGroups'
 import { executeFusionMerge } from '@/api/fusion'
 import { fmtDateCompact } from '@/lib/format'
-import { sportLabel } from '@/lib/sportTaxonomy'
+import { selectableSportTupleOptions, sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { deviceLabel } from '@/lib/deviceUtils'
 import { getSourceColor } from '@/lib/comparisonColors'
@@ -72,17 +72,19 @@ export default function FusionPage() {
 
   const groupId = searchParams.get('group') ?? null
   const idsParam = searchParams.get('ids') ?? null
-  const sportTypeParam = searchParams.get('sport_type') ?? ''
+  const sportTypeParam = searchParams.get('sport_type')?.trim().toLowerCase() ?? ''
   const subTypeParam = searchParams.get('sub_type') ?? ''
-  const sportSelection = sportTypeParam
-    ? {
-        sport_type: sportTypeParam,
-        sub_type: subTypeParam || undefined,
-        is_electric: searchParams.get('is_electric') === 'true',
-        is_indoor: searchParams.get('is_indoor') === 'true',
-        is_virtual: searchParams.get('is_virtual') === 'true',
-      }
-    : undefined
+  const [pickedSport, setPickedSport] = useState('')
+  const requestedSport =
+    sportTypeParam && sportTypeParam !== 'multisport'
+      ? {
+          sport_type: sportTypeParam,
+          sub_type: subTypeParam || undefined,
+          is_electric: searchParams.get('is_electric') === 'true',
+          is_indoor: searchParams.get('is_indoor') === 'true',
+          is_virtual: searchParams.get('is_virtual') === 'true',
+        }
+      : undefined
 
   // selectedSources: ordered list of activity IDs (2–6)
   const [selectedSources, setSelectedSources] = useState<string[]>([])
@@ -217,6 +219,22 @@ export default function FusionPage() {
   })
   const activityQueries = [a0, a1, a2, a3, a4, a5]
 
+  // A merged activity has no legs. When every recording is a container
+  // there is no standalone sport to inherit from the sources.
+  const needsSport =
+    !requestedSport &&
+    selectedSources.length >= 2 &&
+    selectedSources.every((id, i) => {
+      const member = groupMembers.find(m => m.activity_id === id)
+      return (member?.sport_type ?? activityQueries[i]?.data?.sport_type) === 'multisport'
+    })
+  const sportOptions = useMemo(
+    () => selectableSportTupleOptions(language).filter(option => option.value !== 'multisport'),
+    [language],
+  )
+  const choice = needsSport && sportOptions.find(option => `${option.value}:${option.subType ?? ''}` === pickedSport)
+  const sportSelection = choice ? { sport_type: choice.value, sub_type: choice.subType } : requestedSport
+
   // ── Build SourceInfo + FusionActivityInfo in a single pass ───────────────────
 
   const { sources, fusionActivities } = useMemo(() => {
@@ -266,7 +284,7 @@ export default function FusionPage() {
         label: sourceLabel(i),
         color: getSourceColor(i),
         deviceLabel: dl,
-        has_gps: member?.has_gps ?? hasGpsStream,
+        has_gps: hasGpsStream || !!member?.has_gps,
         has_hr: hasHr,
         has_power: hasPower,
         has_altitude: hasAlt,
@@ -369,7 +387,7 @@ export default function FusionPage() {
   // ── Fusion execution ──────────────────────────────────────────────────────────
 
   const handleExecute = async () => {
-    if (selectedSources.length < 2 || Object.keys(fieldMap).length === 0) return
+    if (!canExecute) return
     setIsMerging(true)
     try {
       const result = await executeFusionMerge({
@@ -437,7 +455,8 @@ export default function FusionPage() {
     }
   }
 
-  const canExecute = selectedSources.length >= 2 && Object.keys(fieldMap).length > 0 && !isMerging
+  const canExecute =
+    selectedSources.length >= 2 && Object.keys(fieldMap).length > 0 && !isMerging && (!needsSport || !!sportSelection)
   const canAddMore = selectedSources.length < 6 && poolIds.some(id => !selectedSources.includes(id))
 
   const isLoading = loadingGroup
@@ -559,6 +578,27 @@ export default function FusionPage() {
           </div>
         )}
       </div>
+
+      {needsSport && (
+        <label className="flex items-center gap-3 text-sm">
+          {t('sportFilter.sportType')}
+          <select
+            value={pickedSport}
+            onChange={event => setPickedSport(event.target.value)}
+            className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5"
+          >
+            <option value="">{t('ruleEditor.actionParams.chooseSport')}</option>
+            {sportOptions.map(option => {
+              const key = `${option.value}:${option.subType ?? ''}`
+              return (
+                <option key={key} value={key}>
+                  {option.label}
+                </option>
+              )
+            })}
+          </select>
+        </label>
+      )}
 
       {/* Map + Chart — only when 2+ sources selected */}
       {selectedSources.length >= 2 && (

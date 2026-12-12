@@ -41,6 +41,38 @@ func seedOverlapTestActivity(t *testing.T, pool *pgxpool.Pool, userID string, st
 	return actID
 }
 
+func TestGetFusionTrackIDsRespectsRecordingAndOwnership(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	owner := seedOverlapTestUser(t, pool)
+	other := seedOverlapTestUser(t, pool)
+	start := time.Date(2030, 2, 1, 1, 0, 0, 0, time.UTC)
+	parent := seedOverlapTestActivity(t, pool, owner, start, nil, nil, true)
+	leg := seedOverlapTestActivity(t, pool, owner, start, nil, nil, true)
+	source := seedOverlapTestActivity(t, pool, owner, start, nil, nil, true)
+	foreign := seedOverlapTestActivity(t, pool, other, start, nil, nil, true)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET parent_id=$1 WHERE id IN ($2,$3,$4)`, parent, leg, source, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_fusion_memberships (merged_id,source_id,field_key,user_id) VALUES ($1,$2,'gps',$3)`, parent, source, owner); err != nil {
+		t.Fatal(err)
+	}
+	check := func(user string, want ...string) {
+		t.Helper()
+		got, err := db.GetFusionTrackIDs(ctx, user, parent)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("tracks = %v, %v, want %v", got, err, want)
+		}
+	}
+	check(owner, parent)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='multisport' WHERE id=$1`, parent); err != nil {
+		t.Fatal(err)
+	}
+	check(owner, leg)
+	check(other)
+}
+
 func TestFindFusionCandidates_TemporalOverlapAndFallback(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}

@@ -117,6 +117,30 @@ func (db *DB) InsertBackgroundJobGuarded(ctx context.Context, userID, jobType st
 	return id, true, nil
 }
 
+// InsertCompressionJob serializes admission across administrators and API
+// instances. Only the admission transaction needs the advisory lock. The
+// running job remains the guard until the worker finishes.
+func (db *DB) InsertCompressionJob(ctx context.Context, adminID string) (string, bool, error) {
+	id := uuid.NewString()
+	var created bool
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('skadia:compression_toggle',0))`); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+   INSERT INTO background_jobs (id, user_id, job_type, status, progress_total)
+   SELECT $1, $2, 'compression_toggle', 'running', 0
+   WHERE NOT EXISTS (SELECT 1 FROM background_jobs WHERE job_type='compression_toggle' AND status='running')
+   ON CONFLICT DO NOTHING`, id, adminID)
+		created = tag.RowsAffected() == 1
+		return err
+	})
+	if err != nil || !created {
+		return "", false, err
+	}
+	return id, true, nil
+}
+
 // UpdateBackgroundJobPhase sets the current phase of a job.
 func (db *DB) UpdateBackgroundJobPhase(ctx context.Context, jobID, phase string) error {
 	_, err := db.Pool.Exec(ctx,

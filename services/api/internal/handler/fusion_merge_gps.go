@@ -35,13 +35,11 @@ type GPSFusionConfig struct {
 // mergedID: UUID der neu erstellten merged Activity (activity_id in TEMP).
 // sourceIDs: Bis zu 6 Aktivitäten als GPS-Quellen.
 // config: Optionale Konfiguration; nil bedeutet kein Primary, kein Extend.
-func (h *Handler) fuseGPSTracks(ctx context.Context, q database.Querier, tempName, mergedID string, sourceIDs []string, config *GPSFusionConfig) error {
-	var stitchConfig *fusion.StitchConfig
+func (h *Handler) fuseGPSTracks(ctx context.Context, q database.Querier, tempName, mergedID string, sourceIDs []string, tracks map[string][]string, config *GPSFusionConfig) error {
+	stitchConfig := &fusion.StitchConfig{Tracks: tracks}
 	if config != nil {
-		stitchConfig = &fusion.StitchConfig{
-			PrimarySource: config.PrimarySource,
-			ExtendTrack:   config.ExtendTrack,
-		}
+		stitchConfig.PrimarySource = config.PrimarySource
+		stitchConfig.ExtendTrack = config.ExtendTrack
 	}
 	return fusion.StitchGPSTracks(ctx, q, tempName, mergedID, sourceIDs, stitchConfig)
 }

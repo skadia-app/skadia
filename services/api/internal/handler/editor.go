@@ -597,26 +597,6 @@ func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string,
 // applySidecarEdits reads the activity streams, applies edits from the sidecar,
 // writes modified streams back to DB, and recalculates affected metrics.
 func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID string, sidecar *editor.EditSidecar) error {
-	// Load current streams
-	streams, err := h.DB.GetStreams(ctx, activityID)
-	if err != nil {
-		return fmt.Errorf("load streams: %w", err)
-	}
-	if len(streams) == 0 {
-		return nil
-	}
-
-	// Convert to editor.StreamPoint for the apply functions
-	editorPoints := make([]editor.StreamPoint, len(streams))
-	for i, s := range streams {
-		editorPoints[i] = editor.StreamPoint{
-			Time:      s.Time,
-			HeartRate: s.HeartRate,
-			Lat:       s.Lat,
-			Lng:       s.Lng,
-		}
-	}
-
 	// Build a sidecar with only smoothing edits: trim and crop entries are
 	// recorded as a trim before the recompute (applyEditDraft)
 	hasGPS := false
@@ -637,60 +617,60 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
-	// Apply only smoothing edits (preserves slice length for 1:1 index mapping)
-	smoothSidecar := &editor.EditSidecar{Edits: smoothEdits}
-	modified := editor.ApplyEdits(editorPoints, smoothSidecar)
-
-	// Apply GPS outlier corrections to DB
-	gpsChanged := false
-	if hasGPS {
-		var err error
-		gpsChanged, err = h.applyGPSEditsToStreams(ctx, activityID, editorPoints, modified)
+	// The track has no timestamps. Read the original anchors under the same
+	// lock as the stream updates, track splice and privacy masking so a
+	// concurrent reprocess cannot change which vertices the edits apply to.
+	var gpsChanged, haveStreams bool
+	err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
 		if err != nil {
-			return fmt.Errorf("apply GPS edits: %w", err)
+			return fmt.Errorf("load streams: %w", err)
 		}
-	}
-
-	// Apply HR spike corrections to DB
-	if hasHR {
-		if err := h.applyHREditsToStreams(ctx, activityID, editorPoints, modified); err != nil {
-			return fmt.Errorf("apply HR edits: %w", err)
+		if len(streams) == 0 {
+			return nil
 		}
+		haveStreams = true
+		original := make([]editor.StreamPoint, len(streams))
+		for i, s := range streams {
+			original[i] = editor.StreamPoint{Time: s.Time, HeartRate: s.HeartRate, Lat: s.Lat, Lng: s.Lng}
+		}
+		modified := editor.ApplyEdits(original, &editor.EditSidecar{Edits: smoothEdits})
+		if hasGPS {
+			gpsChanged, err = h.applyGPSEditsToStreams(ctx, tx, activityID, original, modified)
+			if err != nil {
+				return fmt.Errorf("apply GPS edits: %w", err)
+			}
+		}
+		if hasHR {
+			if err := h.applyHREditsToStreams(ctx, tx, activityID, original, modified); err != nil {
+				return fmt.Errorf("apply HR edits: %w", err)
+			}
+		}
+		if gpsChanged {
+			return h.DB.RebuildEditedActivityTrackTx(ctx, tx, activityID, userID, original, modified)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-
-	// Recalculate distance, speed, and other metrics from the modified streams
-	if gpsChanged || hasHR {
+	if gpsChanged {
+		if err := h.DB.RebuildHeatmapData(ctx, activityID); err != nil {
+			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
+		}
+		h.DB.InvalidateTerraIncognitaCache(ctx, userID)
+	}
+	if haveStreams && (gpsChanged || hasHR) {
 		if err := h.recalcActivityMetricsFromStreams(ctx, activityID, userID); err != nil {
 			return fmt.Errorf("recalc metrics: %w", err)
 		}
 	}
-
-	// Rebuild activity track, privacy-masked track_public, and heatmap lines
-	// only when GPS coordinates actually changed (prevents no-op GPS sidecars
-	// from downgrading a 5 Hz track to 1 Hz). Track rebuild and privacy masking
-	// run atomically fail-closed before any heatmap update.
-	if gpsChanged {
-		hasGPS, err := h.DB.RebuildActivityTrackAndPublic(ctx, activityID, userID)
-		if err != nil {
-			return fmt.Errorf("rebuild activity track and privacy mask: %w", err)
-		}
-		var excludeHeatmap, isGroupSecondary bool
-		_ = h.DB.Pool.QueryRow(ctx,
-			"SELECT exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1",
-			activityID).Scan(&excludeHeatmap, &isGroupSecondary)
-		if !hasGPS || excludeHeatmap || isGroupSecondary {
-			_ = h.DB.DeleteHeatmapData(ctx, activityID)
-		} else if err := h.rebuildHeatmapForActivity(ctx, activityID, userID); err != nil {
-			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
-		}
-	}
-
 	return nil
 }
 
 // applyGPSEditsToStreams writes interpolated or nulled GPS coordinates back to the DB.
 // Reports whether any GPS point actually changed.
-func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string, original, modified []editor.StreamPoint) (bool, error) {
+func (h *Handler) applyGPSEditsToStreams(ctx context.Context, tx pgx.Tx, activityID string, original, modified []editor.StreamPoint) (bool, error) {
 	var updates []int
 	for i := range modified {
 		if i >= len(original) {
@@ -714,28 +694,22 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 	if len(updates) == 0 {
 		return false, nil
 	}
-	err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
-			return err
-		}
-		for _, i := range updates {
-			if _, err := tx.Exec(ctx,
-				`UPDATE activity_streams SET lat = $1, lng = $2 WHERE activity_id = $3 AND time = $4`,
-				modified[i].Lat, modified[i].Lng, activityID, modified[i].Time,
-			); err != nil {
-				return fmt.Errorf("update GPS at %v: %w", modified[i].Time, err)
-			}
-		}
-		return database.BumpStreamsRevKeepTimesTx(ctx, tx, activityID)
-	})
-	if err != nil {
+	if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
 		return false, err
 	}
-	return true, nil
+	for _, i := range updates {
+		if _, err := tx.Exec(ctx,
+			`UPDATE activity_streams SET lat = $1, lng = $2 WHERE activity_id = $3 AND time = $4`,
+			modified[i].Lat, modified[i].Lng, activityID, modified[i].Time,
+		); err != nil {
+			return false, fmt.Errorf("update GPS at %v: %w", modified[i].Time, err)
+		}
+	}
+	return true, database.BumpStreamsRevKeepTimesTx(ctx, tx, activityID)
 }
 
 // applyHREditsToStreams writes smoothed or nulled HR values back to the DB.
-func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, original, modified []editor.StreamPoint) error {
+func (h *Handler) applyHREditsToStreams(ctx context.Context, tx pgx.Tx, activityID string, original, modified []editor.StreamPoint) error {
 	var updates []int
 	for i := range modified {
 		if i >= len(original) {
@@ -754,20 +728,18 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 	if len(updates) == 0 {
 		return nil
 	}
-	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
-			return err
+	if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
+		return err
+	}
+	for _, i := range updates {
+		if _, err := tx.Exec(ctx,
+			`UPDATE activity_streams SET heart_rate = $1 WHERE activity_id = $2 AND time = $3`,
+			modified[i].HeartRate, activityID, modified[i].Time,
+		); err != nil {
+			return fmt.Errorf("update HR at %v: %w", modified[i].Time, err)
 		}
-		for _, i := range updates {
-			if _, err := tx.Exec(ctx,
-				`UPDATE activity_streams SET heart_rate = $1 WHERE activity_id = $2 AND time = $3`,
-				modified[i].HeartRate, activityID, modified[i].Time,
-			); err != nil {
-				return fmt.Errorf("update HR at %v: %w", modified[i].Time, err)
-			}
-		}
-		return database.BumpStreamsRevKeepTimesTx(ctx, tx, activityID)
-	})
+	}
+	return database.BumpStreamsRevKeepTimesTx(ctx, tx, activityID)
 }
 
 // recalcActivityMetricsFromStreams reloads streams from DB and recalculates
@@ -819,26 +791,4 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 		return nil
 	}
 	return h.DB.UpdateEnrichmentFields(ctx, activityID, fields)
-}
-
-// rebuildHeatmapForActivity deletes and re-creates heatmap_lines and heatmap_points
-// for an activity after GPS edits were applied.
-func (h *Handler) rebuildHeatmapForActivity(ctx context.Context, activityID, userID string) error {
-	activity, err := h.DB.GetActivity(ctx, activityID)
-	if err != nil || activity == nil {
-		return fmt.Errorf("load activity for heatmap rebuild: %w", err)
-	}
-
-	// Delete + re-insert heatmap data (lines + points)
-	if err := h.DB.DeleteHeatmapData(ctx, activityID); err != nil {
-		return fmt.Errorf("delete heatmap data: %w", err)
-	}
-	subTypePtr := activity.SubType
-	interval, _ := h.DB.GetUserHeatmapInterval(ctx, userID)
-	if err := h.DB.InsertHeatmapData(ctx, userID, activityID, activity.SportType, subTypePtr, activity.StartedAt, interval); err != nil {
-		return fmt.Errorf("insert heatmap data: %w", err)
-	}
-	h.DB.InvalidateTerraIncognitaCache(ctx, userID)
-
-	return nil
 }

@@ -71,6 +71,18 @@ func (db *DB) RevokeAllUserTokens(ctx context.Context, userID string) error {
 	return err
 }
 
+// ActiveRefreshFamily identifies a session for throttling without consuming
+// the cookie. Revoked tokens must still reach the replay detection path.
+func (db *DB) ActiveRefreshFamily(ctx context.Context, tokenHash string) (string, error) {
+	var familyID string
+	err := db.Pool.QueryRow(ctx,
+		`SELECT family_id FROM refresh_tokens WHERE token_hash = $1 AND NOT revoked AND expires_at > NOW()`, tokenHash).Scan(&familyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return familyID, err
+}
+
 // GetTokenFamily returns the family_id for a given token hash.
 func (db *DB) GetTokenFamily(ctx context.Context, tokenHash string) (string, error) {
 	var familyID string

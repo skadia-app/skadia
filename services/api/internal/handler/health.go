@@ -61,7 +61,6 @@ type Handler struct {
 	// sites must guard with a nil-check before publishing.
 	AnalyticsInvalidator      event.AnalyticsInvalidator
 	ActivityUploadedPublisher event.ActivityUploadedPublisher
-	Stage2ReadyPublisher      event.Stage2ReadyPublisher
 	DocumentUploadedPublisher event.DocumentUploadedPublisher
 	PhotoEmbedPublisher       event.PhotoEmbedPublisher
 	EventConn                 event.EventConn

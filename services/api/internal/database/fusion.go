@@ -58,6 +58,29 @@ func (db *DB) GetFusionQueueActivities(ctx context.Context, userID string, limit
 	return ids, nil
 }
 
+// GetFusionTrackIDs resolves the raw recordings of a route. A multisport
+// parent's GPS belongs to its legs, ordered by start time. Ordinary activities
+// (including a leg considered on its own) have their own stream.
+func (db *DB) GetFusionTrackIDs(ctx context.Context, userID, activityID string) ([]string, error) {
+	return FusionTrackIDsOn(ctx, db.Pool, userID, activityID)
+}
+
+// FusionTrackIDsOn also resolves sources inside a merge transaction.
+func FusionTrackIDsOn(ctx context.Context, q Querier, userID, activityID string) ([]string, error) {
+	rows, err := q.Query(ctx, `
+		SELECT COALESCE(leg.id, a.id)
+		FROM activities a
+		LEFT JOIN activities leg ON a.sport_type = 'multisport'
+		    AND leg.parent_id = a.id AND leg.user_id = a.user_id
+		    AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = leg.id)
+		WHERE a.user_id = $1 AND a.id = $2
+		ORDER BY leg.started_at, leg.id`, userID, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve fusion tracks: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // GetMaxFusionActivityDurationSec returns the longest effective duration in
 // seconds among a user's GPS activities (using ended_at when ended_at > started_at,
 // otherwise elapsed_time_s when > 0). Callers running FindFusionCandidates across
@@ -119,7 +142,7 @@ func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID st
 	rows, err := db.Pool.Query(ctx, `
         WITH ref AS (
             SELECT
-                a.id,
+                COALESCE(a.parent_id, a.id) AS recording_id,
                 a.user_id,
                 a.started_at,
                 CASE
@@ -146,7 +169,8 @@ func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID st
             FROM ref
             JOIN activities b
               ON b.user_id = ref.user_id
-             AND b.id != ref.id
+             -- Never compare a recording with itself, its legs or their siblings.
+             AND COALESCE(b.parent_id, b.id) <> ref.recording_id
              AND b.has_gps = TRUE
              -- Lossless index range bounds on (user_id, started_at):
              -- no activity with duration <= $4 can overlap ref if it started earlier

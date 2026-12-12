@@ -145,3 +145,23 @@ func TestEmptySourceIgnored(t *testing.T) {
 		t.Error("empty stream should produce no timestamps")
 	}
 }
+
+func TestLegDistance(t *testing.T) {
+	var counter legDistance
+	for i, leg := range []struct {
+		start, end, wantStart, wantEnd float64
+	}{
+		{0, 100, 0, 100},
+		{102, 150, 102, 150}, // continuous counter including a gap
+		{0, 50, 150, 200},    // reset to zero
+		{50, 75, 200, 225},   // continuous after a reset
+		{2, 55, 227, 280},    // first sample after a reset
+	} {
+		points := []StreamPoint{{}, {DistanceM: new(leg.start)}, {DistanceM: new(leg.end)}, {}}
+		counter.appendLeg(points)
+		if points[0].DistanceM != nil || points[3].DistanceM != nil || *points[1].DistanceM != leg.wantStart || *points[2].DistanceM != leg.wantEnd {
+			t.Fatalf("leg %d: got %.2f to %.2f, want %.2f to %.2f", i, *points[1].DistanceM, *points[2].DistanceM, leg.wantStart, leg.wantEnd)
+		}
+		counter.appendLeg([]StreamPoint{{}})
+	}
+}
