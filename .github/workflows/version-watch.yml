@@ -1,0 +1,42 @@
+name: Version watch
+
+# Lists the version pins that Dependabot does not update or holds back in one
+# tracking issue (scripts/version_watch.py). A lookup that fails turns the run
+# red; the issue then says that it is incomplete. The script finds the issue by
+# its marker and by its creator, github-actions[bot]: a run with another token
+# (for example a personal one) creates a separate issue.
+
+on:
+  schedule:
+    # Weekly, after the Dependabot run of the day.
+    - cron: "47 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Version watch
+    # Forks have no use for the schedule.
+    if: github.repository == 'skadia-app/skadia'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write # create, edit and comment on the tracking issue
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Update the tracking issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/version_watch.py --update-issue

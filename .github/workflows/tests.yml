@@ -178,6 +178,11 @@ jobs:
           scripts/setup_internal/test.sh
           scripts/init_garage_internal/test.sh
 
+      - name: Test version watch
+        run: |
+          bash -n scripts/version_watch_internal/test.sh
+          scripts/version_watch_internal/test.sh
+
       - name: Check migration numbering finalized
         env:
           EVENT_NAME: ${{ github.event_name }}
