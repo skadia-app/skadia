@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -110,6 +111,43 @@ func TestAgentAuditClaimCompleteAndRLS(t *testing.T) {
 	var readonlyCount int
 	if err := readonly.QueryRow(ctx, `SELECT count(*) FROM agent_audit_log`).Scan(&readonlyCount); err == nil {
 		t.Fatal("skadia_readonly raw agent_audit_log query succeeded, want permission denied")
+	}
+}
+
+func TestAgentAuditCompletionRequiresPendingOwner(t *testing.T) {
+	db, owner := agentAuditTestDB(t)
+	_, other := agentAuditTestDB(t)
+	ctx := t.Context()
+	var id int64
+	err := db.WithUserTx(ctx, owner, func(tx pgx.Tx) error {
+		claimed, row, err := db.ClaimAuditSlot(ctx, tx, AgentAuditRow{
+			UserID: owner, SessionID: uuid.NewString(), ToolCallID: "read", ToolName: "run_sql",
+		})
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			t.Fatal("new audit slot was occupied")
+		}
+		id = row.ID
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := func(userID, status string) error {
+		return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+			return db.CompleteAudit(ctx, tx, id, status, nil)
+		})
+	}
+	if err := complete(other, "error"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("completion by another user returned %v", err)
+	}
+	if err := complete(owner, "timeout"); err != nil {
+		t.Fatalf("complete pending row: %v", err)
+	}
+	if err := complete(owner, "executed"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("late completion returned %v", err)
 	}
 }
 

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 var runSQLInputSchema = json.RawMessage(`{
@@ -103,21 +101,4 @@ func runSQLResultRowCount(result any) int {
 	default:
 		return 0
 	}
-}
-
-func claimReadAuditSlot(ctx context.Context, audit *agent.AuditWriter, row database.AgentAuditRow) (*database.AgentAuditRow, error) {
-	_, existing, err := audit.ClaimPending(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-	if existing == nil {
-		return nil, fmt.Errorf("pending audit row missing")
-	}
-	return existing, nil
-}
-
-func completeReadAudit(ctx context.Context, db *database.DB, userID string, id int64, status string, detail json.RawMessage) error {
-	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		return db.CompleteAudit(ctx, tx, id, status, detail)
-	})
 }

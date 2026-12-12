@@ -79,7 +79,7 @@ func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutio
 	if err := validateArgs(tool.Name, tool.InputSchema, req.Args); err != nil {
 		return nil, err
 	}
-	detail, _, err := e.audit().WithAuditSlot(ctx, database.AgentAuditRow{
+	detail, executed, err := e.audit().WithAuditSlot(ctx, database.AgentAuditRow{
 		UserID:     req.UserID,
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
@@ -96,6 +96,11 @@ func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutio
 		}
 		return json.Marshal(sanitizeAuditValue(result))
 	})
+	// A preview must describe this request, even when a provider reuses
+	// an ID belonging to a different tool or a finished operation.
+	if errors.Is(err, agent.ErrAuditInFlight) || (err == nil && !executed) {
+		return nil, agent.ErrReadAuditConflict
+	}
 	if err != nil {
 		return nil, err
 	}
