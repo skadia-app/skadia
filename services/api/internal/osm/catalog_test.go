@@ -9,6 +9,19 @@ import (
 	"testing/fstest"
 )
 
+func TestBilingualDefaults(t *testing.T) {
+	for _, r := range Regions {
+		if strings.ContainsAny(r.Name+r.Label, "<>") {
+			t.Errorf("markup in %q", r.ID)
+		}
+	}
+	r, ok := RegionByID("nord-norge")
+	if !ok || !r.IsDefaultLabel("Nord-Norge (Northern Norway)") || !r.IsDefaultLabel("Nord-Norge<br />(Northern Norway)") ||
+		r.IsDefaultLabel("North") || r.IsDefaultLabel("Nord-Norge<br />(Custom)") {
+		t.Fatalf("wrong default for %q", r.Label)
+	}
+}
+
 // legacyRegionIDs are the ids of the former hand-written region list, in
 // their former order. Installed areas and import rows carry these ids.
 var legacyRegionIDs = []string{

@@ -93,7 +93,7 @@ func areaNaming(a geodata.Area) GeodataAreaNaming {
 		return GeodataAreaNaming{}
 	}
 	id := reg.ID
-	return GeodataAreaNaming{RegionID: &id, LabelDefault: a.Label == reg.Label, ISO: reg.ISO}
+	return GeodataAreaNaming{RegionID: &id, LabelDefault: reg.IsDefaultLabel(a.Label), ISO: reg.ISO}
 }
 
 // GeodataAreaView is an area as the admin overview shows it.

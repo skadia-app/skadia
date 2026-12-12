@@ -1,10 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoFeature, GeoPlan, GeoPlanOffline } from '@/api/geodata'
+import { i18n } from '@/i18n/i18n'
+import CatalogRegionList from './CatalogRegionList'
+import { areaName, regionName } from './geodataLabels'
 import AreaDialog, { type AreaDialogRequest } from './AreaDialog'
 import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
 
@@ -138,6 +141,34 @@ describe('AreaDialog', () => {
     mocks.approve.mockReset()
     mocks.approve.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
+  })
+
+  it('keeps local and alternate names searchable while localizing catalogue defaults in all languages', async () => {
+    const name = 'Østlandet (Eastern Norway)'
+    const entry = { ...CATALOG[3], id: 'ostlandet', name, label: name }
+    const area = {
+      kind: 'catalog' as const,
+      label: 'Østlandet<br />(Eastern Norway)',
+      region_id: entry.id,
+      label_default: true,
+    }
+    for (const language of ['de', 'en', 'fr', 'it', 'es']) {
+      await act(async () => {
+        await i18n.changeLanguage(language)
+      })
+      const { unmount } = render(
+        <CatalogRegionList catalog={[entry]} loading={false} selected={[]} onChange={vi.fn()} />,
+      )
+      const search = screen.getByRole('searchbox')
+      for (const query of ['Østlandet', 'Eastern Norway']) {
+        fireEvent.change(search, { target: { value: query } })
+        expect(screen.getByRole('checkbox')).toHaveAccessibleName(new RegExp(`^${areaName(area)}`))
+      }
+      expect(regionName({ id: 'other', name: area.label })).toBe(name)
+      expect(areaName({ ...area, label_default: false, label: 'Custom' })).toBe('Custom')
+      unmount()
+    }
+    await i18n.changeLanguage('de')
   })
 
   it('adds map data to BRouter routing while segments are built on the server', async () => {
