@@ -78,7 +78,6 @@ type Service struct {
 	// before publishing.
 	ActivityUploadedPublisher event.ActivityUploadedPublisher
 	AnalyticsInvalidator      event.AnalyticsInvalidator
-	Stage2ReadyPublisher      event.Stage2ReadyPublisher
 	PhotoEmbedPublisher       event.PhotoEmbedPublisher
 
 	// Callback for segment matching that lives in the handler package to
@@ -372,8 +371,8 @@ func (s *Service) PostProcess(
 	// skipStreamEnrichment=true: activity_streams is written in Phase 1 (InsertStreams).
 	// RunStreamEnrichment is called explicitly in Phase 2 after g.Wait().
 	// skipGeo=true: activity_tracks is written in Phase 1 (InsertTrack).
-	// RunGeoAndPublishStage2 is called explicitly in Phase 2 after g.Wait().
-	enrichment.RunStage1(ctx, s.DB, userID, activityID, data, s.Stage2ReadyPublisher, true, true, s.graphReader(), true, s.Stage1Deps)
+	// RunImportGeo is called explicitly in Phase 2 after g.Wait().
+	enrichment.RunStage1(ctx, s.DB, userID, activityID, data, true, true, s.graphReader(), true, s.Stage1Deps)
 
 	if allRules, err := s.DB.ListRules(ctx, userID); err == nil {
 		if rulesErr := automation.ApplyRulesToActivity(ctx, s.DB, activityID, userID, allRules, "on_import"); rulesErr != nil {
@@ -688,10 +687,10 @@ func (s *Service) PostProcess(
 		}
 	}
 
-	// Geo-Enrichment + Stage-2 NATS event run AFTER InsertTrack (Phase 1) because
-	// all geo queries read from activity_tracks.track_full.
-	// For non-GPS activities, geo queries are skipped internally but Stage-2 NATS event (embeddings) is still published.
-	enrichment.RunGeoAndPublishStage2(ctx, s.DB, userID, activityID, data.HasGPS, data.SportType, data.IsVirtual, s.Stage2ReadyPublisher, s.graphReader())
+	// Geo queries read activity_tracks.track_full after InsertTrack.
+	if data.HasGPS {
+		enrichment.RunImportGeo(ctx, s.DB, userID, activityID, data.SportType, data.IsVirtual, s.graphReader())
+	}
 	if err := s.DB.RefreshActivityVisitedCountries(ctx, activityID); err != nil {
 		slog.Warn("postprocess: refresh visited countries failed", "activity_id", activityID, "error", err)
 	}

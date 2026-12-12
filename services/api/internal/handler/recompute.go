@@ -1117,9 +1117,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
 	}
 
-	// 7d. Geo Stage-2 data cleanup (summits, settlements, forests, water, lifts, track analysis, borders).
-	// Stage 2 ML modules self-clean on re-run, but an explicit delete here ensures a clean
-	// slate before re-enrichment. Deletes are per-submodule so only selected data is cleared.
+	// 7d. Geo data cleanup (summits, settlements, forests, water, lifts, track analysis, borders).
+	// Deletes are per-submodule so only selected data is cleared.
 	if doGeo {
 		geoBatch := &pgx.Batch{}
 		n := 0 // track queued statements for the result loop
@@ -1190,7 +1189,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 	}
 
-	// 8. Stage 1 Enrichment (synchronous, ~50ms). Triggers Stage 2 via NATS at the end.
+	// 8. Stage 1 Enrichment (synchronous, ~50ms).
 	// Skip for speed_smooth-only recompute: RunStage1 writes fields["tags"] from the
 	// freshly re-parsed file, which overwrites activities.tags and erases every tag
 	// accumulated after the original import (manual, auto-enrichment, automation-rules).
@@ -1223,7 +1222,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 		forceDisableOSMSnap := h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 		stage1RunsStream := geoViaStage1 && !forceDisableOSMSnap
-		enrichment.RunStage1(ctx, h.DB, userID, activityID, finalData, h.Stage2ReadyPublisher, false, !stage1RunsStream, gr, !geoViaStage1, h.Stage1Deps)
+		enrichment.RunStage1(ctx, h.DB, userID, activityID, finalData, false, !stage1RunsStream, gr, !geoViaStage1, h.Stage1Deps)
 		if geoViaStage1 && forceDisableOSMSnap {
 			streamSettings := enrichment.AllStreamEnabled()
 			if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
@@ -1304,12 +1303,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 
-		// Phase 4: lift detection runs in-process inside RunStreamEnrichment
-		// (called by RunStage1 above when doStage1=true; doLifts always sets
-		// doGeo→doStage1 via the same submodule wiring). No Stage-2 NATS
-		// publish needed; Python's enrich_lifts is no longer triggered for
-		// recompute scopes. Embeddings remain Stage-2-dispatched but are
-		// handled by the Stage-1 publisher path, not this per-submodule block.
 	}
 
 	// Lift detection above rewrote the lift segments the check reads;

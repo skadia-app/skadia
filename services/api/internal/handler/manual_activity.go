@@ -249,7 +249,7 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Stage 1 enrichment: asyncWeather=true, skipStreamEnrichment=true, skipGeo=true (no GPS).
-	enrichment.RunStage1(r.Context(), h.DB, userID, activity.ID, data, h.Stage2ReadyPublisher, true, true, nil, true, h.Stage1Deps)
+	enrichment.RunStage1(r.Context(), h.DB, userID, activity.ID, data, true, true, nil, true, h.Stage1Deps)
 	if err := enrichment.RunAutoTitle(r.Context(), h.DB, userID, activity.ID); err != nil {
 		slog.Warn("manual activity: auto title failed", "id", activity.ID, "error", err)
 	}

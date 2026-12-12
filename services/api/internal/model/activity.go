@@ -660,53 +660,6 @@ type EnrichmentSettings struct {
 	GeosearchOnlineEnabled bool `json:"geosearch_online_enabled"`
 }
 
-// EnabledModules returns the list of enrichment module names that are currently
-// enabled. An empty slice means every module is enabled (backwards-compat
-// default). This list is embedded directly in the NATS Stage2ReadyEvent so
-// that the ML service can skip disabled modules without a DB round-trip.
-// Note: module string literals ("summits", "lifts" etc.) are stable identifiers
-// and do NOT change when DB column names change.
-func (s *EnrichmentSettings) EnabledModules() []string {
-	type flag struct {
-		name    string
-		enabled bool
-	}
-	flags := []flag{
-		{"summits", s.EnableSummitDetection},
-		{"lifts", s.EnableLiftDetection},
-		{"settlements", s.EnableSettlementDetection},
-		{"borders", s.EnableBorderDetection},
-		{"water", s.EnableWaterDetection},
-		{"forests", s.EnableForestDetection},
-		{"surfaces", s.EnableSurfaceDetection},
-		{"stops", s.EnableStopDetection},
-		{"intervals", s.EnableIntervalDetection},
-		{"ascents", s.EnableAscentDetection},
-		{"embeddings", s.EnableEmbeddings},
-	}
-
-	// If all modules are enabled return nil so the NATS message stays small
-	// and the ML service applies its default (run all).
-	allEnabled := true
-	for _, f := range flags {
-		if !f.enabled {
-			allEnabled = false
-			break
-		}
-	}
-	if allEnabled {
-		return nil
-	}
-
-	var enabled []string
-	for _, f := range flags {
-		if f.enabled {
-			enabled = append(enabled, f.name)
-		}
-	}
-	return enabled
-}
-
 // Gear represents a piece of equipment.
 type Gear struct {
 	ID                        string                      `json:"id"`

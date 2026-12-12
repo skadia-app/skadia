@@ -113,7 +113,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/value_check_input.go:loadValueCheckStream:sql":                               {consumerRaw, "input of the plausibility check; must not depend on decisions"},
 	"internal/enrichment/lift_enrich.go:readStage3WindowRow:sql":                                    {consumerRaw, "lift detection; must not depend on decisions"},
 	"internal/enrichment/re_enrich.go:reEnrichActivity:getEnrichmentStream":                         {consumerEffective, "ascents, stops and intervals use the effective stream; surfaces read geometry only"},
-	"internal/enrichment/stage1.go:RunGeoAndPublishStage2:getEnrichmentStream":                      {consumerNA, "surface analysis reads geometry only"},
+	"internal/enrichment/stage1.go:RunImportGeo:getEnrichmentStream":                                {consumerNA, "surface analysis reads geometry only"},
 	"internal/enrichment/stage1.go:RunStage1:getEnrichmentStream":                                   {consumerNA, "surface analysis reads geometry only"},
 	"internal/enrichment/stream_enrich.go:GetEnrichmentStream:getEnrichmentStream":                  {consumerRaw, "exported raw loader for geometry-only callers"},
 	"internal/enrichment/stream_enrich.go:RunStreamEnrichment:getEnrichmentStream":                  {consumerEffective, "stops, ascents and intervals use the effective stream; the lift module stays on the raw stream"},

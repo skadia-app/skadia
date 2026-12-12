@@ -262,17 +262,13 @@ func TestCollectNATSJetStreamSnapshotAcceptsWildcardSkadiaStream(t *testing.T) {
 		subjectStreams: map[string]string{
 			"skadia.activity.uploaded":    "SKADIA",
 			"skadia.photo.embed":          "SKADIA",
-			"skadia.stage2.high":          "SKADIA",
 			"skadia.document.uploaded":    "SKADIA",
 			"skadia.analytics.invalidate": "SKADIA",
 		},
 		streams: map[string]bool{"SKADIA": true},
 		consumers: map[string]map[string]natsgo.ConsumerInfo{
 			"SKADIA": {
-				"pmc-calculator":          {},
-				"ml-stage2-high":          {NumPending: 2},
-				"ml-stage2-normal":        {},
-				"ml-stage2-low":           {},
+				"pmc-calculator":          {NumPending: 2},
 				"ml-document-processor":   {},
 				"ml-analytics-invalidate": {NumPending: 3},
 				"ml-photo-embed":          {},
@@ -297,21 +293,18 @@ func TestCollectNATSJetStreamSnapshotAcceptsSplitSkadiaStreams(t *testing.T) {
 		subjectStreams: map[string]string{
 			"skadia.activity.uploaded":    "activity",
 			"skadia.photo.embed":          "photo",
-			"skadia.stage2.high":          "stage2",
 			"skadia.document.uploaded":    "document",
 			"skadia.analytics.invalidate": "analytics",
 		},
 		streams: map[string]bool{
 			"activity":  true,
 			"photo":     true,
-			"stage2":    true,
 			"document":  true,
 			"analytics": true,
 		},
 		consumers: map[string]map[string]natsgo.ConsumerInfo{
 			"activity":  {"pmc-calculator": {NumPending: 1}},
 			"photo":     {"ml-photo-embed": {NumPending: 2}},
-			"stage2":    {"ml-stage2-high": {}, "ml-stage2-normal": {}, "ml-stage2-low": {}},
 			"document":  {"ml-document-processor": {}},
 			"analytics": {"ml-analytics-invalidate": {NumPending: 3}},
 		},

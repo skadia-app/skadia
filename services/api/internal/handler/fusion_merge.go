@@ -872,8 +872,7 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 
 	// Phase 2b: Stage-1 + geo + stream + track-analysis enrichment (non-fatal).
 	// RunStage1 with skipGeo=false runs scalar enrichment, geo enrichment (for
-	// GPS activities), stream enrichment, track analysis, and publishes the
-	// Stage-2 event once.
+	// GPS activities), stream enrichment, and track analysis.
 	func() {
 		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(cleanupCtx, p.merged.ID)
 		if lockErr != nil {
@@ -972,7 +971,7 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 		if act.EndLon != nil {
 			data.EndLng = *act.EndLon
 		}
-		enrichment.RunStage1(cleanupCtx, h.DB, p.userID, p.merged.ID, data, h.Stage2ReadyPublisher,
+		enrichment.RunStage1(cleanupCtx, h.DB, p.userID, p.merged.ID, data,
 			true /* asyncWeather */, false /* skipStreamEnrichment */, gr, false /* skipGeo */, h.Stage1Deps)
 	}()
 }

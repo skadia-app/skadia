@@ -958,23 +958,12 @@ async def test_document_processing_sends_in_progress_heartbeat(monkeypatch):
 
 @pytest.fixture
 def patch_pool(monkeypatch, conn):
-    """Make nats_consumer.get_pool return a pool that hands out the test conn.
-
-    Also stubs cluster_activities by default — it queries production tables
-    (`user_profiles`) that aren't part of the readiness fixture surface, and a
-    failed query inside the test's outer transaction would poison the rest.
-    Tests that want to exercise cluster failure paths re-patch this attribute.
-    """
     pool = _FakePool(conn)
 
     async def _get_pool():
         return pool
 
-    async def _noop_clusters(_c, _u):
-        return {"clusters": []}
-
     monkeypatch.setattr(nats_consumer, "get_pool", _get_pool)
-    monkeypatch.setattr(nats_consumer, "cluster_activities", _noop_clusters)
     return pool
 
 
@@ -1107,6 +1096,8 @@ async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
     async def _boom(_conn, _uid):
         raise RuntimeError("clusters exploded")
 
+    before = nats_consumer.get_metrics()
+    await nats_consumer._upsert_analytics_cache(conn, uid, "clusters", [{"id": 42}])
     monkeypatch.setattr(nats_consumer, "cluster_activities", _boom)
 
     msg = _FakeMsg({"user_id": uid})
@@ -1114,12 +1105,13 @@ async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
 
     row = await _fetch_readiness_cache(conn, uid)
     assert row is not None, "readiness cache missing despite cluster_activities failure"
-    # And the clusters row must NOT exist (its module raised before upsert).
-    clusters_row = await conn.fetchrow(
-        "SELECT 1 FROM analytics_cache WHERE user_id=$1::uuid AND cache_key='clusters'",
-        uid,
+    cached = await conn.fetchval(
+        "SELECT data FROM analytics_cache WHERE user_id=$1::uuid AND cache_key='clusters'", uid
     )
-    assert clusters_row is None
+    assert json.loads(cached) == [{"id": 42}]
+    after = nats_consumer.get_metrics()
+    assert after["errors_total"] == before["errors_total"] + 1
+    assert after["processed_total"] == before["processed_total"]
     assert msg.acked == 1
 
 
@@ -1301,33 +1293,4 @@ async def test_publish_progress_sanitizes_subject_for_strict_nats_validation():
         f"skadia.enrichment.progress.{USER_ID}",
         "skadia.enrichment.progress",
         "skadia.enrichment.progress",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_process_message_normalizes_uuids_before_progress_publish(monkeypatch):
-    published: list[str] = []
-
-    class _RecordingNC:
-        async def publish(self, subject: str, payload: bytes):
-            published.append(subject)
-
-    async def fake_get_pool():
-        return _FakePool(object())
-
-    seen: list[tuple[str, str]] = []
-
-    async def fake_step(_pool, activity_id: str, user_id: str):
-        seen.append((activity_id, user_id))
-
-    monkeypatch.setattr(nats_consumer, "get_pool", fake_get_pool)
-    msg = _FakeMsg({"activity_id": f"{{{DOC_ID.upper()}}}", "user_id": f"urn:uuid:{USER_ID.upper()}"})
-
-    await nats_consumer._process_message(msg, [("demo", fake_step)], _RecordingNC())
-
-    assert msg.acked == 1
-    assert seen == [(DOC_ID, USER_ID)]
-    assert published == [
-        f"skadia.enrichment.progress.{USER_ID}",
-        f"skadia.enrichment.progress.{USER_ID}",
     ]

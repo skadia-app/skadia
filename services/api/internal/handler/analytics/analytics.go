@@ -17,11 +17,15 @@ type Handler struct {
 }
 
 func NewHandler(db *database.DB, inv event.AnalyticsInvalidator) *Handler {
-	return &Handler{DB: db, Invalidator: inv}
+	return NewHandlerWithML(db, inv, nil)
 }
 
 // NewHandlerWithML creates a Handler with an ML client attached.
 func NewHandlerWithML(db *database.DB, inv event.AnalyticsInvalidator, mlClient *ml.Client) *Handler {
+	// A failed startup connection can leave a typed nil inside the interface.
+	if pub, ok := inv.(*event.Publisher); ok && pub == nil {
+		inv = nil
+	}
 	return &Handler{DB: db, Invalidator: inv, ML: mlClient}
 }
 

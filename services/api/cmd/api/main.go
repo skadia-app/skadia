@@ -873,7 +873,6 @@ func main() {
 	if pub != nil {
 		importSvc.ActivityUploadedPublisher = pub
 		importSvc.AnalyticsInvalidator = pub
-		importSvc.Stage2ReadyPublisher = pub
 		importSvc.PhotoEmbedPublisher = pub
 	}
 
@@ -1087,7 +1086,6 @@ func main() {
 	if pub != nil {
 		h.AnalyticsInvalidator = pub
 		h.ActivityUploadedPublisher = pub
-		h.Stage2ReadyPublisher = pub
 		h.DocumentUploadedPublisher = pub
 		h.PhotoEmbedPublisher = pub
 		h.EventConn = pub
@@ -1186,7 +1184,7 @@ func main() {
 	}
 
 	mlClient := mlpkg.NewClient(cfg.MLServiceURL)
-	analyticsHandler := analyticshandler.NewHandlerWithML(db, pub, mlClient)
+	analyticsHandler := analyticshandler.NewHandlerWithML(db, h.AnalyticsInvalidator, mlClient)
 
 	// Auth handler (Go-native auth)
 	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.SettingsEncryptionKey)
