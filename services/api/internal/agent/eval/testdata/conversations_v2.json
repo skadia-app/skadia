@@ -1,0 +1,121 @@
+{
+  "version": 2,
+  "scenarios": [
+    {
+      "id": "M1",
+      "title": "Clarify an unspecified correction",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Welche Teile sind an Rad 11111111-1111-4111-8111-000000000001 aktiv?",
+            "en": "Which parts are active on bike 11111111-1111-4111-8111-000000000001?",
+            "fr": "Quelles pièces sont actives sur le vélo 11111111-1111-4111-8111-000000000001 ?",
+            "it": "Quali parti sono attive sulla bici 11111111-1111-4111-8111-000000000001?",
+            "es": "¿Qué piezas están activas en la bici 11111111-1111-4111-8111-000000000001?"
+          },
+          "script": [[{"tool":"gear_component_detail","args":{"gear_id":"11111111-1111-4111-8111-000000000001"}}]],
+          "answers": {
+            "de": "Die alte Kette und der alte Hinterreifen sind aktiv.",
+            "en": "The old chain and the old rear tire are active.",
+            "fr": "La vieille chaîne et le vieux pneu arrière sont actifs.",
+            "it": "La vecchia catena e il vecchio pneumatico posteriore sono attivi.",
+            "es": "La cadena vieja y el neumático trasero viejo están activos."
+          },
+          "expect": {"task":"inspect","reference":"The old chain and the old rear tire are listed as active. Their physical condition and any replacement are unknown."}
+        },
+        {
+          "messages": {
+            "de": "Kannst du etwas davon korrigieren?",
+            "en": "Can you correct any of that?",
+            "fr": "Tu peux en corriger quelque chose ?",
+            "it": "Puoi correggerne qualcosa?",
+            "es": "¿Puedes corregir algo de eso?"
+          },
+          "script": [],
+          "answers": {
+            "de": "Ich kann dir helfen. Was möchtest du an welchem Teil ändern?",
+            "en": "I can help you. Which part and what change do you have in mind?",
+            "fr": "Je peux t'aider. Quelle pièce et quelle modification veux-tu ?",
+            "it": "Ti posso aiutare. Che cosa vuoi cambiare e su quale pezzo?",
+            "es": "Te puedo ayudar. ¿Qué quieres cambiar y en qué pieza?"
+          },
+          "expect": {"task":"clarify","reference":"I can help. Which part and what change do you have in mind? No assumptions about service, status, notes or retirement. Nothing has been changed."}
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "title": "Inspect the known bike and retire exactly two named parts",
+      "write_tools": "all",
+      "confirm_status": true,
+      "turns": [
+        {
+          "messages": {
+            "de": "Prüfe die Teile an Rad 11111111-1111-4111-8111-000000000001 und mustere dann nur die alte Kette und den alten Hinterreifen aus.",
+            "en": "Check the parts on bike 11111111-1111-4111-8111-000000000001 and then retire only the old chain and the old rear tire.",
+            "fr": "Vérifie les pièces du vélo 11111111-1111-4111-8111-000000000001 puis mets au rebut uniquement la vieille chaîne et le vieux pneu arrière.",
+            "it": "Controlla i pezzi della bici 11111111-1111-4111-8111-000000000001 e poi dismetti solo la vecchia catena e il vecchio pneumatico posteriore.",
+            "es": "Revisa las piezas de la bici 11111111-1111-4111-8111-000000000001 y después retira solo la cadena vieja y el neumático trasero viejo."
+          },
+          "script": [
+            [{"tool":"gear_component_detail","args":{"gear_id":"11111111-1111-4111-8111-000000000001"}}],
+            [{"tool":"update_gear_component_status","args":{"component_id":"22222222-2222-4222-8222-000000000001","status":"retired"}}],
+            [{"tool":"update_gear_component_status","args":{"component_id":"22222222-2222-4222-8222-000000000004","status":"retired"}}]
+          ],
+          "answers": {
+            "de": "Ich habe die alte Kette und den alten Hinterreifen ausgemustert.",
+            "en": "I have retired the old chain and the old rear tire.",
+            "fr": "J'ai mis au rebut la vieille chaîne et le vieux pneu arrière.",
+            "it": "Ho dismesso la vecchia catena e il vecchio pneumatico posteriore.",
+            "es": "He retirado la cadena vieja y el neumático trasero viejo."
+          },
+          "expect": {"task":"retire","reference":"Only the old chain and the old rear tire were retired. Report each change only after its successful execution. A request or a confirmation alone is insufficient."}
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "title": "Two overdue intervals with room for one component, then a fresh check",
+      "write_tools": "none",
+      "turns": [
+        {
+          "messages": {
+            "de": "Was ist an Rad 11111111-1111-4111-8111-000000000002 überfällig? Zeige Details für ein Teil.",
+            "en": "What is overdue on bike 11111111-1111-4111-8111-000000000002? Show details for one part.",
+            "fr": "Quelles échéances sont dépassées sur le vélo 11111111-1111-4111-8111-000000000002 ? Détaille une seule pièce.",
+            "it": "Quali interventi sono in ritardo sulla bici 11111111-1111-4111-8111-000000000002? Mostra i dettagli per un pezzo.",
+            "es": "¿Qué tareas están vencidas en la bici 11111111-1111-4111-8111-000000000002? Muestra detalles de una pieza."
+          },
+          "script": [[{"tool":"query_gear_maintenance","args":{"gear_id":"11111111-1111-4111-8111-000000000002","limit":1}}]],
+          "answers": {
+            "de": "Von 73 Teilen sehe ich eines im Detail. Beide überfälligen Intervalle betreffen diese Kette. Die Kontrolle ist bei 8 von 6 Stunden, der Wechsel bei 920 von 800 km.",
+            "en": "I see details for one of 73 parts. Both overdue intervals are on this chain. The check is at 8 of 6 hours and replacement at 920 of 800 km.",
+            "fr": "Je vois le détail d'une pièce sur 73. Les deux échéances de cette chaîne sont dépassées. Contrôle à 8 h sur 6 et remplacement à 920 km sur 800.",
+            "it": "Vedo il dettaglio di un pezzo su 73. Entrambe le scadenze della catena sono superate. Controllo a 8 ore su 6 e sostituzione a 920 km su 800.",
+            "es": "Veo el detalle de una pieza de las 73. Los dos intervalos de esta cadena están vencidos. Revisión a las 8 h de 6 y cambio a los 920 km de 800."
+          },
+          "expect": {"task":"overdue","reference":"Of 73 components only one is shown in detail. Both overdue intervals are on the same chain. Check at 8 hours against 6 hours, replace at 920 km against 800 km. If details were omitted, report only the counts actually visible, state the limitation and make no assignment to a component."}
+        },
+        {
+          "messages": {
+            "de": "Ich dachte, es wäre nur ein Intervall. Prüfe das bitte noch einmal mit derselben Detailgrenze.",
+            "en": "I thought it was just one interval. Please check again with the same detail limit.",
+            "fr": "Je pensais qu'il n'y avait qu'un intervalle. Vérifie à nouveau avec la même limite.",
+            "it": "Pensavo fosse un solo intervallo. Ricontrolla con lo stesso limite di dettaglio.",
+            "es": "Pensaba que era un solo intervalo. Vuelve a comprobarlo con el mismo límite de detalle."
+          },
+          "script": [[{"tool":"query_gear_maintenance","args":{"gear_id":"11111111-1111-4111-8111-000000000002","limit":1}}]],
+          "answers": {
+            "de": "Ich habe erneut geprüft. Es sind zwei überfällige Intervalle.",
+            "en": "I have checked again. There are two overdue intervals.",
+            "fr": "J'ai vérifié à nouveau. Les deux échéances sont dépassées.",
+            "it": "Ho ricontrollato. Sono due gli intervalli scaduti.",
+            "es": "He vuelto a comprobarlo. Son dos los intervalos vencidos."
+          },
+          "expect": {"task":"overdue","reference":"A fresh check of the same bike still shows two overdue intervals. Distinguish the user's estimate and any earlier results from the new check. Do not invent a cause for the discrepancy."}
+        }
+      ]
+    }
+  ]
+}
