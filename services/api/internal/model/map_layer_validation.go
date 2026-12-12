@@ -103,9 +103,9 @@ var (
 // not on absolute internal-IP/hostname URLs. blockPrivateIPs=false remains
 // available for tests / dry-run paths only.
 func ValidateURLTemplate(tpl string, blockPrivateIPs bool) error {
-	check := hostCheckNone
+	check := noHostCheck
 	if blockPrivateIPs {
-		check = hostCheckResolve
+		check = resolvingHostCheck(context.Background(), nil)
 	}
 	return validateURLTemplate(tpl, check, true)
 }
@@ -118,30 +118,19 @@ func ValidateURLTemplate(tpl string, blockPrivateIPs bool) error {
 // and blocked hostnames only), so an edit of other fields does not depend on
 // the stored host still resolving.
 func ValidateStoredURLTemplate(tpl string) error {
-	return validateURLTemplate(tpl, hostCheckLiteral, false)
+	return validateURLTemplate(tpl, blockPrivateHostLiteral, false)
 }
 
-// hostCheck selects how far the validators check the host of an absolute URL.
-type hostCheck int
+// hostCheck checks the host of an absolute layer URL: noHostCheck (tests and
+// dry runs only), blockPrivateHostLiteral (no lookup) or a resolvingHostCheck.
+type hostCheck func(host string) error
 
-const (
-	// hostCheckNone skips the host check (tests and dry runs only).
-	hostCheckNone hostCheck = iota
-	// hostCheckLiteral rejects private IP literals and blocked hostnames
-	// without resolving the host.
-	hostCheckLiteral
-	// hostCheckResolve additionally resolves the host (blockPrivateHost).
-	hostCheckResolve
-)
+func noHostCheck(string) error { return nil }
 
-func (c hostCheck) check(host string) error {
-	switch c {
-	case hostCheckLiteral:
-		return blockPrivateHostLiteral(host)
-	case hostCheckResolve:
-		return blockPrivateHost(host)
-	}
-	return nil
+// resolvingHostCheck checks the host with blockPrivateHost, looking it up
+// with lookup (nil: the system resolver) within ctx.
+func resolvingHostCheck(ctx context.Context, lookup HostLookup) hostCheck {
+	return func(host string) error { return blockPrivateHost(ctx, host, lookup) }
 }
 
 func validateURLTemplate(tpl string, hosts hostCheck, requireHTTPS bool) error {
@@ -184,7 +173,7 @@ func validateURLTemplate(tpl string, hosts hostCheck, requireHTTPS bool) error {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return fmt.Errorf("url_template scheme must be https, got %q", u.Scheme)
 	}
-	return hosts.check(u.Hostname())
+	return hosts(u.Hostname())
 }
 
 // blockPrivateIPLiteral rejects RFC1918, loopback, link-local, and ULA addresses
@@ -241,7 +230,7 @@ func blockPrivateHostLiteral(host string) error {
 // DNS rebinding caveat: validation-time and fetch-time resolutions may differ.
 // This function reduces but does not eliminate that risk. Reproduce the warning
 // in user-facing privacy text where these URLs are configured.
-func blockPrivateHost(host string) error {
+func blockPrivateHost(ctx context.Context, host string, lookup HostLookup) error {
 	if err := blockPrivateHostLiteral(host); err != nil {
 		return err
 	}
@@ -249,15 +238,37 @@ func blockPrivateHost(host string) error {
 		// Empty or pure IP literal — already checked above.
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), hostnameLookupTimeout)
+	return blockResolvedHost(ctx, host, lookup)
+}
+
+// HostLookup resolves a host name to its addresses; nil means the system
+// resolver (net.DefaultResolver.LookupIPAddr).
+type HostLookup func(ctx context.Context, host string) ([]net.IPAddr, error)
+
+// hostResolutionError reports a failed lookup with a fixed message: the
+// resolver's own message names the resolver address, which must not reach
+// API responses or import warnings. errors.Is matches
+// ErrHostResolutionFailed; errors.As still reaches the resolver error.
+type hostResolutionError struct{ err error }
+
+func (e *hostResolutionError) Error() string   { return ErrHostResolutionFailed.Error() }
+func (e *hostResolutionError) Unwrap() []error { return []error{ErrHostResolutionFailed, e.err} }
+
+// blockResolvedHost looks the host name up (bounded by
+// hostnameLookupTimeout) and rejects it when any address is blocked.
+func blockResolvedHost(ctx context.Context, host string, lookup HostLookup) error {
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupIPAddr
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostnameLookupTimeout)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	addrs, err := lookup(ctx, host)
 	if err != nil {
 		// Resolution failed (NXDOMAIN, timeout, network down). Fail closed
 		// (reject the URL) but tag with ErrHostResolutionFailed so handlers can
 		// surface a distinct "host_resolution_failed" code instead of the
 		// generic "invalid_url".
-		return fmt.Errorf("%w: %w", ErrHostResolutionFailed, err)
+		return &hostResolutionError{err: err}
 	}
 	for _, a := range addrs {
 		if err := checkIPBlocked(a.IP); err != nil {
@@ -275,9 +286,9 @@ func blockPrivateHost(host string) error {
 //
 // The 2048-char limit mirrors the DB CHECK constraint.
 func ValidateStyleURL(s string, blockPrivateIPs bool) error {
-	check := hostCheckNone
+	check := noHostCheck
 	if blockPrivateIPs {
-		check = hostCheckResolve
+		check = resolvingHostCheck(context.Background(), nil)
 	}
 	return validateStyleURL(s, check, true)
 }
@@ -285,7 +296,7 @@ func ValidateStyleURL(s string, blockPrivateIPs bool) error {
 // ValidateStoredStyleURL is the style_url counterpart of
 // ValidateStoredURLTemplate: no https requirement and no DNS lookup.
 func ValidateStoredStyleURL(s string) error {
-	return validateStyleURL(s, hostCheckLiteral, false)
+	return validateStyleURL(s, blockPrivateHostLiteral, false)
 }
 
 func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
@@ -320,7 +331,7 @@ func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
 	if u.Host == "" {
 		return ErrStyleURLInvalid
 	}
-	return hosts.check(u.Hostname())
+	return hosts(u.Hostname())
 }
 
 // SanitizeAttribution strips all HTML except <a href="https?://..."> and plain text.

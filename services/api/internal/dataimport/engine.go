@@ -37,6 +37,10 @@ type Engine struct {
 	ShadowFS      shadowfs.ShadowFS
 	SettingsStore *settings.SettingsStore
 	Config        EngineConfig
+
+	// lookupLayerHost resolves map layer hosts; nil means the system
+	// resolver. Tests replace it.
+	lookupLayerHost model.HostLookup
 }
 
 type deferredFK struct {
