@@ -1402,9 +1402,8 @@ func main() {
 		}
 		serverCtx, serverCancel := context.WithCancel(context.Background())
 		defer serverCancel()
-		wm := shadowfs.NewWatcherManager(shadowFSCfg.HotfolderPath, func(userID, filePath string) error {
-			return h.UploadFromFile(serverCtx, userID, filePath)
-		}, settingsStore)
+		upload := shadowfs.GuardHotfolderImports(serverCtx, db, h.UploadFromFile)
+		wm := shadowfs.NewWatcherManager(shadowFSCfg.HotfolderPath, upload, settingsStore)
 		h.WatcherManager = wm
 		authHandler.WatcherManager = wm
 		defer wm.StopAll()

@@ -71,12 +71,7 @@ func (w *Watcher) Start() error {
 // Stop gracefully stops the watcher.
 func (w *Watcher) Stop() {
 	close(w.stopCh)
-	if w.watcher != nil {
-		w.watcher.Close()
-	}
-	w.wg.Wait()
-	w.processWg.Wait() // wait for in-flight imports to complete
-	slog.Info("hotfolder watcher stopped", "dir", w.dir)
+	w.drain()
 }
 
 // pendingEntry tracks an in-flight debounce timer with pointer identity so we
@@ -246,7 +241,8 @@ type WatcherManager struct {
 	callback func(userID, filePath string) error
 	settings *settings.SettingsStore
 	mu       sync.RWMutex
-	watchers map[string]*Watcher // userID → Watcher
+	watchers map[string]*Watcher      // userID → Watcher
+	stopping map[string]chan struct{} // closed once the previous import has drained
 }
 
 // NewWatcherManager creates a manager rooted at basePath.
@@ -258,6 +254,7 @@ func NewWatcherManager(basePath string, callback func(userID, filePath string) e
 		callback: callback,
 		settings: settings,
 		watchers: make(map[string]*Watcher),
+		stopping: make(map[string]chan struct{}),
 	}
 }
 
@@ -275,7 +272,7 @@ func (wm *WatcherManager) UserPath(userID string) (string, error) {
 // Returns an error if the hotfolder.mode setting prohibits enabling for this user.
 // If a watcher is already running for this user, this is a no-op.
 func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
-	wm.mu.Lock()
+	wm.lockAfterStop(userID)
 	defer wm.mu.Unlock()
 
 	if wm.settings != nil {
@@ -327,30 +324,4 @@ func (wm *WatcherManager) enableUserLocked(userID string) error {
 	}
 	wm.watchers[userID] = w
 	return nil
-}
-
-// DisableUser stops and removes the watcher for the given user.
-func (wm *WatcherManager) DisableUser(userID string) {
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
-	wm.disableUserLocked(userID)
-}
-
-func (wm *WatcherManager) disableUserLocked(userID string) {
-	if w, exists := wm.watchers[userID]; exists {
-		w.Stop()
-		delete(wm.watchers, userID)
-	}
-}
-
-// StopAll stops all running watchers. Call on server shutdown or when the
-// hotfolder mode is changed to "disabled".
-func (wm *WatcherManager) StopAll() {
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
-	for uid, w := range wm.watchers {
-		w.Stop()
-		delete(wm.watchers, uid)
-	}
-	slog.Info("hotfolder: all watchers stopped (mode changed to disabled)")
 }

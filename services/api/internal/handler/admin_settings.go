@@ -176,7 +176,9 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	// Hotfolder mode change.
 	if mode, ok := changed["hotfolder.mode"]; ok && h.WatcherManager != nil {
 		if mode == "disabled" {
-			h.WatcherManager.StopAll()
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			h.WatcherManager.SyncUsers(ctx, h.DB)
+			cancel()
 		} else {
 			shutdown.Go("hotfolder-restart-"+uuid.NewString(), func(ctx context.Context) { h.WatcherManager.SyncUsers(ctx, h.DB) })
 		}
@@ -197,16 +199,28 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	// The key is NOT written by Put(); the job writes it after successful completion.
 	if compressionChange != nil {
 		newVal := *compressionChange
-		jobID, err := h.DB.InsertBackgroundJob(r.Context(), adminID, "compression_toggle", nil, nil, 0)
-		if err == nil {
-			shutdown.Go(jobID, func(_ context.Context) {
-				if newVal == "true" {
-					h.enableCompression(jobID)
-				} else {
-					h.disableCompression(jobID)
-				}
-			})
+		jobID, created, err := h.DB.InsertCompressionJob(r.Context(), adminID)
+		if err != nil || !created {
+			// Other settings are already committed. Report and audit only those.
+			keys, meta := settingsAuditChanges(changed, beforeValues, nil)
+			if len(keys) > 0 {
+				h.auditAdminSettings(r, adminID, "admin_settings_update", meta)
+			}
+			status, code := http.StatusConflict, "compression_job_running"
+			if err != nil {
+				slog.Error("admin settings: compression job creation failed", "error", err, "admin_id", adminID)
+				status, code = http.StatusInternalServerError, "internal_error"
+			}
+			httputil.WriteJSONNoCache(w, status, map[string]any{"error": code, "changed": keys})
+			return
 		}
+		shutdown.Go(jobID, func(_ context.Context) {
+			if newVal == "true" {
+				h.enableCompression(jobID)
+			} else {
+				h.disableCompression(jobID)
+			}
+		})
 	}
 
 	changedKeys, meta := settingsAuditChanges(changed, beforeValues, compressionChange)
