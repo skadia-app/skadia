@@ -11,6 +11,7 @@ import (
 )
 
 var ErrAuditInFlight = errors.New("audit slot is already pending")
+var ErrReadAuditConflict = errors.New("read audit slot is already occupied")
 
 type AuditWriter struct {
 	DB *database.DB
@@ -37,7 +38,7 @@ func (w *AuditWriter) ClaimPending(ctx context.Context, row database.AgentAuditR
 	return claimed, auditRow, nil
 }
 
-func (w *AuditWriter) Complete(ctx context.Context, userID string, id int64, status string, detail json.RawMessage) error {
+func (w *AuditWriter) CompleteRead(ctx context.Context, userID string, id int64, status string, detail json.RawMessage) error {
 	tx, err := w.beginAuditTx(ctx, userID, "", "")
 	if err != nil {
 		return err
@@ -45,6 +46,9 @@ func (w *AuditWriter) Complete(ctx context.Context, userID string, id int64, sta
 	defer tx.Rollback(ctx)
 
 	if err := w.DB.CompleteAudit(ctx, tx, id, status, detail); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrReadAuditConflict
+		}
 		return err
 	}
 	return tx.Commit(ctx)

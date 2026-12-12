@@ -461,9 +461,13 @@ func (r *AgentToolRuntime) executeAuditedRead(ctx context.Context, req agent.Too
 	if tool.Name == "run_sql" {
 		args, tables = runSQLAuditArgs(req.Args)
 	}
-	row, err := claimReadAuditSlot(ctx, r.Deps.Audit, databaseAgentAuditRow(req, tool.Name, args))
+	claimed, row, err := r.Deps.Audit.ClaimPending(ctx, databaseAgentAuditRow(req, tool.Name, args))
 	if err != nil {
 		return nil, err
+	}
+	// Audited reads never reuse an earlier call, even with identical arguments.
+	if !claimed || row == nil || row.ResultStatus != "pending" {
+		return nil, agent.ErrReadAuditConflict
 	}
 	result, execErr := r.Registry.ExecuteRead(ctx, r.Deps, req.UserID, req.ToolName, req.Args)
 	status := "executed"
@@ -474,7 +478,10 @@ func (r *AgentToolRuntime) executeAuditedRead(ctx context.Context, req agent.Too
 	if tool.Name == "run_sql" {
 		detail = runSQLAuditDetail(tables, runSQLResultRowCount(result), execErr)
 	}
-	if err := completeReadAudit(ctx, r.Deps.DB, req.UserID, row.ID, status, detail); err != nil {
+	// The reservation is already committed, even if the read was cancelled.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := r.Deps.Audit.CompleteRead(auditCtx, req.UserID, row.ID, status, detail); err != nil {
 		return nil, err
 	}
 	return result, execErr
