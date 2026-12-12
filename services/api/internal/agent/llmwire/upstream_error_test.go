@@ -100,7 +100,7 @@ func TestUpstreamHTTPErrorForEveryClientPath(t *testing.T) {
 	}
 }
 
-func TestUpstreamHTTPErrorSurvivesRetries(t *testing.T) {
+func TestHeaderless429StopsImmediately(t *testing.T) {
 	for callerName, call := range upstreamCallers() {
 		t.Run(callerName, func(t *testing.T) {
 			attempts := 0
@@ -111,12 +111,12 @@ func TestUpstreamHTTPErrorSurvivesRetries(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			err := call(t, server.URL, 1)
-			if attempts != 2 {
-				t.Fatalf("attempts = %d, want 2", attempts)
+			if attempts != 1 {
+				t.Fatalf("attempts = %d, want 1", attempts)
 			}
 			httpErr, ok := errors.AsType[*UpstreamHTTPError](err)
 			if !ok || httpErr.Status != http.StatusTooManyRequests {
-				t.Fatalf("err = %v, want *UpstreamHTTPError 429 after retries", err)
+				t.Fatalf("err = %v, want *UpstreamHTTPError 429 without retry", err)
 			}
 		})
 	}

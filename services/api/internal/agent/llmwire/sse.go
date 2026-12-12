@@ -9,14 +9,14 @@ import (
 )
 
 type SSEStream struct {
-	reader  *bufio.Reader
+	frames  frameReader
 	current ChatStreamEvent
 	err     error
 	done    bool
 }
 
 func NewSSEStream(r io.Reader) *SSEStream {
-	return &SSEStream{reader: bufio.NewReader(r)}
+	return &SSEStream{frames: frameReader{reader: bufio.NewReader(r)}}
 }
 
 func (s *SSEStream) Next() bool {
@@ -24,44 +24,30 @@ func (s *SSEStream) Next() bool {
 		return false
 	}
 
-	var data []string
-	for {
-		line, readErr := s.reader.ReadString('\n')
-		if readErr != nil && len(line) == 0 {
-			if readErr != io.EOF {
-				s.err = readErr
-			}
+	name, data, err := s.frames.next()
+	if err != nil {
+		if err != io.EOF {
+			s.err = err
+		}
+		return false
+	}
+	if name == "error" {
+		detail, err := providerError(data)
+		if err != nil {
+			s.err = fmt.Errorf("parse chat stream event: %w", err)
 			return false
 		}
-
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			if len(data) == 0 {
-				if readErr == io.EOF {
-					return false
-				}
-				continue
-			}
-			return s.parseEvent(strings.Join(data, "\n"))
-		}
-		if strings.HasPrefix(line, ":") {
-			if readErr == io.EOF && len(data) == 0 {
+		if detail == nil {
+			detail = new(ChatError)
+			if err := json.Unmarshal(data, detail); err != nil {
+				s.err = err
 				return false
 			}
-			continue
 		}
-		if value, ok := strings.CutPrefix(line, "data:"); ok {
-			value = strings.TrimPrefix(value, " ")
-			data = append(data, value)
-		}
-
-		if readErr == io.EOF {
-			if len(data) == 0 {
-				return false
-			}
-			return s.parseEvent(strings.Join(data, "\n"))
-		}
+		s.current = ChatStreamEvent{Error: detail}
+		return true
 	}
+	return s.parseEvent(data)
 }
 
 func (s *SSEStream) Current() ChatStreamEvent {
@@ -78,12 +64,12 @@ func (s *SSEStream) Err() error {
 	return s.err
 }
 
-func (s *SSEStream) parseEvent(data string) bool {
-	if strings.TrimSpace(data) == "[DONE]" {
+func (s *SSEStream) parseEvent(data []byte) bool {
+	if strings.TrimSpace(string(data)) == "[DONE]" {
 		s.done = true
 		return false
 	}
-	event, err := parseChatStreamEvent([]byte(data))
+	event, err := parseChatStreamEvent(data)
 	if err != nil {
 		s.err = err
 		return false
@@ -93,12 +79,22 @@ func (s *SSEStream) parseEvent(data string) bool {
 }
 
 func parseChatStreamEvent(raw []byte) (ChatStreamEvent, error) {
+	detail, err := providerError(raw)
+	if err != nil {
+		return ChatStreamEvent{}, fmt.Errorf("parse chat stream event: %w", err)
+	}
+	if detail != nil {
+		return ChatStreamEvent{Error: detail}, nil
+	}
 	var chunk chatCompletionChunk
 	if err := json.Unmarshal(raw, &chunk); err != nil {
 		return ChatStreamEvent{}, fmt.Errorf("parse chat stream event: %w", err)
 	}
-	if chunk.Error != nil {
-		return ChatStreamEvent{Error: chunk.Error}, nil
+	if len(chunk.Choices) > 1 || len(chunk.Choices) == 1 && chunk.Choices[0].Index != 0 {
+		return ChatStreamEvent{}, fmt.Errorf("parse chat stream event: unexpected choice")
+	}
+	if chunk.Choices == nil && chunk.Usage == nil {
+		return ChatStreamEvent{}, fmt.Errorf("parse chat stream event: missing choices or usage")
 	}
 
 	event := ChatStreamEvent{Usage: chunk.Usage}
@@ -106,7 +102,13 @@ func parseChatStreamEvent(raw []byte) (ChatStreamEvent, error) {
 		return event, nil
 	}
 	choice := chunk.Choices[0]
-	event.Delta = extractJSONContentText(choice.Delta.Content)
+	if choice.Message != nil {
+		return ChatStreamEvent{}, fmt.Errorf("parse chat stream event: non-streaming message in choice")
+	}
+	event.Delta, err = extractJSONContentText(choice.Delta.Content)
+	if err != nil {
+		return ChatStreamEvent{}, err
+	}
 	if choice.Delta.ReasoningContent != "" {
 		event.ReasoningDelta = choice.Delta.ReasoningContent
 		event.ReasoningField = "reasoning_content"
@@ -136,7 +138,9 @@ func parseChatStreamEvent(raw []byte) (ChatStreamEvent, error) {
 
 type chatCompletionChunk struct {
 	Choices []struct {
-		Delta struct {
+		Index   int       `json:"index"`
+		Message *struct{} `json:"message"`
+		Delta   struct {
 			Content          json.RawMessage `json:"content"`
 			ReasoningContent string          `json:"reasoning_content"`
 			Reasoning        string          `json:"reasoning"`
@@ -154,5 +158,4 @@ type chatCompletionChunk struct {
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *ChatUsage `json:"usage"`
-	Error *ChatError `json:"error"`
 }
