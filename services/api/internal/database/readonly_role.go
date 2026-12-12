@@ -14,12 +14,17 @@ import (
 
 const readonlyPasswordPlaceholder = "skadia_readonly_password"
 
+// A legacy username is a configuration alias only. Never connect as the
+// shared login, even when the cluster still accepts its password.
 func restrictedConfig(databaseURL, base string) (*pgxpool.Config, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s database config: %w", base, err)
 	}
 	cfg := config.ConnConfig
+	if cfg.User == base {
+		cfg.User = dbrole.ForDatabase(base, cfg.Database)
+	}
 	if base == dbrole.Readonly && cfg.Password == readonlyPasswordPlaceholder {
 		return nil, fmt.Errorf("refusing to use placeholder password for the readonly role")
 	}
@@ -46,7 +51,7 @@ func restrictedPassword(databaseURL, base string) (string, bool, error) {
 		return "", false, err
 	}
 	cfg := config.ConnConfig
-	if cfg.Database == "" || cfg.User != base || cfg.Password == "" || cfg.Password != explicitPassword(databaseURL) {
+	if cfg.Database == "" || cfg.User != dbrole.ForDatabase(base, cfg.Database) || cfg.Password == "" || cfg.Password != explicitPassword(databaseURL) {
 		return "", false, nil
 	}
 	return cfg.Password, true, nil

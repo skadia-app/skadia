@@ -70,6 +70,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- Each database now has its own restricted logins for map tiles and read-only queries. Update external tile servers to use the new login and grant database access explicitly to any additional services that relied on public connection privileges.
 - Map tiles and read-only queries require passwords separate from the database owner password. Run `scripts/setup.sh` before upgrading. Rotate the owner password in the database and update authorized clients if a service previously received it.
 - A pending request stops when the signed-in account changes during session renewal.
 - Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices. Before upgrading, review enabled accounts and move any files you want to keep out of their hot folders. The startup scan also runs in admin-only mode and removes successfully imported files.

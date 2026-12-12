@@ -21,7 +21,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
-const TilesRoleName = dbrole.Tiles
+func (db *DB) TilesRoleName() string {
+	return dbrole.ForDatabase(dbrole.Tiles, db.Pool.Config().ConnConfig.Database)
+}
 
 func TilesRolePasswordFromDSN(databaseURL string) (string, bool, error) {
 	return restrictedPassword(databaseURL, dbrole.Tiles)
@@ -49,9 +51,16 @@ func (db *DB) EnsureTilesRolePassword(ctx context.Context, databaseURL string) (
 	return db.ensureRestrictedPassword(ctx, databaseURL, dbrole.Tiles)
 }
 
+// Derive the target from the connected owner database, never from a role
+// name supplied by the caller. Verify the migration's direct CONNECT grant
+// before changing credentials, including after a rename or restore.
 func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base string) (bool, error) {
 	password, ok, err := restrictedPassword(databaseURL, base)
 	if err != nil || !ok {
+		return false, err
+	}
+	config, err := restrictedConfig(databaseURL, base)
+	if err != nil {
 		return false, err
 	}
 	if sameSCRAMPassword(password, db.Pool.Config().ConnConfig.Password) {
@@ -66,7 +75,20 @@ func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base st
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", LockTilesRolePassword); err != nil {
 				return fmt.Errorf("lock restricted role password update: %w", err)
 			}
-			return setRolePasswordVerifier(ctx, tx, base, verifier)
+			var database string
+			var allowed bool
+			if err := tx.QueryRow(ctx, `SELECT current_database(), EXISTS (
+				SELECT FROM pg_database d, aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee
+				WHERE d.datname = current_database() AND a.privilege_type = 'CONNECT'
+				  AND r.rolname = $1 AND r.rolcanlogin
+				  AND NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication)
+			)`, config.ConnConfig.User).Scan(&database, &allowed); err != nil {
+				return fmt.Errorf("check restricted database role: %w", err)
+			}
+			if !allowed || database != config.ConnConfig.Database {
+				return fmt.Errorf("role %q does not belong to this database", config.ConnConfig.User)
+			}
+			return setRolePasswordVerifier(ctx, tx, dbrole.ForDatabase(base, database), verifier)
 		})
 	}
 	err = update()

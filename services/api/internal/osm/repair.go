@@ -275,9 +275,9 @@ func readTableSnapshot(ctx context.Context, conn *pgxpool.Conn, schema, table st
 	if err != nil {
 		slog.Warn("repair: reading table grants failed; restoring the default OSM grants", "table", qualified, "error", err)
 		if schema == "public" {
-			grants = osmTableGrantStmts(table)
+			grants = osmTableGrantStmts(table, conn.Conn().Config().Database)
 		} else {
-			grants = osmTableGrantStmts(qualified)
+			grants = osmTableGrantStmts(qualified, conn.Conn().Config().Database)
 		}
 	}
 	snap.grants = grants

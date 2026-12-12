@@ -146,8 +146,22 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 		return err
 	}
 	owner := db.Pool.Config().ConnConfig
+	if config.ConnConfig.Database != owner.Database {
+		return fmt.Errorf("readonly connection must target the owner database")
+	}
 	if config.ConnConfig.Password != "" && sameSCRAMPassword(config.ConnConfig.Password, owner.Password) {
 		return fmt.Errorf("refusing to reuse the database owner password for the readonly role")
+	}
+	expected := dbrole.ForDatabase(dbrole.Readonly, owner.Database)
+	config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		var user, database string
+		if err := conn.QueryRow(ctx, "SELECT current_user, current_database()").Scan(&user, &database); err != nil {
+			return err
+		}
+		if user != expected || database != owner.Database {
+			return fmt.Errorf("expected readonly role %q in database %q", expected, owner.Database)
+		}
+		return nil
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

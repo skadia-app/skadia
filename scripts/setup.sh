@@ -1043,7 +1043,7 @@ fi
 
 # READONLY_PASSWORD intentionally has no postgres_cluster_initialized() guard:
 # the API refuses the placeholder, and when its read-only connection fails
-# authentication it resets the skadia_readonly role password from .env and
+# authentication it resets the database-specific role password from .env and
 # retries, so rotating it here cannot leave the DB permanently out of sync.
 _readonly_val=$(env_get "READONLY_PASSWORD")
 if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" || "$_readonly_val" == "$(env_get "POSTGRES_PASSWORD")" ]]; then

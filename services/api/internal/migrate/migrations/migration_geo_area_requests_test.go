@@ -20,14 +20,14 @@ func TestMigration_GeoAreaRequests_SchemaAndConstraints(t *testing.T) {
 	}
 	for _, role := range []string{"skadia_readonly", "skadia_sql_agent"} {
 		var exists bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, role).Scan(&exists); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = public.skadia_db_role($1))`, role).Scan(&exists); err != nil {
 			t.Fatalf("read role %s: %v", role, err)
 		}
 		if !exists {
 			continue
 		}
 		var sel bool
-		if err := pool.QueryRow(ctx, `SELECT has_table_privilege($1, 'public.geo_area_requests', 'SELECT')`, role).Scan(&sel); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role($1), 'public.geo_area_requests', 'SELECT')`, role).Scan(&sel); err != nil {
 			t.Fatalf("read privilege of %s: %v", role, err)
 		}
 		if sel {
