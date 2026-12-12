@@ -7,10 +7,14 @@ import { useTranslation } from 'react-i18next'
 import { fetchGearDocuments, uploadGearDocument, deleteGearDocument, downloadGearDocument } from '@/api/gear'
 import { useToast } from '@/lib/toast'
 import type { GearDocument } from '@/api/types'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { triggerUrlDownload } from '@/lib/utils'
 import { pdfjsDocumentOptions, pdfjsWorkerSrc } from '@/lib/pdfjsAssets'
+import { LARGE_PRINT_PAGES, preparePrint, type PreparedPrint } from '@/lib/printPdfDocument'
+import { Spinner } from '@/components/ui/Spinner'
+import { Printer } from 'lucide-react'
 const COMPACT_INPUT_CLASS =
   'w-full px-4 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 text-sm focus:outline-none focus:ring-1 focus:ring-accent-400'
 
@@ -316,6 +320,7 @@ export default function GearDocumentSection({ gearId }: Props) {
       {/* Preview Panel */}
       {previewDoc && (
         <PreviewPanel
+          key={previewDoc.id}
           doc={previewDoc}
           locale={i18n.language}
           onClose={() => setPreviewDoc(null)}
@@ -590,11 +595,25 @@ function PreviewPanel({
   onDelete: (id: string) => void
 }) {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   // The downloaded document: the Blob feeds the PDF viewer directly (no fetch
   // of an object URL), the object URL serves images and the download button.
   const [content, setContent] = useState<{ blob: Blob; url: string } | null>(null)
   const blobUrl = content?.url ?? null
   const [numPages, setNumPages] = useState<number | null>(null)
+  // The loaded document, used to render the pages for printing.
+  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null)
+  // A print is in preparation from the click until the rendering has really
+  // stopped, also after a cancel; the print button stays busy meanwhile.
+  const [printPreparing, setPrintPreparing] = useState(false)
+  // Visible progress, per page; the status region below announces only the
+  // start, every tenth of the pages and the end.
+  const [printProgress, setPrintProgress] = useState<{ done: number; total: number } | null>(null)
+  const [printAnnouncement, setPrintAnnouncement] = useState('')
+  // Long documents ask before printing; a print the browser did not start
+  // offers to print again from a click.
+  const [confirmLargePrint, setConfirmLargePrint] = useState(false)
+  const [printNotStarted, setPrintNotStarted] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [pdfModule, setPdfModule] = useState<typeof import('react-pdf') | null>(null)
   const [zoom, setZoom] = useState(1)
@@ -640,12 +659,144 @@ function PreviewPanel({
     triggerUrlDownload(blobUrl, doc.original_filename)
   }, [blobUrl, doc.original_filename])
 
+  // A print in preparation (aborted when the preview closes, the document
+  // changes or the user cancels; the ref is cleared once the preparation has
+  // ended) and the prepared pages of pdfDocument (printed again by the print
+  // button; released when the preview closes, the document changes, or once
+  // the browser has finished printing; see lib/printPdfDocument.ts).
+  const printAbortRef = useRef<AbortController | null>(null)
+  const preparedPrintRef = useRef<PreparedPrint | null>(null)
+  useEffect(() => {
+    if (!pdfDocument) return
+    return () => {
+      printAbortRef.current?.abort()
+      preparedPrintRef.current?.dispose()
+      preparedPrintRef.current = null
+    }
+  }, [pdfDocument])
+
+  const reportPrintFailure = useCallback(
+    (err: unknown) => {
+      console.error('Printing the document failed', err)
+      addToast({
+        type: 'error',
+        title: t('gearPages.documents.printFailed'),
+        message: t('gearPages.documents.printFailedHint'),
+        duration: 0,
+      })
+    },
+    [addToast, t],
+  )
+
+  // Opens the print dialog. Browsers may ignore the request when the click
+  // that started the preparation lies too far back; the notice then offers
+  // to print from a new click.
+  const openPrintDialog = useCallback(
+    async (prepared: PreparedPrint) => {
+      setPrintNotStarted(false)
+      try {
+        const started = await prepared.print()
+        if (preparedPrintRef.current === prepared) setPrintNotStarted(!started)
+      } catch (err) {
+        if (preparedPrintRef.current === prepared) preparedPrintRef.current = null
+        reportPrintFailure(err)
+      }
+    },
+    [reportPrintFailure],
+  )
+
+  const startPrint = useCallback(async () => {
+    if (!pdfDocument || !pdfModule || printAbortRef.current) return
+    preparedPrintRef.current?.dispose()
+    preparedPrintRef.current = null
+    setPrintNotStarted(false)
+    const controller = new AbortController()
+    printAbortRef.current = controller
+    const pageCount = pdfDocument.numPages
+    setPrintPreparing(true)
+    setPrintProgress({ done: 0, total: pageCount })
+    setPrintAnnouncement(t('gearPages.documents.printPreparing', { done: 0, total: pageCount }))
+    let announcedStep = 0
+    // After an abort, a cancel by the user stays announced; other aborts
+    // (preview closed, document changed) clear the status.
+    const cancelledText = t('gearPages.documents.printCancelled')
+    const keepCancelAnnouncement = () => setPrintAnnouncement(text => (text === cancelledText ? text : ''))
+    let prepared: PreparedPrint | null = null
+    try {
+      prepared = await preparePrint(pdfDocument, {
+        annotationMode: pdfModule.pdfjs.AnnotationMode.ENABLE_STORAGE,
+        signal: controller.signal,
+        onProgress: (done, total) => {
+          if (controller.signal.aborted) return
+          setPrintProgress({ done, total })
+          const step = Math.floor((done * 10) / total)
+          if (step > announcedStep && done < total) {
+            announcedStep = step
+            setPrintAnnouncement(t('gearPages.documents.printPreparing', { done, total }))
+          }
+        },
+        onRelease: () => {
+          if (prepared !== null && preparedPrintRef.current === prepared) {
+            preparedPrintRef.current = null
+            setPrintNotStarted(false)
+          }
+        },
+      })
+    } catch (err) {
+      if (controller.signal.aborted) {
+        keepCancelAnnouncement()
+      } else {
+        reportPrintFailure(err)
+        setPrintAnnouncement('')
+      }
+      return
+    } finally {
+      if (printAbortRef.current === controller) {
+        printAbortRef.current = null
+        setPrintPreparing(false)
+        setPrintProgress(null)
+      }
+    }
+    if (controller.signal.aborted) {
+      prepared.dispose()
+      keepCancelAnnouncement()
+      return
+    }
+    setPrintAnnouncement(t('gearPages.documents.printPrepared'))
+    preparedPrintRef.current = prepared
+    await openPrintDialog(prepared)
+  }, [pdfDocument, pdfModule, openPrintDialog, reportPrintFailure, t])
+
   const handlePrint = useCallback(() => {
-    if (!blobUrl) return
-    const printWindow = window.open(blobUrl, '_blank', 'noopener,noreferrer')
-    printWindow?.addEventListener('load', () => printWindow.print(), { once: true })
-    printWindow?.print()
-  }, [blobUrl])
+    if (!pdfDocument || printAbortRef.current) return
+    // Pages prepared for this document are printed again without rendering
+    // them anew, so the click itself opens the dialog.
+    const prepared = preparedPrintRef.current
+    if (prepared) {
+      void openPrintDialog(prepared)
+      return
+    }
+    if (pdfDocument.numPages > LARGE_PRINT_PAGES) {
+      setConfirmLargePrint(true)
+      return
+    }
+    void startPrint()
+  }, [pdfDocument, openPrintDialog, startPrint])
+
+  // Stops the preparation; the print button stays busy until the page being
+  // rendered has stopped (startPrint clears it).
+  const cancelPrint = useCallback(() => {
+    if (!printAbortRef.current || printAbortRef.current.signal.aborted) return
+    printAbortRef.current.abort()
+    setPrintProgress(null)
+    setPrintAnnouncement(t('gearPages.documents.printCancelled'))
+  }, [t])
+
+  const handlePrintNow = useCallback(() => {
+    const prepared = preparedPrintRef.current
+    if (prepared) void openPrintDialog(prepared)
+    else setPrintNotStarted(false)
+  }, [openPrintDialog])
 
   const startResize = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -661,7 +812,7 @@ function PreviewPanel({
     window.addEventListener('mouseup', onUp)
   }, [])
 
-  useEscapeKey(onClose)
+  useEscapeKey(onClose, !confirmLargePrint)
 
   const isPdf = doc.content_type === 'application/pdf'
   const isImage = doc.content_type.startsWith('image/')
@@ -728,12 +879,30 @@ function PreviewPanel({
               </button>
             </div>
             <div className="flex items-center gap-2">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums whitespace-nowrap">
+                {printProgress ? t('gearPages.documents.printPreparing', printProgress) : ''}
+              </span>
+              <span role="status" className="sr-only">
+                {printAnnouncement}
+              </span>
+              {printProgress && (
+                <button
+                  type="button"
+                  onClick={cancelPrint}
+                  aria-label={t('gearPages.documents.printCancel')}
+                  className="px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                >
+                  {t('common.cancel')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handlePrint}
-                disabled={!blobUrl}
-                className="px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-40"
+                aria-disabled={!pdfDocument || printPreparing}
+                aria-busy={printPreparing}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed"
               >
+                {printPreparing && <Spinner className="h-3 w-3" />}
                 {t('gearPages.documents.print')}
               </button>
               <button
@@ -745,6 +914,20 @@ function PreviewPanel({
                 {t('gearPages.documents.download')}
               </button>
             </div>
+          </div>
+        )}
+
+        {printNotStarted && (
+          <div className="mx-5 mt-3 flex items-center gap-3 rounded-lg border px-3 py-2 text-sm bg-neutral-50 dark:bg-neutral-800/50 border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300">
+            <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <p className="flex-1">{t('gearPages.documents.printNotStarted')}</p>
+            <button
+              type="button"
+              onClick={handlePrintNow}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors cursor-pointer"
+            >
+              {t('gearPages.documents.printNow')}
+            </button>
           </div>
         )}
 
@@ -770,7 +953,10 @@ function PreviewPanel({
               <pdfModule.Document
                 file={content?.blob}
                 options={pdfOptions}
-                onLoadSuccess={({ numPages: n }) => setNumPages(n)}
+                onLoadSuccess={pdf => {
+                  setNumPages(pdf.numPages)
+                  setPdfDocument(pdf)
+                }}
                 loading={
                   <div className="flex items-center justify-center h-64">
                     <svg className="animate-spin h-6 w-6 text-neutral-300" viewBox="0 0 24 24">
@@ -832,6 +1018,23 @@ function PreviewPanel({
             </div>
           )}
         </div>
+
+        {confirmLargePrint && pdfDocument && (
+          <ConfirmModal
+            title={t('gearPages.documents.printLargeTitle')}
+            message={[
+              t('gearPages.documents.printLargeMessage', { count: pdfDocument.numPages }),
+              t('gearPages.documents.printLargeHint'),
+            ]}
+            confirmLabel={t('gearPages.documents.printLargeConfirm')}
+            confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+            onConfirm={() => {
+              setConfirmLargePrint(false)
+              void startPrint()
+            }}
+            onClose={() => setConfirmLargePrint(false)}
+          />
+        )}
 
         {/* Footer */}
         <div className="flex items-center justify-between px-5 py-3 border-t border-neutral-100 dark:border-neutral-800">
