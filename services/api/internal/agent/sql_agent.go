@@ -11,13 +11,15 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
-var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|pg_read_file|lo_import|information_schema|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)
+var sqlCatalogNames = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|information_schema)\b`)
+var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)
 var sqlPlaceholder = regexp.MustCompile(`\$\d+`)
 var sqlUserIDFilter = regexp.MustCompile(`(?i)\buser_id\s*=`)
 var sqlRoleKeywords = regexp.MustCompile(`(?i)\b(current_user|session_user|current_role)\b`)
 var sqlWriteKeywords = regexp.MustCompile(`(?i)^\s*(insert|update|delete|drop|alter|create)\b`)
 var sqlRoundCall = regexp.MustCompile(`(?i)ROUND\(([^()]+(?:\([^()]*\))?[^()]*),\s*(\d+)\)`)
 var sqlGeoElevation = regexp.MustCompile(`\b(agt?|gt)\.elevation\b`)
+var sqlDuration = regexp.MustCompile(`\bduration_s\b`)
 
 // TableWhitelist defines the exact 41 tables accessible to the SQL Agent.
 // Must remain 1:1 synchronized with the SELECT grants of the dedicated
@@ -90,41 +92,25 @@ func NewSQLAgent(db *database.DB) *SQLAgent {
 }
 
 func ValidateSQL(sql string) error {
-	if sqlBlocklist.MatchString(sql) {
-		return fmt.Errorf("system table or function access is not allowed")
+	if sqlCatalogNames.MatchString(sql) {
+		return sqlCatalog
 	}
-	if sqlPlaceholder.MatchString(sql) {
-		return fmt.Errorf("parameter placeholders are not allowed")
-	}
-	if sqlUserIDFilter.MatchString(sql) {
-		return fmt.Errorf("user_id filters are not allowed; RLS handles user isolation")
-	}
-	if sqlRoleKeywords.MatchString(sql) {
-		return fmt.Errorf("current_user/session_user/current_role are not allowed")
-	}
-	if sqlWriteKeywords.MatchString(sql) {
-		return fmt.Errorf("only SELECT queries are allowed")
+	if sqlBlocklist.MatchString(sql) || sqlPlaceholder.MatchString(sql) || sqlUserIDFilter.MatchString(sql) ||
+		sqlRoleKeywords.MatchString(sql) || sqlWriteKeywords.MatchString(sql) {
+		return sqlOperation
 	}
 
 	analysis, err := AnalyzeSQL(sql)
-	if err != nil {
-		return err
+	if err != nil || analysis.MultiStatement || analysis.FirstToken == "" {
+		return sqlStatement
 	}
-	if analysis.MultiStatement {
-		return fmt.Errorf("only a single statement is allowed")
-	}
-	if !isKeyword(analysis.FirstToken, "select") && !isKeyword(analysis.FirstToken, "with") {
-		return fmt.Errorf("only SELECT queries are allowed")
-	}
-	if len(analysis.UnsafeKeywords) > 0 {
-		return fmt.Errorf("only read-only SELECT queries are allowed")
-	}
-	if len(analysis.UnsafeFunctions) > 0 {
-		return fmt.Errorf("session or configuration function access is not allowed")
+	if (!isKeyword(analysis.FirstToken, "select") && !isKeyword(analysis.FirstToken, "with")) ||
+		len(analysis.UnsafeKeywords) > 0 || len(analysis.UnsafeFunctions) > 0 {
+		return sqlOperation
 	}
 	for _, table := range analysis.Tables {
 		if !TableWhitelist[table] {
-			return fmt.Errorf("table is not allowed: %s", table)
+			return sqlSource
 		}
 	}
 	return nil
@@ -143,17 +129,18 @@ func AutofixSQL(sql string) string {
 			return fmt.Sprintf("ROUND((%s)::numeric, %s)", strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2]))
 		})
 	}
-	fixed = regexp.MustCompile(`\bduration_s\b`).ReplaceAllString(fixed, "elapsed_time_s")
+	fixed = sqlDuration.ReplaceAllString(fixed, "elapsed_time_s")
 	fixed = sqlGeoElevation.ReplaceAllString(fixed, "$1.ele")
 	return fixed
 }
 
-func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows int) ([]map[string]any, error) {
+// ExecuteSQL reports overflow of the tool's row cap, not of a LIMIT in the SQL.
+func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows int) ([]map[string]any, bool, error) {
 	if a == nil || a.db == nil || a.db.ReadonlyPool == nil {
-		return nil, fmt.Errorf("readonly database pool is not configured")
+		return nil, false, fmt.Errorf("readonly database pool is not configured")
 	}
 	if strings.TrimSpace(userID) == "" {
-		return nil, fmt.Errorf("user_id is required")
+		return nil, false, fmt.Errorf("user_id is required")
 	}
 	if maxRows <= 0 {
 		maxRows = 100
@@ -161,54 +148,54 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 
 	sql = AutofixSQL(sql)
 	if err := ValidateSQL(sql); err != nil {
-		return nil, fmt.Errorf("SQL validation failed: %w", err)
+		return nil, false, fmt.Errorf("SQL validation failed: %w", err)
 	}
 
 	tx, err := a.db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
 	agentRole, err := verifyReadonlyRole(ctx, tx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Set RLS user context BEFORE switching to skadia_sql_agent so
 	// skadia_sql_agent itself requires zero EXECUTE privilege on set_config.
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return nil, fmt.Errorf("set local rls context: %w", err)
+		return nil, false, fmt.Errorf("set local rls context: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
-		return nil, fmt.Errorf("switch to sql agent role: %w", err)
+		return nil, false, fmt.Errorf("switch to sql agent role: %w", err)
 	}
 	// Fail-closed defense-in-depth: on managed PostgreSQL without superuser
 	// privileges, migration 000411's REVOKE on pg_catalog.set_config may have
 	// been skipped. Refuse execution if skadia_sql_agent can still call set_config.
 	var canSetConfig bool
 	if err := tx.QueryRow(ctx, "SELECT has_function_privilege('pg_catalog.set_config(text,text,boolean)', 'EXECUTE')").Scan(&canSetConfig); err != nil {
-		return nil, fmt.Errorf("verify sql agent set_config restriction: %w", err)
+		return nil, false, fmt.Errorf("verify sql agent set_config restriction: %w", err)
 	}
 	if canSetConfig {
-		return nil, fmt.Errorf("sql agent role must not have EXECUTE privilege on pg_catalog.set_config")
+		return nil, false, fmt.Errorf("sql agent role must not have EXECUTE privilege on pg_catalog.set_config")
 	}
 
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {
-		return nil, err
+		return nil, false, sqlQueryError(err)
 	}
 	defer rows.Close()
 
 	result, err := collectRows(rows, maxRows+1)
 	if err != nil {
-		return nil, err
+		return nil, false, sqlQueryError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(result) > maxRows {
-		result = result[:maxRows]
+		return result[:maxRows], true, nil
 	}
-	return result, nil
+	return result, false, nil
 }
 
 func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {
@@ -224,7 +211,7 @@ func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {
 
 func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 	fields := rows.FieldDescriptions()
-	var result []map[string]any
+	result := make([]map[string]any, 0)
 	for rows.Next() {
 		values, err := rows.Values()
 		if err != nil {

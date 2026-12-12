@@ -3,18 +3,26 @@ description: "Gear, wear, mileage, maintenance, costs"
 schema_excerpt: |
   gear: id UUID, user_id, name TEXT, type TEXT (e.g. bike.mtb/bike.gravel/shoes.running),
     scope TEXT (bike/shoes/other), sub_type TEXT, brand TEXT, model TEXT,
-    total_distance_m REAL, total_time_s BIGINT, total_elevation_gain_m REAL,
+    total_distance_m FLOAT8, total_time_s BIGINT, total_elevation_gain_m FLOAT8,
     total_activities INT, purchased_at DATE, retired_at DATE, is_retired BOOL,
     status TEXT (active/stored/retired),
     applicable_sport_predicates JSONB (sport bindings, e.g. [{sport_type:cycling}]),
     attributes JSONB (type-specific fields per schema, e.g. frame_size, weight_g),
     modifiers JSONB (boolean flags, e.g. {is_electric: true})
   gear_components: id, gear_id, name TEXT, type TEXT (chain/tire/cassette/brake_pad/…),
-    brand TEXT, model TEXT, total_distance_m REAL, total_elevation_gain_m REAL,
-    total_time_s BIGINT, installed_at DATE, removed_at DATE, is_retired BOOL, status TEXT
-  gear_service_events: id, component_id, performed_at DATE,
+    type_key TEXT, brand TEXT, model TEXT, total_distance_m FLOAT8, total_elevation_gain_m FLOAT8,
+    total_elevation_loss_m FLOAT8, total_time_s BIGINT, total_moving_time_s BIGINT, total_activities INT,
+    installed_at TIMESTAMPTZ, removed_at TIMESTAMPTZ, is_retired BOOL, status TEXT
+  gear_service_events: id, component_id, interval_id, performed_at TIMESTAMPTZ,
     description TEXT, notes TEXT
+  gear_service_intervals: id UUID, component_id UUID (gear_components.id), name TEXT,
+    metric_key TEXT, interval_type TEXT, interval_value FLOAT8, is_recurring BOOL,
+    last_service_at TIMESTAMPTZ, last_service_metric_value FLOAT8,
+    last_service_distance_m FLOAT8, next_due_at TIMESTAMPTZ
 domain_knowledge: |
+  - Use query_gear_maintenance first for due and overdue intervals. Its threshold_value is interval_value in SQL.
+  - metric_key units are meters (distance_m, elevation_gain_m, elevation_loss_m), seconds (moving_time_s, elapsed_time_s),
+    days (elapsed_days) or activities (activity_count). Lifespan estimates do not establish configured intervals.
   - Running shoes: lifespan 600-1000 km (depending on model/surface)
   - Bike chain: ~3000-5000 km, cassette: ~10,000 km
   - Brake pads: ~5000-10,000 km (disc brakes)
@@ -27,7 +35,6 @@ domain_knowledge: |
   - gear_summary aggregates km/elevation gain across several gear items.
   - gear_component_detail shows components (chain, tires, …) with their mileage.
   - gear_service_events shows the maintenance history per component or gear item.
-  - query_gear_maintenance summarizes components, maintenance intervals, latest service events and due/overdue notices.
 tools:
   - get_gear_stats
   - get_gear_for_activity

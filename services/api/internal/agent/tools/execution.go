@@ -304,8 +304,11 @@ func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage)
 		return err
 	}
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
-	if err != nil {
-		return err
+	if err == nil {
+		err = compiled.Validate(instance)
 	}
-	return compiled.Validate(instance)
+	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
+		return agent.ErrSQLArguments
+	}
+	return err
 }
