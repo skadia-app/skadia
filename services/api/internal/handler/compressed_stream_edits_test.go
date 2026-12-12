@@ -59,7 +59,9 @@ func TestStreamEdits_CompressedChunks_TouchOnlyTargetActivity(t *testing.T) {
 			for j := range modified {
 				modified[j].HeartRate = &hr
 			}
-			if err := h.applyHREditsToStreams(ctx, id, original, modified); err != nil {
+			if err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
+				return h.applyHREditsToStreams(ctx, tx, id, original, modified)
+			}); err != nil {
 				t.Fatalf("applyHREditsToStreams #%d: %v", i+1, err)
 			}
 			stage := fmt.Sprintf("HR edit #%d", i+1)
@@ -78,7 +80,12 @@ func TestStreamEdits_CompressedChunks_TouchOnlyTargetActivity(t *testing.T) {
 			for j := range modified {
 				modified[j].Lat, modified[j].Lng = &lat, &lng
 			}
-			changed, err := h.applyGPSEditsToStreams(ctx, id, original, modified)
+			var changed bool
+			err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
+				var err error
+				changed, err = h.applyGPSEditsToStreams(ctx, tx, id, original, modified)
+				return err
+			})
 			if err != nil || !changed {
 				t.Fatalf("applyGPSEditsToStreams #%d: changed %v, err %v", i+1, changed, err)
 			}
