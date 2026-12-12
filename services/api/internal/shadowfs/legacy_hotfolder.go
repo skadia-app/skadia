@@ -3,6 +3,7 @@
 package shadowfs
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -88,14 +89,19 @@ func (w *Watcher) loop() {
 	pending := make(map[string]*pendingEntry)
 	var mu sync.Mutex
 
+	// Either channel can close during Stop. Invalidate timer entries on every
+	// exit so callbacks already queued cannot start work after Stop returns.
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range pending {
+			e.timer.Stop()
+		}
+		clear(pending)
+	}()
 	for {
 		select {
 		case <-w.stopCh:
-			mu.Lock()
-			for _, e := range pending {
-				e.timer.Stop()
-			}
-			mu.Unlock()
 			return
 
 		case evt, ok := <-w.watcher.Events:
@@ -157,6 +163,11 @@ func (w *Watcher) loop() {
 }
 
 func (w *Watcher) processFile(filePath string) {
+	select {
+	case <-w.stopCh:
+		return
+	default:
+	}
 	slog.Info("hotfolder: processing file", "path", filePath)
 	if err := w.callback(filePath); err != nil {
 		slog.Error("hotfolder: import failed, file left in place",
@@ -192,6 +203,11 @@ func (w *Watcher) scanExisting() {
 	}
 	count := 0
 	for _, e := range entries {
+		select {
+		case <-w.stopCh:
+			return
+		default:
+		}
 		if e.IsDir() || !isValidActivityExt(e.Name()) {
 			continue
 		}
@@ -259,8 +275,16 @@ func (wm *WatcherManager) UserPath(userID string) (string, error) {
 // Returns an error if the hotfolder.mode setting prohibits enabling for this user.
 // If a watcher is already running for this user, this is a no-op.
 func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
+	wm.mu.Lock()
+	defer wm.mu.Unlock()
+
 	if wm.settings != nil {
-		mode := wm.settings.Get("hotfolder.mode").Value
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mode, err := wm.settings.HotfolderMode(ctx)
+		if err != nil {
+			return err
+		}
 		switch mode {
 		case "disabled":
 			return fmt.Errorf("hotfolder is globally disabled")
@@ -271,18 +295,17 @@ func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
 		}
 	}
 
+	return wm.enableUserLocked(userID)
+}
+
+func (wm *WatcherManager) enableUserLocked(userID string) error {
 	userPath, err := wm.UserPath(userID)
 	if err != nil {
 		return err
 	}
 
-	wm.mu.Lock()
-	defer wm.mu.Unlock()
 	if _, exists := wm.watchers[userID]; exists {
-		// TOCTOU note: read-then-write is harmless here because EnableUser is
-		// idempotent — a concurrent call would also find the watcher present and
-		// return nil without creating a duplicate.
-		return nil // already watching
+		return nil
 	}
 	if err := os.MkdirAll(wm.basePath, 0o755); err != nil {
 		return fmt.Errorf("hotfolder: create base dir: %w", err)
@@ -310,6 +333,10 @@ func (wm *WatcherManager) EnableUser(userID string, isAdmin bool) error {
 func (wm *WatcherManager) DisableUser(userID string) {
 	wm.mu.Lock()
 	defer wm.mu.Unlock()
+	wm.disableUserLocked(userID)
+}
+
+func (wm *WatcherManager) disableUserLocked(userID string) {
 	if w, exists := wm.watchers[userID]; exists {
 		w.Stop()
 		delete(wm.watchers, userID)

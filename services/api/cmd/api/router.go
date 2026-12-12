@@ -482,6 +482,9 @@ func mountAPIRoutes(
 
 			r.Post("/automation-rules/commute", h.CreateOrExtendCommuteRule)
 
+			r.Get("/settings/hotfolder", h.GetHotfolderSettings)
+			r.Put("/settings/hotfolder", h.UpdateHotfolderSettings)
+
 			// Compat shims: read/write user_file_schemas (legacy column dropped).
 			r.Get("/settings/shadow-fs", h.GetShadowFSSettingsCompat)
 			r.Put("/settings/shadow-fs", h.UpdateShadowFSSettingsCompat)

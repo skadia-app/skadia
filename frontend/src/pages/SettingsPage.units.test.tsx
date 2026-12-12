@@ -9,6 +9,7 @@ import { i18n } from '@/i18n/i18n'
 const mocks = vi.hoisted(() => ({
   userPrefs: { locale: 'en', units: 'imperial' as 'metric' | 'imperial', isAdmin: false },
   enrichmentMutate: vi.fn(),
+  updateHotfolderSettings: vi.fn(),
   updateHeatmapSettings: vi.fn(),
   updateImportSettings: vi.fn(),
 }))
@@ -33,8 +34,13 @@ vi.mock('@/hooks/useMapLayers', () => ({
 }))
 
 vi.mock('@/api/settings', () => ({
-  getShadowFSSettings: vi.fn(async () => ({ hotfolder_enabled: false, hotfolder_path: '' })),
-  updateShadowFSSettings: vi.fn(),
+  getHotfolderSettings: vi.fn(async () => ({
+    hotfolder_enabled: false,
+    hotfolder_active: false,
+    can_edit: true,
+    hotfolder_path: '',
+  })),
+  updateHotfolderSettings: mocks.updateHotfolderSettings,
   getHeatmapSettings: vi.fn(async () => ({
     sampling_interval_m: 20,
     teleport_threshold_m: 2000,
@@ -135,6 +141,22 @@ describe('SettingsPage unit preferences', () => {
     mocks.userPrefs.units = 'imperial'
     mocks.userPrefs.isAdmin = false
     await i18n.changeLanguage('en')
+  })
+
+  it('applies the persisted hotfolder preference returned by the server', async () => {
+    mocks.updateHotfolderSettings.mockResolvedValueOnce({
+      hotfolder_enabled: true,
+      hotfolder_active: true,
+      can_edit: true,
+      hotfolder_path: '/inbox',
+    })
+    renderSettings('/settings?tab=import')
+    const toggle = await screen.findByRole('switch', { name: 'Enable Hotfolder' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(mocks.updateHotfolderSettings.mock.calls[0][0]).toBe(true)
+    expect(screen.getByText('/inbox')).toBeInTheDocument()
   })
 
   it('shows map and import distance slider labels in imperial units', async () => {

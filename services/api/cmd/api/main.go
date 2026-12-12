@@ -1408,22 +1408,21 @@ func main() {
 			return h.UploadFromFile(serverCtx, userID, filePath)
 		}, settingsStore)
 		h.WatcherManager = wm
+		authHandler.WatcherManager = wm
 		defer wm.StopAll()
-
-		// Start watchers for all users that have hotfolder enabled in DB.
-		enabledUsers, err := db.GetUsersWithHotfolderEnabled(ctx)
-		if err != nil {
-			slog.Warn("hotfolder: failed to load enabled users", "error", err)
-		} else {
-			for _, userID := range enabledUsers {
-				if err := wm.EnableUser(userID, false); err != nil {
-					slog.Warn("hotfolder: failed to start watcher for user",
-						"user_id", userID, "error", err)
+		wm.SyncUsers(ctx, db)
+		shutdown.Go("hotfolder-watchers", func(ctx context.Context) {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					wm.SyncUsers(ctx, db)
 				}
 			}
-			slog.Info("hotfolder watchers started", "users", len(enabledUsers),
-				"base_path", shadowFSCfg.HotfolderPath)
-		}
+		})
 	}
 
 	// One-off: re-read developer field values of earlier imports from their

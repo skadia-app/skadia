@@ -293,7 +293,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'training-zones',
     'import-settings',
     'library-dir',
-    'shadow-fs-settings',
+    'hotfolder-settings',
     'my-api-keys',
     'my-sessions',
     'object-access-scopes',

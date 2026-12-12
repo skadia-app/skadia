@@ -24,6 +24,19 @@ import (
 // UploadFromFile imports a single activity file from disk on behalf of userID.
 // This is used by the hotfolder watcher.
 func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) error {
+	// Another process may have changed the account since this watcher started.
+	// Check before touching the file or creating an import record.
+	eligible, err := h.DB.HotfolderEligible(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("check hotfolder eligibility: %w", err)
+	}
+	mode, err := h.Settings.HotfolderMode(ctx)
+	if err != nil {
+		return fmt.Errorf("check hotfolder mode: %w", err)
+	}
+	if !eligible || mode == "disabled" {
+		return fmt.Errorf("hotfolder inactive")
+	}
 	filename := filepath.Base(filePath)
 
 	// 1. File size check via os.Stat before reading
