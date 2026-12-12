@@ -83,8 +83,10 @@ type OfflinePlan struct {
 	LocalCells int `json:"local_cells"`
 	// DownloadBytes is what the change reads from the upstream build (the
 	// overview included when it is built with it).
-	DownloadBytes int64   `json:"download_bytes"`
-	Seconds       float64 `json:"seconds"`
+	DownloadBytes int64 `json:"download_bytes"`
+	// OverviewDownloadBytes is included once, under the first area that needs it.
+	OverviewDownloadBytes int64   `json:"overview_download_bytes,omitempty"`
+	Seconds               float64 `json:"seconds"`
 	// Build is the build the cells would be cut from ("" when nothing is
 	// downloaded or no build could be resolved).
 	Build string `json:"build"`
@@ -473,6 +475,9 @@ func (p *offlinePlanner) plan(ctx context.Context, before *Area, after Area) (*O
 			continue
 		}
 		op.DownloadBytes += int64(t.DownloadBytes)
+		if t.Target.Overview {
+			op.OverviewDownloadBytes += int64(t.DownloadBytes)
+		}
 		files += int64(t.FileBytes)
 		largest = max(largest, int64(t.FileBytes))
 	}

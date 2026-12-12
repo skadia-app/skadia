@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoFeature, GeoPlan, GeoPlanOffline } from '@/api/geodata'
 import { i18n } from '@/i18n/i18n'
 import CatalogRegionList from './CatalogRegionList'
+import AreaTable, { areaUpdateAction } from './AreaTable'
 import { areaName, regionName } from './geodataLabels'
 import AreaDialog, { type AreaDialogRequest } from './AreaDialog'
 import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
@@ -1270,6 +1271,82 @@ describe('AreaDialog', () => {
       await waitFor(() => expect(save).toBeEnabled(), PLAN_WAIT)
       await userEvent.click(save)
       await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('region-a', { offline_detail: 14 }, false))
+    })
+
+    it('keeps an independent offline edit available and names the installed file date', async () => {
+      const plan = offlinePlan({})
+      plan.areas[0].sources = [
+        { id: 'region-a', label: 'Region A', state: 'present', source_timestamp: '2025-01-02T12:00:00Z' },
+      ]
+      mocks.plan.mockResolvedValue(plan)
+      renderDialog({ mode: 'edit', area: makeArea(), offered: WITH_OFFLINE })
+      await userEvent.click(checkbox(/^Offline-Karte/))
+      expect(
+        await screen.findByText(/lokaler Stand 02.01.2025 · bleibt unverändert/, {}, PLAN_WAIT),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+    })
+
+    it('requires a separate decision for an unapproved full download on a pending refresh', async () => {
+      const plan = makePlan({
+        warnings: [
+          { code: 'redownload_needed', params: { area: 'region-a', source: 'region-a', download_bytes: 1024 } },
+        ],
+      })
+      mocks.plan.mockResolvedValue(plan)
+      renderDialog({ mode: 'edit', area: makeArea(), offered: WITH_OFFLINE })
+      await userEvent.click(checkbox(/^Höhendaten/))
+      expect(
+        await screen.findByText(/ausstehende Update braucht einen vollständigen Download/, {}, PLAN_WAIT),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+      expect(mocks.update).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      makeArea({ state: 'attention', last_error: { code: 'timeout' } }),
+      makeArea({ state: 'pending', osm: { ...makeArea().osm, generation: 0 } }),
+    ])('offers the update through the menu when the primary button is unavailable for $state', async area => {
+      const onAction = vi.fn()
+      const update = areaUpdateAction(area)
+      expect(update?.inMenu).toBe(true)
+      render(
+        <AreaTable
+          areas={[area]}
+          refreshEnabled
+          onAction={onAction}
+          onEdit={vi.fn()}
+          onToggleAutoUpdate={vi.fn()}
+          onDelete={vi.fn()}
+        />,
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen für Region A' }))
+      await userEvent.click(screen.getByRole('menuitem', { name: update?.label }))
+      expect(onAction).toHaveBeenCalledWith(area, 'refresh')
+    })
+
+    it('does not refer to an unavailable update while work is running', async () => {
+      mocks.plan.mockResolvedValue(
+        makePlan({
+          warnings: [
+            { code: 'redownload_needed', params: { area: 'region-a', source: 'region-a', download_bytes: 1024 } },
+          ],
+        }),
+      )
+      renderDialog({ mode: 'edit', area: makeArea({ state: 'working' }), offered: WITH_OFFLINE })
+      await userEvent.click(checkbox(/^Höhendaten/))
+      expect(await screen.findByText(/Prüfe den Gebietsstatus/, {}, PLAN_WAIT)).not.toHaveTextContent('Aktualisieren')
+      expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    })
+
+    it('does not present a partial tile estimate as a total for multiple areas', async () => {
+      const plan = offlinePlan({})
+      plan.areas.push({ ...offlinePlan({ by_zoom: null }).areas[0], id: 'region-c' })
+      mocks.plan.mockResolvedValue(plan)
+      renderDialog({ offered: WITH_OFFLINE, initialRegionIds: ['region-b', 'region-c'] })
+      await userEvent.click(screen.getByRole('button', { name: 'Nur Offline-Karte' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeEnabled(), PLAN_WAIT)
+      expect(screen.queryByRole('option', { name: /1,7 GB/ })).not.toBeInTheDocument()
     })
 
     it('adds the detail level when an area gains the offline map', async () => {

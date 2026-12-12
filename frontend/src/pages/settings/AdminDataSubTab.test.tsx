@@ -496,7 +496,7 @@ describe('AdminDataSubTab', () => {
   })
 
   it('asks to download again when the source is too old for an update', async () => {
-    mocks.plan.mockImplementation(async () =>
+    mocks.plan.mockImplementationOnce(async () =>
       makePlan({
         areas: [emptyPlanArea('region-a')],
         warnings: [
@@ -507,12 +507,14 @@ describe('AdminDataSubTab', () => {
         ],
       }),
     )
+    mocks.plan.mockResolvedValueOnce(makePlan({ totals: { ...makePlan().totals, download_bytes: 6 * 1024 ** 3 } }))
     render(<AdminDataSubTab />, { wrapper })
     await screen.findByRole('rowheader', { name: 'Region A' })
     await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' }))
     expect(await screen.findByRole('heading', { name: 'Kartendatei zu alt für ein Update' })).toBeInTheDocument()
+    expect(mocks.plan).toHaveBeenLastCalledWith([{ op: 'redownload', id: 'region-a' }])
     expect(mocks.action).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Neu laden (4,9 GB)' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Neu laden (6 GB)' }))
     await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('region-a', 'redownload', {}))
   })
 

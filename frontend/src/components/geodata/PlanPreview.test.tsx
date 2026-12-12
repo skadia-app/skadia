@@ -12,12 +12,41 @@ describe('PlanPreview', () => {
     render(<PlanPreview plan={makePlan()} areaLabel={label} />)
     expect(
       screen.getByText(
-        'Download 380 MB · Laufwerk +850 MB bleibend, +760 MB vorübergehend · Datenbank ca. +1,9 GB · 30 GB frei · ca. 30 min',
+        'Download 380 MB · Laufwerk +850 MB bleibend · +760 MB vorübergehend · Datenbank ca. +1,9 GB · 30 GB frei · ca. 30 min',
       ),
     ).toBeInTheDocument()
     expect(screen.getByText('Grobe Schätzung')).toBeInTheDocument()
     expect(screen.getByText('Kartendatei laden')).toBeInTheDocument()
     expect(screen.getByText('Höhendaten (18 Zellen)')).toBeInTheDocument()
+  })
+
+  it.each([
+    [0, 100, '+100 MB vorübergehend'],
+    [-20, 80, 'Laufwerk −20 MB bleibend · +80 MB vorübergehend'],
+    [100, 0, 'Laufwerk +100 MB bleibend'],
+  ] as const)('handles a disk change of %i MB and a peak of %i MB', (persistent, transient, expected) => {
+    const plan = makePlan()
+    plan.areas[0].steps = [
+      {
+        step: 'source_fetch',
+        basis: 'measured',
+        volumes: [{ name: 'osm', persistent: persistent * 1024 ** 2, transient: transient * 1024 ** 2 }],
+      },
+    ]
+    const { container } = render(<PlanPreview plan={plan} areaLabel={label} />)
+    expect(container).toHaveTextContent(expected)
+    expect(container).not.toHaveTextContent('+—')
+  })
+
+  it('keeps the net disk delta unknown when a replacement lacks a size', () => {
+    const plan = makePlan()
+    plan.areas[0].steps[0].volumes = [{ name: 'osm', persistent: 0, persistent_unknown: true, transient: 1024 }]
+    plan.warnings = [{ code: 'size_unknown', params: { source: 'region-b', replacement: true } }]
+    expect(summarizePlan(plan).persistentBytes).toBeNull()
+    const { container } = render(<PlanPreview plan={plan} areaLabel={label} />)
+    expect(container).toHaveTextContent('Dauerhafte Speicheränderung unbekannt')
+    expect(container).toHaveTextContent('Die Größe der neuen Kartendatei für Region B ist unbekannt.')
+    expect(container).not.toHaveTextContent('bleibend')
   })
 
   it('lists the sources of a rectangle with download size or presence, and the rectangle warnings', () => {
@@ -48,7 +77,9 @@ describe('PlanPreview', () => {
     )
     expect(screen.getByText('Ausschnitt erstellen')).toBeInTheDocument()
     expect(
-      screen.getByText('Quellen: Region B North (380 MB), Österreich (vorhanden) und Region X (Größe unbekannt)'),
+      screen.getByText(
+        'Quellen: Region B North (vollständiger Download 380 MB), Österreich (vorhanden · bleibt unverändert) und Region X (vollständiger Download, Größe unbekannt)',
+      ),
     ).toBeInTheDocument()
     expect(screen.getByText(/Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten/)).toBeInTheDocument()
     expect(screen.getByText(/Ländergrenze zwischen Österreich und Italien ist nur näherungsweise/)).toBeInTheDocument()
@@ -182,6 +213,23 @@ describe('PlanPreview', () => {
       expect(screen.getByText('Offline-Karte: 1 Zelle · Download 900 MB · aus Stand 07.12.2026')).toBeInTheDocument()
       expect(screen.queryByText('Keine Arbeit nötig.')).not.toBeInTheDocument()
       expect(screen.getByText(/^Download 900 MB/)).toBeInTheDocument()
+    })
+
+    it('breaks down the shared overview and distinguishes reuse from missing estimates', () => {
+      const plan = offlineOnly()
+      const offline = plan.areas[0].offline!
+      offline.overview_download_bytes = 700 * 1024 ** 2
+      const { rerender } = render(<PlanPreview plan={plan} areaLabel={label} />)
+      expect(screen.getByText(/davon 700 MB für die Übersichtskarte/)).toBeInTheDocument()
+      offline.download_bytes = 0
+      offline.local_cells = 1
+      offline.overview_download_bytes = 0
+      plan.totals.download_bytes = 0
+      rerender(<PlanPreview plan={plan} areaLabel={label} />)
+      expect(screen.getByText(/kein Download nötig/)).toBeInTheDocument()
+      offline.by_zoom = null
+      rerender(<PlanPreview plan={plan} areaLabel={label} />)
+      expect(screen.queryByText(/kein Download nötig/)).not.toBeInTheDocument()
     })
 
     it('shows an offline line below the steps of an area that has both', () => {
