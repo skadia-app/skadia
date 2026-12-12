@@ -13,3 +13,4 @@
 - Kartenansicht: fullscreen = Vollbild (Karte im Vollbild anzeigen / Vollbild beenden).
 - Regelaktion „Aufgabe starten“ (Regeln, Werkstatt): start task = Aufgabe starten (die Regel startet eine eigene geplante Aufgabe), manual schedule = Zeitplan „nur durch Regeln oder von Hand“ (ohne festen Zeitpunkt), rule notice = Hinweis an der Regel (nicht „Fehler“).
 - Wertprüfung: hint = Hinweis, suggested value = Vorschlag, implausible = unplausibel, elevation (Kennzahl) = Höhenmeter, moving time = Bewegungszeit. „Höhenmeter“ ist Plural: Sätze mit einer Kennzahl als Subjekt als „{{metric}}: …“ formulieren.
+- Modellevaluierung (LLM) — reasoning effort = Denkaufwand, test case = Testfall, requests per minute = Anfragen pro Minute, interrupted = unterbrochen.

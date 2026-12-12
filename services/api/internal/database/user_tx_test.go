@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -27,7 +28,7 @@ func TestOpenReadonlyPoolUsesReadonlyRole(t *testing.T) {
 	if err := db.ReadonlyPool.QueryRow(ctx, `SELECT current_user`).Scan(&currentUser); err != nil {
 		t.Fatalf("current_user: %v", err)
 	}
-	if currentUser != "skadia_readonly" {
+	if currentUser != dbrole.ForDatabase(dbrole.Readonly, db.Pool.Config().ConnConfig.Database) {
 		t.Fatalf("current_user = %q, want skadia_readonly", currentUser)
 	}
 }

@@ -21,6 +21,7 @@ const (
 )
 
 type ChatCompletionsClient struct {
+	Policy      Policy
 	BaseURL     string
 	APIKey      string
 	BackendType string
@@ -56,85 +57,47 @@ func (c *ChatCompletionsClient) retryCfg() retryConfig {
 	return effectiveRetryConfig(c.MaxRetries, c.InitialBackoff, c.DefaultBackoff, c.MaxBackoff, c.MaxRetryAfter, c.JitterFn)
 }
 
-func (c *ChatCompletionsClient) Stream(ctx context.Context, req ChatRequest) ChatStream {
-	rcfg := c.retryCfg()
-	return &chatCompletionsStream{
-		ctx:         ctx,
-		client:      c,
-		req:         req,
-		retryCfg:    rcfg,
-		maxAttempts: 1 + rcfg.MaxRetries,
+func (c *ChatCompletionsClient) inference(ctx context.Context, req ChatRequest, stream bool) *inference {
+	body := chatCompletionRequestBody(req, stream)
+	body.ReasoningEffort = c.Policy.ReasoningEffort
+	return &inference{
+		ctx: ctx, policy: c.Policy, cfg: c.retryCfg(), body: &body,
+		client: c.HTTPClient, url: c.BaseURL + "/chat/completions", endpoint: "chat completions",
+		headers: c.setHeaders,
 	}
 }
 
-func (c *ChatCompletionsClient) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
-	rcfg := c.retryCfg()
-	maxAttempts := 1 + rcfg.MaxRetries
-	body := chatCompletionRequestBody(req, false)
-	compatRetried := false
-
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		resp, err := c.doJSONRequest(ctx, body, false)
-		if err != nil {
-			if attempt < maxAttempts && isRetryableTransportError(ctx, err) {
-				delay, ok := rcfg.computeDelay(attempt, "")
-				if ok && waitRetry(ctx, delay) {
-					continue
-				}
-			}
-			if ctx != nil && ctx.Err() != nil {
-				return ChatResponse{}, ctx.Err()
-			}
-			return ChatResponse{}, err
-		}
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			retryAfterHeader := resp.Header.Get("Retry-After")
-			resp.Body.Close()
-			errMsg := strings.TrimSpace(string(rawErr))
-
-			if !compatRetried && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) {
-				if adjusted, changed := applyOpenAICompatFallback(body, errMsg); changed {
-					body = adjusted
-					compatRetried = true
-					attempt-- // compatibility fallback does not consume transient retry budget
-					continue
-				}
-			}
-
-			httpErr := newUpstreamHTTPError("chat completions", resp.StatusCode, retryAfterHeader, rawErr)
-			if attempt < maxAttempts && isRetryableHTTPStatus(resp.StatusCode) {
-				delay, ok := rcfg.computeDelay(attempt, retryAfterHeader)
-				if ok && waitRetry(ctx, delay) {
-					continue
-				}
-			}
-			if ctx != nil && ctx.Err() != nil {
-				return ChatResponse{}, ctx.Err()
-			}
-			return ChatResponse{}, httpErr
-		}
-
-		defer resp.Body.Close()
-		var out chatCompletionResponse
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxChatCompletionBodyBytes)).Decode(&out); err != nil {
-			return ChatResponse{}, fmt.Errorf("decode chat completions response: %w", err)
-		}
-		if len(out.Choices) == 0 {
-			return ChatResponse{}, errors.New("provider returned no choices")
-		}
-		text, err := out.Choices[0].Message.text()
-		if err != nil {
-			return ChatResponse{}, err
-		}
-		return ChatResponse{
-			Content:      text,
-			FinishReason: out.Choices[0].FinishReason,
-			Usage:        out.Usage,
-		}, nil
+func (c *ChatCompletionsClient) setHeaders(req *http.Request, stream bool) {
+	req.Header.Set("Content-Type", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
 	}
-	return ChatResponse{}, errors.New("chat completions failed after retries")
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+}
+
+func (c *ChatCompletionsClient) Stream(ctx context.Context, req ChatRequest) ChatStream {
+	return &providerStream{call: c.inference(ctx, req, true)}
+}
+
+func (c *ChatCompletionsClient) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	return c.inference(ctx, req, false).complete(decodeChatCompletion)
+}
+
+func decodeChatCompletion(raw []byte) (ChatResponse, error) {
+	var out chatCompletionResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return ChatResponse{}, fmt.Errorf("decode chat completions response: %w", err)
+	}
+	if len(out.Choices) == 0 || out.Choices[0].Message == nil {
+		return ChatResponse{}, errors.New("provider returned no message")
+	}
+	text, err := extractJSONContentText(out.Choices[0].Message.Content)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+	return ChatResponse{Content: text, FinishReason: out.Choices[0].FinishReason, Usage: out.Usage}, nil
 }
 
 func (c *ChatCompletionsClient) ListModels(ctx context.Context) ([]model.LLMModelInfo, error) {
@@ -275,217 +238,8 @@ func connectionCheckResultForStatus(statusCode int) ConnectionCheckResult {
 	return res
 }
 
-type chatCompletionsStream struct {
-	ctx           context.Context
-	client        *ChatCompletionsClient
-	req           ChatRequest
-	bodyOverride  *chatCompletionBody
-	compatRetried bool
-	retryCfg      retryConfig
-	sse           *SSEStream
-	body          io.Closer
-	current       ChatStreamEvent
-	err           error
-	opened        bool
-	seenEvent     bool
-	attempts      int
-	maxAttempts   int
-}
-
-func (s *chatCompletionsStream) Next() bool {
-	if s.err != nil {
-		return false
-	}
-	for {
-		if !s.opened {
-			s.opened = true
-			if !s.open() {
-				return false
-			}
-		}
-		if s.sse == nil {
-			return false
-		}
-		if s.sse.Next() {
-			s.current = s.sse.Current()
-			if s.current.Error != nil {
-				s.err = chatStreamProviderError(s.current.Error)
-				s.closeBody()
-				return false
-			}
-			s.seenEvent = true
-			return true
-		}
-		err := s.sse.Err()
-		s.closeBody()
-		if err != nil {
-			s.err = err
-			return false
-		}
-		if !s.seenEvent && s.canRetryAfterEOF() {
-			continue
-		}
-		if !s.seenEvent {
-			s.err = fmt.Errorf("chat completions stream closed without events: %w", io.ErrUnexpectedEOF)
-		}
-		return false
-	}
-}
-
-func chatStreamProviderError(chatErr *ChatError) error {
-	return NewUpstreamStreamError("chat completions", chatErr)
-}
-
-func (s *chatCompletionsStream) Current() ChatStreamEvent {
-	return s.current
-}
-
-func (s *chatCompletionsStream) Err() error {
-	if s.err != nil {
-		return s.err
-	}
-	if s.ctx != nil && s.ctx.Err() != nil {
-		return s.ctx.Err()
-	}
-	return nil
-}
-
-func (s *chatCompletionsStream) open() bool {
-	if s.bodyOverride == nil {
-		b := chatCompletionRequestBody(s.req, true)
-		s.bodyOverride = &b
-	}
-	for s.attempts < s.maxAttempts {
-		s.attempts++
-		attempt := s.attempts
-		resp, err := s.client.doJSONRequest(s.ctx, *s.bodyOverride, true)
-		if err != nil {
-			if isRetryableTransportError(s.ctx, err) && s.retryBeforeFirstEvent(attempt, "") {
-				continue
-			}
-			if s.ctx != nil && s.ctx.Err() != nil {
-				err = s.ctx.Err()
-			}
-			s.err = err
-			return false
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			retry := isRetryableHTTPStatus(resp.StatusCode)
-			retryAfterHeader := resp.Header.Get("Retry-After")
-			rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			resp.Body.Close()
-			errMsg := strings.TrimSpace(string(rawBody))
-
-			if !s.compatRetried && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) {
-				if adjusted, changed := applyOpenAICompatFallback(*s.bodyOverride, errMsg); changed {
-					s.bodyOverride = &adjusted
-					s.compatRetried = true
-					s.attempts-- // compatibility fallback does not consume transient retry budget
-					continue
-				}
-			}
-
-			var httpErr error = newUpstreamHTTPError("chat completions", resp.StatusCode, retryAfterHeader, rawBody)
-			if retry && s.retryBeforeFirstEvent(attempt, retryAfterHeader) {
-				continue
-			}
-			if s.ctx != nil && s.ctx.Err() != nil {
-				httpErr = s.ctx.Err()
-			}
-			s.err = httpErr
-			return false
-		}
-		s.body = resp.Body
-		s.sse = NewSSEStream(resp.Body)
-		return true
-	}
-	if s.err == nil {
-		s.err = fmt.Errorf("chat completions stream exhausted retries without response")
-	}
-	return false
-}
-
-func (s *chatCompletionsStream) retryBeforeFirstEvent(attempt int, retryAfterHeader string) bool {
-	if s.seenEvent || attempt >= s.maxAttempts {
-		return false
-	}
-	delay, ok := s.retryCfg.computeDelay(attempt, retryAfterHeader)
-	if !ok {
-		return false
-	}
-	return waitRetry(s.ctx, delay)
-}
-
-func (s *chatCompletionsStream) closeBody() {
-	if s.body != nil {
-		_ = s.body.Close()
-		s.body = nil
-	}
-}
-
-func (s *chatCompletionsStream) canRetryAfterEOF() bool {
-	s.sse = nil
-	s.opened = false
-	return s.retryBeforeFirstEvent(s.attempts, "")
-}
-
-func (c *ChatCompletionsClient) doJSONRequest(ctx context.Context, body chatCompletionBody, stream bool) (*http.Response, error) {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if stream {
-		httpReq.Header.Set("Accept", "text/event-stream")
-	}
-	if c.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	return c.HTTPClient.Do(httpReq)
-}
-
-// applyOpenAICompatFallback performs a targeted single-retry parameter cleanup
-// when an OpenAI-compatible provider rejects specific optional parameters on
-// HTTP 400/422 (e.g. reasoning models requiring max_completion_tokens or
-// disallowing temperature/top_p/presence_penalty/parallel_tool_calls/stream_options).
-func applyOpenAICompatFallback(body chatCompletionBody, errMsg string) (chatCompletionBody, bool) {
-	lower := strings.ToLower(errMsg)
-	changed := false
-	next := body
-
-	if next.MaxTokens != nil && (strings.Contains(lower, "max_completion_tokens") || (strings.Contains(lower, "max_tokens") && (strings.Contains(lower, "unsupported") || strings.Contains(lower, "not supported")))) {
-		next.MaxCompletionTokens = next.MaxTokens
-		next.MaxTokens = nil
-		changed = true
-	}
-	if next.Temperature != nil && strings.Contains(lower, "temperature") {
-		next.Temperature = nil
-		changed = true
-	}
-	if next.TopP != nil && strings.Contains(lower, "top_p") {
-		next.TopP = nil
-		changed = true
-	}
-	if next.PresencePenalty != nil && (strings.Contains(lower, "presence_penalty") || strings.Contains(lower, "penalty")) {
-		next.PresencePenalty = nil
-		changed = true
-	}
-	if next.ParallelToolCalls != nil && strings.Contains(lower, "parallel_tool_calls") {
-		next.ParallelToolCalls = nil
-		changed = true
-	}
-	if next.StreamOptions != nil && strings.Contains(lower, "stream_options") {
-		next.StreamOptions = nil
-		changed = true
-	}
-	return next, changed
-}
-
 type chatCompletionBody struct {
+	ReasoningEffort     string             `json:"reasoning_effort,omitempty"`
 	Model               string             `json:"model"`
 	Messages            []chatMessageBody  `json:"messages"`
 	Stream              bool               `json:"stream"`
@@ -538,8 +292,8 @@ type toolDefinitionBody struct {
 
 type chatCompletionResponse struct {
 	Choices []struct {
-		Message      chatCompletionRespMessage `json:"message"`
-		FinishReason string                    `json:"finish_reason"`
+		Message      *chatCompletionRespMessage `json:"message"`
+		FinishReason string                     `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *ChatUsage `json:"usage"`
 }
@@ -548,21 +302,17 @@ type chatCompletionRespMessage struct {
 	Content json.RawMessage `json:"content"`
 }
 
-func (m chatCompletionRespMessage) text() (string, error) {
-	return extractJSONContentText(m.Content), nil
-}
-
 // extractJSONContentText extracts plain text from an OpenAI-compatible content
 // payload that may be a JSON string, null, or an array of typed content parts
 // (e.g. reasoning models or multimodal responses).
-func extractJSONContentText(raw json.RawMessage) string {
+func extractJSONContentText(raw json.RawMessage) (string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
+		return "", nil
 	}
 	var text string
 	if err := json.Unmarshal(trimmed, &text); err == nil {
-		return text
+		return text, nil
 	}
 	var parts []struct {
 		Type string `json:"type"`
@@ -575,9 +325,9 @@ func extractJSONContentText(raw json.RawMessage) string {
 				b.WriteString(p.Text)
 			}
 		}
-		return b.String()
+		return b.String(), nil
 	}
-	return string(trimmed)
+	return "", errors.New("invalid provider content")
 }
 
 func chatCompletionRequestBody(req ChatRequest, stream bool) chatCompletionBody {

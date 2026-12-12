@@ -284,8 +284,8 @@ export function getGearDocumentUrl(docId: string): string {
   return `${API_BASE}/gear/documents/${docId}/download`
 }
 
-/** Fetch a gear document as a Blob using the auth token */
-export async function downloadGearDocumentBlob(docId: string): Promise<string> {
+/** Fetch a gear document's content using the auth token */
+export async function downloadGearDocument(docId: string): Promise<Blob> {
   const token = getToken()
   const url = `${API_BASE}/gear/documents/${docId}/download`
   const res = await fetch(url, {
@@ -293,8 +293,12 @@ export async function downloadGearDocumentBlob(docId: string): Promise<string> {
     credentials: 'include',
   })
   if (!res.ok) throw new Error(`Download failed: ${res.status}`)
-  const blob = await res.blob()
-  return URL.createObjectURL(blob)
+  return res.blob()
+}
+
+/** Fetch a gear document as an object URL using the auth token; the caller revokes it. */
+export async function downloadGearDocumentBlob(docId: string): Promise<string> {
+  return URL.createObjectURL(await downloadGearDocument(docId))
 }
 
 export async function uploadComponentDocument(componentId: string, file: File): Promise<GearDocument> {

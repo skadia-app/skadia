@@ -147,7 +147,7 @@ func TestChatCompletionsClientRetriesOnlyBeforeFirstStreamEvent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts++
 		if attempts == 1 {
-			http.Error(w, "try again", http.StatusTooManyRequests)
+			http.Error(w, "try again", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

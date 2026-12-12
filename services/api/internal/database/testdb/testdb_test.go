@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -100,7 +101,7 @@ func TestOpenReadonlyUsesSkadiaReadonlyRole(t *testing.T) {
 	var canLogin bool
 	var roleConfig []string
 	if err := adminPool.QueryRow(ctx,
-		`SELECT rolcanlogin, COALESCE(rolconfig, ARRAY[]::text[]) FROM pg_roles WHERE rolname = 'skadia_readonly'`,
+		`SELECT rolcanlogin, COALESCE(rolconfig, ARRAY[]::text[]) FROM pg_roles WHERE rolname = public.skadia_db_role('skadia_readonly')`,
 	).Scan(&canLogin, &roleConfig); err != nil {
 		t.Fatalf("inspect skadia_readonly catalog entry: %v", err)
 	}
@@ -120,7 +121,7 @@ func TestOpenReadonlyUsesSkadiaReadonlyRole(t *testing.T) {
 		).Scan(&currentUser, &loginRole, &statementTimeout); err != nil {
 			t.Fatalf("query role metadata: %v", err)
 		}
-		if currentUser != "skadia_readonly" {
+		if currentUser != dbrole.ForDatabase(dbrole.Readonly, adminPool.Config().ConnConfig.Database) {
 			t.Fatalf("current_user = %q, want skadia_readonly", currentUser)
 		}
 		if !strings.HasPrefix(loginRole, "skadia_test_ro_") {

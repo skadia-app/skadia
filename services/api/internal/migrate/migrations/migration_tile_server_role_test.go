@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"gopkg.in/yaml.v3"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -79,9 +80,19 @@ func tileFunctionOID(ctx context.Context, t *testing.T, q interface {
 	return oid
 }
 
+func scopedTileRole(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+	t.Helper()
+	var tileServerRole string
+	if err := pool.QueryRow(ctx, `SELECT public.skadia_db_role('skadia_tiles')`).Scan(&tileServerRole); err != nil {
+		t.Fatal(err)
+	}
+	return tileServerRole
+}
+
 func TestMigration_TileServerRole_RoleAttributes(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
+	tileServerRole := scopedTileRole(t, ctx, pool)
 
 	var canLogin, super, createRole, createDB, bypassRLS, replication bool
 	if err := pool.QueryRow(ctx,
@@ -125,6 +136,7 @@ func TestMigration_TileServerRole_RoleAttributes(t *testing.T) {
 func TestMigration_TileServerRole_FunctionSourcesAreDefiner(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
+	tileServerRole := scopedTileRole(t, ctx, pool)
 
 	sources := readMartinFunctionSources(t)
 	if len(sources) == 0 {
@@ -152,7 +164,7 @@ func TestMigration_TileServerRole_FunctionSourcesAreDefiner(t *testing.T) {
 			           WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
 			       ),
 			       has_function_privilege($2::name, p.oid, 'EXECUTE'),
-			       has_function_privilege('skadia_readonly'::name, p.oid, 'EXECUTE')
+			       has_function_privilege(public.skadia_db_role('skadia_readonly')::name, p.oid, 'EXECUTE')
 			FROM pg_proc p WHERE p.oid = $1`, oid, tileServerRole,
 		).Scan(&secDef, &config, &owner, &publicExec, &tilesExec, &readonlyExec); err != nil {
 			t.Fatalf("source %q: read %s: %v", name, src.Function, err)
@@ -239,6 +251,7 @@ func assertCalledHelpersPinned(ctx context.Context, t *testing.T, pool interface
 func TestMigration_TileServerRole_TableSourcesReadable(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
+	tileServerRole := scopedTileRole(t, ctx, pool)
 
 	tables := readMartinTableSources(t)
 	if len(tables) == 0 {
@@ -261,9 +274,9 @@ func TestMigration_TileServerRole_TableSourcesReadable(t *testing.T) {
 // asTileServerRole switches the transaction to the tile server role. The test
 // connection is the migration owner, which may SET ROLE to any role it
 // created.
-func asTileServerRole(ctx context.Context, t *testing.T, tx pgx.Tx) {
+func asTileServerRole(ctx context.Context, t *testing.T, tx pgx.Tx, tileServerRole string) {
 	t.Helper()
-	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+tileServerRole); err != nil {
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{tileServerRole}.Sanitize()); err != nil {
 		t.Fatalf("SET LOCAL ROLE %s: %v", tileServerRole, err)
 	}
 }
@@ -271,13 +284,14 @@ func asTileServerRole(ctx context.Context, t *testing.T, tx pgx.Tx) {
 func TestMigration_TileServerRole_DirectTableAccessDenied(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
+	tileServerRole := scopedTileRole(t, ctx, pool)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	asTileServerRole(ctx, t, tx)
+	asTileServerRole(ctx, t, tx, tileServerRole)
 
 	for _, table := range []string{
 		"activities", "activity_tracks", "activity_geo_tags", "activity_tags",
@@ -319,6 +333,7 @@ func TestMigration_TileServerRole_DirectTableAccessDenied(t *testing.T) {
 func TestMigration_TileServerRole_PerUserTilesThroughDefiner(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
+	tileServerRole := scopedTileRole(t, ctx, pool)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -370,7 +385,7 @@ func TestMigration_TileServerRole_PerUserTilesThroughDefiner(t *testing.T) {
 		t.Fatalf("insert synthetic heatmap_lines: %v", err)
 	}
 
-	asTileServerRole(ctx, t, tx)
+	asTileServerRole(ctx, t, tx, tileServerRole)
 
 	// The tile server lists function sources from information_schema.routines,
 	// which shows only functions the current role may execute.
@@ -505,6 +520,10 @@ func TestMigration_TileServerRole_DownRestoresAndUpReapplies(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Replay this historical migration against its original role grants.
+	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
+		t.Fatalf("restore historical role grants: %v", err)
+	}
 
 	sources := readMartinFunctionSources(t)
 	oids := map[string]uint32{}

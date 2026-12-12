@@ -95,7 +95,7 @@ func TestMigration_HeatmapMvtRequireUser_EmptyWithoutUser(t *testing.T) {
 	if _, err := tx.Exec(ctx, "SAVEPOINT as_tiles"); err != nil {
 		t.Fatalf("savepoint: %v", err)
 	}
-	asTileServerRole(ctx, t, tx)
+	asTileServerRole(ctx, t, tx, scopedTileRole(t, ctx, pool))
 	for _, src := range sources {
 		if n := features(tx, src.fn, src.layer, `{"user_id":"`+userID+`"}`); n == 0 {
 			t.Errorf("%s: owner gets no features", src.fn)

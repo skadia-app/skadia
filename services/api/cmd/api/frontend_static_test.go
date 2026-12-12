@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
@@ -34,6 +36,36 @@ func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
 	assertStaticResponse(t, router, "/api/v1/health", http.StatusNoContent, "", "")
 	assertStaticResponse(t, router, "/api/v1/missing", http.StatusNotFound, "", "")
 	assertStaticResponse(t, router, "/assets/missing.js", http.StatusNotFound, "", "")
+}
+
+// The document viewer loads its worker, fallback decoders, character maps and
+// standard fonts from the own origin. Their types must not depend on the
+// host's mime tables or on content sniffing.
+func TestMountFrontendStaticServesDocumentViewerAssets(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "assets", "pdfjs", "1.2.3")
+	writeTestFile(t, filepath.Join(dir, "index.html"), "<!doctype html><div id=\"root\">app</div>")
+	writeTestFile(t, filepath.Join(base, "pdf.worker.min.js"), "export {}")
+	writeTestFile(t, filepath.Join(base, "wasm", "openjpeg_nowasm_fallback.js"), "export default function A(){}")
+	writeTestFile(t, filepath.Join(base, "cmaps", "Test-H.bcmap"), "plain looking cmap data")
+	writeTestFile(t, filepath.Join(base, "standard_fonts", "TestSerif.pfb"), "%!PS-AdobeFont-1.0: TestSerif")
+	writeTestFile(t, filepath.Join(base, "standard_fonts", "TestSans.ttf"), "plain looking font data")
+
+	router := chi.NewRouter()
+	if !mountFrontendStatic(router, dir) {
+		t.Fatal("mountFrontendStatic returned false for an existing frontend directory")
+	}
+
+	for _, tc := range []struct{ path, contentType string }{
+		{"/assets/pdfjs/1.2.3/pdf.worker.min.js", "text/javascript"},
+		{"/assets/pdfjs/1.2.3/wasm/openjpeg_nowasm_fallback.js", "text/javascript"},
+		{"/assets/pdfjs/1.2.3/cmaps/Test-H.bcmap", "application/octet-stream"},
+		{"/assets/pdfjs/1.2.3/standard_fonts/TestSerif.pfb", "application/x-font-type1"},
+		{"/assets/pdfjs/1.2.3/standard_fonts/TestSans.ttf", "font/ttf"},
+	} {
+		assertStaticResponse(t, router, tc.path, http.StatusOK, tc.contentType, "")
+		assertStaticHeader(t, router, tc.path, "Cache-Control", "public, max-age=31536000, immutable")
+	}
 }
 
 func TestMountFrontendStaticRejectsSymlinkEscape(t *testing.T) {
@@ -100,5 +132,49 @@ func assertStaticResponse(t *testing.T, handler http.Handler, path string, wantS
 	}
 	if wantBody != "" && !strings.Contains(rec.Body.String(), wantBody) {
 		t.Fatalf("%s body = %q, want contains %q", path, rec.Body.String(), wantBody)
+	}
+}
+
+// The frontend files are served by the same router as the API, after the
+// security middleware, as main.go composes it: the document viewer's files
+// and the SPA fallback get the page policy and nosniff like every response.
+func TestLiveRouterSendsSecurityHeadersForFrontendFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "index.html"), "<!doctype html><div id=\"root\">app</div>")
+	writeTestFile(t, filepath.Join(dir, "assets", "pdfjs", "1.2.3", "pdf.worker.min.js"), "export {}")
+	writeTestFile(t, filepath.Join(dir, "assets", "pdfjs", "1.2.3", "standard_fonts", "TestSans.ttf"), "font")
+
+	r := buildLiveTestRouter(t, nil)
+	if !mountFrontendStatic(r, dir) {
+		t.Fatal("mountFrontendStatic returned false for an existing frontend directory")
+	}
+
+	ref := httptest.NewRecorder()
+	middleware.SecurityHeaders(true)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+		ServeHTTP(ref, httptest.NewRequest(http.MethodGet, "/", nil))
+	wantCSP := ref.Header().Get("Content-Security-Policy")
+	if !strings.Contains(wantCSP, "script-src 'self'") {
+		t.Fatalf("reference policy looks wrong: %q", wantCSP)
+	}
+
+	for _, tc := range []struct{ path, contentType string }{
+		{"/assets/pdfjs/1.2.3/pdf.worker.min.js", "text/javascript"},
+		{"/assets/pdfjs/1.2.3/standard_fonts/TestSans.ttf", "font/ttf"},
+		{"/gear/some-gear-id", "text/html"},
+	} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", tc.path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, tc.contentType) {
+			t.Errorf("%s Content-Type = %q, want %q", tc.path, got, tc.contentType)
+		}
+		if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
+			t.Errorf("%s Content-Security-Policy = %q, want %q", tc.path, got, wantCSP)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s X-Content-Type-Options = %q, want nosniff", tc.path, got)
+		}
 	}
 }

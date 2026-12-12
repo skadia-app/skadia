@@ -67,7 +67,7 @@ func TestMigration_AgentAuditLogSchema(t *testing.T) {
 
 	var readonlyGranted bool
 	if err := pool.QueryRow(ctx, `
-		SELECT has_table_privilege('skadia_readonly', 'agent_audit_log', 'SELECT')
+		SELECT has_table_privilege(public.skadia_db_role('skadia_readonly'), 'agent_audit_log', 'SELECT')
 	`).Scan(&readonlyGranted); err != nil {
 		t.Fatalf("query readonly grant: %v", err)
 	}

@@ -25,6 +25,7 @@ const (
 // AnthropicMessagesClient implements ProviderClient natively against the
 // Anthropic Messages API (POST <BaseURL>/messages, GET <BaseURL>/models).
 type AnthropicMessagesClient struct {
+	Policy     Policy
 	BaseURL    string
 	APIKey     string
 	HTTPClient *http.Client
@@ -68,96 +69,60 @@ func (c *AnthropicMessagesClient) setHeaders(req *http.Request, stream bool) {
 	}
 }
 
-func (c *AnthropicMessagesClient) Stream(ctx context.Context, req ChatRequest) ChatStream {
-	rcfg := c.retryCfg()
-	return &anthropicStream{
-		ctx:         ctx,
-		client:      c,
-		req:         req,
-		retryCfg:    rcfg,
-		maxAttempts: 1 + rcfg.MaxRetries,
+func (c *AnthropicMessagesClient) inference(ctx context.Context, req ChatRequest, stream bool) (*inference, error) {
+	body, err := buildAnthropicRequest(req, stream)
+	if err != nil {
+		return nil, err
 	}
+	return &inference{
+		ctx: ctx, policy: c.Policy, cfg: c.retryCfg(), body: &body, native: true,
+		client: c.HTTPClient, url: c.BaseURL + "/messages", endpoint: "anthropic messages",
+		headers: c.setHeaders,
+	}, nil
+}
+
+func (c *AnthropicMessagesClient) Stream(ctx context.Context, req ChatRequest) ChatStream {
+	call, err := c.inference(ctx, req, true)
+	return &providerStream{call: call, err: err}
 }
 
 func (c *AnthropicMessagesClient) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
-	body, err := buildAnthropicRequest(req, false)
+	call, err := c.inference(ctx, req, false)
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return ChatResponse{}, err
+	return call.complete(decodeAnthropicCompletion)
+}
+
+func decodeAnthropicCompletion(raw []byte) (ChatResponse, error) {
+	var out anthropicMessageResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return ChatResponse{}, fmt.Errorf("decode messages response: %w", err)
 	}
-
-	rcfg := c.retryCfg()
-	maxAttempts := 1 + rcfg.MaxRetries
-
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/messages", bytes.NewReader(raw))
-		if err != nil {
-			return ChatResponse{}, err
-		}
-		c.setHeaders(httpReq, false)
-
-		resp, err := c.HTTPClient.Do(httpReq)
-		if err != nil {
-			if attempt < maxAttempts && isRetryableTransportError(ctx, err) {
-				delay, ok := rcfg.computeDelay(attempt, "")
-				if ok && waitRetry(ctx, delay) {
-					continue
-				}
-			}
-			if ctx != nil && ctx.Err() != nil {
-				return ChatResponse{}, ctx.Err()
-			}
-			return ChatResponse{}, err
-		}
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			retryAfterHeader := resp.Header.Get("Retry-After")
-			resp.Body.Close()
-			httpErr := newUpstreamHTTPError("anthropic messages", resp.StatusCode, retryAfterHeader, rawErr)
-			if attempt < maxAttempts && isRetryableHTTPStatus(resp.StatusCode) {
-				delay, ok := rcfg.computeDelay(attempt, retryAfterHeader)
-				if ok && waitRetry(ctx, delay) {
-					continue
-				}
-			}
-			if ctx != nil && ctx.Err() != nil {
-				return ChatResponse{}, ctx.Err()
-			}
-			return ChatResponse{}, httpErr
-		}
-
-		defer resp.Body.Close()
-		var out anthropicMessageResponse
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxChatCompletionBodyBytes)).Decode(&out); err != nil {
-			return ChatResponse{}, fmt.Errorf("decode anthropic messages response: %w", err)
-		}
-		var text strings.Builder
-		for _, block := range out.Content {
-			if block.Type == "text" {
-				text.WriteString(block.Text)
-			}
-		}
-		var usage *ChatUsage
-		if out.Usage != nil {
-			prompt := out.Usage.InputTokens + out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
-			usage = &ChatUsage{
-				PromptTokens:       prompt,
-				CompletionTokens:   out.Usage.OutputTokens,
-				TotalTokens:        prompt + out.Usage.OutputTokens,
-				CachedPromptTokens: out.Usage.CacheReadInputTokens,
-			}
-		}
-		return ChatResponse{
-			Content:      text.String(),
-			FinishReason: mapAnthropicStopReason(out.StopReason),
-			Usage:        usage,
-		}, nil
+	if out.Content == nil {
+		return ChatResponse{}, errors.New("provider returned no message content")
 	}
-	return ChatResponse{}, errors.New("anthropic messages failed after retries")
+	var text strings.Builder
+	for _, block := range out.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	var usage *ChatUsage
+	if out.Usage != nil {
+		prompt := out.Usage.InputTokens + out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
+		usage = &ChatUsage{
+			PromptTokens:       prompt,
+			CompletionTokens:   out.Usage.OutputTokens,
+			TotalTokens:        prompt + out.Usage.OutputTokens,
+			CachedPromptTokens: out.Usage.CacheReadInputTokens,
+		}
+	}
+	return ChatResponse{
+		Content:      text.String(),
+		FinishReason: mapAnthropicStopReason(out.StopReason),
+		Usage:        usage,
+	}, nil
 }
 
 func (c *AnthropicMessagesClient) ListModels(ctx context.Context) ([]model.LLMModelInfo, error) {
@@ -239,144 +204,6 @@ func (c *AnthropicMessagesClient) CheckConnection(ctx context.Context) (Connecti
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return connectionCheckResultForStatus(resp.StatusCode), nil
-}
-
-type anthropicStream struct {
-	ctx         context.Context
-	client      *AnthropicMessagesClient
-	req         ChatRequest
-	retryCfg    retryConfig
-	sse         *AnthropicSSEStream
-	body        io.Closer
-	current     ChatStreamEvent
-	err         error
-	opened      bool
-	seenEvent   bool
-	attempts    int
-	maxAttempts int
-}
-
-func (s *anthropicStream) Next() bool {
-	if s.err != nil {
-		return false
-	}
-	for {
-		if !s.opened {
-			s.opened = true
-			if !s.open() {
-				return false
-			}
-		}
-		if s.sse == nil {
-			return false
-		}
-		if s.sse.Next() {
-			s.current = s.sse.Current()
-			if s.current.Error != nil {
-				s.err = anthropicStreamProviderError(s.current.Error)
-				s.closeBody()
-				return false
-			}
-			s.seenEvent = true
-			return true
-		}
-		err := s.sse.Err()
-		s.closeBody()
-		if err != nil {
-			s.err = err
-			return false
-		}
-		return false
-	}
-}
-
-func anthropicStreamProviderError(chatErr *ChatError) error {
-	return NewUpstreamStreamError("anthropic", chatErr)
-}
-
-func (s *anthropicStream) Current() ChatStreamEvent { return s.current }
-
-func (s *anthropicStream) Err() error {
-	if s.err != nil {
-		return s.err
-	}
-	if s.ctx != nil && s.ctx.Err() != nil {
-		return s.ctx.Err()
-	}
-	return nil
-}
-
-func (s *anthropicStream) open() bool {
-	reqBody, err := buildAnthropicRequest(s.req, true)
-	if err != nil {
-		s.err = err
-		return false
-	}
-	raw, err := json.Marshal(reqBody)
-	if err != nil {
-		s.err = err
-		return false
-	}
-
-	for s.attempts < s.maxAttempts {
-		s.attempts++
-		attempt := s.attempts
-		httpReq, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.client.BaseURL+"/messages", bytes.NewReader(raw))
-		if err != nil {
-			s.err = err
-			return false
-		}
-		s.client.setHeaders(httpReq, true)
-
-		resp, err := s.client.HTTPClient.Do(httpReq)
-		if err != nil {
-			if isRetryableTransportError(s.ctx, err) && s.retryBeforeFirstEvent(attempt, "") {
-				continue
-			}
-			if s.ctx != nil && s.ctx.Err() != nil {
-				err = s.ctx.Err()
-			}
-			s.err = err
-			return false
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			retry := isRetryableHTTPStatus(resp.StatusCode)
-			retryAfterHeader := resp.Header.Get("Retry-After")
-			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			resp.Body.Close()
-			var httpErr error = newUpstreamHTTPError("anthropic messages", resp.StatusCode, retryAfterHeader, rawErr)
-			if retry && s.retryBeforeFirstEvent(attempt, retryAfterHeader) {
-				continue
-			}
-			if s.ctx != nil && s.ctx.Err() != nil {
-				httpErr = s.ctx.Err()
-			}
-			s.err = httpErr
-			return false
-		}
-		s.body = resp.Body
-		s.sse = NewAnthropicSSEStream(resp.Body)
-		return true
-	}
-	return false
-}
-
-func (s *anthropicStream) retryBeforeFirstEvent(attempt int, retryAfterHeader string) bool {
-	if s.seenEvent || attempt >= s.maxAttempts {
-		return false
-	}
-	delay, ok := s.retryCfg.computeDelay(attempt, retryAfterHeader)
-	if !ok {
-		return false
-	}
-	return waitRetry(s.ctx, delay)
-}
-
-func (s *anthropicStream) closeBody() {
-	if s.body != nil {
-		_ = s.body.Close()
-		s.body = nil
-	}
 }
 
 type anthropicRequest struct {

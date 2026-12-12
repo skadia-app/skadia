@@ -31,8 +31,8 @@ drop_fixture_dbs() {
       psql_admin --set=db="$db" <<'SQL' >/dev/null 2>&1 || true
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity
 WHERE datname = :'db' AND pid <> pg_backend_pid();
-DROP DATABASE IF EXISTS :"db";
 SQL
+      drop_test_database "$db" >/dev/null
     )
   done
   cleanup_dbs=()
@@ -167,6 +167,16 @@ test_fingerprint_changes_on_content_edit() {
     echo "  FAIL: fingerprint unchanged after adding migration file"
     return 1
   fi
+  local bootstrap
+  for bootstrap in role_bootstrap.go role_bootstrap_test.go; do
+    fp1="$fp2"
+    echo "package migrate" > "$fixture/services/api/internal/migrate/$bootstrap"
+    fp2="$(migrations_fingerprint_for_root "$fixture")"
+    if [ "$fp1" = "$fp2" ]; then
+      echo "  FAIL: fingerprint ignores $bootstrap"
+      return 1
+    fi
+  done
   echo "  PASS: fingerprint reacts to file add"
 }
 
@@ -236,7 +246,7 @@ test_ensure_concurrent_calls_serialize() {
   local db
   db="$(worktree_db_name)"
   psql_admin -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$db' AND pid <> pg_backend_pid()" >/dev/null
-  psql_admin -c "DROP DATABASE IF EXISTS \"$db\"" >/dev/null
+  drop_test_database "$db" >/dev/null
   rm -f "/tmp/skadia-test-db-$(worktree_slug).lock"
 
   local pid1 pid2 start2 end2
@@ -336,7 +346,9 @@ SET client_min_messages = warning;
 SELECT pg_terminate_backend(pid)
 FROM pg_stat_activity
 WHERE datname = :'db' AND pid <> pg_backend_pid();
-DROP DATABASE IF EXISTS :"db";
+SQL
+  drop_test_database "$name" >/dev/null
+  psql_admin --set=db="$name" --set=owner="$SKADIA_TEST_PG_USER" <<'SQL' >/dev/null
 CREATE DATABASE :"db" OWNER :"owner";
 SQL
   [ "$path" != "-" ] || return 0
