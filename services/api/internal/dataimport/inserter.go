@@ -180,6 +180,7 @@ func (e *Engine) importTable(
 	// 6. Per-row streaming iteration (Finding 24).
 	rowIndex := 0
 	totalRows := 0
+	var recorderRefs map[string]bool
 	for dec.More() {
 		var rawRow map[string]any
 		if err := dec.Decode(&rawRow); err != nil {
@@ -220,6 +221,32 @@ func (e *Engine) importTable(
 		if spec.Name == "recording_groups" {
 			normalizeRecordingGroupImportRow(rawRow, targetCols)
 		}
+		keepLegacyRecorder := false
+		if spec.Name == "devices" && legacyExportedRecorder(rawRow) {
+			// A legacy serial may have grouped several models. The last
+			// product name cannot tell us which model the owner configured.
+			if recorderRefs == nil {
+				recorderRefs, err = referencedRecorders(ctx, source)
+				if err != nil {
+					return fmt.Errorf("read recording device rules: %w", err)
+				}
+			}
+			name, _ := stringVal(rawRow["custom_name"])
+			keepLegacyRecorder = name != "" || recorderRefs[strings.ToLower(oldID)]
+			if !keepLegacyRecorder {
+				rawRow["serial_number"] = nil
+			}
+		}
+		if spec.Name == "automation_rules" {
+			if err := mapRecorderConditions(rawRow, func(old string) string {
+				if mapped, ok := idMap.GetIfExists(strings.ToLower(old)); ok {
+					return mapped
+				}
+				return old
+			}); err != nil {
+				return fmt.Errorf("remap recording device conditions: %w", err)
+			}
+		}
 		insertCols, geometryCols = augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
 		rowIDMap := idMap.Clone()
@@ -230,7 +257,19 @@ func (e *Engine) importTable(
 		if _, err := tx.Exec(ctx, "SAVEPOINT import_row"); err != nil {
 			return fmt.Errorf("importTable %s row %d: savepoint: %w", spec.Name, rowIndex, err)
 		}
-		res, insertErr := e.insertRow(ctx, tx, spec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols)
+		rowSpec := spec
+		if keepLegacyRecorder {
+			rowSpec.Conflict = cmInsert
+		}
+		res, insertErr := e.insertRow(ctx, tx, rowSpec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols)
+		if keepLegacyRecorder {
+			// Roll back the phase on a serial collision. Continuing would
+			// leave the imported rules without their original device.
+			if insertErr != nil {
+				return fmt.Errorf("cannot keep configured legacy recorder separate: %w", insertErr)
+			}
+			result.Warnings = append(result.Warnings, "A configured legacy recording device was kept separate. Review its name and rules before reassigning activities.")
+		}
 
 		if res == failed {
 			if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT import_row"); err != nil {
