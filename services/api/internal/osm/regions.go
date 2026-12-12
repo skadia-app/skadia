@@ -3,6 +3,7 @@ package osm
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // RegionClass is the kind of a catalogue region.
@@ -67,6 +68,13 @@ type Region struct {
 	// SourceMissing marks an entry that no longer exists upstream. It keeps
 	// its former values, has no polygon and is not offered for adding.
 	SourceMissing bool `json:"source_missing,omitempty"`
+}
+
+// IsDefaultLabel also recognizes the exact bilingual defaults saved before
+// the catalogue replaced line breaks with spaces. Never normalize custom text.
+func (r Region) IsDefaultLabel(label string) bool {
+	return label == r.Label || ((r.Parent == "norway" || r.Parent == "poland") &&
+		label == strings.Replace(r.Label, " (", "<br />(", 1))
 }
 
 // RegionByID returns the catalogue region with the given id. Renamed

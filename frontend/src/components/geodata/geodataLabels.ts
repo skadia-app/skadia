@@ -202,7 +202,7 @@ export function formatAge(days: number): string {
 /**
  * Catalogue ids named by `geodata.regions.<id>`: continents, the two top-level
  * countries, collections, territories, entries with several ISO codes, and
- * the ids kept for renamed upstream entries. Other entries with exactly one
+ * selected subdivisions and ids kept for renamed upstream entries. Other entries with exactly one
  * ISO code are named by the browser's region names, the rest by their
  * upstream name.
  */
@@ -250,6 +250,74 @@ export const REGION_NAME_KEY_IDS: readonly string[] = [
   'ireland',
   'north-macedonia',
   'south-africa',
+  // subdivisions with localized names or alternative upstream spellings
+  'nord-norge',
+  'ostlandet',
+  'sorlandet',
+  'vestlandet',
+  'trondelag',
+  'svalbard-janmayen',
+  'alsace',
+  'andalucia',
+  'aquitaine',
+  'aragon',
+  'asturias',
+  'bayern',
+  'bourgogne',
+  'brandenburg',
+  'bretagne',
+  'cataluna',
+  'champagne-ardenne',
+  'corse',
+  'england',
+  'franche-comte',
+  'ile-de-france',
+  'islas-baleares',
+  'lorraine',
+  'midi-pyrenees',
+  'niedersachsen',
+  'nordrhein-westfalen',
+  'pais-vasco',
+  'praha',
+  'provence-alpes-cote-d-azur',
+  'reunion',
+  'rheinland-pfalz',
+  'rhone-alpes',
+  'sachsen',
+  'sachsen-anhalt',
+  'scotland',
+  'stredocesky',
+  'thueringen',
+  'wales',
+  'beijing',
+  'chubu',
+  'chugoku',
+  'inner-mongolia',
+  'kansai',
+  'kanto',
+  'tohoku',
+  'british-columbia',
+  'quebec',
+  'norcal',
+  'socal',
+  'us-california',
+  'tasmania',
+  'dolnoslaskie',
+  'kujawsko-pomorskie',
+  'lodzkie',
+  'lubelskie',
+  'lubuskie',
+  'malopolskie',
+  'mazowieckie',
+  'opolskie',
+  'podkarpackie',
+  'podlaskie',
+  'pomorskie',
+  'slaskie',
+  'swietokrzyskie',
+  'warminsko-mazurskie',
+  'wielkopolskie',
+  'zachodniopomorskie',
 ]
 
 const regionDisplayNames = new Map<string, Intl.DisplayNames | null>()
@@ -287,7 +355,11 @@ export function regionName(r: RegionNameInput): string {
     const name = displayNamesFor(locale())?.of(r.iso[0].toUpperCase())
     if (name) return name
   }
-  return r.name || r.label || r.id
+  // Older catalogues and saved default labels can still contain line breaks.
+  return (r.name || r.label || r.id)
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /**

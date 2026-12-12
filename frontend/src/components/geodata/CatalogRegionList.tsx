@@ -150,7 +150,7 @@ export default function CatalogRegionList({
   const groups: Group[] = useMemo(() => {
     if (query) {
       const matches = offered
-        .filter(e => nameOf(e).toLocaleLowerCase(language).includes(query) || e.id.includes(query))
+        .filter(e => [nameOf(e), e.name, e.label, e.id].some(name => name.toLocaleLowerCase(language).includes(query)))
         .sort(byName)
         .map(e => ({ entry: e, name: nameOf(e), depth: 0, children: [], context: contextOf(e) }))
       return matches.length > 0 ? [{ key: 'search', title: t('geodata.dialog.searchResults'), rows: matches }] : []
