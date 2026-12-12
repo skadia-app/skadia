@@ -978,3 +978,56 @@ func TestPatchLLMConfigEvalWaiverRejectsStaleIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestGetLLMConfigMarksOnlyCurrentAlternateResults(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	h.Config = &HandlerConfig{LLMContextWindow: 8000}
+	legacy := legacyLLMFailureIdentity("candidate")
+	current := legacy
+	current.ContextWindow = 8000
+	otherWindow, otherEffort, otherSuite := current, current, current
+	otherWindow.ContextWindow = 16000
+	otherEffort.ReasoningEffort = "high"
+	otherSuite.SuiteHash = "old-suite"
+	older := legacyLLMFailureIdentity("legacy")
+	var items []any
+	for _, id := range []model.LLMEvalIdentity{legacy, current, otherWindow, otherEffort, otherSuite, older} {
+		items = append(items, map[string]any{"identity": id, "status": "failed", "error": "private text"})
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE llm_system_config SET
+		backend_type='llama_server',api_base='http://llm.example/v1',model_name='primary',
+		context_window=NULL, reasoning_effort=NULL, enabled=true,eval_status='untested',eval_report=$1::jsonb
+		WHERE role='tool_agent'`, map[string]any{"model_evals": items}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.GetLLMConfig(rec, httptest.NewRequest(http.MethodGet, "/admin/llm-config", nil))
+	var configs []model.LLMSystemConfig
+	if err := json.Unmarshal(rec.Body.Bytes(), &configs); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("GET config returned %d (%v)", rec.Code, err)
+	}
+	stored, _, err := h.DB.GetLLMRole(t.Context(), model.LLMRoleToolAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := stored.EvalReport["model_evals"].([]any)
+	var got []any
+	for _, cfg := range configs {
+		if cfg.Role == model.LLMRoleToolAgent {
+			got, _ = cfg.EvalReport["model_evals"].([]any)
+		}
+	}
+	if len(got) != len(items) || len(raw) != len(items) {
+		t.Fatalf("alternate reports missing: %v", got)
+	}
+	for i, want := range []bool{false, true, false, false, false, true} {
+		report := got[i].(map[string]any)
+		if current, ok := report["is_current"].(bool); !ok || current != want || report["error"] != nil {
+			t.Errorf("projection %d = %v, want is_current=%t without raw errors", i, report, want)
+		}
+		if _, ok := raw[i].(map[string]any)["is_current"]; ok {
+			t.Errorf("marker persisted for item %d", i)
+		}
+	}
+}

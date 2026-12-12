@@ -331,27 +331,45 @@ func (c LLMSystemConfig) AllowsModelOverrideWithFallback(modelName string, conte
 }
 
 func (c LLMSystemConfig) ApprovedOverrideModelsWithFallback(contextWindowFallback int) []string {
-	current, ok := c.CurrentEvalIdentityWithFallback(contextWindowFallback)
-	if !c.Enabled || !ok {
-		return nil
-	}
-	seen := map[string]bool{current.ModelName: true}
 	var models []string
-	for _, record := range slices.Backward(llmEvalRecords(c.EvalReport["model_evals"])) {
-		candidate := llmEvalRecordString(record, "model_name")
-		if candidate == "" || seen[candidate] {
-			continue
-		}
-		current.ModelName = candidate
-		if c.matchesEvalIdentity(record, current) {
-			seen[candidate] = true
-			if record.gatePassed() {
-				models = append(models, candidate)
-			}
+	for name, record := range c.currentModelEvals(contextWindowFallback) {
+		if record.gatePassed() {
+			models = append(models, name)
 		}
 	}
 	slices.Sort(models)
 	return models
+}
+
+// MarkCurrentModelEvals annotates the admin projection only. A matching
+// failure remains current even though it does not grant an override.
+func (c LLMSystemConfig) MarkCurrentModelEvals(contextWindowFallback int) {
+	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
+		record["is_current"] = false
+	}
+	for _, record := range c.currentModelEvals(contextWindowFallback) {
+		record["is_current"] = true
+	}
+}
+
+func (c LLMSystemConfig) currentModelEvals(contextWindowFallback int) map[string]llmEvalRecord {
+	current, ok := c.CurrentEvalIdentityWithFallback(contextWindowFallback)
+	if !c.Enabled || !ok {
+		return nil
+	}
+	primary := current.ModelName
+	latest := make(map[string]llmEvalRecord)
+	for _, record := range slices.Backward(llmEvalRecords(c.EvalReport["model_evals"])) {
+		candidate := llmEvalRecordString(record, "model_name")
+		if candidate == "" || candidate == primary || latest[candidate] != nil {
+			continue
+		}
+		current.ModelName = candidate
+		if c.matchesEvalIdentity(record, current) {
+			latest[candidate] = record
+		}
+	}
+	return latest
 }
 
 type llmEvalRecord map[string]any

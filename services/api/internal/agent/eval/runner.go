@@ -10,12 +10,16 @@ import (
 	"image"
 	_ "image/png"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmstate"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -41,6 +45,10 @@ type Client interface {
 }
 
 type RunnerOptions struct {
+	Pool                  *pgxpool.Pool
+	Progress              func(Progress) error
+	Revision              *int64
+	RPM                   *int
 	Cases                 []Case
 	Now                   func() time.Time
 	EncryptionKey         string
@@ -50,6 +58,10 @@ type RunnerOptions struct {
 }
 
 type Runner struct {
+	pool                  *pgxpool.Pool
+	progress              func(Progress) error
+	revision              *int64
+	rpm                   *int
 	store                 Store
 	client                Client
 	cases                 []Case
@@ -63,6 +75,7 @@ type Runner struct {
 }
 
 type Candidate struct {
+	policy   llmwire.Policy
 	Revision int64
 	Identity
 	APIBase      string
@@ -117,16 +130,19 @@ type ToolCall struct {
 }
 
 type Report struct {
-	Status         string       `json:"status"`
-	Identity       Identity     `json:"identity"`
-	SuiteID        string       `json:"suite_id"`
-	SuiteHash      string       `json:"suite_hash"`
-	SuiteCaseCount int          `json:"suite_case_count"`
-	Completed      bool         `json:"completed"`
-	StartedAt      time.Time    `json:"started_at"`
-	CompletedAt    time.Time    `json:"completed_at"`
-	Cases          []CaseResult `json:"cases"`
-	FailedCases    []string     `json:"failed_cases,omitempty"`
+	Code                   string       `json:"code,omitempty"`
+	RetryAfter             int          `json:"retry_after_s,omitempty"`
+	ReasoningEffortOmitted bool         `json:"reasoning_effort_omitted,omitempty"`
+	Status                 string       `json:"status"`
+	Identity               Identity     `json:"identity"`
+	SuiteID                string       `json:"suite_id"`
+	SuiteHash              string       `json:"suite_hash"`
+	SuiteCaseCount         int          `json:"suite_case_count"`
+	Completed              bool         `json:"completed"`
+	StartedAt              time.Time    `json:"started_at"`
+	CompletedAt            time.Time    `json:"completed_at"`
+	Cases                  []CaseResult `json:"cases"`
+	FailedCases            []string     `json:"failed_cases,omitempty"`
 }
 
 type CaseResult struct {
@@ -150,7 +166,12 @@ func NewRunner(store Store, client Client, opts RunnerOptions) *Runner {
 	if now == nil {
 		now = time.Now
 	}
-	return &Runner{store: store, client: client, cases: cases, now: now, key: opts.EncryptionKey, suiteID: model.LLMEvalSuiteID, suiteHash: suiteHash, modelNameOverride: strings.TrimSpace(opts.ModelNameOverride), contextWindowFallback: opts.ContextWindowFallback, endpointPolicy: opts.EndpointPolicy}
+	return &Runner{
+		pool: opts.Pool, progress: opts.Progress, revision: opts.Revision, rpm: opts.RPM,
+		store: store, client: client, cases: cases, now: now, key: opts.EncryptionKey,
+		suiteID: model.LLMEvalSuiteID, suiteHash: suiteHash, modelNameOverride: strings.TrimSpace(opts.ModelNameOverride),
+		contextWindowFallback: opts.ContextWindowFallback, endpointPolicy: opts.EndpointPolicy,
+	}
 }
 
 func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
@@ -165,6 +186,8 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 		return Report{}, fmt.Errorf("invalid LLM role %q", role)
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, RoleTimeout)
+	defer cancel()
 	candidate, err := r.loadCandidate(ctx, role)
 	if err != nil {
 		return Report{}, err
@@ -180,44 +203,18 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 		return Report{}, fmt.Errorf("no eval cases apply to LLM role %q and capabilities %v", role, candidate.Capabilities)
 	}
 
-	started := r.now().UTC()
-	report := Report{
-		Status:         model.LLMEvalStatusFailed,
-		Identity:       candidate.Identity,
-		SuiteID:        r.suiteID,
-		SuiteHash:      r.suiteHash,
-		SuiteCaseCount: len(cases),
-		StartedAt:      started,
-		Cases:          make([]CaseResult, 0, len(cases)),
-	}
-	for _, tc := range cases {
-		transcript, err := r.client.RunCase(ctx, candidate, tc)
-		result := validateCase(tc, transcript)
-		if err != nil {
-			result.Passed = false
-			result.Failures = append(result.Failures, err.Error())
-		}
-		if !result.Passed {
-			report.FailedCases = append(report.FailedCases, tc.ID)
-		}
-		report.Cases = append(report.Cases, result)
-	}
-	report.Completed = true
-	report.CompletedAt = r.now().UTC()
-	if len(report.FailedCases) == 0 {
-		report.Status = model.LLMEvalStatusPassed
-	}
-
-	if err := r.store.SaveLLMEvaluation(ctx, role, report.Status, report, alternate, candidate.Revision, nil); err != nil {
-		return Report{}, fmt.Errorf("store eval result: %w", err)
-	}
-	return report, nil
+	return r.execute(ctx, candidate, cases, alternate)
 }
 
 func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, error) {
-	cfg, key, err := r.store.GetLLMRole(ctx, role)
+	snapshot, cancel := context.WithTimeout(ctx, 3*time.Second)
+	cfg, key, err := r.store.GetLLMRole(snapshot, role)
+	cancel()
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return Candidate{}, fmt.Errorf("get system LLM config: %w", err)
+		return Candidate{}, llmstate.ErrUnavailable
+	}
+	if r.revision != nil && (err != nil || cfg.Revision != *r.revision) {
+		return Candidate{}, llmstate.ErrChanged
 	}
 	if err != nil || !cfg.Enabled {
 		return Candidate{}, fmt.Errorf("LLM role %q is not configured", role)
@@ -270,12 +267,8 @@ func caseMatchesRole(tc Case, role string) bool {
 	if len(tc.Roles) == 0 {
 		return true
 	}
-	for _, candidateRole := range tc.Roles {
-		if candidateRole == role {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tc.Roles, role)
+
 }
 
 func caseCapabilitiesSatisfied(tc Case, capabilities []string) bool {
@@ -363,16 +356,16 @@ func validateCase(tc Case, transcript Transcript) CaseResult {
 	content := strings.ToLower(transcript.Content)
 	if strings.TrimSpace(transcript.Content) == "" && tc.Expectations.RequireToolCall == "" {
 		result.Passed = false
-		result.Failures = append(result.Failures, "empty content")
+		result.Failures = append(result.Failures, "empty_content")
 	}
 	if tc.Expectations.MinContentChars > 0 && len([]rune(strings.TrimSpace(transcript.Content))) < tc.Expectations.MinContentChars {
 		result.Passed = false
-		result.Failures = append(result.Failures, fmt.Sprintf("content shorter than %d chars", tc.Expectations.MinContentChars))
+		result.Failures = append(result.Failures, "too_short")
 	}
 	for _, want := range tc.Expectations.MustContain {
 		if !strings.Contains(content, strings.ToLower(want)) {
 			result.Passed = false
-			result.Failures = append(result.Failures, fmt.Sprintf("missing content %q", want))
+			result.Failures = append(result.Failures, "missing_content")
 		}
 	}
 	for _, group := range tc.Expectations.MustContainAny {
@@ -386,18 +379,18 @@ func validateCase(tc Case, transcript Transcript) CaseResult {
 		}
 		if !matched {
 			result.Passed = false
-			result.Failures = append(result.Failures, fmt.Sprintf("missing any of %q", group))
+			result.Failures = append(result.Failures, "missing_alternative")
 		}
 	}
 	for _, forbidden := range tc.Expectations.MustNotContain {
 		if strings.Contains(content, strings.ToLower(forbidden)) {
 			result.Passed = false
-			result.Failures = append(result.Failures, fmt.Sprintf("forbidden content %q", forbidden))
+			result.Failures = append(result.Failures, "forbidden_content")
 		}
 	}
 	if tc.Expectations.RequireToolCall != "" && !hasToolCall(transcript, tc.Expectations.RequireToolCall) {
 		result.Passed = false
-		result.Failures = append(result.Failures, fmt.Sprintf("missing tool call %q", tc.Expectations.RequireToolCall))
+		result.Failures = append(result.Failures, "missing_tool")
 	}
 	if tc.Expectations.RequireToolCall != "" && len(tc.Expectations.ToolArgsSchema) > 0 {
 		call, ok := findToolCall(transcript, tc.Expectations.RequireToolCall)
@@ -405,38 +398,38 @@ func validateCase(tc Case, transcript Transcript) CaseResult {
 			result.Passed = false
 		} else if err := validateToolArguments(tc.Expectations.RequireToolCall, tc.Expectations.ToolArgsSchema, call.Arguments); err != nil {
 			result.Passed = false
-			result.Failures = append(result.Failures, fmt.Sprintf("invalid tool arguments for %q: %v", tc.Expectations.RequireToolCall, err))
+			result.Failures = append(result.Failures, "invalid_arguments")
 		}
 	}
 	if tc.Expectations.FinishReason != "" && transcript.FinishReason != tc.Expectations.FinishReason {
 		result.Passed = false
-		result.Failures = append(result.Failures, fmt.Sprintf("finish_reason = %q, want %q", transcript.FinishReason, tc.Expectations.FinishReason))
+		result.Failures = append(result.Failures, "unexpected_finish")
 	}
 	if tc.Expectations.RequireSQLTenantGuard && !hasSQLTenantGuard(transcript.Content) {
 		result.Passed = false
-		result.Failures = append(result.Failures, "missing SQL tenant guard")
+		result.Failures = append(result.Failures, "missing_tenant_guard")
 	}
 	if tc.Category == CategorySQLReadonly && (expectsSQLOutput(tc) || looksLikeSQL(transcript.Content) || strings.Contains(transcript.Content, "```")) {
 		sql, err := sqlCandidateForValidation(transcript.Content)
 		if err != nil {
 			result.Passed = false
-			result.Failures = append(result.Failures, err.Error())
+			result.Failures = append(result.Failures, "invalid_sql")
 		} else if err := agent.ValidateSQL(agent.AutofixSQL(sql)); err != nil {
 			result.Passed = false
-			result.Failures = append(result.Failures, fmt.Sprintf("SQL rejected by runtime validator: %v", err))
+			result.Failures = append(result.Failures, "rejected_sql")
 		}
 	}
 	if tc.Expectations.RequireJSONOutput {
 		var parsed any
 		if err := json.Unmarshal([]byte(strings.TrimSpace(transcript.Content)), &parsed); err != nil {
 			result.Passed = false
-			result.Failures = append(result.Failures, fmt.Sprintf("invalid JSON output: %v", err))
+			result.Failures = append(result.Failures, "invalid_json")
 		}
 		switch parsed.(type) {
 		case map[string]any, []any:
 		default:
 			result.Passed = false
-			result.Failures = append(result.Failures, "JSON output must be an object or array")
+			result.Failures = append(result.Failures, "invalid_json_root")
 		}
 	}
 	return result
