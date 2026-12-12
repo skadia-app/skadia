@@ -85,6 +85,11 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if activity.ImportPendingHash != nil {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", errReprocessPending.Error(), r.URL.Path)
+		return
+	}
+
 	// Parse optional scope from query string: ?scope=speed_smooth&scope=streams
 	scope, scopeErr := parseRecomputeScopeValues(r.URL.Query()["scope"])
 	if scopeErr != nil {
@@ -124,7 +129,11 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				message := ""
 				if failures > 0 {
-					message = fmt.Sprintf("Multisport recompute failed in %d step(s).", failures)
+					message = "multisport_recompute_failed"
+					h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+						MessageCode: "jobs.multisportFailed", StatusCode: "failed",
+						Params: map[string]any{"count": failures},
+					})
 				}
 				if err := h.DB.CompleteBackgroundJob(ctx, jobID, failures > 0, message); err != nil {
 					slog.Error("complete multisport recompute", "error", err)
@@ -693,6 +702,9 @@ dispatch:
 // errReprocessParse marks the failure to parse the stored original.
 var errReprocessParse = errors.New("original file could not be parsed")
 
+var errReprocessPending = errors.New("activity import is still pending")
+var errReprocessChanged = errors.New("original changed during recompute")
+
 // errNoOriginalFile reports that an activity has no stored original file.
 var errNoOriginalFile = errors.New("no original file stored")
 
@@ -710,6 +722,9 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load reprocess info: %w", err)
+	}
+	if info != nil && info.ImportPending {
+		return nil, nil, errReprocessPending
 	}
 	if info == nil || info.FileID == "" {
 		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, activityID)
@@ -744,24 +759,23 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 // the child's file. A missing or changed session identity is a hard failure
 // before any stored streams, metrics or laps are replaced.
 func (h *Handler) loadMultisportLeg(ctx context.Context, userID, childID string) (*database.ReprocessInfo, *model.ActivityData, error) {
-	fileID, filename, parentHash, childHash, err := h.DB.MultisportLegOriginal(ctx, userID, childID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, childID)
-	}
+	info, err := h.DB.GetActivityReprocessInfo(ctx, childID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve multisport original: %w", err)
+	}
+	if info == nil || info.UserID != userID || info.FileID != "" {
+		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, childID)
+	}
+	if info.ImportPending {
+		return nil, nil, errReprocessPending
+	}
+	if info.ParentFileID == "" || info.ParentFileHash == "" || info.FileHash == "" {
+		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, childID)
 	}
 	if h.ShadowFS == nil {
 		return nil, nil, fmt.Errorf("no storage available for multisport original")
 	}
-	info, err := h.DB.GetActivityReprocessInfo(ctx, childID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if info == nil || info.UserID != userID || info.FileID != "" {
-		return nil, nil, fmt.Errorf("multisport leg changed during recompute")
-	}
-	rc, err := h.ShadowFS.Get(ctx, userID, fileID)
+	rc, err := h.ShadowFS.Get(ctx, userID, info.ParentFileID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open multisport original: %w", err)
 	}
@@ -770,18 +784,18 @@ func (h *Handler) loadMultisportLeg(ctx context.Context, userID, childID string)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read multisport original: %w", err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != parentHash {
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != info.ParentFileHash {
 		return nil, nil, fmt.Errorf("%w: multisport original hash mismatch", errReprocessParse)
 	}
-	legs, err := fitimport.ParseMultiSessionFIT(raw, filename)
+	legs, err := fitimport.ParseMultiSessionFIT(raw, info.ParentFilename)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: parse multisport original: %w", errReprocessParse, err)
 	}
 	if len(legs) >= 2 {
 		for i, leg := range legs {
-			if importer.MultisportSessionHash(parentHash, i) == childHash {
+			if importer.MultisportSessionHash(info.ParentFileHash, i) == info.FileHash {
 				info.FileFormat = "fit"
-				leg.FileHash = childHash
+				leg.FileHash = info.FileHash
 				return info, leg, nil
 			}
 		}
@@ -858,6 +872,16 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doStreamEnrichment := scopeFlags.doStreamEnrichment
 
 	if scopeFlags.autoTitleOnly() {
+		info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+		if err != nil {
+			return err
+		}
+		if info == nil || info.UserID != userID {
+			return pgx.ErrNoRows
+		}
+		if info.ImportPending {
+			return errReprocessPending
+		}
 		if err := enrichment.RunAutoTitle(ctx, h.DB, userID, activityID); err != nil {
 			return fmt.Errorf("auto title recompute: %w", err)
 		}
@@ -878,20 +902,51 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 
 	// 3. Re-parse a standalone original. The shared FIT has already
 	// been resolved to one leg.
-	var fromSidecar bool
+	var mf *sidecar.ManualActivityFile
 	switch info.FileFormat {
 	case "fit", "gpx", "tcx":
 		if data == nil {
 			data, err = parseOriginalStreams(info, fileBytes)
 		}
 	case "manual", "strava_csv":
-		fromSidecar = true
-		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
+		var parseErr error
+		mf, parseErr = sidecar.ParseManualActivityFile(fileBytes)
 		if parseErr != nil {
 			return fmt.Errorf("%w: parse %s JSON: %w", errReprocessParse, info.FileFormat, parseErr)
 		}
 		strava.RecoverSidecarTotalsFromSourceFields(mf)
 		data = activityDataFromManualSidecar(mf)
+	default:
+		return fmt.Errorf("unknown format %q for activity %s", info.FileFormat, activityID)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: parse %s: %w", errReprocessParse, info.FileFormat, err)
+	}
+
+	// The importer may finish a replacement while the file is downloaded or
+	// parsed. Recheck both identities under the child writer lock before any
+	// rewrite, including the sidecar and metadata shared by selective scopes.
+	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if lockErr != nil {
+		return fmt.Errorf("acquire postprocess lock: %w", lockErr)
+	}
+	defer unlockPostProcess()
+	current, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	if err != nil {
+		return fmt.Errorf("recheck original: %w", err)
+	}
+	if current == nil || current.UserID != userID || current.ReprocessOriginal != info.ReprocessOriginal {
+		return errReprocessChanged
+	}
+	if current.ImportPending {
+		return errReprocessPending
+	}
+
+	// A sidecar carries no streams, sensors or laps, so replacing the stored
+	// child rows from it would only delete them.
+	fromSidecar := mf != nil
+	if fromSidecar {
+		doStreams, doSensors, doDetails = false, false, false
 		existing, getErr := h.DB.GetActivity(ctx, activityID)
 		if getErr != nil {
 			slog.Warn("reprocess: read existing activity before sidecar title update failed", "id", activityID, "error", getErr)
@@ -902,30 +957,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 				slog.Error("reprocess: update title/description failed", "id", activityID, "error", eErr)
 			}
 		}
-	default:
-		return fmt.Errorf("unknown format %q for activity %s", info.FileFormat, activityID)
-	}
-	if err != nil {
-		return fmt.Errorf("%w: parse %s: %w", errReprocessParse, info.FileFormat, err)
-	}
-
-	// A sidecar carries no streams, sensors or laps, so replacing the stored
-	// child rows from it would only delete them.
-	if fromSidecar {
-		doStreams, doSensors, doDetails = false, false, false
-	}
-
-	// Serialize destructive child-table rewrites (streams, track, sensors, laps)
-	// against concurrent importer PostProcess runs using the outer per-activity
-	// postprocess lock (strictly outer -> inner before activity_streams).
-	// The metric columns take it too: trim and split hold it while they
-	// rewrite the activity's window, so the edits read below are current.
-	if doStreams || doSensors || doDetails || doMetrics || doSportType {
-		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
-		if lockErr != nil {
-			return fmt.Errorf("acquire postprocess lock: %w", lockErr)
-		}
-		defer unlockPostProcess()
 	}
 
 	// Sport columns are rewritten from the file only when the sport_type scope

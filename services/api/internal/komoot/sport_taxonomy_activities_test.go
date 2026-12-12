@@ -195,3 +195,13 @@ func TestKomootSportConflictIgnoresBroadFileSubtype(t *testing.T) {
 		t.Fatal("broad file cycling should accept the platform subtype without conflict")
 	}
 }
+
+func TestTourMetadataKeepsLegProfile(t *testing.T) {
+	for status, want := range map[string]string{"public": "public", "private": "private", "": "private"} {
+		leg := &model.ActivityData{SportType: "cycling", SubType: "mountain", IsElectric: true}
+		applyTourMetadata(leg, Tour{Status: status, Sport: "jogging"})
+		if leg.Visibility != want || leg.Source != "Komoot" || leg.SportType != "cycling" || leg.SubType != "mountain" || !leg.IsElectric {
+			t.Fatalf("unexpected metadata for %q", status)
+		}
+	}
+}

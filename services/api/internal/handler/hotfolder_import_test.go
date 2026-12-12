@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -20,9 +23,9 @@ func (invalidOriginalFS) Put(context.Context, shadowfs.FileEntry, io.Reader) (sh
 }
 
 func TestHotfolderLinkFailureKeepsSource(t *testing.T) {
-	pool := fusionTestPool(t)
-	uid := insertTestUser(t, pool)
-	h := newTestHandler(t, pool)
+	f := newEditWindowFixture(t)
+	pool, uid, h := f.pool, f.userID, f.h
+	store := h.ShadowFS
 	t.Setenv("HOTFOLDER_MODE", "self-service")
 	h.Settings = settings.NewSettingsStore(h.DB, "", "local")
 	h.ShadowFS = invalidOriginalFS{}
@@ -45,5 +48,68 @@ func TestHotfolderLinkFailureKeepsSource(t *testing.T) {
 	var status string
 	if err := pool.QueryRow(t.Context(), "SELECT status FROM import_log WHERE user_id=$1 AND source_platform='hotfolder'", uid).Scan(&status); err != nil || status != "error" {
 		t.Fatalf("import status %q: %v", status, err)
+	}
+
+	// A repeated file event after storage recovers must finish the same
+	// activity, even if the user's duplicate policy is skip.
+	if _, err := pool.Exec(t.Context(), "UPDATE users SET import_conflict_strategy='skip' WHERE id=$1", uid); err != nil {
+		t.Fatal(err)
+	}
+	h.ShadowFS = store
+	h.ImportService.ShadowFS = h.ShadowFS
+	h.ImportService.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+	if err := h.UploadFromFile(t.Context(), uid, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("source after successful retry: %v", err)
+	}
+	var total, complete int
+	if err := pool.QueryRow(t.Context(), `
+		SELECT count(*), count(*) FILTER (WHERE a.file_id IS NOT NULL AND a.import_pending_hash IS NULL AND t.point_count=2)
+		FROM activities a LEFT JOIN activity_tracks t ON t.activity_id = a.id WHERE a.user_id=$1`, uid).
+		Scan(&total, &complete); err != nil || total != 1 || complete != 1 {
+		t.Fatalf("after retry: %d activities, %d complete: %v", total, complete, err)
+	}
+}
+
+type offlineImport struct{}
+
+func (offlineImport) FetchReadings(context.Context, []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	return nil, nil
+}
+
+func (offlineImport) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+	return nil, nil
+}
+
+func TestHotfolderRemovalPreservesReplacedInput(t *testing.T) {
+	for _, inPlace := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "example.fit")
+		write := func(name, value string) {
+			t.Helper()
+			if err := os.WriteFile(name, []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(path, "first")
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inPlace {
+			write(path, "other")
+		} else {
+			write(path+".tmp", "other")
+			if err := os.Rename(path+".tmp", path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := removeImportedInput(path, info, []byte("first")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "other" {
+			t.Fatalf("replaced input: %q, %v", got, err)
+		}
 	}
 }

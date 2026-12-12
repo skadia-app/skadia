@@ -270,10 +270,13 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	var actData *model.ActivityData
 	if format == "fit" {
 		sessions, multiErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
-		if multiErr == nil && len(sessions) == 1 {
+		if multiErr != nil {
+			return nil, &importError{importErrParse, fmt.Sprintf("failed to parse fit file: %s", multiErr)}
+		}
+		if len(sessions) == 1 {
 			actData = sessions[0]
 		}
-		if multiErr == nil && len(sessions) >= 2 {
+		if len(sessions) >= 2 {
 			msSz := int64(len(fileBytes))
 			msTracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &msSz, nil, model.ImportTypeActivity)
 			msTracker.Processing(ctx)
@@ -322,10 +325,6 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 
 	var err error
 	switch format {
-	case "fit":
-		if actData == nil {
-			actData, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), filename)
-		}
 	case "gpx":
 		actData, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), filename)
 	case "tcx":
@@ -368,7 +367,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	}
 
 	// enriched/replaced are successful operations — mark as completed
-	if result.Status == "enriched" || result.Status == "replaced" {
+	if !result.ResumeStorage && (result.Status == "enriched" || result.Status == "replaced") {
 		slog.Info("import_url: activity enriched/replaced", "status", result.Status, "id", result.ActivityID)
 		if result.ShouldPostProcess() {
 			if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, "", format, filename); postErr != nil {

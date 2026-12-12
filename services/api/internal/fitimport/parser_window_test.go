@@ -2,6 +2,7 @@ package fitimport
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -931,5 +932,16 @@ func TestParseMultiSessionFIT_CyclingProfiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseMultiSessionFIT_RejectMissingLegStart(t *testing.T) {
+	run := windowTestSessionMesg(typedef.SportRunning, 0, time.Minute, time.Minute, time.Minute)
+	bike := mesgdef.NewSession(nil)
+	bike.Sport = typedef.SportCycling
+	bike.Timestamp = windowTestStart.Add(2 * time.Minute)
+	raw := encodeWindowTestMessages(t, windowTestRecords(0, 2*time.Minute, time.Second), []proto.Message{run, bike.ToMesg(nil)})
+	if got, err := ParseMultiSessionFIT(raw, "broken.fit"); !errors.Is(err, ErrInvalidMultisport) || got != nil {
+		t.Fatalf("malformed leg returned %d sessions and %v", len(got), err)
 	}
 }

@@ -76,6 +76,13 @@ func (s *Service) ProcessMultisport(
 	key := &model.Activity{
 		ID: uuid.NewString(), UserID: userID, SportType: "multisport",
 		Title: new("Multisport"), StartedAt: sessions[0].StartedAt, FileHash: &fileHash,
+		ImportPendingHash: &fileHash, Visibility: sessions[0].Visibility,
+	}
+	if meta.RecordingTitle != "" {
+		key.Title = &meta.RecordingTitle
+	}
+	if sessions[0].Source != "" {
+		key.Source = &sessions[0].Source
 	}
 	if meta.GarminActivityID > 0 {
 		key.GarminActivityID = &meta.GarminActivityID
@@ -110,6 +117,10 @@ func (s *Service) ProcessMultisport(
 		}
 	}
 	result.ParentID = parent.ID
+	resuming := !result.ParentCreated && parent.ImportPendingHash != nil
+	if resuming && *parent.ImportPendingHash != fileHash {
+		return nil, fmt.Errorf("a different recording is awaiting completion")
+	}
 	if !result.ParentCreated {
 		if err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key); err != nil {
 			return nil, fmt.Errorf("link recording identifiers: %w", err)
@@ -118,7 +129,7 @@ func (s *Service) ProcessMultisport(
 	if parent.SportType != "multisport" {
 		// Re-uploading a legacy merged recording must not change its shape
 		// or apply an individual leg over the stored activity.
-		if meta.ConflictStrategy == StrategySkip || (meta.ConflictStrategy != StrategyReplaceAll && parent.FileHash != nil && *parent.FileHash == fileHash) {
+		if !resuming && (meta.ConflictStrategy == StrategySkip || (meta.ConflictStrategy != StrategyReplaceAll && parent.FileHash != nil && *parent.FileHash == fileHash)) {
 			return result, nil
 		}
 		merged, err := fitimport.ParseMultiSessionFITForReprocess(fileBytes, filename)
@@ -129,7 +140,7 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("cannot replace a single recording with multiple sports")
 		}
 		merged[0].FileHash = fileHash
-		if meta.ConflictStrategy != StrategyReplaceAll {
+		if !resuming && meta.ConflictStrategy != StrategyReplaceAll {
 			count, err := EnrichActivity(ctx, s.DB, parent.ID, parent, merged[0])
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
@@ -162,6 +173,14 @@ func (s *Service) ProcessMultisport(
 	}
 	originalHash := *parent.FileHash
 	different := originalHash != fileHash
+	if resuming {
+		// A replacement keeps the old identity until every leg is complete.
+		// An identical file can finish that operation even on a skip retry.
+		if different {
+			meta.ConflictStrategy = StrategyReplaceAll
+		}
+		result.Status = "enriched"
+	}
 	if different && meta.ConflictStrategy == StrategySkip {
 		return result, nil
 	}
@@ -206,6 +225,12 @@ func (s *Service) ProcessMultisport(
 	if replace && parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
 		return nil, fmt.Errorf("cannot replace multisport recording without storing its original")
 	}
+	if replace && !resuming {
+		if err := s.DB.BeginMultisportReplacement(ctx, parent, fileHash, oldHashes); err != nil {
+			return nil, fmt.Errorf("begin multisport replacement: %w", err)
+		}
+		parent.ImportPendingHash = &fileHash
+	}
 	if !different && s.ShadowFS != nil && fileID != "" && (parent.FileID == nil || meta.ConflictStrategy == StrategyReplaceAll) {
 		if err := s.DB.LinkActivityOriginalFile(ctx, parent.ID, fileID, format, filename); err != nil {
 			return nil, fmt.Errorf("link multisport original: %w", err)
@@ -215,7 +240,10 @@ func (s *Service) ProcessMultisport(
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
 		var child *ActivityResult
-		if different && !replace {
+		storedLeg := existing[oldHashes[i]]
+		if resuming && storedLeg != nil && storedLeg.ImportPendingHash == nil {
+			child = &ActivityResult{ActivityID: storedLeg.ID, Status: "skipped"}
+		} else if different && !replace {
 			// A richer export may fill missing fields, but trading only some
 			// legs for another file would break the one-original invariant.
 			stored, err := s.DB.GetActivity(ctx, existing[oldHashes[i]].ID)
@@ -253,6 +281,7 @@ func (s *Service) ProcessMultisport(
 		}
 	}
 	if replace {
+		result.Status = "replaced"
 		if err := s.DB.ReplaceMultisportOriginal(ctx, parent, fileHash, fileID, format, filename, oldHashes, newHashes); err != nil {
 			return nil, fmt.Errorf("replace multisport original: %w", err)
 		}
@@ -276,6 +305,11 @@ func (s *Service) ProcessMultisport(
 		}
 		if current.FileID != nil {
 			sidecar.WriteMetaCompanion(ctx, s.ShadowFS, s.DB, userID, parent.ID, *current.FileID, nil, current)
+		}
+	}
+	if parent.ImportPendingHash != nil {
+		if err := s.DB.CompleteActivityImport(ctx, userID, parent.ID, fileHash); err != nil {
+			return nil, fmt.Errorf("finish multisport import: %w", err)
 		}
 	}
 	return result, nil

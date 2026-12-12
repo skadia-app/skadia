@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -140,10 +141,18 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		if format == "fit" {
 			filename := fmt.Sprintf("%d.%s", tour.ID, format)
 			sessions, err = fitimport.ParseMultiSessionFIT(fileBytes, filename)
+			if errors.Is(err, fitimport.ErrInvalidMultisport) {
+				tracker.Error(ctx, err)
+				result.Errors = append(result.Errors, err.Error())
+				continue
+			}
 			if err != nil {
 				sessions = nil
 			}
 			if len(sessions) > 1 {
+				for _, leg := range sessions {
+					applyTourMetadata(leg, tour)
+				}
 				var fileID string
 				if p.ShadowFS != nil {
 					rec, putErr := p.ShadowFS.Put(ctx, shadowfs.FileEntry{
@@ -159,7 +168,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 					fileID = rec.ID
 				}
 				ms, msErr := p.ImportService.ProcessMultisport(ctx, p.UserID, sessions, fileBytes, hashStr, fileID, format, filename,
-					importer.ImportMetadata{KomootTourID: tour.ID, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy})
+					importer.ImportMetadata{KomootTourID: tour.ID, RecordingTitle: tour.Name, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy})
 				if msErr != nil {
 					tracker.Error(ctx, msErr)
 					result.Errors = append(result.Errors, msErr.Error())
@@ -217,14 +226,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			applyKomootSportMapping(data, platformMapping)
 		}
 
-		// Map Komoot tour visibility to activity visibility
-		if tour.Status == "public" {
-			data.Visibility = "public"
-		} else {
-			data.Visibility = "private"
-		}
-
-		data.Source = "Komoot"
+		applyTourMetadata(data, tour)
 		data.FileHash = hashStr
 		data.FileFormat = format
 		if data.OriginalName == "" && tour.Name != "" {
@@ -259,7 +261,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			}
 		}
 
-		if actResult.Status != "created" && actResult.ShouldPostProcess() {
+		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
 			if postErr := p.ImportService.PostProcess(ctx, p.UserID, actResult.ActivityID, data, "", format, fmt.Sprintf("%d.%s", tour.ID, format)); postErr != nil {
 				tracker.Error(ctx, postErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
@@ -269,7 +271,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			tracker.Completed(ctx, actResult.ActivityID)
 			continue
 		}
-		if actResult.Status == "enriched" || actResult.Status == "replaced" {
+		if !actResult.ResumeStorage && (actResult.Status == "enriched" || actResult.Status == "replaced") {
 			result.Skipped++
 			tracker.Completed(ctx, actResult.ActivityID)
 			continue
@@ -299,14 +301,16 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 				Tags:        shadowfs.ActivitySchemaTags(importer.ActivitySchemaTagsInputFromData(format, "komoot", data)),
 			}, bytes.NewReader(fileBytes))
 			if putErr != nil {
-				slog.Warn("komoot activities: ShadowFS.Put failed", "tour_id", tour.ID, "error", putErr)
+				tracker.Error(ctx, putErr)
+				result.Errors = append(result.Errors, fmt.Sprintf("store original %v: %s", tour.ID, putErr))
+				continue
 			} else {
 				fileID = rec.ID
 			}
 		}
 
 		// Set Komoot tour title (before PostProcess which may generate auto-title)
-		if tour.Name != "" {
+		if tour.Name != "" && (actResult.Status == "created" || actResult.ResumeStorage) {
 			_ = p.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"title": tour.Name})
 		}
 
@@ -327,6 +331,15 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		"errors", len(result.Errors),
 	)
 	return result, nil
+}
+
+// A tour has one visibility and source. Its legs keep their own sports.
+func applyTourMetadata(data *model.ActivityData, tour Tour) {
+	data.Visibility = "private"
+	if tour.Status == "public" {
+		data.Visibility = "public"
+	}
+	data.Source = "Komoot"
 }
 
 func activityDataFromKomootTourWithRecorder(tour Tour, fileBytes []byte, format, userID string, recordUnmappedSport func(importmetrics.Source)) (*model.ActivityData, SportMapping, bool) {
@@ -512,7 +525,10 @@ func createKomootSportConflictQueueEntry(ctx context.Context, db *database.DB, u
 // buildKnownKomootIDs fetches all known komoot_tour_ids for a user (for incremental sync).
 func buildKnownKomootIDs(ctx context.Context, db *database.DB, userID string) (map[int64]bool, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT komoot_tour_id FROM activities WHERE user_id = $1 AND komoot_tour_id IS NOT NULL`,
+		// Do not stop at an all-known page if an interrupted tour may be on
+		// a later page. A completed retry restores incremental pagination.
+		`SELECT komoot_tour_id FROM activities WHERE user_id = $1 AND komoot_tour_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM activities WHERE user_id = $1 AND komoot_tour_id IS NOT NULL AND import_pending_hash IS NOT NULL)`,
 		userID,
 	)
 	if err != nil {

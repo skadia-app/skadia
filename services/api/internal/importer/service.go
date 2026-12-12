@@ -2,9 +2,11 @@ package importer
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -197,7 +199,7 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 	s.postImportMu.Unlock()
 }
 
-// replaceParsedStreams stores the parsed stream points of an activity in
+// replaceParsedStreams stores the parsed stream points, track and privacy mask in
 // one transaction under the activity's stream lock (inner to
 // activity_postprocess:<id>): the replacement deletes and inserts
 // atomically, so concurrent writers cannot interleave clear and insert.
@@ -224,7 +226,8 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 // Lock order: stream lock → decision rows (ReapplyDEMToParsedStreamsTx) →
 // activity row (streams_rev, then ApplyActivityTotalsTx), the order of every
 // other writer of decision rows.
-func (s *Service) replaceParsedStreams(ctx context.Context, activityID string, streams []model.StreamPoint) error {
+func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID string, data *model.ActivityData) error {
+	streams := data.Streams
 	// The elevation model rewrite replaces the altitude pointers in place;
 	// the parsed ones are kept for the fallback.
 	parsed := make([]*float64, len(streams))
@@ -248,6 +251,9 @@ func (s *Service) replaceParsedStreams(ctx context.Context, activityID string, s
 			}
 			if err := s.DB.ReplaceStreamsTx(ctx, tx, activityID, streams); err != nil {
 				return err
+			}
+			if err := s.DB.ReplaceTrackTx(ctx, tx, activityID, userID, data); err != nil {
+				return fmt.Errorf("replace track: %w", err)
 			}
 			if st == database.DEMStreamUnchanged {
 				return nil
@@ -314,11 +320,16 @@ func (s *Service) applyImportedTotals(ctx context.Context, activityID string, da
 	return err
 }
 
+type PostProcessOption int
+
+// ArchivePreviousOriginal archives only the original displaced by this
+// successful upload, while the activity lock is still held.
+const ArchivePreviousOriginal PostProcessOption = iota
+
 // PostProcess runs all post-insert steps for a newly stored activity:
 //  1. Phase 0 (sequential): original file linkage + Stage 1 Enrichment + ApplyRulesToActivity
-//  2. Phase 1 (parallel):
-//     Group A (sequential): InsertStreams → InsertTrack → InsertHeatmapData
-//     Group C (parallel): RR-Intervals, Sensors+Devices, Laps, Splits, SplitSummaries,
+//  2. Phase 1: replace streams and track atomically, then refresh in parallel:
+//     Heatmap, RR-Intervals, Sensors+Devices, Laps, Splits, SplitSummaries,
 //     Lengths, ClimbPro, TimeInZones, Events, Sets, Jumps, HrData, SegmentLaps
 //  3. DeveloperFieldDefs, Workout + Link, Stream-Enrichment, NATS Events, Shadow FS, Segment-Matching
 func (s *Service) PostProcess(
@@ -326,6 +337,7 @@ func (s *Service) PostProcess(
 	userID, activityID string,
 	data *model.ActivityData,
 	fileID, format, filename string,
+	options ...PostProcessOption,
 ) error {
 	// Serialize the entire PostProcess pipeline per activity (local keyed lock
 	// + bounded semaphore + cross-replica session advisory lock, strictly outer
@@ -339,9 +351,21 @@ func (s *Service) PostProcess(
 
 	// Resolve activity from DB to get full model (GearID etc.)
 	activity, err := s.DB.GetActivity(ctx, activityID)
-	if err != nil || activity == nil {
-		slog.Error("postprocess: failed to fetch activity", "id", activityID, "error", err)
-		return err
+	if err != nil {
+		return fmt.Errorf("postprocess load activity: %w", err)
+	}
+	if activity == nil || activity.UserID != userID {
+		return fmt.Errorf("postprocess load activity: %w", pgx.ErrNoRows)
+	}
+	// A second worker may have finished while this attempt stored its
+	// original or waited for the lock. Never clear a completed recording.
+	if hash := data.ImportPendingHash; hash != "" {
+		if activity.ImportPendingHash == nil && activity.FileHash != nil && *activity.FileHash == hash {
+			return nil
+		}
+		if activity.ImportPendingHash == nil || *activity.ImportPendingHash != hash || hash != data.FileHash {
+			return fmt.Errorf("postprocess import identity changed")
+		}
 	}
 
 	// Guard against wiping child tables / stored streams when an incoming
@@ -361,9 +385,13 @@ func (s *Service) PostProcess(
 	// Link the original before parallel writers update the same activity
 	// and insert referencing rows. Concurrent lock upgrades can deadlock
 	// and leave the stored file without its matching format.
+	var replacedFileID string
 	if s.ShadowFS != nil && fileID != "" && activity.ParentID == nil {
 		if err := s.DB.LinkActivityOriginalFile(ctx, activityID, fileID, format, filename); err != nil {
 			return fmt.Errorf("link activity original: %w", err)
+		}
+		if activity.FileID != nil && *activity.FileID != fileID && slices.Contains(options, ArchivePreviousOriginal) {
+			replacedFileID = *activity.FileID
 		}
 	} else if fileID == "" {
 		// An enrichment without a new file must preserve the identity of
@@ -371,10 +399,6 @@ func (s *Service) PostProcess(
 		if err := s.DB.UpdateActivityFileInfoWithoutStoredFile(ctx, activityID, format, filename); err != nil {
 			return fmt.Errorf("record activity file info: %w", err)
 		}
-	}
-
-	if err := s.clearPostProcessData(ctx, activityID); err != nil {
-		return err
 	}
 
 	// ── Phase 0 (sequential, MUST run first) ──────────────────────────────
@@ -398,35 +422,28 @@ func (s *Service) PostProcess(
 		}
 	}
 
-	// ── Phase 1 (parallel groups) ─────────────────────────────────────────
+	// Only clear dependent rows after the stream, track and privacy mask
+	// have all committed. A failed track insert preserves the previous data.
+	if err := s.replaceParsedStreams(ctx, activityID, userID, data); err != nil {
+		return fmt.Errorf("replace streams: %w", err)
+	}
+	if err := s.clearPostProcessData(ctx, activityID); err != nil {
+		return err
+	}
+
 	g, gCtx := errgroup.WithContext(ctx)
-
-	// Group A (sequential): Streams → Track → Heatmap
 	g.Go(func() error {
-		// Streams (fatal on error — downstream depends on it).
-		if err := s.replaceParsedStreams(gCtx, activityID, data.Streams); err != nil {
-			slog.Error("replace streams failed", "error", err)
-			return fmt.Errorf("replace streams: %w", err)
-		}
-
 		// Weather stream refinement (background, non-blocking)
 		if enrichment.NeedsStreamRefinement(data.HasGPS, data.MinElevationM, data.MaxElevationM, data.ElapsedTimeS) {
 			go s.runWeatherStreamRefinement(activityID, userID, data)
 		}
 
-		// Track + privacy mask (fatal on error so active privacy zones are
-		// applied before heatmap generation).
-		if err := s.DB.InsertTrackWithRate(gCtx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
-			slog.Error("insert track failed", "error", err)
-			return fmt.Errorf("insert track: %w", err)
+		if err := s.DB.DeleteHeatmapData(gCtx, activityID); err != nil {
+			return fmt.Errorf("clear heatmap data: %w", err)
 		}
-		if len(data.TrackPoints) >= 2 {
-			if err := s.DB.SyncTrackPublicIfNeeded(gCtx, activityID, userID); err != nil {
-				slog.Error("sync track_public failed", "error", err)
-				return fmt.Errorf("sync track_public: %w", err)
-			}
+		if err := s.DB.DeleteSegmentEffortsByActivity(gCtx, activityID); err != nil {
+			return fmt.Errorf("clear segment efforts: %w", err)
 		}
-
 		// Heatmap (best-effort, logged only; skip for heatmap-excluded and group-secondary activities)
 		if len(data.TrackPoints) >= 2 && !activity.ExcludeFromHeatmap && !activity.IsGroupSecondary {
 			var subTypePtr *string
@@ -443,7 +460,7 @@ func (s *Service) PostProcess(
 		return nil
 	})
 
-	// Group C: independent inserts (all best-effort, logged only)
+	// Independent inserts (all best-effort, logged only)
 	g.Go(func() error {
 		if len(data.RRIntervals) > 0 {
 			if err := s.DB.InsertRRIntervals(gCtx, activityID, data.RRIntervals); err != nil {
@@ -621,7 +638,7 @@ func (s *Service) PostProcess(
 		return nil
 	})
 
-	// Wait for all parallel groups. Group A errors (streams, track) are fatal.
+	// Wait for all dependent writes before recomputing derived data.
 	if err := g.Wait(); err != nil {
 		return err
 	}
@@ -837,6 +854,16 @@ func (s *Service) PostProcess(
 			slog.Warn("activity post-processed: invalidate fusion cache failed", "user_id", userID, "error", err)
 		}
 	}
+	if data.ImportPendingHash != "" {
+		if err := s.DB.CompleteActivityImport(ctx, userID, activityID, data.ImportPendingHash); err != nil {
+			return fmt.Errorf("finish activity import: %w", err)
+		}
+	}
+	if replacedFileID != "" {
+		if err := s.ShadowFS.Archive(ctx, userID, replacedFileID, fileID); err != nil {
+			slog.Warn("archive old activity file failed", "error", err)
+		}
+	}
 	s.schedulePostImportHook(ctx, userID)
 	return nil
 }
@@ -936,9 +963,6 @@ func (s *Service) clearPostProcessData(ctx context.Context, activityID string) e
 		name string
 		fn   func(context.Context, string) error
 	}{
-		{"heatmap data", s.DB.DeleteHeatmapData},
-		{"segment efforts", s.DB.DeleteSegmentEffortsByActivity},
-		{"track", s.DB.DeleteTrack},
 		{"sensors", s.DB.DeleteSensors},
 		{"developer apps", s.DB.DeleteDeveloperApps},
 		{"laps", s.DB.DeleteLaps},
@@ -987,6 +1011,10 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	if err := normalizeImportedActivitySport(data); err != nil {
 		return nil, err
 	}
+	data.ImportPendingHash = ""
+	if data.FileHash == "" && len(fileBytes) > 0 {
+		data.FileHash = fmt.Sprintf("%x", sha256.Sum256(fileBytes))
+	}
 	// 1. Duplicate check (Tier 1)
 	match, err := checkTier1(ctx, s.DB, userID, fileBytes, data, meta)
 	if err != nil {
@@ -994,92 +1022,11 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	}
 
 	if match != nil {
-		strategy := meta.ConflictStrategy
-		if strategy == "" {
-			strategy = StrategyEnrichMissing
-		}
-
-		if strategy == StrategyReplaceAll {
-			// Guard against wiping stored streams and serialize metadata
-			// replacement under the per-activity PostProcess lock BEFORE
-			// mutating platform IDs, metadata, or child tables.
-			unlockReplace, lockErr := s.acquirePostProcessLocks(ctx, match.ExistingActivityID)
-			if lockErr != nil {
-				return nil, lockErr
-			}
-			defer unlockReplace()
-
-			if len(data.Streams) == 0 {
-				hasStreams, checkErr := s.DB.HasStreamPoints(ctx, match.ExistingActivityID)
-				if checkErr != nil {
-					return nil, fmt.Errorf("check existing streams: %w", checkErr)
-				}
-				if hasStreams {
-					slog.Warn("refusing StrategyReplaceAll with empty streams for activity with stored streams",
-						"activity", match.ExistingActivityID)
-					return nil, fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, database.ErrEmptyStreamReplacement)
-				}
-			}
-			backfilled, _ := s.backfillPlatformIDs(ctx, match.ExistingActivityID, meta)
-			if err := ReplaceActivity(ctx, s.DB, match.ExistingActivityID, data); err != nil {
-				return nil, fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, err)
-			}
-			return &ActivityResult{
-				ActivityID:            match.ExistingActivityID,
-				Status:                "replaced",
-				PlatformIDsBackfilled: backfilled,
-				PostProcessRequired:   true,
-			}, nil
-		}
-
-		// Duplicate found — always backfill platform IDs for non-replace strategies.
-		backfilled, _ := s.backfillPlatformIDs(ctx, match.ExistingActivityID, meta)
-
-		switch strategy {
-		case StrategySkip:
-			// Only backfill IDs, no enrichment or stream replacement
-			status := "skipped"
-			if len(backfilled) > 0 {
-				status = "enriched" // we did backfill something
-			}
-			return &ActivityResult{
-				ActivityID:            match.ExistingActivityID,
-				Status:                status,
-				PlatformIDsBackfilled: backfilled,
-			}, nil
-
-		default: // enrich_missing
-			// Enrich scalar fields via COALESCE (existing values are never overwritten)
-			existing, _ := s.DB.GetActivity(ctx, match.ExistingActivityID)
-			enrichedCount, err := EnrichActivity(ctx, s.DB, match.ExistingActivityID, existing, data)
-			if err != nil {
-				slog.Warn("enrich duplicate failed", "activity", match.ExistingActivityID, "err", err)
-			}
-
-			// Child-table richness check: replace stream data if new data is richer
-			streamsReplaced := false
-			if existing != nil && s.compareStreamRichness(ctx, data, match.ExistingActivityID) > 0 {
-				if err := ReplaceActivity(ctx, s.DB, match.ExistingActivityID, data); err != nil {
-					slog.Warn("replace activity streams failed", "activity", match.ExistingActivityID, "err", err)
-				} else {
-					streamsReplaced = true
-				}
-			}
-
-			status := "skipped"
-			if enrichedCount > 0 || streamsReplaced || len(backfilled) > 0 {
-				status = "enriched"
-			}
-			return &ActivityResult{
-				ActivityID:            match.ExistingActivityID,
-				Status:                status,
-				PlatformIDsBackfilled: backfilled,
-				PostProcessRequired:   streamsReplaced,
-			}, nil
-		}
+		return s.processDuplicate(ctx, userID, match.ExistingActivityID, data, meta)
 	}
 
-	// New activity: insert (with parent link for multisport children)
+	// The initial INSERT and the pending marker must commit together.
+	data.ImportPendingHash = data.FileHash
 	var inserted *model.Activity
 	if meta.ParentID != "" {
 		inserted, err = s.DB.InsertActivityWithParent(ctx, userID, data, meta.ParentID)
@@ -1092,7 +1039,8 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 			existing, dbErr := s.DB.CheckDuplicate(ctx, userID, data.FileHash)
 			if dbErr == nil && existing != nil {
 				slog.Info("concurrent duplicate upload resolved via unique constraint", "existing", existing.ID)
-				return &ActivityResult{ActivityID: existing.ID, Status: "skipped"}, nil
+				meta.ConflictStrategy = StrategySkip
+				return s.processDuplicate(ctx, userID, existing.ID, data, meta)
 			}
 			slog.Warn("unique constraint fired but conflicting activity not found", "user_id", userID, "constraint", pgErr.ConstraintName)
 		}
@@ -1107,6 +1055,98 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 		Status:              "created",
 		PostProcessRequired: true,
 	}, nil
+}
+
+// processDuplicate classifies a retry under the same lock as the writer.
+// Only the exact original can resume a partial import. A GPS or platform
+// match alone never grants permission to replace a different pending file.
+func (s *Service) processDuplicate(ctx context.Context, userID, id string, data *model.ActivityData, meta ImportMetadata) (*ActivityResult, error) {
+	unlock, err := s.acquirePostProcessLocks(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	existing, err := s.DB.GetActivity(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil || existing.UserID != userID {
+		return nil, pgx.ErrNoRows
+	}
+	result := &ActivityResult{ActivityID: id, Status: "skipped"}
+	if meta.ParentID != "" && (existing.ParentID == nil || *existing.ParentID != meta.ParentID) {
+		return nil, fmt.Errorf("session belongs to a different recording")
+	}
+	// An individual export identifies the child, never the whole recording.
+	// Keep its original, platform IDs and membership intact, even on replace.
+	if meta.ParentID == "" && existing.ParentID != nil {
+		return result, nil
+	}
+	if meta.ParentID == "" && existing.SportType == "multisport" {
+		if existing.ImportPendingHash == nil || *existing.ImportPendingHash != data.FileHash {
+			return result, nil
+		}
+		standalone, err := s.DB.IsStandaloneImport(ctx, userID, id)
+		if err != nil {
+			return nil, fmt.Errorf("check standalone recording: %w", err)
+		}
+		if !standalone {
+			return result, nil
+		}
+	}
+	if pending := existing.ImportPendingHash; pending != nil {
+		if *pending != data.FileHash {
+			return nil, fmt.Errorf("a different recording is awaiting completion")
+		}
+		result.ResumeStorage = existing.FileID == nil && meta.ParentID == ""
+		if meta.ConflictStrategy != StrategyReplaceAll {
+			data.ImportPendingHash = *pending
+			result.Status, result.PostProcessRequired = "enriched", true
+			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, id, meta)
+			return result, nil
+		}
+	}
+
+	if meta.ConflictStrategy == StrategyReplaceAll && len(data.Streams) == 0 {
+		hasStreams, err := s.DB.HasStreamPoints(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("check existing streams: %w", err)
+		}
+		if hasStreams {
+			return nil, fmt.Errorf("replace activity %s: %w", id, database.ErrEmptyStreamReplacement)
+		}
+	}
+	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, id, meta)
+	if len(result.PlatformIDsBackfilled) > 0 {
+		result.Status = "enriched"
+	}
+	switch meta.ConflictStrategy {
+	case StrategySkip:
+		return result, nil
+	case StrategyReplaceAll:
+		result.Status = "replaced"
+	default:
+		count, err := EnrichActivity(ctx, s.DB, id, existing, data)
+		if err != nil {
+			return nil, fmt.Errorf("enrich duplicate: %w", err)
+		}
+		if count > 0 {
+			result.Status = "enriched"
+		}
+		richness, err := s.compareStreamRichness(ctx, data, id)
+		if err != nil {
+			return nil, fmt.Errorf("compare stream richness: %w", err)
+		}
+		if richness <= 0 {
+			return result, nil
+		}
+		result.Status = "enriched"
+	}
+	if err := ReplaceActivity(ctx, s.DB, id, data); err != nil {
+		return nil, fmt.Errorf("replace activity %s: %w", id, err)
+	}
+	result.PostProcessRequired = true
+	return result, nil
 }
 
 func normalizeImportedActivitySport(data *model.ActivityData) error {
@@ -1175,9 +1215,9 @@ func nilIfNaN(f float64) *float64 {
 // It counts the distinct sensor channels present in newData.Streams and
 // compares against the same count from the existing activity in the DB.
 // A positive result means the new data is richer and child tables should be replaced.
-func (s *Service) compareStreamRichness(ctx context.Context, newData *model.ActivityData, existingActivityID string) int {
+func (s *Service) compareStreamRichness(ctx context.Context, newData *model.ActivityData, existingActivityID string) (int, error) {
 	if newData == nil {
-		return 0
+		return 0, nil
 	}
 	// Count distinct non-nil sensor channels in new data
 	var hasHR, hasCadence, hasPower, hasTemp, hasAlt, hasSpeed bool
@@ -1224,11 +1264,10 @@ func (s *Service) compareStreamRichness(ctx context.Context, newData *model.Acti
 	// Fetch existing channel count from DB
 	existingCount, err := s.DB.CountStreamChannels(ctx, existingActivityID)
 	if err != nil {
-		slog.Warn("compareStreamRichness: failed to count existing channels, assuming 0", "activity", existingActivityID, "err", err)
-		existingCount = 0
+		return 0, err
 	}
 
-	return newCount - existingCount
+	return newCount - existingCount, nil
 }
 
 // graphReader returns the current tile graph, nil when none is loaded.

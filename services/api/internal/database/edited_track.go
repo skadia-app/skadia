@@ -36,10 +36,27 @@ func (db *DB) RebuildEditedActivityTrackTx(ctx context.Context, tx pgx.Tx, activ
 			if err := insertTrack(ctx, tx, activityID, track, true); err != nil {
 				return err
 			}
-			return syncTrackPublicIfNeededOn(ctx, tx, activityID, userID)
+			if err := syncTrackPublicIfNeededOn(ctx, tx, activityID, userID); err != nil {
+				return err
+			}
+			return syncEditedEndpoints(ctx, tx, activityID, userID)
 		}
 	}
-	_, err := rebuildActivityTrackTx(ctx, tx, activityID, userID)
+	hasTrack, err := rebuildActivityTrackTx(ctx, tx, activityID, userID)
+	if err != nil || !hasTrack {
+		return err
+	}
+	return syncEditedEndpoints(ctx, tx, activityID, userID)
+}
+
+// Use the same geometry for the location markers and the edited track, even
+// when the first or last fix was removed. The public track may be masked.
+func syncEditedEndpoints(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE activities a
+		SET start_location = ST_StartPoint(t.track_full), end_location = ST_EndPoint(t.track_full)
+		FROM activity_tracks t
+		WHERE a.id = $1 AND a.user_id = $2 AND t.activity_id = a.id`, activityID, userID)
 	return err
 }
 

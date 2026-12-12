@@ -134,16 +134,10 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 	// GPX and TCX always produce a single activity.
 	if format == "fit" {
 		activities, parseErr := fitimport.ParseMultiSessionFIT(decompressed, filename)
-		if parseErr != nil || len(activities) == 0 {
-			// Fall back to single-session parse for error reporting
-			singleData, singleErr := fitimport.ParseFIT(bytes.NewReader(decompressed), filename)
-			if singleErr != nil {
-				slog.Error("parse FIT failed", "error", singleErr)
-				httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error",
-					fmt.Sprintf("failed to parse FIT file: %s", singleErr), r.URL.Path)
-				return
-			}
-			activities = []*model.ActivityData{singleData}
+		if parseErr != nil {
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error",
+				fmt.Sprintf("failed to parse FIT file: %s", parseErr), r.URL.Path)
+			return
 		}
 
 		if len(activities) > 1 {
@@ -251,15 +245,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		}
 
 		// For created/replaced: upload to ShadowFS.
-		// Look up existing file_id before Put so we can archive it on replacement.
-		var fitOldFileID string
-		if fitResult.Status != "created" {
-			_ = h.DB.Pool.QueryRow(r.Context(),
-				`SELECT COALESCE(file_id, '') FROM activities WHERE id = $1`,
-				fitResult.ActivityID,
-			).Scan(&fitOldFileID)
-		}
-
 		var fitFileID string
 		{
 			rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
@@ -300,15 +285,10 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			return
 		}
 
-		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename); err != nil {
+		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename, importer.ArchivePreviousOriginal); err != nil {
 			tracker.Error(r.Context(), err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
 			return
-		}
-		if fitOldFileID != "" && fitFileID != "" && fitOldFileID != fitFileID {
-			if err := h.ShadowFS.Archive(r.Context(), userID, fitOldFileID, fitFileID); err != nil {
-				slog.Warn("archive old activity file failed", "error", err)
-			}
 		}
 
 		tracker.Completed(r.Context(), fitResult.ActivityID)
@@ -406,15 +386,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 	}
 
 	// For created/replaced: upload to ShadowFS.
-	// Look up existing file_id before Put so we can archive it on replacement.
-	var gpxOldFileID string
-	if gpxResult.Status != "created" {
-		_ = h.DB.Pool.QueryRow(r.Context(),
-			`SELECT COALESCE(file_id, '') FROM activities WHERE id = $1`,
-			gpxResult.ActivityID,
-		).Scan(&gpxOldFileID)
-	}
-
 	contentType := "application/xml"
 
 	var gpxFileID string
@@ -457,15 +428,10 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
-	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename); err != nil {
+	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename, importer.ArchivePreviousOriginal); err != nil {
 		tracker.Error(r.Context(), err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
 		return
-	}
-	if gpxOldFileID != "" && gpxFileID != "" && gpxOldFileID != gpxFileID {
-		if err := h.ShadowFS.Archive(r.Context(), userID, gpxOldFileID, gpxFileID); err != nil {
-			slog.Warn("archive old activity file failed", "error", err)
-		}
 	}
 
 	tracker.Completed(r.Context(), gpxResult.ActivityID)
