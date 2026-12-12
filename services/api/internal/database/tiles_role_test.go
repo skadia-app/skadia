@@ -20,6 +20,7 @@ import (
 )
 
 func TestTilesRolePasswordFromDSN(t *testing.T) {
+	t.Setenv("PGPASSWORD", "ambient-test-value")
 	tests := []struct {
 		name     string
 		dsn      string
@@ -39,7 +40,7 @@ func TestTilesRolePasswordFromDSN(t *testing.T) {
 				t.Fatalf("TilesRolePasswordFromDSN: %v", err)
 			}
 			if ok != tt.wantOK || password != tt.wantPass {
-				t.Fatalf("got (%q, %v), want (%q, %v)", password, ok, tt.wantPass, tt.wantOK)
+				t.Fatalf("unexpected credential result (applied=%v, want %v)", ok, tt.wantOK)
 			}
 		})
 	}
@@ -78,7 +79,7 @@ func TestTilesPasswordMatchesOwner(t *testing.T) {
 		tiles string
 		want  bool
 	}{
-		{"compose fallback to the owner password", "postgres://skadia_tiles:shared-secret@postgres:5432/skadia?sslmode=disable", true},
+		{"reused owner password", "postgres://skadia_tiles:shared-secret@postgres:5432/skadia?sslmode=disable", true},
 		{"own password", "postgres://skadia_tiles:tiles-secret@postgres:5432/skadia?sslmode=disable", false},
 		{"no tiles password", "postgres://skadia_tiles@postgres:5432/skadia?sslmode=disable", false},
 		{"unparsable", "postgres://skadia_tiles:shared-secret@postgres:notaport/skadia", false},
