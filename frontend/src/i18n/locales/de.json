@@ -299,6 +299,8 @@
     "downButton": "Nach unten",
     "systemBadge": "System",
     "disabledBadge": "Deaktiviert",
+    "httpsBadge": "Braucht https-Adresse",
+    "httpsBadgeTitle": "Der Browser lädt diesen Layer nicht über http. Ändere die Adresse auf https://, damit er wieder erscheint.",
     "capWarning": "Fähigkeit nicht erfüllt",
     "modalAddTitle": "Layer hinzufügen",
     "modalEditTitle": "Layer bearbeiten",
@@ -332,7 +334,8 @@
       "sortSaved": "Reihenfolge gespeichert",
       "outdated": "Veraltet - bitte neu laden und erneut versuchen.",
       "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
-      "privateAddress": "Private Adressen sind nicht erlaubt"
+      "privateAddress": "Private Adressen sind nicht erlaubt",
+      "httpsRequired": "Die Adresse muss mit https:// beginnen"
     },
     "systemVisibility": {
       "title": "System-Layer-Sichtbarkeit",
@@ -6830,6 +6833,7 @@
         "updated": "Layer gespeichert",
         "deleted": "Layer gelöscht",
         "privateIp": "Private Adressen sind nicht erlaubt",
+        "httpsRequired": "Die Adresse muss mit https:// beginnen",
         "duplicate": "Name bereits vergeben",
         "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
         "limitReached": "Limit erreicht ({{used}} von {{max}})",
@@ -6839,7 +6843,9 @@
         "base": "Karte",
         "overlay": "Overlay",
         "raster": "Raster",
-        "vector": "Vector"
+        "vector": "Vector",
+        "httpsRequired": "Braucht https-Adresse",
+        "httpsRequiredTitle": "Der Browser lädt diesen Layer nicht über http. Ändere die Adresse auf https://, damit er wieder erscheint."
       }
     },
     "geoTagsList": {

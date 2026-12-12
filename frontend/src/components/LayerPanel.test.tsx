@@ -49,7 +49,12 @@ function userLayer(defaultOpacity: number): UserMapLayer {
   }
 }
 
-function renderPanel(defaultOpacity: number, onPatch = vi.fn(), onLiveOpacityPreview = vi.fn()) {
+function renderPanel(
+  defaultOpacity: number,
+  onPatch = vi.fn(),
+  onLiveOpacityPreview = vi.fn(),
+  overrides: Partial<UserMapLayer> = {},
+) {
   return render(
     <BrowserRouter>
       <LayerPanel
@@ -65,7 +70,7 @@ function renderPanel(defaultOpacity: number, onPatch = vi.fn(), onLiveOpacityPre
         systemOverlayOpacity={{}}
         onToggleSystemOverlay={vi.fn()}
         onSetSystemOverlayOpacity={vi.fn()}
-        userOverlays={[userLayer(defaultOpacity)]}
+        userOverlays={[{ ...userLayer(defaultOpacity), ...overrides }]}
         onPatchUserLayer={onPatch}
         onLiveOpacityPreview={onLiveOpacityPreview}
         layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
@@ -157,5 +162,20 @@ describe('LayerPanel user opacity slider', () => {
 
     expect(onPatch).toHaveBeenCalledTimes(1)
     expect(onPatch).toHaveBeenCalledWith(1, { default_opacity: 55 })
+  })
+})
+
+describe('LayerPanel user layer address', () => {
+  it('marks a user layer with a plain http address, with the explanation for screen readers', () => {
+    renderPanel(80, vi.fn(), vi.fn(), { url_template: 'http://tiles.example.test/{z}/{x}/{y}.png' })
+    const explanation = screen.getByText(/Braucht https-Adresse/)
+    expect(explanation).toHaveClass('sr-only')
+    expect(explanation).toHaveTextContent('Ändere die Adresse auf https://')
+    expect(explanation.parentElement).toHaveAttribute('title', expect.stringContaining('https://'))
+  })
+
+  it('shows no mark for an https address', () => {
+    renderPanel(80)
+    expect(screen.queryByText(/Braucht https-Adresse/)).toBeNull()
   })
 })

@@ -137,7 +137,7 @@ func TestCreateUserMapLayer_PrivateIP_Blocked(t *testing.T) {
 
 	body := map[string]any{
 		"name":         "Private IP",
-		"url_template": "http://192.168.1.1/{z}/{x}/{y}.png",
+		"url_template": "https://192.168.1.1/{z}/{x}/{y}.png",
 	}
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/map-layers/user/", bytes.NewReader(b))
@@ -155,6 +155,39 @@ func TestCreateUserMapLayer_PrivateIP_Blocked(t *testing.T) {
 	}
 	if resp["error"] != "private_address_blocked" {
 		t.Errorf("expected error=private_address_blocked, got %q", resp["error"])
+	}
+}
+
+// Layers are loaded by the browser, which only accepts https servers, so a
+// plain http layer is rejected with its own code instead of staying empty.
+func TestCreateUserMapLayer_PlainHTTP_Rejected(t *testing.T) {
+	pool := fusionTestPool(t)
+	uid := insertTestUser(t, pool)
+	h := newUserMapLayerHandler(t)
+	h.DB = &database.DB{Pool: pool}
+
+	for _, body := range []map[string]any{
+		{"name": "Plain raster", "url_template": "http://tiles.example.org/{z}/{x}/{y}.png"},
+		{"name": "Plain style", "source_kind": "vector_style", "style_url": "http://tiles.example.org/styles/basic.json"},
+	} {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/map-layers/user/", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uid))
+		rr := httptest.NewRecorder()
+		h.CreateUserMapLayer(rr, req)
+
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: expected 422, got %d: %s", body["name"], rr.Code, rr.Body.String())
+			continue
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if resp["error"] != "https_required" {
+			t.Errorf("%s: expected error=https_required, got %q", body["name"], resp["error"])
+		}
 	}
 }
 

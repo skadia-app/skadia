@@ -9,6 +9,7 @@ import { type UserMapLayer } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
+import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 
 // ── i18n-ready labels ─────────────────────────────────────────────────────────
 
@@ -57,6 +58,7 @@ function useCustomLayerLabels() {
     toastDeleted: t('components.userCustomLayers.toasts.deleted'),
     toastError: t('common.error'),
     toast422PrivateIP: t('components.userCustomLayers.toasts.privateIp'),
+    toast422HttpsRequired: t('components.userCustomLayers.toasts.httpsRequired'),
     toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
     toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
     toast422LimitReached: (used: number, max: number) =>
@@ -68,6 +70,8 @@ function useCustomLayerLabels() {
     badgeOverlay: t('components.userCustomLayers.badges.overlay'),
     badgeRaster: t('components.userCustomLayers.badges.raster'),
     badgeVector: t('components.userCustomLayers.badges.vector'),
+    badgeHttpsRequired: t('components.userCustomLayers.badges.httpsRequired'),
+    badgeHttpsRequiredTitle: t('components.userCustomLayers.badges.httpsRequiredTitle'),
     sourceRaster: t('components.userCustomLayers.sourceKinds.raster'),
     sourceVector: t('components.userCustomLayers.sourceKinds.vector'),
     loading: t('components.userCustomLayers.loading'),
@@ -153,7 +157,7 @@ interface MapLayerErrorBody {
 }
 
 function classifyError(err: unknown): {
-  kind: 'private_ip' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
+  kind: 'private_ip' | 'https_required' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
   retryAfter?: string
   limit?: number
 } {
@@ -163,6 +167,9 @@ function classifyError(err: unknown): {
     const code = typeof body.error === 'string' ? body.error : ''
     if (err.status === 422 && code === 'private_address_blocked') {
       return { kind: 'private_ip' }
+    }
+    if (err.status === 422 && code === 'https_required') {
+      return { kind: 'https_required' }
     }
     if (err.status === 409 || code === 'duplicate_name') {
       return { kind: 'duplicate' }
@@ -189,6 +196,9 @@ function classifyError(err: unknown): {
   const msg = err instanceof Error ? err.message : String(err)
   if (msg.includes('422') && msg.includes('private_address_blocked')) {
     return { kind: 'private_ip' }
+  }
+  if (msg.includes('422') && msg.includes('https_required')) {
+    return { kind: 'https_required' }
   }
   if (msg.includes('409') || msg.includes('duplicate_name') || msg.includes('Name bereits')) {
     return { kind: 'duplicate' }
@@ -231,6 +241,9 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
     switch (classification.kind) {
       case 'private_ip':
         addToast({ type: 'error', title: LABELS.toast422PrivateIP, duration: 0 })
+        break
+      case 'https_required':
+        addToast({ type: 'error', title: LABELS.toast422HttpsRequired, duration: 0 })
         break
       case 'duplicate':
         addToast({ type: 'error', title: LABELS.toast409Duplicate, duration: 0 })
@@ -670,6 +683,15 @@ export function UserCustomLayersSection() {
                   <span className="shrink-0 text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300">
                     {layer.source_kind === 'raster_tiles' ? LABELS.badgeRaster : LABELS.badgeVector}
                   </span>
+                  {layerNeedsHttpsAddress(layer) && (
+                    <span
+                      className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400"
+                      title={LABELS.badgeHttpsRequiredTitle}
+                    >
+                      {LABELS.badgeHttpsRequired}
+                      <span className="sr-only">: {LABELS.badgeHttpsRequiredTitle}</span>
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-neutral-400 truncate">
                   {layer.source_kind === 'raster_tiles' ? layer.url_template : layer.style_url}
