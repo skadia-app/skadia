@@ -3,11 +3,12 @@
 // Cross-tab sync via BroadcastChannel ensures all tabs share the same token
 // without persisting it to storage.
 
-import { clearQueryClientCache } from './queryClient'
+import { authSession, resetAuthSession } from './authSession'
 
 let accessToken: string | null = null
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 let refreshInFlight: Promise<boolean> | null = null
+let refreshController: AbortController | null = null
 let authChannel: BroadcastChannel | null = null
 let suppressBroadcast = false
 
@@ -32,7 +33,13 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string): void {
+  const previous = accessToken
+  const subject = parseJwtPayload(token)?.sub
+  refreshController?.abort()
   accessToken = token
+  if (previous !== token && (!previous || !subject || parseJwtPayload(previous)?.sub !== subject)) {
+    resetAuthSession()
+  }
   scheduleRefresh(token)
   if (!suppressBroadcast) {
     authChannel?.postMessage({ type: 'token-update', token })
@@ -40,15 +47,13 @@ export function setToken(token: string): void {
 }
 
 export function clearToken(): void {
+  refreshController?.abort()
   accessToken = null
   if (refreshTimer) {
     clearTimeout(refreshTimer)
     refreshTimer = null
   }
-  // Multi-user safety: drop every cached React-Query result before the next
-  // user (or anonymous redirect target) can read it. Synchronous, runs
-  // before any navigate()/location.href assignment in the caller.
-  clearQueryClientCache()
+  resetAuthSession()
   if (!suppressBroadcast) {
     authChannel?.postMessage({ type: 'logout' })
   }
@@ -87,32 +92,47 @@ function scheduleRefresh(token: string): void {
 
   if (refreshInMs <= 0) {
     void refreshToken().then(ok => {
-      if (!ok) redirectToLogin()
+      if (!ok && !accessToken) redirectToLogin()
     })
     return
   }
 
   refreshTimer = setTimeout(() => {
     void refreshToken().then(ok => {
-      if (!ok) redirectToLogin()
+      if (!ok && !accessToken) redirectToLogin()
     })
   }, refreshInMs)
 }
 
-/**
- * Refresh the access token via HttpOnly cookie.
- *
- * A failed refresh clears the token and tells other tabs to log out, unless
- * `quiet` is set. The in-flight request is shared, so the first caller's
- * `quiet` setting applies to concurrent callers.
- */
+function waitForRetry(header: string | null, signal: AbortSignal): Promise<void> {
+  const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? '') - Date.now()
+  // Keep the delay in the range supported by setTimeout, even for malformed headers.
+  const ms = Number.isFinite(delay) ? Math.min(2147483647, Math.max(1000, delay)) : 5000
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
+/** Refresh via HttpOnly cookie. Concurrent callers share the first caller's quiet setting. */
 export async function refreshToken(options?: { quiet?: boolean }): Promise<boolean> {
   if (DEV_AUTH) return true
+  if (refreshInFlight && !refreshController?.signal.aborted) return refreshInFlight
 
-  // Deduplicate concurrent refresh calls — only one in-flight at a time
-  if (refreshInFlight) return refreshInFlight
+  const session = authSession
+  const restoring = accessToken === null
+  const accepted = () => accessToken !== null && (restoring || session === authSession)
 
-  refreshInFlight = (async () => {
+  const controller = new AbortController()
+  refreshController = controller
+  const { signal } = controller
+  const rotate = async () => {
+    if (signal.aborted) return null
     const ctrl = new AbortController()
     const timeoutId = setTimeout(() => ctrl.abort(), 10_000)
     try {
@@ -121,22 +141,40 @@ export async function refreshToken(options?: { quiet?: boolean }): Promise<boole
         credentials: 'include',
         signal: ctrl.signal,
       })
-      if (!res.ok) {
-        if (!options?.quiet) clearToken()
-        return false
-      }
-      const data = (await res.json()) as { token: string }
-      setToken(data.token)
-      return true
-    } catch {
-      if (!options?.quiet) clearToken()
-      return false
+      if (res.status === 429) return { retryAfter: res.headers.get('Retry-After') }
+      if (!res.ok) return null
+      const { token } = (await res.json()) as { token?: string }
+      return typeof token === 'string' && token ? { token } : null
     } finally {
       clearTimeout(timeoutId)
+    }
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      while (!signal.aborted) {
+        // Tabs share a single-use cookie. Release the lock before waiting on a 429.
+        const result = navigator.locks ? await navigator.locks.request('skadia-auth-refresh', rotate) : await rotate()
+        if (signal.aborted) return accepted()
+        if (!result) break
+        if (result.token) {
+          setToken(result.token)
+          return accepted()
+        }
+        await waitForRetry(result.retryAfter ?? null, signal)
+      }
+    } catch {
+      // Preserve the usual failed-refresh behavior for network errors.
+    }
+    if (signal.aborted) return accepted()
+    if (!options?.quiet) clearToken()
+    return false
+  })().finally(() => {
+    if (refreshController === controller) {
+      refreshController = null
       refreshInFlight = null
     }
-  })()
-
+  })
   return refreshInFlight
 }
 
@@ -164,7 +202,12 @@ export async function restoreSessionQuietly(): Promise<boolean> {
 }
 
 /** Authenticated fetch wrapper — adds Authorization header, retries once on 401 */
-export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(
+  input: string,
+  init?: RequestInit,
+  options?: { retryAfterRefresh?: boolean },
+): Promise<Response> {
+  const session = authSession
   const token = getToken()
   const headers = new Headers(init?.headers)
   if (token) {
@@ -173,26 +216,23 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
 
   const res = await fetch(input, { ...init, headers, credentials: 'include' })
 
-  // On 401, try refreshing the token.
-  // Only retry on safe/idempotent methods to avoid double-submission (e.g. POST).
+  if (session !== authSession) return new Response(null, { status: 401 })
+  // Replay only idempotent methods or explicitly replayable requests.
   if (res.status === 401 && !DEV_AUTH) {
     const method = (init?.method ?? 'GET').toUpperCase()
     const isIdempotent = method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE'
 
     const refreshed = await refreshToken()
-    if (refreshed && isIdempotent) {
+    if (refreshed && session === authSession && (isIdempotent || options?.retryAfterRefresh)) {
       const retryToken = getToken()
       const retryHeaders = new Headers(init?.headers)
       if (retryToken) {
         retryHeaders.set('Authorization', `Bearer ${retryToken}`)
       }
-      return fetch(input, { ...init, headers: retryHeaders, credentials: 'include' })
+      const retry = await fetch(input, { ...init, headers: retryHeaders, credentials: 'include' })
+      return session === authSession ? retry : new Response(null, { status: 401 })
     }
-    if (!refreshed) {
-      // Refresh failed — redirect to login
-      clearToken()
-      redirectToLogin()
-    }
+    if (!refreshed && !getToken()) redirectToLogin()
     // Non-idempotent: token refreshed for future calls, but return 401 to caller
   }
 
@@ -238,7 +278,7 @@ export function initVisibilityRefresh(): void {
       const isPublicPath = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
       if (!isPublicPath) {
         void tryRestoreSession().then(ok => {
-          if (!ok) redirectToLogin()
+          if (!ok && !accessToken) redirectToLogin()
         })
       }
       return
@@ -251,7 +291,7 @@ export function initVisibilityRefresh(): void {
     // Refresh if the token has expired or will expire within the next 60 seconds
     if (payload.exp - nowSec <= 60) {
       void refreshToken().then(ok => {
-        if (!ok) redirectToLogin()
+        if (!ok && !accessToken) redirectToLogin()
       })
     }
   })

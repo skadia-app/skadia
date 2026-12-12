@@ -121,10 +121,14 @@ describe('multipart data import API', () => {
     const file = new File(['zip'], 'metadata.zip', { type: 'application/zip' })
     await uploadMultipartDataImportPart('job-2', file)
 
-    expect(apiFetchMock).toHaveBeenCalledWith('/api/v1/auth/data-import/job-2/parts/metadata.zip', {
-      method: 'POST',
-      body: file,
-    })
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      '/api/v1/auth/data-import/job-2/parts/metadata.zip',
+      {
+        method: 'POST',
+        body: file,
+      },
+      { retryAfterRefresh: true },
+    )
   })
 
   it('starts and cancels multipart import sessions', async () => {

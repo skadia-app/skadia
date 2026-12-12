@@ -16,7 +16,7 @@ import (
 // Concurrent refresh behavior: If two tabs refresh simultaneously, the first
 // succeeds and the second triggers reuse detection, revoking the entire family.
 // This is the correct security behavior — it prevents stolen-token replay.
-// The frontend deduplicates refresh calls via refreshInFlight (lib/auth.ts).
+// The web client shares concurrent requests and serializes rotation across tabs.
 func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(RefreshCookieName)
 	if err != nil || cookie.Value == "" {
@@ -25,6 +25,22 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tokenHash := HashToken(cookie.Value)
+
+	// Limit the stable family, not the rotating cookie. A 429 must leave the
+	// current token usable so the browser can retry after the bucket refills.
+	if h.RL != nil {
+		family, err := h.DB.ActiveRefreshFamily(r.Context(), tokenHash)
+		if err != nil {
+			slog.Error("check refresh session failed", "error", err)
+			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+			return
+		}
+		if family != "" && !h.RL.Allow("refresh-family:"+family, 1, 60) {
+			w.Header().Set("Retry-After", "1")
+			httputil.WriteJSONNoCache(w, http.StatusTooManyRequests, map[string]string{"error": "too_many_requests"})
+			return
+		}
+	}
 
 	// Atomic rotation: UPDATE ... SET revoked = true WHERE ... AND NOT revoked RETURNING ...
 	userID, familyID, _, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
