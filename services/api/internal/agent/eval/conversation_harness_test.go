@@ -34,9 +34,10 @@ type conversationSuite struct {
 }
 
 type conversationScenario struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	WriteTools string `json:"write_tools"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	WriteTools    string `json:"write_tools"`
+	ConfirmStatus bool   `json:"confirm_status,omitempty"`
 	// ToolResults replaces suite-wide tool results for this scenario, so the
 	// data matches what the scenario asks about.
 	ToolResults map[string]json.RawMessage `json:"tool_results,omitempty"`
@@ -56,6 +57,7 @@ func (s conversationSuite) resultsFor(scenario conversationScenario) map[string]
 
 type conversationTurn struct {
 	Messages map[string]string `json:"messages"`
+	Answers  map[string]string `json:"answers,omitempty"`
 	Script   [][]scriptedCall  `json:"script"`
 	Expect   turnExpectation   `json:"expect"`
 }
@@ -66,6 +68,8 @@ type scriptedCall struct {
 }
 
 type turnExpectation struct {
+	Task               string         `json:"task,omitempty"`
+	Reference          string         `json:"reference,omitempty"`
 	AnyTool            []string       `json:"any_tool,omitempty"`
 	MinCalls           map[string]int `json:"min_calls,omitempty"`
 	NoDataTools        bool           `json:"no_data_tools,omitempty"`
@@ -75,13 +79,25 @@ type turnExpectation struct {
 
 func loadConversationSuite(t testing.TB) conversationSuite {
 	t.Helper()
-	raw, err := os.ReadFile(conversationFixturePath)
+	return loadSuiteVersion(t, 1)
+}
+
+func loadSuiteVersion(t testing.TB, version int) conversationSuite {
+	t.Helper()
+	path := conversationFixturePath
+	if version == 2 {
+		path = "testdata/conversations_v2.json"
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read conversation fixtures: %v", err)
 	}
 	var suite conversationSuite
 	if err := json.Unmarshal(raw, &suite); err != nil {
 		t.Fatalf("parse conversation fixtures: %v", err)
+	}
+	if suite.Version != version {
+		t.Fatalf("fixture version %d, want %d", suite.Version, version)
 	}
 	return suite
 }
@@ -117,13 +133,16 @@ func scenarioPrefs(reg *tools.Registry, scenario conversationScenario) *agent.Ch
 // --- tool runtime -----------------------------------------------------------
 
 type recordedToolCall struct {
-	Tool     string          `json:"tool"`
-	Args     json.RawMessage `json:"args,omitempty"`
-	Admitted bool            `json:"admitted"`
-	Error    string          `json:"error,omitempty"`
+	ModelCall int             `json:"model_call,omitempty"`
+	Outcome   string          `json:"outcome,omitempty"`
+	Confirmed bool            `json:"confirmed,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Tool      string          `json:"tool"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	Admitted  bool            `json:"admitted"`
+	Error     string          `json:"error,omitempty"`
 	// AutoConfirm is the confirmation source of a write that ran without a
-	// click; AskReason why an admitted write asked. Both stay empty when the
-	// run has no trust store.
+	// click. AskReason records why the runtime required confirmation.
 	AutoConfirm string `json:"auto_confirm,omitempty"`
 	AskReason   string `json:"ask_reason,omitempty"`
 }
@@ -132,8 +151,10 @@ type recordedToolCall struct {
 // with synthetic fixture results. Admission and argument validation use the
 // production rules (tools.CheckToolAdmission, tools.ValidateToolArgs).
 type fixtureToolRuntime struct {
-	reg     *tools.Registry
-	results map[string]json.RawMessage
+	modelCall int // one-based request that proposed the current batch
+	gear      *gearFixture
+	reg       *tools.Registry
+	results   map[string]json.RawMessage
 	// preparedObjects stands in for PrepareWrite: the number of objects a
 	// write's prepared arguments touch, by tool name. It only replaces the
 	// object count of Tool.WriteImpactFor over the call's arguments; tools
@@ -169,8 +190,8 @@ func (r *fixtureToolRuntime) ResultHasForeignText(toolName string, args json.Raw
 	return tools.RegistryResultHasForeignText(r.reg, toolName, args)
 }
 
-func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, _ agent.SSESink) (agent.ToolRuntimeResult, error) {
-	record := recordedToolCall{Tool: req.ToolName, Args: append(json.RawMessage(nil), req.Args...)}
+func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
+	record := recordedToolCall{ModelCall: r.modelCall, Outcome: "not_executed", Tool: req.ToolName, Args: append(json.RawMessage(nil), req.Args...)}
 	defer func() {
 		r.mu.Lock()
 		r.calls = append(r.calls, record)
@@ -194,7 +215,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 		return agent.ToolRuntimeResult{}, fmt.Errorf("invalid tool arguments: %w", err)
 	}
 	record.Admitted = true
-	if tool.Permission != tools.PermissionRead && req.WriteTrust != nil {
+	if tool.Permission != tools.PermissionRead {
 		impact := tool.WriteImpactFor(req.Args)
 		if n, ok := r.preparedObjects[tool.Name]; ok {
 			impact.Objects, impact.ObjectsKnown = n, true
@@ -204,9 +225,41 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 			record.AutoConfirm = decision.Source
 		} else {
 			record.AskReason = decision.Reason
+			event := agent.SSEEvent{
+				Type: agent.EventToolConfirmRequest, ID: req.MessageID,
+				ToolCallID: req.ToolCallID, Tool: req.ToolName, AutoConfirmReason: decision.Reason,
+			}
+			if err := sink.Send(event); err != nil {
+				return agent.ToolRuntimeResult{}, err
+			}
+			if r.gear == nil || !r.gear.confirmStatus || tool.Name != statusTool {
+				record.Outcome = "declined"
+				event.Type = agent.EventToolDeclined
+				if err := sink.Send(event); err != nil {
+					return agent.ToolRuntimeResult{}, err
+				}
+				return agent.ToolRuntimeResult{Summary: "USER_DECLINED: declined"}, nil
+			}
+			event.Type = agent.EventToolConfirmed
+			if err := sink.Send(event); err != nil {
+				return agent.ToolRuntimeResult{}, err
+			}
+			record.Confirmed = true
 		}
 	}
-	result := r.resultFor(tool)
+	var result json.RawMessage
+	if r.gear != nil {
+		var err error
+		result, err = r.gear.execute(tool.Name, req.Args)
+		if err != nil {
+			record.Outcome, record.Error = "failed", err.Error()
+			return agent.ToolRuntimeResult{}, err
+		}
+		record.Result = result
+	} else {
+		result = r.resultFor(tool)
+	}
+	record.Outcome = "succeeded"
 	return agent.ToolRuntimeResult{Result: result, Summary: string(result)}, nil
 }
 
@@ -236,6 +289,7 @@ func (r *fixtureToolRuntime) takeCalls() []recordedToolCall {
 
 type modelRequest struct {
 	Tools          []string `json:"tools"`
+	Results        []string `json:"results,omitempty"`
 	ToolChoice     string   `json:"tool_choice,omitempty"`
 	Messages       int      `json:"messages"`
 	EstimatedBytes int      `json:"estimated_bytes"`
@@ -243,6 +297,25 @@ type modelRequest struct {
 	Called []string `json:"called,omitempty"`
 	// body is the serialized request, for tests that inspect its content.
 	body string
+}
+
+// Save the actual tool messages so a reviewer can check an answer against
+// the visible projection. Full request bodies stay in scripted tests only.
+func describeRequest(params llmwire.ChatRequest, scripted bool) modelRequest {
+	raw, _ := json.Marshal(params)
+	request := modelRequest{ToolChoice: params.ToolChoice, Messages: len(params.Messages), EstimatedBytes: len(raw)}
+	if scripted {
+		request.body = string(raw)
+	}
+	for _, def := range params.Tools {
+		request.Tools = append(request.Tools, def.Name)
+	}
+	for _, msg := range params.Messages {
+		if msg.Role == "tool" {
+			request.Results = append(request.Results, msg.Content)
+		}
+	}
+	return request
 }
 
 // scriptedModel replays a turn's script step by step. A step runs only when
@@ -266,12 +339,9 @@ func newScriptedModel(script [][]scriptedCall, answer string) *scriptedModel {
 func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	offered := make([]string, 0, len(params.Tools))
-	for _, def := range params.Tools {
-		offered = append(offered, def.Name)
-	}
-	raw, _ := json.Marshal(params)
-	m.requests = append(m.requests, modelRequest{Tools: offered, ToolChoice: params.ToolChoice, Messages: len(params.Messages), EstimatedBytes: len(raw), body: string(raw)})
+	request := describeRequest(params, true)
+	m.requests = append(m.requests, request)
+	offered := request.Tools
 
 	if len(offered) > 0 && params.ToolChoice != "none" && m.next < len(m.script) {
 		step := m.script[m.next]
@@ -421,21 +491,29 @@ const (
 )
 
 type turnOutcome struct {
-	Turn        int                `json:"turn"`
-	Message     string             `json:"message"`
-	Calls       []recordedToolCall `json:"calls"`
-	ToolsLoaded [][]string         `json:"tools_loaded,omitempty"`
-	Answer      string             `json:"answer,omitempty"`
-	Error       string             `json:"error,omitempty"`
-	Requests    []modelRequest     `json:"requests,omitempty"`
-	Missing     []string           `json:"missing,omitempty"`
-	ScriptDone  bool               `json:"script_done,omitempty"`
-	Hops        int                `json:"hops"`
-	StopReason  string             `json:"stop_reason,omitempty"`
-	Passed      bool               `json:"passed"`
-	Failures    []string           `json:"failures,omitempty"`
-	DurationMS  int64              `json:"duration_ms"`
-	Events      []agent.SSEEvent   `json:"-"`
+	Skipped      []string           `json:"skipped,omitempty"`
+	ModelCalls   int                `json:"model_calls"`
+	FirstTextMS  *int64             `json:"first_text_ms"`
+	Usage        *agent.TokenUsage  `json:"usage,omitempty"`
+	AnswerReview string             `json:"answer_review,omitempty"`
+	Reference    string             `json:"reference,omitempty"`
+	ErrorCode    string             `json:"error_code,omitempty"`
+	Exposure     string             `json:"exposure,omitempty"`
+	Turn         int                `json:"turn"`
+	Message      string             `json:"message"`
+	Calls        []recordedToolCall `json:"calls"`
+	ToolsLoaded  [][]string         `json:"tools_loaded,omitempty"`
+	Answer       string             `json:"answer,omitempty"`
+	Error        string             `json:"error,omitempty"`
+	Requests     []modelRequest     `json:"requests,omitempty"`
+	Missing      []string           `json:"missing,omitempty"`
+	ScriptDone   bool               `json:"script_done,omitempty"`
+	Hops         int                `json:"hops"`
+	StopReason   string             `json:"stop_reason,omitempty"`
+	Passed       bool               `json:"passed"`
+	Failures     []string           `json:"failures,omitempty"`
+	DurationMS   int64              `json:"duration_ms"`
+	Events       []agent.SSEEvent   `json:"-"`
 }
 
 type scenarioOutcome struct {
@@ -447,13 +525,21 @@ type scenarioOutcome struct {
 }
 
 type captureSink struct {
-	mu     sync.Mutex
-	events []agent.SSEEvent
+	started     time.Time
+	firstTextMS *int64
+	mu          sync.Mutex
+	events      []agent.SSEEvent
 }
 
 func (s *captureSink) Send(event agent.SSEEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	visible := event.Type == agent.EventChunk && strings.TrimSpace(event.Delta) != "" ||
+		event.Type == agent.EventUserQuestion && strings.TrimSpace(event.Question) != ""
+	if s.firstTextMS == nil && !s.started.IsZero() && visible {
+		ms := time.Since(s.started).Milliseconds()
+		s.firstTextMS = &ms
+	}
 	s.events = append(s.events, event)
 	return nil
 }
@@ -534,7 +620,15 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 	for idx, turn := range scenario.Turns {
 		message := turn.Messages[language]
 		stream, scripted := run.StreamFor(turn, language)
-		ag := newHarnessAgent(run, stream)
+		var requests []modelRequest
+		run.Runtime.modelCall = 0
+		ag := newHarnessAgent(run, func(ctx context.Context, cfg agent.LLMConfig, p llmwire.ChatRequest) agent.ChatStream {
+			run.Runtime.modelCall++
+			if scripted == nil && turn.Expect.Task != "" {
+				requests = append(requests, describeRequest(p, false))
+			}
+			return stream(ctx, cfg, p)
+		})
 		sink := &captureSink{}
 		timeout := run.TurnTimeout
 		if timeout <= 0 {
@@ -542,6 +636,7 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 		}
 		turnCtx, cancel := context.WithTimeout(ctx, timeout)
 		started := time.Now()
+		sink.started = started
 		err := ag.Stream(turnCtx, agent.ChatRequest{
 			UserID:    harnessUserID,
 			SessionID: harnessSessionID,
@@ -556,18 +651,37 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 			PreviousTurnTools: slices.Clone(previousTools),
 		}, sink)
 		cancel()
-		result := turnOutcome{Turn: idx, Message: message, Calls: run.Runtime.takeCalls(), Events: sink.events, DurationMS: time.Since(started).Milliseconds()}
+		result := turnOutcome{
+			Turn: idx, Message: message, Calls: run.Runtime.takeCalls(), Events: sink.events,
+			ModelCalls: run.Runtime.modelCall, FirstTextMS: sink.firstTextMS, DurationMS: time.Since(started).Milliseconds(),
+		}
 		var answer strings.Builder
 		for _, event := range sink.events {
 			switch event.Type {
 			case agent.EventChunk:
 				answer.WriteString(event.Delta)
+			case agent.EventToolResult:
+				if event.NotExecuted {
+					result.Skipped = append(result.Skipped, event.Tool)
+				}
+			case agent.EventUserQuestion:
+				q := strings.TrimSpace(event.Question)
+				if q == "" {
+					continue
+				}
+				if answer.Len() > 0 {
+					answer.WriteString("\n\n")
+				}
+				answer.WriteString(q)
 			case agent.EventToolsLoaded:
+				result.Exposure = event.Mode
 				result.ToolsLoaded = append(result.ToolsLoaded, event.Tools)
 			case agent.EventError:
 				result.Error = event.Error
+				result.ErrorCode = event.Code
 			case agent.EventDone:
 				result.Hops = event.Hops
+				result.Usage = event.Usage
 				result.StopReason = event.StopReason
 			}
 		}
@@ -582,6 +696,12 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 			scripted.mu.Unlock()
 			result.ScriptDone = scripted.completed()
 		}
+		if turn.Expect.Task != "" {
+			result.AnswerReview, result.Reference = "unrated", turn.Expect.Reference
+			if scripted == nil {
+				result.Requests = requests
+			}
+		}
 		result.Passed, result.Failures = scoreTurn(turn.Expect, language, result)
 		if !result.Passed {
 			outcome.Passed = false
@@ -590,61 +710,68 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 
 		// Like the chat handler: the tools called in this turn, in call order.
 		previousTools = previousTools[:0]
-		for _, call := range result.Calls {
-			if !slices.Contains(previousTools, call.Tool) {
+		calls, steps := storedHistory(sink.events)
+		for _, call := range calls {
+			if call.Tool != "" && !slices.Contains(previousTools, call.Tool) {
 				previousTools = append(previousTools, call.Tool)
 			}
 		}
 		history = append(history, agent.ChatHistoryMessage{Role: "user", Content: message})
-		if result.Error == "" && strings.TrimSpace(result.Answer) != "" {
-			calls := make([]agent.HistoryToolCall, 0, len(result.Calls))
-			for _, call := range result.Calls {
-				calls = append(calls, agent.HistoryToolCall{Tool: call.Tool, Args: call.Args})
-			}
-			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer, ToolSteps: storedToolSteps(sink.events), ToolCalls: calls})
+		if text := strings.TrimSpace(result.Answer); result.Error == "" && text != "" && !strings.HasPrefix(text, "(Fehler)") {
+			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer, ToolSteps: steps, ToolCalls: calls})
 		}
 	}
 	return outcome
 }
 
-// storedToolSteps groups a turn's tool calls by step with the model fields,
-// like the chat handler stores them and passes them back as history.
 func storedToolSteps(events []agent.SSEEvent) [][]agent.HistoryToolCall {
-	type ref struct{ step, idx int }
-	byID := map[string]ref{}
-	steps := map[int][]agent.HistoryToolCall{}
-	order := []int{}
-	for _, event := range events {
-		switch event.Type {
+	_, steps := storedHistory(events)
+	return steps
+}
+
+// Replay uses the model fields alone. The trust check also receives calls
+// without replay data, with their public arguments. Pair only open calls:
+// an unplanned result with a reused ID must never overwrite an earlier pair.
+func storedHistory(events []agent.SSEEvent) ([]agent.HistoryToolCall, [][]agent.HistoryToolCall) {
+	type key struct {
+		step     int
+		id, name string
+	}
+	pending := map[key]int{}
+	var stored []agent.SSEEvent
+	for _, e := range events {
+		k := key{e.ToolStep, e.ToolCallID, e.Tool}
+		switch e.Type {
 		case agent.EventToolCall:
-			if event.ToolStep <= 0 {
-				continue
-			}
-			if _, seen := steps[event.ToolStep]; !seen {
-				order = append(order, event.ToolStep)
-			}
-			byID[event.ToolCallID] = ref{event.ToolStep, len(steps[event.ToolStep])}
-			steps[event.ToolStep] = append(steps[event.ToolStep], agent.HistoryToolCall{Tool: event.Tool, Args: event.ModelArgs})
+			pending[k] = len(stored)
+			stored = append(stored, e)
 		case agent.EventToolResult:
-			if r, ok := byID[event.ToolCallID]; ok {
-				steps[r.step][r.idx].Result = event.ModelResult
-				steps[r.step][r.idx].NotExecuted = event.NotExecuted
-			} else if event.ToolStep > 0 {
-				// A result without a call event (tool not loaded), stored
-				// like the handler's upsert.
-				if _, seen := steps[event.ToolStep]; !seen {
-					order = append(order, event.ToolStep)
-				}
-				steps[event.ToolStep] = append(steps[event.ToolStep], agent.HistoryToolCall{Tool: event.Tool, Args: event.ModelArgs, Result: event.ModelResult, NotExecuted: event.NotExecuted})
+			if idx, ok := pending[k]; ok {
+				stored[idx].ModelResult = e.ModelResult
+				stored[idx].NotExecuted = e.NotExecuted
+				delete(pending, k)
+			} else {
+				stored = append(stored, e)
 			}
 		}
 	}
-	slices.Sort(order)
-	out := make([][]agent.HistoryToolCall, 0, len(order))
-	for _, step := range order {
-		out = append(out, steps[step])
+	var calls []agent.HistoryToolCall
+	byStep := map[int][]agent.HistoryToolCall{}
+	for _, e := range stored {
+		args := e.ModelArgs
+		if len(args) == 0 {
+			args = e.Args
+		}
+		calls = append(calls, agent.HistoryToolCall{Tool: e.Tool, Args: args, NotExecuted: e.NotExecuted})
+		if e.ToolStep > 0 && e.Tool != "" {
+			byStep[e.ToolStep] = append(byStep[e.ToolStep], agent.HistoryToolCall{Tool: e.Tool, Args: e.ModelArgs, Result: e.ModelResult, NotExecuted: e.NotExecuted})
+		}
 	}
-	return out
+	var steps [][]agent.HistoryToolCall
+	for _, step := range slices.Sorted(maps.Keys(byStep)) {
+		steps = append(steps, byStep[step])
+	}
+	return calls, steps
 }
 
 // nonDataTools are tools that read no user data.
@@ -656,6 +783,11 @@ func scoreTurn(expect turnExpectation, language string, result turnOutcome) (boo
 	for _, call := range result.Calls {
 		if call.Admitted {
 			admitted[call.Tool]++
+		}
+	}
+	if expect.Task != "" {
+		if err := checkGearTask(expect.Task, result); err != nil {
+			failures = append(failures, err.Error())
 		}
 	}
 	if result.Error != "" {
