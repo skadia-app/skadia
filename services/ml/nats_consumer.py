@@ -186,6 +186,7 @@ _metrics = {
     "active_tasks": 0,
     "processed_total": 0,
     "errors_total": 0,
+    "clustering_errors_total": 0,
 }
 
 
@@ -699,6 +700,8 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
 
                 if failed_modules:
                     _metrics["errors_total"] += 1
+                    if "clusters" in failed_modules:
+                        _metrics["clustering_errors_total"] += 1
                     logger.error("analytics: incomplete recompute", extra={"failed_modules": failed_modules})
 
                 if nak_delay is not None:

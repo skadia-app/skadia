@@ -83,9 +83,16 @@ async def cluster_activities(conn: asyncpg.Connection, user_id: str) -> list[dic
     Rückgabe: Liste von Cluster-Dicts mit id, label, center, activity_ids.
     Graceful: [] bei weniger als 10 Aktivitäten.
     """
+    # A nested transaction releases a savepoint. Restore the caller's
+    # context on success too, including the insufficient-samples path.
+    nested = conn.is_in_transaction()
     async with conn.transaction():
+        if nested:
+            previous = await conn.fetchval("SELECT current_setting('app.current_user_id', true)")
         await conn.execute("SELECT set_config('app.current_user_id', $1, true)", user_id)
         rows = await conn.fetch(_CLUSTERING_SQL, user_id)
+        if nested:
+            await conn.execute("SELECT set_config('app.current_user_id', $1, true)", previous)
 
     if len(rows) < _MIN_ACTIVITIES:
         logger.debug(

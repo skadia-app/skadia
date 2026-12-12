@@ -18,6 +18,7 @@ import sys
 import time
 import types
 
+import asyncpg
 import pytest
 
 # nats_consumer pulls aioboto3 + nats + sklearn (via analytics) at import-time;
@@ -1089,6 +1090,15 @@ async def test_blank_user_writes_no_data_refused(conn, patch_pool):
     assert data["refusal_reason"] == "no_data"
 
 
+@pytest.mark.asyncio
+async def test_clustering_preserves_outer_user_context(conn: asyncpg.Connection) -> None:
+    caller = await seed_user(conn)
+    subject = await seed_user(conn)
+    await conn.execute("SELECT set_config('app.current_user_id', $1, true)", caller)
+    assert await nats_consumer.cluster_activities(conn, subject) == []
+    assert await conn.fetchval("SELECT current_setting('app.current_user_id')") == caller
+
+
 async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
     """If cluster_activities raises, readiness still gets written."""
     uid = await seed_user(conn)
@@ -1111,6 +1121,7 @@ async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
     assert json.loads(cached) == [{"id": 42}]
     after = nats_consumer.get_metrics()
     assert after["errors_total"] == before["errors_total"] + 1
+    assert after["clustering_errors_total"] == before["clustering_errors_total"] + 1
     assert after["processed_total"] == before["processed_total"]
     assert msg.acked == 1
 
