@@ -333,7 +333,7 @@ services:
     # Pin a -legacycpu tag so Martin runs on CPUs without AVX2 (the default
     # Martin 2.0 image fails with SIGILL on older x86_64 hosts). CI enforces
     # the -legacycpu tag suffix.
-    image: ghcr.io/maplibre/martin:2.0.0-legacycpu@sha256:08226a6ee0468326b87cc36ae61587085280d86f537741ff9fa85469459610dc
+    image: ghcr.io/maplibre/martin:2.1.0-legacycpu@sha256:aa7a0a175aa17e82ddac2c194b85bda3fb03fcff60973c9b8a14611b84ea6fa0
     profiles: ["full-local-data"]
     command: --config /config/config.yaml
     restart: unless-stopped
