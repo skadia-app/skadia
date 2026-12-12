@@ -123,7 +123,7 @@ func TestStage1SystemModifierTagBlockSyncsCommuteIndoorAndEBike(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, nil)
+		false, true, nil, true, nil)
 
 	ctx := context.Background()
 	var (
@@ -216,7 +216,7 @@ func TestStage1SystemModifierTagBlockRollsBackOnInjectedFault(t *testing.T) {
 	}
 
 	RunStage1(context.Background(), db, userID, activityID, data,
-		nil, false, true, nil, true, nil)
+		false, true, nil, true, nil)
 
 	ctx := context.Background()
 	var (

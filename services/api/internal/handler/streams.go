@@ -3,6 +3,7 @@ package handler
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -36,7 +37,7 @@ func (h *Handler) GetStreams(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activity, activityID, ok := h.requireActivity(w, r, userID)
 	if !ok {
 		return
 	}
@@ -53,7 +54,26 @@ func (h *Handler) GetStreams(w http.ResponseWriter, r *http.Request) {
 		// check (value_check.derived_fields).
 		streams, _, err = h.DB.GetEffectiveStreams(r.Context(), activityID)
 	case "stored":
-		streams, err = h.DB.GetStreams(r.Context(), activityID)
+		// A fusion preview reads the same ordered sources as the merge.
+		ids := []string{activityID}
+		if activity.SportType == "multisport" {
+			ids, err = h.DB.GetFusionTrackIDs(r.Context(), userID, activityID)
+		}
+		for _, id := range ids {
+			var points []model.StreamResponse
+			points, err = h.DB.GetStreams(r.Context(), id)
+			if err != nil {
+				break
+			}
+			if len(ids) == 1 {
+				streams = points
+			} else {
+				streams = append(streams, points...)
+			}
+		}
+		if len(ids) > 1 {
+			slices.SortStableFunc(streams, func(a, b model.StreamResponse) int { return a.Time.Compare(b.Time) })
+		}
 	default:
 		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "values must be effective or stored", "invalid_values", r.URL.Path)
 		return

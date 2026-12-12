@@ -183,16 +183,8 @@ func matchEdgesViaGraph(
 // matchEdgesViaPostGIS queries osm_ways for the nearest way per coordinate and
 // extracts surface/sac/mtb from the text columns using EncodeOSMTags + Decode*.
 //
-// This is a slow fallback (~100 ms for a typical segment): used only when no
-// graph tile covers the region.  Each coordinate triggers a lateral nearest-
-// neighbour query bounded by a 20 m bbox expand to keep the scan bounded.
-//
-// Known limitation: the osm_ways geography index was dropped in Migration
-// 000194 (6.6 GB unused), so the query uses the standard geometry index.  For
-// dense regions the geometry-KNN is still fast (< 2 ms per point).
-//
-// If no osm_ways rows exist at all (OSM data not yet imported), every query
-// returns no rows → empty sample slice → coverage 0 → caller returns an error.
+// A single query runs a bounded nearest-neighbour lookup per point. Missing
+// matches reduce coverage. Repeated coordinates retain their original weight.
 func matchEdgesViaPostGIS(
 	ctx context.Context,
 	db *database.DB,
@@ -207,35 +199,39 @@ func matchEdgesViaPostGIS(
 	// no explicit maxDistM guard is needed here.
 	const bboxExpand = 0.0002
 
+	lngs, lats := make([]float64, len(coords)), make([]float64, len(coords))
+	for i, point := range coords {
+		lngs[i], lats[i] = point[0], point[1]
+	}
+	rows, err := db.Pool.Query(ctx, `
+		WITH points AS (
+			SELECT idx, ST_SetSRID(ST_MakePoint(lng, lat), 4326) AS pt
+			FROM unnest($1::float8[], $2::float8[]) WITH ORDINALITY AS p(lng, lat, idx)
+		)
+		SELECT COALESCE(w.surface, ''), COALESCE(w.sac_scale, ''),
+		       COALESCE(w.mtb_scale, ''), COALESCE(w.length_m, 0)
+		FROM points p
+		CROSS JOIN LATERAL (
+			SELECT surface, sac_scale, mtb_scale, length_m
+			FROM osm_ways
+			WHERE highway IS NOT NULL AND highway != 'construction'
+			  AND geom && ST_Expand(p.pt, $3)
+			ORDER BY geom <-> p.pt
+			LIMIT 1
+		) w
+		ORDER BY p.idx`, lngs, lats, bboxExpand)
+	if err != nil {
+		return nil, 0, fmt.Errorf("match segment coordinates: %w", err)
+	}
+	defer rows.Close()
+
 	var samples []edgeSample
-	var matchedCount int
-
-	for _, coord := range coords {
-		// coord = orb.Point{lng, lat}
-		lng, lat := coord[0], coord[1]
-
+	for rows.Next() {
 		var surface, sacScale, mtbScale string
 		var lengthM float64
-		err := db.Pool.QueryRow(ctx, `
-			SELECT
-				COALESCE(surface, ''),
-				COALESCE(sac_scale, ''),
-				COALESCE(mtb_scale, ''),
-				COALESCE(length_m, 0)
-			FROM osm_ways
-			WHERE highway IS NOT NULL
-			  AND highway != 'construction'
-			  AND geom && ST_Expand(ST_SetSRID(ST_MakePoint($1, $2), 4326), $3)
-			ORDER BY geom <-> ST_SetSRID(ST_MakePoint($1, $2), 4326)
-			LIMIT 1
-		`, lng, lat, bboxExpand).Scan(&surface, &sacScale, &mtbScale, &lengthM)
-		if err != nil {
-			// pgx returns pgx.ErrNoRows when no way is within the bbox — treat as offroad.
-			continue
+		if err := rows.Scan(&surface, &sacScale, &mtbScale, &lengthM); err != nil {
+			return nil, 0, fmt.Errorf("scan segment way: %w", err)
 		}
-
-		matchedCount++
-
 		// Convert string tags → numeric IDs via the same encoding path as the tile builder.
 		tags1 := graph.EncodeOSMTags(&graph.RawTags{
 			Surface:  surface,
@@ -250,7 +246,10 @@ func matchEdgesViaPostGIS(
 		})
 	}
 
-	coverage := float64(matchedCount) / float64(len(coords))
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("read segment ways: %w", err)
+	}
+	coverage := float64(len(samples)) / float64(len(coords))
 	return samples, coverage, nil
 }
 

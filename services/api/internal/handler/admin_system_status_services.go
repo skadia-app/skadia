@@ -30,7 +30,6 @@ var expectedNATSCoreQueues = []expectedNATSQueue{
 }
 
 var expectedNATSMLQueues = []expectedNATSQueue{
-	{stream: "stage2", subject: "skadia.stage2.high", consumers: []string{"ml-stage2-high", "ml-stage2-normal", "ml-stage2-low"}},
 	{stream: "document", subject: "skadia.document.uploaded", consumers: []string{"ml-document-processor"}},
 	{stream: "analytics", subject: "skadia.analytics.invalidate", consumers: []string{"ml-analytics-invalidate"}},
 }

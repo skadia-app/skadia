@@ -851,7 +851,8 @@ func (db *DB) SetRecordingGroupSportType(ctx context.Context, groupID string, tu
 }
 
 // SetRecordingGroupSportTypeTx updates a group's sport tuple and propagates the
-// explicit user decision to its member activities in the same transaction.
+// explicit user decision to standalone member activities in the same transaction.
+// A multisport container and its individual legs retain their own sport types.
 // The sport tuple and the indoor/virtual flags are check inputs of the
 // members' totals, so a tuple that sets any of them queues a re-check of the
 // members in tx; the caller calls StartQueuedRecompute after the commit.
@@ -901,7 +902,9 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 		 JOIN recording_groups rg ON rg.id = rgm.group_id
 		 WHERE rgm.group_id = $1
 		   AND rgm.activity_id = a.id
-		   AND rg.user_id = a.user_id`,
+		   AND rg.user_id = a.user_id
+		   AND a.sport_type <> 'multisport'
+		   AND a.parent_id IS NULL`,
 		groupID, sportTypeArg, tuple.SubType, tuple.IsElectric, tuple.IsIndoor, tuple.IsVirtual,
 	)
 	if err != nil {

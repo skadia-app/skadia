@@ -1,4 +1,4 @@
-import { apiFetch, getToken, refreshToken } from '@/lib/auth'
+import { apiFetch } from '@/lib/auth'
 import { API_BASE } from '@/api/client'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
@@ -698,21 +698,7 @@ export async function createMultipartDataImport(manifest: unknown): Promise<Mult
 
 export async function uploadMultipartDataImportPart(jobId: string, file: File): Promise<{ status: string }> {
   const path = `/api/v1/auth/data-import/${jobId}/parts/${encodeURIComponent(file.name)}`
-  let res = await apiFetch(path, {
-    method: 'POST',
-    body: file,
-  })
-  if (res.status === 401 && (await refreshToken())) {
-    const headers = new Headers()
-    const token = getToken()
-    if (token) headers.set('Authorization', `Bearer ${token}`)
-    res = await fetch(path, {
-      method: 'POST',
-      body: file,
-      headers,
-      credentials: 'include',
-    })
-  }
+  const res = await apiFetch(path, { method: 'POST', body: file }, { retryAfterRefresh: true })
   if (!res.ok) {
     const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Multipart import part upload failed')

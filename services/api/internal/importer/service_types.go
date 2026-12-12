@@ -7,6 +7,7 @@ type ImportMetadata struct {
 	GarminActivityID int64
 	StravaActivityID int64
 	KomootTourID     int64
+	RecordingTitle   string           // Optional title of the whole multisport recording.
 	SourcePlatform   string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
 	ParentID         string           // non-empty for multisport child activities
 	ConflictStrategy ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
@@ -17,6 +18,7 @@ type ActivityResult struct {
 	ActivityID            string
 	Status                string   // "created" | "enriched" | "replaced" | "skipped"
 	PlatformIDsBackfilled []string // e.g. ["strava_activity_id"]
+	ResumeStorage         bool     // The original failed to link on the first attempt.
 	PostProcessRequired   bool     // true when imported child data must be written for this result
 }
 

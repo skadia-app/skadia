@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Place search now offers online results on request. Each user can opt in and choose when to send a search. On upgrade, operators who want local search only should set `SKADIA_GEOSEARCH_ONLINE_URL=off` before recreating the API service. An empty value selects the built-in public endpoint.
+
 - Administrators manage map data, elevation data and routing data per area in the new admin settings tab `Daten` (Data). `Region hinzufügen` offers the region catalogue with several regions at once; per area the administrator chooses which functions the server provides (map data, elevation data, route planning with BRouter, route planning with suggestions, surroundings data for the landscape layers) and, as an expert option, which map categories are imported. Before anything starts, a preview shows the steps, the download size, the space on every drive, the database growth and the expected duration, with a note when the figures are only a rough estimate. The server applies the change in the background, shows the state of every area and function, continues after a restart, and offers `Aktualisieren`, `Neu laden`, `Neu importieren`, `Abgeleitete Daten neu bauen`, `Erneut versuchen`, `Abbrechen` and `Entfernen` per area. Space problems and other warnings that need a decision are shown before the start and can be overridden once with `Trotzdem starten`.
 - Existing installations are taken over automatically: the regions, map files, elevation cells, routing segments and tiles that are already on the server become areas on the first start of an instance that runs scheduled jobs and has all geodata volumes mounted. Until then the tab shows a notice and areas cannot be changed.
 - Every signed-in user sees under `Einstellungen` > `Karte & Geodaten` which areas the server provides and for which functions (analysis, route planning).
@@ -60,7 +62,21 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The environment variable `RECONCILE_INITIAL_DELAY_SECONDS` is no longer read. The first run of the analysis comparison follows within two minutes after the server starts; the interval is still set with `RECONCILE_TICK_INTERVAL_HOURS`.
 - The database-side cleanup jobs for repeated-request keys (`pg_cron`) are removed; the server cleans these keys itself on every installation.
 
+### Security
+
+- A pending request stops when the signed-in account changes during session renewal.
+- Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices. Before upgrading, review enabled accounts and move any files you want to keep out of their hot folders. The startup scan also runs in admin-only mode and removes successfully imported files.
+
 ### Fixed
+
+- Reloading pages in several tabs no longer signs you out when session renewal is temporarily rate limited. A temporary service outage allows another attempt, and an incorrect device clock no longer causes repeated session renewals. Administrator settings changes are recorded even if the request ends early.
+- Activity details keep both training effects together and show complete equipment names. The navigation menu adapts to the available width, and collection member search shows a translated prompt.
+- New FIT imports keep distinct sport profiles separate and distinguish recording devices when an exporter reuses a serial number. Recomputing a previously combined activity preserves its totals.
+- If a new import stops before processing finishes, importing the same file again resumes the unfinished work. Import history reports failures. The hot folder keeps the source file when processing fails. Reprocessing an individual multisport leg reads its session from the shared original.
+- Multisport recordings contribute the tracks of their individual legs to a fusion. Undoing the fusion keeps those legs together.
+- Targeted GPS corrections preserve high-frequency samples outside the edited intervals when the recorded points can be matched unambiguously.
+- Analytics status works when messaging is unavailable. Activity clustering now uses the configured or detected maximum heart rate, with an age-based estimate when available, and system status no longer expects a retired processing queue.
+- Map enrichment skips disabled coverage writes and updates route memberships only when they change. Track matching batches nearby-way queries.
 
 - Jobs left over from a stopped server no longer stay marked as running forever and no longer block new map jobs; they are ended automatically once their server instance is gone.
 - Restarting one server instance no longer ends the database sessions or jobs of other instances or command-line runs.

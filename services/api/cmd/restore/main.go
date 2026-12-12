@@ -644,6 +644,18 @@ func restoreOne(
 	var activityID string
 
 	if match != nil {
+		// A standalone export may match a leg by GPS. The restore path has
+		// no session context and cannot finish another pending import.
+		stored, err := db.GetActivity(ctx, match.ExistingActivityID)
+		if err != nil {
+			return "", "", err
+		}
+		if stored == nil || stored.UserID != userID {
+			return "", "", fmt.Errorf("duplicate no longer available")
+		}
+		if stored.ParentID != nil || stored.SportType == "multisport" || stored.ImportPendingHash != nil {
+			return "SKIP (recording managed by activity import)", stored.ID, nil
+		}
 		switch strategy {
 		case importer.StrategySkip:
 			return fmt.Sprintf("SKIP (duplicate, id=%s, confidence=%s)", match.ExistingActivityID, match.Confidence), match.ExistingActivityID, nil

@@ -2,8 +2,10 @@ package event
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 )
@@ -29,12 +31,12 @@ type ActivityUploadedEvent struct {
 
 type streamManager interface {
 	StreamInfo(stream string, opts ...natsgo.JSOpt) (*natsgo.StreamInfo, error)
+	UpdateStream(cfg *natsgo.StreamConfig, opts ...natsgo.JSOpt) (*natsgo.StreamInfo, error)
 	AddStream(cfg *natsgo.StreamConfig, opts ...natsgo.JSOpt) (*natsgo.StreamInfo, error)
 }
 
 var requiredStreams = []natsgo.StreamConfig{
 	{Name: "activity", Subjects: []string{"skadia.activity.>"}, Storage: natsgo.FileStorage},
-	{Name: "stage2", Subjects: []string{"skadia.stage2.>"}, Storage: natsgo.FileStorage},
 	{Name: "document", Subjects: []string{"skadia.document.>"}, Storage: natsgo.FileStorage},
 	{Name: "analytics", Subjects: []string{"skadia.analytics.>"}, Storage: natsgo.FileStorage},
 	{Name: "photo", Subjects: []string{"skadia.photo.>"}, Storage: natsgo.FileStorage},
@@ -52,6 +54,30 @@ func ensureRequiredStreams(js streamManager) {
 	}
 }
 
+// Let the retired queue drain by age. Leave shared streams, live consumers
+// and operator-defined retention policies alone. Even the oldest message
+// gets a grace period for rolling upgrades and rollbacks.
+func expireRetiredStage2(js streamManager) {
+	info, err := js.StreamInfo("stage2")
+	if err != nil {
+		if !errors.Is(err, natsgo.ErrStreamNotFound) {
+			slog.Warn("inspect retired stage2 stream", "error", err)
+		}
+		return
+	}
+	cfg := info.Config
+	if info.State.Consumers != 0 || cfg.MaxAge != 0 || len(cfg.Subjects) != 1 || cfg.Subjects[0] != "skadia.stage2.>" || cfg.Mirror != nil || len(cfg.Sources) != 0 {
+		return
+	}
+	cfg.MaxAge = 30 * 24 * time.Hour
+	if !info.State.FirstTime.IsZero() {
+		cfg.MaxAge += max(0, time.Since(info.State.FirstTime))
+	}
+	if _, err := js.UpdateStream(&cfg); err != nil {
+		slog.Warn("set retired stage2 stream expiry", "error", err)
+	}
+}
+
 func NewPublisher(natsURL string) (*Publisher, error) {
 	nc, err := natsgo.Connect(natsURL)
 	if err != nil {
@@ -65,6 +91,7 @@ func NewPublisher(natsURL string) (*Publisher, error) {
 	}
 
 	ensureRequiredStreams(js)
+	expireRetiredStage2(js)
 
 	slog.Info("NATS publisher connected", "url", natsURL)
 	return &Publisher{nc: nc, js: js}, nil
@@ -85,35 +112,6 @@ func (p *Publisher) PublishActivityUploaded(event ActivityUploadedEvent) error {
 		"subject", "skadia.activity.uploaded",
 		"activity_id", event.ActivityID,
 	)
-	return nil
-}
-
-// Stage2ReadyEvent is emitted after Stage 1 enrichment completes,
-// signalling the ML service to begin Stage 2 processing.
-//
-// EnabledModules lists the Stage-2 module names that should run.
-// An empty (nil) slice means every module is enabled — the ML service
-// applies that as its default for backwards compatibility.
-// When one or more modules are disabled in the user's enrichment settings
-// only the remaining module names are included in this slice.
-type Stage2ReadyEvent struct {
-	ActivityID     string   `json:"activity_id"`
-	UserID         string   `json:"user_id"`
-	EnabledModules []string `json:"enabled_modules,omitempty"`
-}
-
-func (p *Publisher) PublishStage2Ready(event Stage2ReadyEvent) error {
-	data, err := json.Marshal(event)
-	if err != nil {
-		return fmt.Errorf("marshal stage2 event: %w", err)
-	}
-
-	for _, subject := range []string{"skadia.stage2.high"} {
-		if _, err = p.js.Publish(subject, data); err != nil {
-			return fmt.Errorf("publish stage2 event to %s: %w", subject, err)
-		}
-		slog.Info("event published", "subject", subject, "activity_id", event.ActivityID)
-	}
 	return nil
 }
 
@@ -164,12 +162,6 @@ type AnalyticsInvalidator interface {
 // activity-uploaded events. *Publisher implements it.
 type ActivityUploadedPublisher interface {
 	PublishActivityUploaded(ActivityUploadedEvent) error
-}
-
-// Stage2ReadyPublisher is the segregated interface for publishing
-// stage-2-ready events. *Publisher implements it.
-type Stage2ReadyPublisher interface {
-	PublishStage2Ready(Stage2ReadyEvent) error
 }
 
 // DocumentUploadedPublisher is the segregated interface for publishing

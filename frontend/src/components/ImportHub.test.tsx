@@ -10,7 +10,7 @@ import ImportHub, { getImportHubAcceptAttr, ImportUploadPanel, isIOSPlatform } f
 
 const mocks = vi.hoisted(() => ({
   fetchImportQueueCount: vi.fn<() => Promise<number>>(),
-  getShadowFSSettings: vi.fn<() => Promise<{ hotfolder_enabled: boolean }>>(),
+  getHotfolderSettings: vi.fn<() => Promise<{ hotfolder_active: boolean }>>(),
   apiUpload: vi.fn(),
 }))
 
@@ -23,7 +23,7 @@ vi.mock('@/api/importQueue', async () => {
 })
 
 vi.mock('@/api/settings', () => ({
-  getShadowFSSettings: mocks.getShadowFSSettings,
+  getHotfolderSettings: mocks.getHotfolderSettings,
 }))
 
 vi.mock('@/api/client', async () => {
@@ -72,7 +72,7 @@ describe('ImportHub', () => {
     vi.clearAllMocks()
     mocks.apiUpload.mockReset()
     mocks.fetchImportQueueCount.mockResolvedValue(0)
-    mocks.getShadowFSSettings.mockResolvedValue({ hotfolder_enabled: false })
+    mocks.getHotfolderSettings.mockResolvedValue({ hotfolder_active: false })
     mocks.apiUpload.mockResolvedValue({ activity: { id: 'act-1' } })
   })
 

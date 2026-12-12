@@ -14,6 +14,7 @@ import {
   type ChatMessage,
 } from '@/api/chat'
 import { getToken, refreshToken, clearToken, redirectToLogin } from '@/lib/auth'
+import { authSession } from '@/lib/authSession'
 import { API_BASE } from '@/api/client'
 import ChatMessageList, { type StreamMessage } from '@/components/chat/ChatMessageList'
 import ChatInput from '@/components/chat/ChatInput'
@@ -287,6 +288,7 @@ export default function ChatPage() {
       }
 
       try {
+        const requestSession = authSession
         const token = getToken()
         const headers: Record<string, string> = { 'Content-Type': 'application/json' }
         if (token) headers['Authorization'] = `Bearer ${token}`
@@ -301,8 +303,8 @@ export default function ChatPage() {
 
         // Handle 401 with token refresh
         if (response.status === 401) {
-          const refreshed = await refreshToken()
-          if (refreshed) {
+          const refreshed = requestSession === authSession && (await refreshToken())
+          if (refreshed && requestSession === authSession) {
             const newToken = getToken()
             const retryHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
             if (newToken) retryHeaders['Authorization'] = `Bearer ${newToken}`
@@ -317,8 +319,10 @@ export default function ChatPage() {
             removeOptimisticUserMessage()
             setIsStreaming(false)
             setThinking(null)
-            clearToken()
-            redirectToLogin()
+            if (!getToken()) {
+              clearToken()
+              redirectToLogin()
+            }
             return
           }
         }

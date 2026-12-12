@@ -4,7 +4,7 @@ import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { apiUpload } from '@/api/client'
-import { getShadowFSSettings } from '@/api/settings'
+import { getHotfolderSettings } from '@/api/settings'
 import { fetchImportQueueCount, type MediaUploadResult, type MediaUploadResultItem } from '@/api/importQueue'
 import {
   classifyUploadError,
@@ -951,7 +951,6 @@ export default function ImportHub() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
-  const [hotfolderEnabled, setHotfolderEnabled] = useState<boolean | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Queue count badge
@@ -964,14 +963,13 @@ export default function ImportHub() {
 
   const { uploadState, setUploadState, handleFiles } = useImportHubUpload(refetchQueueCount)
 
-  // Load hotfolder status when popover opens
-  useEffect(() => {
-    if (open && hotfolderEnabled === null) {
-      getShadowFSSettings()
-        .then(s => setHotfolderEnabled(s?.hotfolder_enabled ?? false))
-        .catch(() => setHotfolderEnabled(false))
-    }
-  }, [open, hotfolderEnabled])
+  const hotfolder = useQuery({
+    queryKey: ['hotfolder-settings'],
+    queryFn: getHotfolderSettings,
+    enabled: open,
+    retry: false,
+  })
+  const hotfolderEnabled = hotfolder.isPending ? null : !!hotfolder.data?.hotfolder_active
 
   // Close on click outside
   useEffect(() => {

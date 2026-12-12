@@ -197,7 +197,7 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 		return err
 	}
 	if existing == nil {
-		return nil // deleted meanwhile: nothing to replace
+		return fmt.Errorf("activity no longer exists")
 	}
 	if err := db.UpdateEnrichmentFields(ctx, existingID, buildReplaceFields(existing, newData)); err != nil {
 		return err
@@ -207,6 +207,7 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if err := db.SetReplacedFileIdentity(ctx, existingID, newData.FileHash, newData.FileFormat, newData.OriginalName); err != nil {
 		return err
 	}
+	newData.ImportPendingHash = newData.FileHash
 	// The stored format may still describe the previously stored original
 	// until post-processing links the new one, so the default origins of
 	// the new values follow the replacing file's own format.

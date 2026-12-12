@@ -2,13 +2,16 @@
 
 import asyncio
 import logging
+from pathlib import Path
 
+import asyncpg
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
 logger = logging.getLogger(__name__)
 
+_CLUSTERING_SQL = Path(__file__).with_suffix(".sql").read_text(encoding="utf-8")
 _MIN_ACTIVITIES = 10
 _DEFAULT_LOCALE = "de"
 _SUPPORTED_LOCALES = {"de", "en", "fr", "es", "it"}
@@ -68,21 +71,7 @@ def _normalize_locale(locale: str | None) -> str:
     return _DEFAULT_LOCALE
 
 
-async def _fetch_user_locale(conn, user_id: str) -> str:
-    try:
-        row = await conn.fetchrow(
-            "SELECT locale FROM users WHERE id = $1::uuid",
-            user_id,
-        )
-    except Exception as e:
-        logger.warning("cluster_activities: locale query failed for user %s: %s", user_id, e)
-        return _DEFAULT_LOCALE
-    if row is None:
-        return _DEFAULT_LOCALE
-    return _normalize_locale(row["locale"])
-
-
-async def cluster_activities(conn, user_id: str) -> list:
+async def cluster_activities(conn: asyncpg.Connection, user_id: str) -> list[dict]:
     """Gruppiert Aktivitäten in 3–6 Cluster via KMeans.
 
     Features (alle normalisiert):
@@ -94,29 +83,17 @@ async def cluster_activities(conn, user_id: str) -> list:
     Rückgabe: Liste von Cluster-Dicts mit id, label, center, activity_ids.
     Graceful: [] bei weniger als 10 Aktivitäten.
     """
-    try:
-        rows = await conn.fetch(
-            """
-            SELECT
-                a.id,
-                COALESCE(a.elapsed_time_s, 0)                   AS elapsed_s,
-                COALESCE(a.avg_heart_rate, 0)                   AS avg_hr,
-                COALESCE(u.effective_max_hr, 190)               AS max_hr,
-                COALESCE(a.elevation_gain_m, 0)                 AS elevation_m,
-                COALESCE(a.avg_power_w, 0)                      AS power_w
-            FROM activities a
-            LEFT JOIN user_profiles u ON u.user_id = a.user_id
-            WHERE a.user_id = $1
-              AND a.elapsed_time_s IS NOT NULL
-              AND a.elapsed_time_s > 0
-            ORDER BY a.started_at DESC
-            LIMIT 2000
-            """,
-            user_id,
-        )
-    except Exception as e:
-        logger.error("cluster_activities: DB query failed for user %s: %s", user_id, e)
-        return []
+    # A nested transaction releases a savepoint. Restore the caller's
+    # context on success too, including the insufficient-samples path.
+    nested = conn.is_in_transaction()
+    previous: str | None = None
+    async with conn.transaction():
+        if nested:
+            previous = await conn.fetchval("SELECT current_setting('app.current_user_id', true)")
+        await conn.execute("SELECT set_config('app.current_user_id', $1, true)", user_id)
+        rows = await conn.fetch(_CLUSTERING_SQL, user_id)
+        if nested:
+            await conn.execute("SELECT set_config('app.current_user_id', $1, true)", previous)
 
     if len(rows) < _MIN_ACTIVITIES:
         logger.debug(
@@ -126,7 +103,7 @@ async def cluster_activities(conn, user_id: str) -> list:
         )
         return []
 
-    locale = await _fetch_user_locale(conn, user_id)
+    locale = _normalize_locale(rows[0]["locale"])
     ids = [str(r["id"]) for r in rows]
 
     def safe_float(v) -> float:
@@ -156,13 +133,9 @@ async def cluster_activities(conn, user_id: str) -> list:
 
     k = min(6, max(3, len(rows) // 50))
 
-    try:
-        kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
-        # CPU-bound; keep it off the event loop.
-        labels = await asyncio.to_thread(kmeans.fit_predict, features_scaled)
-    except Exception as e:
-        logger.error("cluster_activities: KMeans failed for user %s: %s", user_id, e)
-        return []
+    kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
+    # CPU-bound; keep it off the event loop. Failures must not clear a valid cache.
+    labels = await asyncio.to_thread(kmeans.fit_predict, features_scaled)
 
     # Cluster-Center in Original-Skala zurückrechnen
     centers_original = scaler.inverse_transform(kmeans.cluster_centers_)

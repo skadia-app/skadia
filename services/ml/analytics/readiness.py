@@ -111,8 +111,8 @@ async def _load_user_timezone(conn, user_id: str) -> str:
 
 async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
     """Today's RMSSD, normalized against 60-day baseline (Z-score → 0..100)."""
-    # Today's value: prefer health_snapshots.rmssd_ms (max measured_at_utc::date = today),
-    # fallback health_hrv_night_values.
+    # Prefer the latest snapshot on the user's local day. Convert each
+    # midnight separately so the range also covers 23- and 25-hour days.
     today_row = await conn.fetchrow(
         """
         SELECT rmssd_ms,
@@ -120,7 +120,8 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
           FROM health_snapshots
          WHERE user_id = $1::uuid
            AND rmssd_ms IS NOT NULL
-           AND measured_at_utc::date = (NOW() AT TIME ZONE $2)::date
+           AND measured_at_utc >= date_trunc('day', NOW(), $2)
+           AND measured_at_utc < (((NOW() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)
          ORDER BY measured_at_utc DESC
          LIMIT 1
         """,
@@ -134,7 +135,8 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
                    EXTRACT(EPOCH FROM (NOW() - ts)) / 3600.0 AS age_h
               FROM health_hrv_night_values
              WHERE user_id = $1::uuid
-               AND ts::date = (NOW() AT TIME ZONE $2)::date
+               AND ts >= date_trunc('day', NOW(), $2)
+               AND ts < (((NOW() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)
              ORDER BY ts DESC
              LIMIT 1
             """,
@@ -175,8 +177,8 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
                    AVG(rmssd_ms) AS rmssd
               FROM health_hrv_night_values
              WHERE user_id = $1::uuid
-               AND ts >= ((NOW() AT TIME ZONE $2)::date - INTERVAL '60 days')
-               AND ts::date < (NOW() AT TIME ZONE $2)::date
+               AND ts >= (((NOW() AT TIME ZONE $2)::date - 60)::timestamp AT TIME ZONE $2)
+               AND ts < date_trunc('day', NOW(), $2)
              GROUP BY day, source_type
             UNION ALL
             SELECT (measured_at_utc AT TIME ZONE $2)::date AS day,
@@ -185,8 +187,8 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
               FROM health_snapshots
              WHERE user_id = $1::uuid
                AND rmssd_ms IS NOT NULL
-               AND measured_at_utc >= ((NOW() AT TIME ZONE $2)::date - INTERVAL '60 days')
-               AND (measured_at_utc AT TIME ZONE $2)::date < (NOW() AT TIME ZONE $2)::date
+               AND measured_at_utc >= (((NOW() AT TIME ZONE $2)::date - 60)::timestamp AT TIME ZONE $2)
+               AND measured_at_utc < date_trunc('day', NOW(), $2)
              GROUP BY day, source_type
         )
         SELECT AVG(rmssd) AS mean,
@@ -804,13 +806,13 @@ async def _hrv_baseline_days_geq(conn, user_id: str, days: int, user_tz: str) ->
             SELECT (ts AT TIME ZONE $3)::date AS day
               FROM health_hrv_night_values
              WHERE user_id = $1::uuid
-               AND ts >= ((NOW() AT TIME ZONE $3)::date - ($2::int || ' days')::interval)
+               AND ts >= (((NOW() AT TIME ZONE $3)::date - $2::int)::timestamp AT TIME ZONE $3)
             UNION
             SELECT (measured_at_utc AT TIME ZONE $3)::date AS day
               FROM health_snapshots
              WHERE user_id = $1::uuid
                AND rmssd_ms IS NOT NULL
-               AND measured_at_utc >= ((NOW() AT TIME ZONE $3)::date - ($2::int || ' days')::interval)
+               AND measured_at_utc >= (((NOW() AT TIME ZONE $3)::date - $2::int)::timestamp AT TIME ZONE $3)
         ) d
         """,
         user_id,

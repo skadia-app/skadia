@@ -218,8 +218,9 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 
 - **Enabled by default:**
   - **Historical weather enrichment** queries Open-Meteo with activity start coordinates and timestamps on import (disable per user in Settings).
-  - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles; interactive place search on the map queries OpenStreetMap Nominatim when used.
+  - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles.
   - **Password breach check** sends a k-anonymity SHA-1 prefix to Have I Been Pwned during account registration and admin user creation.
+- **Place search** uses local data by default. Once a user enables online search, they can request online results for individual searches. The server sends the search text, result limit, supported language (if available) and optional reference coordinates rounded to one decimal place to `https://photon.komoot.io/api`. Operators can set `SKADIA_GEOSEARCH_ONLINE_URL` to a custom search endpoint or `off` to disable online place search for everyone. An invalid URL disables online search. This setting is independent of reverse geocoding on import.
 - **Opt-in only (disabled until configured):** External reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
 
 ---
@@ -256,6 +257,16 @@ Back up your data before upgrades:
 - **PostgreSQL:** Do not copy `${SKADIA_DATA_ROOT}/postgres` while PostgreSQL is running (this can produce a corrupted backup). Stop the stack first (`./scripts/compose.sh stop`) before a filesystem backup, or take a logical dump while running (`./scripts/compose.sh exec -T postgres pg_dump -U skadia skadia > backup.sql`).
 - **Files & config:** Back up `${SKADIA_DATA_ROOT}/library`, `${SKADIA_DATA_ROOT}/exports` and `${SKADIA_DATA_ROOT}/imports` (unless backed by S3), and `.env` / secret files.
 - **Migrations:** Schema up-migrations run automatically when the API container starts. Down-migration SQL files are manual recovery documentation only.
+
+**Before restarting with hot folders enabled**, review the saved settings for each account and move files you want to keep out of watched directories. The first scan includes existing files. This also applies in admin-only mode, where administrators control the saved choices. A successful import removes the input file. To pause imports during the upgrade, disable hot folders on every instance first.
+
+On installations with several API instances, use shared storage for watched directories and a common database with session-level advisory locks. Give each incoming file a distinct name within its account. The active indicator reflects the responding instance. Other instances normally pick up settings changes within a minute.
+
+Migration 436 records unfinished imports. Complete interrupted imports before rolling back. A rollback removes the markers needed to resume them.
+
+Allow time for database locks during map index changes, particularly if rebuilding indexes during a rollback. Existing map data remains in place. If repeated updates have left significant unused space, check available disk space and rewrite large tables during a separate maintenance window. A new map import replaces old land-use rows.
+
+The retired processing queue no longer receives new messages. Its old messages expire automatically on standard streams without consumers. Review retained consumers or custom stream settings separately before removing old messages.
 
 To update an existing installation (after backing up):
 

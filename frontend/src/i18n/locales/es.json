@@ -10,6 +10,7 @@
     "confirm": "Confirmar",
     "cancel": "Cancelar",
     "retry": "Intentar de nuevo",
+    "sessionUnavailable": "No se pudo comprobar la sesión. Inténtalo de nuevo.",
     "sessionChecking": "Comprobando sesión...",
     "viewLoadError": "Error al cargar esta vista",
     "delete": "Eliminar",
@@ -121,6 +122,7 @@
     "imports": "Imports",
     "workshop": "Taller",
     "settings": "Ajustes",
+    "more": "Más",
     "toggleColorScheme": "Cambiar tema"
   },
   "importHub": {
@@ -1275,6 +1277,7 @@
       "unknownCode": "Estado desconocido",
       "cancelled": "Cancelado"
     },
+    "multisportFailed": "Error al recalcular la actividad multideporte. Pasos afectados: {{count}}.",
     "notification": {
       "subjectWithEntity": "{{label}} - {{entity}}",
       "completed": "{{subject}} completado",
@@ -2763,8 +2766,10 @@
     "trimpTitle": "Edwards TRIMP - minutos de carga ponderados por zona (estándar: 1,2,3,4,5)",
     "intensityFactor": "Intensity Factor",
     "trainingLoad": "Carga de entrenamiento",
-    "anaerobicTrainingEffect": "TE anaeróbico",
-    "anaerobicTrainingEffectTitle": "Efecto de entrenamiento anaeróbico",
+    "trainingEffect": "Training Effect",
+    "aerobicTrainingEffect": "Aeróbico",
+    "anaerobicTrainingEffect": "Anaeróbico",
+    "anaerobicTrainingEffectTitle": "Training Effect anaeróbico",
     "avgSpo2Title": "Saturación media de oxígeno",
     "avgMotorPower": "Potencia media del motor",
     "maxMotorPower": "Potencia máx. del motor",
@@ -4030,6 +4035,9 @@
     "totalDuration": "Duración total",
     "totalDistance": "Distancia total",
     "elevationGain": "Desnivel positivo",
+    "efficiencyFactor": "EF",
+    "aerobicDecoupling": "Deriva Pw:Hr",
+    "rpe": "RPE",
     "variability": "Variabilidad",
     "feel": "Sensación",
     "titles": {
@@ -4038,7 +4046,7 @@
       "aerobicDecoupling": "Aerobic Decoupling Pw:Hr. <5% = buena resistencia",
       "feel": "Bienestar subjetivo durante el Training",
       "rpe": "Esfuerzo subjetivo (RPE 1-10, desde dispositivo Garmin)",
-      "trainingEffect": "Aerobic Training Effect (Garmin Firstbeat, 1-5)"
+      "trainingEffect": "Training Effect aeróbico (Garmin Firstbeat, 1-5)"
     },
     "overview": {
       "metrics": "Métricas",
@@ -5253,6 +5261,9 @@
       "phashBackfillStarted": "Backfill de pHash iniciado",
       "phashBackfillQueued": "{{count}} fotos se procesarán — progreso visible en el indicador del header",
       "phashBackfillFailed": "No se pudo iniciar el backfill",
+      "hotfolderManaged": "Solo un administrador puede cambiar este ajuste.",
+      "hotfolderLoadFailed": "No se pudieron cargar los ajustes de la carpeta supervisada.",
+      "hotfolderSaveFailed": "No se pudieron guardar los ajustes de la carpeta supervisada.",
       "hotfolderTitle": "Carpeta vigilada"
     },
     "photo": {

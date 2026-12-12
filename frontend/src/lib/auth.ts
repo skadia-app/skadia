@@ -3,11 +3,21 @@
 // Cross-tab sync via BroadcastChannel ensures all tabs share the same token
 // without persisting it to storage.
 
-import { clearQueryClientCache } from './queryClient'
+import { withRefreshLock } from './refreshLock'
+import { authSession, resetAuthSession } from './authSession'
 
 let accessToken: string | null = null
+let refreshAt: number | null = null
+let unavailable = false
+let retryNotBefore = 0
+
+export function sessionTemporarilyUnavailable(): boolean {
+  return unavailable
+}
+
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 let refreshInFlight: Promise<boolean> | null = null
+let refreshController: AbortController | null = null
 let authChannel: BroadcastChannel | null = null
 let suppressBroadcast = false
 
@@ -32,23 +42,36 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string): void {
+  acceptToken(token)
+}
+
+function acceptToken(token: string, sharedDeadline?: number | null, source?: AbortController): void {
+  const previous = accessToken
+  const subject = parseJwtPayload(token)?.sub
+  if (source !== refreshController) refreshController?.abort()
+  unavailable = false
+  retryNotBefore = 0
   accessToken = token
-  scheduleRefresh(token)
+  if (previous !== token && (!previous || !subject || parseJwtPayload(previous)?.sub !== subject)) {
+    resetAuthSession()
+  }
+  scheduleRefresh(token, sharedDeadline)
   if (!suppressBroadcast) {
-    authChannel?.postMessage({ type: 'token-update', token })
+    authChannel?.postMessage({ type: 'token-update', token, refreshAt })
   }
 }
 
 export function clearToken(): void {
+  refreshController?.abort()
+  refreshAt = null
+  unavailable = false
+  retryNotBefore = 0
   accessToken = null
   if (refreshTimer) {
     clearTimeout(refreshTimer)
     refreshTimer = null
   }
-  // Multi-user safety: drop every cached React-Query result before the next
-  // user (or anonymous redirect target) can read it. Synchronous, runs
-  // before any navigate()/location.href assignment in the caller.
-  clearQueryClientCache()
+  resetAuthSession()
   if (!suppressBroadcast) {
     authChannel?.postMessage({ type: 'logout' })
   }
@@ -63,56 +86,74 @@ export function isDevAuth(): boolean {
 }
 
 /** Parse JWT payload without verification (for expiry check) */
-function parseJwtPayload(token: string): { exp?: number; sub?: string } | null {
+function parseJwtPayload(token: string): { exp?: number; iat?: number; sub?: string } | null {
   try {
     const parts = token.split('.')
     if (parts.length !== 3) return null
     const payload = atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))
-    return JSON.parse(payload) as { exp?: number; sub?: string }
+    return JSON.parse(payload) as { exp?: number; iat?: number; sub?: string }
   } catch {
     return null
   }
 }
 
-/** Schedule a silent token refresh 60s before expiry */
-function scheduleRefresh(token: string): void {
+function renewSession(): void {
+  void refreshToken().then(ok => {
+    if (!ok && !accessToken && !unavailable) redirectToLogin()
+  })
+}
+
+function scheduleRefresh(token: string, sharedDeadline?: number | null): void {
   if (refreshTimer) clearTimeout(refreshTimer)
+  refreshAt = null
   if (DEV_AUTH) return
 
   const payload = parseJwtPayload(token)
   if (!payload?.exp) return
 
-  const nowSec = Math.floor(Date.now() / 1000)
-  const refreshInMs = (payload.exp - nowSec - 60) * 1000
-
-  if (refreshInMs <= 0) {
-    void refreshToken().then(ok => {
-      if (!ok) redirectToLogin()
-    })
-    return
-  }
-
-  refreshTimer = setTimeout(() => {
-    void refreshToken().then(ok => {
-      if (!ok) redirectToLogin()
-    })
-  }, refreshInMs)
+  // Freshly issued tokens carry server timestamps. Use their lifetime so a
+  // fast client clock cannot immediately trigger another rotation. Other
+  // tabs inherit the deadline instead of starting the lifetime over.
+  const now = Date.now()
+  const lifetime = payload.exp - (payload.iat ?? now / 1000)
+  const deadline = now + Math.max(1000, (lifetime - 60) * 1000)
+  refreshAt = typeof sharedDeadline === 'number' ? Math.min(sharedDeadline, deadline) : deadline
+  refreshTimer = setTimeout(renewSession, Math.max(1000, refreshAt - now))
 }
 
-/**
- * Refresh the access token via HttpOnly cookie.
- *
- * A failed refresh clears the token and tells other tabs to log out, unless
- * `quiet` is set. The in-flight request is shared, so the first caller's
- * `quiet` setting applies to concurrent callers.
- */
+function retryDelay(header: string | null): number {
+  const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? '') - Date.now()
+  // Keep the delay in the range supported by setTimeout, even for malformed headers.
+  return Number.isFinite(delay) ? Math.min(2147483647, Math.max(1000, delay)) : 5000
+}
+
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
+/** Refresh via HttpOnly cookie. Concurrent callers share the first caller's quiet setting. */
 export async function refreshToken(options?: { quiet?: boolean }): Promise<boolean> {
   if (DEV_AUTH) return true
+  if (refreshInFlight && !refreshController?.signal.aborted) return refreshInFlight
 
-  // Deduplicate concurrent refresh calls — only one in-flight at a time
-  if (refreshInFlight) return refreshInFlight
+  if (Date.now() < retryNotBefore) return false
+  const session = authSession
+  const restoring = accessToken === null
+  const accepted = () => accessToken !== null && (restoring || session === authSession)
 
-  refreshInFlight = (async () => {
+  const controller = new AbortController()
+  refreshController = controller
+  const { signal } = controller
+  const rotate = async () => {
+    if (signal.aborted) return null
     const ctrl = new AbortController()
     const timeoutId = setTimeout(() => ctrl.abort(), 10_000)
     try {
@@ -121,22 +162,58 @@ export async function refreshToken(options?: { quiet?: boolean }): Promise<boole
         credentials: 'include',
         signal: ctrl.signal,
       })
-      if (!res.ok) {
-        if (!options?.quiet) clearToken()
-        return false
-      }
-      const data = (await res.json()) as { token: string }
-      setToken(data.token)
-      return true
+      if (res.status === 429 || res.status >= 500) return { retryAfter: res.headers.get('Retry-After') }
+      if (!res.ok) return null
+      const { token } = (await res.json()) as { token?: string }
+      return typeof token === 'string' && token ? { token } : null
     } catch {
-      if (!options?.quiet) clearToken()
-      return false
+      return { retryAfter: null }
     } finally {
       clearTimeout(timeoutId)
+    }
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      for (let attempt = 0; !signal.aborted; attempt++) {
+        // Tabs share a single-use cookie. Release the lock before waiting on a 429.
+        const result = await withRefreshLock(signal, rotate)
+        if (signal.aborted) return accepted()
+        if (!result) {
+          unavailable = false
+          if (!options?.quiet) clearToken()
+          return false
+        }
+        if (result.token) {
+          acceptToken(result.token, undefined, controller)
+          return accepted()
+        }
+        const delay = retryDelay(result.retryAfter ?? null)
+        // Do not block a protected page for an entire maintenance window.
+        if (attempt >= 2 || delay > 15_000) {
+          if (result.retryAfter) retryNotBefore = Date.now() + delay
+          break
+        }
+        await waitForRetry(delay, signal)
+      }
+    } catch {
+      // A browser coordination failure does not invalidate the session.
+    }
+    if (signal.aborted) return accepted()
+    unavailable = true
+    if (accessToken) {
+      if (refreshTimer) clearTimeout(refreshTimer)
+      const delay = Math.max(60_000, retryNotBefore - Date.now())
+      refreshAt = Date.now() + delay
+      refreshTimer = setTimeout(renewSession, delay)
+    }
+    return false
+  })().finally(() => {
+    if (refreshController === controller) {
+      refreshController = null
       refreshInFlight = null
     }
-  })()
-
+  })
   return refreshInFlight
 }
 
@@ -164,7 +241,12 @@ export async function restoreSessionQuietly(): Promise<boolean> {
 }
 
 /** Authenticated fetch wrapper — adds Authorization header, retries once on 401 */
-export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(
+  input: string,
+  init?: RequestInit,
+  options?: { retryAfterRefresh?: boolean },
+): Promise<Response> {
+  const session = authSession
   const token = getToken()
   const headers = new Headers(init?.headers)
   if (token) {
@@ -173,26 +255,23 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
 
   const res = await fetch(input, { ...init, headers, credentials: 'include' })
 
-  // On 401, try refreshing the token.
-  // Only retry on safe/idempotent methods to avoid double-submission (e.g. POST).
+  if (session !== authSession) return new Response(null, { status: 401 })
+  // Replay only idempotent methods or explicitly replayable requests.
   if (res.status === 401 && !DEV_AUTH) {
     const method = (init?.method ?? 'GET').toUpperCase()
     const isIdempotent = method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE'
 
     const refreshed = await refreshToken()
-    if (refreshed && isIdempotent) {
+    if (refreshed && session === authSession && (isIdempotent || options?.retryAfterRefresh)) {
       const retryToken = getToken()
       const retryHeaders = new Headers(init?.headers)
       if (retryToken) {
         retryHeaders.set('Authorization', `Bearer ${retryToken}`)
       }
-      return fetch(input, { ...init, headers: retryHeaders, credentials: 'include' })
+      const retry = await fetch(input, { ...init, headers: retryHeaders, credentials: 'include' })
+      return session === authSession ? retry : new Response(null, { status: 401 })
     }
-    if (!refreshed) {
-      // Refresh failed — redirect to login
-      clearToken()
-      redirectToLogin()
-    }
+    if (!refreshed && !getToken()) redirectToLogin()
     // Non-idempotent: token refreshed for future calls, but return 401 to caller
   }
 
@@ -238,22 +317,13 @@ export function initVisibilityRefresh(): void {
       const isPublicPath = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
       if (!isPublicPath) {
         void tryRestoreSession().then(ok => {
-          if (!ok) redirectToLogin()
+          if (!ok && !accessToken && !unavailable) redirectToLogin()
         })
       }
       return
     }
 
-    const payload = parseJwtPayload(token)
-    if (!payload?.exp) return
-
-    const nowSec = Math.floor(Date.now() / 1000)
-    // Refresh if the token has expired or will expire within the next 60 seconds
-    if (payload.exp - nowSec <= 60) {
-      void refreshToken().then(ok => {
-        if (!ok) redirectToLogin()
-      })
-    }
+    if (refreshAt !== null && Date.now() >= refreshAt) renewSession()
   })
 }
 
@@ -280,9 +350,16 @@ export function initAuthSync(): void {
     if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
 
     if (msg.type === 'token-update' && typeof msg.token === 'string') {
-      // Another tab got a fresh token (login or refresh) — accept it
+      // A reply to another tab's startup probe is also broadcast to us.
+      // Replaying the same or an older token must not cancel an active
+      // rotation, shorten Retry-After or restart an expired lifetime.
+      if (msg.token === accessToken || (typeof msg.refreshAt === 'number' && msg.refreshAt <= Date.now())) return
+      const next = parseJwtPayload(msg.token)
+      const current = accessToken ? parseJwtPayload(accessToken) : null
+      if (current?.iat && next?.iat && next.iat < current.iat) return
+      if (msg.reply && (accessToken || unavailable || Date.now() < retryNotBefore)) return
       suppressBroadcast = true
-      setToken(msg.token)
+      acceptToken(msg.token, msg.refreshAt)
       suppressBroadcast = false
     } else if (msg.type === 'logout') {
       // Another tab logged out — clear local state and redirect
@@ -294,8 +371,8 @@ export function initAuthSync(): void {
     } else if (msg.type === 'token-request') {
       // Another tab (e.g., after F5 reload) is asking for the current token
       const token = getToken()
-      if (token) {
-        authChannel?.postMessage({ type: 'token-update', token })
+      if (token && !unavailable && !refreshInFlight && refreshAt !== null && refreshAt > Date.now()) {
+        authChannel?.postMessage({ type: 'token-update', token, refreshAt, reply: true })
       }
     }
   }

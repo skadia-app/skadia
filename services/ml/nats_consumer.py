@@ -26,7 +26,6 @@ from enrichment.document_vlm import (
     process_document,
 )
 from enrichment.user_files import download_user_file
-from progress import publish_progress
 from s3_client import s3_client_kwargs
 
 logger = logging.getLogger(__name__)
@@ -187,6 +186,7 @@ _metrics = {
     "active_tasks": 0,
     "processed_total": 0,
     "errors_total": 0,
+    "clustering_errors_total": 0,
 }
 
 
@@ -410,115 +410,6 @@ async def _decode_or_ack(msg, label: str) -> "dict | None":
         logger.error("Invalid %s payload: %s", label, msg.data)
         await msg.ack()
         return None
-
-
-# Mapping of NATS subjects to enrichment functions.
-# Lift detection was removed in Phase 7 — moved to Go pipeline (RunStreamEnrichment).
-HIGH_PRIORITY_STEPS: list = []
-
-NORMAL_PRIORITY_STEPS = []
-
-LOW_PRIORITY_STEPS = []
-
-
-async def _process_message(msg, steps: list, nc: nats.NATS) -> None:
-    """Process a single NATS message with the given enrichment steps."""
-    data = await _decode_or_ack(msg, "message")
-    if data is None:
-        return
-
-    activity_id = data.get("activity_id", "")
-    user_id = data.get("user_id", "")
-    if not activity_id or not user_id:
-        logger.error("Missing activity_id or user_id in message")
-        await msg.ack()
-        return
-
-    valid_activity_id = _valid_uuid(activity_id)
-    valid_user_id = _valid_uuid(user_id)
-    if not valid_activity_id or not valid_user_id:
-        logger.warning(
-            "Invalid UUID in NATS message: activity_id=%s user_id=%s",
-            activity_id,
-            user_id,
-        )
-        await msg.ack()
-        return
-    activity_id = valid_activity_id
-    user_id = valid_user_id
-
-    # enabled_modules: empty list (or missing) means all modules run.
-    # Non-empty list means only the listed modules run (backwards-compatible).
-    enabled_modules: list[str] = data.get("enabled_modules") or []
-
-    sem = _user_semaphores[user_id]
-    async with sem:
-        with _track_active():
-            try:
-                pool = await get_pool()
-                for step_name, step_fn in steps:
-                    if enabled_modules and step_name not in enabled_modules:
-                        logger.info(
-                            "Skipping module %s for activity %s: not in enabled_modules %s",
-                            step_name,
-                            activity_id,
-                            enabled_modules,
-                        )
-                        continue
-                    try:
-                        await publish_progress(nc, activity_id, step_name, "running", user_id=user_id)
-                        await step_fn(pool, activity_id, user_id)
-                        await publish_progress(nc, activity_id, step_name, "done", user_id=user_id)
-                    except Exception as e:
-                        logger.error(
-                            "Enrichment step %s failed for activity %s: %s",
-                            step_name,
-                            activity_id,
-                            e,
-                        )
-                        try:
-                            await publish_progress(nc, activity_id, step_name, "error", str(e), user_id=user_id)
-                        except Exception as pub_err:
-                            logger.warning(
-                                "Failed to publish error progress for activity %s step %s: %s",
-                                activity_id,
-                                step_name,
-                                pub_err,
-                            )
-                        # Continue with remaining steps even if one fails
-
-                await msg.ack()
-                _metrics["processed_total"] += 1
-            except Exception as e:
-                logger.error("Fatal error processing activity %s: %s", activity_id, e)
-                _metrics["errors_total"] += 1
-
-                if _should_give_up(msg):
-                    logger.error(
-                        "Max retries (%d) reached for activity %s, giving up",
-                        MAX_RETRIES,
-                        activity_id,
-                    )
-                    await msg.ack()
-                    # Log to error table
-                    try:
-                        pool = await get_pool()
-                        async with pool.acquire() as conn:
-                            await conn.execute(
-                                """
-                                INSERT INTO enrichment_errors
-                                    (activity_id, module, error_message)
-                                VALUES ($1, 'stage2', $2)
-                                ON CONFLICT DO NOTHING
-                                """,
-                                activity_id,
-                                str(e),
-                            )
-                    except Exception:
-                        # Best-effort audit insert; never fail message ack on error-table write failure.
-                        pass
-                else:
-                    await msg.nak()
 
 
 async def _process_document_message(msg, nc: nats.NATS) -> None:
@@ -779,6 +670,7 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
                     # lock; redelivery after 2 s lets the lock-holder finish).
                     nak_delay: int | None = None
 
+                    failed_modules: list[str] = []
                     for cache_key, module_fn, self_writes in modules:
                         try:
                             if self_writes:
@@ -798,13 +690,19 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
                                 await _upsert_analytics_cache(conn, user_id, cache_key, result)
                             logger.debug("analytics: computed %s for user %s", cache_key, user_id)
                         except Exception as e:
-                            # Fehler dieses Moduls loggen, andere weiterlaufen lassen
+                            failed_modules.append(cache_key)
                             logger.error(
                                 "analytics: module %r failed for user %s: %s",
                                 cache_key,
                                 user_id,
                                 e,
                             )
+
+                if failed_modules:
+                    _metrics["errors_total"] += 1
+                    if "clusters" in failed_modules:
+                        _metrics["clustering_errors_total"] += 1
+                    logger.error("analytics: incomplete recompute", extra={"failed_modules": failed_modules})
 
                 if nak_delay is not None:
                     logger.debug(
@@ -816,6 +714,8 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
                     return
 
                 await msg.ack()
+                if failed_modules:
+                    return
                 _metrics["processed_total"] += 1
                 logger.info("analytics: recomputed all modules for user %s", user_id)
             except Exception as e:
@@ -1157,31 +1057,6 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
     """
     js = nc.jetstream()
     tasks: list[asyncio.Task] = []
-
-    # --- Stage 2 enrichment (3 priority queues) ---
-    await _ensure_stream(js, "stage2", ["skadia.stage2.>"])
-
-    for subject, durable, steps, name in [
-        ("skadia.stage2.high", "ml-stage2-high", HIGH_PRIORITY_STEPS, "stage2-high"),
-        ("skadia.stage2.normal", "ml-stage2-normal", NORMAL_PRIORITY_STEPS, "stage2-normal"),
-        ("skadia.stage2.low", "ml-stage2-low", LOW_PRIORITY_STEPS, "stage2-low"),
-    ]:
-        if not steps:
-            continue
-        sub = await js.pull_subscribe(
-            subject,
-            durable=durable,
-            config=ConsumerConfig(
-                deliver_policy=DeliverPolicy.ALL,
-                ack_policy=AckPolicy.EXPLICIT,
-                max_deliver=MAX_RETRIES,
-            ),
-        )
-
-        def handler(msg, s=steps):
-            return _process_message(msg, s, nc)
-
-        tasks.append(asyncio.create_task(_pull_loop(sub, handler, name)))
 
     # --- Document processing ---
     await _ensure_stream(js, "document", ["skadia.document.>"])

@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // sidecarActivity stores a JSON source file and an activity row of the given
@@ -119,5 +122,39 @@ func TestReprocessSidecarStreamScopesKeepChildRows(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("sensor rows = %d, want 1 kept", n)
+	}
+}
+
+func TestReprocessSidecarAfterStreamEnrichment(t *testing.T) {
+	for format, original := range map[string]string{"manual": manualSidecarJSON, "strava_csv": csvSidecarOldJSON} {
+		t.Run(format, func(t *testing.T) {
+			f := newSportFlowFixture(t)
+			id := f.sidecarActivity(t, format, []byte(original), "garmin_activity_id = 123456")
+			svc := importer.NewService(f.h.DB, nil, nil)
+			defer svc.Close()
+			ctx := t.Context()
+			start := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+			data := &model.ActivityData{
+				FileHash: "track-export", FileFormat: "fit", SportType: "cycling", StartedAt: start,
+				ElapsedTimeS: 3600, DistanceM: 6000,
+				Streams: []model.StreamPoint{{Time: start, HeartRate: new(int16(130))}, {Time: start.Add(time.Minute), HeartRate: new(int16(150))}},
+			}
+			got, err := svc.ProcessActivity(ctx, f.userID, data, nil, importer.ImportMetadata{GarminActivityID: 123456, ConflictStrategy: importer.StrategyEnrichMissing})
+			if err != nil || got.ActivityID != id || !got.ShouldPostProcess() {
+				t.Fatalf("enrichment = %+v, %v", got, err)
+			}
+			if err := svc.PostProcess(ctx, f.userID, id, data, "", "fit", "track.fit"); err != nil {
+				t.Fatal(err)
+			}
+			f.reprocess(t, id, "metrics", "streams", "sensors", "details")
+			a, err := f.h.DB.GetActivity(ctx, id)
+			if err != nil || a.OriginalFileFormat == nil || *a.OriginalFileFormat != format || a.DistanceM == nil || *a.DistanceM != 5000 {
+				t.Fatalf("lost original or sidecar totals: %v", err)
+			}
+			points, err := f.h.DB.GetStreams(ctx, id)
+			if err != nil || len(points) != 2 || points[1].HeartRate == nil || *points[1].HeartRate != 150 {
+				t.Fatalf("enriched streams changed: %d points, %v", len(points), err)
+			}
+		})
 	}
 }

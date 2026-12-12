@@ -1,6 +1,12 @@
 package database
 
-import "github.com/skadia-app/skadia/services/api/internal/osm"
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
+)
 
 // Advisory lock IDs for pg_advisory_xact_lock and, where noted, the
 // session-level pg_try_advisory_lock.
@@ -49,3 +55,10 @@ const (
 	// which defines the value because it cannot import this package).
 	LockOSMRequiredIndexes int64 = osm.OSMRequiredIndexesLockKey
 )
+
+// TryAcquireHotfolderFileLock coordinates replicas even when their mount
+// paths differ. The caller must release the claim when acquired is true.
+func (db *DB) TryAcquireHotfolderFileLock(ctx context.Context, userID, filename string) (unlock func(), acquired bool, err error) {
+	sum := sha256.Sum256([]byte("hotfolder:" + userID + ":" + filename))
+	return db.tryAcquireSessionAdvisoryLock(ctx, int64(binary.BigEndian.Uint64(sum[:8])), "hotfolder file")
+}

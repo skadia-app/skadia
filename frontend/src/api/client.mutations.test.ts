@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, apiClient, apiUpload, throwOnApiResponse } from '@/api/client'
-import { apiFetch, clearToken, setToken } from '@/lib/auth'
+import { ApiError, apiClient, apiUpload, getCachedETag, storeETagForPath, throwOnApiResponse } from '@/api/client'
+import { apiFetch, clearToken, getToken, setToken } from '@/lib/auth'
+import { queryClient } from '@/lib/queryClient'
+
+function sessionToken(sub: string, iat: number) {
+  return `header.${btoa(JSON.stringify({ sub, iat }))}.signature`
+}
+const oldToken = sessionToken('test', 1)
+const newToken = sessionToken('test', 2)
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers)
@@ -77,13 +84,13 @@ describe('throwOnApiResponse', () => {
   })
 
   it('does not retry non-idempotent POST after a 401 apiFetch response', async () => {
-    setToken('old-token')
+    setToken(oldToken)
     const calls: Array<{ url: string; init?: RequestInit }> = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       calls.push({ url, init })
       if (url.endsWith('/auth/refresh')) {
-        return jsonResponse({ token: 'new-token' }, { status: 200 })
+        return jsonResponse({ token: newToken }, { status: 200 })
       }
       return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
     })
@@ -98,13 +105,13 @@ describe('throwOnApiResponse', () => {
   })
 
   it('does not retry non-idempotent POST after a 401 apiClient response', async () => {
-    setToken('old-token')
+    setToken(oldToken)
     const calls: Array<{ url: string; init?: RequestInit }> = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       calls.push({ url, init })
       if (url.endsWith('/auth/refresh')) {
-        return jsonResponse({ token: 'new-token' }, { status: 200 })
+        return jsonResponse({ token: newToken }, { status: 200 })
       }
       return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
     })
@@ -117,13 +124,13 @@ describe('throwOnApiResponse', () => {
   })
 
   it('does not retry upload POST after a 401 response', async () => {
-    setToken('old-token')
+    setToken(oldToken)
     const calls: Array<{ url: string; init?: RequestInit }> = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       calls.push({ url, init })
       if (url.endsWith('/auth/refresh')) {
-        return jsonResponse({ token: 'new-token' }, { status: 200 })
+        return jsonResponse({ token: newToken }, { status: 200 })
       }
       return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
     })
@@ -138,12 +145,12 @@ describe('throwOnApiResponse', () => {
   })
 
   it('retries an upload once after a token refresh when it carries an idempotency key', async () => {
-    setToken('old-token')
+    setToken(oldToken)
     const uploadCalls: Array<{ headers: Record<string, string> }> = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.endsWith('/auth/refresh')) {
-        return jsonResponse({ token: 'new-token' }, { status: 200 })
+        return jsonResponse({ token: newToken }, { status: 200 })
       }
       uploadCalls.push({ headers: init?.headers as Record<string, string> })
       if (uploadCalls.length === 1) return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
@@ -159,17 +166,17 @@ describe('throwOnApiResponse', () => {
     expect(uploadCalls).toHaveLength(2)
     expect(uploadCalls[0].headers['Idempotency-Key']).toBe('key-1')
     expect(uploadCalls[1].headers['Idempotency-Key']).toBe('key-1')
-    expect(uploadCalls[0].headers.Authorization).toBe('Bearer old-token')
-    expect(uploadCalls[1].headers.Authorization).toBe('Bearer new-token')
+    expect(uploadCalls[0].headers.Authorization).toBe(`Bearer ${oldToken}`)
+    expect(uploadCalls[1].headers.Authorization).toBe(`Bearer ${newToken}`)
   })
 
   it('gives up after a second 401 on a retried upload', async () => {
-    setToken('old-token')
+    setToken(oldToken)
     let uploadCalls = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.endsWith('/auth/refresh')) {
-        return jsonResponse({ token: 'new-token' }, { status: 200 })
+        return jsonResponse({ token: newToken }, { status: 200 })
       }
       uploadCalls += 1
       return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
@@ -184,13 +191,13 @@ describe('throwOnApiResponse', () => {
   })
 
   it('handles empty 204 responses after an idempotent retry', async () => {
-    setToken('old-token')
+    setToken(oldToken)
     const calls: Array<{ url: string; init?: RequestInit }> = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       calls.push({ url, init })
       if (url.endsWith('/auth/refresh')) {
-        return jsonResponse({ token: 'new-token' }, { status: 200 })
+        return jsonResponse({ token: newToken }, { status: 200 })
       }
       if (calls.filter(call => call.url.endsWith('/import-queue/q1')).length === 1) {
         return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
@@ -211,5 +218,77 @@ describe('throwOnApiResponse', () => {
     await expect(apiClient('https://evil.example/api/v1/me')).rejects.toMatchObject({ status: 400 })
     await expect(apiClient('//evil.example/api/v1/me')).rejects.toMatchObject({ status: 400 })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('account switches during requests', () => {
+  const accountA = sessionToken('account-a', 1)
+  const accountB = sessionToken('account-b', 1)
+  const path = '/settings/hotfolder'
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('does not retry mutations or an upload as the account that signs in during a 429', async () => {
+    vi.useFakeTimers()
+    setToken(accountA)
+    queryClient.setQueryData(['account-data'], 'old data')
+    storeETagForPath(path, '"old"')
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async input =>
+        String(input).endsWith('/auth/refresh')
+          ? new Response(null, { status: 429, headers: { 'Retry-After': '4' } })
+          : new Response(null, { status: 401 }),
+      )
+    const operations = Promise.allSettled([
+      apiClient(path, { method: 'PUT', body: { hotfolder_enabled: true } }),
+      apiClient('/replayable', { method: 'POST', retryAfterRefresh: true }),
+      apiUpload('/upload', new FormData(), { idempotencyKey: 'test' }),
+      throwOnApiResponse(apiFetch('/api/v1/item', { method: 'DELETE' })),
+    ])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(request).toHaveBeenCalledTimes(5)
+    setToken(accountB)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect((await operations).every(r => r.status === 'rejected')).toBe(true)
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(getToken()).toBe(accountB)
+    expect(queryClient.getQueryData(['account-data'])).toBeUndefined()
+    expect(getCachedETag(path)).toBeUndefined()
+  })
+
+  it('does not replay a request when refresh itself returns a different account', async () => {
+    setToken(accountA)
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ token: accountB }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await expect(apiClient(path, { method: 'DELETE' })).rejects.toMatchObject({ status: 401 })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(getToken()).toBe(accountB)
+  })
+
+  it('ignores a late 401 after another account has signed in', async () => {
+    setToken(accountA)
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }))
+    const pending = apiClient(path, { method: 'PUT' })
+    setToken(accountB)
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBe(accountB)
+  })
+
+  it('does not resurrect a pending mutation after logout and login to the same account', async () => {
+    setToken(accountA)
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }))
+    const pending = apiClient(path, { method: 'PUT' })
+    clearToken()
+    setToken(accountA)
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBe(accountA)
   })
 })

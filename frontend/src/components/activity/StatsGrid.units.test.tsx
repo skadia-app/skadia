@@ -47,6 +47,36 @@ describe('StatsGrid unit preferences', () => {
     await i18n.changeLanguage('en')
   })
 
+  it.each([
+    [2.4, 1.6],
+    [0, null],
+    [null, 1.6],
+    [null, null],
+  ])('groups available training effects including zero (%s, %s)', (aerobic, anaerobic) => {
+    render(
+      <StatsGrid activity={activity({ aerobic_training_effect: aerobic, anaerobic_training_effect: anaerobic })} />,
+    )
+
+    const field = screen.queryByText('Training Effect')
+    if (aerobic == null && anaerobic == null) {
+      expect(field).not.toBeInTheDocument()
+      return
+    }
+    const card = within(field!.parentElement!.parentElement!)
+    for (const [label, value] of [
+      ['Aerobic', aerobic],
+      ['Anaerobic', anaerobic],
+    ] as const) {
+      if (value == null) {
+        expect(card.queryByText(label)).not.toBeInTheDocument()
+      } else {
+        const part = card.getByText(label).parentElement!
+        expect(part).toHaveTextContent(value.toFixed(1))
+        expect(part).toHaveAttribute('title', expect.stringContaining(label))
+      }
+    }
+  })
+
   it('formats distance, elevation, and temperature with the selected user units', () => {
     render(<StatsGrid activity={activity()} />)
 

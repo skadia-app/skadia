@@ -49,7 +49,6 @@ $osm_index$;
 
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_ways', 'osm_ways_geom_idx', false, 'USING gist (geom)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_ways', 'idx_osm_ways_osm_id', true, 'USING btree (osm_id)');
-CALL pg_temp.skadia_ensure_osm_index('public', 'osm_ways', 'idx_osm_ways_way_id', false, 'USING btree (way_id)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_ways', 'idx_osm_ways_name_trgm', false, 'USING gin (name gin_trgm_ops) WHERE (name IS NOT NULL)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_ways', 'idx_osm_ways_name_lower', false, 'USING btree (lower(name) COLLATE "C", name, osm_id) WHERE (name IS NOT NULL)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_geom', false, 'USING gist (geom)');
@@ -82,7 +81,6 @@ CALL pg_temp.skadia_ensure_osm_index('public', 'osm_forests', 'idx_osm_forests_r
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_glaciers', 'osm_glaciers_geom_idx', false, 'USING gist (geom)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_glaciers', 'idx_osm_glaciers_region', false, 'USING btree (source_region)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_landuse', 'idx_osm_landuse_geom', false, 'USING gist (geom)');
-CALL pg_temp.skadia_ensure_osm_index('public', 'osm_landuse', 'idx_osm_landuse_coverage_geom', false, 'USING gist (geom) WHERE (landuse = ANY (ARRAY[''farmland''::text, ''residential''::text, ''industrial''::text, ''commercial''::text, ''quarry''::text, ''military''::text, ''landfill''::text]))');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_landuse', 'idx_osm_landuse_type', false, 'USING btree (landuse)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_landuse', 'idx_osm_landuse_region', false, 'USING btree (source_region)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_lifts', 'osm_lifts_geom_idx', false, 'USING gist (geom)');

@@ -24,12 +24,28 @@ import (
 // UploadFromFile imports a single activity file from disk on behalf of userID.
 // This is used by the hotfolder watcher.
 func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) error {
+	// Another process may have changed the account since this watcher started.
+	// Check before touching the file or creating an import record.
+	eligible, err := h.DB.HotfolderEligible(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("check hotfolder eligibility: %w", err)
+	}
+	mode, err := h.Settings.HotfolderMode(ctx)
+	if err != nil {
+		return fmt.Errorf("check hotfolder mode: %w", err)
+	}
+	if !eligible || mode == "disabled" {
+		return fmt.Errorf("hotfolder inactive")
+	}
 	filename := filepath.Base(filePath)
 
 	// 1. File size check via os.Stat before reading
-	info, err := os.Stat(filePath)
+	info, err := os.Lstat(filePath)
 	if err != nil {
 		return fmt.Errorf("stat file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("hotfolder input must be a regular file")
 	}
 	fileSize := info.Size()
 	if fileSize == 0 {
@@ -82,7 +98,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 				"data_type":     "non_activity",
 			})
 			tracker.SetMetadata(ctx, meta)
-			if removeErr := os.Remove(filePath); removeErr != nil {
+			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 				slog.Warn("hotfolder: failed to delete FIT after import", "path", filePath, "error", removeErr)
 			}
 			slog.Info("hotfolder: non-activity FIT processed", "type", ftype, "file", filename)
@@ -105,9 +121,17 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 
 	// 9. For FIT files: try multi-session parsing
+	var data *model.ActivityData
 	if format == "fit" {
 		sessions, multiErr := fitimport.ParseMultiSessionFIT(decompressed, filename)
-		if multiErr == nil && len(sessions) >= 2 {
+		if multiErr != nil {
+			tracker.Error(ctx, multiErr)
+			return fmt.Errorf("parse fit: %w", multiErr)
+		}
+		if len(sessions) == 1 {
+			data = sessions[0]
+		}
+		if len(sessions) >= 2 {
 			rec, putErr := h.ShadowFS.Put(ctx, shadowfs.FileEntry{
 				UserID:      userID,
 				FileType:    "activity",
@@ -136,6 +160,10 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 				tracker.Error(ctx, importErr)
 				return importErr
 			}
+			if msResult.Status == "skipped" {
+				tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
+				return nil
+			}
 			slog.Info("hotfolder: multisport activity processed",
 				"parent_id", msResult.ParentID,
 				"children", len(msResult.Children),
@@ -143,7 +171,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			)
 			tracker.Completed(ctx, msResult.ParentID)
 			// Delete source file
-			if removeErr := os.Remove(filePath); removeErr != nil {
+			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 				slog.Warn("hotfolder: failed to delete source file after multisport import", "path", filePath, "error", removeErr)
 			} else {
 				slog.Info("hotfolder: source file deleted after multisport import", "path", filePath)
@@ -153,10 +181,8 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 
 	// 10. Single-session parsing
-	var data *model.ActivityData
+
 	switch format {
-	case "fit":
-		data, err = fitimport.ParseFIT(bytes.NewReader(decompressed), filename)
 	case "gpx":
 		data, err = gpximport.ParseGPX(bytes.NewReader(decompressed), filename)
 	case "tcx":
@@ -220,17 +246,18 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			return importErr
 		}
 		if err := h.ImportService.PostProcess(ctx, userID, result.ActivityID, data, rec.ID, format, filename); err != nil {
-			slog.Warn("hotfolder: PostProcess failed", "id", result.ActivityID, "file", filename, "error", err)
+			tracker.Error(ctx, err)
+			return fmt.Errorf("post-process activity: %w", err)
 		}
 		// Delete source file after successful import
-		if removeErr := os.Remove(filePath); removeErr != nil {
+		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 			slog.Warn("hotfolder: failed to delete source file after import", "path", filePath, "error", removeErr)
 		} else {
 			slog.Info("hotfolder: source file deleted after import", "path", filePath)
 		}
 		tracker.Completed(ctx, result.ActivityID)
 	} else if result.Status == "enriched" || result.Status == "replaced" {
-		if removeErr := os.Remove(filePath); removeErr != nil {
+		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
 			slog.Warn("hotfolder: failed to delete source file after duplicate enrichment", "path", filePath, "error", removeErr)
 		} else {
 			slog.Info("hotfolder: source file deleted after duplicate enrichment", "path", filePath)
@@ -246,4 +273,37 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	}
 
 	return nil
+}
+
+// Remove only the exact file that was read. A producer can publish a new
+// recording under the same name while storage or enrichment is running.
+// Move the directory entry out of the way before comparing it so a second
+// rename cannot redirect the final unlink to a different file.
+func removeImportedInput(path string, original os.FileInfo, content []byte) error {
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".imported-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dir)
+	held := filepath.Join(dir, filepath.Base(path))
+	if err := os.Rename(path, held); err != nil {
+		return err
+	}
+	info, err := os.Lstat(held)
+	if err == nil && os.SameFile(info, original) && info.Size() == int64(len(content)) && info.ModTime().Equal(original.ModTime()) {
+		var current []byte
+		current, err = os.ReadFile(held)
+		if err == nil && bytes.Equal(current, content) {
+			return os.Remove(held)
+		}
+	}
+	// Linking a changed file back creates a fresh watcher event and never
+	// overwrites a third file. Retain the held copy if the name is busy.
+	if linkErr := os.Link(held, path); linkErr != nil {
+		return fmt.Errorf("changed input retained at %s: %w", held, linkErr)
+	}
+	if removeErr := os.Remove(held); removeErr != nil {
+		return removeErr
+	}
+	return err
 }

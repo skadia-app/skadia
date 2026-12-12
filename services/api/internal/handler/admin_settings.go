@@ -112,6 +112,14 @@ func (h *Handler) AdminGetSettings(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSONNoCache(w, http.StatusOK, resp)
 }
 
+// The action has already committed. Finish the audit before responding even
+// if the client disconnected, with a separate deadline for the insert.
+func (h *Handler) auditAdminSettings(r *http.Request, adminID, event string, details map[string]string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	h.DB.LogAuthEvent(ctx, adminID, event, middleware.ClientIP(r), r.UserAgent(), details)
+}
+
 // AdminPutSettings handles PUT /api/v1/admin/settings.
 // Accepts a map[string]*string where nil = delete (revert to default) and "***" = no change.
 func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
@@ -166,17 +174,13 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	// React to runtime-significant setting changes.
 
 	// Hotfolder mode change.
-	if newMode, ok := changed["hotfolder.mode"]; ok {
-		switch newMode {
-		case "disabled":
-			if h.WatcherManager != nil {
-				h.WatcherManager.StopAll()
-			}
-		case "self-service", "admin-only":
-			// Re-enable watchers for all users that have hotfolder_enabled=true.
-			if h.WatcherManager != nil {
-				go h.restartHotfolderWatchers()
-			}
+	if mode, ok := changed["hotfolder.mode"]; ok && h.WatcherManager != nil {
+		if mode == "disabled" {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			h.WatcherManager.SyncUsers(ctx, h.DB)
+			cancel()
+		} else {
+			shutdown.Go("hotfolder-restart-"+uuid.NewString(), func(ctx context.Context) { h.WatcherManager.SyncUsers(ctx, h.DB) })
 		}
 	}
 
@@ -195,18 +199,45 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	// The key is NOT written by Put(); the job writes it after successful completion.
 	if compressionChange != nil {
 		newVal := *compressionChange
-		jobID, err := h.DB.InsertBackgroundJob(r.Context(), adminID, "compression_toggle", nil, nil, 0)
-		if err == nil {
-			shutdown.Go(jobID, func(_ context.Context) {
-				if newVal == "true" {
-					h.enableCompression(jobID)
-				} else {
-					h.disableCompression(jobID)
-				}
-			})
+		jobID, created, err := h.DB.InsertCompressionJob(r.Context(), adminID)
+		if err != nil || !created {
+			// Other settings are already committed. Report and audit only those.
+			keys, meta := settingsAuditChanges(changed, beforeValues, nil)
+			if len(keys) > 0 {
+				h.auditAdminSettings(r, adminID, "admin_settings_update", meta)
+			}
+			status, code := http.StatusConflict, "compression_job_running"
+			if err != nil {
+				slog.Error("admin settings: compression job creation failed", "error", err, "admin_id", adminID)
+				status, code = http.StatusInternalServerError, "internal_error"
+			}
+			httputil.WriteJSONNoCache(w, status, map[string]any{"error": code, "changed": keys})
+			return
 		}
-		// Include the key in changedKeys for the audit log.
-		changed["timescale.compression"] = newVal
+		shutdown.Go(jobID, func(_ context.Context) {
+			if newVal == "true" {
+				h.enableCompression(jobID)
+			} else {
+				h.disableCompression(jobID)
+			}
+		})
+	}
+
+	changedKeys, meta := settingsAuditChanges(changed, beforeValues, compressionChange)
+	h.auditAdminSettings(r, adminID, "admin_settings_update", meta)
+	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]any{
+		"status":  "settings_updated",
+		"changed": changedKeys,
+	})
+}
+
+func settingsAuditChanges(changed, beforeValues map[string]string, compressionChange *string) ([]string, map[string]string) {
+	// Put returns nil when the only requested change runs as a background job.
+	if compressionChange != nil {
+		if changed == nil {
+			changed = make(map[string]string)
+		}
+		changed["timescale.compression"] = *compressionChange
 	}
 
 	// Build the changed keys list for the audit log.
@@ -227,13 +258,7 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 			meta["after_"+key] = changed[key]
 		}
 	}
-	go h.DB.LogAuthEvent(r.Context(), adminID, "admin_settings_update",
-		middleware.ClientIP(r), r.UserAgent(), meta)
-
-	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]any{
-		"status":  "settings_updated",
-		"changed": changedKeys,
-	})
+	return changedKeys, meta
 }
 
 // AdminReloadSettings handles POST /api/v1/admin/settings/reload.
@@ -283,31 +308,9 @@ func (h *Handler) AdminTestEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.DB.LogAuthEvent(r.Context(), adminID, "admin_test_email",
-		middleware.ClientIP(r), r.UserAgent(), nil)
+	h.auditAdminSettings(r, adminID, "admin_test_email", nil)
 	slog.Info("admin test email sent", "admin_id", adminID, "to", *admin.Email)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "test_email_sent"})
-}
-
-// restartHotfolderWatchers re-enables per-user hotfolder watchers for all users
-// that have hotfolder_enabled=true in the database. Called when the hotfolder mode
-// changes from "disabled" to "self-service" or "admin-only".
-func (h *Handler) restartHotfolderWatchers() {
-	rows, err := h.DB.Pool.Query(context.Background(),
-		`SELECT id FROM users WHERE hotfolder_enabled = true AND is_active = true AND deleted_at IS NULL`)
-	if err != nil {
-		slog.Error("restartHotfolderWatchers: query failed", "error", err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var userID string
-		if err := rows.Scan(&userID); err == nil {
-			if err := h.WatcherManager.EnableUser(userID, true); err != nil {
-				slog.Warn("restartHotfolderWatchers: enable failed", "user_id", userID, "error", err)
-			}
-		}
-	}
 }
 
 // enableCompression runs as a background job to enable TimescaleDB compression on
@@ -415,7 +418,11 @@ func (h *Handler) AdminToggleUserHotfolder(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Verify the global hotfolder mode allows per-user hotfolders.
-	if h.Settings.Get("hotfolder.mode").Value == "disabled" {
+	mode, err := h.Settings.HotfolderMode(r.Context())
+	if httputil.HandleDBErr(w, r, err, "hotfolder mode not found") {
+		return
+	}
+	if mode == "disabled" {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "hotfolder_disabled"})
 		return
 	}
@@ -450,36 +457,16 @@ func (h *Handler) AdminToggleUserHotfolder(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	currentEnabled, err := h.DB.GetUserHotfolderEnabled(ctx, targetID)
-	if err != nil {
-		slog.Error("admin toggle hotfolder: get current state failed", "user_id", targetID, "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
 	if err := h.DB.UpdateUserHotfolderEnabled(ctx, targetID, req.Enabled); err != nil {
 		slog.Error("admin toggle hotfolder: update failed", "user_id", targetID, "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
-	if h.WatcherManager != nil && req.Enabled != currentEnabled {
-		// F6: Re-check mode after DB update to avoid race with AdminPutSettings("hotfolder.mode"="disabled").
-		currentMode := h.Settings.Get("hotfolder.mode").Value
-		if currentMode == "disabled" {
-			slog.Warn("admin toggle hotfolder: mode disabled concurrently, skipping watcher start", "user_id", targetID)
-		} else if req.Enabled {
-			if err := h.WatcherManager.EnableUser(targetID, true); err != nil {
-				slog.Warn("admin toggle hotfolder: enable watcher failed", "user_id", targetID, "error", err)
-			}
-		} else {
-			h.WatcherManager.DisableUser(targetID)
-		}
-	}
+	h.WatcherManager.SyncUser(h.DB, targetID)
 
 	adminID := middleware.GetUserID(ctx)
-	go h.DB.LogAuthEvent(ctx, adminID, "admin_toggle_hotfolder",
-		middleware.ClientIP(r), r.UserAgent(),
+	h.auditAdminSettings(r, adminID, "admin_toggle_hotfolder",
 		map[string]string{"target_user_id": targetID, "enabled": strconv.FormatBool(req.Enabled)})
 
 	slog.Info("admin toggled user hotfolder", "user_id", targetID, "enabled", req.Enabled, "admin_id", adminID)

@@ -129,7 +129,7 @@ func mountAPIRoutes(
 	r.Get("/api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}", authHandler.DataExportDownloadPart)
 	r.Route("/api/v1/auth", func(r chi.Router) {
 		// Go-native auth endpoints
-		r.With(middleware.RateLimitGeneric(authRL)).Get("/config", authHandler.AuthConfig)
+		r.With(middleware.RateLimitWebSession(authRL, "config")).Get("/config", authHandler.AuthConfig)
 
 		r.With(middleware.RateLimitRegister(authRL)).
 			Post("/register", authHandler.Register)
@@ -156,8 +156,8 @@ func mountAPIRoutes(
 			Get("/social/{provider}/callback", authHandler.SocialCallback)
 
 		// Web session management (cookie-based)
-		r.With(middleware.RateLimitGeneric(authRL)).Post("/refresh", authHandler.Refresh)
-		r.With(middleware.RateLimitGeneric(authRL)).Post("/logout", authHandler.Logout)
+		r.With(middleware.RateLimitWebSession(authRL, "refresh")).Post("/refresh", authHandler.Refresh)
+		r.With(middleware.RateLimitWebSession(authRL, "logout")).Post("/logout", authHandler.Logout)
 
 		// Mobile (Go-native)
 		r.With(middleware.RateLimitLoginByIP(authRL)).
@@ -481,6 +481,9 @@ func mountAPIRoutes(
 			r.Delete("/privacy-zones/{id}", h.DeletePrivacyZone)
 
 			r.Post("/automation-rules/commute", h.CreateOrExtendCommuteRule)
+
+			r.Get("/settings/hotfolder", h.GetHotfolderSettings)
+			r.Put("/settings/hotfolder", h.UpdateHotfolderSettings)
 
 			// Compat shims: read/write user_file_schemas (legacy column dropped).
 			r.Get("/settings/shadow-fs", h.GetShadowFSSettingsCompat)

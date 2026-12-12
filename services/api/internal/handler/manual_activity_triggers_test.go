@@ -199,7 +199,6 @@ func TestCreateManualActivity_TriggersAnalyticsInvalidate(t *testing.T) {
 		ShadowFS:             newHandlerTestShadowFS(pool),
 		AnalyticsInvalidator: fake,
 		Stage1Deps:           fakeStage1Deps(),
-		// Stage2ReadyPublisher left nil: manual activities skip GPS so Stage2 is not fired.
 	}
 
 	body := manualActivityBody(t)

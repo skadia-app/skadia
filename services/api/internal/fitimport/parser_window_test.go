@@ -2,6 +2,7 @@ package fitimport
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -837,5 +838,110 @@ func TestParseMultiSessionFIT_SameSportPauseWithContinuingDistance(t *testing.T)
 	ad := parseMergedWindowTestFIT(t, raw)
 	if want := windowTestStart.Add(60 * time.Minute); !ad.EndedAt.Equal(want) {
 		t.Errorf("EndedAt = %v, want %v", ad.EndedAt, want)
+	}
+}
+
+func TestParseMultiSessionFIT_LapsAndTimerAtSharedBoundary(t *testing.T) {
+	messages := windowTestRecords(0, 4*time.Minute, 10*time.Second)
+	for i, profile := range []typedef.SubSport{typedef.SubSportMountain, typedef.SubSportEBikeFitness} {
+		from := time.Duration(i) * 2 * time.Minute
+		to := from + 2*time.Minute
+		leg := mesgdef.NewSession(nil)
+		leg.StartTime, leg.Timestamp = windowTestStart.Add(from), windowTestStart.Add(to)
+		leg.Sport, leg.SubSport = typedef.SportCycling, profile
+		leg.TotalElapsedTime, leg.TotalTimerTime = 120000, 120000
+		leg.FirstLapIndex, leg.NumLaps = uint16(i), 1
+		lap := mesgdef.NewLap(nil)
+		lap.StartTime, lap.Timestamp = leg.StartTime, leg.Timestamp
+		lap.TotalDistance = uint32(10000 * (i + 1))
+		if i == 0 {
+			lap.MessageIndex = 0
+		}
+		messages = append(messages, windowTestTimerEvent(from, typedef.EventTypeStart),
+			windowTestTimerEvent(to, typedef.EventTypeStopAll), lap.ToMesg(nil), leg.ToMesg(nil))
+	}
+	legs, err := ParseMultiSessionFIT(encodeWindowTestMessages(t, messages), "profiles.fit")
+	if err != nil || len(legs) != 2 {
+		t.Fatalf("got %d legs: %v", len(legs), err)
+	}
+	for i, leg := range legs {
+		if len(leg.Laps) != 1 || leg.Laps[0].TotalDistanceM != float64((i+1)*100) {
+			t.Fatalf("leg %d: incorrect laps", i)
+		}
+		if len(leg.Events) != 2 || leg.Events[0].EventType != int16(typedef.EventTypeStart) || leg.Events[1].EventType != int16(typedef.EventTypeStopAll) ||
+			!leg.Events[0].Timestamp.Equal(leg.StartedAt) || !leg.Events[1].Timestamp.Equal(leg.EndedAt) {
+			t.Fatalf("leg %d timer events = %+v", i, leg.Events)
+		}
+	}
+}
+
+func TestParseMultiSessionFIT_CyclingProfiles(t *testing.T) {
+	first := mesgdef.NewSession(nil)
+	first.Sport, first.SubSport = typedef.SportCycling, typedef.SubSportMountain
+	first.StartTime, first.Timestamp = windowTestStart, windowTestStart.Add(2*time.Minute)
+	first.TotalElapsedTime, first.TotalTimerTime = 120000, 110000
+	first.TotalDistance, first.TotalAscent = 60000, 25
+	for _, tc := range []struct {
+		profile  typedef.SubSport
+		subType  string
+		electric bool
+	}{
+		{typedef.SubSportMountain, "mountain", false},
+		{typedef.SubSportRoad, "road", false},
+		{typedef.SubSportEBikeFitness, "", true},
+		{typedef.SubSportEBikeMountain, "mountain", true},
+	} {
+		t.Run(tc.profile.String(), func(t *testing.T) {
+			second := mesgdef.NewSession(nil)
+			second.Sport, second.SubSport = typedef.SportCycling, tc.profile
+			second.StartTime, second.Timestamp = windowTestStart.Add(3*time.Minute), windowTestStart.Add(6*time.Minute)
+			second.TotalElapsedTime, second.TotalTimerTime = 180000, 170000
+			second.TotalDistance, second.TotalAscent = 90000, 55
+			raw := encodeWindowTestMessages(t,
+				windowTestRecords(0, 2*time.Minute, 10*time.Second),
+				[]proto.Message{first.ToMesg(nil)},
+				windowTestRecords(3*time.Minute, 6*time.Minute, 10*time.Second),
+				[]proto.Message{second.ToMesg(nil)},
+			)
+			got, err := ParseMultiSessionFIT(raw, "profiles.fit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.SubSport == tc.profile {
+				if len(got) != 1 || got[0].DistanceM != 1500 || got[0].ElevationGainM != 80 || got[0].ElapsedTimeS != 300 || got[0].MovingTimeS != 280 {
+					t.Fatal("identical cycling profiles must merge and sum both sessions")
+				}
+				return
+			}
+			if len(got) != 2 {
+				t.Fatalf("got %d legs, want 2", len(got))
+			}
+			for i, want := range []*mesgdef.Session{first, second} {
+				leg := got[i]
+				wantSub, wantElectric := "mountain", false
+				if i == 1 {
+					wantSub, wantElectric = tc.subType, tc.electric
+				}
+				if leg.SportType != "cycling" || leg.SubType != wantSub || leg.IsElectric != wantElectric || leg.FitSubSportID != int16(want.SubSport) {
+					t.Errorf("leg %d sport = %s/%s electric=%v FIT sub-sport=%d", i, leg.SportType, leg.SubType, leg.IsElectric, leg.FitSubSportID)
+				}
+				if leg.DistanceM != float64(want.TotalDistance)/100 || leg.ElevationGainM != float64(want.TotalAscent) ||
+					leg.ElapsedTimeS != int(want.TotalElapsedTime)/1000 || leg.MovingTimeS != int(want.TotalTimerTime)/1000 ||
+					!leg.StartedAt.Equal(want.StartTime) || !leg.EndedAt.Equal(want.Timestamp) || len(leg.Streams) != leg.ElapsedTimeS/10+1 {
+					t.Errorf("leg %d distance=%v ascent=%v elapsed=%d moving=%d window=%v..%v records=%d", i, leg.DistanceM, leg.ElevationGainM, leg.ElapsedTimeS, leg.MovingTimeS, leg.StartedAt, leg.EndedAt, len(leg.Streams))
+				}
+			}
+		})
+	}
+}
+
+func TestParseMultiSessionFIT_RejectMissingLegStart(t *testing.T) {
+	run := windowTestSessionMesg(typedef.SportRunning, 0, time.Minute, time.Minute, time.Minute)
+	bike := mesgdef.NewSession(nil)
+	bike.Sport = typedef.SportCycling
+	bike.Timestamp = windowTestStart.Add(2 * time.Minute)
+	raw := encodeWindowTestMessages(t, windowTestRecords(0, 2*time.Minute, time.Second), []proto.Message{run, bike.ToMesg(nil)})
+	if got, err := ParseMultiSessionFIT(raw, "broken.fit"); !errors.Is(err, ErrInvalidMultisport) || got != nil {
+		t.Fatalf("malformed leg returned %d sessions and %v", len(got), err)
 	}
 }

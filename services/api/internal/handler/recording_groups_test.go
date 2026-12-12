@@ -114,6 +114,9 @@ func TestSetRecordingGroupSportTypePropagatesToMembers(t *testing.T) {
 	}
 
 	h := &Handler{DB: db}
+	if bad := doSetGroupSportType(t, h, userID, group.ID, []byte(`{"sport_type":"multisport"}`)); bad.Code != http.StatusBadRequest {
+		t.Fatalf("group accepted container sport: %d", bad.Code)
+	}
 	rr := doSetGroupSportType(t, h, userID, group.ID, []byte(`{"sport_type":"mountain_biking","is_virtual":true}`))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PATCH status = %d, body = %s", rr.Code, rr.Body.String())

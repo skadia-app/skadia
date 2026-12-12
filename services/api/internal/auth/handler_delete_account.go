@@ -133,6 +133,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := middleware.ClientIP(r)
+	h.WatcherManager.SyncUser(h.DB, userID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "account_deletion_requested", ip, r.UserAgent(), nil)
 	slog.Info("account deletion requested", "user_id", userID)
 
@@ -169,6 +170,7 @@ func (h *Handler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.WatcherManager.SyncUser(h.DB, userID.String())
 	go h.DB.LogAuthEvent(h.shutdownCtx, userID.String(), "account_deletion_cancelled",
 		middleware.ClientIP(r), r.UserAgent(), nil)
 	slog.Info("account deletion cancelled", "user_id", userID)
