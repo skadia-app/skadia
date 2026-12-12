@@ -736,11 +736,19 @@ func TestLLMOverrideUsesLastMatchingResultAndConfiguredEffort(t *testing.T) {
 		}
 	}
 	check(false)
+	cfg.MarkCurrentModelEvals(8000)
+	if legacy["is_current"] != false || failed["is_current"] != true || highPass["is_current"] != false {
+		t.Fatalf("wrong current failure: %v", cfg.EvalReport)
+	}
 	if !cfg.SameModelEval(legacy, failed) || cfg.SameModelEval(highPass, failed) || !cfg.EvalGatePassedWithFallback(8000) {
 		t.Fatal("implicit default did not preserve legacy compatibility or ignored effort")
 	}
 	cfg.ReasoningEffort = &effort
 	check(true)
+	cfg.MarkCurrentModelEvals(8000)
+	if failed["is_current"] != false || highPass["is_current"] != true {
+		t.Fatalf("wrong current effort: %v", cfg.EvalReport)
+	}
 	if cfg.EvalGatePassedWithFallback(8000) {
 		t.Fatal("primary approval survived effort change")
 	}

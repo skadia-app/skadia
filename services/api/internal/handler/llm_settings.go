@@ -35,6 +35,9 @@ func (h *Handler) GetLLMConfig(w http.ResponseWriter, r *http.Request) {
 	fallback := h.llmContextWindowFallback()
 	for i := range configs {
 		configs[i].ApprovedOverrideModels = configs[i].ApprovedOverrideModelsWithFallback(fallback)
+		configs[i].EvalCaseCount = agenteval.CaseCount(configs[i])
+		configs[i].EvalReport = agenteval.PublicReport(configs[i].EvalReport)
+		configs[i].MarkCurrentModelEvals(fallback)
 	}
 	httputil.WriteJSON(w, http.StatusOK, configs)
 }
@@ -267,7 +270,7 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 	}
 	report := make(map[string]any, len(current.EvalReport)+4)
 	maps.Copy(report, current.EvalReport)
-	// Strip model_evals so UpdateLLMEvalResult preserves any concurrent alternate-model evals under FOR UPDATE.
+	// Merge alternate reports from the locked row when storing the waiver.
 	delete(report, "model_evals")
 	report["status"] = model.LLMEvalStatusWaived
 	report["admin_reason"] = reason
@@ -284,80 +287,6 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "waived",
 	})
-}
-
-func (h *Handler) PostLLMConfigEval(w http.ResponseWriter, r *http.Request) {
-	role := chi.URLParam(r, "role")
-	if !model.IsValidLLMRole(role) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid role", r.URL.Path)
-		return
-	}
-	var req struct {
-		ModelName string `json:"model_name"`
-	}
-	if r.Body != nil && r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
-			return
-		}
-	}
-	modelNameOverride := strings.TrimSpace(r.URL.Query().Get("model_name"))
-	if strings.TrimSpace(req.ModelName) != "" {
-		modelNameOverride = strings.TrimSpace(req.ModelName)
-	}
-	if len(modelNameOverride) > 200 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model_name must be at most 200 characters", r.URL.Path)
-		return
-	}
-	headersFlushed := flushLongEvalHeaders(w, r)
-	policy := h.llmEndpointPolicy()
-	httpClient := llmwire.NewSSRFProtectedHTTPClientWithPolicy(60*time.Second, policy)
-	defer httpClient.CloseIdleConnections()
-	runner := agenteval.NewRunner(h.DB, agenteval.WireClient{HTTPClient: httpClient}, agenteval.RunnerOptions{
-		EncryptionKey:         h.llmEncryptionKey(),
-		ModelNameOverride:     modelNameOverride,
-		ContextWindowFallback: h.llmContextWindowFallback(),
-		EndpointPolicy:        policy,
-	})
-	report, err := runner.Run(r.Context(), role)
-	if err != nil {
-		if headersFlushed {
-			writeLongEvalJSON(w, map[string]any{
-				"status":    model.LLMEvalStatusFailed,
-				"completed": true,
-				"error":     err.Error(),
-			})
-			return
-		}
-		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", err.Error(), r.URL.Path)
-		return
-	}
-	if headersFlushed {
-		writeLongEvalJSON(w, report)
-	} else {
-		httputil.WriteJSON(w, http.StatusOK, report)
-	}
-}
-
-func flushLongEvalHeaders(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Query().Get("flush") != "1" {
-		return false
-	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return false
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("\n"))
-	flusher.Flush()
-	return true
-}
-
-func writeLongEvalJSON(w http.ResponseWriter, data any) {
-	if err := json.NewEncoder(w).Encode(data); err != nil {
-		slog.Error("failed to encode long eval JSON response", "error", err)
-	}
 }
 
 // GetLLMModels returns available models for a backend without stored-key reuse

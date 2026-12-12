@@ -741,7 +741,11 @@ func TestWireClientNormalizesStopFinishReasonWithToolCallsWithoutPromotingLength
 					RequireToolCall: "query_activities",
 				},
 			})
-			if err != nil {
+			if tc.wantFinishReason == "length" || tc.wantFinishReason == "content_filter" {
+				if err == nil {
+					t.Fatal("truncated output accepted")
+				}
+			} else if err != nil {
 				t.Fatalf("RunCase: %v", err)
 			}
 			if transcript.FinishReason != tc.wantFinishReason {

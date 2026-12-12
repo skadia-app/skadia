@@ -2,7 +2,9 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -16,7 +18,7 @@ type WireClient struct {
 
 const (
 	maxEvalToolCalls = 32
-	evalMaxTokens    = 1024
+	evalMaxTokens    = 4096
 )
 
 func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (Transcript, error) {
@@ -24,13 +26,21 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 	if backendType == "" {
 		backendType = model.LLMBackendOpenAI
 	}
-	client, err := llmwire.NewProviderClient(backendType, candidate.APIBase, candidate.APIKey, c.HTTPClient, llmwire.Policy{ReasoningEffort: candidate.ReasoningEffort})
+	policy := candidate.policy
+	policy.Evaluation = true
+	policy.ReasoningEffort = candidate.ReasoningEffort
+	client, err := llmwire.NewProviderClient(backendType, candidate.APIBase, candidate.APIKey, c.HTTPClient, policy)
 	if err != nil {
 		return Transcript{}, err
 	}
 	message := llmwire.ChatMessage{
 		Role:    "user",
 		Content: tc.Prompt,
+	}
+	tools := evalToolDefinitions(tc)
+	budget, err := probeBudget(candidate.ContextWindow, message, tools, tc.ImageDataURL != "")
+	if err != nil {
+		return Transcript{}, err
 	}
 	if tc.ImageDataURL != "" {
 		message.Content = ""
@@ -42,17 +52,21 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 	stream := client.Stream(ctx, llmwire.ChatRequest{
 		Model:     candidate.ModelName,
 		Messages:  []llmwire.ChatMessage{message},
-		Tools:     evalToolDefinitions(tc),
-		MaxTokens: intPtr(evalMaxTokens),
+		Tools:     tools,
+		MaxTokens: &budget,
 	})
+	if closer, ok := stream.(io.Closer); ok {
+		defer closer.Close()
+	}
+	var content strings.Builder
 	var out Transcript
 	acc := llmwire.NewToolCallAccumulator(maxEvalToolCalls)
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
-			return out, fmt.Errorf("provider stream error: %s", event.Error.Message)
+			return out, llmwire.NewUpstreamStreamError("eval", event.Error)
 		}
-		out.Content += event.Delta
+		content.WriteString(event.Delta)
 		if event.FinishReason != "" {
 			out.FinishReason = event.FinishReason
 		}
@@ -64,6 +78,10 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 				return out, err
 			}
 		}
+	}
+	out.Content = content.String()
+	if err := stream.Err(); err != nil {
+		return out, err
 	}
 	for _, call := range acc.Finalize() {
 		out.ToolCalls = append(out.ToolCalls, ToolCall{
@@ -77,7 +95,7 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 	if len(out.ToolCalls) > 0 && (out.FinishReason == "" || out.FinishReason == "stop") {
 		out.FinishReason = "tool_calls"
 	}
-	return out, stream.Err()
+	return out, nil
 }
 
 func evalToolDefinitions(tc Case) []llmwire.ToolDefinition {
@@ -98,4 +116,24 @@ func evalToolSchema(tc Case) []byte {
 	return tc.Expectations.ToolArgsSchema
 }
 
-func intPtr(v int) *int { return &v }
+// Estimate input before encoding the image. Base64 length is not a token count.
+func probeBudget(window int, message llmwire.ChatMessage, tools []llmwire.ToolDefinition, image bool) (int, error) {
+	if window <= 0 {
+		window = 8000
+	}
+	raw, err := json.Marshal(struct {
+		Messages []llmwire.ChatMessage    `json:"messages"`
+		Tools    []llmwire.ToolDefinition `json:"tools,omitempty"`
+	}{[]llmwire.ChatMessage{message}, tools})
+	if err != nil {
+		return 0, err
+	}
+	remaining := window - (len(raw)+2)/3 - 256
+	if image {
+		remaining -= 512
+	}
+	if remaining < 128 {
+		return 0, &llmwire.InterruptedError{Code: "context_budget"}
+	}
+	return min(remaining, evalMaxTokens), nil
+}
