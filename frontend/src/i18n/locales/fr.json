@@ -7625,6 +7625,7 @@
       "llm_role_disabled": "Chat indisponible : le modèle de chat est désactivé.",
       "llm_role_incomplete": "Chat indisponible : la configuration du modèle pour le chat est incomplète.",
       "rate_limited": "Le fournisseur du modèle a reçu trop de requêtes. Réessaie dans un instant.",
+      "quota_exhausted": "Le quota du fournisseur du modèle est épuisé. Vérifie le quota disponible avant de réessayer.",
       "rate_limited_retry": "Le fournisseur du modèle a reçu trop de requêtes. Réessaie dans {{retry_after_s}} s.",
       "provider_overloaded": "Le fournisseur du modèle est actuellement surchargé. Réessaie plus tard.",
       "upstream_auth": "Chat indisponible : la connexion au fournisseur du modèle a échoué. Vérifie la clé API.",

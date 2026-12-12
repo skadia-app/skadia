@@ -7625,6 +7625,7 @@
       "llm_role_disabled": "Chat nicht verfügbar: Das Chat-Modell ist deaktiviert.",
       "llm_role_incomplete": "Chat nicht verfügbar: Die Modellkonfiguration für den Chat ist unvollständig.",
       "rate_limited": "Der Modellanbieter hat gerade zu viele Anfragen erhalten. Bitte versuche es gleich noch einmal.",
+      "quota_exhausted": "Das Kontingent beim Modellanbieter ist aufgebraucht. Prüfe es vor dem nächsten Versuch.",
       "rate_limited_retry": "Der Modellanbieter hat gerade zu viele Anfragen erhalten. Bitte versuche es in {{retry_after_s}} s noch einmal.",
       "provider_overloaded": "Der Modellanbieter ist gerade überlastet. Bitte versuche es später noch einmal.",
       "upstream_auth": "Chat nicht verfügbar: Die Anmeldung beim Modellanbieter ist fehlgeschlagen. Bitte prüfe den API-Schlüssel.",

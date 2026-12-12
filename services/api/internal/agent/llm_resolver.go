@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmstate"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -35,6 +38,7 @@ func wrapLLMResolveError(sentinel error, format string, args ...any) error {
 }
 
 type LLMConfig struct {
+	backend         *llmstate.Backend
 	ReasoningEffort string
 	BaseURL         string
 	APIKey          string
@@ -45,6 +49,7 @@ type LLMConfig struct {
 }
 
 type LLMResolverConfig struct {
+	Pool           *pgxpool.Pool
 	BaseURL        string
 	APIKey         string
 	Model          string
@@ -141,5 +146,15 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		}
 	}
 
+	if r.cfg.Pool != nil {
+		resolved.backend, err = llmstate.New(r.cfg.Pool, resolved.BackendType, resolved.BaseURL, resolved.Model, resolved.APIKey, r.cfg.EncryptionKey)
+		if err != nil {
+			return LLMConfig{}, err
+		}
+	}
 	return resolved, nil
+}
+
+func (c LLMConfig) InferencePolicy() llmwire.Policy {
+	return c.backend.Policy(c.ReasoningEffort)
 }

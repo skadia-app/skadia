@@ -7625,6 +7625,7 @@
       "llm_role_disabled": "Chat unavailable: the chat model is disabled.",
       "llm_role_incomplete": "Chat unavailable: the model configuration for chat is incomplete.",
       "rate_limited": "The model provider has received too many requests. Please try again shortly.",
+      "quota_exhausted": "The model provider’s quota is exhausted. Check the available quota before trying again.",
       "rate_limited_retry": "The model provider has received too many requests. Please try again in {{retry_after_s}} s.",
       "provider_overloaded": "The model provider is currently overloaded. Please try again later.",
       "upstream_auth": "Chat unavailable: signing in to the model provider failed. Please check the API key.",

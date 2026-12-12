@@ -142,7 +142,7 @@ func (h *Handler) HandleAIBrokerChat(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, code, aiBrokerChatResponse{
 			Status: status,
 			Role:   req.Role,
-			Error:  err.Error(),
+			Error:  agent.ChatErrorFor(err).Code,
 		})
 		return
 	}
@@ -152,7 +152,7 @@ func (h *Handler) HandleAIBrokerChat(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusBadGateway, aiBrokerChatResponse{
 			Status: "unavailable",
 			Role:   req.Role,
-			Error:  err.Error(),
+			Error:  agent.ChatErrorFor(err).Code,
 		})
 		return
 	}
@@ -285,7 +285,7 @@ func (h *Handler) forwardAIBrokerChat(
 		defer client.CloseIdleConnections()
 	}
 
-	provider, err := llmwire.NewProviderClient(backendType, cfg.BaseURL, cfg.APIKey, client, llmwire.Policy{ReasoningEffort: cfg.ReasoningEffort})
+	provider, err := llmwire.NewProviderClient(backendType, cfg.BaseURL, cfg.APIKey, client, cfg.InferencePolicy())
 	if err != nil {
 		return "", err
 	}
