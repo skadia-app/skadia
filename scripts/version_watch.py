@@ -37,6 +37,8 @@ MARKER = "<!-- version-watch -->"
 STATE_RE = re.compile(r"<!-- version-watch-state: (\{.*\}) -->")
 
 API_DOCKERFILE = "services/api/Dockerfile"
+GO_INVENTORY = "legal/dependency-inventory/go-api-modules.tsv"
+VISUALIZER = "services/api/cmd/lift_detect_viz/main.go"
 API_GO_MOD = "services/api/go.mod"
 ML_DOCKERFILE = "services/ml/Dockerfile"
 ML_REQUIREMENTS = "services/ml/requirements.txt"
@@ -1418,6 +1420,75 @@ def check_go_builder(repo, net):
     return [Item("go-builder", "Go builder image", tag, version, [API_DOCKERFILE], why)]
 
 
+def go_proxy(module):
+    escaped = re.sub(r"[A-Z]", lambda m: "!" + m[0].lower(), module)
+    return f"https://proxy.golang.org/{escaped}"
+
+
+def latest_go_major(net, module, version):
+    step, latest = 1, None
+    while versions := net.module_versions(go_proxy(next_major_path(module, version, step))):
+        step, latest = step + 1, safe(newest(versions, module))
+    return latest
+
+
+def copied_go_pins(repo):
+    pins = re.findall(r"^(\S+)\t(\S+)\tcopied \(([^)]+)\)\t", repo.read(GO_INVENTORY), re.M)
+    if not pins:
+        raise WatchError(f"no copied Go sources in {GO_INVENTORY}")
+    for module, version, directory in pins:
+        require_release(version, module)
+        copies = repo.occurrences(
+            rf"^{re.escape(directory)}/[^/]+\.go$", rf"^// Copied from {re.escape(module)} (\S+)"
+        )
+        if set(copies) != {version}:
+            raise WatchError(f"{directory}: source versions disagree with {GO_INVENTORY}")
+    return pins
+
+
+def check_copied_go(repo, net):
+    items = []
+    for module, version, directory in copied_go_pins(repo):
+        versions = net.module_versions(go_proxy(module))
+        latest = latest_go_major(net, module, version) or safe(newest(versions, module))
+        if release(latest) > release(version):
+            items.append(
+                Item(
+                    f"copied-{directory}",
+                    module,
+                    version,
+                    latest,
+                    [directory, GO_INVENTORY],
+                    "source copied outside go.mod, review local changes and update the inventory",
+                    latest.split(".")[0],
+                )
+            )
+    return items
+
+
+def visualizer_version(repo):
+    pins = re.findall(
+        r"https://unpkg\.com/leaflet@([\d.]+)/dist/leaflet\.(css|js)", repo.read(VISUALIZER)
+    )
+    if sorted(ext for _, ext in pins) != ["css", "js"] or pins[0][0] != pins[1][0]:
+        raise WatchError(f"{VISUALIZER}: expected matching Leaflet script and stylesheet pins")
+    require_release(pins[0][0], VISUALIZER)
+    return pins[0][0]
+
+
+def check_visualizer(repo, net):
+    current = visualizer_version(repo)
+    latest = safe(net.json("https://registry.npmjs.org/leaflet/latest")["version"])
+    require_release(latest, "leaflet")
+    return older(
+        {current: [VISUALIZER]},
+        latest,
+        "leaflet",
+        "Leaflet",
+        "embedded URLs, update both integrity hashes",
+    )
+
+
 def check_go_majors(repo, net):
     modules = {}
     for path in repo.matching(GO_MODS):
@@ -1425,10 +1496,6 @@ def check_go_majors(repo, net):
             modules.setdefault((module, version), []).append(path)
     if not modules:
         raise WatchError("pin not found: no Go requirements")
-
-    def proxy(module):
-        escaped = re.sub(r"[A-Z]", lambda m: "!" + m[0].lower(), module)
-        return f"https://proxy.golang.org/{escaped}"
 
     # One row per module and next major path: Dependabot bumping a requirement
     # keeps the row, and one module required at several versions shares it.
@@ -1438,9 +1505,7 @@ def check_go_majors(repo, net):
     items = []
     for base, found in rows.items():
         module, version, _ = found[0]
-        step, latest = 1, None
-        while versions := net.module_versions(proxy(next_major_path(module, version, step))):
-            step, latest = step + 1, safe(newest(versions, module))
+        latest = latest_go_major(net, module, version)
         if latest is None:
             continue
         several = len({v for _, v, _ in found}) > 1
@@ -1455,8 +1520,15 @@ def check_go_majors(repo, net):
 def check_basemap_assets(repo, net):
     manifest = json.loads(repo.read(BASEMAP_MANIFEST))
     slug, pinned = manifest["upstreamRepo"], manifest["commit"]
+    current = manifest["spriteVersion"]
+    entries = net.github(f"repos/{slug}/contents/sprites")
+    versions = [
+        e["name"] for e in entries if e["type"] == "dir" and re.fullmatch(r"v[0-9]+", e["name"])
+    ]
+    latest = newest(versions, "sprite directories")
+    removed = current not in versions
     newer = []
-    for path in ("fonts", f"sprites/{manifest['spriteVersion']}"):
+    for path in ["fonts"] if removed else ["fonts", f"sprites/{current}"]:
         commits = net.github(f"repos/{slug}/commits?path={path}&per_page=1")
         if not commits:
             raise WatchError(f"{slug} has no commits for {path}")
@@ -1464,18 +1536,32 @@ def check_basemap_assets(repo, net):
         status = net.github(f"repos/{slug}/compare/{sha}...{pinned}")["status"]
         if status not in ("identical", "ahead"):
             newer.append(f"{sha[:7]} ({path})")
-    if not newer:
-        return []
-    return [
-        Item(
-            "basemap-assets",
-            "basemap fonts and sprites",
-            pinned[:7],
-            ", ".join(newer),
-            [BASEMAP_MANIFEST, "frontend/scripts/fetch-basemap-assets.mjs"],
-            "commit pin with file hashes, regenerate the manifest to update",
+    items = []
+    if newer:
+        items.append(
+            Item(
+                "basemap-assets",
+                "basemap fonts and sprites",
+                pinned[:7],
+                ", ".join(newer),
+                [BASEMAP_MANIFEST, "frontend/scripts/fetch-basemap-assets.mjs"],
+                "commit pin with file hashes, regenerate the manifest to update",
+            )
         )
-    ]
+    if removed or latest != current:
+        note = "pinned directory removed, " if removed else ""
+        items.append(
+            Item(
+                "sprite-generation",
+                "basemap sprite directory",
+                current,
+                latest,
+                [BASEMAP_MANIFEST],
+                note + "check tile schema and style compatibility before updating",
+                latest,
+            )
+        )
+    return items
 
 
 CHECKS = [
@@ -1496,6 +1582,8 @@ CHECKS = [
     ("Go build version", check_go_toolchain),
     ("Go builder image", check_go_builder),
     ("Go module majors", check_go_majors),
+    ("copied Go sources", check_copied_go),
+    ("visualizer assets", check_visualizer),
     ("basemap assets", check_basemap_assets),
 ]
 
