@@ -334,3 +334,23 @@ func (fakeAIBrokerConfigStore) GetLLMRole(context.Context, string) (model.LLMSys
 func (fakeAIBrokerConfigStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
 	return nil, nil
 }
+
+func TestAIBrokerQuotaErrorIsSafe(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["reasoning_effort"] != "medium" {
+			t.Error("missing effort")
+		}
+		w.WriteHeader(429)
+		_, _ = w.Write([]byte(`{"error":{"code":"insufficient_quota","message":"private response"}}`))
+	}))
+	defer provider.Close()
+	h := &Handler{Config: &HandlerConfig{MLCallbackSecret: "secret"}, AIBrokerHTTPClient: provider.Client(), LLMResolver: fakeAIBrokerResolver{cfg: agent.LLMConfig{BaseURL: provider.URL + "/v1", Model: "probe", ReasoningEffort: "medium"}}}
+	req := httptest.NewRequest(http.MethodPost, "/internal/ai-broker/chat", strings.NewReader(`{"role":"document_extract","task_type":"document_extract","messages":[{"role":"user","content":"invoice"}]}`))
+	req.Header.Set("X-ML-Service-Token", "secret")
+	rec := httptest.NewRecorder()
+	h.HandleAIBrokerChat(rec, req)
+	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "quota_exhausted") || strings.Contains(rec.Body.String(), "private") {
+		t.Fatalf("broker response: %s", rec.Body)
+	}
+}

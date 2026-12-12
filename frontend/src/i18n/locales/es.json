@@ -7625,6 +7625,7 @@
       "llm_role_disabled": "Chat no disponible: el modelo del chat está desactivado.",
       "llm_role_incomplete": "Chat no disponible: la configuración del modelo para el chat está incompleta.",
       "rate_limited": "El proveedor del modelo ha recibido demasiadas solicitudes. Inténtalo de nuevo en un momento.",
+      "quota_exhausted": "Se ha agotado la cuota del proveedor del modelo. Comprueba la cuota disponible antes de volver a intentarlo.",
       "rate_limited_retry": "El proveedor del modelo ha recibido demasiadas solicitudes. Inténtalo de nuevo en {{retry_after_s}} s.",
       "provider_overloaded": "El proveedor del modelo está sobrecargado en este momento. Inténtalo de nuevo más tarde.",
       "upstream_auth": "Chat no disponible: falló el inicio de sesión en el proveedor del modelo. Comprueba la clave de API.",
