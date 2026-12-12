@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
+import { pdfjsAssetsPlugin } from './vite-plugins/pdfjsAssets.ts'
 
 const API_PROXY_TIMEOUT_MS = 10 * 60 * 1000
 
@@ -29,6 +30,7 @@ export default defineConfig({
     },
     react(),
     tailwindcss(),
+    pdfjsAssetsPlugin(import.meta.dirname),
   ],
   resolve: {
     alias: {
@@ -44,10 +46,14 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
+          // No group for react-pdf/pdfjs-dist: a group also captures the
+          // dependencies of its modules (React), which put the document
+          // viewer and its polyfills into the code of every page. Left to
+          // the default splitting, it loads only with the preview's dynamic
+          // import (checked after each build by vite-plugins/pdfjsAssets.ts).
           groups: [
             { name: 'vendor-maplibre', test: /node_modules\/maplibre-gl\// },
             { name: 'vendor-echarts', test: /node_modules\/(echarts|zrender)/ },
-            { name: 'vendor-react-pdf', test: /node_modules\/(react-pdf|pdfjs-dist)/ },
             {
               name: 'vendor-core',
               test: /node_modules\/(@tanstack\/react-query|react-router-dom|react-router|date-fns)/,

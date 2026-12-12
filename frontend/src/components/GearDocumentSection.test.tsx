@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GearDocumentSection from './GearDocumentSection'
-import { downloadGearDocumentBlob, fetchGearDocuments } from '@/api/gear'
+import { downloadGearDocument, fetchGearDocuments } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
@@ -15,42 +15,119 @@ vi.mock('@/api/gear', () => ({
   fetchGearDocuments: vi.fn(() => Promise.resolve([])),
   uploadGearDocument: vi.fn(),
   deleteGearDocument: vi.fn(),
-  downloadGearDocumentBlob: vi.fn(() => Promise.resolve('blob:pdf')),
+  downloadGearDocument: vi.fn(() => Promise.resolve(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))),
 }))
 
+const toastMock = vi.hoisted(() => ({ addToast: vi.fn() }))
 vi.mock('@/lib/toast', () => ({
-  useToast: () => ({ addToast: vi.fn() }),
+  useToast: () => toastMock,
 }))
 
-vi.mock('react-pdf', () => ({
-  pdfjs: { version: 'test', GlobalWorkerOptions: {} },
-  Document: ({
-    children,
-    onLoadSuccess,
-  }: {
-    children: React.ReactNode
-    onLoadSuccess?: (data: { numPages: number }) => void
-  }) => {
-    onLoadSuccess?.({ numPages: 2 })
-    return <div data-testid="pdf-document">{children}</div>
-  },
-  Page: ({
-    width,
-    renderTextLayer,
-    renderAnnotationLayer,
-  }: {
-    width: number
-    renderTextLayer: boolean
-    renderAnnotationLayer: boolean
-  }) => (
-    <div
-      data-testid="pdf-page"
-      data-width={String(width)}
-      data-text-layer={String(renderTextLayer)}
-      data-annotation-layer={String(renderAnnotationLayer)}
-    />
-  ),
-}))
+// A loaded two-page document as pdf.js hands it to onLoadSuccess: enough of
+// the API for rendering the pages for printing.
+const pdfMock = vi.hoisted(() => {
+  const renders: Array<{ page: number; width: number; height: number; intent: string; annotationMode: unknown }> = []
+  // Pages whose rendering was cancelled.
+  const cancels: number[] = []
+  let failPage: number | null = null
+  // While set, rendering waits for it (to act during the preparation); a
+  // function gives each page its own gate.
+  let renderGate: Promise<void> | ((page: number) => Promise<void>) | null = null
+  const document = {
+    numPages: 2,
+    getPage: async (page: number) => ({
+      getViewport: ({ scale }: { scale: number }) => ({ width: 595 * scale, height: 842 * scale }),
+      render: (params: { canvas: HTMLCanvasElement; intent: string; annotationMode: unknown }) => {
+        renders.push({
+          page,
+          width: params.canvas.width,
+          height: params.canvas.height,
+          intent: params.intent,
+          annotationMode: params.annotationMode,
+        })
+        const gate = typeof renderGate === 'function' ? renderGate(page) : (renderGate ?? Promise.resolve())
+        // Like pdf.js, a cancelled render stops at its next step, here the gate.
+        let cancelled = false
+        return {
+          promise: gate.then(() => {
+            if (cancelled) throw new Error('Rendering cancelled')
+            if (page === failPage) throw new Error('broken page')
+          }),
+          cancel: () => {
+            cancelled = true
+            cancels.push(page)
+          },
+        }
+      },
+      cleanup: () => true,
+    }),
+  }
+  return {
+    pdfjs: { version: '0.0.1-test', GlobalWorkerOptions: { workerSrc: '' }, AnnotationMode: { ENABLE_STORAGE: 3 } },
+    documentProps: [] as Array<{ file: unknown; options: unknown }>,
+    document,
+    renders,
+    cancels,
+    setFailPage: (page: number | null) => {
+      failPage = page
+    },
+    setRenderGate: (gate: Promise<void> | ((page: number) => Promise<void>) | null) => {
+      renderGate = gate
+    },
+  }
+})
+
+vi.mock('react-pdf', async () => {
+  const { useEffect } = await vi.importActual<typeof import('react')>('react')
+  return {
+    pdfjs: pdfMock.pdfjs,
+    Document: ({
+      children,
+      file,
+      options,
+      onLoadSuccess,
+    }: {
+      children: React.ReactNode
+      file: unknown
+      options: unknown
+      onLoadSuccess?: (pdf: typeof pdfMock.document) => void
+    }) => {
+      pdfMock.documentProps.push({ file, options })
+      useEffect(() => {
+        onLoadSuccess?.(pdfMock.document)
+      }, [file])
+      return <div data-testid="pdf-document">{children}</div>
+    },
+    Page: ({
+      width,
+      renderTextLayer,
+      renderAnnotationLayer,
+    }: {
+      width: number
+      renderTextLayer: boolean
+      renderAnnotationLayer: boolean
+    }) => (
+      <div
+        data-testid="pdf-page"
+        data-width={String(width)}
+        data-text-layer={String(renderTextLayer)}
+        data-annotation-layer={String(renderAnnotationLayer)}
+      />
+    ),
+  }
+})
+
+function pdfBlob(name: string): Blob {
+  return new Blob([`%PDF-1.4 ${name}`], { type: 'application/pdf' })
+}
+
+// jsdom has no object URLs and no canvas encoder.
+HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback, type?: string) {
+  callback(new Blob(['png'], { type: type ?? 'image/png' }))
+}
+let objectUrlCounter = 0
+URL.createObjectURL = vi.fn(() => `blob:${window.location.origin}/test-${++objectUrlCounter}`)
+URL.revokeObjectURL = vi.fn()
 
 function renderSection() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -91,7 +168,7 @@ describe('GearDocumentSection', () => {
         original_filename: 'manual.pdf',
       }),
     ])
-    vi.mocked(downloadGearDocumentBlob).mockResolvedValue('blob:pdf-1')
+    vi.mocked(downloadGearDocument).mockResolvedValue(pdfBlob('pdf-1'))
 
     renderSection()
 
@@ -107,6 +184,328 @@ describe('GearDocumentSection', () => {
       expect(screen.getByTestId('pdf-page')).toHaveAttribute('data-text-layer', 'true')
       expect(screen.getByTestId('pdf-page')).toHaveAttribute('data-annotation-layer', 'true')
     })
+  })
+
+  it('loads the document viewer worker and data files from the own origin', async () => {
+    const user = userEvent.setup()
+    pdfMock.documentProps.length = 0
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      gearDocumentFixture({ id: 'pdf-2', content_type: 'application/pdf', original_filename: 'sheet.pdf' }),
+    ])
+    const blob = pdfBlob('pdf-2')
+    vi.mocked(downloadGearDocument).mockResolvedValue(blob)
+
+    renderSection()
+    await user.click(await screen.findByText('sheet.pdf'))
+    await screen.findByTestId('pdf-document')
+
+    const origin = window.location.origin
+    const workerSrc = new URL(pdfMock.pdfjs.GlobalWorkerOptions.workerSrc, window.location.href)
+    expect(workerSrc.origin).toBe(origin)
+    expect(workerSrc.pathname).toBe('/assets/pdfjs/0.0.1-test/pdf.worker.min.js')
+
+    const { file, options } = pdfMock.documentProps.at(-1) ?? {}
+    // The viewer gets the downloaded bytes, not an object URL it would fetch.
+    expect(file).toBe(blob)
+    const opts = options as Record<string, unknown>
+    for (const key of ['cMapUrl', 'standardFontDataUrl', 'wasmUrl']) {
+      const url = new URL(String(opts[key]), window.location.href)
+      expect(url.origin).toBe(origin)
+      expect(url.pathname.startsWith('/assets/pdfjs/0.0.1-test/')).toBe(true)
+    }
+    expect(opts.useWasm).toBe(false)
+    // Re-renders must not hand react-pdf a new options object (it reloads the document).
+    expect(new Set(pdfMock.documentProps.map(p => p.options)).size).toBe(1)
+  })
+
+  it('prints the rendered pages of the loaded document from the page itself', async () => {
+    const user = userEvent.setup()
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)
+    const printed: Array<{ images: number; printing: boolean }> = []
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {
+      const container = document.body.querySelector('[data-print-document]')
+      printed.push({
+        images: container?.querySelectorAll('img').length ?? 0,
+        printing: document.documentElement.classList.contains('printing-document'),
+      })
+      window.dispatchEvent(new Event('beforeprint'))
+    })
+    pdfMock.renders.length = 0
+    openPdfFixture('pdf-3', 'invoice.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('invoice.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(printButton)
+
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
+    // Both pages, rendered for printing at 150 dpi (A4: 595 x 842 pt).
+    expect(pdfMock.renders.map(r => r.page)).toEqual([1, 2])
+    expect(pdfMock.renders[0]).toMatchObject({ width: 1239, height: 1754, intent: 'print', annotationMode: 3 })
+    expect(printed).toEqual([{ images: 2, printing: true }])
+    expect(openSpy).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Drucken' })).toHaveAttribute('aria-disabled', 'false'),
+    )
+    expect(screen.queryByText('Jetzt drucken')).toBeNull()
+
+    // afterprint alone does not release the pages: some browsers fire it
+    // before their print sheet has rendered the page.
+    window.dispatchEvent(new Event('afterprint'))
+    expect(document.body.querySelectorAll('[data-print-document]')).toHaveLength(1)
+    expect(document.documentElement.classList.contains('printing-document')).toBe(true)
+
+    // The next print uses the same pages without rendering them again;
+    // closing the preview releases them.
+    await user.click(screen.getByRole('button', { name: 'Drucken' }))
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(2))
+    expect(pdfMock.renders.map(r => r.page)).toEqual([1, 2])
+    expect(printed[1]).toEqual({ images: 2, printing: true })
+    expect(document.body.querySelectorAll('[data-print-document]')).toHaveLength(1)
+    unmount()
+    expect(document.body.querySelector('[data-print-document]')).toBeNull()
+    expect(document.documentElement.classList.contains('printing-document')).toBe(false)
+    expect(URL.revokeObjectURL).toHaveBeenCalled()
+
+    openSpy.mockRestore()
+    printSpy.mockRestore()
+  })
+
+  it('shows the preparation progress and reports a failed print without its details', async () => {
+    const user = userEvent.setup()
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let openGate: () => void = () => {}
+    pdfMock.setRenderGate(new Promise(resolve => (openGate = resolve)))
+    toastMock.addToast.mockClear()
+    pdfMock.setFailPage(2)
+    openPdfFixture('pdf-4', 'broken.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('broken.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(printButton)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Druck wird vorbereitet (0/2)')
+    // Still focusable while busy, but marked as unavailable.
+    expect(printButton).toHaveAttribute('aria-disabled', 'true')
+    expect(printButton).toHaveAttribute('aria-busy', 'true')
+    expect(printButton).not.toBeDisabled()
+    openGate()
+
+    await waitFor(() =>
+      expect(toastMock.addToast).toHaveBeenCalledWith({
+        type: 'error',
+        title: 'Drucken fehlgeschlagen',
+        message: 'Lade das Dokument herunter und drucke es mit einem Programm auf deinem Gerät.',
+        duration: 0,
+      }),
+    )
+    expect(consoleError).toHaveBeenCalledWith('Printing the document failed', expect.any(Error))
+    expect(printSpy).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-print-document]')).toBeNull()
+    expect(document.documentElement.classList.contains('printing-document')).toBe(false)
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    expect(screen.getByRole('status')).toHaveTextContent('')
+
+    unmount()
+    pdfMock.setFailPage(null)
+    pdfMock.setRenderGate(null)
+    printSpy.mockRestore()
+    consoleError.mockRestore()
+  })
+
+  it('cancels the preparation, and prepares only once on a double click', async () => {
+    const user = userEvent.setup()
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => window.dispatchEvent(new Event('beforeprint')))
+    let openGate: () => void = () => {}
+    pdfMock.setRenderGate(new Promise(resolve => (openGate = resolve)))
+    pdfMock.renders.length = 0
+    pdfMock.cancels.length = 0
+    toastMock.addToast.mockClear()
+    openPdfFixture('pdf-5', 'long.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('long.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    await user.dblClick(printButton)
+    await waitFor(() => expect(pdfMock.renders).toHaveLength(1))
+
+    await user.click(screen.getByRole('button', { name: 'Druckvorbereitung abbrechen' }))
+    expect(screen.queryByRole('button', { name: 'Druckvorbereitung abbrechen' })).toBeNull()
+    // Screen readers hear the cancel.
+    expect(screen.getByRole('status')).toHaveTextContent('Druckvorbereitung abgebrochen')
+    // The page being rendered is cancelled; until it has stopped, the print
+    // button stays busy and a click starts nothing.
+    expect(pdfMock.cancels).toEqual([1])
+    expect(printButton).toHaveAttribute('aria-disabled', 'true')
+    expect(printButton).toHaveAttribute('aria-busy', 'true')
+    await user.click(printButton)
+    expect(pdfMock.renders).toHaveLength(1)
+
+    openGate()
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    expect(pdfMock.renders).toHaveLength(1)
+    expect(printSpy).not.toHaveBeenCalled()
+    expect(toastMock.addToast).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-print-document]')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Druckvorbereitung abgebrochen')
+
+    // A new print prepares the document from the start.
+    await user.click(printButton)
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
+    expect(pdfMock.renders.map(r => r.page)).toEqual([1, 1, 2])
+
+    unmount()
+    pdfMock.setRenderGate(null)
+    printSpy.mockRestore()
+  })
+
+  it('announces the preparation in coarse steps and shows every page', async () => {
+    const user = userEvent.setup()
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => window.dispatchEvent(new Event('beforeprint')))
+    const gates = new Map<number, () => void>()
+    pdfMock.setRenderGate(page => new Promise<void>(resolve => gates.set(page, resolve)))
+    pdfMock.document.numPages = 20
+    openPdfFixture('pdf-9', 'steps.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('steps.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(printButton)
+
+    const status = await screen.findByRole('status')
+    const openPage = async (page: number) => {
+      await waitFor(() => expect(gates.has(page)).toBe(true))
+      gates.get(page)?.()
+    }
+    expect(status).toHaveTextContent('Druck wird vorbereitet (0/20)')
+    await openPage(1)
+    // Every page shows, outside the status region; one page out of 20 is
+    // not yet a tenth.
+    const shown = await screen.findByText('Druck wird vorbereitet (1/20)')
+    expect(shown.closest('[role="status"], [aria-live]')).toBeNull()
+    expect(status).toHaveTextContent('Druck wird vorbereitet (0/20)')
+    await openPage(2)
+    await waitFor(() => expect(status).toHaveTextContent('Druck wird vorbereitet (2/20)'))
+    await openPage(3)
+    await screen.findByText('Druck wird vorbereitet (3/20)')
+    expect(status).toHaveTextContent('Druck wird vorbereitet (2/20)')
+    for (let page = 4; page <= 20; page++) await openPage(page)
+
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
+    expect(status).toHaveTextContent('Druck vorbereitet')
+
+    unmount()
+    pdfMock.document.numPages = 2
+    pdfMock.setRenderGate(null)
+    printSpy.mockRestore()
+  })
+
+  it('stops the preparation when the preview closes', async () => {
+    const user = userEvent.setup()
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    let openGate: () => void = () => {}
+    pdfMock.setRenderGate(new Promise(resolve => (openGate = resolve)))
+    toastMock.addToast.mockClear()
+    openPdfFixture('pdf-6', 'closing.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('closing.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(printButton)
+    await screen.findByRole('button', { name: 'Druckvorbereitung abbrechen' })
+
+    pdfMock.cancels.length = 0
+    unmount()
+    expect(pdfMock.cancels).toEqual([1])
+    openGate()
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(printSpy).not.toHaveBeenCalled()
+    expect(toastMock.addToast).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-print-document]')).toBeNull()
+    expect(document.documentElement.classList.contains('printing-document')).toBe(false)
+
+    pdfMock.setRenderGate(null)
+    printSpy.mockRestore()
+  })
+
+  it('offers to print from a new click when the browser did not open the dialog', async () => {
+    const user = userEvent.setup()
+    // No beforeprint: the browser ignored print().
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    openPdfFixture('pdf-7', 'ignored.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('ignored.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+    await user.click(printButton)
+
+    const printNow = await screen.findByRole('button', { name: 'Jetzt drucken' }, { timeout: 3000 })
+    expect(screen.getByText('Der Browser hat den Druckdialog nicht geöffnet.')).toBeInTheDocument()
+    expect(document.body.querySelector('[data-print-document]')).not.toBeNull()
+
+    printSpy.mockImplementation(() => window.dispatchEvent(new Event('beforeprint')))
+    await user.click(printNow)
+    expect(printSpy).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Jetzt drucken' })).toBeNull())
+    expect(pdfMock.renders.filter(r => r.page === 1).length).toBeGreaterThan(0)
+
+    // The print button, too, opens the dialog from its own click with the
+    // pages already prepared, instead of rendering them again.
+    printSpy.mockImplementation(() => {})
+    const rendered = pdfMock.renders.length
+    await user.click(printButton)
+    await screen.findByRole('button', { name: 'Jetzt drucken' }, { timeout: 3000 })
+    printSpy.mockImplementation(() => window.dispatchEvent(new Event('beforeprint')))
+    await user.click(printButton)
+    expect(printSpy).toHaveBeenCalledTimes(4)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Jetzt drucken' })).toBeNull())
+    expect(pdfMock.renders).toHaveLength(rendered)
+
+    unmount()
+    printSpy.mockRestore()
+  })
+
+  it('asks before printing a long document and prints it at a lower resolution', async () => {
+    const user = userEvent.setup()
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => window.dispatchEvent(new Event('beforeprint')))
+    pdfMock.document.numPages = 51
+    pdfMock.renders.length = 0
+    openPdfFixture('pdf-8', 'catalogue.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('catalogue.pdf'))
+    const printButton = await screen.findByRole('button', { name: 'Drucken' })
+    await waitFor(() => expect(printButton).toHaveAttribute('aria-disabled', 'false'))
+
+    await user.click(printButton)
+    expect(await screen.findByText('Langes Dokument drucken?')).toBeInTheDocument()
+    expect(screen.getByText(/Dieses Dokument hat 51 Seiten/)).toBeInTheDocument()
+    expect(screen.getByText(/Datei herunterzuladen/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByText('Langes Dokument drucken?')).toBeNull()
+    // Closing the dialog keeps the preview open.
+    expect(screen.getByRole('button', { name: 'Drucken' })).toBeInTheDocument()
+    expect(pdfMock.renders).toHaveLength(0)
+
+    await user.click(printButton)
+    await user.click(await screen.findByRole('button', { name: 'Trotzdem drucken' }))
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1))
+    expect(pdfMock.renders).toHaveLength(51)
+    // 100 dpi instead of 150 (A4: 595 x 842 pt).
+    expect(pdfMock.renders[0]).toMatchObject({ width: 826, height: 1169 })
+
+    unmount()
+    pdfMock.document.numPages = 2
+    printSpy.mockRestore()
   })
 
   it('uses generic labels for unknown document type and processing status values', async () => {
@@ -126,6 +525,13 @@ describe('GearDocumentSection', () => {
     expect(screen.queryByText('backend_private_status')).not.toBeInTheDocument()
   })
 })
+
+function openPdfFixture(id: string, filename: string) {
+  vi.mocked(fetchGearDocuments).mockResolvedValue([
+    gearDocumentFixture({ id, content_type: 'application/pdf', original_filename: filename }),
+  ])
+  vi.mocked(downloadGearDocument).mockResolvedValue(pdfBlob(id))
+}
 
 function gearDocumentFixture(overrides: Partial<GearDocument> = {}): GearDocument {
   return {

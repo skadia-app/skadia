@@ -6,6 +6,8 @@ import type { CoverageOverlayState, CoverageCompositeState } from '@/hooks/useCo
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import type { LayerEntry } from '@/hooks/useLayerOrder'
 import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
+import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
+import { TriangleAlert } from 'lucide-react'
 
 export interface LayerPanelProps {
   open?: boolean
@@ -501,6 +503,18 @@ function UserLayerRow({
           />
           <span className="truncate text-neutral-700 dark:text-neutral-200">{layer.name}</span>
         </label>
+        {layerNeedsHttpsAddress(layer) && (
+          <span
+            className="flex-shrink-0 text-amber-600 dark:text-amber-400"
+            title={t('components.userCustomLayers.badges.httpsRequiredTitle')}
+          >
+            <TriangleAlert className="w-3 h-3" aria-hidden="true" />
+            <span className="sr-only">
+              {t('components.userCustomLayers.badges.httpsRequired')}:{' '}
+              {t('components.userCustomLayers.badges.httpsRequiredTitle')}
+            </span>
+          </span>
+        )}
         <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacityLocal}%</span>
         <button
           onClick={() => setExpanded(e => !e)}

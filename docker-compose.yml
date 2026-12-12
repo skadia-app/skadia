@@ -160,11 +160,10 @@ services:
     environment:
       GOMEMLIMIT: 8GiB
       DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
-      READONLY_DATABASE_URL: postgres://skadia_readonly:${READONLY_PASSWORD:-skadia_readonly_password}@postgres:5432/skadia?sslmode=disable
+      READONLY_DATABASE_URL: postgres://skadia_readonly_skadia:${READONLY_PASSWORD:-skadia_readonly_password}@postgres:5432/skadia?sslmode=disable
       # Same value as the tile server's DATABASE_URL: the API applies this
-      # password to the skadia_tiles role at startup. Installations that have
-      # not generated TILES_DB_PASSWORD yet fall back to POSTGRES_PASSWORD.
-      TILES_DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:-${POSTGRES_PASSWORD}}@postgres:5432/skadia?sslmode=disable
+      # password to this database's tile role at startup.
+      TILES_DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
       NATS_URL: nats://nats:4222
       SKADIA_DEPLOYMENT_PROFILE: ${SKADIA_DEPLOYMENT_PROFILE:-}
       SKADIA_REPLICA_COUNT: ${SKADIA_REPLICA_COUNT:-1}
@@ -334,7 +333,7 @@ services:
     # Pin a -legacycpu tag so Martin runs on CPUs without AVX2 (the default
     # Martin 2.0 image fails with SIGILL on older x86_64 hosts). CI enforces
     # the -legacycpu tag suffix.
-    image: ghcr.io/maplibre/martin:2.0.0-legacycpu@sha256:08226a6ee0468326b87cc36ae61587085280d86f537741ff9fa85469459610dc
+    image: ghcr.io/maplibre/martin:2.1.0-legacycpu@sha256:aa7a0a175aa17e82ddac2c194b85bda3fb03fcff60973c9b8a14611b84ea6fa0
     profiles: ["full-local-data"]
     command: --config /config/config.yaml
     restart: unless-stopped
@@ -359,7 +358,7 @@ services:
       # Least-privilege role (EXECUTE on the tile functions, SELECT on
       # osm_pois only); see the tile-server-role migration. The API sets its
       # password from TILES_DATABASE_URL before this container starts.
-      DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:-${POSTGRES_PASSWORD}}@postgres:5432/skadia?sslmode=disable
+      DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
@@ -388,7 +387,7 @@ services:
 
   # ── ML / AI Service (Phase 4b+) ─────────────────────────────────────────
   ollama:
-    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
     profiles: ["llm"]
     volumes:
       - ${OLLAMA_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/ollama}:/root/.ollama${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}

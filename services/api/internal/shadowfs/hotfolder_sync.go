@@ -109,8 +109,9 @@ func (wm *WatcherManager) startConfiguredUserLocked(userID string) {
 		return
 	}
 	// The server applies previously authorized preferences in either enabled mode.
+	// The account's settings report the hot folder as inactive (IsWatching).
 	if err := wm.enableUserLocked(userID); err != nil {
-		slog.Warn("hotfolder: watcher start failed", "user_id", userID, "error", err)
+		slog.Error("hotfolder: watcher start failed", "user_id", userID, "error", err)
 	}
 }
 
@@ -135,10 +136,15 @@ func (wm *WatcherManager) lockAfterStop(userID string) {
 	}
 }
 
+// drain runs after stopCh is closed. Debounce timers that have not started an
+// import yet are dropped; a running scan and running imports are awaited.
 func (w *Watcher) drain() {
-	if w.watcher != nil {
-		w.watcher.Close()
+	w.mu.Lock()
+	for _, e := range w.pending {
+		e.timer.Stop()
 	}
+	clear(w.pending)
+	w.mu.Unlock()
 	w.wg.Wait()
 	w.processWg.Wait() // wait for in-flight imports to complete
 	slog.Info("hotfolder watcher stopped", "dir", w.dir)
@@ -152,6 +158,10 @@ func (wm *WatcherManager) stopLocked(userID string) <-chan struct{} {
 		return wm.stopping[userID]
 	}
 	delete(wm.watchers, userID)
+	// Unroute first: the dispatcher no longer finds this watcher. An event
+	// it already holds arms at most a timer, which drain discards.
+	wm.events.remove(w.dir)
+	wm.releaseEventsIfIdleLocked()
 	done := make(chan struct{})
 	wm.stopping[userID] = done
 	close(w.stopCh)

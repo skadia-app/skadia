@@ -650,21 +650,19 @@ func main() {
 	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
 		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
 	}
-	// The tile server connects as skadia_tiles, which the migrations create
+	// The tile server uses a database-specific login, which the migrations create
 	// without a password. It starts only after the API is healthy, so the
 	// password from TILES_DATABASE_URL is in place before its first login.
 	// Tiles are optional: a failure is logged and the API keeps starting.
 	if cfg.TilesDatabaseURL == "" {
 		slog.Info("TILES_DATABASE_URL not set; the API does not manage the tile server role password")
-	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.TilesDatabaseURL); err != nil {
-		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", database.TilesRoleName, "error", err)
-	} else if !applied {
-		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", database.TilesRoleName)
 	} else if database.TilesPasswordMatchesOwner(cfg.DatabaseURL, cfg.TilesDatabaseURL) {
-		// docker-compose.yml falls back to POSTGRES_PASSWORD until
-		// TILES_DB_PASSWORD is set, which hands the owner password to the
-		// tile server container.
-		slog.Warn("the tile server role uses the database owner password; run scripts/setup.sh or set TILES_DB_PASSWORD to give it its own password", "role", database.TilesRoleName)
+		slog.Error("the tile server requires its own password. Run scripts/setup.sh or set TILES_DB_PASSWORD")
+		exitStartup(1)
+	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.TilesDatabaseURL); err != nil {
+		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", db.TilesRoleName(), "error", err)
+	} else if !applied {
+		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
 	}
 	courseEligibilityProjectionReady := &atomic.Bool{}
 	if cfg.ReadonlyDatabaseURL != "" {
@@ -673,7 +671,7 @@ func main() {
 				slog.Error("failed to connect to readonly database", "error", err)
 				exitStartup(1)
 			}
-			slog.Warn("readonly database connection failed; synchronizing skadia_readonly password and retrying", "error", err)
+			slog.Warn("readonly database connection failed; synchronizing the readonly role password and retrying", "error", err)
 			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
 				slog.Error("failed to synchronize readonly database role", "error", syncErr)
 				exitStartup(1)
@@ -684,7 +682,7 @@ func main() {
 			}
 		}
 	} else {
-		slog.Warn("READONLY_DATABASE_URL is not configured; agent read tools will fall back to the owner database pool without skadia_readonly RLS enforcement, and SQL/preview tools will be unavailable")
+		slog.Warn("READONLY_DATABASE_URL is not configured; agent read tools will fall back to the owner database pool without readonly RLS enforcement, and SQL/preview tools will be unavailable")
 	}
 	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
 		slog.Error("failed to canonicalize parent_type values", "error", err)
@@ -879,6 +877,7 @@ func main() {
 	confirmMgr := agent.NewConfirmationManagerWithPool(db.Pool, 5*time.Minute)
 	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
+		Pool:           db.Pool,
 		EncryptionKey:  cfg.LLMEncryptionKey,
 		ContextWindow:  cfg.LLMContextWindow,
 		EndpointPolicy: cfg.LLMEndpointPolicy,

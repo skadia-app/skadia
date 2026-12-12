@@ -19,6 +19,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 
 function mapLayerLabels(t: TFunction) {
   return {
@@ -31,6 +32,8 @@ function mapLayerLabels(t: TFunction) {
     downButton: t('mapLayersAdmin.downButton'),
     systemBadge: t('mapLayersAdmin.systemBadge'),
     disabledBadge: t('mapLayersAdmin.disabledBadge'),
+    httpsBadge: t('mapLayersAdmin.httpsBadge'),
+    httpsBadgeTitle: t('mapLayersAdmin.httpsBadgeTitle'),
     capWarning: t('mapLayersAdmin.capWarning'),
     modalAddTitle: t('mapLayersAdmin.modalAddTitle'),
     modalEditTitle: t('mapLayersAdmin.modalEditTitle'),
@@ -48,6 +51,7 @@ function mapLayerLabels(t: TFunction) {
     toastOutdated: t('mapLayersAdmin.toasts.outdated'),
     toastFieldImmutable: t('mapLayersAdmin.toasts.fieldImmutable'),
     toastPrivateAddress: t('mapLayersAdmin.toasts.privateAddress'),
+    toastHttpsRequired: t('mapLayersAdmin.toasts.httpsRequired'),
     fieldName: t('mapLayersAdmin.fields.name'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
@@ -232,6 +236,10 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         }
         if (code === 'private_address_blocked') {
           addToast({ type: 'error', title: labels.toastPrivateAddress, duration: 0 })
+          return
+        }
+        if (code === 'https_required') {
+          addToast({ type: 'error', title: labels.toastHttpsRequired, duration: 0 })
           return
         }
         addToast({ type: 'error', title: labels.toastError, message: err.body, duration: 0 })
@@ -620,6 +628,15 @@ export function MapLayersAdminSection() {
                   {!layer.enabled && (
                     <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">
                       {labels.disabledBadge}
+                    </span>
+                  )}
+                  {layerNeedsHttpsAddress(layer) && (
+                    <span
+                      className="text-xs px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400"
+                      title={labels.httpsBadgeTitle}
+                    >
+                      {labels.httpsBadge}
+                      <span className="sr-only">: {labels.httpsBadgeTitle}</span>
                     </span>
                   )}
                   {!satisfied && (

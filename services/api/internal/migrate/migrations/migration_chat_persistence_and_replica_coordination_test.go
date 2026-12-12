@@ -50,7 +50,7 @@ func TestMigration_ChatPersistenceAndReplicaCoordination_SchemaAndRoundTrip(t *t
 		}
 		for _, role := range []string{"skadia_readonly", "skadia_sql_agent"} {
 			var hasPriv bool
-			if err := pool.QueryRow(ctx, `SELECT has_table_privilege($1, $2, 'SELECT')`, role, "public."+tbl).Scan(&hasPriv); err != nil {
+			if err := pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role($1), $2, 'SELECT')`, role, "public."+tbl).Scan(&hasPriv); err != nil {
 				t.Fatalf("check %s privilege on %s: %v", role, tbl, err)
 			}
 			if hasPriv {

@@ -13,3 +13,4 @@
 - Vista del mapa: fullscreen = pantalla completa (mostrar el mapa a pantalla completa / salir de pantalla completa).
 - Acción de regla «Iniciar tarea» (Reglas, Taller): start task = iniciar tarea (la regla inicia una tarea programada del usuario), manual schedule = programación «solo mediante reglas o a mano» (sin hora fija), rule notice = aviso en la regla (no «error»).
 - Comprobación de valores: hint = aviso, suggested value = sugerencia, implausible = poco plausible, elevation (indicador) = desnivel, moving time = tiempo en movimiento.
+- Evaluación de modelos (LLM) — reasoning effort = esfuerzo de razonamiento, test case = caso de prueba, requests per minute = solicitudes por minuto, interrupted = interrumpida.

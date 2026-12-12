@@ -1,0 +1,8 @@
+# actionlint configuration (read from .github/actionlint.yaml by the CI job
+# and the pre-commit hook).
+self-hosted-runner:
+  # GitHub-hosted runner labels that actionlint v1.7.12 does not know yet.
+  # Not self-hosted: actionlint has only this list for extra labels. Remove
+  # an entry once actionlint lists the label itself.
+  labels:
+    - ubuntu-26.04

@@ -34,7 +34,7 @@ jobs:
   api-image:
     name: Images / api
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - name: Check out repository
@@ -45,7 +45,7 @@ jobs:
 
       - name: Set up Node for basemap assets
         # actions/setup-node v7.1.0 — pinned by SHA.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: frontend/.nvmrc
 
@@ -66,7 +66,7 @@ jobs:
   frontend-image:
     name: Images / frontend
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -77,7 +77,7 @@ jobs:
 
       - name: Set up Node for basemap assets
         # actions/setup-node v7.1.0 — pinned by SHA.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: frontend/.nvmrc
 
@@ -100,7 +100,7 @@ jobs:
 
   ml-image:
     name: Images / ml
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - name: Check out repository

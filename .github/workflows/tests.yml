@@ -15,7 +15,7 @@ concurrency:
 jobs:
   go-tests:
     name: Tests / Go
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     services:
       postgres:
@@ -90,7 +90,7 @@ jobs:
 
   sport-taxonomy-generator:
     name: Tests / Sport taxonomy generator
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Check out repository
@@ -120,7 +120,7 @@ jobs:
 
   migration-tests:
     name: Tests / Migrations
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     services:
       postgres:
@@ -221,7 +221,7 @@ jobs:
 
   frontend-tests:
     name: Tests / Frontend
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -240,7 +240,7 @@ jobs:
 
       - name: Set up Node
         # actions/setup-node v7.1.0 - pinned by SHA.
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           # Same major as local development (frontend/.nvmrc) and the images.
           node-version-file: frontend/.nvmrc
@@ -284,7 +284,7 @@ jobs:
 
   ml-tests:
     name: Tests / ML
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Check out repository

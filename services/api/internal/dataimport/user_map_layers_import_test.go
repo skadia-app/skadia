@@ -2,6 +2,8 @@ package dataimport
 
 import (
 	"context"
+	"net"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -47,7 +49,7 @@ func TestImportUserMapLayerPreservesLabelsPeaks(t *testing.T) {
 			"role":         "base",
 			"name":         "Synthetic Labelled Base",
 			"source_kind":  "raster_tiles",
-			"url_template": "https://tiles.example.com/{z}/{x}/{y}.png",
+			"url_template": "https://203.0.113.10/{z}/{x}/{y}.png",
 			"labels_peaks": true,
 		})
 	if !got {
@@ -64,9 +66,222 @@ func TestImportUserMapLayerDefaultsMissingLabelsPeaks(t *testing.T) {
 			"role":         "base",
 			"name":         "Synthetic Older Base",
 			"source_kind":  "raster_tiles",
-			"url_template": "https://tiles.example.com/{z}/{x}/{y}.png",
+			"url_template": "https://203.0.113.10/{z}/{x}/{y}.png",
 		})
 	if got {
 		t.Fatalf("labels_peaks = true, want default false")
+	}
+}
+
+// Imported layers pass the same address checks as layers saved through the
+// API; a layer that fails them is skipped and reported, the others import.
+func TestImportUserMapLayerChecksAddresses(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	sourceUserID := uuid.New().String()
+	layer := func(id int, name, kind string, extra map[string]any) map[string]any {
+		row := map[string]any{"id": id, "user_id": sourceUserID, "role": "overlay", "name": name, "source_kind": kind}
+		for k, v := range extra {
+			row[k] = v
+		}
+		return row
+	}
+	rows := []map[string]any{
+		layer(1, "Synthetic Valid", "raster_tiles", map[string]any{
+			"url_template": "https://203.0.113.10/{z}/{x}/{y}.png",
+			"attribution":  `<a href="https://203.0.113.10/">Tiles</a><script>alert(1)</script>`,
+		}),
+		layer(2, "Synthetic Plain HTTP", "raster_tiles", map[string]any{"url_template": "http://203.0.113.10/{z}/{x}/{y}.png"}),
+		layer(3, "Synthetic Private", "raster_tiles", map[string]any{"url_template": "https://10.0.0.1/{z}/{x}/{y}.png"}),
+		layer(4, "Synthetic Plain Style", "vector_style", map[string]any{"style_url": "http://203.0.113.10/style.json"}),
+		layer(5, "Synthetic Style", "vector_style", map[string]any{"style_url": "https://203.0.113.10/style.json"}),
+		// ".invalid" never resolves (RFC 2606): imported with a warning.
+		layer(6, "Synthetic Unresolvable", "raster_tiles", map[string]any{"url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png"}),
+		layer(7, "Synthetic Blocked Name", "raster_tiles", map[string]any{"url_template": "https://localhost/{z}/{x}/{y}.png"}),
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns: map[string][]string{
+			"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template", "style_url", "attribution"},
+		},
+		extraFiles: map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+
+	res, err := newEngine(pool).RunImport(context.Background(), ImportInput{
+		Source:       openZipSource(t, zipPath),
+		TargetUserID: userID,
+	})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+
+	got, err := pool.Query(context.Background(),
+		`SELECT name, COALESCE(attribution, '') FROM user_map_layers WHERE user_id = $1 ORDER BY name`, userID)
+	if err != nil {
+		t.Fatalf("read imported layers: %v", err)
+	}
+	defer got.Close()
+	var names []string
+	for got.Next() {
+		var name, attribution string
+		if err := got.Scan(&name, &attribution); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+		if strings.Contains(attribution, "<script") {
+			t.Errorf("%s: attribution not sanitized: %q", name, attribution)
+		}
+	}
+	if strings.Join(names, ",") != "Synthetic Style,Synthetic Unresolvable,Synthetic Valid" {
+		t.Errorf("imported layers = %v, want Synthetic Style, Synthetic Unresolvable and Synthetic Valid", names)
+	}
+
+	var warnings []string
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "table user_map_layers ") {
+			warnings = append(warnings, w)
+		}
+	}
+	if len(warnings) != 5 {
+		t.Fatalf("user_map_layers warnings = %q, want 5", warnings)
+	}
+	for i, want := range []string{
+		"row 1: skipped (invalid url_template",
+		"row 2: skipped (invalid url_template",
+		"row 3: skipped (invalid style_url",
+		"row 5: imported, but the address could not be checked (url_template)",
+		"row 6: skipped (invalid url_template",
+	} {
+		if !strings.Contains(warnings[i], want) {
+			t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], want)
+		}
+	}
+	if !strings.Contains(warnings[0], "https") {
+		t.Errorf("plain http warning should name https: %q", warnings[0])
+	}
+}
+
+// Each host is looked up once per import, and after a lookup timed out the
+// import looks up no further hosts: those layers are imported with a warning
+// that names only the field.
+func TestImportUserMapLayerLookupsWithoutDNS(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	sourceUserID := uuid.New().String()
+	var lookups []string
+	eng := newEngine(pool)
+	eng.lookupLayerHost = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if ctx.Err() != nil {
+			t.Errorf("lookup of %s with a finished context", host)
+		}
+		lookups = append(lookups, host)
+		if host == "slow.example.org" {
+			return nil, &net.DNSError{Err: "i/o timeout", Name: host, Server: "192.0.2.53:53", IsTimeout: true}
+		}
+		return []net.IPAddr{{IP: net.ParseIP("203.0.113.10")}}, nil
+	}
+	row := func(id int, host string) map[string]any {
+		return map[string]any{
+			"id": id, "user_id": sourceUserID, "role": "overlay", "name": "Synthetic Layer " + host + string(rune('A'+id)),
+			"source_kind": "raster_tiles", "url_template": "https://" + host + "/{z}/{x}/{y}.png",
+		}
+	}
+	rows := []map[string]any{
+		row(1, "tiles.example.org"),
+		row(2, "tiles.example.org"),
+		row(3, "slow.example.org"),
+		row(4, "other.example.org"),
+		row(5, "tiles.example.org"),
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns: map[string][]string{
+			"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template"},
+		},
+		extraFiles: map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+	res, err := eng.RunImport(context.Background(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+
+	if strings.Join(lookups, ",") != "tiles.example.org,slow.example.org" {
+		t.Errorf("lookups = %v, want tiles.example.org once, then slow.example.org", lookups)
+	}
+	var imported int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM user_map_layers WHERE user_id = $1`, userID).Scan(&imported); err != nil {
+		t.Fatal(err)
+	}
+	if imported != len(rows) {
+		t.Errorf("imported %d layers, want %d", imported, len(rows))
+	}
+	var warnings []string
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "table user_map_layers ") {
+			warnings = append(warnings, w)
+		}
+	}
+	want := []string{
+		"table user_map_layers row 2: imported, but the address could not be checked (url_template)",
+		"table user_map_layers row 3: imported, but the address could not be checked (url_template)",
+	}
+	if strings.Join(warnings, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings = %q, want %q", warnings, want)
+	}
+}
+
+// Hosts that browsers read as a private address or as localhost are skipped
+// like their plain form, without a lookup.
+func TestImportUserMapLayerReadsHostsLikeBrowsers(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	sourceUserID := uuid.New().String()
+	eng := newEngine(pool)
+	eng.lookupLayerHost = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		t.Errorf("unexpected lookup of %s", host)
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	hosts := []string{
+		"127.1", "2130706433", "0x7f000001", "0177.0.0.1", "192.168.1",
+		"127.0.0.1.", "localhost.", "tiles.localhost", "1.2.3.4.5",
+	}
+	var rows []map[string]any
+	for i, host := range hosts {
+		rows = append(rows, map[string]any{
+			"id": i + 1, "user_id": sourceUserID, "role": "overlay", "name": "Synthetic Host " + host,
+			"source_kind": "raster_tiles", "url_template": "https://" + host + "/{z}/{x}/{y}.png",
+		})
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns: map[string][]string{
+			"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template"},
+		},
+		extraFiles: map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+	res, err := eng.RunImport(context.Background(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	var imported int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM user_map_layers WHERE user_id = $1`, userID).Scan(&imported); err != nil {
+		t.Fatal(err)
+	}
+	if imported != 0 {
+		t.Errorf("imported %d layers, want none", imported)
+	}
+	skipped := 0
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w, "table user_map_layers ") {
+			if !strings.Contains(w, "skipped (invalid url_template") {
+				t.Errorf("warning %q: want a skip", w)
+			}
+			skipped++
+		}
+	}
+	if skipped != len(hosts) {
+		t.Errorf("%d skip warnings, want %d: %q", skipped, len(hosts), res.Warnings)
 	}
 }

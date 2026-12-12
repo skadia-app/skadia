@@ -1424,6 +1424,20 @@ ENV
 
     run_setup "$tmp"
     [ "$(grep '^TILES_DB_PASSWORD=' "$tmp/.env")" = "$first" ] || fail "setup.sh replaced an existing TILES_DB_PASSWORD"
+
+    cat >> "$tmp/.env" <<'ENV'
+READONLY_DATABASE_URL=postgres://skadia_readonly:existing-postgres@localhost/example
+TILES_DATABASE_URL=postgres://skadia_tiles:existing-postgres@localhost/example
+ENV
+    sed -i 's/^TILES_DB_PASSWORD=.*/TILES_DB_PASSWORD=existing-postgres/' "$tmp/.env"
+    sed -i 's/^READONLY_PASSWORD=.*/READONLY_PASSWORD=existing-postgres/' "$tmp/.env"
+    run_setup "$tmp"
+    assert_env_matches "$tmp/.env" "TILES_DB_PASSWORD" '^[0-9a-f]{32}$'
+    assert_env_matches "$tmp/.env" "READONLY_PASSWORD" '^[0-9a-f]{32}$'
+    assert_contains "Update READONLY_DATABASE_URL" "$tmp/out"
+    assert_contains "Update TILES_DATABASE_URL" "$tmp/out"
+    assert_not_contains "existing-postgres" "$tmp/out"
+    assert_env "$tmp/.env" "POSTGRES_PASSWORD" "existing-postgres"
 }
 
 test_compose_tile_server_uses_tiles_role() {
@@ -1431,9 +1445,11 @@ test_compose_tile_server_uses_tiles_role() {
     local api_block
     martin_block="$(awk '/^  martin:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
     api_block="$(awk '/^  api:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
-    grep -Fq 'DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:-${POSTGRES_PASSWORD}}@' <<<"$martin_block" \
+    grep -Fq 'READONLY_DATABASE_URL: postgres://skadia_readonly_skadia:' <<<"$api_block" \
+        || fail "api does not use this database's readonly role"
+    grep -Fq 'DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@' <<<"$martin_block" \
         || fail "martin does not connect as skadia_tiles"
-    grep -Fq 'TILES_DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:-${POSTGRES_PASSWORD}}@' <<<"$api_block" \
+    grep -Fq 'TILES_DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@' <<<"$api_block" \
         || fail "api does not receive TILES_DATABASE_URL with the same password as martin"
 }
 

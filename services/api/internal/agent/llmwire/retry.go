@@ -55,9 +55,7 @@ func effectiveRetryConfig(maxRetries int, initialBackoff, defaultBackoff, maxBac
 }
 
 func isRetryableHTTPStatus(status int) bool {
-	return status == http.StatusTooManyRequests ||
-		status == http.StatusRequestTimeout ||
-		status >= 500
+	return status == http.StatusRequestTimeout || status >= 500 && status <= 599
 }
 
 // isRetryableTransportError returns true only for transient pre-response
@@ -86,15 +84,21 @@ func parseRetryAfterHeader(header string) (time.Duration, bool) {
 	if header == "" {
 		return 0, false
 	}
-	if seconds, err := strconv.Atoi(header); err == nil {
-		if seconds <= 0 {
+	if strings.Trim(header, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(header, 10, 64)
+		if err != nil || seconds > 86400 {
+			// A valid long delay must never wrap around into a short retry.
+			return 24 * time.Hour, true
+		}
+		if seconds == 0 {
 			return 0, false
 		}
 		return time.Duration(seconds) * time.Second, true
 	}
 	if at, err := http.ParseTime(header); err == nil {
 		if delay := time.Until(at); delay > 0 {
-			return delay, true
+			delay = min(delay, 24*time.Hour)
+			return (delay + time.Second - 1) / time.Second * time.Second, true
 		}
 	}
 	return 0, false
@@ -105,7 +109,7 @@ func parseRetryAfterHeader(header string) (time.Duration, bool) {
 // firing a doomed premature retry or hanging past the budget.
 func (c retryConfig) computeDelay(attempt int, retryAfterHeader string) (time.Duration, bool) {
 	if headerDelay, ok := parseRetryAfterHeader(retryAfterHeader); ok {
-		if headerDelay > c.MaxRetryAfter {
+		if headerDelay > min(c.MaxRetryAfter, defaultMaxRetryAfter) {
 			return 0, false
 		}
 		return headerDelay, true

@@ -48,6 +48,11 @@ export function storeETagForPath(path: string, etag: string): void {
 
 /** Authenticated API client with automatic token refresh on 401 */
 export async function apiClient<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return parseApiSuccess<T>(await apiResponse(path, options))
+}
+
+// Streaming callers consume the body themselves after the usual session and status checks.
+export async function apiResponse(path: string, options: RequestOptions = {}): Promise<Response> {
   const session = authSession
   const response = await doFetch(path, options)
   if (session !== authSession) throw new ApiError(401, 'Unauthorized')
@@ -58,12 +63,12 @@ export async function apiClient<T>(path: string, options: RequestOptions = {}): 
       if (!getToken()) redirectToLogin()
       throw new ApiError(401, 'Unauthorized')
     }
-    if (isIdempotentMethod(options.method) || options.retryAfterRefresh) {
+    if (options.retryAfterRefresh ?? isIdempotentMethod(options.method)) {
       const retry = await doFetch(path, options)
       if (session !== authSession) throw new ApiError(401, 'Unauthorized')
       if (!retry.ok) throw await apiErrorFromResponse(retry)
       maybeStoreETag(path, retry, options)
-      return parseApiSuccess<T>(retry)
+      return retry
     }
     throw await apiErrorFromResponse(response)
   }
@@ -79,7 +84,7 @@ export async function apiClient<T>(path: string, options: RequestOptions = {}): 
 
   maybeStoreETag(path, response, options)
 
-  return parseApiSuccess<T>(response)
+  return response
 }
 
 async function parseApiSuccess<T>(response: Response): Promise<T> {

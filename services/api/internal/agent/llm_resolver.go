@@ -7,6 +7,10 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmstate"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -34,15 +38,18 @@ func wrapLLMResolveError(sentinel error, format string, args ...any) error {
 }
 
 type LLMConfig struct {
-	BaseURL        string
-	APIKey         string
-	Model          string
-	BackendType    string
-	ContextWindow  int
-	EndpointPolicy *model.LLMEndpointPolicy
+	backend         *llmstate.Backend
+	ReasoningEffort string
+	BaseURL         string
+	APIKey          string
+	Model           string
+	BackendType     string
+	ContextWindow   int
+	EndpointPolicy  *model.LLMEndpointPolicy
 }
 
 type LLMResolverConfig struct {
+	Pool           *pgxpool.Pool
 	BaseURL        string
 	APIKey         string
 	Model          string
@@ -52,8 +59,7 @@ type LLMResolverConfig struct {
 }
 
 type LLMConfigStore interface {
-	GetLLMSystemConfig(ctx context.Context) ([]model.LLMSystemConfig, error)
-	GetLLMAPIKeyEnc(ctx context.Context, role string) (string, error)
+	GetLLMRole(ctx context.Context, role string) (model.LLMSystemConfig, string, error)
 	GetLLMUserConfig(ctx context.Context, userID string) ([]model.LLMUserConfig, error)
 }
 
@@ -82,18 +88,11 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleInvalid, "invalid LLM role %q", role)
 	}
 
-	systemConfigs, err := r.store.GetLLMSystemConfig(ctx)
-	if err != nil {
+	system, enc, err := r.store.GetLLMRole(ctx, role)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return LLMConfig{}, fmt.Errorf("get system llm config: %w", err)
 	}
-	var system *model.LLMSystemConfig
-	for _, cfg := range systemConfigs {
-		if cfg.Role == role {
-			system = &cfg
-			break
-		}
-	}
-	if system == nil || !system.Enabled {
+	if err != nil || system.Role != role || !system.Enabled {
 		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleDisabled, "LLM role %q is not enabled; save a connection in the AI settings", role)
 	}
 	if system.APIBase == nil || strings.TrimSpace(*system.APIBase) == "" || system.ModelName == nil || strings.TrimSpace(*system.ModelName) == "" {
@@ -109,17 +108,14 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 	}
 
 	resolved := LLMConfig{
-		BaseURL:        baseURL,
-		Model:          strings.TrimSpace(*system.ModelName),
-		BackendType:    system.BackendType,
-		ContextWindow:  contextWindow,
-		EndpointPolicy: r.cfg.EndpointPolicy,
+		BaseURL:         baseURL,
+		ReasoningEffort: system.EffectiveReasoningEffort(),
+		Model:           strings.TrimSpace(*system.ModelName),
+		BackendType:     system.BackendType,
+		ContextWindow:   contextWindow,
+		EndpointPolicy:  r.cfg.EndpointPolicy,
 	}
 	if system.HasAPIKey {
-		enc, err := r.store.GetLLMAPIKeyEnc(ctx, role)
-		if err != nil {
-			return LLMConfig{}, fmt.Errorf("get system llm api key: %w", err)
-		}
 		if strings.TrimSpace(enc) == "" {
 			return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "LLM role %q is marked with an API key but no key is available", role)
 		}
@@ -150,5 +146,15 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		}
 	}
 
+	if r.cfg.Pool != nil {
+		resolved.backend, err = llmstate.New(r.cfg.Pool, resolved.BackendType, resolved.BaseURL, resolved.Model, resolved.APIKey, r.cfg.EncryptionKey)
+		if err != nil {
+			return LLMConfig{}, err
+		}
+	}
 	return resolved, nil
+}
+
+func (c LLMConfig) InferencePolicy() llmwire.Policy {
+	return c.backend.Policy(c.ReasoningEffort)
 }

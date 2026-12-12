@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -299,7 +300,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 			t.Fatalf("scan table row: %v", err)
 		}
 		var hasSelect bool
-		if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_sql_agent', $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
+		if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege(public.skadia_db_role('skadia_sql_agent'), $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
 			t.Fatalf("check has_table_privilege on %s: %v", name, err)
 		}
 		if hasSelect {
@@ -350,7 +351,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 			WHERE schemaname = 'public'
 			  AND tablename = $1
 			  AND cmd = 'SELECT'
-			  AND 'skadia_sql_agent' = ANY(roles)
+			  AND public.skadia_db_role('skadia_sql_agent') = ANY(roles)
 			  AND qual LIKE '%app.current_user_id%'
 		`, tbl).Scan(&policyCount); err != nil {
 			t.Fatalf("query pg_policies for %s: %v", tbl, err)
@@ -360,6 +361,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 		}
 	}
 
+	agentRole := dbrole.ForDatabase(dbrole.SQLAgent, db.Pool.Config().ConnConfig.Database)
 	// 3. Verify defense-in-depth at the DB layer: even bypassing ValidateSQL,
 	// skadia_sql_agent cannot query unscoped tables OR call set_config/dynamic SQL.
 	for _, forbidden := range []string{"activity_streams", "gear_documents", "users", "analytics_cache"} {
@@ -367,7 +369,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("begin readonly tx: %v", err)
 		}
-		if _, err := tx.Exec(ctx, "SET LOCAL ROLE skadia_sql_agent"); err != nil {
+		if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
 			_ = tx.Rollback(ctx)
 			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
 		}
@@ -388,7 +390,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("begin readonly tx: %v", err)
 		}
-		if _, err := tx.Exec(ctx, "SET LOCAL ROLE skadia_sql_agent"); err != nil {
+		if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
 			_ = tx.Rollback(ctx)
 			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
 		}

@@ -229,6 +229,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 			return fmt.Errorf("read migration %s: %w", m.name, err)
 		}
 
+		statement, err := bootstrapRoleSQL(m.name, string(sql))
+		if err != nil {
+			return err
+		}
+
 		// Mark version as dirty before executing
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO schema_migrations (version, dirty) VALUES ($1, true)
@@ -241,7 +246,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 		if err != nil {
 			return fmt.Errorf("begin tx for migration %d: %w", m.version, err)
 		}
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+		if _, err := tx.Exec(ctx, statement); err != nil {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("execute migration %d (%s): %w", m.version, m.name, err)
 		}

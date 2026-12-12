@@ -278,4 +278,40 @@ describe('MapLayersAdminSection', () => {
       expect(screen.getByText(/Veraltet/i)).toBeInTheDocument()
     })
   })
+  it('422 https_required explains that the address needs https', async () => {
+    mockCreateMapLayer.mockRejectedValue(
+      new ApiError(422, '', { error: 'https_required', message: 'url_template: map layer URL must use https' }),
+    )
+
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    await waitFor(() => expect(screen.getByText('OSM Standard')).toBeInTheDocument())
+
+    const addBtn = screen.getAllByRole('button').find(b => b.textContent === 'Layer hinzufügen')!
+    fireEvent.click(addBtn)
+    await waitFor(() => expect(screen.getByText('Layer hinzufügen', { selector: 'h2' })).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Plain' } })
+
+    const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(screen.getByText('Die Adresse muss mit https:// beginnen')).toBeInTheDocument()
+    })
+  })
+
+  it('marks a stored layer with a plain http address', async () => {
+    mockFetchAdminMapLayers.mockResolvedValue({
+      layers: [SYSTEM_LAYER, { ...USER_LAYER, url_template: 'http://overlay.example.com/{z}/{x}/{y}.png' }],
+      system_visibility: {},
+    })
+
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    await waitFor(() => expect(screen.getByText('Mein Overlay')).toBeInTheDocument())
+
+    const badges = screen.getAllByText('Braucht https-Adresse')
+    expect(badges).toHaveLength(1)
+    expect(badges[0].closest('li')?.textContent).toContain('Mein Overlay')
+    // Screen readers get the explanation with the badge, not only as a tooltip.
+    expect(badges[0].querySelector('.sr-only')).toHaveTextContent('https://')
+  })
 })

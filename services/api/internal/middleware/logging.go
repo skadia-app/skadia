@@ -16,13 +16,13 @@ func (w *wrappedWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
-// Flush delegates to the underlying ResponseWriter if it supports flushing.
-// Required for SSE streaming (e.g. chat endpoint).
-func (w *wrappedWriter) Flush() {
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+// Allow streaming handlers to set route-specific deadlines, and propagate
+// write failures through ResponseController even when logging is enabled.
+func (w *wrappedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *wrappedWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
+func (w *wrappedWriter) Flush() { _ = w.FlushError() }
 
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
