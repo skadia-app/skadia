@@ -1,0 +1,74 @@
+package agent
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// SQL diagnostics are safe for the model. Never include SQL, identifiers,
+// server messages or information about whether a rejected source exists.
+type sqlFailure string
+
+const (
+	ErrSQLArguments sqlFailure = "sql_arguments"
+	sqlSource       sqlFailure = "sql_source"
+	sqlCatalog      sqlFailure = "sql_catalog"
+	sqlField        sqlFailure = "sql_field"
+	sqlOperation    sqlFailure = "sql_operation"
+	sqlStatement    sqlFailure = "sql_statement"
+	sqlTimeout      sqlFailure = "timeout"
+)
+
+func (e sqlFailure) Error() string {
+	switch e {
+	case ErrSQLArguments:
+		return "Supply a non-empty SQL string in the sql argument."
+	case sqlSource:
+		return "Unknown or unavailable source. Use a documented source or a dedicated tool."
+	case sqlCatalog:
+		return "System catalogs are unavailable. Use the supplied schema."
+	case sqlField:
+		return "Invalid column. Check the field name and its table."
+	case sqlOperation:
+		return "Operation not allowed. Use a read-only SELECT on permitted data."
+	case sqlStatement:
+		return "Check the syntax and send one query without a trailing semicolon."
+	case sqlTimeout:
+		return "The query timed out or was cancelled. Try a narrower query."
+	default:
+		return "The query failed."
+	}
+}
+
+// SQLDiagnostic returns a fixed reason and hint and whether this attempt
+// counts toward the current message's SQL failure limit.
+func SQLDiagnostic(err error) (code, hint string, deterministic bool) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return string(sqlTimeout), sqlTimeout.Error(), false
+	}
+	failure, ok := errors.AsType[sqlFailure](err)
+	if !ok {
+		return "", "", false
+	}
+	return string(failure), failure.Error(), failure != sqlTimeout
+}
+
+// Classify only errors from executing the supplied query. The same SQLSTATE
+// during setup or audit persistence says nothing about the query.
+func sqlQueryError(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		switch pgErr.Code {
+		case "42703", "42702": // undefined or ambiguous column
+			return sqlField
+		case "42P01": // undefined table
+			return sqlSource
+		case "42601": // syntax error
+			return sqlStatement
+		case "57014": // query cancelled, including statement timeout
+			return sqlTimeout
+		}
+	}
+	return err
+}

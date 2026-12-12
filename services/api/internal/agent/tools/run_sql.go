@@ -2,19 +2,22 @@ package tools
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
+
+var errSQLResultEncoding = errors.New("run_sql result cannot be encoded as JSON")
 
 var runSQLInputSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
     "sql": {
       "type": "string",
-      "description": "Single validated read-only SELECT query. Do not include user_id filters; RLS handles user isolation."
+      "description": "One read-only SELECT query without a trailing semicolon. Omit user_id filters because RLS handles user isolation."
     }
   },
   "required": ["sql"],
@@ -37,36 +40,31 @@ func executeRunSQL(ctx context.Context, deps *Deps, userID string, args json.Raw
 	if deps == nil || deps.SQLAgent == nil {
 		return nil, fmt.Errorf("run_sql requires SQLAgent")
 	}
-	var req struct {
-		SQL string `json:"sql"`
+	sql := agent.SQLArgument(args)
+	if sql == "" {
+		return nil, agent.ErrSQLArguments
 	}
-	if err := json.Unmarshal(args, &req); err != nil {
-		return nil, fmt.Errorf("parse run_sql args: %w", err)
-	}
-	if req.SQL == "" {
-		return nil, fmt.Errorf("run_sql requires sql")
-	}
-	rows, err := deps.SQLAgent.ExecuteSQL(ctx, req.SQL, userID, 100)
+	rows, more, err := deps.SQLAgent.ExecuteSQL(ctx, sql, userID, 100)
 	if err != nil {
 		return nil, err
 	}
+	// Database values such as non-finite floats may have no JSON encoding.
+	// Fail before the read is audited as successful or formatted as text.
+	if err := json.NewEncoder(io.Discard).Encode(rows); err != nil {
+		return nil, errSQLResultEncoding
+	}
 	return map[string]any{
-		"rows":  rows,
-		"count": len(rows),
+		"rows":          rows,
+		"count":         len(rows),
+		"visible_count": len(rows),
+		"has_more":      more,
 	}, nil
 }
 
 func runSQLAuditArgs(args json.RawMessage) (json.RawMessage, []string) {
-	var req struct {
-		SQL string `json:"sql"`
-	}
-	_ = json.Unmarshal(args, &req)
-	sql := agent.AutofixSQL(req.SQL)
-	analysis, _ := agent.AnalyzeSQL(sql)
-	tables := append([]string(nil), analysis.Tables...)
-	sum := sha256.Sum256([]byte(sql))
+	hash, tables := agent.SQLInputMetadata(args)
 	raw, _ := json.Marshal(map[string]any{
-		"sql_hash": fmt.Sprintf("sha256:%x", sum[:]),
+		"sql_hash": hash,
 		"tables":   tables,
 	})
 	return raw, tables
