@@ -5,6 +5,12 @@ version: 2
 #
 # Major-version bumps land as separate PRs (default behaviour) — review and
 # merge manually because they often need code adjustments.
+#
+# What Dependabot does not update (or the ignore rules below hold back) is
+# listed in a tracking issue by scripts/version_watch.py, run weekly by
+# .github/workflows/version-watch.yml. The script reads the ignore rules from
+# this file, so keep `versions` and `update-types` as inline lists, and put
+# comments in ignore entries on their own line, not after `dependency-name:`.
 
 updates:
   # Backend Go module.
@@ -59,6 +65,8 @@ updates:
     labels: [dependencies, python]
     ignore:
       # ML stack: hold majors by hand, model-loading often regresses on bumps.
+      # Dependabot reads a version only from `==` pins, so for the range
+      # requirements here `update-types` has no effect; use `versions`.
       # `sentence-transformers` is NOT in current services/ml/requirements.txt
       # (verified 2026-04-29) — re-add to this list if it returns.
       # Pinned granite-tsfm (v0.3.12) declares `torch>=2.10,<2.12` and
@@ -66,7 +74,7 @@ updates:
       - dependency-name: torch
         versions: [">=2.11"]
       - dependency-name: transformers
-        update-types: [version-update:semver-major]
+        versions: [">=6"]
       # Pinned granite-tsfm (v0.3.12) declares `scikit-learn<1.8` in pyproject.toml;
       # bumping past 1.7 breaks the ML container pip resolution.
       - dependency-name: scikit-learn
@@ -115,8 +123,9 @@ updates:
   #
   # All Dockerfile FROM and COPY --from image references are pinned with
   # multi-arch OCI index digests (`tag@sha256:...`) for supply-chain hygiene
-  # (OpenSSF Scorecard Pinned-Dependencies). Dependabot keeps both tags and
-  # digests current on the monthly schedule below.
+  # (OpenSSF Scorecard Pinned-Dependencies). Dependabot keeps the tags and
+  # digests of FROM lines current on the monthly schedule below; it does not
+  # read COPY --from (the version watch covers those).
   - package-ecosystem: docker
     directory: /services/api
     schedule:
