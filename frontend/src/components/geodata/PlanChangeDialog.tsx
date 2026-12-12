@@ -147,7 +147,7 @@ export default function PlanChangeDialog({
           {t('geodata.planned.dialogTitle', { label })}
         </ModalHeader>
 
-        <div className="space-y-5 overflow-y-auto pr-1">
+        <div className="-mx-1 min-w-0 space-y-5 overflow-y-auto p-1 [overflow-wrap:anywhere]">
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.planned.intro')}</p>
 
           <div className="space-y-1">
@@ -184,7 +184,7 @@ export default function PlanChangeDialog({
                 <input
                   type="radio"
                   name={`${titleId}-kind`}
-                  className="accent-accent-DEFAULT"
+                  className="shrink-0 accent-accent-DEFAULT"
                   checked={kind === k}
                   onChange={() => setKind(k)}
                 />
@@ -219,7 +219,7 @@ export default function PlanChangeDialog({
                   <input
                     id={autoId}
                     type="checkbox"
-                    className="accent-accent-DEFAULT"
+                    className="shrink-0 accent-accent-DEFAULT"
                     checked={autoUpdate}
                     onChange={e => setAutoUpdate(e.target.checked)}
                   />
@@ -249,7 +249,7 @@ export default function PlanChangeDialog({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3">
           <button
             type="button"
             onClick={onClose}
