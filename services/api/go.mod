@@ -2,6 +2,8 @@ module github.com/skadia-app/skadia/services/api
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/RoaringBitmap/roaring v1.9.4
 	github.com/alexedwards/argon2id v1.0.0
