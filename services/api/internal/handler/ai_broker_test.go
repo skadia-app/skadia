@@ -328,11 +328,8 @@ func TestAIBrokerClassifiesGermanResolveErrorsAsNotConfigured(t *testing.T) {
 
 type fakeAIBrokerConfigStore struct{}
 
-func (fakeAIBrokerConfigStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
-	return nil, nil
-}
-func (fakeAIBrokerConfigStore) GetLLMAPIKeyEnc(context.Context, string) (string, error) {
-	return "", nil
+func (fakeAIBrokerConfigStore) GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error) {
+	return model.LLMSystemConfig{}, "", nil
 }
 func (fakeAIBrokerConfigStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
 	return nil, nil

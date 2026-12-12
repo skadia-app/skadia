@@ -285,7 +285,7 @@ func (h *Handler) forwardAIBrokerChat(
 		defer client.CloseIdleConnections()
 	}
 
-	provider, err := llmwire.NewProviderClient(backendType, cfg.BaseURL, cfg.APIKey, client)
+	provider, err := llmwire.NewProviderClient(backendType, cfg.BaseURL, cfg.APIKey, client, llmwire.Policy{ReasoningEffort: cfg.ReasoningEffort})
 	if err != nil {
 		return "", err
 	}

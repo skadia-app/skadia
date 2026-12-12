@@ -3,56 +3,85 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+const llmConfigColumns = `role, backend_type, api_base, model_name, context_window,
+	api_key_enc IS NOT NULL, enabled, capability_flags, eval_status, eval_report,
+	updated_at, revision, reasoning_effort`
+
+func scanLLMConfig(row pgx.Row, encryptedKey *string) (model.LLMSystemConfig, error) {
+	var c model.LLMSystemConfig
+	dest := []any{&c.Role, &c.BackendType, &c.APIBase, &c.ModelName,
+		&c.ContextWindow, &c.HasAPIKey, &c.Enabled, &c.CapabilityFlags,
+		&c.EvalStatus, &c.EvalReport, &c.UpdatedAt, &c.Revision, &c.ReasoningEffort}
+	if encryptedKey != nil {
+		dest = append(dest, encryptedKey)
+	}
+	if err := row.Scan(dest...); err != nil {
+		return model.LLMSystemConfig{}, err
+	}
+	if c.EvalReport == nil {
+		c.EvalReport = map[string]any{}
+	}
+	return c, nil
+}
+
 func (db *DB) GetLLMSystemConfig(ctx context.Context) ([]model.LLMSystemConfig, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT role, backend_type, api_base, model_name, context_window,
-		        api_key_enc IS NOT NULL AS has_api_key, enabled,
-		        capability_flags, eval_status, eval_report, updated_at
-		 FROM llm_system_config ORDER BY role`)
+	rows, err := db.Pool.Query(ctx, `SELECT `+llmConfigColumns+` FROM llm_system_config ORDER BY role`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var configs []model.LLMSystemConfig
 	for rows.Next() {
-		var c model.LLMSystemConfig
-		var evalReport []byte
-		if err := rows.Scan(&c.Role, &c.BackendType, &c.APIBase, &c.ModelName,
-			&c.ContextWindow, &c.HasAPIKey, &c.Enabled, &c.CapabilityFlags, &c.EvalStatus, &evalReport, &c.UpdatedAt); err != nil {
+		c, err := scanLLMConfig(rows, nil)
+		if err != nil {
 			return nil, err
 		}
-		if len(evalReport) > 0 {
-			if err := json.Unmarshal(evalReport, &c.EvalReport); err != nil {
-				return nil, err
-			}
+		if model.IsValidLLMRole(c.Role) {
+			configs = append(configs, c)
 		}
-		if c.EvalReport == nil {
-			c.EvalReport = map[string]any{}
-		}
-		if !model.IsValidLLMRole(c.Role) {
-			continue
-		}
-		configs = append(configs, c)
 	}
 	return configs, rows.Err()
 }
 
-func (db *DB) GetLLMAPIKeyEnc(ctx context.Context, role string) (string, error) {
-	var enc *string
-	err := db.Pool.QueryRow(ctx,
-		`SELECT api_key_enc FROM llm_system_config WHERE role = $1`, role).Scan(&enc)
-	if err != nil || enc == nil {
-		return "", err
+// GetLLMRole binds the encrypted credential to the same snapshot as its
+// endpoint and revision. The credential stays outside the public config.
+func (db *DB) GetLLMRole(ctx context.Context, role string) (model.LLMSystemConfig, string, error) {
+	var enc string
+	c, err := scanLLMConfig(db.Pool.QueryRow(ctx,
+		`SELECT `+llmConfigColumns+`, COALESCE(api_key_enc, '') FROM llm_system_config WHERE role = $1`, role), &enc)
+	return c, enc, err
+}
+
+func lockLLMRole(ctx context.Context, tx pgx.Tx, role string) (model.LLMSystemConfig, error) {
+	return scanLLMConfig(tx.QueryRow(ctx,
+		`SELECT `+llmConfigColumns+` FROM llm_system_config WHERE role = $1 FOR UPDATE`, role), nil)
+}
+
+var ErrLLMKeyOriginChanged = errors.New("api_key_state must be set or clear when backend_type or api_base changes from a role with a stored key")
+
+// Keep first-time inserts consistent with the built-in role seeds. Updates
+// preserve the installed capability flags, including any custom selection.
+func defaultLLMCapabilities(role string) []string {
+	switch role {
+	case model.LLMRoleToolAgent:
+		return []string{"streaming_chat", "tool_calls", "json_args", "german_answers", "sql_readonly", "write_preview"}
+	case model.LLMRoleDocumentExtract:
+		return []string{"document_extract", "json_extract", "long_context"}
+	case model.LLMRoleMarkdownExtract:
+		return []string{"markdown_extract", "table_preservation"}
+	case model.LLMRoleVision:
+		return []string{"vision"}
+	default:
+		return []string{}
 	}
-	return *enc, nil
 }
 
 func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update model.LLMSystemConfigUpdate, encryptedKey *string) error {
@@ -60,11 +89,11 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 	if keyState == "" {
 		keyState = model.LLMAPIKeyStateUnchanged
 	}
-	if update.ContextWindow != nil {
-		update.ContextWindowSet = true
-	}
 	if !model.IsValidLLMBackendType(update.BackendType) {
 		return fmt.Errorf("invalid LLM backend_type %q", update.BackendType)
+	}
+	if update.ReasoningEffort != nil && !model.IsValidLLMReasoningEffort(update.BackendType, *update.ReasoningEffort) {
+		return fmt.Errorf("invalid reasoning_effort for backend_type")
 	}
 	if !model.IsValidLLMAPIKeyState(keyState) {
 		return fmt.Errorf("invalid LLM api_key_state %q", keyState)
@@ -73,144 +102,84 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 		return fmt.Errorf("api_key is required when api_key_state is set")
 	}
 	if update.BackendType == model.LLMBackendDisabled {
-		encryptedKey = nil
 		keyState = model.LLMAPIKeyStateClear
 		update.ContextWindow = nil
 		update.ContextWindowSet = true
+		update.ReasoningEffortSet = true
 	}
-	_, err := db.Pool.Exec(ctx,
-		`INSERT INTO llm_system_config (role, backend_type, api_base, model_name, context_window, api_key_enc, enabled, eval_status, eval_report, updated_at)
-	 VALUES ($1, $2, $3, $4, $5, $6, $7, 'untested', '{}'::jsonb, NOW())
-		 ON CONFLICT (role) DO UPDATE SET
-		   eval_status = CASE
-		     WHEN llm_system_config.backend_type IS DISTINCT FROM EXCLUDED.backend_type
-			       OR llm_system_config.api_base IS DISTINCT FROM EXCLUDED.api_base
-			       OR llm_system_config.model_name IS DISTINCT FROM EXCLUDED.model_name
-				       OR ($9::boolean AND llm_system_config.context_window IS DISTINCT FROM EXCLUDED.context_window)
-			       OR llm_system_config.enabled IS DISTINCT FROM EXCLUDED.enabled
-			       OR $8 IN ('set', 'clear')
-			     THEN 'untested'
-			     ELSE llm_system_config.eval_status
-			   END,
-		   eval_report = CASE
-		     WHEN NOT EXCLUDED.enabled OR $8 IN ('set', 'clear')
-		       THEN '{}'::jsonb
-		     WHEN llm_system_config.backend_type IS DISTINCT FROM EXCLUDED.backend_type
-		       OR llm_system_config.api_base IS DISTINCT FROM EXCLUDED.api_base
-		       OR llm_system_config.model_name IS DISTINCT FROM EXCLUDED.model_name
-		       OR ($9::boolean AND llm_system_config.context_window IS DISTINCT FROM EXCLUDED.context_window)
-		       OR llm_system_config.enabled IS DISTINCT FROM EXCLUDED.enabled
-		     THEN CASE
-		       WHEN COALESCE(llm_system_config.eval_report, '{}'::jsonb) ? 'model_evals'
-		         THEN jsonb_build_object('model_evals', llm_system_config.eval_report->'model_evals')
-		       ELSE '{}'::jsonb
-		     END
-		     ELSE llm_system_config.eval_report
-		   END,
-			   backend_type = EXCLUDED.backend_type,
-			   api_base = EXCLUDED.api_base,
-			   model_name = EXCLUDED.model_name,
-			   context_window = CASE
-			     WHEN $9::boolean THEN EXCLUDED.context_window
-			     ELSE llm_system_config.context_window
-			   END,
-			   api_key_enc = CASE
-			     WHEN $8 = 'set' THEN EXCLUDED.api_key_enc
-			     WHEN $8 = 'clear' THEN NULL
-			     ELSE llm_system_config.api_key_enc
-			   END,
-			   enabled = EXCLUDED.enabled,
-			   updated_at = NOW()`,
-		role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow, encryptedKey, update.Enabled, keyState, update.ContextWindowSet)
-	return err
-}
-
-func (db *DB) UpdateLLMEvalResult(ctx context.Context, role, status string, report any) error {
-	return db.updateLLMEvalResultLocked(ctx, role, "", status, report)
-}
-
-// UpdateLLMEvalWaiver records an admin waiver under FOR UPDATE only while
-// eval_status is still "failed" and the role identity still matches.
-func (db *DB) UpdateLLMEvalWaiver(ctx context.Context, role string, report any) error {
-	return db.updateLLMEvalResultLocked(ctx, role, model.LLMEvalStatusFailed, model.LLMEvalStatusWaived, report)
-}
-
-func (db *DB) updateLLMEvalResultLocked(ctx context.Context, role, expectedStatus, status string, report any) error {
-	raw, err := json.Marshal(report)
-	if err != nil {
-		return err
-	}
-	var nextReport map[string]any
-	if err := json.Unmarshal(raw, &nextReport); err != nil {
-		return err
-	}
-	if nextReport == nil {
-		nextReport = map[string]any{}
+	if keyState != model.LLMAPIKeyStateSet {
+		encryptedKey = nil
 	}
 
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var currentBackendType string
-	var currentModelName *string
-	var currentEvalStatus string
-	var existingRaw []byte
-	err = tx.QueryRow(ctx,
-		`SELECT backend_type, model_name, eval_status, eval_report
-		 FROM llm_system_config
-		 WHERE role = $1
-		 FOR UPDATE`,
-		role,
-	).Scan(&currentBackendType, &currentModelName, &currentEvalStatus, &existingRaw)
-	if err != nil {
-		return err
-	}
-
-	if expectedStatus != "" && currentEvalStatus != expectedStatus {
-		return pgx.ErrNoRows
-	}
-
-	// Preserve optimistic concurrency guard against concurrent config changes.
-	if idBackend := evalReportNestedString(nextReport, "backend_type"); idBackend != "" && idBackend != currentBackendType {
-		return pgx.ErrNoRows
-	}
-	if idModel := evalReportNestedString(nextReport, "model_name"); idModel != "" {
-		if currentModelName == nil || strings.TrimSpace(*currentModelName) != idModel {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		current, err := lockLLMRole(ctx, tx, role)
+		if errors.Is(err, pgx.ErrNoRows) && update.Revision == nil {
+			// A concurrent insert cannot be locked by the preceding SELECT.
+			// Report a conflict instead of updating an unseen destination.
+			var inserted string
+			return tx.QueryRow(ctx, `INSERT INTO llm_system_config
+				(role, backend_type, api_base, model_name, context_window, reasoning_effort, api_key_enc, enabled, capability_flags)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+				ON CONFLICT (role) DO NOTHING RETURNING role`,
+				role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow,
+				update.ReasoningEffort, encryptedKey, update.Enabled, defaultLLMCapabilities(role)).Scan(&inserted)
+		}
+		if err != nil {
+			return err
+		}
+		if update.Revision != nil && current.Revision != *update.Revision {
 			return pgx.ErrNoRows
 		}
-	}
 
-	if _, hasModelEvals := nextReport["model_evals"]; !hasModelEvals && len(existingRaw) > 0 {
-		var existingReport map[string]any
-		if err := json.Unmarshal(existingRaw, &existingReport); err != nil {
-			return fmt.Errorf("unmarshal existing eval_report: %w", err)
+		backendChanged := current.BackendType != update.BackendType
+		endpointChanged := backendChanged || !model.SameLLMAPIBase(current.APIBase, update.APIBase)
+		if endpointChanged && current.HasAPIKey && keyState == model.LLMAPIKeyStateUnchanged {
+			return ErrLLMKeyOriginChanged
 		}
-		if existingModelEvals, ok := existingReport["model_evals"]; ok {
-			nextReport["model_evals"] = existingModelEvals
+		if !update.ContextWindowSet && update.ContextWindow == nil {
+			update.ContextWindow = current.ContextWindow
 		}
-	}
-
-	merged, err := json.Marshal(nextReport)
-	if err != nil {
+		if !backendChanged && !update.ReasoningEffortSet && update.ReasoningEffort == nil {
+			update.ReasoningEffort = current.ReasoningEffort
+		}
+		resetAll := !update.Enabled || endpointChanged || keyState != model.LLMAPIKeyStateUnchanged ||
+			!sameLLMValue(current.ReasoningEffort, update.ReasoningEffort)
+		resetPrimary := resetAll || current.Enabled != update.Enabled ||
+			!sameLLMValue(current.ModelName, update.ModelName) || !sameLLMValue(current.ContextWindow, update.ContextWindow)
+		_, err = tx.Exec(ctx, `UPDATE llm_system_config SET
+			backend_type=$2, api_base=$3, model_name=$4, context_window=$5, reasoning_effort=$6,
+			api_key_enc=CASE WHEN $7 THEN api_key_enc ELSE $8 END, enabled=$9,
+			eval_status=CASE WHEN $10 THEN 'untested' ELSE eval_status END,
+			eval_report=CASE
+				WHEN $11 THEN '{}'::jsonb
+				WHEN NOT $10 THEN eval_report
+				WHEN eval_report ? 'model_evals' THEN jsonb_build_object('model_evals',eval_report->'model_evals')
+				ELSE '{}'::jsonb END,
+			updated_at=NOW()
+			WHERE role=$1`, role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow,
+			update.ReasoningEffort, keyState == model.LLMAPIKeyStateUnchanged, encryptedKey, update.Enabled, resetPrimary, resetAll)
 		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE llm_system_config
-		 SET eval_status = $2,
-		     eval_report = $3::jsonb,
-		     updated_at = NOW()
-		 WHERE role = $1`,
-		role, status, string(merged),
-	); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	})
 }
 
-func (db *DB) UpdateLLMModelEvalResult(ctx context.Context, role string, report any) error {
+func sameLLMValue[T comparable](a, b *T) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+// SaveLLMEvaluation stores only a completed evaluation of the same role
+// revision. An alternate result never changes the primary approval.
+func (db *DB) SaveLLMEvaluation(ctx context.Context, role, status string, report any, alternate bool, revision int64, guard func(context.Context, pgx.Tx) error) error {
+	if status != model.LLMEvalStatusPassed && status != model.LLMEvalStatusFailed {
+		return fmt.Errorf("invalid evaluation status")
+	}
+	return db.saveLLMReport(ctx, role, status, report, alternate, []int64{revision}, guard)
+}
+
+func (db *DB) UpdateLLMEvalWaiver(ctx context.Context, role string, report any, revision ...int64) error {
+	return db.saveLLMReport(ctx, role, model.LLMEvalStatusWaived, report, false, revision, nil)
+}
+
+func (db *DB) saveLLMReport(ctx context.Context, role, status string, report any, alternate bool, revision []int64, guard func(context.Context, pgx.Tx) error) error {
 	raw, err := json.Marshal(report)
 	if err != nil {
 		return err
@@ -219,205 +188,115 @@ func (db *DB) UpdateLLMModelEvalResult(ctx context.Context, role string, report 
 	if err := json.Unmarshal(raw, &incoming); err != nil {
 		return err
 	}
-
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return err
+	if incoming == nil {
+		return fmt.Errorf("missing evaluation report")
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var existingRaw []byte
-	if err := tx.QueryRow(ctx,
-		`SELECT eval_report FROM llm_system_config WHERE role = $1 FOR UPDATE`,
-		role,
-	).Scan(&existingRaw); err != nil {
-		return err
-	}
-
-	reportDoc := map[string]any{}
-	if len(existingRaw) > 0 {
-		if err := json.Unmarshal(existingRaw, &reportDoc); err != nil {
-			return fmt.Errorf("unmarshal existing eval_report: %w", err)
+	incoming["status"] = status
+	delete(incoming, "model_evals")
+	return db.editLLMEvaluation(ctx, role, revision, guard, func(c *model.LLMSystemConfig) error {
+		if status == model.LLMEvalStatusWaived && c.EvalStatus != model.LLMEvalStatusFailed {
+			return pgx.ErrNoRows
 		}
-		if reportDoc == nil {
-			reportDoc = map[string]any{}
+		if backend := modelEvalFieldString(incoming, "backend_type"); backend != "" && backend != c.BackendType {
+			return pgx.ErrNoRows
 		}
-	}
-
-	incomingKey := modelEvalIdentityKey(incoming)
-	var kept []any
-	if existingItems, ok := reportDoc["model_evals"].([]any); ok {
-		kept = make([]any, 0, len(existingItems)+1)
-		for _, item := range existingItems {
-			rec, ok := item.(map[string]any)
-			if !ok {
-				continue
+		// A failed primary run also supersedes earlier approvals of this
+		// identity as an alternate, even after the primary changes again.
+		if alternate || status == model.LLMEvalStatusFailed {
+			items, _ := c.EvalReport["model_evals"].([]any)
+			kept := make([]any, 0, len(items)+1)
+			for _, item := range items {
+				if existing, ok := item.(map[string]any); !ok || !c.SameModelEval(existing, incoming) {
+					kept = append(kept, item)
+				}
 			}
-			if modelEvalIdentityKey(rec) == incomingKey {
-				continue
+			if alternate {
+				c.EvalReport["model_evals"] = append(kept, incoming)
+				return nil
 			}
-			kept = append(kept, rec)
+			if len(kept) != len(items) {
+				c.EvalReport["model_evals"] = kept
+			}
 		}
-	}
-	kept = append(kept, incoming)
-	reportDoc["model_evals"] = kept
-
-	merged, err := json.Marshal(reportDoc)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE llm_system_config
-		 SET eval_report = $2::jsonb,
-		     updated_at = NOW()
-		 WHERE role = $1`,
-		role, string(merged),
-	); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		if name := modelEvalFieldString(incoming, "model_name"); name != "" && (c.ModelName == nil || name != strings.TrimSpace(*c.ModelName)) {
+			return pgx.ErrNoRows
+		}
+		if existing, ok := c.EvalReport["model_evals"]; ok {
+			incoming["model_evals"] = existing
+		}
+		c.EvalStatus, c.EvalReport = status, incoming
+		return nil
+	})
 }
 
-func (db *DB) DeleteLLMModelEvalResult(ctx context.Context, role, modelName string) error {
+func (db *DB) DeleteLLMModelEvalResult(ctx context.Context, role, modelName string, revision ...int64) error {
 	target := strings.TrimSpace(modelName)
 	if target == "" {
 		return fmt.Errorf("model_name is required")
 	}
-
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var existingRaw []byte
-	if err := tx.QueryRow(ctx,
-		`SELECT eval_report FROM llm_system_config WHERE role = $1 FOR UPDATE`,
-		role,
-	).Scan(&existingRaw); err != nil {
-		return err
-	}
-
-	reportDoc := map[string]any{}
-	if len(existingRaw) > 0 {
-		if err := json.Unmarshal(existingRaw, &reportDoc); err != nil {
-			return fmt.Errorf("unmarshal existing eval_report: %w", err)
+	return db.editLLMEvaluation(ctx, role, revision, nil, func(c *model.LLMSystemConfig) error {
+		items, ok := c.EvalReport["model_evals"].([]any)
+		if ok {
+			kept := make([]any, 0, len(items))
+			for _, item := range items {
+				if rec, ok := item.(map[string]any); ok && modelEvalFieldString(rec, "model_name") != target {
+					kept = append(kept, rec)
+				}
+			}
+			c.EvalReport["model_evals"] = kept
 		}
-		if reportDoc == nil {
-			reportDoc = map[string]any{}
-		}
-	}
-
-	existingItems, ok := reportDoc["model_evals"].([]any)
-	if !ok {
-		return tx.Commit(ctx)
-	}
-	kept := make([]any, 0, len(existingItems))
-	for _, item := range existingItems {
-		rec, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if modelEvalFieldString(rec, "model_name") == target {
-			continue
-		}
-		kept = append(kept, rec)
-	}
-	reportDoc["model_evals"] = kept
-
-	merged, err := json.Marshal(reportDoc)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE llm_system_config
-		 SET eval_report = $2::jsonb,
-		     updated_at = NOW()
-		 WHERE role = $1`,
-		role, string(merged),
-	); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		return nil
+	})
 }
 
-type modelEvalKey struct {
-	role          string
-	backendType   string
-	apiBaseHost   string
-	apiBasePath   string
-	modelName     string
-	contextWindow string
-	suiteID       string
-	suiteHash     string
-}
-
-func modelEvalIdentityKey(rec map[string]any) modelEvalKey {
-	apiBasePath := modelEvalFieldString(rec, "api_base_path")
-	if apiBasePath == "" {
-		apiBasePath = "/v1"
-	}
-	cw := modelEvalFieldIntString(rec, "context_window")
-	return modelEvalKey{
-		role:          modelEvalFieldString(rec, "role"),
-		backendType:   modelEvalFieldString(rec, "backend_type"),
-		apiBaseHost:   modelEvalFieldString(rec, "api_base_host"),
-		apiBasePath:   apiBasePath,
-		modelName:     modelEvalFieldString(rec, "model_name"),
-		contextWindow: cw,
-		suiteID:       modelEvalFieldString(rec, "suite_id"),
-		suiteHash:     modelEvalFieldString(rec, "suite_hash"),
-	}
-}
-
-func evalReportNestedString(rec map[string]any, key string) string {
-	identity, ok := rec["identity"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	if s, ok := identity[key].(string); ok {
-		return strings.TrimSpace(s)
-	}
-	return ""
+func (db *DB) editLLMEvaluation(ctx context.Context, role string, revision []int64, guard func(context.Context, pgx.Tx) error, edit func(*model.LLMSystemConfig) error) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// Always lock the lease before the role. Its expiry can pass while
+		// waiting for the role lock or preparing a large merged report.
+		if guard != nil {
+			if err := guard(ctx, tx); err != nil {
+				return err
+			}
+		}
+		current, err := lockLLMRole(ctx, tx, role)
+		if err != nil {
+			return err
+		}
+		if len(revision) > 1 || len(revision) == 1 && current.Revision != revision[0] {
+			return pgx.ErrNoRows
+		}
+		if err := edit(&current); err != nil {
+			return err
+		}
+		merged, err := json.Marshal(current.EvalReport)
+		if err != nil {
+			return err
+		}
+		if guard != nil {
+			if err := guard(ctx, tx); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE llm_system_config
+			SET eval_status=$2, eval_report=$3::jsonb, updated_at=NOW()
+			WHERE role=$1 AND revision=$4`, role, current.EvalStatus, merged, current.Revision)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return pgx.ErrNoRows
+		}
+		return ctx.Err()
+	})
 }
 
 func modelEvalFieldString(rec map[string]any, key string) string {
 	if s, ok := rec[key].(string); ok && strings.TrimSpace(s) != "" {
 		return strings.TrimSpace(s)
 	}
-	return evalReportNestedString(rec, key)
-}
-
-func modelEvalFieldIntString(rec map[string]any, key string) string {
-	if val, ok := rec[key]; ok {
-		if s := anyIntToString(val); s != "" {
-			return s
-		}
-	}
-	if identity, ok := rec["identity"].(map[string]any); ok {
-		if val, ok := identity[key]; ok {
-			if s := anyIntToString(val); s != "" {
-				return s
-			}
-		}
-	}
-	return "0"
-}
-
-func anyIntToString(val any) string {
-	switch v := val.(type) {
-	case float64:
-		return strconv.Itoa(int(v))
-	case int:
-		return strconv.Itoa(v)
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case string:
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	identity, _ := rec["identity"].(map[string]any)
+	s, _ := identity[key].(string)
+	return strings.TrimSpace(s)
 }
 
 func (db *DB) GetLLMUserConfig(ctx context.Context, userID string) ([]model.LLMUserConfig, error) {

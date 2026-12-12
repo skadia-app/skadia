@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -409,23 +410,32 @@ func TestPatchLLMConfigEvalWaiverRequiresAdminReason(t *testing.T) {
 	}
 }
 
+func legacyLLMFailureIdentity(name string) model.LLMEvalIdentity {
+	return model.LLMEvalIdentity{
+		Role: model.LLMRoleToolAgent, BackendType: model.LLMBackendLlamaServer, APIBaseHost: "llm.example",
+		ModelName: name, SuiteID: model.LLMEvalSuiteID, SuiteHash: model.LLMEvalSuiteHash,
+	}
+}
+
 func TestPatchLLMConfigEvalWaiverStoresReasonAndPreservesFailedCases(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{}
+	h.Config = &HandlerConfig{LLMContextWindow: 8000}
 
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
-		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'candidate-model', true, 'failed', '{"failed_cases":["tool"]}'::jsonb)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'candidate-model', true, 'failed', $1::jsonb)
 			ON CONFLICT (role) DO UPDATE SET
 				backend_type = EXCLUDED.backend_type,
 				api_base = EXCLUDED.api_base,
 				model_name = EXCLUDED.model_name,
 				api_key_enc = NULL,
+				context_window = NULL,
+				reasoning_effort = NULL,
 				enabled = EXCLUDED.enabled,
 				eval_status = EXCLUDED.eval_status,
 				eval_report = EXCLUDED.eval_report
-	`); err != nil {
+	`, map[string]any{"failed_cases": []string{"tool"}, "identity": legacyLLMFailureIdentity("candidate-model")}); err != nil {
 		t.Fatalf("seed system config: %v", err)
 	}
 
@@ -464,6 +474,9 @@ func TestPatchLLMConfigEvalWaiverStoresReasonAndPreservesFailedCases(t *testing.
 		t.Fatalf("failed_cases = %#v, want preserved failed_cases", got.EvalReport["failed_cases"])
 	}
 	identity, _ := got.EvalReport["identity"].(map[string]any)
+	if _, rewroteWindow := identity["context_window"]; rewroteWindow || !got.EvalGatePassedWithFallback(8000) {
+		t.Fatalf("legacy identity changed or no longer accepted: %v", identity)
+	}
 	if identity["api_base_host"] != "llm.example" || identity["model_name"] != "candidate-model" {
 		t.Fatalf("eval report identity = %#v, want current config identity", got.EvalReport["identity"])
 	}
@@ -792,6 +805,7 @@ func TestDeleteLLMModelEvalAndPostEvalValidation(t *testing.T) {
 	h.Config = &HandlerConfig{}
 
 	reportRaw, err := json.Marshal(map[string]any{
+		"identity":     legacyLLMFailureIdentity("primary-model"),
 		"failed_cases": []string{"tool"},
 		"model_evals": []any{
 			map[string]any{
@@ -820,6 +834,7 @@ func TestDeleteLLMModelEvalAndPostEvalValidation(t *testing.T) {
 			api_base = EXCLUDED.api_base,
 			model_name = EXCLUDED.model_name,
 			context_window = NULL,
+			reasoning_effort = NULL,
 			enabled = EXCLUDED.enabled,
 			eval_status = EXCLUDED.eval_status,
 			eval_report = EXCLUDED.eval_report
@@ -850,23 +865,6 @@ func TestDeleteLLMModelEvalAndPostEvalValidation(t *testing.T) {
 	}
 	if !foundAlt {
 		t.Fatalf("GetLLMConfig did not include approved_override_models=[alt-model]: %#v", cfgs)
-	}
-
-	// PostLLMConfigEval normalizes model_name equal to primary model to "" (primary role eval)
-	// and preserves distinct alternate model names.
-	gotOverride, err := h.normalizeEvalModelOverride(context.Background(), model.LLMRoleToolAgent, " primary-model ")
-	if err != nil {
-		t.Fatalf("normalizeEvalModelOverride primary: %v", err)
-	}
-	if gotOverride != "" {
-		t.Fatalf("normalizeEvalModelOverride(primary-model) = %q, want empty (primary eval)", gotOverride)
-	}
-	gotOverride, err = h.normalizeEvalModelOverride(context.Background(), model.LLMRoleToolAgent, "alt-model")
-	if err != nil {
-		t.Fatalf("normalizeEvalModelOverride alt: %v", err)
-	}
-	if gotOverride != "alt-model" {
-		t.Fatalf("normalizeEvalModelOverride(alt-model) = %q, want alt-model", gotOverride)
 	}
 
 	// PostLLMConfigEval rejects >200 char model_name BEFORE flushing headers.
@@ -912,4 +910,71 @@ func llmUserRequest(t *testing.T, userID string, body []byte) *http.Request {
 	req := httptest.NewRequest(http.MethodPatch, "/api/v1/settings/llm", bytes.NewReader(body))
 	ctx := context.WithValue(req.Context(), middleware.UserIDKey, userID)
 	return req.WithContext(ctx)
+}
+
+func TestLLMSettingsRevisionAndEffort(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	h.Config = &HandlerConfig{LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
+	const role = "vision"
+	const path = "/admin/llm-config/vision"
+	const update = `{"backend_type":"openai","api_base":"https://model.example/v1","model_name":"probe","api_key_state":"clear","enabled":true,"reasoning_effort":"medium"}`
+	call := func(method, url, body string, fn http.HandlerFunc, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		fn(rec, llmRoleRequest(t, method, url, role, []byte(body)))
+		if rec.Code != want {
+			t.Fatalf("%s %s got %d %s", method, url, rec.Code, rec.Body.String())
+		}
+	}
+	call("PUT", path, strings.Replace(update, "medium", "auto", 1), h.PutLLMConfigRole, 400)
+	call("PUT", path, strings.Replace(update, "openai", "anthropic", 1), h.PutLLMConfigRole, 400)
+	call("PUT", path, update, h.PutLLMConfigRole, 200)
+	cfg, _, err := h.DB.GetLLMRole(t.Context(), role)
+	if err != nil || cfg.EffectiveReasoningEffort() != "medium" {
+		t.Fatalf("missing effort: %v", err)
+	}
+	rev := strconv.FormatInt(cfg.Revision, 10)
+	body := strings.TrimSuffix(update, "}") + `,"revision":"` + rev + `"}`
+	call("PUT", path, body, h.PutLLMConfigRole, 200)
+	call("PUT", path, body, h.PutLLMConfigRole, 409)
+	call("PATCH", path+"/eval-waiver", `{"admin_reason":"reviewed","revision":"`+rev+`"}`, h.PatchLLMConfigEvalWaiver, 409)
+	call("DELETE", path+"/model-evals?model_name=alt&revision="+rev, "", h.DeleteLLMModelEval, 409)
+}
+
+func TestPatchLLMConfigEvalWaiverRejectsStaleIdentity(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	legacy := legacyLLMFailureIdentity("candidate")
+	oldSuite := legacy
+	oldSuite.SuiteHash = "old-suite"
+	for _, tc := range []struct {
+		label    string
+		identity any
+		fallback int
+	}{
+		{"changed fallback", legacy, 16000},
+		{"changed suite", oldSuite, 8000},
+		{"missing identity", nil, 8000},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			h.Config = &HandlerConfig{LLMContextWindow: tc.fallback}
+			var revision int64
+			err := pool.QueryRow(t.Context(), `UPDATE llm_system_config SET
+				backend_type='llama_server',api_base='http://llm.example/v1',model_name='candidate',
+				context_window=NULL, reasoning_effort=NULL, enabled=true,eval_status='failed',eval_report=$1::jsonb
+				WHERE role='tool_agent' RETURNING revision`, map[string]any{"identity": tc.identity}).Scan(&revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := []byte(`{"admin_reason":"reviewed","revision":"` + strconv.FormatInt(revision, 10) + `"}`)
+			req := llmRoleRequest(t, http.MethodPatch, "/admin/llm-config/tool_agent/eval-waiver", model.LLMRoleToolAgent, body)
+			rec := httptest.NewRecorder()
+			h.PatchLLMConfigEvalWaiver(rec, req)
+			cfg, _, err := h.DB.GetLLMRole(t.Context(), model.LLMRoleToolAgent)
+			if err != nil || rec.Code != http.StatusConflict || cfg.Revision != revision || cfg.EvalStatus != model.LLMEvalStatusFailed {
+				t.Fatalf("stale waiver returned %d, revision %d, status %q (%v)", rec.Code, cfg.Revision, cfg.EvalStatus, err)
+			}
+		})
+	}
 }

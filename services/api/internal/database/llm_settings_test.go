@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestUpdateLLMEvalResultStoresStatusAndReport(t *testing.T) {
+func TestSaveLLMEvaluationStoresStatusAndReport(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
 	ctx := context.Background()
@@ -34,8 +38,8 @@ func TestUpdateLLMEvalResultStoresStatusAndReport(t *testing.T) {
 		"status":       model.LLMEvalStatusFailed,
 		"failed_cases": []string{"tool_single_call"},
 	}
-	if err := db.UpdateLLMEvalResult(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusFailed, report); err != nil {
-		t.Fatalf("UpdateLLMEvalResult: %v", err)
+	if err := db.SaveLLMEvaluation(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusFailed, report, false, readLLMRole(t, db, model.LLMRoleToolAgent).Revision, nil); err != nil {
+		t.Fatalf("SaveLLMEvaluation: %v", err)
 	}
 
 	var status string
@@ -59,7 +63,7 @@ func TestUpdateLLMEvalResultStoresStatusAndReport(t *testing.T) {
 	}
 }
 
-func TestUpdateLLMModelEvalResultPersistsAndReplacesOverrideRecord(t *testing.T) {
+func TestSaveLLMAlternativeEvaluationPersistsAndReplacesOverrideRecord(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
 	ctx := context.Background()
@@ -101,12 +105,12 @@ func TestUpdateLLMModelEvalResultPersistsAndReplacesOverrideRecord(t *testing.T)
 		},
 		"cases": []any{map[string]any{"id": "tool", "passed": true}},
 	}
-	if err := db.UpdateLLMModelEvalResult(ctx, model.LLMRoleToolAgent, report); err != nil {
-		t.Fatalf("UpdateLLMModelEvalResult passed: %v", err)
+	if err := db.SaveLLMEvaluation(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusPassed, report, true, readLLMRole(t, db, model.LLMRoleToolAgent).Revision, nil); err != nil {
+		t.Fatalf("SaveLLMAlternativeEvaluation passed: %v", err)
 	}
 	report["status"] = model.LLMEvalStatusFailed
-	if err := db.UpdateLLMModelEvalResult(ctx, model.LLMRoleToolAgent, report); err != nil {
-		t.Fatalf("UpdateLLMModelEvalResult replacement: %v", err)
+	if err := db.SaveLLMEvaluation(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusFailed, report, true, readLLMRole(t, db, model.LLMRoleToolAgent).Revision, nil); err != nil {
+		t.Fatalf("SaveLLMAlternativeEvaluation replacement: %v", err)
 	}
 
 	configs, err := db.GetLLMSystemConfig(ctx)
@@ -383,7 +387,7 @@ func TestDeleteLLMModelEvalResultRemovesMatchingAndHandlesEmptyReport(t *testing
 
 	// Add two alternate models and delete one.
 	for _, m := range []string{"alt-a", "alt-b"} {
-		if err := db.UpdateLLMModelEvalResult(ctx, model.LLMRoleToolAgent, map[string]any{
+		if err := db.SaveLLMEvaluation(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusPassed, map[string]any{
 			"status": model.LLMEvalStatusPassed,
 			"identity": map[string]any{
 				"role":          model.LLMRoleToolAgent,
@@ -393,8 +397,8 @@ func TestDeleteLLMModelEvalResultRemovesMatchingAndHandlesEmptyReport(t *testing
 				"suite_id":      model.LLMEvalSuiteID,
 				"suite_hash":    model.LLMEvalSuiteHash,
 			},
-		}); err != nil {
-			t.Fatalf("UpdateLLMModelEvalResult(%s): %v", m, err)
+		}, true, readLLMRole(t, db, model.LLMRoleToolAgent).Revision, nil); err != nil {
+			t.Fatalf("SaveLLMAlternativeEvaluation(%s): %v", m, err)
 		}
 	}
 
@@ -425,7 +429,7 @@ func TestDeleteLLMModelEvalResultRemovesMatchingAndHandlesEmptyReport(t *testing
 	}
 }
 
-func TestUpdateLLMEvalResultGuardsAndWaiverStatusCheck(t *testing.T) {
+func TestSaveLLMEvaluationGuardsAndWaiverStatusCheck(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
 	ctx := context.Background()
@@ -445,16 +449,16 @@ func TestUpdateLLMEvalResultGuardsAndWaiverStatusCheck(t *testing.T) {
 	}
 
 	// Identity mismatch on model_name must return pgx.ErrNoRows without overwriting.
-	err := db.UpdateLLMEvalResult(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusPassed, map[string]any{
+	err := db.SaveLLMEvaluation(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusPassed, map[string]any{
 		"status": model.LLMEvalStatusPassed,
 		"identity": map[string]any{
 			"role":         model.LLMRoleToolAgent,
 			"backend_type": model.LLMBackendLlamaServer,
 			"model_name":   "different-model",
 		},
-	})
+	}, false, readLLMRole(t, db, model.LLMRoleToolAgent).Revision, nil)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("UpdateLLMEvalResult mismatch err = %v, want pgx.ErrNoRows", err)
+		t.Fatalf("SaveLLMEvaluation mismatch err = %v, want pgx.ErrNoRows", err)
 	}
 
 	// Waiver succeeds while eval_status == failed and preserves model_evals.
@@ -523,5 +527,334 @@ func TestUpdateLLMEvalResultGuardsAndWaiverStatusCheck(t *testing.T) {
 		if configs[i].Role == model.LLMRoleToolAgent && len(configs[i].EvalReport) != 0 {
 			t.Fatalf("expected eval_report cleared after API key clear, got %#v", configs[i].EvalReport)
 		}
+	}
+}
+
+func readLLMRole(t *testing.T, db *DB, role string) model.LLMSystemConfig {
+	t.Helper()
+	c, _, err := db.GetLLMRole(t.Context(), role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func newLLMTestRole(t *testing.T, db *DB) string {
+	t.Helper()
+	role := "test-" + uuid.NewString()
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM llm_system_config WHERE role=$1`, role); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	return role
+}
+
+func TestLLMRoleRevisionAndGuardedWrites(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	other := &DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	role := newLLMTestRole(t, db)
+	base, primary, key := "https://llm.example/v1", "primary", "ciphertext"
+	var zero int64
+	update := model.LLMSystemConfigUpdate{BackendType: model.LLMBackendOpenAI, APIBase: &base, ModelName: &primary, Enabled: true, Revision: &zero}
+	conflict := func(err error) {
+		t.Helper()
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("expected revision conflict, got %v", err)
+		}
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	conflict(db.UpsertLLMSystemConfig(ctx, role, update, nil))
+	update.Revision = nil
+	must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
+	cfg := readLLMRole(t, db, role)
+	if cfg.Revision != 0 || cfg.ReasoningEffort != nil {
+		t.Fatalf("initial revision=%d effort=%v", cfg.Revision, cfg.ReasoningEffort)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE llm_system_config SET reasoning_effort='other' WHERE role=$1`, role); err == nil {
+		t.Fatal("invalid effort accepted")
+	}
+	update.APIKeyState = model.LLMAPIKeyStateSet
+	update.Revision = &cfg.Revision
+	must(other.UpsertLLMSystemConfig(ctx, role, update, &key))
+	report := map[string]any{"status": model.LLMEvalStatusPassed}
+	conflict(db.UpsertLLMSystemConfig(ctx, role, update, &key))
+	conflict(db.SaveLLMEvaluation(ctx, role, model.LLMEvalStatusPassed, report, false, cfg.Revision, nil))
+	conflict(db.SaveLLMEvaluation(ctx, role, model.LLMEvalStatusPassed, report, true, cfg.Revision, nil))
+	conflict(db.DeleteLLMModelEvalResult(ctx, role, "alt", cfg.Revision))
+	current, enc, err := db.GetLLMRole(ctx, role)
+	must(err)
+	if current.Revision != 1 || !current.HasAPIKey || enc != key || current.EvalStatus != model.LLMEvalStatusUntested {
+		t.Fatal("snapshot or conflict handling inconsistent after key rotation")
+	}
+
+	// Simulate lease expiry while waiting for the role lock.
+	expired := errors.New("lease expired")
+	calls := 0
+	guard := func(context.Context, pgx.Tx) error {
+		calls++
+		if calls == 2 {
+			return expired
+		}
+		return nil
+	}
+	err = db.SaveLLMEvaluation(ctx, role, model.LLMEvalStatusPassed, report, false, 1, guard)
+	if !errors.Is(err, expired) || calls != 2 || readLLMRole(t, db, role).Revision != 1 {
+		t.Fatalf("guard calls=%d err=%v, expected rollback", calls, err)
+	}
+	must(db.SaveLLMEvaluation(ctx, role, model.LLMEvalStatusFailed, map[string]any{"status": "failed"}, false, 1, nil))
+	waiver := map[string]any{"status": "waived", "admin_reason": "reviewed"}
+	conflict(db.UpdateLLMEvalWaiver(ctx, role, waiver, 1))
+	must(db.UpdateLLMEvalWaiver(ctx, role, waiver, 2))
+	conflict(db.DeleteLLMModelEvalResult(ctx, role, "alt", 2))
+	must(db.DeleteLLMModelEvalResult(ctx, role, "alt", 3))
+	if after := readLLMRole(t, db, role); after.Revision != 4 || after.EvalStatus != model.LLMEvalStatusWaived {
+		t.Fatalf("unexpected state after waiver and deletion: %+v", after)
+	}
+	// A direct update by a legacy client must also advance the revision.
+	_, err = db.Pool.Exec(ctx, `UPDATE llm_system_config SET revision=0 WHERE role=$1`, role)
+	must(err)
+	if after := readLLMRole(t, db, role); after.Revision != 5 {
+		t.Fatalf("trigger allowed revision reset to %d", after.Revision)
+	}
+}
+
+func TestLLMRoleOriginAndEffortChanges(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	role := newLLMTestRole(t, db)
+	base, primary, key, effort := "https://llm.example/v1", "primary", "encrypted", "high"
+	update := model.LLMSystemConfigUpdate{BackendType: model.LLMBackendOpenAI, APIBase: &base, ModelName: &primary, Enabled: true, APIKeyState: model.LLMAPIKeyStateSet, ReasoningEffort: &effort}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.UpsertLLMSystemConfig(ctx, role, update, &key))
+	update.APIKeyState = model.LLMAPIKeyStateUnchanged
+	update.ReasoningEffort = nil
+	base = "https://LLM.EXAMPLE:443/"
+	must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
+	if got := readLLMRole(t, db, role).EffectiveReasoningEffort(); got != effort {
+		t.Fatalf("omitted effort became %q", got)
+	}
+	for _, different := range []string{"http://llm.example/v1", "https://llm.example:8443/v1", "https://llm.example/sub/v1", "https://other.example/v1"} {
+		base = different
+		if err := db.UpsertLLMSystemConfig(ctx, role, update, nil); !errors.Is(err, ErrLLMKeyOriginChanged) {
+			t.Errorf("unchanged key on %s: %v", different, err)
+		}
+	}
+	base = "https://llm.example/v1"
+	update.APIKeyState = model.LLMAPIKeyStateClear
+	must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
+	update.APIKeyState = model.LLMAPIKeyStateUnchanged
+	seed := func() {
+		_, err := db.Pool.Exec(ctx, `UPDATE llm_system_config SET eval_status='passed',
+			eval_report='{"model_evals":[{"status":"passed","model_name":"alt"}]}' WHERE role=$1`, role)
+		must(err)
+	}
+	checkReset := func(wantEffort string) {
+		t.Helper()
+		must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
+		cfg := readLLMRole(t, db, role)
+		if cfg.EvalStatus != model.LLMEvalStatusUntested || len(cfg.EvalReport) > 0 || cfg.EffectiveReasoningEffort() != wantEffort {
+			t.Fatalf("identity changed but configuration not reset as expected: %+v", cfg)
+		}
+	}
+	seed()
+	base = "http://llm.example/v1"
+	checkReset(effort)
+	seed()
+	update.ReasoningEffortSet = true
+	checkReset("")
+	update.ReasoningEffort = &effort
+	must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
+	seed()
+	update.ReasoningEffort = nil
+	update.ReasoningEffortSet = false
+	update.BackendType = model.LLMBackendOllama
+	checkReset("")
+}
+
+func TestLLMAlternativeFailureReplacesEquivalentLegacyApprovals(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	role := newLLMTestRole(t, db)
+	base, primary := "https://llm.example/v1", "primary"
+	if err := db.UpsertLLMSystemConfig(ctx, role, model.LLMSystemConfigUpdate{BackendType: model.LLMBackendOpenAI, APIBase: &base, ModelName: &primary, Enabled: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readLLMRole(t, db, role)
+	legacy, _ := cfg.CurrentEvalIdentity()
+	legacy.ModelName = "alt"
+	current := legacy
+	current.ContextWindow = 8000
+	other := current
+	other.ReasoningEffort = "low"
+	differentWindow := current
+	differentWindow.ContextWindow = 16000
+	var items []any
+	for _, id := range []model.LLMEvalIdentity{legacy, current, other, differentWindow, legacy} {
+		items = append(items, map[string]any{"status": "passed", "identity": id})
+	}
+	_, err := db.Pool.Exec(ctx, `UPDATE llm_system_config SET eval_status='waived',eval_report=$2::jsonb WHERE role=$1`, role, map[string]any{"admin_reason": "reviewed", "model_evals": items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = readLLMRole(t, db, role)
+	if !cfg.AllowsModelOverrideWithFallback("alt", 8000) {
+		t.Fatal("missing initial approval")
+	}
+	err = db.SaveLLMEvaluation(ctx, role, model.LLMEvalStatusFailed, map[string]any{"status": "failed", "identity": current}, true, cfg.Revision, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = readLLMRole(t, db, role)
+	items, _ = cfg.EvalReport["model_evals"].([]any)
+	if len(items) != 3 || cfg.AllowsModelOverrideWithFallback("alt", 8000) || len(cfg.ApprovedOverrideModelsWithFallback(8000)) != 0 || !cfg.AllowsModelOverrideWithFallback("alt", 16000) || cfg.EvalStatus != model.LLMEvalStatusWaived || !cfg.HasAdminWaiverReason() {
+		t.Fatalf("unexpected alternate replacement: %+v", cfg)
+	}
+}
+
+func TestLLMConcurrentInsertCannotInheritCredential(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	other := &DB{Pool: testdb.Open(t)}
+	role := newLLMTestRole(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	const original = "https://first.example/v1"
+	_, err = tx.Exec(ctx, `INSERT INTO llm_system_config (role, backend_type, api_base, api_key_enc)
+		VALUES ($1,'openai',$2,'encrypted')`, role, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The conflicting row is still invisible to SELECT FOR UPDATE. Wait
+	// until the other connection has reached its unique-key check.
+	done := make(chan error, 1)
+	go func() {
+		done <- other.UpsertLLMSystemConfig(ctx, role, model.LLMSystemConfigUpdate{
+			BackendType: model.LLMBackendOpenAI, APIBase: new("https://second.example/v1"),
+			APIKeyState: model.LLMAPIKeyStateUnchanged,
+		}, nil)
+	}()
+	for {
+		var waiting bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT FROM pg_locks waiter JOIN pg_locks holder USING (transactionid)
+			WHERE holder.pid = pg_backend_pid() AND holder.granted AND NOT waiter.granted
+		)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("write did not wait for concurrent insert: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("concurrent insert returned %v, want conflict", err)
+	}
+	cfg, enc, err := db.GetLLMRole(ctx, role)
+	if err != nil || cfg.APIBase == nil || *cfg.APIBase != original || enc != "encrypted" || cfg.Revision != 0 {
+		t.Fatalf("concurrent insert replaced destination or credential: %v", err)
+	}
+}
+
+func TestLLMInsertRestoresBuiltInCapabilities(t *testing.T) {
+	// Shadow the seeded roles on one connection without changing shared rows.
+	ctx := t.Context()
+	pcfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `CREATE TEMP TABLE llm_system_config (LIKE public.llm_system_config INCLUDING ALL)`); err != nil {
+		t.Fatal(err)
+	}
+	db := &DB{Pool: pool}
+	for role, want := range map[string][]string{
+		model.LLMRoleToolAgent:       {"streaming_chat", "tool_calls", "json_args", "german_answers", "sql_readonly", "write_preview"},
+		model.LLMRoleDocumentExtract: {"document_extract", "json_extract", "long_context"},
+		model.LLMRoleMarkdownExtract: {"markdown_extract", "table_preservation"},
+		model.LLMRoleVision:          {"vision"},
+	} {
+		update := model.LLMSystemConfigUpdate{BackendType: model.LLMBackendDisabled}
+		if err := db.UpsertLLMSystemConfig(ctx, role, update, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := readLLMRole(t, db, role).CapabilityFlags; !slices.Equal(got, want) {
+			t.Errorf("%s capabilities = %v, want %v", role, got, want)
+		}
+	}
+}
+
+func TestLLMPrimaryFailureRevokesPriorAlternateApproval(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	role := newLLMTestRole(t, db)
+	setPrimary := func(name string) model.LLMSystemConfig {
+		t.Helper()
+		update := model.LLMSystemConfigUpdate{BackendType: model.LLMBackendOpenAI, APIBase: new("https://llm.example/v1"), ModelName: &name, Enabled: true}
+		if err := db.UpsertLLMSystemConfig(ctx, role, update, nil); err != nil {
+			t.Fatal(err)
+		}
+		return readLLMRole(t, db, role)
+	}
+	cfg := setPrimary("primary")
+	legacy, _ := cfg.CurrentEvalIdentity()
+	legacy.ModelName = "candidate"
+	current := legacy
+	current.ContextWindow = 8000
+	otherWindow, otherEffort, otherSuite, otherModel := current, current, current, current
+	otherWindow.ContextWindow = 16000
+	otherEffort.ReasoningEffort = "low"
+	otherSuite.SuiteHash = "previous-suite"
+	otherModel.ModelName = "other"
+	var items []any
+	for _, id := range []model.LLMEvalIdentity{legacy, current, otherWindow, otherEffort, otherSuite, otherModel} {
+		items = append(items, map[string]any{"status": "passed", "identity": id})
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE llm_system_config SET eval_report=$2::jsonb WHERE role=$1`, role, map[string]any{"model_evals": items}); err != nil {
+		t.Fatal(err)
+	}
+	if !readLLMRole(t, db, role).AllowsModelOverrideWithFallback("candidate", 8000) {
+		t.Fatal("candidate not initially approved")
+	}
+	cfg = setPrimary("candidate")
+	report := map[string]any{"status": "failed", "identity": current}
+	if err := db.SaveLLMEvaluation(ctx, role, model.LLMEvalStatusFailed, report, false, cfg.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg = setPrimary("primary")
+	items, _ = cfg.EvalReport["model_evals"].([]any)
+	if len(items) != 4 || cfg.AllowsModelOverrideWithFallback("candidate", 8000) || !cfg.AllowsModelOverrideWithFallback("candidate", 16000) || !cfg.AllowsModelOverrideWithFallback("other", 8000) {
+		t.Fatalf("incorrect alternate approvals after primary failure: %v", items)
 	}
 }
