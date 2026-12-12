@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -313,6 +314,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			var parsedData *model.ActivityData
 			if format == "fit" && params.ImportService != nil {
 				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
+				if errors.Is(msParseErr, fitimport.ErrInvalidMultisport) {
+					tracker.Error(ctx, msParseErr)
+					result.Errors = append(result.Errors, msParseErr.Error())
+					continue
+				}
 				if msParseErr == nil && len(sessions) == 1 {
 					parsedData = sessions[0]
 				}
@@ -504,7 +510,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
 			continue
 		}
-		if actResult.Status != "created" && actResult.ShouldPostProcess() {
+		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
 			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename); postErr != nil {
 				tracker.Error(ctx, postErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
@@ -514,14 +520,14 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.Completed(ctx, actResult.ActivityID)
 			continue
 		}
-		if actResult.Status == "enriched" || actResult.Status == "replaced" {
+		if !actResult.ResumeStorage && (actResult.Status == "enriched" || actResult.Status == "replaced") {
 			result.Skipped++ // counts as "not newly created" for import stats
 			tracker.Completed(ctx, actResult.ActivityID)
 			continue
 		}
 
 		// New activity inserted — upload original file via ShadowFS.
-		// Only reached for "created" status, preventing orphaned files for skipped/enriched/replaced.
+		// A retry after a failed original upload also needs to store the file.
 		if len(fileBytes) > 0 {
 			contentType := "application/octet-stream"
 			if format == "gpx" || format == "tcx" {
@@ -538,7 +544,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					Tags:        shadowfs.ActivitySchemaTags(importer.ActivitySchemaTagsInputFromData(format, "strava", data)),
 				}, bytes.NewReader(fileBytes))
 				if putErr != nil {
-					slog.Warn("strava activities: ShadowFS.Put failed", "file", filename, "error", putErr)
+					tracker.Error(ctx, putErr)
+					result.Errors = append(result.Errors, fmt.Sprintf("store original %v: %s", stravaID, putErr))
+					continue
 				} else {
 					fileID = rec.ID
 				}
@@ -546,7 +554,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		} else if csvSourceFile != nil && params.ShadowFS != nil {
 			rec, putErr := putStravaCSVSourceFile(ctx, params.ShadowFS, csvSourceFile)
 			if putErr != nil {
-				slog.Warn("strava activities: ShadowFS.Put for CSV-only failed", "error", putErr)
+				tracker.Error(ctx, putErr)
+				result.Errors = append(result.Errors, fmt.Sprintf("store original %v: %s", stravaID, putErr))
+				continue
 			} else {
 				fileID = rec.ID
 			}

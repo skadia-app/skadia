@@ -19,11 +19,13 @@ func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) e
 		INSERT INTO activities (
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
-			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id
+			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id,
+			source, import_pending_hash
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, 'private', 'complete', $12, $13, $14)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12, $13, $14, $16, $17)`,
 		act.ID, act.UserID, act.SportType, act.SubType, act.Title, act.StartedAt, act.FileHash,
-		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID)
+		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID,
+		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash)
 	return err
 }
 
@@ -31,6 +33,10 @@ func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) e
 // identities across replicas. Small pools cannot spare another connection
 // while a child holds its own postprocess lock and performs queries.
 func (db *DB) AcquireMultisportImportLock(ctx context.Context, userID string) (func(), error) {
+	// Even imports started from a background context must be able to give
+	// up waiting for a stalled replica. This only bounds acquisition.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	key := "!multisport:" + userID
 	cfg := db.Pool.Config()
 	if cfg.MaxConns >= 40 {
@@ -55,7 +61,8 @@ func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity) 
 		SELECT DISTINCT COALESCE(p.id, a.id)
 		FROM activities a
 		LEFT JOIN activities p ON p.id = a.parent_id AND p.user_id = a.user_id AND p.sport_type = 'multisport'
-		WHERE a.user_id = $1 AND (a.file_hash = $2 OR a.garmin_activity_id = $3
+		WHERE a.user_id = $1 AND (a.file_hash = $2 OR (a.sport_type = 'multisport' AND a.import_pending_hash = $2)
+		    OR a.garmin_activity_id = $3
 		    OR a.strava_activity_id = $4 OR a.komoot_tour_id = $5)`,
 		key.UserID, key.FileHash, key.GarminActivityID, key.StravaActivityID, key.KomootTourID)
 	if err != nil {
@@ -95,6 +102,35 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 	return nil
 }
 
+// BeginMultisportReplacement records the incoming file and all outstanding
+// legs together. Until ReplaceMultisportOriginal swaps the original, legs
+// keep their current hash so the shared file still resolves by session index.
+func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Activity, hash string, oldHashes []string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE activities SET import_pending_hash = $4
+			WHERE user_id = $1 AND id = $2 AND file_hash = $3 AND import_pending_hash IS NULL`,
+			parent.UserID, parent.ID, parent.FileHash, hash)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("multisport recording changed before replacement")
+		}
+		tag, err = tx.Exec(ctx, `
+			UPDATE activities SET import_pending_hash = file_hash
+			WHERE user_id = $1 AND parent_id = $2 AND file_hash = ANY($3) AND import_pending_hash IS NULL`,
+			parent.UserID, parent.ID, oldHashes)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(len(oldHashes)) {
+			return fmt.Errorf("multisport legs changed before replacement")
+		}
+		return nil
+	})
+}
+
 // ReplaceMultisportOriginal changes the parent original and its derived
 // session identities together. A concurrent change to any leg aborts the swap.
 func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activity, fileHash, fileID, format, filename string, oldHashes, newHashes []string) error {
@@ -125,17 +161,15 @@ func (db *DB) ReplaceMultisportOriginal(ctx context.Context, parent *model.Activ
 	})
 }
 
-// MultisportLegOriginal finds the stored FIT shared by an imported leg.
-// Manually grouped activities keep their individual originals.
-func (db *DB) MultisportLegOriginal(ctx context.Context, userID, childID string) (fileID, filename, parentHash, childHash string, err error) {
-	err = db.Pool.QueryRow(ctx, `
-		SELECT p.file_id, COALESCE(p.original_filename, ''), p.file_hash, c.file_hash
-		FROM activities c JOIN activities p ON p.id = c.parent_id AND p.user_id = c.user_id
-		WHERE c.user_id = $1 AND c.id = $2 AND c.file_id IS NULL AND p.sport_type = 'multisport'
-		    AND p.file_id IS NOT NULL AND p.file_hash IS NOT NULL AND c.file_hash IS NOT NULL
-		    AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = c.id)`,
-		userID, childID).Scan(&fileID, &filename, &parentHash, &childHash)
-	return
+// IsStandaloneImport distinguishes a single parsed activity from a container
+// even before its first child is inserted. Only the single-activity insert
+// sets parsed_sport_type. A grouped activity can have both that and children.
+func (db *DB) IsStandaloneImport(ctx context.Context, userID, id string) (bool, error) {
+	var standalone bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT a.parent_id IS NULL AND a.parsed_sport_type IS NOT NULL AND NOT `+multisportParentSQL+`
+		FROM activities a WHERE a.user_id = $1 AND a.id = $2`, userID, id).Scan(&standalone)
+	return standalone, err
 }
 
 // InsertActivityWithParent inserts an activity and links it to a multisport parent.
@@ -202,7 +236,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			min_core_temperature_c, max_core_temperature_c,
 			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
 			intensity_factor, left_right_balance, sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng
+			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -295,7 +329,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- FIT SDK: Intensity/Balance/Profile ($139-$142)
 			$139, $140, $141, $142,
 			-- Bounding Box ($143-$146)
-			$143, $144, $145, $146
+			$143, $144, $145, $146, $147
 		)
 		RETURNING id, is_electric, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -352,7 +386,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		data.MinCoreTemperatureC, data.MaxCoreTemperatureC, // $133-$134
 		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
 		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
-		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, // $143-$146
+		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), // $143-$147
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
@@ -394,7 +428,7 @@ func (db *DB) GetChildActivities(ctx context.Context, parentID string) ([]model.
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
 		       a.is_indoor, a.is_electric, a.is_virtual, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
-		       a.file_hash, a.file_id, a.original_filename, a.original_file_format
+		       a.file_hash, a.import_pending_hash, a.file_id, a.original_filename, a.original_file_format
 		FROM activities a
 		WHERE a.parent_id = $1 AND a.user_id = (SELECT user_id FROM activities WHERE id = $1)
 		ORDER BY a.started_at`, parentID)
@@ -412,7 +446,7 @@ func (db *DB) GetChildActivities(ctx context.Context, parentID string) ([]model.
 			&a.ElevationLossM, &a.AvgHeartRate, &a.AvgPowerW, &a.ParentID,
 			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
 			&a.Tags,
-			&a.FileHash, &a.FileID, &a.OriginalFilename, &a.OriginalFileFormat,
+			&a.FileHash, &a.ImportPendingHash, &a.FileID, &a.OriginalFilename, &a.OriginalFileFormat,
 		); err != nil {
 			return nil, fmt.Errorf("scan child activity: %w", err)
 		}

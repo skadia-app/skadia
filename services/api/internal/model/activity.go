@@ -14,6 +14,7 @@ type Activity struct {
 	ID                 string     `json:"id"`
 	UserID             string     `json:"user_id"`
 	FileHash           *string    `json:"file_hash,omitempty"`
+	ImportPendingHash  *string    `json:"-"`
 	Title              *string    `json:"title"`
 	DisplayTitle       *string    `json:"display_title,omitempty"`
 	TitleAuto          *string    `json:"title_auto,omitempty"`

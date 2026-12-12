@@ -62,7 +62,12 @@ func (db *DB) GetFusionQueueActivities(ctx context.Context, userID string, limit
 // parent's GPS belongs to its legs, ordered by start time. Ordinary activities
 // (including a leg considered on its own) have their own stream.
 func (db *DB) GetFusionTrackIDs(ctx context.Context, userID, activityID string) ([]string, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return FusionTrackIDsOn(ctx, db.Pool, userID, activityID)
+}
+
+// FusionTrackIDsOn also resolves sources inside a merge transaction.
+func FusionTrackIDsOn(ctx context.Context, q Querier, userID, activityID string) ([]string, error) {
+	rows, err := q.Query(ctx, `
 		SELECT COALESCE(leg.id, a.id)
 		FROM activities a
 		LEFT JOIN activities leg ON a.sport_type = 'multisport'

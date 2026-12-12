@@ -2,6 +2,7 @@ package importer
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +36,9 @@ func TestMultisportRecordingIdentity(t *testing.T) {
 	if err != nil || duplicate.Status != "skipped" || duplicate.ParentID != original.ID || len(duplicate.Children) != 0 {
 		t.Fatalf("legacy duplicate = %+v, %v", duplicate, err)
 	}
+	if _, err := run("legacy", StrategySkip, 11223); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	var results [2]*MultisportResult
 	var errs [2]error
@@ -46,6 +50,9 @@ func TestMultisportRecordingIdentity(t *testing.T) {
 		t.Fatalf("concurrent results %+v, %+v: %v", results[0], results[1], errs)
 	}
 	id := results[0].ParentID
+	if _, err := run("first", StrategyReplaceAll, 11223); err == nil || !strings.Contains(err.Error(), "different recordings") {
+		t.Fatalf("expected conflicting recording identifiers to fail, got %v", err)
+	}
 	for _, step := range []struct {
 		strategy     ConflictStrategy
 		status, hash string
@@ -140,6 +147,16 @@ func TestMultisportRecordingDetection(t *testing.T) {
 			}
 			if id, err := e.db.GetActivityIDByGarminID(e.ctx, e.user, 12345); err != nil || id != parentID {
 				t.Fatalf("platform ID should identify the parent, got %q, %v", id, err)
+			}
+			// A GPX export of a single leg is an exact duplicate. Even
+			// replace must not turn a leg or its parent into the export.
+			for i, start := range []int{0, 130} {
+				export := ride(start, start+120, false)
+				export.FileHash, export.FileFormat = "separate-export", "gpx"
+				got, err := e.svc.ProcessActivity(e.ctx, e.user, export, nil, ImportMetadata{ConflictStrategy: StrategyReplaceAll})
+				if err != nil || got.ActivityID != legs[i].ID || got.Status != "skipped" || got.ShouldPostProcess() || e.fileHash(legs[i].ID) != *legs[i].FileHash {
+					t.Fatalf("standalone leg %d = %+v, %v", i, got, err)
+				}
 			}
 			partial := ride(150, 210, false)
 			partial.FileHash = "part-trip"

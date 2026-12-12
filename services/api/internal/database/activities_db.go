@@ -158,7 +158,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			gps_accuracy_m,
 			-- Suunto Training Load
 			suunto_vo2max, suunto_peak_epoc, suunto_recovery_time_h,
-			is_commute
+			is_commute, import_pending_hash
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -265,7 +265,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			-- Suunto Training Load ($159-$161)
 			$159, $160, $161,
 			-- Importer/runtime modifier ($162)
-			$162
+			$162, $163
 		)
 		RETURNING id, is_electric, is_virtual, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -329,7 +329,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 		data.Vo2MaxMlKgMin, data.Vo2MaxCalibrated, data.Vo2MaxHrSource, data.Vo2MaxSpeedSource, // $154-$157
 		nilIfZeroInt(data.GpsAccuracyM),                                  // $158
 		data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH, // $159-$161
-		data.IsCommute, // $162
+		data.IsCommute, nilIfEmpty(data.ImportPendingHash), // $162-$163
 	).Scan(&id, &isElectric, &isVirtual, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity: %w", err)
@@ -711,6 +711,23 @@ func (db *DB) InsertTrackWithRateTx(ctx context.Context, tx pgx.Tx, activityID s
 	return insertTrack(ctx, tx, activityID, trackPoints, isHighRate)
 }
 
+// ReplaceTrackTx updates the geometry and its privacy mask in the same
+// transaction as the stream rewrite, including removal for non-GPS files.
+func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID string, data *model.ActivityData) error {
+	if err := db.DeleteTrackTx(ctx, tx, activityID); err != nil {
+		return err
+	}
+	if err := db.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
+		return err
+	}
+	if len(data.TrackPoints) >= 2 {
+		if err := db.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
 	if len(trackPoints) < 2 {
 		return nil
@@ -791,6 +808,7 @@ func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []mo
 func (db *DB) SetReplacedFileIdentity(ctx context.Context, id, fileHash, format, filename string) error {
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE activities a SET
+			import_pending_hash = $2,
 			file_hash = CASE
 				WHEN $2::text IS NULL THEN a.file_hash
 				WHEN EXISTS (SELECT 1 FROM activities o
@@ -805,6 +823,21 @@ func (db *DB) SetReplacedFileIdentity(ctx context.Context, id, fileHash, format,
 	)
 	if err != nil {
 		return fmt.Errorf("set replaced file identity: %w", err)
+	}
+	return nil
+}
+
+// CompleteActivityImport consumes the exact pending attempt under the
+// post-process lock (or the recording lock for an aggregate).
+func (db *DB) CompleteActivityImport(ctx context.Context, userID, id, hash string) error {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE activities SET import_pending_hash = NULL
+		WHERE user_id = $1 AND id = $2 AND import_pending_hash = $3`, userID, id, hash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
 	}
 	return nil
 }
@@ -853,7 +886,7 @@ func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, erro
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	err := db.Pool.QueryRow(ctx, `
 		SELECT
-			a.id, a.user_id, a.file_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, a.description,
+			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, a.description,
 			a.sport_type, a.sub_type, a.fit_sport_id, a.fit_sub_sport_id, a.is_electric,
 			a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.exclude_from_stats,
 			a.started_at, a.ended_at, a.elapsed_time_s, a.moving_time_s,
@@ -963,7 +996,7 @@ func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, erro
 		LEFT JOIN activity_tracks at ON at.activity_id = a.id
 		WHERE a.id = $1`, id,
 	).Scan(
-		&a.ID, &a.UserID, &a.FileHash, &a.FileID, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.Description,
+		&a.ID, &a.UserID, &a.FileHash, &a.ImportPendingHash, &a.FileID, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.Description,
 		&a.SportType, &a.SubType, &a.FitSportID, &a.FitSubSportID, &a.IsElectric,
 		&a.IsVirtual, &a.IsCommute, &a.ExcludeFromHeatmap, &a.ExcludeFromStats,
 		&a.StartedAt, &a.EndedAt, &a.ElapsedTimeS, &a.MovingTimeS,
@@ -2403,13 +2436,22 @@ func sensorTypeLabel(deviceType string) string {
 	return deviceType
 }
 
+// ReprocessOriginal identifies the bytes and session resolved before parsing.
+// A shared recording keeps its file ID separate from the child's own file ID.
+type ReprocessOriginal struct {
+	FileID, FileHash                       string
+	ParentID, ParentFileID, ParentFileHash string
+}
+
 // ReprocessInfo holds the data needed to reprocess an activity from its original file.
 type ReprocessInfo struct {
 	FileFormat        string
 	SportTypeIsManual bool
 	OriginalFilename  string
-	FileID            string // user_files registry ID (ShadowFS)
-	UserID            string // activity owner
+	ReprocessOriginal
+	ParentFilename string
+	ImportPending  bool
+	UserID         string // activity owner
 
 	// Stored sport state. A re-parse whose file carries no sport keeps it
 	// instead of resetting the activity to the unknown sport.
@@ -2426,17 +2468,22 @@ type ReprocessInfo struct {
 // GetActivityReprocessInfo loads the fields needed to re-parse an activity from S3 or ShadowFS.
 func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (*ReprocessInfo, error) {
 	var info ReprocessInfo
-	var format, filename, fileID *string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT original_file_format, COALESCE(sport_type_is_manual, false), original_filename,
-		        COALESCE(file_id::text, ''), user_id,
-		        COALESCE(sport_type, ''), COALESCE(sub_type, ''),
-		        COALESCE(parsed_sport_type, ''), COALESCE(parsed_sub_type, ''),
-		        COALESCE(is_electric, false), COALESCE(is_indoor, false), COALESCE(is_virtual, false),
-		        COALESCE(is_commute, false)
-		 FROM activities WHERE id = $1`,
+		`SELECT COALESCE(a.original_file_format, ''), COALESCE(a.sport_type_is_manual, false), COALESCE(a.original_filename, ''),
+		        COALESCE(a.file_id::text, ''), COALESCE(a.file_hash, ''), a.user_id,
+		        COALESCE(p.id::text, ''), COALESCE(p.file_id::text, ''), COALESCE(p.file_hash, ''), COALESCE(p.original_filename, ''),
+		        a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL,
+		        COALESCE(a.sport_type, ''), COALESCE(a.sub_type, ''),
+		        COALESCE(a.parsed_sport_type, ''), COALESCE(a.parsed_sub_type, ''),
+		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),
+		        COALESCE(a.is_commute, false)
+		 FROM activities a
+		 LEFT JOIN activities p ON p.id = a.parent_id AND p.user_id = a.user_id AND p.sport_type = 'multisport'
+		     AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
+		 WHERE a.id = $1`,
 		activityID,
-	).Scan(&format, &info.SportTypeIsManual, &filename, &fileID, &info.UserID,
+	).Scan(&info.FileFormat, &info.SportTypeIsManual, &info.OriginalFilename, &info.FileID, &info.FileHash, &info.UserID,
+		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending,
 		&info.SportType, &info.SubType,
 		&info.ParsedSportType, &info.ParsedSubType,
 		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute)
@@ -2445,15 +2492,6 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get reprocess info: %w", err)
-	}
-	if format != nil {
-		info.FileFormat = *format
-	}
-	if filename != nil {
-		info.OriginalFilename = *filename
-	}
-	if fileID != nil {
-		info.FileID = *fileID
 	}
 	return &info, nil
 }
@@ -3178,30 +3216,22 @@ func (db *DB) ListActivityIDsFiltered(ctx context.Context, userID string, filter
 // Wird für Tier-1 GPS-Identity-Matching im DuplicateDetector verwendet.
 // Sport-Filter wird nur angewendet wenn sportType bekannt ist (nicht "unknown"/"generic"/leer),
 // damit plattformübergreifende Duplikate erkannt werden (z.B. Garmin "cycling" vs Komoot "unknown").
-// Only independent recordings can be identified by GPS. A complete track
-// would otherwise be deduplicated against any leg it fully covers.
+// Include grouped and multisport legs so standalone exports can match
+// their own source. Prefer the closest start time among simultaneous rides.
 func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.Activity, error) {
 	knownSport := sportType != "" && sportType != "unknown" && sportType != "generic"
 
-	var query string
-	var args []any
+	query := `SELECT id, parent_id, sport_type, started_at, elapsed_time_s, distance_m,
+	                 avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
+	                 avg_cadence, avg_temperature_c, elevation_gain_m
+	          FROM activities
+	          WHERE user_id = $1 AND started_at BETWEEN $2 AND $3`
+	args := []any{userID, from, to, from.Add(to.Sub(from) / 2)}
 	if knownSport {
-		query = `SELECT id, sport_type, started_at, distance_m,
-		                avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
-		                avg_cadence, avg_temperature_c, elevation_gain_m
-		         FROM activities
-		         WHERE user_id = $1 AND parent_id IS NULL AND started_at BETWEEN $2 AND $3 AND sport_type = $4
-		         LIMIT 6`
-		args = []any{userID, from, to, sportType}
-	} else {
-		query = `SELECT id, sport_type, started_at, distance_m,
-		                avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
-		                avg_cadence, avg_temperature_c, elevation_gain_m
-		         FROM activities
-		         WHERE user_id = $1 AND parent_id IS NULL AND started_at BETWEEN $2 AND $3
-		         LIMIT 6`
-		args = []any{userID, from, to}
+		query += " AND sport_type = $5"
+		args = append(args, sportType)
 	}
+	query += " ORDER BY abs(extract(epoch FROM started_at - $4::timestamptz)), id LIMIT 6"
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -3212,7 +3242,7 @@ func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from
 	for rows.Next() {
 		var a model.Activity
 		if err := rows.Scan(
-			&a.ID, &a.SportType, &a.StartedAt, &a.DistanceM,
+			&a.ID, &a.ParentID, &a.SportType, &a.StartedAt, &a.ElapsedTimeS, &a.DistanceM,
 			&a.AvgHeartRate, &a.MaxHeartRate, &a.AvgPowerW, &a.MaxPowerW,
 			&a.AvgCadence, &a.AvgTemperatureC, &a.ElevationGainM,
 		); err != nil {

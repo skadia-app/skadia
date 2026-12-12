@@ -94,17 +94,25 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 				return nil, err
 			}
 			for _, c := range candidates {
+				// Repeated laps and a GPS-free second discipline can make a
+				// complete ride cover a leg in both directions. Compare the
+				// recording window too, allowing source timestamp rounding.
+				if c.ParentID != nil && c.ElapsedTimeS != nil && *c.ElapsedTimeS > 0 && data.ElapsedTimeS > 0 &&
+					math.Abs(float64(*c.ElapsedTimeS-data.ElapsedTimeS)) > math.Max(5, 0.02*float64(*c.ElapsedTimeS)) {
+					continue
+				}
 				existingStreams, err := db.GetStreams(ctx, c.ID)
 				if err != nil {
-					continue
+					return nil, fmt.Errorf("load duplicate candidate: %w", err)
 				}
 				trackExisting := extractLatLng(existingStreams)
 				if len(trackExisting) < 10 {
 					continue
 				}
-				// 10m Radius + 98% Threshold: nur identische Tracks matchen (selbes Gerät).
-				overlap := GPSOverlapPercent(trackNew, trackExisting, 10)
-				if overlap >= 98 {
+				// A partial route is a fusion candidate. Identity requires
+				// 98% coverage within 10 m in both directions.
+				a, b := subsample(trackNew, 300), subsample(trackExisting, 300)
+				if overlapDirection(a, b, 10) >= 98 && overlapDirection(b, a, 10) >= 98 {
 					return &DuplicateMatch{
 						ExistingActivityID: c.ID,
 						Confidence:         "gps_identity",

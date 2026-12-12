@@ -2,6 +2,7 @@ package fitimport
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +22,11 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
+
+// ErrInvalidMultisport marks a decoded multi-session file whose disciplines
+// cannot be recovered safely. Single-activity and metadata fallbacks would
+// silently discard part of the recording.
+var ErrInvalidMultisport = errors.New("invalid multisport FIT")
 
 // ParseMultiSessionFIT parses a FIT file and returns one ActivityData per session.
 // For single-session files (the common case) it returns a slice with exactly one element.
@@ -99,6 +105,9 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 			continue
 		}
 
+		if session.StartTime.IsZero() {
+			return nil, fmt.Errorf("%w: session %d has no start time", ErrInvalidMultisport, i+1)
+		}
 		sessionStart := session.StartTime
 		sessionEnd := partitionSessionEnd(session, sessionMsgs)
 
@@ -126,7 +135,7 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 
 		ad, err := buildActivityData(sessionFIT, sessionFilename)
 		if err != nil {
-			return nil, fmt.Errorf("parse FIT session %d: %w", i+1, err)
+			return nil, fmt.Errorf("%w: parse session %d: %w", ErrInvalidMultisport, i+1, err)
 		}
 
 		// Bug 1: Transition sessions (sport=3, e.g. T1/T2 in triathlon) must be
@@ -140,7 +149,7 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 	}
 
 	if len(results) == 0 {
-		return nil, fmt.Errorf("no sessions could be parsed from multi-session FIT")
+		return nil, fmt.Errorf("%w: no disciplines", ErrInvalidMultisport)
 	}
 	return results, nil
 }

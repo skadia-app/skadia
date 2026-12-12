@@ -59,6 +59,10 @@ func (o TotalsOrigins) OrDefault(format string, platformLinked bool) TotalsOrigi
 // ActivityData is the parsed result of any activity file (FIT, GPX, TCX).
 // All parsers produce this common struct.
 type ActivityData struct {
+	// ImportPendingHash binds this post-processing attempt to the import
+	// that scheduled it. Direct inserts and maintenance jobs leave it empty.
+	ImportPendingHash string `json:"-"`
+
 	FileHash      string
 	FileFormat    string // "fit", "gpx", "tcx"
 	OriginalName  string

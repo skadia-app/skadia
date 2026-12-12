@@ -170,10 +170,15 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		var data *model.ActivityData
 		if format == "fit" && params.ImportService != nil {
 			sessions, parseErr := fitimport.ParseMultiSessionFIT(fileBytes, ref.fileName)
-			if parseErr == nil && len(sessions) == 1 {
+			if parseErr != nil {
+				tracker.Error(ctx, parseErr)
+				result.Errors = append(result.Errors, fmt.Sprintf("parse %s: %s", ref.fileName, parseErr))
+				continue
+			}
+			if len(sessions) == 1 {
 				data = sessions[0]
 			}
-			if parseErr == nil && len(sessions) > 1 {
+			if len(sessions) > 1 {
 				// Multisport detected — route through ProcessMultisport
 				hashArr := sha256.Sum256(fileBytes)
 				hashStr := hex.EncodeToString(hashArr[:])
@@ -289,10 +294,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 
-		// Upload file only for newly created activities (mirrors Strava importer behavior).
+		// Store an original on creation or after an earlier link failure.
 		// For enriched/replaced the file already exists in storage — uploading again creates
 		// duplicate ShadowFS records (M20).
-		if actResult.Status != "created" {
+		if !actResult.ResumeStorage && actResult.Status != "created" {
 			if actResult.ShouldPostProcess() {
 				if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, "", format, ref.fileName); postErr != nil {
 					tracker.Error(ctx, postErr)
@@ -323,7 +328,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				Tags:        shadowfs.ActivitySchemaTags(importer.ActivitySchemaTagsInputFromData(format, "garmin", data)),
 			}, bytes.NewReader(fileBytes))
 			if putErr != nil {
-				slog.Warn("garmin activities: ShadowFS.Put failed", "file", ref.fileName, "error", putErr)
+				tracker.Error(ctx, putErr)
+				result.Errors = append(result.Errors, fmt.Sprintf("store original %v: %s", ref.fileName, putErr))
+				continue
 			} else {
 				fileID = rec.ID
 			}
