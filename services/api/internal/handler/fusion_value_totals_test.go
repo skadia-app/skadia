@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -331,4 +332,126 @@ func TestRevertFusion_RechecksDependentsOfFusionResult(t *testing.T) {
 		t.Fatalf("RevertFusion = %d: %s", rr.Code, rr.Body.String())
 	}
 	e.fvWaitSourceUnavailable(other)
+}
+
+// A recording is a single fusion source even when its samples belong to
+// separate legs. Both the original hierarchy and the samples survive revert.
+func TestFusionMergeMultisportRoundTrip(t *testing.T) {
+	for _, mode := range []string{"direct", "stitched-group"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newWTEnv(t)
+			pts := wtPoints()[:62]
+			// Each leg has its own distance counter.
+			for i := range pts {
+				pts[i].DistanceM = new(float64(i % 32))
+			}
+			leg := func(start int) *model.ActivityData {
+				points := pts[start : start+30]
+				return &model.ActivityData{FileFormat: "fit", SportType: "cycling", IsElectric: start != 0, StartedAt: points[0].Time, EndedAt: points[29].Time, ElapsedTimeS: 29, MovingTimeS: 29, HasGPS: true, Streams: points}
+			}
+			svc := importer.NewService(e.db, nil, nil)
+			multi, err := svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{leg(0), leg(32)}, nil, "original", "", "fit", "sample.fit", importer.ImportMetadata{ConflictStrategy: importer.StrategySkip})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := multi.ParentID
+			hr := e.fvHRSource()
+			r := chi.NewRouter()
+			r.Get("/activities/{id}/streams", e.h.GetStreams)
+			r.Post("/merge", e.h.FusionMerge)
+			r.Delete("/activities/{id}/fusion", e.h.RevertFusion)
+			call := func(method, path, body string, want int) *httptest.ResponseRecorder {
+				t.Helper()
+				req := httptest.NewRequest(method, path, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.user))
+				rr := httptest.NewRecorder()
+				r.ServeHTTP(rr, req)
+				if rr.Code != want {
+					t.Fatalf("%s %s: %d %s", method, path, rr.Code, rr.Body.String())
+				}
+				return rr
+			}
+			checkLegs := func() {
+				t.Helper()
+				recording, err := e.db.GetActivity(e.ctx, parent)
+				if err != nil || recording == nil || recording.SportType != "multisport" {
+					t.Fatalf("lost multisport parent: %v", err)
+				}
+				legs, err := e.db.GetChildActivities(e.ctx, parent)
+				if err != nil || len(legs) != 2 || legs[0].ID != multi.Children[0].ActivityID || legs[1].ID != multi.Children[1].ActivityID {
+					t.Fatalf("legs changed: %v", err)
+				}
+				if legs[0].SportType != "cycling" || legs[1].SportType != "cycling" {
+					t.Fatalf("changed leg sports: %s, %s", legs[0].SportType, legs[1].SportType)
+				}
+				rr := call(http.MethodGet, "/activities/"+parent+"/streams?values=stored", "", 200)
+				var preview []model.StreamResponse
+				if err := json.Unmarshal(rr.Body.Bytes(), &preview); err != nil || len(preview) != 60 || !preview[30].Time.Equal(pts[32].Time) {
+					t.Fatalf("preview = %d points: %v", len(preview), err)
+				}
+			}
+			checkLegs()
+			if mode == "direct" {
+				var second string
+				if err := e.pool.QueryRow(e.ctx, `INSERT INTO activities (user_id, sport_type, started_at)
+					VALUES ($1, 'multisport', $2) RETURNING id`, e.user, wtStart.Add(time.Second)).Scan(&second); err != nil {
+					t.Fatal(err)
+				}
+				containers := FusionMergeRequest{Sources: []string{parent, second}, FieldMap: map[string]string{"gps": parent}}
+				call(http.MethodPost, "/merge", mustJSON(containers), http.StatusBadRequest)
+				containers.Sport = &FusionSportSelection{SportType: "multisport"}
+				call(http.MethodPost, "/merge", mustJSON(containers), http.StatusBadRequest)
+			}
+			req := FusionMergeRequest{Sources: []string{hr, parent}, FieldMap: map[string]string{"gps": parent, "hr": hr}}
+			child := multi.Children[0].ActivityID
+			if mode == "stitched-group" {
+				// A competing GPS sample on the second leg must not displace
+				// the preferred recording when its first leg ends.
+				other := e.activityWith(wtPoints()[60:62])
+				req.Sources = []string{other, hr, parent}
+				req.GroupID = new(e.fvGroup(parent, hr, other, child))
+				req.FieldMap["gps"] = "fuse"
+				req.GPSFusionConfig = &GPSFusionConfig{PrimarySource: parent, ExtendTrack: true}
+				req.Sport = &FusionSportSelection{SportType: "running"}
+			}
+			legRequest := FusionMergeRequest{Sources: []string{hr, child}, GroupID: req.GroupID, FieldMap: map[string]string{"gps": child}}
+			call(http.MethodPost, "/merge", mustJSON(legRequest), http.StatusBadRequest)
+			invalid := req
+			invalid.Sport = &FusionSportSelection{SportType: " Multisport "}
+			call(http.MethodPost, "/merge", mustJSON(invalid), http.StatusBadRequest)
+			checkLegs()
+			rr := call(http.MethodPost, "/merge", mustJSON(req), http.StatusCreated)
+			var resp struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || resp.ID == "" {
+				t.Fatalf("merge response: %v", err)
+			}
+			var positions, heartbeats int
+			if err := e.pool.QueryRow(e.ctx, `SELECT count(lat),count(heart_rate) FROM activity_streams WHERE activity_id=$1`, resp.ID).Scan(&positions, &heartbeats); err != nil || positions != 60 || heartbeats != wtDurS+1 {
+				t.Fatalf("merged %d positions, %d pulse samples: %v", positions, heartbeats, err)
+			}
+			var first, last float64
+			if err := e.pool.QueryRow(e.ctx, `SELECT
+					max(distance_m) FILTER (WHERE time=$2), max(distance_m) FILTER (WHERE time=$3)
+					FROM activity_streams WHERE activity_id=$1`, resp.ID, pts[32].Time, pts[61].Time).Scan(&first, &last); err != nil || first != 29 || last != 58 {
+				t.Fatalf("second leg distance = %f to %f, want 29 to 58: %v", first, last, err)
+			}
+			if d := e.row(resp.ID, "distance"); !wtNear(d.fileValue, 58) {
+				t.Fatalf("merged file distance = %v, want 58", d.fileValue)
+			}
+			if mode == "stitched-group" {
+				for _, id := range []string{resp.ID, hr} {
+					a, err := e.db.GetActivity(e.ctx, id)
+					if err != nil || a == nil || a.SportType != "running" {
+						t.Fatalf("sport selection missing for %s: %v", id, err)
+					}
+				}
+			}
+			checkLegs()
+			call(http.MethodDelete, "/activities/"+resp.ID+"/fusion", "", http.StatusNoContent)
+			checkLegs()
+		})
+	}
 }

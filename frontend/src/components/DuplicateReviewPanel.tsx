@@ -68,6 +68,7 @@ function sportChoice(member: RecordingGroupMember): SportConflictChoice {
 function uniqueSportChoices(members: RecordingGroupMember[]): SportConflictChoice[] {
   const choices = new Map<string, SportConflictChoice>()
   for (const member of members) {
+    if (member.sport_type === 'multisport') continue
     const choice = sportChoice(member)
     choices.set(choice.key, choice)
   }

@@ -527,7 +527,7 @@ func TestFusionMerge_FuseGPSIncludesTarget(t *testing.T) {
 	// Fixed call: includes targetID in sources (this is what Bug 5a fix must do).
 	// Bug 5a call would be: []string{srcBID}  — only req.Sources without target.
 	fixedSources := []string{targetID, srcBID}
-	fuseErr := h.fuseGPSTracks(ctx, tx, tempName, mergedID, fixedSources, nil)
+	fuseErr := h.fuseGPSTracks(ctx, tx, tempName, mergedID, fixedSources, nil, nil)
 	if fuseErr != nil {
 		// Check for the known Bug 5b symptom: ON CONFLICT mismatch.
 		errMsg := fuseErr.Error()

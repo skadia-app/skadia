@@ -1977,6 +1977,9 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 	if err != nil {
 		return err
 	}
+	if tuple.SportType == "multisport" {
+		return errors.New("choose a single sport for the merged recording")
+	}
 	isElectric := boolFromSelection(selection.IsElectric, patch.IsElectric, false)
 	isIndoor := boolFromSelection(selection.IsIndoor, patch.IsIndoor, sporttax.IsIndoor(tuple.SportType, tuple.SubType))
 	isVirtual := boolFromSelection(selection.IsVirtual, nil, false)
@@ -2150,8 +2153,22 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// Determine the richest source for metadata (most non-nil summary fields).
-	metadataSource := pickRichestSource(activities, req.Sources)
+	// A merged recording owns its streams directly. Inheriting the
+	// multisport container type would make clients look for nonexistent legs.
+	var singleSources []string
+	for _, id := range req.Sources {
+		if activities[id].SportType != "multisport" {
+			singleSources = append(singleSources, id)
+		}
+	}
+	if len(singleSources) == 0 {
+		if req.Sport == nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "choose a sport for the merged recording", r.URL.Path)
+			return
+		}
+		singleSources = req.Sources
+	}
+	metadataSource := pickRichestSource(activities, singleSources)
 
 	// Begin transaction.
 	tx, err := h.beginTx(ctx)
@@ -2183,17 +2200,24 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	// This closes the race window between two parallel FusionMerge calls for the same
 	// user: the first commits its memberships, the second (after lock-release wait)
 	// sees them and returns 409 Conflict.
-	var alreadyFused bool
+	var alreadyFused, hasChild bool
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM activity_fusion_memberships WHERE source_id = ANY($1))`,
-		req.Sources,
-	).Scan(&alreadyFused); err != nil {
+		`SELECT EXISTS(SELECT 1 FROM activity_fusion_memberships WHERE source_id = ANY($1)),
+		        EXISTS(SELECT 1 FROM activities WHERE id = ANY($1) AND user_id = $2 AND parent_id IS NOT NULL)`,
+		req.Sources, userID,
+	).Scan(&alreadyFused, &hasChild); err != nil {
 		slog.Error("fusion-merge: preflight query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
 		return
 	}
 	if alreadyFused {
 		httputil.WriteError(w, http.StatusConflict, "Conflict", ErrAlreadyFused.Error(), r.URL.Path)
+		return
+	}
+	// Legacy fusion also uses parent_id, so check memberships first to keep
+	// returning a conflict for a source already hidden by an earlier merge.
+	if hasChild {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "select the whole recording instead of an individual leg", r.URL.Path)
 		return
 	}
 	// A source that is being split in one step changes its window and
@@ -2256,18 +2280,21 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Build unified timeline: INSERT skeleton rows for all unique timestamps across
-	//    all source activities. We use req.Sources (alle vom User deklarierten Quellen)
-	//    statt nur fieldMap-Werte — sonst fehlen Timestamps von Sources die keinem Feld
-	//    explizit zugewiesen sind (z.B. bei 3-Quellen-Fusion mit nur 2 field_map-Einträgen).
-	sourceSet := make(map[string]struct{}, len(req.Sources))
+	// Only the timeline and field overlays use physical legs. Keep the
+	// original recording IDs for group membership, audit and revert.
+	tracks := make(map[string][]string, len(req.Sources))
+	var streamIDs []string
 	for _, id := range req.Sources {
-		sourceSet[id] = struct{}{}
-	}
-
-	uniqueSources := make([]string, 0, len(sourceSet))
-	for id := range sourceSet {
-		uniqueSources = append(uniqueSources, id)
+		ids := []string{id}
+		if activities[id].SportType == "multisport" {
+			ids, err = database.FusionTrackIDsOn(ctx, tx, userID, id)
+			if err != nil || len(ids) == 0 {
+				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to resolve multisport sources", r.URL.Path)
+				return
+			}
+		}
+		tracks[id] = ids
+		streamIDs = append(streamIDs, ids...)
 	}
 
 	// 2b. TEMP TABLE erstellen + Unified Timeline hineinfügen.
@@ -2280,35 +2307,43 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := insertUnifiedTimelineInto(ctx, tx, tempName, merged.ID, uniqueSources); err != nil {
+	if err := insertUnifiedTimelineInto(ctx, tx, tempName, merged.ID, streamIDs); err != nil {
 		slog.Error("fusion-merge: build unified timeline failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to build unified timeline", r.URL.Path)
 		return
 	}
 
-	// 3. For each field in FieldMap, overlay data from the designated source (on TEMP TABLE).
+	// GPS includes altitude, so a separate altitude selection must always
+	// run after it, independently of map iteration order.
+	if gps := req.FieldMap["gps"]; gps != "" {
+		if gps == "fuse" || len(tracks[gps]) > 1 {
+			// Stitch each recording's legs before comparing recorders, so the
+			// primary selection applies across every leg of the same recording.
+			sources, config := req.Sources, req.GPSFusionConfig
+			if gps != "fuse" {
+				sources, config = []string{gps}, nil
+			}
+			if err = h.fuseGPSTracks(ctx, tx, tempName, merged.ID, sources, tracks, config); err != nil {
+				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+				return
+			}
+		} else if err := fusionMergeGPSFromSource(ctx, tx, tempName, tracks[gps][0]); err != nil {
+			slog.Error("fusion-merge: GPS merge failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "GPS merge failed", r.URL.Path)
+			return
+		}
+	}
 	for field, sourceID := range req.FieldMap {
 		if field == "gps" {
-			if sourceID == "fuse" {
-				if err := h.fuseGPSTracks(ctx, tx, tempName, merged.ID, req.Sources, req.GPSFusionConfig); err != nil {
-					httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
-					return
-				}
-			} else {
-				if err := fusionMergeGPSFromSource(ctx, tx, tempName, sourceID); err != nil {
-					slog.Error("fusion-merge: GPS merge failed", "error", err)
-					httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "GPS merge failed", r.URL.Path)
-					return
-				}
-			}
 			continue
 		}
-
 		col := validStreamFields[field]
-		if err := fusionMergeStreamColumn(ctx, tx, tempName, sourceID, col); err != nil {
-			slog.Error("fusion-merge: stream column merge failed", "field", field, "col", col, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("merge field %s failed", field), r.URL.Path)
-			return
+		for _, id := range tracks[sourceID] {
+			if err := fusionMergeStreamColumn(ctx, tx, tempName, id, col); err != nil {
+				slog.Error("fusion-merge: stream column merge failed", "field", field, "col", col, "error", err)
+				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("merge field %s failed", field), r.URL.Path)
+				return
+			}
 		}
 	}
 
@@ -2898,14 +2933,15 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// (a) Reset parent_id = NULL for all sources.
+	// (a) Only undo links to this fusion. A group-mode membership may
+	// predate the leg guard and still have its original multisport parent.
 	// NOT EXISTS guard: if a source is also referenced by another fusion (merged_id != id),
 	// its parent_id is left unchanged — it remains hidden under that other merged activity.
 	// The cross-fusion guard reads activity_fusion_memberships directly.
 	if len(sourceIDs) > 0 {
 		if _, err := flipTx.Exec(ctx,
 			`UPDATE activities SET parent_id = NULL
-			 WHERE id = ANY($1) AND user_id = $2
+			 WHERE id = ANY($1) AND user_id = $2 AND parent_id = $3::uuid
 			   AND NOT EXISTS (
 			       SELECT 1 FROM activity_fusion_memberships
 			       WHERE source_id = activities.id AND merged_id != $3::uuid
