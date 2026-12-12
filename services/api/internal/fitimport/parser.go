@@ -1990,14 +1990,23 @@ func extractFITSource(fileId *mesgdef.FileId, deviceInfos []*mesgdef.DeviceInfo)
 			// manufacturer_id=255: Apple Watch, Amazfit, Huawei etc.
 			// Resolve from ProductName pattern (Watch7,12 → Apple Watch Ultra 3).
 			// For Huawei devices, ProductName is empty but Descriptor holds the model.
+			modelName := fileId.ProductName
 			var descriptor string
 			for _, di := range deviceInfos {
-				if di.DeviceIndex == typedef.DeviceIndexCreator && di.Descriptor != "" {
+				if di.DeviceIndex != typedef.DeviceIndexCreator {
+					continue
+				}
+				if modelName == "" && model.IsExportedRecorder("recorder", int(mfrID), int(fileId.Product)) {
+					modelName = di.ProductName
+				}
+				if descriptor == "" {
 					descriptor = di.Descriptor
+				}
+				if modelName != "" && descriptor != "" {
 					break
 				}
 			}
-			devSource, devName := ResolveDevelopmentManufacturer(fileId.ProductName, descriptor)
+			devSource, devName := ResolveDevelopmentManufacturer(modelName, descriptor)
 			if devSource != "" {
 				source = devSource
 			}

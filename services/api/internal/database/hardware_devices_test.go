@@ -162,6 +162,44 @@ func TestUpsertHWDevice_ManufacturerFamilySharesDevice(t *testing.T) {
 	}
 }
 
+func TestUpsertHWDevice_ExportedRecorderUsesNameIndex(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+	serial := int64(12345)
+	d := model.DeviceUpsert{
+		UserID: userID, Type: "recorder", ManufacturerID: 255, ProductID: 65535,
+		ProductName: "Example A", SerialNumber: &serial,
+	}
+	first := upsertHWDeviceForTest(t, db, d)
+	d.ProductName = "Example B"
+	second := upsertHWDeviceForTest(t, db, d)
+	d.SerialNumber = nil
+	if first == second || upsertHWDeviceForTest(t, db, d) != second {
+		t.Fatal("exported models must match the same name key with or without a serial")
+	}
+	d.ProductName = "Example A"
+	if got := upsertHWDeviceForTest(t, db, d); got != first {
+		t.Fatalf("first model = %s, want %s", got, first)
+	}
+	for _, recorder := range []struct{ manufacturer, product int }{{32, 65535}, {255, 7}} {
+		d.ManufacturerID, d.ProductID = recorder.manufacturer, recorder.product
+		d.SerialNumber = &serial
+		d.ProductName = "Example A"
+		id := upsertHWDeviceForTest(t, db, d)
+		d.ProductName = "Example Revised"
+		if got := upsertHWDeviceForTest(t, db, d); got != id || id == first {
+			t.Fatalf("stable serial for %+v: %s, want %s", recorder, got, id)
+		}
+	}
+	d.Type, d.ProductID = "sensor", 65535
+	d.SourceType = "bluetooth"
+	id := upsertHWDeviceForTest(t, db, d)
+	d.ProductName = "Sensor Revised"
+	if got := upsertHWDeviceForTest(t, db, d); got != id {
+		t.Fatal("sensor identity changed")
+	}
+}
+
 func TestSetSensorDeviceID_SameSerialDifferentFamiliesInOneActivity(t *testing.T) {
 	ctx := context.Background()
 	db := &DB{Pool: testdb.Open(t)}

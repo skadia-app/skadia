@@ -82,6 +82,11 @@ func scanHWDevice(row pgx.Row) (*model.Device, error) {
 // Lookup priority: serial_number → ant_device_number → product_name fallback.
 // Returns the device ID.
 func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string, error) {
+	// Use idx_devices_name for installation serials. Normalize before
+	// selecting an index so lookup and ON CONFLICT always use the same key.
+	if model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) {
+		d.SerialNumber = nil
+	}
 	var existingID string
 
 	seenAt := d.SeenAt
