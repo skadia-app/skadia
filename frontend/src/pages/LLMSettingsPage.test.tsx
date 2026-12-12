@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import '@testing-library/jest-dom'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LLMSettingsPage from './LLMSettingsPage'
 import {
+  type LLMEvalResult,
+  type LLMSaveResult,
+  fetchLLMConfig,
   deleteLLMModelEval,
   fetchLLMModels,
   runLLMEval,
@@ -40,7 +43,13 @@ const mockState = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/llmSettings', () => ({
-  fetchLLMConfig: vi.fn(async () => mockState.configs),
+  fetchLLMConfig: vi.fn(async () =>
+    mockState.configs.map(config => ({
+      revision: '8',
+      eval_case_count: config.role === 'tool_agent' ? 12 : 1,
+      ...config,
+    })),
+  ),
   saveLLMRole: vi.fn(),
   fetchLLMModels: vi.fn(),
   fetchOllamaModels: vi.fn(),
@@ -179,7 +188,7 @@ describe('LLMSettingsPage', () => {
     await user.type(screen.getByLabelText('Grund'), 'Manuelle lokale Prüfung')
     await user.click(screen.getByRole('button', { name: 'Freigeben' }))
 
-    expect(waiveLLMEval).toHaveBeenCalledWith('tool_agent', 'Manuelle lokale Prüfung')
+    expect(waiveLLMEval).toHaveBeenCalledWith('tool_agent', 'Manuelle lokale Prüfung', '8')
   })
 
   it('chooses a valid backend before saving an enabled role that was disabled', async () => {
@@ -521,7 +530,7 @@ describe('LLMSettingsPage', () => {
     await user.type(screen.getByLabelText('Grund für Tool-Agent'), 'Lokales Testmodell geprüft')
     await user.click(screen.getByRole('button', { name: 'Freigeben' }))
 
-    expect(waiveLLMEval).toHaveBeenCalledWith('tool_agent', 'Lokales Testmodell geprüft')
+    expect(waiveLLMEval).toHaveBeenCalledWith('tool_agent', 'Lokales Testmodell geprüft', '8')
   })
 
   it('switches provider presets, shows free-tier privacy hint, and discovers models via POST with matching role', async () => {
@@ -644,7 +653,7 @@ describe('LLMSettingsPage', () => {
   })
 
   it('evaluates and removes alternate models only for tool_agent', async () => {
-    vi.mocked(runLLMEval).mockResolvedValueOnce({ status: 'passed' })
+    vi.mocked(runLLMEval).mockResolvedValueOnce({ status: 'passed', completed: true })
     vi.mocked(deleteLLMModelEval).mockResolvedValueOnce(undefined)
     mockState.configs = [
       {
@@ -685,9 +694,244 @@ describe('LLMSettingsPage', () => {
 
     await user.type(screen.getByLabelText('Alternativmodell'), 'new-alt')
     await user.click(screen.getByRole('button', { name: 'Alternativmodell evaluieren & freigeben' }))
-    expect(runLLMEval).toHaveBeenCalledWith('tool_agent', 'new-alt')
+    expect(screen.getByRole('spinbutton', { name: 'Anfragen pro Minute' })).toHaveValue(5)
+    await user.click(screen.getByRole('button', { name: 'Tests starten' }))
+    expect(runLLMEval).toHaveBeenCalledWith(
+      'tool_agent',
+      expect.objectContaining({ model_name: 'new-alt', revision: '8', rpm: 5 }),
+    )
 
     await user.click(screen.getByRole('button', { name: 'Entfernen' }))
-    expect(deleteLLMModelEval).toHaveBeenCalledWith('tool_agent', 'existing-alt')
+    expect(deleteLLMModelEval).toHaveBeenCalledWith('tool_agent', 'existing-alt', '8')
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => {
+    resolve = done
+  })
+  return { resolve, promise }
+}
+
+describe('evaluation workflow', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('de')
+    vi.clearAllMocks()
+    mockState.configs = ['vision', 'markdown_extract', 'document_extract', 'tool_agent'].map((role, index) => ({
+      role,
+      revision: String(index + 1),
+      backend_type: 'llama_server',
+      api_base: 'https://models.example/v1',
+      enabled: role !== 'markdown_extract',
+      model_name: 'model',
+      eval_status: 'passed',
+      has_api_key: false,
+      eval_report: {},
+      capability_flags: [],
+    }))
+  })
+
+  async function begin(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: 'Evaluierung starten' }))
+    await user.click(screen.getByRole('button', { name: 'Tests starten' }))
+  }
+
+  it('uses only current alternate evaluations after reload while retaining legacy results', async () => {
+    const tool = mockState.configs.find(config => config.role === 'tool_agent')
+    tool.approved_override_models = ['approved']
+    tool.eval_report.model_evals = [
+      { identity: { model_name: 'approved' }, status: 'passed', is_current: true, reasoning_effort_omitted: true },
+      { identity: { model_name: 'approved' }, status: 'passed', is_current: false },
+      { identity: { model_name: 'rejected' }, status: 'failed', is_current: true },
+      { identity: { model_name: 'rejected' }, status: 'passed', is_current: false, reasoning_effort_omitted: true },
+      { identity: { model_name: 'outdated' }, status: 'failed', is_current: false, reasoning_effort_omitted: true },
+      { model_name: 'legacy', status: 'failed' },
+    ]
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: /Freigegebene Alternativmodelle für Nutzer/ }))
+    const row = (model: string) => screen.getByText(model).closest('li')!
+    expect(row('rejected')).toHaveTextContent('Fehlgeschlagen')
+    expect(row('outdated')).toHaveTextContent('Veraltet')
+    expect(row('legacy')).toHaveTextContent('Fehlgeschlagen')
+    expect(row('approved')).toHaveTextContent('Freigegeben')
+    expect(row('approved')).toHaveTextContent(/Modellstandard/)
+    expect(screen.getAllByText(/Modellstandard\./)).toHaveLength(1)
+  })
+
+  it('stops after a reasoning-only response and reports the missing visible answer', async () => {
+    vi.mocked(runLLMEval).mockResolvedValueOnce({
+      status: 'interrupted',
+      completed: false,
+      code: 'reasoning_no_output',
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await begin(user)
+    expect(await screen.findByText(/keine sichtbare Antwort/)).toBeInTheDocument()
+    expect(screen.queryByText(/Tokenlimit/)).not.toBeInTheDocument()
+    expect(runLLMEval).toHaveBeenCalledOnce()
+  })
+
+  it('uses the selected active roles in display order, never overlaps requests and stops at a rate limit', async () => {
+    const first = deferred<LLMEvalResult>()
+    const next = deferred<LLMEvalResult>()
+    vi.mocked(runLLMEval).mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise)
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Evaluierung starten' }))
+    expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+    expect(screen.queryByRole('checkbox', { name: /Markdown/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/14 Testfälle.*42 Anfragen/)).toBeInTheDocument()
+    const rpm = screen.getByRole('spinbutton', { name: 'Anfragen pro Minute' })
+    expect(rpm).toHaveValue(0)
+    await user.clear(rpm)
+    await user.type(rpm, '601')
+    expect(screen.getByRole('button', { name: 'Tests starten' })).toBeDisabled()
+    await user.clear(rpm)
+    await user.type(rpm, '15')
+    await user.dblClick(screen.getByRole('button', { name: 'Tests starten' }))
+    expect(runLLMEval).toHaveBeenCalledOnce()
+    expect(runLLMEval).toHaveBeenCalledWith('tool_agent', expect.objectContaining({ revision: '4', rpm: 15 }))
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'Ein Backend für alle Rollen verwenden' })).toBeDisabled()
+    act(() =>
+      vi.mocked(runLLMEval).mock.calls[0][1].onProgress({
+        type: 'progress',
+        role: 'tool_agent',
+        finished: 3,
+        total: 12,
+        attempts: 5,
+        phase: 'running',
+        case_id: 'canonical',
+      }),
+    )
+    expect(screen.getByText(/Fall 4 von 12/)).toBeInTheDocument()
+    expect(runLLMEval).toHaveBeenCalledOnce()
+    mockState.configs[2].revision = '21'
+    await act(async () =>
+      first.resolve({ status: 'failed', completed: true, failed_cases: ['test_case'], reasoning_effort_omitted: true }),
+    )
+    expect(runLLMEval).toHaveBeenCalledTimes(2)
+    expect(runLLMEval).toHaveBeenLastCalledWith('document_extract', expect.objectContaining({ revision: '3', rpm: 15 }))
+    await act(async () =>
+      next.resolve({ status: 'interrupted', completed: false, code: 'rate_limited', retry_after_s: 42 }),
+    )
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled())
+    expect(screen.getByText(/42 s/)).toBeInTheDocument()
+    expect(screen.getByText('Übersprungen')).toBeInTheDocument()
+    expect(screen.getByText(/test_case/)).toBeInTheDocument()
+    expect(screen.getByText(/Modellstandard\./)).toBeInTheDocument()
+    expect(fetchLLMConfig).toHaveBeenCalledTimes(2)
+    expect(runLLMEval).toHaveBeenCalledTimes(2)
+  })
+
+  it('can select one active role, abort, restart and ignore late success from the previous request', async () => {
+    const late = deferred<LLMEvalResult>()
+    vi.mocked(runLLMEval).mockReturnValueOnce(late.promise).mockResolvedValueOnce({ status: 'passed', completed: true })
+    const user = userEvent.setup()
+    renderPage()
+    await begin(user)
+    const signal = vi.mocked(runLLMEval).mock.calls[0][1].signal
+    await user.click(screen.getByRole('button', { name: 'Evaluierung abbrechen' }))
+    expect(signal.aborted).toBe(true)
+    expect(screen.getAllByText('Übersprungen')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Evaluierung starten' }))
+    await user.click(screen.getByRole('checkbox', { name: /Tool-Agent/ }))
+    await user.click(screen.getByRole('checkbox', { name: /Dokumente/ }))
+    expect(screen.getByText(/1 Testfall mit bis zu 3 Versuchen/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Tests starten' }))
+    expect(runLLMEval).toHaveBeenCalledTimes(2)
+    expect(runLLMEval).toHaveBeenLastCalledWith('vision', expect.objectContaining({ revision: '1' }))
+    await act(async () => late.resolve({ status: 'failed', completed: true }))
+    expect(runLLMEval).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Bestanden')).toBeInTheDocument()
+    expect(screen.queryByText('Nicht bestanden')).not.toBeInTheDocument()
+  })
+
+  it('aborts on unmount and never launches subsequent roles', async () => {
+    const pending = deferred<LLMEvalResult>()
+    vi.mocked(runLLMEval).mockReturnValueOnce(pending.promise)
+    const user = userEvent.setup()
+    const page = renderPage()
+    await begin(user)
+    page.unmount()
+    expect(vi.mocked(runLLMEval).mock.calls[0][1].signal.aborted).toBe(true)
+    await act(async () => pending.resolve({ status: 'passed', completed: true }))
+    expect(runLLMEval).toHaveBeenCalledOnce()
+  })
+
+  it('requires every active role to match a forced shared draft, including reasoning effort', async () => {
+    mockState.configs[0].reasoning_effort = 'high'
+    const user = userEvent.setup()
+    renderPage()
+    const toggle = await screen.findByRole('switch', { name: 'Ein Backend für alle Rollen verwenden' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: 'Evaluierung starten' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Denkaufwand'), 'medium')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(saveLLMRole).toHaveBeenCalledTimes(4)
+    for (const config of mockState.configs) {
+      expect(saveLLMRole).toHaveBeenCalledWith(
+        config.role,
+        expect.objectContaining({ reasoning_effort: 'medium', revision: config.revision }),
+      )
+    }
+    expect(runLLMEval).not.toHaveBeenCalled()
+  })
+
+  it('keeps unsaved settings on other cards across evaluation refreshes and clears a typed key on destination change', async () => {
+    mockState.configs = [mockState.configs[0], mockState.configs[3]]
+    mockState.configs[0].model_name = 'vision-model'
+    vi.mocked(runLLMEval).mockRejectedValueOnce(new Error('private technical details'))
+    const user = userEvent.setup()
+    renderPage()
+    const vision = await screen.findByDisplayValue('vision-model')
+    await user.type(vision, '-draft')
+    const key = screen.getAllByPlaceholderText('sk-...')[1]
+    await user.type(key, 'test-value')
+    await user.click(screen.getAllByRole('button', { name: 'Evaluierung starten' })[0])
+    mockState.configs[1].revision = '9'
+    await user.click(screen.getByRole('button', { name: 'Tests starten' }))
+    expect(await screen.findByText(/Ergebnis unklar/)).toBeInTheDocument()
+    expect(screen.queryByText(/private technical/)).not.toBeInTheDocument()
+    expect(vision).toHaveValue('vision-model-draft')
+    expect(key).toHaveValue('test-value')
+    await user.type(screen.getAllByDisplayValue('https://models.example/v1')[1], '/other')
+    expect(key).toHaveValue('')
+  })
+
+  it('waits for all role writes, keeps the failed draft and requires discarding a conflicting revision', async () => {
+    mockState.configs = [mockState.configs[0], mockState.configs[3]]
+    const pending = deferred<LLMSaveResult>()
+    vi.mocked(saveLLMRole)
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.type(await screen.findByDisplayValue('model'), '-edited')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(fetchLLMConfig).toHaveBeenCalledOnce()
+    expect(saveLLMRole).toHaveBeenCalledWith(
+      'vision',
+      expect.objectContaining({ model_name: 'model-edited', revision: '1' }),
+    )
+    expect(screen.getByRole('button', { name: 'Evaluierung starten' })).toBeDisabled()
+    mockState.configs[0] = { ...mockState.configs[0], model_name: 'other', revision: '12' }
+    mockState.configs[1] = { ...mockState.configs[1], model_name: 'model-edited', revision: '5' }
+    await act(async () => pending.resolve({ status: 'saved' }))
+    await waitFor(() => expect(screen.getAllByDisplayValue('model-edited')).toHaveLength(2))
+    expect(fetchLLMConfig).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Einstellungen gespeichert')).toBeInTheDocument()
+    const vision = within(screen.getByRole('switch', { name: 'Aktiviere Vision' }).closest('fieldset')!)
+    expect(vision.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    expect(vision.getByRole('button', { name: 'Evaluierung starten' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'Ein Backend für alle Rollen verwenden' })).toBeDisabled()
+    await user.click(vision.getByRole('button', { name: /Entwurf verwerfen/ }))
+    expect(screen.getByDisplayValue('other')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('model-edited')).toBeInTheDocument()
+    expect(saveLLMRole).toHaveBeenCalledTimes(2)
   })
 })
