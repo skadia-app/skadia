@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,19 +25,31 @@ func parseCSPDirectives(csp string) map[string][]string {
 	return out
 }
 
-// cspSourceListMatchesURL implements strict CSP3 host-source matching for https
-// origins so that wildcard expressions like `https://*.tile.openstreetmap.org`
-// do NOT match the bare host `https://tile.openstreetmap.org`.
+// cspSourceListMatchesURL implements CSP3 scheme-source and strict host-source
+// matching for cross-origin URLs: a scheme source like `https:` matches every
+// host of that scheme, while wildcard expressions like
+// `https://*.tile.openstreetmap.org` do NOT match the bare host
+// `https://tile.openstreetmap.org`. Keyword sources ('self', 'none') are
+// ignored; the test URLs are never same-origin.
 func cspSourceListMatchesURL(sources []string, rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+	if err != nil || u.Scheme == "" {
 		return false
 	}
 	scheme := strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Hostname())
 
 	for _, expr := range sources {
-		if strings.HasPrefix(expr, "'") || strings.HasSuffix(expr, ":") {
+		if strings.HasPrefix(expr, "'") {
+			continue
+		}
+		if strings.HasSuffix(expr, ":") {
+			if strings.EqualFold(strings.TrimSuffix(expr, ":"), scheme) {
+				return true
+			}
+			continue
+		}
+		if host == "" {
 			continue
 		}
 		parts := strings.SplitN(expr, "://", 2)
@@ -62,61 +75,109 @@ func cspSourceListMatchesURL(sources []string, rawURL string) bool {
 	return false
 }
 
-func TestSecurityHeaders_AllowsAllSeededSystemMapLayerOrigins(t *testing.T) {
+// Without HTTPS no HSTS header may be sent; fonts and scripts are self-hosted,
+// so no foreign origin may serve them.
+func TestSecurityHeaders_PlainHTTPAndSelfHostedAssets(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/map", nil)
-
 	SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rec, req)
 
+	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("HSTS should be empty when isHTTPS=false, got %q", got)
+	}
+	directives := parseCSPDirectives(rec.Header().Get("Content-Security-Policy"))
+	for _, directive := range []string{"font-src", "script-src"} {
+		if cspSourceListMatchesURL(directives[directive], "https://assets.example.net/fonts/Noto/0-255.pbf") {
+			t.Errorf("foreign https origin should not be allowed in %s: %v", directive, directives[directive])
+		}
+	}
+}
+
+func securityHeadersCSP(t *testing.T) map[string][]string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(rec, req)
 	csp := rec.Header().Get("Content-Security-Policy")
 	if csp == "" {
 		t.Fatal("missing Content-Security-Policy header")
 	}
-	directives := parseCSPDirectives(csp)
+	return parseCSPDirectives(csp)
+}
 
-	// Every external system base-map URL seeded by migrations (000333 + dark
-	// vector migration) as well as style sub-resources (sprites, raster tiles,
-	// vector tiles, glyphs) must pass both img-src and connect-src.
-	requiredURLs := []struct {
-		name       string
-		url        string
-		imgSrc     bool
-		connectSrc bool
-	}{
-		{name: "osm bare host", url: "https://tile.openstreetmap.org/10/544/357.png", imgSrc: true, connectSrc: true},
-		{name: "osm subdomain", url: "https://a.tile.openstreetmap.org/10/544/357.png", imgSrc: true, connectSrc: true},
-		{name: "opentopomap", url: "https://tile.opentopomap.org/10/544/357.png", imgSrc: true, connectSrc: true},
-		{name: "cyclosm switch a", url: "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/10/544/357.png", imgSrc: true, connectSrc: true},
-		{name: "cyclosm switch c", url: "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/10/544/357.png", imgSrc: true, connectSrc: true},
-		{name: "esri satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/10/357/544", imgSrc: true, connectSrc: true},
-		{name: "openfreemap dark style", url: "https://tiles.openfreemap.org/styles/dark", imgSrc: true, connectSrc: true},
-		{name: "openfreemap natural earth raster", url: "https://tiles.openfreemap.org/natural_earth/ne2sr/0/0/0.png", imgSrc: true, connectSrc: true},
-		{name: "openfreemap sprite sheet", url: "https://tiles.openfreemap.org/sprites/ofm_f384/ofm.png", imgSrc: true, connectSrc: true},
-		{name: "legacy carto dark compat", url: "https://a.basemaps.cartocdn.com/dark_all/10/544/357.png", imgSrc: true, connectSrc: true},
-		{name: "nominatim geocoder", url: "https://nominatim.openstreetmap.org/search?q=test", imgSrc: false, connectSrc: true},
-	}
-
-	for _, tc := range requiredURLs {
-		if tc.imgSrc && !cspSourceListMatchesURL(directives["img-src"], tc.url) {
-			t.Errorf("%s (%s) is blocked by img-src: %v", tc.name, tc.url, directives["img-src"])
-		}
-		if tc.connectSrc && !cspSourceListMatchesURL(directives["connect-src"], tc.url) {
-			t.Errorf("%s (%s) is blocked by connect-src: %v", tc.name, tc.url, directives["connect-src"])
+// Custom map layers (admin and per-user) may point at any https tile host;
+// tiles are not proxied, so images and style/tile fetches must pass the
+// policy for every https host, while plain http stays blocked.
+func TestSecurityHeaders_AllowsCustomHTTPSMapLayerHosts(t *testing.T) {
+	directives := securityHeadersCSP(t)
+	for _, raw := range []string{
+		"https://tiles.example.org/7/68/45.png",
+		"https://a.maps.example.net/style.json",
+		"https://example.com:8443/wmts/1/2/3.jpg",
+	} {
+		for _, directive := range []string{"img-src", "connect-src"} {
+			if !cspSourceListMatchesURL(directives[directive], raw) {
+				t.Errorf("%s blocks custom map layer URL %s: %v", directive, raw, directives[directive])
+			}
 		}
 	}
-
-	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
-		t.Errorf("HSTS should be empty when isHTTPS=false, got %q", got)
-	}
-
-	// Self-hosted basemap glyphs and sprites replace protomaps.github.io;
-	// keep external CDN origins out of the CSP.
-	for _, directive := range []string{"img-src", "connect-src", "font-src"} {
-		if cspSourceListMatchesURL(directives[directive], "https://protomaps.github.io/basemaps-assets/fonts/Noto/0-255.pbf") {
-			t.Errorf("https://protomaps.github.io should not be allowed in %s: %v", directive, directives[directive])
+	for _, directive := range []string{"img-src", "connect-src"} {
+		if cspSourceListMatchesURL(directives[directive], "http://tiles.example.org/7/68/45.png") {
+			t.Errorf("%s must not allow plain http hosts: %v", directive, directives[directive])
 		}
+	}
+}
+
+// Authenticated downloads reach the browser as blob: URLs: photo thumbnails
+// as images and videos as media. Nothing fetches or frames blob: URLs (the
+// document viewer gets the file's bytes), so connect-src and frames stay
+// without blob:.
+func TestSecurityHeaders_BlobURLsOnlyWhereNeeded(t *testing.T) {
+	directives := securityHeadersCSP(t)
+	for _, directive := range []string{"media-src", "img-src", "worker-src"} {
+		if !slices.Contains(directives[directive], "blob:") {
+			t.Errorf("%s must allow blob: URLs: %v", directive, directives[directive])
+		}
+	}
+	if slices.Contains(directives["connect-src"], "blob:") {
+		t.Errorf("connect-src must not allow blob: URLs: %v", directives["connect-src"])
+	}
+}
+
+// Scripts only come from the own origin; no plugins; no eval of any kind.
+func TestSecurityHeaders_ScriptAndObjectSourcesStayLocked(t *testing.T) {
+	directives := securityHeadersCSP(t)
+	if got := directives["script-src"]; !slices.Equal(got, []string{"'self'"}) {
+		t.Errorf("script-src = %v, want ['self']", got)
+	}
+	if got := directives["object-src"]; !slices.Equal(got, []string{"'none'"}) {
+		t.Errorf("object-src = %v, want ['none']", got)
+	}
+	if got := directives["font-src"]; !slices.Equal(got, []string{"'self'"}) {
+		t.Errorf("font-src = %v, want ['self']", got)
+	}
+	if got := directives["frame-ancestors"]; !slices.Equal(got, []string{"'none'"}) {
+		t.Errorf("frame-ancestors = %v, want ['none']", got)
+	}
+	for name, sources := range directives {
+		for _, src := range sources {
+			if strings.Contains(src, "eval") || src == "*" || src == "data:" && name != "img-src" {
+				t.Errorf("%s contains forbidden source %s", name, src)
+			}
+		}
+	}
+	// Frames fall back to default-src: the own origin only.
+	for _, directive := range []string{"frame-src", "child-src"} {
+		if got, ok := directives[directive]; ok {
+			t.Errorf("%s = %v, want no directive (default-src applies)", directive, got)
+		}
+	}
+	if got := directives["default-src"]; !slices.Equal(got, []string{"'self'"}) {
+		t.Errorf("default-src = %v, want ['self']", got)
 	}
 }
 
@@ -127,6 +188,12 @@ func TestSecurityHeaders_WildcardDoesNotMatchBareHostInMatcher(t *testing.T) {
 	}
 	if !cspSourceListMatchesURL([]string{"https://tile.openstreetmap.org"}, "https://tile.openstreetmap.org/0/0/0.png") {
 		t.Fatal("CSP3 matcher should allow exact host https://tile.openstreetmap.org")
+	}
+	if !cspSourceListMatchesURL([]string{"https:"}, "https://tiles.example.org/0/0/0.png") {
+		t.Fatal("CSP3 matcher should allow any https host for the https: scheme source")
+	}
+	if cspSourceListMatchesURL([]string{"https:"}, "http://tiles.example.org/0/0/0.png") {
+		t.Fatal("CSP3 matcher must not allow http hosts for the https: scheme source")
 	}
 }
 
