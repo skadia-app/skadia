@@ -153,7 +153,7 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
           {t('geodata.requests.dialog.title')}
         </ModalHeader>
 
-        <div className="space-y-5 overflow-y-auto pr-1">
+        <div className="-mx-1 min-w-0 space-y-5 overflow-y-auto p-1 [overflow-wrap:anywhere]">
           <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('geodata.requests.dialog.intro')}</p>
 
           <div className="space-y-3">
@@ -237,7 +237,7 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3">
           <button
             type="button"
             onClick={onClose}
