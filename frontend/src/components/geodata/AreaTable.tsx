@@ -127,6 +127,22 @@ function primaryAction(area: GeoArea): PrimaryAction | null {
   return null
 }
 
+// A retry, reimport or pending first import can take the primary button.
+// Keep the independent update available in the menu in those cases.
+export function areaUpdateAction(area: GeoArea) {
+  if (
+    !area.features.includes('osm_data') ||
+    area.state === 'working' ||
+    area.state === 'deleting' ||
+    area.last_error?.code === GEO_ERROR_CODES.sourcesInvalid ||
+    area.last_error?.code === GEO_ERROR_CODES.sourceGone
+  )
+    return null
+  const primary = primaryAction(area)
+  if (primary?.action === 'refresh' || primary?.action === 'redownload') return { label: primary.label, inMenu: false }
+  return { label: i18n.t('geodata.actions.refresh'), inMenu: true }
+}
+
 function hasDerived(area: GeoArea): boolean {
   return area.features.includes('coverage') || area.features.includes('routing_badrouter')
 }
@@ -238,6 +254,10 @@ function RowMenu({
       disabled: area.state === 'deleting',
     },
   ]
+  const update = areaUpdateAction(area)
+  if (update?.inMenu) {
+    items.push({ key: 'refresh', label: update.label, run: () => onAction('refresh'), disabled: busy })
+  }
   if (onPlanChange) {
     items.push({
       key: 'plan',

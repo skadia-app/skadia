@@ -498,7 +498,7 @@ func TestPlanDB_AddRectangle(t *testing.T) {
 	}
 	want := []PlanSource{
 		{ID: "austria", Label: at.Label, State: SourcePresent},
-		{ID: "nord-est", Label: ne.Label, State: SourceKnown, DownloadBytes: 380 * mb},
+		{ID: "nord-est", Label: ne.Label, State: SourceKnown, Fetch: FetchDownload, DownloadBytes: 380 * mb},
 	}
 	ap := p.Areas[0]
 	if !slices.Equal(ap.Sources, want) {
@@ -627,5 +627,51 @@ func TestPlanDB_CountsCellsToBuild(t *testing.T) {
 	}
 	if cov, ok := fp.Areas[0].Step(StepCoverageBuild); !ok || cov.Cells != 2 {
 		t.Fatalf("forced rebuild plan = %+v", fp.Areas[0].Steps)
+	}
+}
+
+func TestPlanDB_ReplacementSizes(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	const id = "test-replacement"
+	const url = "https://example.invalid/replacement.pbf"
+	sizes := &fakeSizes{sizes: map[string]int64{}}
+	env := planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck)
+	if err := UpsertSource(ctx, tx, Source{ID: id, PBFURL: url, State: SourcePresent, SizeBytes: ptr(int64(100 * mb)), SizeCheckedAt: ptr(env.now())}); err != nil {
+		t.Fatal(err)
+	}
+	insertPlanArea(t, tx, id, planTestBox, []string{id}, FeatureOSMData)
+	for _, c := range []struct {
+		op            ChangeOp
+		remote, delta int64
+		unknown       bool
+	}{
+		{ChangeRedownload, 80 * mb, -20 * mb, false},
+		{ChangeRefresh, 120 * mb, 20 * mb, false}, // no replication data: too old to patch
+		{ChangeRedownload, 100 * mb, 0, false},
+		{ChangeRefresh, 0, 0, true},
+	} {
+		sizes.sizes[url] = c.remote
+		p, err := BuildPlan(ctx, env, []PlanChange{{Op: c.op, ID: id}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := findStep(t, p.Areas[0], StepSourceFetch)
+		vol := st.Volumes[0]
+		if st.DownloadBytes != c.remote || p.Areas[0].Sources[0].DownloadBytes != c.remote || vol.Persistent != c.delta ||
+			vol.PersistentUnknown != c.unknown || (!c.unknown && vol.Transient != c.remote) ||
+			(c.unknown && vol.Transient < 100*mb) ||
+			slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool { return w.Code == WarnSizeUnknown }) != c.unknown {
+			t.Fatalf("case %+v: fetch=%+v sources=%+v warnings=%+v", c, st, p.Areas[0].Sources, p.Warnings)
+		}
+	}
+	if _, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeReimport, ID: id}}); err != nil {
+		t.Fatal(err)
+	}
+	if sizes.calls != 4 {
+		t.Fatalf("got %d probes, want one per replacement and none for local reuse", sizes.calls)
+	}
+	if s, err := GetSource(ctx, tx, id); err != nil || s.SizeBytes == nil || *s.SizeBytes != 100*mb {
+		t.Fatalf("installed size changed: %+v, %v", s, err)
 	}
 }

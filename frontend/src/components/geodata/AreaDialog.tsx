@@ -64,6 +64,7 @@ import BBoxPicker, {
   validateBBox,
 } from './BBoxPicker'
 import CatalogRegionList from './CatalogRegionList'
+import { areaUpdateAction } from './AreaTable'
 import RegionTabList, { type RegionTab, regionPanelId, regionTabId } from './RegionTabList'
 import { areaRequestErrorText } from './areaRequestLabels'
 import PlanPreview from './PlanPreview'
@@ -78,7 +79,7 @@ import {
   featureHelp,
   featureLabel,
   featureList,
-  formatBytes,
+  formatKnownBytes,
   formatDay,
   geodataApiErrorText,
   offlineUnavailableText,
@@ -121,13 +122,14 @@ export function OfflineDetailSelect({ value, onChange, sizes }: OfflineDetailSel
           const bytes = sizes?.[zoom]
           return (
             <option key={zoom} value={zoom}>
-              {bytes != null && bytes > 0
-                ? t('geodata.offline.detailOption', { zoom, size: formatBytes(bytes) })
+              {bytes != null && bytes >= 0
+                ? t('geodata.offline.detailOption', { zoom, size: formatKnownBytes(bytes) })
                 : t('geodata.offline.detailOptionNoSize', { zoom })}
             </option>
           )
         })}
       </select>
+      {sizes && <p className="text-xs text-neutral-600 dark:text-neutral-300">{t('geodata.offline.tileSizes')}</p>}
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.offline.detailHelp')}</p>
     </div>
   )
@@ -289,15 +291,16 @@ function presetsFor(offered: GeoFeature[], defaults: GeoDefaults | undefined): P
 
 /** Sizes of the offline map's detail levels, summed over the areas of a plan; null without figures. */
 function offlineSizes(plan: GeoPlan | undefined): Record<number, number> | null {
+  if (!plan?.areas.length) return null
+  // Only report a sum when every selected area has an estimate for that zoom.
   const sums: Record<number, number> = {}
-  let any = false
-  for (const a of plan?.areas ?? []) {
-    const byZoom = a.offline?.by_zoom
-    if (!byZoom) continue
-    any = true
-    for (const [zoom, bytes] of Object.entries(byZoom)) sums[Number(zoom)] = (sums[Number(zoom)] ?? 0) + bytes
+  for (const zoom of GEO_OFFLINE_DETAILS) {
+    const bytes = plan.areas.map(a => a.offline?.by_zoom?.[zoom])
+    if (bytes.every((n): n is number => n !== undefined && Number.isFinite(n) && n >= 0)) {
+      sums[zoom] = bytes.reduce((total, n) => total + n, 0)
+    }
   }
-  return any ? sums : null
+  return Object.keys(sums).length ? sums : null
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
@@ -594,6 +597,12 @@ export default function AreaDialog({
   })
   const sizes = offlineSizes(planNeeded ? plan : sizingQuery.data)
   const planWarnings = planNeeded ? (plan?.warnings ?? []) : []
+  // PATCH cannot authorize a full download. A pending refresh needs the
+  // separate update action and its confirmation before this edit can run.
+  const currentArea = area && (areas.find(a => a.id === area.id) ?? area)
+  const update = currentArea && areaUpdateAction(currentArea)
+  const updateAction = update?.inMenu ? t('geodata.plan.menuAction', { action: update.label }) : update?.label
+  const requiresUpdate = mode === 'edit' && planWarnings.some(w => w.code === 'redownload_needed')
   const unavailableWarning = hasOffline
     ? planWarnings.find(w => w.code === GEO_OFFLINE_PLAN_WARNINGS.unavailable)
     : undefined
@@ -815,6 +824,7 @@ export default function AreaDialog({
     !planBlocks &&
     !planPending &&
     !planRefused &&
+    !requiresUpdate &&
     !offlineUnavailable &&
     !(needsLegacyConfirm && !confirmLegacy) &&
     !(offersRemoval && removeLater && !removeDateValid) &&
@@ -1142,6 +1152,29 @@ export default function AreaDialog({
                   : t('geodata.plan.noWork')}
               </p>
             )}
+            {requiresUpdate && (
+              <p role="alert" className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+                {updateAction
+                  ? t('geodata.plan.pendingUpdate', { action: updateAction })
+                  : t('geodata.plan.updateUnavailable')}
+              </p>
+            )}
+            {mode === 'edit' &&
+              updateAction &&
+              hasOSM &&
+              area?.features.includes('osm_data') &&
+              planCurrent &&
+              plan?.areas.some(
+                a =>
+                  a.sources?.some(src => src.state === 'present') &&
+                  !a.steps.some(step => step.step === 'source_fetch'),
+              ) && (
+                <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                  {t('geodata.plan.separateUpdate', {
+                    action: updateAction,
+                  })}
+                </p>
+              )}
             {needsLegacyConfirm && (
               <div className="flex items-start gap-2 pt-2">
                 <input

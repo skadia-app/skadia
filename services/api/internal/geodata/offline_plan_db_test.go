@@ -94,6 +94,9 @@ func TestPlanDB_OfflineMap(t *testing.T) {
 	if len(op.ByZoom) != 6 || op.ByZoom[10] != op.Bytes || op.ByZoom[15] < op.ByZoom[10] {
 		t.Fatalf("by zoom = %v, bytes %d", op.ByZoom, op.Bytes)
 	}
+	if op.OverviewDownloadBytes <= 0 || op.OverviewDownloadBytes >= op.DownloadBytes {
+		t.Fatalf("expected download to include both overview and area: %+v", op)
+	}
 	if p.Totals.DownloadBytes != op.DownloadBytes {
 		t.Fatalf("totals download = %d, want %d", p.Totals.DownloadBytes, op.DownloadBytes)
 	}

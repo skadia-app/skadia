@@ -273,6 +273,8 @@ export interface GeoPlanChange {
 export interface GeoPlanVolume {
   name: string
   persistent: number
+  /** A replacement lacks an installed or remote size. The net change is unknown. */
+  persistent_unknown?: boolean
   transient: number
 }
 
@@ -300,7 +302,11 @@ export interface GeoPlanSource {
   /** Server-side default label of the catalogue entry. */
   label: string
   state: GeoSourceState
-  /** Bytes this plan downloads for the source; 0 or absent when it is present or the size is unknown. */
+  /** Date of the installed file before any planned fetch. */
+  source_timestamp?: string | null
+  /** Work on this file, absent if there is none. */
+  fetch?: 'download' | 'patch'
+  /** Estimated full download size, 0 if unknown or unnecessary. */
   download_bytes?: number | null
 }
 
@@ -308,7 +314,7 @@ export interface GeoPlanArea {
   /** Area id, catalogue id of a new catalogue area, or `new-<n>` for the n-th new rectangle. */
   id: string
   steps: GeoPlanStep[]
-  /** Sources of the area (rectangle adds). */
+  /** Sources of the area (map data or rectangle). */
   sources?: GeoPlanSource[] | null
   /** Estimated duration of the area; the figure the time limit and `long_run` use. */
   seconds: number
@@ -334,6 +340,8 @@ export interface GeoPlanOffline {
   /** Of those, cells cut from a local archive or removed (no download). */
   local_cells: number
   download_bytes: number
+  /** Part of download_bytes for the shared overview, counted once per plan. */
+  overview_download_bytes?: number
   seconds: number
   /** Build the cells would be cut from (`YYYYMMDD`); empty when none could be resolved. */
   build: string

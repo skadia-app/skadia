@@ -71,6 +71,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The region picker shows translated subdivision names and finds regions by their local or alternate names.
 - Region checkboxes stay visible in narrow dialogs.
+- The region preview distinguishes local map files from downloads, shows temporary space and savings separately, and explains when offline tiles include an overview download.
 - Reloading pages in several tabs no longer signs you out when session renewal is temporarily rate limited. A temporary service outage allows another attempt, and an incorrect device clock no longer causes repeated session renewals. Administrator settings changes are recorded even if the request ends early.
 - Activity details keep both training effects together and show complete equipment names. The navigation menu adapts to the available width, and collection member search shows a translated prompt.
 - New FIT imports keep distinct sport profiles separate and distinguish recording devices when an exporter reuses a serial number. Recomputing a previously combined activity preserves its totals.

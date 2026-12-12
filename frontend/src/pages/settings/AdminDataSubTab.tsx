@@ -269,6 +269,7 @@ interface PendingAction {
   area: GeoArea
   action: WorkAction
   plan: GeoPlan | undefined
+  asksRedownload: boolean
   planFailed: boolean
   /** Error of the failed plan request; a refused change names its reason. */
   planError?: unknown
@@ -282,17 +283,6 @@ function hasWarning(plan: GeoPlan | undefined, code: string, areaId: string): bo
 /** The plan needs a decision: it does not fit, or it carries a warning that asks for one. */
 function planNeedsDecision(plan: GeoPlan): boolean {
   return !plan.ok || plan.warnings.some(w => DECISION_PLAN_WARNINGS.has(w.code))
-}
-
-function redownloadSize(plan: GeoPlan | undefined, area: GeoArea): number | null {
-  const w = (plan?.warnings ?? []).find(x => x.code === 'redownload_needed')
-  const fromWarning = w?.params?.download_bytes
-  if (typeof fromWarning === 'number') return fromWarning
-  const total = plan?.totals.download_bytes
-  if (total) return total
-  const sizes = area.sources.map(s => s.size_bytes ?? 0)
-  const sum = sizes.reduce((a, b) => a + b, 0)
-  return sum > 0 ? sum : null
 }
 
 function planChangeFor(area: GeoArea, action: WorkAction): GeoPlanChange {
@@ -533,10 +523,18 @@ export default function AdminDataSubTab() {
     }
     setBusyAreaId(area.id)
     let plan: GeoPlan | undefined
+    let asksRedownload = false
     let planFailed = false
     let planError: unknown
     try {
       plan = await planGeodataChanges([planChangeFor(area, action)])
+      if (action === 'refresh' && hasWarning(plan, 'redownload_needed', area.id)) {
+        // A full download replaces every source, even those that could be patched.
+        asksRedownload = true
+        action = 'redownload'
+        plan = undefined
+        plan = await planGeodataChanges([planChangeFor(area, action)])
+      }
     } catch (err) {
       planFailed = true
       planError = err
@@ -558,7 +556,7 @@ export default function AdminDataSubTab() {
       return
     }
     setBusyAreaId(null)
-    setPending({ area, action, plan, planFailed, planError, ignoreDisk: false })
+    setPending({ area, action, plan, asksRedownload, planFailed, planError, ignoreDisk: false })
   }
 
   const areaLabel = (id: string) => {
@@ -569,9 +567,8 @@ export default function AdminDataSubTab() {
 
   // ── The decision dialog of a pending action ──
   function renderPending(p: PendingAction) {
-    const asksRedownload = p.action === 'refresh' && hasWarning(p.plan, 'redownload_needed', p.area.id)
-    const effectiveAction: WorkAction = asksRedownload ? 'redownload' : p.action
-    const size = asksRedownload || p.action === 'redownload' ? redownloadSize(p.plan, p.area) : null
+    const { asksRedownload } = p
+    const size = p.plan?.warnings.some(w => w.code === 'size_unknown') ? null : p.plan?.totals.download_bytes
     const blocked = p.plan !== undefined && !p.plan.ok && !p.ignoreDisk
     const title = asksRedownload
       ? t('geodata.confirm.tooOldTitle')
@@ -625,7 +622,7 @@ export default function AdminDataSubTab() {
               onClick={() =>
                 actionMutation.mutate({
                   area: p.area,
-                  action: effectiveAction,
+                  action: p.action,
                   ignoreDisk: p.plan !== undefined && !p.plan.ok && p.ignoreDisk,
                 })
               }
