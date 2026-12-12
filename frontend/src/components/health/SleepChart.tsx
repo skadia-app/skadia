@@ -5,6 +5,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { useECharts } from '@/hooks/useECharts'
 import type { HealthSleep } from '@/api/health'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -52,13 +53,13 @@ export default function SleepChart({ data }: Props) {
             const idx = data.findIndex(d => d.calendar_date === items[0].axisValueLabel)
             const entry = idx >= 0 ? data[idx] : null
             const totalSec = (entry?.deep_seconds ?? 0) + (entry?.light_seconds ?? 0) + (entry?.rem_seconds ?? 0)
-            let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${items[0].axisValueLabel}</strong>`
+            let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${escapeHtml(items[0].axisValueLabel)}</strong>`
             if (totalSec > 0) html += ` · ${fmtHHmm(totalSec)}`
             if (entry?.score_overall != null) html += ` · ${t('healthCharts.score', { value: entry.score_overall })}`
             html += `</div>`
             for (const p of items) {
               if (p.value > 0) {
-                html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color}"></span>${p.seriesName}: <strong>${fmtHHmm(Math.round(p.value * 3600))}</strong></div>`
+                html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color}"></span>${escapeHtml(p.seriesName)}: <strong>${fmtHHmm(Math.round(p.value * 3600))}</strong></div>`
               }
             }
             return html

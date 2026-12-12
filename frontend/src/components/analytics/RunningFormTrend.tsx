@@ -16,6 +16,7 @@ import { fetchRunningFormBaseline, fetchRunningFormTrend } from '@/api/analytics
 import { useECharts } from '@/hooks/useECharts'
 import { toLocalISO } from '@/lib/dateUtils'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -214,13 +215,13 @@ export default function RunningFormTrend() {
             if (!p) return date
             let html = `<div style="font-weight:600;margin-bottom:4px">${date}</div>`
             if (p.duty_factor != null) {
-              html += `<div><span style="color:#3b82f6">●</span> ${dutyFactorLabel}: <b>${fmt(p.duty_factor, locale, 3)}</b></div>`
+              html += `<div><span style="color:#3b82f6">●</span> ${escapeHtml(dutyFactorLabel)}: <b>${fmt(p.duty_factor, locale, 3)}</b></div>`
             }
             if (p.vertical_ratio != null) {
-              html += `<div><span style="color:#10b981">●</span> ${verticalRatioLabel}: <b>${fmt(p.vertical_ratio * 100, locale, 1)}%</b></div>`
+              html += `<div><span style="color:#10b981">●</span> ${escapeHtml(verticalRatioLabel)}: <b>${fmt(p.vertical_ratio * 100, locale, 1)}%</b></div>`
             }
             if (p.gct_asymmetry != null) {
-              html += `<div><span style="color:#f59e0b">●</span> ${gctAsymmetryLabel}: <b>${fmt(p.gct_asymmetry, locale, 1)}%</b></div>`
+              html += `<div><span style="color:#f59e0b">●</span> ${escapeHtml(gctAsymmetryLabel)}: <b>${fmt(p.gct_asymmetry, locale, 1)}%</b></div>`
             }
             if (p.tier > 0) {
               html += `<div style="color:${theme.textColor};font-size:11px;margin-top:2px">${t('analyticsHealthInsights.runningForm.tier', { tier: p.tier })}</div>`

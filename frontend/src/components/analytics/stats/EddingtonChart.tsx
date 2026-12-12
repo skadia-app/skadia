@@ -9,6 +9,7 @@ import { fetchEddington } from '@/api/analytics'
 import type { EddingtonResult } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 
@@ -61,7 +62,7 @@ export default function EddingtonChart() {
           const rank = item.dataIndex + 1
           return `<div style="font-size:12px">
               <div style="font-weight:600;margin-bottom:4px">${t('analyticsTrainingStats.eddington.tooltipRank', { rank })}</div>
-              <div>${formatDisplayNumber(item.value, i18n.language)} ${metricOption.unit}</div>
+              <div>${formatDisplayNumber(item.value, i18n.language)} ${escapeHtml(metricOption.unit)}</div>
               ${rank <= eddNum ? `<div style="color:#F97316;font-size:11px">${t('analyticsTrainingStats.eddington.countsToward')}</div>` : ''}
             </div>`
         },

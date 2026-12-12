@@ -71,6 +71,7 @@ import {
 import { fetchActivity, updateActivity } from '@/api/activities'
 import {
   SegmentsOverlay,
+  segmentNamePopupHtml,
   DEFAULT_SEGMENT_FILTERS,
   type SegmentColorConfig,
   type SegmentsOverlayFilters,
@@ -3066,7 +3067,7 @@ export default function MapPage() {
       if (e.features?.[0]) {
         const coords = (e.features[0].geometry as GeoJSON.Point).coordinates.slice() as [number, number]
         const name = e.features[0].properties?.name ?? ''
-        popup.setLngLat(coords).setHTML(`<span style="font-size:12px;font-weight:500">${name}</span>`).addTo(map)
+        popup.setLngLat(coords).setHTML(segmentNamePopupHtml(name)).addTo(map)
       }
     })
 

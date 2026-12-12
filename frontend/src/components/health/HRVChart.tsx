@@ -6,6 +6,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { useECharts } from '@/hooks/useECharts'
 import type { HealthHRVSnapshot } from '@/api/health'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -53,10 +54,10 @@ export default function HRVChart({ data }: Props) {
               color: string
             }>
             if (!Array.isArray(items) || items.length === 0) return ''
-            let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${items[0].axisValueLabel}</strong></div>`
+            let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${escapeHtml(items[0].axisValueLabel)}</strong></div>`
             for (const p of items) {
               if (p.value != null) {
-                html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>${p.seriesName}: <strong>${p.value.toFixed(1)} ms</strong></div>`
+                html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.seriesName)}: <strong>${p.value.toFixed(1)} ms</strong></div>`
               }
             }
             return html

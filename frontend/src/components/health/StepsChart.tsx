@@ -5,6 +5,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { useECharts } from '@/hooks/useECharts'
 import type { HealthDailySummary } from '@/api/health'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 
@@ -41,7 +42,7 @@ export default function StepsChart({ data }: Props) {
             const items = params as Array<{ axisValueLabel: string; value: number }>
             if (!Array.isArray(items) || items.length === 0) return ''
             const item = items[0]
-            return `<div style="font-size:12px"><strong>${item.axisValueLabel}</strong><br/>${t('healthCharts.stepsCount', { count: item.value.toLocaleString(i18n.language) })}</div>`
+            return `<div style="font-size:12px"><strong>${escapeHtml(item.axisValueLabel)}</strong><br/>${t('healthCharts.stepsCount', { count: item.value.toLocaleString(i18n.language) })}</div>`
           },
         },
         xAxis: {

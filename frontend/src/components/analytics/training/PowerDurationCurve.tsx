@@ -16,6 +16,7 @@ import type { PDCParams } from '@/api/activities'
 import type { PowerCurvePoint } from '@/api/types'
 import { useECharts } from '@/hooks/useECharts'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -139,7 +140,7 @@ export default function PowerDurationCurve() {
             for (const p of items) {
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:10px;height:2px;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
                 <strong style="color:#f9fafb">${Math.round(p.value[1])} W</strong>
               </div>`
             }

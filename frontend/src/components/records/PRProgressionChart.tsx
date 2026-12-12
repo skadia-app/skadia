@@ -10,6 +10,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
 import { fetchPRHistory, type PRHistoryEntry } from '@/api/bestEfforts'
 import { fmtDuration } from '@/lib/format'
+import { escapeHtml } from '@/lib/html'
 import { categoryLabel } from '@/lib/bestEffortLabels'
 import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -102,12 +103,14 @@ export function PRProgressionChart({
             year: 'numeric',
           })
           const val = formatYValue(category, yVal, locale)
-          const name = entry.activity_name ? `<br/><span style="opacity:0.7">${entry.activity_name}</span>` : ''
+          const activityLine = entry.activity_name
+            ? `<br/><span style="opacity:0.7">${escapeHtml(entry.activity_name)}</span>`
+            : ''
           const rankBadge =
             entry.rank <= 3
               ? `<span style="color:${rankColor(entry.rank)};font-weight:600"> #${entry.rank}</span>`
               : ` #${entry.rank}`
-          return `${date}${rankBadge}<br/><b>${val}</b>${name}`
+          return `${date}${rankBadge}<br/><b>${val}</b>${activityLine}`
         },
       },
       grid: { left: 58, right: 16, top: 12, bottom: 36 },

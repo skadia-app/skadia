@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity, StreamPoint } from '@/api/types'
 import ActivityComparisonPage from './ActivityComparisonPage'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const mocks = vi.hoisted(() => ({
   fetchActivity: vi.fn(),
@@ -151,5 +152,26 @@ describe('ActivityComparisonPage units', () => {
       expect(altitudeOption.yAxis.name).toBe('ft')
       expect(altitudeOption.series[0].data.at(-1)[1]).toBeCloseTo(1000)
     })
+  })
+})
+
+describe('ActivityComparisonPage chart tooltip text', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.fetchActivity.mockImplementation((id: string) => Promise.resolve(activity(id, { title: MARKUP_NAME })))
+    mocks.fetchActivityStreams.mockResolvedValue(streams())
+  })
+
+  it('shows an activity title with markup as text', async () => {
+    renderPage()
+
+    await waitFor(() => {
+      const option = mocks.echartsSetOption.mock.calls.at(-1)?.[0]
+      expect(option?.series?.[0]?.name).toBe(MARKUP_NAME)
+    })
+    const option = mocks.echartsSetOption.mock.calls.at(-1)?.[0]
+    expectMarkupNameAsText(
+      option.tooltip.formatter([{ seriesName: option.series[0].name, value: [1, 10], color: '#3b82f6' }]),
+    )
   })
 })

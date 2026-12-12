@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MapFullscreen from '../MapFullscreen'
 import type { GeoTag, StreamPoint } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const mocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
@@ -221,6 +222,21 @@ describe('MapFullscreen summit markers', () => {
       lngLat: { lng: 11.1, lat: 47.1 },
     })
     expect(mocks.popupHtml.at(-1)).toContain('6,562 ft')
+  })
+
+  it('shows a summit name from map data with markup as text', async () => {
+    render(view([summitTag(MARKUP_NAME, 1000)]))
+    const map = mocks.instances[0]
+    await act(async () => {
+      map.trigger('style.load')
+      map.trigger('load')
+    })
+
+    map.trigger('click', SUMMITS_LAYER, {
+      features: [{ properties: { name: MARKUP_NAME, category: 'summit', ele_m: 1000 } }],
+      lngLat: { lng: 11.1, lat: 47.1 },
+    })
+    expectMarkupNameAsText(mocks.popupHtml.at(-1) ?? '')
   })
 
   it('keeps hidden summits hidden after a base style switch', async () => {

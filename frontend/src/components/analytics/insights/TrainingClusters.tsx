@@ -13,6 +13,7 @@ import { getCapabilities } from '@/api/routes'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useECharts } from '@/hooks/useECharts'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([PieChart, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -164,7 +165,7 @@ export default function TrainingClusters() {
         textStyle: { color: '#f3f4f6', fontSize: 12 },
         formatter: (params: unknown) => {
           const p = params as { name: string; value: number; percent: number }
-          return `<div style="font-size:12px;font-weight:600;margin-bottom:2px">${p.name}</div>
+          return `<div style="font-size:12px;font-weight:600;margin-bottom:2px">${escapeHtml(p.name)}</div>
                     <div>${t('analyticsHealthInsights.clusters.tooltipActivities', { count: p.value, percent: p.percent.toFixed(1) })}</div>`
         },
       },

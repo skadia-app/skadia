@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { useRef } from 'react'
 import { i18n } from '@/i18n/i18n'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 // ── ECharts mocks ─────────────────────────────────────────────────────────────
 
@@ -187,5 +188,32 @@ describe('DistributionCharts — global filter', () => {
     const html = option.tooltip.formatter({ name: 'Cycling', value: 1609.344, percent: 100 })
     expect(html).toContain('1.0 mi')
     expect(html).not.toContain('km')
+  })
+
+  it('shows gear and country names with markup as text in pie and bar tooltips', async () => {
+    const user = userEvent.setup()
+    mockFetchDistributions.mockResolvedValue([{ label: MARKUP_NAME, value: 10 }])
+    renderWithProviders()
+    await waitFor(() => expect(mockFetchDistributions).toHaveBeenCalled())
+
+    // Gear and country cards show the raw label; the chart passes it as `name`.
+    const rawNameOptions = () =>
+      chartOptionBuilders
+        .map(build => build())
+        .filter(option => {
+          const series = option.series?.[0]
+          return series?.type === 'pie' ? series.data[0]?.name === MARKUP_NAME : option.yAxis?.data?.[0] === MARKUP_NAME
+        })
+
+    await waitFor(() => expect(rawNameOptions().length).toBeGreaterThan(0))
+    for (const option of rawNameOptions().filter(o => o.series[0].type === 'pie')) {
+      expectMarkupNameAsText(option.tooltip.formatter({ name: option.series[0].data[0].name, value: 10, percent: 100 }))
+    }
+
+    for (const button of screen.getAllByRole('button', { name: 'Bars' })) await user.click(button)
+    await waitFor(() => expect(rawNameOptions().some(o => o.series[0].type === 'bar')).toBe(true))
+    for (const option of rawNameOptions().filter(o => o.series[0].type === 'bar')) {
+      expectMarkupNameAsText(option.tooltip.formatter([{ name: option.yAxis.data[0], value: 10 }]))
+    }
   })
 })

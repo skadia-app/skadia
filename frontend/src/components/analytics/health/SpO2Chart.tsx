@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchHealthSpO2 } from '@/api/analytics'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import { useECharts } from '@/hooks/useECharts'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
 
@@ -61,7 +62,7 @@ export default function SpO2Chart() {
           let status = normalLabel
           if (val < 90) status = lowLabel
           else if (val < 95) status = slightlyReducedLabel
-          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>
+          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>
               <div><strong style="color:#f9fafb">${val}%</strong> <span style="color:#9ca3af">(${status})</span></div>`
         },
       },

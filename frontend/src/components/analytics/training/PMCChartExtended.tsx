@@ -20,6 +20,7 @@ import { useChangepoints, changepointsToMarkLines } from '@/components/analytics
 import { useECharts } from '@/hooks/useECharts'
 import { cn } from '@/lib/utils'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -446,12 +447,12 @@ export default function PMCChartExtended() {
               color: string
             }>
             if (!Array.isArray(items) || items.length === 0) return ''
-            let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+            let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
             for (const p of items) {
               if (p.value == null) continue
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
-                <span style="color:#d1d5db">${p.seriesName}:</span>
+                <span style="color:#d1d5db">${escapeHtml(p.seriesName)}:</span>
                 <strong style="color:#f9fafb">${formatOneDecimal.format(p.value)}</strong>
               </div>`
             }

@@ -17,6 +17,7 @@ import { fetchPMC } from '@/api/stats'
 import { toLocalISO } from '@/lib/dateUtils'
 import type { PMCDataPoint } from '@/api/stats'
 import { useECharts } from '@/hooks/useECharts'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([
   LineChart,
@@ -152,9 +153,9 @@ export default function PMCChart() {
           formatter: (params: unknown) => {
             const items = params as Array<{ seriesName: string; value: number; axisValueLabel: string; color: string }>
             if (!Array.isArray(items) || items.length === 0) return ''
-            let html = `<div style="font-size:12px;margin-bottom:4px">${items[0].axisValueLabel}</div>`
+            let html = `<div style="font-size:12px;margin-bottom:4px">${escapeHtml(items[0].axisValueLabel)}</div>`
             for (const p of items) {
-              html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>${p.seriesName}: <strong>${p.value.toFixed(1)}</strong></div>`
+              html += `<div style="display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.seriesName)}: <strong>${p.value.toFixed(1)}</strong></div>`
             }
             return html
           },

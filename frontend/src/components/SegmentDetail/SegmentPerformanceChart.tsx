@@ -11,6 +11,7 @@ import { apiClient } from '@/api/client'
 
 echarts.use([ScatterChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 import { fmtDuration } from '@/lib/format'
+import { escapeHtml } from '@/lib/html'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useECharts } from '@/hooks/useECharts'
 import { localeForLanguage } from '@/i18n/languages'
@@ -97,7 +98,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
               year: 'numeric',
             })
             const title = perf ? perf.title || sportLabel(perf.sport_type, perf.sub_type, { language }) : ''
-            return `${dateStr}<br/><b>${fmtDuration(time)}</b>${title ? '<br/>' + title : ''}`
+            return `${dateStr}<br/><b>${fmtDuration(time)}</b>${title ? `<br/>${escapeHtml(title)}` : ''}`
           },
         },
         grid: { left: 60, right: 20, top: 20, bottom: 50 },

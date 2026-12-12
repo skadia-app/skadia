@@ -13,6 +13,7 @@ import { sportLabel } from '@/lib/sportTaxonomy'
 import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatDistance, type UnitFormatOptions } from '@/lib/units'
+import { escapeHtml } from '@/lib/html'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -125,7 +126,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
             formatter: (params: unknown) => {
               const p = params as { name: string; value: number; percent: number }
               return `<div style="font-size:12px">
-                <div style="font-weight:600">${p.name}</div>
+                <div style="font-weight:600">${escapeHtml(p.name)}</div>
                 <div>${fmtMetricValue(p.value, metric, unitOptions, t)} (${percentFormatter.format(p.percent ?? 0)}%)</div>
               </div>`
             },
@@ -173,7 +174,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
             if (!Array.isArray(items) || items.length === 0) return ''
             const item = items[0]
             return `<div style="font-size:12px">
-              <div style="font-weight:600">${item.name}</div>
+              <div style="font-weight:600">${escapeHtml(item.name)}</div>
               <div>${fmtMetricValue(item.value, metric, unitOptions, t)}</div>
             </div>`
           },

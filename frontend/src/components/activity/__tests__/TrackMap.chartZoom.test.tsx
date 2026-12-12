@@ -6,6 +6,7 @@ import TrackMap from '../TrackMap'
 import type { StreamPoint } from '@/api/types'
 import type { ZoomRange } from '@/components/ActivityCharts'
 import { i18n } from '@/i18n/i18n'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const mapMocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
@@ -109,6 +110,7 @@ vi.mock('maplibre-gl', () => {
     },
     Marker: class {
       setLngLat = vi.fn(() => this)
+      setPopup = vi.fn(() => this)
       addTo = vi.fn(() => this)
       remove = vi.fn()
     },
@@ -447,5 +449,67 @@ describe('TrackMap chart zoom coupling', () => {
       call => call[0] === 'activity-track-summary-summits-layer' && call[1] === 'visibility',
     )
     expect(visibilityCalls.at(-1)?.[2]).toBe('none')
+  })
+})
+
+describe('TrackMap popup text', () => {
+  beforeEach(async () => {
+    mapMocks.baseStyleState.styleKey = 'osm'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    await i18n.changeLanguage('en')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    mapMocks.instances.length = 0
+    mapMocks.popupSetHtml.mockClear()
+  })
+
+  async function loadedMap() {
+    renderTrackMap(null)
+    const map = mapMocks.instances[0]
+    await act(async () => {
+      map.trigger('load')
+    })
+    return map
+  }
+
+  it('shows a stop name with markup as text', async () => {
+    const map = await loadedMap()
+    map.triggerLayerClick('activity-pois-layer', { name: MARKUP_NAME, duration_min: 20, poi_type: 'cafe' })
+    expectMarkupNameAsText(mapMocks.popupSetHtml.mock.calls.at(-1)?.[0] as string)
+  })
+
+  it('shows a place name with markup as text', async () => {
+    const map = await loadedMap()
+    map.triggerLayerClick('activity-gastronomy-layer', { name: MARKUP_NAME, duration_min: 20, poi_type: 'cafe' })
+    expectMarkupNameAsText(mapMocks.popupSetHtml.mock.calls.at(-1)?.[0] as string)
+  })
+
+  it('shows a place type with markup as text', async () => {
+    const map = await loadedMap()
+    map.triggerLayerClick('activity-gastronomy-layer', {
+      name: 'Example cafe',
+      duration_min: null,
+      poi_type: MARKUP_NAME,
+    })
+    expectMarkupNameAsText(mapMocks.popupSetHtml.mock.calls.at(-1)?.[0] as string)
+  })
+
+  it('shows the location name of an activity without GPS with markup as text', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TrackMap
+          streams={streams}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps={false}
+          zoomRange={null}
+          onMaximize={vi.fn()}
+          locationPin={{ lat: 47.1, lng: 11.1, name: MARKUP_NAME, color: '#3b82f6' }}
+        />
+      </QueryClientProvider>,
+    )
+
+    await vi.waitFor(() => expect(mapMocks.popupSetHtml).toHaveBeenCalled())
+    expectMarkupNameAsText(mapMocks.popupSetHtml.mock.calls.at(-1)?.[0] as string)
   })
 })

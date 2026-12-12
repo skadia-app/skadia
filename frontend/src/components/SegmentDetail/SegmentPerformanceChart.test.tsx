@@ -2,6 +2,7 @@ import { render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { SegmentPerformanceChart } from './SegmentPerformanceChart'
+import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const state = vi.hoisted(() => ({
   option: undefined as any,
@@ -76,5 +77,25 @@ describe('SegmentPerformanceChart formatting', () => {
 
     expect(tooltip).toContain('05/31/2026')
     expect(tick).toBe('May 26')
+  })
+})
+
+describe('SegmentPerformanceChart tooltip text', () => {
+  it('shows an activity title with markup as text', async () => {
+    await i18n.changeLanguage('en')
+    state.performances = [
+      {
+        activity_id: 'activity-1',
+        started_at: '2026-05-31T12:00:00Z',
+        elapsed_time_s: 180,
+        sport_type: 'running',
+        title: MARKUP_NAME,
+      },
+    ]
+
+    render(<SegmentPerformanceChart segmentId="segment-1" />)
+
+    const timestamp = new Date('2026-05-31T12:00:00Z').getTime()
+    expectMarkupNameAsText(state.option.tooltip.formatter({ seriesIndex: 0, data: { value: [timestamp, 180] } }))
   })
 })
