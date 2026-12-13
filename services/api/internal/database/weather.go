@@ -21,157 +21,133 @@ var weatherTagMapping = map[string]string{
 	"gewitter": "Gewitter",
 }
 
-// SyncWeatherTagsToActivityTags writes weather system tags from weather readings
-// into the activity_tags junction table. Respects activity_tag_removals and deduplicates.
-// Called after InsertWeatherReadings.
+// ReplaceActivityWeather commits measurements and their derived system
+// tags together. An empty successful fetch removes stale imported data.
+func (db *DB) ReplaceActivityWeather(ctx context.Context, userID, activityID string, readings []model.WeatherReading, autoTags bool) error {
+	var names []string
+	if autoTags {
+		for _, r := range readings {
+			names = append(names, r.Tags...)
+		}
+	}
+	return db.writeWeather(ctx, userID, activityID, &readings, names)
+}
+
+// SyncWeatherTagsToActivityTags updates just the weather assignments.
 func (db *DB) SyncWeatherTagsToActivityTags(ctx context.Context, activityID, userID string, weatherTags []string) error {
-	if len(weatherTags) == 0 {
-		return nil
-	}
+	return db.writeWeather(ctx, userID, activityID, nil, weatherTags)
+}
 
-	// Deduplicate and map to system tag names
-	seen := make(map[string]bool)
-	var systemTagNames []string
-	for _, wt := range weatherTags {
-		mapped, ok := weatherTagMapping[wt]
-		if !ok || seen[mapped] {
-			continue
+func (db *DB) writeWeather(ctx context.Context, userID, activityID string, readings *[]model.WeatherReading, weatherTags []string) error {
+	var users []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id=$1 AND user_id=$2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
+			return err
 		}
-		seen[mapped] = true
-		systemTagNames = append(systemTagNames, mapped)
-	}
-
-	if len(systemTagNames) == 0 {
-		return nil
-	}
-
-	// Remove old weather tags that are no longer relevant (and not user-protected)
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM activity_tags
-		 WHERE activity_id = $1
-		   AND tag_id IN (
-		       SELECT id FROM tags
-		       WHERE user_id = $2 AND is_system = true AND category = 'weather'
-		         AND name != ALL($3::text[])
-		   )
-		   AND NOT EXISTS (
-		       SELECT 1 FROM activity_tag_removals r
-		       WHERE r.activity_id = activity_tags.activity_id AND r.tag_id = activity_tags.tag_id
-		   )`,
-		activityID, userID, systemTagNames)
-	if err != nil {
-		return fmt.Errorf("sync weather tags: remove stale: %w", err)
-	}
-
-	// Insert new weather tags (skip if user has removal record)
-	for _, tagName := range systemTagNames {
-		_, err := db.Pool.Exec(ctx,
-			`INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
-			 SELECT $1, t.id, 'enrichment'
-			 FROM tags t
-			 WHERE t.user_id = $2 AND t.name = $3 AND t.is_system = true AND t.category = 'weather'
-			   AND NOT EXISTS (
-			       SELECT 1 FROM activity_tag_removals r
-			       WHERE r.activity_id = $1 AND r.tag_id = t.id
-			   )
-			 ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-			activityID, userID, tagName)
-		if err != nil {
-			return fmt.Errorf("sync weather tags: insert %s: %w", tagName, err)
+		if readings != nil {
+			if err := replaceWeatherReadingsTx(ctx, tx, activityID, *readings); err != nil {
+				return err
+			}
 		}
+		var err error
+		users, err = watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
+			return syncWeatherTagsTx(ctx, tx, userID, activityID, weatherTags)
+		})
+		return err
+	})
+	if err == nil {
+		db.StartQueuedRecompute(ctx, users...)
 	}
-
-	// Sync TEXT[] cache — only weather system tags. Previous implementation
-	// rebuilt the entire tags array from the junction table, which also
-	// re-injected stale non-weather tags (e.g. border-crossing rule tags
-	// that had been assigned in older enrichment runs and survived in the
-	// junction table despite being absent from the denormalized array).
-	// Now we touch only the weather tags: remove weather names not in the
-	// new set, then append the new ones if missing.
-	_, err = db.Pool.Exec(ctx,
-		`UPDATE activities SET tags = COALESCE(ARRAY(
-		     SELECT t FROM unnest(COALESCE(tags, '{}'::text[])) AS t
-		     WHERE t NOT IN (
-		         SELECT name FROM tags
-		         WHERE user_id = $2 AND is_system = true AND category = 'weather'
-		           AND name != ALL($3::text[])
-		     )
-		 ), '{}'::text[])
-		 WHERE id = $1`,
-		activityID, userID, systemTagNames)
-	if err != nil {
-		return fmt.Errorf("sync weather tags: remove stale from cache: %w", err)
-	}
-	_, err = db.Pool.Exec(ctx,
-		`UPDATE activities a
-		 SET tags = COALESCE(a.tags, '{}'::text[]) || ARRAY(
-		     SELECT n FROM unnest($2::text[]) AS n
-		     WHERE NOT (n = ANY(COALESCE(a.tags, '{}'::text[])))
-		 )
-		 WHERE a.id = $1`,
-		activityID, systemTagNames)
-	if err != nil {
-		return fmt.Errorf("sync weather tags: append new to cache: %w", err)
-	}
-
-	// Update activity_count for affected weather tags
-	_, err = db.Pool.Exec(ctx,
-		`UPDATE tags t
-		 SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = t.id)
-		 WHERE t.user_id = $1 AND t.is_system = true AND t.category = 'weather'`,
-		userID)
-
 	return err
 }
 
-// InsertWeatherReadings replaces all weather readings for an activity atomically.
-// Locks the parent activity row FOR NO KEY UPDATE before modifying
-// activity_weather so concurrent activity deletion cannot AB-BA deadlock or hit
-// a foreign-key violation. Returns nil when the activity no longer exists.
-func (db *DB) InsertWeatherReadings(ctx context.Context, activityID string, readings []model.WeatherReading) error {
-	if len(readings) == 0 {
-		return nil
+func syncWeatherTagsTx(ctx context.Context, tx pgx.Tx, userID, activityID string, weatherTags []string) error {
+	names := make([]string, 0, len(weatherTags))
+	for _, tag := range weatherTags {
+		if name, ok := weatherTagMapping[tag]; ok {
+			names = append(names, name)
+		}
 	}
+	// Serialize count snapshots for concurrent imports by the same owner.
+	if _, err := tx.Exec(ctx, `SELECT id FROM tags WHERE user_id=$1 AND is_system AND category='weather' ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+  DELETE FROM activity_tags atg USING tags t
+  WHERE atg.activity_id=$1 AND atg.tag_id=t.id AND atg.assigned_by='enrichment'
+    AND t.user_id=$2 AND t.is_system AND t.category='weather'
+    AND (t.name<>ALL($3::text[]) OR EXISTS (
+        SELECT 1 FROM activity_tag_removals r WHERE r.activity_id=$1 AND r.tag_id=t.id))`, activityID, userID, names); err != nil {
+		return fmt.Errorf("remove old weather assignments: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+  INSERT INTO activity_tags (activity_id,tag_id,assigned_by)
+  SELECT $1,t.id,'enrichment' FROM tags t
+  WHERE t.user_id=$2 AND t.is_system AND t.category='weather' AND t.name=ANY($3::text[])
+    AND NOT EXISTS (SELECT 1 FROM activity_tag_removals r WHERE r.activity_id=$1 AND r.tag_id=t.id)
+  ON CONFLICT (activity_id,tag_id) DO NOTHING`, activityID, userID, names); err != nil {
+		return fmt.Errorf("assign weather tags: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+  WITH weather AS (SELECT id,name FROM tags WHERE user_id=$2 AND is_system AND category='weather')
+  UPDATE activities a SET tags=ARRAY(
+      SELECT name FROM unnest(a.tags) name WHERE name NOT IN (SELECT name FROM weather)
+  ) || ARRAY(
+      SELECT w.name FROM weather w JOIN activity_tags atg ON w.id=atg.tag_id
+      WHERE atg.activity_id=a.id ORDER BY w.name
+  ) WHERE a.id=$1 AND a.user_id=$2`, activityID, userID); err != nil {
+		return fmt.Errorf("sync weather tag cache: %w", err)
+	}
+	_, err := tx.Exec(ctx, `UPDATE tags t SET activity_count=(SELECT count(*) FROM activity_tags WHERE tag_id=t.id)
+   WHERE t.user_id=$1 AND t.is_system AND t.category='weather'`, userID)
+	return err
+}
+
+// InsertWeatherReadings retains the measurements-only path for backfills.
+// A deleted activity is a no-op.
+func (db *DB) InsertWeatherReadings(ctx context.Context, activityID string, readings []model.WeatherReading) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		var one int
-		if err := tx.QueryRow(ctx,
-			`SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, activityID,
-		).Scan(&one); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id=$1 FOR NO KEY UPDATE`, activityID).Scan(&one); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
 			return fmt.Errorf("lock activity for weather readings: %w", err)
 		}
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM activity_weather WHERE activity_id = $1`, activityID,
-		); err != nil {
-			return fmt.Errorf("delete existing weather readings: %w", err)
-		}
-
-		batch := &pgx.Batch{}
-		for _, r := range readings {
-			batch.Queue(`
+		return replaceWeatherReadingsTx(ctx, tx, activityID, readings)
+	})
+}
+func replaceWeatherReadingsTx(ctx context.Context, tx pgx.Tx, activityID string, readings []model.WeatherReading) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_weather WHERE activity_id=$1`, activityID); err != nil {
+		return err
+	}
+	if len(readings) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, r := range readings {
+		batch.Queue(`
 				INSERT INTO activity_weather (
 					activity_id, reading_type, label, recorded_at, lat, lng, elevation_m,
 					temp_c, apparent_temp_c, precipitation_mm,
 					wind_speed_ms, wind_gusts_ms, humidity,
 					uv_index, freezing_level_m, condition, tags, model
 				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-				activityID, r.ReadingType, r.Label, r.RecordedAt, r.Lat, r.Lng, r.ElevationM,
-				r.TempC, r.ApparentTempC, r.PrecipitationMM,
-				r.WindSpeedMS, r.WindGustsMS, r.Humidity,
-				r.UVIndex, r.FreezingLevelM, r.Condition, r.Tags, r.Model,
-			)
+			activityID, r.ReadingType, r.Label, r.RecordedAt, r.Lat, r.Lng, r.ElevationM,
+			r.TempC, r.ApparentTempC, r.PrecipitationMM,
+			r.WindSpeedMS, r.WindGustsMS, r.Humidity,
+			r.UVIndex, r.FreezingLevelM, r.Condition, r.Tags, r.Model,
+		)
+	}
+	br := tx.SendBatch(ctx, batch)
+	defer br.Close()
+	for range readings {
+		if _, err := br.Exec(); err != nil {
+			return fmt.Errorf("insert weather reading: %w", err)
 		}
-		br := tx.SendBatch(ctx, batch)
-		defer br.Close()
-		for range readings {
-			if _, err := br.Exec(); err != nil {
-				return fmt.Errorf("insert weather reading: %w", err)
-			}
-		}
-		return nil
-	})
+	}
+	return br.Close()
 }
 
 // GetWeatherReadings returns all weather readings for an activity, ordered by creation time.
