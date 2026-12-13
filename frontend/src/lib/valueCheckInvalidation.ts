@@ -148,6 +148,7 @@ export const ACTIVITY_LIST_QUERY_KEYS: readonly string[] = [
  */
 export const CROSS_ACTIVITY_QUERY_KEYS: readonly string[] = [
   'analytics',
+  'rule-preview',
   'gear',
   'gear-detail',
   'gear-costs',

@@ -125,6 +125,7 @@ const ACCOUNT_WIDE = [
   'personal-records',
   'pmc',
   'pr-history',
+  'rule-preview',
   'segment-leaderboard',
   'segment-performances',
   'segment-prs',
