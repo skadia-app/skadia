@@ -1,0 +1,163 @@
+package agent
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func sampleMaintenance() toolProjection {
+	id := "10000000-0000-4000-8000-000000000001"
+	intervals := []any{
+		map[string]any{"interval_id": "20000000-0000-4000-8000-000000000001", "interval_name": "Check", "metric_key": "moving_time_s", "unit": "s", "threshold_value": 21600, "current_value": 28800, "due_status": "overdue", "last_service_at": nil},
+		map[string]any{"interval_id": "30000000-0000-4000-8000-000000000001", "interval_name": "Oil", "metric_key": "distance_m", "unit": "m", "threshold_value": 800000, "current_value": 920000, "due_status": "overdue", "last_service_at": nil},
+	}
+	data := map[string]any{"as_of": "2026-01-01T00:00:00Z", "filters": map[string]any{"gear_id": id},
+		"summary": map[string]any{"gear_matches": 1, "components_total": 73, "intervals_total": 2, "overdue": 2, "due_soon": 0, "ok": 0, "unknown": 0},
+		"count":   1, "next_offset": 1, "alerts": intervals,
+		"components": []any{map[string]any{"component_id": "40000000-0000-4000-8000-000000000001", "component_name": "A", "gear_id": id, "gear_name": "Bike", "interval_count": 2, "intervals": intervals, "notes": strings.Repeat("ä\n", 1000)}}}
+	return newProjection("query_gear_maintenance", marshalReplay(data), ResultStatus{Outcome: OutcomeSucceeded})
+}
+
+func TestMaintenanceProjectionBudgets(t *testing.T) {
+	p := sampleMaintenance()
+	for _, budget := range []int{10000, 4096, 3000, 2400, 1000, 500, 400, 200} {
+		p = p.fitBudget("query_gear_maintenance", budget)
+		raw := marshalReplay(p)
+		if !json.Valid([]byte(raw)) || utf8.RuneCountInString(raw) > budget || strings.Contains(raw, "alerts") {
+			t.Fatalf("budget %d: %s", budget, raw)
+		}
+		if budget >= 400 && (!strings.Contains(raw, "gear_id") || !strings.Contains(raw, "components_total") || p.Coverage != "complete") {
+			t.Fatalf("lost target at %d: %s", budget, raw)
+		}
+		if budget >= 1000 && (strings.Count(raw, "interval_id") != 2 || !strings.Contains(raw, "next_offset")) {
+			t.Fatalf("lost intervals at %d: %s", budget, raw)
+		}
+		if budget < 400 && (p.Data != nil || p.Coverage != "unknown" || !p.DetailsLimited) {
+			t.Fatalf("missing marker: %s", raw)
+		}
+	}
+}
+
+func TestProjectionPreservesBoundaries(t *testing.T) {
+	for _, input := range []string{`[12345678901234567890123,"a","b"]`, `12345678901234567890123`, `false`, `null`, `"text"`, "unquoted text", strings.Repeat("晴\\\"", 2000), `{"data":false,"outcome":"succeeded"}`} {
+		p := newProjection("other", input, ResultStatus{Outcome: OutcomeFailed}).fitBudget("other", 400)
+		raw := marshalReplay(p)
+		if !json.Valid([]byte(raw)) || utf8.RuneCountInString(raw) > 400 || p.Outcome != OutcomeFailed {
+			t.Fatal(raw)
+		}
+		if len(input) < 100 && !strings.Contains(raw, input) {
+			t.Fatal(raw)
+		}
+	}
+}
+
+func TestSQLProjectionKeepsRowCount(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		rows := []any{}
+		if !empty {
+			rows = append(rows, map[string]any{"id": strings.Repeat("晴", 600), "status": "failed"})
+		}
+		p := newProjection("run_sql", marshalReplay(map[string]any{"rows": rows, "count": len(rows), "has_more": false, "visible_count": len(rows)}), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget("run_sql", 400)
+		d := p.Data.(map[string]any)
+		if resultCount(d["count"]) != len(rows) || resultCount(d["visible_count"]) != 0 || len(d["rows"].([]any)) != 0 || p.DetailsLimited == empty || p.Outcome != OutcomeSucceeded {
+			t.Fatal(marshalReplay(p))
+		}
+	}
+}
+
+func TestMaintenanceProjectionAdvancesOnlyVisiblePositions(t *testing.T) {
+	const tool = "query_gear_maintenance"
+	p := sampleMaintenance()
+	page := p.Data.(map[string]any)
+	page["filters"] = map[string]any{"component_id": "40000000-0000-4000-8000-000000000001"}
+	page["summary"].(map[string]any)["components_total"] = 1
+	page["interval_offset"] = 5
+	delete(page, "next_offset")
+	c := page["components"].([]any)[0].(map[string]any)
+	c["interval_count"] = 10
+	c["next_interval_offset"] = 7
+	for _, budget := range []int{1000, 800, 400, 200} {
+		p = p.fitBudget(tool, budget)
+		d, _ := p.Data.(map[string]any)
+		list, _ := d["components"].([]any)
+		if d["next_offset"] != nil || len(list) != resultCount(d["count"]) {
+			t.Fatal(marshalReplay(p))
+		}
+		if budget >= 800 {
+			if len(list) != 1 {
+				t.Fatalf("missing component at %d: %s", budget, marshalReplay(p))
+			}
+			row := list[0].(map[string]any)
+			visible := len(row["intervals"].([]any))
+			if visible == 0 || resultCount(row["next_interval_offset"]) != 5+visible || resultCount(d["interval_offset"]) != 5 {
+				t.Fatal(marshalReplay(p))
+			}
+		} else if len(list) != 0 || strings.Contains(marshalReplay(p), "next_interval_offset") {
+			t.Fatal(marshalReplay(p))
+		}
+	}
+	if p.fitBudget(tool, 10000).Data != nil {
+		t.Fatal("discarded evidence reappeared")
+	}
+}
+
+func TestMaintenanceProjectionNeverWidensFilter(t *testing.T) {
+	const tool = "query_gear_maintenance"
+	p := sampleMaintenance()
+	p.Data.(map[string]any)["filters"] = map[string]any{"gear_query": strings.Repeat("晴\n\\", 600)}
+	if reduced := p.fitBudget(tool, 1000); reduced.Coverage != "unknown" || reduced.Data != nil || !reduced.DetailsLimited {
+		t.Fatal(marshalReplay(reduced))
+	}
+}
+
+func TestProjectionOmitsLongNestedTextBeforeDroppingEvidence(t *testing.T) {
+	long := strings.Repeat("晴\n\\", 1000)
+	event := map[string]any{"id": "10000000-0000-4000-8000-000000000001", "performed_at": "2026-01-01", "component_name": "Chain", "component_type": "chain", "description": "Service"}
+	activity := map[string]any{"id": "20000000-0000-4000-8000-000000000001", "started_at": "2026-01-01T10:00:00Z", "distance_km": 42.37}
+	for _, tc := range []struct {
+		tool   string
+		record map[string]any
+		field  string
+		wrap   func(map[string]any) any
+	}{
+		{"gear_service_events", event, "notes", func(row map[string]any) any {
+			return map[string]any{"count": 2, "events": []any{row, map[string]any{"id": "10000000-0000-4000-8000-000000000002", "performed_at": "2025-12-01"}}}
+		}},
+		{"get_activity_detail", activity, "description", func(row map[string]any) any {
+			return map[string]any{"activity": row}
+		}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			want := marshalReplay(tc.wrap(tc.record))
+			tc.record[tc.field] = long
+			raw := marshalReplay(tc.wrap(tc.record))
+			p := newProjection(tc.tool, raw, ResultStatus{Outcome: OutcomeSucceeded})
+			reduced := p.fitBudget(tc.tool, 1000)
+			if !reduced.DetailsLimited || utf8.RuneCountInString(marshalReplay(reduced)) > 1000 || marshalReplay(reduced.Data) != want {
+				t.Fatalf("lost evidence: %s", marshalReplay(reduced))
+			}
+			if marshalReplay(p.Data) != raw {
+				t.Fatal("modified original result")
+			}
+		})
+	}
+}
+
+func TestProjectionFitsEventPrefixWithoutRestoringLongDescriptions(t *testing.T) {
+	const tool = "gear_service_events"
+	events := []any{map[string]any{"id": "first", "performed_at": "2026-01-01", "description": strings.Repeat("x", 1200)}}
+	for i := range 25 {
+		events = append(events, map[string]any{"id": i, "performed_at": "2025-12-01"})
+	}
+	p := newProjection(tool, marshalReplay(map[string]any{"count": len(events), "events": events}), ResultStatus{Outcome: OutcomeSucceeded})
+	for _, budget := range []int{1000, 400} {
+		p = p.fitBudget(tool, budget)
+		data, _ := p.Data.(map[string]any)
+		rows, _ := data["events"].([]any)
+		if len(rows) < 2 || len(rows) >= len(events) || marshalReplay(rows[0]) != `{"id":"first","performed_at":"2026-01-01"}` || utf8.RuneCountInString(marshalReplay(p)) > budget {
+			t.Fatal(marshalReplay(p))
+		}
+	}
+}

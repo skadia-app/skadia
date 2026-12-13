@@ -22,6 +22,7 @@ type ToolInfo struct {
 	// Summary is the first sentence of the description, at most 90 runes.
 	Summary string
 	Write   bool
+	Preview bool
 	// Requires lists tools that are loaded together with this tool.
 	Requires []string
 	// NoReplay marks tools whose results are never stored for or sent in
@@ -42,6 +43,10 @@ type ToolCatalog struct {
 	// Visible is sorted by tool name.
 	Visible     []ToolInfo
 	Unavailable map[string]string
+	// ReadTools includes unavailable reads for classifying skipped attempts.
+	ReadTools map[string]bool
+	// PreviewTools keeps skipped previews out of the evidence for reads.
+	PreviewTools map[string]bool
 	// DisabledWrites counts write tools the user has not enabled.
 	DisabledWrites int
 	Areas          []ToolArea

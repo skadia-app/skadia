@@ -61,12 +61,13 @@ type PreparedAction struct {
 }
 
 type ActionStatusResult struct {
-	ActionID  string
-	ToolName  string
-	Status    ActionStatus
-	Detail    json.RawMessage
-	ExpiresAt time.Time
-	Caller    CallerContext
+	CompletedAt *time.Time
+	ActionID    string
+	ToolName    string
+	Status      ActionStatus
+	Detail      json.RawMessage
+	ExpiresAt   time.Time
+	Caller      CallerContext
 }
 
 type actionDetail struct {
@@ -191,6 +192,12 @@ func auditRowFromAction(req ConfirmableActionRequest, toolName string) database.
 }
 
 func (e *ExecutionEnvelope) ExecuteConfirmedAction(ctx context.Context, actionID, userID string) (any, error) {
+	return e.executeAction(ctx, actionID, userID, decodeAuditResult)
+}
+
+type existingActionFunc func(*database.AgentAuditRow) (any, error)
+
+func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID string, existing existingActionFunc) (any, error) {
 	id, err := parseActionID(actionID)
 	if err != nil {
 		return nil, err
@@ -200,7 +207,7 @@ func (e *ExecutionEnvelope) ExecuteConfirmedAction(ctx context.Context, actionID
 		return nil, err
 	}
 	if row.ResultStatus != string(ActionStatusPending) {
-		return decodeAuditResult(row)
+		return existing(row)
 	}
 	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {
 		return nil, fmt.Errorf("confirmation manager is not configured")
@@ -220,7 +227,7 @@ func (e *ExecutionEnvelope) ExecuteConfirmedAction(ctx context.Context, actionID
 		Args:       args,
 		AuditMode:  AuditWrite,
 	}
-	return e.executeConfirmedAuditRow(ctx, actionID, req, row, callerFromConfirmOrDetail(confirm, row.ResultDetail), confirmedAuditSource(confirm))
+	return e.executeConfirmedAuditRow(ctx, actionID, req, row, callerFromConfirmOrDetail(confirm, row.ResultDetail), confirmedAuditSource(confirm), existing)
 }
 
 // confirmedAuditSource is the audit confirmation source of a confirmed
@@ -272,12 +279,13 @@ func (e *ExecutionEnvelope) GetActionStatus(ctx context.Context, actionID, userI
 		expiresAt = row.RequestedAt.Add(5 * time.Minute)
 	}
 	return &ActionStatusResult{
-		ActionID:  actionID,
-		ToolName:  row.ToolName,
-		Status:    status,
-		Detail:    row.ResultDetail,
-		ExpiresAt: expiresAt,
-		Caller:    caller,
+		CompletedAt: row.CompletedAt,
+		ActionID:    actionID,
+		ToolName:    row.ToolName,
+		Status:      status,
+		Detail:      row.ResultDetail,
+		ExpiresAt:   expiresAt,
+		Caller:      caller,
 	}, nil
 }
 
@@ -351,7 +359,7 @@ func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
 	return &r, nil
 }
 
-func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string) (any, error) {
+func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext, source string, existing existingActionFunc) (any, error) {
 	tool, err := e.writeTool(row.ToolName)
 	if err != nil {
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, err)
@@ -374,7 +382,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		return nil, err
 	}
 	if tx == nil {
-		return decodeAuditResult(auditRow)
+		return existing(auditRow)
 	}
 	defer tx.Rollback(ctx)
 	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {

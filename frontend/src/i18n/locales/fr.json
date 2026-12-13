@@ -7421,6 +7421,10 @@
       "cancel": "Annuler la réponse"
     },
     "messages": {
+      "noRead": "Aucune nouvelle consultation de données",
+      "auxiliaryOnly": "Requêtes auxiliaires uniquement",
+      "readMixed": "Certaines requêtes ont échoué.",
+      "readUnknown": "Le résultat d’au moins une requête reste incertain.",
       "empty": "Pose-moi une question sur tes données d’entraînement",
       "toolsLoaded": "Tools : {{count}} chargés",
       "mode": "Mode",
@@ -7648,11 +7652,48 @@
       }
     },
     "toolCard": {
+      "priorAction": "Action antérieure",
+      "replay": "Issu de l’historique",
+      "partial": "Résultat partiel",
+      "limited": "Détails abrégés",
+      "complete": "Le décompte porte sur toute la sélection.",
+      "unknownScope": "On ignore si le résultat est complet.",
+      "status": {
+        "succeeded": "Exécuté",
+        "failed": "Échec",
+        "blocked": "Bloqué",
+        "declined": "Refusé",
+        "not_executed": "Non exécuté",
+        "unknown": "Résultat inconnu",
+        "waiting": "En attente de confirmation",
+        "running": "En cours"
+      },
+      "reason": {
+        "execution_failed": "L’outil n’a pas pu terminer l’opération.",
+        "call_conflict": "L’identifiant de l’appel était déjà utilisé.",
+        "timeout": "Le délai est dépassé.",
+        "cancelled": "L’opération a été annulée.",
+        "declined": "Tu as refusé l’opération.",
+        "unavailable": "L’outil ou les données ne sont pas disponibles.",
+        "per_step_limit": "Le nombre maximal d’appels pour cette étape est atteint.",
+        "rate_limited": "Trop de requêtes en peu de temps.",
+        "confirmation_required": "Cette opération nécessite une confirmation.",
+        "sql_arguments": "Les paramètres de la requête sont absents ou incorrects.",
+        "sql_source": "La source de données est inconnue ou indisponible.",
+        "sql_catalog": "L’accès aux catalogues système est bloqué.",
+        "sql_field": "La requête contient un champ incorrect.",
+        "sql_operation": "Ce type de requête n’est pas autorisé.",
+        "sql_statement": "Le format de la requête est incorrect.",
+        "sql_limit": "Après deux erreurs, les requêtes SQL sont suspendues pour ce message.",
+        "sql_repeat": "Une requête qui avait déjà échoué a été ignorée."
+      },
       "preview": "Aperçu",
       "args": "Arguments",
       "result": "Résultat"
     },
     "codes": {
+      "read_failed": "Je n’ai pas pu vérifier les données pour le moment.",
+      "read_declined": "Tu as refusé la requête. Je n’ai donc pas vérifié les données.",
       "analyze": "Analyse de la question",
       "reasoning": "Réflexion en cours",
       "hop": "Étape {{n}}/{{max}}",

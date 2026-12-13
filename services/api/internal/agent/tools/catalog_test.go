@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -124,6 +125,41 @@ func TestAreaSkillsNameKnownAreas(t *testing.T) {
 	for area := range agent.AreaSkills() {
 		if !slices.Contains(capabilityAreaOrder, area) {
 			t.Errorf("skill mapping names unknown area %q", area)
+		}
+	}
+}
+
+func TestCatalogSeparatesPreviewsFromReads(t *testing.T) {
+	reg := catalogTestRegistry()
+	visible := reg.Catalog(agent.ToolCatalogRequest{}, nil)
+	hidden := reg.Catalog(agent.ToolCatalogRequest{}, func(*Tool) string { return "unavailable" })
+	for _, name := range []string{"plan_route", "plan_route_between", "suggest_route_goal", "dry_run_rule", "preview_activity_selection"} {
+		listed := slices.ContainsFunc(visible.Visible, func(info agent.ToolInfo) bool { return info.Name == name && info.Preview })
+		if !listed || visible.ReadTools[name] || hidden.ReadTools[name] || !hidden.PreviewTools[name] {
+			t.Errorf("%s must be a preview even when unavailable", name)
+		}
+	}
+	if !hidden.ReadTools["search_routes"] || hidden.PreviewTools["search_routes"] {
+		t.Error("route search must remain a read")
+	}
+}
+
+func TestRoutePreviewRuntimeStatus(t *testing.T) {
+	reg := catalogTestRegistry()
+	plan, _ := reg.Get("plan_route")
+	plan.ExecuteRead = func(context.Context, *Deps, string, json.RawMessage) (any, error) {
+		return map[string]any{"distance_m": 100}, nil
+	}
+	runtime := NewAgentToolRuntime(reg, &Deps{}, nil)
+	for _, tc := range []struct{ name, args, outcome string }{
+		{"plan_route", `{"waypoints":[[1,2],[3,4]],"profile":"test"}`, agent.OutcomeSucceeded},
+		{"suggest_route_goal", `{"start":{"lat":1,"lng":2}}`, agent.OutcomeBlocked},
+	} {
+		got, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{
+			UserID: "test", ToolName: tc.name, Args: json.RawMessage(tc.args),
+		}, nil)
+		if err != nil || !got.PreviewOnly || got.Outcome != tc.outcome {
+			t.Errorf("%s: status = %+v, err = %v", tc.name, got.ResultStatus, err)
 		}
 	}
 }

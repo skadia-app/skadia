@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { PersistedChatMetadata } from '@/api/chat'
+import type { StreamToolCall } from './toolEvents'
 import { cn } from '@/lib/utils'
 import MarkdownContent from '@/components/MarkdownContent'
 import ToolCallCard from './ToolCallCard'
@@ -41,8 +43,9 @@ export interface StreamMessage {
   content: string
   codedTail?: CodedTail
   loadedTools?: LoadedToolsDiagnostics
-  toolCalls?: Array<{ id?: string; tool: string; args?: string; result?: string }>
-  confirmRequest?: ToolConfirmRequest
+  toolCalls?: StreamToolCall[]
+  readStatus?: PersistedChatMetadata['read_status']
+  auxiliaryRead?: boolean
   confirmations?: ToolConfirmRequest[]
   isStreaming?: boolean
   isError?: boolean
@@ -96,6 +99,36 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
         onSetSessionGrant={onSetSessionGrant}
       />
     )
+
+  // Keep the approval next to its execution, including when a provider
+  // reused an ID. Older unnumbered approvals remain separate.
+  const renderTools = (msg: StreamMessage) => {
+    const remaining = new Set(msg.confirmations)
+    const calls = msg.toolCalls?.map((call, i) => {
+      const request = call.call_index
+        ? msg.confirmations?.find(
+            r => r.callIndex === call.call_index && r.toolCallID === call.id && r.tool === call.tool,
+          )
+        : undefined
+      const paired = request && remaining.delete(request) ? request : undefined
+      return (
+        <div
+          key={call.call_index ?? `legacy-${i}`}
+          role={paired ? 'group' : undefined}
+          aria-label={paired ? call.tool : undefined}
+        >
+          <ToolCallCard call={call} active={Boolean(msg.isStreaming)} waiting={paired?.status === 'pending'} />
+          {paired && renderConfirmation(paired, 'approval')}
+        </div>
+      )
+    })
+    return (
+      <>
+        {calls}
+        {Array.from(remaining, (request, index) => renderConfirmation(request, request.callIndex ?? `legacy-${index}`))}
+      </>
+    )
+  }
 
   if (messages.length === 0 && !thinking) {
     return (
@@ -207,13 +240,14 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
                   </div>
                 )
               })()}
-            {msg.toolCalls?.map((tc, i) => (
-              <ToolCallCard key={tc.id ?? i} toolName={tc.tool} args={tc.args} result={tc.result} />
-            ))}
-            {msg.confirmations?.map((confirm, idx) => renderConfirmation(confirm, confirm.toolCallID || idx))}
-            {msg.confirmRequest && renderConfirmation(msg.confirmRequest, msg.confirmRequest.toolCallID)}
+            {renderTools(msg)}
             {msg.role === 'assistant' ? (
               <>
+                {msg.readStatus === 'mixed' && (
+                  <div className="mb-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+                    {t('chatPage.messages.readMixed')}
+                  </div>
+                )}
                 {msg.isError &&
                   !textOf(msg).trimStart().startsWith(t('chatPage.inline.errorHeading')) &&
                   !textOf(msg).trimStart().startsWith('(Fehler)') && (
@@ -222,11 +256,30 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant 
                     </div>
                   )}
                 <div className="prose prose-sm dark:prose-invert max-w-none">
-                  <MarkdownContent>{textOf(msg)}</MarkdownContent>
+                  {msg.readStatus === 'failed' && msg.codedTail ? (
+                    <>
+                      <MarkdownContent>{msg.content}</MarkdownContent>
+                      <p className="font-medium text-amber-800 dark:text-amber-300">
+                        {renderAgentCode(t, i18n, msg.codedTail.code, msg.codedTail.params, msg.codedTail.fallback)}
+                      </p>
+                    </>
+                  ) : (
+                    <MarkdownContent>{textOf(msg)}</MarkdownContent>
+                  )}
                   {msg.isStreaming && (
                     <span className="inline-block w-1 h-4 bg-current ml-0.5 animate-pulse align-bottom" />
                   )}
                 </div>
+                {msg.readStatus === 'none' && (
+                  <div className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+                    {msg.auxiliaryRead ? t('chatPage.messages.auxiliaryOnly') : t('chatPage.messages.noRead')}
+                  </div>
+                )}
+                {msg.readStatus === 'unknown' && (
+                  <div className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+                    {t('chatPage.messages.readUnknown')}
+                  </div>
+                )}
                 {!msg.isStreaming && msg.stopReason === 'hop_limit' && (
                   <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
                     {t('chatPage.messages.hopLimit')}

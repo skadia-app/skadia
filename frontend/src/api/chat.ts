@@ -13,7 +13,17 @@ export interface ChatTokenUsage {
   total_tokens: number
 }
 
-export interface PersistedToolCall {
+export interface ToolResultStatus {
+  call_index?: number
+  outcome?: 'succeeded' | 'failed' | 'blocked' | 'declined' | 'not_executed' | 'unknown'
+  coverage?: 'complete' | 'partial' | 'unknown'
+  details_limited?: boolean
+  source?: 'live' | 'prior_action' | 'replay'
+  preview_only?: boolean
+  reason_code?: string
+}
+
+export interface PersistedToolCall extends ToolResultStatus {
   id?: string
   tool: string
   args?: unknown
@@ -37,6 +47,7 @@ export function isConfirmationSource(value: unknown): value is ConfirmationSourc
 }
 
 export interface PersistedConfirmation {
+  call_index?: number
   tool_call_id: string
   tool: string
   summary: string
@@ -49,6 +60,8 @@ export interface PersistedConfirmation {
 }
 
 export interface PersistedChatMetadata {
+  read_status?: 'none' | 'failed' | 'mixed' | 'available' | 'unknown'
+  auxiliary_read?: boolean
   loaded_tools?: PersistedLoadedTools
   confirmations?: PersistedConfirmation[]
   usage?: ChatTokenUsage

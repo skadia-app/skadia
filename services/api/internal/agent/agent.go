@@ -166,6 +166,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	var usage TokenUsage
 	var lastHopUsage TokenUsage
 	hasStreamedContent := false
+	var preface bool
+	turn := toolTurn{limit: resultLimit}
+	var reads readAssessment
 	maxHops := maxHopsForProfile(profile)
 	hops := 0
 	metaSteps := 0
@@ -226,10 +229,12 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		} else {
 			forcePending = false
 		}
+		reads = assessReads(messages)
 		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, toolChoice, fit.MaxTokens)
+		storeFirstProjections(sink, messages)
 		stream := streamHop(ctx, cfg, params)
 
-		res, err := collectLLMStream(req.MessageID, stream, sink, &usage)
+		res, err := collectStream(req.MessageID, stream, sink, &usage, reads.status == "failed")
 		if err != nil {
 			sendChatError(sink, req.MessageID, err)
 			return err
@@ -273,6 +278,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		// result, so call/result pairs stay complete. Calls run in the
 		// delivered order; registry calls over the per-step limit are
 		// answered with notExecutedToolResult instead of running.
+		preface = preface || res.streamed
 		overLimit := registryCallsOverLimit(toolCalls, profile.MaxToolsPerTurn)
 		messages = append(messages, conversationMessage{
 			Role:             "assistant",
@@ -291,32 +297,22 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				messages = append(messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
 				continue
 			}
-			if overLimit[idx] {
-				if err := a.reportNotExecutedToolCall(req, call, hops+1, sink, exposure); err != nil {
-					return err
-				}
-				messages = append(messages, conversationMessage{Role: "tool", Content: notExecutedToolResult, ToolCallID: call.ID})
-				continue
+			msg, raw, err := a.executeToolCall(ctx, req, call, hops+1, sink, exposure, trust, &turn, overLimit[idx])
+			if err != nil {
+				return err
 			}
-			executedRegistryTool = true
-			resultText, stop, execErr := a.executeToolCall(ctx, req, call, hops+1, sink, exposure, trust)
-			if execErr != nil && resultText == "" {
-				resultText = safeToolErrorSummary(execErr)
-			}
-			if stop {
+			if msg.Role == "" {
 				exposure.choosing = false
 				return nil
 			}
-			exposure.markCalled(call.Name)
-			if call.Name == "resolve_entity" && execErr == nil {
-				entityLoads = append(entityLoads, [2]string{call.Args, resultText})
+			if !overLimit[idx] {
+				executedRegistryTool = true
+				exposure.markCalled(call.Name)
+				if call.Name == "resolve_entity" && !msg.IsError {
+					entityLoads = append(entityLoads, [2]string{call.Args, raw})
+				}
 			}
-			messages = append(messages, conversationMessage{
-				Role:       "tool",
-				Content:    truncate(resultText, resultLimit),
-				ToolCallID: call.ID,
-				IsError:    execErr != nil,
-			})
+			messages = append(messages, msg)
 		}
 
 		exposure.choosing = false
@@ -352,11 +348,11 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		stopReason = StopReasonHopLimit
 	}
 
-	if !hasStreamedContent && hops > 0 {
+	if !hasStreamedContent && hops > 0 && reads.status != "failed" {
 		messages = append(messages, conversationMessage{
 			Role: "user",
 			Content: "You received tool results but have not answered yet. " +
-				"Summarize the results now, briefly and factually, in the language of the user's last message. If no data was found, say so briefly.",
+				"Summarize the results now, briefly and factually, in the language of the user's last message. Only successful empty queries mean no matches. Identify failures, missing details and open questions separately.",
 			IsSummaryPrompt: true,
 		})
 		var summaryTools []llmwire.ToolDefinition
@@ -371,23 +367,45 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			return ErrContextWindowExceeded
 		}
 		messages = fit.Messages
-		params := a.chatParams(cfg, profile, messages, fit.Tools, len(fit.Tools) > 0, summaryToolChoice, fit.MaxTokens)
-		stream := streamHop(ctx, cfg, params)
-		if res, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
-			sendChatError(sink, req.MessageID, err)
-			return err
-		} else {
-			if res.usage.TotalTokens > 0 {
-				lastHopUsage = res.usage
-			}
-			if !res.streamed && res.finishReason == "length" && res.hasReasoning {
-				sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
-				return ErrTruncatedReasoning
+		reads = assessReads(messages)
+		if reads.status != "failed" {
+			params := a.chatParams(cfg, profile, messages, fit.Tools, len(fit.Tools) > 0, summaryToolChoice, fit.MaxTokens)
+			stream := streamHop(ctx, cfg, params)
+			if res, err := collectStream(req.MessageID, stream, sink, &usage, reads.status == "failed"); err != nil {
+				sendChatError(sink, req.MessageID, err)
+				return err
+			} else {
+				if res.usage.TotalTokens > 0 {
+					lastHopUsage = res.usage
+				}
+				if !res.streamed && res.finishReason == "length" && res.hasReasoning {
+					sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
+					return ErrTruncatedReasoning
+				}
 			}
 		}
 	}
-
-	done := SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"llm"}, Hops: hops, StopReason: stopReason, ContextWindow: contextWindow}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := SSEEvent{
+		Type: EventDone, ID: req.MessageID, Sources: []string{"llm"},
+		ReadStatus: reads.status, AuxiliaryRead: reads.auxiliary,
+		Hops: hops, StopReason: stopReason, ContextWindow: contextWindow,
+	}
+	if reads.status == "failed" {
+		done.Code, done.CodeText = CodeReadFailed, "I could not check the data just now."
+		if reads.declined {
+			done.Code, done.CodeText = CodeReadDeclined, "I left the requested data unchecked because you declined the query."
+		}
+		delta := done.CodeText
+		if preface {
+			delta = "\n\n" + delta
+		}
+		if err := sink.Send(SSEEvent{Type: EventChunk, ID: req.MessageID, Delta: delta}); err != nil {
+			return err
+		}
+	}
 	if usage.TotalTokens > 0 {
 		done.Usage = &usage
 	}
@@ -517,32 +535,26 @@ func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.
 		return messages
 	}
 	const minKeepRunes = 200
-	const suffix = "...[truncated]"
 	out := append([]conversationMessage(nil), messages...)
 	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
 		longest := -1
-		for idx, msg := range out {
-			if msg.Role == "tool" && !msg.IsMeta && len(msg.Content) > minKeepRunes+len(suffix) && (longest == -1 || len(msg.Content) > len(out[longest].Content)) {
-				longest = idx
+		for i, msg := range out {
+			if msg.Role == "tool" && !msg.IsMeta && !msg.IsReplay && utf8.RuneCountInString(msg.Content) > minKeepRunes && (longest < 0 || len(msg.Content) > len(out[longest].Content)) {
+				longest = i
 			}
 		}
-		if longest == -1 {
-			return out
+		if longest < 0 {
+			break
 		}
-		excessTokens := estimatedRequestTokens(out, tools, maxTokens) - contextWindow
-		cutBytes := excessTokens*3 + minKeepRunes
-		nextLen := len(out[longest].Content) - cutBytes
-		if nextLen < minKeepRunes {
-			nextLen = minKeepRunes
+		msg := &out[longest]
+		// The token estimate uses bytes, whereas projection budgets use runes.
+		size := utf8.RuneCountInString(msg.Content)
+		excess := (estimatedRequestTokens(out, tools, maxTokens) - contextWindow) * 3
+		cut := max(1, excess*size/len(msg.Content))
+		msg.reduce(max(minKeepRunes, size-cut))
+		if utf8.RuneCountInString(msg.Content) >= size {
+			break
 		}
-		if nextLen >= len(out[longest].Content) {
-			nextLen = len(out[longest].Content) / 2
-		}
-		nextContent := truncate(out[longest].Content, nextLen) + suffix
-		if len(nextContent) >= len(out[longest].Content) {
-			return out
-		}
-		out[longest].Content = nextContent
 	}
 	return out
 }
@@ -616,91 +628,6 @@ func estimatedRequestTokens(messages []conversationMessage, tools []llmwire.Tool
 		total += maxTokens
 	}
 	return total
-}
-
-// executeToolCall runs a registry tool. Only tools of the current offer are
-// executable; a visible tool that is not loaded gets a hint to load it.
-// step numbers the turn's steps with registry calls from 1; it is stored
-// with the call for replay.
-func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState, trust *WriteTrustTurn) (string, bool, error) {
-	args := json.RawMessage(call.Args)
-	if len(strings.TrimSpace(string(args))) == 0 {
-		args = json.RawMessage(`{}`)
-	}
-	allowedTools := exposure.allowedNames()
-	if !slices.Contains(allowedTools, call.Name) {
-		resultText := exposure.notLoadedMessage(call.Name)
-		event := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText, ToolStep: step, NotExecuted: true}
-		if exposure.replayAllowed(call.Name) {
-			event.ModelArgs, event.ModelResult = args, resultText
-		}
-		if err := sink.Send(event); err != nil {
-			return "", false, err
-		}
-		return resultText, false, fmt.Errorf("tool %q was not available for this turn", call.Name)
-	}
-	replay := exposure.replayAllowed(call.Name)
-	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
-	if replay {
-		callEvent.ModelArgs = args
-	}
-	if err := sink.Send(callEvent); err != nil {
-		return "", false, err
-	}
-	if a.tools == nil {
-		return "", false, fmt.Errorf("tool runtime is not configured")
-	}
-	result, err := a.tools.Execute(ctx, ToolRuntimeRequest{
-		UserID:       req.UserID,
-		SessionID:    req.SessionID,
-		MessageID:    req.MessageID,
-		ToolCallID:   call.ID,
-		ToolName:     call.Name,
-		Args:         args,
-		AllowedTools: allowedTools,
-		EnforceTools: true,
-		IsAdmin:      req.IsAdmin,
-		ChoiceStep:   exposure.choosing,
-		WriteTrust:   trust,
-	}, sink)
-	// The call reached the runtime: whatever it returns, an error included,
-	// can carry third-party text. Mark it before the result goes to the
-	// model and before any later write of this turn is decided.
-	if a.resultHasForeignText(call.Name, args) {
-		trust.MarkForeignContent(ctx)
-	}
-	if result.AskUser {
-		question := result.Question
-		if question == "" {
-			question = "Should I create the missing item first?"
-		}
-		_ = sink.Send(SSEEvent{
-			Type:       EventUserQuestion,
-			ID:         req.MessageID,
-			ToolCallID: call.ID,
-			Tool:       call.Name,
-			Code:       result.QuestionCode,
-			Params:     result.QuestionParams,
-			Question:   question,
-		})
-		return "", true, nil
-	}
-	resultText := result.Summary
-	if resultText == "" {
-		resultText = marshalResult(result.Result)
-	}
-	if err != nil {
-		slog.Warn("agent tool execution failed", "tool", call.Name, "error", err)
-		resultText = safeToolErrorSummary(err)
-	}
-	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: truncate(resultText, 500), ToolStep: step}
-	if replay {
-		resultEvent.ModelResult = condenseForReplay(resultText)
-	}
-	if sendErr := sink.Send(resultEvent); sendErr != nil {
-		return "", false, sendErr
-	}
-	return resultText, false, err
 }
 
 // resultHasForeignText reports whether a registry tool result can carry
@@ -790,25 +717,6 @@ func (a *Agent) publicToolCallArgs(name string, args json.RawMessage) json.RawMe
 		}
 	}
 	return nil
-}
-
-// reportNotExecutedToolCall sends the call and its not_executed result like a
-// regular tool call, so it shows in the chat and in the stored history.
-func (a *Agent) reportNotExecutedToolCall(req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState) error {
-	args := json.RawMessage(call.Args)
-	if len(strings.TrimSpace(string(args))) == 0 {
-		args = json.RawMessage(`{}`)
-	}
-	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
-	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult, ToolStep: step, NotExecuted: true}
-	if exposure.replayAllowed(call.Name) {
-		callEvent.ModelArgs = args
-		resultEvent.ModelResult = notExecutedToolResult
-	}
-	if err := sink.Send(callEvent); err != nil {
-		return err
-	}
-	return sink.Send(resultEvent)
 }
 
 // fitExposedRequest fits a request into the context window. It trims, in
@@ -935,8 +843,12 @@ func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences,
 }
 
 type conversationMessage struct {
-	Role    string
-	Content string
+	tool            string
+	projection      *toolProjection
+	replayIndex     int // pending until first included in a fitted request
+	read, auxiliary bool
+	Role            string
+	Content         string
 	// SystemSuffix is, for the system message, the variable part of the
 	// system prompt; Content is then the fixed part.
 	SystemSuffix    string
@@ -1044,7 +956,44 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 			appendText("user", msg.Content)
 		}
 	}
+	uniqueModelCallIDs(out)
 	return out
+}
+
+// The model pairs results by ID. The stream loop and replay both place
+// results directly after their calls in delivery order. Rename collisions
+// only in the wire copy, leaving execution, confirmations and audit intact.
+func uniqueModelCallIDs(messages []llmwire.ChatMessage) {
+	used := make(map[string]bool)
+	for _, msg := range messages {
+		for _, call := range msg.ToolCalls {
+			used[call.ID] = false // Reserve original IDs, even in later steps.
+		}
+	}
+	next := 0
+	for i, msg := range messages {
+		for j := range msg.ToolCalls {
+			call := &msg.ToolCalls[j]
+			if !used[call.ID] {
+				used[call.ID] = true
+				continue
+			}
+			k := i + 1 + j
+			if k >= len(messages) || messages[k].Role != "tool" || messages[k].ToolCallID != call.ID {
+				continue
+			}
+			for {
+				next++
+				id := fmt.Sprintf("call_%d", next)
+				if _, reserved := used[id]; reserved {
+					continue
+				}
+				used[id] = true
+				call.ID, messages[k].ToolCallID = id, id
+				break
+			}
+		}
+	}
 }
 
 func toLLMToolCalls(calls []pendingToolCall) []llmwire.ChatToolCall {
@@ -1074,6 +1023,10 @@ type collectedStreamResult struct {
 }
 
 func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) (collectedStreamResult, error) {
+	return collectStream(messageID, stream, sink, usage, false)
+}
+
+func collectStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage, suppressText bool) (collectedStreamResult, error) {
 	acc := llmwire.NewToolCallAccumulator(0)
 	visibleContent := strings.Builder{}
 	reasoningContent := strings.Builder{}
@@ -1086,7 +1039,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 	var hopUsage TokenUsage
 
 	emitVisible := func(chunk string) error {
-		if chunk == "" {
+		if suppressText || chunk == "" {
 			return nil
 		}
 		visibleContent.WriteString(chunk)
@@ -1277,10 +1230,9 @@ func compressOldToolResults(messages []conversationMessage) {
 		return
 	}
 	cutoff := boundaries[len(boundaries)-2]
-	const compressedSuffix = "...[compressed]"
-	for idx := 0; idx < cutoff; idx++ {
-		if messages[idx].Role == "tool" && !messages[idx].IsMeta && !messages[idx].IsReplay && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
-			messages[idx].Content = truncate(messages[idx].Content, 400) + compressedSuffix
+	for i := 0; i < cutoff; i++ {
+		if messages[i].Role == "tool" && !messages[i].IsMeta && !messages[i].IsReplay {
+			messages[i].reduce(400)
 		}
 	}
 }

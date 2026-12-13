@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -954,5 +957,183 @@ func TestGetComponentHistoryRoundTripsAttributes(t *testing.T) {
 	got := history[0].Attributes
 	if got["reason"] != "swap" {
 		t.Fatalf("attributes[reason] = %v, want swap", got["reason"])
+	}
+}
+
+func TestMaintenanceIntervalProgress(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	user := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, user, "Bike")
+	component := insertComponentForUsageTest(t, db, gear, "Drive")
+	setComponentMetricUsageForUsageTest(t, db, component, 125, 120, 110, 150, 100, 99)
+	ctx := t.Context()
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE gear_components SET installed_at = now() - interval '2400 hours' WHERE id = $1`, component); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO gear_service_intervals (component_id, name, interval_type, metric_key, interval_value, last_service_metric_value, last_service_at)
+		SELECT $1, name, metric, metric, threshold, baseline, serviced FROM (VALUES
+			('exact', 'distance_m', 100::float8, 25::float8, NULL::timestamptz),
+			('just below', 'moving_time_s', 100, 20.001, NULL),
+			('soon', 'elapsed_time_s', 100, 20, NULL),
+			('not yet', 'elevation_gain_m', 100, 60.001, NULL),
+			('clamped', 'elevation_loss_m', 100, 101, NULL),
+			('activities', 'activity_count', 100, NULL, NULL),
+			('from install', 'elapsed_days', 100, NULL, NULL),
+			('from service', 'elapsed_days', 100, NULL, now() - interval '2160 hours'),
+			('zero', 'distance_m', 0, NULL, NULL),
+			('negative', 'distance_m', -1, NULL, NULL),
+			('invalid', 'distance_m', 'NaN', NULL, NULL),
+			('infinite', 'distance_m', 'Infinity', NULL, NULL)
+		) f(name, metric, threshold, baseline, serviced)`, component); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct {
+		status, unit string
+		value        float64
+	}{
+		"exact": {"overdue", "m", 100}, "just below": {"due_soon", "s", 99.999},
+		"soon": {"due_soon", "s", 90}, "not yet": {"ok", "m", 89.999},
+		"clamped": {"ok", "m", 0}, "activities": {"due_soon", "count", 99},
+		"from install": {"overdue", "days", 100}, "from service": {"due_soon", "days", 90},
+		"zero": {"unknown", "m", 125}, "negative": {"unknown", "m", 125},
+		"invalid": {"unknown", "m", 125}, "infinite": {"unknown", "m", 125},
+	}
+	p, err := GetGearMaintenance(ctx, db.Pool, user, GearMaintenanceFilter{ComponentID: component}, 1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Overdue != 2 || p.DueSoon != 4 || p.Unknown != 4 || p.OK != 2 || p.IntervalsTotal != len(want) || len(p.Components) != 1 {
+		t.Fatalf("unexpected page: %+v", p)
+	}
+	alerts, err := db.GetMaintenanceAlerts(ctx, user)
+	if err != nil || len(alerts) != 6 {
+		t.Fatalf("alerts = %v err = %v", alerts, err)
+	}
+	byID := map[string]bool{}
+	for _, a := range alerts {
+		byID[a.IntervalID] = a.IsOverdue
+	}
+	priority := map[string]int{"overdue": 1, "due_soon": 2, "unknown": 3, "ok": 4}
+	prev := 0
+	for _, r := range p.Components[0].Intervals {
+		name := r["interval_name"].(string)
+		w, ok := want[name]
+		if !ok || r["unit"] != w.unit || r["due_status"] != w.status || priority[w.status] < prev ||
+			math.Abs(r["current_value"].(float64)-w.value) > 0.001 {
+			t.Errorf("unexpected detail %v, want %+v", r, w)
+		}
+		if w.status == "unknown" && (r["threshold_value"] != nil || r["due_ratio"] != nil) {
+			t.Errorf("invalid threshold = %v", r)
+		}
+		overdue, visible := byID[r["interval_id"].(string)]
+		if visible != (w.status == "overdue" || w.status == "due_soon") || overdue != (w.status == "overdue") {
+			t.Errorf("dashboard mismatch for %v", r)
+		}
+		prev = priority[w.status]
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing intervals: %v", want)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE gear_components SET installed_at = NULL, total_distance_m = NULL WHERE id = $1`, component); err != nil {
+		t.Fatal(err)
+	}
+	p, err = GetGearMaintenance(ctx, db.Pool, user, GearMaintenanceFilter{ComponentID: component}, 1, 0, 0)
+	if err != nil || p.Unknown != 6 || p.Overdue != 0 {
+		t.Fatalf("after losing baselines: %+v, %v", p, err)
+	}
+	for _, r := range p.Components[0].Intervals {
+		if (r["interval_name"] == "from install" || r["interval_name"] == "exact") && r["current_value"] != nil {
+			t.Fatalf("missing reading replaced: %v", r)
+		}
+	}
+}
+
+// Compare transport size at a fixed page size. Timing is diagnostic only,
+// as plans and cache state differ across installations.
+func TestMaintenancePageQueryPlan(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t), ReadonlyPool: testdb.OpenReadonly(t)}
+	user := insertTestUser(t, db)
+	smallBytes := 0
+	for _, n := range []int{3, 250} {
+		gear := insertGearForUsageTest(t, db, user, "Test")
+		perComponent := 2
+		if n > 3 {
+			perComponent = 24
+		}
+		for i, q := range []string{
+			`INSERT INTO gear_components (gear_id,name,type,total_distance_m)
+			 SELECT $1,'Test','chain',125 FROM generate_series(1,$2::integer)`,
+			`INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value)
+			 SELECT c.id,'Test','distance_m','distance_m',100 FROM gear_components c
+			 CROSS JOIN generate_series(1,$2::integer) WHERE c.gear_id=$1`,
+			`INSERT INTO gear_service_events (component_id, performed_at)
+			 SELECT c.id,now() FROM gear_components c
+			 CROSS JOIN generate_series(1,$2::integer) WHERE c.gear_id=$1`,
+		} {
+			amount := perComponent
+			if i == 0 {
+				amount = n
+			}
+			if _, err := db.Pool.Exec(ctx, q, gear, amount); err != nil {
+				t.Fatal(err)
+			}
+		}
+		filter := GearMaintenanceFilter{GearID: gear}
+		page, err := GetGearMaintenance(ctx, db.ReadonlyPool, user, filter, 3, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.ComponentsTotal != n || len(page.Components) != 3 || page.IntervalsTotal != page.ComponentsTotal*perComponent {
+			t.Fatalf("unexpected page %+v", page)
+		}
+		for _, c := range page.Components {
+			if len(c.Intervals) != 2 || c.IntervalCount != perComponent || c.ServiceCount != int64(perComponent) {
+				t.Fatalf("unexpected component %+v", c)
+			}
+		}
+		err = withMaintenanceReader(ctx, db.ReadonlyPool, user, func(tx pgx.Tx) error {
+			args := filter.args(user)
+			args["page_limit"], args["page_offset"], args["interval_limit"], args["interval_offset"] = 3, 0, 2, 0
+			var plan []struct {
+				Root struct {
+					Node string  `json:"Node Type"`
+					Rows float64 `json:"Actual Rows"`
+					Hit  int     `json:"Shared Hit Blocks"`
+				} `json:"Plan"`
+				Millis float64 `json:"Execution Time"`
+			}
+			if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+maintenancePageSQL, args).Scan(&plan); err != nil {
+				return err
+			}
+			rows, err := tx.Query(ctx, maintenancePageSQL, args)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			size := 0
+			for rows.Next() {
+				for _, v := range rows.RawValues() {
+					size += len(v)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if len(plan) != 1 || plan[0].Root.Rows != 1 || size == 0 || (smallBytes != 0 && size > smallBytes*2) {
+				t.Fatalf("unexpected plan/transfer: %v, bytes=%d, small=%d", plan, size, smallBytes)
+			}
+			t.Logf("%d components, %d intervals and events: %s, %.0f row, %d hits, %.3f ms, %d bytes",
+				page.ComponentsTotal, page.IntervalsTotal, plan[0].Root.Node, plan[0].Root.Rows, plan[0].Root.Hit, plan[0].Millis, size)
+			smallBytes = size
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -73,6 +73,8 @@ func (db *DB) CompleteAudit(ctx context.Context, tx pgx.Tx, id int64, status str
 		    result_detail = $3::jsonb,
 		    completed_at = now()
 		WHERE id = $1
+		  AND user_id = current_setting('app.current_user_id', true)::uuid
+		  AND result_status = 'pending'
 	`, id, status, detailArg)
 	if err != nil {
 		return err

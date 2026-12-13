@@ -547,24 +547,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type persistedToolCall struct {
-	ID     string          `json:"id,omitempty"`
-	Tool   string          `json:"tool"`
-	Args   json.RawMessage `json:"args,omitempty"`
-	Result string          `json:"result,omitempty"`
-	// Step numbers the turn's steps with tool calls from 1; calls stored
-	// before steps were recorded have none and are never replayed.
-	Step int `json:"step,omitempty"`
-	// ModelArgs and ModelResult are what the model sent and saw (result
-	// condensed to at most 4096 runes). They are replayed in later turns and
-	// are removed from the messages API (see clientToolCalls).
-	ModelArgs   json.RawMessage `json:"model_args,omitempty"`
-	ModelResult string          `json:"model_result,omitempty"`
-	// NotExecuted marks a call that never reached the tool runtime (see
-	// agent.SSEEvent.NotExecuted); the write-trust check skips it. Removed
-	// from the messages API like the replay fields.
-	NotExecuted bool `json:"not_executed,omitempty"`
-}
+type persistedToolCall = agent.StoredToolCall
 
 type persistedLoadedTools struct {
 	Names           []string          `json:"names"`
@@ -575,6 +558,7 @@ type persistedLoadedTools struct {
 }
 
 type persistedConfirmation struct {
+	CallIndex  int    `json:"call_index,omitempty"`
 	ToolCallID string `json:"tool_call_id"`
 	Tool       string `json:"tool"`
 	Summary    string `json:"summary"`
@@ -591,6 +575,8 @@ type persistedConfirmation struct {
 }
 
 type persistedChatMetadata struct {
+	ReadStatus    string                  `json:"read_status,omitempty"`
+	AuxiliaryRead bool                    `json:"auxiliary_read,omitempty"`
 	LoadedTools   *persistedLoadedTools   `json:"loaded_tools,omitempty"`
 	Confirmations []persistedConfirmation `json:"confirmations,omitempty"`
 	Usage         *agent.TokenUsage       `json:"usage,omitempty"`
@@ -610,6 +596,8 @@ type persistedChatMetadata struct {
 }
 
 type chatPersistSnapshot struct {
+	readStatus    string
+	auxiliaryRead bool
 	content       string
 	toolCalls     []persistedToolCall
 	sources       []string
@@ -630,6 +618,7 @@ type chatPersistSnapshot struct {
 // turn has no metadata.
 func (snap chatPersistSnapshot) metadataJSON() []byte {
 	meta := persistedChatMetadata{
+		ReadStatus: snap.readStatus, AuxiliaryRead: snap.auxiliaryRead,
 		LoadedTools:   snap.loadedTools,
 		Confirmations: snap.confirmations,
 		Usage:         snap.usage,
@@ -641,7 +630,7 @@ func (snap chatPersistSnapshot) metadataJSON() []byte {
 		Params:        snap.params,
 		CodeText:      snap.codeText,
 	}
-	if meta.LoadedTools == nil && len(meta.Confirmations) == 0 && meta.Usage == nil && meta.ContextUsage == nil && meta.Hops == 0 && meta.StopReason == "" && meta.ContextWindow == 0 && meta.Code == "" {
+	if meta.LoadedTools == nil && len(meta.Confirmations) == 0 && meta.Usage == nil && meta.ContextUsage == nil && meta.Hops == 0 && meta.StopReason == "" && meta.ContextWindow == 0 && meta.Code == "" && meta.ReadStatus == "" {
 		return nil
 	}
 	raw, _ := json.Marshal(meta)
@@ -649,6 +638,8 @@ func (snap chatPersistSnapshot) metadataJSON() []byte {
 }
 
 type chatPersistSink struct {
+	readStatus    string
+	auxiliaryRead bool
 	agent.SSESink
 	mu               sync.Mutex
 	assistantContent strings.Builder
@@ -712,6 +703,7 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	}
 
 	return chatPersistSnapshot{
+		readStatus: s.readStatus, auxiliaryRead: s.auxiliaryRead,
 		content:       s.assistantContent.String(),
 		toolCalls:     toolCalls,
 		sources:       append([]string(nil), s.sources...),
@@ -729,16 +721,30 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	}
 }
 
-// upsertConfirmation replaces the confirmation with the same tool call ID or
+// upsertConfirmation replaces the confirmation with the same call index or
 // appends entry. Callers hold s.mu.
 func (s *chatPersistSink) upsertConfirmation(entry persistedConfirmation) {
 	for i := range s.confirmations {
-		if s.confirmations[i].ToolCallID == entry.ToolCallID && entry.ToolCallID != "" {
+		if entry.CallIndex > 0 && s.confirmations[i].CallIndex == entry.CallIndex {
 			s.confirmations[i] = entry
 			return
 		}
 	}
 	s.confirmations = append(s.confirmations, entry)
+}
+
+// StoreModelResult records the first fitted projection without sending it
+// over SSE or replacing the independent card preview.
+func (s *chatPersistSink) StoreModelResult(callIndex int, result string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.toolCalls {
+		call := &s.toolCalls[i]
+		if callIndex > 0 && call.CallIndex == callIndex && len(call.ModelArgs) > 0 && call.ModelResult == "" {
+			call.ModelResult = result
+			return
+		}
+	}
 }
 
 func (s *chatPersistSink) Send(event agent.SSEEvent) error {
@@ -756,71 +762,15 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			PreselectedFrom: maps.Clone(event.PreselectedFrom),
 			Evicted:         append([]string(nil), event.Evicted...),
 		}
-	case agent.EventToolCall:
-		var argsCopy json.RawMessage
-		if len(event.Args) > 0 {
-			argsCopy = append(json.RawMessage(nil), event.Args...)
-		}
-		s.toolCalls = append(s.toolCalls, persistedToolCall{
-			ID:        event.ToolCallID,
-			Tool:      event.Tool,
-			Args:      argsCopy,
-			Step:      event.ToolStep,
-			ModelArgs: append(json.RawMessage(nil), event.ModelArgs...),
-		})
-	case agent.EventToolResult:
-		summary := sanitizePersistedToolSummary(event.Summary)
-		modelResult := ""
-		if event.ModelResult != "" {
-			modelResult = sanitizePersistedToolSummary(event.ModelResult)
-		}
-		updated := false
-		if event.ToolCallID != "" {
-			for i := len(s.toolCalls) - 1; i >= 0; i-- {
-				if s.toolCalls[i].ID == event.ToolCallID {
-					// A not-executed result only completes its own call event;
-					// it never relabels a call that has a result (a reused
-					// call ID), which is stored as a new entry instead.
-					if event.NotExecuted && (s.toolCalls[i].Tool != event.Tool || s.toolCalls[i].Result != "") {
-						break
-					}
-					s.toolCalls[i].Result = summary
-					s.toolCalls[i].ModelResult = modelResult
-					s.toolCalls[i].NotExecuted = event.NotExecuted
-					updated = true
-					break
-				}
-			}
-		} else {
-			// Matched by name only, the call cannot be tied to this result
-			// for sure, so it is never marked as not executed.
-			for i := len(s.toolCalls) - 1; i >= 0; i-- {
-				if s.toolCalls[i].Tool == event.Tool && s.toolCalls[i].Result == "" {
-					s.toolCalls[i].Result = summary
-					s.toolCalls[i].ModelResult = modelResult
-					updated = true
-					break
-				}
-			}
-		}
-		if !updated {
-			// Upsert for unplanned tool calls that emit EventToolResult without prior EventToolCall.
-			s.toolCalls = append(s.toolCalls, persistedToolCall{
-				ID:          event.ToolCallID,
-				Tool:        event.Tool,
-				Result:      summary,
-				Step:        event.ToolStep,
-				ModelArgs:   append(json.RawMessage(nil), event.ModelArgs...),
-				ModelResult: modelResult,
-				NotExecuted: event.NotExecuted,
-			})
-		}
+	case agent.EventToolCall, agent.EventToolResult:
+		s.toolCalls = agent.StoreToolEvent(s.toolCalls, event)
 	case agent.EventToolConfirmRequest:
 		expiresISO := ""
 		if event.ExpiresAt != nil && !event.ExpiresAt.IsZero() {
 			expiresISO = event.ExpiresAt.UTC().Format(time.RFC3339)
 		}
 		s.upsertConfirmation(persistedConfirmation{
+			CallIndex:     event.CallIndex,
 			ToolCallID:    event.ToolCallID,
 			Tool:          event.Tool,
 			Summary:       event.Summary,
@@ -831,6 +781,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		})
 	case agent.EventToolAutoConfirmed:
 		s.upsertConfirmation(persistedConfirmation{
+			CallIndex:     event.CallIndex,
 			ToolCallID:    event.ToolCallID,
 			Tool:          event.Tool,
 			Summary:       event.Summary,
@@ -842,7 +793,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 	case agent.EventToolConfirmed:
 		updated := false
 		for i := len(s.confirmations) - 1; i >= 0; i-- {
-			if s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
+			if s.confirmations[i].Status == "pending" && s.confirmations[i].CallIndex == event.CallIndex && s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
 				s.confirmations[i].Status = "confirmed"
 				s.confirmations[i].Reason = ""
 				updated = true
@@ -851,6 +802,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		}
 		if !updated && (event.ToolCallID != "" || event.Tool != "") {
 			s.confirmations = append(s.confirmations, persistedConfirmation{
+				CallIndex:  event.CallIndex,
 				ToolCallID: event.ToolCallID,
 				Tool:       event.Tool,
 				Status:     "confirmed",
@@ -863,7 +815,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		}
 		updated := false
 		for i := len(s.confirmations) - 1; i >= 0; i-- {
-			if s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
+			if s.confirmations[i].Status == "pending" && s.confirmations[i].CallIndex == event.CallIndex && s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
 				s.confirmations[i].Status = status
 				s.confirmations[i].Reason = event.Reason
 				updated = true
@@ -872,6 +824,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		}
 		if !updated && (event.ToolCallID != "" || event.Tool != "") {
 			s.confirmations = append(s.confirmations, persistedConfirmation{
+				CallIndex:  event.CallIndex,
 				ToolCallID: event.ToolCallID,
 				Tool:       event.Tool,
 				Status:     status,
@@ -893,6 +846,8 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		}
 	case agent.EventDone:
 		s.doneSent = true
+		s.readStatus, s.auxiliaryRead = event.ReadStatus, event.AuxiliaryRead
+		s.code, s.codeText = event.Code, event.CodeText
 		s.sources = append([]string(nil), event.Sources...)
 		s.hops = event.Hops
 		s.stopReason = event.StopReason
@@ -924,37 +879,6 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 	s.mu.Unlock()
 
 	return s.SSESink.Send(event)
-}
-
-func truncatePersistRunes(value string, max int) string {
-	if max <= 0 || utf8.RuneCountInString(value) <= max {
-		return value
-	}
-	count := 0
-	for idx := range value {
-		if count == max {
-			return value[:idx]
-		}
-		count++
-	}
-	return value
-}
-
-func sanitizePersistedToolSummary(value string) string {
-	trimmed := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmed, "Error:") {
-		lower := strings.ToLower(trimmed)
-		switch {
-		case strings.Contains(lower, "sqlstate"),
-			strings.Contains(lower, "pgx"),
-			strings.Contains(lower, "dial tcp"),
-			strings.Contains(lower, "connection refused"),
-			strings.Contains(lower, "pq:"),
-			strings.Contains(lower, "stack"):
-			return "Error: tool execution failed"
-		}
-	}
-	return truncatePersistRunes(value, 4096)
 }
 
 // chatUserLocale returns the user's interface language for the chat prompt,
@@ -1064,23 +988,7 @@ func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
 	if err := json.Unmarshal(raw, &calls); err != nil {
 		return nil
 	}
-	byStep := map[int][]agent.HistoryToolCall{}
-	steps := []int{}
-	for _, call := range calls {
-		if call.Step <= 0 || call.Tool == "" {
-			continue
-		}
-		if _, seen := byStep[call.Step]; !seen {
-			steps = append(steps, call.Step)
-		}
-		byStep[call.Step] = append(byStep[call.Step], agent.HistoryToolCall{Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult, NotExecuted: call.NotExecuted})
-	}
-	slices.Sort(steps)
-	out := make([][]agent.HistoryToolCall, 0, len(steps))
-	for _, step := range steps {
-		out = append(out, byStep[step])
-	}
-	return out
+	return agent.StoredToolSteps(calls)
 }
 
 // clientToolCalls removes the fields kept only for replay and the

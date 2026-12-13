@@ -22,7 +22,7 @@ type ToolCallAccumulator struct {
 	maxSlots int
 	slots    []*AccumulatedToolCall
 	byIndex  map[int64]*AccumulatedToolCall
-	byID     map[string]*AccumulatedToolCall
+	byID     map[callKey]*AccumulatedToolCall
 }
 
 // NewToolCallAccumulator creates a new accumulator. When maxSlots > 0, adding
@@ -31,7 +31,7 @@ func NewToolCallAccumulator(maxSlots int) *ToolCallAccumulator {
 	return &ToolCallAccumulator{
 		maxSlots: maxSlots,
 		byIndex:  make(map[int64]*AccumulatedToolCall),
-		byID:     make(map[string]*AccumulatedToolCall),
+		byID:     make(map[callKey]*AccumulatedToolCall),
 	}
 }
 
@@ -61,15 +61,21 @@ func (a *ToolCallAccumulator) Add(tc ToolCallDelta) error {
 	return nil
 }
 
+// IDs may be reused at separate positions in the same response.
+type callKey struct {
+	index int64
+	id    string
+}
+
 func (a *ToolCallAccumulator) resolveSlot(tc ToolCallDelta) (*AccumulatedToolCall, error) {
 	if tc.ID != "" {
-		if existing := a.byID[tc.ID]; existing != nil {
+		if existing := a.byID[callKey{tc.Index, tc.ID}]; existing != nil {
 			a.byIndex[tc.Index] = existing
 			return existing, nil
 		}
 		if existing := a.byIndex[tc.Index]; existing != nil && existing.ID == "" {
 			existing.ID = tc.ID
-			a.byID[tc.ID] = existing
+			a.byID[callKey{tc.Index, tc.ID}] = existing
 			return existing, nil
 		}
 		if a.maxSlots > 0 && len(a.slots) >= a.maxSlots {
@@ -78,7 +84,7 @@ func (a *ToolCallAccumulator) resolveSlot(tc ToolCallDelta) (*AccumulatedToolCal
 		entry := &AccumulatedToolCall{Index: tc.Index, ID: tc.ID}
 		a.slots = append(a.slots, entry)
 		a.byIndex[tc.Index] = entry
-		a.byID[tc.ID] = entry
+		a.byID[callKey{tc.Index, tc.ID}] = entry
 		return entry, nil
 	}
 	if existing := a.byIndex[tc.Index]; existing != nil {

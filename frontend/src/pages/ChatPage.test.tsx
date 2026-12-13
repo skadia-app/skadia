@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatPage from './ChatPage'
 import { ToastContainer } from '@/components/Toast'
@@ -121,6 +121,326 @@ describe('ChatPage', () => {
     vi.mocked(listSessions).mockResolvedValue(sessions)
     vi.mocked(getMessages).mockResolvedValue([])
     vi.mocked(getChatWriteTrust).mockRejectedValue(new Error('not needed'))
+  })
+
+  const reply = {
+    id: 'm-assistant',
+    session_id: 'session-1',
+    role: 'assistant',
+    created_at: '2026-12-01T10:00:00Z',
+  } as const
+
+  it('keeps both failed checks and translates only the exact closing text live and after reload', async () => {
+    const code_text = 'I could not check the data just now.'
+    // A preface with unfinished Markdown must not swallow the fixed reply.
+    const preface = 'Ich schaue nach.\n\n~~~'
+    const metadata = { code: 'read_failed', code_text, read_status: 'failed', stop_reason: 'hop_limit' } as const
+    const base = { tool: 'run_sql', tool_call_id: 'same' }
+    const first = { call_index: 1, outcome: 'failed', reason_code: 'sql_field' } as const
+    const second = { call_index: 2, outcome: 'failed', reason_code: 'sql_source' } as const
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.chunk', delta: preface },
+          { type: 'chat.tool_call', ...base, call_index: 1 },
+          { type: 'chat.tool_result', ...base, ...first, summary: 'technical detail' },
+          {
+            type: 'chat.tool_result',
+            ...base,
+            ...second,
+            summary: 'other technical detail',
+            model_result: 'hidden data',
+          },
+          { type: 'chat.chunk', delta: '\n\n' + code_text },
+          { type: 'chat.done', ...metadata },
+        ]),
+      ),
+    )
+    async function check() {
+      const failure = await screen.findByText('Ich konnte die Daten gerade nicht prüfen.')
+      expect(failure.closest('code')).toBeNull()
+      expect(screen.getByText('Ich schaue nach.')).toBeInTheDocument()
+      expect(screen.queryByText(code_text)).not.toBeInTheDocument()
+      expect(screen.getByText(/möglicherweise unvollständig/)).toBeInTheDocument()
+      const cards = screen.getAllByRole('button', { name: /run_sql.*Fehlgeschlagen/ })
+      expect(cards).toHaveLength(2)
+      fireEvent.click(cards[0])
+      expect(screen.getByText(/ungültiges Feld/)).toBeInTheDocument()
+      expect(screen.queryByText(/Datenquelle ist unbekannt/)).not.toBeInTheDocument()
+      fireEvent.click(cards[1])
+      expect(screen.getByText(/Datenquelle ist unbekannt/)).toBeInTheDocument()
+      expect(screen.queryByText(/technical detail|hidden data/)).not.toBeInTheDocument()
+    }
+    const live = renderPage()
+    await sendMessage()
+    await check()
+    live.unmount()
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        ...reply,
+        content: preface + '\n\n' + code_text,
+        metadata,
+        tool_calls: [
+          { tool: base.tool, id: base.tool_call_id, ...first, result: 'technical detail' },
+          { tool: base.tool, id: base.tool_call_id, ...second, result: 'other technical detail' },
+        ],
+      },
+    ])
+    renderPage()
+    await check()
+  })
+
+  it('shows a corrected read beside a failed attempt and distinguishes counts from limited details', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tool_result', call_index: 1, tool: 'run_sql', outcome: 'failed', reason_code: 'sql_catalog' },
+          {
+            type: 'chat.tool_result',
+            call_index: 2,
+            tool: 'gear_component_detail',
+            outcome: 'succeeded',
+            coverage: 'unknown',
+            summary: '[]',
+          },
+          {
+            type: 'chat.tool_result',
+            call_index: 3,
+            tool: 'query_gear_maintenance',
+            outcome: 'succeeded',
+            coverage: 'complete',
+            details_limited: true,
+            summary: '{"summary":{"overdue":2},"id":9007199254740993}',
+          },
+          { type: 'chat.chunk', delta: 'Zwei Intervalle sind fällig.' },
+          { type: 'chat.done', read_status: 'mixed' },
+        ]),
+      ),
+    )
+    renderPage()
+    await sendMessage()
+    expect(await screen.findByText('Nicht alle Abfragen waren erfolgreich.')).toBeInTheDocument()
+    expect(screen.getByText('Zwei Intervalle sind fällig.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /run_sql.*Fehlgeschlagen/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /gear_component_detail.*Ausgeführt/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /query_gear_maintenance.*Ausgeführt.*Details gekürzt/ }))
+    expect(screen.getByText('Vollständige Zählung für die Abfrage.')).toBeInTheDocument()
+    expect(screen.getByText(/9007199254740993/)).toBeInTheDocument()
+  })
+
+  it('keeps decisions on the correct calls without treating approvals as execution', async () => {
+    const stream = createDeferredSSE()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => stream.response),
+    )
+    const first = { tool: 'rename_activity', tool_call_id: 'same', call_index: 1 }
+    const second = { ...first, call_index: 2 }
+    const third = { ...first, call_index: 3 }
+    const manual = { ...first, summary: 'First request' }
+    const automatic = { ...second, summary: 'Second request' }
+    const live = renderPage()
+    await sendMessage()
+    stream.emit({ type: 'chat.tool_call', ...first })
+    expect(await screen.findByRole('button', { name: /rename_activity.*Läuft/ })).toBeInTheDocument()
+    stream.emit({
+      type: 'chat.tool_confirm_request',
+      ...manual,
+      expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+    })
+    expect(await screen.findByRole('button', { name: /rename_activity.*Wartet auf Bestätigung/ })).toBeInTheDocument()
+    stream.emit({ type: 'chat.tool_confirmed', ...first })
+    expect(await screen.findByText('Bestätigt')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ausgeführt/ })).not.toBeInTheDocument()
+    stream.emit({ type: 'chat.tool_result', ...first, outcome: 'failed' })
+    stream.emit({ type: 'chat.tool_call', ...second })
+    stream.emit({ type: 'chat.tool_auto_confirmed', ...automatic, confirmation_source: 'auto_single' })
+    stream.emit({ type: 'chat.tool_result', ...second, outcome: 'succeeded' })
+    stream.emit({ type: 'chat.tool_result', ...third, outcome: 'succeeded', source: 'prior_action' })
+    stream.emit({ type: 'chat.done', read_status: 'none' })
+    stream.close()
+    async function check() {
+      expect(await screen.findByText('Kein neuer Datenabruf')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /rename_activity.*Fehlgeschlagen/ })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /rename_activity.*Frühere Aktion.*Ausgeführt/ })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: /rename_activity.*Ausgeführt/ })).toHaveLength(2)
+      expect(screen.getByText('Bestätigt')).toBeInTheDocument()
+      expect(screen.getByText(/Automatisch bestätigt/)).toBeInTheDocument()
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      const [manualCall, automaticCall] = screen.getAllByRole('group', { name: 'rename_activity' })
+      expect(within(manualCall).getByText('First request')).toBeInTheDocument()
+      expect(within(manualCall).getByRole('button', { name: /Fehlgeschlagen/ })).toBeInTheDocument()
+      expect(within(automaticCall).getByText('Second request')).toBeInTheDocument()
+      expect(within(automaticCall).getByRole('button', { name: /Ausgeführt/ })).toBeInTheDocument()
+    }
+    await check()
+    live.unmount()
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        ...reply,
+        content: '',
+        tool_calls: [
+          { id: first.tool_call_id, tool: first.tool, call_index: 1, outcome: 'failed' },
+          { id: first.tool_call_id, tool: first.tool, call_index: 2, outcome: 'succeeded' },
+          { id: first.tool_call_id, tool: first.tool, call_index: 3, outcome: 'succeeded', source: 'prior_action' },
+        ],
+        metadata: {
+          read_status: 'none',
+          confirmations: [
+            { ...manual, status: 'confirmed' },
+            { ...automatic, status: 'confirmed', source: 'auto_single' },
+          ],
+        },
+      },
+    ])
+    renderPage()
+    await check()
+  })
+
+  it('keeps a preview separate from a declined external read', async () => {
+    const read = { tool: 'geocode_place', tool_call_id: 'lookup', call_index: 2 }
+    const code_text = 'I left the requested data unchecked because you declined the query.'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_result',
+            call_index: 1,
+            tool: 'preview',
+            preview_only: true,
+            outcome: 'succeeded',
+            summary: 'planned change',
+          },
+          { type: 'chat.tool_call', ...read },
+          { type: 'chat.tool_confirm_request', ...read, summary: 'Lookup?' },
+          { type: 'chat.tool_declined', ...read, reason: 'user' },
+          { type: 'chat.tool_result', ...read, outcome: 'declined', reason_code: 'declined' },
+          { type: 'chat.chunk', delta: code_text },
+          { type: 'chat.done', read_status: 'failed', code: 'read_declined', code_text },
+        ]),
+      ),
+    )
+    renderPage()
+    await sendMessage()
+    expect(await screen.findByText(/Du hast die Abfrage abgelehnt/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /geocode_place.*Abgelehnt/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /preview.*Vorschau/ }))
+    expect(screen.getByText('planned change')).toBeInTheDocument()
+    expect(screen.queryByText(code_text)).not.toBeInTheDocument()
+  })
+
+  it('preserves the preface and appends the translated runtime question once', async () => {
+    const question = 'Create item?'
+    const metadata = { code: 'create_missing_object', params: { object: 'tag' } }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.chunk', delta: 'Ein Eintrag fehlt.' },
+          { type: 'chat.user_question', question, ...metadata },
+        ]),
+      ),
+    )
+    async function check() {
+      const text = await screen.findByText('Ein Eintrag fehlt.')
+      const prompt = screen.getByText('Dieser Eintrag (Tag) existiert noch nicht. Soll ich ihn anlegen?')
+      expect(text.nextElementSibling).toBe(prompt)
+      expect(screen.queryByText(question)).not.toBeInTheDocument()
+    }
+    const live = renderPage()
+    await sendMessage()
+    await check()
+    live.unmount()
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      { ...reply, content: 'Ein Eintrag fehlt.\n\n' + question, metadata: { ...metadata, code_text: question } },
+    ])
+    renderPage()
+    await check()
+  })
+
+  it('leaves old histories and non-matching or absent suffixes untouched', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        ...reply,
+        content: 'Old reply',
+        tool_calls: [
+          { tool: 'run_sql', id: 'same', result: '{"outcome":"succeeded"}' },
+          { tool: 'run_sql', id: 'same', result: '[]' },
+        ],
+      },
+      {
+        ...reply,
+        id: 'm2',
+        content: 'Keep this text.',
+        metadata: { code: 'read_failed', code_text: 'Different text.' },
+      },
+      { ...reply, id: 'm3', content: 'Keep this too.', metadata: { code: 'read_failed' } },
+    ])
+    renderPage()
+    expect(await screen.findByText('Old reply')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'run_sql' })).toHaveLength(2)
+    expect(screen.getByText('Keep this text.')).toBeInTheDocument()
+    expect(screen.getByText('Keep this too.')).toBeInTheDocument()
+    expect(screen.queryByText('Kein neuer Datenabruf')).not.toBeInTheDocument()
+  })
+
+  it('shows auxiliary reads without a global success claim', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tool_result', tool: 'find_gear', call_index: 1, outcome: 'succeeded', summary: '[]' },
+          { type: 'chat.done', read_status: 'none', auxiliary_read: true },
+        ]),
+      ),
+    )
+    renderPage()
+    await sendMessage()
+    expect(await screen.findByText('Nur Hilfsabfragen')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /find_gear.*Ausgeführt/ })).toBeInTheDocument()
+  })
+
+  it('closes a pending approval when the stream ends without an outcome', async () => {
+    const call = { call_index: 1, tool_call_id: 'pending', tool: 'rename_activity' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tool_call', ...call },
+          {
+            type: 'chat.tool_confirm_request',
+            ...call,
+            summary: 'Rename?',
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+          },
+        ]),
+      ),
+    )
+    renderPage()
+    await sendMessage()
+    expect(await screen.findByText('Der Vorgang wurde abgebrochen.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /rename_activity.*Ausgang unbekannt/ })).toBeInTheDocument()
+  })
+
+  it('leaves a call interrupted by a provider error unresolved', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.tool_call', call_index: 1, tool: 'run_sql' },
+          { type: 'chat.error', code: 'rate_limited', error: 'Rate limited' },
+        ]),
+      ),
+    )
+    renderPage()
+    await sendMessage()
+    expect(await screen.findByText('(Fehler)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /run_sql.*Ausgang unbekannt/ })).toBeInTheDocument()
+    expect(screen.queryByText('Ich konnte die Daten gerade nicht prüfen.')).not.toBeInTheDocument()
   })
 
   it('renders chat.user_question and finishes the streaming state', async () => {

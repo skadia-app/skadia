@@ -14,7 +14,9 @@ package eval
 //
 // Options: SKADIA_CHAT_LIVE_REPORT (required, output path),
 // SKADIA_CHAT_LIVE_CONTEXT_WINDOW, SKADIA_CHAT_LIVE_PROFILES (comma list,
-// default auto), SKADIA_CHAT_LIVE_SCENARIOS, SKADIA_CHAT_LIVE_LANGS,
+// default auto), SKADIA_CHAT_LIVE_SCENARIOS (default S1–S9 reachability,
+// select M1,M2,M3 for task checks and manual answer review; never mix
+// scoring versions), SKADIA_CHAT_LIVE_LANGS,
 // SKADIA_CHAT_LIVE_REPEAT (default 1), SKADIA_CHAT_LIVE_MIN_INTERVAL
 // (pause between model calls, e.g. 4s), SKADIA_CHAT_LIVE_TURN_TIMEOUT
 // (default 5m), SKADIA_CHAT_LIVE_ALLOWED_ENDPOINTS (LLM_ALLOWED_ENDPOINTS
@@ -32,6 +34,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
@@ -48,6 +51,10 @@ import (
 )
 
 type liveReport struct {
+	SuiteVersion int `json:"suite_version"`
+	// Model is the requested model. The stream currently does not report
+	// the serving model. Keep the distinction explicit even on success.
+	ReportedModel *string                    `json:"reported_model"`
 	Label         string                     `json:"label,omitempty"`
 	Model         string                     `json:"model"`
 	Backend       string                     `json:"backend"`
@@ -66,11 +73,13 @@ type liveReport struct {
 }
 
 type rate struct {
-	Turns           int     `json:"turns"`
-	TurnsPassed     int     `json:"turns_passed"`
-	TurnRate        float64 `json:"turn_rate"`
-	Scenarios       int     `json:"scenarios"`
-	ScenariosPassed int     `json:"scenarios_passed"`
+	TechnicalFailures int     `json:"technical_failures"`
+	UnratedAnswers    int     `json:"unrated_answers"`
+	Turns             int     `json:"turns"`
+	TurnsPassed       int     `json:"turns_passed"`
+	TurnRate          float64 `json:"turn_rate"`
+	Scenarios         int     `json:"scenarios"`
+	ScenariosPassed   int     `json:"scenarios_passed"`
 }
 
 func summarizeRuns(runs []scenarioOutcome) map[string]map[string]rate {
@@ -83,6 +92,12 @@ func summarizeRuns(runs []scenarioOutcome) map[string]map[string]rate {
 		}
 		for _, turn := range run.Turns {
 			r.Turns++
+			if turn.Error != "" {
+				r.TechnicalFailures++
+			}
+			if turn.AnswerReview == "unrated" {
+				r.UnratedAnswers++
+			}
 			if turn.Passed {
 				r.TurnsPassed++
 			}
@@ -332,11 +347,44 @@ func liveStreamFunc(pacer *livePacer) agent.ChatStreamFunc {
 		// The resolver maps loopback hosts to the container host name; the
 		// test runs on the host itself.
 		base := strings.Replace(cfg.BaseURL, "host.containers.internal", "127.0.0.1", 1)
-		client, err := llmwire.NewProviderClient(cfg.BackendType, base, cfg.APIKey, httpClient)
+		client, err := llmwire.NewProviderClient(cfg.BackendType, base, cfg.APIKey, httpClient, llmwire.Policy{
+			Evaluation: true, ReasoningEffort: cfg.ReasoningEffort,
+		})
 		if err != nil {
 			return &sliceStream{err: err}
 		}
 		return &pacedStream{inner: client.Stream(ctx, params), pacer: pacer}
+	}
+}
+
+func TestConversationStreamCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name, end, wantError string
+	}{
+		{"interrupted after text", "", "invalid_response"},
+		{"complete", "data: [DONE]\n\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Hello"}}]}`, "\n\n", tc.end)
+			}))
+			defer server.Close()
+			pacer := &livePacer{}
+			stream := liveStreamFunc(pacer)(t.Context(), agent.LLMConfig{
+				BackendType: model.LLMBackendOpenAI, BaseURL: server.URL,
+			}, llmwire.ChatRequest{
+				Model: "fixture", Messages: []llmwire.ChatMessage{{Role: "user", Content: "Hello"}},
+			})
+			var answer strings.Builder
+			for stream.Next() {
+				answer.WriteString(stream.Current().Delta)
+			}
+			err := stream.Err()
+			if answer.String() != "Hello" || (err != nil) != (tc.wantError != "") || pacer.lastError != tc.wantError {
+				t.Fatalf("answer=%q err=%v recorded=%q", answer.String(), err, pacer.lastError)
+			}
+		})
 	}
 }
 
@@ -352,8 +400,8 @@ func writeLiveReport(t *testing.T, path string, report *liveReport) {
 	}
 }
 
-// TestConversationRescoreReport re-scores a stored live report with the
-// current scorer so reports from different runs are compared on equal terms.
+// TestConversationRescoreReport re-scores a stored live report with its own
+// suite version. Compare runs only within the same suite.
 // Set SKADIA_CHAT_RESCORE=<report path>; the result is written next to it
 // with the suffix .rescored.json.
 func TestConversationRescoreReport(t *testing.T) {
@@ -369,7 +417,22 @@ func TestConversationRescoreReport(t *testing.T) {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		t.Fatalf("parse report: %v", err)
 	}
-	suite := loadConversationSuite(t)
+	rescoreReport(t, &report)
+	writeLiveReport(t, strings.TrimSuffix(path, ".json")+".rescored.json", &report)
+	summary := report.Summary
+	for _, group := range []string{"all", "language", "scenario"} {
+		for key, r := range summary[group] {
+			t.Logf("%s %s: turns %d/%d (%.2f), scenarios %d/%d", group, key, r.TurnsPassed, r.Turns, r.TurnRate, r.ScenariosPassed, r.Scenarios)
+		}
+	}
+}
+
+func rescoreReport(t *testing.T, report *liveReport) {
+	t.Helper()
+	if report.SuiteVersion == 0 {
+		report.SuiteVersion = 1
+	}
+	suite := loadSuiteVersion(t, report.SuiteVersion)
 	scenarios := map[string]conversationScenario{}
 	for _, scenario := range suite.Scenarios {
 		scenarios[scenario.ID] = scenario
@@ -383,18 +446,37 @@ func TestConversationRescoreReport(t *testing.T) {
 		run.Passed = true
 		for turnIdx := range run.Turns {
 			turn := &run.Turns[turnIdx]
+			if turn.Turn < 0 || turn.Turn >= len(scenario.Turns) {
+				t.Fatalf("unknown turn %d in scenario %s", turn.Turn, run.Scenario)
+			}
 			turn.Passed, turn.Failures = scoreTurn(scenario.Turns[turn.Turn].Expect, run.Language, *turn)
 			if !turn.Passed {
 				run.Passed = false
 			}
 		}
 	}
-	writeLiveReport(t, strings.TrimSuffix(path, ".json")+".rescored.json", &report)
-	summary := report.Summary
-	for _, group := range []string{"all", "language", "scenario"} {
-		for key, r := range summary[group] {
-			t.Logf("%s %s: turns %d/%d (%.2f), scenarios %d/%d", group, key, r.TurnsPassed, r.Turns, r.TurnRate, r.ScenariosPassed, r.Scenarios)
-		}
+}
+
+func TestVersionedConversationReports(t *testing.T) {
+	// Old reports contain neither a suite number nor execution results.
+	// Admission of these two calls earned the original reachability point.
+	const old = `{"runs":[{"scenario":"S5","language":"en","turns":[{"turn":0,
+ "answer":"Here is the summary for you.",
+ "calls":[{"tool":"update_gear_component_status","admitted":true},
+ {"tool":"update_gear_component_status","admitted":true}]}]}]}`
+	var report liveReport
+	if err := json.Unmarshal([]byte(old), &report); err != nil {
+		t.Fatal(err)
+	}
+	rescoreReport(t, &report)
+	if report.SuiteVersion != 1 || !report.Runs[0].Passed {
+		t.Fatalf("legacy score changed: %+v", report)
+	}
+	report.SuiteVersion = 2
+	report.Runs[0].Scenario = "M2"
+	rescoreReport(t, &report)
+	if report.Runs[0].Passed {
+		t.Fatal("admission alone earned execution credit")
 	}
 }
 
@@ -456,11 +538,21 @@ func TestConversationLive(t *testing.T) {
 	pacer := &livePacer{interval: envDuration(t, "SKADIA_CHAT_LIVE_MIN_INTERVAL", 0)}
 	turnTimeout := envDuration(t, "SKADIA_CHAT_LIVE_TURN_TIMEOUT", 5*time.Minute)
 
-	suite := loadConversationSuite(t)
+	version := 1
+	if len(scenarioFilter) > 0 && strings.HasPrefix(scenarioFilter[0], "M") {
+		version = 2
+	}
+	suite := loadSuiteVersion(t, version)
+	for _, id := range scenarioFilter {
+		if !slices.ContainsFunc(suite.Scenarios, func(s conversationScenario) bool { return s.ID == id }) {
+			t.Fatalf("unknown scenario %q for suite v%d", id, version)
+		}
+	}
 	reg := newFixtureRegistry()
 	skills := loadHarnessSkills(t)
 	stream := liveStreamFunc(pacer)
 	report := &liveReport{
+		SuiteVersion:  suite.Version,
 		Label:         os.Getenv("SKADIA_CHAT_LIVE_LABEL"),
 		Model:         conn.ModelName,
 		Backend:       conn.BackendType,
@@ -484,7 +576,7 @@ run:
 						Profile:    profile,
 						Prefs:      scenarioPrefs(reg, scenario),
 						Skills:     skills,
-						Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),
+						Runtime:    suiteRuntime(reg, suite, scenario),
 						StreamFor: func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {
 							return stream, nil
 						},
