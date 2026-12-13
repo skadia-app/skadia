@@ -91,11 +91,11 @@ required-checks list, otherwise a passing-by-default check blocks nothing.
    `frontend/src/lib/test.ts` with a `sk-ant-api03-` + 60 random
    alphanumerics). Expected: workflow goes red without printing the raw token.
 2. **`CodeQL / Analyze (go)`** (`build-mode: manual`) — verify after
-   the first run that the manual Go build step indexed all Go modules
-   (`services/api` and `scripts/lift_fixture_promote`) rather than
-   silently producing an empty database. Open `Security tab → Code
-   scanning` and confirm Go files were scanned and findings appear as
-   expected on the `security-and-quality` query suite.
+   the first run that the manual Go build step indexed the Go module
+   (`services/api`) rather than silently producing an empty database.
+   Open `Security tab → Code scanning` and confirm Go files were scanned
+   and findings appear as expected on the `security-and-quality` query
+   suite.
 
 After both verifications pass, add the checks to the required list.
 
