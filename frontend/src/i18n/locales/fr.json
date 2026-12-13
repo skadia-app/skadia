@@ -7653,6 +7653,8 @@
       "result": "Résultat"
     },
     "codes": {
+      "read_failed": "Je n’ai pas pu vérifier les données pour le moment.",
+      "read_declined": "Tu as refusé la requête. Je n’ai donc pas vérifié les données.",
       "analyze": "Analyse de la question",
       "reasoning": "Réflexion en cours",
       "hop": "Étape {{n}}/{{max}}",

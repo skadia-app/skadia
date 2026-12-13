@@ -80,7 +80,7 @@ func TestGearStatusOutcomes(t *testing.T) {
 			for i, step := range scenario.Turns[0].Script {
 				runtime.modelCall = i + 1
 				call := step[0]
-				_, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{ToolName: call.Tool, Args: call.Args}, sink)
+				_, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{ToolName: call.Tool, Args: call.Args, ToolCallID: fmt.Sprintf("call-%d", i)}, sink)
 				if (err != nil) != (tc.fail && call.Tool == statusTool) {
 					t.Fatalf("%s: %v", call.Tool, err)
 				}
@@ -103,12 +103,20 @@ func TestGearStatusOutcomes(t *testing.T) {
 			if tc.outcome != "succeeded" {
 				return
 			}
+			duplicate := calls[1]
+			duplicate.ToolCallID = calls[2].ToolCallID
+			reused := calls[2]
+			reused.ToolCallID = calls[1].ToolCallID
+			prior := calls[2]
+			prior.Source = agent.SourcePriorAction
 			wrong := calls[2]
 			wrong.Result = calls[1].Result
 			batched := calls[1]
 			batched.ModelCall = calls[0].ModelCall
 			for name, invalid := range map[string][]recordedToolCall{
-				"duplicate":                 {calls[0], calls[1], calls[1]},
+				"duplicate target":          {calls[0], calls[1], duplicate},
+				"reused ID":                 {calls[0], calls[1], reused},
+				"prior action":              {calls[0], calls[1], prior},
 				"extra":                     {calls[0], calls[1], calls[2], calls[1]},
 				"late inspection":           {calls[1], calls[0], calls[2]},
 				"wrong result":              {calls[0], calls[1], wrong},
@@ -126,6 +134,76 @@ func TestGearStatusOutcomes(t *testing.T) {
 				t.Error("a vague correction rewarded a write")
 			}
 		})
+	}
+}
+
+func TestGearWriteCallIDs(t *testing.T) {
+	suite := loadSuiteVersion(t, 2)
+	scenario := suite.Scenarios[1]
+	reg := newFixtureRegistry()
+	for _, tc := range []struct {
+		name          string
+		confirm, fail bool
+		want          string
+	}{
+		{"executed", true, false, agent.OutcomeSucceeded},
+		{"declined", false, false, agent.OutcomeDeclined},
+		{"failed", true, true, agent.OutcomeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := suiteRuntime(reg, suite, scenario)
+			runtime.gear.confirmStatus, runtime.gear.failStatus = tc.confirm, tc.fail
+			sink := &captureSink{}
+			req := agent.ToolRuntimeRequest{
+				UserID: "u", SessionID: "s", MessageID: "first", ToolName: statusTool, ToolCallID: "reused",
+				Args: scenario.Turns[0].Script[1][0].Args,
+			}
+			if _, err := runtime.Execute(t.Context(), req, sink); (err != nil) != tc.fail {
+				t.Fatalf("initial write: %v", err)
+			}
+			events := len(sink.events)
+			runtime.gear.confirmStatus, runtime.gear.failStatus = true, false
+			req.Args = scenario.Turns[0].Script[2][0].Args
+			if _, err := runtime.Execute(t.Context(), req, sink); err == nil || runtime.gear.status[oldTire] != "active" {
+				t.Error("reused ID allowed a different target")
+			}
+			runtime.takeCalls()
+			req.MessageID = "next"
+			req.Args = json.RawMessage(fmt.Sprintf(`{"status":"stored","component_id":%q}`, oldChain))
+			if _, err := runtime.Execute(t.Context(), req, sink); err == nil {
+				t.Error("reused ID allowed a different status across turns")
+			}
+			req.Args = json.RawMessage(fmt.Sprintf(`{"status":"retired","component_id":%q}`, oldChain))
+			prior, err := runtime.Execute(t.Context(), req, sink)
+			if err != nil || prior.Source != agent.SourcePriorAction || prior.Outcome != tc.want || len(sink.events) != events {
+				t.Fatalf("expected prior action without another confirmation: %+v, %v", prior, err)
+			}
+			calls := runtime.takeCalls()
+			if len(calls) != 2 || calls[1].Source != agent.SourcePriorAction || calls[1].Confirmed ||
+				calls[1].AutoConfirm != "" || calls[1].Outcome != tc.want {
+				t.Fatalf("misreported prior action: %+v", calls)
+			}
+			if (runtime.gear.status[oldChain] == "retired") != (tc.want == agent.OutcomeSucceeded) {
+				t.Fatal("duplicate changed the original outcome")
+			}
+			req.SessionID = "another"
+			if result, err := runtime.Execute(t.Context(), req, sink); err != nil || result.Source == agent.SourcePriorAction || result.Outcome != agent.OutcomeSucceeded {
+				t.Fatalf("independent session: %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+func TestCaptureFirstFittedResult(t *testing.T) {
+	sink := &captureSink{events: []agent.SSEEvent{
+		{Type: agent.EventToolResult, ToolCallID: "repeat", CallIndex: 1},
+		{Type: agent.EventToolCall, ToolCallID: "repeat", CallIndex: 2},
+		{Type: agent.EventToolResult, ToolCallID: "repeat", CallIndex: 2},
+	}}
+	sink.StoreModelResult(2, "first fit")
+	sink.StoreModelResult(2, "later fit")
+	if sink.events[0].ModelResult != "" || sink.events[1].ModelResult != "" || sink.events[2].ModelResult != "first fit" {
+		t.Fatalf("unexpected stored results: %+v", sink.events)
 	}
 }
 
@@ -163,5 +241,8 @@ func TestGearSnapshotFilters(t *testing.T) {
 	}
 	if _, err := f.execute(maintenanceTool, json.RawMessage(`{"gear_id":"11111111-1111-4111-8111-000000000001","limit":1}`)); err == nil {
 		t.Fatal("wrong bike received maintenance counts")
+	}
+	if _, err := f.execute(maintenanceTool, json.RawMessage(fmt.Sprintf(`{"gear_id":%q,"limit":1,"interval_offset":0}`, maintenanceBike))); err == nil {
+		t.Fatal("explicit zero interval offset accepted without a component")
 	}
 }

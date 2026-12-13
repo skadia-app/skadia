@@ -7653,6 +7653,8 @@
       "result": "Risultato"
     },
     "codes": {
+      "read_failed": "Al momento non ho potuto verificare i dati.",
+      "read_declined": "Hai rifiutato la richiesta, quindi non ho verificato i dati.",
       "analyze": "Analisi della domanda",
       "reasoning": "Sto ragionando",
       "hop": "Passaggio {{n}}/{{max}}",

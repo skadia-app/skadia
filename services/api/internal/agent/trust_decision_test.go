@@ -514,7 +514,7 @@ func TestExecuteToolCallMarksForeignContent(t *testing.T) {
 			exposure := &exposureState{loaded: []string{"get_gear_documents", "query_activities"}}
 			sink := &captureSink{}
 			req := ChatRequest{UserID: decisionUser, SessionID: decisionSession, MessageID: "m1"}
-			_, _, _ = a.executeToolCall(ctx, req, pendingToolCall{ID: "c1", Name: tc.tool, Args: `{}`}, 1, sink, exposure, trust)
+			_, _, _ = a.executeToolCall(ctx, req, pendingToolCall{ID: "c1", Name: tc.tool, Args: `{}`}, 1, sink, exposure, trust, &toolTurn{limit: 1000}, false)
 
 			if got := len(ran) == 1; got != tc.wantExecuted {
 				t.Fatalf("runtime calls = %v, want executed %v", ran, tc.wantExecuted)
@@ -544,7 +544,7 @@ func TestExecuteToolCallMarksForeignContent(t *testing.T) {
 func TestNotExecutedToolCallReportIsMarked(t *testing.T) {
 	a := &Agent{}
 	sink := &captureSink{}
-	if err := a.reportNotExecutedToolCall(ChatRequest{MessageID: "m1"}, pendingToolCall{ID: "c1", Name: "get_gear_documents"}, 1, sink, &exposureState{}); err != nil {
+	if _, _, err := a.executeToolCall(t.Context(), ChatRequest{MessageID: "m1"}, pendingToolCall{ID: "c1", Name: "get_gear_documents"}, 1, sink, &exposureState{}, nil, &toolTurn{limit: 1000}, true); err != nil {
 		t.Fatalf("reportNotExecutedToolCall: %v", err)
 	}
 	if len(sink.events) != 2 || sink.events[0].NotExecuted || !sink.events[1].NotExecuted || sink.events[1].Type != EventToolResult {

@@ -7653,6 +7653,8 @@
       "result": "Ergebnis"
     },
     "codes": {
+      "read_failed": "Ich konnte die Daten gerade nicht prüfen.",
+      "read_declined": "Du hast die Abfrage abgelehnt. Ich habe die Daten deshalb nicht geprüft.",
       "analyze": "Analysiere Frage",
       "reasoning": "Denke nach",
       "hop": "Schritt {{n}}/{{max}}",

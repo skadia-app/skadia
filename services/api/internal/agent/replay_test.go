@@ -8,14 +8,14 @@ import (
 	"unicode/utf8"
 )
 
-func TestCondenseForReplayKeepsShortResults(t *testing.T) {
+func TestProjectionKeepsShortResults(t *testing.T) {
 	in := `{"status":"ok","id":"a1"}`
-	if got := condenseForReplay(in); got != in {
-		t.Fatalf("condenseForReplay changed a short result: %s", got)
+	if got := marshalReplay(newProjection("other", in, ResultStatus{}).fitBudget("other", replayResultMaxRunes).Data); got != `{"id":"a1","status":"ok"}` {
+		t.Fatalf("projection changed a short result: %s", got)
 	}
 }
 
-func TestCondenseForReplayShortensListsFromTheEnd(t *testing.T) {
+func TestReplayProjectionShortensListsFromTheEnd(t *testing.T) {
 	items := make([]map[string]any, 200)
 	for i := range items {
 		items[i] = map[string]any{
@@ -25,7 +25,7 @@ func TestCondenseForReplayShortensListsFromTheEnd(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(map[string]any{"activities": items, "count": len(items)})
-	got := condenseForReplay(string(raw))
+	got := marshalReplay(newProjection("other", string(raw), ResultStatus{}).fitBudget("other", replayResultMaxRunes).Data)
 	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
 		t.Fatalf("condensed result has %d runes", n)
 	}
@@ -42,19 +42,14 @@ func TestCondenseForReplayShortensListsFromTheEnd(t *testing.T) {
 	if id := decoded.Activities[0]["activity_id"]; id != "44444444-4444-4444-8444-000000000001" {
 		t.Fatalf("first id = %v, want it complete", id)
 	}
-	last := decoded.Activities[len(decoded.Activities)-1]
-	omitted, ok := last[replayOmittedKey].(float64)
-	if !ok || len(last) != 1 {
-		t.Fatalf("last entry = %v, want the omitted marker", last)
-	}
-	if kept := len(decoded.Activities) - 1; kept+int(omitted) != 200 {
-		t.Fatalf("kept %d + omitted %v != 200", kept, omitted)
+	if len(decoded.Activities) >= 200 {
+		t.Fatal("expected a bounded prefix")
 	}
 }
 
-func TestCondenseForReplayShortensLongStrings(t *testing.T) {
+func TestReplayProjectionShortensLongStrings(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"id": "doc-1", "text": strings.Repeat("ä", 20000)})
-	got := condenseForReplay(string(raw))
+	got := marshalReplay(newProjection("other", string(raw), ResultStatus{}).fitBudget("other", replayResultMaxRunes).Data)
 	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
 		t.Fatalf("condensed result has %d runes", n)
 	}
@@ -64,13 +59,13 @@ func TestCondenseForReplayShortensLongStrings(t *testing.T) {
 	}
 }
 
-func TestCondenseForReplayKeepsWideObjectsValid(t *testing.T) {
+func TestReplayProjectionKeepsWideObjectsValid(t *testing.T) {
 	wide := map[string]any{}
 	for i := range 400 {
 		wide[fmt.Sprintf("field_%03d", i)] = strings.Repeat("x", 60)
 	}
 	raw, _ := json.Marshal(wide)
-	got := condenseForReplay(string(raw))
+	got := marshalReplay(newProjection("other", string(raw), ResultStatus{}).fitBudget("other", replayResultMaxRunes).Data)
 	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
 		t.Fatalf("condensed result has %d runes", n)
 	}
@@ -79,8 +74,8 @@ func TestCondenseForReplayKeepsWideObjectsValid(t *testing.T) {
 	}
 }
 
-func TestCondenseForReplayTruncatesPlainText(t *testing.T) {
-	got := condenseForReplay(strings.Repeat("Error: something ", 1000))
+func TestReplayProjectionTruncatesPlainText(t *testing.T) {
+	got := marshalReplay(newProjection("other", strings.Repeat("Error: something ", 1000), ResultStatus{}).fitBudget("other", replayResultMaxRunes))
 	if n := utf8.RuneCountInString(got); n > replayResultMaxRunes {
 		t.Fatalf("condensed text has %d runes", n)
 	}
@@ -116,7 +111,16 @@ func TestBuildConversationReplaysCompleteStepsOfLastTurns(t *testing.T) {
 			}
 			got = append(got, "calls:"+strings.Join(names, ","))
 		case m.Role == "tool":
-			got = append(got, "result:"+m.ToolCallID+"="+m.Content)
+			var historical struct {
+				Source   string
+				Outcome  string
+				Coverage string
+				Data     json.RawMessage
+			}
+			if err := json.Unmarshal([]byte(m.Content), &historical); err != nil || historical.Source != "replay" || historical.Coverage != "unknown" || historical.Outcome != "unknown" {
+				t.Fatalf("legacy result %s: %v", m.Content, err)
+			}
+			got = append(got, "result:"+m.ToolCallID+"="+string(historical.Data))
 		default:
 			got = append(got, m.Role+":"+m.Content)
 		}
