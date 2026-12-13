@@ -1044,7 +1044,44 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 			appendText("user", msg.Content)
 		}
 	}
+	uniqueModelCallIDs(out)
 	return out
+}
+
+// The model pairs results by ID. The stream loop and replay both place
+// results directly after their calls in delivery order. Rename collisions
+// only in the wire copy, leaving execution, confirmations and audit intact.
+func uniqueModelCallIDs(messages []llmwire.ChatMessage) {
+	used := make(map[string]bool)
+	for _, msg := range messages {
+		for _, call := range msg.ToolCalls {
+			used[call.ID] = false // Reserve original IDs, even in later steps.
+		}
+	}
+	next := 0
+	for i, msg := range messages {
+		for j := range msg.ToolCalls {
+			call := &msg.ToolCalls[j]
+			if !used[call.ID] {
+				used[call.ID] = true
+				continue
+			}
+			k := i + 1 + j
+			if k >= len(messages) || messages[k].Role != "tool" || messages[k].ToolCallID != call.ID {
+				continue
+			}
+			for {
+				next++
+				id := fmt.Sprintf("call_%d", next)
+				if _, reserved := used[id]; reserved {
+					continue
+				}
+				used[id] = true
+				call.ID, messages[k].ToolCallID = id, id
+				break
+			}
+		}
+	}
 }
 
 func toLLMToolCalls(calls []pendingToolCall) []llmwire.ChatToolCall {
