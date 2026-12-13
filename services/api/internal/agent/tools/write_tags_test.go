@@ -81,7 +81,7 @@ func TestCreateTagWriteToolRejectsInvalidColorAndGearCondition(t *testing.T) {
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-bad-color", ToolName: "create_tag", Args: []byte(`{"name":"Bad","color":"red"}`),
 	})
-	if err == nil || !strings.Contains(err.Error(), "color must be #RRGGBB") {
+	if err == nil || !strings.Contains(err.Error(), "color must be a hex color") {
 		t.Fatalf("PrepareConfirmation err = %v, want color validation", err)
 	}
 
@@ -235,4 +235,40 @@ func tagWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedTo
 			}, nil
 		}},
 	})
+}
+
+func TestTagWriteToolColorsUseTheTagAPICheck(t *testing.T) {
+	in, err := decodeCreateTagArgs([]byte(`{"name":"Synthetic","color":"#abc"}`))
+	if err != nil {
+		t.Fatalf("create args: %v", err)
+	}
+	if in.Color != "#aabbcc" || in.TextColor != "#FFFFFF" {
+		t.Fatalf("create colors = %q %q, want #aabbcc #FFFFFF", in.Color, in.TextColor)
+	}
+	up, err := decodeUpdateTagArgs([]byte(`{"tag_id":"synthetic","fields":{"text_color":"#0f0"}}`))
+	if err != nil {
+		t.Fatalf("update args: %v", err)
+	}
+	if up.Fields.Color != nil || up.Fields.TextColor == nil || *up.Fields.TextColor != "#00ff00" {
+		t.Fatalf("update colors = %v %v, want unchanged color and text_color #00ff00", up.Fields.Color, up.Fields.TextColor)
+	}
+	// An empty color leaves the stored color unchanged, as in the tag API.
+	up, err = decodeUpdateTagArgs([]byte(`{"tag_id":"synthetic","fields":{"name":"Renamed","color":"","text_color":" "}}`))
+	if err != nil {
+		t.Fatalf("update args with empty colors: %v", err)
+	}
+	if up.Fields.Color != nil || up.Fields.TextColor != nil {
+		t.Fatalf("empty colors = %v %v, want both unchanged (nil)", up.Fields.Color, up.Fields.TextColor)
+	}
+	if got := strings.Join(updateTagFieldNames(up), ","); got != "name" {
+		t.Fatalf("updated fields = %q, want name", got)
+	}
+	for _, args := range []string{
+		`{"tag_id":"synthetic","fields":{"color":"red;background-image:url(https://example.invalid/x)"}}`,
+		`{"tag_id":"synthetic","fields":{"text_color":"#12345"}}`,
+	} {
+		if _, err := decodeUpdateTagArgs([]byte(args)); err == nil || !strings.Contains(err.Error(), "must be a hex color") {
+			t.Errorf("update %s: err = %v, want color validation", args, err)
+		}
+	}
 }

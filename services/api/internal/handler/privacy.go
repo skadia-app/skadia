@@ -62,8 +62,9 @@ func (h *Handler) CreatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "polygon is required for polygon zones", r.URL.Path)
 		return
 	}
-	if req.Color == "" {
-		req.Color = "#F97316"
+	var colorOK bool
+	if req.Color, colorOK = requestColor(w, r, "color", req.Color, model.DefaultPrivacyZoneColor); !colorOK {
+		return
 	}
 	// Für Polygone einen sinnvollen radius_m-Defaultwert setzen (wird nicht für Masking genutzt, aber NOT NULL)
 	if req.RadiusM <= 0 {
@@ -96,6 +97,9 @@ func (h *Handler) UpdatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 
 	update, ok := httputil.DecodeJSON[model.PrivacyZoneUpdate](w, r)
 	if !ok {
+		return
+	}
+	if update.Color, ok = requestColorPtr(w, r, "color", update.Color); !ok {
 		return
 	}
 

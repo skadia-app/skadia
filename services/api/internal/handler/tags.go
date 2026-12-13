@@ -88,12 +88,13 @@ func (h *Handler) CreateTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Apply defaults
-	if req.Color == "" {
-		req.Color = "#6366F1"
+	// Colors: empty → default, otherwise a hex color.
+	var colorOK bool
+	if req.Color, colorOK = requestColor(w, r, "color", req.Color, model.DefaultTagColor); !colorOK {
+		return
 	}
-	if req.TextColor == "" {
-		req.TextColor = "#FFFFFF"
+	if req.TextColor, colorOK = requestColor(w, r, "text_color", req.TextColor, model.DefaultTagTextColor); !colorOK {
+		return
 	}
 
 	// Derive is_auto from presence of conditions — never trust client-supplied flag
@@ -131,6 +132,14 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+	// Colors: empty leaves the stored color unchanged, otherwise a hex color.
+	var colorOK bool
+	if req.Color, colorOK = requestColor(w, r, "color", req.Color, ""); !colorOK {
+		return
+	}
+	if req.TextColor, colorOK = requestColor(w, r, "text_color", req.TextColor, ""); !colorOK {
 		return
 	}
 

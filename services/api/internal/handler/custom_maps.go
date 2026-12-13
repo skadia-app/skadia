@@ -42,8 +42,8 @@ func (h *Handler) CreateCustomMap(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
 		return
 	}
-	if req.Color == "" {
-		req.Color = "#F97316"
+	if req.Color, ok = requestColor(w, r, "color", req.Color, model.DefaultCustomMapColor); !ok {
+		return
 	}
 	m, err := h.DB.CreateCustomMap(r.Context(), userID, req.Name, req.Color, req.Description)
 	if err != nil {
@@ -62,6 +62,9 @@ func (h *Handler) UpdateCustomMap(w http.ResponseWriter, r *http.Request) {
 	mapID := chi.URLParam(r, "mapID")
 	req, ok := httputil.DecodeJSON[model.UpdateCustomMapRequest](w, r)
 	if !ok {
+		return
+	}
+	if req.Color, ok = requestColorPtr(w, r, "color", req.Color); !ok {
 		return
 	}
 	m, err := h.DB.UpdateCustomMap(r.Context(), mapID, userID, req)
@@ -114,6 +117,10 @@ func (h *Handler) CreateCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	// A marker without a color shows the color of its map.
+	if req.Color, ok = requestColorPtr(w, r, "color", req.Color); !ok {
+		return
+	}
 	if req.Name == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
 		return
@@ -136,6 +143,9 @@ func (h *Handler) UpdateCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 	markerID := chi.URLParam(r, "markerID")
 	req, ok := httputil.DecodeJSON[model.UpdateMarkerRequest](w, r)
 	if !ok {
+		return
+	}
+	if req.Color, ok = requestColorPtr(w, r, "color", req.Color); !ok {
 		return
 	}
 	mk, err := h.DB.UpdateCustomMapMarker(r.Context(), markerID, mapID, userID, req)
