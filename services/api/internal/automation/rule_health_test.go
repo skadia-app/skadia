@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func insertAutomationTestRule(t *testing.T, db *database.DB, ctx context.Context
 	if err != nil {
 		t.Fatalf("insert rule: %v", err)
 	}
-	return model.AutomationRule{ID: ruleID, UserID: userID, Name: "Gear rule", Conditions: json.RawMessage(conditions)}
+	return model.AutomationRule{ID: ruleID, UserID: userID, Name: "Gear rule", TriggerEvent: "on_gear_usage_update", Actions: json.RawMessage(`[{"action":"notify","params":{"template":"Service"}}]`), Conditions: json.RawMessage(conditions)}
 }
 
 func TestApplyChangesSkipsInvalidGearActionAndRecordsWarning(t *testing.T) {
@@ -159,7 +160,7 @@ func TestEvaluateGearLifecycleRuleDoesNotWarnForValidNonMatchingGear(t *testing.
 	}
 }
 
-func TestEvaluateGearLifecycleRuleClearsStaleReferenceWarning(t *testing.T) {
+func TestGearPreviewPreservesExistingWarning(t *testing.T) {
 	db, ctx := openAutomationTestDB(t)
 	userID := insertAutomationTestUser(t, db, ctx)
 	gearID := uuid.NewString()
@@ -186,12 +187,12 @@ func TestEvaluateGearLifecycleRuleClearsStaleReferenceWarning(t *testing.T) {
 	if err := db.Pool.QueryRow(ctx, `SELECT last_warning_code FROM automation_rules WHERE id = $1`, rule.ID).Scan(&warningCode); err != nil {
 		t.Fatalf("read warning: %v", err)
 	}
-	if warningCode != nil {
-		t.Fatalf("warning = %q, want nil", *warningCode)
+	if warningCode == nil || *warningCode != ruleWarningGearReferenceInvalid {
+		t.Fatal("preview cleared a stored warning")
 	}
 }
 
-func TestEvaluateGearLifecycleRuleWarnsForRetiredGearInConditionGroup(t *testing.T) {
+func TestGearPreviewRejectsRetiredReferenceWithoutWriting(t *testing.T) {
 	db, ctx := openAutomationTestDB(t)
 	userID := insertAutomationTestUser(t, db, ctx)
 	gearID := uuid.NewString()
@@ -208,14 +209,11 @@ func TestEvaluateGearLifecycleRuleWarnsForRetiredGearInConditionGroup(t *testing
 		]}
 	]`)
 
-	if _, err := EvaluateGearLifecycleRule(ctx, db, userID, rule); err != nil {
-		t.Fatalf("EvaluateGearLifecycleRule: %v", err)
+	if _, err := EvaluateGearLifecycleRule(ctx, db, userID, rule); !errors.Is(err, database.ErrRuleReference) {
+		t.Fatalf("expected invalid reference: %v", err)
 	}
-	var warningCode string
-	if err := db.Pool.QueryRow(ctx, `SELECT last_warning_code FROM automation_rules WHERE id = $1`, rule.ID).Scan(&warningCode); err != nil {
-		t.Fatalf("read warning: %v", err)
-	}
-	if warningCode != ruleWarningGearReferenceInvalid {
-		t.Fatalf("warning code = %q, want %q", warningCode, ruleWarningGearReferenceInvalid)
+	var warningCode *string
+	if err := db.Pool.QueryRow(ctx, "SELECT last_warning_code FROM automation_rules WHERE id=$1", rule.ID).Scan(&warningCode); err != nil || warningCode != nil {
+		t.Fatalf("preview wrote warning: %v", err)
 	}
 }
