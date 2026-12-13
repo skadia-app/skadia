@@ -1,0 +1,273 @@
+import { useId, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
+import type { AutomationRule } from '@/api/types'
+import {
+  applyRules,
+  applySingleRule,
+  dryRunAllRules,
+  dryRunSingleRule,
+  type ApplyResult,
+  type ComparisonState,
+  type RuleComparison,
+  type DryRunSingleResult,
+  type DryRunAllMatch,
+} from '@/api/rules'
+import { ModalShell } from '@/components/ui/ModalShell'
+import { displayAutomationRuleName, displaySystemTagName } from '@/lib/i18nDisplay'
+import { sportLabel } from '@/lib/sportTaxonomy'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useCurrentUserId } from '@/providers/UserProvider'
+import { TRIGGER_LABEL_KEYS, currentLanguage } from './catalog'
+import { RuleSummary, actionLabel } from './Summary'
+
+export function reasonLabel(code: string, t: TFunction) {
+  if (code === 'action_trigger' || code === 'field_trigger') return t('ruleEditor.incompatible')
+  if (code === 'missing_conditions') return t('ruleEditor.minConditionRequired')
+  if (code === 'missing_actions') return t('ruleEditor.minActionRequired')
+  if (code === 'invalid_action') return t('automationRules.summary.unknownAction')
+  if (code === 'unknown_field') return t('automationRules.summary.unknownField')
+  return t(`automationRules.reasons.${code}`, { defaultValue: t('automationRules.reasons.invalid') })
+}
+
+function Side({ value, title }: { value: ComparisonState; title: string }) {
+  const { t } = useTranslation()
+  return (
+    <div>
+      <div className="font-medium">{title}</div>
+      <p>
+        {t(`automationRules.comparison.${value.status}`)}{' '}
+        {value.branch_index != null && t('automationRules.comparison.branch', { index: value.branch_index + 1 })}
+      </p>
+      {value.reasons?.map(code => (
+        <p key={code}>{reasonLabel(code, t)}</p>
+      ))}
+      <ol>
+        {value.effects?.map((e, i) => (
+          <li key={i} className={e.executable ? '' : 'text-neutral-500 dark:text-neutral-400'}>
+            {e.type === 'retraction' && t('automationRules.comparison.retraction')} {actionLabel(e.action, t)}{' '}
+            {e.action === 'set_field' &&
+              t(`automationRules.summary.fields.${e.target}`, {
+                defaultValue: t('automationRules.summary.unknownField'),
+              })}{' '}
+            {e.reason
+              ? reasonLabel(e.reason, t)
+              : t(e.executable ? 'automationRules.comparison.planned' : 'automationRules.comparison.suppressed')}
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function Comparison({ diff, rules }: { diff: RuleComparison; rules: AutomationRule[] }) {
+  const { t } = useTranslation()
+  return (
+    <section>
+      <h4 className="font-medium">{t('automationRules.comparison.title')}</h4>
+      <dl className="my-2 flex flex-wrap gap-4 tabular-nums">
+        {(['added', 'removed', 'changed', 'skipped'] as const).map(kind => (
+          <div key={kind} className="flex items-baseline gap-1">
+            <dt>{t(`automationRules.comparison.${kind}`)}</dt>
+            <dd className="font-semibold">{diff[`${kind}_count`]}</dd>
+          </div>
+        ))}
+      </dl>
+      {diff.items.map(item => {
+        const rule = rules.find(rule => rule.id === item.rule_id)
+        return (
+          <article
+            key={item.activity_id + item.rule_id}
+            className="py-2 border-t border-neutral-200 dark:border-neutral-700"
+          >
+            <div className="flex items-baseline flex-wrap gap-2">
+              <strong>{t(`automationRules.comparison.${item.kind}`)}</strong>
+              {rule ? displayAutomationRuleName(rule, t) : item.rule_id}
+              <a className="text-accent-DEFAULT underline break-all" href={`/activities/${item.activity_id}`}>
+                {item.activity_id}
+              </a>
+            </div>
+            {item.before_uncertain && (
+              <p className="text-amber-700 dark:text-amber-300">{t('automationRules.comparison.uncertain')}</p>
+            )}
+            <div className="grid gap-2 mt-1 sm:grid-cols-2">
+              <Side title={t('automationRules.comparison.before')} value={item.before} />
+              <Side title={t('automationRules.comparison.after')} value={item.after} />
+            </div>
+          </article>
+        )
+      })}
+    </section>
+  )
+}
+
+function ActivityMatches({ result }: { result: DryRunSingleResult }) {
+  const { t, i18n } = useTranslation()
+  const units = useUnitFormatters()
+  return (
+    <section>
+      <p>
+        {result.total_matches === 0
+          ? t('automationRules.preview.noMatchesActive')
+          : result.total_matches === 1
+            ? t('automationRules.preview.oneMatch')
+            : t('automationRules.preview.matchCount', { count: result.total_matches })}
+      </p>
+      <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
+        {result.matches.map((m: Partial<DryRunAllMatch> & { activity_id: string }) => (
+          <li key={m.activity_id} className="py-1">
+            <a href={`/activities/${m.activity_id}`} className="text-accent-DEFAULT hover:underline">
+              {m.activity_title || m.activity_id}
+            </a>
+            <span className="ml-2 text-neutral-500 dark:text-neutral-400">
+              {m.started_at}{' '}
+              {m.sport_type && sportLabel(m.sport_type, null, { language: currentLanguage(i18n.language) })}{' '}
+              {m.distance_m != null && units.formatDistanceCompact(m.distance_m)}
+            </span>
+            {m.rules?.map((match, index) => {
+              const [action, ...parts] = match.action.split(': ')
+              const tag = (action === 'add_tag' || action === 'remove_tag') && parts.join(': ')
+              return (
+                <p key={index}>
+                  {displaySystemTagName(match.rule_name, t)} → {actionLabel(action, t)}{' '}
+                  {tag && displaySystemTagName(tag, t)}{' '}
+                  {match.suppressed && (
+                    <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                      {t('automationRules.comparison.suppressed')}
+                    </span>
+                  )}
+                </p>
+              )
+            })}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+export function RulePreview({
+  selected,
+  rules,
+  onClose,
+  onApplied,
+}: {
+  selected: string
+  rules: AutomationRule[]
+  onClose: () => void
+  onApplied: (result: ApplyResult) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const userId = useCurrentUserId()
+  const session = useId()
+  const [offset, setOffset] = useState(0)
+  const all = selected === 'all' || selected === 'preview'
+  const rule = rules.find(rule => rule.id === selected)
+  const gear = rule?.trigger_event === 'on_gear_usage_update'
+  const query = useQuery<DryRunSingleResult>({
+    queryKey: ['rule-preview', userId, session, selected, gear, offset],
+    queryFn: () => (all ? dryRunAllRules(offset) : dryRunSingleRule(selected, true, offset)),
+    enabled: all || (!!rule && !gear),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+    gcTime: 0,
+  })
+  const result = query.isSuccess ? query.data : undefined
+  const canApply = !gear && selected !== 'preview' && (all || rule?.is_active) && !!result?.comparison
+  const mutation = useMutation({
+    mutationFn: async () => {
+      if (canApply) onApplied(all ? await applyRules() : await applySingleRule(selected))
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
+      onClose()
+    },
+    onError: () => queryClient.invalidateQueries({ queryKey: ['automation-rules'] }),
+  })
+  const title = t('automationRules.preview.title')
+  const pending = mutation.isPending
+  const close = () => {
+    if (!pending) onClose()
+  }
+  return (
+    <ModalShell
+      ariaLabel={title}
+      onClose={close}
+      maxWidth="max-w-3xl"
+      className="flex flex-col max-h-[90dvh] w-full mx-3 gap-3 text-neutral-900 dark:text-neutral-100"
+    >
+      <h3 className="text-lg font-semibold">{title}</h3>
+      <div className="overflow-y-auto space-y-3 text-sm break-words">
+        {query.isLoading && <p>{t('automationRules.actions.checking')}</p>}
+        {query.isError && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
+        {result && (
+          <>
+            {rule && (
+              <>
+                <h4 className="font-medium">
+                  {displayAutomationRuleName(rule, t)} · {t(TRIGGER_LABEL_KEYS[rule.trigger_event])}
+                </h4>
+                <RuleSummary rule={rule} />
+              </>
+            )}
+            {result.scan_capped && (
+              <p>
+                {t('automationRules.preview.scanCapped', {
+                  scanned: result.scanned_activities,
+                  total: result.total_activities,
+                })}
+              </p>
+            )}
+            {result.comparison && <Comparison diff={result.comparison} rules={rules} />}
+            <ActivityMatches result={result} />
+          </>
+        )}
+      </div>
+      {canApply && (
+        <p className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
+          {t('automationRules.comparison.warning')}
+        </p>
+      )}
+      {mutation.isError && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {t('automationRules.toasts.ruleCouldNotBeApplied')}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3 items-center justify-end text-sm">
+        {offset > 0 && (
+          <button
+            disabled={pending}
+            className="text-accent-DEFAULT hover:underline"
+            onClick={() => setOffset(offset - 50)}
+          >
+            {t('common.back')}
+          </button>
+        )}
+        {(result?.truncated || result?.comparison?.truncated) && (
+          <button
+            disabled={pending}
+            className="text-accent-DEFAULT hover:underline"
+            onClick={() => setOffset(offset + 50)}
+          >
+            {t('common.next')}
+          </button>
+        )}
+        <button disabled={pending} className="ml-auto cursor-pointer hover:underline" onClick={close}>
+          {t('common.cancel')}
+        </button>
+        {canApply && (
+          <button
+            disabled={pending || query.isFetching || mutation.isError}
+            className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            onClick={() => mutation.mutate()}
+          >
+            {t('automationRules.actions.applyNow')}
+          </button>
+        )}
+      </div>
+    </ModalShell>
+  )
+}

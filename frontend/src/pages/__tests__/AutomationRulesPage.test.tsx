@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
 import { ApiError } from '@/api/client'
-import { dryRunAllRules, updateRule } from '@/api/rules'
+import { applyRules, dryRunSingleRule, dryRunAllRules, updateRule } from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
 import { ToastProvider, useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -374,6 +374,16 @@ describe('AutomationRulesPage rule summaries', () => {
         expect(screen.getByLabelText('Geplante Aufgabe')).toBeInTheDocument()
       })
 
+      it('localizes a structured rule diagnostic without rendering the raw response', async () => {
+        vi.mocked(updateRule).mockRejectedValueOnce(
+          new ApiError(400, 'raw diagnostic', { code: 'invalid_reference', path: 'conditions' }),
+        )
+        await saveEditedRule()
+        const toast = await screen.findByText(/Regel konnte nicht gespeichert werden/)
+        expect(toast).toHaveTextContent('Ein verknüpfter Eintrag ist nicht verfügbar.')
+        expect(toast).not.toHaveTextContent('raw diagnostic')
+      })
+
       it('shows the server detail for any other refusal', async () => {
         vi.mocked(updateRule).mockRejectedValueOnce(
           new ApiError(400, '', { title: 'Bad Request', detail: 'invalid rule reference: tag' }),
@@ -406,5 +416,144 @@ describe('AutomationRulesPage rule summaries', () => {
       expect(await screen.findByText(/Aufgabe starten\(Zeitplan nicht gefunden\)/)).toBeInTheDocument()
       expect(screen.queryByText(new RegExp(SCHEDULE_ID))).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('Saved rule previews', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    rules.splice(baseRuleCount)
+    await i18n.changeLanguage('en')
+  })
+  it('distinguishes suppressed actions in ordinary matches even when the comparison is empty', async () => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [
+        {
+          activity_id: 'a',
+          activity_title: 'Training',
+          rules: [
+            { rule_name: 'Send reminder', action: 'notify', suppressed: true },
+            { rule_name: 'Label outing', action: 'add_tag: Ride', suppressed: false },
+          ],
+        },
+      ],
+      total_matches: 1,
+      truncated: false,
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Send reminder/)).toHaveTextContent('Suppressed')
+    expect(screen.getByText(/Label outing/)).not.toHaveTextContent('Suppressed')
+  })
+
+  it('keeps malformed rules visible and renameable without writing a replacement definition', async () => {
+    const saved = rule({
+      name: 'Damaged rule',
+      branches: [null] as unknown as AutomationRule['branches'],
+      conditions: [{ field: 'title', op: 'eq', value: 'stale mirror' }],
+      actions: [{ action: 'notify', params: { template: 'ignored' } }],
+    })
+    rules.push(saved)
+    vi.mocked(updateRule).mockResolvedValueOnce(saved)
+    renderPage()
+    expect(await screen.findByText(/cannot be read/)).toBeInTheDocument()
+    expect(screen.getByText('MTB virtuell')).toBeInTheDocument()
+    expect(screen.queryByText(/stale mirror/)).toBeNull()
+    fireEvent.click(screen.getByText('Damaged rule'))
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    fireEvent.change(screen.getByDisplayValue('Damaged rule'), { target: { value: 'Check later' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(updateRule).toHaveBeenCalledWith(saved.id, { name: 'Check later' }))
+  })
+
+  it('compares before any bulk change and marks uncertain earlier results', async () => {
+    const state = { status: 'matched' as const, branch_index: null, effects: [], reasons: [] }
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      comparison: {
+        added_count: 0,
+        changed_count: 0,
+        removed_count: 0,
+        skipped_count: 1,
+        truncated: false,
+        items: [
+          {
+            kind: 'skipped',
+            activity_id: 'a',
+            rule_id: 'roundtrip',
+            before_uncertain: true,
+            before: {
+              ...state,
+              status: 'no_match',
+              effects: [
+                {
+                  type: 'retraction',
+                  action: 'set_field',
+                  target: 'is_round_trip',
+                  executable: false,
+                  reason: 'manual_assignment',
+                },
+              ],
+            },
+            after: { ...state, status: 'invalid', reasons: ['invalid_branch'] },
+          },
+        ],
+      },
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply rules' }))
+    expect(await screen.findByText(/Earlier result is uncertain/)).toBeInTheDocument()
+    expect(screen.getByText(/Manual assignment protected/)).toHaveTextContent('Round trip')
+    expect(screen.getByText('Check the order of the branches.')).toBeInTheDocument()
+    expect(applyRules).not.toHaveBeenCalled()
+    expect(screen.getByText(/manually assigned tags/)).toBeInTheDocument()
+  })
+})
+
+describe('Saved rule safeguards', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    rules.splice(baseRuleCount)
+    await i18n.changeLanguage('en')
+  })
+  it('uses the comparison page even if the match page is empty and never applies an inactive rule', async () => {
+    const saved = rule({ id: 'paused', name: 'Paused', is_active: false })
+    rules.push(saved)
+    const result = {
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      comparison: { added_count: 0, changed_count: 0, removed_count: 51, skipped_count: 0, truncated: true, items: [] },
+    }
+    vi.mocked(dryRunSingleRule)
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce({ ...result, comparison: { ...result.comparison, truncated: false } })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Simulate' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(dryRunSingleRule).toHaveBeenLastCalledWith('paused', true, 50))
+    expect(screen.queryByRole('button', { name: 'Apply now' })).toBeNull()
+  })
+  it('uses OR in groups, hides stale null operands and ignores the flat mirror', async () => {
+    rules.push(
+      rule({
+        name: 'Missing gear',
+        conditions: [{ field: 'title', op: 'eq', value: 'stale mirror' }],
+        condition_groups: [
+          {
+            logic: 'or',
+            conditions: [
+              { field: 'gear_id', op: 'is_null', value: 'old-gear-id' },
+              { field: 'title', op: 'eq', value: 'ride' },
+            ],
+          },
+        ],
+      }),
+    )
+    renderPage()
+    expect(await screen.findByText(/is empty OR Title = ride/)).toBeInTheDocument()
+    expect(screen.queryByText(/stale mirror|old-gear-id/)).toBeNull()
   })
 })
