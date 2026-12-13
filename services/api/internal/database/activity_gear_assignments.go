@@ -95,17 +95,11 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 	}
 
 	var assignmentID string
+	impacted := []string{gearID}
 	if roleKey == "primary" {
-		var previousGearID string
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT gear_id::text
-			  FROM activity_gear_assignments
-			 WHERE activity_id = $1
-			   AND user_id = $2
-			   AND role_key = 'primary'`, activityID, userID).Scan(&previousGearID); err != nil && err != pgx.ErrNoRows {
-			return nil, fmt.Errorf("load previous primary gear assignment: %w", err)
-		}
-		if err := SetPrimaryGearForActivityTx(ctx, db.Pool, activityID, gearID, "user"); err != nil {
+		var err error
+		impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, gearID, []string{activityID})
+		if err != nil {
 			return nil, err
 		}
 		if err := db.Pool.QueryRow(ctx, `
@@ -115,11 +109,6 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 			   AND user_id = $2
 			   AND role_key = 'primary'`, activityID, userID).Scan(&assignmentID); err != nil {
 			return nil, fmt.Errorf("load primary assignment: %w", err)
-		}
-		if previousGearID != "" && previousGearID != gearID {
-			if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, previousGearID); err != nil {
-				return nil, fmt.Errorf("refresh previous primary gear usage: %w", err)
-			}
 		}
 	} else if err := db.Pool.QueryRow(ctx, `
 		WITH owned AS (
@@ -154,7 +143,7 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 		return nil, fmt.Errorf("add activity gear assignment: %w", err)
 	}
 
-	if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, activityID, userID); err != nil {
+	if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
 		return nil, fmt.Errorf("refresh activity gear usage: %w", err)
 	}
 
@@ -197,7 +186,7 @@ func (db *DB) RemoveActivityGearAssignment(ctx context.Context, userID, activity
 		}
 		return fmt.Errorf("remove activity gear assignment: %w", err)
 	}
-	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
+	if err := db.RefreshDirectGearUsage(ctx, userID, []string{gearID}); err != nil {
 		return fmt.Errorf("refresh removed gear usage: %w", err)
 	}
 	if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, activityID, userID); err != nil {

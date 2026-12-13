@@ -188,3 +188,9 @@ func gearLifecycleReferenceWarning(ctx context.Context, db *database.DB, userID,
 	}
 	return "", false, nil
 }
+
+// EnqueueGearWebhook only receives committed gear events.
+func EnqueueGearWebhook(userID, ruleID, name, gearID, url string) bool {
+	data, err := json.Marshal(map[string]string{"gear_id": gearID, "rule_id": ruleID, "rule_name": name})
+	return err == nil && defaultWebhookDispatcher.Enqueue(userID, ruleID, url, data)
+}

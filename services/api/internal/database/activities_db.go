@@ -1772,29 +1772,43 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 		}
 	}
 
-	// Apply primary gear assignment outside of the activities UPDATE — it lives
-	// in activity_gear_assignments since the activities.gear_id column was
-	// dropped. We rely on the user-match trigger to enforce that gear belongs
-	// to the same user as the activity (and reject cross-user assignments).
-	if clearPrimaryGear {
-		if err := ClearPrimaryGearForActivityTx(ctx, db.Pool, id); err != nil {
-			return nil, fmt.Errorf("update activity: clear gear: %w", err)
+	// RETURNING captures the displaced item in the statement that changes it.
+	if clearPrimaryGear || setPrimaryGearID != "" {
+		var impacted []string
+		if clearPrimaryGear {
+			var oldID string
+			// The deletion trigger handles existing assignments. An explicit
+			// clear also confirms absence when a restore left no row to delete.
+			err := db.Pool.QueryRow(ctx, `
+				WITH removed AS (
+				    DELETE FROM activity_gear_assignments
+				    WHERE activity_id=$1 AND user_id=$2 AND role_key='primary'
+				    RETURNING gear_id
+				), confirmed_empty AS (
+				    UPDATE activities SET rule_unavailable_sources=array_remove(rule_unavailable_sources,'gear')
+				    WHERE id=$1 AND user_id=$2 AND 'gear'=ANY(rule_unavailable_sources)
+				      AND NOT EXISTS (SELECT FROM removed)
+				)
+				SELECT COALESCE((SELECT gear_id::text FROM removed),'')
+				FROM activities WHERE id=$1 AND user_id=$2`, id, userID).Scan(&oldID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrNotFound
+			}
+			if err != nil {
+				return nil, fmt.Errorf("update activity: clear gear: %w", err)
+			}
+			if oldID != "" {
+				impacted = []string{oldID}
+			}
+		} else {
+			var err error
+			impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, setPrimaryGearID, []string{id})
+			if err != nil {
+				return nil, fmt.Errorf("update activity: assign gear: %w", err)
+			}
 		}
-	} else if setPrimaryGearID != "" {
-		// Verify the gear belongs to the same user before writing the aga row.
-		// This produces a clean error instead of relying on the trigger raise.
-		var owns bool
-		if err := db.Pool.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM gear WHERE id = $1 AND user_id = $2)`,
-			setPrimaryGearID, userID,
-		).Scan(&owns); err != nil {
-			return nil, fmt.Errorf("update activity: verify gear ownership: %w", err)
-		}
-		if !owns {
-			return nil, fmt.Errorf("update activity: gear %s does not belong to user %s", setPrimaryGearID, userID)
-		}
-		if err := SetPrimaryGearForActivityTx(ctx, db.Pool, id, setPrimaryGearID, "user"); err != nil {
-			return nil, fmt.Errorf("update activity: set gear: %w", err)
+		if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
+			return nil, fmt.Errorf("update activity: refresh assigned gear: %w", err)
 		}
 	}
 	if update.ExcludeLiftSubtraction != nil {
