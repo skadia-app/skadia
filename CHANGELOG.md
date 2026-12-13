@@ -83,7 +83,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A pending request stops when the signed-in account changes during session renewal.
 - Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices. Before upgrading, review enabled accounts and move any files you want to keep out of their hot folders. The startup scan also runs in admin-only mode and removes successfully imported files.
 - Names in map popups and chart tooltips, for example of segments, places, stops and activities and the field names of a recording, are shown as plain text. Before, markup in such a name was interpreted as formatting.
-- Stored documents, photos and other files are shown in the browser only when they are PDFs, images or videos. Files of any other type are offered as downloads instead of being opened.
+- Stored documents, photos and other files are shown in the browser only when they are PDFs, images or videos. Files of any other type are offered as downloads instead of being opened. Equipment documents restored from an account export are checked like new uploads.
 
 ### Fixed
 
