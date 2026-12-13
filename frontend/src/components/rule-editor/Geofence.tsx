@@ -1,27 +1,23 @@
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { useRef, useEffect } from 'react'
-import * as maplibregl from '@/lib/maplibre'
-import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { mapRequestTransform } from '@/lib/mapRequestTransform'
-import { METERS_PER_MILE, roundRuleNumber } from './units'
-import { distanceToDisplayValue, distanceInputUnit, distanceFromDisplayValue } from '@/lib/units'
+import { distanceFromDisplayValue, distanceToDisplayValue, distanceInputUnit } from '@/lib/units'
+import { roundRuleNumber, METERS_PER_MILE } from './units'
 import { inputClass } from './catalog'
-import ZoneEditor, { type ZoneData } from '@/components/ZoneEditor'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
-
-// ---------------------------------------------------------------------------
-// Unified Geofence components
-// ---------------------------------------------------------------------------
-
-export interface UnifiedGeofenceValue {
-  check: 'start' | 'end' | 'track'
+import ZoneEditor, { type ZoneData } from '@/components/ZoneEditor'
+interface UnifiedGeofenceValue {
+  check: 'start' | 'end' | 'track' | 'dwell'
   mode: 'inside' | 'outside'
   shape: 'circle' | 'polygon'
   lat?: number
   lon?: number
   radius_m?: number
   polygon?: string
+  min_dwell_s?: number
 }
 
 // CircleGeofenceInner — pin + radius map (extracted from old GeofenceEditor)
@@ -42,6 +38,8 @@ function CircleGeofenceInner({
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null)
   const circleSourceId = 'gfc-circle'
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
   const stateRef = useRef({ lat, lon, radiusM })
   stateRef.current = { lat, lon, radiusM }
 
@@ -92,7 +90,7 @@ function CircleGeofenceInner({
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: initStyle,
-      center: [lon || 10.0, lat || 51.0],
+      center: [lon, lat],
       zoom: lat ? 11 : 5,
       transformRequest: mapRequestTransform,
     })
@@ -104,7 +102,7 @@ function CircleGeofenceInner({
       if (!map.getSource(circleSourceId)) {
         map.addSource(circleSourceId, {
           type: 'geojson',
-          data: buildCircleGeoJSON(s.lat || 51, s.lon || 10, s.radiusM || 1000) as any,
+          data: buildCircleGeoJSON(s.lat, s.lon, s.radiusM || 1000) as any,
         })
       }
       if (!map.getLayer('gfc-fill')) {
@@ -126,16 +124,14 @@ function CircleGeofenceInner({
 
       if (!controlsBound) {
         controlsBound = true
-        const marker = new maplibregl.Marker({ color: '#f97316', draggable: true })
-          .setLngLat([s.lon || 10.0, s.lat || 51.0])
-          .addTo(map)
+        const marker = new maplibregl.Marker({ color: '#f97316', draggable: true }).setLngLat([s.lon, s.lat]).addTo(map)
         markerRef.current = marker
 
         marker.on('dragend', () => {
           const lngLat = marker.getLngLat()
           const cur = stateRef.current
           updateCircle(map, lngLat.lat, lngLat.lng, cur.radiusM || 1000)
-          onChange(lngLat.lat, lngLat.lng, cur.radiusM || 1000)
+          onChangeRef.current(lngLat.lat, lngLat.lng, cur.radiusM || 1000)
         })
 
         map.on('click', e => {
@@ -143,7 +139,7 @@ function CircleGeofenceInner({
           marker.setLngLat([clng, clat])
           const cur = stateRef.current
           updateCircle(map, clat, clng, cur.radiusM || 1000)
-          onChange(clat, clng, cur.radiusM || 1000)
+          onChangeRef.current(clat, clng, cur.radiusM || 1000)
         })
       }
     }
@@ -169,9 +165,10 @@ function CircleGeofenceInner({
   useEffect(() => {
     const map = mapRef.current
     if (!map || !map.isStyleLoaded()) return
-    updateCircle(map, lat || 51, lon || 10, radiusM || 1000)
+    updateCircle(map, lat, lon, radiusM || 1000)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radiusM])
+    markerRef.current?.setLngLat([lon, lat])
+  }, [radiusM, lat, lon])
 
   const radiusDisplay = unitFormatters.formatDistanceCompact(radiusM)
   const radiusInputValue = roundRuleNumber(distanceToDisplayValue(radiusM, unitFormatters.options.units))
@@ -198,13 +195,13 @@ function CircleGeofenceInner({
           <input
             type="number"
             min={radiusInputStep}
-            step={radiusInputStep}
+            step="any"
             value={radiusInputValue}
             onChange={e => {
               const fallback = distanceToDisplayValue(1000, unitFormatters.options.units)
               const rawValue = Number(e.target.value) || fallback
               const v = Math.max(50, Math.round(distanceFromDisplayValue(rawValue, unitFormatters.options.units)))
-              onChange(lat, lon, v)
+              onChangeRef.current(lat, lon, v)
             }}
             className={inputClass + ' w-24 py-1 text-xs'}
             title={t('ruleEditor.geofence.radius')}
@@ -213,9 +210,9 @@ function CircleGeofenceInner({
         </div>
         <div className="flex items-center gap-1 text-xs text-neutral-500">
           <span>{t('ruleEditor.geofence.latitude')}</span>
-          <span className="font-mono tabular-nums">{lat ? lat.toFixed(5) : '—'}</span>
+          <span className="font-mono tabular-nums">{lat.toFixed(5)}</span>
           <span className="ml-2">{t('ruleEditor.geofence.longitude')}</span>
-          <span className="font-mono tabular-nums">{lon ? lon.toFixed(5) : '—'}</span>
+          <span className="font-mono tabular-nums">{lon.toFixed(5)}</span>
         </div>
       </div>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('ruleEditor.geofence.setCenterHint')}</p>
@@ -265,6 +262,14 @@ export function UnifiedGeofenceEditor({
   onChange: (v: UnifiedGeofenceValue) => void
 }) {
   const { t } = useTranslation()
+  if (
+    !value ||
+    !['start', 'end', 'track', 'dwell'].includes(value.check) ||
+    !['circle', 'polygon'].includes(value.shape) ||
+    !['inside', 'outside'].includes(value.mode) ||
+    (value.shape === 'circle' && ![value.lat, value.lon, value.radius_m].every(Number.isFinite))
+  )
+    return <p className="text-sm text-amber-700">{t('ruleEditor.unknownGeometry')}</p>
   const selectClass =
     'text-xs border border-neutral-300 dark:border-neutral-600 rounded px-1.5 py-1 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100'
 
@@ -275,11 +280,17 @@ export function UnifiedGeofenceEditor({
           {t('ruleEditor.geofence.check')}
           <select
             value={value.check}
-            onChange={e => onChange({ ...value, check: e.target.value as 'start' | 'end' | 'track' })}
+            onChange={e => {
+              const check = e.target.value as UnifiedGeofenceValue['check']
+              onChange({ ...value, check, min_dwell_s: check === 'dwell' ? value.min_dwell_s : undefined })
+            }}
             className={selectClass}
           >
             <option value="start">{t('ruleEditor.geofence.start')}</option>
             <option value="end">{t('ruleEditor.geofence.end')}</option>
+            <option value="dwell" disabled={value.shape !== 'circle'}>
+              {t('ruleEditor.geofence.dwell')}
+            </option>
             <option value="track">{t('ruleEditor.geofence.track')}</option>
           </select>
         </label>
@@ -298,14 +309,43 @@ export function UnifiedGeofenceEditor({
           {t('ruleEditor.geofence.shape')}
           <select
             value={value.shape}
-            onChange={e => onChange({ ...value, shape: e.target.value as 'circle' | 'polygon' })}
+            onChange={e =>
+              onChange(
+                e.target.value === 'circle'
+                  ? {
+                      ...value,
+                      shape: 'circle',
+                      lat: value.lat ?? 51,
+                      lon: value.lon ?? 10,
+                      radius_m: value.radius_m ?? 1000,
+                    }
+                  : { ...value, shape: 'polygon' },
+              )
+            }
             className={selectClass}
           >
             <option value="circle">{t('ruleEditor.geofence.circle')}</option>
-            <option value="polygon">{t('ruleEditor.geofence.polygon')}</option>
+            <option value="polygon" disabled={value.check === 'dwell'}>
+              {t('ruleEditor.geofence.polygon')}
+            </option>
           </select>
         </label>
       </div>
+      {value.check === 'dwell' && (
+        <label className="text-sm">
+          {t('ruleEditor.geofence.duration')}{' '}
+          <input
+            type="number"
+            min={1}
+            required
+            className={inputClass}
+            value={value.min_dwell_s ?? ''}
+            onChange={event =>
+              onChange({ ...value, min_dwell_s: event.target.value ? Number(event.target.value) : undefined })
+            }
+          />
+        </label>
+      )}
       {value.shape === 'polygon' ? (
         <ZoneGeofenceInner polygon={value.polygon} onChange={polygon => onChange({ ...value, polygon })} />
       ) : (

@@ -1,34 +1,16 @@
 import {
-  type UnitSystem,
-  type UnitFormatOptions,
-  distanceToDisplayValue,
-  elevationToDisplayValue,
   distanceFromDisplayValue,
-  elevationFromDisplayValue,
   distanceInputUnit,
+  distanceToDisplayValue,
+  elevationFromDisplayValue,
   elevationInputUnit,
+  elevationToDisplayValue,
+  type UnitFormatOptions,
+  type UnitSystem,
 } from '@/lib/units'
-import type { ConditionField, RuleUnit } from './catalog'
-
+import type { ConditionField } from './catalog'
+type RuleUnit = ConditionField['unit']
 export const METERS_PER_MILE = 1609.344
-
-const SPEED_INPUT_FIELDS = new Set([
-  'avg_speed_ms',
-  'max_speed_ms',
-  'min_speed_ms',
-  'weather_wind_speed_ms',
-  'weather_wind_gusts_ms',
-])
-const PACE_INPUT_FIELDS = new Set(['avg_pace_min_km', 'min_pace_min_km', 'max_pace_min_km'])
-const TEMPERATURE_INPUT_FIELDS = new Set([
-  'avg_temperature_c',
-  'min_temperature_c',
-  'max_temperature_c',
-  'weather_temp_c',
-  'weather_temp_min_c',
-  'weather_temp_max_c',
-])
-
 export function roundRuleNumber(value: number): number {
   return Number(value.toFixed(3))
 }
@@ -69,9 +51,9 @@ export function displayNumberValue(
   if (!Number.isFinite(numeric)) return ''
   if (fieldDef.unit === 'distance') return roundRuleNumber(distanceToDisplayValue(numeric, unitOptions.units))
   if (fieldDef.unit === 'length') return roundRuleNumber(elevationToDisplayValue(numeric, unitOptions.units))
-  if (SPEED_INPUT_FIELDS.has(fieldDef.field)) return speedToDisplayValue(numeric, unitOptions.units)
-  if (PACE_INPUT_FIELDS.has(fieldDef.field)) return paceToDisplayValue(numeric, unitOptions.units)
-  if (TEMPERATURE_INPUT_FIELDS.has(fieldDef.field)) return temperatureToDisplayValue(numeric, unitOptions.units)
+  if (fieldDef.unit === 'speed') return speedToDisplayValue(numeric, unitOptions.units)
+  if (fieldDef.unit === 'pace') return paceToDisplayValue(numeric, unitOptions.units)
+  if (fieldDef.unit === 'temperature') return temperatureToDisplayValue(numeric, unitOptions.units)
   return numeric
 }
 
@@ -85,9 +67,9 @@ export function storedNumberValue(
   if (!Number.isFinite(numeric)) return ''
   if (fieldDef.unit === 'distance') return roundRuleNumber(distanceFromDisplayValue(numeric, unitOptions.units))
   if (fieldDef.unit === 'length') return roundRuleNumber(elevationFromDisplayValue(numeric, unitOptions.units))
-  if (SPEED_INPUT_FIELDS.has(fieldDef.field)) return speedFromDisplayValue(numeric, unitOptions.units)
-  if (PACE_INPUT_FIELDS.has(fieldDef.field)) return paceFromDisplayValue(numeric, unitOptions.units)
-  if (TEMPERATURE_INPUT_FIELDS.has(fieldDef.field)) return temperatureFromDisplayValue(numeric, unitOptions.units)
+  if (fieldDef.unit === 'speed') return speedFromDisplayValue(numeric, unitOptions.units)
+  if (fieldDef.unit === 'pace') return paceFromDisplayValue(numeric, unitOptions.units)
+  if (fieldDef.unit === 'temperature') return temperatureFromDisplayValue(numeric, unitOptions.units)
   return numeric
 }
 

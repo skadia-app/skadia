@@ -1,11 +1,9 @@
-import { ruleTupleOptions, ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
-import { getSportDef, normalizeSportTuple } from '@/lib/sportTaxonomy'
-import { RulesApplicableModifierKeys } from '@/lib/generatedRulesApplicableModifiers'
-import { type SportModifierKey, modifierActionParam, modifierActionName, modifierTSField } from '@/lib/sportModifiers'
 import type { RuleCondition, RuleConditionGroup } from '@/api/types'
-
+import { getSportDef, normalizeSportTuple } from '@/lib/sportTaxonomy'
+import { ruleModifierControlsForTuple, ruleTupleOptions } from '@/lib/ruleSportProjection'
+import { modifierActionName, modifierActionParam, modifierTSField, type SportModifierKey } from '@/lib/sportModifiers'
+import { RulesApplicableModifierKeys } from '@/lib/generatedRulesApplicableModifiers'
 const RULE_TUPLE_OPTIONS = ruleTupleOptions()
-
 export const RULE_TUPLE_SPORT_OPTIONS = Array.from(
   new Map(
     RULE_TUPLE_OPTIONS.map(opt => {
@@ -36,7 +34,7 @@ const CANONICAL_SPORT_TUPLE_FIELDS = new Set(['sport_tuple'])
 function canUseSportTupleControl(conditions: RuleCondition[], groupLogic: RuleConditionGroup['logic'] = 'and') {
   const canonicalTupleConditions = conditions.filter(c => c.field === 'sport_tuple')
   if (canonicalTupleConditions.length > 0) {
-    return canonicalTupleConditions.length === 1 && String(canonicalTupleConditions[0].op ?? '').toLowerCase() === 'in'
+    return canonicalTupleConditions.length === 1 && ['in', 'not_in'].includes(canonicalTupleConditions[0].op)
   }
   if (groupLogic !== 'and') return false
   const tupleConditions = conditions.filter(c => LEGACY_SPORT_TUPLE_FIELDS.has(c.field))
@@ -45,6 +43,7 @@ function canUseSportTupleControl(conditions: RuleCondition[], groupLogic: RuleCo
   const sportCondition = sportConditions[0]
   if (!sportCondition || String(sportCondition.value ?? '') === '') return false
   if (!tupleConditions.some(c => LEGACY_SPORT_TUPLE_ANCHOR_FIELDS.has(c.field))) return false
+  if (new Set(tupleConditions.map(c => c.field)).size !== tupleConditions.length) return false
   return tupleConditions.every(c => String(c.op ?? 'eq').toLowerCase() === 'eq')
 }
 
@@ -174,7 +173,9 @@ export function sportTupleRowsFromConditions(conditions: RuleCondition[]): Sport
   const sportTuple = conditions.find(c => c.field === 'sport_tuple')
   if (sportTuple) {
     const rows = Array.isArray(sportTuple.value) ? sportTuple.value : []
-    return rows.map(row => normalizeTupleRow(row as SportTupleListRow)).filter(row => row.sport_type)
+    return rows
+      .filter(row => row && typeof row.sport_type === 'string')
+      .map(row => normalizeTupleRow(row as SportTupleListRow))
   }
   const sport = conditions.find(c => c.field === 'sport_type')
   const sub = conditions.find(c => c.field === 'sub_type')
@@ -209,7 +210,8 @@ export function replaceSportTupleConditions(conditions: RuleCondition[], rows: S
     }
     return out
   })
-  return [{ field: 'sport_tuple', op: 'in', value }, ...rest]
+  const op = conditions.find(c => c.field === 'sport_tuple')?.op ?? 'in'
+  return [{ field: 'sport_tuple', op, value }, ...rest]
 }
 
 function tupleStableKey(row: SportTupleListRow): string {

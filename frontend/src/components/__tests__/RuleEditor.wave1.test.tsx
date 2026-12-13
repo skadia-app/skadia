@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RuleEditor from '../RuleEditor'
+import { fetchTags, type Tag } from '@/api/tags'
+import { parseBranches } from '../rule-editor/normalize'
 import type { AutomationRule, RuleCondition } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
@@ -166,5 +168,262 @@ describe('RuleEditor wave 1 safety', () => {
     const saved = onSave.mock.calls[0][0] as AutomationRule
     const webhook = saved.actions.find(a => a.action === 'webhook')
     expect(webhook?.params).toEqual({ url: 'https://example.com/hook' })
+  })
+})
+
+vi.mock('@/hooks/useBaseMapStyle', () => ({ useBaseMapStyle: () => ({ style: null, styleKey: null }) }))
+
+describe('Editing saved rules', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+
+  function save() {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  }
+
+  it('omits stale gear ids for null checks and preserves negative system priorities and retroactivity', () => {
+    const onSave = renderEditor({
+      priority: -99,
+      is_system: true,
+      apply_retroactively: true,
+      condition_groups: mainGroup({ field: 'gear_id', op: 'is_null', value: 'old' }),
+    })
+    expect(screen.queryByDisplayValue(/old/)).toBeNull()
+    save()
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        priority: -99,
+        apply_retroactively: true,
+        conditions: [{ field: 'gear_id', op: 'is_null' }],
+      }),
+    )
+  })
+
+  it('round-trips the saved branch actions and omits the obsolete webhook allowlist', () => {
+    const branches = [
+      ...withElseIf({ field: 'sport_tuple', op: 'not_in', value: [{ sport_type: 'running' }] }),
+      {
+        type: 'else' as const,
+        condition_groups: [],
+        actions: [
+          { action: 'set_field', params: { field: 'hide_map', value: false } },
+          { action: 'set_electric', params: { value: false } },
+          { action: 'notify', params: { template: 'Ready' } },
+          { action: 'webhook', params: { url: 'https://example.org/hook', allowlist: ['example.org'] } },
+        ],
+      },
+    ]
+    const onSave = renderEditor({ branches })
+    fireEvent.change(screen.getByDisplayValue('Ready'), { target: { value: 'Done' } })
+    save()
+    const saved = onSave.mock.calls[0][0]
+    expect(saved.branches[1].condition_groups[0].conditions[0].op).toBe('not_in')
+    expect(saved.branches[2].actions).toEqual([
+      { action: 'set_field', params: { field: 'hide_map', value: false } },
+      { action: 'set_electric', params: { electric: false } },
+      { action: 'notify', params: { template: 'Done' } },
+      { action: 'webhook', params: { url: 'https://example.org/hook' } },
+    ])
+    renderEditor(saved)
+    expect(screen.getAllByDisplayValue('Done')).toHaveLength(2)
+  })
+
+  it.each([{}, { value: 'false' }, { electric: true, value: false }])(
+    'requires explicit repair of invalid modifier params %j',
+    params => {
+      const onSave = renderEditor({ actions: [{ action: 'set_electric', params }] })
+      save()
+      expect(onSave).not.toHaveBeenCalled()
+    },
+  )
+
+  it('edits segment threshold objects and a dwell circle without losing their other keys', () => {
+    const dwell = { check: 'dwell', mode: 'inside', shape: 'circle', lat: 0, lon: 0, radius_m: 200, min_dwell_s: 1800 }
+    const segment_id = '10000000-0000-4000-8000-000000000001'
+    const onSave = renderEditor({
+      trigger_event: 'on_enrichment_complete',
+      condition_groups: [
+        {
+          logic: 'or',
+          conditions: [
+            { field: 'geofence', op: 'eq', value: dwell },
+            { field: 'segment_effort_rank', op: 'lte', value: { segment_id, rank: 2 } },
+          ],
+        },
+      ],
+    })
+    expect(screen.getByDisplayValue('1800')).toBeInTheDocument()
+    fireEvent.change(screen.getByDisplayValue('2'), { target: { value: '4' } })
+    save()
+    expect(onSave.mock.calls[0][0].conditions).toEqual([
+      { field: 'geofence', op: 'eq', value: dwell },
+      { field: 'segment_effort_rank', op: 'lte', value: { segment_id, rank: 4 } },
+    ])
+  })
+
+  it('retains individual sensor choices across operators, including legacy scalar selection', () => {
+    const onSave = renderEditor({
+      condition_groups: mainGroup({ field: 'has_sensor_type', op: 'contains', value: 'bike_power' }),
+    })
+    fireEvent.change(screen.getByDisplayValue('Any of'), { target: { value: 'contains_all' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Heart rate' }))
+    save()
+    expect(onSave.mock.calls[0][0].conditions).toEqual([
+      { field: 'has_sensor_type', op: 'contains_all', value: ['bike_power', 'heart_rate'] },
+    ])
+  })
+
+  it('canonicalizes only import sources and leaves saved values untouched', () => {
+    const conditions = [
+      { field: 'source', op: 'eq', value: 'Manual' },
+      { field: 'source', op: 'not_in', value: ['Manual', 'manual'] },
+      { field: 'title', op: 'eq', value: 'Manual' },
+    ]
+    const loaded = parseBranches({ conditions })
+    expect(loaded?.[0].condition_groups[0].conditions.map(c => c.value)).toEqual(['manual', ['manual'], 'Manual'])
+    expect(conditions[1].value).toEqual(['Manual', 'manual'])
+  })
+
+  it('shows legacy light phases for repair and refuses to discard them', () => {
+    const onSave = renderEditor({
+      condition_groups: mainGroup({ field: 'time_of_day', op: 'in', value: ['nacht', 'morgen'] }),
+    })
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /morgen/ }))
+    save()
+    expect(onSave.mock.calls[0][0].conditions[0].value).toEqual(['nacht'])
+  })
+
+  it.each([
+    { branches: [null] },
+    { branches: {} },
+    { branches: [{ type: 'if', condition_groups: [null] }] },
+    { branches: [{ type: 'if', actions: [null] }] },
+    { condition_groups: [{ logic: 'and', conditions: [null] }] },
+    { condition_groups: [{ logic: 5, conditions: [] }] },
+    { condition_groups: 'broken' },
+    { conditions: [null] },
+    { actions: {} },
+    { actions: [null] },
+    { actions: [{ action: 'set_field', params: [] }] },
+    { conditions: [{ field: 'sport_tuple', op: 'in', value: [null] }] },
+  ])('does not silently fall back to a mirror or drop malformed entries in %j', invalid => {
+    const saved = { conditions: [{ field: 'title', op: 'eq', value: 'mirror' }], actions: ACTIONS, ...invalid }
+    expect(parseBranches(saved as unknown as AutomationRule)).toBeNull()
+  })
+
+  it.each([
+    ['has_tag', 'neq'],
+    ['tags', 'contains'],
+  ])('prevents import matches on weather tags in %s without losing the selection', async (field, op) => {
+    vi.mocked(fetchTags).mockResolvedValueOnce([
+      { id: 'precipitation', name: 'Drizzle', category: 'weather', is_system: true },
+      { id: 'wind', name: 'Gale', category: 'weather', is_system: true },
+      { id: 'custom', name: 'Storm ride', category: 'weather', is_system: false },
+    ] as Tag[])
+    const onSave = renderEditor({ branches: withElseIf({ field, op, value: 'Drizzle' }) })
+    await screen.findByRole('option', { name: 'Storm ride' })
+    expect(screen.queryByRole('option', { name: 'Gale' })).toBeNull()
+    expect(screen.getByRole('option', { name: 'Drizzle' })).toBeDisabled()
+    expect(screen.getByText(/Weather tags/)).toBeInTheDocument()
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByDisplayValue('On import'), { target: { value: 'on_enrichment_complete' } })
+    expect(screen.getByRole('option', { name: 'Gale' })).toBeEnabled()
+    expect(screen.getByRole('option', { name: 'Drizzle' })).toBeEnabled()
+    save()
+    expect(onSave.mock.calls[0][0].branches[1].condition_groups[0].conditions[0]).toEqual({
+      field,
+      op,
+      value: 'Drizzle',
+    })
+  })
+
+  it('keeps weather substrings and highlights trigger conflicts in secondary branches', () => {
+    const onSave = renderEditor({
+      trigger_event: 'on_enrichment_complete',
+      branches: withElseIf({ field: 'weather_condition', op: 'contains', value: 'regen' }),
+    })
+    fireEvent.change(screen.getByDisplayValue('After Enrichment'), { target: { value: 'on_import' } })
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByDisplayValue('On import'), { target: { value: 'on_enrichment_complete' } })
+    fireEvent.change(screen.getByDisplayValue('contains'), { target: { value: 'eq' } })
+    fireEvent.change(screen.getByRole('option', { name: 'Rain' }).parentElement!, { target: { value: 'Regen' } })
+    save()
+    expect(onSave.mock.calls[0][0].branches[1].condition_groups[0].conditions[0].value).toBe('Regen')
+  })
+})
+
+describe('Rule serialization', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  it('blocks gear notification templates with activity placeholders', () => {
+    const onSave = renderEditor({
+      trigger_event: 'on_gear_usage_update',
+      condition_groups: mainGroup({ field: 'gear_total_activities', op: 'gt', value: 0 }),
+      actions: [{ action: 'notify', params: { template: 'Trip {city}' } }],
+    })
+    expect(screen.queryByRole('option', { name: 'Assign gear' })).toBeNull()
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByDisplayValue('Trip {city}'), { target: { value: 'Inspect gear' } })
+    save()
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'notify', params: { template: 'Inspect gear' } }])
+  })
+  it('rejects duplicate sport actions in each branch', () => {
+    const branches = withElseIf({ field: 'distance_m', op: 'eq', value: 0 })
+    branches[1].actions = [...ACTIONS, ...ACTIONS]
+    const onSave = renderEditor({ branches })
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+  it('requires a new scalar rather than guessing which sensor or phase to retain', () => {
+    const onSave = renderEditor({
+      condition_groups: mainGroup({ field: 'time_of_day', op: 'in', value: ['tag', 'nacht'] }),
+    })
+    fireEvent.change(screen.getByDisplayValue('in'), { target: { value: 'eq' } })
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole('option', { name: 'Daylight' }).parentElement!, { target: { value: 'tag' } })
+    save()
+    expect(onSave.mock.calls[0][0].conditions[0]).toEqual({ field: 'time_of_day', op: 'eq', value: 'tag' })
+  })
+  it('keeps new else-if conditions ahead of the existing else and validates each branch', () => {
+    const branches = [
+      withElseIf({ field: 'title', op: 'eq', value: 'ride' })[0],
+      { type: 'else' as const, condition_groups: [], actions: ACTIONS },
+    ]
+    const onSave = renderEditor({ branches })
+    fireEvent.click(screen.getByRole('button', { name: '+ Else-if branch' }))
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByPlaceholderText('Value'), { target: { value: 'ride' } })
+    fireEvent.click(screen.getAllByRole('button', { name: '+ Action' })[1])
+    fireEvent.change(screen.getByDisplayValue('Add tag'), { target: { value: 'notify' } })
+    fireEvent.change(screen.getByLabelText('Notification text'), { target: { value: 'Ride' } })
+    save()
+    expect(onSave.mock.calls[0][0].branches.map((b: { type: string }) => b.type)).toEqual(['if', 'else_if', 'else'])
+  })
+  it('does not drop a tag based on a fragment of its id in either order', () => {
+    const actions = [
+      { action: 'add_tag', params: { tag_id: 'indoor-name-only' } },
+      { action: 'set_indoor', params: { indoor: true } },
+    ]
+    const onSave = renderEditor({
+      actions,
+      branches: [
+        { type: 'if', condition_groups: mainGroup({ field: 'title', op: 'eq', value: 'test' }), actions },
+        { type: 'else', condition_groups: [], actions: [...actions].reverse() },
+      ],
+    })
+    save()
+    expect(onSave.mock.calls[0][0].branches[0].actions).toEqual(actions)
+    expect(onSave.mock.calls[0][0].branches[1].actions).toEqual([...actions].reverse())
   })
 })

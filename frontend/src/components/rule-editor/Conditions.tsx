@@ -1,37 +1,36 @@
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
+import type { Device } from '@/api/hardware'
+import { fetchSegments, type Segment } from '@/api/segments'
+import { displayTagName } from '@/lib/i18nDisplay'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { X } from 'lucide-react'
+import type { AutomationRule, RuleConditionGroup, RuleCondition, Gear } from '@/api/types'
 import {
-  type UnitFormatOptions,
   formatDistanceCompact as formatUnitDistanceCompact,
   formatElevation as formatUnitElevation,
+  type UnitFormatOptions,
 } from '@/lib/units'
-import { type Segment, fetchSegments } from '@/api/segments'
-import type { TFunction } from 'i18next'
+import { useCurrentUserId } from '@/providers/UserProvider'
 import {
-  RULE_TRAIT_CONDITION_FIELD_KEYS,
-  type ConditionField,
-  CONDITION_CATEGORIES,
-  findFieldDef,
-  findCategory,
-  opsForField,
-  defaultValueForField,
-  operatorLabel,
   currentLanguage,
+  inputClass,
+  findFieldDef,
+  categoriesForTrigger,
   conditionCategoryLabel,
   conditionFieldLabel,
+  defaultValueForField,
+  operatorLabel,
   optionLabel,
-  inputClass,
+  RULE_TRAIT_CONDITION_FIELD_KEYS,
+  type ConditionField,
 } from './catalog'
-import type { RuleCondition, Gear, RuleConditionGroup } from '@/api/types'
-import type { Device } from '@/api/hardware'
-import { useTranslation } from 'react-i18next'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { useQuery } from '@tanstack/react-query'
-import { SportTupleListConditionControl } from './SportControl'
-import { displayNumberValue, storedNumberValue, displayRangePart, storedRangePart, unitLabel } from './units'
-import { displayTagName } from '@/lib/i18nDisplay'
-import { type UnifiedGeofenceValue, UnifiedGeofenceEditor } from './Geofence'
-import { defaultCondition } from './normalize'
+import { changeOperator, defaultCondition, unavailableTag, type RuleTag } from './normalize'
 import { sportTupleControlFields } from './sport'
-
+import { SportTupleListConditionControl } from './SportControl'
+import { UnifiedGeofenceEditor } from './Geofence'
+import { displayRangePart, storedRangePart, displayNumberValue, storedNumberValue, unitLabel } from './units'
 const SEGMENT_PREVIEW_TYPES = new Set(['standard', 'trail', 'lap', 'lift', 'wintersport', 'wassersport'])
 const SEGMENT_PREVIEW_SPORT_GROUPS = new Set(['bike', 'foot', 'swim', 'ski', 'paddle', 'generic'])
 const SEGMENT_PREVIEW_VISIBILITY = new Set(['public', 'private', 'shared'])
@@ -59,11 +58,8 @@ function segmentPreview(segment: Segment, t: TFunction, unitOptions: UnitFormatO
     .join(' · ')
 }
 
-// ---------------------------------------------------------------------------
-// Condition value editor — renders the right input for each field type
-// ---------------------------------------------------------------------------
-
 function ConditionValueEditor({
+  trigger,
   fieldDef,
   cond,
   onChange,
@@ -72,10 +68,11 @@ function ConditionValueEditor({
   recorders,
   sensors,
 }: {
+  trigger: AutomationRule['trigger_event']
   fieldDef: ConditionField
   cond: RuleCondition
   onChange: (patch: Partial<RuleCondition>) => void
-  tags: Array<{ id: string; name: string; color: string }>
+  tags: RuleTag[]
   gearList: Gear[]
   recorders?: Device[]
   sensors?: Device[]
@@ -84,22 +81,28 @@ function ConditionValueEditor({
   const language = currentLanguage(i18n.language)
   const unitFormatters = useUnitFormatters()
   const { inputType } = fieldDef
-  const segmentQuery = useQuery({
-    queryKey: ['rule-editor-segments'],
-    queryFn: () => fetchSegments({ limit: 100 }),
-    enabled: inputType === 'segment',
-    staleTime: 60_000,
-  })
-  const segmentOptions = segmentQuery.data?.segments ?? []
-  const selectedSegment = segmentOptions.find(segment => segment.id === String(cond.value ?? ''))
 
+  const userId = useCurrentUserId()
+  const segmentQuery = useInfiniteQuery({
+    queryKey: ['rule-editor-segments', userId],
+    queryFn: ({ pageParam }) => fetchSegments({ limit: 100, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: page => (page.has_more ? page.next_cursor : undefined),
+    enabled: inputType === 'segment',
+    staleTime: 60000,
+  })
+  const segmentOptions = segmentQuery.data?.pages.flatMap(page => page.segments ?? []) ?? []
+  const kind = fieldDef.valueTypes[cond.op]
+  const threshold = kind === 'rank' ? 'rank' : kind === 'time' ? 'time_s' : null
+  const segmentId = typeof cond.value === 'string' ? cond.value : (cond.value?.segment_id ?? '')
+  const selectedSegment = segmentOptions.find(segment => segment.id === segmentId)
   // Resolve dynamic options for device fields
   function deviceOption(d: Device) {
     return { value: d.id, label: d.custom_name || d.product_name || d.manufacturer || d.id }
   }
   function gearOptions() {
     const options = gearList
-      .filter(gear => !gear.is_retired)
+      .filter(gear => !gear.is_retired && gear.status !== 'retired')
       .map(gear => ({ value: gear.id, label: gear.name || gear.id }))
     const known = new Set(options.map(option => option.value))
     const selected = Array.isArray(cond.value) ? cond.value : cond.value ? [cond.value] : []
@@ -132,7 +135,7 @@ function ConditionValueEditor({
           conditions={[cond]}
           onChange={conditions => {
             const sportTuple = conditions.find(condition => condition.field === 'sport_tuple')
-            onChange({ field: 'sport_tuple', op: 'in', value: sportTuple?.value ?? [] })
+            onChange({ field: 'sport_tuple', op: sportTuple?.op ?? cond.op, value: sportTuple?.value ?? [] })
           }}
           onRemove={() => onChange({ value: [] })}
         />
@@ -143,30 +146,53 @@ function ConditionValueEditor({
   if (inputType === 'bool') {
     return (
       <select
-        value={String(cond.value ?? 'true')}
-        onChange={e => onChange({ value: e.target.value === 'true' })}
+        value={typeof cond.value === 'boolean' ? String(cond.value) : ''}
+        onChange={e => onChange({ value: e.target.value === '' ? undefined : e.target.value === 'true' })}
         className={inputClass + ' flex-1 min-w-0'}
       >
+        <option value="">{t('ruleEditor.conditionControls.choose')}</option>
         <option value="true">{t('ruleEditor.choices.yes')}</option>
         <option value="false">{t('ruleEditor.choices.no')}</option>
       </select>
     )
   }
 
-  if (inputType === 'enum' && effectiveOptions) {
-    if (cond.op === 'in' || cond.op === 'contains' || cond.op === 'not_contains') {
-      const selected: string[] = Array.isArray(cond.value) ? cond.value : cond.value ? [cond.value] : []
+  if (inputType === 'enum' || (cond.field === 'weather_condition' && ['eq', 'neq'].includes(cond.op))) {
+    const selected: string[] = Array.isArray(cond.value)
+      ? cond.value.map(String)
+      : cond.value != null && cond.value !== ''
+        ? [String(cond.value)]
+        : []
+    const unknown = selected.filter(v => !effectiveOptions.some(option => option.value === v))
+    if (kind === 'list') {
       function toggle(v: string) {
-        if (RULE_TRAIT_CONDITION_FIELD_KEYS.has(cond.field) && selected.includes(v) && selected.length === 1) {
+        if (
+          RULE_TRAIT_CONDITION_FIELD_KEYS.has(cond.field) &&
+          !unknown.includes(v) &&
+          selected.includes(v) &&
+          selected.length === 1
+        ) {
           return
         }
         onChange({ value: selected.includes(v) ? selected.filter(x => x !== v) : [...selected, v] })
       }
       return (
         <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+          {unknown.map(value => (
+            <button
+              type="button"
+              className="text-sm text-amber-700 dark:text-amber-300 underline"
+              key={value}
+              onClick={() => toggle(value)}
+            >
+              {t('ruleEditor.removeUnlisted', { value })}
+            </button>
+          ))}
+          {!effectiveOptions.length && !unknown.length && <p className="text-xs">{t('ruleEditor.noChoices')}</p>}
           {effectiveOptions.map(s => (
             <button
               key={s.value}
+              aria-pressed={selected.includes(s.value)}
               type="button"
               onClick={() => toggle(s.value)}
               className={`px-2 py-0.5 rounded text-xs font-medium border transition-colors cursor-pointer ${
@@ -188,6 +214,12 @@ function ConditionValueEditor({
         className={inputClass + ' flex-1 min-w-0'}
       >
         <option value="">{t('ruleEditor.conditionControls.choose')}</option>
+
+        {unknown.map(value => (
+          <option key={value} value={value}>
+            {t('ruleEditor.unlisted', { value })}
+          </option>
+        ))}
         {effectiveOptions.map(s => (
           <option key={s.value} value={s.value}>
             {optionLabel(cond.field, s, t, language)}
@@ -206,11 +238,12 @@ function ConditionValueEditor({
       <div className="flex items-center gap-2 flex-1 min-w-0">
         <input
           type="number"
+          step="any"
           placeholder={t('ruleEditor.conditionControls.from')}
           value={from}
           onChange={e =>
             onChange({
-              value: `${storedRangePart(fieldDef, e.target.value, unitFormatters.options)},${storedRangePart(fieldDef, to, unitFormatters.options)}`,
+              value: `${storedRangePart(fieldDef, e.target.value, unitFormatters.options)},${parts[1] ?? ''}`,
             })
           }
           className={inputClass + ' w-24'}
@@ -218,11 +251,12 @@ function ConditionValueEditor({
         <span className="text-neutral-500 text-xs">–</span>
         <input
           type="number"
+          step="any"
           placeholder={t('ruleEditor.conditionControls.to')}
           value={to}
           onChange={e =>
             onChange({
-              value: `${storedRangePart(fieldDef, from, unitFormatters.options)},${storedRangePart(fieldDef, e.target.value, unitFormatters.options)}`,
+              value: `${parts[0] ?? ''},${storedRangePart(fieldDef, e.target.value, unitFormatters.options)}`,
             })
           }
           className={inputClass + ' w-24'}
@@ -238,6 +272,7 @@ function ConditionValueEditor({
       <div className="flex items-center gap-1 flex-1 min-w-0">
         <input
           type="number"
+          step="any"
           value={displayNumberValue(fieldDef, cond.value, unitFormatters.options)}
           onChange={e => onChange({ value: storedNumberValue(fieldDef, e.target.value, unitFormatters.options) })}
           placeholder={t('ruleEditor.conditionControls.valuePlaceholder')}
@@ -256,11 +291,17 @@ function ConditionValueEditor({
         className={inputClass + ' flex-1 min-w-0'}
       >
         <option value="">{t('ruleEditor.conditionControls.chooseTag')}</option>
-        {tags.map(tag => (
-          <option key={tag.id} value={tag.name}>
-            {displayTagName(tag, t)}
-          </option>
-        ))}
+
+        {cond.value && !tags.some(tag => tag.name === cond.value) && (
+          <option value={cond.value}>{t('ruleEditor.unlisted', { value: cond.value })}</option>
+        )}
+        {tags
+          .filter(tag => !unavailableTag(tag, trigger) || tag.name === cond.value)
+          .map(tag => (
+            <option key={tag.id} value={tag.name} disabled={unavailableTag(tag, trigger)}>
+              {displayTagName(tag, t)}
+            </option>
+          ))}
       </select>
     )
   }
@@ -270,8 +311,12 @@ function ConditionValueEditor({
       <div className="flex-1 min-w-0 space-y-1">
         <select
           aria-label={t('ruleEditor.conditionControls.chooseSegment')}
-          value={String(cond.value ?? '')}
-          onChange={e => onChange({ value: e.target.value })}
+          value={segmentId}
+          onChange={e =>
+            onChange({
+              value: threshold ? { segment_id: e.target.value, [threshold]: cond.value?.[threshold] } : e.target.value,
+            })
+          }
           className={inputClass + ' w-full min-w-0'}
         >
           <option value="">{t('ruleEditor.conditionControls.chooseSegmentWithDots')}</option>
@@ -280,12 +325,40 @@ function ConditionValueEditor({
               {segment.name}
             </option>
           ))}
-          {cond.value && !selectedSegment && (
-            <option value={String(cond.value)}>
-              {t('ruleEditor.conditionControls.unlistedSegment', { id: String(cond.value) })}
-            </option>
+          {segmentId && !selectedSegment && (
+            <option value={segmentId}>{t('ruleEditor.conditionControls.unlistedSegment', { id: segmentId })}</option>
           )}
         </select>
+
+        {segmentQuery.hasNextPage && (
+          <button
+            type="button"
+            className="text-xs text-accent-DEFAULT"
+            disabled={segmentQuery.isFetchingNextPage}
+            onClick={() => segmentQuery.fetchNextPage()}
+          >
+            {t('ruleEditor.moreSegments')}
+          </button>
+        )}
+        {threshold && (
+          <label className="flex items-center gap-2 text-sm">
+            {t(`ruleEditor.${threshold}`)}
+            <input
+              type="number"
+              className={inputClass + ' w-24'}
+              min={1}
+              value={cond.value?.[threshold] ?? ''}
+              onChange={event =>
+                onChange({
+                  value: {
+                    segment_id: segmentId,
+                    [threshold]: event.target.value ? Number(event.target.value) : undefined,
+                  },
+                })
+              }
+            />
+          </label>
+        )}
         {selectedSegment && (
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
             {segmentPreview(selectedSegment, t, unitFormatters.options)}
@@ -296,13 +369,9 @@ function ConditionValueEditor({
   }
 
   if (inputType === 'geofence') {
-    const gfVal: UnifiedGeofenceValue =
-      cond.value && typeof cond.value === 'object' && cond.value.check
-        ? (cond.value as UnifiedGeofenceValue)
-        : { check: 'start', mode: 'inside', shape: 'circle', lat: 51.0, lon: 10.0, radius_m: 1000 }
     return (
       <div className="flex-1 min-w-0 w-full">
-        <UnifiedGeofenceEditor value={gfVal} onChange={v => onChange({ value: v })} />
+        <UnifiedGeofenceEditor value={cond.value} onChange={v => onChange({ value: v })} />
       </div>
     )
   }
@@ -319,11 +388,8 @@ function ConditionValueEditor({
   )
 }
 
-// ---------------------------------------------------------------------------
-// Single condition row — two-level: Category → Field → Operator → Value
-// ---------------------------------------------------------------------------
-
 function ConditionRow({
+  trigger,
   cond,
   onUpdate,
   onRemove,
@@ -332,163 +398,124 @@ function ConditionRow({
   recorders,
   sensors,
 }: {
+  trigger: AutomationRule['trigger_event']
   cond: RuleCondition
   onUpdate: (patch: Partial<RuleCondition>) => void
   onRemove: () => void
-  tags: Array<{ id: string; name: string; color: string }>
+  tags: RuleTag[]
   gearList: Gear[]
   recorders?: Device[]
   sensors?: Device[]
 }) {
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
-  const currentCat = findCategory(cond.field)
-  const currentField = findFieldDef(cond.field)
-  const isInternalField = !currentCat // geofence, is_round_trip etc.
-
-  // For internal fields (non-category), show a simplified row
-  if (isInternalField && currentField) {
-    return (
-      <div className={currentField.inputType === 'geofence' ? 'space-y-2' : 'flex items-center gap-2 flex-wrap'}>
-        <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-          {conditionFieldLabel(currentField, t, language)}
-        </span>
-        <ConditionValueEditor
-          fieldDef={currentField}
-          cond={cond}
-          onChange={onUpdate}
-          tags={tags}
-          gearList={gearList}
-          recorders={recorders}
-          sensors={sensors}
-        />
-        <button
-          type="button"
-          onClick={onRemove}
-          className="text-neutral-400 hover:text-rose-500 transition-colors flex-shrink-0 cursor-pointer"
-          title={t('ruleEditor.conditionControls.removeCondition')}
-        >
-          <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-            <path
-              fillRule="evenodd"
-              d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-              clipRule="evenodd"
-            />
-          </svg>
-        </button>
-      </div>
-    )
+  const categories = categoriesForTrigger(trigger)
+  const current = findFieldDef(cond.field)
+  const category = categories.find(c => c.key === current?.category)
+  const allowed = current?.triggers.includes(trigger)
+  const shape = current?.valueTypes[cond.op]
+  const conflict = !allowed || !shape
+  function selectField(field?: ConditionField) {
+    if (field) onUpdate({ field: field.field, op: field.operators[0], value: defaultValueForField(field) })
   }
-
-  const safeCat = currentCat ?? CONDITION_CATEGORIES[0]
-  const safeField = currentField ?? safeCat.fields[0]
-  const ops = opsForField(safeField)
-  const isGeofence = safeField.inputType === 'geofence'
-
-  function handleCategoryChange(catKey: string) {
-    const cat = CONDITION_CATEGORIES.find(c => c.key === catKey) ?? CONDITION_CATEGORIES[0]
-    const firstField = cat.fields[0]
-    const firstOps = opsForField(firstField)
-    onUpdate({ field: firstField.field, op: firstOps[0], value: defaultValueForField(firstField) })
-  }
-
-  function handleFieldChange(fieldName: string) {
-    const fd = safeCat.fields.find(f => f.field === fieldName) ?? safeCat.fields[0]
-    const fieldOps = opsForField(fd)
-    onUpdate({ field: fd.field, op: fieldOps[0], value: defaultValueForField(fd) })
-  }
-
   return (
-    <div className={isGeofence ? 'space-y-2' : 'flex items-center gap-2 flex-wrap'}>
-      {/* Selectors row — always flex */}
-      <div className={isGeofence ? 'flex items-center gap-2 flex-wrap' : 'contents'}>
-        {/* Category selector */}
-        <select value={safeCat.key} onChange={e => handleCategoryChange(e.target.value)} className={inputClass}>
-          {CONDITION_CATEGORIES.map(cat => (
+    <div className="space-y-1">
+      <div className="flex items-center gap-2 flex-wrap">
+        <select
+          value={category?.key ?? ''}
+          className={inputClass}
+          onChange={event => selectField(categories.find(c => c.key === event.target.value)?.fields[0])}
+        >
+          {!category && (
+            <option value="" disabled>
+              {current ? conditionFieldLabel(current, t, language) : t('ruleEditor.unlisted', { value: cond.field })}
+            </option>
+          )}
+          {categories.map(cat => (
             <option key={cat.key} value={cat.key}>
               {conditionCategoryLabel(cat, t)}
             </option>
           ))}
         </select>
-
-        {/* Sub-field selector (only when category has > 1 field) */}
-        {safeCat.fields.length > 1 && (
-          <select value={cond.field} onChange={e => handleFieldChange(e.target.value)} className={inputClass}>
-            {safeCat.fields.map(f => (
-              <option key={f.field} value={f.field}>
-                {conditionFieldLabel(f, t, language)}
-              </option>
-            ))}
-          </select>
-        )}
-
-        {/* Operator selector (non-geofence only — geofence has no operator) */}
-        {!isGeofence && ops.length > 1 && (
-          <select value={cond.op} onChange={e => onUpdate({ op: e.target.value })} className={inputClass}>
-            {ops.map(op => (
-              <option key={op} value={op}>
-                {operatorLabel(op, t)}
-              </option>
-            ))}
-          </select>
-        )}
-
-        {/* Remove button for geofence rows (inside the header flex row, right-aligned) */}
-        {isGeofence && (
-          <button
-            type="button"
-            onClick={onRemove}
-            className="text-neutral-400 hover:text-rose-500 transition-colors flex-shrink-0 cursor-pointer ml-auto"
-            title={t('ruleEditor.conditionControls.removeCondition')}
+        {category && (category.fields.length > 1 || !allowed) && (
+          <select
+            className={inputClass}
+            value={cond.field}
+            onChange={event => selectField(findFieldDef(event.target.value))}
           >
-            <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-              <path
-                fillRule="evenodd"
-                d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                clipRule="evenodd"
-              />
-            </svg>
-          </button>
+            {!allowed && current && (
+              <option value={cond.field} disabled>
+                {conditionFieldLabel(current, t, language)}
+              </option>
+            )}
+            {category.fields.map(field => (
+              <option key={field.field} value={field.field}>
+                {field.field === 'tss' && trigger === 'on_import'
+                  ? t('ruleEditor.deviceTSS')
+                  : conditionFieldLabel(field, t, language)}
+              </option>
+            ))}
+          </select>
         )}
-      </div>
-
-      {/* Value editor — inline for normal fields, second row for geofence */}
-      <ConditionValueEditor
-        fieldDef={safeField}
-        cond={cond}
-        onChange={onUpdate}
-        tags={tags}
-        gearList={gearList}
-        recorders={recorders}
-        sensors={sensors}
-      />
-
-      {/* Remove button for normal rows — at the end of the flex row after the value editor */}
-      {!isGeofence && (
+        {current && current.inputType !== 'sportTupleList' && (current.operators.length > 1 || !shape) && (
+          <select
+            value={cond.op}
+            className={inputClass}
+            onChange={event =>
+              onUpdate({
+                ...changeOperator(cond, event.target.value),
+                ...(current.valueTypes[event.target.value] === 'none' ? { value: undefined } : {}),
+              })
+            }
+          >
+            {!shape && (
+              <option value={cond.op} disabled>
+                {t('ruleEditor.unlisted', { value: cond.op })}
+              </option>
+            )}
+            {current.operators.map(op => (
+              <option key={op} value={op}>
+                {operatorLabel(op, t, cond.field)}
+              </option>
+            ))}
+          </select>
+        )}
+        {current && shape !== 'none' && current.inputType !== 'geofence' && (
+          <ConditionValueEditor
+            trigger={trigger}
+            fieldDef={current}
+            cond={cond}
+            onChange={onUpdate}
+            tags={tags}
+            gearList={gearList}
+            recorders={recorders}
+            sensors={sensors}
+          />
+        )}
         <button
           type="button"
           onClick={onRemove}
-          className="text-neutral-400 hover:text-rose-500 transition-colors flex-shrink-0 cursor-pointer"
           title={t('ruleEditor.conditionControls.removeCondition')}
+          className="text-neutral-400 hover:text-rose-500 cursor-pointer ml-auto"
         >
-          <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-            <path
-              fillRule="evenodd"
-              d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-              clipRule="evenodd"
-            />
-          </svg>
+          <X size={16} />
         </button>
+      </div>
+      {current?.inputType === 'geofence' && (
+        <UnifiedGeofenceEditor value={cond.value} onChange={value => onUpdate({ value })} />
+      )}
+      {current?.inputType === 'tag' && tags.some(tag => tag.name === cond.value && unavailableTag(tag, trigger)) && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">{t('ruleEditor.weatherTagUnavailable')}</p>
+      )}
+      {conflict && <p className="text-xs text-amber-700 dark:text-amber-300">{t('ruleEditor.incompatible')}</p>}
+      {cond.field === 'gear_id' && ['neq', 'not_in'].includes(cond.op) && trigger !== 'on_gear_usage_update' && (
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('ruleEditor.noGearHint')}</p>
       )}
     </div>
   )
 }
-
-// ---------------------------------------------------------------------------
-// Condition Group
-// ---------------------------------------------------------------------------
-
 export function ConditionGroupBlock({
+  trigger,
   group,
   groupIndex,
   totalGroups,
@@ -499,19 +526,20 @@ export function ConditionGroupBlock({
   recorders,
   sensors,
 }: {
+  trigger: AutomationRule['trigger_event']
   group: RuleConditionGroup
   groupIndex: number
   totalGroups: number
   onChange: (g: RuleConditionGroup) => void
   onRemove: () => void
-  tags: Array<{ id: string; name: string; color: string }>
+  tags: RuleTag[]
   gearList: Gear[]
   recorders?: Device[]
   sensors?: Device[]
 }) {
   const { t } = useTranslation()
   function addCondition() {
-    onChange({ ...group, conditions: [...group.conditions, defaultCondition()] })
+    onChange({ ...group, conditions: [...group.conditions, defaultCondition(trigger)] })
   }
   function removeCondition(i: number) {
     onChange({ ...group, conditions: group.conditions.filter((_, idx) => idx !== i) })
@@ -569,6 +597,9 @@ export function ConditionGroupBlock({
       <div className="space-y-2">
         {hasSportTuple && (
           <div>
+            {trigger === 'on_gear_usage_update' && (
+              <p className="text-sm text-amber-700 dark:text-amber-300">{t('ruleEditor.incompatible')}</p>
+            )}
             <SportTupleListConditionControl
               conditions={group.conditions}
               onChange={conditions => onChange({ ...group, conditions })}
@@ -588,6 +619,7 @@ export function ConditionGroupBlock({
               </div>
             )}
             <ConditionRow
+              trigger={trigger}
               cond={cond}
               onUpdate={patch => updateCondition(index, patch)}
               onRemove={() => removeCondition(index)}
@@ -603,7 +635,7 @@ export function ConditionGroupBlock({
       <button
         type="button"
         onClick={addCondition}
-        className="text-xs font-medium px-2.5 py-1 rounded border border-accent-DEFAULT/50 dark:border-orange-400/50 text-accent-600 dark:text-orange-400 hover:bg-accent-DEFAULT/10 dark:hover:bg-orange-400/10 transition-colors cursor-pointer"
+        className="text-xs font-medium px-2.5 py-1 rounded border border-accent-DEFAULT/50 text-accent-DEFAULT hover:bg-accent-DEFAULT/10 transition-colors cursor-pointer"
       >
         {t('ruleEditor.conditionControls.addCondition')}
       </button>

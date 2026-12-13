@@ -955,17 +955,7 @@ export interface RuleSportTupleConditionValue {
 export interface RuleCondition {
   field: string
   op: string
-  value: any
-  // Unified geofence params (only when field === 'geofence')
-  geofence?: {
-    check: 'start' | 'end' | 'track'
-    mode: 'inside' | 'outside'
-    shape: 'circle' | 'polygon'
-    lat?: number
-    lon?: number
-    radius_m?: number
-    polygon?: string
-  }
+  value?: any
 }
 
 export interface RuleAction {

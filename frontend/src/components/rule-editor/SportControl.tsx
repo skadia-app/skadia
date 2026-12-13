@@ -1,24 +1,23 @@
-import type { RuleCondition } from '@/api/types'
 import { useTranslation } from 'react-i18next'
-import { currentLanguage, inputClass } from './catalog'
+import type { RuleCondition } from '@/api/types'
+import { sportLabel } from '@/lib/sportTaxonomy'
+import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
+import { modifierLabel } from '@/lib/sportModifiers'
+import { currentLanguage, inputClass, operatorLabel, findFieldDef } from './catalog'
 import {
-  RULE_TUPLE_SPORT_OPTIONS,
-  ruleTupleSubTypeOptions,
-  ruleTupleHasParentOption,
+  type SportTupleListRow,
+  type RuleTupleModifierKey,
   type ModifierChoice,
   firstSelectableSubType,
-  type RuleTupleModifierKey,
-  type SportTupleListRow,
-  tupleModifierChoice,
-  patchTupleModifier,
-  sanitizeTupleRow,
+  ruleTupleSubTypeOptions,
+  ruleTupleHasParentOption,
+  RULE_TUPLE_SPORT_OPTIONS,
   sportTupleRowsFromConditions,
   replaceSportTupleConditions,
+  sanitizeTupleRow,
+  tupleModifierChoice,
+  patchTupleModifier,
 } from './sport'
-import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
-import { sportLabel } from '@/lib/sportTaxonomy'
-import { modifierLabel } from '@/lib/sportModifiers'
-
 export function SportTupleListConditionControl({
   conditions,
   onChange,
@@ -58,6 +57,23 @@ export function SportTupleListConditionControl({
 
   return (
     <div className="space-y-2">
+      <select
+        className={inputClass}
+        value={conditions.find(c => c.field === 'sport_tuple')?.op ?? 'in'}
+        onChange={event =>
+          onChange(
+            replaceSportTupleConditions(conditions, rows).map(c =>
+              c.field === 'sport_tuple' ? { ...c, op: event.target.value } : c,
+            ),
+          )
+        }
+      >
+        {findFieldDef('sport_tuple')?.operators.map(op => (
+          <option key={op} value={op}>
+            {operatorLabel(op, t)}
+          </option>
+        ))}
+      </select>
       {rows.map((row, index) => {
         const subTypes = ruleTupleSubTypeOptions(row.sport_type)
         const controls = ruleModifierControlsForTuple(row.sport_type, row.sub_type ?? '')
@@ -78,6 +94,9 @@ export function SportTupleListConditionControl({
                 }}
                 className={inputClass + ' w-full'}
               >
+                {!RULE_TUPLE_SPORT_OPTIONS.some(s => s.value === row.sport_type) && (
+                  <option value={row.sport_type}>{t('ruleEditor.unlisted', { value: row.sport_type })}</option>
+                )}
                 {RULE_TUPLE_SPORT_OPTIONS.map(s => (
                   <option key={s.value} value={s.value}>
                     {sportLabel(s.value, null, { language })}
@@ -94,6 +113,9 @@ export function SportTupleListConditionControl({
                 className={inputClass + ' w-full'}
               >
                 {ruleTupleHasParentOption(row.sport_type) && <option value="">{t('ruleEditor.choices.any')}</option>}
+                {row.sub_type && !subTypes.some(s => s.subType === row.sub_type) && (
+                  <option value={row.sub_type}>{t('ruleEditor.unlisted', { value: row.sub_type })}</option>
+                )}
                 {subTypes.map(s => (
                   <option key={s.subType} value={s.subType}>
                     {sportLabel(s.sportType, s.subType, { language })}
@@ -125,6 +147,7 @@ export function SportTupleListConditionControl({
             })}
             <button
               type="button"
+              aria-label={t('ruleEditor.conditionControls.removeCondition')}
               onClick={() => removeRow(index)}
               className="text-neutral-400 hover:text-rose-500 transition-colors flex-shrink-0 cursor-pointer mb-2"
             >

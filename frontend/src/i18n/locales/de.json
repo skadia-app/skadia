@@ -2798,7 +2798,7 @@
     "nameRequiredLabel": "Name *",
     "namePlaceholder": "z. B. Mountainbike-Aktivitäten automatisch taggen",
     "priority": "Priorität",
-    "priorityHelp": "Höhere Werte laufen zuerst. Bei gleicher Priorität entscheidet die Listenreihenfolge. Mit \"Weitere Regeln stoppen\" verhinderst du spätere Regeln.",
+    "priorityHelp": "Kleinere Zahlen kommen zuerst, danach entscheiden Name und ID. Ein Treffer kann weitere Regeln stoppen.",
     "trigger": "Auslöser",
     "triggers": {
       "onImport": "Beim Import",
@@ -2838,7 +2838,13 @@
       "startsWith": "beginnt mit",
       "endsWith": "endet mit",
       "in": "in",
-      "between": "zwischen"
+      "between": "zwischen",
+      "any": "Mindestens einer",
+      "all": "Alle",
+      "none": "Keiner",
+      "notIn": "nicht in",
+      "isNull": "ist leer",
+      "isNotNull": "ist gesetzt"
     },
     "conditionControls": {
       "sportType": "Sportart",
@@ -2936,7 +2942,10 @@
       "intensity": {
         "locker": "Locker",
         "moderat": "Moderat",
-        "intensiv": "Intensiv"
+        "intensiv": "Intensiv",
+        "aerob": "Aerob",
+        "schwellenbereich": "Schwellenbereich",
+        "hochintensiv": "Hochintensiv"
       },
       "timeOfDay": {
         "nacht": "Nacht",
@@ -2944,7 +2953,12 @@
         "morgen": "Morgen",
         "mittag": "Mittag",
         "nachmittag": "Nachmittag",
-        "abend": "Abend"
+        "abend": "Abend",
+        "astronomische-daemmerung": "Astronomische Dämmerung",
+        "nautische-daemmerung": "Nautische Dämmerung",
+        "buergerliche-daemmerung": "Bürgerliche Dämmerung",
+        "goldene-stunde": "Goldene Stunde",
+        "tag": "Tageslicht"
       },
       "sensorTypes": {
         "heart_rate": "Herzfrequenz",
@@ -3030,6 +3044,25 @@
           "fish": "Angeln",
           "generic": "Allgemein"
         }
+      },
+      "weather": {
+        "klar": "Klar",
+        "überwiegend klar": "Überwiegend klar",
+        "teilweise bewölkt": "Teilweise bewölkt",
+        "bedeckt": "Bedeckt",
+        "unbekannt": "Unbekannt",
+        "Nebel": "Nebel",
+        "Nieselregen": "Nieselregen",
+        "gefrierender Nieselregen": "Gefrierender Nieselregen",
+        "Regen": "Regen",
+        "gefrierender Regen": "Gefrierender Regen",
+        "Schneefall": "Schneefall",
+        "Schneegriesel": "Schneegriesel",
+        "Regenschauer": "Regenschauer",
+        "Schneeschauer": "Schneeschauer",
+        "Gewitter": "Gewitter",
+        "Gewitter mit leichtem Hagel": "Gewitter mit leichtem Hagel",
+        "Gewitter mit starkem Hagel": "Gewitter mit starkem Hagel"
       }
     },
     "segmentPreview": {
@@ -3073,7 +3106,9 @@
       "radiusMeters": "Radius in Metern",
       "latitude": "Breite:",
       "longitude": "Länge:",
-      "setCenterHint": "Klicke auf die Karte oder ziehe den Pin, um den Mittelpunkt zu setzen."
+      "setCenterHint": "Klicke auf die Karte oder ziehe den Pin, um den Mittelpunkt zu setzen.",
+      "dwell": "Aufenthalt",
+      "duration": "Mindestaufenthalt (s)"
     },
     "choices": {
       "any": "egal",
@@ -3139,6 +3174,8 @@
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
       "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
       "numericConditionValueRequiredInBranch": "Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ {{branch}}, Gruppe {{index}}",
+      "duplicateSportAction": "Lege die Sportart in Zweig {{index}} nur einmal fest.",
+      "gearNotificationText": "Entferne die Platzhalter aus der Ausrüstungsbenachrichtigung in Zweig {{index}}.",
       "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}",
       "chooseSchedule": "Geplante Aufgabe wählen"
     },
@@ -3146,7 +3183,24 @@
       "actionsConflict": "Aktionen widersprechen sich",
       "actionConflictsTag": "{{action}} widerspricht Tag {{tag}}",
       "actionConflictsTagRemoval": "{{action}} widerspricht Tag {{tag}} entfernen"
-    }
+    },
+    "noGearHint": "Auch Aktivitäten ohne zugewiesene Ausrüstung.",
+    "retroactive": "Beim Neuverarbeiten auch früher hochgeladene Aktivitäten berücksichtigen",
+    "unlisted": "Nicht gelistet ({{value}})",
+    "removeUnlisted": "Nicht gelisteten Wert „{{value}}“ entfernen",
+    "noChoices": "Keine Auswahl verfügbar",
+    "invalidCondition": "Prüfe die Werte in Gruppe {{index}}. Ersetze oder entferne nicht unterstützte Werte.",
+    "unreadable": "Diese Regel kann nicht gelesen werden. Beim Umbenennen bleiben die gespeicherten Bedingungen und Aktionen erhalten.",
+    "rebuild": "Bedingungen und Aktionen neu anlegen",
+    "weatherTagUnavailable": "Wetter-Tags sind beim Import noch nicht verfügbar. Wähle einen anderen Tag oder wechsle den Auslöser.",
+    "incompatible": "Für diesen Auslöser nicht verfügbar. Wechsle den Auslöser oder ersetze den Eintrag.",
+    "deviceTSS": "Nur Geräte-TSS",
+    "moreSegments": "Weitere Segmente laden",
+    "rank": "Platz",
+    "time_s": "Zeit (s)",
+    "unknownGeometry": "Unbekanntes Gebiet. Ersetze diese Bedingung.",
+    "notification": "Benachrichtigungstext",
+    "webhookUrl": "Webhook-URL"
   },
   "automationRules": {
     "title": "Automatisierungsregeln",
@@ -3246,7 +3300,9 @@
         "set_virtual": "Virtuell",
         "set_commute": "Pendeln",
         "set_field": "Feld setzen",
-        "run_task": "Aufgabe starten"
+        "run_task": "Aufgabe starten",
+        "notify": "Benachrichtigung senden",
+        "webhook": "Webhook senden"
       },
       "fields": {
         "sport_type": "Sportart",
@@ -3264,7 +3320,7 @@
         "weekday": "Wochentag",
         "month": "Monat",
         "season": "Jahreszeit",
-        "time_of_day": "Tageszeit",
+        "time_of_day": "Lichtphase",
         "distance_m": "Distanz",
         "avg_speed_ms": "Ø Geschwindigkeit",
         "max_speed_ms": "Max. Geschwindigkeit",
@@ -3369,7 +3425,14 @@
         "efficiency_factor": "Efficiency Factor",
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
-        "workout_feel": "Gefühl"
+        "workout_feel": "Gefühl",
+        "tags": "Tags",
+        "is_round_trip": "Rundtour",
+        "is_electric": "E-Antrieb",
+        "is_virtual": "Virtuell",
+        "is_commute": "Pendeln",
+        "exclude_from_heatmap": "Aus Heatmap ausschließen",
+        "exclude_from_stats": "Aus Statistiken ausschließen"
       },
       "unknownSchedule": "Zeitplan nicht gefunden"
     },
