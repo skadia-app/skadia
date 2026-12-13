@@ -14,11 +14,13 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 // ListImportQueue handles GET /api/v1/import-queue
@@ -434,7 +436,7 @@ func (h *Handler) GetImportQueueItemThumb(w http.ResponseWriter, r *http.Request
 				return
 			}
 			defer rc.Close()
-			w.Header().Set("Content-Type", "image/jpeg")
+			storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
 			w.Header().Set("Cache-Control", "private, max-age=3600")
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.Copy(w, rc)
@@ -449,12 +451,7 @@ func (h *Handler) GetImportQueueItemThumb(w http.ResponseWriter, r *http.Request
 				return
 			}
 			defer rc.Close()
-			ct := item.ContentType
-			if ct == "" {
-				ct = "image/jpeg"
-			}
-			w.Header().Set("Content-Type", ct)
-			w.Header().Set("Cache-Control", "private, max-age=3600")
+			serveImportQueueOriginalHeaders(w, item)
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.Copy(w, rc)
 			return
@@ -490,12 +487,7 @@ func (h *Handler) GetImportQueueItemPreview(w http.ResponseWriter, r *http.Reque
 			slog.Warn("get queue item preview: original unavailable, falling back to thumbnail", "id", id, "file_id", mainFileID, "error", getErr)
 		} else {
 			defer rc.Close()
-			ct := item.ContentType
-			if ct == "" {
-				ct = "image/jpeg"
-			}
-			w.Header().Set("Content-Type", ct)
-			w.Header().Set("Cache-Control", "private, max-age=3600")
+			serveImportQueueOriginalHeaders(w, item)
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.Copy(w, rc)
 			return
@@ -510,7 +502,7 @@ func (h *Handler) GetImportQueueItemPreview(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		defer rc.Close()
-		w.Header().Set("Content-Type", "image/jpeg")
+		storedfile.SetServeHeaders(w.Header(), "image/jpeg", "")
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, rc)
@@ -518,4 +510,16 @@ func (h *Handler) GetImportQueueItemPreview(w http.ResponseWriter, r *http.Reque
 	}
 
 	httputil.WriteError(w, http.StatusNotFound, "Not Found", "preview not available for this queue item", r.URL.Path)
+}
+
+// serveImportQueueOriginalHeaders sets the response headers for a queued
+// original file. Queue items without a recorded type are photos (legacy
+// default image/jpeg); the stored type passes the stored-file policy.
+func serveImportQueueOriginalHeaders(w http.ResponseWriter, item *database.ImportQueueItem) {
+	ct := item.ContentType
+	if ct == "" {
+		ct = "image/jpeg"
+	}
+	storedfile.SetServeHeaders(w.Header(), ct, item.OriginalFilename)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
 }
