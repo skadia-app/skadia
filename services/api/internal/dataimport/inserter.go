@@ -1,17 +1,18 @@
 package dataimport
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -35,6 +36,7 @@ type ImportResult struct {
 	// clearedRefs counts imported rows per table and column whose optional
 	// reference was cleared because the target row was not imported.
 	clearedRefs map[clearedRefKey]int
+	gear        *restoredGear
 }
 
 // clearedRefKey identifies one optional reference column (see
@@ -104,6 +106,8 @@ const (
 	inserted insertResult = iota
 	skipped
 	skippedWithWarning
+	skippedSystemRule
+	insertedInactiveRule
 	failed
 )
 
@@ -138,6 +142,9 @@ func (e *Engine) importTable(
 		return nil
 	}
 	defer rc.Close()
+	if spec.Name == "activity_gear_assignments" {
+		result.gear.present = true
+	}
 
 	// 2b. Set up streaming JSON decoder.
 	dec := json.NewDecoder(rc)
@@ -212,9 +219,19 @@ func (e *Engine) importTable(
 		// Capture old PK before prepareRow replaces it.
 		oldID := extractOldID(rawRow, spec)
 
+		systemRule := spec.Name == "automation_rules" && boolValue(rawRow["is_system"])
 		var normalizeErr error
 		rawRow, normalizeErr = normalizeSportTaxonomyImportRow(spec.Name, rawRow, targetCols)
+		if spec.Name == "activity_gear_assignments" {
+			normalizeErr = result.gear.recordAssignment(rawRow, idMap)
+		}
 		if normalizeErr != nil {
+			if systemRule {
+				result.EntitiesSkipped++
+				result.Warnings = append(result.Warnings, systemRuleWarning(rowIndex))
+				rowIndex++
+				continue
+			}
 			result.EntitiesFailed++
 			result.Errors = append(result.Errors, ImportError{
 				Phase:    spec.Phase,
@@ -246,13 +263,13 @@ func (e *Engine) importTable(
 			}
 		}
 		if spec.Name == "automation_rules" {
-			if err := mapRecorderConditions(rawRow, func(old string) string {
+			if err := mapRuleConditionIDs(rawRow, func(_ string, old string) string {
 				if mapped, ok := idMap.GetIfExists(strings.ToLower(old)); ok {
 					return mapped
 				}
 				return old
 			}); err != nil {
-				return fmt.Errorf("remap recording device conditions: %w", err)
+				return fmt.Errorf("remap rule conditions: %w", err)
 			}
 		}
 		// rowWarnings are reported only when the row is actually inserted.
@@ -311,7 +328,10 @@ func (e *Engine) importTable(
 		}
 
 		switch res {
-		case inserted:
+		case inserted, insertedInactiveRule:
+			if res == insertedInactiveRule {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("table automation_rules row %d: restored inactive, check rule settings and references", rowIndex))
+			}
 			result.EntitiesImported++
 			result.recordClearedRefs(spec.Name, localCleared)
 			for _, w := range rowWarnings {
@@ -320,6 +340,9 @@ func (e *Engine) importTable(
 			}
 		case skipped:
 			result.EntitiesSkipped++
+		case skippedSystemRule:
+			result.EntitiesSkipped++
+			result.Warnings = append(result.Warnings, systemRuleWarning(rowIndex))
 		case skippedWithWarning:
 			result.EntitiesSkipped++
 			result.Warnings = append(result.Warnings,
@@ -341,6 +364,9 @@ func (e *Engine) importTable(
 		rowIndex++
 	}
 
+	if spec.Name == "activity_gear_assignments" {
+		result.gear.finishTable(dec, totalRows)
+	}
 	if totalRows == 0 {
 		return nil
 	}
@@ -361,7 +387,7 @@ func (e *Engine) importTable(
 }
 
 func shouldCommitRowState(spec tableSpec, res insertResult) bool {
-	if res == inserted {
+	if res == inserted || res == insertedInactiveRule {
 		return true
 	}
 	return res == skipped && spec.Conflict == cmMergeID
@@ -614,7 +640,12 @@ func (e *Engine) insertRow(
 	case "activities":
 		delete(row, "rule_pending_gear_ids")
 		delete(row, "rule_gear_handoff_until")
-		delete(row, "rule_unavailable_sources")
+		// Related rows are imported later and may be absent from an archive.
+		// Let each successful recomputation release its own sources.
+		row["rule_unavailable_sources"] = append(database.ImportRuleSources(), "gear", "track")
+		if !slices.Contains(insertCols, "rule_unavailable_sources") {
+			insertCols = append(slices.Clip(insertCols), "rule_unavailable_sources")
+		}
 	}
 	if spec.Name == "file_attachments" && (row["file_id"] == nil || row["entity_id"] == nil) {
 		return skippedWithWarning, nil
@@ -786,13 +817,28 @@ func (e *Engine) insertAutomationRule(
 	if err := setImportUserRLS(ctx, tx, userID); err != nil {
 		return failed, err
 	}
-	isSystem := boolValue(row["is_system"])
+	isSystem, valid := row["is_system"].(bool)
+	if (!valid && row["is_system"] != nil) || (!isSystem && row["system_type"] != nil) {
+		return skippedSystemRule, nil
+	}
+	row["is_system"] = isSystem
 	existingID, found, err := findAutomationRuleForImport(ctx, tx, userID, row, isSystem)
 	if err != nil {
 		return failed, err
 	}
-	if !found {
-		return e.doInsert(ctx, tx, spec, row, insertCols, geometryCols, nil)
+	if isSystem || !found {
+		var disposition insertResult
+		insertCols, disposition, err = prepareImportedRule(ctx, tx, userID, existingID, row, insertCols, idMap)
+		if err != nil || disposition == skippedSystemRule {
+			return disposition, err
+		}
+		if !found {
+			res, err := e.doInsert(ctx, tx, spec, row, insertCols, geometryCols, nil)
+			if res == inserted {
+				return disposition, nil
+			}
+			return res, err
+		}
 	}
 	if oldID != "" {
 		idMap.Set(oldID, existingID)
@@ -817,7 +863,7 @@ func findAutomationRuleForImport(ctx context.Context, tx pgx.Tx, userID string, 
 			SELECT id::text
 			FROM automation_rules
 			WHERE user_id = $1 AND is_system = true AND system_type = $2
-			LIMIT 1`
+			LIMIT 1 FOR UPDATE`
 		args = []any{userID, systemType}
 	} else {
 		name, ok := stringVal(row["name"])
@@ -1284,127 +1330,4 @@ func setImportUserRLS(ctx context.Context, tx pgx.Tx, userID string) error {
 		return fmt.Errorf("set import RLS context: %w", err)
 	}
 	return nil
-}
-
-// ---------------------------------------------------------------------------
-// runJSONBRemap — Phase 9
-// ---------------------------------------------------------------------------
-
-// runJSONBRemap updates JSONB columns that contain entity UUIDs.
-// Called in Phase 9 after ALL entities are in the IDMap (including cmMergeID overrides).
-func (e *Engine) runJSONBRemap(ctx context.Context, idMap *IDMap, userID string) error {
-	tx, err := e.DB.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("jsonb remap begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := setImportUserRLS(ctx, tx, userID); err != nil {
-		return err
-	}
-
-	for table, jsonbCols := range jsonbRemapFields {
-		// Look up correct user column for this table.
-		spec := findSpecByName(table)
-		userCol := getUserCol(spec)
-		if userCol == "" {
-			continue // Table has no user column.
-		}
-
-		// Build SELECT for id::text + JSONB columns.
-		selectCols := []string{"id::text"}
-		for _, col := range jsonbCols {
-			selectCols = append(selectCols, pgx.Identifier{col}.Sanitize())
-		}
-		query := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1",
-			strings.Join(selectCols, ", "),
-			pgx.Identifier{table}.Sanitize(),
-			pgx.Identifier{userCol}.Sanitize(),
-		)
-		rows, err := tx.Query(ctx, query, userID)
-		if err != nil {
-			return fmt.Errorf("jsonb remap SELECT %s: %w", table, err)
-		}
-
-		type rowUpdate struct {
-			id     string
-			values []any
-		}
-		var updates []rowUpdate
-
-		for rows.Next() {
-			vals := make([]any, len(jsonbCols)+1)
-			ptrs := make([]any, len(vals))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				rows.Close()
-				return fmt.Errorf("jsonb remap scan %s: %w", table, err)
-			}
-
-			rowID, _ := vals[0].(string)
-			changed := false
-			remapped := make([]any, len(jsonbCols))
-			for i, raw := range vals[1:] {
-				if raw == nil {
-					remapped[i] = nil
-					continue
-				}
-				// pgx returns JSONB as map[string]any or []any.
-				result := walkAndRemap(raw, idMap)
-				remapped[i] = result
-				// Change detection: marshal and compare bytes.
-				rawJSON, err := json.Marshal(raw)
-				if err != nil {
-					rows.Close()
-					return fmt.Errorf("jsonb remap marshal original %s row %s: %w", table, rowID, err)
-				}
-				resultJSON, err := json.Marshal(result)
-				if err != nil {
-					rows.Close()
-					return fmt.Errorf("jsonb remap marshal remapped %s row %s: %w", table, rowID, err)
-				}
-				if !bytes.Equal(rawJSON, resultJSON) {
-					changed = true
-				}
-			}
-			if changed {
-				updates = append(updates, rowUpdate{id: rowID, values: remapped})
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("jsonb remap rows %s: %w", table, err)
-		}
-
-		// Apply updates.
-		for _, upd := range updates {
-			setClauses := make([]string, len(jsonbCols))
-			args := make([]any, 0, len(jsonbCols)+1)
-			for i, col := range jsonbCols {
-				setClauses[i] = fmt.Sprintf("%s = $%d", pgx.Identifier{col}.Sanitize(), i+1)
-				if upd.values[i] == nil {
-					args = append(args, nil)
-					continue
-				}
-				// Marshal back to JSON bytes for pgx JSONB binding.
-				b, err := json.Marshal(upd.values[i])
-				if err != nil {
-					return fmt.Errorf("jsonb remap marshal update %s col %s: %w", table, col, err)
-				}
-				args = append(args, b)
-			}
-			args = append(args, upd.id)
-			updateQuery := fmt.Sprintf("UPDATE %s SET %s WHERE id = $%d",
-				pgx.Identifier{table}.Sanitize(),
-				strings.Join(setClauses, ", "),
-				len(jsonbCols)+1,
-			)
-			if _, err := tx.Exec(ctx, updateQuery, args...); err != nil {
-				return fmt.Errorf("jsonb remap UPDATE %s row %s: %w", table, upd.id, err)
-			}
-		}
-	}
-
-	return tx.Commit(ctx)
 }

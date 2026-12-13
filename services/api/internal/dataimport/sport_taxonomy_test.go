@@ -429,3 +429,27 @@ func TestNormalizeSportTaxonomyImportRowAcceptsJSONRawMessages(t *testing.T) {
 		t.Fatalf("actions should stay json.RawMessage-compatible, got %T", got["actions"])
 	}
 }
+
+func TestImportRejectsFlatOrSportExpansion(t *testing.T) {
+	row := map[string]any{
+		"conditions_logic": "or",
+		"conditions":       json.RawMessage(`[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`),
+	}
+	if _, err := normalizeSportTaxonomyImportRow("automation_rules", row, nil); err == nil {
+		t.Fatalf("expanded a conjunction under OR: %v", row)
+	}
+}
+
+func TestSparseSystemSportRewriteWaitsForStoredLogic(t *testing.T) {
+	const raw = `[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`
+	row := map[string]any{"is_system": true, "conditions": json.RawMessage(raw)}
+	if _, err := normalizeSportTaxonomyImportRow("automation_rules", row, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := normalizeAutomationRuleSportJSON(row, "or"); err == nil {
+		t.Fatalf("expanded a conjunction before the local logic was known: %v", row)
+	}
+	if err := normalizeAutomationRuleSportJSON(row, "and"); err != nil {
+		t.Fatal(err)
+	}
+}
