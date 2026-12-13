@@ -4075,6 +4075,7 @@
       "other": "Autre"
     },
     "showSourceDocument": "Afficher le document source",
+    "sourceDocumentFailed": "Le document source n'a pas pu être ouvert.",
     "reject": "Rejeter",
     "saveAndConfirm": "Enregistrer et confirmer",
     "edit": "Modifier",
