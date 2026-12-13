@@ -594,7 +594,7 @@ func (h *Handler) HandleExportProfile(w http.ResponseWriter, r *http.Request) {
 
 	filename := profile.Name + ".json"
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

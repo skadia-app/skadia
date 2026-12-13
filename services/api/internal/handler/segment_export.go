@@ -64,13 +64,13 @@ func (h *Handler) ExportSegment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/geo+json; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.geojson"`, safeName))
+		w.Header().Set("Content-Disposition", attachmentDisposition(safeName+".geojson"))
 		w.WriteHeader(http.StatusOK)
 		writeSegmentGeoJSONWithMetadata(w, seg, checkpointMeta)
 
 	case "gpx":
 		w.Header().Set("Content-Type", "application/gpx+xml; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.gpx"`, safeName))
+		w.Header().Set("Content-Disposition", attachmentDisposition(safeName+".gpx"))
 		w.WriteHeader(http.StatusOK)
 		writeSegmentGPX(w, seg)
 
