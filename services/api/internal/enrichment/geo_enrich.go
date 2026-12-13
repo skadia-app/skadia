@@ -24,6 +24,10 @@ type GeoEnrichmentSettings struct {
 	EnableBorderDetection     bool
 	EnableSurfaceDetection    bool
 	SummitDetectionRadiusM    float64 // [10, 150], default 80
+
+	// RuleUserID is set under the post-process lock to publish completed
+	// rule inputs independently, even if a sibling module fails.
+	RuleUserID string
 }
 
 // geoSettingsFromModel converts a model.EnrichmentSettings into the smaller
@@ -106,7 +110,7 @@ func RunGeoEnrichment(ctx context.Context, db *database.DB, activityID string, s
 		{"borders", settings.EnableBorderDetection, enrichGeoTagsBorders},
 	}
 
-	g, gCtx := errgroup.WithContext(ctx)
+	var g errgroup.Group
 	sem := make(chan struct{}, 3) // max 3 parallel — prevent connection pool exhaustion
 
 	for _, m := range modules {
@@ -120,14 +124,18 @@ func RunGeoEnrichment(ctx context.Context, db *database.DB, activityID string, s
 		g.Go(func() error {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if err := m.fn(gCtx, db, activityID); err != nil {
+			if err := m.fn(ctx, db, activityID); err != nil {
 				slog.Warn("geo enrichment module failed",
 					"module", m.name,
 					"activity_id", activityID,
 					"error", err,
 				)
+				return err
 			}
-			return nil // individual module failures are NOT fatal
+			if settings.RuleUserID != "" && (m.name == "summits" || m.name == "borders") {
+				return db.SetRuleSourcesUnavailable(ctx, settings.RuleUserID, activityID, false, m.name)
+			}
+			return nil
 		})
 	}
 
@@ -167,7 +175,7 @@ func enrichGeoTagsSummits(ctx context.Context, db *database.DB, activityID strin
 
 	if batch.Len() > 0 {
 		if err := db.Pool.SendBatch(ctx, batch).Close(); err != nil {
-			slog.Warn("summits: batch insert failed", "activity_id", activityID, "error", err)
+			return fmt.Errorf("summits: batch insert failed: %w", err)
 		}
 	}
 	return nil
@@ -262,7 +270,7 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 
 	if batch.Len() > 0 {
 		if err := db.Pool.SendBatch(ctx, batch).Close(); err != nil {
-			slog.Warn("settlements: batch insert failed", "activity_id", activityID, "error", err)
+			return fmt.Errorf("settlements: batch insert failed: %w", err)
 		}
 	}
 	return nil
@@ -345,7 +353,7 @@ func enrichGeoTagsForests(ctx context.Context, db *database.DB, activityID strin
 
 	if batch.Len() > 0 {
 		if err := db.Pool.SendBatch(ctx, batch).Close(); err != nil {
-			slog.Warn("forests: batch insert failed", "activity_id", activityID, "error", err)
+			return fmt.Errorf("forests: batch insert failed: %w", err)
 		}
 	}
 	return nil
@@ -417,7 +425,7 @@ func enrichGeoTagsWater(ctx context.Context, db *database.DB, activityID string)
 	// roll back the already-collected still_water inserts.
 	if batch.Len() > 0 {
 		if err := db.Pool.SendBatch(ctx, batch).Close(); err != nil {
-			slog.Warn("water: still_water batch insert failed", "activity_id", activityID, "error", err)
+			return fmt.Errorf("water: still_water batch insert failed: %w", err)
 		}
 	}
 
@@ -473,7 +481,7 @@ func enrichGeoTagsWater(ctx context.Context, db *database.DB, activityID string)
 
 	if flowBatch.Len() > 0 {
 		if err := db.Pool.SendBatch(ctx, flowBatch).Close(); err != nil {
-			slog.Warn("water: flowing_water batch insert failed", "activity_id", activityID, "error", err)
+			return fmt.Errorf("water: flowing_water batch insert failed: %w", err)
 		}
 	}
 	return nil
@@ -562,7 +570,7 @@ func enrichGeoTagsBorders(ctx context.Context, db *database.DB, activityID strin
 
 	if batch.Len() > 0 {
 		if err := db.Pool.SendBatch(ctx, batch).Close(); err != nil {
-			slog.Warn("borders: batch insert failed", "activity_id", activityID, "error", err)
+			return fmt.Errorf("borders: batch insert failed: %w", err)
 		}
 	}
 	return nil

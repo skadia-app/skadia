@@ -401,9 +401,12 @@ func TestEvalCondition_HasTag_Neq(t *testing.T) {
 	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "indoor"}), activity) {
 		t.Fatal("expected neq to return false when tag is present")
 	}
-	// no tags at all → neq should be true (tag is absent)
-	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "anything"}), map[string]any{}) {
+	// An empty list is conclusive only if the tags were loaded.
+	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "anything"}), map[string]any{"tags": []string{}}) {
 		t.Fatal("expected neq to return true when activity has no tags")
+	}
+	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "anything"}), map[string]any{}) {
+		t.Fatal("missing tags must not match neq")
 	}
 }
 
@@ -441,7 +444,7 @@ func TestEvaluate_EmptyOrInvalidNumericValuesNeverMatch(t *testing.T) {
 		"avg_speed_ms":    float64(3),
 		"start_lat":       float64(48),
 		"start_lon":       float64(11),
-		"segment_efforts": []any{map[string]any{"segment_id": "s1", "rank": float64(2), "elapsed_time_s": float64(100)}},
+		"segment_efforts": []any{map[string]any{"segment_id": "e1698958-f1d8-47d4-9409-8e5360910b34", "rank": float64(2), "elapsed_time_s": float64(100)}},
 		// Keys that missing/zero geometry would produce, set to "not inside".
 		"_geofence_track_circle_0.000000_0.000000_0": false,
 		"_geofence_dwell_0.000000_0.000000_0_0":      false,
@@ -456,8 +459,8 @@ func TestEvaluate_EmptyOrInvalidNumericValuesNeverMatch(t *testing.T) {
 		{"distance gte NaN", rules.Condition{Field: "distance_m", Op: "gte", Value: "NaN"}},
 		{"pace gte empty", rules.Condition{Field: "avg_pace_min_km", Op: "gte", Value: ""}},
 		{"pace lte empty", rules.Condition{Field: "avg_pace_min_km", Op: "lte", Value: ""}},
-		{"segment rank lte empty", rules.Condition{Field: "segment_effort_rank", Op: "lte", Value: map[string]any{"segment_id": "s1", "rank": ""}}},
-		{"segment time lte missing", rules.Condition{Field: "segment_effort_time_s", Op: "lte", Value: map[string]any{"segment_id": "s1"}}},
+		{"segment rank lte empty", rules.Condition{Field: "segment_effort_rank", Op: "lte", Value: map[string]any{"segment_id": "e1698958-f1d8-47d4-9409-8e5360910b34", "rank": ""}}},
+		{"segment time lte missing", rules.Condition{Field: "segment_effort_time_s", Op: "lte", Value: map[string]any{"segment_id": "e1698958-f1d8-47d4-9409-8e5360910b34"}}},
 		{"between NaN", rules.Condition{Field: "distance_m", Op: "between", Value: "NaN,5000"}},
 		{"between Inf", rules.Condition{Field: "distance_m", Op: "between", Value: "0,Inf"}},
 		{"between one side", rules.Condition{Field: "distance_m", Op: "between", Value: ",5000"}},
@@ -483,7 +486,7 @@ func TestEvaluate_EmptyOrInvalidNumericValuesNeverMatch(t *testing.T) {
 	valid := []rules.Condition{
 		{Field: "distance_m", Op: "gt", Value: "500"},
 		{Field: "distance_m", Op: "between", Value: "500, 1500"},
-		{Field: "segment_effort_rank", Op: "lte", Value: map[string]any{"segment_id": "s1", "rank": 3.0}},
+		{Field: "segment_effort_rank", Op: "lte", Value: map[string]any{"segment_id": "e1698958-f1d8-47d4-9409-8e5360910b34", "rank": 3.0}},
 	}
 	for _, c := range valid {
 		if !rules.Evaluate([]rules.Condition{c}, activity) {

@@ -1,0 +1,468 @@
+package database
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
+)
+
+var ErrGearDefinitionChanged = errors.New("gear rule changed or no longer eligible")
+var ErrRuleReference = errors.New("invalid rule condition reference")
+
+// SetRuleSourcesUnavailable changes only the sources owned by this stage.
+// Concurrent stages may finish in either order.
+func (db *DB) SetRuleSourcesUnavailable(ctx context.Context, userID, activityID string, unavailable bool, sources ...string) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	result, err := db.Pool.Exec(ctx, `UPDATE activities SET rule_unavailable_sources=ARRAY(
+ SELECT DISTINCT k FROM unnest(rule_unavailable_sources || $3::text[]) k
+ WHERE $4 OR k<>ALL($3::text[]) ORDER BY k)
+ WHERE user_id=$1 AND id=$2`, userID, activityID, sources, unavailable)
+	if err == nil && result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// ValidateRuleTargets checks the comparison operands before evaluating any
+// branch. A missing target must never turn a negative condition into a hit.
+func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.AutomationRule) error {
+	refs, err := rules.ConditionReferences(r)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		var query string
+		switch ref.Kind {
+		case "gear":
+			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2"
+			if r.TriggerEvent == "on_gear_usage_update" {
+				query += " AND NOT is_retired AND status<>'retired'"
+			}
+			query += ")"
+		case "import_tag":
+			var weather bool
+			if err := q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM tags WHERE name=$1 AND user_id=$2 AND is_system AND category='weather')", ref.ID, userID).Scan(&weather); err != nil {
+				return err
+			}
+			if weather {
+				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "field_trigger"})
+			}
+			continue
+		case "device":
+			query = "SELECT EXISTS(SELECT FROM devices WHERE id=$1 AND user_id=$2)"
+		case "segment":
+			query = "SELECT EXISTS(SELECT FROM segments s WHERE s.id=$1 AND " + visibleSegmentAccessSQL("s", "$2::uuid", "false") + ")"
+		default:
+			return ErrRuleReference
+		}
+		var ok bool
+		if err := q.QueryRow(ctx, query, ref.ID, userID).Scan(&ok); err != nil {
+			return fmt.Errorf("resolve rule reference: %w", err)
+		}
+		if !ok {
+			return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
+		}
+	}
+	return nil
+}
+
+// Canonicalize JSON objects recursively while preserving the order of lists.
+func definitionHash(parts ...any) string {
+	data, err := json.Marshal(parts)
+	if err != nil {
+		return ""
+	}
+	var normalized any
+	if err = json.Unmarshal(data, &normalized); err != nil {
+		return ""
+	}
+	data, err = json.Marshal(normalized)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func GearDefinitionDigest(r model.AutomationRule) string {
+	return definitionHash("gear-v1", r.UserID, r.ID, r.Name, r.Priority, r.StopOnMatch, r.ApplyRetroactive, r.TriggerEvent, r.ConditionsLogic, r.Conditions, r.ConditionGroups, r.Actions, r.Branches)
+}
+
+func gearUsageSignature(r model.AutomationRule, branch int) string {
+	var hash string
+	switch {
+	case r.HasBranches():
+		hash = definitionHash(r.TriggerEvent, r.Branches, branch)
+	case model.HasNonEmptyBranches(r.ConditionGroups):
+		hash = definitionHash(r.TriggerEvent, r.ConditionGroups, r.Actions, branch)
+	default:
+		hash = definitionHash(r.TriggerEvent, r.ConditionsLogic, r.Conditions, r.Actions, branch)
+	}
+	return "v2:" + hash
+}
+
+func (db *DB) SetGearDelivery(ctx context.Context, userID, id string, enabled bool, digest string) error {
+	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		r, err := scanRule(tx.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID))
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			return ErrNotFound
+		}
+		if r.TriggerEvent != "on_gear_usage_update" || r.IsSystem {
+			return ErrGearDefinitionChanged
+		}
+		var value []byte
+		if enabled {
+			if digest == "" || GearDefinitionDigest(*r) != digest {
+				return ErrGearDefinitionChanged
+			}
+			if err = rules.ValidateRule(*r); err != nil {
+				return err
+			}
+			if err = ValidateRuleTargets(ctx, tx, userID, *r); err != nil {
+				return err
+			}
+			value, err = hex.DecodeString(digest)
+			if err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE automation_rules SET gear_delivery_digest=$3 WHERE id=$1 AND user_id=$2`, id, userID, value)
+		return err
+	})
+}
+
+type usageTotals struct {
+	distance, gain, loss   float64
+	moving, elapsed, count int
+	active                 bool
+}
+
+func (t usageTotals) input(id string) map[string]any {
+	return map[string]any{"gear_id": id, "gear_total_distance_m": t.distance, "gear_total_moving_time_s": t.moving, "gear_total_time_s": t.elapsed, "gear_total_elevation_gain_m": t.gain, "gear_total_elevation_loss_m": t.loss, "gear_total_activities": t.count}
+}
+
+const usageColumns = `total_distance_m,total_elevation_gain_m,total_elevation_loss_m,total_moving_time_s,total_time_s,total_activities,NOT is_retired AND status<>'retired'`
+
+func readUsage(ctx context.Context, tx pgx.Tx, userID, id string) (usageTotals, error) {
+	var t usageTotals
+	err := tx.QueryRow(ctx, `SELECT `+usageColumns+` FROM gear WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&t.distance, &t.gain, &t.loss, &t.moving, &t.elapsed, &t.count, &t.active)
+	return t, err
+}
+
+func lockGear(ctx context.Context, tx pgx.Tx, userID string, ids []string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// RenewRuleGearHandoff reasserts the exact pending identity under the activity
+// lock. The same trigger that opens a handoff for a new file renews it for a
+// retry while the caller stores the original before PostProcess.
+func (db *DB) RenewRuleGearHandoff(ctx context.Context, userID, activityID, hash string) error {
+	tag, err := db.Pool.Exec(ctx, `UPDATE activities SET import_pending_hash=$3
+		WHERE user_id=$1 AND id=$2 AND import_pending_hash=$3`, userID, activityID, hash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// BeginRuleGearImport transfers protection to the caller's postprocess lock.
+// If a late caller lost its handoff, registerGear collects current gear again.
+func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID, importedGearID string) error {
+	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if err := registerGear(ctx, tx, userID, activityID, []string{importedGearID}); err != nil {
+			return err
+		}
+		if importedGearID == "" {
+			return nil
+		}
+		_, _, err := SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, importedGearID, "import")
+		return err
+	})
+}
+
+func registerGear(ctx context.Context, tx pgx.Tx, userID, activityID string, extra []string) error {
+	var ids []string
+	err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(
+ SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
+ FROM activities a WHERE a.id=$2 AND a.user_id=$1 FOR UPDATE`, userID, activityID).Scan(&ids)
+	if err != nil {
+		return err
+	}
+	for _, id := range extra {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	ids, err = lockGear(ctx, tx, userID, ids)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE activities SET rule_gear_handoff_until=NULL, rule_pending_gear_ids=COALESCE($3::uuid[],'{}'),
+ rule_unavailable_sources=array_append(array_remove(rule_unavailable_sources,'processing'),'processing') WHERE user_id=$1 AND id=$2`, userID, activityID, ids)
+	return err
+}
+
+func (db *DB) FinishRuleGearImport(ctx context.Context, userID, activityID string, deliver bool) error {
+	return db.refreshUsage(ctx, userID, activityID, nil, deliver)
+}
+func (db *DB) RefreshDirectGearUsage(ctx context.Context, userID string, ids []string) error {
+	return db.refreshUsage(ctx, userID, "", ids, true)
+}
+
+type queuedGearHook struct{ ruleID, name, id, url string }
+
+// A pending file identifies a retry even after its worker dies. Protect only
+// the bounded handoff between import calls and workers still holding a lock.
+// Recheck the identity and deadline in the row update after taking the locks.
+func clearAbandonedGear(ctx context.Context, tx pgx.Tx, userID, except string, ids []string) ([]string, error) {
+	type candidate struct {
+		ID         string
+		Hash       *string
+		Multisport bool
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text, import_pending_hash, parent_id IS NOT NULL OR COALESCE(sport_type='multisport', false)
+		FROM activities WHERE user_id=$1 AND id::text<>$2
+		AND (rule_gear_handoff_until IS NULL OR rule_gear_handoff_until <= clock_timestamp())
+		AND cardinality(rule_pending_gear_ids)>0 AND rule_pending_gear_ids && $3::uuid[] ORDER BY id`, userID, except, ids)
+	if err != nil {
+		return nil, err
+	}
+	acts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[candidate])
+	if err != nil {
+		return nil, err
+	}
+	var abandoned []string
+	for _, act := range acts {
+		var ok bool
+		// The recording lock spans the gaps between legs and aggregation.
+		if act.Multisport && act.Hash != nil {
+			if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('activity_postprocess:!multisport:' || $1,0))`, userID).Scan(&ok); err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('activity_postprocess:' || $1,0))`, act.ID).Scan(&ok); err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		var old []string
+		err = tx.QueryRow(ctx, `UPDATE activities SET rule_pending_gear_ids='{}', rule_gear_handoff_until=NULL,
+			rule_unavailable_sources=array_remove(rule_unavailable_sources,'processing')
+			WHERE id=$1 AND user_id=$2 AND rule_pending_gear_ids && $3::uuid[]
+			AND import_pending_hash IS NOT DISTINCT FROM $4::text
+			AND (rule_gear_handoff_until IS NULL OR rule_gear_handoff_until <= clock_timestamp())
+			RETURNING OLD.rule_pending_gear_ids::text[]`, act.ID, userID, ids, act.Hash).Scan(&old)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		abandoned = append(abandoned, old...)
+	}
+	return abandoned, nil
+}
+
+func (db *DB) refreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool) error {
+	var hooks []queuedGearHook
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
+		if activityID != "" {
+			if err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
+ FROM activities a WHERE a.id=$2 AND a.user_id=$1 FOR UPDATE`, userID, activityID).Scan(&ids); err != nil {
+				return err
+			}
+		}
+		if len(ids) == 0 && activityID == "" {
+			return nil
+		}
+		abandoned, err := clearAbandonedGear(ctx, tx, userID, activityID, ids)
+		if err != nil {
+			return err
+		}
+		ids, err = lockGear(ctx, tx, userID, append(ids, abandoned...))
+		if err != nil {
+			return err
+		}
+		if activityID != "" {
+			if _, err = tx.Exec(ctx, `UPDATE activities SET rule_pending_gear_ids='{}',rule_gear_handoff_until=NULL,rule_unavailable_sources=array_remove(rule_unavailable_sources,'processing') WHERE user_id=$1 AND id=$2`, userID, activityID); err != nil {
+				return err
+			}
+		}
+		changed := map[string]usageTotals{}
+		for _, id := range ids {
+			var pending bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activities WHERE user_id=$1 AND cardinality(rule_pending_gear_ids)>0 AND $2=ANY(rule_pending_gear_ids))`, userID, id).Scan(&pending); err != nil {
+				return err
+			}
+			if pending {
+				continue
+			}
+			before, err := readUsage(ctx, tx, userID, id)
+			if err != nil {
+				return err
+			}
+			if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, id); err != nil {
+				return err
+			}
+			if !deliver || !before.active || slices.Contains(abandoned, id) {
+				continue
+			}
+			after, err := readUsage(ctx, tx, userID, id)
+			if err != nil {
+				return err
+			}
+			if before != after {
+				changed[id] = after
+			}
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		var running bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock_shared(330339,1)`).Scan(&running); err != nil {
+			return err
+		}
+		if !running {
+			return nil
+		}
+		rows, err := tx.Query(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE user_id=$1 AND is_active AND trigger_event='on_gear_usage_update' AND gear_delivery_digest IS NOT NULL ORDER BY priority,name,id FOR UPDATE`, userID)
+		if err != nil {
+			return err
+		}
+		candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*model.AutomationRule, error) { return scanRule(row) })
+		if err != nil {
+			return err
+		}
+		stopped := map[string]bool{}
+		for _, r := range candidates {
+			if !r.DeliveryEnabled || rules.ValidateRule(*r) != nil {
+				continue
+			}
+			if err := ValidateRuleTargets(ctx, tx, userID, *r); err != nil {
+				if errors.Is(err, ErrRuleReference) {
+					continue
+				}
+				return err
+			}
+			count, claimed := 0, 0
+			for _, id := range ids {
+				totals, ok := changed[id]
+				if !ok || stopped[id] {
+					continue
+				}
+				d := rules.Decide(*r, totals.input(id), true)
+				if d.Status == "skipped" || d.Status == "invalid" {
+					continue
+				}
+				if d.Status != "matched" {
+					continue
+				}
+				count++
+				stopped[id] = r.StopOnMatch
+				signature := gearUsageSignature(*r, d.BranchIndex)
+				var previous string
+				err := tx.QueryRow(ctx, `SELECT last_signature FROM gear_rule_action_state WHERE rule_id=$1 AND gear_id=$2 AND user_id=$3 FOR UPDATE`, r.ID, id, userID).Scan(&previous)
+				exists := err == nil
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				res, err := tx.Exec(ctx, `INSERT INTO gear_rule_action_state(user_id,rule_id,gear_id,last_signature) VALUES($1,$2,$3,$4)
+ ON CONFLICT(rule_id,gear_id) DO UPDATE SET last_matched_at=now(),last_signature=excluded.last_signature
+ WHERE gear_rule_action_state.user_id=$1 AND gear_rule_action_state.last_signature IS DISTINCT FROM excluded.last_signature`, userID, r.ID, id, signature)
+				if err != nil {
+					return err
+				}
+				if res.RowsAffected() == 0 || (exists && !strings.HasPrefix(previous, "v2:")) {
+					continue
+				}
+				claimed++
+				for _, change := range rules.Apply(d.Actions) {
+					value, _ := change.Value.(string)
+					switch change.Field {
+					case "notify":
+						if err := NotifyUserKeyed(ctx, tx, userID, "rule", r.Name, value, "notifications.automation.ruleNotification", map[string]any{"ruleName": r.Name, "message": value}); err != nil {
+							return err
+						}
+					case "webhook":
+						hooks = append(hooks, queuedGearHook{r.ID, r.Name, id, value})
+					default:
+						return errors.New("unsupported gear action")
+					}
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE automation_rules SET times_applied=times_applied+$3,last_evaluated_at=now(),last_matched_count=$4 WHERE user_id=$1 AND id=$2`, userID, r.ID, claimed, count); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, h := range hooks {
+		if db.GearWebhook == nil || !db.GearWebhook(userID, h.ruleID, h.name, h.id, h.url) {
+			slog.Warn("gear webhook queue unavailable", "rule_id", h.ruleID)
+		}
+	}
+	return nil
+}
+
+func setDeliveryStatus(r *model.AutomationRule, digest []byte) {
+	r.DeliveryEnabled = r.TriggerEvent == "on_gear_usage_update" && len(digest) == sha256.Size && hex.EncodeToString(digest) == GearDefinitionDigest(*r)
+}
+
+// normalizeForWrite validates the merged rule with the owner's actual tag
+// names. Only the leading representation is executed, but all are checked.
+func normalizeForWrite(ctx context.Context, q Querier, userID string, r *model.AutomationRule) error {
+	rows, err := q.Query(ctx, `SELECT id::text,name FROM tags WHERE user_id=$1 AND is_system`, userID)
+	if err != nil {
+		return err
+	}
+	tags := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			rows.Close()
+			return err
+		}
+		tags[id] = name
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = rules.NormalizeRule(r, tags); err != nil {
+		return err
+	}
+	return ValidateRuleTargets(ctx, q, userID, *r)
+}
+
+func ruleCheckRequired(u *model.AutomationRuleUpdate) bool {
+	return u.Conditions != nil || u.ConditionGroups != nil || u.ConditionsLogic != nil || u.Actions != nil || u.Branches != nil || u.TriggerEvent != nil || u.Priority != nil || u.StopOnMatch != nil || u.ApplyRetroactive != nil || u.IsActive != nil && *u.IsActive
+}

@@ -4,193 +4,97 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
-var automationTriggerEvents = map[string]struct{}{
-	"on_import":              {},
-	"on_enrichment_complete": {},
-	"on_manual_apply":        {},
-	"on_gear_usage_update":   {},
+var (
+	automationTriggerEvents = namesSet(rules.Triggers)
+	automationActionNames   = func() map[string]bool {
+		names := map[string]bool{}
+		for _, a := range rules.Actions {
+			names[a.Action] = true
+		}
+		return names
+	}()
+	createAutomationRuleInputSchema = automationRuleSchema(false)
+	updateAutomationRuleInputSchema = automationRuleSchema(true)
+)
+
+// Keep the shared wire grammar small. Field-specific shapes, phase
+// constraints and ownership are checked again against the merged rule.
+func automationRuleSchema(update bool) json.RawMessage {
+	type schema = map[string]any
+	fields := make([]string, 0, len(rules.Fields))
+	operators := map[string]bool{}
+	for _, f := range rules.Fields {
+		fields = append(fields, f.Field)
+		for _, op := range f.Operators {
+			operators[op] = true
+		}
+	}
+	text := schema{"type": "string", "minLength": 1}
+	boolean := schema{"type": "boolean"}
+	enum := func(values []string) schema { return schema{"type": "string", "enum": values} }
+	array := func(def string, nullable bool) schema {
+		shape := schema{"type": "array", "items": schema{"$ref": "#/$defs/" + def}}
+		if nullable {
+			shape["type"] = []string{"array", "null"}
+		}
+		return shape
+	}
+	object := func(props schema, required ...string) schema {
+		obj := schema{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			obj["required"] = required
+		}
+		return obj
+	}
+	params := schema{}
+	for _, a := range rules.Actions {
+		for _, key := range a.Params {
+			params[key] = schema{"type": "string"}
+		}
+	}
+	for _, key := range []string{"indoor", "electric", "commute", "virtual", "value"} {
+		params[key] = boolean
+	}
+	params["schedule_id"] = schema{"type": "string", "description": "An owned manual, interval or calendar schedule UUID. If the ID is unavailable, ask the user for it."}
+	params["field"] = enum(slices.Sorted(maps.Keys(rules.AllowedSetFieldBoolColumns)))
+	conds := array("condition", false)
+	conds["minItems"] = 1
+	defs := schema{
+		"condition": object(schema{
+			"field": enum(fields), "op": enum(slices.Sorted(maps.Keys(operators))),
+			"value": schema{"type": []string{"string", "number", "boolean", "array", "object", "null"}, "description": "Omit for is_null and is_not_null. Segment thresholds use {segment_id,rank} or {segment_id,time_s}. Sensor selections use a nonempty string list."},
+		}, "field", "op"),
+		"condition_group": object(schema{"logic": text, "conditions": conds}, "conditions"),
+		"action":          object(schema{"action": enum(slices.Sorted(maps.Keys(automationActionNames))), "params": object(params)}, "action", "params"),
+		"branch":          object(schema{"type": enum([]string{"if", "else_if", "else"}), "condition_groups": array("condition_group", true), "actions": array("action", false)}, "type", "actions"),
+	}
+	props := schema{
+		"name": text, "priority": schema{"type": "integer"}, "trigger_event": enum(rules.Triggers),
+		"conditions": array("condition", false), "condition_groups": array("condition_group", true), "conditions_logic": text, "actions": array("action", false),
+		"stop_on_match": boolean, "apply_retroactively": boolean, "branches": array("branch", true),
+	}
+	root := object(props, "name")
+	if update {
+		props["is_active"] = boolean
+		patch := object(props)
+		patch["minProperties"] = 1
+		root = object(schema{"rule_id": text, "fields": patch}, "rule_id", "fields")
+	}
+	root["$defs"] = defs
+	raw, err := json.Marshal(root)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }
-
-var automationActionNames = map[string]struct{}{
-	"set_gear":       {},
-	"add_tag":        {},
-	"remove_tag":     {},
-	"set_visibility": {},
-	"set_sport_type": {},
-	"set_name":       {},
-	"set_intensity":  {},
-	"set_indoor":     {},
-	"set_electric":   {},
-	"set_virtual":    {},
-	"set_commute":    {},
-	"set_field":      {},
-	"notify":         {},
-	"webhook":        {},
-	"run_task":       {},
-}
-
-var createAutomationRuleInputSchema = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "name": {"type": "string", "minLength": 1},
-    "priority": {"type": "integer"},
-    "trigger_event": {"type": "string", "enum": ["on_import", "on_enrichment_complete", "on_manual_apply", "on_gear_usage_update"]},
-    "conditions": {
-      "type": "array",
-      "items": {"$ref": "#/$defs/condition"}
-    },
-    "condition_groups": {
-      "type": "array",
-      "items": {"$ref": "#/$defs/condition_group"}
-    },
-    "conditions_logic": {"type": "string", "enum": ["and", "or"]},
-    "actions": {
-      "type": "array",
-      "minItems": 1,
-      "items": {"$ref": "#/$defs/action"}
-    },
-    "stop_on_match": {"type": "boolean"},
-    "apply_retroactively": {"type": "boolean"},
-    "branches": {"type": "array"}
-  },
-  "required": ["name", "trigger_event", "actions"],
-  "additionalProperties": false,
-  "$defs": {
-    "condition": {
-      "type": "object",
-      "properties": {
-        "field": {"type": "string", "minLength": 1},
-        "op": {"type": "string", "enum": ["eq", "neq", "lt", "lte", "gt", "gte", "between", "contains", "in"]},
-        "value": {
-          "oneOf": [
-            {"type": "string"},
-            {"type": "number"},
-            {"type": "boolean"},
-            {"type": "array"}
-          ]
-        }
-      },
-      "required": ["field", "op", "value"],
-      "additionalProperties": false
-    },
-    "condition_group": {
-      "type": "object",
-      "properties": {
-        "logic": {"type": "string", "enum": ["and", "or"]},
-        "conditions": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"$ref": "#/$defs/condition"}
-        }
-      },
-      "required": ["logic", "conditions"],
-      "additionalProperties": false
-    },
-    "action": {
-      "type": "object",
-      "properties": {
-        "action": {"type": "string", "enum": ["set_gear", "add_tag", "remove_tag", "set_visibility", "set_sport_type", "set_name", "set_intensity", "set_indoor", "set_electric", "set_virtual", "set_commute", "set_field", "notify", "webhook", "run_task"]},
-        "params": {
-          "type": "object",
-          "properties": {
-            "schedule_id": {"type": "string", "description": "run_task only: id (UUID) of one of the user's own schedules of kind manual, interval or calendar, as shown in the schedule list of the app. Schedule ids cannot be looked up here; ask the user for it."}
-          }
-        }
-      },
-      "required": ["action", "params"],
-      "additionalProperties": false
-    }
-  }
-}`)
-
-var updateAutomationRuleInputSchema = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "rule_id": {"type": "string", "minLength": 1},
-    "fields": {
-      "type": "object",
-      "properties": {
-        "name": {"type": "string", "minLength": 1},
-        "is_active": {"type": "boolean"},
-        "priority": {"type": "integer"},
-        "trigger_event": {"type": "string", "enum": ["on_import", "on_enrichment_complete", "on_manual_apply", "on_gear_usage_update"]},
-        "conditions": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/condition"}
-        },
-        "condition_groups": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/condition_group"}
-        },
-        "conditions_logic": {"type": "string", "enum": ["and", "or"]},
-        "actions": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"$ref": "#/$defs/action"}
-        },
-        "stop_on_match": {"type": "boolean"},
-        "apply_retroactively": {"type": "boolean"},
-        "branches": {"type": "array"}
-      },
-      "additionalProperties": false,
-      "minProperties": 1
-    }
-  },
-  "required": ["rule_id", "fields"],
-  "additionalProperties": false,
-  "$defs": {
-    "condition": {
-      "type": "object",
-      "properties": {
-        "field": {"type": "string", "minLength": 1},
-        "op": {"type": "string", "enum": ["eq", "neq", "lt", "lte", "gt", "gte", "between", "contains", "in"]},
-        "value": {
-          "oneOf": [
-            {"type": "string"},
-            {"type": "number"},
-            {"type": "boolean"},
-            {"type": "array"}
-          ]
-        }
-      },
-      "required": ["field", "op", "value"],
-      "additionalProperties": false
-    },
-    "condition_group": {
-      "type": "object",
-      "properties": {
-        "logic": {"type": "string", "enum": ["and", "or"]},
-        "conditions": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"$ref": "#/$defs/condition"}
-        }
-      },
-      "required": ["logic", "conditions"],
-      "additionalProperties": false
-    },
-    "action": {
-      "type": "object",
-      "properties": {
-        "action": {"type": "string", "enum": ["set_gear", "add_tag", "remove_tag", "set_visibility", "set_sport_type", "set_name", "set_intensity", "set_indoor", "set_electric", "set_virtual", "set_commute", "set_field", "notify", "webhook", "run_task"]},
-        "params": {
-          "type": "object",
-          "properties": {
-            "schedule_id": {"type": "string", "description": "run_task only: id (UUID) of one of the user's own schedules of kind manual, interval or calendar, as shown in the schedule list of the app. Schedule ids cannot be looked up here; ask the user for it."}
-          }
-        }
-      },
-      "required": ["action", "params"],
-      "additionalProperties": false
-    }
-  }
-}`)
 
 var ruleIDInputSchema = json.RawMessage(`{
   "type": "object",
@@ -289,23 +193,9 @@ func toggleAutomationRuleTool(name, description string, active bool) *Tool {
 	}
 }
 
-type createAutomationRuleArgs model.AutomationRuleCreate
-
 type updateAutomationRuleArgs struct {
-	RuleID string `json:"rule_id"`
-	Fields struct {
-		Name             *string          `json:"name"`
-		IsActive         *bool            `json:"is_active"`
-		Priority         *int             `json:"priority"`
-		Conditions       *json.RawMessage `json:"conditions,omitempty"`
-		ConditionsLogic  *string          `json:"conditions_logic,omitempty"`
-		ConditionGroups  *json.RawMessage `json:"condition_groups,omitempty"`
-		Actions          *json.RawMessage `json:"actions,omitempty"`
-		TriggerEvent     *string          `json:"trigger_event"`
-		StopOnMatch      *bool            `json:"stop_on_match"`
-		ApplyRetroactive *bool            `json:"apply_retroactively"`
-		Branches         *json.RawMessage `json:"branches,omitempty"`
-	} `json:"fields"`
+	RuleID string                     `json:"rule_id"`
+	Fields model.AutomationRuleUpdate `json:"fields"`
 }
 
 type automationRuleIDArgs struct {
@@ -385,6 +275,9 @@ func summarizeUpdateAutomationRule(ctx context.Context, deps *Deps, userID strin
 	if err != nil {
 		return WriteSummary{}, err
 	}
+	if err := validateRuleSummary(*rule, in.Fields); err != nil {
+		return WriteSummary{}, err
+	}
 	fields := strings.Join(updateAutomationRuleFieldNames(in), ", ")
 	return WriteSummary{
 		Text:   fmt.Sprintf("Update rule '%s': %s", rule.Name, fields),
@@ -418,6 +311,9 @@ func summarizeToggleAutomationRule(ctx context.Context, deps *Deps, userID strin
 	}
 	verb := "Disable"
 	if active {
+		if err := validateRuleSummary(*rule, model.AutomationRuleUpdate{IsActive: &active}); err != nil {
+			return WriteSummary{}, err
+		}
 		verb = "Enable"
 	}
 	return WriteSummary{
@@ -427,19 +323,18 @@ func summarizeToggleAutomationRule(ctx context.Context, deps *Deps, userID strin
 }
 
 func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*model.AutomationRuleCreate, error) {
-	var in createAutomationRuleArgs
-	if err := json.Unmarshal(args, &in); err != nil {
+	var create model.AutomationRuleCreate
+	if err := json.Unmarshal(args, &create); err != nil {
 		return nil, err
 	}
-	create := model.AutomationRuleCreate(in)
+	if create.TriggerEvent == "" {
+		create.TriggerEvent = "on_import"
+	}
 	create.Name = strings.TrimSpace(create.Name)
 	if create.Name == "" {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
 	if err := validateAutomationTriggerEvent(create.TriggerEvent); err != nil {
-		return nil, err
-	}
-	if err := validateAutomationRuleMinimum(create.Conditions, create.ConditionGroups, create.Actions, create.Branches); err != nil {
 		return nil, err
 	}
 	if err := normalizeAutomationRuleCreate(ctx, deps, userID, &create); err != nil {
@@ -468,25 +363,7 @@ func decodeUpdateAutomationRuleArgs(ctx context.Context, deps *Deps, userID stri
 			return in, nil, err
 		}
 	}
-	update := &model.AutomationRuleUpdate{
-		Name:             in.Fields.Name,
-		IsActive:         in.Fields.IsActive,
-		Priority:         in.Fields.Priority,
-		Conditions:       in.Fields.Conditions,
-		ConditionsLogic:  in.Fields.ConditionsLogic,
-		ConditionGroups:  in.Fields.ConditionGroups,
-		Actions:          in.Fields.Actions,
-		TriggerEvent:     in.Fields.TriggerEvent,
-		StopOnMatch:      in.Fields.StopOnMatch,
-		ApplyRetroactive: in.Fields.ApplyRetroactive,
-	}
-	if in.Fields.Branches != nil {
-		update.Branches = *in.Fields.Branches
-	}
-	if err := normalizeAutomationRuleUpdate(ctx, deps, userID, update); err != nil {
-		return in, nil, err
-	}
-	return in, update, nil
+	return in, &in.Fields, nil
 }
 
 func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, error) {
@@ -502,6 +379,7 @@ func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, err
 
 func normalizeAutomationRuleCreate(ctx context.Context, deps *Deps, userID string, create *model.AutomationRuleCreate) error {
 	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(rules.SportTaxonomyRuleJSON{
+		ConditionsLogic: create.ConditionsLogic,
 		Conditions:      create.Conditions,
 		ConditionGroups: create.ConditionGroups,
 		Branches:        create.Branches,
@@ -510,103 +388,50 @@ func normalizeAutomationRuleCreate(ctx context.Context, deps *Deps, userID strin
 	if err != nil {
 		return err
 	}
-	create.Conditions = rewritten.Conditions
-	create.ConditionGroups = rewritten.ConditionGroups
-	create.Branches = rewritten.Branches
-	create.Actions = rewritten.Actions
-	if err := rules.ValidateGearConditionJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
-		return err
-	}
-	if err := validateKnownAutomationActions(create.Actions, create.Branches); err != nil {
-		return err
-	}
+	candidate := model.AutomationRule{Conditions: rewritten.Conditions, ConditionGroups: rewritten.ConditionGroups, ConditionsLogic: create.ConditionsLogic, Actions: rewritten.Actions, Branches: rewritten.Branches, TriggerEvent: create.TriggerEvent}
 	tagNames, err := automationRuleTagNames(ctx, deps, userID)
 	if err != nil {
 		return err
 	}
-	if create.Actions, err = rules.NormalizeRuleActions(create.Actions, tagNames); err != nil {
+	if err = rules.NormalizeRule(&candidate, tagNames); err != nil {
 		return err
 	}
-	if create.Branches, err = rules.NormalizeRuleBranches(create.Branches, tagNames); err != nil {
-		return err
-	}
+	create.Conditions, create.ConditionGroups, create.ConditionsLogic = candidate.Conditions, candidate.ConditionGroups, candidate.ConditionsLogic
+	create.Actions, create.Branches = candidate.Actions, candidate.Branches
 	return nil
 }
 
-func normalizeAutomationRuleUpdate(ctx context.Context, deps *Deps, userID string, update *model.AutomationRuleUpdate) error {
-	input := rules.SportTaxonomyRuleJSON{Branches: update.Branches}
-	if update.Conditions != nil {
-		input.Conditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		input.ConditionGroups = *update.ConditionGroups
-	}
-	if update.Actions != nil {
-		input.Actions = *update.Actions
-	}
-	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(input)
-	if err != nil {
-		return err
-	}
-	if update.Conditions != nil {
-		*update.Conditions = rewritten.Conditions
-	}
-	if update.ConditionGroups != nil {
-		*update.ConditionGroups = rewritten.ConditionGroups
-	}
-	if update.Actions != nil {
-		*update.Actions = rewritten.Actions
-	}
-	update.Branches = rewritten.Branches
-
-	var conditions, conditionGroups json.RawMessage
-	if update.Conditions != nil {
-		conditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		conditionGroups = *update.ConditionGroups
-	}
-	if err := rules.ValidateGearConditionJSON(conditions, conditionGroups, update.Branches); err != nil {
-		return err
-	}
-	var actions json.RawMessage
-	if update.Actions != nil {
-		actions = *update.Actions
-	}
-	if err := validateKnownAutomationActions(actions, update.Branches); err != nil {
-		return err
-	}
-	tagNames, err := automationRuleTagNames(ctx, deps, userID)
-	if err != nil {
-		return err
-	}
-	if update.Actions != nil {
-		normalized, err := rules.NormalizeRuleActions(*update.Actions, tagNames)
-		if err != nil {
-			return err
-		}
-		update.Actions = &normalized
-	}
-	if len(update.Branches) > 0 && string(update.Branches) != "null" {
-		if update.Branches, err = rules.NormalizeRuleBranches(update.Branches, tagNames); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateAutomationRuleMinimum(conditions, conditionGroups, actions, branches json.RawMessage) error {
-	hasBranches := len(branches) > 0 && string(branches) != "null"
-	if hasBranches {
+// Validate the complete candidate during confirmation. UpdateRuleTx must
+// repeat this after acquiring the owner-scoped row lock at execution.
+func validateRuleSummary(current model.AutomationRule, u model.AutomationRuleUpdate) error {
+	if u.TriggerEvent == nil && u.Conditions == nil && u.ConditionsLogic == nil && u.ConditionGroups == nil && u.Actions == nil && u.Branches == nil && u.Priority == nil && u.StopOnMatch == nil && u.ApplyRetroactive == nil && (u.IsActive == nil || !*u.IsActive) {
 		return nil
 	}
-	if len(conditions) == 0 && len(conditionGroups) == 0 {
-		return fmt.Errorf("conditions or condition_groups are required")
+	if err := rules.RewriteSportTaxonomyUpdate(&u, current.ConditionsLogic); err != nil {
+		return err
 	}
-	if len(actions) == 0 {
-		return fmt.Errorf("actions are required")
+	if u.TriggerEvent != nil {
+		current.TriggerEvent = *u.TriggerEvent
 	}
-	return nil
+	if u.Conditions != nil {
+		current.Conditions = *u.Conditions
+	}
+	if u.ConditionsLogic != nil {
+		current.ConditionsLogic = *u.ConditionsLogic
+	}
+	if u.Actions != nil {
+		current.Actions = *u.Actions
+	}
+	if u.Branches != nil {
+		current.Branches = u.Branches
+	}
+	if u.ConditionGroups != nil {
+		if !model.HasNonEmptyBranches(*u.ConditionGroups) && model.HasNonEmptyBranches(current.ConditionGroups) && u.Conditions == nil && !current.HasBranches() {
+			return &rules.ValidationError{Path: "condition_groups", Code: "missing_conditions"}
+		}
+		current.ConditionGroups = *u.ConditionGroups
+	}
+	return rules.NormalizeRule(&current, nil)
 }
 
 func validateAutomationTriggerEvent(event string) error {
@@ -616,47 +441,8 @@ func validateAutomationTriggerEvent(event string) error {
 	return nil
 }
 
-func validateKnownAutomationActions(actions, branches json.RawMessage) error {
-	if err := validateKnownAutomationActionsArray(actions, "actions"); err != nil {
-		return err
-	}
-	if len(branches) == 0 || string(branches) == "null" {
-		return nil
-	}
-	var decoded []struct {
-		Actions json.RawMessage `json:"actions"`
-	}
-	if err := json.Unmarshal(branches, &decoded); err != nil {
-		return fmt.Errorf("decode branches: %w", err)
-	}
-	for i, branch := range decoded {
-		if err := validateKnownAutomationActionsArray(branch.Actions, fmt.Sprintf("branches[%d].actions", i)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateKnownAutomationActionsArray(raw json.RawMessage, surface string) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	var decoded []struct {
-		Action string `json:"action"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return fmt.Errorf("%s: decode actions: %w", surface, err)
-	}
-	for i, action := range decoded {
-		if _, ok := automationActionNames[action.Action]; !ok {
-			return fmt.Errorf("%s[%d]: unknown action %q", surface, i, action.Action)
-		}
-	}
-	return nil
-}
-
 func automationRuleTagNames(ctx context.Context, deps *Deps, userID string) (map[string]string, error) {
-	rows, err := queryRowsForUser(ctx, deps, userID, `SELECT id::text AS id, name FROM tags WHERE user_id = $1`, userID)
+	rows, err := queryRowsForUser(ctx, deps, userID, `SELECT id::text AS id, name FROM tags WHERE user_id = $1 AND is_system`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
 	}

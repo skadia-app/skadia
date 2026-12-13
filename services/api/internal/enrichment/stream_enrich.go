@@ -2,6 +2,7 @@ package enrichment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -158,15 +159,17 @@ func int16PtrToFloat(v *int16) *float64 {
 // the stops, ascents and intervals modules read the effective stream that
 // follows the decisions. Activities without decision rows are left alone
 // (ExistingOnly). derivedFollows is TotalsOptions.DerivedFollows: the
-// caller recomputes the derived results itself afterwards. Errors are
-// logged; the enrichment continues.
-func reevaluateTotalsAfterLifts(ctx context.Context, db *database.DB, activityID string, bulk, derivedFollows bool) {
-	if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{
+// caller recomputes the derived results itself afterwards.
+func reevaluateTotalsAfterLifts(ctx context.Context, db *database.DB, activityID string, bulk, derivedFollows bool) (bool, error) {
+	change, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{
 		ExistingOnly: true, Bulk: bulk, DerivedFollows: derivedFollows,
-	}); err != nil {
+	})
+	if err != nil {
 		slog.Warn("stream enrichment: apply totals after lift detection failed",
 			"activity_id", activityID, "error", err)
+		return false, err
 	}
+	return change.EffectiveChanged, nil
 }
 
 // StreamEnrichmentSettings contains the per-user flags that gate individual
@@ -188,10 +191,12 @@ type StreamEnrichmentSettings struct {
 	// OSM-backed snap stages for deployment profiles without local OSM data.
 	ForceDisableOSMSnap bool
 
-	// FailOnModuleError makes RunStreamEnrichment return the first enabled
-	// module error instead of only logging it. Keep false for import-time
-	// best-effort enrichment; set true for user-visible single-module jobs.
+	// FailOnModuleError returns enabled module failures to the caller.
 	FailOnModuleError bool
+
+	// PublishRuleSources is used under the post-process lock after the
+	// selected sources have been marked unavailable. Skipped modules stay blocked.
+	PublishRuleSources bool
 
 	// DerivedFollows: the caller recomputes every result derived from the
 	// effective stream right after the enrichment (the importer's
@@ -241,7 +246,7 @@ func allStreamEnabled() StreamEnrichmentSettings {
 
 // RunStreamEnrichment executes stream-based enrichment modules for an activity.
 // Analog to RunGeoEnrichment: modules are run in sequence; failures are logged
-// per module and do not abort subsequent modules unless FailOnModuleError is set.
+// per module and returned together when FailOnModuleError is set.
 //
 // The activity stream (a compressed TimescaleDB hypertable) is loaded ONCE and
 // shared across all modules to avoid repeated decompression overhead.
@@ -288,22 +293,27 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 	// (cf. pgx.ErrNoRows branch). Guard against nil here — the post-commit
 	// fusion-cleanup goroutine outlives the request and can race with test
 	// teardown or source-activity deletion.
-	if act, err := db.GetActivity(ctx, activityID); err == nil && act != nil {
-		if def, ok := sport.GetSportDef(act.SportType); ok && def.CategoryKey == "water" {
-			slog.Debug("stream enrichment: skipping for water sport",
-				"activity_id", activityID,
-				"sport_type", act.SportType,
-			)
-			return nil
-		}
+	act, err := db.GetActivity(ctx, activityID)
+	if err != nil {
+		return err
 	}
-
-	// Capture lift-specific options in a closure so the lifts module can forward them
-	// to enrichStreamLiftsOpts without changing the shared module fn signature.
-	skipGear := settings.SkipGearRefresh
-	forceDisableOSMSnap := settings.ForceDisableOSMSnap
-	liftFn := func(ctx context.Context, db *database.DB, userID, activityID string, stream []EnrichmentStreamPoint) error {
-		return enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, skipGear, forceDisableOSMSnap)
+	if act == nil {
+		return nil
+	}
+	if def, ok := sport.GetSportDef(act.SportType); ok && def.CategoryKey == "water" {
+		slog.Debug("stream enrichment: skipping for water sport",
+			"activity_id", activityID,
+			"sport_type", act.SportType,
+		)
+		return nil
+	}
+	var moduleErr error
+	var completed []string
+	publish := func() error {
+		if settings.PublishRuleSources {
+			return db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, completed...)
+		}
+		return nil
 	}
 
 	// Lift detection reads the stored (raw) stream: it must not depend on
@@ -311,17 +321,33 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 	// totals are re-evaluated before the other modules read the effective
 	// stream.
 	if settings.EnableLiftDetection {
-		if err := liftFn(ctx, db, userID, activityID, stream); err != nil {
-			slog.Warn("stream enrichment module failed",
-				"module", "lifts",
-				"activity_id", activityID,
-				"error", err,
-			)
-			if settings.FailOnModuleError {
-				return fmt.Errorf("stream enrichment module lifts: %w", err)
+		if settings.PublishRuleSources {
+			if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); err != nil {
+				return err
 			}
 		}
-		reevaluateTotalsAfterLifts(ctx, db, activityID, settings.Bulk, settings.DerivedFollows)
+		detected, liftErr := enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, settings.SkipGearRefresh, settings.ForceDisableOSMSnap)
+		if liftErr != nil {
+			slog.Warn("stream enrichment module failed", "module", "lifts", "activity_id", activityID, "error", liftErr)
+			if settings.FailOnModuleError {
+				moduleErr = fmt.Errorf("stream enrichment module lifts: %w", liftErr)
+			}
+		}
+		changed, err := reevaluateTotalsAfterLifts(ctx, db, activityID, settings.Bulk, settings.DerivedFollows)
+		if err != nil {
+			return errors.Join(moduleErr, err)
+		}
+		if settings.PublishRuleSources && changed {
+			// The queued refresh cannot run until the activity lock is
+			// released. Suppress stale load in the meantime.
+			if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
+				return errors.Join(moduleErr, err)
+			}
+		}
+		completed = append(completed, "totals")
+		if detected && liftErr == nil {
+			completed = append(completed, "lift")
+		}
 	} else {
 		slog.Debug("stream enrichment module disabled, skipping",
 			"module", "lifts",
@@ -348,7 +374,7 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 				"activity_id", activityID,
 				"error", err,
 			)
-			return err
+			return errors.Join(moduleErr, err, publish())
 		}
 	}
 
@@ -367,10 +393,12 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 				"error", err,
 			)
 			if settings.FailOnModuleError {
-				return fmt.Errorf("stream enrichment module %s: %w", m.name, err)
+				moduleErr = errors.Join(moduleErr, fmt.Errorf("stream enrichment module %s: %w", m.name, err))
 			}
+			continue
 		}
+		completed = append(completed, m.name)
 	}
 
-	return nil
+	return errors.Join(moduleErr, publish())
 }

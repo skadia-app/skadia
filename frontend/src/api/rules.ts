@@ -34,15 +34,41 @@ export async function applyRules(): Promise<ApplyResult> {
 export interface DryRunRuleMatch {
   rule_name: string
   action: string
+  suppressed: boolean
 }
 
 export interface DryRunAllMatch {
+  started_at?: string
+  sport_type?: string
+  distance_m?: number
   activity_id: string
   activity_title: string
   rules: DryRunRuleMatch[]
 }
 
+export interface ComparisonState {
+  status: 'matched' | 'no_match' | 'skipped' | 'invalid'
+  branch_index: number | null
+  effects: { type: 'action' | 'retraction'; action: string; target: string; executable: boolean; reason?: string }[]
+  reasons: string[]
+}
+export interface RuleComparison {
+  added_count: number
+  removed_count: number
+  changed_count: number
+  skipped_count: number
+  truncated: boolean
+  items: {
+    activity_id: string
+    rule_id: string
+    kind: 'added' | 'removed' | 'changed' | 'skipped'
+    before: ComparisonState
+    after: ComparisonState
+    before_uncertain?: boolean
+  }[]
+}
 export interface DryRunAllResult {
+  comparison?: RuleComparison
   matches: DryRunAllMatch[]
   total_matches: number
   truncated: boolean
@@ -57,6 +83,13 @@ export interface DryRunSingleMatch {
 }
 
 export interface DryRunSingleResult {
+  target?: 'activity' | 'gear'
+  definition_digest?: string
+  definition?: AutomationRule
+  gear_matches?: { gear_id: string; branch_index: number | null; delivery_enabled: boolean }[]
+  scanned_gear?: number
+  total_gear?: number
+  comparison?: RuleComparison
   matches: DryRunSingleMatch[]
   total_matches: number
   truncated: boolean
@@ -65,12 +98,26 @@ export interface DryRunSingleResult {
   scan_capped?: boolean
 }
 
-export async function dryRunAllRules(): Promise<DryRunAllResult> {
-  return apiClient<DryRunAllResult>('/automation-rules/apply?dry_run=true', { method: 'POST' })
+function previewQuery(compare: boolean, offset: number) {
+  const params = new URLSearchParams({ dry_run: 'true', limit: '50', offset: String(offset) })
+  if (compare) params.set('compare', 'true')
+  return params
+}
+export async function dryRunAllRules(offset = 0): Promise<DryRunAllResult> {
+  return apiClient<DryRunAllResult>(`/automation-rules/apply?${previewQuery(true, offset)}`, { method: 'POST' })
 }
 
-export async function dryRunSingleRule(ruleId: string): Promise<DryRunSingleResult> {
-  return apiClient<DryRunSingleResult>(`/automation-rules/${ruleId}/apply?dry_run=true`, { method: 'POST' })
+export async function dryRunSingleRule(ruleId: string, compare = true, offset = 0): Promise<DryRunSingleResult> {
+  return apiClient<DryRunSingleResult>(`/automation-rules/${ruleId}/apply?${previewQuery(compare, offset)}`, {
+    method: 'POST',
+  })
+}
+
+export async function setGearDelivery(
+  ruleId: string,
+  body: { enabled: true; definition_digest: string } | { enabled: false },
+): Promise<{ delivery_enabled: boolean }> {
+  return apiClient(`/automation-rules/${ruleId}/gear-delivery`, { method: 'PUT', body })
 }
 
 export async function applySingleRule(ruleId: string): Promise<{ job_id: string }> {

@@ -47,6 +47,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
@@ -1168,14 +1169,15 @@ func main() {
 	h.GeodataReloader = geo.reloader
 	shutdown.Go("geodata-reloader", geo.reloader.Run)
 
-	// Wire SegmentMatcher callback: runs segment matching + lap detection in
-	// the background goroutine, reusing the existing handler-package functions.
-	importSvc.SegmentMatcher = func(activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) {
-		bgCtx := context.Background()
-		handler.MatchActivitySegments(bgCtx, db, activityID, userID, sportType, subType, gearID, activityDate)
-		if err := handler.DetectAndStoreLaps(bgCtx, db, activityID, userID); err != nil {
-			slog.Error("import: detect laps failed", "id", activityID, "error", err)
+	db.GearWebhook = automation.EnqueueGearWebhook
+	// The importer waits for both sources before evaluating enrichment rules.
+	importSvc.SegmentMatcher = func(ctx context.Context, act *model.Activity) (error, error) {
+		var sub string
+		if act.SubType != nil {
+			sub = *act.SubType
 		}
+		matchErr := handler.MatchActivitySegments(ctx, db, act.ID, act.UserID, act.SportType, sub, act.GearID, act.StartedAt)
+		return matchErr, handler.DetectAndStoreLaps(ctx, db, act.ID, act.UserID)
 	}
 	// Wire PostImportHook: triggers fusion queue recompute after successful imports.
 	importSvc.PostImportHook = func(ctx context.Context, userID string) {

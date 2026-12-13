@@ -36,7 +36,9 @@ func TestStreamDedup_LiftReevaluationQueuesBulkRecompute(t *testing.T) {
 	// Control: the same re-evaluation from a single reprocess is not bulk.
 	e.makeStale(id)
 	e.exec(`DELETE FROM activity_derived_recompute_queue WHERE user_id = $1`, e.userID)
-	e.reprocess(id, "lifts")
+	if err := e.h.reprocessActivity(e.ctx, id, e.userID, map[string]bool{"lifts": true}, 0, false, nil); err != nil {
+		t.Fatalf("interactive lift reprocess: %v", err)
+	}
 	e.assertReevaluated(id, applied, "lifts reprocess")
 	if queued, bulk := e.srQueuedBulk(id); !queued || bulk {
 		t.Fatalf("lifts reprocess: queued %v bulk %v, want an interactive derived recompute", queued, bulk)

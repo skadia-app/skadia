@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -255,6 +256,10 @@ func TestSetActivityGearStoresUserSource(t *testing.T) {
 	fx := newGearToolFixture(t)
 	ctx := context.Background()
 	activityID := fx.insertActivity(t, 1200, 600, 10, 10, 0, 0, 0)
+	previous := fx.insertGear(t, "Previous", "bike", "bike", false)
+	if err := database.SetPrimaryGearForActivityTx(ctx, fx.pool, activityID, previous, "user"); err != nil {
+		t.Fatal(err)
+	}
 	envelope := gearWriteEnvelope(t, fx, "set_activity_gear")
 	sessionID := uuid.NewString()
 	args := json.RawMessage(`{"activity_id":"` + activityID + `","gear_id":"` + fx.gearID + `","role_key":"primary"}`)
@@ -281,6 +286,7 @@ func TestSetActivityGearStoresUserSource(t *testing.T) {
 	if source != "user" {
 		t.Fatalf("assignment source = %q, want user", source)
 	}
+	waitForAssignedGearUsage(t, fx, 1, 1200, previous)
 }
 
 func TestRetireGearWriteToolUpdatesStatus(t *testing.T) {
@@ -396,6 +402,13 @@ func TestBatchSetActivityGearSetsConcreteOwnedActivities(t *testing.T) {
 	ctx := context.Background()
 	activityA := fx.insertActivity(t, 1200, 600, 10, 10, 0, 0, 0)
 	activityB := fx.insertActivity(t, 1300, 700, 20, 20, 0, 0, 0)
+	previousA := fx.insertGear(t, "Previous A", "bike", "bike", false)
+	previousB := fx.insertGear(t, "Previous B", "bike", "bike", false)
+	for activity, gear := range map[string]string{activityA: previousA, activityB: previousB} {
+		if err := database.SetPrimaryGearForActivityTx(ctx, fx.pool, activity, gear, "user"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	envelope := gearWriteEnvelope(t, fx, "batch_set_activity_gear")
 	sessionID := uuid.NewString()
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","role_key":"primary","activity_ids":["` + activityA + `","` + activityB + `"]}`)
@@ -427,6 +440,61 @@ func TestBatchSetActivityGearSetsConcreteOwnedActivities(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("assignment count = %d, want 2", count)
+	}
+	waitForAssignedGearUsage(t, fx, 2, 2500, previousA, previousB)
+}
+
+// The envelope invokes the usage callback asynchronously after committing.
+// Check both sides in one snapshot so a partial refresh cannot pass.
+func waitForAssignedGearUsage(t *testing.T, fx gearToolFixture, activities, distance int, previous ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for {
+		var ready bool
+		err := fx.pool.QueryRow(ctx, `SELECT
+			count(*) FILTER (WHERE id=$2 AND total_activities=$3 AND total_distance_m=$4) = 1
+			AND count(*) FILTER (WHERE id=ANY($5::uuid[]) AND total_activities=0 AND total_distance_m=0) = cardinality($5::uuid[])
+			FROM gear WHERE user_id=$1`, fx.userID, fx.gearID, activities, distance, previous).Scan(&ready)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("old and new gear usage did not reflect the committed assignments")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func TestBatchSetActivityGearRejectsChangedOwnershipBeforeScheduling(t *testing.T) {
+	fx := newGearToolFixture(t)
+	activity := fx.insertActivity(t, 1200, 600, 10, 10, 0, 0, 0)
+	foreign := newGearToolFixture(t)
+	other := foreign.insertActivity(t, 1300, 700, 20, 20, 0, 0, 0)
+	ctx := t.Context()
+	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","role_key":"primary","activity_ids":["` + activity + `","` + other + `"]}`)
+	err := fx.db.WithUserTx(ctx, fx.userID, func(tx pgx.Tx) error {
+		var hooks []func(context.Context)
+		deps := &WriteExecutionDeps{Deps: &Deps{DB: fx.db}, Tx: tx, AfterCommit: &hooks}
+		_, err := executeBatchSetActivityGear(ctx, deps, fx.userID, args)
+		if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") || len(hooks) != 0 {
+			t.Fatalf("mixed ownership: err=%v hooks=%d", err, len(hooks))
+		}
+		var partial bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2)`, fx.userID, activity).Scan(&partial); err != nil {
+			return err
+		}
+		if partial {
+			t.Fatal("mixed ownership wrote the owned subset")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -401,9 +401,14 @@ func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.Auto
 		return err
 	}
 	return db.WithUserTx(ctx, rule.UserID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`UPDATE automation_rules SET branches = $1::jsonb WHERE id = $2 AND user_id = $3`,
-			allJSON, rule.ID, rule.UserID)
+		result, err := tx.Exec(ctx,
+			`UPDATE automation_rules SET branches = $1::jsonb
+    WHERE id = $2 AND user_id = $3 AND is_system AND system_type = 'commute_auto'
+      AND trigger_event = 'on_enrichment_complete' AND branches = $4::jsonb`,
+			allJSON, rule.ID, rule.UserID, rule.Branches)
+		if err == nil && result.RowsAffected() != 1 {
+			return fmt.Errorf("commute rule changed during extension")
+		}
 		return err
 	})
 }
@@ -439,6 +444,9 @@ func validateCommuteRuleBranches(branches json.RawMessage) error {
 		Branches:        branches,
 	}); err != nil {
 		return fmt.Errorf("validate commute automation rule: %w", err)
+	}
+	if err := rules.ValidateRule(model.AutomationRule{TriggerEvent: "on_enrichment_complete", Branches: branches, IsSystem: true, SystemType: new("commute_auto")}); err != nil {
+		return err
 	}
 	return nil
 }

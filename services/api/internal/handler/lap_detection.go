@@ -35,27 +35,22 @@ type lapBoundary struct {
 // DetectLaps on the effective GPS stream (windowed for derived activities).
 // It is a no-op when the user disabled lap detection: existing rows are kept.
 func DetectAndStoreLaps(ctx context.Context, db *database.DB, activityID, userID string) error {
-	if !db.IsLapDetectionEnabled(ctx, userID) {
-		return nil
+	if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "laps"); err != nil {
+		return err
 	}
-	if err := db.DeleteDetectedLaps(ctx, activityID); err != nil {
-		return fmt.Errorf("delete detected laps: %w", err)
+	enabled, err := db.LapDetectionEnabled(ctx, userID)
+	if err != nil || !enabled {
+		return err
 	}
 	gpsStream, _, err := db.GetEffectiveGPSStream(ctx, activityID)
 	if err != nil {
 		return fmt.Errorf("load effective gps stream: %w", err)
 	}
-	if len(gpsStream) < 20 {
-		return nil
-	}
 	laps := DetectLaps(activityID, gpsStream)
-	if len(laps) == 0 {
-		return nil
+	if err := db.ReplaceDetectedLaps(ctx, userID, activityID, laps); err != nil {
+		return err
 	}
-	if err := db.InsertDetectedLaps(ctx, activityID, laps); err != nil {
-		return fmt.Errorf("insert detected laps: %w", err)
-	}
-	return nil
+	return db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "laps")
 }
 
 // DetectLaps automatically detects laps/rounds within an activity's GPS stream.

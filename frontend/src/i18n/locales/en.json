@@ -2798,7 +2798,7 @@
     "nameRequiredLabel": "Name *",
     "namePlaceholder": "e.g. tag Mountainbike activities automatically",
     "priority": "Priority",
-    "priorityHelp": "Higher values run first. When priorities match, the list order decides. Use \"Stop further rules\" to prevent later rules from running.",
+    "priorityHelp": "Smaller numbers run first, then name and ID. A match can stop later rules.",
     "trigger": "Trigger",
     "triggers": {
       "onImport": "On import",
@@ -2838,7 +2838,13 @@
       "startsWith": "starts with",
       "endsWith": "ends with",
       "in": "in",
-      "between": "between"
+      "between": "between",
+      "any": "Any of",
+      "all": "All of",
+      "none": "None of",
+      "notIn": "not in",
+      "isNull": "is empty",
+      "isNotNull": "is set"
     },
     "conditionControls": {
       "sportType": "Sport type",
@@ -2936,7 +2942,10 @@
       "intensity": {
         "locker": "Easy",
         "moderat": "Moderate",
-        "intensiv": "Intense"
+        "intensiv": "Intense",
+        "aerob": "Aerobic",
+        "schwellenbereich": "Threshold",
+        "hochintensiv": "High intensity"
       },
       "timeOfDay": {
         "nacht": "Night",
@@ -2944,7 +2953,12 @@
         "morgen": "Morning",
         "mittag": "Midday",
         "nachmittag": "Afternoon",
-        "abend": "Evening"
+        "abend": "Evening",
+        "astronomische-daemmerung": "Astronomical twilight",
+        "nautische-daemmerung": "Nautical twilight",
+        "buergerliche-daemmerung": "Civil twilight",
+        "goldene-stunde": "Golden hour",
+        "tag": "Daylight"
       },
       "sensorTypes": {
         "heart_rate": "Heart rate",
@@ -3030,6 +3044,25 @@
           "fish": "Fish",
           "generic": "Generic"
         }
+      },
+      "weather": {
+        "klar": "Clear",
+        "überwiegend klar": "Mostly clear",
+        "teilweise bewölkt": "Partly cloudy",
+        "bedeckt": "Overcast",
+        "unbekannt": "Unknown",
+        "Nebel": "Fog",
+        "Nieselregen": "Drizzle",
+        "gefrierender Nieselregen": "Freezing drizzle",
+        "Regen": "Rain",
+        "gefrierender Regen": "Freezing rain",
+        "Schneefall": "Snowfall",
+        "Schneegriesel": "Snow grains",
+        "Regenschauer": "Rain showers",
+        "Schneeschauer": "Snow showers",
+        "Gewitter": "Thunderstorm",
+        "Gewitter mit leichtem Hagel": "Thunderstorm with light hail",
+        "Gewitter mit starkem Hagel": "Thunderstorm with heavy hail"
       }
     },
     "segmentPreview": {
@@ -3073,7 +3106,9 @@
       "radiusMeters": "Radius in meters",
       "latitude": "Lat:",
       "longitude": "Lon:",
-      "setCenterHint": "Click the map or drag the pin to set the center point."
+      "setCenterHint": "Click the map or drag the pin to set the center point.",
+      "dwell": "Stay in area",
+      "duration": "Minimum stay (s)"
     },
     "choices": {
       "any": "any",
@@ -3139,6 +3174,8 @@
       "taxonomyConditionValueRequired": "Taxonomy condition needs at least one value in group {{index}}",
       "numericConditionValueRequired": "Numeric condition needs a valid number in group {{index}}",
       "numericConditionValueRequiredInBranch": "Numeric condition needs a valid number in “Else if” branch {{branch}}, group {{index}}",
+      "duplicateSportAction": "Set the sport type only once in branch {{index}}.",
+      "gearNotificationText": "Remove placeholders from the gear notification in branch {{index}}.",
       "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}",
       "chooseSchedule": "Choose a scheduled task"
     },
@@ -3146,7 +3183,24 @@
       "actionsConflict": "Actions conflict with each other",
       "actionConflictsTag": "{{action}} conflicts with tag {{tag}}",
       "actionConflictsTagRemoval": "{{action}} conflicts with removing tag {{tag}}"
-    }
+    },
+    "noGearHint": "Includes activities with no assigned gear.",
+    "retroactive": "Include activities uploaded before this rule was created when reprocessing",
+    "unlisted": "Unlisted ({{value}})",
+    "removeUnlisted": "Remove unlisted value “{{value}}”",
+    "noChoices": "No options available",
+    "invalidCondition": "Check the values in group {{index}}. Replace or remove unsupported values.",
+    "unreadable": "This rule cannot be read. Renaming it keeps its saved conditions and actions unchanged.",
+    "rebuild": "Rebuild conditions and actions from scratch",
+    "weatherTagUnavailable": "Weather tags are unavailable during import. Choose a different tag or change the trigger.",
+    "incompatible": "Unavailable for this trigger. Change the trigger or replace this entry.",
+    "deviceTSS": "TSS from device only",
+    "moreSegments": "Load more segments",
+    "rank": "Rank",
+    "time_s": "Time (s)",
+    "unknownGeometry": "Unsupported area. Replace this condition.",
+    "notification": "Notification text",
+    "webhookUrl": "Webhook URL"
   },
   "automationRules": {
     "title": "Automation rules",
@@ -3246,7 +3300,9 @@
         "set_virtual": "Virtual",
         "set_commute": "Commute",
         "set_field": "Set field",
-        "run_task": "Start task"
+        "run_task": "Start task",
+        "notify": "Send notification",
+        "webhook": "Send webhook"
       },
       "fields": {
         "sport_type": "Sport type",
@@ -3264,7 +3320,7 @@
         "weekday": "Weekday",
         "month": "Month",
         "season": "Season",
-        "time_of_day": "Time of day",
+        "time_of_day": "Light phase",
         "distance_m": "Distance",
         "avg_speed_ms": "Avg speed",
         "max_speed_ms": "Max speed",
@@ -3369,7 +3425,14 @@
         "efficiency_factor": "Efficiency Factor",
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
-        "workout_feel": "Feel"
+        "workout_feel": "Feel",
+        "tags": "Tags",
+        "is_round_trip": "Round trip",
+        "is_electric": "E-drive",
+        "is_virtual": "Virtual",
+        "is_commute": "Commute",
+        "exclude_from_heatmap": "Exclude from Heatmap",
+        "exclude_from_stats": "Exclude from statistics"
       },
       "unknownSchedule": "schedule not found"
     },
@@ -3379,6 +3442,58 @@
       "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
       "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
       "unknown": "The rule reported a notice on its last run."
+    },
+    "comparison": {
+      "title": "Changes in the activities checked",
+      "added": "New matches",
+      "removed": "Lost matches",
+      "changed": "Changed",
+      "skipped": "Skipped",
+      "invalid": "Invalid",
+      "matched": "Match",
+      "no_match": "No match",
+      "branch": "Branch {{index}}",
+      "before": "Before",
+      "after": "Now",
+      "retraction": "Undo",
+      "planned": "Planned",
+      "suppressed": "Suppressed",
+      "simulate": "Simulate",
+      "uncertain": "Earlier result is uncertain because the order of segment efforts was undefined.",
+      "warning": "Rules can now match more activities. Applying them includes older activities beyond this preview. A removal action can also remove manually assigned tags."
+    },
+    "delivery": {
+      "review": "Review delivery",
+      "enable": "Enable delivery",
+      "revoke": "Revoke delivery",
+      "enabled": "Delivery approved",
+      "previewOnly": "Preview only",
+      "hint": "Check the messages and destinations. Only the server address is shown for webhooks. Approval allows future sends when gear usage changes and the rule is active. Editing the rule requires fresh approval.",
+      "checked": "Checked {{scanned}} of {{total}} items of gear. Matches found {{matches}}.",
+      "failed": "Delivery settings could not be changed. Reopen the preview to check the latest rule."
+    },
+    "reasons": {
+      "invalid": "Check the rule definition.",
+      "invalid_array": "A list in this rule has an invalid format.",
+      "invalid_trigger": "Select a supported trigger.",
+      "invalid_logic": "Choose AND or OR for the conditions.",
+      "invalid_branch": "Check the order of the branches.",
+      "unexpected_groups": "Remove conditions from the Else branch.",
+      "missing_groups": "Add a condition group to this branch.",
+      "webhook_limit": "Reduce the number of webhooks in this rule.",
+      "invalid_reference": "A referenced item is unavailable.",
+      "external_suppressed": "This action does not run when applying rules manually.",
+      "source_unavailable": "Data unavailable",
+      "manual_assignment": "Manual assignment protected",
+      "removed_by_user": "Manually removed",
+      "unchanged": "Already set",
+      "missing_target": "Missing target",
+      "stop_on_match": "Stopped by an earlier rule",
+      "system_sync": "Automatic synchronization",
+      "legacy_time_of_day": "Replace the old time of day with a light phase.",
+      "invalid_operand": "Check the comparison value.",
+      "invalid_operator": "Choose a supported operator.",
+      "invalid_params": "Check the action settings."
     }
   },
   "tagsPage": {

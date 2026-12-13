@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"math"
 	"strings"
 	"testing"
@@ -280,7 +279,7 @@ func TestUpdateActivitySyncsPrimaryGearAssignment(t *testing.T) {
 	}
 }
 
-func TestGearUsageRefreshEvaluatesLifecycleRules(t *testing.T) {
+func TestMaintenanceRefreshSkipsLegacyRuleWithNoActions(t *testing.T) {
 	db := mapLayerTestDB(t)
 	ctx := context.Background()
 	userID := insertTestUser(t, db)
@@ -308,15 +307,15 @@ func TestGearUsageRefreshEvaluatesLifecycleRules(t *testing.T) {
 		WHERE rule_id = $1 AND gear_id = $2 AND user_id = $3`, ruleID, gearID, userID).Scan(&count); err != nil {
 		t.Fatalf("count gear rule action state: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("gear rule action state count = %d, want 1", count)
+	if count != 0 {
+		t.Fatalf("gear rule action state count = %d, want 0", count)
 	}
 	var timesApplied int
 	if err := db.Pool.QueryRow(ctx, `SELECT times_applied FROM automation_rules WHERE id = $1`, ruleID).Scan(&timesApplied); err != nil {
 		t.Fatalf("select times_applied: %v", err)
 	}
-	if timesApplied != 1 {
-		t.Fatalf("times_applied = %d, want 1", timesApplied)
+	if timesApplied != 0 {
+		t.Fatalf("times_applied = %d, want 0", timesApplied)
 	}
 }
 
@@ -712,13 +711,6 @@ func TestGearUsageRuleFailsafeOnMalformedConditions(t *testing.T) {
 		t.Fatalf("insert malformed rule: %v", err)
 	}
 
-	// Capture slog output to verify a Warn is emitted.
-	var logBuf strings.Builder
-	handler := slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})
-	orig := slog.Default()
-	slog.SetDefault(slog.New(handler))
-	t.Cleanup(func() { slog.SetDefault(orig) })
-
 	impacted, err := db.RefreshGearUsageForActivityMetricChange(ctx, activityID, userID)
 	if err != nil {
 		t.Fatalf("RefreshGearUsageForActivityMetricChange returned error: %v", err)
@@ -736,25 +728,19 @@ func TestGearUsageRuleFailsafeOnMalformedConditions(t *testing.T) {
 		t.Fatalf("gear TotalDistanceM = %.0f, want 5000", gear.TotalDistanceM)
 	}
 
-	// Warn should have been logged (rule evaluation ran, malformed conditions evaluate to false — no error today,
-	// but the fast path returns early only when no rules exist; with a rule present the eval proceeds).
-	// The malformed conditions JSON is an object not an array, so evaluateGearUsageRuleMap returns false
-	// (unmarshal to []Condition fails, returns false). No error is returned — the rule just doesn't match.
-	// This test confirms the no-error contract even with a structurally invalid rule.
-	_ = logBuf.String()
 }
 
-// TestEvaluateGearUsageRulesForGearFastPath verifies that a user with no
+// TestRefreshDirectGearUsageFastPath verifies that a user with no
 // on_gear_usage_update rules returns nil without performing any rule evaluation.
-func TestEvaluateGearUsageRulesForGearFastPath(t *testing.T) {
+func TestRefreshDirectGearUsageFastPath(t *testing.T) {
 	db := mapLayerTestDB(t)
 	ctx := context.Background()
 	userID := insertTestUser(t, db)
 	gearID := insertGearForUsageTest(t, db, userID, "Road Bike")
 
 	// No automation rules for this user.
-	if err := db.EvaluateGearUsageRulesForGear(ctx, []string{gearID}); err != nil {
-		t.Fatalf("EvaluateGearUsageRulesForGear with no rules: %v", err)
+	if err := db.RefreshDirectGearUsage(ctx, userID, []string{gearID}); err != nil {
+		t.Fatalf("RefreshDirectGearUsage with no rules: %v", err)
 	}
 }
 
@@ -1136,4 +1122,360 @@ func TestMaintenancePageQueryPlan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestGearDeliveryConsentAndUsageChanges(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	other := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Test")
+	id := uuid.NewString()
+	_, err := db.Pool.Exec(ctx, `INSERT INTO automation_rules (id,user_id,name,trigger_event,conditions,actions)
+ VALUES ($1,$2,'Usage','on_gear_usage_update',
+ '[{"field":"gear_total_activities","op":"gte","value":1}]',
+ '[{"action":"notify","params":{"template":"Service due","gear_delivery":true}}]')`, id, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := func() {
+		insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+		if err := db.RefreshDirectGearUsage(ctx, owner, []string{gear}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCounts := func(want int) {
+		t.Helper()
+		var count, notifications int
+		if err := db.Pool.QueryRow(ctx, `SELECT times_applied,(SELECT count(*) FROM notifications WHERE user_id=$2 AND category='rule') FROM automation_rules WHERE id=$1`, id, owner).Scan(&count, &notifications); err != nil || count != want || notifications != want {
+			t.Fatalf("applications %d, notifications %d, want %d: %v", count, notifications, want, err)
+		}
+	}
+	refresh()
+	assertCounts(0)
+	if _, err := db.Pool.Exec(ctx, `UPDATE automation_rules SET actions='[{"action":"notify","params":{"template":"Service due"}}]' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := db.GetRule(ctx, id, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := GearDefinitionDigest(*rule)
+	if err := db.SetGearDelivery(ctx, other, id, true, digest); err == nil {
+		t.Fatal("other user approved delivery")
+	}
+	if err := db.SetGearDelivery(ctx, owner, id, true, strings.Repeat("0", 64)); err == nil {
+		t.Fatal("stale definition approved")
+	}
+	if err := db.SetGearDelivery(ctx, owner, id, true, digest); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(0)
+	refresh()
+	refresh()
+	assertCounts(1)
+	if _, err := db.Pool.Exec(ctx, `UPDATE automation_rules SET name='Changed' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE automation_rules SET name='Usage' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	rule, err = db.GetRule(ctx, id, owner)
+	if err != nil || rule.DeliveryEnabled {
+		t.Fatalf("reverted edit resurrected consent: %v", err)
+	}
+}
+
+func TestGearImportWaitsForFinalUsageAndClaimsOnce(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Concurrent")
+	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Reminder", TriggerEvent: "on_gear_usage_update",
+		Conditions: json.RawMessage(`[{"field":"gear_total_activities","op":"gte","value":1}]`),
+		Actions:    json.RawMessage(`[{"action":"webhook","params":{"url":"https://hooks.example.com/test"}}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetGearDelivery(ctx, owner, rule.ID, true, GearDefinitionDigest(*rule)); err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	db.GearWebhook = func(userID, ruleID, name, id, url string) bool {
+		attempts++
+		var n int
+		if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM gear_rule_action_state WHERE rule_id=$1 AND gear_id=$2 AND user_id=$3`, ruleID, id, userID).Scan(&n); err != nil || n != 1 {
+			t.Errorf("delivery before commit: count=%d, %v", n, err)
+		}
+		return false // A saturated queue cannot cause a replay.
+	}
+	var ids []string
+	for range 2 {
+		id := insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+		release, err := db.AcquireActivityPostProcessLock(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := db.FinishRuleGearImport(ctx, owner, ids[0], true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gear); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetGear(ctx, gear); err != nil || got.TotalDistanceM != 0 || attempts != 0 {
+		t.Fatalf("intermediate usage published: %+v %v", got, err)
+	}
+	if err := db.FinishRuleGearImport(ctx, owner, ids[1], true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetGear(ctx, gear); err != nil || got.TotalDistanceM != 2000 || attempts != 1 {
+		t.Fatalf("missing final usage: %+v attempts=%d %v", got, attempts, err)
+	}
+	insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	if err := db.RefreshDirectGearUsage(ctx, owner, []string{gear, gear}); err != nil || attempts != 1 {
+		t.Fatalf("replayed delivery: %d attempts %v", attempts, err)
+	}
+}
+
+func TestGearImportChangesBothTotalsAndProtectsManualAssignment(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	a, b := insertGearForUsageTest(t, db, owner, "A"), insertGearForUsageTest(t, db, owner, "B")
+	id := insertActivityForUsageTest(t, db, owner, a, 1000, 60, 90, 10, 20)
+	release, err := db.AcquireActivityPostProcessLock(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	check := func(wantA, wantB float64) {
+		t.Helper()
+		for gear, want := range map[string]float64{a: wantA, b: wantB} {
+			got, err := db.GetGear(ctx, gear)
+			if err != nil || got.TotalDistanceM != want {
+				t.Fatalf("gear %s: got %+v want %v (%v)", gear, got, want, err)
+			}
+		}
+	}
+	if err := db.BeginRuleGearImport(ctx, owner, id, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishRuleGearImport(ctx, owner, id, false); err != nil {
+		t.Fatal(err)
+	}
+	check(1000, 0)
+	if _, err := db.Pool.Exec(ctx, `UPDATE activity_gear_assignments SET source='import' WHERE user_id=$1 AND activity_id=$2`, owner, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BeginRuleGearImport(ctx, owner, id, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshDirectGearUsage(ctx, owner, []string{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	check(1000, 0)
+	if err := db.FinishRuleGearImport(ctx, owner, id, false); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 1000)
+}
+
+func TestGearConcurrentCompletionWithDirectAssignment(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Concurrent")
+	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Reminder", TriggerEvent: "on_gear_usage_update",
+		Conditions: json.RawMessage(`[{"field":"gear_total_activities","op":"gte","value":1}]`),
+		Actions:    json.RawMessage(`[{"action":"notify","params":{"template":"Service"}}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetGearDelivery(ctx, owner, rule.ID, true, GearDefinitionDigest(*rule)); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for range 2 {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,started_at,distance_m) VALUES($1,'cycling',now(),1000) RETURNING id::text`, owner).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		release, err := db.AcquireActivityPostProcessLock(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	impacted, err := SetUserPrimaryGearTx(ctx, db.Pool, owner, gear, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshDirectGearUsage(ctx, owner, impacted); err != nil {
+		t.Fatal(err)
+	}
+	check := func(distance float64, n int) {
+		t.Helper()
+		var gotDistance float64
+		var applied, sent int
+		if err := db.Pool.QueryRow(ctx, `SELECT g.total_distance_m,r.times_applied,(SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule')
+  FROM gear g JOIN automation_rules r ON r.user_id=g.user_id WHERE g.user_id=$1 AND g.id=$2 AND r.id=$3`, owner, gear, rule.ID).Scan(&gotDistance, &applied, &sent); err != nil || distance != gotDistance || n != applied || n != sent {
+			t.Fatalf("usage %v applications %d notifications %d: %v", gotDistance, applied, sent, err)
+		}
+	}
+	check(0, 0)
+	done := make(chan error, len(ids))
+	for _, id := range ids {
+		go func() { done <- db.FinishRuleGearImport(ctx, owner, id, true) }()
+	}
+	for range ids {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	check(2000, 1)
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear_rule_action_state SET last_signature='old' WHERE user_id=$1 AND rule_id=$2`, owner, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	if err := db.RefreshDirectGearUsage(ctx, owner, impacted); err != nil {
+		t.Fatal(err)
+	}
+	check(3000, 1)
+}
+
+func TestGearDeliveryRollbackAndBranchChange(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Branch change")
+	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Reminder", TriggerEvent: "on_gear_usage_update",
+		Branches: json.RawMessage(`[{"type":"if","condition_groups":[{"conditions":[{"field":"gear_total_activities","op":"gte","value":2}]}],"actions":[{"action":"notify","params":{"template":"Second"}}]},{"type":"else","actions":[{"action":"notify","params":{"template":"First"}}]}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetGearDelivery(ctx, owner, rule.ID, true, GearDefinitionDigest(*rule)); err != nil {
+		t.Fatal(err)
+	}
+	// Force the final counter update to fail after inserting the notification.
+	setCount := func(n int) {
+		if _, err := db.Pool.Exec(ctx, "UPDATE automation_rules SET times_applied=$1 WHERE id=$2", n, rule.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setCount(2147483647)
+	insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	if err := db.RefreshDirectGearUsage(ctx, owner, []string{gear}); err == nil {
+		t.Fatal("counter overflow did not abort delivery")
+	}
+	var dirty bool
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM notifications WHERE user_id=$1 AND category='rule')
+ OR EXISTS(SELECT FROM gear_rule_action_state WHERE rule_id=$2)
+ OR EXISTS(SELECT FROM gear WHERE id=$3 AND total_activities<>0)`, owner, rule.ID, gear).Scan(&dirty); err != nil || dirty {
+		t.Fatalf("rollback: %v %v", dirty, err)
+	}
+	setCount(0)
+	for n := 1; n <= 3; n++ {
+		if n > 1 {
+			insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+		}
+		if err := db.RefreshDirectGearUsage(ctx, owner, []string{gear}); err != nil {
+			t.Fatal(err)
+		}
+		var sent int
+		if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule'", owner).Scan(&sent); err != nil || sent != min(n, 2) {
+			t.Fatalf("branch %d: sent %d: %v", n, sent, err)
+		}
+	}
+}
+
+func TestGearImportLostWorkerReleasesUsageWithoutDelivery(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Recovery")
+	id := insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Reminder", TriggerEvent: "on_gear_usage_update",
+		Conditions: json.RawMessage(`[{"field":"gear_total_activities","op":"gte","value":1}]`),
+		Actions:    json.RawMessage(`[{"action":"notify","params":{"template":"Service"}}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetGearDelivery(ctx, owner, rule.ID, true, GearDefinitionDigest(*rule)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET import_pending_hash='unfinished' WHERE user_id=$1 AND id=$2`, owner, id); err != nil {
+		t.Fatal(err)
+	}
+	release, err := db.AcquireActivityPostProcessLock(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	check := func(pending bool, distance float64, deliveries int) {
+		t.Helper()
+		if err := db.RefreshDirectGearUsage(ctx, owner, []string{gear}); err != nil {
+			t.Fatal(err)
+		}
+		var valid bool
+		err := db.Pool.QueryRow(ctx, `SELECT a.import_pending_hash='unfinished' AND a.rule_gear_handoff_until IS NULL
+			AND (g.id=ANY(a.rule_pending_gear_ids))=$4 AND ('processing'=ANY(a.rule_unavailable_sources))=$4
+			AND g.total_distance_m=$5
+			AND (SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule')=$6
+			AND (SELECT count(*) FROM gear_rule_action_state WHERE user_id=$1 AND gear_id=$3)=$6
+			FROM activities a JOIN gear g ON a.user_id=g.user_id WHERE a.user_id=$1 AND a.id=$2 AND g.id=$3`,
+			owner, id, gear, pending, distance, deliveries).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatalf("want pending=%v, distance=%v, deliveries=%d with retry identity retained: %v", pending, distance, deliveries, err)
+		}
+	}
+	check(true, 0, 0)
+	release() // Lose the session lock without finalizing the import.
+	check(false, 1000, 0)
+	insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	check(false, 2000, 1)
+}
+
+func TestGearImportExpiredMultisportHandoffWaitsForRecordingLock(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Recording")
+	id := insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	release, err := db.AcquireMultisportImportLock(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET sport_type='multisport', import_pending_hash='recording',
+		rule_pending_gear_ids=ARRAY[$1::uuid] WHERE id=$2`, gear, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET rule_gear_handoff_until=clock_timestamp()-interval '1 second' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	check := func(distance float64) {
+		t.Helper()
+		if err := db.UpdateGearStatsOwnerVerified(ctx, gear); err != nil {
+			t.Fatal(err)
+		}
+		if g, err := db.GetGear(ctx, gear); err != nil || g.TotalDistanceM != distance {
+			t.Fatalf("want distance=%v, got %+v: %v", distance, g, err)
+		}
+	}
+	check(0)
+	release()
+	check(1000)
 }

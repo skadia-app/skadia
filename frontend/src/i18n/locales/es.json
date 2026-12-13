@@ -2798,7 +2798,7 @@
     "nameRequiredLabel": "Nombre *",
     "namePlaceholder": "p. ej. etiquetar automáticamente actividades Mountainbike",
     "priority": "Prioridad",
-    "priorityHelp": "Los valores más altos se ejecutan primero. Con la misma prioridad, decide el orden de la lista. Usa \"Detener reglas posteriores\" para impedir que se ejecuten reglas posteriores.",
+    "priorityHelp": "Los números más bajos van primero, después cuentan el nombre y el ID. Una coincidencia puede detener las reglas siguientes.",
     "trigger": "Disparador",
     "triggers": {
       "onImport": "Al importar",
@@ -2838,7 +2838,13 @@
       "startsWith": "empieza por",
       "endsWith": "termina por",
       "in": "en",
-      "between": "entre"
+      "between": "entre",
+      "any": "Al menos uno",
+      "all": "Todos",
+      "none": "Ninguno",
+      "notIn": "no está en",
+      "isNull": "está vacío",
+      "isNotNull": "tiene valor"
     },
     "conditionControls": {
       "sportType": "Tipo de deporte",
@@ -2936,7 +2942,10 @@
       "intensity": {
         "locker": "Suave",
         "moderat": "Moderado",
-        "intensiv": "Intenso"
+        "intensiv": "Intenso",
+        "aerob": "Aeróbica",
+        "schwellenbereich": "Umbral",
+        "hochintensiv": "Alta intensidad"
       },
       "timeOfDay": {
         "nacht": "Noche",
@@ -2944,7 +2953,12 @@
         "morgen": "Mañana",
         "mittag": "Mediodía",
         "nachmittag": "Tarde",
-        "abend": "Noche"
+        "abend": "Noche",
+        "astronomische-daemmerung": "Crepúsculo astronómico",
+        "nautische-daemmerung": "Crepúsculo náutico",
+        "buergerliche-daemmerung": "Crepúsculo civil",
+        "goldene-stunde": "Hora dorada",
+        "tag": "Luz del día"
       },
       "sensorTypes": {
         "heart_rate": "Frecuencia cardíaca",
@@ -3030,6 +3044,25 @@
           "fish": "Pescar",
           "generic": "Genérico"
         }
+      },
+      "weather": {
+        "klar": "Despejado",
+        "überwiegend klar": "Mayormente despejado",
+        "teilweise bewölkt": "Parcialmente nublado",
+        "bedeckt": "Cubierto",
+        "unbekannt": "Desconocido",
+        "Nebel": "Niebla",
+        "Nieselregen": "Llovizna",
+        "gefrierender Nieselregen": "Llovizna helada",
+        "Regen": "Lluvia",
+        "gefrierender Regen": "Lluvia helada",
+        "Schneefall": "Nevada",
+        "Schneegriesel": "Cinarra",
+        "Regenschauer": "Chubascos de lluvia",
+        "Schneeschauer": "Chubascos de nieve",
+        "Gewitter": "Tormenta",
+        "Gewitter mit leichtem Hagel": "Tormenta con granizo leve",
+        "Gewitter mit starkem Hagel": "Tormenta con granizo fuerte"
       }
     },
     "segmentPreview": {
@@ -3073,7 +3106,9 @@
       "radiusMeters": "Radio en metros",
       "latitude": "Lat:",
       "longitude": "Lon:",
-      "setCenterHint": "Haz clic en el mapa o arrastra el marcador para definir el centro."
+      "setCenterHint": "Haz clic en el mapa o arrastra el marcador para definir el centro.",
+      "dwell": "Estancia en la zona",
+      "duration": "Estancia mínima (s)"
     },
     "choices": {
       "any": "cualquiera",
@@ -3139,6 +3174,8 @@
       "taxonomyConditionValueRequired": "La condición de taxonomía necesita al menos un valor en el grupo {{index}}",
       "numericConditionValueRequired": "La condición numérica necesita un valor numérico válido en el grupo {{index}}",
       "numericConditionValueRequiredInBranch": "La condición numérica necesita un valor numérico válido en la rama «Si no, si» {{branch}}, grupo {{index}}",
+      "duplicateSportAction": "Selecciona el deporte una sola vez en la rama {{index}}.",
+      "gearNotificationText": "Quita los marcadores de la notificación de equipo en la rama {{index}}.",
       "duplicateSportSelection": "La selección de deporte contiene duplicados en el grupo {{index}}",
       "chooseSchedule": "Elegir una tarea programada"
     },
@@ -3146,7 +3183,24 @@
       "actionsConflict": "Las acciones se contradicen",
       "actionConflictsTag": "{{action}} entra en conflicto con el tag {{tag}}",
       "actionConflictsTagRemoval": "{{action}} entra en conflicto con quitar el tag {{tag}}"
-    }
+    },
+    "noGearHint": "Incluye las actividades sin material asignado.",
+    "retroactive": "Incluye en el reprocesamiento las actividades subidas antes de crear esta regla",
+    "unlisted": "Fuera de la lista ({{value}})",
+    "removeUnlisted": "Quita el valor fuera de la lista «{{value}}»",
+    "noChoices": "No hay opciones disponibles",
+    "invalidCondition": "Comprueba los valores del grupo {{index}}. Sustituye o quita los valores no admitidos.",
+    "unreadable": "No se puede leer esta regla. Si le cambias el nombre, las condiciones y acciones guardadas se conservarán.",
+    "rebuild": "Volver a crear las condiciones y acciones desde cero",
+    "weatherTagUnavailable": "Los tags meteorológicos no están disponibles durante la importación. Elige otro tag o cambia el disparador.",
+    "incompatible": "No disponible para este evento. Cambia el evento o sustituye esta entrada.",
+    "deviceTSS": "Solo TSS del dispositivo",
+    "moreSegments": "Cargar más segmentos",
+    "rank": "Puesto",
+    "time_s": "Tiempo (s)",
+    "unknownGeometry": "Zona no admitida. Sustituye la condición.",
+    "notification": "Texto de la notificación",
+    "webhookUrl": "URL del webhook"
   },
   "automationRules": {
     "title": "Reglas de automatización",
@@ -3246,7 +3300,9 @@
         "set_virtual": "Virtual",
         "set_commute": "Desplazamiento",
         "set_field": "Definir campo",
-        "run_task": "Iniciar tarea"
+        "run_task": "Iniciar tarea",
+        "notify": "Enviar notificación",
+        "webhook": "Enviar webhook"
       },
       "fields": {
         "sport_type": "Tipo de deporte",
@@ -3264,7 +3320,7 @@
         "weekday": "Día de la semana",
         "month": "Mes",
         "season": "Temporada",
-        "time_of_day": "Momento del día",
+        "time_of_day": "Fase de luz",
         "distance_m": "Distancia",
         "avg_speed_ms": "Velocidad media",
         "max_speed_ms": "Velocidad máx.",
@@ -3369,7 +3425,14 @@
         "efficiency_factor": "Efficiency Factor",
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
-        "workout_feel": "Sensación"
+        "workout_feel": "Sensación",
+        "tags": "Etiquetas",
+        "is_round_trip": "Recorrido circular",
+        "is_electric": "E-drive",
+        "is_virtual": "Virtual",
+        "is_commute": "Desplazamiento",
+        "exclude_from_heatmap": "Excluir de Heatmap",
+        "exclude_from_stats": "Excluir de estadísticas"
       },
       "unknownSchedule": "programación no encontrada"
     },
@@ -3379,6 +3442,58 @@
       "task_disabled": "La tarea programada de esta regla está desactivada. Actívala en el Taller; de lo contrario la regla no inicia nada.",
       "task_not_startable": "La tarea de esta regla no se puede iniciar (por eventos, retirada o desactivada en el servidor). Elige otra programación.",
       "unknown": "La regla notificó un aviso en su última ejecución."
+    },
+    "comparison": {
+      "title": "Cambios en las actividades comprobadas",
+      "added": "Nuevas coincidencias",
+      "removed": "Coincidencias perdidas",
+      "changed": "Modificadas",
+      "skipped": "Omitidas",
+      "invalid": "No válida",
+      "matched": "Coincidencia",
+      "no_match": "Sin coincidencias",
+      "branch": "Rama {{index}}",
+      "before": "Antes",
+      "after": "Ahora",
+      "retraction": "Deshacer",
+      "planned": "Prevista",
+      "suppressed": "Bloqueada",
+      "simulate": "Simular",
+      "uncertain": "El resultado anterior es incierto porque no se había definido el orden de los intentos en el segmento.",
+      "warning": "Ahora las reglas pueden coincidir con más actividades. Se aplicarán también a las actividades anteriores que no aparecen aquí. La acción de quitar etiquetas también puede eliminar las asignadas a mano."
+    },
+    "delivery": {
+      "review": "Revisar envío",
+      "enable": "Autorizar envío",
+      "revoke": "Revocar autorización",
+      "enabled": "Envío autorizado",
+      "previewOnly": "Solo vista previa",
+      "hint": "Revisa los mensajes y destinos. Para los webhooks solo se muestra la dirección del servidor. La autorización permite envíos al cambiar el uso si la regla está activa. Si la modificas, vuelve a autorizar el envío.",
+      "checked": "Se han comprobado {{scanned}} de {{total}} artículos. Coincidencias encontradas {{matches}}.",
+      "failed": "No se ha podido cambiar el envío. Abre de nuevo la vista previa para comprobar la regla actual."
+    },
+    "reasons": {
+      "invalid": "Comprueba la regla.",
+      "invalid_array": "Una lista de esta regla tiene un formato incorrecto.",
+      "invalid_trigger": "Elige un desencadenante compatible.",
+      "invalid_logic": "Elige Y u O para las condiciones.",
+      "invalid_branch": "Revisa el orden de las ramas.",
+      "unexpected_groups": "Quita las condiciones de la rama «Si no».",
+      "missing_groups": "Añade un grupo de condiciones a esta rama.",
+      "webhook_limit": "Reduce el número de webhooks de esta regla.",
+      "invalid_reference": "Un elemento vinculado no está disponible.",
+      "external_suppressed": "Esta acción no se ejecuta al aplicar las reglas manualmente.",
+      "source_unavailable": "Datos no disponibles",
+      "manual_assignment": "Asignación manual protegida",
+      "removed_by_user": "Eliminado manualmente",
+      "unchanged": "Ya establecido",
+      "missing_target": "Falta el destino",
+      "stop_on_match": "Una regla anterior ha detenido la ejecución",
+      "system_sync": "Sincronización automática",
+      "legacy_time_of_day": "Sustituye el antiguo momento del día por una fase de luz.",
+      "invalid_operand": "Comprueba el valor de comparación.",
+      "invalid_operator": "Elige un operador admitido.",
+      "invalid_params": "Comprueba la configuración de la acción."
     }
   },
   "tagsPage": {

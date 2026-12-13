@@ -933,6 +933,8 @@ export interface AutomationRule {
   last_warning_at?: string | null
   last_warning_code?: string | null
   last_warning_message?: string | null
+  validation_warnings?: { path: string; code: string }[]
+  delivery_enabled?: boolean
   is_system: boolean
   system_type: string | null
   created_at: string
@@ -955,17 +957,7 @@ export interface RuleSportTupleConditionValue {
 export interface RuleCondition {
   field: string
   op: string
-  value: any
-  // Unified geofence params (only when field === 'geofence')
-  geofence?: {
-    check: 'start' | 'end' | 'track'
-    mode: 'inside' | 'outside'
-    shape: 'circle' | 'polygon'
-    lat?: number
-    lon?: number
-    radius_m?: number
-    polygon?: string
-  }
+  value?: any
 }
 
 export interface RuleAction {

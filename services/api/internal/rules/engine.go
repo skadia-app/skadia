@@ -82,7 +82,7 @@ type ConditionGroup struct {
 type Condition struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
-	Value any    `json:"value"`
+	Value any    `json:"value,omitempty"`
 }
 
 type Action struct {
@@ -100,15 +100,25 @@ type SportTupleChange struct {
 	SubType   string
 }
 
-// EvaluateGroups evaluates a slice of ConditionGroups against an activity map.
-// Each group is evaluated independently by evalGroup (which respects the
-// group's own "logic" field for AND/OR within the group). Multiple groups are
-// always combined with AND: all groups must match for the overall result to be
-// true. OR logic between groups is not supported; use a single group with
-// logic="or" if you need any-condition semantics.
+// EvaluateGroups combines groups with AND, respecting the logic within each
+// group. Persisted rules must go through Decide to preflight all dependencies.
 func EvaluateGroups(groups []ConditionGroup, activity map[string]any) bool {
+	if len(groups) == 0 {
+		return false
+	}
 	for _, g := range groups {
-		if !evalGroup(g, activity) {
+		logic := normalizedLogic(g.Logic)
+		if len(g.Conditions) == 0 || logic == "" {
+			return false
+		}
+		matched := logic == "and"
+		for _, c := range g.Conditions {
+			if evalCondition(c, activity) != (logic == "and") {
+				matched = logic == "or"
+				break
+			}
+		}
+		if !matched {
 			return false
 		}
 	}
@@ -116,74 +126,10 @@ func EvaluateGroups(groups []ConditionGroup, activity map[string]any) bool {
 }
 
 func Evaluate(conditions []Condition, activity map[string]any) bool {
-	for _, c := range conditions {
-		if !evalCondition(c, activity) {
-			return false
-		}
-	}
-	return true
+	return EvaluateGroups([]ConditionGroup{{Conditions: conditions}}, activity)
 }
 
-func evalGroup(g ConditionGroup, activity map[string]any) bool {
-	if len(g.Conditions) == 0 {
-		return true
-	}
-	if g.Logic == "or" {
-		for _, c := range g.Conditions {
-			if evalCondition(c, activity) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, c := range g.Conditions {
-		if !evalCondition(c, activity) {
-			return false
-		}
-	}
-	return true
-}
-
-func evalCondition(c Condition, activity map[string]any) bool {
-	if c.Field == "sport_tuple" {
-		return evalSportTupleIn(c, activity)
-	}
-	if isSportTraitConditionField(c.Field) {
-		return evalSportTraitIn(c, activity)
-	}
-	if c.Field == "geofence" {
-		return evalGeofence(c, activity)
-	}
-	if c.Field == "avg_pace_min_km" || c.Field == "min_pace_min_km" || c.Field == "max_pace_min_km" {
-		return evalPace(c, activity)
-	}
-	if c.Field == "season" {
-		return evalSeason(c, activity)
-	}
-	if c.Field == "has_lift" {
-		liftCount := toFloat(activity["lift_count"])
-		match := liftCount > 0
-		if c.Op == "eq" {
-			want := toStringValue(c.Value) == "true"
-			return match == want
-		}
-		return match
-	}
-	if c.Field == "has_tag" {
-		return evalHasTag(c, activity)
-	}
-	if c.Field == "has_segment_effort" || c.Field == "segment_effort_rank" || c.Field == "segment_effort_time_s" {
-		return evalSegment(c, activity)
-	}
-	if c.Field == "time_of_day" || c.Field == "tags" || c.Field == "has_sensor_type" || c.Field == "sensor_device_ids" {
-		return evalArrayContains(c, activity)
-	}
-
-	val, ok := activity[c.Field]
-	if !ok {
-		return false
-	}
-
+func compareScalar(c Condition, val any) bool {
 	switch c.Op {
 	case "eq":
 		return compareValues(val, c.Value)
@@ -455,162 +401,6 @@ func HaversineM(lat1, lon1, lat2, lon2 float64) float64 {
 	return geo.DistanceHaversine(lat1, lon1, lat2, lon2)
 }
 
-func evalPace(c Condition, activity map[string]any) bool {
-	var speedField string
-	switch c.Field {
-	case "min_pace_min_km":
-		speedField = "max_speed_ms"
-	case "max_pace_min_km":
-		speedField = "min_speed_ms"
-	default:
-		speedField = "avg_speed_ms"
-	}
-	speedMS := toFloat(activity[speedField])
-	if speedMS <= 0 {
-		return false
-	}
-	paceMinKm := 1000.0 / (speedMS * 60.0)
-	want, okWant := toFloatOK(c.Value)
-	if !okWant {
-		return false
-	}
-	switch c.Op {
-	case "lte":
-		return paceMinKm <= want
-	case "lt":
-		return paceMinKm < want
-	case "gte":
-		return paceMinKm >= want
-	case "gt":
-		return paceMinKm > want
-	case "eq":
-		return math.Abs(paceMinKm-want) < 0.01
-	}
-	return false
-}
-
-func evalSeason(c Condition, activity map[string]any) bool {
-	month := int(toFloat(activity["month"]))
-	var actual string
-	switch {
-	case month >= 3 && month <= 5:
-		actual = "spring"
-	case month >= 6 && month <= 8:
-		actual = "summer"
-	case month >= 9 && month <= 11:
-		actual = "autumn"
-	default:
-		actual = "winter"
-	}
-	want := toStringValue(c.Value)
-	if c.Op == "eq" {
-		return actual == want
-	}
-	if c.Op == "neq" {
-		return actual != want
-	}
-	return false
-}
-
-func evalHasTag(c Condition, activity map[string]any) bool {
-	tags, ok := activity["tags"]
-	if !ok {
-		return c.Op == "neq" // no tags → tag is absent → neq is true
-	}
-	wantTag := toStringValue(c.Value)
-	found := false
-	switch ts := tags.(type) {
-	case []string:
-		found = slices.Contains(ts, wantTag)
-	case []any:
-		for _, t := range ts {
-			if toStringValue(t) == wantTag {
-				found = true
-				break
-			}
-		}
-	}
-	if c.Op == "neq" {
-		return !found
-	}
-	return found
-}
-
-func evalArrayContains(c Condition, activity map[string]any) bool {
-	val, ok := activity[c.Field]
-	if !ok {
-		return false
-	}
-	want := toStringValue(c.Value)
-	switch arr := val.(type) {
-	case []string:
-		if slices.Contains(arr, want) {
-			return c.Op != "not_contains"
-		}
-	case []any:
-		for _, item := range arr {
-			if toStringValue(item) == want {
-				return c.Op != "not_contains"
-			}
-		}
-	}
-	return c.Op == "not_contains"
-}
-
-func evalSegment(c Condition, activity map[string]any) bool {
-	efforts, ok := activity["segment_efforts"]
-	if !ok {
-		return false
-	}
-	var effortList []map[string]any
-	switch e := efforts.(type) {
-	case []map[string]any:
-		effortList = e
-	case []any:
-		for _, item := range e {
-			if m, ok := item.(map[string]any); ok {
-				effortList = append(effortList, m)
-			}
-		}
-	}
-	params, _ := toStringMap(c.Value)
-	switch c.Field {
-	case "has_segment_effort":
-		wantID := segmentID(c.Value, params)
-		for _, e := range effortList {
-			if toStringValue(e["segment_id"]) == wantID {
-				return true
-			}
-		}
-		return false
-	case "segment_effort_rank":
-		wantID := segmentID(c.Value, params)
-		want, okWant := toFloatOK(params["rank"])
-		if !okWant {
-			return false
-		}
-		for _, e := range effortList {
-			if toStringValue(e["segment_id"]) == wantID {
-				return compareFloat(toFloat(e["rank"]), want, c.Op)
-			}
-		}
-		return false
-	case "segment_effort_time_s":
-		wantID := segmentID(c.Value, params)
-		want, okWant := toFloatOK(params["time_s"])
-		if !okWant {
-			return false
-		}
-		for _, e := range effortList {
-			if toStringValue(e["segment_id"]) == wantID {
-				return compareFloat(toFloat(e["elapsed_time_s"]), want, c.Op)
-			}
-		}
-		return false
-	}
-	return false
-}
-
 func segmentID(raw any, params map[string]any) string {
 	if params != nil {
 		if id, ok := params["segment_id"]; ok {
@@ -665,10 +455,6 @@ type actionParams struct {
 	SubType    string `json:"sub_type"`
 	Template   string `json:"template"`
 	Intensity  string `json:"intensity"`
-	Indoor     bool   `json:"indoor"`
-	Electric   bool   `json:"electric"`
-	Virtual    bool   `json:"virtual"`
-	Commute    bool   `json:"commute"`
 	Field      string `json:"field"`
 	Value      any    `json:"value"`
 	URL        string `json:"url,omitempty"`
@@ -711,14 +497,18 @@ func Apply(actions []Action) []ActivityChange {
 			if p.Intensity != "" {
 				changes = append(changes, ActivityChange{Field: "intensity", Value: p.Intensity})
 			}
-		case "set_indoor":
-			changes = append(changes, ActivityChange{Field: "is_indoor", Value: p.Indoor})
-		case "set_electric":
-			changes = append(changes, ActivityChange{Field: "is_electric", Value: p.Electric})
-		case "set_virtual":
-			changes = append(changes, ActivityChange{Field: "is_virtual", Value: p.Virtual})
-		case "set_commute":
-			changes = append(changes, ActivityChange{Field: "is_commute", Value: p.Commute})
+		case "set_indoor", "set_electric", "set_virtual", "set_commute":
+			var params map[string]any
+			if err := json.Unmarshal(a.Params, &params); err != nil {
+				continue
+			}
+			m, ok := modifierForAction(a.Action)
+			if !ok {
+				continue
+			}
+			if value, ok := modifierBool(params, m.Param); ok {
+				changes = append(changes, ActivityChange{Field: m.Field, Value: value})
+			}
 		case "set_field":
 			// Defense for rules stored before save-time validation: only
 			// whitelisted columns with a strict bool value are written.
@@ -821,7 +611,7 @@ func toFloatOK(v any) (float64, bool) {
 func parseBetweenRange(v any) (lo, hi float64, ok bool) {
 	raw, isString := v.(string)
 	if !isString {
-		raw = toStringValue(v)
+		return 0, 0, false
 	}
 	if strings.Count(raw, ",") != 1 {
 		return 0, 0, false
@@ -829,7 +619,7 @@ func parseBetweenRange(v any) (lo, hi float64, ok bool) {
 	parts := strings.SplitN(raw, ",", 2)
 	lo, okLo := toFloatOK(parts[0])
 	hi, okHi := toFloatOK(parts[1])
-	if !okLo || !okHi {
+	if !okLo || !okHi || lo > hi {
 		return 0, 0, false
 	}
 	return lo, hi, true

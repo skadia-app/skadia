@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 func legacyExportedRecorder(row map[string]any) bool {
@@ -59,8 +60,10 @@ func referencedRecorders(ctx context.Context, source Source) (map[string]bool, e
 			if id, ok := row["device_id"].(string); ok {
 				refs[strings.ToLower(id)] = true
 			}
-			if err := mapRecorderConditions(row, func(id string) string {
-				refs[strings.ToLower(id)] = true
+			if err := mapRuleConditionIDs(row, func(kind, id string) string {
+				if kind == "device" {
+					refs[strings.ToLower(id)] = true
+				}
 				return id
 			}); err != nil {
 				return nil, err
@@ -73,9 +76,20 @@ func referencedRecorders(ctx context.Context, source Source) (map[string]bool, e
 	return refs, nil
 }
 
-// The same traversal finds references before import and remaps them once
-// devices have been inserted. Older exports can encode JSON columns as text.
-func mapRecorderConditions(row map[string]any, mapID func(string) string) error {
+var conditionReferenceKinds = func() map[string]string {
+	kinds := make(map[string]string)
+	for _, f := range rules.Fields {
+		if f.Reference != "" {
+			kinds[f.Field] = f.Reference
+		}
+	}
+	return kinds
+}()
+
+// Scalar and list operands store IDs under "value". Object operands with
+// explicit keys such as segment_id are handled separately by walkAndRemap.
+// Older exports can encode JSON columns as text.
+func mapRuleConditionIDs(row map[string]any, mapID func(kind, id string) string) error {
 	for _, col := range []string{"conditions", "condition_groups", "branches"} {
 		value := row[col]
 		switch value.(type) {
@@ -89,33 +103,34 @@ func mapRecorderConditions(row map[string]any, mapID func(string) string) error 
 			}
 			row[col] = value
 		}
-		walkRecorderConditions(value, mapID)
+		walkRuleConditionIDs(value, mapID)
 	}
 	return nil
 }
 
-func walkRecorderConditions(value any, mapID func(string) string) {
+func walkRuleConditionIDs(value any, mapID func(kind, id string) string) {
 	switch v := value.(type) {
 	case []any:
 		for _, child := range v {
-			walkRecorderConditions(child, mapID)
+			walkRuleConditionIDs(child, mapID)
 		}
 	case map[string]any:
-		if v["field"] == "recording_device_id" {
+		field, _ := v["field"].(string)
+		if kind := conditionReferenceKinds[field]; kind != "" {
 			switch ids := v["value"].(type) {
 			case string:
-				v["value"] = mapID(ids)
+				v["value"] = mapID(kind, ids)
 			case []any:
 				for i, id := range ids {
 					if s, ok := id.(string); ok {
-						ids[i] = mapID(s)
+						ids[i] = mapID(kind, s)
 					}
 				}
 			}
 			return
 		}
 		for _, child := range v {
-			walkRecorderConditions(child, mapID)
+			walkRuleConditionIDs(child, mapID)
 		}
 	}
 }

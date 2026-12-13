@@ -44,7 +44,7 @@ func TestCreateAutomationRuleWriteToolCreatesRule(t *testing.T) {
 	tagID := insertActivityToolTag(t, pool, userID, "Favorit")
 	envelope := ruleWriteEnvelope(t, pool, userID, "create_automation_rule")
 	sessionID := uuid.NewString()
-	args := []byte(`{"name":"Favoritenregel","trigger_event":"on_gear_usage_update","conditions":[],"actions":[{"action":"add_tag","params":{"tag_id":"` + tagID + `"}}]}`)
+	args := []byte(`{"name":"Favoritenregel","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"add_tag","params":{"tag_id":"` + tagID + `"}}]}`)
 
 	prepared, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-create-rule", ToolName: "create_automation_rule", Args: args,
@@ -52,7 +52,7 @@ func TestCreateAutomationRuleWriteToolCreatesRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if !strings.Contains(prepared.Summary, "on_gear_usage_update") {
+	if !strings.Contains(prepared.Summary, "on_import") {
 		t.Fatalf("summary = %q, want trigger event", prepared.Summary)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-create-rule")
@@ -71,7 +71,7 @@ func TestCreateAutomationRuleWriteToolCreatesRule(t *testing.T) {
 	).Scan(&name, &triggerEvent, &actions); err != nil {
 		t.Fatalf("select rule: %v", err)
 	}
-	if name != "Favoritenregel" || triggerEvent != "on_gear_usage_update" || !strings.Contains(string(actions), tagID) {
+	if name != "Favoritenregel" || triggerEvent != "on_import" || !strings.Contains(string(actions), tagID) {
 		t.Fatalf("unexpected rule row: name=%q trigger=%q actions=%s", name, triggerEvent, actions)
 	}
 }
@@ -213,8 +213,8 @@ func insertAutomationRuleToolRule(t *testing.T, db *database.DB, userID, name st
 	t.Helper()
 	rule, err := db.CreateRule(context.Background(), userID, &model.AutomationRuleCreate{
 		Name:         name,
-		Conditions:   json.RawMessage(`[]`),
-		Actions:      json.RawMessage(`[]`),
+		Conditions:   json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		Actions:      json.RawMessage(`[{"action":"set_indoor","params":{"indoor":false}}]`),
 		TriggerEvent: "on_import",
 	})
 	if err != nil {
@@ -332,7 +332,7 @@ func TestCreateAutomationRuleWriteToolChecksRunTaskSchedule(t *testing.T) {
 	run := func(scheduleID string) (any, error) {
 		t.Helper()
 		sessionID, callID := uuid.NewString(), "call-run-task-"+uuid.NewString()[:8]
-		args := []byte(`{"name":"Start","trigger_event":"on_import","conditions":[],"actions":[{"action":"run_task","params":{"schedule_id":"` + scheduleID + `"}}]}`)
+		args := []byte(`{"name":"Start","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"run_task","params":{"schedule_id":"` + scheduleID + `"}}]}`)
 		req := ToolExecutionRequest{UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: "create_automation_rule", Args: args}
 		if _, err := envelope.PrepareConfirmation(context.Background(), req); err != nil {
 			return nil, err
@@ -353,5 +353,72 @@ func TestCreateAutomationRuleWriteToolChecksRunTaskSchedule(t *testing.T) {
 		if _, err := run(id); !errors.Is(err, database.ErrInvalidRuleReference) {
 			t.Errorf("%s schedule: err = %v, want ErrInvalidRuleReference", name, err)
 		}
+	}
+}
+
+func TestRuleToolSchemaCoversBranchesAndExplicitClears(t *testing.T) {
+	branch := `[{"type":"if","condition_groups":[{"conditions":[{"field":"gear_id","op":"is_null"},{"field":"has_sensor_type","op":"contains_all","value":["bike_power"]},{"field":"geofence","op":"eq","value":{"check":"dwell","lat":1,"lon":1,"radius_m":50,"min_dwell_s":1800}}]}],"actions":[{"action":"set_virtual","params":{"virtual":false}}]}]`
+	if err := validateArgs("create_automation_rule", createAutomationRuleInputSchema, json.RawMessage(`{"name":"Sample","branches":`+branch+`}`)); err != nil {
+		t.Fatal(err)
+	}
+	patch := json.RawMessage(`{"rule_id":"example","fields":{"branches":null,"condition_groups":null,"conditions":[{"field":"gear_id","op":"is_null"}]}}`)
+	if err := validateArgs("update_automation_rule", updateAutomationRuleInputSchema, patch); err != nil {
+		t.Fatal(err)
+	}
+	var in updateAutomationRuleArgs
+	if err := json.Unmarshal(patch, &in); err != nil || in.Fields.ConditionGroups == nil || in.Fields.Branches == nil {
+		t.Fatalf("explicit null lost: %+v %v", in, err)
+	}
+}
+
+func TestAgentCreatesBranchRuleWithoutMirrors(t *testing.T) {
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	envelope := ruleWriteEnvelope(t, pool, user, "create_automation_rule", "update_automation_rule")
+	execute := func(tool, args string) map[string]any {
+		t.Helper()
+		req := ToolExecutionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: json.RawMessage(args)}
+		if _, err := envelope.PrepareConfirmation(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		confirmEnvelopeTool(t, envelope, req.SessionID, req.ToolCallID)
+		result, err := envelope.ExecuteConfirmed(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(map[string]any)
+	}
+	action := `[{"action":"set_indoor","params":{"value":true}}]`
+	created := execute("create_automation_rule", `{"name":"Branch only","branches":[{"type":"if","condition_groups":[{"conditions":[{"field":"gear_id","op":"is_null"}]}],"actions":`+action+`}]}`)
+	id := created["rule_id"].(string)
+	db := &database.DB{Pool: pool}
+	r, err := db.GetRule(t.Context(), id, user)
+	if err != nil || r == nil || !r.HasBranches() || string(r.Actions) != "[]" || string(r.Conditions) != "[]" || r.TriggerEvent != "on_import" {
+		t.Fatalf("create: %+v, %v", r, err)
+	}
+	execute("update_automation_rule", `{"rule_id":"`+id+`","fields":{"branches":null,"condition_groups":null,"conditions":[{"field":"gear_id","op":"is_not_null"}],"actions":`+action+`}}`)
+	r, err = db.GetRule(t.Context(), id, user)
+	if err != nil || r == nil || r.HasBranches() || !strings.Contains(string(r.Actions), "indoor") {
+		t.Fatalf("clear: %+v, %v", r, err)
+	}
+}
+
+func TestRuleSummaryUsesStoredLogicWithoutChangingExecutionPatch(t *testing.T) {
+	const raw = `[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`
+	args := json.RawMessage(`{"rule_id":"example","fields":{"conditions":` + raw + `}}`)
+	in, patch, err := decodeUpdateAutomationRuleArgs(t.Context(), nil, "", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := model.AutomationRule{TriggerEvent: "on_import", ConditionsLogic: "and", Actions: json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`)}
+	if err := validateRuleSummary(current, in.Fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(*patch.Conditions) != raw {
+		t.Fatalf("rewrote conditions before execution: %s", *patch.Conditions)
+	}
+	current.ConditionsLogic = "or"
+	if err := validateRuleSummary(current, in.Fields); err == nil {
+		t.Fatal("allowed a conjunction under stored OR logic")
 	}
 }

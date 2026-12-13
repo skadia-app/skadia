@@ -3,7 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -296,16 +298,26 @@ func executeSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userI
 	if err := json.Unmarshal(args, &in); err != nil {
 		return nil, err
 	}
-	if err := requireOwnedActivity(ctx, deps, in.ActivityID, userID); err != nil {
-		return nil, err
-	}
-	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
-		return nil, err
-	}
-	if err := database.SetPrimaryGearForActivityTx(ctx, deps.Tx, in.ActivityID, in.GearID, "user"); err != nil {
+	if err := assignPrimaryGear(ctx, deps, userID, in.GearID, []string{in.ActivityID}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"affected_id": in.ActivityID, "activity_id": in.ActivityID, "gear_id": in.GearID, "status": "ok"}, nil
+}
+
+func assignPrimaryGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, activityIDs []string) error {
+	impacted, err := database.SetUserPrimaryGearTx(ctx, deps.Tx, userID, gearID, activityIDs)
+	if errors.Is(err, database.ErrNotFound) {
+		return fmt.Errorf("FORBIDDEN")
+	}
+	if err != nil || len(impacted) == 0 {
+		return err
+	}
+	db := deps.DB
+	return appendAfterCommit(deps, func(jobCtx context.Context) {
+		if err := db.RefreshDirectGearUsage(jobCtx, userID, impacted); err != nil {
+			slog.Warn("agent gear assignment: refresh usage failed", "error", err)
+		}
+	})
 }
 
 func summarizeCreateGear(_ context.Context, _ *Deps, _ string, args json.RawMessage) (WriteSummary, error) {

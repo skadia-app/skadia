@@ -198,3 +198,21 @@ func (db *DB) UpdateUserHeatmapInterval(ctx context.Context, userID string, inte
 	}
 	return db.UpdateHeatmapSettings(ctx, userID, s)
 }
+
+// RebuildRuleActivityHeatmap reads the privacy-masked track already committed
+// by the importer. Exclusions, secondary recordings and missing tracks leave
+// no heatmap entries and still invalidate the user's cache.
+func (db *DB) RebuildRuleActivityHeatmap(ctx context.Context, a *model.Activity) error {
+	if err := db.DeleteHeatmapData(ctx, a.ID); err != nil {
+		return err
+	}
+	defer db.InvalidateTerraIncognitaCache(ctx, a.UserID)
+	if a.ExcludeFromHeatmap || a.IsGroupSecondary || !a.HasGPS || a.IsVirtual {
+		return nil
+	}
+	interval, err := db.GetUserHeatmapInterval(ctx, a.UserID)
+	if err != nil {
+		return err
+	}
+	return db.InsertHeatmapData(ctx, a.UserID, a.ID, a.SportType, a.SubType, a.StartedAt, interval)
+}

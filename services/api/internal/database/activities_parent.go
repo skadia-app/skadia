@@ -20,12 +20,12 @@ func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) e
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
 			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id,
-			source, import_pending_hash
+			source, import_pending_hash, rule_unavailable_sources
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12, $13, $14, $16, $17)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12, $13, $14, $16, $17, $18)`,
 		act.ID, act.UserID, act.SportType, act.SubType, act.Title, act.StartedAt, act.FileHash,
 		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID,
-		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash)
+		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources())
 	return err
 }
 
@@ -108,9 +108,9 @@ func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Ac
 func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Activity, hash string, oldHashes []string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
-			UPDATE activities SET import_pending_hash = $4
+			UPDATE activities SET import_pending_hash = $4, rule_unavailable_sources = $5
 			WHERE user_id = $1 AND id = $2 AND file_hash = $3 AND import_pending_hash IS NULL`,
-			parent.UserID, parent.ID, parent.FileHash, hash)
+			parent.UserID, parent.ID, parent.FileHash, hash, ImportRuleSources())
 		if err != nil {
 			return err
 		}
@@ -118,9 +118,9 @@ func (db *DB) BeginMultisportReplacement(ctx context.Context, parent *model.Acti
 			return fmt.Errorf("multisport recording changed before replacement")
 		}
 		tag, err = tx.Exec(ctx, `
-			UPDATE activities SET import_pending_hash = file_hash
+			UPDATE activities SET import_pending_hash = file_hash, rule_unavailable_sources = $4
 			WHERE user_id = $1 AND parent_id = $2 AND file_hash = ANY($3) AND import_pending_hash IS NULL`,
-			parent.UserID, parent.ID, oldHashes)
+			parent.UserID, parent.ID, oldHashes, ImportRuleSources())
 		if err != nil {
 			return err
 		}
@@ -236,7 +236,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			min_core_temperature_c, max_core_temperature_c,
 			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
 			intensity_factor, left_right_balance, sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash
+			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -329,7 +329,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- FIT SDK: Intensity/Balance/Profile ($139-$142)
 			$139, $140, $141, $142,
 			-- Bounding Box ($143-$146)
-			$143, $144, $145, $146, $147
+			$143, $144, $145, $146, $147, $148
 		)
 		RETURNING id, is_electric, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -386,7 +386,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		data.MinCoreTemperatureC, data.MaxCoreTemperatureC, // $133-$134
 		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
 		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
-		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), // $143-$147
+		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)

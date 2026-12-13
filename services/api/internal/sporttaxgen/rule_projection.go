@@ -241,7 +241,7 @@ func validateRuleProjection(projection RuleProjection, taxonomy Taxonomy, modifi
 			if selector.Field != "sport_tuple" {
 				return fmt.Errorf("tuple selector %q: unsupported field %q", selector.Key, selector.Field)
 			}
-			if !stringSlicesEqual(selector.Operators, []string{"in"}) {
+			if !stringSlicesEqual(selector.Operators, []string{"in", "not_in"}) {
 				return fmt.Errorf("tuple selector %q: unsupported operators %v", selector.Key, selector.Operators)
 			}
 		}
@@ -353,7 +353,7 @@ func validateRuleTraitConditions(conditions []RuleTraitConditionConfig) error {
 		if condition.Field != condition.Key {
 			return fmt.Errorf("trait condition %q: key must match field %q", condition.Key, condition.Field)
 		}
-		if !stringSlicesEqual(condition.Operators, []string{"in"}) {
+		if !stringSlicesEqual(condition.Operators, []string{"in", "not_in"}) {
 			return fmt.Errorf("trait condition %q: unsupported operators %v", condition.Key, condition.Operators)
 		}
 		if !ruleTraitSourceMatchesField(condition.Field, condition.Source) {

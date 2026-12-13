@@ -3,8 +3,7 @@ package database
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1675,10 +1674,11 @@ func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]mode
 
 // --- Automation Rules ---
 
-const ruleSelectCols = `id, user_id, name, is_active, priority, conditions, conditions_logic, condition_groups, actions, times_applied, created_at, is_system, system_type, trigger_event, stop_on_match, apply_retroactively, last_evaluated_at, last_matched_count, last_warning_at, last_warning_code, last_warning_message, branches`
+const ruleSelectCols = `id, user_id, name, is_active, priority, conditions, conditions_logic, condition_groups, actions, times_applied, created_at, is_system, system_type, trigger_event, stop_on_match, apply_retroactively, last_evaluated_at, last_matched_count, last_warning_at, last_warning_code, last_warning_message, branches, gear_delivery_digest`
 
 func scanRule(row pgx.Row) (*model.AutomationRule, error) {
 	var r model.AutomationRule
+	var digest []byte
 	err := row.Scan(
 		&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 		&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -1687,8 +1687,9 @@ func scanRule(row pgx.Row) (*model.AutomationRule, error) {
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -1733,8 +1734,8 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 				        ar.trigger_event, ar.stop_on_match, ar.apply_retroactively,
 				        ar.last_evaluated_at, ar.last_matched_count,
 				        ar.last_warning_at, ar.last_warning_code, ar.last_warning_message,
-				        ar.branches
-				 FROM automation_rules ar WHERE ar.user_id = $1 ORDER BY ar.priority, ar.name`, timesAppliedExpr)
+				        ar.branches,ar.gear_delivery_digest
+				 FROM automation_rules ar WHERE ar.user_id = $1 ORDER BY ar.priority, ar.name, ar.id`, timesAppliedExpr)
 	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list rules: %w", err)
@@ -1744,6 +1745,7 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 	var items []model.AutomationRule
 	for rows.Next() {
 		var r model.AutomationRule
+		var digest []byte
 		if err := rows.Scan(
 			&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 			&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -1752,10 +1754,11 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 			&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 			&r.LastEvaluatedAt, &r.LastMatchedCount,
 			&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-			&r.Branches,
+			&r.Branches, &digest,
 		); err != nil {
 			return nil, fmt.Errorf("scan rule: %w", err)
 		}
+		setDeliveryStatus(&r, digest)
 		items = append(items, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -1801,6 +1804,14 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
 		return nil, fmt.Errorf("validate rule: %w", err)
 	}
+	candidate := model.AutomationRule{UserID: userID, Conditions: create.Conditions, ConditionsLogic: condLogic, ConditionGroups: create.ConditionGroups, Actions: create.Actions, Branches: create.Branches, TriggerEvent: triggerEvent}
+	if err := normalizeForWrite(ctx, q, userID, &candidate); err != nil {
+		return nil, fmt.Errorf("validate rule: %w", err)
+	}
+	normalized := *create
+	normalized.Conditions, normalized.ConditionGroups, normalized.Actions, normalized.Branches = candidate.Conditions, candidate.ConditionGroups, candidate.Actions, candidate.Branches
+	create = &normalized
+	condLogic = candidate.ConditionsLogic
 	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches, nil); err != nil {
 		return nil, err
 	}
@@ -1815,6 +1826,7 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 		branchesArg = create.Branches
 	}
 	var r model.AutomationRule
+	var digest []byte
 	err := q.QueryRow(ctx,
 		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -1829,8 +1841,9 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if err != nil {
 		return nil, fmt.Errorf("create rule: %w", err)
 	}
@@ -1860,24 +1873,88 @@ func (db *DB) UpdateRuleTx(ctx context.Context, tx pgx.Tx, id string, userID str
 
 func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
 	// Server-side guard: sync rules are fully read-only.
-	var currentIsActive, isSystem bool
-	var sysType *string
-	var currentConditions, currentConditionGroups, currentActions, currentBranches json.RawMessage
-	if err := q.QueryRow(ctx,
-		`SELECT is_active, is_system, system_type, conditions, condition_groups, actions, branches FROM automation_rules WHERE id = $1 AND user_id = $2`,
-		id, userID,
-	).Scan(&currentIsActive, &isSystem, &sysType, &currentConditions, &currentConditionGroups, &currentActions, &currentBranches); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
+	current, loadErr := scanRule(q.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID))
+	if loadErr != nil || current == nil {
+		return nil, loadErr
 	}
+	currentIsActive, isSystem, sysType := current.IsActive, current.IsSystem, current.SystemType
+	currentConditions, currentConditionGroups, currentActions, currentBranches := current.Conditions, current.ConditionGroups, current.Actions, current.Branches
 	if isReadonlySyncRuleType(sysType) {
 		return nil, fmt.Errorf("this system rule is read-only")
 	}
+	patch := *update
+	if err := rules.RewriteSportTaxonomyUpdate(&patch, current.ConditionsLogic); err != nil {
+		return nil, fmt.Errorf("validate rule: %w", rules.MarkSportTaxonomyValidationError(err))
+	}
+	update = &patch
 	branchesSubmitted := update.Branches != nil
 	branchesNonEmpty := model.HasNonEmptyBranches(update.Branches)
 
+	effective := rules.SportTaxonomyRuleJSON{
+		Conditions:      currentConditions,
+		ConditionGroups: currentConditionGroups,
+		Actions:         currentActions,
+		Branches:        currentBranches,
+	}
+	if update.Conditions != nil {
+		effective.Conditions = *update.Conditions
+	}
+	if update.ConditionGroups != nil {
+		effective.ConditionGroups = *update.ConditionGroups
+	}
+	if update.Actions != nil {
+		effective.Actions = *update.Actions
+	}
+	if branchesSubmitted {
+		if branchesNonEmpty {
+			effective.Branches = update.Branches
+		} else {
+			effective.Branches = nil
+		}
+	}
+	if isSystem {
+		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
+			return nil, err
+		}
+	}
+	if ruleCheckRequired(update) {
+		if err := validateSportTaxonomyRuleJSON(effective); err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+		if update.ConditionGroups != nil && !model.HasNonEmptyBranches(*update.ConditionGroups) && model.HasNonEmptyBranches(currentConditionGroups) && update.Conditions == nil && !model.HasNonEmptyBranches(effective.Branches) {
+			return nil, &rules.ValidationError{Path: "condition_groups", Code: "missing_conditions"}
+		}
+		candidate := *current
+		candidate.Conditions, candidate.ConditionGroups, candidate.Actions, candidate.Branches = effective.Conditions, effective.ConditionGroups, effective.Actions, effective.Branches
+		if update.TriggerEvent != nil {
+			candidate.TriggerEvent = *update.TriggerEvent
+		}
+		if update.ConditionsLogic != nil {
+			candidate.ConditionsLogic = *update.ConditionsLogic
+		}
+		if err := normalizeForWrite(ctx, q, userID, &candidate); err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+		if patch.Conditions != nil {
+			patch.Conditions = &candidate.Conditions
+		}
+		if patch.ConditionGroups != nil {
+			patch.ConditionGroups = &candidate.ConditionGroups
+		}
+		if patch.Actions != nil {
+			patch.Actions = &candidate.Actions
+		}
+		if patch.ConditionsLogic != nil {
+			patch.ConditionsLogic = &candidate.ConditionsLogic
+		}
+		if branchesNonEmpty {
+			patch.Branches = candidate.Branches
+		}
+		effective.Actions, effective.Branches = candidate.Actions, candidate.Branches
+		if err := rules.ValidateWebhookActionCount(effective.Actions, effective.Branches); err != nil {
+			return nil, err
+		}
+	}
 	b := newSetBuilder(1)
 
 	if update.Name != nil {
@@ -1919,59 +1996,6 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 		}
 	}
 
-	effective := rules.SportTaxonomyRuleJSON{
-		Conditions:      currentConditions,
-		ConditionGroups: currentConditionGroups,
-		Actions:         currentActions,
-		Branches:        currentBranches,
-	}
-	if update.Conditions != nil {
-		effective.Conditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		effective.ConditionGroups = *update.ConditionGroups
-	}
-	if update.Actions != nil {
-		effective.Actions = *update.Actions
-	}
-	if branchesSubmitted {
-		if branchesNonEmpty {
-			effective.Branches = update.Branches
-		} else {
-			effective.Branches = nil
-		}
-	}
-	if err := validateSportTaxonomyRuleJSON(effective); err != nil {
-		return nil, fmt.Errorf("validate rule: %w", err)
-	}
-
-	// Content checks cover only the fields present in the request, so a stored
-	// legacy rule that no longer validates can still be deactivated or renamed.
-	var actionsToCheck, branchesToCheck json.RawMessage
-	if update.Actions != nil {
-		actionsToCheck = *update.Actions
-	}
-	if branchesNonEmpty {
-		branchesToCheck = update.Branches
-	}
-	var conditionsToCheck, conditionGroupsToCheck json.RawMessage
-	if update.Conditions != nil {
-		conditionsToCheck = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		conditionGroupsToCheck = *update.ConditionGroups
-	}
-	if err := rules.ValidateConditionValuesJSON(conditionsToCheck, conditionGroupsToCheck, branchesToCheck); err != nil {
-		return nil, fmt.Errorf("validate rule: %w", err)
-	}
-	if update.Actions != nil || branchesSubmitted {
-		if err := rules.ValidateRuleActionParamsJSON(actionsToCheck, branchesToCheck); err != nil {
-			return nil, fmt.Errorf("validate rule: %w", err)
-		}
-		if err := rules.ValidateWebhookActionCount(effective.Actions, effective.Branches); err != nil {
-			return nil, fmt.Errorf("validate rule: %w", err)
-		}
-	}
 	// A schedule the rule already references is not checked again: the rule
 	// keeps its run_task action when that schedule was deleted, switched off
 	// or changed since, and execution answers with a rule warning. New
@@ -1980,8 +2004,10 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	if storedErr != nil {
 		storedGearIDs, storedScheduleIDs = nil, nil
 	}
-	if err := validateRuleReferences(ctx, q, userID, actionsToCheck, branchesToCheck, storedScheduleIDs); err != nil {
-		return nil, err
+	if ruleCheckRequired(update) {
+		if err := validateRuleReferences(ctx, q, userID, effective.Actions, effective.Branches, storedScheduleIDs); err != nil {
+			return nil, err
+		}
 	}
 	if update.Actions != nil || branchesSubmitted {
 		// A changed reference makes a warning about the old one stale.
@@ -2004,11 +2030,6 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 				id, userID, stale); err != nil {
 				return nil, fmt.Errorf("clear stale rule warning: %w", err)
 			}
-		}
-	}
-	if isSystem {
-		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
-			return nil, err
 		}
 	}
 	effectiveIsActive := currentIsActive
@@ -2045,6 +2066,7 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	)
 
 	var r model.AutomationRule
+	var digest []byte
 	err := q.QueryRow(ctx, query, args...).Scan(
 		&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 		&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -2053,8 +2075,9 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -2089,6 +2112,7 @@ var (
 	// task schedule that does not exist or belongs to another user, or a
 	// schedule a rule cannot start.
 	ErrInvalidRuleReference = errors.New("invalid rule reference")
+	ErrInvalidRuleSchedule  = fmt.Errorf("%w: task_schedule", ErrInvalidRuleReference)
 	// ErrSystemRuleActionsImmutable marks an attempt to change the actions or
 	// branches of an editable system rule.
 	ErrSystemRuleActionsImmutable = errors.New("system rule actions cannot be changed")
@@ -2142,7 +2166,7 @@ func validateRuleReferences(ctx context.Context, q Querier, userID string, actio
 			return fmt.Errorf("validate rule schedule references: %w", err)
 		}
 		if n != len(scheduleIDs) {
-			return fmt.Errorf("%w: task_schedule", ErrInvalidRuleReference)
+			return ErrInvalidRuleSchedule
 		}
 	}
 	return nil
@@ -2484,7 +2508,7 @@ func (db *DB) ValidateRuleGearAssignment(ctx context.Context, activityID, userID
 // (or via an upstream RLS-scoped query) before invoking this function.
 // This function trusts the caller — it does not re-check user_id ownership.
 func (db *DB) UpdateGearStatsOwnerVerified(ctx context.Context, gearID string) error {
-	return db.updateGearStatsOwnerVerifiedOn(ctx, db.Pool, gearID)
+	return db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID)
 }
 
 func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearID string) error {
@@ -2767,29 +2791,31 @@ func (db *DB) listImpactedChainRotationMemberIDsForGearOwnerVerifiedOn(ctx conte
 	return ids, rows.Err()
 }
 
-// RefreshGearAndDependentUsageStatsOwnerVerified refreshes gear-level totals
-// plus the totals of every active component and every impacted chain-rotation
-// member tied to that gear. After updating counters it invokes gear-lifecycle
-// rule evaluation for the gear; rule errors are logged and do not abort the
-// refresh.
-//
-// Call this whenever an activity_gear_assignments row or an activity metric
-// (distance/time/elevation) changes.
-//
-// The caller MUST verify ownership of gearID via VerifyGearOwnership
-// (or via an upstream RLS-scoped query) before invoking this function.
-// This function trusts the caller — it does not re-check user_id ownership.
+// RefreshGearAndDependentUsageStatsOwnerVerified maintains totals without delivery.
 func (db *DB) RefreshGearAndDependentUsageStatsOwnerVerified(ctx context.Context, gearID string) error {
-	if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, db.Pool, gearID); err != nil {
+	var owner string
+	if err := db.Pool.QueryRow(ctx, "SELECT user_id::text FROM gear WHERE id=$1", gearID).Scan(&owner); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return err
 	}
-	if err := db.EvaluateGearUsageRulesForGear(ctx, []string{gearID}); err != nil {
-		slog.Warn("evaluate gear usage rules", "gear_id", gearID, "error", err)
-	}
-	return nil
+	return db.refreshUsage(ctx, owner, "", []string{gearID}, false)
 }
 
 func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearID string) error {
+	// Re-read pending registrations after acquiring the gear lock.
+	var locked string
+	if err := q.QueryRow(ctx, "SELECT id FROM gear WHERE id=$1 FOR UPDATE", gearID).Scan(&locked); err != nil {
+		return err
+	}
+	var pending bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activities a JOIN gear g ON a.user_id=g.user_id WHERE g.id=$1 AND cardinality(a.rule_pending_gear_ids)>0 AND g.id=ANY(a.rule_pending_gear_ids))`, gearID).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return nil
+	}
 	if err := db.updateGearStatsOwnerVerifiedOn(ctx, q, gearID); err != nil {
 		return err
 	}
@@ -2837,148 +2863,17 @@ func (db *DB) RefreshGearUsageForActivityMetricChange(ctx context.Context, activ
 		if err := rows.Scan(&gearID); err != nil {
 			return nil, err
 		}
-		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
-			return nil, err
-		}
 		impacted = append(impacted, gearID)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if len(impacted) > 0 {
-		if err := db.EvaluateGearUsageRulesForGear(ctx, impacted); err != nil {
-			slog.Warn("evaluate gear usage rules", "activity_id", activityID, "user_id", userID, "error", err)
+		if err := db.refreshUsage(ctx, userID, "", impacted, false); err != nil {
+			return nil, err
 		}
 	}
 	return impacted, nil
-}
-
-// EvaluateGearUsageRulesForGear evaluates all active on_gear_usage_update rules
-// for the owners of the given gear IDs. For each matching (rule, gear) pair it
-// upserts a row in gear_rule_action_state and increments times_applied when the
-// rule body has changed since the last match.
-func (db *DB) EvaluateGearUsageRulesForGear(ctx context.Context, gearIDs []string) error {
-	if len(gearIDs) == 0 {
-		return nil
-	}
-	rows, err := db.Pool.Query(ctx, `
-		SELECT id::text, user_id::text, total_distance_m, total_moving_time_s, total_time_s,
-		       total_elevation_gain_m, total_elevation_loss_m, total_activities
-		FROM gear
-		WHERE id = ANY($1::uuid[]) AND is_retired = false`, gearIDs)
-	if err != nil {
-		return fmt.Errorf("list gear usage rule candidates: %w", err)
-	}
-	defer rows.Close()
-
-	type candidate struct {
-		userID  string
-		gearID  string
-		gearMap map[string]any
-	}
-	var candidates []candidate
-	userIDs := map[string]bool{}
-	for rows.Next() {
-		var c candidate
-		var totalDistance, totalGain, totalLoss float64
-		var totalMoving, totalTime, totalActivities int
-		if err := rows.Scan(&c.gearID, &c.userID, &totalDistance, &totalMoving, &totalTime, &totalGain, &totalLoss, &totalActivities); err != nil {
-			return fmt.Errorf("scan gear usage rule candidate: %w", err)
-		}
-		c.gearMap = map[string]any{
-			"gear_id":                     c.gearID,
-			"gear_total_distance_m":       totalDistance,
-			"gear_total_moving_time_s":    totalMoving,
-			"gear_total_time_s":           totalTime,
-			"gear_total_elevation_gain_m": totalGain,
-			"gear_total_elevation_loss_m": totalLoss,
-			"gear_total_activities":       totalActivities,
-		}
-		candidates = append(candidates, c)
-		userIDs[c.userID] = true
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("list gear usage rule candidates: %w", err)
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	for userID := range userIDs {
-		rulesForUser, err := db.ListRules(ctx, userID)
-		if err != nil {
-			return err
-		}
-		for _, rule := range rulesForUser {
-			if !rule.IsActive || rule.TriggerEvent != "on_gear_usage_update" {
-				continue
-			}
-			matched := 0
-			for _, c := range candidates {
-				if c.userID != userID || !evaluateGearUsageRuleMap(rule, c.gearMap) {
-					continue
-				}
-				signature := gearUsageRuleSignature(rule)
-				changed, err := db.recordGearRuleActionState(ctx, userID, rule.ID, c.gearID, signature)
-				if err != nil {
-					return err
-				}
-				if changed {
-					if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
-						return err
-					}
-				}
-				matched++
-			}
-			if matched > 0 {
-				if err := db.SetRuleEvaluation(ctx, rule.ID, userID, &matched); err != nil {
-					return fmt.Errorf("update gear usage rule stats: %w", err)
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func evaluateGearUsageRuleMap(rule model.AutomationRule, gearMap map[string]any) bool {
-	if len(rule.ConditionGroups) > 0 && string(rule.ConditionGroups) != "null" {
-		var groups []rules.ConditionGroup
-		if err := json.Unmarshal(rule.ConditionGroups, &groups); err == nil && len(groups) > 0 {
-			return rules.EvaluateGroups(groups, gearMap)
-		}
-	}
-	if len(rule.Conditions) > 0 && string(rule.Conditions) != "null" {
-		var conditions []rules.Condition
-		if err := json.Unmarshal(rule.Conditions, &conditions); err == nil && len(conditions) > 0 {
-			return rules.Evaluate(conditions, gearMap)
-		}
-	}
-	return false
-}
-
-func gearUsageRuleSignature(rule model.AutomationRule) string {
-	raw, _ := json.Marshal([]json.RawMessage{rule.Conditions, rule.ConditionGroups, rule.Actions})
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
-func (db *DB) recordGearRuleActionState(ctx context.Context, userID, ruleID, gearID, signature string) (bool, error) {
-	var changed bool
-	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO gear_rule_action_state (user_id, rule_id, gear_id, last_signature)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (rule_id, gear_id)
-		DO UPDATE SET last_matched_at = NOW(), last_signature = EXCLUDED.last_signature
-		WHERE gear_rule_action_state.last_signature IS DISTINCT FROM EXCLUDED.last_signature
-		RETURNING true`,
-		userID, ruleID, gearID, signature,
-	).Scan(&changed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("record gear rule action state: %w", err)
-	}
-	return changed, nil
 }
 
 // SetPrimaryGearForActivityTx upserts the primary activity_gear_assignments row
@@ -3188,16 +3083,27 @@ func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, act
 
 // GetActivityAsMap returns an activity as a map for rule evaluation.
 func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[string]any, error) {
-	return getActivityAsMap(ctx, db.Pool, activityID)
+	return getActivityAsMap(ctx, db.Pool, activityID, "")
 }
 
 // GetActivityAsMapTx returns an activity as a map inside an existing transaction
 // (e.g. a readonly RLS-scoped transaction).
-func (db *DB) GetActivityAsMapTx(ctx context.Context, tx pgx.Tx, activityID string) (map[string]any, error) {
-	return getActivityAsMap(ctx, tx, activityID)
+func (db *DB) GetActivityAsMapTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (map[string]any, error) {
+	if userID == "" {
+		return nil, ErrNotFound
+	}
+	return getActivityAsMap(ctx, tx, activityID, userID)
 }
 
-func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[string]any, error) {
+func (db *DB) GetOwnedRuleInput(ctx context.Context, userID, activityID string) (map[string]any, error) {
+	if userID == "" {
+		return nil, ErrNotFound
+	}
+	return getActivityAsMap(ctx, db.Pool, activityID, userID)
+}
+
+func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID string) (map[string]any, error) {
+	var pendingImport, excludeHeatmap, excludeStats bool
 	row := q.QueryRow(ctx, `
 		SELECT
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
@@ -3211,11 +3117,13 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 			a.elevation_gain_m, a.elevation_loss_m, a.max_elevation_m, a.min_elevation_m,
 			a.avg_heart_rate, a.max_heart_rate, a.min_heart_rate,
 			a.avg_cadence, a.max_cadence,
-			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.trimp,
+			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.computed_tss, a.trimp, a.rule_unavailable_sources, a.import_pending_hash IS NOT NULL,
+            COALESCE(a.exclude_from_heatmap,false), COALESCE(a.exclude_from_stats,false),
+            ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND t.category='weather'),
 			a.avg_temperature_c, a.min_temperature_c, a.max_temperature_c,
 			a.start_city, a.start_state, a.start_country, a.start_country_code, a.end_city,
 			(SELECT aga.gear_id::text FROM activity_gear_assignments aga
-			 WHERE aga.activity_id = a.id AND aga.role_key = 'primary' LIMIT 1) AS gear_id,
+			 WHERE aga.activity_id = a.id AND aga.user_id=a.user_id AND aga.role_key = 'primary' LIMIT 1) AS gear_id,
 			a.tags,
 			a.started_at,
 			ST_Y(a.start_location::geometry) AS start_lat,
@@ -3246,7 +3154,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 			a.max_depth_m, a.avg_depth_m, a.end_cns_pct,
 			a.jump_count, a.total_grit, a.avg_flow,
 			a.avg_lev_motor_power_w, a.lev_battery_consumption_pct,
-				a.parent_id, a.num_sessions,
+				a.parent_id, (COALESCE(a.num_sessions,0)>1 OR (a.sport_type='multisport' AND a.parent_id IS NULL AND EXISTS (SELECT FROM activities c WHERE c.parent_id=a.id AND c.user_id=a.user_id))),
 				a.total_calories,
 				a.aerobic_training_effect, a.anaerobic_training_effect,
 				a.training_load_peak,
@@ -3305,11 +3213,12 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 				COALESCE(SUM(percentage) FILTER (WHERE type NOT IN ('asphalt','paved','concrete','concrete:plates','concrete:lanes','paving_stones','sett','gravel','compacted','fine_gravel','pebblestone','ground','dirt','earth','grass','mud','sand','wood','woodchips','rock','stepping_stones') OR type IS NULL), 0) AS surface_unknown_pct
 			FROM activity_enrichments WHERE activity_id = a.id AND category = 'surface'
 		) sf ON true
-		WHERE a.id = $1`,
-		activityID,
+		WHERE a.id = $1 AND ($2::text='' OR a.user_id=NULLIF($2,'')::uuid)`,
+		activityID, userID,
 	)
 
 	var (
+		unavailable, weatherTags                                              []string
 		sportType, subType, source, intensity, title, description             *string
 		isIndoor, isElectric, isVirtual, hasGPS, hideMap, isRoundTrip         bool
 		visibility                                                            *string
@@ -3320,7 +3229,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		elevGainM, elevLossM, maxElevM, minElevM                              *float64
 		avgHR, maxHR, minHR                                                   *float64
 		avgCadence, maxCadence                                                *float64
-		avgPowerW, maxPowerW, minPowerW, normPowerW, tss, trimp               *float64
+		avgPowerW, maxPowerW, minPowerW, normPowerW, tss, computedTSS, trimp  *float64
 		avgTempC, minTempC, maxTempC                                          *float64
 		startCity, startState, startCountry, startCountryCode                 *string
 		endCity                                                               *string
@@ -3355,7 +3264,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		avgLevMotorPowerW                                                     *int
 		levBatteryPct                                                         *float64
 		parentID                                                              *string
-		numSessions                                                           *int16
+		isMultisportParent                                                    bool
 		totalCalories                                                         *int
 		aerobicTE, anaerobicTE                                                *float64
 		trainingLoadPeak, avgRespirationRate, avgCoreTemperature              *float64
@@ -3374,7 +3283,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		&elevGainM, &elevLossM, &maxElevM, &minElevM,
 		&avgHR, &maxHR, &minHR,
 		&avgCadence, &maxCadence,
-		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &trimp,
+		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excludeHeatmap, &excludeStats, &weatherTags,
 		&avgTempC, &minTempC, &maxTempC,
 		&startCity, &startState, &startCountry, &startCountryCode, &endCity,
 		&gearID, &tags,
@@ -3398,7 +3307,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		&maxDepthM, &avgDepthM, &endCnsPct,
 		&jumpCount, &totalGrit, &avgFlow,
 		&avgLevMotorPowerW, &levBatteryPct,
-		&parentID, &numSessions,
+		&parentID, &isMultisportParent,
 		&totalCalories,
 		&aerobicTE, &anaerobicTE,
 		&trainingLoadPeak, &avgSpo2Pct, &avgRespirationRate, &avgStressLevel,
@@ -3443,170 +3352,130 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		}
 		return *f
 	}
-	setNN := func(key string, v any) {
-		if v != nil {
-			m[key] = v
-		}
-	}
-
-	setNN("sport_type", derefStr(sportType))
-	setNN("sub_type", derefStr(subType))
-	setNN("source", derefStr(source))
-	setNN("intensity", derefStr(intensity))
-	setNN("title", derefStr(title))
-	setNN("description", derefStr(description))
-	setNN("visibility", derefStr(visibility))
-	setNN("elapsed_time_s", derefInt(elapsedTimeS))
-	setNN("moving_time_s", derefInt(movingTimeS))
-	setNN("weekday", derefInt(weekday))
-	setNN("month", derefInt(month))
-	setNN("distance_m", derefF(distanceM))
-	setNN("avg_speed_ms", derefF(avgSpeedMS))
-	setNN("max_speed_ms", derefF(maxSpeedMS))
-	setNN("min_speed_ms", derefF(minSpeedMS))
-	setNN("elevation_gain_m", derefF(elevGainM))
-	setNN("elevation_loss_m", derefF(elevLossM))
-	setNN("max_elevation_m", derefF(maxElevM))
-	setNN("min_elevation_m", derefF(minElevM))
-	setNN("avg_heart_rate", derefF(avgHR))
-	setNN("max_heart_rate", derefF(maxHR))
-	setNN("min_heart_rate", derefF(minHR))
-	setNN("avg_cadence", derefF(avgCadence))
-	setNN("max_cadence", derefF(maxCadence))
-	setNN("avg_power_w", derefF(avgPowerW))
-	setNN("max_power_w", derefF(maxPowerW))
-	setNN("min_power_w", derefF(minPowerW))
-	setNN("normalized_power_w", derefF(normPowerW))
-	setNN("tss", derefF(tss))
-	setNN("trimp", derefF(trimp))
-	setNN("avg_temperature_c", derefF(avgTempC))
-	setNN("min_temperature_c", derefF(minTempC))
-	setNN("max_temperature_c", derefF(maxTempC))
-	setNN("start_city", derefStr(startCity))
-	setNN("start_state", derefStr(startState))
-	setNN("start_country", derefStr(startCountry))
-	setNN("start_country_code", derefStr(startCountryCode))
-	setNN("end_city", derefStr(endCity))
-	setNN("gear_id", derefStr(gearID))
-	setNN("start_lat", derefF(startLat))
-	setNN("start_lon", derefF(startLon))
-	setNN("end_lat", derefF(endLat))
-	setNN("end_lon", derefF(endLon))
-	setNN("lift_count", derefInt(liftCount))
-	setNN("lift_ascent_m", derefF(liftAscentM))
-	setNN("lift_descent_m", derefF(liftDescentM))
-	setNN("lift_distance_m", derefF(liftDistM))
-	setNN("lift_duration_s", derefInt(liftDurationS))
-	setNN("net_ascent_m", derefF(netAscentM))
-	setNN("net_descent_m", derefF(netDescentM))
-	setNN("net_distance_m", derefF(netDistM))
-	setNN("climb_category_max", derefInt(climbCategoryMax))
-	setNN("weather_temp_c", derefF(weatherTempC))
-	setNN("weather_temp_min_c", derefF(weatherTempMinC))
-	setNN("weather_temp_max_c", derefF(weatherTempMaxC))
-	setNN("weather_humidity", derefF(weatherHumidity))
-	setNN("weather_wind_speed_ms", derefF(weatherWindSpeedMS))
-	setNN("weather_wind_gusts_ms", derefF(weatherWindGustsMS))
-	setNN("weather_condition", derefStr(weatherCondition))
+	// An absent key is a failed source. A loaded NULL is a known absence.
+	set := func(key string, v any) { m[key] = v }
+	m["rule_unavailable_sources"] = unavailable
+	m["rule_pending_import"] = pendingImport
+	m["exclude_from_heatmap"] = excludeHeatmap
+	m["exclude_from_stats"] = excludeStats
+	m["rule_weather_tags"] = weatherTags
+	m["computed_tss"] = derefF(computedTSS)
+	m["start_end_distance_m"] = nil
+	m["sun_elevation"] = nil
+	set("sport_type", derefStr(sportType))
+	set("sub_type", derefStr(subType))
+	set("source", derefStr(source))
+	set("intensity", derefStr(intensity))
+	set("title", derefStr(title))
+	set("description", derefStr(description))
+	set("visibility", derefStr(visibility))
+	set("elapsed_time_s", derefInt(elapsedTimeS))
+	set("moving_time_s", derefInt(movingTimeS))
+	set("weekday", derefInt(weekday))
+	set("month", derefInt(month))
+	set("distance_m", derefF(distanceM))
+	set("avg_speed_ms", derefF(avgSpeedMS))
+	set("max_speed_ms", derefF(maxSpeedMS))
+	set("min_speed_ms", derefF(minSpeedMS))
+	set("elevation_gain_m", derefF(elevGainM))
+	set("elevation_loss_m", derefF(elevLossM))
+	set("max_elevation_m", derefF(maxElevM))
+	set("min_elevation_m", derefF(minElevM))
+	set("avg_heart_rate", derefF(avgHR))
+	set("max_heart_rate", derefF(maxHR))
+	set("min_heart_rate", derefF(minHR))
+	set("avg_cadence", derefF(avgCadence))
+	set("max_cadence", derefF(maxCadence))
+	set("avg_power_w", derefF(avgPowerW))
+	set("max_power_w", derefF(maxPowerW))
+	set("min_power_w", derefF(minPowerW))
+	set("normalized_power_w", derefF(normPowerW))
+	set("tss", derefF(tss))
+	set("trimp", derefF(trimp))
+	set("avg_temperature_c", derefF(avgTempC))
+	set("min_temperature_c", derefF(minTempC))
+	set("max_temperature_c", derefF(maxTempC))
+	set("start_city", derefStr(startCity))
+	set("start_state", derefStr(startState))
+	set("start_country", derefStr(startCountry))
+	set("start_country_code", derefStr(startCountryCode))
+	set("end_city", derefStr(endCity))
+	set("gear_id", derefStr(gearID))
+	set("start_lat", derefF(startLat))
+	set("start_lon", derefF(startLon))
+	set("end_lat", derefF(endLat))
+	set("end_lon", derefF(endLon))
+	set("lift_count", derefInt(liftCount))
+	set("lift_ascent_m", derefF(liftAscentM))
+	set("lift_descent_m", derefF(liftDescentM))
+	set("lift_distance_m", derefF(liftDistM))
+	set("lift_duration_s", derefInt(liftDurationS))
+	set("net_ascent_m", derefF(netAscentM))
+	set("net_descent_m", derefF(netDescentM))
+	set("net_distance_m", derefF(netDistM))
+	set("climb_category_max", derefInt(climbCategoryMax))
+	set("weather_temp_c", derefF(weatherTempC))
+	set("weather_temp_min_c", derefF(weatherTempMinC))
+	set("weather_temp_max_c", derefF(weatherTempMaxC))
+	set("weather_humidity", derefF(weatherHumidity))
+	set("weather_wind_speed_ms", derefF(weatherWindSpeedMS))
+	set("weather_wind_gusts_ms", derefF(weatherWindGustsMS))
+	set("weather_condition", derefStr(weatherCondition))
 	m["created_at"] = activityCreatedAt
 	m["started_at"] = startedAt
-	if len(timeOfDay) > 0 {
+	if timeOfDay != nil {
 		m["time_of_day"] = timeOfDay
 	}
-	if len(tags) > 0 {
-		m["tags"] = tags
+	if tags == nil {
+		tags = []string{}
 	}
+	m["tags"] = tags
 
 	// Dynamic computed fields for rules engine
-	if startLat != nil && startLon != nil && !startedAt.IsZero() {
+	if !isVirtual && startLat != nil && startLon != nil && !startedAt.IsZero() {
 		pos := suncalc.GetPosition(startedAt, *startLat, *startLon)
 		m["sun_elevation"] = pos.Altitude * 180 / math.Pi
 	}
-	// NULL-Guard: start_end_distance_m nur berechnen wenn BEIDE Endpunkte vorhanden
-	// (Indoor-Aktivitäten ohne GPS haben kein end_location → sonst fälschlich 0m → Rundtour-Tag)
 	if startLat != nil && startLon != nil && endLat != nil && endLon != nil {
 		m["start_end_distance_m"] = rules.HaversineM(*startLat, *startLon, *endLat, *endLon)
 	}
-	// KEIN start_end_distance_m Key wenn Koordinaten fehlen → Rundtour-Rule matched nicht
-
 	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		segEfforts, err := getSegmentEffortsForActivityQ(ctx, sq, activityID)
-		if err != nil {
+		efforts, err := getSegmentEffortsForActivityQ(ctx, sq, activityID)
+		if err == nil {
+			m["segment_efforts"] = efforts
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
+		var device, name, manufacturer *string
+		if err := sq.QueryRow(ctx, `
+            SELECT d.id::text,d.product_name,d.manufacturer FROM activities a
+            LEFT JOIN devices d ON d.id=a.recording_device_id AND d.user_id=a.user_id
+            WHERE a.id=$1`, activityID).Scan(&device, &name, &manufacturer); err != nil {
 			return err
 		}
-		if len(segEfforts) > 0 {
-			m["segment_efforts"] = segEfforts
-		}
+		m["recording_device_id"] = derefStr(device)
+		m["recording_device_product_name"] = derefStr(name)
+		m["recording_device_manufacturer"] = derefStr(manufacturer)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-
-	// recording_device_id + device metadata
-	var recDeviceID, recDevProductName, recDevManufacturer *string
 	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		return sq.QueryRow(ctx, `
-			SELECT a.recording_device_id::TEXT, d.product_name, d.manufacturer
-			FROM activities a
-			LEFT JOIN devices d ON d.id = a.recording_device_id
-			WHERE a.id = $1`, activityID).Scan(&recDeviceID, &recDevProductName, &recDevManufacturer)
-	}); err != nil {
-		return nil, err
-	}
-	if recDeviceID != nil {
-		m["recording_device_id"] = *recDeviceID
-	}
-	setNN("recording_device_product_name", derefStr(recDevProductName))
-	setNN("recording_device_manufacturer", derefStr(recDevManufacturer))
-
-	// has_sensor_type — aggregated sensor types from activity_sensors
-	var sensorTypes []string
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		sensorTypeRows, err := sq.Query(ctx, `
-			SELECT DISTINCT unnest(all_device_types)
-			FROM activity_sensors WHERE activity_id = $1`, activityID)
-		if err != nil {
+		var types, ids []string
+		if err := sq.QueryRow(ctx, `
+            SELECT ARRAY(SELECT DISTINCT unnest(all_device_types) FROM activity_sensors WHERE activity_id=$1),
+                   ARRAY(SELECT DISTINCT device_id::text FROM activity_sensors WHERE activity_id=$1 AND device_id IS NOT NULL)`, activityID).Scan(&types, &ids); err != nil {
 			return err
 		}
-		defer sensorTypeRows.Close()
-		for sensorTypeRows.Next() {
-			var t string
-			if sensorTypeRows.Scan(&t) == nil {
-				sensorTypes = append(sensorTypes, t)
-			}
-		}
-		return sensorTypeRows.Err()
+		m["has_sensor_type"] = types
+		m["sensor_device_ids"] = ids
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if len(sensorTypes) > 0 {
-		m["has_sensor_type"] = sensorTypes
-	}
-
-	// sensor_device_ids — linked device UUIDs from activity_sensors
-	var sensorDeviceIDs []string
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		sensorDeviceRows, err := sq.Query(ctx, `
-			SELECT DISTINCT device_id::TEXT
-			FROM activity_sensors WHERE activity_id = $1 AND device_id IS NOT NULL`, activityID)
-		if err != nil {
-			return err
-		}
-		defer sensorDeviceRows.Close()
-		for sensorDeviceRows.Next() {
-			var id string
-			if sensorDeviceRows.Scan(&id) == nil {
-				sensorDeviceIDs = append(sensorDeviceIDs, id)
-			}
-		}
-		return sensorDeviceRows.Err()
-	}); err != nil {
-		return nil, err
-	}
-	if len(sensorDeviceIDs) > 0 {
-		m["sensor_device_ids"] = sensorDeviceIDs
-	}
-
 	// Enrichment-derived conditions
 	m["has_summit"] = summitCount > 0
 	m["summit_count"] = summitCount
@@ -3618,7 +3487,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 	m["interval_count"] = intervalCount
 	m["has_hc_climb"] = hasHCClimb
 	// Phase 4b.B.2 — boolean flag for the "Lift erkannt" rule condition.
-	// lift_count is already exposed above via setNN(); has_lift is the
+	// lift_count is already exposed above via set(); has_lift is the
 	// derived boolean used by automation.SystemRules' lift_detected entry.
 	m["has_lift"] = liftCount != nil && *liftCount > 0
 	m["surface_paved_pct"] = surfacePavedPct
@@ -3634,37 +3503,37 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		}
 		return int(*i)
 	}
-	setNN("swim_stroke", derefStr(swimStroke))
-	setNN("pool_length_m", derefF(poolLengthM))
-	setNN("num_active_lengths", derefInt(numActiveLengths))
-	setNN("max_depth_m", derefF(maxDepthM))
-	setNN("avg_depth_m", derefF(avgDepthM))
-	setNN("end_cns_pct", derefInt16(endCnsPct))
-	setNN("jump_count", derefInt(jumpCount))
-	setNN("total_grit", derefF(totalGrit))
-	setNN("avg_flow", derefF(avgFlow))
-	setNN("avg_lev_motor_power_w", derefInt(avgLevMotorPowerW))
-	setNN("lev_battery_consumption_pct", derefF(levBatteryPct))
+	set("swim_stroke", derefStr(swimStroke))
+	set("pool_length_m", derefF(poolLengthM))
+	set("num_active_lengths", derefInt(numActiveLengths))
+	set("max_depth_m", derefF(maxDepthM))
+	set("avg_depth_m", derefF(avgDepthM))
+	set("end_cns_pct", derefInt16(endCnsPct))
+	set("jump_count", derefInt(jumpCount))
+	set("total_grit", derefF(totalGrit))
+	set("avg_flow", derefF(avgFlow))
+	set("avg_lev_motor_power_w", derefInt(avgLevMotorPowerW))
+	set("lev_battery_consumption_pct", derefF(levBatteryPct))
 	m["is_multisport_child"] = parentID != nil
-	m["is_multisport_parent"] = numSessions != nil && *numSessions > 1
+	m["is_multisport_parent"] = isMultisportParent
 
 	// Training metrics
-	setNN("total_calories", derefInt(totalCalories))
-	setNN("aerobic_training_effect", derefF(aerobicTE))
-	setNN("anaerobic_training_effect", derefF(anaerobicTE))
-	setNN("training_load_peak", derefF(trainingLoadPeak))
-	setNN("avg_spo2_pct", derefInt(avgSpo2Pct))
-	setNN("avg_respiration_rate", derefF(avgRespirationRate))
-	setNN("avg_stress_level", derefInt(avgStressLevel))
-	setNN("session_rmssd_ms", derefInt(sessionRmssdMs))
-	setNN("avg_core_temperature_c", derefF(avgCoreTemperature))
-	setNN("threshold_power_w", derefInt(thresholdPowerW))
-	setNN("aerobic_decoupling", derefF(aerobicDecoupling))
-	setNN("variability_index", derefF(variabilityIndex))
-	setNN("efficiency_factor", derefF(efficiencyFactor))
-	setNN("intensity_factor", derefF(intensityFactor))
-	setNN("workout_rpe", derefInt(workoutRPE))
-	setNN("workout_feel", derefInt(workoutFeel))
+	set("total_calories", derefInt(totalCalories))
+	set("aerobic_training_effect", derefF(aerobicTE))
+	set("anaerobic_training_effect", derefF(anaerobicTE))
+	set("training_load_peak", derefF(trainingLoadPeak))
+	set("avg_spo2_pct", derefInt(avgSpo2Pct))
+	set("avg_respiration_rate", derefF(avgRespirationRate))
+	set("avg_stress_level", derefInt(avgStressLevel))
+	set("session_rmssd_ms", derefInt(sessionRmssdMs))
+	set("avg_core_temperature_c", derefF(avgCoreTemperature))
+	set("threshold_power_w", derefInt(thresholdPowerW))
+	set("aerobic_decoupling", derefF(aerobicDecoupling))
+	set("variability_index", derefF(variabilityIndex))
+	set("efficiency_factor", derefF(efficiencyFactor))
+	set("intensity_factor", derefF(intensityFactor))
+	set("workout_rpe", derefInt(workoutRPE))
+	set("workout_feel", derefInt(workoutFeel))
 
 	return m, nil
 }
@@ -3680,9 +3549,10 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 			se.elapsed_time_s,
 			(SELECT COUNT(*) + 1 FROM segment_efforts se2
 			 WHERE se2.segment_id = se.segment_id AND se2.elapsed_time_s < se.elapsed_time_s
-			 AND se2.user_id = se.user_id)::int AS rank
+			 AND se2.user_id = se.user_id AND se2.superseded_at IS NULL)::int AS rank
 		FROM segment_efforts se
-		WHERE se.activity_id = $1`,
+		JOIN activities a ON a.id=se.activity_id AND a.user_id=se.user_id
+ WHERE se.activity_id = $1 AND se.superseded_at IS NULL ORDER BY se.started_at,se.id`,
 		activityID,
 	)
 	if err != nil {
@@ -3690,12 +3560,12 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 	}
 	defer rows.Close()
 
-	var result []map[string]any
+	result := []map[string]any{}
 	for rows.Next() {
 		var segID string
 		var elapsedS, rank int
 		if err := rows.Scan(&segID, &elapsedS, &rank); err != nil {
-			continue
+			return nil, err
 		}
 		result = append(result, map[string]any{
 			"segment_id":     segID,
@@ -3728,7 +3598,7 @@ func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field str
 		if !ok {
 			return fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
 		}
-		return db.applyRuleGearChange(ctx, userID, activityID, gearID)
+		return db.applyRuleGearChange(ctx, userID, activityID, gearID, false)
 	case "notify":
 		// Handled upstream in ApplyRulesToActivity (requires userID).
 		// ApplyRuleChange is intentionally not called for this field; this case
@@ -3853,7 +3723,7 @@ func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityI
 // belong to userID.
 func ruleSportTypeIsManual(ctx context.Context, tx pgx.Tx, userID, activityID string) (isManual, found bool, err error) {
 	err = tx.QueryRow(ctx,
-		`SELECT COALESCE(sport_type_is_manual, false) FROM activities WHERE id = $1 AND user_id = $2`,
+		`SELECT COALESCE(sport_type_is_manual, false) OR (sport_type='multisport' AND parent_id IS NULL) FROM activities WHERE id = $1 AND user_id = $2`,
 		activityID, userID,
 	).Scan(&isManual)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -3978,13 +3848,22 @@ func (db *DB) ActivityHasManualTag(ctx context.Context, userID, activityID, tagI
 // applyRuleGearChange sets or clears the rule-driven primary gear. Manual
 // (source = 'user') assignments are never overwritten. Usage stats are
 // refreshed after commit so the pool sees the committed assignment.
-func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string) error {
+func (db *DB) ApplyImportGearChange(ctx context.Context, userID, activityID, gearID string) error {
+	return db.applyRuleGearChange(ctx, userID, activityID, gearID, true)
+}
+
+func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string, importing bool) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("gear_id rule change: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if importing {
+		if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
+			return err
+		}
+	}
 	var changed bool
 	var oldGearID string
 	if gearID == "" {
@@ -3998,20 +3877,10 @@ func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearI
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("gear_id rule change: commit: %w", err)
 	}
-	if !changed {
+	if !changed || importing {
 		return nil
 	}
-	if gearID != "" {
-		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
-			slog.Warn("rule gear change: refresh new gear stats", "activity_id", activityID, "gear_id", gearID, "error", err)
-		}
-	}
-	if oldGearID != "" && oldGearID != gearID {
-		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, oldGearID); err != nil {
-			slog.Warn("rule gear change: refresh previous gear stats", "activity_id", activityID, "gear_id", oldGearID, "error", err)
-		}
-	}
-	return nil
+	return db.refreshUsage(ctx, userID, "", []string{gearID, oldGearID}, false)
 }
 
 // --- Bike Setups ---
@@ -4667,9 +4536,6 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if err := db.EvaluateGearUsageRulesForGear(ctx, []string{primaryID}); err != nil {
-		slog.Warn("evaluate gear usage rules", "gear_id", primaryID, "error", err)
-	}
 	return nil
 }
 
@@ -4799,6 +4665,7 @@ func (db *DB) GetRuleBySystemType(ctx context.Context, userID, systemType string
 
 func (db *DB) getRuleBySystemTypeOn(ctx context.Context, q Querier, userID, systemType string) (*model.AutomationRule, error) {
 	var r model.AutomationRule
+	var digest []byte
 	err := q.QueryRow(ctx,
 		`SELECT `+ruleSelectCols+`
 		 FROM automation_rules
@@ -4813,8 +4680,9 @@ func (db *DB) getRuleBySystemTypeOn(ctx context.Context, q Querier, userID, syst
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

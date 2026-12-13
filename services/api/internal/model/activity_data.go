@@ -62,6 +62,11 @@ type ActivityData struct {
 	// ImportPendingHash binds this post-processing attempt to the import
 	// that scheduled it. Direct inserts and maintenance jobs leave it empty.
 	ImportPendingHash string `json:"-"`
+	// ImportGearID is resolved for this owner and applied under the activity lock.
+	ImportGearID string `json:"-"`
+	// ImportGearUnavailable distinguishes an unreadable assignment source
+	// from an export with no gear assigned to this activity.
+	ImportGearUnavailable bool `json:"-"`
 
 	FileHash      string
 	FileFormat    string // "fit", "gpx", "tcx"

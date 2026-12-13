@@ -306,8 +306,8 @@ func TestGetActivityAsMapHCOnlyClimbDoesNotCrash(t *testing.T) {
 		t.Fatalf("climb_count = %v, want 1", m["climb_count"])
 	}
 	assertMapBool(t, m, "has_hc_climb", true)
-	if v, present := m["climb_category_max"]; present {
-		t.Fatalf("climb_category_max = %v, want absent (no numeric category)", v)
+	if v, present := m["climb_category_max"]; !present || v != nil {
+		t.Fatalf("climb_category_max = %v, want NULL (no numeric category)", v)
 	}
 }
 
@@ -483,4 +483,27 @@ func TestGetActivityAsMapSmokeAgainstLiveData(t *testing.T) {
 		t.Fatal(msg)
 	}
 	t.Logf("GetActivityAsMap clean for %d activities", len(ids))
+}
+
+func TestRuleProjectionDistinguishesMissingGearAndEmptySensors(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := context.Background()
+	a, err := db.InsertActivity(ctx, userID, &model.ActivityData{SportType: "cycling", StartedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := db.GetActivityAsMap(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"gear_id", "recording_device_id", "tss", "computed_tss"} {
+		if value, ok := m[key]; !ok || value != nil {
+			t.Errorf("%s must be a known NULL, got %v present=%v", key, value, ok)
+		}
+	}
+	for _, key := range []string{"sensor_device_ids", "has_sensor_type", "tags"} {
+		if value, ok := m[key].([]string); !ok || len(value) != 0 {
+			t.Errorf("%s must be a known empty list", key)
+		}
+	}
 }

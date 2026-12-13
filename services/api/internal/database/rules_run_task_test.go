@@ -125,7 +125,7 @@ func TestClearRuleWarningCodeKeepsOtherCodes(t *testing.T) {
 	ctx := context.Background()
 	owner := rulesSafetyUser(t, pool)
 	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{
-		Name: "warn", Conditions: json.RawMessage(rulesSafetyConditions), Actions: json.RawMessage(`[]`),
+		Name: "warn", Conditions: json.RawMessage(rulesSafetyConditions), Actions: json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestSetRuleWarningKeepsOtherFamily(t *testing.T) {
 	ctx := context.Background()
 	owner := rulesSafetyUser(t, pool)
 	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{
-		Name: "slot", Conditions: json.RawMessage(rulesSafetyConditions), Actions: json.RawMessage(`[]`),
+		Name: "slot", Conditions: json.RawMessage(rulesSafetyConditions), Actions: json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -52,20 +52,6 @@ func TestBuildEnrichFields_MaxMinElevation(t *testing.T) {
 	}
 }
 
-// TestBuildReplaceFields_NoGovernedTotals: the governed totals go through
-// ApplyActivityTotals, never through the replace field map.
-func TestBuildReplaceFields_NoGovernedTotals(t *testing.T) {
-	fields := buildReplaceFields(nil, fullTotalsData())
-	for _, key := range governedTotalsKeys {
-		if _, ok := fields[key]; ok {
-			t.Errorf("%s must not be in buildReplaceFields", key)
-		}
-	}
-	if fields["avg_heart_rate"] != 130.0 {
-		t.Errorf("avg_heart_rate = %v, want 130", fields["avg_heart_rate"])
-	}
-}
-
 func TestFileTotals(t *testing.T) {
 	d := fullTotalsData()
 	d.ElevationLossM = 0
@@ -107,63 +93,6 @@ func TestIsDifferentFile(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: isDifferentFile = %v, want %v", c.name, got, c.want)
 		}
-	}
-}
-
-// TestBuildReplaceFields_MaxMinElevation stellt sicher, dass max/min_elevation_m
-// in ReplaceActivity enthalten sind.
-func TestBuildReplaceFields_MaxMinElevation(t *testing.T) {
-	newData := &model.ActivityData{MaxElevationM: 3000.0, MinElevationM: 500.0}
-
-	fields := buildReplaceFields(nil, newData)
-
-	if _, ok := fields["max_elevation_m"]; !ok {
-		t.Error("max_elevation_m fehlt in buildReplaceFields")
-	}
-	if _, ok := fields["min_elevation_m"]; !ok {
-		t.Error("min_elevation_m fehlt in buildReplaceFields")
-	}
-}
-
-func TestBuildReplaceFieldsIncludesSportTupleAndModifiers(t *testing.T) {
-	newData := &model.ActivityData{
-		SportType:  "cycling",
-		SubType:    "mountain",
-		IsElectric: true,
-		IsIndoor:   true,
-		IsVirtual:  true,
-	}
-
-	fields := buildReplaceFields(nil, newData)
-
-	for _, key := range []string{"sport_type", "sub_type", "parsed_sport_type", "parsed_sub_type", "is_electric", "is_indoor", "is_virtual", "exclude_from_heatmap"} {
-		if _, ok := fields[key]; !ok {
-			t.Fatalf("%s fehlt in buildReplaceFields", key)
-		}
-	}
-}
-
-func TestBuildReplaceFieldsPreservesManualSportTupleAndModifiers(t *testing.T) {
-	existing := &model.Activity{
-		SportTypeIsManual: true,
-	}
-	newData := &model.ActivityData{
-		SportType:  "cycling",
-		SubType:    "mountain",
-		IsElectric: true,
-		IsIndoor:   true,
-		IsVirtual:  true,
-	}
-
-	fields := buildReplaceFields(existing, newData)
-
-	for _, key := range []string{"sport_type", "sub_type", "is_electric", "is_indoor", "is_virtual", "exclude_from_heatmap"} {
-		if _, ok := fields[key]; ok {
-			t.Fatalf("%s must not be overwritten for manual sport decisions", key)
-		}
-	}
-	if fields["parsed_sport_type"] != "cycling" || fields["parsed_sub_type"] != "mountain" {
-		t.Fatalf("parsed tuple = %#v/%#v, want cycling/mountain import snapshot", fields["parsed_sport_type"], fields["parsed_sub_type"])
 	}
 }
 

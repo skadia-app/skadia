@@ -2,6 +2,7 @@ package pmc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -29,86 +30,57 @@ type Service struct {
 // RecomputeAllTSS recalculates TSS for all activities of a user,
 // then recalculates the PMC. Used after threshold changes or initial migration.
 func (s *Service) RecomputeAllTSS(ctx context.Context, userID string) error {
-	rows, err := s.DB.Pool.Query(ctx, `
-		SELECT id, fit_sport_id, fit_sub_sport_id, moving_time_s,
-		       avg_power_w, avg_heart_rate, distance_m, started_at
-		FROM activities WHERE user_id = $1
-		ORDER BY started_at
-	`, userID)
+	ids, err := s.DB.ListActivityIDsForUser(ctx, userID)
 	if err != nil {
 		return err
 	}
-	type tssActivity struct {
-		id        string
-		sportID   *int16
-		subSport  *int16
-		movTimeS  *int
-		avgPower  *float64
-		avgHR     *float64
-		distM     *float64
-		startedAt time.Time
-	}
-	var acts []tssActivity
-	ids := []string{}
-	for rows.Next() {
-		var a tssActivity
-		if err := rows.Scan(&a.id, &a.sportID, &a.subSport, &a.movTimeS,
-			&a.avgPower, &a.avgHR, &a.distM, &a.startedAt); err != nil {
-			slog.Warn("RecomputeAllTSS: scan failed", "err", err)
-			continue
+	var firstErr error
+	for _, id := range ids {
+		if err := s.recomputeStoredTSS(ctx, userID, id); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			slog.Warn("recompute activity load failed", "activity_id", id, "error", err)
 		}
-		acts = append(acts, a)
-		ids = append(ids, a.id)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
+	// A pending recording must not hold back the rest of the user's curve.
+	// Keep reporting the failed input even if the remaining days publish.
+	return errors.Join(firstErr, s.RecalculatePMC(ctx, userID, time.Time{}))
+}
 
-	// One context query for the whole run; the stream loads below use it.
-	sources, err := database.LoadEffectiveStreamSources(ctx, s.DB.Pool, ids)
+// The initial scan is only a work list. A replacement can change both
+// the session and the effective stream while this job waits its turn.
+func (s *Service) recomputeStoredTSS(ctx context.Context, userID, id string) error {
+	unlock, err := s.DB.AcquireActivityPostProcessLock(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	for _, a := range acts {
-		id, sportID, subSport, movTimeS := a.id, a.sportID, a.subSport, a.movTimeS
-		avgPower, avgHR, distM, startedAt := a.avgPower, a.avgHR, a.distM, a.startedAt
-		sport := int16(0)
-		if sportID != nil {
-			sport = *sportID
-		}
-		sub := int16(0)
-		if subSport != nil {
-			sub = *subSport
-		}
-		movTime := 0
-		if movTimeS != nil {
-			movTime = *movTimeS
-		}
-
-		th, err := EffectiveThresholds(ctx, s.DB, userID, sport, sub, startedAt)
-		if err != nil {
-			slog.Warn("RecomputeAllTSS: thresholds failed", "activity", id, "err", err)
-			continue
-		}
-
-		streams := s.loadTSSStreams(ctx, sources[id], id)
-		result := ComputeTSS(sport, sub, movTime,
-			avgPower, avgHR, distM,
-			ExtractPowerStream(streams, sport), ExtractHRStream(streams),
-			ExtractSpeedStream(streams), ExtractGradeStream(streams),
-			ExtractGAPStream(streams), th)
-
-		if err := s.DB.UpdateActivityTSS(ctx, id,
-			result.ComputedTSS, result.ComputedNPW, result.ComputedNGPMps,
-			result.ComputedIF, result.TRIMP, result.TSSMethod,
-		); err != nil {
-			slog.Warn("RecomputeAllTSS: update failed", "activity", id, "err", err)
-		}
+	defer unlock()
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, "load"); err != nil {
+		return err
 	}
-
-	return s.RecalculatePMC(ctx, userID, time.Time{})
+	var sport, sub int16
+	var moving int
+	var power, hr, distance *float64
+	var started time.Time
+	var pending bool
+	if err := s.DB.Pool.QueryRow(ctx, `
+        SELECT COALESCE(a.fit_sport_id,0), COALESCE(a.fit_sub_sport_id,0), COALESCE(a.moving_time_s,0),
+               a.avg_power_w, a.avg_heart_rate, a.distance_m, a.started_at,
+               a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL
+               OR 'totals'=ANY(a.rule_unavailable_sources)
+        FROM activities a LEFT JOIN activities p ON p.id=a.parent_id AND p.user_id=a.user_id
+        WHERE a.user_id=$1 AND a.id=$2`, userID, id).Scan(
+		&sport, &sub, &moving, &power, &hr, &distance, &started, &pending); err != nil {
+		return fmt.Errorf("reload TSS inputs: %w", err)
+	}
+	if pending {
+		return fmt.Errorf("TSS inputs pending for activity %s", id)
+	}
+	return s.computeTSS(ctx, userID, id, sport, sub, moving, power, hr, distance, started)
 }
 
 // RecalculatePMC recalculates PMC (combined + per-sport) from the user's earliest activity
@@ -229,6 +201,15 @@ func (s *Service) ComputeActivityTSS(ctx context.Context, userID, activityID str
 	sport, subSport int16, movingTimeS int, avgPowerW, avgHR, distanceM *float64,
 	startedAt time.Time) error {
 
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
+		return err
+	}
+	return s.computeTSS(ctx, userID, activityID, sport, subSport, movingTimeS, avgPowerW, avgHR, distanceM, startedAt)
+}
+
+func (s *Service) computeTSS(ctx context.Context, userID, activityID string,
+	sport, subSport int16, movingTimeS int, avgPowerW, avgHR, distanceM *float64,
+	startedAt time.Time) error {
 	th, err := EffectiveThresholds(ctx, s.DB, userID, sport, subSport, startedAt)
 	if err != nil {
 		return err
@@ -236,31 +217,37 @@ func (s *Service) ComputeActivityTSS(ctx context.Context, userID, activityID str
 
 	var src model.EffectiveStreamSources
 	if m, err := database.LoadEffectiveStreamSources(ctx, s.DB.Pool, []string{activityID}); err != nil {
-		slog.Warn("ComputeActivityTSS: stream sources failed", "activity", activityID, "err", err)
+		return fmt.Errorf("load TSS stream sources: %w", err)
 	} else {
 		src = m[activityID]
 	}
-	streams := s.loadTSSStreams(ctx, src, activityID)
+	streams, err := s.loadTSSStreams(ctx, src, activityID)
+	if err != nil {
+		return err
+	}
 	result := ComputeTSS(sport, subSport, movingTimeS,
 		avgPowerW, avgHR, distanceM,
 		ExtractPowerStream(streams, sport), ExtractHRStream(streams),
 		ExtractSpeedStream(streams), ExtractGradeStream(streams),
 		ExtractGAPStream(streams), th)
 
-	return s.DB.UpdateActivityTSS(ctx, activityID,
+	if err := s.DB.UpdateActivityTSS(ctx, activityID,
 		result.ComputedTSS, result.ComputedNPW, result.ComputedNGPMps,
-		result.ComputedIF, result.TRIMP, result.TSSMethod)
+		result.ComputedIF, result.TRIMP, result.TSSMethod); err != nil {
+		return err
+	}
+	return s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "load")
 }
 
 // loadTSSStreams loads the deduplicated stream points the training load
 // reads, with the effective speed and grade of the activity. src is the
-// zero value for an activity without sources (stored values). A failed load
-// yields no points, as the raw load did.
-func (s *Service) loadTSSStreams(ctx context.Context, src model.EffectiveStreamSources, activityID string) []model.StreamPoint {
+// zero value for an activity without sources (stored values). Only a successful empty load
+// permits the calculation to fall back to session values.
+func (s *Service) loadTSSStreams(ctx context.Context, src model.EffectiveStreamSources, activityID string) ([]model.StreamPoint, error) {
 	src.ActivityID = activityID
 	pts, _, err := s.DB.GetEffectiveStreamPointsPMC(ctx, src)
 	if err != nil {
-		slog.Warn("training load: stream load failed", "activity", activityID, "err", err)
+		return nil, fmt.Errorf("load TSS stream: %w", err)
 	}
-	return DeduplicateStreamsByTimestamp(pts)
+	return DeduplicateStreamsByTimestamp(pts), nil
 }

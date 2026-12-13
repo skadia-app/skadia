@@ -950,7 +950,15 @@ type MaintenanceAlert struct {
 }
 
 // AutomationRule represents a user-defined automation rule.
+type RuleDiagnostic struct {
+	Path string `json:"path"`
+	Code string `json:"code"`
+}
+
 type AutomationRule struct {
+	DeliveryEnabled    bool             `json:"delivery_enabled"`
+	ValidationWarnings []RuleDiagnostic `json:"validation_warnings,omitempty"`
+
 	ID               string          `json:"id"`
 	UserID           string          `json:"user_id"`
 	Name             string          `json:"name"`
@@ -1023,6 +1031,23 @@ type AutomationRuleUpdate struct {
 	StopOnMatch      *bool            `json:"stop_on_match,omitempty"`
 	ApplyRetroactive *bool            `json:"apply_retroactively,omitempty"`
 	Branches         json.RawMessage  `json:"branches,omitempty"`
+}
+
+// A JSON null explicitly clears groups. A missing key preserves them.
+func (u *AutomationRuleUpdate) UnmarshalJSON(data []byte) error {
+	type patch AutomationRuleUpdate
+	var fields struct {
+		*patch
+		Groups json.RawMessage `json:"condition_groups"`
+	}
+	fields.patch = (*patch)(u)
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields.Groups != nil {
+		u.ConditionGroups = &fields.Groups
+	}
+	return nil
 }
 
 // BikeSetup represents a saved bike configuration/setup.

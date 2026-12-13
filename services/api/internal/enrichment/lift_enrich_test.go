@@ -962,3 +962,41 @@ func TestEnrichStreamLifts_RejectedHeuristicWindow_BlocksOSMSnap(t *testing.T) {
 		t.Errorf("lift_count = %d, want 0 (heuristic-rejected window must not be counted via OSM snap orphan)", liftCount)
 	}
 }
+
+func TestLiftRuleSourceRequiresCompletedDetection(t *testing.T) {
+	ctx := t.Context()
+	pool := liftTestPool(t)
+	user := liftTestUser(t, pool)
+	id := liftTestActivity(t, pool, user)
+	db := &database.DB{Pool: pool}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO user_enrichment_settings(user_id,enable_lift_detection,enable_lift_detection_heuristic,enable_lift_detection_osm) VALUES($1,true,true,false)
+          ON CONFLICT (user_id) DO UPDATE SET enable_lift_detection=true,enable_lift_detection_heuristic=true,enable_lift_detection_osm=false`, user)
+	exec(`INSERT INTO activity_streams(activity_id,time,lat,lng)
+        SELECT id,started_at,20,10 FROM activities WHERE id=$1`, id)
+	if err := db.SetRuleSourcesUnavailable(ctx, user, id, true, "lift"); err != nil {
+		t.Fatal(err)
+	}
+	run := func(wantBlocked bool) {
+		t.Helper()
+		settings := StreamEnrichmentSettings{EnableLiftDetection: true, PublishRuleSources: true, FailOnModuleError: true}
+		if err := RunStreamEnrichment(ctx, db, user, id, settings); err != nil {
+			t.Fatal(err)
+		}
+		var blocked bool
+		if err := pool.QueryRow(ctx, "SELECT 'lift'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1", id).Scan(&blocked); err != nil || blocked != wantBlocked {
+			t.Fatalf("lift blocked=%v want %v err=%v", blocked, wantBlocked, err)
+		}
+	}
+	run(true) // missing track
+	exec(`INSERT INTO activity_tracks(activity_id,track_full,point_count) VALUES($1,ST_GeomFromText('LINESTRING(10 20,10.01 20.01)',4326),2)`, id)
+	exec("UPDATE activities SET lift_detection_heuristic_override=false WHERE id=$1", id)
+	run(true) // both detectors off
+	exec("UPDATE activities SET lift_detection_heuristic_override=true WHERE id=$1", id)
+	run(false) // completed with zero lifts
+}

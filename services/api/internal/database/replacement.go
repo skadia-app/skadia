@@ -1,0 +1,65 @@
+package database
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// ReplaceActivityMetrics commits the parser snapshot, pending file identity and
+// governed totals together. It uses the reprocess conversion for every metric,
+// including the distinction between absent and explicitly measured zeroes.
+// The caller holds the post-process lock and has registered the previous gear.
+func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, data *model.ActivityData, replacedFile bool) error {
+	file := FileTotalsFromData(data)
+	if data.FileFormat != "" {
+		// A stored original retains its format until the new one is linked.
+		file.Origins = file.Origins.OrDefault(data.FileFormat, false)
+	}
+
+	var change TotalsChange
+	err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
+		if _, err := loadValueRowsForUpdate(ctx, tx, id); err != nil {
+			return err
+		}
+		// Preserve a manual sport tuple and its modifiers, and the existing
+		// commute decision even when replacing the effective sport.
+		snapshot := *data
+		var manual bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(sport_type_is_manual, false), is_commute
+			FROM activities WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&manual, &snapshot.IsCommute); err != nil {
+			return err
+		}
+		query, args := buildActivityMetricsUpdateSQL(id, &snapshot, !manual)
+		if _, err := tx.Exec(ctx, query, args...); err != nil {
+			return fmt.Errorf("replace parser metrics: %w", err)
+		}
+		// These minima can come from a fused recording and have no parser
+		// equivalent. Invalidate derived rule inputs in the same commit.
+		if _, err := tx.Exec(ctx, `UPDATE activities SET min_power_w=NULL, min_speed_ms=NULL,
+			exclude_from_heatmap=CASE WHEN $3 THEN exclude_from_heatmap ELSE is_virtual END,
+			rule_unavailable_sources=ARRAY(SELECT DISTINCT k FROM
+				unnest(rule_unavailable_sources || $4::text[]) k ORDER BY k)
+			WHERE id=$1 AND user_id=$2`, id, userID, manual, ImportRuleSources()); err != nil {
+			return fmt.Errorf("invalidate replacement inputs: %w", err)
+		}
+		if err := setReplacedFileIdentity(ctx, tx, id, data.FileHash, data.FileFormat, data.OriginalName); err != nil {
+			return err
+		}
+		// The incoming streams are installed by PostProcess. Do not compare
+		// the new file values against the displaced stream.
+		var err error
+		change, err = db.ApplyActivityTotalsTx(ctx, tx, id, TotalsOptions{
+			File: file, ReplacedFile: replacedFile, SkipCheck: true,
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	data.ImportPendingHash = data.FileHash
+	return db.AfterTotalsChange(ctx, change)
+}

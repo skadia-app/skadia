@@ -1118,7 +1118,7 @@ export const GENERATED_RULE_TRAIT_PROJECTIONS = [
     field: 'sport_environment',
     label: 'Umgebung',
     labels: { de: 'Umgebung', en: 'Environment', es: 'Entorno', fr: 'Environnement', it: 'Ambiente' },
-    operators: ['in'],
+    operators: ['in', 'not_in'],
     options: [
       { value: 'land', label: 'Land', labels: { de: 'Land', en: 'Land', es: 'Tierra', fr: 'Terre', it: 'Terra' } },
       { value: 'water', label: 'Wasser', labels: { de: 'Wasser', en: 'Water', es: 'Agua', fr: 'Eau', it: 'Acqua' } },
@@ -1134,7 +1134,7 @@ export const GENERATED_RULE_TRAIT_PROJECTIONS = [
     field: 'sport_equipment_family',
     label: 'Ausrüstungsart',
     labels: { de: 'Ausrüstungsart', en: 'Equipment type', es: 'Tipo de equipamiento', fr: 'Type d\'équipement', it: 'Tipo di attrezzatura' },
-    operators: ['in'],
+    operators: ['in', 'not_in'],
     options: [
       { value: 'bike', label: 'Rad', labels: { de: 'Rad', en: 'Bike', es: 'Bicicleta', fr: 'Vélo', it: 'Bici' } },
       { value: 'wheelchair', label: 'Rollstuhl', labels: { de: 'Rollstuhl', en: 'Wheelchair', es: 'Silla de ruedas', fr: 'Fauteuil roulant', it: 'Sedia a rotelle' } },
@@ -1168,7 +1168,7 @@ export const GENERATED_RULE_TRAIT_PROJECTIONS = [
     field: 'sport_movement_family',
     label: 'Bewegungsart',
     labels: { de: 'Bewegungsart', en: 'Movement type', es: 'Tipo de movimiento', fr: 'Type de mouvement', it: 'Tipo di movimento' },
-    operators: ['in'],
+    operators: ['in', 'not_in'],
     options: [
       { value: 'run', label: 'Laufen', labels: { de: 'Laufen', en: 'Running', es: 'Carrera', fr: 'Course à pied', it: 'Corsa' } },
       { value: 'walk', label: 'Gehen', labels: { de: 'Gehen', en: 'Walking', es: 'Caminata', fr: 'Marche', it: 'Camminata' } },
