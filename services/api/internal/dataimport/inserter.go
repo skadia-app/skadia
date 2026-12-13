@@ -607,6 +607,15 @@ func (e *Engine) insertRow(
 	geometryCols map[string]bool,
 	targetCols []targetColumn,
 ) (insertResult, error) {
+	// Backup content is never proof of delivery consent or an in-flight import.
+	switch spec.Name {
+	case "automation_rules":
+		delete(row, "gear_delivery_digest")
+	case "activities":
+		delete(row, "rule_pending_gear_ids")
+		delete(row, "rule_gear_handoff_until")
+		delete(row, "rule_unavailable_sources")
+	}
 	if spec.Name == "file_attachments" && (row["file_id"] == nil || row["entity_id"] == nil) {
 		return skippedWithWarning, nil
 	}
