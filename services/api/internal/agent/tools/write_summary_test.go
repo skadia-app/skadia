@@ -110,7 +110,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 		"update_tag":                          q(`{"tag_id":"%s","fields":{"name":"Renamed Tag","color":"#334455"}}`, tagID),
 		"delete_tag":                          q(`{"tag_id":"%s"}`, tagID),
 		"merge_tags":                          q(`{"source_tag_id":"%s","target_tag_id":"%s"}`, tagID, tagTarget),
-		"create_automation_rule":              q(`{"name":"New Rule","trigger_event":"on_import","conditions":[],"actions":[{"action":"add_tag","params":{"tag_id":"%s"}}]}`, tagID),
+		"create_automation_rule":              q(`{"name":"New Rule","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"add_tag","params":{"tag_id":"%s"}}]}`, tagID),
 		"update_automation_rule":              q(`{"rule_id":"%s","fields":{"name":"Neu","is_active":false}}`, rule.ID),
 		"delete_automation_rule":              q(`{"rule_id":"%s"}`, rule.ID),
 		"enable_automation_rule":              q(`{"rule_id":"%s"}`, rule.ID),

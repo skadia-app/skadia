@@ -334,7 +334,11 @@ func TestRuleBranchesNullAndEmptyAreStoredAsSQLNull(t *testing.T) {
 			if !updated.HasBranches() {
 				t.Fatal("omitting branches cleared them")
 			}
-			updated, err = db.UpdateRule(ctx, rule.ID, owner, &model.AutomationRuleUpdate{Branches: json.RawMessage(clear)})
+			if _, err = db.UpdateRule(ctx, rule.ID, owner, &model.AutomationRuleUpdate{Branches: json.RawMessage(clear)}); err == nil {
+				t.Fatal("cleared branches without usable fallback")
+			}
+			conditions, actions := json.RawMessage(rulesSafetyConditions), json.RawMessage(addTagAction(tag))
+			updated, err = db.UpdateRule(ctx, rule.ID, owner, &model.AutomationRuleUpdate{Branches: json.RawMessage(clear), Conditions: &conditions, Actions: &actions})
 			if err != nil {
 				t.Fatalf("UpdateRule clear branches: %v", err)
 			}

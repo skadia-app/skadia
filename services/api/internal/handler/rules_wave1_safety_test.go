@@ -140,6 +140,11 @@ func TestUpdateRuleClearsBranchesAndDeactivatesLegacyRule(t *testing.T) {
 
 	rr = httptest.NewRecorder()
 	h.UpdateRule(rr, ruleSafetyRequest(http.MethodPut, "/api/v1/automation-rules/"+ruleID, owner, ruleID, `{"branches":null}`))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid fallback status = %d", rr.Code)
+	}
+	rr = httptest.NewRecorder()
+	h.UpdateRule(rr, ruleSafetyRequest(http.MethodPut, "/api/v1/automation-rules/"+ruleID, owner, ruleID, `{"branches":null,"conditions":`+ruleSafetyConditions+`,"actions":[{"action":"add_tag","params":{"tag_id":"`+tag+`"}}]}`))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clear branches: status = %d, body = %s, want 200", rr.Code, rr.Body.String())
 	}
@@ -264,5 +269,58 @@ func TestCreateRuleRunTaskValidation(t *testing.T) {
 	h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules", owner, "", body(`{"schedule_id":"`+schedule(owner, "manual")+`"}`)))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("own schedule: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestRuleWeatherTagCannotRunDuringImport(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	tag := ruleSafetyTag(t, pool, owner, "Synthetic", true)
+	if _, err := pool.Exec(t.Context(), "UPDATE tags SET category='weather' WHERE id=$1", tag); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"has_tag", "tags"} {
+		op := "eq"
+		if field == "tags" {
+			op = "contains"
+		}
+		body := `{"name":"Weather","trigger_event":"on_import","conditions":[{"field":"` + field + `","op":"` + op + `","value":"Synthetic"}],"actions":[{"action":"notify","params":{"template":"Test"}}]}`
+		rr := httptest.NewRecorder()
+		h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules", owner, "", body))
+		if rr.Code != 400 || !bytes.Contains(rr.Body.Bytes(), []byte("conditions[0].value")) || !bytes.Contains(rr.Body.Bytes(), []byte("field_trigger")) {
+			t.Fatalf("%s status=%d body=%s", field, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestUpdateRuleRewritesSportWithLockedLogic(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	id := ruleSafetyRule(t, pool, owner, true, nil, `[{"action":"notify","params":{"template":"ok"}}]`)
+	if _, err := pool.Exec(t.Context(), "UPDATE automation_rules SET conditions_logic='or' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	const conditions = `"conditions":[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{` + conditions + `}`, http.StatusBadRequest},
+		{`{"conditions_logic":"and",` + conditions + `}`, http.StatusOK},
+		{`{"conditions_logic":"or",` + conditions + `}`, http.StatusBadRequest},
+	} {
+		rr := httptest.NewRecorder()
+		h.UpdateRule(rr, ruleSafetyRequest(http.MethodPatch, "/api/v1/automation-rules/"+id, owner, id, tc.body))
+		if rr.Code != tc.want {
+			t.Fatalf("patch %s: got %d %s, want %d", tc.body, rr.Code, rr.Body.String(), tc.want)
+		}
+	}
+	var canonical bool
+	if err := pool.QueryRow(t.Context(), `SELECT conditions_logic='and' AND conditions =
+		'[{"field":"sport_type","op":"eq","value":"cycling"},{"field":"sub_type","op":"eq","value":"mountain"}]'::jsonb
+		FROM automation_rules WHERE id=$1`, id).Scan(&canonical); err != nil || !canonical {
+		t.Fatalf("expected unchanged canonical conjunction: %v", err)
 	}
 }

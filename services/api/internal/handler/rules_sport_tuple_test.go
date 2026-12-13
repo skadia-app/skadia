@@ -44,33 +44,6 @@ func TestRewriteCreateRuleSportTaxonomyRejectsInvalidSportTupleSubtype(t *testin
 	}
 }
 
-func TestRewriteUpdateRuleSportTaxonomyRejectsIncomingMixedTupleAndLegacyList(t *testing.T) {
-	conditions := json.RawMessage(`[
-		{"field":"sport_type","op":"in","value":["running"]},
-		{"field":"sport_tuple","op":"in","value":[{"sport_type":"cycling"}]}
-	]`)
-	update := model.AutomationRuleUpdate{Conditions: &conditions}
-	err := rewriteUpdateRuleSportTaxonomy(&update)
-	if err == nil || !strings.Contains(err.Error(), "mixed sport_type in and sport_tuple in") {
-		t.Fatalf("error = %v, want mixed-shape rejection", err)
-	}
-}
-
-func TestRewriteUpdateRuleSportTaxonomyPreservesLegacySportTypeIn(t *testing.T) {
-	conditions := json.RawMessage(`[{"field":"sport_type","op":"in","value":["running","swimming"]}]`)
-	update := model.AutomationRuleUpdate{Conditions: &conditions}
-	if err := rewriteUpdateRuleSportTaxonomy(&update); err != nil {
-		t.Fatalf("rewriteUpdateRuleSportTaxonomy: %v", err)
-	}
-	var got []map[string]any
-	if err := json.Unmarshal(*update.Conditions, &got); err != nil {
-		t.Fatalf("unmarshal conditions: %v", err)
-	}
-	if got[0]["field"] != "sport_type" || got[0]["op"] != "in" {
-		t.Fatalf("legacy sport_type in was not preserved: %s", *update.Conditions)
-	}
-}
-
 func TestUpdateRuleReturnsBadRequestForStoredAndPatchMixedShape(t *testing.T) {
 	pool := fusionTestPool(t)
 	userID := insertTestUser(t, pool)
@@ -99,7 +72,18 @@ func TestUpdateRuleReturnsBadRequestForStoredAndPatchMixedShape(t *testing.T) {
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s, want 400", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "mixed sport_type in and sport_tuple in") {
+	var diagnostic model.RuleDiagnostic
+	if err := json.Unmarshal(rr.Body.Bytes(), &diagnostic); err != nil || diagnostic.Path != "conditions" || diagnostic.Code != "mixed_sport_conditions" {
 		t.Fatalf("body = %s, want mixed-shape validation error", rr.Body.String())
+	}
+}
+
+func TestRewriteCreateRuleRejectsFlatOrSportExpansion(t *testing.T) {
+	create := model.AutomationRuleCreate{
+		ConditionsLogic: " OR ",
+		Conditions:      json.RawMessage(`[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`),
+	}
+	if err := rewriteCreateRuleSportTaxonomy(&create); err == nil {
+		t.Fatalf("expanded a conjunction under OR: %s", create.Conditions)
 	}
 }

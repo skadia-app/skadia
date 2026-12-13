@@ -32,6 +32,23 @@ func (h *Handler) ListRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for i := range items {
+		rule := &items[i]
+		err := database.ValidateRuleTargets(r.Context(), h.DB.Pool, userID, *rule)
+		if e, ok := errors.AsType[*rules.ValidationError](err); ok {
+			rule.ValidationWarnings = []model.RuleDiagnostic{{Path: e.Path, Code: e.Code}}
+		} else if errors.Is(err, database.ErrRuleReference) {
+			rule.ValidationWarnings = []model.RuleDiagnostic{{Path: "conditions", Code: "invalid_reference"}}
+		} else if err != nil {
+			httputil.WriteError(w, 500, "Internal Error", "failed to validate rules", r.URL.Path)
+			return
+		} else if rule.TriggerEvent == "on_manual_apply" {
+			copy := *rule
+			if e, ok := errors.AsType[*rules.ValidationError](rules.NormalizeRule(&copy, nil)); ok && e.Code == "action_trigger" {
+				rule.ValidationWarnings = []model.RuleDiagnostic{{Path: e.Path, Code: "external_suppressed"}}
+			}
+		}
+	}
 	httputil.WriteJSON(w, http.StatusOK, items)
 }
 
@@ -49,44 +66,10 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
 		return
 	}
-	hasBranches := model.HasNonEmptyBranches(create.Branches)
-	if !hasBranches {
-		if len(create.Conditions) == 0 && len(create.ConditionGroups) == 0 {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "conditions or condition_groups are required", r.URL.Path)
-			return
-		}
-		if len(create.Actions) == 0 {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "actions are required", r.URL.Path)
-			return
-		}
-	}
-	tagNames, err := h.ruleTagNames(r.Context(), userID)
-	if err != nil {
-		slog.Error("create rule list tags failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to validate rule actions", r.URL.Path)
-		return
-	}
 	if err := rewriteCreateRuleSportTaxonomy(&create); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		writeRuleSaveError(w, r, rules.MarkSportTaxonomyValidationError(err))
 		return
 	}
-	if err := rules.ValidateGearConditionJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if create.Actions, err = rules.NormalizeRuleActions(create.Actions, tagNames); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if create.Branches, err = rules.NormalizeRuleBranches(create.Branches, tagNames); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-
 	rule, err := h.DB.CreateRule(r.Context(), userID, &create)
 	if err != nil {
 		if writeRuleSaveError(w, r, err) {
@@ -111,49 +94,6 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tagNames, err := h.ruleTagNames(r.Context(), userID)
-	if err != nil {
-		slog.Error("update rule list tags failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to validate rule actions", r.URL.Path)
-		return
-	}
-	if err := rewriteUpdateRuleSportTaxonomy(&update); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	var updateConditions json.RawMessage
-	var updateConditionGroups json.RawMessage
-	if update.Conditions != nil {
-		updateConditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		updateConditionGroups = *update.ConditionGroups
-	}
-	if err := rules.ValidateGearConditionJSON(updateConditions, updateConditionGroups, update.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	// Only the fields present in the request are checked so a legacy rule with
-	// an invalid stored condition can still be deactivated.
-	if err := rules.ValidateConditionValuesJSON(updateConditions, updateConditionGroups, update.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if update.Actions != nil {
-		normalized, err := rules.NormalizeRuleActions(*update.Actions, tagNames)
-		if err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-			return
-		}
-		update.Actions = &normalized
-	}
-	if model.HasNonEmptyBranches(update.Branches) {
-		if update.Branches, err = rules.NormalizeRuleBranches(update.Branches, tagNames); err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-			return
-		}
-	}
-
 	rule, err := h.DB.UpdateRule(r.Context(), id, userID, &update)
 	if err != nil {
 		if err.Error() == "this system rule is read-only" {
@@ -177,6 +117,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 
 func rewriteCreateRuleSportTaxonomy(create *model.AutomationRuleCreate) error {
 	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(rules.SportTaxonomyRuleJSON{
+		ConditionsLogic: create.ConditionsLogic,
 		Conditions:      create.Conditions,
 		ConditionGroups: create.ConditionGroups,
 		Branches:        create.Branches,
@@ -195,68 +136,37 @@ func rewriteCreateRuleSportTaxonomy(create *model.AutomationRuleCreate) error {
 // writeRuleSaveError maps rule validation errors from the database layer to
 // 400/403 responses. It reports false for errors it does not handle.
 func writeRuleSaveError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if invalid, ok := errors.AsType[*rules.ValidationError](err); ok {
+		httputil.WriteJSON(w, http.StatusBadRequest, invalid)
+		return true
+	}
 	switch {
+	case errors.Is(err, database.ErrRuleReference):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "invalid_reference"})
+		return true
 	case errors.Is(err, database.ErrSystemRuleActionsImmutable):
 		httputil.WriteError(w, http.StatusForbidden, "Forbidden", err.Error(), r.URL.Path)
 		return true
-	case rules.IsSportTaxonomyValidationError(err),
-		errors.Is(err, rules.ErrInvalidConditionValue),
-		errors.Is(err, rules.ErrInvalidActionParams),
-		errors.Is(err, rules.ErrWebhookLimitExceeded),
-		errors.Is(err, database.ErrInvalidRuleReference):
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	case errors.Is(err, rules.ErrMixedSportConditions):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "mixed_sport_conditions"})
+		return true
+	case errors.Is(err, database.ErrInvalidRuleSchedule):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "invalid_task_schedule"})
+		return true
+	case rules.IsSportTaxonomyValidationError(err), errors.Is(err, rules.ErrInvalidConditionValue):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "invalid_value"})
+		return true
+	case errors.Is(err, rules.ErrWebhookLimitExceeded):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "webhook_limit"})
+		return true
+	case errors.Is(err, database.ErrInvalidRuleReference):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "invalid_reference"})
+		return true
+	case errors.Is(err, rules.ErrInvalidActionParams):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "invalid_params"})
 		return true
 	}
 	return false
-}
-
-func rewriteUpdateRuleSportTaxonomy(update *model.AutomationRuleUpdate) error {
-	// An explicit "branches": null / [] is a clear request: the rewriter sees
-	// no branches, but update.Branches keeps the original bytes so the database
-	// layer can clear the stored branches.
-	input := rules.SportTaxonomyRuleJSON{}
-	branchesNonEmpty := model.HasNonEmptyBranches(update.Branches)
-	if branchesNonEmpty {
-		input.Branches = update.Branches
-	}
-	if update.Conditions != nil {
-		input.Conditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		input.ConditionGroups = *update.ConditionGroups
-	}
-	if update.Actions != nil {
-		input.Actions = *update.Actions
-	}
-	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(input)
-	if err != nil {
-		return err
-	}
-	if update.Conditions != nil {
-		*update.Conditions = rewritten.Conditions
-	}
-	if update.ConditionGroups != nil {
-		*update.ConditionGroups = rewritten.ConditionGroups
-	}
-	if update.Actions != nil {
-		*update.Actions = rewritten.Actions
-	}
-	if branchesNonEmpty {
-		update.Branches = rewritten.Branches
-	}
-	return nil
-}
-
-func (h *Handler) ruleTagNames(ctx context.Context, userID string) (map[string]string, error) {
-	tags, err := h.DB.ListTags(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	names := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		names[tag.ID] = tag.Name
-	}
-	return names, nil
 }
 
 func (h *Handler) DeleteRule(w http.ResponseWriter, r *http.Request) {

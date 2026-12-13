@@ -14,8 +14,8 @@ func TestLoadRuleForPreviewReadonlyRLS(t *testing.T) {
 
 	rule, err := db.CreateRule(ctx, userA, &model.AutomationRuleCreate{
 		Name:       "Preview Rule",
-		Conditions: []byte(`[]`),
-		Actions:    []byte(`[]`),
+		Conditions: []byte(rulesSafetyConditions),
+		Actions:    []byte(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
@@ -44,8 +44,8 @@ func TestAutomationRulesReadonlyRequiresGUCAndCannotWrite(t *testing.T) {
 	ctx := context.Background()
 	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
 		Name:       "Readonly Rule",
-		Conditions: []byte(`[]`),
-		Actions:    []byte(`[]`),
+		Conditions: []byte(rulesSafetyConditions),
+		Actions:    []byte(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
@@ -78,8 +78,8 @@ func TestAutomationRuleAPIsWorkWithForcedRLS(t *testing.T) {
 
 	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
 		Name:       "RLS API Rule",
-		Conditions: []byte(`[]`),
-		Actions:    []byte(`[]`),
+		Conditions: []byte(rulesSafetyConditions),
+		Actions:    []byte(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
