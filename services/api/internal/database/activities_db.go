@@ -2463,9 +2463,10 @@ type ReprocessInfo struct {
 	SportTypeIsManual bool
 	OriginalFilename  string
 	ReprocessOriginal
-	ParentFilename string
-	ImportPending  bool
-	UserID         string // activity owner
+	ParentFilename    string
+	ImportPending     bool
+	TotalsUnavailable bool   `json:"-"`
+	UserID            string // activity owner
 
 	// Stored sport state. A re-parse whose file carries no sport keeps it
 	// instead of resetting the activity to the unknown sport.
@@ -2487,6 +2488,7 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 		        COALESCE(a.file_id::text, ''), COALESCE(a.file_hash, ''), a.user_id,
 		        COALESCE(p.id::text, ''), COALESCE(p.file_id::text, ''), COALESCE(p.file_hash, ''), COALESCE(p.original_filename, ''),
 		        a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL,
+                'totals'=ANY(a.rule_unavailable_sources),
 		        COALESCE(a.sport_type, ''), COALESCE(a.sub_type, ''),
 		        COALESCE(a.parsed_sport_type, ''), COALESCE(a.parsed_sub_type, ''),
 		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),
@@ -2497,7 +2499,7 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 		 WHERE a.id = $1`,
 		activityID,
 	).Scan(&info.FileFormat, &info.SportTypeIsManual, &info.OriginalFilename, &info.FileID, &info.FileHash, &info.UserID,
-		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending,
+		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending, &info.TotalsUnavailable,
 		&info.SportType, &info.SubType,
 		&info.ParsedSportType, &info.ParsedSubType,
 		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute)
@@ -2749,8 +2751,8 @@ func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, 
 	// Training load
 	sets = append(sets, fmt.Sprintf("tss = %s", idx()))
 	args = append(args, nilIfZeroF64(data.TSS))
-	sets = append(sets, fmt.Sprintf("trimp = %s", idx()))
-	args = append(args, nilIfZeroF64(data.TRIMP))
+	// TRIMP is owned by the load calculation. A metrics-only reparse
+	// must leave the last completed load intact.
 	sets = append(sets, fmt.Sprintf("total_calories = %s", idx()))
 	args = append(args, sessionIntMetric(data.TotalCalories, data.TotalCaloriesValid))
 	sets = append(sets, fmt.Sprintf("aerobic_training_effect = %s", idx()))
