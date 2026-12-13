@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 // decompressGzip decompresses gzip data with bomb protection.
@@ -63,16 +65,24 @@ func detectFormatAndDecompress(fileBytes []byte, filename string, maxDecompresse
 	return fileBytes, format, nil
 }
 
-// sanitizeFilename replaces characters that are problematic inside
-// Content-Disposition header quoted strings with underscores.
-// Unicode letters and digits (including umlauts like ä, ö, ü, ß) are preserved.
+// sanitizeFilename turns a user-chosen name (route, segment, profile) into a
+// download file name: quotes, path separators and line breaks become
+// underscores. Unicode letters and digits (including umlauts like ä, ö, ü,
+// ß) are preserved.
 func sanitizeFilename(name string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '"' || r == '\\' || r == '\n' || r == '\r' {
+		if r == '"' || r == '\\' || r == '/' || r == '\n' || r == '\r' {
 			return '_'
 		}
 		return r
 	}, name)
+}
+
+// attachmentDisposition returns the Content-Disposition value for a download
+// named name, with the name sanitised and encoded by
+// storedfile.ContentDisposition (RFC 5987 form for non-ASCII names).
+func attachmentDisposition(name string) string {
+	return storedfile.ContentDisposition("attachment", sanitizeFilename(name))
 }
 
 // isValidActivityFilename returns true if the filename has a valid activity extension.
