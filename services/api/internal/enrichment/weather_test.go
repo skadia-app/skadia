@@ -1,9 +1,12 @@
 package enrichment
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMapWeatherCodeUmlauts tests that weather codes return correct German umlauts
@@ -163,5 +166,57 @@ func TestWeatherConditionLabelsCoverEveryMappedCode(t *testing.T) {
 	}
 	if unknown, _ := mapWeatherCode(-1); !slices.Contains(labels, unknown) {
 		t.Errorf("fallback label %q missing from WeatherConditionLabels", unknown)
+	}
+}
+
+func TestWeatherReadingNullableHourlyValues(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"hourly":{
+			"time":["2030-01-03T08:00","2030-01-03T09:00","2030-01-03T10:00","2030-01-03T11:00"],
+			"temperature_2m":[null,0,8], "relative_humidity_2m":[null,0,null,null],
+			"weather_code":[null,0,null,0], "wind_speed_10m":[null,0,null,null],
+			"apparent_temperature":[null,0,null,null], "wind_gusts_10m":[null,0,null,null],
+			"precipitation":[null,0,null,null], "freezing_level_height":[null,0,null,null], "uv_index":[null,0,null,null]
+		}}`))
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name string
+		hour int
+	}{
+		{"empty hour", 8}, {"zero values", 9}, {"temperature only", 10}, {"code beyond temperature series", 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := WeatherRequest{ReadingType: "single", At: time.Date(2030, 1, 3, tc.hour, 0, 0, 0, time.UTC)}
+			r, err := fetchSingle(t.Context(), server.Client(), server.URL, "test", req)
+			if tc.hour == 8 {
+				if err == nil || r != nil {
+					t.Fatalf("expected no usable data, got %+v, %v", r, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.hour == 10 {
+				if r.TempC == nil || *r.TempC != 8 || r.ApparentTempC != nil || r.Humidity != nil || r.WindSpeedMS != nil || r.WindGustsMS != nil ||
+					r.PrecipitationMM != nil || r.FreezingLevelM != nil || r.UVIndex != nil || r.Condition != nil || len(r.Tags) != 0 {
+					t.Fatalf("unexpected data for temperature only: %+v", r)
+				}
+				return
+			}
+			if r.Condition == nil || *r.Condition != "klar" || !slices.Equal(r.Tags, []string{"sonnig"}) {
+				t.Fatalf("clear sky code lost: %+v", r)
+			}
+			if tc.hour == 11 {
+				if r.TempC != nil {
+					t.Fatalf("unexpected temperature: %+v", r)
+				}
+				return
+			}
+			if r.TempC == nil || *r.TempC != 0 || r.Humidity == nil || *r.Humidity != 0 || r.PrecipitationMM == nil || *r.PrecipitationMM != 0 {
+				t.Fatalf("real zero measurements lost: %+v", r)
+			}
+		})
 	}
 }
