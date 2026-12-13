@@ -274,3 +274,28 @@ func TestStage1SystemModifierTagBlockRollsBackOnInjectedFault(t *testing.T) {
 
 	_ = uuid.Nil
 }
+
+func TestRunImportStage1KeepsFinalLoad(t *testing.T) {
+	pool := stmtbPool(t)
+	user := stmtbUser(t, pool)
+	id := stmtbActivity(t, pool, user)
+	db := &database.DB{Pool: pool}
+	if _, err := pool.Exec(t.Context(), "UPDATE activities SET trimp=123 WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	data := &model.ActivityData{SportType: "cycling", MovingTimeS: 120}
+	for range 120 {
+		data.Streams = append(data.Streams, model.StreamPoint{HeartRate: new(int16(162))})
+	}
+	if err := RunImportStage1(t.Context(), db, user, id, data, nil); err != nil {
+		t.Fatal(err)
+	}
+	var trimp float64
+	var intensity *string
+	if err := pool.QueryRow(t.Context(), "SELECT trimp, intensity FROM activities WHERE id=$1", id).Scan(&trimp, &intensity); err != nil {
+		t.Fatal(err)
+	}
+	if trimp != 123 || data.TRIMP <= 0 || data.TRIMP == trimp || intensity == nil {
+		t.Fatalf("stored TRIMP %v, estimate %v, intensity %v", trimp, data.TRIMP, intensity)
+	}
+}
