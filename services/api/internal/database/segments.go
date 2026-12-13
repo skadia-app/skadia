@@ -2890,11 +2890,30 @@ func (db *DB) GetAffectedSegmentIDs(ctx context.Context, activityID string) ([]s
 
 // InsertDetectedLaps batch-inserts detected laps for an activity.
 func (db *DB) InsertDetectedLaps(ctx context.Context, activityID string, laps []model.DetectedLap) error {
+	return insertDetectedLaps(ctx, db.Pool, activityID, laps)
+}
+
+// ReplaceDetectedLaps only retires the previous result once detection has
+// succeeded. A failed insert restores the entire previous set.
+func (db *DB) ReplaceDetectedLaps(ctx context.Context, userID, activityID string, laps []model.DetectedLap) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id=$1 AND user_id=$2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM activity_detected_laps WHERE activity_id=$1`, activityID); err != nil {
+			return err
+		}
+		return insertDetectedLaps(ctx, tx, activityID, laps)
+	})
+}
+
+func insertDetectedLaps(ctx context.Context, q Querier, activityID string, laps []model.DetectedLap) error {
 	if len(laps) == 0 {
 		return nil
 	}
 	for _, lap := range laps {
-		_, err := db.Pool.Exec(ctx, `
+		_, err := q.Exec(ctx, `
 			INSERT INTO activity_detected_laps (
 				activity_id, lap_number, start_time, end_time, elapsed_time_s,
 				distance_m, avg_speed_ms, avg_heart_rate, avg_power_w, avg_cadence,
@@ -2956,16 +2975,16 @@ func (db *DB) DeleteDetectedLaps(ctx context.Context, activityID string) error {
 	return nil
 }
 
-// IsLapDetectionEnabled checks if lap detection is enabled for a user.
-func (db *DB) IsLapDetectionEnabled(ctx context.Context, userID string) bool {
+// LapDetectionEnabled defaults to enabled only when the owner has no setting.
+func (db *DB) LapDetectionEnabled(ctx context.Context, userID string) (bool, error) {
 	var enabled bool
-	err := db.Pool.QueryRow(ctx,
-		`SELECT enable_lap_detection FROM user_enrichment_settings WHERE user_id = $1`, userID,
-	).Scan(&enabled)
-	if err != nil {
-		return true // default enabled
-	}
-	return enabled
+	err := db.Pool.QueryRow(ctx, `SELECT COALESCE((SELECT enable_lap_detection FROM user_enrichment_settings WHERE user_id=$1),true)`, userID).Scan(&enabled)
+	return enabled, err
+}
+
+func (db *DB) IsLapDetectionEnabled(ctx context.Context, userID string) bool {
+	enabled, err := db.LapDetectionEnabled(ctx, userID)
+	return err == nil && enabled
 }
 
 func sportGroupFromTuple(sportType, subType string) string {
@@ -3700,4 +3719,27 @@ func decodeCursor(cursor string) (time.Time, string, error) {
 		return time.Time{}, "", err
 	}
 	return t, parts[1], nil
+}
+
+// RetireActivitySegments replaces all active efforts for an activity whose
+// new recording has no GPS, even on deployments without a matcher.
+func (db *DB) RetireActivitySegments(ctx context.Context, userID, activityID string) error {
+	ids, err := db.GetAffectedSegmentIDs(ctx, activityID)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	slices.Sort(ids)
+	if _, err := db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(ctx, activityID, userID, ids, nil, nil, nil, nil, nil); err != nil {
+		return err
+	}
+	var result error
+	for _, id := range ids {
+		if err := db.UpdateSegmentEffortRanks(ctx, id); err != nil {
+			result = errors.Join(result, err)
+		}
+		if _, err := db.RebuildTargetObservationsFromSegmentEfforts(ctx, id, 1000); err != nil {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
 }

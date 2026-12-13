@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/paulmach/orb"
@@ -24,8 +26,14 @@ const (
 // MatchActivitySegments matches an activity against all segments visible to the user.
 // Uses sub-track extraction: finds traversals through segments by detecting
 // entry/exit points near segment start/end, then verifies with Hausdorff distance.
-// It runs as a background goroutine after activity upload (non-blocking).
-func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) {
+func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) error {
+	return matchActivitySegments(ctx, db, activityID, userID, sportType, subType, gearID, activityDate, nil)
+}
+
+func matchActivitySegments(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time, collector *segCollector) error {
+	if err := db.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "segments"); err != nil {
+		return err
+	}
 	slog.Info("segment matching started", "activity_id", activityID, "sport_type", sportType)
 
 	matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
@@ -33,13 +41,12 @@ func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 
 	affectedSegmentIDs, affectedErr := db.GetAffectedSegmentIDs(matchCtx, activityID)
 	if affectedErr != nil {
-		slog.Warn("segment matching: existing affected segments unavailable", "activity_id", activityID, "error", affectedErr)
+		return fmt.Errorf("read affected segments: %w", affectedErr)
 	}
 
 	allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, err := collectSegmentEfforts(matchCtx, db, activityID, userID, sportType, subType, gearID, activityDate)
 	if err != nil {
-		slog.Error("segment matching: collect efforts failed", "error", err)
-		return
+		return fmt.Errorf("collect segment efforts: %w", err)
 	}
 
 	replacementSegmentIDs := make(map[string]struct{}, len(candidateSegmentIDs)+len(affectedSegmentIDs))
@@ -52,31 +59,35 @@ func MatchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 	for segID := range matchedSegmentIDs {
 		replacementSegmentIDs[segID] = struct{}{}
 	}
-	if len(replacementSegmentIDs) > 0 {
-		segmentIDs := make([]string, 0, len(replacementSegmentIDs))
-		for segID := range replacementSegmentIDs {
-			segmentIDs = append(segmentIDs, segID)
-		}
+	segmentIDs := make([]string, 0, len(replacementSegmentIDs))
+	for segID := range replacementSegmentIDs {
+		segmentIDs = append(segmentIDs, segID)
+	}
+	slices.Sort(segmentIDs)
+	if len(segmentIDs) > 0 {
 		if _, err := db.SupersedeSegmentEffortsForActivitySegmentsWithCheckpoint(matchCtx, activityID, userID, segmentIDs, allEfforts, checkpointMatches, nil, nil, nil); err != nil {
-			slog.Error("segment matching: replace efforts failed", "error", err)
-			return
+			return fmt.Errorf("replace segment efforts: %w", err)
 		}
 	}
 
-	for segID := range replacementSegmentIDs {
+	var result error
+	for _, segID := range segmentIDs {
+		if collector != nil {
+			collector.add(segID)
+			continue
+		}
 		if err := db.UpdateSegmentEffortRanks(matchCtx, segID); err != nil {
-			slog.Warn("segment matching: update ranks failed",
-				"segment_id", segID, "error", err)
+			result = errors.Join(result, err)
 		}
 		if _, err := db.RebuildTargetObservationsFromSegmentEfforts(matchCtx, segID, 1000); err != nil {
-			slog.Warn("segment matching: rebuild target observations failed",
-				"segment_id", segID, "error", err)
+			result = errors.Join(result, err)
 		}
 	}
-
-	slog.Info("segment matching complete",
-		"activity_id", activityID,
-		"matched", matchCount)
+	if result != nil {
+		return result
+	}
+	slog.Info("segment matching complete", "activity_id", activityID, "matched", matchCount)
+	return db.SetRuleSourcesUnavailable(matchCtx, userID, activityID, false, "segments")
 }
 
 // collectSegmentEfforts performs the read-only and in-memory phases of segment matching:
