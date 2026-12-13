@@ -60,6 +60,7 @@ var validEnrichmentCols = map[string]bool{
 	"max_elevation_m":   true,
 	"min_elevation_m":   true,
 	"tss":               true,
+	"has_gps":           true, "fit_sport_id": true, "fit_sub_sport_id": true,
 	// Stage-1 enrichment fields (from enrichment/stage1.go)
 	"time_of_day":          true,
 	"sunrise_at":           true,
