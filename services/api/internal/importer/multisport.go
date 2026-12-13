@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -161,7 +162,7 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("recording identity changed during import")
 		}
 		if act.ShouldPostProcess() {
-			if err := s.PostProcess(ctx, userID, parent.ID, merged[0], fileID, format, filename); err != nil {
+			if err := s.PostProcess(ctx, userID, parent.ID, merged[0], fileID, format, filename, act.Origin()); err != nil {
 				return nil, err
 			}
 		}
@@ -236,6 +237,21 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("link multisport original: %w", err)
 		}
 	}
+	// Never publish a mixture of old and new legs. A failed import keeps
+	// totals unavailable until the recording is successfully aggregated.
+	// The parent lock must not be held across the child locks.
+	mayChange := result.ParentCreated || resuming || meta.ConflictStrategy != StrategySkip
+	for _, hash := range oldHashes {
+		if leg := existing[hash]; leg == nil || leg.ImportPendingHash != nil {
+			mayChange = true
+		}
+	}
+	if mayChange {
+		if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, parent.ID, true, "totals"); err != nil {
+			return nil, err
+		}
+	}
+	childCtx := database.WithDeferredParentMetrics(ctx, parent.ID)
 	childMeta := ImportMetadata{ParentID: parent.ID, SourcePlatform: meta.SourcePlatform, ConflictStrategy: meta.ConflictStrategy}
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
@@ -253,7 +269,7 @@ func (s *Service) ProcessMultisport(
 			if stored == nil || stored.UserID != userID || stored.ParentID == nil || *stored.ParentID != parent.ID {
 				return nil, fmt.Errorf("multisport leg %d changed during import", i+1)
 			}
-			count, err := EnrichActivity(ctx, s.DB, stored.ID, stored, data)
+			count, err := EnrichActivity(childCtx, s.DB, stored.ID, stored, data)
 			if err != nil {
 				return nil, fmt.Errorf("enrich multisport leg %d: %w", i+1, err)
 			}
@@ -262,12 +278,16 @@ func (s *Service) ProcessMultisport(
 				child.Status = "enriched"
 			}
 		} else {
-			child, err = s.ProcessActivity(ctx, userID, data, fileBytes, childMeta)
+			child, err = s.ProcessActivity(childCtx, userID, data, fileBytes, childMeta)
 			if err != nil {
 				return nil, fmt.Errorf("import multisport leg %d: %w", i+1, err)
 			}
 			if child.ShouldPostProcess() {
-				if err := s.PostProcess(ctx, userID, child.ActivityID, data, fileID, format, filename); err != nil {
+				origin := child.Origin()
+				if !result.ParentCreated {
+					origin = repeatImport
+				}
+				if err := s.PostProcess(childCtx, userID, child.ActivityID, data, fileID, format, filename, origin); err != nil {
 					return nil, fmt.Errorf("postprocess multisport leg %d: %w", i+1, err)
 				}
 			}
@@ -286,8 +306,47 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("replace multisport original: %w", err)
 		}
 	}
+	// A recording container has totals from the legs but no independent
+	// stream. Only a recording with post-processing runs the two rule phases.
+	// Take the parent lock after releasing every child lock.
+	processParent := result.ParentCreated || resuming
+	for _, child := range result.Children {
+		processParent = processParent || child.ShouldPostProcess()
+	}
+	if !mayChange && !processParent && result.Status == "skipped" {
+		return result, nil
+	}
+	unlockParent, err := s.acquirePostProcessLocks(ctx, parent.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockParent()
+	if err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, ""); err != nil {
+		return nil, err
+	}
+	gearFinished := false
+	defer func() {
+		if !gearFinished {
+			s.abortGearImport(ctx, userID, parent.ID)
+		}
+	}()
+	if processParent {
+		if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, parent.ID, true, database.ImportRuleSources()...); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.DB.AggregateParentMetrics(ctx, parent.ID); err != nil {
 		return nil, fmt.Errorf("aggregate multisport metrics: %w", err)
+	}
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, parent.ID, false, "totals"); err != nil {
+		return nil, err
+	}
+	if processParent {
+		for _, phase := range []automation.Occasion{automation.Import, automation.Enriched} {
+			if err := s.applyImportRules(ctx, parent, result.ParentCreated, phase); err != nil {
+				return nil, fmt.Errorf("multisport %s rules: %w", phase, err)
+			}
+		}
 	}
 	if result.Status != "skipped" {
 		if err := s.DB.InvalidateFusionCache(ctx, userID); err != nil {
@@ -312,5 +371,9 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("finish multisport import: %w", err)
 		}
 	}
+	if err := s.DB.FinishRuleGearImport(ctx, userID, parent.ID, result.ParentCreated); err != nil {
+		return nil, err
+	}
+	gearFinished = true
 	return result, nil
 }

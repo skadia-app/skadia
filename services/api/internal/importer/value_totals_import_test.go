@@ -180,7 +180,7 @@ func (e *ivEnv) importNew(data *model.ActivityData, strategy ConflictStrategy) (
 		e.t.Fatalf("ProcessActivity: %v", err)
 	}
 	if res.Status == "created" || res.ShouldPostProcess() {
-		if err := e.svc.PostProcess(e.ctx, e.user, res.ActivityID, data, "", "fit", "hike.fit"); err != nil {
+		if err := e.svc.PostProcess(e.ctx, e.user, res.ActivityID, data, "", "fit", "hike.fit", res.Origin()); err != nil {
 			e.t.Fatalf("PostProcess: %v", err)
 		}
 	}
@@ -553,4 +553,365 @@ func TestImportValueDecisions_Enrich(t *testing.T) {
 			t.Fatalf("distance file origin = %s, want parser_derived (gpx default)", ivStr(d.FileOrigin))
 		}
 	})
+}
+
+type ivWeatherProbe struct {
+	calls int
+	fail  bool
+}
+
+func (p *ivWeatherProbe) FetchReadings(ctx context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	p.calls++
+	if p.fail {
+		return nil, context.DeadlineExceeded
+	}
+	return []model.WeatherReading{{ReadingType: reqs[0].ReadingType, RecordedAt: reqs[0].At, Tags: []string{"regen"}}}, nil
+}
+
+func TestImportSourceReplacement(t *testing.T) {
+	e := newIVEnv(t)
+	probe := new(ivWeatherProbe)
+	e.svc.Stage1Deps.Weather = probe
+	e.exec(`INSERT INTO tags(user_id, name, category, is_system) VALUES($1,'Regen','weather',true),($1,'Schnee','weather',true)
+	       ON CONFLICT (user_id,name) DO UPDATE SET category='weather', is_system=true`, e.user)
+	ref := ivReference(t, ivStart)
+	data := e.hikeData(ivStart, ref, ref.GPS, "import-rule-sources")
+	data.StartLat, data.StartLng = ivLat0, ivLng0
+	data.TSS = 37
+	id, _ := e.importNew(data, StrategySkip)
+	if probe.calls != 1 {
+		t.Fatalf("weather calls = %d, want 1", probe.calls)
+	}
+	e.exec(`INSERT INTO activity_tags(activity_id,tag_id,assigned_by) SELECT $1,id,'manual' FROM tags WHERE user_id=$2 AND name='Schnee'`, id, e.user)
+	check := func(blocked, hasWeather, hasLight, hasDeviceTSS bool) {
+		t.Helper()
+		var unavailable, readings, light, device, rainTag, snowTag bool
+		err := e.db.Pool.QueryRow(e.ctx, `SELECT 'weather'=ANY(rule_unavailable_sources),
+			EXISTS (SELECT 1 FROM activity_weather WHERE activity_id=a.id),time_of_day IS NOT NULL,tss IS NOT NULL,
+			'Regen'=ANY(tags), 'Schnee'=ANY(tags)
+			FROM activities a WHERE a.id=$1`, id).Scan(&unavailable, &readings, &light, &device, &rainTag, &snowTag)
+		if err != nil || unavailable != blocked || readings != hasWeather || light != hasLight || device != hasDeviceTSS || rainTag != hasWeather || (!hasWeather && !snowTag) {
+			t.Fatalf("blocked=%v readings=%v light=%v device=%v tags=%v,%v err=%v", unavailable, readings, light, device, rainTag, snowTag, err)
+		}
+	}
+	check(false, true, true, true)
+	probe.fail = true
+	data.TSS = 0
+	e.importNew(data, StrategyReplaceAll)
+	check(true, true, true, false)
+	data.IsVirtual = true
+	e.importNew(data, StrategyReplaceAll)
+	check(false, false, false, false)
+	if probe.calls != 2 {
+		t.Fatalf("weather calls = %d, want 2", probe.calls)
+	}
+}
+
+func TestImportPhasesAwaitMatchingAndSuppressReplacementDelivery(t *testing.T) {
+	e := newIVEnv(t)
+	e.exec(`INSERT INTO automation_rules (user_id,name,trigger_event,is_active,conditions,actions)
+ VALUES ($1,'First phase','on_import',true,'[{"field":"sport_type","op":"eq","value":"cycling"}]',
+ '[{"action":"set_intensity","params":{"intensity":"locker"}},{"action":"notify","params":{"template":"first"}}]'),
+ ($1,'Second phase','on_enrichment_complete',true,'[{"field":"sport_type","op":"eq","value":"cycling"}]',
+ '[{"action":"set_intensity","params":{"intensity":"moderat"}},{"action":"notify","params":{"template":"second"}}]')`, e.user)
+	calls := 0
+	e.svc.SegmentMatcher = func(ctx context.Context, a *model.Activity) (error, error) {
+		calls++
+		if a.Intensity == nil || *a.Intensity != "locker" {
+			t.Errorf("matcher did not observe the first phase")
+		}
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 120*time.Second {
+			t.Errorf("matcher needs a bounded context")
+		}
+		return context.DeadlineExceeded, context.DeadlineExceeded
+	}
+	for i, strategy := range []ConflictStrategy{StrategySkip, StrategyReplaceAll, StrategySkip} {
+		data := &model.ActivityData{FileFormat: "fit", FileHash: "phase-order", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, HasGPS: true}
+		id, _ := e.importNew(data, strategy)
+		var intensity string
+		var delivered, applied int
+		var blocked bool
+		err := e.db.Pool.QueryRow(e.ctx, `SELECT intensity,rule_unavailable_sources @> ARRAY['laps','segments'],
+   (SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule'),
+   (SELECT sum(times_applied) FROM automation_rules WHERE user_id=$1)
+   FROM activities WHERE user_id=$1 AND id=$2`, e.user, id).Scan(&intensity, &blocked, &delivered, &applied)
+		if err != nil || !blocked || intensity != "moderat" || delivered != 2 || calls != min(i+1, 2) || applied != calls*2 {
+			t.Fatalf("%s intensity=%s blocked=%t delivered=%d calls=%d applied=%d err=%v", strategy, intensity, blocked, delivered, calls, applied, err)
+		}
+	}
+}
+
+func TestImportAggregateParentAndLegProvenance(t *testing.T) {
+	e := newIVEnv(t)
+	e.exec(`INSERT INTO automation_rules (user_id,name,trigger_event,is_active,conditions,actions)
+ VALUES ($1,'Recording','on_import',true,'[{"field":"elapsed_time_s","op":"gt","value":0}]',
+ '[{"action":"notify","params":{"template":"session"}}]')`, e.user)
+	for i, strategy := range []ConflictStrategy{StrategySkip, StrategyReplaceAll, StrategySkip} {
+		legs := []*model.ActivityData{
+			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60},
+			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60},
+		}
+		if _, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "multisport-phases", "", "fit", "phases.fit", ImportMetadata{ConflictStrategy: strategy}); err != nil {
+			t.Fatal(err)
+		}
+		var delivered, applied int
+		if err := e.db.Pool.QueryRow(e.ctx, `SELECT times_applied,(SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule')
+    FROM automation_rules WHERE user_id=$1 AND name='Recording'`, e.user).Scan(&applied, &delivered); err != nil {
+			t.Fatal(err)
+		}
+		if applied != min(2, i+1)*3 || delivered != 3 {
+			t.Fatalf("%s applied=%d delivered=%d", strategy, applied, delivered)
+		}
+	}
+}
+
+func TestImportReconcilesVirtualSportOnceAfterMatching(t *testing.T) {
+	e := newIVEnv(t)
+	probe := new(ivWeatherProbe)
+	e.svc.Stage1Deps.Weather = probe
+	e.exec(`INSERT INTO automation_rules(user_id,name,trigger_event,is_active,conditions,actions)
+		VALUES ($1,'Reconcile','on_enrichment_complete',true,
+		'[{"field":"detected_lap_count","op":"eq","value":0}]',
+		'[{"action":"set_sport_type","params":{"sport_type":"cycling"}},
+		  {"action":"set_virtual","params":{"virtual":true}},
+		  {"action":"set_name","params":{"template":"Updated"}},
+		  {"action":"set_intensity","params":{"intensity":"moderat"}},
+		  {"action":"notify","params":{"template":"Changed"}}]')`, e.user)
+	calls := 0
+	e.svc.SegmentMatcher = func(ctx context.Context, a *model.Activity) (error, error) {
+		calls++
+		if calls == 1 && (a.IsVirtual || a.SportType != "running") ||
+			calls == 2 && (!a.IsVirtual || a.SportType != "cycling") {
+			t.Errorf("match %d got sport=%s virtual=%t", calls, a.SportType, a.IsVirtual)
+		}
+		return nil, e.db.SetRuleSourcesUnavailable(ctx, e.user, a.ID, false, "segments", "laps")
+	}
+	data := &model.ActivityData{
+		FileHash: "reconcile", FileFormat: "fit", SportType: "running", HasGPS: true,
+		StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60,
+		StartLat: ivLat0, StartLng: ivLng0, Title: "Original",
+		TrackPoints: []model.TrackPoint{{Lat: ivLat0, Lng: ivLng0}, {Lat: ivLat0 + 0.001, Lng: ivLng0}},
+	}
+	id, _ := e.importNew(data, StrategySkip)
+	var clean bool
+	var applied, delivered int
+	err := e.db.Pool.QueryRow(e.ctx, `SELECT a.title='Updated' AND a.intensity='moderat' AND a.is_virtual AND a.sport_type='cycling'
+		AND time_of_day IS NULL AND sunrise_at IS NULL AND sunset_at IS NULL
+		AND NOT EXISTS(SELECT FROM activity_weather WHERE activity_id=a.id)
+		AND NOT EXISTS(SELECT FROM heatmap_lines WHERE activity_id=a.id)
+		AND NOT EXISTS(SELECT FROM heatmap_points WHERE activity_id=a.id),
+		(SELECT times_applied FROM automation_rules WHERE user_id=a.user_id AND name='Reconcile'),
+		(SELECT count(*) FROM notifications WHERE user_id=a.user_id AND category='rule')
+		FROM activities a WHERE a.id=$1`, id).Scan(&clean, &applied, &delivered)
+	if err != nil || !clean || calls != 2 || probe.calls != 1 || applied != 1 || delivered != 1 {
+		t.Fatalf("clean=%v matches=%d weather=%d applied=%d notifications=%d err=%v", clean, calls, probe.calls, applied, delivered, err)
+	}
+}
+
+func TestImportIncompleteSensorLinkStaysBlockedUntilReplacement(t *testing.T) {
+	e := newIVEnv(t)
+	d := &model.ActivityData{
+		FileHash: "unlinked-sensor", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60,
+		Sensors: []model.SensorRecord{{DeviceIndex: 1, SourceType: "antplus", AllDeviceTypes: []string{"heart_rate"}}},
+	}
+	for i, strategy := range []ConflictStrategy{StrategySkip, StrategyReplaceAll} {
+		id, _ := e.importNew(d, strategy)
+		var sensors, stream, segments bool
+		err := e.db.Pool.QueryRow(e.ctx, `SELECT 'sensors'=ANY(rule_unavailable_sources), rule_unavailable_sources @> ARRAY['stops','ascents','intervals'], 'segments'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, id).Scan(&sensors, &stream, &segments)
+		if err != nil || sensors != (i == 0) || !stream || segments {
+			t.Fatalf("pass %d sensors=%t stream=%t segments=%t err=%v", i, sensors, stream, segments, err)
+		}
+		d.Sensors = nil
+	}
+}
+
+func TestImportRetriesAbortedStreamTransactionBeforeDelivery(t *testing.T) {
+	e := newIVEnv(t)
+	e.exec(`INSERT INTO automation_rules(user_id,name,trigger_event,is_active,conditions,actions)
+		VALUES ($1,'After retry','on_import',true,'[{"field":"sport_type","op":"eq","value":"cycling"}]',
+		'[{"action":"notify","params":{"template":"Imported"}}]')`, e.user)
+	// Sequence advancement survives rollback, so the first insert fails
+	// with a deadlock and a subsequent attempt can succeed.
+	fn := "retry_track_" + e.user[:8]
+	e.exec(`CREATE SEQUENCE ` + fn + `_seq;
+		CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF EXISTS (SELECT FROM activities WHERE id=NEW.activity_id AND user_id='` + e.user + `'::uuid) THEN
+				IF nextval('` + fn + `_seq')=1 THEN RAISE EXCEPTION 'injected deadlock' USING ERRCODE='40P01'; END IF;
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER ` + fn + ` BEFORE INSERT ON activity_tracks FOR EACH ROW EXECUTE FUNCTION ` + fn + `()`)
+	t.Cleanup(func() {
+		e.exec(`DROP TRIGGER ` + fn + ` ON activity_tracks; DROP FUNCTION ` + fn + `(); DROP SEQUENCE ` + fn + `_seq`)
+	})
+	d := &model.ActivityData{
+		FileHash: "stream-retry", FileFormat: "fit", SportType: "cycling", HasGPS: true,
+		StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60,
+		TrackPoints: []model.TrackPoint{{Lat: ivLat0, Lng: ivLng0}, {Lat: ivLat0 + 0.001, Lng: ivLng0}},
+		Streams:     []model.StreamPoint{{Time: ivStart}, {Time: ivStart.Add(time.Minute)}},
+	}
+	id, _ := e.importNew(d, StrategySkip)
+	var attempts, points, delivered int
+	err := e.db.Pool.QueryRow(e.ctx, `SELECT last_value,
+		(SELECT count(*) FROM activity_streams WHERE activity_id=$1),
+		(SELECT count(*) FROM notifications WHERE user_id=$2 AND category='rule') FROM `+fn+`_seq`, id, e.user).Scan(&attempts, &points, &delivered)
+	if err != nil || attempts != 2 || points != 2 || delivered != 1 {
+		t.Fatalf("attempts=%d streams=%d deliveries=%d err=%v", attempts, points, delivered, err)
+	}
+}
+
+func TestReplacementParserSnapshotAndGearHandoff(t *testing.T) {
+	e := newIVEnv(t)
+	e.setSwitch(false)
+	gear := uuid.NewString()
+	e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES ($1,$2,'Road bike','bike','bike')`, gear, e.user)
+	first := &model.ActivityData{
+		FileHash: "parser-snapshot", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
+		EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 123,
+		AvgHeartRate: 123, MaxHeartRate: 142, MinHeartRate: 82, AvgPowerW: 130, MaxPowerW: 160,
+		NormalizedPowerW: 137, AvgCadence: 72, MaxCadence: 84, AvgTemperatureC: 12,
+		MinTemperatureC: new(8.0), MaxTemperatureC: new(16.0), TSS: 17.5, ImportGearID: gear,
+	}
+	id, _ := e.importNew(first, StrategySkip)
+	e.exec(`UPDATE activities SET intensity='locker',min_power_w=32,min_speed_ms=1 WHERE id=$1`, id)
+	next := &model.ActivityData{
+		FileHash: first.FileHash, FileFormat: "fit", SportType: "cycling", SubType: "mountain",
+		StartedAt: ivStart, EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 120, DistanceM: 456,
+		IsElectric: true, MinTemperatureC: new(0.0), MaxElevationM: 321, MinElevationM: 42,
+	}
+	r, err := e.svc.ProcessActivity(e.ctx, e.user, next, nil, ImportMetadata{ConflictStrategy: StrategyReplaceAll})
+	if err != nil || !r.ShouldPostProcess() || r.ActivityID != id {
+		t.Fatalf("replace: %+v, %v", r, err)
+	}
+	// A maintenance refresh between the two import calls must still see
+	// the stable totals even though the activity lock is now available.
+	if err := e.db.UpdateGearStatsOwnerVerified(e.ctx, gear); err != nil {
+		t.Fatal(err)
+	}
+	checkGear := func(pending bool, elapsed int) {
+		t.Helper()
+		var marked bool
+		var seconds int
+		err := e.db.Pool.QueryRow(e.ctx, `SELECT g.id=ANY(a.rule_pending_gear_ids),g.total_time_s
+			FROM activities a JOIN gear g ON g.user_id=a.user_id WHERE a.id=$1 AND g.id=$2`, id, gear).Scan(&marked, &seconds)
+		if err != nil || marked != pending || seconds != elapsed {
+			t.Fatalf("gear pending=%v seconds=%d, want %v/%d: %v", marked, seconds, pending, elapsed, err)
+		}
+	}
+	checkGear(true, 60)
+	if err := e.svc.PostProcess(e.ctx, e.user, id, next, "", "fit", "replacement.fit", r.Origin()); err != nil {
+		t.Fatal(err)
+	}
+	checkGear(false, 120)
+	var fresh bool
+	err = e.db.Pool.QueryRow(e.ctx, `SELECT elapsed_time_s=120 AND ended_at=$2 AND sub_type='mountain'
+		AND is_electric AND avg_heart_rate IS NULL AND min_heart_rate IS NULL AND max_heart_rate IS NULL
+		AND avg_power_w IS NULL AND min_power_w IS NULL AND max_power_w IS NULL AND normalized_power_w IS NULL
+		AND min_speed_ms IS NULL AND avg_cadence IS NULL AND max_cadence IS NULL AND avg_temperature_c IS NULL
+		AND min_temperature_c=0 AND max_temperature_c IS NULL AND min_elevation_m=42 AND max_elevation_m=321
+		AND tss IS NULL AND intensity IS NULL FROM activities WHERE id=$1`, id, next.EndedAt).Scan(&fresh)
+	if err != nil || !fresh {
+		t.Fatalf("replacement retained old inputs or lost measured zero: %v", err)
+	}
+	e.exec(`UPDATE activities SET sport_type_is_manual=true WHERE id=$1`, id)
+	next.SportType, next.SubType, next.IsElectric = "running", "", false
+	next.TSS, next.AvgHeartRate, next.NormalizedPowerW = 17.5, 130, 195
+	e.importNew(next, StrategyReplaceAll)
+	err = e.db.Pool.QueryRow(e.ctx, `SELECT sport_type='cycling' AND sub_type='mountain' AND is_electric
+		AND parsed_sport_type='running' AND parsed_sub_type IS NULL AND tss=17.5
+		AND avg_heart_rate=130 AND normalized_power_w=195 FROM activities WHERE id=$1`, id).Scan(&fresh)
+	if err != nil || !fresh {
+		t.Fatalf("replacement lost parser values or overwrote a manual sport: %v", err)
+	}
+}
+
+func TestMetadataGearOnlyOnEnrichment(t *testing.T) {
+	e := newIVEnv(t)
+	one, two := uuid.NewString(), uuid.NewString()
+	e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
+		($1,$3,'Road bike','bike','bike'), ($2,$3,'City bike','bike','bike')`, one, two, e.user)
+	data := &model.ActivityData{FileHash: "metadata-only", FileFormat: "fit", SportType: "cycling",
+		StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60}
+	id, _ := e.importNew(data, StrategySkip)
+	check := func(strategy ConflictStrategy, status, gear, source string) {
+		t.Helper()
+		res, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{ConflictStrategy: strategy, GarminActivityID: 7654321})
+		if err != nil || res.Status != status || res.ShouldPostProcess() || res.ActivityID != id {
+			t.Fatalf("metadata result: %+v, %v", res, err)
+		}
+		var ok bool
+		err = e.db.Pool.QueryRow(e.ctx, `SELECT g.gear_id=$2 AND g.source=$3 AND cardinality(a.rule_pending_gear_ids)=0
+			AND NOT EXISTS(SELECT FROM notifications WHERE user_id=a.user_id AND category='rule')
+			FROM activities a JOIN activity_gear_assignments g ON g.activity_id=a.id
+			WHERE a.id=$1 AND g.role_key='primary'`, id, gear, source).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatalf("expected gear %s from %s with no delivery: %v", gear, source, err)
+		}
+	}
+	data.ImportGearID = one
+	check(StrategySkip, "enriched", one, "import")
+	data.ImportGearID = two
+	check(StrategySkip, "skipped", one, "import")
+	data.AvgHeartRate = 131
+	check(StrategyEnrichMissing, "enriched", two, "import")
+	e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1`, id)
+	data.ImportGearID, data.MaxHeartRate = one, 165
+	check(StrategyEnrichMissing, "enriched", two, "user")
+}
+
+func TestNewImportGearHandoffExpiresAndRetryResumes(t *testing.T) {
+	e := newIVEnv(t)
+	e.setSwitch(false)
+	gear := uuid.NewString()
+	e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES ($1,$2,'Road bike','bike','bike')`, gear, e.user)
+	data := &model.ActivityData{
+		FileHash: "gear-handoff", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
+		EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 123,
+	}
+	meta := ImportMetadata{ConflictStrategy: StrategySkip}
+	r, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, meta)
+	if err != nil || !r.ShouldPostProcess() || r.Status != "created" {
+		t.Fatalf("create: %+v, %v", r, err)
+	}
+	id := r.ActivityID
+	// A direct assignment can arrive while the importer stores the file.
+	if _, err := database.SetUserPrimaryGearTx(e.ctx, e.db.Pool, e.user, gear, []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(pending bool, seconds int) {
+		t.Helper()
+		if err := e.db.UpdateGearStatsOwnerVerified(e.ctx, gear); err != nil {
+			t.Fatal(err)
+		}
+		var valid bool
+		err := e.db.Pool.QueryRow(e.ctx, `SELECT (g.id=ANY(a.rule_pending_gear_ids))=$3
+			AND g.total_time_s=$4 AND a.import_pending_hash=$5
+			FROM activities a JOIN gear g ON a.user_id=g.user_id WHERE a.id=$1 AND g.id=$2`,
+			id, gear, pending, seconds, data.FileHash).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatalf("want pending=%v, seconds=%d with retry identity retained: %v", pending, seconds, err)
+		}
+	}
+	check(true, 0)
+	expire := func() {
+		e.exec(`UPDATE activities SET rule_gear_handoff_until=clock_timestamp()-interval '1 second' WHERE id=$1`, id)
+	}
+	expire()
+	retry, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, meta)
+	if err != nil || !retry.ShouldPostProcess() || retry.ActivityID != id {
+		t.Fatalf("retry: %+v, %v", retry, err)
+	}
+	check(true, 0)
+	expire()
+	check(false, 60)
+	if err := e.svc.PostProcess(e.ctx, e.user, id, data, "", "fit", "recording.fit", retry.Origin()); err != nil {
+		t.Fatal(err)
+	}
+	var complete bool
+	err = e.db.Pool.QueryRow(e.ctx, `SELECT import_pending_hash IS NULL AND cardinality(rule_pending_gear_ids)=0
+		AND rule_gear_handoff_until IS NULL AND NOT ('processing'=ANY(rule_unavailable_sources)) FROM activities WHERE id=$1`, id).Scan(&complete)
+	if err != nil || !complete {
+		t.Fatalf("late postprocessing did not finish: %v", err)
+	}
 }

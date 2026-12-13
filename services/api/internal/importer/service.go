@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -14,9 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/sync/errgroup"
 
-	"math"
-
-	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -30,9 +29,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-// SegmentMatcherFunc is a callback that runs background segment matching and lap detection.
+// SegmentMatcherFunc runs matching and detection, recording each source independently.
 // The handler package provides the concrete implementation.
-type SegmentMatcherFunc func(activityID, userID, sportType, subType string, gearID *string, activityDate time.Time)
+type SegmentMatcherFunc func(ctx context.Context, activity *model.Activity) (segments, laps error)
 
 // ActivityFileRefresher refreshes a linked original activity file path after
 // post-processing has populated schema-relevant activity fields.
@@ -236,7 +235,9 @@ func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID s
 	}
 	var demTotals database.TotalsChange
 	keepRecorded := false
+	deadlocks := 0
 	for {
+		demTotals = database.TotalsChange{}
 		var st database.DEMStreamState
 		var totalsErr error
 		err := s.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
@@ -266,12 +267,32 @@ func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID s
 			demTotals = ch
 			return nil
 		})
-		if err != nil && totalsErr != nil && st == database.DEMStreamApplied && ctx.Err() == nil {
-			slog.Warn("postprocess: totals after the elevation model failed; storing the recorded altitude with the elevation model fallback",
-				"activity_id", activityID, "error", totalsErr)
+		if err != nil {
+			// A rolled-back transaction may have modified the in-memory
+			// altitude pointers. Always restart from the parsed recording.
 			for i := range streams {
 				streams[i].AltitudeM = parsed[i]
 			}
+		}
+		// Independent activities may contend when their first writes
+		// create the same stream chunk. Replay only this aborted transaction,
+		// before any post-commit callbacks or rule deliveries.
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "40P01" {
+			if deadlocks >= 3 {
+				return err
+			}
+			delay := (20 * time.Millisecond) << deadlocks
+			deadlocks++
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(delay + rand.N(delay)):
+				continue
+			}
+		}
+		if err != nil && totalsErr != nil && st == database.DEMStreamApplied && ctx.Err() == nil {
+			slog.Warn("postprocess: totals after the elevation model failed; storing the recorded altitude with the elevation model fallback",
+				"activity_id", activityID, "error", totalsErr)
 			keepRecorded = true
 			continue
 		}
@@ -324,14 +345,14 @@ type PostProcessOption int
 
 // ArchivePreviousOriginal archives only the original displaced by this
 // successful upload, while the activity lock is still held.
-const ArchivePreviousOriginal PostProcessOption = iota
+const (
+	ArchivePreviousOriginal PostProcessOption = iota
+	newImport
+	repeatImport
+)
 
-// PostProcess runs all post-insert steps for a newly stored activity:
-//  1. Phase 0 (sequential): original file linkage + Stage 1 Enrichment + ApplyRulesToActivity
-//  2. Phase 1: replace streams and track atomically, then refresh in parallel:
-//     Heatmap, RR-Intervals, Sensors+Devices, Laps, Splits, SplitSummaries,
-//     Lengths, ClimbPro, TimeInZones, Events, Sets, Jumps, HrData, SegmentLaps
-//  3. DeveloperFieldDefs, Workout + Link, Stream-Enrichment, NATS Events, Shadow FS, Segment-Matching
+// PostProcess serializes file linkage, replacement and derived writes through
+// the two rule phases. Only explicit new-import provenance permits delivery.
 func (s *Service) PostProcess(
 	ctx context.Context,
 	userID, activityID string,
@@ -368,13 +389,13 @@ func (s *Service) PostProcess(
 		}
 	}
 
-	// Settle equipment recorded by the assignment trigger before giving up
-	// the activity lock, even if a later import step fails or is cancelled.
+	// Replacement already registered the previous gear. Once identity has
+	// been verified, an early failure must release that registration too.
+	gearStarted := data.ImportPendingHash != ""
+	gearFinished := false
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if err := s.DB.FinishRuleGearImport(cleanup, userID, activityID, false); err != nil {
-			slog.Error("finish gear import", "activity_id", activityID, "error", err)
+		if gearStarted && !gearFinished {
+			s.abortGearImport(ctx, userID, activityID)
 		}
 	}()
 
@@ -390,6 +411,18 @@ func (s *Service) PostProcess(
 				"activity_id", activityID)
 			return fmt.Errorf("postprocess activity %s: %w", activityID, database.ErrEmptyStreamReplacement)
 		}
+	}
+
+	fresh := slices.Contains(options, newImport) && !slices.Contains(options, repeatImport)
+	if err := s.DB.BeginRuleGearImport(ctx, userID, activityID, data.ImportGearID); err != nil {
+		return fmt.Errorf("begin gear import: %w", err)
+	}
+	gearStarted = true
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, data.ImportGearUnavailable && activity.GearID == nil, "gear"); err != nil {
+		return fmt.Errorf("mark gear source: %w", err)
+	}
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, database.ImportRuleSources()...); err != nil {
+		return fmt.Errorf("mark import inputs: %w", err)
 	}
 
 	// Link the original before parallel writers update the same activity
@@ -411,26 +444,14 @@ func (s *Service) PostProcess(
 		}
 	}
 
-	// ── Phase 0 (sequential, MUST run first) ──────────────────────────────
-	// RunStage1 + ApplyRulesToActivity set metadata used by subsequent steps.
-
-	// Run for all activities (GPS and non-GPS): Weather/TimeOfDay/Sunrise have internal GPS guards.
-	// Non-GPS activities still benefit from TRIMP, Intensity, EF, VI etc.
-	// skipStreamEnrichment=true: activity_streams is written in Phase 1 (InsertStreams).
-	// RunStreamEnrichment is called explicitly in Phase 2 after g.Wait().
-	// skipGeo=true: activity_tracks is written in Phase 1 (InsertTrack).
-	// RunImportGeo is called explicitly in Phase 2 after g.Wait().
-	enrichment.RunStage1(ctx, s.DB, userID, activityID, data, true, true, s.graphReader(), true, s.Stage1Deps)
-
-	if allRules, err := s.DB.ListRules(ctx, userID); err == nil {
-		if rulesErr := automation.ApplyRulesToActivity(ctx, s.DB, activityID, userID, allRules, "on_import"); rulesErr != nil {
-			if errors.Is(rulesErr, automation.ErrRulesEnginePaused) {
-				slog.Warn("postprocess: on_import rules skipped because rules engine is paused", "activity_id", activityID, "error", rulesErr)
-			} else {
-				slog.Warn("postprocess: on_import rules failed", "activity_id", activityID, "error", rulesErr)
-			}
-		}
+	// Scalar preparation must not start a competing weather writer.
+	scalar := *data
+	scalar.IsVirtual, scalar.IsElectric, scalar.IsIndoor = activity.IsVirtual, activity.IsElectric, activity.IsIndoor
+	scalar.SportType, scalar.SubType = activity.SportType, ""
+	if activity.SubType != nil {
+		scalar.SubType = *activity.SubType
 	}
+	stageErr := enrichment.RunImportStage1(ctx, s.DB, userID, activityID, &scalar, s.Stage1Deps)
 
 	// Only clear dependent rows after the stream, track and privacy mask
 	// have all committed. A failed track insert preserves the previous data.
@@ -442,33 +463,10 @@ func (s *Service) PostProcess(
 	}
 
 	g, gCtx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		// Weather stream refinement (background, non-blocking)
-		if enrichment.NeedsStreamRefinement(data.HasGPS, data.MinElevationM, data.MaxElevationM, data.ElapsedTimeS) {
-			go s.runWeatherStreamRefinement(activityID, userID, data)
-		}
-
-		if err := s.DB.DeleteHeatmapData(gCtx, activityID); err != nil {
-			return fmt.Errorf("clear heatmap data: %w", err)
-		}
-		if err := s.DB.DeleteSegmentEffortsByActivity(gCtx, activityID); err != nil {
-			return fmt.Errorf("clear segment efforts: %w", err)
-		}
-		// Heatmap (best-effort, logged only; skip for heatmap-excluded and group-secondary activities)
-		if len(data.TrackPoints) >= 2 && !activity.ExcludeFromHeatmap && !activity.IsGroupSecondary {
-			var subTypePtr *string
-			if data.SubType != "" {
-				subTypePtr = &data.SubType
-			}
-			interval, _ := s.DB.GetUserHeatmapInterval(gCtx, userID)
-			if err := s.DB.InsertHeatmapData(gCtx, userID, activityID, data.SportType, subTypePtr, data.StartedAt, interval); err != nil {
-				slog.Error("insert heatmap data failed", "error", err)
-			}
-			s.DB.InvalidateTerraIncognitaCache(gCtx, userID)
-		}
-
-		return nil
-	})
+	sensorsOK := true
+	// A previous recorder without verifiable file provenance must remain
+	// linked but unavailable to rules until a file establishes its identity.
+	recorderOK := activity.RecordingDeviceID == nil && data.RecordingDevice == nil
 
 	// Independent inserts (all best-effort, logged only)
 	g.Go(func() error {
@@ -482,6 +480,7 @@ func (s *Service) PostProcess(
 
 	g.Go(func() error {
 		if err := s.DB.InsertSensors(gCtx, activityID, data.Sensors); err != nil {
+			sensorsOK = false
 			slog.Error("insert sensors failed", "error", err)
 		}
 		// Register Recording Device
@@ -494,29 +493,37 @@ func (s *Service) PostProcess(
 			} else if deviceID != "" {
 				if err := s.DB.SetRecordingDeviceID(gCtx, activityID, deviceID); err != nil {
 					slog.Error("set recording device id failed", "activity", activityID, "error", err)
+				} else {
+					recorderOK = true
 				}
 			}
 		}
 		// Register Sensor Devices
 		for _, sensor := range data.Sensors {
 			if sensor.DeviceUpsert == nil {
+				sensorsOK = false
 				continue
 			}
 			sensor.DeviceUpsert.UserID = userID
 			sensor.DeviceUpsert.SeenAt = data.StartedAt
 			deviceID, err := s.DB.UpsertHWDevice(gCtx, *sensor.DeviceUpsert)
 			if err != nil {
+				sensorsOK = false
 				slog.Error("upsert sensor device failed", "activity", activityID, "error", err)
 				continue
 			}
-			if deviceID != "" {
+			if deviceID == "" {
+				sensorsOK = false
+			} else {
 				if err := s.DB.SetSensorDeviceID(gCtx, activityID, sensor, deviceID); err != nil {
+					sensorsOK = false
 					slog.Error("set sensor device id failed", "activity", activityID, "error", err)
 				}
 			}
 		}
 		// Register Developer App Sensors
 		if err := s.DB.InsertDeveloperApps(gCtx, activityID, data.DeveloperApps); err != nil {
+			sensorsOK = false
 			slog.Error("insert developer apps failed", "activity", activityID, "error", err)
 		}
 		for _, app := range data.DeveloperApps {
@@ -527,11 +534,15 @@ func (s *Service) PostProcess(
 				SeenAt:      data.StartedAt,
 			})
 			if err != nil {
+				sensorsOK = false
 				slog.Error("upsert developer app device failed", "activity", activityID, "error", err)
 				continue
 			}
-			if deviceID != "" {
+			if deviceID == "" {
+				sensorsOK = false
+			} else {
 				if err := s.DB.SetDeveloperAppDeviceID(gCtx, activityID, app.ApplicationID, deviceID); err != nil {
+					sensorsOK = false
 					slog.Error("set developer app device id failed", "activity", activityID, "error", err)
 				}
 			}
@@ -683,89 +694,41 @@ func (s *Service) PostProcess(
 	// derived result on the effective stream, so neither call enqueues the
 	// stream-only recompute (DerivedFollows).
 	if err := s.applyImportedTotals(ctx, activityID, data); err != nil {
-		slog.Warn("postprocess: apply activity totals failed (non-fatal)", "activity_id", activityID, "error", err)
+		return fmt.Errorf("apply imported totals: %w", err)
+	}
+	ready := []string{"totals"}
+	if stageErr == nil {
+		ready = append(ready, "stage1", "light")
+	} else {
+		slog.Warn("import scalar enrichment failed", "activity_id", activityID, "error", stageErr)
+	}
+	if sensorsOK {
+		ready = append(ready, "sensors")
+	}
+	if recorderOK {
+		ready = append(ready, "recorder")
+	}
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, ready...); err != nil {
+		return err
 	}
 
-	// Stream-Enrichment runs AFTER InsertStreams (Phase 1) to avoid race condition
-	// where activity_streams is still empty.
-	if data.HasGPS {
-		var streamSettings enrichment.StreamEnrichmentSettings
-		if s, err := s.DB.GetEnrichmentSettings(ctx, userID); err != nil {
-			slog.Warn("postprocess: could not load enrichment settings for stream enrichment", "user_id", userID, "error", err)
-			streamSettings = enrichment.AllStreamEnabled()
-		} else {
-			streamSettings = enrichment.StreamSettingsFromModel(s)
-		}
-		streamSettings.DerivedFollows = true
-		if err := enrichment.RunStreamEnrichment(ctx, s.DB, userID, activityID, streamSettings); err != nil {
-			slog.Warn("postprocess: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
-		}
+	activity, err = s.processRulePhases(ctx, userID, activityID, data, fresh)
+	if err != nil {
+		return fmt.Errorf("postprocess rules: %w", err)
 	}
-
-	// Geo queries read activity_tracks.track_full after InsertTrack.
-	if data.HasGPS {
-		enrichment.RunImportGeo(ctx, s.DB, userID, activityID, data.SportType, data.IsVirtual, s.graphReader())
-	}
-	if err := s.DB.RefreshActivityVisitedCountries(ctx, activityID); err != nil {
-		slog.Warn("postprocess: refresh visited countries failed", "activity_id", activityID, "error", err)
-	}
-
-	if err := enrichment.RunAutoTitle(ctx, s.DB, userID, activityID); err != nil {
-		slog.Warn("postprocess: auto title failed (non-fatal)", "activity_id", activityID, "error", err)
-	}
-
-	// Trigger on_enrichment_complete rules after all synchronous enrichment steps finish.
-	if allRules, err := s.DB.ListRules(ctx, userID); err == nil {
-		if rulesErr := automation.ApplyRulesToActivity(ctx, s.DB, activityID, userID, allRules, "on_enrichment_complete"); rulesErr != nil {
-			if errors.Is(rulesErr, automation.ErrRulesEnginePaused) {
-				slog.Warn("on_enrichment_complete rules skipped because rules engine is paused", "activity_id", activityID, "error", rulesErr)
-			} else {
-				slog.Warn("on_enrichment_complete rules failed", "activity_id", activityID, "error", rulesErr)
-			}
-		}
-	}
-
-	if freshActivity, err := s.DB.GetActivity(ctx, activityID); err == nil && freshActivity != nil {
-		activity = freshActivity
-	} else if err != nil {
-		slog.Warn("postprocess: refresh activity snapshot failed before sidecar write", "activity_id", activityID, "error", err)
-	}
-
-	// Compute TSS immediately after import so computed_tss is populated
-	// without requiring a manual recompute. Runs after InsertStreams (Phase 1)
-	// so power/HR/speed streams are available for stream-based TSS methods.
-	if s.PMC != nil {
-		sport := data.FitSportID
-		sub := data.FitSubSportID
-		var avgPower, avgHR, distM *float64
-		if data.AvgPowerW > 0 {
-			v := data.AvgPowerW
-			avgPower = &v
-		}
-		if data.AvgHeartRate > 0 {
-			v := data.AvgHeartRate
-			avgHR = &v
-		}
-		// Distance and moving time are the effective totals of the
-		// refreshed snapshot (ApplyActivityTotals above).
-		movingS := 0
-		if activity.MovingTimeS != nil {
-			movingS = *activity.MovingTimeS
-		}
-		if activity.DistanceM != nil && *activity.DistanceM > 0 {
-			v := *activity.DistanceM
-			distM = &v
-		}
-		if err := s.PMC.ComputeActivityTSS(ctx, userID, activityID,
-			sport, sub, movingS, avgPower, avgHR, distM, data.StartedAt); err != nil {
-			slog.Warn("postprocess: ComputeActivityTSS failed (non-fatal)", "activity_id", activityID, "error", err)
-		}
+	if err := s.DB.RebuildRuleActivityHeatmap(ctx, activity); err != nil {
+		return fmt.Errorf("import heatmap: %w", err)
 	}
 
 	// Best Efforts + Running Form share a single stream load.
 	// Running Form is valid for canonical running subtypes, including trail,
 	// indoor, track, and virtual runs when the imported stream carries running dynamics.
-	isRunning := data.SportType == "running"
+	isRunning := activity.SportType == "running"
+	if !isRunning {
+		if err := s.DB.UpdateRunningForm(ctx, activityID, nil, nil, nil, nil, nil, nil); err != nil {
+			return fmt.Errorf("clear running form: %w", err)
+		}
+	}
 	if s.BestEfforts != nil || isRunning {
 		// Effective per-point distance (best efforts); running form reads no
 		// governed column and shares the load.
@@ -810,8 +773,8 @@ func (s *Service) PostProcess(
 		evt := event.ActivityUploadedEvent{
 			ActivityID: activityID,
 			UserID:     userID,
-			SportType:  data.SportType,
-			HasGPS:     data.HasGPS,
+			SportType:  activity.SportType,
+			HasGPS:     activity.HasGPS,
 		}
 		if err := s.ActivityUploadedPublisher.PublishActivityUploaded(evt); err != nil {
 			slog.Error("event publish failed", "error", err)
@@ -821,19 +784,6 @@ func (s *Service) PostProcess(
 		if err := s.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
 			slog.Warn("analytics invalidate failed", "user_id", userID, "error", err)
 		}
-	}
-
-	// Segment matching + lap detection (non-blocking background goroutine)
-	if data.HasGPS && s.SegmentMatcher != nil {
-		var gearIDPtr *string
-		if activity.GearID != nil {
-			gearIDPtr = activity.GearID
-		}
-		sportType := data.SportType
-		subType := data.SubType
-		startedAt := activity.StartedAt
-		matcher := s.SegmentMatcher
-		go matcher(activityID, userID, sportType, subType, gearIDPtr, startedAt)
 	}
 
 	// Write .meta v3 companion sidecar (backup/restore without DB).
@@ -849,7 +799,7 @@ func (s *Service) PostProcess(
 
 	slog.Info("activity post-processed",
 		"id", activityID,
-		"sport", data.SportType,
+		"sport", activity.SportType,
 		"format", format,
 		"streams", len(data.Streams),
 		"sensors", len(data.Sensors),
@@ -869,6 +819,10 @@ func (s *Service) PostProcess(
 			return fmt.Errorf("finish activity import: %w", err)
 		}
 	}
+	if err := s.DB.FinishRuleGearImport(ctx, userID, activityID, fresh); err != nil {
+		return fmt.Errorf("complete gear import: %w", err)
+	}
+	gearFinished = true
 	if replacedFileID != "" {
 		if err := s.ShadowFS.Archive(ctx, userID, replacedFileID, fileID); err != nil {
 			slog.Warn("archive old activity file failed", "error", err)
@@ -899,17 +853,6 @@ func (s *Service) writeMetaCompanionAndRefreshActivityFile(
 	writeMeta(ctx, userID, activityID, effectiveFileID, data, activity)
 	if s.ActivityFileRefresher != nil {
 		s.ActivityFileRefresher(ctx, userID, activityID, effectiveFileID)
-	}
-}
-
-// runWeatherStreamRefinement re-fetches weather with summit/midpoint GPS after streams are inserted.
-// Runs as a fire-and-forget goroutine with its own background context.
-func (s *Service) runWeatherStreamRefinement(activityID, userID string, data *model.ActivityData) {
-	ctx2, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	if err := enrichment.RefreshImportWeather(ctx2, s.DB, userID, activityID, data, s.Stage1Deps); err != nil {
-		slog.Warn("stream weather refinement failed", "activity_id", activityID, "error", err)
 	}
 }
 
@@ -1049,12 +992,26 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return result, nil
 		}
 	}
+	// The platform setters use COALESCE. An already known identifier is
+	// not a metadata change and must not turn a skip into a gear update.
+	if existing.GarminActivityID != nil {
+		meta.GarminActivityID = 0
+	}
+	if existing.StravaActivityID != nil {
+		meta.StravaActivityID = 0
+	}
+	if existing.KomootTourID != nil {
+		meta.KomootTourID = 0
+	}
 	if pending := existing.ImportPendingHash; pending != nil {
 		if *pending != data.FileHash {
 			return nil, fmt.Errorf("a different recording is awaiting completion")
 		}
 		result.ResumeStorage = existing.FileID == nil && meta.ParentID == ""
 		if meta.ConflictStrategy != StrategyReplaceAll {
+			if err := s.DB.RenewRuleGearHandoff(ctx, userID, id, *pending); err != nil {
+				return nil, fmt.Errorf("resume gear handoff: %w", err)
+			}
 			data.ImportPendingHash = *pending
 			result.Status, result.PostProcessRequired = "enriched", true
 			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, id, meta)
@@ -1077,30 +1034,52 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	}
 	switch meta.ConflictStrategy {
 	case StrategySkip:
-		return result, nil
+		return s.finishMetadataImport(ctx, userID, result, data.ImportGearID)
 	case StrategyReplaceAll:
 		result.Status = "replaced"
 	default:
-		count, err := EnrichActivity(ctx, s.DB, id, existing, data)
-		if err != nil {
-			return nil, fmt.Errorf("enrich duplicate: %w", err)
-		}
-		if count > 0 {
-			result.Status = "enriched"
-		}
 		richness, err := s.compareStreamRichness(ctx, data, id)
 		if err != nil {
 			return nil, fmt.Errorf("compare stream richness: %w", err)
 		}
 		if richness <= 0 {
-			return result, nil
+			count, err := EnrichActivity(ctx, s.DB, id, existing, data)
+			if err != nil {
+				return nil, fmt.Errorf("enrich duplicate: %w", err)
+			}
+			if count > 0 {
+				result.Status = "enriched"
+			}
+
+			return s.finishMetadataImport(ctx, userID, result, data.ImportGearID)
 		}
 		result.Status = "enriched"
 	}
-	if err := ReplaceActivity(ctx, s.DB, id, data); err != nil {
+	if err := s.replaceActivityLocked(ctx, existing, data); err != nil {
 		return nil, fmt.Errorf("replace activity %s: %w", id, err)
 	}
 	result.PostProcessRequired = true
+	return result, nil
+}
+
+// finishMetadataImport runs under the duplicate's activity lock. An actual
+// metadata enrichment may bring a primary assignment without a new stream.
+// Keep user assignments and refresh both items without delivering gear rules.
+func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, gearID string) (*ActivityResult, error) {
+	if gearID == "" || result.Status != "enriched" {
+		return result, nil
+	}
+	if err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, gearID); err != nil {
+		return nil, fmt.Errorf("assign metadata gear: %w", err)
+	}
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, result.ActivityID, false, "gear"); err != nil {
+		s.abortGearImport(ctx, userID, result.ActivityID)
+		return nil, fmt.Errorf("mark metadata gear available: %w", err)
+	}
+	if err := s.DB.FinishRuleGearImport(ctx, userID, result.ActivityID, false); err != nil {
+		s.abortGearImport(ctx, userID, result.ActivityID)
+		return nil, fmt.Errorf("refresh metadata gear: %w", err)
+	}
 	return result, nil
 }
 

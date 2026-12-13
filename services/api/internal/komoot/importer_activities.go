@@ -262,7 +262,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		}
 
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
-			if postErr := p.ImportService.PostProcess(ctx, p.UserID, actResult.ActivityID, data, "", format, fmt.Sprintf("%d.%s", tour.ID, format)); postErr != nil {
+			if postErr := p.ImportService.PostProcess(ctx, p.UserID, actResult.ActivityID, data, "", format, fmt.Sprintf("%d.%s", tour.ID, format), actResult.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
 				continue
@@ -315,7 +315,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		}
 
 		// PostProcess handles file info, streams, track, heatmap, laps, segment matching, Stage 1 etc.
-		if err := p.ImportService.PostProcess(ctx, p.UserID, activityID, data, fileID, format, fmt.Sprintf("%d.%s", tour.ID, format)); err != nil {
+		if err := p.ImportService.PostProcess(ctx, p.UserID, activityID, data, fileID, format, fmt.Sprintf("%d.%s", tour.ID, format), actResult.Origin()); err != nil {
 			tracker.Error(ctx, err)
 			result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, err))
 			continue

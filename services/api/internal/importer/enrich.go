@@ -56,36 +56,6 @@ func buildEnrichFields(existing *model.Activity, newData *model.ActivityData) ma
 	return fields
 }
 
-// buildReplaceFields returns the fields ReplaceActivity may overwrite.
-// Parser snapshots are updated on import, while manual sport decisions keep
-// their effective tuple and modifiers. The governed totals are not part of
-// the map; ReplaceActivity stores them through ApplyActivityTotals.
-func buildReplaceFields(existing *model.Activity, newData *model.ActivityData) map[string]any {
-	fields := map[string]any{
-		"avg_heart_rate":    newData.AvgHeartRate,
-		"max_heart_rate":    newData.MaxHeartRate,
-		"avg_power_w":       newData.AvgPowerW,
-		"max_power_w":       newData.MaxPowerW,
-		"avg_cadence":       newData.AvgCadence,
-		"avg_temperature_c": newData.AvgTemperatureC,
-		"max_elevation_m":   newData.MaxElevationM,
-		"min_elevation_m":   newData.MinElevationM,
-		"tss":               newData.TSS,
-		"parsed_sport_type": newData.SportType,
-		"parsed_sub_type":   nilIfEmptySportField(newData.SubType),
-	}
-
-	if existing == nil || !existing.SportTypeIsManual {
-		fields["sport_type"] = newData.SportType
-		fields["sub_type"] = nilIfEmptySportField(newData.SubType)
-		fields["is_indoor"] = newData.IsIndoor
-		fields["is_electric"] = newData.IsElectric
-		fields["is_virtual"] = newData.IsVirtual
-		fields["exclude_from_heatmap"] = newData.IsVirtual
-	}
-	return fields
-}
-
 func duplicateSportUpdateFields(existing *model.Activity, newData *model.ActivityData) map[string]any {
 	fields := map[string]any{}
 	if existing == nil || newData == nil || newData.SportType == "" {
@@ -184,14 +154,18 @@ func EnrichActivity(ctx context.Context, db *database.DB, existingID string, exi
 	return len(fields) + len(directFields) + len(ch.Metrics), nil
 }
 
-// ReplaceActivity überschreibt alle Felder einer Aktivität mit neuen Daten.
-// The governed totals are stored as new file values without a check: the
-// streams are replaced afterwards (PostProcess), which re-evaluates. A
-// different file drops automatic decisions; user decisions stay.
+// ReplaceActivity prepares a replacement for PostProcess. Callers already
+// holding the activity lock use replaceActivityLocked directly.
 func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, newData *model.ActivityData) error {
 	if newData == nil {
 		return nil
 	}
+	s := &Service{DB: db}
+	unlock, err := s.acquirePostProcessLocks(ctx, existingID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	existing, err := db.GetActivity(ctx, existingID)
 	if err != nil {
 		return err
@@ -199,28 +173,19 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if existing == nil {
 		return fmt.Errorf("activity no longer exists")
 	}
-	if err := db.UpdateEnrichmentFields(ctx, existingID, buildReplaceFields(existing, newData)); err != nil {
+	return s.replaceActivityLocked(ctx, existing, newData)
+}
+
+func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData) error {
+	// Register before changing even the elapsed time. Writing the pending
+	// file identity opens a bounded handoff until PostProcess takes the
+	// activity lock, assigns the imported gear and completes the refresh.
+	if err := s.DB.BeginRuleGearImport(ctx, existing.UserID, existing.ID, ""); err != nil {
+		return fmt.Errorf("begin replacement gear import: %w", err)
+	}
+	if err := s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data)); err != nil {
+		s.abortGearImport(ctx, existing.UserID, existing.ID)
 		return err
-	}
-	// The activity now stands for the new file: later re-imports compare
-	// against its hash (duplicate detection, isDifferentFile).
-	if err := db.SetReplacedFileIdentity(ctx, existingID, newData.FileHash, newData.FileFormat, newData.OriginalName); err != nil {
-		return err
-	}
-	newData.ImportPendingHash = newData.FileHash
-	// The stored format may still describe the previously stored original
-	// until post-processing links the new one, so the default origins of
-	// the new values follow the replacing file's own format.
-	file := FileTotals(newData)
-	if newData.FileFormat != "" {
-		file.Origins = file.Origins.OrDefault(newData.FileFormat, false)
-	}
-	if _, err := db.ApplyActivityTotals(ctx, existingID, database.TotalsOptions{
-		File:         file,
-		ReplacedFile: isDifferentFile(existing, newData),
-		SkipCheck:    true,
-	}); err != nil {
-		return fmt.Errorf("apply activity totals: %w", err)
 	}
 	return nil
 }

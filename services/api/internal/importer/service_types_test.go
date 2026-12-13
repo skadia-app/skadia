@@ -39,3 +39,21 @@ func TestActivityResultShouldPostProcessIsExplicit(t *testing.T) {
 		})
 	}
 }
+
+func TestImportOriginRequiresNewActivity(t *testing.T) {
+	for _, tc := range []struct {
+		result *ActivityResult
+		fresh  bool
+	}{
+		{nil, false}, {&ActivityResult{}, false},
+		{&ActivityResult{Status: "created", PostProcessRequired: true}, true},
+		{&ActivityResult{Status: "created", PostProcessRequired: true, ResumeStorage: true}, false},
+		{&ActivityResult{Status: "replaced", PostProcessRequired: true}, false},
+		{&ActivityResult{Status: "enriched", PostProcessRequired: true}, false},
+		{&ActivityResult{Status: "skipped"}, false},
+	} {
+		if got := tc.result.Origin() == newImport; got != tc.fresh {
+			t.Errorf("result %+v fresh=%v want %v", tc.result, got, tc.fresh)
+		}
+	}
+}
