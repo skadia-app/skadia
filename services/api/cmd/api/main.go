@@ -1168,6 +1168,7 @@ func main() {
 	h.GeodataReloader = geo.reloader
 	shutdown.Go("geodata-reloader", geo.reloader.Run)
 
+	db.GearWebhook = automation.EnqueueGearWebhook
 	// Wire SegmentMatcher callback: runs segment matching + lap detection in
 	// the background goroutine, reusing the existing handler-package functions.
 	importSvc.SegmentMatcher = func(activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) {

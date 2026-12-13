@@ -368,6 +368,16 @@ func (s *Service) PostProcess(
 		}
 	}
 
+	// Settle equipment recorded by the assignment trigger before giving up
+	// the activity lock, even if a later import step fails or is cancelled.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := s.DB.FinishRuleGearImport(cleanup, userID, activityID, false); err != nil {
+			slog.Error("finish gear import", "activity_id", activityID, "error", err)
+		}
+	}()
+
 	// Guard against wiping child tables / stored streams when an incoming
 	// replacement carries no stream points for an activity that already has streams.
 	if len(data.Streams) == 0 {

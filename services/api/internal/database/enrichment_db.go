@@ -1176,12 +1176,6 @@ func (db *DB) recomputeLiftStatsTx(
 
 func (db *DB) afterLiftStatsCommit(ctx context.Context, userID, activityID string, gearIDs []string) {
 	if len(gearIDs) > 0 {
-		if err := db.EvaluateGearUsageRulesForGear(ctx, gearIDs); err != nil {
-			slog.Warn("evaluate gear usage rules",
-				"activity_id", activityID,
-				"user_id", userID,
-				"error", err)
-		}
 		slog.Debug("recomputeLiftStats: refreshed gear usage",
 			"activity_id", activityID,
 			"user_id", userID,

@@ -16,6 +16,8 @@ import (
 )
 
 type DB struct {
+	// GearWebhook is installed at startup and invoked only after commit.
+	GearWebhook   func(userID, ruleID, name, gearID, url string) bool
 	Pool          *pgxpool.Pool
 	ReadonlyPool  *pgxpool.Pool
 	terraInflight singleflight.Group // deduplicates concurrent terra incognita computations per user

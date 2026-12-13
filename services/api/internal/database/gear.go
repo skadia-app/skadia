@@ -3,8 +3,7 @@ package database
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2792,29 +2791,31 @@ func (db *DB) listImpactedChainRotationMemberIDsForGearOwnerVerifiedOn(ctx conte
 	return ids, rows.Err()
 }
 
-// RefreshGearAndDependentUsageStatsOwnerVerified refreshes gear-level totals
-// plus the totals of every active component and every impacted chain-rotation
-// member tied to that gear. After updating counters it invokes gear-lifecycle
-// rule evaluation for the gear; rule errors are logged and do not abort the
-// refresh.
-//
-// Call this whenever an activity_gear_assignments row or an activity metric
-// (distance/time/elevation) changes.
-//
-// The caller MUST verify ownership of gearID via VerifyGearOwnership
-// (or via an upstream RLS-scoped query) before invoking this function.
-// This function trusts the caller — it does not re-check user_id ownership.
+// RefreshGearAndDependentUsageStatsOwnerVerified maintains totals without delivery.
 func (db *DB) RefreshGearAndDependentUsageStatsOwnerVerified(ctx context.Context, gearID string) error {
-	if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, db.Pool, gearID); err != nil {
+	var owner string
+	if err := db.Pool.QueryRow(ctx, "SELECT user_id::text FROM gear WHERE id=$1", gearID).Scan(&owner); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return err
 	}
-	if err := db.EvaluateGearUsageRulesForGear(ctx, []string{gearID}); err != nil {
-		slog.Warn("evaluate gear usage rules", "gear_id", gearID, "error", err)
-	}
-	return nil
+	return db.refreshUsage(ctx, owner, "", []string{gearID}, false)
 }
 
 func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearID string) error {
+	// Re-read pending registrations after acquiring the gear lock.
+	var locked string
+	if err := q.QueryRow(ctx, "SELECT id FROM gear WHERE id=$1 FOR UPDATE", gearID).Scan(&locked); err != nil {
+		return err
+	}
+	var pending bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activities a JOIN gear g ON a.user_id=g.user_id WHERE g.id=$1 AND cardinality(a.rule_pending_gear_ids)>0 AND g.id=ANY(a.rule_pending_gear_ids))`, gearID).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return nil
+	}
 	if err := db.updateGearStatsOwnerVerifiedOn(ctx, q, gearID); err != nil {
 		return err
 	}
@@ -2862,148 +2863,17 @@ func (db *DB) RefreshGearUsageForActivityMetricChange(ctx context.Context, activ
 		if err := rows.Scan(&gearID); err != nil {
 			return nil, err
 		}
-		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
-			return nil, err
-		}
 		impacted = append(impacted, gearID)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if len(impacted) > 0 {
-		if err := db.EvaluateGearUsageRulesForGear(ctx, impacted); err != nil {
-			slog.Warn("evaluate gear usage rules", "activity_id", activityID, "user_id", userID, "error", err)
+		if err := db.refreshUsage(ctx, userID, "", impacted, false); err != nil {
+			return nil, err
 		}
 	}
 	return impacted, nil
-}
-
-// EvaluateGearUsageRulesForGear evaluates all active on_gear_usage_update rules
-// for the owners of the given gear IDs. For each matching (rule, gear) pair it
-// upserts a row in gear_rule_action_state and increments times_applied when the
-// rule body has changed since the last match.
-func (db *DB) EvaluateGearUsageRulesForGear(ctx context.Context, gearIDs []string) error {
-	if len(gearIDs) == 0 {
-		return nil
-	}
-	rows, err := db.Pool.Query(ctx, `
-		SELECT id::text, user_id::text, total_distance_m, total_moving_time_s, total_time_s,
-		       total_elevation_gain_m, total_elevation_loss_m, total_activities
-		FROM gear
-		WHERE id = ANY($1::uuid[]) AND is_retired = false`, gearIDs)
-	if err != nil {
-		return fmt.Errorf("list gear usage rule candidates: %w", err)
-	}
-	defer rows.Close()
-
-	type candidate struct {
-		userID  string
-		gearID  string
-		gearMap map[string]any
-	}
-	var candidates []candidate
-	userIDs := map[string]bool{}
-	for rows.Next() {
-		var c candidate
-		var totalDistance, totalGain, totalLoss float64
-		var totalMoving, totalTime, totalActivities int
-		if err := rows.Scan(&c.gearID, &c.userID, &totalDistance, &totalMoving, &totalTime, &totalGain, &totalLoss, &totalActivities); err != nil {
-			return fmt.Errorf("scan gear usage rule candidate: %w", err)
-		}
-		c.gearMap = map[string]any{
-			"gear_id":                     c.gearID,
-			"gear_total_distance_m":       totalDistance,
-			"gear_total_moving_time_s":    totalMoving,
-			"gear_total_time_s":           totalTime,
-			"gear_total_elevation_gain_m": totalGain,
-			"gear_total_elevation_loss_m": totalLoss,
-			"gear_total_activities":       totalActivities,
-		}
-		candidates = append(candidates, c)
-		userIDs[c.userID] = true
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("list gear usage rule candidates: %w", err)
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	for userID := range userIDs {
-		rulesForUser, err := db.ListRules(ctx, userID)
-		if err != nil {
-			return err
-		}
-		for _, rule := range rulesForUser {
-			if !rule.IsActive || rule.TriggerEvent != "on_gear_usage_update" {
-				continue
-			}
-			matched := 0
-			for _, c := range candidates {
-				if c.userID != userID || !evaluateGearUsageRuleMap(rule, c.gearMap) {
-					continue
-				}
-				signature := gearUsageRuleSignature(rule)
-				changed, err := db.recordGearRuleActionState(ctx, userID, rule.ID, c.gearID, signature)
-				if err != nil {
-					return err
-				}
-				if changed {
-					if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
-						return err
-					}
-				}
-				matched++
-			}
-			if matched > 0 {
-				if err := db.SetRuleEvaluation(ctx, rule.ID, userID, &matched); err != nil {
-					return fmt.Errorf("update gear usage rule stats: %w", err)
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func evaluateGearUsageRuleMap(rule model.AutomationRule, gearMap map[string]any) bool {
-	if len(rule.ConditionGroups) > 0 && string(rule.ConditionGroups) != "null" {
-		var groups []rules.ConditionGroup
-		if err := json.Unmarshal(rule.ConditionGroups, &groups); err == nil && len(groups) > 0 {
-			return rules.EvaluateGroups(groups, gearMap)
-		}
-	}
-	if len(rule.Conditions) > 0 && string(rule.Conditions) != "null" {
-		var conditions []rules.Condition
-		if err := json.Unmarshal(rule.Conditions, &conditions); err == nil && len(conditions) > 0 {
-			return rules.Evaluate(conditions, gearMap)
-		}
-	}
-	return false
-}
-
-func gearUsageRuleSignature(rule model.AutomationRule) string {
-	raw, _ := json.Marshal([]json.RawMessage{rule.Conditions, rule.ConditionGroups, rule.Actions})
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
-func (db *DB) recordGearRuleActionState(ctx context.Context, userID, ruleID, gearID, signature string) (bool, error) {
-	var changed bool
-	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO gear_rule_action_state (user_id, rule_id, gear_id, last_signature)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (rule_id, gear_id)
-		DO UPDATE SET last_matched_at = NOW(), last_signature = EXCLUDED.last_signature
-		WHERE gear_rule_action_state.last_signature IS DISTINCT FROM EXCLUDED.last_signature
-		RETURNING true`,
-		userID, ruleID, gearID, signature,
-	).Scan(&changed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("record gear rule action state: %w", err)
-	}
-	return changed, nil
 }
 
 // SetPrimaryGearForActivityTx upserts the primary activity_gear_assignments row
@@ -3753,7 +3623,7 @@ func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field str
 		if !ok {
 			return fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
 		}
-		return db.applyRuleGearChange(ctx, userID, activityID, gearID)
+		return db.applyRuleGearChange(ctx, userID, activityID, gearID, false)
 	case "notify":
 		// Handled upstream in ApplyRulesToActivity (requires userID).
 		// ApplyRuleChange is intentionally not called for this field; this case
@@ -3878,7 +3748,7 @@ func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityI
 // belong to userID.
 func ruleSportTypeIsManual(ctx context.Context, tx pgx.Tx, userID, activityID string) (isManual, found bool, err error) {
 	err = tx.QueryRow(ctx,
-		`SELECT COALESCE(sport_type_is_manual, false) FROM activities WHERE id = $1 AND user_id = $2`,
+		`SELECT COALESCE(sport_type_is_manual, false) OR (sport_type='multisport' AND parent_id IS NULL) FROM activities WHERE id = $1 AND user_id = $2`,
 		activityID, userID,
 	).Scan(&isManual)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -4003,13 +3873,22 @@ func (db *DB) ActivityHasManualTag(ctx context.Context, userID, activityID, tagI
 // applyRuleGearChange sets or clears the rule-driven primary gear. Manual
 // (source = 'user') assignments are never overwritten. Usage stats are
 // refreshed after commit so the pool sees the committed assignment.
-func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string) error {
+func (db *DB) ApplyImportGearChange(ctx context.Context, userID, activityID, gearID string) error {
+	return db.applyRuleGearChange(ctx, userID, activityID, gearID, true)
+}
+
+func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string, importing bool) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("gear_id rule change: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if importing {
+		if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
+			return err
+		}
+	}
 	var changed bool
 	var oldGearID string
 	if gearID == "" {
@@ -4023,20 +3902,10 @@ func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearI
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("gear_id rule change: commit: %w", err)
 	}
-	if !changed {
+	if !changed || importing {
 		return nil
 	}
-	if gearID != "" {
-		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
-			slog.Warn("rule gear change: refresh new gear stats", "activity_id", activityID, "gear_id", gearID, "error", err)
-		}
-	}
-	if oldGearID != "" && oldGearID != gearID {
-		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, oldGearID); err != nil {
-			slog.Warn("rule gear change: refresh previous gear stats", "activity_id", activityID, "gear_id", oldGearID, "error", err)
-		}
-	}
-	return nil
+	return db.refreshUsage(ctx, userID, "", []string{gearID, oldGearID}, false)
 }
 
 // --- Bike Setups ---
@@ -4691,9 +4560,6 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 
 	if err := tx.Commit(ctx); err != nil {
 		return err
-	}
-	if err := db.EvaluateGearUsageRulesForGear(ctx, []string{primaryID}); err != nil {
-		slog.Warn("evaluate gear usage rules", "gear_id", primaryID, "error", err)
 	}
 	return nil
 }

@@ -478,11 +478,8 @@ func executeBatchSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, 
 	if len(in.Selection) > 0 && string(in.Selection) != "null" && string(in.Selection) != "{}" {
 		return nil, fmt.Errorf("UNSAFE_SELECTION: ExecuteWrite rejects unresolved activity selections")
 	}
-	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
-		return nil, err
-	}
 	seen := make(map[string]struct{}, len(in.ActivityIDs))
-	for _, activityID := range in.ActivityIDs {
+	for i, activityID := range in.ActivityIDs {
 		activityID = strings.TrimSpace(activityID)
 		if activityID == "" {
 			return nil, fmt.Errorf("INVALID_ARGUMENT")
@@ -491,14 +488,10 @@ func executeBatchSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, 
 			return nil, fmt.Errorf("INVALID_ARGUMENT: duplicate activity_id")
 		}
 		seen[activityID] = struct{}{}
-		if err := requireOwnedActivity(ctx, deps, activityID, userID); err != nil {
-			return nil, err
-		}
+		in.ActivityIDs[i] = activityID
 	}
-	for activityID := range seen {
-		if err := database.SetPrimaryGearForActivityTx(ctx, deps.Tx, activityID, in.GearID, "user"); err != nil {
-			return nil, err
-		}
+	if err := assignPrimaryGear(ctx, deps, userID, in.GearID, in.ActivityIDs); err != nil {
+		return nil, err
 	}
 	return map[string]any{"affected_count": len(seen), "gear_id": in.GearID, "role_key": in.RoleKey, "status": "ok"}, nil
 }
