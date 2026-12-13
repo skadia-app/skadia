@@ -8,6 +8,7 @@ import {
   applySingleRule,
   dryRunAllRules,
   dryRunSingleRule,
+  setGearDelivery,
   type ApplyResult,
   type ComparisonState,
   type RuleComparison,
@@ -21,6 +22,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { TRIGGER_LABEL_KEYS, currentLanguage } from './catalog'
 import { RuleSummary, actionLabel } from './Summary'
+import { effectiveBranches } from './normalize'
 
 export function reasonLabel(code: string, t: TFunction) {
   if (code === 'action_trigger' || code === 'field_trigger') return t('ruleEditor.incompatible')
@@ -147,6 +149,44 @@ function ActivityMatches({ result }: { result: DryRunSingleResult }) {
   )
 }
 
+function GearMatches({ result }: { result: DryRunSingleResult }) {
+  const { t } = useTranslation()
+  const rule = result.definition
+  return (
+    <>
+      {!rule && <p role="alert">{t('automationRules.reasons.invalid')}</p>}
+      {rule && (
+        <div className="space-y-1">
+          <h4 className="font-medium">{rule.name}</h4>
+          <p>
+            {t(TRIGGER_LABEL_KEYS[rule.trigger_event])} ·{' '}
+            {t('automationRules.card.priority', { priority: rule.priority })} ·{' '}
+            {t(rule.is_active ? 'common.active' : 'common.inactive')}{' '}
+            {rule.stop_on_match && t('automationRules.card.stops')}
+          </p>
+          <RuleSummary rule={rule} />
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('automationRules.delivery.hint')}</p>
+        </div>
+      )}
+      <p>
+        {t('automationRules.delivery.checked', {
+          matches: result.total_matches,
+          scanned: result.scanned_gear,
+          total: result.total_gear,
+        })}
+      </p>
+      <ul>
+        {result.gear_matches?.map(match => (
+          <li key={match.gear_id}>
+            {match.gear_id}{' '}
+            {match.branch_index != null && t('automationRules.comparison.branch', { index: match.branch_index + 1 })}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
 export function RulePreview({
   selected,
   rules,
@@ -168,18 +208,33 @@ export function RulePreview({
   const gear = rule?.trigger_event === 'on_gear_usage_update'
   const query = useQuery<DryRunSingleResult>({
     queryKey: ['rule-preview', userId, session, selected, gear, offset],
-    queryFn: () => (all ? dryRunAllRules(offset) : dryRunSingleRule(selected, true, offset)),
-    enabled: all || (!!rule && !gear),
+    queryFn: () => (all ? dryRunAllRules(offset) : dryRunSingleRule(selected, !gear, offset)),
+    enabled: all || !!rule,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
     gcTime: 0,
   })
   const result = query.isSuccess ? query.data : undefined
+  const definition = result?.definition
+  const approved = definition?.delivery_enabled ?? rule?.delivery_enabled
+  const digest = result?.definition_digest
+  const grant =
+    gear &&
+    !approved &&
+    definition?.id === selected &&
+    definition.trigger_event === 'on_gear_usage_update' &&
+    result?.target === 'gear' &&
+    !!digest &&
+    !definition.validation_warnings?.length &&
+    !!effectiveBranches(definition)
   const canApply = !gear && selected !== 'preview' && (all || rule?.is_active) && !!result?.comparison
   const mutation = useMutation({
     mutationFn: async () => {
-      if (canApply) onApplied(all ? await applyRules() : await applySingleRule(selected))
+      if (gear) {
+        if (approved) await setGearDelivery(selected, { enabled: false })
+        else if (grant && digest) await setGearDelivery(selected, { enabled: true, definition_digest: digest })
+      } else if (canApply) onApplied(all ? await applyRules() : await applySingleRule(selected))
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
@@ -187,7 +242,7 @@ export function RulePreview({
     },
     onError: () => queryClient.invalidateQueries({ queryKey: ['automation-rules'] }),
   })
-  const title = t('automationRules.preview.title')
+  const title = t(gear ? 'automationRules.delivery.review' : 'automationRules.preview.title')
   const pending = mutation.isPending
   const close = () => {
     if (!pending) onClose()
@@ -203,28 +258,31 @@ export function RulePreview({
       <div className="overflow-y-auto space-y-3 text-sm break-words">
         {query.isLoading && <p>{t('automationRules.actions.checking')}</p>}
         {query.isError && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
-        {result && (
-          <>
-            {rule && (
-              <>
-                <h4 className="font-medium">
-                  {displayAutomationRuleName(rule, t)} · {t(TRIGGER_LABEL_KEYS[rule.trigger_event])}
-                </h4>
-                <RuleSummary rule={rule} />
-              </>
-            )}
-            {result.scan_capped && (
-              <p>
-                {t('automationRules.preview.scanCapped', {
-                  scanned: result.scanned_activities,
-                  total: result.total_activities,
-                })}
-              </p>
-            )}
-            {result.comparison && <Comparison diff={result.comparison} rules={rules} />}
-            <ActivityMatches result={result} />
-          </>
-        )}
+        {result &&
+          (gear ? (
+            <GearMatches result={result} />
+          ) : (
+            <>
+              {rule && (
+                <>
+                  <h4 className="font-medium">
+                    {displayAutomationRuleName(rule, t)} · {t(TRIGGER_LABEL_KEYS[rule.trigger_event])}
+                  </h4>
+                  <RuleSummary rule={rule} />
+                </>
+              )}
+              {result.scan_capped && (
+                <p>
+                  {t('automationRules.preview.scanCapped', {
+                    scanned: result.scanned_activities,
+                    total: result.total_activities,
+                  })}
+                </p>
+              )}
+              {result.comparison && <Comparison diff={result.comparison} rules={rules} />}
+              <ActivityMatches result={result} />
+            </>
+          ))}
       </div>
       {canApply && (
         <p className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
@@ -233,7 +291,7 @@ export function RulePreview({
       )}
       {mutation.isError && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {t('automationRules.toasts.ruleCouldNotBeApplied')}
+          {t(gear ? 'automationRules.delivery.failed' : 'automationRules.toasts.ruleCouldNotBeApplied')}
         </p>
       )}
       <div className="flex flex-wrap gap-3 items-center justify-end text-sm">
@@ -258,13 +316,19 @@ export function RulePreview({
         <button disabled={pending} className="ml-auto cursor-pointer hover:underline" onClick={close}>
           {t('common.cancel')}
         </button>
-        {canApply && (
+        {(canApply || grant || (gear && approved)) && (
           <button
             disabled={pending || query.isFetching || mutation.isError}
             className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
             onClick={() => mutation.mutate()}
           >
-            {t('automationRules.actions.applyNow')}
+            {t(
+              gear
+                ? approved
+                  ? 'automationRules.delivery.revoke'
+                  : 'automationRules.delivery.enable'
+                : 'automationRules.actions.applyNow',
+            )}
           </button>
         )}
       </div>

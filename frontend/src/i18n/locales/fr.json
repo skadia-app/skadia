@@ -3462,6 +3462,16 @@
       "uncertain": "Le résultat précédent est incertain car l’ordre des passages sur le segment était indéfini.",
       "warning": "Les règles peuvent désormais concerner plus d’activités. Elles s’appliqueront aussi aux anciennes activités en dehors de cet aperçu. Le retrait d’un tag peut aussi supprimer des tags attribués à la main."
     },
+    "delivery": {
+      "review": "Vérifier l’envoi",
+      "enable": "Autoriser l’envoi",
+      "revoke": "Révoquer l’autorisation",
+      "enabled": "Envoi autorisé",
+      "previewOnly": "Aperçu uniquement",
+      "hint": "Vérifie les messages et les destinataires. Seule l’adresse du serveur apparaît pour les webhooks. L’autorisation permet l’envoi lors des prochains changements d’utilisation si la règle est active. Après une modification, autorise à nouveau l’envoi.",
+      "checked": "{{scanned}} équipements vérifiés sur {{total}}. Correspondances trouvées {{matches}}.",
+      "failed": "Impossible de modifier l’envoi. Rouvre l’aperçu pour vérifier la règle actuelle."
+    },
     "reasons": {
       "invalid": "Vérifie la règle.",
       "invalid_array": "Une liste de cette règle a un format incorrect.",

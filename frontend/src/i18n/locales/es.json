@@ -3462,6 +3462,16 @@
       "uncertain": "El resultado anterior es incierto porque no se había definido el orden de los intentos en el segmento.",
       "warning": "Ahora las reglas pueden coincidir con más actividades. Se aplicarán también a las actividades anteriores que no aparecen aquí. La acción de quitar etiquetas también puede eliminar las asignadas a mano."
     },
+    "delivery": {
+      "review": "Revisar envío",
+      "enable": "Autorizar envío",
+      "revoke": "Revocar autorización",
+      "enabled": "Envío autorizado",
+      "previewOnly": "Solo vista previa",
+      "hint": "Revisa los mensajes y destinos. Para los webhooks solo se muestra la dirección del servidor. La autorización permite envíos al cambiar el uso si la regla está activa. Si la modificas, vuelve a autorizar el envío.",
+      "checked": "Se han comprobado {{scanned}} de {{total}} artículos. Coincidencias encontradas {{matches}}.",
+      "failed": "No se ha podido cambiar el envío. Abre de nuevo la vista previa para comprobar la regla actual."
+    },
     "reasons": {
       "invalid": "Comprueba la regla.",
       "invalid_array": "Una lista de esta regla tiene un formato incorrecto.",

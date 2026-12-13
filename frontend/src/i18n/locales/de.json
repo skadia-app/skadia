@@ -3462,6 +3462,16 @@
       "uncertain": "Das frühere Ergebnis ist unsicher, weil die Reihenfolge der Segmentzeiten nicht feststand.",
       "warning": "Regeln können jetzt mehr Aktivitäten treffen. Die Anwendung umfasst auch ältere Aktivitäten außerhalb der Vorschau. Die Aktion „Tag entfernen“ kann auch manuell vergebene Tags entfernen."
     },
+    "delivery": {
+      "review": "Versand prüfen",
+      "enable": "Versand freigeben",
+      "revoke": "Freigabe widerrufen",
+      "enabled": "Versand freigegeben",
+      "previewOnly": "Nur Vorschau",
+      "hint": "Prüfe Nachrichten und Ziele. Bei Webhooks siehst du nur die Serveradresse. Die Freigabe erlaubt künftigen Versand bei geänderter Nutzung und aktiver Regel. Nach einer Änderung musst du die Regel erneut freigeben.",
+      "checked": "{{scanned}} von {{total}} Ausrüstungsgegenständen geprüft. {{matches}} Treffer.",
+      "failed": "Versand konnte nicht geändert werden. Öffne die Vorschau erneut, um die aktuelle Regel zu prüfen."
+    },
     "reasons": {
       "invalid": "Prüfe die Regel.",
       "invalid_array": "Eine Liste in dieser Regel hat ein ungültiges Format.",

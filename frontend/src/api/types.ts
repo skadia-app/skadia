@@ -934,6 +934,7 @@ export interface AutomationRule {
   last_warning_code?: string | null
   last_warning_message?: string | null
   validation_warnings?: { path: string; code: string }[]
+  delivery_enabled?: boolean
   is_system: boolean
   system_type: string | null
   created_at: string
