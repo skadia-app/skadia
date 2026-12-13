@@ -4075,6 +4075,7 @@
       "other": "Sonstiges"
     },
     "showSourceDocument": "Quelldokument anzeigen",
+    "sourceDocumentFailed": "Das Quelldokument konnte nicht geöffnet werden.",
     "reject": "Ablehnen",
     "saveAndConfirm": "Speichern & Bestätigen",
     "edit": "Bearbeiten",
