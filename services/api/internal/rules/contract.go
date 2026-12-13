@@ -1,0 +1,486 @@
+package rules
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/paulmach/orb"
+	"github.com/paulmach/orb/geojson"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
+)
+
+// ValidationError contains only structural paths and stable codes. In
+// particular, errors returned to clients never contain operands or URLs.
+type ValidationError struct {
+	Path string `json:"path"`
+	Code string `json:"code"`
+}
+
+func (e *ValidationError) Error() string { return e.Path + ": " + e.Code }
+
+func (e *ValidationError) Unwrap() error {
+	switch e.Code {
+	case "webhook_limit":
+		return ErrWebhookLimitExceeded
+	case "invalid_action", "invalid_params", "missing_actions", "action_trigger":
+		return ErrInvalidActionParams
+	}
+	return ErrInvalidConditionValue
+}
+
+// Reference contains a condition target that must be resolved by the caller
+// in the rule owner's scope before saving or evaluating a rule.
+type Reference struct{ Kind, ID, Path string }
+
+type ruleBranch struct {
+	Type    string           `json:"type"`
+	Groups  []ConditionGroup `json:"condition_groups"`
+	Actions []Action         `json:"actions"`
+}
+
+type parsedRule struct {
+	trigger  string
+	flat     []Condition
+	logic    string
+	groups   []ConditionGroup
+	actions  []Action
+	branches []ruleBranch
+	refs     []Reference
+}
+
+// NormalizeRule only modifies r on success. A semantic write must use a
+// supported trigger, including for mirrored lists that will not execute.
+func NormalizeRule(r *model.AutomationRule, tagNameByID map[string]string) error {
+	p, err := parseRule(*r, tagNameByID, false)
+	if err != nil {
+		return err
+	}
+	out := *r
+	out.ConditionsLogic = p.logic
+	if p.flat == nil {
+		p.flat = []Condition{}
+	}
+	if p.actions == nil {
+		p.actions = []Action{}
+	}
+	if out.Conditions, err = json.Marshal(p.flat); err != nil {
+		return err
+	}
+	if out.Actions, err = json.Marshal(p.actions); err != nil {
+		return err
+	}
+	if out.ConditionGroups, err = json.Marshal(p.groups); err != nil {
+		return err
+	}
+	if out.Branches, err = json.Marshal(p.branches); err != nil {
+		return err
+	}
+	*r = out
+	return nil
+}
+
+// ValidateRule validates stored rules. Existing external actions on a manual
+// rule remain visible to the simulator but cannot execute.
+func ValidateRule(r model.AutomationRule) error {
+	_, err := parseRule(r, nil, true)
+	return err
+}
+
+func ConditionReferences(r model.AutomationRule) ([]Reference, error) {
+	p, err := parseRule(r, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	return p.refs, nil
+}
+
+func (p parsedRule) executable() []ruleBranch {
+	if len(p.branches) > 0 {
+		return p.branches
+	}
+	groups := p.groups
+	if len(groups) == 0 {
+		groups = []ConditionGroup{{Logic: p.logic, Conditions: p.flat}}
+	}
+	return []ruleBranch{{Type: "if", Groups: groups, Actions: p.actions}}
+}
+
+// ActiveConditions returns only executable conditions, including all
+// branches, regardless of activation (an inactive rule can be simulated).
+func ActiveConditions(r model.AutomationRule) []Condition {
+	p, err := parseRule(r, nil, true)
+	if err != nil {
+		return nil
+	}
+	var list []Condition
+	for _, b := range p.executable() {
+		for _, g := range b.Groups {
+			list = append(list, g.Conditions...)
+		}
+	}
+	return list
+}
+
+func decodeRuleList(raw json.RawMessage, dst any, path string) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if !json.Valid(raw) || dec.Decode(dst) != nil {
+		return &ValidationError{path, "invalid_array"}
+	}
+	return nil
+}
+
+func normalizedLogic(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "and":
+		return "and"
+	case "or":
+		return "or"
+	default:
+		return ""
+	}
+}
+
+func parseRule(r model.AutomationRule, tagNameByID map[string]string, stored bool) (parsedRule, error) {
+	p := parsedRule{trigger: r.TriggerEvent, logic: normalizedLogic(r.ConditionsLogic)}
+	if !slices.Contains(Triggers, p.trigger) {
+		return p, &ValidationError{"trigger_event", "invalid_trigger"}
+	}
+	if p.logic == "" {
+		return p, &ValidationError{"conditions_logic", "invalid_logic"}
+	}
+	for _, part := range []struct {
+		raw  json.RawMessage
+		dst  any
+		path string
+	}{
+		{r.Branches, &p.branches, "branches"}, {r.ConditionGroups, &p.groups, "condition_groups"}, {r.Conditions, &p.flat, "conditions"}, {r.Actions, &p.actions, "actions"},
+	} {
+		if err := decodeRuleList(part.raw, part.dst, part.path); err != nil {
+			return p, err
+		}
+	}
+	if err := p.conditions(p.flat, "conditions"); err != nil {
+		return p, err
+	}
+	if err := p.checkGroups(p.groups, "condition_groups"); err != nil {
+		return p, err
+	}
+	if len(p.branches) == 0 && len(p.groups) == 0 && len(p.flat) == 0 {
+		if r.IsSystem && r.SystemType != nil && slices.Contains([]string{"indoor_sync", "electric_sync", "virtual_sync"}, *r.SystemType) && len(p.actions) == 0 {
+			return p, nil
+		}
+		return p, &ValidationError{"conditions", "missing_conditions"}
+	}
+	if len(p.branches) == 0 && len(p.actions) == 0 {
+		return p, &ValidationError{"actions", "missing_actions"}
+	}
+	if err := p.checkActions(&p.actions, "actions", tagNameByID, stored); err != nil {
+		return p, err
+	}
+	for i := range p.branches {
+		b := &p.branches[i]
+		path := fmt.Sprintf("branches[%d]", i)
+		if (i == 0 && b.Type != "if") || (i > 0 && b.Type != "else_if" && !(i == len(p.branches)-1 && b.Type == "else")) {
+			return p, &ValidationError{path + ".type", "invalid_branch"}
+		}
+		if b.Type == "else" {
+			if len(b.Groups) != 0 {
+				return p, &ValidationError{path + ".condition_groups", "unexpected_groups"}
+			}
+			b.Groups = []ConditionGroup{}
+		} else if len(b.Groups) == 0 {
+			return p, &ValidationError{path + ".condition_groups", "missing_groups"}
+		}
+		if err := p.checkGroups(b.Groups, path+".condition_groups"); err != nil {
+			return p, err
+		}
+		if len(b.Actions) == 0 {
+			return p, &ValidationError{path + ".actions", "missing_actions"}
+		}
+		if err := p.checkActions(&b.Actions, path+".actions", tagNameByID, stored); err != nil {
+			return p, err
+		}
+	}
+	if ValidateWebhookActionCount(r.Actions, r.Branches) != nil {
+		return p, &ValidationError{"actions", "webhook_limit"}
+	}
+	return p, nil
+}
+
+func (p *parsedRule) checkGroups(groups []ConditionGroup, path string) error {
+	for i := range groups {
+		g := &groups[i]
+		item := fmt.Sprintf("%s[%d]", path, i)
+		g.Logic = normalizedLogic(g.Logic)
+		if g.Logic == "" {
+			return &ValidationError{item + ".logic", "invalid_logic"}
+		}
+		if len(g.Conditions) == 0 {
+			return &ValidationError{item + ".conditions", "missing_conditions"}
+		}
+		if err := p.conditions(g.Conditions, item+".conditions"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *parsedRule) conditions(list []Condition, path string) error {
+	for i := range list {
+		c := &list[i]
+		item := fmt.Sprintf("%s[%d]", path, i)
+		f, ok := fieldIndex[c.Field]
+		if !ok {
+			return &ValidationError{item + ".field", "unknown_field"}
+		}
+		if !slices.Contains(f.Triggers, p.trigger) {
+			return &ValidationError{item + ".field", "field_trigger"}
+		}
+		if !slices.Contains(f.Operators, c.Op) {
+			return &ValidationError{item + ".op", "invalid_operator"}
+		}
+		if code := normalizeOperand(f, c); code != "" {
+			return &ValidationError{item + ".value", code}
+		}
+		if f.Source == "tags" && p.trigger == importTrigger {
+			if name, ok := c.Value.(string); ok {
+				p.refs = append(p.refs, Reference{Kind: "import_tag", ID: name, Path: item + ".value"})
+			}
+		}
+		if f.Reference == "" || c.Value == nil {
+			continue
+		}
+		ref := func(id, suffix string) {
+			p.refs = append(p.refs, Reference{Kind: f.Reference, ID: id, Path: item + ".value" + suffix})
+		}
+		switch v := c.Value.(type) {
+		case string:
+			ref(v, "")
+		case []string:
+			for j, id := range v {
+				ref(id, fmt.Sprintf("[%d]", j))
+			}
+		case map[string]any:
+			ref(v["segment_id"].(string), ".segment_id")
+		}
+	}
+	return nil
+}
+
+func normalizeOperand(f FieldDefinition, c *Condition) string {
+	const invalid = "invalid_operand"
+	shape := f.ValueTypes[c.Op]
+	if shape == "none" {
+		c.Value = nil
+		return ""
+	}
+	if isSportTraitConditionField(c.Field) {
+		if ValidateSportTraitCondition(*c, "") != nil {
+			return invalid
+		}
+		c.Value, _ = parseSportTraitConditionValues(c.Value, "")
+		return ""
+	}
+	switch shape {
+	case "tupleList":
+		if ValidateSportTupleCondition(*c, "") != nil {
+			return invalid
+		}
+	case "number":
+		if _, ok := toFloatOK(c.Value); !ok {
+			return invalid
+		}
+	case "range":
+		if _, _, ok := parseBetweenRange(c.Value); !ok {
+			return invalid
+		}
+	case "bool":
+		if _, ok := c.Value.(bool); !ok {
+			return invalid
+		}
+	case "geofence":
+		if !validGeometry(c.Value) {
+			return invalid
+		}
+	case "rank", "time":
+		key := "rank"
+		if shape == "time" {
+			key = "time_s"
+		}
+		params, ok := c.Value.(map[string]any)
+		id, _ := params["segment_id"].(string)
+		number, isNumber := params[key].(float64)
+		if !ok || len(params) != 2 || !isCanonicalUUID(id) || !isNumber || number <= 0 || number != math.Trunc(number) || number > 1<<53-1 {
+			return invalid
+		}
+		params["segment_id"] = strings.ToLower(id)
+	case "list", "string":
+		var values []string
+		if shape == "string" || c.Op == "contains" || c.Op == "contains_all" || c.Op == "not_contains" {
+			if v, ok := c.Value.(string); ok {
+				values = []string{v}
+			}
+		}
+		if values == nil && shape == "list" {
+			values, _ = sportConditionListValues(c.Value)
+		}
+		if len(values) == 0 {
+			return invalid
+		}
+		seen := map[string]bool{}
+		normalized := make([]string, 0, len(values))
+		for _, value := range values {
+			if strings.TrimSpace(value) == "" {
+				return invalid
+			}
+			if f.Reference != "" {
+				if !isCanonicalUUID(value) {
+					return invalid
+				}
+				value = strings.ToLower(value)
+			}
+			if f.Field == "source" {
+				value = strings.ToLower(value)
+			}
+			if f.Field == "sport_type" && validateCanonicalSportValue(value, "", c.Op) != nil {
+				return invalid
+			}
+			if len(f.Options) > 0 && f.InputType != "text" && !slices.Contains(f.Options, value) && !(f.Field == "intensity" && value == "intensiv") {
+				if f.Field == "time_of_day" && slices.Contains([]string{"frueh", "morgen", "mittag", "nachmittag", "abend"}, value) {
+					return "legacy_time_of_day"
+				}
+				return invalid
+			}
+			if !seen[value] {
+				normalized = append(normalized, value)
+				seen[value] = true
+			}
+		}
+		if shape == "list" {
+			c.Value = normalized
+		} else {
+			c.Value = normalized[0]
+		}
+	default:
+		return invalid
+	}
+	return ""
+}
+
+func validGeometry(value any) bool {
+	if validateGeofenceValue(value) != nil {
+		return false
+	}
+	params := value.(map[string]any)
+	for name, choices := range map[string][]string{"check": {"", "start", "end", "track", "dwell"}, "mode": {"", "inside", "outside"}, "shape": {"", "circle", "polygon"}} {
+		if v, present := params[name]; present {
+			if s, ok := v.(string); !ok || !slices.Contains(choices, s) {
+				return false
+			}
+		}
+	}
+	if params["shape"] != "polygon" {
+		return true
+	}
+	if params["check"] == "dwell" {
+		return false
+	}
+	raw, _ := params["polygon"].(string)
+	geom, err := geojson.UnmarshalGeometry([]byte(raw))
+	if err != nil || geom == nil {
+		return false
+	}
+	poly, ok := geom.Geometry().(orb.Polygon)
+	if !ok || len(poly) == 0 {
+		return false
+	}
+	for _, ring := range poly {
+		if len(ring) < 4 || ring[0] != ring[len(ring)-1] {
+			return false
+		}
+		for _, point := range ring {
+			if math.Abs(point[0]) > 180 || math.Abs(point[1]) > 90 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var templateToken = regexp.MustCompile(`\{[^}]+\}`)
+
+func (p parsedRule) checkActions(list *[]Action, path string, tags map[string]string, stored bool) error {
+	if len(*list) == 0 {
+		return nil
+	}
+	actions := make([]ruleActionMap, 0, len(*list))
+	sportWrite := false
+	for i, a := range *list {
+		item := fmt.Sprintf("%s[%d]", path, i)
+		def, ok := actionIndex[a.Action]
+		if !ok {
+			return &ValidationError{item + ".action", "invalid_action"}
+		}
+		if !slices.Contains(def.Triggers, p.trigger) && !(stored && p.trigger == manualTrigger && def.External) {
+			return &ValidationError{item + ".action", "action_trigger"}
+		}
+		var params map[string]any
+		if json.Unmarshal(a.Params, &params) != nil || params == nil {
+			return &ValidationError{item + ".params", "invalid_params"}
+		}
+		m := ruleActionMap{"action": a.Action, "params": params}
+		if def.Reference != "" && !isCanonicalUUID(toStringValue(params[def.Params[0]])) {
+			return &ValidationError{item + ".params." + def.Params[0], "invalid_params"}
+		}
+		if validateRuleActionParams(m, item) != nil {
+			return &ValidationError{item + ".params", "invalid_params"}
+		}
+		switch a.Action {
+		case "set_intensity", "set_visibility":
+			key := def.Params[0]
+			value := params[key].(string)
+			if !slices.Contains(fieldIndex[key].Options, value) && !(key == "intensity" && value == "intensiv") {
+				return &ValidationError{item + ".params." + key, "invalid_params"}
+			}
+		case "set_sport_type":
+			sub, valid := params["sub_type"].(string)
+			if _, present := params["sub_type"]; present && !valid {
+				return &ValidationError{item + ".params.sub_type", "invalid_params"}
+			}
+			if sportWrite || !sport.IsSelectableTuple(params["sport_type"].(string), sub) {
+				return &ValidationError{item + ".params.sport_type", "invalid_params"}
+			}
+			sportWrite = true
+		case "notify":
+			if p.trigger == gearTrigger && templateToken.MatchString(params["template"].(string)) {
+				return &ValidationError{item + ".params.template", "invalid_params"}
+			}
+		}
+		actions = append(actions, m)
+	}
+	normalized, err := normalizeActionMaps(actions, tags)
+	if err != nil {
+		return &ValidationError{path, "invalid_params"}
+	}
+	out := make([]Action, 0, len(normalized))
+	for _, m := range normalized {
+		raw, err := json.Marshal(m["params"])
+		if err != nil {
+			return &ValidationError{path, "invalid_params"}
+		}
+		out = append(out, Action{Action: m["action"].(string), Params: raw})
+	}
+	*list = out
+	return nil
+}

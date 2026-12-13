@@ -19,8 +19,8 @@ func ValidateSportTraitCondition(condition Condition, surface string) error {
 	if _, ok := sportTraitConditionFields[condition.Field]; !ok {
 		return fmt.Errorf("%s: unsupported trait field %q", surface, condition.Field)
 	}
-	if strings.ToLower(strings.TrimSpace(condition.Op)) != "in" {
-		return fmt.Errorf("%s: %s op must be in", surface, condition.Field)
+	if op := strings.ToLower(strings.TrimSpace(condition.Op)); op != "in" && op != "not_in" {
+		return fmt.Errorf("%s: %s op must be in or not_in", surface, condition.Field)
 	}
 	values, err := parseSportTraitConditionValues(condition.Value, surface)
 	if err != nil {

@@ -6,19 +6,8 @@ import (
 	"strings"
 )
 
-var allowedGearConditionFields = map[string]struct{}{
-	"gear_id":                     {},
-	"gear_total_distance_m":       {},
-	"gear_total_moving_time_s":    {},
-	"gear_total_time_s":           {},
-	"gear_total_elevation_gain_m": {},
-	"gear_total_elevation_loss_m": {},
-	"gear_total_activities":       {},
-}
-
 func IsGearConditionField(field string) bool {
-	_, ok := allowedGearConditionFields[field]
-	return ok
+	return fieldIndex[field].Category == "gear"
 }
 
 // ValidateGearConditionJSON rejects unknown gear condition fields in rule JSON.
