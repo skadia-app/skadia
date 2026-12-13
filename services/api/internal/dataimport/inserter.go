@@ -285,6 +285,7 @@ func (e *Engine) importTable(
 				continue
 			}
 		}
+		rowWarnings = append(rowWarnings, normalizeImportColors(spec.Name, rawRow)...)
 		insertCols, geometryCols = augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
 		rowIDMap := idMap.Clone()

@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
-
-var tagHexColorRE = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
 var createTagInputSchema = json.RawMessage(`{
   "type": "object",
@@ -280,10 +278,11 @@ func decodeCreateTagArgs(args json.RawMessage) (createTagArgs, error) {
 	if in.Name == "" {
 		return in, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	if err := validateTagColor("color", defaultTagColor(in.Color)); err != nil {
+	var err error
+	if in.Color, err = normalizeTagColor("color", defaultTagColor(in.Color)); err != nil {
 		return in, err
 	}
-	if err := validateTagColor("text_color", defaultTagTextColor(in.TextColor)); err != nil {
+	if in.TextColor, err = normalizeTagColor("text_color", defaultTagTextColor(in.TextColor)); err != nil {
 		return in, err
 	}
 	if (in.Lat == nil) != (in.Lng == nil) {
@@ -306,15 +305,12 @@ func decodeUpdateTagArgs(args json.RawMessage) (updateTagArgs, error) {
 	if in.Fields.Name != nil && strings.TrimSpace(*in.Fields.Name) == "" {
 		return in, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	if in.Fields.Color != nil {
-		if err := validateTagColor("color", *in.Fields.Color); err != nil {
-			return in, err
-		}
+	var err error
+	if in.Fields.Color, err = optionalTagColor("color", in.Fields.Color); err != nil {
+		return in, err
 	}
-	if in.Fields.TextColor != nil {
-		if err := validateTagColor("text_color", *in.Fields.TextColor); err != nil {
-			return in, err
-		}
+	if in.Fields.TextColor, err = optionalTagColor("text_color", in.Fields.TextColor); err != nil {
+		return in, err
 	}
 	var conditions, conditionGroups json.RawMessage
 	if in.Fields.Conditions != nil {
@@ -419,23 +415,39 @@ func rawPointerBytes(raw *json.RawMessage) *[]byte {
 
 func defaultTagColor(v string) string {
 	if strings.TrimSpace(v) == "" {
-		return "#6366F1"
+		return model.DefaultTagColor
 	}
 	return strings.TrimSpace(v)
 }
 
 func defaultTagTextColor(v string) string {
 	if strings.TrimSpace(v) == "" {
-		return "#FFFFFF"
+		return model.DefaultTagTextColor
 	}
 	return strings.TrimSpace(v)
 }
 
-func validateTagColor(field, v string) error {
-	if !tagHexColorRE.MatchString(strings.TrimSpace(v)) {
-		return fmt.Errorf("%s must be #RRGGBB", field)
+// normalizeTagColor applies the color check of the tag API (see
+// model.NormalizeHexColor) and returns the color in its stored form.
+func normalizeTagColor(field, v string) (string, error) {
+	color, ok := model.NormalizeHexColor(v)
+	if !ok {
+		return "", fmt.Errorf("%s must be %s", field, model.HexColorRule)
 	}
-	return nil
+	return color, nil
+}
+
+// optionalTagColor is normalizeTagColor for an update field: like the tag
+// API, an empty value leaves the stored color unchanged (nil is returned).
+func optionalTagColor(field string, v *string) (*string, error) {
+	if v == nil || strings.TrimSpace(*v) == "" {
+		return nil, nil
+	}
+	color, err := normalizeTagColor(field, *v)
+	if err != nil {
+		return nil, err
+	}
+	return &color, nil
 }
 
 func trimmedStringValue(v *string) string {
