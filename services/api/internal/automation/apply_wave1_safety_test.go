@@ -40,10 +40,13 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"})
 	waitFor(t, "webhook delivery on import", func() bool { return sent.Load() == 1 })
 
-	// A re-evaluation after a lift correction keeps firing webhooks.
+	// A correction must not send another webhook.
 	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
 		applyContext{trigger: "on_enrichment_complete", reapply: true})
-	waitFor(t, "webhook delivery on a re-apply", func() bool { return sent.Load() == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if sent.Load() != 1 {
+		t.Fatal("webhook repeated on correction")
+	}
 }
 
 func TestSystemRuleSpecByType(t *testing.T) {

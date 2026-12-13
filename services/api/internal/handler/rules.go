@@ -251,7 +251,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		pausedCount := 0
 
 		for i, activityID := range activityIDs {
-			if err := h.ApplyRulesToActivity(ctx, activityID, userID, activeRules, ""); err != nil {
+			if err := h.ApplyRulesToActivity(ctx, activityID, userID, activeRules, automation.Manual); err != nil {
 				if errors.Is(err, automation.ErrRulesEnginePaused) {
 					pausedCount++
 					slog.Warn("apply rules skipped because rules engine is paused", "activity_id", activityID, "error", err)
@@ -285,7 +285,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 
 // ApplyRulesToActivity applies automation rules and refreshes any linked local
 // activity file path because rule actions can change schema-relevant fields.
-func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent string) error {
+func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
 	if err := automation.ApplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent); err != nil {
 		return err
 	}
@@ -681,7 +681,7 @@ func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule 
 	var firstFailedID string
 	var firstFailedErr error
 	for i, actID := range actIDs {
-		if err := h.ApplyRulesToActivity(ctx, actID, userID, singleRule, ""); err != nil {
+		if err := h.ApplyRulesToActivity(ctx, actID, userID, singleRule, automation.Manual); err != nil {
 			if errors.Is(err, automation.ErrRulesEnginePaused) {
 				pausedCount++
 				slog.Warn("apply single rule skipped because rules engine is paused", "activity_id", actID, "rule_id", rule.ID, "error", err)

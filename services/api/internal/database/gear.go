@@ -3083,16 +3083,27 @@ func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, act
 
 // GetActivityAsMap returns an activity as a map for rule evaluation.
 func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[string]any, error) {
-	return getActivityAsMap(ctx, db.Pool, activityID)
+	return getActivityAsMap(ctx, db.Pool, activityID, "")
 }
 
 // GetActivityAsMapTx returns an activity as a map inside an existing transaction
 // (e.g. a readonly RLS-scoped transaction).
-func (db *DB) GetActivityAsMapTx(ctx context.Context, tx pgx.Tx, activityID string) (map[string]any, error) {
-	return getActivityAsMap(ctx, tx, activityID)
+func (db *DB) GetActivityAsMapTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (map[string]any, error) {
+	if userID == "" {
+		return nil, ErrNotFound
+	}
+	return getActivityAsMap(ctx, tx, activityID, userID)
 }
 
-func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[string]any, error) {
+func (db *DB) GetOwnedRuleInput(ctx context.Context, userID, activityID string) (map[string]any, error) {
+	if userID == "" {
+		return nil, ErrNotFound
+	}
+	return getActivityAsMap(ctx, db.Pool, activityID, userID)
+}
+
+func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID string) (map[string]any, error) {
+	var pendingImport, excludeHeatmap, excludeStats bool
 	row := q.QueryRow(ctx, `
 		SELECT
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
@@ -3106,11 +3117,13 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 			a.elevation_gain_m, a.elevation_loss_m, a.max_elevation_m, a.min_elevation_m,
 			a.avg_heart_rate, a.max_heart_rate, a.min_heart_rate,
 			a.avg_cadence, a.max_cadence,
-			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.trimp,
+			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.computed_tss, a.trimp, a.rule_unavailable_sources, a.import_pending_hash IS NOT NULL,
+            COALESCE(a.exclude_from_heatmap,false), COALESCE(a.exclude_from_stats,false),
+            ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND t.category='weather'),
 			a.avg_temperature_c, a.min_temperature_c, a.max_temperature_c,
 			a.start_city, a.start_state, a.start_country, a.start_country_code, a.end_city,
 			(SELECT aga.gear_id::text FROM activity_gear_assignments aga
-			 WHERE aga.activity_id = a.id AND aga.role_key = 'primary' LIMIT 1) AS gear_id,
+			 WHERE aga.activity_id = a.id AND aga.user_id=a.user_id AND aga.role_key = 'primary' LIMIT 1) AS gear_id,
 			a.tags,
 			a.started_at,
 			ST_Y(a.start_location::geometry) AS start_lat,
@@ -3141,7 +3154,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 			a.max_depth_m, a.avg_depth_m, a.end_cns_pct,
 			a.jump_count, a.total_grit, a.avg_flow,
 			a.avg_lev_motor_power_w, a.lev_battery_consumption_pct,
-				a.parent_id, a.num_sessions,
+				a.parent_id, (COALESCE(a.num_sessions,0)>1 OR (a.sport_type='multisport' AND a.parent_id IS NULL AND EXISTS (SELECT FROM activities c WHERE c.parent_id=a.id AND c.user_id=a.user_id))),
 				a.total_calories,
 				a.aerobic_training_effect, a.anaerobic_training_effect,
 				a.training_load_peak,
@@ -3200,11 +3213,12 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 				COALESCE(SUM(percentage) FILTER (WHERE type NOT IN ('asphalt','paved','concrete','concrete:plates','concrete:lanes','paving_stones','sett','gravel','compacted','fine_gravel','pebblestone','ground','dirt','earth','grass','mud','sand','wood','woodchips','rock','stepping_stones') OR type IS NULL), 0) AS surface_unknown_pct
 			FROM activity_enrichments WHERE activity_id = a.id AND category = 'surface'
 		) sf ON true
-		WHERE a.id = $1`,
-		activityID,
+		WHERE a.id = $1 AND ($2::text='' OR a.user_id=NULLIF($2,'')::uuid)`,
+		activityID, userID,
 	)
 
 	var (
+		unavailable, weatherTags                                              []string
 		sportType, subType, source, intensity, title, description             *string
 		isIndoor, isElectric, isVirtual, hasGPS, hideMap, isRoundTrip         bool
 		visibility                                                            *string
@@ -3215,7 +3229,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		elevGainM, elevLossM, maxElevM, minElevM                              *float64
 		avgHR, maxHR, minHR                                                   *float64
 		avgCadence, maxCadence                                                *float64
-		avgPowerW, maxPowerW, minPowerW, normPowerW, tss, trimp               *float64
+		avgPowerW, maxPowerW, minPowerW, normPowerW, tss, computedTSS, trimp  *float64
 		avgTempC, minTempC, maxTempC                                          *float64
 		startCity, startState, startCountry, startCountryCode                 *string
 		endCity                                                               *string
@@ -3250,7 +3264,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		avgLevMotorPowerW                                                     *int
 		levBatteryPct                                                         *float64
 		parentID                                                              *string
-		numSessions                                                           *int16
+		isMultisportParent                                                    bool
 		totalCalories                                                         *int
 		aerobicTE, anaerobicTE                                                *float64
 		trainingLoadPeak, avgRespirationRate, avgCoreTemperature              *float64
@@ -3269,7 +3283,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		&elevGainM, &elevLossM, &maxElevM, &minElevM,
 		&avgHR, &maxHR, &minHR,
 		&avgCadence, &maxCadence,
-		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &trimp,
+		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excludeHeatmap, &excludeStats, &weatherTags,
 		&avgTempC, &minTempC, &maxTempC,
 		&startCity, &startState, &startCountry, &startCountryCode, &endCity,
 		&gearID, &tags,
@@ -3293,7 +3307,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		&maxDepthM, &avgDepthM, &endCnsPct,
 		&jumpCount, &totalGrit, &avgFlow,
 		&avgLevMotorPowerW, &levBatteryPct,
-		&parentID, &numSessions,
+		&parentID, &isMultisportParent,
 		&totalCalories,
 		&aerobicTE, &anaerobicTE,
 		&trainingLoadPeak, &avgSpo2Pct, &avgRespirationRate, &avgStressLevel,
@@ -3338,170 +3352,130 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		}
 		return *f
 	}
-	setNN := func(key string, v any) {
-		if v != nil {
-			m[key] = v
-		}
-	}
-
-	setNN("sport_type", derefStr(sportType))
-	setNN("sub_type", derefStr(subType))
-	setNN("source", derefStr(source))
-	setNN("intensity", derefStr(intensity))
-	setNN("title", derefStr(title))
-	setNN("description", derefStr(description))
-	setNN("visibility", derefStr(visibility))
-	setNN("elapsed_time_s", derefInt(elapsedTimeS))
-	setNN("moving_time_s", derefInt(movingTimeS))
-	setNN("weekday", derefInt(weekday))
-	setNN("month", derefInt(month))
-	setNN("distance_m", derefF(distanceM))
-	setNN("avg_speed_ms", derefF(avgSpeedMS))
-	setNN("max_speed_ms", derefF(maxSpeedMS))
-	setNN("min_speed_ms", derefF(minSpeedMS))
-	setNN("elevation_gain_m", derefF(elevGainM))
-	setNN("elevation_loss_m", derefF(elevLossM))
-	setNN("max_elevation_m", derefF(maxElevM))
-	setNN("min_elevation_m", derefF(minElevM))
-	setNN("avg_heart_rate", derefF(avgHR))
-	setNN("max_heart_rate", derefF(maxHR))
-	setNN("min_heart_rate", derefF(minHR))
-	setNN("avg_cadence", derefF(avgCadence))
-	setNN("max_cadence", derefF(maxCadence))
-	setNN("avg_power_w", derefF(avgPowerW))
-	setNN("max_power_w", derefF(maxPowerW))
-	setNN("min_power_w", derefF(minPowerW))
-	setNN("normalized_power_w", derefF(normPowerW))
-	setNN("tss", derefF(tss))
-	setNN("trimp", derefF(trimp))
-	setNN("avg_temperature_c", derefF(avgTempC))
-	setNN("min_temperature_c", derefF(minTempC))
-	setNN("max_temperature_c", derefF(maxTempC))
-	setNN("start_city", derefStr(startCity))
-	setNN("start_state", derefStr(startState))
-	setNN("start_country", derefStr(startCountry))
-	setNN("start_country_code", derefStr(startCountryCode))
-	setNN("end_city", derefStr(endCity))
-	setNN("gear_id", derefStr(gearID))
-	setNN("start_lat", derefF(startLat))
-	setNN("start_lon", derefF(startLon))
-	setNN("end_lat", derefF(endLat))
-	setNN("end_lon", derefF(endLon))
-	setNN("lift_count", derefInt(liftCount))
-	setNN("lift_ascent_m", derefF(liftAscentM))
-	setNN("lift_descent_m", derefF(liftDescentM))
-	setNN("lift_distance_m", derefF(liftDistM))
-	setNN("lift_duration_s", derefInt(liftDurationS))
-	setNN("net_ascent_m", derefF(netAscentM))
-	setNN("net_descent_m", derefF(netDescentM))
-	setNN("net_distance_m", derefF(netDistM))
-	setNN("climb_category_max", derefInt(climbCategoryMax))
-	setNN("weather_temp_c", derefF(weatherTempC))
-	setNN("weather_temp_min_c", derefF(weatherTempMinC))
-	setNN("weather_temp_max_c", derefF(weatherTempMaxC))
-	setNN("weather_humidity", derefF(weatherHumidity))
-	setNN("weather_wind_speed_ms", derefF(weatherWindSpeedMS))
-	setNN("weather_wind_gusts_ms", derefF(weatherWindGustsMS))
-	setNN("weather_condition", derefStr(weatherCondition))
+	// An absent key is a failed source. A loaded NULL is a known absence.
+	set := func(key string, v any) { m[key] = v }
+	m["rule_unavailable_sources"] = unavailable
+	m["rule_pending_import"] = pendingImport
+	m["exclude_from_heatmap"] = excludeHeatmap
+	m["exclude_from_stats"] = excludeStats
+	m["rule_weather_tags"] = weatherTags
+	m["computed_tss"] = derefF(computedTSS)
+	m["start_end_distance_m"] = nil
+	m["sun_elevation"] = nil
+	set("sport_type", derefStr(sportType))
+	set("sub_type", derefStr(subType))
+	set("source", derefStr(source))
+	set("intensity", derefStr(intensity))
+	set("title", derefStr(title))
+	set("description", derefStr(description))
+	set("visibility", derefStr(visibility))
+	set("elapsed_time_s", derefInt(elapsedTimeS))
+	set("moving_time_s", derefInt(movingTimeS))
+	set("weekday", derefInt(weekday))
+	set("month", derefInt(month))
+	set("distance_m", derefF(distanceM))
+	set("avg_speed_ms", derefF(avgSpeedMS))
+	set("max_speed_ms", derefF(maxSpeedMS))
+	set("min_speed_ms", derefF(minSpeedMS))
+	set("elevation_gain_m", derefF(elevGainM))
+	set("elevation_loss_m", derefF(elevLossM))
+	set("max_elevation_m", derefF(maxElevM))
+	set("min_elevation_m", derefF(minElevM))
+	set("avg_heart_rate", derefF(avgHR))
+	set("max_heart_rate", derefF(maxHR))
+	set("min_heart_rate", derefF(minHR))
+	set("avg_cadence", derefF(avgCadence))
+	set("max_cadence", derefF(maxCadence))
+	set("avg_power_w", derefF(avgPowerW))
+	set("max_power_w", derefF(maxPowerW))
+	set("min_power_w", derefF(minPowerW))
+	set("normalized_power_w", derefF(normPowerW))
+	set("tss", derefF(tss))
+	set("trimp", derefF(trimp))
+	set("avg_temperature_c", derefF(avgTempC))
+	set("min_temperature_c", derefF(minTempC))
+	set("max_temperature_c", derefF(maxTempC))
+	set("start_city", derefStr(startCity))
+	set("start_state", derefStr(startState))
+	set("start_country", derefStr(startCountry))
+	set("start_country_code", derefStr(startCountryCode))
+	set("end_city", derefStr(endCity))
+	set("gear_id", derefStr(gearID))
+	set("start_lat", derefF(startLat))
+	set("start_lon", derefF(startLon))
+	set("end_lat", derefF(endLat))
+	set("end_lon", derefF(endLon))
+	set("lift_count", derefInt(liftCount))
+	set("lift_ascent_m", derefF(liftAscentM))
+	set("lift_descent_m", derefF(liftDescentM))
+	set("lift_distance_m", derefF(liftDistM))
+	set("lift_duration_s", derefInt(liftDurationS))
+	set("net_ascent_m", derefF(netAscentM))
+	set("net_descent_m", derefF(netDescentM))
+	set("net_distance_m", derefF(netDistM))
+	set("climb_category_max", derefInt(climbCategoryMax))
+	set("weather_temp_c", derefF(weatherTempC))
+	set("weather_temp_min_c", derefF(weatherTempMinC))
+	set("weather_temp_max_c", derefF(weatherTempMaxC))
+	set("weather_humidity", derefF(weatherHumidity))
+	set("weather_wind_speed_ms", derefF(weatherWindSpeedMS))
+	set("weather_wind_gusts_ms", derefF(weatherWindGustsMS))
+	set("weather_condition", derefStr(weatherCondition))
 	m["created_at"] = activityCreatedAt
 	m["started_at"] = startedAt
-	if len(timeOfDay) > 0 {
+	if timeOfDay != nil {
 		m["time_of_day"] = timeOfDay
 	}
-	if len(tags) > 0 {
-		m["tags"] = tags
+	if tags == nil {
+		tags = []string{}
 	}
+	m["tags"] = tags
 
 	// Dynamic computed fields for rules engine
-	if startLat != nil && startLon != nil && !startedAt.IsZero() {
+	if !isVirtual && startLat != nil && startLon != nil && !startedAt.IsZero() {
 		pos := suncalc.GetPosition(startedAt, *startLat, *startLon)
 		m["sun_elevation"] = pos.Altitude * 180 / math.Pi
 	}
-	// NULL-Guard: start_end_distance_m nur berechnen wenn BEIDE Endpunkte vorhanden
-	// (Indoor-Aktivitäten ohne GPS haben kein end_location → sonst fälschlich 0m → Rundtour-Tag)
 	if startLat != nil && startLon != nil && endLat != nil && endLon != nil {
 		m["start_end_distance_m"] = rules.HaversineM(*startLat, *startLon, *endLat, *endLon)
 	}
-	// KEIN start_end_distance_m Key wenn Koordinaten fehlen → Rundtour-Rule matched nicht
-
 	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		segEfforts, err := getSegmentEffortsForActivityQ(ctx, sq, activityID)
-		if err != nil {
+		efforts, err := getSegmentEffortsForActivityQ(ctx, sq, activityID)
+		if err == nil {
+			m["segment_efforts"] = efforts
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
+		var device, name, manufacturer *string
+		if err := sq.QueryRow(ctx, `
+            SELECT d.id::text,d.product_name,d.manufacturer FROM activities a
+            LEFT JOIN devices d ON d.id=a.recording_device_id AND d.user_id=a.user_id
+            WHERE a.id=$1`, activityID).Scan(&device, &name, &manufacturer); err != nil {
 			return err
 		}
-		if len(segEfforts) > 0 {
-			m["segment_efforts"] = segEfforts
-		}
+		m["recording_device_id"] = derefStr(device)
+		m["recording_device_product_name"] = derefStr(name)
+		m["recording_device_manufacturer"] = derefStr(manufacturer)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-
-	// recording_device_id + device metadata
-	var recDeviceID, recDevProductName, recDevManufacturer *string
 	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		return sq.QueryRow(ctx, `
-			SELECT a.recording_device_id::TEXT, d.product_name, d.manufacturer
-			FROM activities a
-			LEFT JOIN devices d ON d.id = a.recording_device_id
-			WHERE a.id = $1`, activityID).Scan(&recDeviceID, &recDevProductName, &recDevManufacturer)
-	}); err != nil {
-		return nil, err
-	}
-	if recDeviceID != nil {
-		m["recording_device_id"] = *recDeviceID
-	}
-	setNN("recording_device_product_name", derefStr(recDevProductName))
-	setNN("recording_device_manufacturer", derefStr(recDevManufacturer))
-
-	// has_sensor_type — aggregated sensor types from activity_sensors
-	var sensorTypes []string
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		sensorTypeRows, err := sq.Query(ctx, `
-			SELECT DISTINCT unnest(all_device_types)
-			FROM activity_sensors WHERE activity_id = $1`, activityID)
-		if err != nil {
+		var types, ids []string
+		if err := sq.QueryRow(ctx, `
+            SELECT ARRAY(SELECT DISTINCT unnest(all_device_types) FROM activity_sensors WHERE activity_id=$1),
+                   ARRAY(SELECT DISTINCT device_id::text FROM activity_sensors WHERE activity_id=$1 AND device_id IS NOT NULL)`, activityID).Scan(&types, &ids); err != nil {
 			return err
 		}
-		defer sensorTypeRows.Close()
-		for sensorTypeRows.Next() {
-			var t string
-			if sensorTypeRows.Scan(&t) == nil {
-				sensorTypes = append(sensorTypes, t)
-			}
-		}
-		return sensorTypeRows.Err()
+		m["has_sensor_type"] = types
+		m["sensor_device_ids"] = ids
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if len(sensorTypes) > 0 {
-		m["has_sensor_type"] = sensorTypes
-	}
-
-	// sensor_device_ids — linked device UUIDs from activity_sensors
-	var sensorDeviceIDs []string
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		sensorDeviceRows, err := sq.Query(ctx, `
-			SELECT DISTINCT device_id::TEXT
-			FROM activity_sensors WHERE activity_id = $1 AND device_id IS NOT NULL`, activityID)
-		if err != nil {
-			return err
-		}
-		defer sensorDeviceRows.Close()
-		for sensorDeviceRows.Next() {
-			var id string
-			if sensorDeviceRows.Scan(&id) == nil {
-				sensorDeviceIDs = append(sensorDeviceIDs, id)
-			}
-		}
-		return sensorDeviceRows.Err()
-	}); err != nil {
-		return nil, err
-	}
-	if len(sensorDeviceIDs) > 0 {
-		m["sensor_device_ids"] = sensorDeviceIDs
-	}
-
 	// Enrichment-derived conditions
 	m["has_summit"] = summitCount > 0
 	m["summit_count"] = summitCount
@@ -3513,7 +3487,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 	m["interval_count"] = intervalCount
 	m["has_hc_climb"] = hasHCClimb
 	// Phase 4b.B.2 — boolean flag for the "Lift erkannt" rule condition.
-	// lift_count is already exposed above via setNN(); has_lift is the
+	// lift_count is already exposed above via set(); has_lift is the
 	// derived boolean used by automation.SystemRules' lift_detected entry.
 	m["has_lift"] = liftCount != nil && *liftCount > 0
 	m["surface_paved_pct"] = surfacePavedPct
@@ -3529,37 +3503,37 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 		}
 		return int(*i)
 	}
-	setNN("swim_stroke", derefStr(swimStroke))
-	setNN("pool_length_m", derefF(poolLengthM))
-	setNN("num_active_lengths", derefInt(numActiveLengths))
-	setNN("max_depth_m", derefF(maxDepthM))
-	setNN("avg_depth_m", derefF(avgDepthM))
-	setNN("end_cns_pct", derefInt16(endCnsPct))
-	setNN("jump_count", derefInt(jumpCount))
-	setNN("total_grit", derefF(totalGrit))
-	setNN("avg_flow", derefF(avgFlow))
-	setNN("avg_lev_motor_power_w", derefInt(avgLevMotorPowerW))
-	setNN("lev_battery_consumption_pct", derefF(levBatteryPct))
+	set("swim_stroke", derefStr(swimStroke))
+	set("pool_length_m", derefF(poolLengthM))
+	set("num_active_lengths", derefInt(numActiveLengths))
+	set("max_depth_m", derefF(maxDepthM))
+	set("avg_depth_m", derefF(avgDepthM))
+	set("end_cns_pct", derefInt16(endCnsPct))
+	set("jump_count", derefInt(jumpCount))
+	set("total_grit", derefF(totalGrit))
+	set("avg_flow", derefF(avgFlow))
+	set("avg_lev_motor_power_w", derefInt(avgLevMotorPowerW))
+	set("lev_battery_consumption_pct", derefF(levBatteryPct))
 	m["is_multisport_child"] = parentID != nil
-	m["is_multisport_parent"] = numSessions != nil && *numSessions > 1
+	m["is_multisport_parent"] = isMultisportParent
 
 	// Training metrics
-	setNN("total_calories", derefInt(totalCalories))
-	setNN("aerobic_training_effect", derefF(aerobicTE))
-	setNN("anaerobic_training_effect", derefF(anaerobicTE))
-	setNN("training_load_peak", derefF(trainingLoadPeak))
-	setNN("avg_spo2_pct", derefInt(avgSpo2Pct))
-	setNN("avg_respiration_rate", derefF(avgRespirationRate))
-	setNN("avg_stress_level", derefInt(avgStressLevel))
-	setNN("session_rmssd_ms", derefInt(sessionRmssdMs))
-	setNN("avg_core_temperature_c", derefF(avgCoreTemperature))
-	setNN("threshold_power_w", derefInt(thresholdPowerW))
-	setNN("aerobic_decoupling", derefF(aerobicDecoupling))
-	setNN("variability_index", derefF(variabilityIndex))
-	setNN("efficiency_factor", derefF(efficiencyFactor))
-	setNN("intensity_factor", derefF(intensityFactor))
-	setNN("workout_rpe", derefInt(workoutRPE))
-	setNN("workout_feel", derefInt(workoutFeel))
+	set("total_calories", derefInt(totalCalories))
+	set("aerobic_training_effect", derefF(aerobicTE))
+	set("anaerobic_training_effect", derefF(anaerobicTE))
+	set("training_load_peak", derefF(trainingLoadPeak))
+	set("avg_spo2_pct", derefInt(avgSpo2Pct))
+	set("avg_respiration_rate", derefF(avgRespirationRate))
+	set("avg_stress_level", derefInt(avgStressLevel))
+	set("session_rmssd_ms", derefInt(sessionRmssdMs))
+	set("avg_core_temperature_c", derefF(avgCoreTemperature))
+	set("threshold_power_w", derefInt(thresholdPowerW))
+	set("aerobic_decoupling", derefF(aerobicDecoupling))
+	set("variability_index", derefF(variabilityIndex))
+	set("efficiency_factor", derefF(efficiencyFactor))
+	set("intensity_factor", derefF(intensityFactor))
+	set("workout_rpe", derefInt(workoutRPE))
+	set("workout_feel", derefInt(workoutFeel))
 
 	return m, nil
 }
@@ -3575,9 +3549,10 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 			se.elapsed_time_s,
 			(SELECT COUNT(*) + 1 FROM segment_efforts se2
 			 WHERE se2.segment_id = se.segment_id AND se2.elapsed_time_s < se.elapsed_time_s
-			 AND se2.user_id = se.user_id)::int AS rank
+			 AND se2.user_id = se.user_id AND se2.superseded_at IS NULL)::int AS rank
 		FROM segment_efforts se
-		WHERE se.activity_id = $1`,
+		JOIN activities a ON a.id=se.activity_id AND a.user_id=se.user_id
+ WHERE se.activity_id = $1 AND se.superseded_at IS NULL ORDER BY se.started_at,se.id`,
 		activityID,
 	)
 	if err != nil {
@@ -3585,12 +3560,12 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 	}
 	defer rows.Close()
 
-	var result []map[string]any
+	result := []map[string]any{}
 	for rows.Next() {
 		var segID string
 		var elapsedS, rank int
 		if err := rows.Scan(&segID, &elapsedS, &rank); err != nil {
-			continue
+			return nil, err
 		}
 		result = append(result, map[string]any{
 			"segment_id":     segID,

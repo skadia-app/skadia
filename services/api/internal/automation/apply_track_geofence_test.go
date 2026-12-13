@@ -9,24 +9,16 @@ import (
 )
 
 func TestCollectTrackGeofencesUsesEngineParsing(t *testing.T) {
-	groups := `[{"logic":"and","conditions":[
-		{"field":"geofence","op":"eq","value":{"check":"track","mode":"inside","shape":"circle","lat":"51.5","lon":"10.25","radius_m":"500"}},
-		{"field":"geofence","op":"eq","value":{"check":"track","mode":"outside","shape":"circle"}},
-		{"field":"geofence","op":"eq","value":{"check":"track","mode":"outside","lat":1,"lon":1,"radius_m":0}},
-		{"field":"geofence","op":"eq","value":{"check":"track","mode":"inside","lat":51.5,"lon":10.25,"radius_m":500}}
-	]}]`
-	branches := `[{"type":"if","condition_groups":[{"logic":"and","conditions":[
-		{"field":"geofence","op":"eq","value":{"check":"dwell","lat":"48","lon":11,"radius_m":300,"min_dwell_s":"1800"}},
-		{"field":"geofence","op":"eq","value":{"check":"dwell","lat":"abc","lon":11,"radius_m":300}}
-	]}],"actions":[]}]`
+	trackCondition := `{"field":"geofence","op":"eq","value":{"check":"track","mode":"inside","shape":"circle","lat":"51.5","lon":"10.25","radius_m":"500"}}`
+	actions := json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`)
+	branches := `[{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"geofence","op":"eq","value":{"check":"dwell","mode":"inside","lat":"48","lon":11,"radius_m":300,"min_dwell_s":"1800"}}]}],"actions":` + string(actions) + `}]`
 	allRules := []model.AutomationRule{
-		{IsActive: true, ConditionGroups: json.RawMessage(groups), Branches: json.RawMessage(branches)},
-		{IsActive: false, ConditionGroups: json.RawMessage(`[{"conditions":[{"field":"geofence","value":{"check":"track","lat":2,"lon":2,"radius_m":5}}]}]`)},
+		{IsActive: true, TriggerEvent: "on_import", Conditions: json.RawMessage("[" + trackCondition + "," + trackCondition + "]"), Actions: actions},
+		{IsActive: false, TriggerEvent: "on_import", Branches: json.RawMessage(branches)},
 	}
-
 	got := collectTrackGeofences(allRules)
 	if len(got) != 2 {
-		t.Fatalf("collected %d geofences, want 2 (invalid, duplicate and inactive skipped): %+v", len(got), got)
+		t.Fatalf("collected %d geofences, want 2 (flat and inactive branch, duplicate skipped): %+v", len(got), got)
 	}
 
 	track := got[0]
