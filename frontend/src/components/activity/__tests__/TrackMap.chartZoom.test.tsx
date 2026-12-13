@@ -11,6 +11,7 @@ import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 const mapMocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
   const popupSetHtml = vi.fn()
+  const markerElements: HTMLElement[] = []
   const baseStyleState = {
     styleKey: 'osm',
     style: { version: 8, sources: {}, layers: [] } as Record<string, unknown>,
@@ -97,7 +98,7 @@ const mapMocks = vi.hoisted(() => {
       }
     }
   }
-  return { instances, popupSetHtml, baseStyleState, FakeMap, FakeBounds }
+  return { instances, popupSetHtml, markerElements, baseStyleState, FakeMap, FakeBounds }
 })
 
 vi.mock('maplibre-gl', () => {
@@ -109,6 +110,9 @@ vi.mock('maplibre-gl', () => {
       }
     },
     Marker: class {
+      constructor(options?: { element?: HTMLElement }) {
+        if (options?.element) mapMocks.markerElements.push(options.element)
+      }
       setLngLat = vi.fn(() => this)
       setPopup = vi.fn(() => this)
       addTo = vi.fn(() => this)
@@ -511,5 +515,34 @@ describe('TrackMap popup text', () => {
 
     await vi.waitFor(() => expect(mapMocks.popupSetHtml).toHaveBeenCalled())
     expectMarkupNameAsText(mapMocks.popupSetHtml.mock.calls.at(-1)?.[0] as string)
+  })
+
+  it('draws the location pin of a stored color that is not a hex color in the default color', async () => {
+    mapMocks.markerElements.length = 0
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TrackMap
+          streams={streams}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps={false}
+          zoomRange={null}
+          onMaximize={vi.fn()}
+          locationPin={{
+            lat: 47.1,
+            lng: 11.1,
+            name: 'Example place',
+            color: 'red;background-image:url(https://example.invalid/x)',
+          }}
+        />
+      </QueryClientProvider>,
+    )
+
+    await vi.waitFor(() => expect(mapMocks.markerElements).toHaveLength(1))
+    const pin = mapMocks.markerElements[0]
+    expect(pin.getAttribute('style')).not.toContain('example.invalid')
+    expect(pin.style.backgroundImage).toBe('')
+    expect(pin.style.backgroundColor).toBe('rgb(99, 102, 241)')
   })
 })

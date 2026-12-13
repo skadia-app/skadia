@@ -148,16 +148,10 @@ const ENDPOINT_COLOR_END = '#ec4899'
 
 function createEndpointMarkerEl(color: string): HTMLDivElement {
   const el = document.createElement('div')
-  el.style.cssText = [
-    'width: 12px',
-    'height: 12px',
-    'border-radius: 50%',
-    `background: ${color}`,
-    'border: 2px solid #ffffff',
-    'box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45)',
-    'cursor: pointer',
-    'transition: transform 120ms ease-out',
-  ].join('; ')
+  el.style.cssText =
+    'width: 12px; height: 12px; border-radius: 50%; border: 2px solid #ffffff; ' +
+    'box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); cursor: pointer; transition: transform 120ms ease-out'
+  el.style.backgroundColor = color
   el.addEventListener('mouseenter', () => {
     el.style.transform = 'scale(1.4)'
   })

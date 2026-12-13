@@ -11,6 +11,7 @@ import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import { circlePolygon, clampToCircle, pointInPolygon, centroid, haversineM } from '@/lib/geoUtils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { DEFAULT_PRIVACY_ZONE_COLOR, safeCssColor } from '@/lib/cssColor'
 
 interface Props {
   zone: PrivacyZone | null
@@ -70,7 +71,8 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
   const [lat, setLat] = useState(zone?.lat ?? 51.16)
   const [lng, setLng] = useState(zone?.lng ?? 10.45)
   const [radius, setRadius] = useState(zone?.radius_m ?? 200)
-  const [color, setColor] = useState(zone?.color ?? '#F97316')
+  // The picker only produces hex colors; a stored value that is not one starts as the default.
+  const [color, setColor] = useState(() => safeCssColor(zone?.color, DEFAULT_PRIVACY_ZONE_COLOR))
   const [zoneMode, setZoneMode] = useState<ZoneMode>(initialMode)
   const hasInitialPosition = zone != null
 
@@ -326,9 +328,10 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
       const el = document.createElement('div')
       el.style.cssText = `
         width:10px;height:10px;border-radius:50%;
-        background:${c};border:2px solid white;
+        border:2px solid white;
         box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;
       `
+      el.style.backgroundColor = safeCssColor(c, DEFAULT_PRIVACY_ZONE_COLOR)
       const marker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(pt).addTo(map)
 
       marker.on('dragstart', () => {

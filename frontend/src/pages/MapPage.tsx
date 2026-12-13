@@ -25,7 +25,7 @@ import {
   buildProfileToCoordMap,
   hoverPointAtFraction,
 } from '@/hooks/profileToCoordMap'
-import { getTagTextColor, getTagBadgeStyle } from '@/lib/tagUtils'
+import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
@@ -119,6 +119,8 @@ import {
   isClickWithinDragThreshold,
 } from '@/components/map/trackInspectorGeometry'
 import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
+import { createLocationTagPinElement } from '@/components/map/locationTagPin'
+import { DEFAULT_CUSTOM_MAP_COLOR, DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
 
 // Re-export so existing consumers (if any) of the old MapPage exports still compile.
 export type { SportOption } from '@/lib/sportOptions'
@@ -2245,7 +2247,7 @@ export default function MapPage() {
         properties: {
           id: mk.id,
           name: mk.name,
-          color: mk.color ?? mk.mapColor ?? '#F97316',
+          color: safeCssColor(mk.color, safeCssColor(mk.mapColor, DEFAULT_CUSTOM_MAP_COLOR)),
           map_id: mk.map_id,
         },
       })),
@@ -2317,7 +2319,7 @@ export default function MapPage() {
           properties: {
             id: mk.id,
             name: mk.name,
-            color: mk.color ?? mk.mapColor ?? '#F97316',
+            color: safeCssColor(mk.color, safeCssColor(mk.mapColor, DEFAULT_CUSTOM_MAP_COLOR)),
             map_id: mk.map_id,
           },
         })),
@@ -2464,55 +2466,13 @@ export default function MapPage() {
     locationTags.forEach(tag => {
       if (tag.lat == null || tag.lng == null) return
 
-      // el = MapLibre root (carries only the MapLibre transform, no own scale)
-      const el = document.createElement('div')
-      el.style.cssText = `width: 36px; cursor: pointer;`
-      el.dataset.tagId = tag.id
-
-      // inner = scalable child element (no MapLibre transform here)
-      const inner = document.createElement('div')
-      inner.style.cssText = `
-        display: inline-flex;
-        flex-direction: column;
-        align-items: center;
-        width: 36px;
-        transform-origin: bottom center;
-      `
-
-      // Pin circle
-      const circle = document.createElement('div')
-      const hasZone = tag.zone != null
-      circle.style.cssText = `
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        background: ${tag.color || '#6366F1'};
-        border: ${hasZone ? '3px solid rgba(255,255,255,0.95)' : '2px solid rgba(255,255,255,0.9)'};
-        box-shadow: ${hasZone ? `0 0 0 2px ${tag.color || '#6366F1'}, 0 2px 8px rgba(0,0,0,0.4)` : '0 2px 6px rgba(0,0,0,0.4)'};
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: ${getTagTextColor(tag.color || '#6366F1')};
-        font-size: 11px;
-        font-weight: 700;
-        flex-shrink: 0;
-      `
-      circle.textContent = tag.activity_count > 0 ? String(tag.activity_count) : tag.name.charAt(0).toUpperCase()
-
-      // Pin tail
-      const tail = document.createElement('div')
-      tail.style.cssText = `
-        width: 0;
-        height: 0;
-        border-left: 6px solid transparent;
-        border-right: 6px solid transparent;
-        border-top: 8px solid ${tag.color || '#6366F1'};
-        flex-shrink: 0;
-      `
-
-      inner.appendChild(circle)
-      inner.appendChild(tail)
-      el.appendChild(inner)
+      const { el, inner } = createLocationTagPinElement({
+        id: tag.id,
+        name: tag.name,
+        color: tag.color,
+        activity_count: tag.activity_count,
+        hasZone: tag.zone != null,
+      })
 
       el.addEventListener('click', e => {
         e.stopPropagation()
@@ -4377,7 +4337,7 @@ export default function MapPage() {
                       {selectedLocationTag.name}
                     </span>
                     <ColorPicker
-                      value={selectedLocationTag.color}
+                      value={safeCssColor(selectedLocationTag.color, DEFAULT_TAG_COLOR)}
                       onChange={async hex => {
                         await updateTag(selectedLocationTag.id, { color: hex })
                         queryClient.invalidateQueries({ queryKey: ['tags'] })

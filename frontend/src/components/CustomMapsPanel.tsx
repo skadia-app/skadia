@@ -16,6 +16,7 @@ import {
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import ColorPicker from '@/components/ColorPicker'
+import { DEFAULT_CUSTOM_MAP_COLOR, safeCssColor } from '@/lib/cssColor'
 import { ModalShell } from '@/components/ui/ModalShell'
 
 interface Props {
@@ -236,7 +237,8 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                             setEditingMarker(marker)
                             setEditName(marker.name)
                             setEditDescription(marker.description ?? '')
-                            setEditColor(marker.color ?? map.color)
+                            // A stored value that is not a hex color starts as the default.
+                            setEditColor(safeCssColor(marker.color, safeCssColor(map.color, DEFAULT_CUSTOM_MAP_COLOR)))
                           }}
                         >
                           {marker.name}
