@@ -29,6 +29,7 @@ import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import ColorPicker from '@/components/ColorPicker'
 import { useModal } from '@/lib/modal'
+import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
 
 // ---------------------------------------------------------------------------
 // Colour palette
@@ -172,7 +173,8 @@ function TagForm({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [name, setName] = useState(tag?.name ?? '')
-  const [color, setColor] = useState(tag?.color ?? colorPalette[0].color)
+  // The picker only produces hex colors; a stored value that is not one starts as the default.
+  const [color, setColor] = useState(() => (tag ? safeCssColor(tag.color, DEFAULT_TAG_COLOR) : colorPalette[0].color))
   const [description, setDescription] = useState(tag?.description ?? '')
 
   // Location state

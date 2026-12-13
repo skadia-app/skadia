@@ -14,6 +14,7 @@ import { circlePolygon } from '@/lib/geoUtils'
 import { useToast } from '@/lib/toast'
 import { useModal } from '@/lib/modal'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { DEFAULT_PRIVACY_ZONE_COLOR, safeCssColor } from '@/lib/cssColor'
 
 // Zone list item
 function ZoneListItem({
@@ -166,7 +167,7 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
 
       // Per zone: own source and layer with zone color
       zones.forEach((zone, i) => {
-        const color = zone.color || '#F97316'
+        const color = safeCssColor(zone.color, DEFAULT_PRIVACY_ZONE_COLOR)
         const sid = `zone-shape-${i}`
         zoneSourceIdsRef.current.push(sid)
 
@@ -218,16 +219,16 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
 
       // Add marker
       zones.forEach(zone => {
-        const color = zone.color || '#F97316'
+        const color = safeCssColor(zone.color, DEFAULT_PRIVACY_ZONE_COLOR)
         const el = document.createElement('div')
         el.title = zone.name
         el.style.cssText = `
           width:28px;height:28px;border-radius:50%;cursor:pointer;
-          background:${zone.is_active ? color : '#9ca3af'};
           border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,.3);
           display:flex;align-items:center;justify-content:center;
           font-size:10px;font-weight:700;color:white;
         `
+        el.style.backgroundColor = zone.is_active ? color : '#9ca3af'
         el.addEventListener('click', () => onZoneClick(zone))
 
         const zoneInfo =

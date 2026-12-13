@@ -84,6 +84,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Hot folder imports stop for deactivated and deleted accounts. In admin-only mode, administrators control the existing per-account setting. Switching modes preserves saved choices. Before upgrading, review enabled accounts and move any files you want to keep out of their hot folders. The startup scan also runs in admin-only mode and removes successfully imported files.
 - Names in map popups and chart tooltips, for example of segments, places, stops and activities and the field names of a recording, are shown as plain text. Before, markup in such a name was interpreted as formatting.
 - Stored documents, photos and other files are shown in the browser only when they are PDFs, images or videos. Files of any other type are offered as downloads instead of being opened. Equipment documents restored from an account export are checked like new uploads.
+- Maps and editors use stored colors of tags, privacy zones, custom maps and their markers only as hex values and set them as single color properties. A stored color that is not a hex value is shown in the default color, and editing the item saves the default color.
 
 ### Fixed
 

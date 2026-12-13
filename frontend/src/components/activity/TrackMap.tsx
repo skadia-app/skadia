@@ -26,6 +26,7 @@ import { applySummitLabelStyle, summitLabelColors, summitLabelMode, summitTextFi
 import type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
 import { mapToolbarButtonClass } from './mapToolbarButton'
 import { escapeHtml } from '@/lib/html'
+import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
 import { addTrackSummitLayer, mapStyleReady, trackPoiPopupHtml, trackSummitFeature } from './trackSummitLayer'
 
 export type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
@@ -861,7 +862,9 @@ export default function TrackMap({
     })
 
     const el = document.createElement('div')
-    el.style.cssText = `width:18px;height:18px;border-radius:50%;background:${locationPin.color};border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.4);`
+    el.style.cssText =
+      'width:18px;height:18px;border-radius:50%;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.4);'
+    el.style.backgroundColor = safeCssColor(locationPin.color, DEFAULT_TAG_COLOR)
     new maplibregl.Marker({ element: el })
       .setLngLat([locationPin.lng, locationPin.lat])
       .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<strong>${escapeHtml(locationPin.name)}</strong>`))
