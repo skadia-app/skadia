@@ -133,14 +133,16 @@ func scenarioPrefs(reg *tools.Registry, scenario conversationScenario) *agent.Ch
 // --- tool runtime -----------------------------------------------------------
 
 type recordedToolCall struct {
-	ModelCall int             `json:"model_call,omitempty"`
-	Outcome   string          `json:"outcome,omitempty"`
-	Confirmed bool            `json:"confirmed,omitempty"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Tool      string          `json:"tool"`
-	Args      json.RawMessage `json:"args,omitempty"`
-	Admitted  bool            `json:"admitted"`
-	Error     string          `json:"error,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Source     string          `json:"source,omitempty"`
+	ModelCall  int             `json:"model_call,omitempty"`
+	Outcome    string          `json:"outcome,omitempty"`
+	Confirmed  bool            `json:"confirmed,omitempty"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Tool       string          `json:"tool"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	Admitted   bool            `json:"admitted"`
+	Error      string          `json:"error,omitempty"`
 	// AutoConfirm is the confirmation source of a write that ran without a
 	// click. AskReason records why the runtime required confirmation.
 	AutoConfirm string `json:"auto_confirm,omitempty"`
@@ -215,6 +217,18 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 		return agent.ToolRuntimeResult{}, fmt.Errorf("invalid tool arguments: %w", err)
 	}
 	record.Admitted = true
+	if r.gear != nil {
+		r.gear.mu.Lock()
+		defer r.gear.mu.Unlock()
+		record.ToolCallID, record.Source = req.ToolCallID, agent.SourceLive
+		if tool.AuditMode == tools.AuditWrite {
+			key := fixtureActionKey{req.UserID, req.SessionID, req.ToolCallID}
+			if previous, ok := r.gear.actions[key]; ok {
+				return priorFixtureAction(previous, &record)
+			}
+			defer func() { r.gear.actions[key] = record }()
+		}
+	}
 	if tool.Permission != tools.PermissionRead {
 		impact := tool.WriteImpactFor(req.Args)
 		if n, ok := r.preparedObjects[tool.Name]; ok {
@@ -238,7 +252,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 				if err := sink.Send(event); err != nil {
 					return agent.ToolRuntimeResult{}, err
 				}
-				return agent.ToolRuntimeResult{Summary: "USER_DECLINED: declined"}, nil
+				return agent.ToolRuntimeResult{ResultStatus: agent.ResultStatus{Outcome: agent.OutcomeDeclined, ReasonCode: "declined"}, Summary: "USER_DECLINED: declined"}, nil
 			}
 			event.Type = agent.EventToolConfirmed
 			if err := sink.Send(event); err != nil {
@@ -260,7 +274,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 		result = r.resultFor(tool)
 	}
 	record.Outcome = "succeeded"
-	return agent.ToolRuntimeResult{Result: result, Summary: string(result)}, nil
+	return agent.ToolRuntimeResult{ResultStatus: agent.ResultStatus{Outcome: agent.OutcomeSucceeded, PreviewOnly: tool.AuditMode == tools.AuditPreview}, Result: result, Summary: string(result)}, nil
 }
 
 func (r *fixtureToolRuntime) resultFor(tool *tools.Tool) json.RawMessage {
@@ -542,6 +556,20 @@ func (s *captureSink) Send(event agent.SSEEvent) error {
 	}
 	s.events = append(s.events, event)
 	return nil
+}
+
+func (s *captureSink) StoreModelResult(callIndex int, result string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.events {
+		e := &s.events[i]
+		if e.Type == agent.EventToolResult && e.CallIndex == callIndex {
+			if e.ModelResult == "" {
+				e.ModelResult = result
+			}
+			return
+		}
+	}
 }
 
 func (s *captureSink) WriteRaw(string) error { return nil }

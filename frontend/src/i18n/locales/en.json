@@ -7653,6 +7653,8 @@
       "result": "Result"
     },
     "codes": {
+      "read_failed": "I could not check the data just now.",
+      "read_declined": "I left the requested data unchecked because you declined the query.",
       "analyze": "Analyzing question",
       "reasoning": "Thinking",
       "hop": "Step {{n}}/{{max}}",

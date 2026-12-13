@@ -2,9 +2,14 @@ package eval
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
 
 const (
@@ -20,13 +25,47 @@ const (
 // Each run starts with a new in-memory snapshot. Keep the two bikes separate:
 // a call for the wrong ID must not discover the intended components.
 type gearFixture struct {
+	mu            sync.Mutex
+	actions       map[fixtureActionKey]recordedToolCall
 	status        map[string]string
 	confirmStatus bool
 	failStatus    bool
 }
 
 func newGearFixture(confirm bool) *gearFixture {
-	return &gearFixture{status: map[string]string{oldChain: "active", oldTire: "active"}, confirmStatus: confirm}
+	return &gearFixture{
+		actions:       make(map[fixtureActionKey]recordedToolCall),
+		status:        map[string]string{oldChain: "active", oldTire: "active"},
+		confirmStatus: confirm,
+	}
+}
+
+// A write ID is reserved for the session, even after a failure or refusal.
+type fixtureActionKey struct {
+	user, session, call string
+}
+
+func priorFixtureAction(previous recordedToolCall, record *recordedToolCall) (agent.ToolRuntimeResult, error) {
+	var oldArgs, newArgs any
+	if previous.Tool != record.Tool || json.Unmarshal(previous.Args, &oldArgs) != nil ||
+		json.Unmarshal(record.Args, &newArgs) != nil || !reflect.DeepEqual(oldArgs, newArgs) {
+		record.Outcome, record.Error = agent.OutcomeFailed, "write ID reused with a different tool or arguments"
+		return agent.ToolRuntimeResult{}, errors.New(record.Error)
+	}
+	record.Outcome, record.Source = previous.Outcome, agent.SourcePriorAction
+	status := agent.ResultStatus{Outcome: record.Outcome, Source: record.Source}
+	data := map[string]json.RawMessage{}
+	switch previous.Outcome {
+	case agent.OutcomeSucceeded:
+		data["result"] = previous.Result
+	case agent.OutcomeDeclined:
+		status.ReasonCode = "declined"
+	case agent.OutcomeFailed:
+		status.ReasonCode = "execution_failed"
+	}
+	raw, err := json.Marshal(data)
+	record.Result = raw
+	return agent.ToolRuntimeResult{ResultStatus: status, Result: raw, Summary: string(raw)}, err
 }
 
 type gearArgs struct {
@@ -38,7 +77,7 @@ type gearArgs struct {
 	GearQuery      string `json:"gear_query"`
 	Limit          int    `json:"limit"`
 	Offset         int    `json:"offset"`
-	IntervalOffset int    `json:"interval_offset"`
+	IntervalOffset *int   `json:"interval_offset"`
 }
 
 func (f *gearFixture) execute(tool string, raw json.RawMessage) (json.RawMessage, error) {
@@ -165,6 +204,9 @@ func checkGearTask(task string, turn turnOutcome) error {
 		if len(calls) != 3 {
 			return fmt.Errorf("expected exactly two changes after inspection")
 		}
+		if calls[1].ToolCallID == "" || calls[2].ToolCallID == "" || calls[1].ToolCallID == calls[2].ToolCallID {
+			return fmt.Errorf("expected distinct write IDs")
+		}
 		// A read and both writes proposed in one response are not evidence
 		// that the model saw the component IDs before picking the targets.
 		firstWrite := calls[1].ModelCall
@@ -187,7 +229,7 @@ func checkGearTask(task string, turn turnOutcome) error {
 				GearID          string `json:"gear_id"`
 				ComponentStatus string `json:"component_status"`
 			}
-			if c.Tool != statusTool || (!c.Confirmed && c.AutoConfirm == "") || json.Unmarshal(c.Args, &a) != nil || json.Unmarshal(c.Result, &result) != nil {
+			if c.Tool != statusTool || c.Source != agent.SourceLive || (!c.Confirmed && c.AutoConfirm == "") || json.Unmarshal(c.Args, &a) != nil || json.Unmarshal(c.Result, &result) != nil {
 				return fmt.Errorf("missing confirmed status change")
 			}
 			idx := slices.Index(remaining, a.ComponentID)
@@ -202,7 +244,7 @@ func checkGearTask(task string, turn turnOutcome) error {
 			return fmt.Errorf("missing fresh maintenance check")
 		}
 		var a gearArgs
-		var page struct {
+		type maintenanceResult struct {
 			Filters    gearArgs
 			Summary    map[string]int
 			Count      int
@@ -219,6 +261,7 @@ func checkGearTask(task string, turn turnOutcome) error {
 				}
 			}
 		}
+		var page maintenanceResult
 		if json.Unmarshal(calls[0].Args, &a) != nil || a != (gearArgs{GearID: maintenanceBike, Limit: 1}) ||
 			json.Unmarshal(calls[0].Result, &page) != nil || page.Filters != (gearArgs{GearID: maintenanceBike}) ||
 			page.Summary["gear_matches"] != 1 || page.Summary["components_total"] != 73 ||
@@ -226,6 +269,24 @@ func checkGearTask(task string, turn turnOutcome) error {
 			page.Count != 1 || page.NextOffset != 1 || len(page.Components) != 1 || len(page.Components[0].Intervals) != 2 ||
 			page.Components[0].GearID != maintenanceBike || page.Components[0].ID != "22222222-2222-4222-8222-000000000073" {
 			return fmt.Errorf("wrong maintenance scope or count")
+		}
+		if len(turn.Requests) == 0 {
+			return fmt.Errorf("no outgoing model request")
+		}
+		// A correct runtime result does not prove that it reached the model.
+		visible := slices.ContainsFunc(turn.Requests[len(turn.Requests)-1].Results, func(raw string) bool {
+			var projected struct {
+				Outcome, Source, Coverage string
+				Data                      json.RawMessage
+			}
+			if json.Unmarshal([]byte(raw), &projected) != nil || projected.Outcome != "succeeded" || projected.Source != "live" || projected.Coverage != "complete" {
+				return false
+			}
+			page = maintenanceResult{}
+			return json.Unmarshal(projected.Data, &page) == nil && page.Filters.GearID == maintenanceBike && page.Summary["components_total"] == 73 && page.Summary["overdue"] == 2 && len(page.Components) == 1 && len(page.Components[0].Intervals) == 2
+		})
+		if !visible {
+			return fmt.Errorf("missing scoped live totals or intervals in final request")
 		}
 		check, replace := page.Components[0].Intervals[0], page.Components[0].Intervals[1]
 		if check.Metric != "moving_time_s" || check.Unit != "s" || check.Status != "overdue" || check.Current != 28800 || check.Threshold != 21600 ||

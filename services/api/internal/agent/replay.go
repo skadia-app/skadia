@@ -3,9 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
@@ -13,60 +11,6 @@ import (
 // replayResultMaxRunes bounds a stored model result. It matches the bound of
 // stored tool summaries in the chat handler.
 const replayResultMaxRunes = 4096
-
-// replayOmittedKey marks list entries dropped by condenseForReplay.
-const replayOmittedKey = "_omitted"
-
-// condenseForReplay shortens a tool result for storage and replay to at most
-// replayResultMaxRunes runes. JSON results stay valid JSON: very long strings
-// are shortened first, then lists lose entries from the end (the last entry
-// becomes {"_omitted": n}), then remaining strings are shortened further.
-// The first entries of a list and short values such as IDs stay complete.
-func condenseForReplay(result string) string {
-	if utf8.RuneCountInString(result) <= replayResultMaxRunes {
-		return result
-	}
-	dec := json.NewDecoder(strings.NewReader(result))
-	dec.UseNumber()
-	var value any
-	if err := dec.Decode(&value); err != nil || dec.More() {
-		const suffix = "…"
-		return truncateRunes(result, replayResultMaxRunes-utf8.RuneCountInString(suffix)) + suffix
-	}
-	fits := func() (string, bool) {
-		raw := marshalReplay(value)
-		return raw, utf8.RuneCountInString(raw) <= replayResultMaxRunes
-	}
-	value = shortenReplayStrings(value, 1000)
-	if raw, ok := fits(); ok {
-		return raw
-	}
-	for {
-		raw := marshalReplay(value)
-		excess := utf8.RuneCountInString(raw) - replayResultMaxRunes
-		if excess <= 0 {
-			return raw
-		}
-		if !dropFromLargestList(&value, excess) {
-			break
-		}
-	}
-	for _, limit := range []int{200, 80} {
-		value = shortenReplayStrings(value, limit)
-		if raw, ok := fits(); ok {
-			return raw
-		}
-	}
-	// Deeply nested results without long lists: keep a valid JSON preview.
-	preview := marshalReplay(value)
-	for size := replayResultMaxRunes / 2; size > 0; size /= 2 {
-		raw := marshalReplay(map[string]any{"_truncated": true, "preview": truncateRunes(preview, size)})
-		if utf8.RuneCountInString(raw) <= replayResultMaxRunes {
-			return raw
-		}
-	}
-	return `{"_truncated":true}`
-}
 
 func truncateRunes(value string, limit int) string {
 	if limit <= 0 {
@@ -82,106 +26,28 @@ func truncateRunes(value string, limit int) string {
 	return value
 }
 
-func shortenReplayStrings(value any, limit int) any {
-	switch v := value.(type) {
-	case string:
-		if utf8.RuneCountInString(v) > limit {
-			return truncateRunes(v, limit) + "…"
-		}
-		return v
-	case map[string]any:
-		for key, child := range v {
-			v[key] = shortenReplayStrings(child, limit)
-		}
-		return v
-	case []any:
-		for idx, child := range v {
-			v[idx] = shortenReplayStrings(child, limit)
-		}
-		return v
-	default:
-		return value
-	}
-}
-
-// replayListRef addresses a list inside a decoded JSON value.
-type replayListRef struct {
-	get func() []any
-	set func([]any)
-}
-
-func collectReplayLists(value any, get func() any, set func(any), out *[]replayListRef) {
-	switch v := value.(type) {
-	case map[string]any:
-		for key, child := range v {
-			collectReplayLists(child, func() any { return v[key] }, func(n any) { v[key] = n }, out)
-		}
-	case []any:
-		*out = append(*out, replayListRef{
-			get: func() []any { list, _ := get().([]any); return list },
-			set: func(list []any) { set(list) },
-		})
-		for idx, child := range v {
-			collectReplayLists(child, func() any { return v[idx] }, func(n any) { v[idx] = n }, out)
+// A legacy payload is opaque even if its own keys resemble metadata.
+func historicalProjection(call HistoryToolCall) toolProjection {
+	var p toolProjection
+	if call.Structured {
+		dec := json.NewDecoder(strings.NewReader(call.Result))
+		dec.UseNumber()
+		if dec.Decode(&p) != nil {
+			p = toolProjection{}
 		}
 	}
-}
-
-// omittedMarker reports whether an entry is the {"_omitted": n} marker.
-func omittedMarker(entry any) (int, bool) {
-	m, ok := entry.(map[string]any)
-	if !ok || len(m) != 1 {
-		return 0, false
-	}
-	switch n := m[replayOmittedKey].(type) {
-	case json.Number:
-		v, err := n.Int64()
-		return int(v), err == nil
-	case int:
-		return n, true
-	}
-	return 0, false
-}
-
-// dropFromLargestList removes entries from the end of the largest list that
-// still has more than one entry, about as many as the excess runes need.
-func dropFromLargestList(value *any, excess int) bool {
-	var lists []replayListRef
-	collectReplayLists(*value, func() any { return *value }, func(n any) { *value = n }, &lists)
-	best := -1
-	bestSize := 0
-	for idx, ref := range lists {
-		list := ref.get()
-		real := len(list)
-		if real > 0 {
-			if _, ok := omittedMarker(list[real-1]); ok {
-				real--
-			}
+	if p.Outcome == "" {
+		p = newProjection(call.Tool, call.Result, ResultStatus{Outcome: OutcomeUnknown})
+		if call.NotExecuted {
+			p.Outcome = OutcomeSkipped
 		}
-		if real <= 1 {
-			continue
-		}
-		if size := utf8.RuneCountInString(marshalReplay(list)); size > bestSize {
-			best, bestSize = idx, size
+		if strings.HasPrefix(call.Result, "Error:") {
+			p.Outcome = OutcomeFailed
 		}
 	}
-	if best == -1 {
-		return false
-	}
-	list := lists[best].get()
-	omitted := 0
-	real := list
-	if n, ok := omittedMarker(list[len(list)-1]); ok {
-		omitted = n
-		real = list[:len(list)-1]
-	}
-	perEntry := float64(bestSize) / float64(len(real))
-	drop := int(math.Ceil(float64(excess) / perEntry))
-	drop = max(1, min(drop, len(real)-1))
-	kept := append([]any(nil), real[:len(real)-drop]...)
-	kept = append(kept, map[string]any{replayOmittedKey: omitted + drop})
-	lists[best].set(kept)
-	return true
+	p.PriorAction = p.Source == SourcePriorAction
+	p.Source = SourceReplay
+	return p.fitBudget(call.Tool, replayResultMaxRunes)
 }
 
 // replayOptions selects the stored tool steps replayed into a request.
@@ -214,7 +80,8 @@ func replayedSteps(turn int, steps [][]HistoryToolCall, allowed func(string) boo
 				args = "{}"
 			}
 			assistant.ToolCalls = append(assistant.ToolCalls, pendingToolCall{Index: int64(callIdx), ID: id, Name: call.Tool, Args: args})
-			results = append(results, conversationMessage{Role: "tool", Content: call.Result, ToolCallID: id, IsReplay: true})
+			p := historicalProjection(call)
+			results = append(results, conversationMessage{Role: "tool", Content: marshalReplay(p), IsError: p.failed(), ToolCallID: id, IsReplay: true})
 		}
 		out = append(out, assistant)
 		out = append(out, results...)

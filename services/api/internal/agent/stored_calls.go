@@ -6,6 +6,25 @@ import (
 	"strings"
 )
 
+// Card events are sent immediately. Persist replay content only after the
+// next request fits its context window. A call followed by an interruption
+// before that request has no replay partner.
+func storeFirstProjections(sink SSESink, messages []conversationMessage) {
+	recorder, ok := sink.(interface{ StoreModelResult(int, string) })
+	if !ok {
+		return
+	}
+	for i := range messages {
+		m := &messages[i]
+		if m.replayIndex == 0 {
+			continue
+		}
+		first := m.projection.fitBudget(m.tool, replayResultMaxRunes)
+		recorder.StoreModelResult(m.replayIndex, marshalReplay(first))
+		m.replayIndex = 0
+	}
+}
+
 // StoredToolCall includes internal replay fields. Never expose it directly.
 type StoredToolCall struct {
 	ResultStatus

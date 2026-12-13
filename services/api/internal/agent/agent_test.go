@@ -959,6 +959,15 @@ func (s *captureSink) Send(event SSEEvent) error {
 	return nil
 }
 
+func (s *captureSink) StoreModelResult(index int, result string) {
+	for i := range s.events {
+		if s.events[i].Type == EventToolResult && s.events[i].CallIndex == index {
+			s.events[i].ModelResult = result
+			return
+		}
+	}
+}
+
 func (s *captureSink) WriteRaw(frame string) error {
 	s.raw = append(s.raw, frame)
 	return nil
@@ -1711,7 +1720,7 @@ func TestAgentStreamAnswersCallsOverPerStepLimitWithNotExecuted(t *testing.T) {
 			t.Fatalf("result %d = %#v, want tool result for %s", i, result, call.ID)
 		}
 	}
-	if got := msgs[assistantIdx+4].Content; got != `{"status":"not_executed","reason":"per_step_limit"}` {
+	if got := msgs[assistantIdx+4].Content; !strings.Contains(got, `"outcome":"not_executed"`) || !strings.Contains(got, `"reason_code":"per_step_limit"`) {
 		t.Fatalf("q3 result = %q, want not_executed", got)
 	}
 
@@ -1725,7 +1734,7 @@ func TestAgentStreamAnswersCallsOverPerStepLimitWithNotExecuted(t *testing.T) {
 		case EventToolCall:
 			sawCall = event.Tool == "query_activities"
 		case EventToolResult:
-			sawResult = event.Summary == notExecutedToolResult
+			sawResult = event.Outcome == OutcomeSkipped && event.ReasonCode == "per_step_limit" && event.NotExecuted
 		}
 	}
 	if !sawCall || !sawResult {
