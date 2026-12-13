@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -67,16 +66,6 @@ func condenseForReplay(result string) string {
 		}
 	}
 	return `{"_truncated":true}`
-}
-
-func marshalReplay(value any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(value); err != nil {
-		return ""
-	}
-	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 func truncateRunes(value string, limit int) string {

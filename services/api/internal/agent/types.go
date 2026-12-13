@@ -43,8 +43,10 @@ type ChatHistoryMessage struct {
 // HistoryToolCall is a stored tool call with the arguments and the condensed
 // result the model saw.
 type HistoryToolCall struct {
-	Tool string          `json:"tool"`
-	Args json.RawMessage `json:"args,omitempty"`
+	// Structured is set only for server-issued model projections.
+	Structured bool            `json:"-"`
+	Tool       string          `json:"tool"`
+	Args       json.RawMessage `json:"args,omitempty"`
 	// Result is empty when the call has no result (user question, abort).
 	Result string `json:"result,omitempty"`
 	// NotExecuted is set when the stored call never reached the tool
@@ -88,15 +90,20 @@ const (
 )
 
 type SSEEvent struct {
-	Type       string          `json:"type"`
-	ID         string          `json:"id"`
-	Step       string          `json:"step,omitempty"`
-	Delta      string          `json:"delta,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	Tool       string          `json:"tool,omitempty"`
-	Tools      []string        `json:"tools,omitempty"`
-	Args       json.RawMessage `json:"args,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
+	ResultStatus
+	CallIndex     int             `json:"call_index,omitempty"`
+	ReadStatus    string          `json:"read_status,omitempty"`
+	AuxiliaryRead bool            `json:"auxiliary_read,omitempty"`
+	CodeText      string          `json:"code_text,omitempty"`
+	Type          string          `json:"type"`
+	ID            string          `json:"id"`
+	Step          string          `json:"step,omitempty"`
+	Delta         string          `json:"delta,omitempty"`
+	ToolCallID    string          `json:"tool_call_id,omitempty"`
+	Tool          string          `json:"tool,omitempty"`
+	Tools         []string        `json:"tools,omitempty"`
+	Args          json.RawMessage `json:"args,omitempty"`
+	Summary       string          `json:"summary,omitempty"`
 	// SummaryParams are the variable parts of a write confirmation's summary
 	// (chat.tool_confirm_request); Summary is its English fallback.
 	SummaryParams map[string]any `json:"summary_params,omitempty"`
@@ -188,6 +195,7 @@ type ToolRuntimeRequest struct {
 }
 
 type ToolRuntimeResult struct {
+	ResultStatus
 	Result   any
 	Summary  string
 	AskUser  bool
