@@ -12,6 +12,7 @@ import {
   isConfirmationSource,
   type ChatSession,
   type ChatMessage,
+  type PersistedChatMetadata,
 } from '@/api/chat'
 import { getToken, refreshToken, clearToken, redirectToLogin } from '@/lib/auth'
 import { authSession } from '@/lib/authSession'
@@ -20,6 +21,8 @@ import ChatMessageList, { type StreamMessage } from '@/components/chat/ChatMessa
 import ChatInput from '@/components/chat/ChatInput'
 import ChatSessionTrustNotice from '@/components/chat/ChatSessionTrustNotice'
 import { useSessionWriteTrust } from '@/components/chat/useSessionWriteTrust'
+import { applyToolEvent, recordConfirmation, resolveConfirmation, type ToolEvent } from '@/components/chat/toolEvents'
+import type { ToolConfirmRequest } from '@/components/chat/ChatToolConfirm'
 import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
@@ -28,32 +31,40 @@ function generateId(): string {
   return crypto.randomUUID()
 }
 
-// persistedContent splits a stored message into its plain content and the
-// coded tail rendered at display time. Only the appended fallback text
-// (metadata.code_text) is the coded part, so a partial answer streamed before
-// an error or a question stays.
-function persistedContent(msg: ChatMessage): Pick<StreamMessage, 'content' | 'codedTail'> {
-  const meta = msg.metadata
-  if (!meta?.code) return { content: msg.content }
-  const codeText = meta.code_text
-  if (codeText) {
-    if (!msg.content.endsWith(codeText)) return { content: msg.content }
-    const partial = msg.content.slice(0, msg.content.length - codeText.length)
-    return { content: partial, codedTail: { code: meta.code, params: meta.params, fallback: codeText } }
+// The stream and stored content already contain the fallback text. Only
+// replace the exact final suffix, preserving all preceding text verbatim.
+function splitCodedTail(content: string, meta?: PersistedChatMetadata): Pick<StreamMessage, 'content' | 'codedTail'> {
+  if (!meta?.code) return { content }
+  const fallback = meta.code_text
+  if (fallback) {
+    if (!content.endsWith(fallback)) return { content }
+    return {
+      content: content.slice(0, -fallback.length),
+      codedTail: { code: meta.code, params: meta.params, fallback },
+    }
   }
-  return { content: '', codedTail: { code: meta.code, params: meta.params, fallback: msg.content } }
+  // Old errors and questions used to translate the entire message.
+  if (meta.code === 'read_failed' || meta.code === 'read_declined') return { content }
+  return { content: '', codedTail: { code: meta.code, params: meta.params, fallback: content } }
+}
+
+// A closed stream can no longer resolve a pending decision. Mirror the
+// stored cancellation, leaving legacy unnumbered prompts on done intact.
+function finishStream(message: StreamMessage, done = false): StreamMessage {
+  return {
+    ...message,
+    isStreaming: false,
+    confirmations: message.confirmations?.map(request =>
+      request.status === 'pending' && (request.callIndex || !done)
+        ? { ...request, status: 'declined', reason: 'cancelled', readOnly: true }
+        : request,
+    ),
+  }
 }
 
 function chatMessageToStream(msg: ChatMessage): StreamMessage {
   const meta = msg.metadata
-  const toolCalls = Array.isArray(msg.tool_calls)
-    ? msg.tool_calls.map(tc => ({
-        id: tc.id,
-        tool: tc.tool,
-        args: tc.args != null ? (typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args, null, 2)) : undefined,
-        result: tc.result,
-      }))
-    : undefined
+  const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : undefined
   const loadedTools =
     meta?.loaded_tools && Array.isArray(meta.loaded_tools.names)
       ? {
@@ -67,6 +78,7 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
   const confirmations =
     meta?.confirmations && Array.isArray(meta.confirmations) && meta.confirmations.length > 0
       ? meta.confirmations.map(c => ({
+          callIndex: c.call_index,
           toolCallID: c.tool_call_id,
           tool: c.tool,
           summary: c.summary,
@@ -84,7 +96,9 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
   return {
     id: msg.id,
     role: msg.role === 'assistant' ? 'assistant' : 'user',
-    ...persistedContent(msg),
+    ...splitCodedTail(msg.content, meta),
+    readStatus: meta?.read_status,
+    auxiliaryRead: meta?.auxiliary_read,
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(loadedTools ? { loadedTools } : {}),
     ...(confirmations ? { confirmations } : {}),
@@ -192,15 +206,7 @@ export default function ChatPage() {
     setIsStreaming(false)
     setMessages(prev =>
       prev.map(m =>
-        m.isStreaming
-          ? { ...m, isStreaming: false, content: m.content || t('chatPage.inline.abortedBracket') }
-          : m.confirmRequest?.status === 'pending'
-            ? {
-                ...m,
-                content: t('chatPage.inline.aborted'),
-                confirmRequest: { ...m.confirmRequest, status: 'declined', reason: 'cancelled' },
-              }
-            : m,
+        m.isStreaming ? { ...finishStream(m), content: m.content || t('chatPage.inline.abortedBracket') } : m,
       ),
     )
   }, [t])
@@ -368,10 +374,6 @@ export default function ChatPage() {
         const decoder = new TextDecoder()
         let buffer = ''
 
-        // Tool call tracking: map tool_call_id → index in toolCalls array
-        const toolCallIDSet = new Set<string>()
-        const confirmMessageIDMap = new Map<string, string>()
-
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
@@ -387,25 +389,22 @@ export default function ChatPage() {
             const data = line.slice(6).trim()
             if (!data) continue
 
-            let evt: {
-              type: string
+            let evt: ToolEvent & {
               id?: string
               delta?: string
               step?: string
-              tool?: string
               tools?: string[]
-              tool_call_id?: string
-              args?: unknown
-              summary?: string
               summary_params?: Record<string, string | number>
               preview?: unknown
               expires_at_iso?: string
               sources?: string[]
               error?: string
+              read_status?: PersistedChatMetadata['read_status']
+              auxiliary_read?: boolean
+              code_text?: string
               code?: string
               params?: Record<string, string | number>
               question?: string
-              reason?: string
               confirmation_source?: string
               auto_confirm_reason?: string
               session_auto_confirm_offer?: boolean
@@ -472,135 +471,50 @@ export default function ChatPage() {
                 )
                 break
 
-              case 'chat.tool_call': {
-                const toolName = evt.tool ?? 'unknown'
-                const toolCallID = evt.tool_call_id ?? toolName
-                const argsStr = evt.args != null ? JSON.stringify(evt.args, null, 2) : undefined
+              case 'chat.tool_call':
+              case 'chat.tool_result':
                 updateStreamMessages(prev =>
-                  prev.map(m => {
-                    if (m.id !== assistantId) return m
-                    const existingCalls = m.toolCalls ?? []
-                    if (toolCallIDSet.has(toolCallID)) {
-                      return {
-                        ...m,
-                        toolCalls: existingCalls.map(tc =>
-                          tc.id === toolCallID ? { ...tc, tool: toolName, args: argsStr ?? tc.args } : tc,
-                        ),
-                      }
-                    }
-                    toolCallIDSet.add(toolCallID)
-                    return {
-                      ...m,
-                      toolCalls: [...existingCalls, { id: toolCallID, tool: toolName, args: argsStr }],
-                    }
-                  }),
+                  prev.map(m => (m.id === assistantId ? { ...m, toolCalls: applyToolEvent(m.toolCalls, evt) } : m)),
                 )
                 break
-              }
 
-              case 'chat.tool_result': {
-                const toolName = evt.tool ?? 'unknown'
-                const toolCallID = evt.tool_call_id ?? toolName
-                const resultStr = evt.summary ?? (evt.args != null ? JSON.stringify(evt.args, null, 2) : undefined)
-                updateStreamMessages(prev =>
-                  prev.map(m => {
-                    if (m.id !== assistantId) return m
-                    const calls = (m.toolCalls ?? []).map(tc =>
-                      tc.id === toolCallID ? { ...tc, tool: toolName, result: resultStr } : tc,
-                    )
-                    return { ...m, toolCalls: calls }
-                  }),
-                )
-                break
-              }
-
-              case 'chat.tool_confirm_request': {
-                const toolCallID = evt.tool_call_id ?? generateId()
-                const confirmMessageID = generateId()
-                updateStreamMessages(prev => {
-                  confirmMessageIDMap.set(toolCallID, confirmMessageID)
-                  return [
-                    ...prev,
-                    {
-                      id: confirmMessageID,
-                      role: 'assistant',
-                      content: '',
-                      confirmRequest: {
-                        toolCallID,
-                        tool: evt.tool ?? 'unknown',
-                        args: evt.args,
-                        preview: evt.preview,
-                        summary: evt.summary ?? t('chatPage.inline.confirmAction'),
-                        summaryParams: evt.summary_params,
-                        expiresAtISO: evt.expires_at_iso ?? new Date(Date.now() + 5 * 60_000).toISOString(),
-                        sessionID: streamSessionId,
-                        status: 'pending',
-                        autoConfirmReason: evt.auto_confirm_reason,
-                        sessionAutoConfirmOffer: evt.session_auto_confirm_offer === true,
-                        modelIdentityHash: evt.model_identity_hash || undefined,
-                      },
-                    },
-                  ]
-                })
-                break
-              }
-
+              case 'chat.tool_confirm_request':
               case 'chat.tool_auto_confirmed': {
-                if (!isConfirmationSource(evt.confirmation_source)) break
-                const source = evt.confirmation_source
-                const toolCallID = evt.tool_call_id ?? generateId()
-                updateStreamMessages(prev => [
-                  ...prev,
-                  {
-                    id: generateId(),
-                    role: 'assistant',
-                    content: '',
-                    confirmRequest: {
-                      toolCallID,
-                      tool: evt.tool ?? 'unknown',
-                      preview: evt.preview,
-                      summary: evt.summary ?? t('chatPage.inline.confirmAction'),
-                      summaryParams: evt.summary_params,
-                      expiresAtISO: '',
-                      sessionID: streamSessionId,
-                      status: 'confirmed',
-                      readOnly: true,
-                      source,
-                    },
-                  },
-                ])
+                const automatic = evt.type === 'chat.tool_auto_confirmed'
+                const source = isConfirmationSource(evt.confirmation_source) ? evt.confirmation_source : undefined
+                if (automatic && !source) break
+                const request: ToolConfirmRequest = {
+                  callIndex: evt.call_index,
+                  toolCallID: evt.tool_call_id ?? '',
+                  tool: evt.tool ?? '',
+                  preview: evt.preview,
+                  summary: evt.summary ?? t('chatPage.inline.confirmAction'),
+                  summaryParams: evt.summary_params,
+                  expiresAtISO: evt.expires_at_iso ?? '',
+                  sessionID: streamSessionId,
+                  status: automatic ? 'confirmed' : 'pending',
+                  readOnly: automatic || !evt.tool_call_id,
+                  source: automatic ? source : undefined,
+                  autoConfirmReason: evt.auto_confirm_reason,
+                  sessionAutoConfirmOffer: evt.session_auto_confirm_offer === true,
+                  modelIdentityHash: evt.model_identity_hash || undefined,
+                }
+                updateStreamMessages(prev =>
+                  prev.map(m =>
+                    m.id === assistantId ? { ...m, confirmations: recordConfirmation(m.confirmations, request) } : m,
+                  ),
+                )
                 break
               }
 
               case 'chat.tool_confirmed':
-              case 'chat.tool_declined': {
-                const confirmMessageID = evt.tool_call_id ? confirmMessageIDMap.get(evt.tool_call_id) : undefined
-                if (confirmMessageID !== undefined) {
-                  updateStreamMessages(prev => {
-                    return prev.map(msg => {
-                      if (msg.id !== confirmMessageID || !msg.confirmRequest) return msg
-                      return {
-                        ...msg,
-                        content:
-                          evt.type === 'chat.tool_confirmed'
-                            ? t('chatPage.inline.confirmedRunning')
-                            : t('chatPage.inline.declinedWithReason', { reason: evt.reason ?? 'user' }),
-                        confirmRequest: {
-                          ...msg.confirmRequest,
-                          status:
-                            evt.type === 'chat.tool_confirmed'
-                              ? 'confirmed'
-                              : evt.reason === 'timeout'
-                                ? 'expired'
-                                : 'declined',
-                          reason: evt.reason,
-                        },
-                      }
-                    })
-                  })
-                }
+              case 'chat.tool_declined':
+                updateStreamMessages(prev =>
+                  prev.map(m =>
+                    m.id === assistantId ? { ...m, confirmations: resolveConfirmation(m.confirmations, evt) } : m,
+                  ),
+                )
                 break
-              }
 
               case 'chat.user_question':
                 setThinking(null)
@@ -608,14 +522,13 @@ export default function ChatPage() {
                   prev.map(m =>
                     m.id === assistantId
                       ? {
-                          ...m,
-                          content: '',
+                          ...finishStream(m),
                           codedTail: {
                             code: evt.code,
                             params: evt.params,
-                            fallback: evt.question ?? t('chatPage.inline.needsClarification'),
+                            fallback: evt.question?.trim() || t('chatPage.inline.needsClarification'),
+                            separator: m.content ? '\n\n' : '',
                           },
-                          isStreaming: false,
                         }
                       : m,
                   ),
@@ -630,8 +543,10 @@ export default function ChatPage() {
                   prev.map(m =>
                     m.id === assistantId
                       ? {
-                          ...m,
-                          isStreaming: false,
+                          ...finishStream(m, true),
+                          readStatus: evt.read_status,
+                          auxiliaryRead: evt.auxiliary_read,
+                          ...splitCodedTail(m.content, evt),
                           ...(evt.usage ? { usage: evt.usage } : {}),
                           ...(evt.context_usage ? { contextUsage: evt.context_usage } : {}),
                           ...(evt.hops != null ? { hops: evt.hops } : {}),
@@ -659,8 +574,7 @@ export default function ChatPage() {
                     prev.map(m => {
                       if (m.id !== assistantId) return m
                       return {
-                        ...m,
-                        isStreaming: false,
+                        ...finishStream(m),
                         isError: true,
                         codedTail: {
                           code: evt.code,
@@ -680,7 +594,7 @@ export default function ChatPage() {
         updateStreamMessages(prev =>
           prev.map(m =>
             m.id === assistantId && m.isStreaming
-              ? { ...m, isStreaming: false, content: m.content || t('chatPage.inline.noAnswer') }
+              ? { ...finishStream(m), content: m.content || t('chatPage.inline.noAnswer') }
               : m,
           ),
         )
@@ -698,7 +612,7 @@ export default function ChatPage() {
         updateStreamMessages(prev =>
           prev.map(m =>
             m.id === assistantId
-              ? { ...m, isStreaming: false, content: m.content || t('chatPage.inline.connectionError') }
+              ? { ...finishStream(m), content: m.content || t('chatPage.inline.connectionError') }
               : m,
           ),
         )

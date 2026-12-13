@@ -1,46 +1,114 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import type { StreamToolCall } from './toolEvents'
 
-function formatJson(value: string): string {
+const OUTCOMES = new Set(['succeeded', 'failed', 'blocked', 'declined', 'not_executed', 'unknown'])
+const REASONS = new Set([
+  'execution_failed',
+  'call_conflict',
+  'timeout',
+  'cancelled',
+  'declined',
+  'unavailable',
+  'per_step_limit',
+  'rate_limited',
+  'confirmation_required',
+  'sql_arguments',
+  'sql_source',
+  'sql_catalog',
+  'sql_field',
+  'sql_operation',
+  'sql_statement',
+  'sql_limit',
+  'sql_repeat',
+])
+
+function formatJson(value: unknown): string {
+  if (typeof value !== 'string') return JSON.stringify(value, null, 2)
   try {
     const parsed = JSON.parse(value)
-    return JSON.stringify(parsed, null, 2)
+    // Keep the original text if parsing would round a large ID or measurement.
+    return JSON.stringify(parsed) === value ? JSON.stringify(parsed, null, 2) : value
   } catch {
     return value
   }
 }
 
 interface ToolCallCardProps {
-  toolName: string
-  args?: string
-  result?: string
+  call: StreamToolCall
+  active: boolean
+  waiting: boolean
 }
 
-export default function ToolCallCard({ toolName, args, result }: ToolCallCardProps) {
+export default function ToolCallCard({ call, active, waiting }: ToolCallCardProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const isDryRun = toolName === 'dry_run_rule'
+  const { tool, args, outcome, source, coverage, reason_code } = call
+  const preview = call.preview_only ?? tool === 'dry_run_rule'
+  const failed = outcome === 'failed' || outcome === 'blocked'
+  const status =
+    outcome && OUTCOMES.has(outcome)
+      ? outcome
+      : active && call.running
+        ? waiting
+          ? 'waiting'
+          : 'running'
+        : call.call_index || outcome
+          ? 'unknown'
+          : undefined
+  const labels = [
+    source === 'prior_action' && t('chatPage.toolCard.priorAction'),
+    source === 'replay' && t('chatPage.toolCard.replay'),
+    preview && t('chatPage.toolCard.preview'),
+    status && t(`chatPage.toolCard.status.${status}`),
+    coverage === 'partial' && t('chatPage.toolCard.partial'),
+    call.details_limited && t('chatPage.toolCard.limited'),
+  ].filter(Boolean)
+  const scope =
+    outcome === 'succeeded' && coverage === 'complete'
+      ? t('chatPage.toolCard.complete')
+      : outcome === 'succeeded' && coverage === 'unknown'
+        ? t('chatPage.toolCard.unknownScope')
+        : undefined
+  // Failure summaries can contain technical text. Only display known reasons.
+  const reason = reason_code && REASONS.has(reason_code) ? t(`chatPage.toolCard.reason.${reason_code}`) : undefined
+  const result = !outcome || outcome === 'succeeded' || outcome === 'unknown' ? call.result : undefined
+  const expandable = Boolean(scope || reason || args != null || result)
   return (
     <div className="my-1 rounded border border-neutral-200 dark:border-neutral-700 text-sm">
       <button
+        type="button"
+        aria-expanded={expandable ? open : undefined}
+        disabled={!expandable}
         onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-2 w-full px-3 py-1.5 text-left text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+        className="flex items-center gap-2 w-full px-3 py-1.5 text-left text-neutral-600 dark:text-neutral-300 enabled:hover:bg-neutral-50 dark:enabled:hover:bg-neutral-800 enabled:cursor-pointer transition-colors"
       >
-        <Wrench className="w-3 h-3" />
-        <span className="font-mono text-xs">{toolName}</span>
-        {isDryRun && (
-          <span className="rounded border border-sky-300 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:border-sky-700 dark:text-sky-300">
-            {t('chatPage.toolCard.preview')}
-          </span>
-        )}
-        {open ? <ChevronDown className="w-3 h-3 ml-auto" /> : <ChevronRight className="w-3 h-3 ml-auto" />}
+        <Wrench aria-hidden="true" className="w-3 h-3 shrink-0" />
+        <span className="min-w-0 text-xs">
+          <span className="font-mono break-all">{tool}</span>
+          {labels.length > 0 && (
+            <span className={cn('font-medium', failed && 'text-red-700 dark:text-red-300')}>
+              {' · '}
+              {labels.join(' · ')}
+            </span>
+          )}
+        </span>
+        {expandable &&
+          (open ? (
+            <ChevronDown className="w-3 h-3 ml-auto shrink-0" />
+          ) : (
+            <ChevronRight className="w-3 h-3 ml-auto shrink-0" />
+          ))}
       </button>
-      {open && (
+      {open && expandable && (
         <div className="px-3 py-2 space-y-2 bg-neutral-50 dark:bg-neutral-900/50 border-t border-neutral-200 dark:border-neutral-700">
-          {args && (
+          {reason && <div className="text-xs">{reason}</div>}
+          {scope && <div className="text-xs">{scope}</div>}
+          {args != null && (
             <div>
-              <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 mb-0.5">
+              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-0.5">
                 {t('chatPage.toolCard.args')}
               </div>
               <pre className="text-xs text-neutral-500 whitespace-pre-wrap break-all">{formatJson(args)}</pre>
@@ -48,7 +116,7 @@ export default function ToolCallCard({ toolName, args, result }: ToolCallCardPro
           )}
           {result && (
             <div>
-              <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 mb-0.5">
+              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-0.5">
                 {t('chatPage.toolCard.result')}
               </div>
               <pre className="text-xs text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap break-all">

@@ -7421,6 +7421,10 @@
       "cancel": "Cancel response"
     },
     "messages": {
+      "noRead": "No new data retrieved",
+      "auxiliaryOnly": "Only auxiliary queries",
+      "readMixed": "Some queries failed.",
+      "readUnknown": "The outcome of at least one query is unclear.",
       "empty": "Ask me a question about your training data",
       "toolsLoaded": "Tools: {{count}} loaded",
       "mode": "Mode",
@@ -7648,6 +7652,41 @@
       }
     },
     "toolCard": {
+      "priorAction": "Earlier action",
+      "replay": "From history",
+      "partial": "Partial result",
+      "limited": "Details shortened",
+      "complete": "The count covers the entire selection.",
+      "unknownScope": "It is unclear whether the result is complete.",
+      "status": {
+        "succeeded": "Executed",
+        "failed": "Failed",
+        "blocked": "Blocked",
+        "declined": "Declined",
+        "not_executed": "Not executed",
+        "unknown": "Outcome unknown",
+        "waiting": "Waiting for confirmation",
+        "running": "Running"
+      },
+      "reason": {
+        "execution_failed": "The tool could not complete the operation.",
+        "call_conflict": "The call ID was already in use.",
+        "timeout": "The time limit was reached.",
+        "cancelled": "The operation was cancelled.",
+        "declined": "You declined the operation.",
+        "unavailable": "The tool or data is unavailable.",
+        "per_step_limit": "This step reached its call limit.",
+        "rate_limited": "Too many requests in a short time.",
+        "confirmation_required": "This operation requires confirmation.",
+        "sql_arguments": "The query arguments are missing or invalid.",
+        "sql_source": "The data source is unknown or unavailable.",
+        "sql_catalog": "Access to system catalogs is blocked.",
+        "sql_field": "The query contains an invalid field.",
+        "sql_operation": "This type of query is not allowed.",
+        "sql_statement": "The query format is invalid.",
+        "sql_limit": "SQL queries are paused for this message after two errors.",
+        "sql_repeat": "A previously failed query was skipped."
+      },
       "preview": "Preview",
       "args": "Arguments",
       "result": "Result"

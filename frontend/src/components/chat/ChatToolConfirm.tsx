@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
+import { type KeyboardEvent, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Check, X } from 'lucide-react'
@@ -15,6 +15,7 @@ import type { SessionGrantChange } from './useSessionWriteTrust'
 import type { WriteSummaryParams } from './writeSummary'
 
 export interface ToolConfirmRequest {
+  callIndex?: number
   toolCallID: string
   tool: string
   args?: unknown
@@ -72,6 +73,7 @@ function isAutoReason(value: string | undefined): value is AutoReason {
 
 export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSetSessionGrant }: ChatToolConfirmProps) {
   const { t } = useTranslation()
+  const labelId = useId()
   const [now, setNow] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
   const [announcement, setAnnouncement] = useState('')
@@ -98,7 +100,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
     setLocalStatus(undefined)
     setError('')
     setSessionGrant(false)
-  }, [request.toolCallID])
+  }, [request.callIndex, request.toolCallID])
 
   useEffect(() => {
     if (isReadOnly || effectiveStatus !== 'pending' || expired) return
@@ -160,7 +162,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
   return (
     <div
       role={isReadOnly ? undefined : 'alertdialog'}
-      aria-labelledby={isReadOnly ? undefined : `confirm-${request.toolCallID}`}
+      aria-labelledby={isReadOnly ? undefined : labelId}
       onKeyDown={isReadOnly ? undefined : handleKeyDown}
       className={cn(
         'my-2 rounded-lg border p-3 text-sm',
@@ -169,7 +171,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
           : 'border-amber-300 bg-amber-50 text-neutral-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-neutral-100',
       )}
     >
-      <div id={`confirm-${request.toolCallID}`} className="font-medium">
+      <div id={labelId} className="font-medium">
         {displaySummary}
       </div>
       <div className="mt-1 font-mono text-[11px] text-neutral-500">{request.tool}</div>
@@ -199,12 +201,12 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
         </div>
       )}
       {effectiveStatus === 'confirmed' && (
-        <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">
-          {isReadOnly ? t('chatPage.confirm.confirmedDone') : t('chatPage.confirm.confirmedRunning')}
-        </div>
+        <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">{t('chatPage.confirm.confirmedDone')}</div>
       )}
       {effectiveStatus === 'declined' && (
-        <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.declined')}</div>
+        <div className="mt-2 text-xs text-neutral-500">
+          {request.reason === 'cancelled' ? t('chatPage.toolCard.reason.cancelled') : t('chatPage.confirm.declined')}
+        </div>
       )}
       {isReadOnly && effectiveStatus === 'expired' && (
         <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.expired')}</div>
