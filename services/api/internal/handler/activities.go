@@ -1005,7 +1005,7 @@ func exportOriginal(h *Handler, w http.ResponseWriter, r *http.Request, activity
 		return
 	}
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Write(data)
 }
@@ -1101,7 +1101,7 @@ func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.
 
 	filename := fmt.Sprintf("activity-%s.gpx", activity.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/gpx+xml")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 
 	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>`))
 	enc := xml.NewEncoder(w)
@@ -1239,7 +1239,7 @@ func exportTCX(w http.ResponseWriter, activity *model.Activity, streams []model.
 
 	filename := fmt.Sprintf("activity-%s.tcx", activity.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/vnd.garmin.tcx+xml")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>`))
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
@@ -1363,7 +1363,7 @@ func buildFITActivity(act *model.Activity, numSessions int) proto.Message {
 func exportFIT(w http.ResponseWriter, activity *model.Activity, streams []model.StreamPoint) {
 	filename := fmt.Sprintf("activity-%s.fit", activity.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 
 	var messages []proto.Message
 	messages = append(messages, buildFITFileId(activity))
@@ -1460,7 +1460,7 @@ func exportMultisportZip(h *Handler, w http.ResponseWriter, r *http.Request, par
 
 	filename := fmt.Sprintf("multisport-%s.zip", parent.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.Write(buf.Bytes())
 }
 
@@ -1507,7 +1507,7 @@ func exportMultiSessionFIT(
 
 	filename := fmt.Sprintf("%s_multisport.fit", parent.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.Write(buf.Bytes())
 }
 

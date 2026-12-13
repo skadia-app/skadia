@@ -87,6 +87,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Exported routes, segments and routing profiles download under a valid file name even when their name contains quotes, slashes, line breaks or accented letters. Quotes, slashes, backslashes and line breaks become underscores; accented letters are kept.
 - Chat checks every matching maintenance interval before limiting the details it shows. Two overdue intervals on the same component now count separately.
 - Chat shows which checks failed and which results were shortened, even after you reopen a conversation. If a check fails and no usable result is available, the assistant tells you it could not verify the answer.
 - New weather readings distinguish missing measurements from zero values. A missing weather code no longer produces a clear sky condition.

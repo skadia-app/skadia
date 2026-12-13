@@ -157,8 +157,7 @@ func (h *Handler) ExportActivitiesZip(w http.ResponseWriter, r *http.Request) {
 	zipFilename := fmt.Sprintf("skadia-export-%s.zip", dateStr)
 
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition",
-		fmt.Sprintf(`attachment; filename="%s"`, zipFilename))
+	w.Header().Set("Content-Disposition", attachmentDisposition(zipFilename))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", buf.Len()))
 	w.Header().Set(zipSkippedCountHeader, strconv.Itoa(len(skipped)))
 	w.WriteHeader(http.StatusOK)

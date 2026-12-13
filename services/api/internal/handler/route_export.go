@@ -39,7 +39,7 @@ func (h *Handler) ExportRouteGPX(w http.ResponseWriter, r *http.Request) {
 	safeName := sanitizeFilename(route.Name)
 
 	w.Header().Set("Content-Type", "application/gpx+xml; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.gpx"`, safeName))
+	w.Header().Set("Content-Disposition", attachmentDisposition(safeName+".gpx"))
 	w.WriteHeader(http.StatusOK)
 
 	writeRouteGPX(w, route)

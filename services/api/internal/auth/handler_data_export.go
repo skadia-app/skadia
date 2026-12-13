@@ -30,6 +30,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 // isValidExportPath validates that a file path from DB metadata points to
@@ -1027,7 +1028,7 @@ func (h *Handler) streamDataExportArtifact(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Content-Type", defaultDownloadContentType(ref.ContentType))
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, sanitizeDownloadFilename(ref.Name)))
+	w.Header().Set("Content-Disposition", storedfile.ContentDisposition("attachment", sanitizeDownloadFilename(ref.Name)))
 	w.Header().Set("X-Checksum-SHA256", ref.SHA256)
 	if contentRange != "" {
 		w.Header().Set("Content-Range", contentRange)
@@ -1296,7 +1297,7 @@ func (h *Handler) DataExportDownload(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition",
-		fmt.Sprintf(`attachment; filename="skadia-export-%s.zip"`, time.Now().Format("2006-01-02")))
+		storedfile.ContentDisposition("attachment", "skadia-export-"+time.Now().Format("2006-01-02")+".zip"))
 	if checksum != "" {
 		w.Header().Set("X-Checksum-SHA256", checksum)
 	}
