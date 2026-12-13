@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -8,11 +8,33 @@ import {
   updateAndConfirmGear,
   type PendingReviewGear,
 } from '@/api/documents'
+import { downloadGearDocumentFile } from '@/api/gear'
+import { useToast } from '@/lib/toast'
+import { triggerBlobDownload } from '@/lib/utils'
 
 const GEAR_TYPES = ['bike', 'shoes', 'goggles', 'ski', 'paddle', 'other'] as const
 
+// Only these types may be shown by the browser inside a tab of this origin;
+// anything else is saved as a file instead.
+const INLINE_VIEWABLE_TYPE = /^(application\/pdf|image\/(jpeg|png|webp|gif|bmp))$/
+
+const FALLBACK_EXTENSION: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/bmp': '.bmp',
+  'image/tiff': '.tiff',
+}
+
+function fallbackFilename(type: string): string {
+  return `document${FALLBACK_EXTENSION[type] ?? ''}`
+}
+
 export default function DocumentReviewPage() {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   const qc = useQueryClient()
   const { data: items = [], isLoading } = useQuery({
     queryKey: ['pending-review-gear'],
@@ -35,6 +57,47 @@ export default function DocumentReviewPage() {
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => updateAndConfirmGear(id, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pending-review-gear'] }),
   })
+
+  // One object URL per document shown in a tab, kept until the page closes so
+  // a tab can be reloaded or saved meanwhile. Saved files use their own
+  // short-lived URL.
+  const tabUrls = useRef(new Map<string, string>())
+  useEffect(() => {
+    const urls = tabUrls.current
+    return () => {
+      for (const url of urls.values()) URL.revokeObjectURL(url)
+      urls.clear()
+    }
+  }, [])
+
+  // The tab is opened synchronously in the click so the popup blocker allows
+  // it; the authenticated download fills it afterwards.
+  const openSourceDocument = useCallback(
+    async (docId: string) => {
+      const tab = window.open('', '_blank')
+      if (tab) tab.opener = null
+      try {
+        const cachedUrl = tabUrls.current.get(docId)
+        if (tab && cachedUrl) {
+          tab.location.href = cachedUrl
+          return
+        }
+        const { blob, filename } = await downloadGearDocumentFile(docId)
+        if (tab && INLINE_VIEWABLE_TYPE.test(blob.type)) {
+          const url = URL.createObjectURL(blob)
+          tabUrls.current.set(docId, url)
+          tab.location.href = url
+          return
+        }
+        tab?.close()
+        triggerBlobDownload(blob, filename ?? fallbackFilename(blob.type))
+      } catch {
+        tab?.close()
+        addToast({ type: 'error', title: t('documentReview.sourceDocumentFailed'), duration: 0 })
+      }
+    },
+    [addToast, t],
+  )
 
   if (isLoading) {
     return <div className="flex items-center justify-center h-64 text-neutral-400">{t('documentReview.loading')}</div>
@@ -61,6 +124,7 @@ export default function DocumentReviewPage() {
               onConfirm={() => confirmMutation.mutate(item.id)}
               onReject={() => rejectMutation.mutate(item.id)}
               onUpdateConfirm={data => updateConfirmMutation.mutate({ id: item.id, data })}
+              onOpenSourceDocument={openSourceDocument}
               isConfirming={confirmMutation.isPending || updateConfirmMutation.isPending}
               isRejecting={rejectMutation.isPending}
             />
@@ -76,6 +140,7 @@ function PendingGearCard({
   onConfirm,
   onReject,
   onUpdateConfirm,
+  onOpenSourceDocument,
   isConfirming,
   isRejecting,
 }: {
@@ -83,6 +148,7 @@ function PendingGearCard({
   onConfirm: () => void
   onReject: () => void
   onUpdateConfirm: (data: Record<string, unknown>) => void
+  onOpenSourceDocument: (docId: string) => void
   isConfirming: boolean
   isRejecting: boolean
 }) {
@@ -218,15 +284,14 @@ function PendingGearCard({
           )}
 
           {item.source_document_id && (
-            <a
-              href={`/api/v1/gear/${item.id}/documents/${item.source_document_id}/download`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-block text-xs mt-1"
+            <button
+              type="button"
+              onClick={() => onOpenSourceDocument(item.source_document_id as string)}
+              className="inline-block text-xs mt-1 hover:underline cursor-pointer"
               style={{ color: 'var(--color-accent-600)' }}
             >
               {t('documentReview.showSourceDocument')}
-            </a>
+            </button>
           )}
         </div>
 

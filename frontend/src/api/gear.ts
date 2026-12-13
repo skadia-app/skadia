@@ -1,4 +1,4 @@
-import { apiClient, apiUpload, API_BASE } from './client'
+import { apiClient, apiDownload, apiUpload, API_BASE } from './client'
 import { getToken } from '@/lib/auth'
 import type {
   Gear,
@@ -294,6 +294,12 @@ export async function downloadGearDocument(docId: string): Promise<Blob> {
   })
   if (!res.ok) throw new Error(`Download failed: ${res.status}`)
   return res.blob()
+}
+
+/** Fetch a gear document with the file name the server sends for it. */
+export async function downloadGearDocumentFile(docId: string): Promise<{ blob: Blob; filename?: string }> {
+  const { blob, filename } = await apiDownload(`/gear/documents/${docId}/download`)
+  return { blob, filename }
 }
 
 /** Fetch a gear document as an object URL using the auth token; the caller revokes it. */
