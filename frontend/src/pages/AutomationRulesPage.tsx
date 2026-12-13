@@ -133,7 +133,7 @@ function formatNumericConditionValue(field: string, value: unknown, unitOptions:
 }
 
 function formatConditionValue(
-  c: { field: string; op: string; value: unknown },
+  c: { field: string; op: string; value?: unknown },
   t: TFunction,
   language: SupportedLanguage,
   unitOptions: UnitFormatOptions,

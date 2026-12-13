@@ -208,9 +208,7 @@ describe('RuleEditor sport tuple controls', () => {
   it('localizes gear usage condition fields without changing stored field ids', async () => {
     await i18n.changeLanguage('en')
 
-    renderNewEditor()
-
-    fireEvent.change(screen.getByDisplayValue('Title'), { target: { value: 'gear' } })
+    renderNewEditor({ trigger_event: 'on_gear_usage_update' })
 
     expect(screen.getAllByDisplayValue('Gear')).toHaveLength(2)
     expect(screen.getByRole('option', { name: 'Total distance' })).toBeInTheDocument()
@@ -330,6 +328,31 @@ describe('RuleEditor sport tuple controls', () => {
 
     await waitFor(() => expect(screen.getByRole('option', { name: 'Gravelbike' })).toBeInTheDocument())
     expect(screen.queryByRole('option', { name: 'Altes Rad' })).not.toBeInTheDocument()
+  })
+
+  it('retains gear IDs across list operators and requires a new selection for ambiguous scalar changes', async () => {
+    await i18n.changeLanguage('en')
+    const onSave = renderEditor({
+      condition_groups: [{ logic: 'and', conditions: [{ field: 'gear_id', op: 'in', value: ['missing-gear'] }] }],
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Gravelbike' }))
+    const operator = screen.getByDisplayValue('in')
+    fireEvent.change(operator, { target: { value: 'not_in' } })
+    expect(screen.getByText('Includes activities with no assigned gear.')).toBeInTheDocument()
+    const save = screen.getByRole('button', { name: 'Save' })
+    fireEvent.click(save)
+    expect(onSave.mock.calls[0][0].conditions).toEqual([
+      { field: 'gear_id', op: 'not_in', value: ['missing-gear', 'gear-active'] },
+    ])
+    fireEvent.change(operator, { target: { value: 'eq' } })
+    fireEvent.click(save)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    fireEvent.change(screen.getByRole('option', { name: 'Gravelbike' }).parentElement!, {
+      target: { value: 'gear-active' },
+    })
+    fireEvent.change(operator, { target: { value: 'in' } })
+    fireEvent.click(save)
+    expect(onSave.mock.calls[1][0].conditions).toEqual([{ field: 'gear_id', op: 'in', value: ['gear-active'] }])
   })
 
   it('keeps stored missing gear ids visible without adding them as normal choices', async () => {
@@ -476,6 +499,7 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('uses an access-aware segment picker with preview text for segment conditions', async () => {
     renderEditor({
+      trigger_event: 'on_enrichment_complete',
       condition_groups: [{ logic: 'and', conditions: [{ field: 'has_segment_effort', op: 'eq', value: '' }] }],
     })
 
@@ -690,6 +714,7 @@ describe('RuleEditor sport tuple controls', () => {
       },
       blockedSave,
     )
+    await waitFor(() => expect(screen.getAllByDisplayValue('E-Bike')).toHaveLength(2))
     fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)!)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('set_electric(false)'))
     expect(blockedSave).not.toHaveBeenCalled()

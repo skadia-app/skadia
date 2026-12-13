@@ -1,41 +1,28 @@
-import type { AutomationRule } from '@/api/types'
-import type { UserTaskSchedule } from '@/api/tasks'
 import type { TFunction } from 'i18next'
-import { sameId, scheduleSummary, scheduleName } from '@/lib/ruleSchedules'
-import { VISIBILITY_OPTIONS, INTENSITY_OPTIONS, optionLabel, inputClass } from './catalog'
-import type { SupportedLanguage } from '@/i18n/languages'
+import type { UserTaskSchedule } from '@/api/tasks'
+import { sameId, scheduleName, scheduleSummary } from '@/lib/ruleSchedules'
 import { displayTagName } from '@/lib/i18nDisplay'
+import type { AutomationRule, Gear } from '@/api/types'
+import type { SupportedLanguage } from '@/i18n/languages'
 import { normalizeSportTuple, sportLabel } from '@/lib/sportTaxonomy'
+import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
+import { modifierActionParam, modifierLabel } from '@/lib/sportModifiers'
+import { RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
+import { inputClass, optionLabel, findFieldDef, TRIGGER_LABEL_KEYS, actionAllowed } from './catalog'
+import { modifierValue } from './normalize'
 import {
-  RULE_TUPLE_SPORT_OPTIONS,
-  ruleTupleSubTypeOptions,
-  ruleTupleHasParentOption,
+  type RuleTupleModifierKey,
   type ModifierChoice,
   firstSelectableSubType,
-  type RuleTupleModifierKey,
+  ruleTupleSubTypeOptions,
+  ruleTupleHasParentOption,
+  RULE_TUPLE_SPORT_OPTIONS,
   ACTION_MODIFIER_PARAM_BY_KEY,
   modifierKeyForAction,
   modifierChoiceFromActionParams,
   patchActionModifier,
   sanitizeSportActionParams,
 } from './sport'
-import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
-import { modifierLabel, modifierActionParam } from '@/lib/sportModifiers'
-
-// ---------------------------------------------------------------------------
-// Actions
-// ---------------------------------------------------------------------------
-
-/** Rule triggers on which a "start task" action fires; the server skips it for every other one. */
-const RUN_TASK_TRIGGERS: readonly AutomationRule['trigger_event'][] = ['on_import', 'on_enrichment_complete']
-
-const RUN_TASK_TRIGGER_LABEL_KEYS: Record<AutomationRule['trigger_event'], string> = {
-  on_import: 'ruleEditor.triggers.onImport',
-  on_enrichment_complete: 'ruleEditor.triggers.onEnrichmentComplete',
-  on_manual_apply: 'ruleEditor.triggers.onManualApply',
-  on_gear_usage_update: 'ruleEditor.triggers.onGearUsageUpdate',
-}
-
 /**
  * Schedule select of the "start task" action. A schedule that is no longer on
  * the list (deleted, or from another account after an import) stays selected
@@ -64,7 +51,7 @@ function RunTaskParams({
   // retired) stays selected and is marked, like one that is gone.
   const unusable = selected ? undefined : unusableSchedules.find(s => sameId(s.id, scheduleId))
   const missing = schedulesLoaded && scheduleId !== '' && !selected && !unusable
-  const firesOnTrigger = RUN_TASK_TRIGGERS.includes(triggerEvent)
+  const firesOnTrigger = actionAllowed('run_task', triggerEvent)
   return (
     <div className="flex-1 min-w-0 space-y-1">
       <select
@@ -115,7 +102,7 @@ function RunTaskParams({
         {firesOnTrigger
           ? t('ruleEditor.actionParams.runTaskHint')
           : t('ruleEditor.actionParams.runTaskNeverFires', {
-              trigger: t(RUN_TASK_TRIGGER_LABEL_KEYS[triggerEvent]),
+              trigger: t(TRIGGER_LABEL_KEYS[triggerEvent]),
             })}
       </p>
     </div>
@@ -137,7 +124,7 @@ export function ActionParams({
 }: {
   action: string
   params: Record<string, any>
-  gearList: any[]
+  gearList: Gear[]
   tags: Array<{ id: string; name: string; color: string }>
   schedules: UserTaskSchedule[]
   unusableSchedules: UserTaskSchedule[]
@@ -147,6 +134,52 @@ export function ActionParams({
   t: TFunction
   language: SupportedLanguage
 }) {
+  if (action === 'notify' || action === 'webhook') {
+    const key = action === 'notify' ? 'template' : 'url'
+    const label = t(action === 'notify' ? 'ruleEditor.notification' : 'ruleEditor.webhookUrl')
+    return (
+      <input
+        type={action === 'notify' ? 'text' : 'url'}
+        aria-label={label}
+        autoComplete="off"
+        placeholder={label}
+        className={inputClass + ' flex-1 min-w-40'}
+        value={params[key] ?? ''}
+        onChange={event => onChange({ [key]: event.target.value })}
+      />
+    )
+  }
+  if (action === 'set_field')
+    return (
+      <>
+        <select
+          className={inputClass}
+          value={params.field ?? ''}
+          onChange={e => onChange({ ...params, field: e.target.value })}
+        >
+          <option value="">{t('ruleEditor.conditionControls.choose')}</option>
+          {params.field && !RULE_SET_FIELD_COLUMNS.includes(params.field) && (
+            <option value={params.field}>{t('ruleEditor.unlisted', { value: params.field })}</option>
+          )}
+          {RULE_SET_FIELD_COLUMNS.map(field => (
+            <option key={field} value={field}>
+              {t(`automationRules.summary.fields.${field}`)}
+            </option>
+          ))}
+        </select>
+        <select
+          className={inputClass}
+          value={typeof params.value === 'boolean' ? String(params.value) : ''}
+          onChange={e => onChange({ ...params, value: e.target.value === 'true' })}
+        >
+          <option value="" disabled>
+            {t('ruleEditor.conditionControls.choose')}
+          </option>
+          <option value="true">{t('ruleEditor.choices.yes')}</option>
+          <option value="false">{t('ruleEditor.choices.no')}</option>
+        </select>
+      </>
+    )
   if (action === 'run_task') {
     return (
       <RunTaskParams
@@ -168,6 +201,12 @@ export function ActionParams({
         className={inputClass + ' flex-1 min-w-0'}
       >
         <option value="">{t('ruleEditor.actionParams.chooseGear')}</option>
+
+        {params.gear_id && !gearList.some(g => g.id === params.gear_id) && (
+          <option value={params.gear_id}>
+            {t('ruleEditor.conditionControls.unlistedGear', { id: params.gear_id })}
+          </option>
+        )}
         {gearList
           .filter(g => !g.is_retired)
           .map(g => (
@@ -178,7 +217,7 @@ export function ActionParams({
       </select>
     )
   }
-  if (action === 'add_tag') {
+  if (action === 'add_tag' || action === 'remove_tag') {
     return (
       <select
         value={params.tag_id ?? ''}
@@ -186,22 +225,10 @@ export function ActionParams({
         className={inputClass + ' flex-1 min-w-0'}
       >
         <option value="">{t('ruleEditor.actionParams.chooseTag')}</option>
-        {tags.map(tag => (
-          <option key={tag.id} value={tag.id}>
-            {displayTagName(tag, t)}
-          </option>
-        ))}
-      </select>
-    )
-  }
-  if (action === 'remove_tag') {
-    return (
-      <select
-        value={params.tag_id ?? ''}
-        onChange={e => onChange({ tag_id: e.target.value })}
-        className={inputClass + ' flex-1 min-w-0'}
-      >
-        <option value="">{t('ruleEditor.actionParams.chooseTag')}</option>
+
+        {params.tag_id && !tags.some(tag => tag.id === params.tag_id) && (
+          <option value={params.tag_id}>{t('ruleEditor.unlisted', { value: params.tag_id })}</option>
+        )}
         {tags.map(tag => (
           <option key={tag.id} value={tag.id}>
             {displayTagName(tag, t)}
@@ -218,7 +245,11 @@ export function ActionParams({
         className={inputClass + ' flex-1 min-w-0'}
       >
         <option value="">{t('ruleEditor.actionParams.chooseVisibility')}</option>
-        {VISIBILITY_OPTIONS.map(option => (
+
+        {params.visibility && !findFieldDef('visibility')?.options.some(o => o.value === params.visibility) && (
+          <option value={params.visibility}>{t('ruleEditor.unlisted', { value: params.visibility })}</option>
+        )}
+        {findFieldDef('visibility')?.options.map(option => (
           <option key={option.value} value={option.value}>
             {optionLabel('visibility', option, t, language)}
           </option>
@@ -256,6 +287,9 @@ export function ActionParams({
               className={inputClass + ' w-full'}
             >
               <option value="">{t('ruleEditor.actionParams.chooseSport')}</option>
+              {sportType && !RULE_TUPLE_SPORT_OPTIONS.some(s => s.value === sportType) && (
+                <option value={sportType}>{t('ruleEditor.unlisted', { value: sportType })}</option>
+              )}
               {RULE_TUPLE_SPORT_OPTIONS.map(s => (
                 <option key={s.value} value={s.value}>
                   {sportLabel(s.value, null, { language })}
@@ -275,6 +309,9 @@ export function ActionParams({
             >
               {ruleTupleHasParentOption(sportType) && (
                 <option value="">{t('ruleEditor.actionParams.noSubSport')}</option>
+              )}
+              {subType && !subTypes.some(s => s.subType === subType) && (
+                <option value={subType}>{t('ruleEditor.unlisted', { value: subType })}</option>
               )}
               {subTypes.map(s => (
                 <option key={s.subType} value={s.subType}>
@@ -326,10 +363,13 @@ export function ActionParams({
     const paramKey = modifierActionParam(modifierActionKey)
     return (
       <select
-        value={String(params[paramKey] ?? 'true')}
+        value={String(modifierValue(params, paramKey) ?? '')}
         onChange={e => onChange({ [paramKey]: e.target.value === 'true' })}
         className={inputClass + ' flex-1 min-w-0'}
       >
+        <option value="" disabled>
+          {t('ruleEditor.conditionControls.choose')}
+        </option>
         <option value="true">{t('ruleEditor.actionParams.yesWithLabel', { label })}</option>
         <option value="false">{t('ruleEditor.actionParams.noWithoutLabel', { label })}</option>
       </select>
@@ -357,7 +397,11 @@ export function ActionParams({
         className={inputClass + ' flex-1 min-w-0'}
       >
         <option value="">{t('ruleEditor.actionParams.chooseIntensity')}</option>
-        {INTENSITY_OPTIONS.map(option => (
+
+        {params.intensity && !findFieldDef('intensity')?.options.some(o => o.value === params.intensity) && (
+          <option value={params.intensity}>{t('ruleEditor.unlisted', { value: params.intensity })}</option>
+        )}
+        {findFieldDef('intensity')?.options.map(option => (
           <option key={option.value} value={option.value}>
             {optionLabel('intensity', option, t, language)}
           </option>
@@ -365,25 +409,16 @@ export function ActionParams({
       </select>
     )
   }
-  if (action === 'set_exclude_from_stats') {
+  if (action === 'set_exclude_from_stats' || action === 'set_exclude_from_heatmap') {
     return (
       <select
-        value={String(params.value ?? 'true')}
+        value={typeof params.value === 'boolean' ? String(params.value) : ''}
         onChange={e => onChange({ value: e.target.value === 'true' })}
         className={inputClass + ' flex-1 min-w-0'}
       >
-        <option value="true">{t('ruleEditor.actionParams.yesExclude')}</option>
-        <option value="false">{t('ruleEditor.actionParams.noInclude')}</option>
-      </select>
-    )
-  }
-  if (action === 'set_exclude_from_heatmap') {
-    return (
-      <select
-        value={String(params.value ?? 'true')}
-        onChange={e => onChange({ value: e.target.value === 'true' })}
-        className={inputClass + ' flex-1 min-w-0'}
-      >
+        <option value="" disabled>
+          {t('ruleEditor.conditionControls.choose')}
+        </option>
         <option value="true">{t('ruleEditor.actionParams.yesExclude')}</option>
         <option value="false">{t('ruleEditor.actionParams.noInclude')}</option>
       </select>
@@ -393,10 +428,13 @@ export function ActionParams({
     return (
       <div className="flex flex-col gap-1 flex-1 min-w-0">
         <select
-          value={String(params.value ?? 'true')}
+          value={typeof params.value === 'boolean' ? String(params.value) : ''}
           onChange={e => onChange({ value: e.target.value === 'true' })}
           className={inputClass + ' w-full'}
         >
+          <option value="" disabled>
+            {t('ruleEditor.conditionControls.choose')}
+          </option>
           <option value="true">{t('ruleEditor.actionParams.yesHideMap')}</option>
           <option value="false">{t('ruleEditor.actionParams.noShowMap')}</option>
         </select>
