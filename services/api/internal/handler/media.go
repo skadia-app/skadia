@@ -111,7 +111,8 @@ func (h *Handler) ServeFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Delegate to the shared helper which handles local vs. S3 uniformly.
-	// ServeFile is called for all file types; the helper uses inline disposition
-	// for image/video and attachment for everything else.
+	// ServeFile is called for all file types; the helper shows allowlisted
+	// passive types (PDF, raster images, videos) inline and sends everything
+	// else as an application/octet-stream attachment.
 	serveResolvedFile(w, r, resolved)
 }

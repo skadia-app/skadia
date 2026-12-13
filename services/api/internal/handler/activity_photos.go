@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"os"
 	"strconv"
@@ -28,6 +27,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 const maxPhotoSize = 200 << 20 // 200 MB (Videos können größer sein)
@@ -904,33 +904,29 @@ func (h *Handler) interpolateFromTrack(ctx context.Context, activityID, userID s
 
 // serveResolvedFile writes a ResolvedFile to the HTTP response.
 // For local backend: streams the file directly via http.ServeContent (Range/ETag).
-// For S3 backend: redirects to the pre-signed URL.
+// For S3 backend: proxies the pre-signed URL through the API server.
 //
-// NOTE: headers (Cache-Control, Content-Disposition) are set before the switch.
-// For local files http.ServeContent sets Content-Type itself; for S3 it is unused
-// because http.Redirect sends no body — both are intentional.
+// The stored content type only decides the response type through
+// storedfile.SetServeHeaders: allowlisted passive types are shown inline,
+// everything else is sent as an application/octet-stream attachment. The
+// file headers are set once the file is open or the upstream answered, so
+// error responses do not carry them; http.ServeContent keeps the
+// Content-Type set here.
 func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs.ResolvedFile) {
-	ct := resolved.ContentType
-	if ct == "" {
-		ct = "application/octet-stream"
+	setFileHeaders := func() {
+		storedfile.SetServeHeaders(w.Header(), resolved.ContentType, resolved.FileName)
+		w.Header().Set("Cache-Control", "private, max-age=86400")
 	}
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	disposition := "inline"
-	if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "video/") {
-		disposition = "attachment"
-	}
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": resolved.FileName}))
 
 	switch resolved.Type {
 	case "local":
-		w.Header().Set("Content-Type", ct)
 		f, openErr := os.Open(resolved.Path)
 		if openErr != nil {
 			http.NotFound(w, r)
 			return
 		}
 		defer f.Close()
+		setFileHeaders()
 		fi, _ := f.Stat()
 		modTime := time.Time{}
 		if fi != nil {
@@ -953,7 +949,7 @@ func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs
 			http.Error(w, "upstream error", http.StatusBadGateway)
 			return
 		}
-		w.Header().Set("Content-Type", ct)
+		setFileHeaders()
 		if resolved.SizeBytes > 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(resolved.SizeBytes, 10))
 		}
