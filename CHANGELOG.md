@@ -82,6 +82,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Chat checks every matching maintenance interval before limiting the details it shows. Two overdue intervals on the same component now count separately.
 - Chat shows which checks failed and which results were shortened, even after you reopen a conversation. If a check fails and no usable result is available, the assistant tells you it could not verify the answer.
+- New weather readings distinguish missing measurements from zero values. A missing weather code no longer produces a clear sky condition.
 - Chat and model evaluations reuse confirmed parameter adjustments across server instances. Rate limits pause further requests to the same backend. Interrupted checks preserve the previous result. A single Markdown code block around JSON is accepted when the contents pass the same validation as bare JSON.
 - The region picker shows translated subdivision names and finds regions by their local or alternate names.
 - Region checkboxes stay visible in narrow dialogs.

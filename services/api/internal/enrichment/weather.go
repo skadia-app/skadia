@@ -29,16 +29,16 @@ type WeatherRequest struct {
 
 // openMeteoHourly is the JSON structure from both Open-Meteo APIs.
 type openMeteoHourly struct {
-	Time               []string  `json:"time"`
-	Temperature2m      []float64 `json:"temperature_2m"`
-	ApparentTemp       []float64 `json:"apparent_temperature"`
-	RelativeHumidity2m []int     `json:"relative_humidity_2m"`
-	WindSpeed10m       []float64 `json:"wind_speed_10m"`
-	WindGusts10m       []float64 `json:"wind_gusts_10m"`
-	Precipitation      []float64 `json:"precipitation"`
-	WeatherCode        []int     `json:"weather_code"`
-	UVIndex            []float64 `json:"uv_index"`
-	FreezingLevel      []float64 `json:"freezing_level_height"`
+	Time               []string   `json:"time"`
+	Temperature2m      []*float64 `json:"temperature_2m"`
+	ApparentTemp       []*float64 `json:"apparent_temperature"`
+	RelativeHumidity2m []*int     `json:"relative_humidity_2m"`
+	WindSpeed10m       []*float64 `json:"wind_speed_10m"`
+	WindGusts10m       []*float64 `json:"wind_gusts_10m"`
+	Precipitation      []*float64 `json:"precipitation"`
+	WeatherCode        []*int     `json:"weather_code"`
+	UVIndex            []*float64 `json:"uv_index"`
+	FreezingLevel      []*float64 `json:"freezing_level_height"`
 }
 
 type openMeteoResponse struct {
@@ -102,15 +102,10 @@ func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID str
 	}
 
 	h := data.Hourly
-	if len(h.Temperature2m) == 0 {
+	idx := closestHourIndex(h.Time, req.At)
+	if idx < 0 {
 		return nil, fmt.Errorf("no hourly data (model=%s)", modelID)
 	}
-
-	idx := closestHourIndex(h.Time, req.At)
-
-	condition, tags := mapWeatherCode(safeInt(h.WeatherCode, idx))
-	cond := condition
-	m := modelID
 
 	reading := model.WeatherReading{
 		ReadingType:     req.ReadingType,
@@ -118,17 +113,25 @@ func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID str
 		RecordedAt:      req.At,
 		Lat:             &req.Lat,
 		Lng:             &req.Lng,
-		Condition:       &cond,
-		Tags:            tags,
-		Model:           &m,
-		TempC:           safeFloat64Ptr(h.Temperature2m, idx),
-		ApparentTempC:   safeFloat64Ptr(h.ApparentTemp, idx),
-		Humidity:        safeIntPtr(h.RelativeHumidity2m, idx),
-		WindSpeedMS:     safeFloat64Ptr(h.WindSpeed10m, idx),
-		WindGustsMS:     safeFloat64Ptr(h.WindGusts10m, idx),
-		PrecipitationMM: safeFloat64Ptr(h.Precipitation, idx),
-		UVIndex:         safeFloat64Ptr(h.UVIndex, idx),
-		FreezingLevelM:  safeFloat64Ptr(h.FreezingLevel, idx),
+		Model:           &modelID,
+		TempC:           hourlyValue(h.Temperature2m, idx),
+		ApparentTempC:   hourlyValue(h.ApparentTemp, idx),
+		Humidity:        hourlyValue(h.RelativeHumidity2m, idx),
+		WindSpeedMS:     hourlyValue(h.WindSpeed10m, idx),
+		WindGustsMS:     hourlyValue(h.WindGusts10m, idx),
+		PrecipitationMM: hourlyValue(h.Precipitation, idx),
+		UVIndex:         hourlyValue(h.UVIndex, idx),
+		FreezingLevelM:  hourlyValue(h.FreezingLevel, idx),
+	}
+	if code := hourlyValue(h.WeatherCode, idx); code != nil {
+		condition, tags := mapWeatherCode(*code)
+		reading.Condition = &condition
+		reading.Tags = tags
+	}
+	if reading.TempC == nil && reading.ApparentTempC == nil && reading.Humidity == nil &&
+		reading.WindSpeedMS == nil && reading.WindGustsMS == nil && reading.PrecipitationMM == nil &&
+		reading.UVIndex == nil && reading.FreezingLevelM == nil && reading.Condition == nil {
+		return nil, fmt.Errorf("no hourly measurements (model=%s)", modelID)
 	}
 	if req.ElevationM > 0 {
 		e := req.ElevationM
@@ -148,7 +151,7 @@ func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID str
 // closestHourIndex finds the index in hourly time strings closest to t.
 func closestHourIndex(times []string, t time.Time) int {
 	target := t.UTC()
-	best, bestDiff := 0, time.Duration(math.MaxInt64)
+	best, bestDiff := -1, time.Duration(math.MaxInt64)
 	for i, ts := range times {
 		parsed, err := time.Parse("2006-01-02T15:04", ts)
 		if err != nil {
@@ -166,28 +169,9 @@ func closestHourIndex(times []string, t time.Time) int {
 	return best
 }
 
-func safeFloat64Ptr(arr []float64, idx int) *float64 {
-	if idx >= len(arr) {
+func hourlyValue[T any](arr []*T, idx int) *T {
+	if idx < 0 || idx >= len(arr) {
 		return nil
-	}
-	v := arr[idx]
-	if math.IsNaN(v) {
-		return nil
-	}
-	return &v
-}
-
-func safeIntPtr(arr []int, idx int) *int {
-	if idx >= len(arr) {
-		return nil
-	}
-	v := arr[idx]
-	return &v
-}
-
-func safeInt(arr []int, idx int) int {
-	if idx >= len(arr) {
-		return -1
 	}
 	return arr[idx]
 }
