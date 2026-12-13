@@ -234,7 +234,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 5, PhasesTotal: totalPhases, Message: "Importing activities..."})
 	}
-	activityCount, legacyGearAssignments, err := e.runPhase5Activities(ctx, input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs)
+	result.gear = newRestoredGear(manifest)
+	defer func() { result.gear = nil }()
+	activityCount, err := e.runPhase5Activities(ctx, input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs)
 	if err != nil {
 		return result, fmt.Errorf("RunImport phase 5: %w", err)
 	}
@@ -258,14 +260,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 			return result, fmt.Errorf("RunImport phase 6: %w", err)
 		}
 	}
-	// Phase 6c: legacy-export gear_id backfill. The activities.gear_id column
-	// was dropped in 000355's final block; legacy exports may still carry a
-	// gear_id field per activity row. We captured (newActID → newGearID)
-	// during Phase 5; insert a primary aga row for any (act, gear) pair that
-	// doesn't already have a primary assignment from Phase 6's user-authoritative
-	// activity_gear_assignments.json. ON CONFLICT DO NOTHING keeps user rows.
-	if err := e.backfillLegacyGearAssignments(ctx, input.TargetUserID, legacyGearAssignments); err != nil {
-		return result, fmt.Errorf("RunImport phase 6c (legacy gear backfill): %w", err)
+	// Only the fully processed assignment table can establish absence.
+	if err := e.finishRestoredGear(ctx, input.TargetUserID, result.gear); err != nil {
+		return result, fmt.Errorf("RunImport phase 6c (restore primary gear): %w", err)
 	}
 	// Phase 6d: legacy correction flags of an archive from before value
 	// decisions become decisions (no-op for newer archives).
@@ -305,11 +302,11 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 	result.PhasesCompleted++
 
-	// Phase 9: JSONB remapping (after all entity IDs are finalized).
+	// Phase 9: Remap and validate rule JSON before writing imported rules.
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 9, PhasesTotal: totalPhases, Message: "Remapping JSONB references..."})
 	}
-	if err := e.runJSONBRemap(ctx, idMap, input.TargetUserID); err != nil {
+	if err := e.runSingleTXPhase(ctx, 9, byPhase[9], input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (JSONB remap): %w", err)
 	}
 	if err := refreshImportedTagAutomationState(ctx, e.DB, input.TargetUserID); err != nil {
@@ -654,12 +651,6 @@ func (e *Engine) runSingleTXPhase(
 // runPhase5Activities imports activities with per-activity transactions.
 // Files are already imported in Phase 0; no file handling here.
 // Uses streaming JSON decoding to avoid loading all activities into memory.
-//
-// The returned map[newActivityID]newGearID captures the legacy activities.gear_id
-// field present on rows from older exports. The activities.gear_id column was
-// dropped, so the value is no longer written to the activities row; Phase 6c
-// uses the map to backfill activity_gear_assignments rows for activities that
-// have no aga row from the export.
 func (e *Engine) runPhase5Activities(
 	ctx context.Context,
 	input ImportInput,
@@ -668,31 +659,30 @@ func (e *Engine) runPhase5Activities(
 	exportMigration int,
 	result *ImportResult,
 	deferredFKs *[]deferredFK,
-) (int, map[string]string, error) {
+) (int, error) {
 	allTbls := allTables()
 	allTbls = append(allTbls, healthTables()...)
 	activitySpec := findSpec("activities", allTbls)
 
-	legacyGearAssignments := make(map[string]string)
 	rc, err := input.Source.OpenDataStream("data/activities.json")
 	if err != nil {
 		// No activities file — skip.
-		return 0, legacyGearAssignments, nil
+		return 0, nil
 	}
 	defer rc.Close()
 
 	dec := json.NewDecoder(rc)
 	openTok, err := dec.Token()
 	if err != nil {
-		return 0, legacyGearAssignments, fmt.Errorf("runPhase5Activities: read opening token: %w", err)
+		return 0, fmt.Errorf("runPhase5Activities: read opening token: %w", err)
 	}
 	switch v := openTok.(type) {
 	case json.Delim:
 		if v != '[' {
-			return 0, legacyGearAssignments, fmt.Errorf("runPhase5Activities: expected JSON array, got %q", v)
+			return 0, fmt.Errorf("runPhase5Activities: expected JSON array, got %q", v)
 		}
 	default:
-		return 0, legacyGearAssignments, nil // null or scalar → no activities
+		return 0, nil // null or scalar → no activities
 	}
 
 	// Determine export columns — lazy from first row if metadata unavailable.
@@ -712,7 +702,7 @@ func (e *Engine) runPhase5Activities(
 	for dec.More() {
 		var rawRow map[string]any
 		if err := dec.Decode(&rawRow); err != nil {
-			return activityCount, legacyGearAssignments, fmt.Errorf("runPhase5Activities: decode row %d: %w", i, err)
+			return activityCount, fmt.Errorf("runPhase5Activities: decode row %d: %w", i, err)
 		}
 
 		if !colsReady {
@@ -748,15 +738,10 @@ func (e *Engine) runPhase5Activities(
 			}
 		}
 
-		// Capture legacy activities.gear_id (column was dropped in 000355) so
-		// Phase 6c can synthesize an activity_gear_assignments row when the
-		// export does not carry data/activity_gear_assignments.json.
-		legacyOldGearID, _ := stringVal(rawRow["gear_id"])
-
 		// Per-activity transaction.
 		tx, err := e.DB.Begin(ctx)
 		if err != nil {
-			return activityCount, legacyGearAssignments, fmt.Errorf("activity row %d: begin tx: %w", i, err)
+			return activityCount, fmt.Errorf("activity row %d: begin tx: %w", i, err)
 		}
 
 		rowIDMap := idMap.Clone()
@@ -786,7 +771,7 @@ func (e *Engine) runPhase5Activities(
 
 		if err := tx.Commit(ctx); err != nil {
 			tx.Rollback(ctx) //nolint:errcheck
-			return activityCount, legacyGearAssignments, fmt.Errorf("activity row %d: commit: %w", i, err)
+			return activityCount, fmt.Errorf("activity row %d: commit: %w", i, err)
 		}
 
 		if shouldCommitRowState(activitySpec, res) {
@@ -800,6 +785,7 @@ func (e *Engine) runPhase5Activities(
 		case inserted:
 			result.EntitiesImported++
 			activityCount++
+			result.gear.recordActivity(prepared, idMap)
 			result.recordClearedRefs(activitySpec.Name, localCleared)
 		case skipped:
 			result.EntitiesSkipped++
@@ -807,19 +793,6 @@ func (e *Engine) runPhase5Activities(
 			result.EntitiesSkipped++
 			result.Warnings = append(result.Warnings,
 				fmt.Sprintf("table activities row %d: skipped (FK target missing)", i))
-		}
-
-		// Record (newActID, newGearID) for Phase 6c backfill on accepted rows
-		// only. Skipped/failed rows have no activity in the DB and would be
-		// orphan keys.
-		if shouldCommitRowState(activitySpec, res) && legacyOldGearID != "" {
-			newActID, _ := stringVal(prepared[activitySpec.PKField])
-			if newActID != "" {
-				newGearID := idMap.Get(legacyOldGearID)
-				if newGearID != "" {
-					legacyGearAssignments[newActID] = newGearID
-				}
-			}
 		}
 
 		// Progress every 50 activities.
@@ -844,23 +817,14 @@ func (e *Engine) runPhase5Activities(
 	}
 	result.flushClearedRefWarnings()
 
-	return activityCount, legacyGearAssignments, nil
+	return activityCount, nil
 }
 
-// backfillLegacyGearAssignments synthesizes activity_gear_assignments rows
-// from the legacy activities.gear_id values captured during Phase 5. The
-// activities.gear_id column was dropped (000355 final block) so this map is
-// the only path by which legacy exports can populate aga.
-//
-// Idempotency: ON CONFLICT DO NOTHING on the partial-unique primary index
-// keeps user-authoritative aga rows from data/activity_gear_assignments.json
-// (Phase 6) untouched. We bind every row to userID so cross-user aga rows
-// cannot be created even if the legacy map were polluted.
-//
-// Source 'legacy' marks these rows as derived from activities.gear_id rather
-// than from an explicit aga export row.
-func (e *Engine) backfillLegacyGearAssignments(ctx context.Context, userID string, legacy map[string]string) error {
-	if len(legacy) == 0 {
+// finishRestoredGear fills legacy assignments and releases known empty
+// activities. Primary assignment writes release their source via trigger.
+func (e *Engine) finishRestoredGear(ctx context.Context, userID string, restored *restoredGear) error {
+	empty := restored.knownEmpty()
+	if len(restored.legacy) == 0 && len(empty) == 0 {
 		return nil
 	}
 	tx, err := e.DB.Begin(ctx)
@@ -869,7 +833,7 @@ func (e *Engine) backfillLegacyGearAssignments(ctx context.Context, userID strin
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	for activityID, gearID := range legacy {
+	for activityID, gearID := range restored.legacy {
 		// Bind aga.user_id and assert via the activities/gear FK that they
 		// actually belong to userID — the user_match trigger does the deep
 		// check; this guard pre-rejects orphan keys early with a clean message.
@@ -887,8 +851,16 @@ func (e *Engine) backfillLegacyGearAssignments(ctx context.Context, userID strin
 		}
 	}
 
+	if len(empty) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE activities SET rule_unavailable_sources=array_remove(rule_unavailable_sources,'gear')
+			WHERE user_id=$1 AND id=ANY($2::uuid[]) AND 'gear'=ANY(rule_unavailable_sources)
+		`, userID, empty); err != nil {
+			return fmt.Errorf("confirm empty gear assignments: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("backfill legacy aga: commit: %w", err)
+		return fmt.Errorf("restore gear: commit: %w", err)
 	}
 	return nil
 }

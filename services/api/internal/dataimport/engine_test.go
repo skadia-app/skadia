@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -3552,7 +3554,7 @@ func TestNonEmptyAccount(t *testing.T) {
 // Test: TestJSONBRemapNullColumn (regression case)
 // ---------------------------------------------------------------------------
 
-// TestJSONBRemapNullColumn verifies that runJSONBRemap correctly skips NULL
+// TestJSONBRemapNullColumn verifies that rule import correctly skips NULL
 // JSONB columns without error. The condition_groups column is nullable and
 // included in jsonbRemapFields; when NULL the remap must skip it gracefully.
 func TestJSONBRemapNullColumn(t *testing.T) {
@@ -4930,5 +4932,224 @@ func TestJSONBRemapMissingEntity(t *testing.T) {
 	}
 	if gearID != missingGearID {
 		t.Errorf("gear_id should be preserved as original %q, got %q", missingGearID, gearID)
+	}
+}
+
+func TestRuleRestorePreservesLocalSystemActionsAndDisablesInvalidLegacyRules(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	user := createTestUser(t, pool)
+	db := &database.DB{Pool: pool}
+	if err := automation.EnsureSystemArtifacts(ctx, db, user); err != nil {
+		t.Fatal(err)
+	}
+	source := uuid.NewString()
+	var rows []map[string]any
+	for _, kind := range []string{"lift_detected", "unknown_rule", "commute_auto", "indoor_sync", ""} {
+		row := map[string]any{"id": uuid.NewString(), "user_id": source, "name": "Imported " + kind, "is_system": kind != "", "is_active": kind == "", "priority": 99,
+			"conditions": []map[string]any{{"field": "distance_m", "op": "gt", "value": 2}},
+			"actions":    []map[string]any{{"action": "notify", "params": map[string]any{"template": "test"}}}}
+		if kind != "" {
+			row["system_type"] = kind
+		} else {
+			row["conditions"] = []map[string]any{{"field": "time_of_day", "op": "eq", "value": "morgen"}}
+		}
+		rows = append(rows, row)
+	}
+	zip := buildExportZip(t, zipBuildOpts{sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool), extraFiles: map[string][]byte{"data/automation_rules.json": mustMarshalJSON(t, rows)}})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zip), TargetUserID: user})
+	if err != nil || result.EntitiesFailed != 0 || len(result.Warnings) < len(rows) {
+		t.Fatalf("diagnostics: %v %+v", err, result)
+	}
+	var invalid, disabled int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE is_system AND (name LIKE 'Imported %' OR priority=99 OR NOT is_active)),count(*) FILTER(WHERE NOT is_system AND name LIKE 'Imported %' AND NOT is_active AND conditions::text LIKE '%morgen%') FROM automation_rules WHERE user_id=$1`, user).Scan(&invalid, &disabled); err != nil || invalid != 0 || disabled != 1 {
+		t.Fatalf("changed system=%d disabled=%d err=%v", invalid, disabled, err)
+	}
+}
+
+func TestRuleRestoreRebuildsProcessingStateWithoutDeliveryConsent(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	user := createTestUser(t, pool)
+	source := uuid.NewString()
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    source,
+		schemaMigration: currentSchemaMigration(t, pool),
+		activities: []map[string]any{{
+			"id": uuid.NewString(), "user_id": source, "title": "Restored run",
+			"sport_type": "running", "started_at": "2024-05-07T10:00:00Z",
+			"rule_pending_gear_ids": []string{uuid.NewString()}, "rule_unavailable_sources": []string{}, "rule_gear_handoff_until": "2099-01-01T00:00:00Z",
+		}},
+		extraFiles: map[string][]byte{"data/automation_rules.json": mustMarshalJSON(t, []map[string]any{{
+			"id": uuid.NewString(), "user_id": source, "name": "Restored service reminder",
+			"trigger_event": "on_gear_usage_update", "gear_delivery_digest": strings.Repeat("a", 32),
+			"conditions": []map[string]any{{"field": "gear_total_activities", "op": "gt", "value": 2}},
+			"actions":    []map[string]any{{"action": "notify", "params": map[string]any{"template": "Service"}}},
+		}})},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, archive), TargetUserID: user})
+	if err != nil || result.EntitiesFailed != 0 {
+		t.Fatalf("restore: %v %+v", err, result)
+	}
+	var safe bool
+	if err := pool.QueryRow(ctx, `SELECT cardinality(rule_pending_gear_ids)=0 AND rule_gear_handoff_until IS NULL AND rule_unavailable_sources @> $2::text[]
+		FROM activities WHERE user_id=$1 AND title='Restored run'`, user, append(database.ImportRuleSources(), "gear", "track")).Scan(&safe); err != nil || !safe {
+		t.Fatalf("restored activity state: safe=%v err=%v", safe, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT is_active AND gear_delivery_digest IS NULL
+		FROM automation_rules WHERE user_id=$1 AND name='Restored service reminder'`, user).Scan(&safe); err != nil || !safe {
+		t.Fatalf("restored gear state: safe=%v err=%v", safe, err)
+	}
+}
+
+func TestRuleConditionReferencesRemapOnlyIDOperands(t *testing.T) {
+	old, target := uuid.NewString(), uuid.NewString()
+	for _, field := range []string{"gear_id", "sensor_device_ids", "recording_device_id", "has_segment_effort", "title"} {
+		t.Run(field, func(t *testing.T) {
+			cond := map[string]any{"field": field, "value": old}
+			list := []any{old}
+			row := map[string]any{
+				"conditions": []any{cond},
+				"branches":   []any{map[string]any{"condition_groups": []any{map[string]any{"conditions": []any{map[string]any{"field": field, "value": list}}}}}},
+			}
+			if err := mapRuleConditionIDs(row, func(_ string, id string) string {
+				if id != old {
+					t.Fatalf("already remapped operand %q", id)
+				}
+				return target
+			}); err != nil {
+				t.Fatal(err)
+			}
+			want := target
+			if field == "title" {
+				want = old
+			}
+			if cond["value"] != want || list[0] != want {
+				t.Fatalf("scalar=%v list=%v want %v", cond["value"], list, want)
+			}
+		})
+	}
+}
+
+func TestRuleRestoreRemapsPrimaryGearBeforeValidation(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	user, source, oldID := createTestUser(t, pool), uuid.NewString(), uuid.NewString()
+	path := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool),
+		gear: []map[string]any{{"id": oldID, "user_id": source, "name": "Example bike", "type": "bike", "status": "active"}},
+		extraFiles: map[string][]byte{"data/automation_rules.json": mustMarshalJSON(t, []map[string]any{{
+			"id": uuid.NewString(), "user_id": source, "name": "Exclude bike", "is_active": true, "trigger_event": "on_enrichment_complete",
+			"conditions": []map[string]any{{"field": "gear_id", "op": "neq", "value": oldID}},
+			"actions":    []map[string]any{{"action": "notify", "params": map[string]any{"template": "Ride"}}},
+		}})},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, path), TargetUserID: user})
+	if err != nil || result.EntitiesFailed != 0 {
+		t.Fatalf("restore: %v, %+v", err, result)
+	}
+	var matched bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM automation_rules r
+	JOIN gear g ON g.user_id=r.user_id AND g.id::text = r.conditions->0->>'value'
+	WHERE r.user_id=$1 AND r.is_active AND r.name='Exclude bike' AND g.id<>$2)`, user, oldID).Scan(&matched); err != nil || !matched {
+		t.Fatalf("restored rule lost its equipment reference: %v, %+v", err, result)
+	}
+}
+
+func TestRuleRestoreGearReadiness(t *testing.T) {
+	ctx := t.Context()
+	pool := testDB(t)
+	db := &database.DB{Pool: pool}
+	source, act, bike := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	current := currentSchemaMigration(t, pool)
+	other := createTestUser(t, pool)
+	for _, tc := range []struct {
+		name, table, want string
+		legacy            bool
+		failures          int
+	}{
+		{"missing table", "", "skipped", false, 0},
+		{"null table", "null", "skipped", false, 0},
+		{"truncated array", "[", "skipped", false, 0},
+		{"empty table", "[]", "matched", false, 0},
+		{"legacy null", "", "matched", true, 0},
+		{"legacy broken reference", "[]", "skipped", true, 0},
+		{"broken primary", uuid.NewString(), "skipped", false, 1},
+		{"malformed role", bike, "skipped", false, 1},
+		{"primary", bike, "no_match", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := createTestUser(t, pool)
+			row := map[string]any{"id": act, "user_id": source, "title": "Restored ride", "sport_type": "cycling", "started_at": "2024-05-07T10:00:00Z"}
+			opts := zipBuildOpts{sourceUserID: source, schemaMigration: current, activities: []map[string]any{row},
+				gear: []map[string]any{{"id": bike, "user_id": source, "name": "Test bike", "type": "bike", "scope": "bike", "status": "active"}}}
+			if tc.legacy {
+				opts.schemaMigration = 354
+				row["gear_id"] = nil
+				if tc.name == "legacy broken reference" {
+					row["gear_id"] = uuid.NewString()
+				}
+			}
+			if tc.table != "" {
+				payload := []byte(tc.table)
+				if _, err := uuid.Parse(tc.table); err == nil {
+					assignment := map[string]any{"id": uuid.NewString(), "activity_id": act, "user_id": source, "gear_id": tc.table, "role_key": "primary", "source": "user"}
+					if tc.name == "malformed role" {
+						delete(assignment, "role_key")
+					}
+					payload = mustMarshalJSON(t, []map[string]any{assignment})
+				}
+				opts.extraFiles = map[string][]byte{"data/activity_gear_assignments.json": payload}
+			}
+			result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, buildExportZip(t, opts)), TargetUserID: user})
+			if tc.name == "truncated array" {
+				// Phase 5 has committed the activity. A decoder error in phase 6
+				// must leave the assignment unknown on that surviving row.
+				if err == nil || !strings.Contains(err.Error(), "activity_gear_assignments: decode row") {
+					t.Fatalf("expected assignment decoding failure, got %v", err)
+				}
+			} else if err != nil || result.EntitiesFailed != tc.failures {
+				t.Fatalf("restore: %v %+v", err, result)
+			}
+			var id, target string
+			if err := pool.QueryRow(ctx, `SELECT a.id::text, g.id::text FROM activities a JOIN gear g ON a.user_id=g.user_id WHERE a.user_id=$1 AND g.name='Test bike'`, user).Scan(&id, &target); err != nil {
+				t.Fatal(err)
+			}
+			rule := model.AutomationRule{TriggerEvent: "on_enrichment_complete", Conditions: json.RawMessage(`[{"field":"gear_id","op":"neq","value":"` + target + `"}]`), Actions: json.RawMessage(`[{"action":"set_indoor","params":{"value":true}}]`)}
+			check := func(want string) {
+				t.Helper()
+				input, err := db.GetOwnedRuleInput(ctx, user, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if d := rules.Decide(rule, input, false); d.Status != want || (want == "skipped" && d.Reason != "source_unavailable") {
+					t.Fatalf("gear != restored bike: got %+v, want %s", d, want)
+				}
+			}
+			check(tc.want)
+			if tc.name == "broken primary" {
+				clear := &model.ActivityUpdate{GearID: json.RawMessage("null")}
+				if _, err := db.UpdateActivity(ctx, id, other, clear); err == nil {
+					t.Fatal("foreign user cleared gear")
+				}
+				check("skipped")
+				if _, err := db.UpdateActivity(ctx, id, user, clear); err != nil {
+					t.Fatal(err)
+				}
+				check("matched")
+			}
+			if tc.name == "missing table" {
+				if err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
+					return db.ReplaceTrackTx(ctx, tx, id, user, &model.ActivityData{})
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var ready bool
+				if err := pool.QueryRow(ctx, `SELECT NOT ('track'=ANY(rule_unavailable_sources)) FROM activities WHERE user_id=$1 AND id=$2`, user, id).Scan(&ready); err != nil || !ready {
+					t.Fatalf("confirmed recording without GPS: ready=%v err=%v", ready, err)
+				}
+				check("skipped")
+			}
+		})
 	}
 }
