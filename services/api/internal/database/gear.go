@@ -1675,10 +1675,11 @@ func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]mode
 
 // --- Automation Rules ---
 
-const ruleSelectCols = `id, user_id, name, is_active, priority, conditions, conditions_logic, condition_groups, actions, times_applied, created_at, is_system, system_type, trigger_event, stop_on_match, apply_retroactively, last_evaluated_at, last_matched_count, last_warning_at, last_warning_code, last_warning_message, branches`
+const ruleSelectCols = `id, user_id, name, is_active, priority, conditions, conditions_logic, condition_groups, actions, times_applied, created_at, is_system, system_type, trigger_event, stop_on_match, apply_retroactively, last_evaluated_at, last_matched_count, last_warning_at, last_warning_code, last_warning_message, branches, gear_delivery_digest`
 
 func scanRule(row pgx.Row) (*model.AutomationRule, error) {
 	var r model.AutomationRule
+	var digest []byte
 	err := row.Scan(
 		&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 		&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -1687,8 +1688,9 @@ func scanRule(row pgx.Row) (*model.AutomationRule, error) {
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -1733,8 +1735,8 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 				        ar.trigger_event, ar.stop_on_match, ar.apply_retroactively,
 				        ar.last_evaluated_at, ar.last_matched_count,
 				        ar.last_warning_at, ar.last_warning_code, ar.last_warning_message,
-				        ar.branches
-				 FROM automation_rules ar WHERE ar.user_id = $1 ORDER BY ar.priority, ar.name`, timesAppliedExpr)
+				        ar.branches,ar.gear_delivery_digest
+				 FROM automation_rules ar WHERE ar.user_id = $1 ORDER BY ar.priority, ar.name, ar.id`, timesAppliedExpr)
 	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list rules: %w", err)
@@ -1744,6 +1746,7 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 	var items []model.AutomationRule
 	for rows.Next() {
 		var r model.AutomationRule
+		var digest []byte
 		if err := rows.Scan(
 			&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 			&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -1752,10 +1755,11 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 			&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 			&r.LastEvaluatedAt, &r.LastMatchedCount,
 			&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-			&r.Branches,
+			&r.Branches, &digest,
 		); err != nil {
 			return nil, fmt.Errorf("scan rule: %w", err)
 		}
+		setDeliveryStatus(&r, digest)
 		items = append(items, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -1801,6 +1805,14 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
 		return nil, fmt.Errorf("validate rule: %w", err)
 	}
+	candidate := model.AutomationRule{UserID: userID, Conditions: create.Conditions, ConditionsLogic: condLogic, ConditionGroups: create.ConditionGroups, Actions: create.Actions, Branches: create.Branches, TriggerEvent: triggerEvent}
+	if err := normalizeForWrite(ctx, q, userID, &candidate); err != nil {
+		return nil, fmt.Errorf("validate rule: %w", err)
+	}
+	normalized := *create
+	normalized.Conditions, normalized.ConditionGroups, normalized.Actions, normalized.Branches = candidate.Conditions, candidate.ConditionGroups, candidate.Actions, candidate.Branches
+	create = &normalized
+	condLogic = candidate.ConditionsLogic
 	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches, nil); err != nil {
 		return nil, err
 	}
@@ -1815,6 +1827,7 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 		branchesArg = create.Branches
 	}
 	var r model.AutomationRule
+	var digest []byte
 	err := q.QueryRow(ctx,
 		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -1829,8 +1842,9 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if err != nil {
 		return nil, fmt.Errorf("create rule: %w", err)
 	}
@@ -1860,24 +1874,88 @@ func (db *DB) UpdateRuleTx(ctx context.Context, tx pgx.Tx, id string, userID str
 
 func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
 	// Server-side guard: sync rules are fully read-only.
-	var currentIsActive, isSystem bool
-	var sysType *string
-	var currentConditions, currentConditionGroups, currentActions, currentBranches json.RawMessage
-	if err := q.QueryRow(ctx,
-		`SELECT is_active, is_system, system_type, conditions, condition_groups, actions, branches FROM automation_rules WHERE id = $1 AND user_id = $2`,
-		id, userID,
-	).Scan(&currentIsActive, &isSystem, &sysType, &currentConditions, &currentConditionGroups, &currentActions, &currentBranches); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
+	current, loadErr := scanRule(q.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID))
+	if loadErr != nil || current == nil {
+		return nil, loadErr
 	}
+	currentIsActive, isSystem, sysType := current.IsActive, current.IsSystem, current.SystemType
+	currentConditions, currentConditionGroups, currentActions, currentBranches := current.Conditions, current.ConditionGroups, current.Actions, current.Branches
 	if isReadonlySyncRuleType(sysType) {
 		return nil, fmt.Errorf("this system rule is read-only")
 	}
+	patch := *update
+	if err := rules.RewriteSportTaxonomyUpdate(&patch, current.ConditionsLogic); err != nil {
+		return nil, fmt.Errorf("validate rule: %w", rules.MarkSportTaxonomyValidationError(err))
+	}
+	update = &patch
 	branchesSubmitted := update.Branches != nil
 	branchesNonEmpty := model.HasNonEmptyBranches(update.Branches)
 
+	effective := rules.SportTaxonomyRuleJSON{
+		Conditions:      currentConditions,
+		ConditionGroups: currentConditionGroups,
+		Actions:         currentActions,
+		Branches:        currentBranches,
+	}
+	if update.Conditions != nil {
+		effective.Conditions = *update.Conditions
+	}
+	if update.ConditionGroups != nil {
+		effective.ConditionGroups = *update.ConditionGroups
+	}
+	if update.Actions != nil {
+		effective.Actions = *update.Actions
+	}
+	if branchesSubmitted {
+		if branchesNonEmpty {
+			effective.Branches = update.Branches
+		} else {
+			effective.Branches = nil
+		}
+	}
+	if isSystem {
+		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
+			return nil, err
+		}
+	}
+	if ruleCheckRequired(update) {
+		if err := validateSportTaxonomyRuleJSON(effective); err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+		if update.ConditionGroups != nil && !model.HasNonEmptyBranches(*update.ConditionGroups) && model.HasNonEmptyBranches(currentConditionGroups) && update.Conditions == nil && !model.HasNonEmptyBranches(effective.Branches) {
+			return nil, &rules.ValidationError{Path: "condition_groups", Code: "missing_conditions"}
+		}
+		candidate := *current
+		candidate.Conditions, candidate.ConditionGroups, candidate.Actions, candidate.Branches = effective.Conditions, effective.ConditionGroups, effective.Actions, effective.Branches
+		if update.TriggerEvent != nil {
+			candidate.TriggerEvent = *update.TriggerEvent
+		}
+		if update.ConditionsLogic != nil {
+			candidate.ConditionsLogic = *update.ConditionsLogic
+		}
+		if err := normalizeForWrite(ctx, q, userID, &candidate); err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+		if patch.Conditions != nil {
+			patch.Conditions = &candidate.Conditions
+		}
+		if patch.ConditionGroups != nil {
+			patch.ConditionGroups = &candidate.ConditionGroups
+		}
+		if patch.Actions != nil {
+			patch.Actions = &candidate.Actions
+		}
+		if patch.ConditionsLogic != nil {
+			patch.ConditionsLogic = &candidate.ConditionsLogic
+		}
+		if branchesNonEmpty {
+			patch.Branches = candidate.Branches
+		}
+		effective.Actions, effective.Branches = candidate.Actions, candidate.Branches
+		if err := rules.ValidateWebhookActionCount(effective.Actions, effective.Branches); err != nil {
+			return nil, err
+		}
+	}
 	b := newSetBuilder(1)
 
 	if update.Name != nil {
@@ -1919,59 +1997,6 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 		}
 	}
 
-	effective := rules.SportTaxonomyRuleJSON{
-		Conditions:      currentConditions,
-		ConditionGroups: currentConditionGroups,
-		Actions:         currentActions,
-		Branches:        currentBranches,
-	}
-	if update.Conditions != nil {
-		effective.Conditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		effective.ConditionGroups = *update.ConditionGroups
-	}
-	if update.Actions != nil {
-		effective.Actions = *update.Actions
-	}
-	if branchesSubmitted {
-		if branchesNonEmpty {
-			effective.Branches = update.Branches
-		} else {
-			effective.Branches = nil
-		}
-	}
-	if err := validateSportTaxonomyRuleJSON(effective); err != nil {
-		return nil, fmt.Errorf("validate rule: %w", err)
-	}
-
-	// Content checks cover only the fields present in the request, so a stored
-	// legacy rule that no longer validates can still be deactivated or renamed.
-	var actionsToCheck, branchesToCheck json.RawMessage
-	if update.Actions != nil {
-		actionsToCheck = *update.Actions
-	}
-	if branchesNonEmpty {
-		branchesToCheck = update.Branches
-	}
-	var conditionsToCheck, conditionGroupsToCheck json.RawMessage
-	if update.Conditions != nil {
-		conditionsToCheck = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		conditionGroupsToCheck = *update.ConditionGroups
-	}
-	if err := rules.ValidateConditionValuesJSON(conditionsToCheck, conditionGroupsToCheck, branchesToCheck); err != nil {
-		return nil, fmt.Errorf("validate rule: %w", err)
-	}
-	if update.Actions != nil || branchesSubmitted {
-		if err := rules.ValidateRuleActionParamsJSON(actionsToCheck, branchesToCheck); err != nil {
-			return nil, fmt.Errorf("validate rule: %w", err)
-		}
-		if err := rules.ValidateWebhookActionCount(effective.Actions, effective.Branches); err != nil {
-			return nil, fmt.Errorf("validate rule: %w", err)
-		}
-	}
 	// A schedule the rule already references is not checked again: the rule
 	// keeps its run_task action when that schedule was deleted, switched off
 	// or changed since, and execution answers with a rule warning. New
@@ -1980,8 +2005,10 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	if storedErr != nil {
 		storedGearIDs, storedScheduleIDs = nil, nil
 	}
-	if err := validateRuleReferences(ctx, q, userID, actionsToCheck, branchesToCheck, storedScheduleIDs); err != nil {
-		return nil, err
+	if ruleCheckRequired(update) {
+		if err := validateRuleReferences(ctx, q, userID, effective.Actions, effective.Branches, storedScheduleIDs); err != nil {
+			return nil, err
+		}
 	}
 	if update.Actions != nil || branchesSubmitted {
 		// A changed reference makes a warning about the old one stale.
@@ -2004,11 +2031,6 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 				id, userID, stale); err != nil {
 				return nil, fmt.Errorf("clear stale rule warning: %w", err)
 			}
-		}
-	}
-	if isSystem {
-		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
-			return nil, err
 		}
 	}
 	effectiveIsActive := currentIsActive
@@ -2045,6 +2067,7 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	)
 
 	var r model.AutomationRule
+	var digest []byte
 	err := q.QueryRow(ctx, query, args...).Scan(
 		&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 		&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -2053,8 +2076,9 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -2089,6 +2113,7 @@ var (
 	// task schedule that does not exist or belongs to another user, or a
 	// schedule a rule cannot start.
 	ErrInvalidRuleReference = errors.New("invalid rule reference")
+	ErrInvalidRuleSchedule  = fmt.Errorf("%w: task_schedule", ErrInvalidRuleReference)
 	// ErrSystemRuleActionsImmutable marks an attempt to change the actions or
 	// branches of an editable system rule.
 	ErrSystemRuleActionsImmutable = errors.New("system rule actions cannot be changed")
@@ -2142,7 +2167,7 @@ func validateRuleReferences(ctx context.Context, q Querier, userID string, actio
 			return fmt.Errorf("validate rule schedule references: %w", err)
 		}
 		if n != len(scheduleIDs) {
-			return fmt.Errorf("%w: task_schedule", ErrInvalidRuleReference)
+			return ErrInvalidRuleSchedule
 		}
 	}
 	return nil
@@ -2484,7 +2509,7 @@ func (db *DB) ValidateRuleGearAssignment(ctx context.Context, activityID, userID
 // (or via an upstream RLS-scoped query) before invoking this function.
 // This function trusts the caller — it does not re-check user_id ownership.
 func (db *DB) UpdateGearStatsOwnerVerified(ctx context.Context, gearID string) error {
-	return db.updateGearStatsOwnerVerifiedOn(ctx, db.Pool, gearID)
+	return db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID)
 }
 
 func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearID string) error {
@@ -4799,6 +4824,7 @@ func (db *DB) GetRuleBySystemType(ctx context.Context, userID, systemType string
 
 func (db *DB) getRuleBySystemTypeOn(ctx context.Context, q Querier, userID, systemType string) (*model.AutomationRule, error) {
 	var r model.AutomationRule
+	var digest []byte
 	err := q.QueryRow(ctx,
 		`SELECT `+ruleSelectCols+`
 		 FROM automation_rules
@@ -4813,8 +4839,9 @@ func (db *DB) getRuleBySystemTypeOn(ctx context.Context, q Querier, userID, syst
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches,
+		&r.Branches, &digest,
 	)
+	setDeliveryStatus(&r, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
