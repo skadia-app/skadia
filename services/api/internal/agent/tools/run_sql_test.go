@@ -141,7 +141,7 @@ func TestRunSQLRuntimeRejectsNonJSONRowsBeforeAuditCompletion(t *testing.T) {
 				ToolName: "run_sql", Args: args,
 			}
 			result, err := runtime.Execute(t.Context(), req, nil)
-			if !errors.Is(err, errSQLResultEncoding) || result.Result != nil || result.Summary != "null" {
+			if !errors.Is(err, errSQLResultEncoding) || result.Result != nil || result.Summary != "" {
 				t.Fatalf("non-JSON result = %+v, err = %v", result, err)
 			}
 			if _, _, deterministic := agent.SQLDiagnostic(err); deterministic {

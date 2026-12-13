@@ -87,16 +87,34 @@ func toolSummary(description string) string {
 	return strings.TrimRight(cut, " ,;:") + "…"
 }
 
+// Route proposals are previews even though they use the ordinary read executor.
+func (t *Tool) isPreview() bool {
+	switch t.Name {
+	case "plan_route", "plan_route_between", "suggest_route_goal":
+		return true
+	default:
+		return t.AuditMode == AuditPreview
+	}
+}
+
 // Catalog returns the caller's view of the registry. unavailable reports a
 // capability reason for a tool ("" when available); nil treats every
 // capability as available.
 func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool) string) agent.ToolCatalog {
-	catalog := agent.ToolCatalog{Unavailable: map[string]string{}, Areas: CapabilityAreas()}
+	catalog := agent.ToolCatalog{
+		ReadTools: map[string]bool{}, PreviewTools: map[string]bool{},
+		Unavailable: map[string]string{}, Areas: CapabilityAreas(),
+	}
 	allowedWrites := allowedWriteToolSet(req.Prefs)
 	writesEnabled := req.Prefs != nil && req.Prefs.ChatWriteToolsEnabled
 	for _, name := range r.sortedNames() {
 		tool := r.tools[name]
 		write := tool.Permission != PermissionRead
+		preview := tool.isPreview()
+		if preview {
+			catalog.PreviewTools[name] = true
+		}
+		catalog.ReadTools[name] = !write && !preview
 		switch {
 		case tool.RequiresAdmin && !req.IsAdmin:
 			catalog.Unavailable[name] = agent.ToolUnavailableAdminOnly
@@ -121,6 +139,7 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool)
 			Area:       area,
 			Summary:    toolSummary(tool.Description),
 			Write:      write,
+			Preview:    preview,
 			Requires:   r.RequiresClosure(name),
 			NoReplay:   tool.Replay == ReplayNever,
 			Definition: tool.definition(),

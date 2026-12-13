@@ -3,10 +3,12 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -14,16 +16,42 @@ func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
 	fx := newGearToolFixture(t)
 	insertSearchDocument(t, fx, "receipt.pdf", "Neue Kette GX Eagle", "Rechnung Kette")
 
-	got, err := executeSearchDocuments(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"query":"Kette"}`))
+	reg := NewRegistry()
+	RegisterDocumentTools(reg)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{}, nil)
+	if !slices.ContainsFunc(catalog.Visible, func(info agent.ToolInfo) bool {
+		return info.Name == "search_documents" && info.NoReplay
+	}) {
+		t.Fatal("document search must never be replayed")
+	}
+	runtime := NewAgentToolRuntime(reg, &Deps{DB: fx.db, Audit: agent.NewAuditWriter(fx.db)}, nil)
+	req := agent.ToolRuntimeRequest{
+		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "disabled",
+		ToolName: "search_documents", Args: json.RawMessage(`{"query":"Kette"}`),
+	}
+	got, err := runtime.Execute(t.Context(), req, nil)
 	if err != nil {
 		t.Fatalf("executeSearchDocuments: %v", err)
 	}
-	result := got.(map[string]any)
+	if got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" {
+		t.Errorf("disabled search status = %+v", got.ResultStatus)
+	}
+	result := got.Result.(map[string]any)
 	if result["count"] != 0 {
 		t.Fatalf("count = %#v, want 0 while disabled", result["count"])
 	}
 	if result["reason"] != "document_text_not_enabled" {
 		t.Fatalf("reason = %#v, want document_text_not_enabled", result["reason"])
+	}
+	if _, err := fx.db.UpsertChatPrefs(t.Context(), fx.userID, database.ChatUserPreferences{
+		ExposeDocumentExtractedData: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req.ToolCallID, req.Args = "empty", json.RawMessage(`{"query":"unmatched"}`)
+	got, err = runtime.Execute(t.Context(), req, nil)
+	if err != nil || got.Outcome != agent.OutcomeSucceeded || got.ReasonCode != "" || got.Result.(map[string]any)["count"] != 0 {
+		t.Fatalf("empty search = %+v, err = %v", got, err)
 	}
 }
 
