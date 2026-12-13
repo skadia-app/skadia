@@ -7421,6 +7421,10 @@
       "cancel": "Annulla risposta"
     },
     "messages": {
+      "noRead": "Nessuna nuova consultazione dei dati",
+      "auxiliaryOnly": "Solo richieste ausiliarie",
+      "readMixed": "Alcune richieste non sono andate a buon fine.",
+      "readUnknown": "L’esito di almeno una richiesta è incerto.",
       "empty": "Fammi una domanda sui tuoi dati di allenamento",
       "toolsLoaded": "Tools: {{count}} caricati",
       "mode": "Modalità",
@@ -7648,6 +7652,41 @@
       }
     },
     "toolCard": {
+      "priorAction": "Azione precedente",
+      "replay": "Dalla cronologia",
+      "partial": "Risultato parziale",
+      "limited": "Dettagli ridotti",
+      "complete": "Il conteggio riguarda l’intera selezione.",
+      "unknownScope": "Non è chiaro se il risultato sia completo.",
+      "status": {
+        "succeeded": "Eseguito",
+        "failed": "Non riuscito",
+        "blocked": "Bloccato",
+        "declined": "Rifiutato",
+        "not_executed": "Non eseguito",
+        "unknown": "Esito sconosciuto",
+        "waiting": "In attesa di conferma",
+        "running": "In corso"
+      },
+      "reason": {
+        "execution_failed": "Lo strumento non ha potuto completare l’operazione.",
+        "call_conflict": "L’identificativo della chiamata era già in uso.",
+        "timeout": "Il tempo a disposizione è scaduto.",
+        "cancelled": "L’operazione è stata annullata.",
+        "declined": "Hai rifiutato l’operazione.",
+        "unavailable": "Lo strumento o i dati non sono disponibili.",
+        "per_step_limit": "È stato raggiunto il numero massimo di chiamate per questo passaggio.",
+        "rate_limited": "Troppe richieste in poco tempo.",
+        "confirmation_required": "Questa operazione richiede una conferma.",
+        "sql_arguments": "I parametri della richiesta mancano o non sono validi.",
+        "sql_source": "La fonte dei dati è sconosciuta o non disponibile.",
+        "sql_catalog": "L’accesso ai cataloghi di sistema è bloccato.",
+        "sql_field": "La richiesta contiene un campo non valido.",
+        "sql_operation": "Questo tipo di richiesta non è consentito.",
+        "sql_statement": "Il formato della richiesta non è valido.",
+        "sql_limit": "Dopo due errori, le query SQL sono sospese per questo messaggio.",
+        "sql_repeat": "Una query già fallita è stata saltata."
+      },
       "preview": "Anteprima",
       "args": "Argomenti",
       "result": "Risultato"
