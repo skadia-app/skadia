@@ -62,158 +62,51 @@ func (h *Handler) BackfillWeather(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := h.runWeatherBackfill(ctx, userID, jobID); err != nil {
 			slog.Warn("weather backfill failed", "job_id", jobID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
+			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
 		}
 	}()
 }
 
 func (h *Handler) runWeatherBackfill(ctx context.Context, userID, jobID string) error {
-	prefs, err := h.DB.GetWeatherPrefs(ctx, userID)
+	ids, err := h.DB.WeatherBackfillIDs(ctx, userID)
 	if err != nil {
-		prefs = model.DefaultWeatherPrefs()
+		return fmt.Errorf("get weather candidates: %w", err)
 	}
-
-	gpsCandidates, err := h.DB.GetActivitiesForWeatherBackfill(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("get GPS candidates: %w", err)
-	}
-
-	indoorCandidates, err := h.DB.GetIndoorActivitiesWithLocationTags(ctx, userID)
-	if err != nil {
-		slog.Warn("weather backfill: get indoor candidates failed, skipping", "error", err)
-		indoorCandidates = nil
-	}
-
-	total := len(gpsCandidates) + len(indoorCandidates)
-	_ = h.DB.ResetBackgroundJobProgress(ctx, jobID, int64(total))
-	var succeeded, failed, idx int
-
-	// Phase 1: Activities with GPS track
-	for _, a := range gpsCandidates {
-		if ctx.Err() != nil {
-			break
+	_ = h.DB.ResetBackgroundJobProgress(ctx, jobID, int64(len(ids)))
+	var failed int
+	for i, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		reqs := h.buildWeatherRequestsForCandidate(ctx, a, prefs)
-		idx++
-		if len(reqs) == 0 {
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(idx))
-			continue
-		}
-		readings, fetchErr := enrichment.FetchWeatherReadings(ctx, reqs)
-		if fetchErr != nil {
-			slog.Warn("weather backfill fetch failed", "activity_id", a.ID, "error", fetchErr)
+		if err := h.backfillWeatherActivity(ctx, userID, id); err != nil {
+			slog.Warn("weather backfill failed", "activity_id", id, "error", err)
 			failed++
-		} else if insertErr := h.DB.InsertWeatherReadings(ctx, a.ID, readings); insertErr != nil {
-			slog.Warn("weather backfill insert failed", "activity_id", a.ID, "error", insertErr)
-			failed++
-		} else {
-			if prefs.AutoTags {
-				var allWeatherTags []string
-				for _, r := range readings {
-					allWeatherTags = append(allWeatherTags, r.Tags...)
-				}
-				if syncErr := h.DB.SyncWeatherTagsToActivityTags(ctx, a.ID, userID, allWeatherTags); syncErr != nil {
-					slog.Warn("weather backfill: sync weather tags failed", "activity_id", a.ID, "error", syncErr)
-				}
-			}
-			succeeded++
 		}
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(idx))
+		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1))
 	}
-
-	// Phase 2: Indoor activities with location tags (no GPS track, but coordinates via tag)
-	for _, a := range indoorCandidates {
-		if ctx.Err() != nil {
-			break
-		}
-		// Always "single": no GPS track means no summit or midpoint to split on.
-		// User prefs (always_two, mountain) are intentionally ignored here.
-		req := enrichment.WeatherRequest{
-			ReadingType: "single",
-			Lat:         a.Lat,
-			Lng:         a.Lng,
-			At:          a.StartedAt,
-		}
-		idx++
-		readings, fetchErr := enrichment.FetchWeatherReadings(ctx, []enrichment.WeatherRequest{req})
-		if fetchErr != nil {
-			slog.Warn("weather backfill (indoor) fetch failed", "activity_id", a.ID, "error", fetchErr)
-			failed++
-		} else if insertErr := h.DB.InsertWeatherReadings(ctx, a.ID, readings); insertErr != nil {
-			slog.Warn("weather backfill (indoor) insert failed", "activity_id", a.ID, "error", insertErr)
-			failed++
-		} else {
-			if prefs.AutoTags {
-				var allWeatherTags []string
-				for _, r := range readings {
-					allWeatherTags = append(allWeatherTags, r.Tags...)
-				}
-				if syncErr := h.DB.SyncWeatherTagsToActivityTags(ctx, a.ID, userID, allWeatherTags); syncErr != nil {
-					slog.Warn("weather backfill (indoor) sync tags failed", "activity_id", a.ID, "error", syncErr)
-				}
-			}
-			succeeded++
-		}
-		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(idx))
+	if failed != 0 {
+		return fmt.Errorf("weather backfill failed for %d activities", failed)
 	}
-
-	slog.Info("weather backfill complete", "job_id", jobID, "succeeded", succeeded, "failed", failed)
 	return h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 }
 
-func (h *Handler) buildWeatherRequestsForCandidate(
-	ctx context.Context,
-	a database.ActivityWeatherCandidate,
-	prefs model.WeatherPrefs,
-) []enrichment.WeatherRequest {
-	if !a.HasGPS {
-		return nil
+func (h *Handler) backfillWeatherActivity(ctx context.Context, userID, id string) error {
+	release, err := h.DB.AcquireActivityPostProcessLock(ctx, id)
+	if err != nil {
+		return err
 	}
-
-	var elapsed int
-	if a.ElapsedTimeS != nil {
-		elapsed = *a.ElapsedTimeS
+	defer release()
+	data, err := h.DB.WeatherBackfillInput(ctx, userID, id)
+	if err != nil || data == nil {
+		return err
 	}
-
-	var minAlt, maxAlt float64
-	if a.MinElevationM != nil {
-		minAlt = *a.MinElevationM
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, "weather"); err != nil {
+		return err
 	}
-	if a.MaxElevationM != nil {
-		maxAlt = *a.MaxElevationM
+	if err := enrichment.RefreshBackfillWeather(ctx, h.DB, userID, id, data, h.Stage1Deps); err != nil {
+		return err
 	}
-
-	c := enrichment.DetermineWeatherCase(elapsed, minAlt, maxAlt, prefs)
-
-	var summitLat, summitLng *float64
-	var summitAlt float64
-	var summitAt *time.Time
-	var midLat, midLng, midMeanAlt float64
-	var midAt *time.Time
-
-	if c == enrichment.CaseMountain {
-		if slat, slng, salt, sat, ok := enrichment.SummitPoint(ctx, h.DB.Pool, a.ID); ok {
-			summitLat, summitLng = &slat, &slng
-			summitAlt = salt
-			summitAt = &sat
-		}
-	}
-	if c == enrichment.CaseMountain || c == enrichment.CaseLong {
-		if mlat, mlng, malt, mat, ok := enrichment.MidpointGPS(ctx, h.DB.Pool, a.ID); ok {
-			midLat, midLng, midMeanAlt = mlat, mlng, malt
-			midAt = &mat
-		}
-	}
-
-	return enrichment.BuildWeatherRequests(
-		a.StartLat, a.StartLng, a.StartedAt,
-		elapsed,
-		a.MinElevationM, a.MaxElevationM,
-		summitLat, summitLng, summitAlt,
-		midLat, midLng, midMeanAlt,
-		summitAt, midAt,
-		prefs,
-	)
+	return h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, "weather")
 }
 
 // BackfillEnrichment re-runs stage1 enrichment for all activities.
@@ -223,7 +116,7 @@ func (h *Handler) BackfillEnrichment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	activities, err := h.DB.ListActivitiesForBackfill(r.Context(), userID)
+	activities, err := h.DB.ListActivityIDsForUser(r.Context(), userID)
 	if err != nil {
 		slog.Error("list activities for backfill failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
@@ -231,53 +124,105 @@ func (h *Handler) BackfillEnrichment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch rules once for all activities in this backfill.
-	allRules, _ := h.DB.ListRules(r.Context(), userID)
-
-	var processed int
-	for _, a := range activities {
-		// Stage 1 enrichment only for GPS activities
-		if a.Lat != 0 && a.Lng != 0 {
-			data := &model.ActivityData{
-				StartLat:     a.Lat,
-				StartLng:     a.Lng,
-				EndLat:       a.EndLat,
-				EndLng:       a.EndLng,
-				StartedAt:    a.StartedAt,
-				EndedAt:      a.EndedAt,
-				SportType:    a.SportType,
-				AvgHeartRate: a.AvgHR,
-				MaxHeartRate: a.MaxHR,
-				HasGPS:       true,
+	allRules, err := h.DB.ListRules(r.Context(), userID)
+	if err != nil {
+		httputil.WriteError(w, 500, "Internal Error", "failed to load rules", r.URL.Path)
+		return
+	}
+	var processed, failed int
+	for _, id := range activities {
+		if err := h.backfillActivity(r.Context(), userID, id, allRules); err != nil {
+			failed++
+			slog.Warn("enrichment backfill failed", "activity_id", id, "error", err)
+			if r.Context().Err() != nil {
+				break
 			}
-			var gr routing.GraphReader
-			if h.GraphManager != nil {
-				gr = h.GraphManager.Reader()
-			}
-			enrichment.RunStage1(r.Context(), h.DB, userID, a.ID, data, false, false, gr, false, h.Stage1Deps)
-			if err := enrichment.RunAutoTitle(r.Context(), h.DB, userID, a.ID); err != nil {
-				slog.Warn("backfill: auto title failed", "activity_id", a.ID, "error", err)
-			}
-		} else {
-			if err := enrichment.RunAutoTitle(r.Context(), h.DB, userID, a.ID); err != nil {
-				slog.Warn("backfill: auto title failed", "activity_id", a.ID, "error", err)
-			}
-		}
-
-		// Apply automation rules for all activities — Frost/Nacht don't need GPS
-		if err := h.ApplyRulesToActivity(r.Context(), a.ID, userID, allRules, automation.Backfill); err != nil {
-			if errors.Is(err, automation.ErrRulesEnginePaused) {
-				slog.Warn("enrichment backfill rules skipped because rules engine is paused", "activity_id", a.ID, "error", err)
-			} else {
-				slog.Warn("enrichment backfill rules failed", "activity_id", a.ID, "error", err)
-			}
+			continue
 		}
 		processed++
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"processed": processed,
-		"errors":    0,
+		"errors":    failed,
 	})
+}
+
+// Reload the stored inputs under the same lock as replacements. There is
+// no original file in a backfill, so preserve parser metrics and intensity.
+func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRules []model.AutomationRule) error {
+	release, err := h.DB.AcquireActivityPostProcessLock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	info, err := h.DB.GetActivityReprocessInfo(ctx, id)
+	if err != nil {
+		return err
+	}
+	if info == nil || info.UserID != userID {
+		return database.ErrNotFound
+	}
+	if info.ImportPending {
+		return errReprocessPending
+	}
+	var data model.ActivityData
+	if err := h.DB.Pool.QueryRow(ctx, `
+        SELECT has_gps, is_virtual, sport_type, started_at, COALESCE(ended_at, started_at),
+               COALESCE(ST_Y(start_location),0), COALESCE(ST_X(start_location),0),
+               COALESCE(ST_Y(end_location),0), COALESCE(ST_X(end_location),0),
+               COALESCE(elapsed_time_s,0), COALESCE(min_elevation_m,0), COALESCE(max_elevation_m,0)
+        FROM activities WHERE user_id=$1 AND id=$2`, userID, id).Scan(
+		&data.HasGPS, &data.IsVirtual, &data.SportType, &data.StartedAt, &data.EndedAt,
+		&data.StartLat, &data.StartLng, &data.EndLat, &data.EndLng, &data.ElapsedTimeS,
+		&data.MinElevationM, &data.MaxElevationM); err != nil {
+		return err
+	}
+
+	var failures error
+	if data.HasGPS {
+		pending := []string{"light", "geo", "weather", "summits", "borders", "surfaces", "ascents", "intervals", "stops", "lift"}
+		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, pending...); err != nil {
+			return err
+		}
+		publish := func(source string, err error) {
+			if err == nil {
+				err = h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, source)
+			}
+			if err != nil {
+				failures = errors.Join(failures, fmt.Errorf("%s: %w", source, err))
+			}
+		}
+		publish("light", enrichment.RefreshImportLight(ctx, h.DB, id, &data))
+		if !data.IsVirtual && (data.StartLat != 0 || data.StartLng != 0) {
+			if zone := enrichment.DetermineTimezone(data.StartLat, data.StartLng); zone != "" {
+				failures = errors.Join(failures, h.DB.SetActivityTimezone(ctx, id, zone))
+			}
+		}
+		publish("geo", enrichment.RefreshImportLocations(ctx, h.DB, userID, id, &data, h.Stage1Deps))
+		if !info.TotalsUnavailable {
+			settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
+			if err == nil {
+				stream := enrichment.StreamSettingsFromModel(settings)
+				stream.PublishRuleSources = true
+				stream.FailOnModuleError = true
+				stream.Bulk = true
+				stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+				err = enrichment.RunStreamEnrichment(ctx, h.DB, userID, id, stream)
+			}
+			failures = errors.Join(failures, err)
+		}
+		var gr routing.GraphReader
+		if h.GraphManager != nil {
+			gr = h.GraphManager.Reader()
+		}
+		failures = errors.Join(failures, enrichment.RunImportGeo(ctx, h.DB, userID, id, data.SportType, data.IsVirtual, gr))
+		publish("weather", enrichment.RefreshImportWeather(ctx, h.DB, userID, id, &data, h.Stage1Deps))
+	}
+	failures = errors.Join(failures, enrichment.RunAutoTitle(ctx, h.DB, userID, id))
+	// A module failure leaves its own source blocked. Independent rules
+	// can still run, but the activity is counted as a failed backfill.
+	return errors.Join(failures, h.ApplyRulesToActivity(ctx, id, userID, allRules, automation.Backfill))
 }
 
 // BackfillSunriseSunset calculates sunrise/sunset times for all activities.

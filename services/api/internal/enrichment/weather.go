@@ -266,7 +266,7 @@ func BuildWeatherRequests(
 		meanElev := (minAlt + maxAlt) / 2
 		lat, lng := startLat, startLng
 		elev := meanElev
-		if midLat != 0 {
+		if midLat != 0 || midLng != 0 {
 			lat, lng, elev = midLat, midLng, midMeanAlt
 		}
 		if midAt != nil {
@@ -301,7 +301,7 @@ func BuildWeatherRequests(
 		midTime := startedAt.Add(time.Duration(elapsedSec/2) * time.Second)
 		meanElev := (minAlt + maxAlt) / 2
 		mLat, mLng, mElev := startLat, startLng, meanElev
-		if midLat != 0 {
+		if midLat != 0 || midLng != 0 {
 			mLat, mLng, mElev = midLat, midLng, midMeanAlt
 		}
 		if midAt != nil {
