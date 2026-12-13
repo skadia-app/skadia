@@ -1,0 +1,315 @@
+package agent
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	OutcomeSucceeded  = "succeeded"
+	OutcomeFailed     = "failed"
+	OutcomeBlocked    = "blocked"
+	OutcomeDeclined   = "declined"
+	OutcomeSkipped    = "not_executed"
+	OutcomeUnknown    = "unknown"
+	SourceLive        = "live"
+	SourcePriorAction = "prior_action"
+	SourceReplay      = "replay"
+)
+
+// ResultStatus is produced by the executor. Tool data (including SQL column
+// names) always lives below data and cannot supply these fields.
+type ResultStatus struct {
+	Outcome        string `json:"outcome,omitempty"`
+	Coverage       string `json:"coverage,omitempty"`
+	Source         string `json:"source,omitempty"`
+	DetailsLimited bool   `json:"details_limited,omitempty"`
+	ReasonCode     string `json:"reason_code,omitempty"`
+	PreviewOnly    bool   `json:"preview_only,omitempty"`
+}
+
+type toolProjection struct {
+	ResultStatus
+	PriorAction bool `json:"prior_action,omitempty"`
+	Data        any  `json:"data,omitempty"`
+}
+
+func decodeResult(raw string) any {
+	if !json.Valid([]byte(raw)) {
+		return raw
+	}
+	var v any
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return raw
+	}
+	if v == nil {
+		return json.RawMessage("null")
+	}
+	return v
+}
+
+func marshalReplay(value any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+func resultCount(value any) int {
+	switch n := value.(type) {
+	case int:
+		return n
+	case json.Number:
+		i, _ := n.Int64()
+		return int(i)
+	}
+	return 0
+}
+
+func newProjection(tool, raw string, status ResultStatus) toolProjection {
+	if status.Outcome == "" {
+		status.Outcome = OutcomeUnknown
+	}
+	if status.Source == "" {
+		status.Source = SourceLive
+	}
+	if status.Coverage == "" {
+		status.Coverage = "unknown"
+	}
+	p := toolProjection{ResultStatus: status, Data: decodeResult(raw)}
+	data, ok := p.Data.(map[string]any)
+	if !ok || p.Outcome != OutcomeSucceeded {
+		return p
+	}
+	switch tool {
+	case "query_gear_maintenance":
+		if data["summary"] != nil && data["filters"] != nil && data["as_of"] != nil {
+			p.Coverage = "complete"
+			delete(data, "alerts") // These duplicate the ordered interval details.
+			components, _ := data["components"].([]any)
+			p.DetailsLimited = p.DetailsLimited || data["next_offset"] != nil || resultCount(data["offset"]) > 0 || resultCount(data["interval_offset"]) > 0
+			for _, item := range components {
+				c, _ := item.(map[string]any)
+				p.DetailsLimited = p.DetailsLimited || c["next_interval_offset"] != nil
+			}
+		}
+	case "run_sql":
+		p.DetailsLimited = p.DetailsLimited || data["has_more"] == true
+	}
+	return p
+}
+
+// fit never mutates the source. A later fit starts from the previous
+// projection, so no previously discarded data can reappear.
+func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
+	fits := func() bool { return utf8.RuneCountInString(marshalReplay(p)) <= budget }
+	if fits() {
+		return p
+	}
+	p.DetailsLimited = true
+	original := p.Data
+	obj, _ := original.(map[string]any)
+	try := func(v any) bool { p.Data = v; return fits() }
+	switch {
+	case tool == "query_gear_maintenance" && p.Coverage == "complete":
+		if fitMaintenance(obj, try) {
+			return p
+		}
+	case tool == "run_sql" && obj["rows"] != nil:
+		rows, _ := obj["rows"].([]any)
+		page := maps.Clone(obj)
+		if fitPrefix(len(rows), 0, func(n int) bool {
+			page["rows"] = rows[:n]
+			page["visible_count"] = n
+			return try(page)
+		}) {
+			return p
+		}
+	default:
+		if fitGeneric(tool, original, try) {
+			return p
+		}
+	}
+	p.Coverage = "unknown"
+	p.Data = nil
+	return p
+}
+
+// fitPrefix tests complete elements only, then installs the longest prefix
+// that fits. The lower bound can disallow a misleading empty list.
+func fitPrefix(size, minimum int, try func(int) bool) bool {
+	best := -1
+	for lo, hi := minimum, size; lo <= hi; {
+		n := lo + (hi-lo)/2
+		if try(n) {
+			best = n
+			lo = n + 1
+		} else {
+			hi = n - 1
+		}
+	}
+	return best >= 0 && try(best)
+}
+
+// Only omit optional strings at known paths. Arbitrary nested objects may
+// contain user-selected columns, and their fields have no such guarantee.
+func omitLongText(value any, fields ...string) any {
+	row, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	out := maps.Clone(row)
+	for _, field := range fields {
+		if text, ok := row[field].(string); ok && len(text) > 256 && len(out) > 1 {
+			delete(out, field)
+		}
+	}
+	return out
+}
+
+func fitGeneric(tool string, value any, try func(any) bool) bool {
+	switch v := value.(type) {
+	case []any:
+		return fitPrefix(len(v), 1, func(n int) bool { return try(v[:n]) })
+	case map[string]any:
+		// Keep the surrounding object intact. Dropping every item from a
+		// non-empty list would misrepresent a truncated read as an empty one.
+		full := maps.Clone(v)
+		switch tool {
+		case "gear_service_events":
+			if events, ok := v["events"].([]any); ok {
+				rows := make([]any, len(events))
+				for i, event := range events {
+					rows[i] = omitLongText(event, "notes", "description")
+				}
+				full["events"] = rows
+			}
+		case "get_activity_detail":
+			if activity, ok := v["activity"]; ok {
+				full["activity"] = omitLongText(activity, "description")
+			}
+		}
+		largest := 0
+		for k, child := range full {
+			if list, ok := child.([]any); ok {
+				largest = max(largest, len(list))
+			}
+			if s, ok := child.(string); ok && len(s) > 256 {
+				switch k {
+				case "text", "description", "notes", "comment":
+					delete(full, k)
+				}
+			}
+		}
+		if len(full) == 0 {
+			return false
+		}
+		if try(full) {
+			return true
+		}
+		// Each prefix must start from the full list with optional text removed.
+		out := maps.Clone(full)
+		return fitPrefix(largest, 1, func(n int) bool {
+			for k, child := range full {
+				if list, ok := child.([]any); ok {
+					out[k] = list[:min(n, len(list))]
+				}
+			}
+			return try(out)
+		})
+	}
+	return false
+}
+
+func pickFields(obj map[string]any, keys ...string) map[string]any {
+	out := make(map[string]any, len(keys))
+	for _, key := range keys {
+		if v, ok := obj[key]; ok {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+// Keep each summary inseparable from its target and timestamp. Advance a
+// cursor only over a visible prefix, even after several reductions.
+func fitMaintenance(data map[string]any, try func(any) bool) bool {
+	base := pickFields(data, "summary", "filters", "as_of", "offset", "interval_offset")
+	summary, _ := data["summary"].(map[string]any)
+	components, _ := data["components"].([]any)
+	offset := resultCount(data["offset"])
+	intervalOffset := resultCount(data["interval_offset"])
+	page := func(items []any) map[string]any {
+		out := maps.Clone(base)
+		out["components"] = items
+		out["count"] = len(items)
+		if len(items) > 0 && offset+len(items) < resultCount(summary["components_total"]) {
+			out["next_offset"] = offset + len(items)
+		}
+		return out
+	}
+	// Prefer urgent intervals to optional names, ratios and usage fields.
+	var visible []any
+	for _, item := range components {
+		c, _ := item.(map[string]any)
+		intervals, _ := c["intervals"].([]any)
+		var best map[string]any
+		kept := -1
+		for _, names := range []bool{true, false} {
+			compact := pickFields(c, "component_id", "gear_id", "interval_count")
+			if names {
+				compact = pickFields(c, "component_id", "component_name", "gear_id", "gear_name", "interval_count")
+			}
+			rows := make([]any, 0, len(intervals))
+			for _, raw := range intervals {
+				interval, _ := raw.(map[string]any)
+				row := pickFields(interval, "interval_id", "metric_key", "unit", "threshold_value", "current_value", "due_status")
+				if names && interval["interval_name"] != nil {
+					row["interval_name"] = interval["interval_name"]
+				}
+				rows = append(rows, row)
+			}
+			for n := len(rows); n > kept; n-- {
+				if n == 0 && len(rows) > 0 {
+					break
+				}
+				compact["intervals"] = rows[:n]
+				if n > 0 && intervalOffset+n < resultCount(c["interval_count"]) {
+					compact["next_interval_offset"] = intervalOffset + n
+				} else {
+					delete(compact, "next_interval_offset")
+				}
+				if try(page(append(visible, compact))) {
+					best = compact
+					kept = n
+					break
+				}
+			}
+			if kept == len(rows) {
+				break
+			}
+		}
+		if best == nil {
+			break
+		}
+		visible = append(visible, best)
+		if kept < len(intervals) {
+			break
+		}
+	}
+	if len(visible) > 0 {
+		return try(page(visible))
+	}
+	if len(components) == 0 && data["components"] != nil && try(page([]any{})) {
+		return true
+	}
+	return try(base)
+}

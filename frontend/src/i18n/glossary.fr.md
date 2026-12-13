@@ -14,3 +14,4 @@
 - Action de règle « Démarrer la tâche » (Règles, Atelier) : start task = démarrer la tâche (la règle démarre une tâche planifiée de l'utilisateur), manual schedule = planning « uniquement par des règles ou manuellement » (sans heure fixe), rule notice = remarque sur la règle (pas « erreur »).
 - Vérification des valeurs : hint = remarque, suggested value = suggestion, implausible = peu plausible, elevation (indicateur) = dénivelé, moving time = temps en mouvement.
 - Évaluation des modèles (LLM) — reasoning effort = effort de raisonnement, test case = test, requests per minute = requêtes par minute, interrupted = interrompue.
+- Dans le chat, « Confirmé » indique la décision et « Exécuté » la réussite de l’opération. Le décompte peut porter sur toute la sélection même si la carte indique « Détails abrégés ».

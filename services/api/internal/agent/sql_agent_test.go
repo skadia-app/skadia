@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -97,6 +99,46 @@ func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
 	}
 }
 
+func TestSQLDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		code   string
+		counts bool
+	}{
+		{ValidateSQL("SELECT * FROM unknown_private_source"), "sql_source", true},
+		{ValidateSQL("SELECT * FROM users"), "sql_source", true},
+		{ValidateSQL("SELECT * FROM information_schema.columns"), "sql_catalog", true},
+		{ValidateSQL("SELECT * FROM pg_catalog.pg_tables"), "sql_catalog", true},
+		{ValidateSQL("SELECT 1;"), "sql_statement", true},
+		{ValidateSQL("SELECT 1; SELECT 2"), "sql_statement", true},
+		{ValidateSQL("SELECT (1"), "sql_statement", true},
+		{ValidateSQL("UPDATE activities SET title = 'private'"), "sql_operation", true},
+		{ValidateSQL("SELECT * FROM activities WHERE user_id = 'private'"), "sql_operation", true},
+		{ValidateSQL("SELECT current_setting('private')"), "sql_operation", true},
+		{sqlQueryError(&pgconn.PgError{Code: "42P01", Message: "private"}), "sql_source", true},
+		{sqlQueryError(&pgconn.PgError{Code: "42703", Message: "private"}), "sql_field", true},
+		{sqlQueryError(&pgconn.PgError{Code: "42601", Message: "private"}), "sql_statement", true},
+		{sqlQueryError(&pgconn.PgError{Code: "57014"}), "timeout", false},
+		{context.DeadlineExceeded, "timeout", false},
+		{context.Canceled, "", false},
+		{ErrReadAuditConflict, "", false},
+		{errors.New("syntax error at private"), "", false},
+		{sqlQueryError(&pgconn.PgError{Code: "08006"}), "", false},
+		{sqlQueryError(&pgconn.PgError{Code: "42501"}), "", false},
+		// A database error from audit storage or role setup is not a query error.
+		{&pgconn.PgError{Code: "42P01"}, "", false},
+	} {
+		code, hint, counts := SQLDiagnostic(fmt.Errorf("private: %w", tc.err))
+		if code != tc.code || counts != tc.counts || (hint == "") != (code == "") ||
+			strings.Contains(hint, "private") || strings.Contains(hint, "users") {
+			t.Errorf("%v: got (%q, %q, %v), want (%q, safe hint, %v)", tc.err, code, hint, counts, tc.code, tc.counts)
+		}
+		if code == "sql_statement" && !strings.Contains(hint, "without a trailing semicolon") {
+			t.Errorf("missing statement guidance: %q", hint)
+		}
+	}
+}
+
 func TestTableWhitelistExcludesKnownUnscopedTables(t *testing.T) {
 	for _, table := range []string{
 		"segment_versions",
@@ -187,12 +229,12 @@ func TestSQLAgentExecuteUsesReadonlyPoolAndSlicesRows(t *testing.T) {
 	db := openSQLAgentTestDB(t)
 	agent := NewSQLAgent(db)
 
-	rows, err := agent.ExecuteSQL(ctx, `SELECT generate_series(1, 200) AS n`, "00000000-0000-0000-0000-000000000123", 100)
+	rows, more, err := agent.ExecuteSQL(ctx, `SELECT generate_series(1, 200) AS n`, "00000000-0000-0000-0000-000000000123", 100)
 	if err != nil {
 		t.Fatalf("ExecuteSQL: %v", err)
 	}
-	if len(rows) != 100 {
-		t.Fatalf("row count = %d, want 100", len(rows))
+	if len(rows) != 100 || !more {
+		t.Fatalf("row count = %d, more = %v, want 100 with overflow", len(rows), more)
 	}
 	if rows[0]["n"] == nil {
 		t.Fatalf("first row missing n: %#v", rows[0])
@@ -228,7 +270,7 @@ func TestSQLAgentValueDecisionsAreScopedToUser(t *testing.T) {
 		}
 	}
 
-	rows, err := agent.ExecuteSQL(ctx, `SELECT activity_id::text AS activity_id FROM activity_value_decisions`, userIDs[0], 100)
+	rows, _, err := agent.ExecuteSQL(ctx, `SELECT activity_id::text AS activity_id FROM activity_value_decisions`, userIDs[0], 100)
 	if err != nil {
 		t.Fatalf("ExecuteSQL: %v", err)
 	}
@@ -263,8 +305,33 @@ func TestSQLAgentExecuteRejectsValidatorFailures(t *testing.T) {
 	db := openSQLAgentTestDB(t)
 	agent := NewSQLAgent(db)
 
-	if _, err := agent.ExecuteSQL(ctx, `SELECT * FROM users`, "00000000-0000-0000-0000-000000000123", 100); err == nil {
+	if _, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM users`, "00000000-0000-0000-0000-000000000123", 100); err == nil {
 		t.Fatal("ExecuteSQL returned nil error, want validator error")
+	}
+}
+
+func TestSQLAgentCorrectsInvalidMaintenanceQuery(t *testing.T) {
+	sqlAgent := NewSQLAgent(openSQLAgentTestDB(t))
+	userID := uuid.NewString()
+	for _, tc := range []struct{ query, reason string }{
+		{"SELECT * FROM missing_table", "sql_source"},
+		{"SELECT * FROM information_schema.columns", "sql_catalog"},
+		{"SELECT threshold_value FROM gear_service_intervals", "sql_field"},
+		{"SELECT interval_value FROM gear_service_intervals WHERE", "sql_statement"},
+	} {
+		_, _, err := sqlAgent.ExecuteSQL(t.Context(), tc.query, userID, 100)
+		if code, _, counts := SQLDiagnostic(err); code != tc.reason || !counts {
+			t.Errorf("%s: got %q (%v), want %q", tc.query, code, err, tc.reason)
+		}
+	}
+	// Execute the documented columns through the same restricted role as the tool.
+	rows, more, err := sqlAgent.ExecuteSQL(t.Context(), `
+		SELECT i.id, i.component_id, i.name, i.interval_type, i.interval_value,
+		       i.is_recurring, i.last_service_at, i.last_service_distance_m,
+		       i.next_due_at, i.metric_key, i.last_service_metric_value
+		FROM gear_service_intervals i JOIN gear_components c ON c.id = i.component_id`, userID, 100)
+	if err != nil || rows == nil || len(rows) != 0 || more {
+		t.Fatalf("corrected query returned rows=%v more=%v err=%v", rows, more, err)
 	}
 }
 
@@ -472,7 +539,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 		{name: "grantee", uid: userB, want: 2},
 		{name: "unrelated", uid: userC, want: 1},
 	} {
-		got, err := agent.ExecuteSQL(ctx, segQuery, tc.uid, 10)
+		got, _, err := agent.ExecuteSQL(ctx, segQuery, tc.uid, 10)
 		if err != nil {
 			t.Fatalf("ExecuteSQL segments (%s): %v", tc.name, err)
 		}
@@ -482,10 +549,10 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 	}
 
 	wQuery := "SELECT w.id, ws.step_name FROM workouts w JOIN workout_steps ws ON ws.workout_id = w.id WHERE w.id = '" + workoutID + "'"
-	if got, err := agent.ExecuteSQL(ctx, wQuery, userA, 10); err != nil || len(got) != 1 {
+	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userA, 10); err != nil || len(got) != 1 {
 		t.Fatalf("ExecuteSQL workouts (owner): got %d, err=%v, want 1", len(got), err)
 	}
-	if got, err := agent.ExecuteSQL(ctx, wQuery, userB, 10); err != nil || len(got) != 0 {
+	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userB, 10); err != nil || len(got) != 0 {
 		t.Fatalf("ExecuteSQL workouts (other): got %d, err=%v, want 0", len(got), err)
 	}
 }

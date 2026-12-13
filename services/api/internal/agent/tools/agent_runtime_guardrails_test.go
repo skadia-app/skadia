@@ -60,6 +60,9 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 
 	blocked := executeGuardrailTool(t, runtime, "user-a", "limited_external_read", json.RawMessage(`{}`))
 	assertToolStatus(t, blocked, "rate_limited")
+	if blocked.Outcome != agent.OutcomeBlocked || blocked.ReasonCode != "rate_limited" {
+		t.Fatalf("unexpected result status: %+v", blocked.ResultStatus)
+	}
 	if got := toolResultMap(t, blocked)["blocking_reason"]; got != "rate_limited" {
 		t.Fatalf("blocking_reason = %#v, want rate_limited", got)
 	}
@@ -104,6 +107,9 @@ func TestAgentToolRuntimeTimeoutReturnsStructuredResult(t *testing.T) {
 
 	result := executeGuardrailTool(t, runtime, "user-a", "slow_external_read", json.RawMessage(`{}`))
 	assertToolStatus(t, result, "timed_out")
+	if result.Outcome != agent.OutcomeFailed || result.ReasonCode != "timeout" {
+		t.Fatalf("unexpected result status: %+v", result.ResultStatus)
+	}
 	if got := toolResultMap(t, result)["blocking_reason"]; got != "timed_out" {
 		t.Fatalf("blocking_reason = %#v, want timed_out", got)
 	}
@@ -368,6 +374,9 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 		t.Fatalf("declined Execute: %v", err)
 	}
 	decMap := toolResultMap(t, declinedRes)
+	if declinedRes.Outcome != agent.OutcomeDeclined || declinedRes.ReasonCode != "declined" {
+		t.Fatalf("unexpected result status: %+v", declinedRes.ResultStatus)
+	}
 	if decMap["status"] != "declined" || decMap["detail_status"] != "user_declined_external_read" || fetchCalls != 1 {
 		t.Fatalf("declined result = %#v, fetchCalls=%d", decMap, fetchCalls)
 	}

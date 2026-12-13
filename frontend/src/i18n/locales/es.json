@@ -7421,6 +7421,10 @@
       "cancel": "Cancelar respuesta"
     },
     "messages": {
+      "noRead": "Sin nuevas consultas de datos",
+      "auxiliaryOnly": "Solo consultas auxiliares",
+      "readMixed": "Algunas consultas han fallado.",
+      "readUnknown": "El resultado de al menos una consulta es incierto.",
       "empty": "Pregúntame algo sobre tus datos de entrenamiento",
       "toolsLoaded": "Tools: {{count}} cargadas",
       "mode": "Modo",
@@ -7648,11 +7652,48 @@
       }
     },
     "toolCard": {
+      "priorAction": "Acción anterior",
+      "replay": "Del historial",
+      "partial": "Resultado parcial",
+      "limited": "Detalles abreviados",
+      "complete": "El recuento incluye toda la selección.",
+      "unknownScope": "Se desconoce si el resultado está completo.",
+      "status": {
+        "succeeded": "Ejecutado",
+        "failed": "Fallido",
+        "blocked": "Bloqueado",
+        "declined": "Rechazado",
+        "not_executed": "No ejecutado",
+        "unknown": "Resultado desconocido",
+        "waiting": "En espera de confirmación",
+        "running": "En curso"
+      },
+      "reason": {
+        "execution_failed": "La herramienta no ha podido completar la operación.",
+        "call_conflict": "El identificador de la llamada ya estaba en uso.",
+        "timeout": "Se ha agotado el tiempo.",
+        "cancelled": "La operación se ha cancelado.",
+        "declined": "Has rechazado la operación.",
+        "unavailable": "La herramienta o los datos no están disponibles.",
+        "per_step_limit": "Se ha alcanzado el límite de llamadas para este paso.",
+        "rate_limited": "Demasiadas solicitudes en poco tiempo.",
+        "confirmation_required": "Esta operación requiere confirmación.",
+        "sql_arguments": "Faltan parámetros de la consulta o no son válidos.",
+        "sql_source": "La fuente de datos es desconocida o no está disponible.",
+        "sql_catalog": "El acceso a los catálogos del sistema está bloqueado.",
+        "sql_field": "La consulta contiene un campo no válido.",
+        "sql_operation": "Este tipo de consulta no está permitido.",
+        "sql_statement": "El formato de la consulta no es válido.",
+        "sql_limit": "Tras dos errores, se han suspendido las consultas SQL para este mensaje.",
+        "sql_repeat": "Se ha omitido una consulta que ya había fallado."
+      },
       "preview": "Vista previa",
       "args": "Argumentos",
       "result": "Resultado"
     },
     "codes": {
+      "read_failed": "No he podido comprobar los datos en este momento.",
+      "read_declined": "Has rechazado la consulta, así que no he comprobado los datos.",
       "analyze": "Analizando la pregunta",
       "reasoning": "Pensando",
       "hop": "Paso {{n}}/{{max}}",

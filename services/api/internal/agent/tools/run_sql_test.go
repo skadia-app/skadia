@@ -2,7 +2,9 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -32,19 +34,67 @@ func TestRunSQLRequiresSQLAgent(t *testing.T) {
 	}
 }
 
-func TestRunSQLHappyPathAndTrim(t *testing.T) {
-	ctx := context.Background()
-	db := openRunSQLTestDB(t)
-	sqlAgent := agent.NewSQLAgent(db)
-
-	got, err := executeRunSQL(ctx, &Deps{SQLAgent: sqlAgent}, "00000000-0000-0000-0000-000000000123", json.RawMessage(`{"sql":"SELECT generate_series(1, 120) AS n"}`))
-	if err != nil {
-		t.Fatalf("executeRunSQL: %v", err)
+func TestRunSQLRowLimits(t *testing.T) {
+	deps := &Deps{SQLAgent: agent.NewSQLAgent(openRunSQLTestDB(t))}
+	for _, tc := range []struct {
+		query string
+		count int
+		more  bool
+	}{
+		{"SELECT 1 WHERE false", 0, false},
+		{"SELECT generate_series(1, 99) AS n", 99, false},
+		{"SELECT generate_series(1, 100) AS n", 100, false},
+		{"SELECT generate_series(1, 101) AS n", 100, true},
+		{"SELECT generate_series(1, 101) AS n LIMIT 100", 100, false},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			args, _ := json.Marshal(map[string]string{"sql": tc.query})
+			got, err := executeRunSQL(t.Context(), deps, uuid.NewString(), args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := got.(map[string]any)
+			rows := result["rows"].([]map[string]any)
+			if rows == nil || len(rows) != tc.count || result["count"] != tc.count ||
+				result["visible_count"] != tc.count || result["has_more"] != tc.more {
+				t.Fatalf("got rows=%d, count=%v, visible_count=%v, has_more=%v",
+					len(rows), result["count"], result["visible_count"], result["has_more"])
+			}
+		})
 	}
-	result := got.(map[string]any)
-	rows := result["rows"].([]map[string]any)
-	if result["count"] != 100 || len(rows) != 100 {
-		t.Fatalf("expected 100 trimmed rows, got count=%v len=%d", result["count"], len(rows))
+}
+
+func TestRunSQLArgumentErrors(t *testing.T) {
+	tool := RunSQLTool()
+	reg := NewRegistry()
+	reg.Register(tool)
+	for _, input := range []string{`{}`, `{"sql":null}`, `{"sql":123}`, `{"sql":`, `{"sql":"SELECT 1","extra":3}`} {
+		args := json.RawMessage(input)
+		_, err := reg.ExecuteRead(t.Context(), &Deps{}, uuid.NewString(), tool.Name, args)
+		for _, failure := range []error{ValidateToolArgs(tool, args), err} {
+			if code, _, counts := agent.SQLDiagnostic(failure); code != "sql_arguments" || !counts {
+				t.Fatalf("%s: wrong argument failure %v (%s)", input, failure, code)
+			}
+		}
+	}
+}
+
+func TestRunSQLAuditUsesNormalizedInput(t *testing.T) {
+	args := json.RawMessage(`{"sql":"SELECT duration_s FROM activities"}`)
+	normalized := json.RawMessage(`{"sql":"SELECT elapsed_time_s FROM activities"}`)
+	want := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("SELECT elapsed_time_s FROM activities")))
+	raw, tables := runSQLAuditArgs(args)
+	if len(tables) != 1 || tables[0] != "activities" || !strings.Contains(string(raw), want) ||
+		agent.SQLInputHash(args) != want || agent.SQLInputHash(normalized) != want || !agent.SQLHasTables(args) {
+		t.Fatalf("audit and execution metadata disagree: %s, %v", raw, tables)
+	}
+	for _, missing := range []string{`{}`, `{"sql":`, `{"sql":123}`, `{"sql":"  "}`} {
+		if got := agent.SQLInputHash(json.RawMessage(missing)); got != "" {
+			t.Errorf("missing SQL returned a hash: %q", got)
+		}
+	}
+	if agent.SQLHasTables(json.RawMessage(`{"sql":"WITH x AS (SELECT 1) SELECT * FROM x"}`)) {
+		t.Fatal("constant CTE classified as a database read")
 	}
 }
 
@@ -59,7 +109,8 @@ func TestRunSQLValidatorFailure(t *testing.T) {
 	}
 }
 
-func TestRunSQLRuntimeAuditsSensitiveReadWithoutResultRows(t *testing.T) {
+func newRunSQLTestRuntime(t *testing.T) (*AgentToolRuntime, string) {
+	t.Helper()
 	ctx := context.Background()
 	db := openRunSQLTestDB(t)
 	userID := uuid.NewString()
@@ -77,6 +128,41 @@ func TestRunSQLRuntimeAuditsSensitiveReadWithoutResultRows(t *testing.T) {
 		SQLAgent: agent.NewSQLAgent(db),
 		Audit:    agent.NewAuditWriter(db),
 	}, nil)
+	return runtime, userID
+}
+
+func TestRunSQLRuntimeRejectsNonJSONRowsBeforeAuditCompletion(t *testing.T) {
+	runtime, userID := newRunSQLTestRuntime(t)
+	for _, value := range []string{"'NaN'::float8", "'Infinity'::float4", "'-Infinity'::float8", "'10000-01-01'::timestamp"} {
+		t.Run(value, func(t *testing.T) {
+			args, _ := json.Marshal(map[string]string{"sql": "SELECT " + value + " AS sample, 'private' AS other"})
+			req := agent.ToolRuntimeRequest{
+				UserID: userID, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(),
+				ToolName: "run_sql", Args: args,
+			}
+			result, err := runtime.Execute(t.Context(), req, nil)
+			if !errors.Is(err, errSQLResultEncoding) || result.Result != nil || result.Summary != "" {
+				t.Fatalf("non-JSON result = %+v, err = %v", result, err)
+			}
+			if _, _, deterministic := agent.SQLDiagnostic(err); deterministic {
+				t.Fatal("result encoding error consumed a SQL retry")
+			}
+			var status, detail string
+			err = runtime.Deps.DB.Pool.QueryRow(t.Context(), `
+				SELECT result_status, result_detail::text FROM agent_audit_log
+				WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3
+			`, req.UserID, req.SessionID, req.ToolCallID).Scan(&status, &detail)
+			if err != nil || status != "error" || !strings.Contains(detail, "execution_failed") || strings.Contains(detail, "private") {
+				t.Fatalf("audit = %s %s, err = %v", status, detail, err)
+			}
+		})
+	}
+}
+
+func TestRunSQLRuntimeAuditsSensitiveReadWithoutResultRows(t *testing.T) {
+	ctx := t.Context()
+	runtime, userID := newRunSQLTestRuntime(t)
+	db := runtime.Deps.DB
 
 	result, err := runtime.Execute(ctx, agent.ToolRuntimeRequest{
 		UserID:     userID,

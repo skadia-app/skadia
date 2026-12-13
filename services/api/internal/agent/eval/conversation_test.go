@@ -83,7 +83,11 @@ func TestConversationFixturesAreValid(t *testing.T) {
 
 func scriptedStreamFor(suite conversationSuite) func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {
 	return func(turn conversationTurn, language string) (agent.ChatStreamFunc, *scriptedModel) {
-		scripted := newScriptedModel(turn.Script, suite.Answers[language])
+		answer := suite.Answers[language]
+		if turn.Answers != nil {
+			answer = turn.Answers[language]
+		}
+		scripted := newScriptedModel(turn.Script, answer)
 		return scripted.stream, scripted
 	}
 }
@@ -123,6 +127,7 @@ func runDeterministicMatrixWith(t *testing.T, firstStep string) []scenarioOutcom
 
 func TestConversationHarnessRunsAllScenarios(t *testing.T) {
 	outcomes := runDeterministicMatrix(t)
+	checkReachabilityV1(t, outcomes)
 	suite := loadConversationSuite(t)
 	wantRuns := len(deterministicPresets) * len(suite.Scenarios) * len(model.SupportedUserLocales)
 	if len(outcomes) != wantRuns {
@@ -239,7 +244,9 @@ func firstToolsLoaded(events []agent.SSEEvent) []string {
 // call.
 func TestToolChoiceStepInConversations(t *testing.T) {
 	reachedPlain := map[string]int{}
-	for _, outcome := range runDeterministicMatrixWith(t, agent.FirstStepTool) {
+	plain := runDeterministicMatrixWith(t, agent.FirstStepTool)
+	checkReachabilityV1(t, plain)
+	for _, outcome := range plain {
 		for _, turn := range outcome.Turns {
 			if turn.ScriptDone {
 				reachedPlain[outcome.Profile+"/"+outcome.Language]++
@@ -248,7 +255,9 @@ func TestToolChoiceStepInConversations(t *testing.T) {
 	}
 	reached := map[string]int{}
 	routed := 0
-	for _, outcome := range runDeterministicMatrixWith(t, agent.FirstStepRoute) {
+	route := runDeterministicMatrixWith(t, agent.FirstStepRoute)
+	checkReachabilityV1(t, route)
+	for _, outcome := range route {
 		for _, turn := range outcome.Turns {
 			where := fmt.Sprintf("%s/%s/%s turn %d", outcome.Profile, outcome.Scenario, outcome.Language, turn.Turn)
 			if turn.ScriptDone {

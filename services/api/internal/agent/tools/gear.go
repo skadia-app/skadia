@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -151,16 +153,18 @@ var gearMaintenanceInputSchema = json.RawMessage(`{
   "properties": {
     "gear_id": {
       "type": "string",
-      "format": "uuid",
-      "description": "Optional gear UUID"
+      "format": "uuid"
     },
     "gear_query": {
       "type": "string",
-      "description": "Optional partial gear name when the model does not yet know the gear_id"
+      "description": "Partial gear name"
+    },
+    "component_id": {
+      "type": "string",
+      "format": "uuid"
     },
     "component_type": {
-      "type": "string",
-      "description": "Optional component type filter, e.g. chain, tire, cassette"
+      "type": "string"
     },
     "status": {
       "type": "string",
@@ -169,6 +173,8 @@ var gearMaintenanceInputSchema = json.RawMessage(`{
     "include_retired": {
       "type": "boolean"
     },
+    "offset": {"type": "integer", "minimum": 0},
+    "interval_offset": {"type": "integer", "minimum": 0},
     "limit": {
       "type": "integer",
       "minimum": 1,
@@ -287,7 +293,7 @@ func GearSummaryTool() *Tool {
 func QueryGearMaintenanceTool() *Tool {
 	return &Tool{
 		Name:        "query_gear_maintenance",
-		Description: "Read maintenance status for gear components, including due/overdue intervals, usage totals, and recent service context.",
+		Description: "Count maintenance intervals, urgent first. Two per component. With component_id: 20, interval_offset allowed, offset zero. Retired excluded by default.",
 		InputSchema: gearMaintenanceInputSchema,
 		Permission:  PermissionRead,
 		AuditMode:   AuditNone,
@@ -622,12 +628,15 @@ type gearSummaryArgs struct {
 }
 
 type gearMaintenanceArgs struct {
-	GearID         string `json:"gear_id"`
-	GearQuery      string `json:"gear_query"`
-	ComponentType  string `json:"component_type"`
-	Status         string `json:"status"`
-	IncludeRetired bool   `json:"include_retired"`
-	Limit          *int   `json:"limit,omitempty"`
+	GearID         *string `json:"gear_id"`
+	GearQuery      string  `json:"gear_query"`
+	ComponentID    *string `json:"component_id"`
+	ComponentType  string  `json:"component_type"`
+	Status         string  `json:"status"`
+	IncludeRetired bool    `json:"include_retired"`
+	Offset         int     `json:"offset"`
+	IntervalOffset *int    `json:"interval_offset"`
+	Limit          *int    `json:"limit,omitempty"`
 }
 
 func executeGearSummary(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (any, error) {
@@ -664,152 +673,109 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 	if err := json.Unmarshal(args, &req); err != nil {
 		return nil, fmt.Errorf("parse query_gear_maintenance args: %w", err)
 	}
+	var gearID, componentID string
+	if req.GearID != nil {
+		gearID = strings.TrimSpace(*req.GearID)
+		if uuid.Validate(gearID) != nil {
+			return nil, fmt.Errorf("gear_id requires a UUID")
+		}
+	}
+	if req.ComponentID != nil {
+		componentID = strings.TrimSpace(*req.ComponentID)
+		if uuid.Validate(componentID) != nil || req.Offset != 0 {
+			return nil, fmt.Errorf("component_id requires a UUID and zero offset")
+		}
+	}
+	req.GearQuery = strings.TrimSpace(req.GearQuery)
+	req.ComponentType = strings.TrimSpace(req.ComponentType)
+	req.Status = strings.TrimSpace(req.Status)
+	if req.Offset < 0 || (req.IntervalOffset != nil && (*req.IntervalOffset < 0 || componentID == "")) {
+		return nil, fmt.Errorf("offsets must be nonnegative and interval_offset requires component_id")
+	}
 	pool, err := requireReadPool(deps, "query_gear_maintenance")
 	if err != nil {
 		return nil, err
 	}
-	limit := boundedLimit(req.Limit, 20, 50)
-	components, err := queryRowsFromPoolForUser(ctx, pool, userID, buildGearMaintenanceSQL(req, limit), buildGearMaintenanceParams(userID, req)...)
+	filter := database.GearMaintenanceFilter{
+		GearID: gearID, ComponentID: componentID, ComponentType: req.ComponentType,
+		Status: req.Status, IncludeRetired: req.IncludeRetired,
+	}
+	if req.GearQuery != "" {
+		filter.GearPattern = "%" + escapeLikeContains(req.GearQuery) + "%"
+	}
+	intervalOffset := 0
+	if req.IntervalOffset != nil {
+		intervalOffset = *req.IntervalOffset
+	}
+	page, err := database.GetGearMaintenance(ctx, pool, strings.TrimSpace(userID), filter, boundedLimit(req.Limit, 20, 50), req.Offset, intervalOffset)
 	if err != nil {
 		return nil, fmt.Errorf("query gear maintenance: %w", err)
 	}
-	for _, row := range components {
-		row["installed_at"] = dateString(row["installed_at"])
-		row["removed_at"] = dateString(row["removed_at"])
-		row["last_service_at"] = dateString(row["last_service_at"])
-		row["next_due_at"] = dateString(row["next_due_at"])
-		row["total_distance_km"] = math.Round((numberValue(row["total_distance_m"])/1000.0)*10) / 10
-		delete(row, "total_distance_m")
-		if row["service_count"] == nil {
-			row["service_count"] = int64(0)
+	filters := map[string]any{}
+	for key, value := range map[string]string{
+		"gear_id": gearID, "gear_query": req.GearQuery, "component_id": componentID,
+		"component_type": req.ComponentType, "status": req.Status,
+	} {
+		if value != "" {
+			filters[key] = value
 		}
 	}
+	if req.IncludeRetired {
+		filters["include_retired"] = true
+	}
+	components := make([]map[string]any, 0, len(page.Components))
 	alerts := []map[string]any{}
-	for _, row := range components {
-		threshold := numberValue(row["interval_value"])
-		current := numberValue(row["current_value"])
-		if threshold <= 0 {
-			continue
+	for _, c := range page.Components {
+		row := c.Fields
+		row["total_time_s"] = nil
+		if c.TotalTimeS != nil {
+			row["total_time_s"] = *c.TotalTimeS
 		}
-		ratio := current / threshold
-		row["due_ratio"] = math.Round(ratio*1000) / 1000
-		switch {
-		case ratio >= 1:
-			row["due_status"] = "overdue"
-		case ratio >= 0.9:
-			row["due_status"] = "due_soon"
-		default:
-			row["due_status"] = "ok"
+		row["total_moving_time_s"], row["service_count"] = c.TotalMovingTimeS, c.ServiceCount
+		row["interval_count"], row["intervals"] = c.IntervalCount, c.Intervals
+		if next := intervalOffset + len(c.Intervals); len(c.Intervals) > 0 && next < c.IntervalCount {
+			row["next_interval_offset"] = next
 		}
-		if ratio >= 0.9 {
+		if c.IntervalCount == 1 && len(c.Intervals) == 1 {
+			// Preserve the original single-interval keys only when unambiguous.
+			for _, key := range []string{"interval_id", "interval_name", "metric_key", "last_service_at",
+				"last_service_metric_value", "next_due_at", "current_value", "due_ratio", "due_status"} {
+				row[key] = c.Intervals[0][key]
+			}
+			row["interval_value"] = c.Intervals[0]["threshold_value"]
+		}
+		components = append(components, row)
+		for _, interval := range c.Intervals {
+			if interval["due_status"] != "overdue" && interval["due_status"] != "due_soon" {
+				continue
+			}
 			alerts = append(alerts, map[string]any{
-				"interval_id":     row["interval_id"],
-				"gear_id":         row["gear_id"],
-				"gear_name":       row["gear_name"],
-				"component_id":    row["component_id"],
-				"component_name":  row["component_name"],
-				"interval_name":   row["interval_name"],
-				"metric_key":      row["metric_key"],
-				"is_overdue":      ratio >= 1,
-				"current_value":   current,
-				"threshold_value": threshold,
+				"gear_id": row["gear_id"], "gear_name": row["gear_name"],
+				"component_id": row["component_id"], "component_name": row["component_name"],
+				"interval_id": interval["interval_id"], "interval_name": interval["interval_name"],
+				"metric_key": interval["metric_key"], "is_overdue": interval["due_status"] == "overdue",
+				"current_value": interval["current_value"], "threshold_value": interval["threshold_value"],
 			})
 		}
 	}
-	return map[string]any{
-		"components": components,
-		"alerts":     alerts,
-		"count":      len(components),
-	}, nil
-}
-
-func buildGearMaintenanceSQL(req gearMaintenanceArgs, limit int) string {
-	conditions := []string{"g.user_id = $1"}
-	nextParam := 2
-	if strings.TrimSpace(req.GearID) != "" {
-		conditions = append(conditions, fmt.Sprintf("g.id = $%d::uuid", nextParam))
-		nextParam++
+	result := map[string]any{
+		"as_of": page.AsOf.UTC().Format(time.RFC3339Nano), "filters": filters,
+		"summary": map[string]any{
+			"gear_matches": page.GearMatches, "components_total": page.ComponentsTotal, "intervals_total": page.IntervalsTotal,
+			"overdue": page.Overdue, "due_soon": page.DueSoon, "ok": page.OK, "unknown": page.Unknown,
+		},
+		"components": components, "alerts": alerts, "count": len(components),
 	}
-	if strings.TrimSpace(req.GearQuery) != "" {
-		conditions = append(conditions, fmt.Sprintf("g.name ILIKE $%d ESCAPE '\\'", nextParam))
-		nextParam++
+	if req.Offset > 0 {
+		result["offset"] = req.Offset
 	}
-	if strings.TrimSpace(req.ComponentType) != "" {
-		conditions = append(conditions, fmt.Sprintf("(gc.type = $%d OR gc.type_key = $%d)", nextParam, nextParam))
-		nextParam++
+	if intervalOffset > 0 {
+		result["interval_offset"] = intervalOffset
 	}
-	if strings.TrimSpace(req.Status) != "" {
-		conditions = append(conditions, fmt.Sprintf("gc.status = $%d", nextParam))
-	} else if !req.IncludeRetired {
-		conditions = append(conditions, "COALESCE(gc.is_retired, false) = false")
+	if next := req.Offset + len(components); len(components) > 0 && next < page.ComponentsTotal {
+		result["next_offset"] = next
 	}
-	return `
-		SELECT gc.id::text AS component_id, gc.name AS component_name, gc.type AS component_type,
-		       gc.status, gc.is_retired, g.id::text AS gear_id, g.name AS gear_name,
-		       gc.total_distance_m, gc.total_elevation_gain_m, gc.total_time_s,
-		       gc.total_moving_time_s, gc.total_activities,
-		       gc.installed_at, gc.removed_at,
-		       gsi.id::text AS interval_id, gsi.name AS interval_name,
-		       COALESCE(gsi.metric_key, gsi.interval_type) AS metric_key,
-		       gsi.interval_value AS interval_value,
-		       gsi.last_service_at, gsi.last_service_metric_value, gsi.next_due_at,
-		       GREATEST(
-		         CASE COALESCE(gsi.metric_key, gsi.interval_type)
-		           WHEN 'distance_m' THEN gc.total_distance_m - COALESCE(gsi.last_service_metric_value, 0)
-		           WHEN 'moving_time_s' THEN gc.total_moving_time_s - COALESCE(gsi.last_service_metric_value, 0)
-		           WHEN 'elapsed_time_s' THEN gc.total_time_s - COALESCE(gsi.last_service_metric_value, 0)
-		           WHEN 'activity_count' THEN gc.total_activities::double precision - COALESCE(gsi.last_service_metric_value, 0)
-		           WHEN 'elapsed_days' THEN EXTRACT(EPOCH FROM (now() - COALESCE(gsi.last_service_at, gc.installed_at, now()))) / 86400.0
-		           WHEN 'elevation_gain_m' THEN gc.total_elevation_gain_m - COALESCE(gsi.last_service_metric_value, 0)
-		           WHEN 'elevation_loss_m' THEN gc.total_elevation_loss_m - COALESCE(gsi.last_service_metric_value, 0)
-		           ELSE 0
-		         END,
-		         0
-		       ) AS current_value,
-		       last_event.performed_at AS last_service_event_at,
-		       COALESCE(event_counts.service_count, 0) AS service_count
-		  FROM gear_components gc
-		  JOIN gear g ON g.id = gc.gear_id
-		  LEFT JOIN LATERAL (
-		      SELECT id, name, metric_key, interval_type, interval_value,
-		             last_service_at, last_service_metric_value, next_due_at
-		        FROM gear_service_intervals
-		       WHERE component_id = gc.id
-		       ORDER BY interval_value DESC NULLS LAST, name ASC
-		       LIMIT 1
-		  ) gsi ON true
-		  LEFT JOIN LATERAL (
-		      SELECT performed_at
-		        FROM gear_service_events
-		       WHERE component_id = gc.id
-		       ORDER BY performed_at DESC
-		       LIMIT 1
-		  ) last_event ON true
-		  LEFT JOIN LATERAL (
-		      SELECT COUNT(*) AS service_count
-		        FROM gear_service_events
-		       WHERE component_id = gc.id
-		  ) event_counts ON true
-		 WHERE ` + strings.Join(conditions, " AND ") + `
-		 ORDER BY COALESCE(gsi.next_due_at, 'infinity'::timestamptz) ASC, gc.total_distance_m DESC
-		 LIMIT ` + fmt.Sprint(limit)
-}
-
-func buildGearMaintenanceParams(userID string, req gearMaintenanceArgs) []any {
-	params := []any{userID}
-	if strings.TrimSpace(req.GearID) != "" {
-		params = append(params, strings.TrimSpace(req.GearID))
-	}
-	if strings.TrimSpace(req.GearQuery) != "" {
-		params = append(params, "%"+escapeLikeContains(strings.TrimSpace(req.GearQuery))+"%")
-	}
-	if strings.TrimSpace(req.ComponentType) != "" {
-		params = append(params, strings.TrimSpace(req.ComponentType))
-	}
-	if strings.TrimSpace(req.Status) != "" {
-		params = append(params, strings.TrimSpace(req.Status))
-	}
-	return params
+	return result, nil
 }
 
 func requireReadPool(deps *Deps, toolName string) (*pgxpool.Pool, error) {

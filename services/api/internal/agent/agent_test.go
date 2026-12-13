@@ -959,6 +959,15 @@ func (s *captureSink) Send(event SSEEvent) error {
 	return nil
 }
 
+func (s *captureSink) StoreModelResult(index int, result string) {
+	for i := range s.events {
+		if s.events[i].Type == EventToolResult && s.events[i].CallIndex == index {
+			s.events[i].ModelResult = result
+			return
+		}
+	}
+}
+
 func (s *captureSink) WriteRaw(frame string) error {
 	s.raw = append(s.raw, frame)
 	return nil
@@ -1606,6 +1615,72 @@ func TestAgentStreamMetaStepsDoNotCountAsRounds(t *testing.T) {
 	}
 }
 
+func TestRepeatedIDsAreDisambiguatedOnlyInNextModelRequest(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	second := loopCall("same", "query_activities", `{"limit":2}`)
+	second.Index = 1
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{
+		loopCall("same", "query_activities", `{"limit":1}`), second,
+	}}}
+	sink := runLoopTest(t, newLoopTestAgent(`{"max_tools_per_turn":1}`, runtime, lm))
+	if len(runtime.calls) != 1 || runtime.calls[0].ToolCallID != "same-r1" || len(lm.requests) != 2 {
+		t.Fatalf("runtime calls=%v requests=%d", runtime.calls, len(lm.requests))
+	}
+	var results int
+	for _, event := range sink.events {
+		if event.Type == EventToolResult {
+			results++
+			if event.ToolCallID != "same-r1" {
+				t.Fatalf("changed provider ID in event: %q", event.ToolCallID)
+			}
+		}
+	}
+	raw, err := json.Marshal(lm.requests[1].Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []llmwire.ChatMessage
+	if err := json.Unmarshal(raw, &messages); err != nil {
+		t.Fatal(err)
+	}
+	if results != 2 || len(messages) < 3 {
+		t.Fatalf("results=%d messages=%d", results, len(messages))
+	}
+	step := messages[len(messages)-3:]
+	calls := step[0].ToolCalls
+	if len(calls) != 2 || calls[0].ID != "same-r1" || calls[1].ID == "" || calls[1].ID == calls[0].ID {
+		t.Fatalf("ambiguous calls: %+v", calls)
+	}
+	for i, call := range calls {
+		if result := step[i+1]; result.Role != "tool" || result.ToolCallID != call.ID ||
+			!strings.Contains(result.Content, []string{"activities", "not_executed"}[i]) {
+			t.Fatalf("incorrect result for %q: %+v", call.ID, result)
+		}
+	}
+}
+
+func TestModelCallIDsReserveLaterIDsAndLeaveHistoryIntact(t *testing.T) {
+	var history []conversationMessage
+	for _, id := range []string{"x", "x", "call_1", "x"} {
+		history = append(history,
+			conversationMessage{Role: "assistant", ToolCalls: []pendingToolCall{{ID: id, Name: "query_activities"}}},
+			conversationMessage{Role: "tool", ToolCallID: id})
+	}
+	wire := toLLMMessages(history)
+	seen := map[string]bool{}
+	for i, original := range []string{"x", "x", "call_1", "x"} {
+		id := wire[2*i].ToolCalls[0].ID
+		if id == "" || seen[id] || wire[2*i+1].ToolCallID != id ||
+			history[2*i].ToolCalls[0].ID != original || history[2*i+1].ToolCallID != original {
+			t.Fatalf("invalid pair at %d: %+v", i, wire)
+		}
+		seen[id] = true
+	}
+	if wire[4].ToolCalls[0].ID != "call_1" {
+		t.Fatal("a generated ID displaced a distinct original ID")
+	}
+}
+
 func TestAgentStreamAnswersCallsOverPerStepLimitWithNotExecuted(t *testing.T) {
 	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
 	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{
@@ -1645,7 +1720,7 @@ func TestAgentStreamAnswersCallsOverPerStepLimitWithNotExecuted(t *testing.T) {
 			t.Fatalf("result %d = %#v, want tool result for %s", i, result, call.ID)
 		}
 	}
-	if got := msgs[assistantIdx+4].Content; got != `{"status":"not_executed","reason":"per_step_limit"}` {
+	if got := msgs[assistantIdx+4].Content; !strings.Contains(got, `"outcome":"not_executed"`) || !strings.Contains(got, `"reason_code":"per_step_limit"`) {
 		t.Fatalf("q3 result = %q, want not_executed", got)
 	}
 
@@ -1659,7 +1734,7 @@ func TestAgentStreamAnswersCallsOverPerStepLimitWithNotExecuted(t *testing.T) {
 		case EventToolCall:
 			sawCall = event.Tool == "query_activities"
 		case EventToolResult:
-			sawResult = event.Summary == notExecutedToolResult
+			sawResult = event.Outcome == OutcomeSkipped && event.ReasonCode == "per_step_limit" && event.NotExecuted
 		}
 	}
 	if !sawCall || !sawResult {

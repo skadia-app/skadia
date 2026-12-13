@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -84,5 +87,131 @@ func TestClientToolCallsRemovesReplayFields(t *testing.T) {
 	}
 	if clientToolCalls(nil) != nil {
 		t.Fatal("empty tool calls should stay empty")
+	}
+}
+
+type readTestConfig struct{ fakeAIBrokerConfigStore }
+
+func (readTestConfig) GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error) {
+	base, name := "http://llm.test/v1", "model"
+	return model.LLMSystemConfig{Role: model.LLMRoleToolAgent, BackendType: "llama_server", APIBase: &base, ModelName: &name, Enabled: true}, "", nil
+}
+
+type failedReadRuntime struct {
+	handlerAskUserRuntime
+	calls int
+}
+
+func (r *failedReadRuntime) Definitions([]string, *agent.ChatPreferences) []llmwire.ToolDefinition {
+	return []llmwire.ToolDefinition{{Name: "run_sql", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+}
+
+func (r *failedReadRuntime) Execute(context.Context, agent.ToolRuntimeRequest, agent.SSESink) (agent.ToolRuntimeResult, error) {
+	r.calls++
+	return agent.ToolRuntimeResult{}, agent.ErrSQLArguments
+}
+
+func TestFailedReadsSuppressModelTextThroughPersistenceAndNextRequest(t *testing.T) {
+	runtime := &failedReadRuntime{}
+	var requests []llmwire.ChatRequest
+	const claim = "I verified all 73 components."
+	a := agent.New(agent.Config{
+		DefaultProfile: "medium", Tools: runtime,
+		LLMResolver: agent.NewLLMResolver(readTestConfig{}, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model", ContextWindow: 32000}),
+		StreamChat: func(_ context.Context, _ agent.LLMConfig, p llmwire.ChatRequest) agent.ChatStream {
+			requests = append(requests, p)
+			event := llmwire.ChatStreamEvent{FinishReason: "stop", Delta: claim}
+			switch len(requests) {
+			case 1, 2:
+				event.FinishReason = "tool_calls"
+				event.ToolCalls = []llmwire.ToolCallDelta{{ID: "reused", Name: "run_sql", Args: "{}"}}
+				if len(requests) == 1 {
+					event.Delta = "Checking."
+				}
+			case 4:
+				event.Delta = "What do you want to check?"
+			case 3:
+			default:
+				t.Fatal("unexpected summary call")
+			}
+			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{event}}
+		},
+	})
+	rec := httptest.NewRecorder()
+	sink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+	req := agent.ChatRequest{UserID: "u", SessionID: "s", MessageID: "m1", Message: "Check maintenance."}
+	if err := a.Stream(t.Context(), req, sink); err != nil {
+		t.Fatal(err)
+	}
+	snap := sink.snapshot()
+	if len(requests) != 3 || runtime.calls != 2 || len(snap.toolCalls) != 2 || snap.readStatus != "failed" || snap.isError || snap.code != agent.CodeReadFailed || snap.content != "Checking.\n\n"+snap.codeText || strings.Count(snap.content, snap.codeText) != 1 {
+		t.Fatalf("requests=%d calls=%d snapshot=%+v", len(requests), runtime.calls, snap)
+	}
+	for i, c := range snap.toolCalls {
+		if c.CallIndex != i+1 || c.ID != "reused" || c.Outcome != "failed" || c.ReasonCode != "sql_arguments" {
+			t.Fatal(c)
+		}
+	}
+	raw, err := json.Marshal(snap.toolCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(clientToolCalls(raw)), "model_result") || !strings.Contains(string(snap.metadataJSON()), `"read_status":"failed"`) {
+		t.Fatal("missing status or private projection exposed")
+	}
+	history := []*model.ChatMessage{{Role: "user", Content: req.Message}, {Role: "assistant", Content: snap.content, ToolCalls: raw, Metadata: snap.metadataJSON()}}
+	req.MessageID, req.Message = "m2", "Again?"
+	req.History = chatHistoryPayload(history, req.Message)
+	next := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+	if err := a.Stream(t.Context(), req, next); err != nil {
+		t.Fatal(err)
+	}
+	outgoing, _ := json.Marshal(requests)
+	if strings.Contains(string(outgoing), claim) || strings.Contains(rec.Body.String(), claim) || strings.Contains(snap.content, claim) {
+		t.Fatal("suppressed text escaped")
+	}
+	replayed := 0
+	for _, m := range requests[3].Messages {
+		if m.Role == "tool" {
+			replayed++
+			if !m.IsError || !strings.Contains(m.Content, `"source":"replay"`) || !strings.Contains(m.Content, `"outcome":"failed"`) {
+				t.Fatal(m)
+			}
+		}
+	}
+	if replayed != 2 || next.snapshot().readStatus != "none" {
+		t.Fatalf("replayed=%d, next=%+v", replayed, next.snapshot())
+	}
+}
+
+func TestReusedCallIDsKeepDecisionsAndOrphanResultsSeparate(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+	for i, events := range [][]string{
+		{agent.EventToolCall, agent.EventToolConfirmRequest, agent.EventToolConfirmed, agent.EventToolResult},
+		{agent.EventToolCall, agent.EventToolConfirmRequest, agent.EventToolDeclined, agent.EventToolResult},
+		{agent.EventToolCall, agent.EventToolAutoConfirmed, agent.EventToolResult},
+		{agent.EventToolResult},
+	} {
+		for _, kind := range events {
+			e := agent.SSEEvent{Type: kind, ID: "m1", Tool: "tool", ToolCallID: "same", CallIndex: i + 1, Summary: fmt.Sprint(i)}
+			if err := sink.Send(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	snap := sink.snapshot()
+	if len(snap.toolCalls) != 4 || len(snap.confirmations) != 3 {
+		t.Fatal(snap)
+	}
+	for i, c := range snap.toolCalls {
+		if c.Result != fmt.Sprint(i) || c.CallIndex != i+1 {
+			t.Fatal(c)
+		}
+	}
+	for i, c := range snap.confirmations {
+		if c.CallIndex != i+1 || c.Status != []string{"confirmed", "declined", "confirmed"}[i] {
+			t.Fatal(c)
+		}
 	}
 }

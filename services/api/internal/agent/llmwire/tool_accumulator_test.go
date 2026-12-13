@@ -72,3 +72,20 @@ func TestToolCallAccumulatorRejectsNegativeIndexAndExceedingMaxSlots(t *testing.
 		t.Fatal("expected error when exceeding maxSlots")
 	}
 }
+
+func TestReusedProviderIDAtDifferentPositions(t *testing.T) {
+	a := NewToolCallAccumulator(2)
+	for _, delta := range []ToolCallDelta{
+		{ID: "same", Index: 0, Name: "first", Args: `{"a":`},
+		{ID: "same", Index: 1, Name: "second", Args: `{"b":`},
+		{ID: "same", Index: 0, Args: "1}"}, {Index: 1, Args: "2}"},
+	} {
+		if err := a.Add(delta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := a.Finalize()
+	if len(got) != 2 || got[0].Args != `{"a":1}` || got[1].Args != `{"b":2}` || got[0].ID != got[1].ID {
+		t.Fatal(got)
+	}
+}

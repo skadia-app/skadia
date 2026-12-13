@@ -44,6 +44,10 @@ const (
 	CodeUnavailable           = "unavailable"
 	CodeUnknown               = "unknown"
 
+	// chat.done
+	CodeReadFailed   = "read_failed"
+	CodeReadDeclined = "read_declined"
+
 	// chat.user_question
 	CodeCreateMissingObject = "create_missing_object" // params: object, name (optional)
 )
@@ -80,6 +84,7 @@ type AgentCodeSpec struct {
 // params. Tests check it against the frontend translations.
 func AgentCodes() []AgentCodeSpec {
 	return []AgentCodeSpec{
+		{Code: CodeReadFailed, Event: EventDone}, {Code: CodeReadDeclined, Event: EventDone},
 		{Code: CodeAnalyze, Event: EventThinking},
 		{Code: CodeReasoning, Event: EventThinking},
 		{Code: CodeHop, Event: EventThinking, Params: []string{ParamHopN, ParamHopMax}},

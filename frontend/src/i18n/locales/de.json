@@ -7421,6 +7421,10 @@
       "cancel": "Antwort abbrechen"
     },
     "messages": {
+      "noRead": "Kein neuer Datenabruf",
+      "auxiliaryOnly": "Nur Hilfsabfragen",
+      "readMixed": "Nicht alle Abfragen waren erfolgreich.",
+      "readUnknown": "Der Ausgang mindestens einer Abfrage ist unklar.",
       "empty": "Stell mir eine Frage zu deinen Trainingsdaten",
       "toolsLoaded": "Tools: {{count}} geladen",
       "mode": "Modus",
@@ -7648,11 +7652,48 @@
       }
     },
     "toolCard": {
+      "priorAction": "Frühere Aktion",
+      "replay": "Aus dem Verlauf",
+      "partial": "Teilergebnis",
+      "limited": "Details gekürzt",
+      "complete": "Vollständige Zählung für die Abfrage.",
+      "unknownScope": "Es ist unklar, ob das Ergebnis vollständig ist.",
+      "status": {
+        "succeeded": "Ausgeführt",
+        "failed": "Fehlgeschlagen",
+        "blocked": "Blockiert",
+        "declined": "Abgelehnt",
+        "not_executed": "Nicht ausgeführt",
+        "unknown": "Ausgang unbekannt",
+        "waiting": "Wartet auf Bestätigung",
+        "running": "Läuft"
+      },
+      "reason": {
+        "execution_failed": "Das Tool konnte den Vorgang nicht abschließen.",
+        "call_conflict": "Die Aufrufkennung war bereits vergeben.",
+        "timeout": "Das Zeitlimit wurde erreicht.",
+        "cancelled": "Der Vorgang wurde abgebrochen.",
+        "declined": "Du hast den Vorgang abgelehnt.",
+        "unavailable": "Das Tool oder die Daten sind nicht verfügbar.",
+        "per_step_limit": "Die maximale Anzahl an Aufrufen für diesen Schritt ist erreicht.",
+        "rate_limited": "Zu viele Anfragen in kurzer Zeit.",
+        "confirmation_required": "Für diesen Vorgang ist eine Bestätigung erforderlich.",
+        "sql_arguments": "Die Angaben zur Abfrage sind ungültig oder fehlen.",
+        "sql_source": "Die Datenquelle ist unbekannt oder nicht verfügbar.",
+        "sql_catalog": "Der Zugriff auf Systemkataloge ist gesperrt.",
+        "sql_field": "Die Abfrage enthält ein ungültiges Feld.",
+        "sql_operation": "Diese Art von Abfrage ist nicht erlaubt.",
+        "sql_statement": "Die Abfrage hat eine ungültige Form.",
+        "sql_limit": "Nach zwei Fehlern sind weitere SQL-Abfragen für diese Nachricht ausgesetzt.",
+        "sql_repeat": "Eine bereits fehlgeschlagene Abfrage wurde übersprungen."
+      },
       "preview": "Vorschau",
       "args": "Argumente",
       "result": "Ergebnis"
     },
     "codes": {
+      "read_failed": "Ich konnte die Daten gerade nicht prüfen.",
+      "read_declined": "Du hast die Abfrage abgelehnt. Ich habe die Daten deshalb nicht geprüft.",
       "analyze": "Analysiere Frage",
       "reasoning": "Denke nach",
       "hop": "Schritt {{n}}/{{max}}",
