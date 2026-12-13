@@ -58,7 +58,7 @@ jobs:
 
       - name: Check Go formatting
         run: |
-          unformatted="$(gofmt -l services/api scripts/lift_fixture_promote)"
+          unformatted="$(gofmt -l services/api)"
           if [ -n "$unformatted" ]; then
             echo "::error::Run gofmt -w on these files:"
             echo "$unformatted"
@@ -68,7 +68,6 @@ jobs:
       - name: Run go vet
         run: |
           (cd services/api && go vet ./...)
-          (cd scripts/lift_fixture_promote && go vet ./...)
 
       - name: Install PostgreSQL client
         run: |
@@ -86,7 +85,6 @@ jobs:
           go test -run '^$' "${pkgs[@]}"
           go test -p 1 -count=1 "${pkgs[@]}"
           EOF
-          (cd scripts/lift_fixture_promote && go test ./...)
 
   sport-taxonomy-generator:
     name: Tests / Sport taxonomy generator

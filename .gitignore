@@ -101,6 +101,7 @@ services/api/lift_detect_debug
 services/api/lift_detect_eval
 services/api/lift_detect_viz
 services/api/landmark_admissibility_check
+services/api/lift_fixture_promote
 
 # Convention for local-only data referenced from documentation: anything
 # under .private/ stays out of the repository. Recipes and examples may
