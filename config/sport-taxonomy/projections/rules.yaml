@@ -2,7 +2,7 @@ tuple_selectors:
   - key: condition_sport_tuple
     labels: {de: Sportauswahl, en: Sport selection, es: Selección de deporte, fr: Sélection du sport, it: Selezione sport}
     field: sport_tuple
-    operators: [in]
+    operators: [in, not_in]
     source: selectable_sport_tuples
   - key: action_set_sport_type
     labels: {de: Sportart setzen, en: Set sport type, es: Definir tipo de deporte, fr: Définir le type de sport, it: Imposta tipo di sport}
@@ -13,7 +13,7 @@ trait_conditions:
   - key: sport_environment
     labels: {de: Umgebung, en: Environment, es: Entorno, fr: Environnement, it: Ambiente}
     field: sport_environment
-    operators: [in]
+    operators: [in, not_in]
     source: traits.environments
     option_labels:
       air: {de: Luft, en: Air, es: Aire, fr: Air, it: Aria}
@@ -26,7 +26,7 @@ trait_conditions:
   - key: sport_equipment_family
     labels: {de: Ausrüstungsart, en: Equipment type, es: Tipo de equipamiento, fr: Type d'équipement, it: Tipo di attrezzatura}
     field: sport_equipment_family
-    operators: [in]
+    operators: [in, not_in]
     source: traits.equipment_families
     option_labels:
       aircraft: {de: Fluggerät, en: Aircraft, es: Aeronave, fr: Aéronef, it: Aeromobile}
@@ -57,7 +57,7 @@ trait_conditions:
   - key: sport_movement_family
     labels: {de: Bewegungsart, en: Movement type, es: Tipo de movimiento, fr: Type de mouvement, it: Tipo di movimento}
     field: sport_movement_family
-    operators: [in]
+    operators: [in, not_in]
     source: traits.movement_families
     option_labels:
       climb: {de: Klettern, en: Climbing, es: Escalada, fr: Escalade, it: Arrampicata}
